@@ -40,11 +40,11 @@ enum ProcessStatistic: String, CaseIterable, Sendable {
     /// In the list, and what more there is to say, for its tooltip.
     var words: (title: String, hint: String) {
         switch self {
-        case .cpu: ("CPU", "CPU used now. 100% is one core.")
+        case .cpu: ("CPU per Core", "CPU used now. 100% is one core.")
         case .cpuUser: ("CPU (user)", "The part used by the program itself. 100% is one core.")
         case .cpuSystem: ("CPU (system)", "The part used by macOS for the program. 100% is one core.")
-        case .cpuAverage: ("CPU (average)", "CPU time since the start, divided by the running time.")
-        case .cpuOfMac: ("CPU (of the Mac)", "CPU used now. 100% is all cores of this Mac.")
+        case .cpuAverage: ("CPU (average)", "CPU time since the start, divided by the running time. 100% is one core.")
+        case .cpuOfMac: ("CPU", "CPU used now. 100% is all cores of this Mac, as in the list.")
         case .switches: ("Context switches", "How often a core changed to or from this program since its start.")
         case .switchRate: ("Switches per second", "Context switches per second.")
         case .systemTime: ("System time", "CPU time macOS used for the program since its start.")
@@ -82,10 +82,10 @@ enum ProcessStatistic: String, CaseIterable, Sendable {
     func text(_ value: Double) -> String? {
         typealias F = ProcessFormat
         switch self {
-        case .cpu, .cpuUser, .cpuSystem, .cpuAverage, .cpuOfMac: return F.percent(value)
+        case .cpu, .cpuUser, .cpuSystem, .cpuAverage: return F.percent(value)
         case .switches, .switchRate, .priority, .nice, .faults, .faultRate, .openFiles, .threads, .wakeups:
             return Int(exactly: value.rounded()).map { $0.formatted() }
-        case .gpu, .gpuPeak: return F.share(value)
+        case .cpuOfMac, .gpu, .gpuPeak: return F.share(value)
         case .systemTime, .userTime, .totalTime, .fastTime, .gpuTime: return F.cpuTime(value)
         case .memory, .peakMemory, .virtualSize, .residentMemory, .diskRead, .diskWritten, .diskTotal: return StatsFormat.bytes(value)
         case .memoryChange: return F.change(value)

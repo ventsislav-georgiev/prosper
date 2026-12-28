@@ -13,6 +13,8 @@ struct ProcessTotals: Sendable, Equatable {
     var diskRead: Double?, diskWritten: Double?
     /// #3116: 0 to 1. The exception: the sum of the rows, because what macOS says of the whole GPU is another measure.
     var gpu: Double?
+    /// #3124: of all processes.
+    var threads: Int?
 }
 
 /// Which of them a column has, in the column's own unit.
@@ -31,7 +33,8 @@ struct ProcessTotal: Sendable {
 
     /// As in the rows: each busy core is 100 %.
     static let cpu = Self(reads: .cpuTotal) { $0.cpu.map { $0 * ProcessFormat.cores } }
-    static let cpuOfMac = Self(reads: .cpuTotal) { $0.cpu }
+    /// #3124: the status bar's number.
+    static let cpuOfMac = Self(reads: .cpuTotal) { $0.cpuShare }
     static let memory = Self(reads: .memoryTotal) { $0.memory }
     static let disk = Self(reads: .diskTotal) { all in all.diskRead.flatMap { read in all.diskWritten.map { read + $0 } } }
     static let diskRead = Self(reads: .diskTotal) { $0.diskRead }
@@ -45,6 +48,8 @@ struct ProcessTotalSources: Sendable {
         var reader = CPUReader(frequency: false)
         return { try reader.read() }
     }
+    /// #3124: one call, with nothing to compare.
+    var threads: @Sendable () -> Int? = { ThreadCount.read() }
     var memory: @Sendable () -> () throws -> MemorySample = {
         var reader = MemoryReader()
         return { try reader.read() }
@@ -63,6 +68,7 @@ final class ProcessTotalsBook: @unchecked Sendable {        // everything mutabl
     private let cpu: ProcessTotalCounter<CPUSample>
     private let memory: ProcessTotalCounter<MemorySample>
     private let disk: ProcessTotalCounter<DiskSample>
+    private let threads: @Sendable () -> Int?
     private let limit: Double
     private let now: @Sendable () -> Double
     private let lock = NSLock()
@@ -73,6 +79,7 @@ final class ProcessTotalsBook: @unchecked Sendable {        // everything mutabl
         cpu = ProcessTotalCounter(sources.cpu)
         memory = ProcessTotalCounter(sources.memory)
         disk = ProcessTotalCounter(sources.disk)
+        threads = sources.threads
         self.limit = limit
         self.now = now
     }
@@ -89,7 +96,8 @@ final class ProcessTotalsBook: @unchecked Sendable {        // everything mutabl
         return ProcessTotals(cpu: cpu.flatMap { $0.isLoadKnown ? $0.total : nil }, memory: memory.map { Double($0.used) },
                              memoryFree: memory.map { Double($0.free) }, memorySize: memory.map { Double($0.total) },
                              diskRead: disk.flatMap { $0.isReadKnown ? $0.readBytesPerSec : nil },
-                             diskWritten: disk.flatMap { $0.isWriteKnown ? $0.writeBytesPerSec : nil })
+                             diskWritten: disk.flatMap { $0.isWriteKnown ? $0.writeBytesPerSec : nil },
+                             threads: reads.contains(.threadTotal) ? threads() : nil)
     }
 }
 
@@ -168,7 +176,9 @@ private final class ProcessTotalAnswer<Sample: Sendable>: @unchecked Sendable {
 
 /// #3094: in the words of the status bar.
 extension ProcessTotals {
-    var cpuText: String { cpu.flatMap(Self.percent) ?? ProcessCellContent.dash }
+    /// Never beyond all cores. One that is not finite stays so, and is shown as a dash.
+    var cpuShare: Double? { cpu.map { $0.isFinite ? min(max($0, 0), 1) : $0 } }
+    var cpuText: String { cpuShare.flatMap(Self.percent) ?? ProcessCellContent.dash }
     var usedText: String { part(memory) }
     var freeText: String { part(memoryFree) }
 
@@ -189,12 +199,16 @@ final class ProcessStatusNumbers: ObservableObject {
     @Published private(set) var mac = ProcessTotals()
     /// nil: no reading yet.
     @Published private(set) var processes: Int?
+    /// #3124
+    @Published private(set) var list = ProcessListNumbers()
 
-    /// The disks and the GPU are not in the status bar.
-    func take(_ all: ProcessTotals) {
+    /// The GPU is not in the status bar; the disks are while one of their fields is on.
+    func take(_ all: ProcessTotals, disk: Bool = false) {
         var new = all
-        (new.diskRead, new.diskWritten, new.gpu) = (nil, nil, nil)
+        new.gpu = nil
+        if !disk { (new.diskRead, new.diskWritten) = (nil, nil) }
         if new != mac { mac = new }
     }
     func take(processes new: Int?) { if new != processes { processes = new } }
+    func take(_ new: ProcessListNumbers) { if new != list { list = new } }
 }

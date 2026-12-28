@@ -48,7 +48,7 @@ extension ProcessGraphKind {
         }
         guard all.count > 1, let highest = all.max(), let first = samples.first, let last = samples.last else { return said }
         let text = switch self {
-        case .cpu: ProcessFormat.percent(highest) ?? ""
+        case .cpu: ProcessFormat.share(highest) ?? ""
         case .memory: StatsFormat.bytes(highest)
         case .disk: StatsFormat.rateMenu(highest)
         case .gpu: ProcessFormat.share(highest) ?? ""

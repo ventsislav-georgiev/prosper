@@ -124,14 +124,12 @@ struct ProcessRowTraits: OptionSet, Sendable {
         if row.isTraced { all.insert(.debugged) }
         if row.state == .stopped { all.insert(.suspended) }
         if row.isBackground == true { all.insert(.background) }
-        if row.id.pid == 0 {
-            all.insert(.system)                         // the kernel has no file
-        } else if let path = row.path {
-            if Self.isOfMacOS(path) {
-                all.insert(.system)
-            } else if row.userID == 0 {
-                all.insert(.root)
-            }
+        if Self.isOfMacOS(row) {
+            all.insert(.system)
+        } else if row.path != nil, row.userID == 0 {
+            all.insert(.root)
+        }
+        if row.id.pid != 0, let path = row.path {
             if row.parentPID == 1, !Self.isApp(path) { all.insert(.job) }
         }
         if row.userID == ownUser { all.insert(.own) }
@@ -141,6 +139,9 @@ struct ProcessRowTraits: OptionSet, Sendable {
     static func of(_ rows: [ProcessRow]) -> [ProcessIdentity: ProcessRowTraits] {
         Dictionary(rows.lazy.map { ($0.id, ProcessRowTraits($0)) }, uniquingKeysWith: { a, _ in a })
     }
+
+    /// #3124: also what "Hide Apple's System Processes" goes by. The kernel has no file; another one without a path is not known.
+    static func isOfMacOS(_ row: ProcessRow) -> Bool { row.id.pid == 0 || row.path.map(isOfMacOS) ?? false }
 
     /// The places only macOS itself writes to. /usr/local and the data volume are the person's.
     static func isOfMacOS(_ path: String) -> Bool {

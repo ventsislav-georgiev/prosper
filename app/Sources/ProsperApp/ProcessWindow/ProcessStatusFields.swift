@@ -1,0 +1,154 @@
+import AppKit
+import StatsCore
+import SwiftUI
+
+/// #3124: what the status bar can show, in its order. The raw value is what is stored.
+enum ProcessStatusField: String, CaseIterable, Sendable {
+    case cpu, used, free, count, threads, visible, selected, diskRead, diskWritten, topCPU, topDisk, selectedMemory
+
+    static let usual: Set<ProcessStatusField> = [.cpu, .used, .free, .count, .selected]
+    /// About the list of the tab Processes: not shown on another tab.
+    static let ofTheList: Set<ProcessStatusField> = [.count, .visible, .selected, .selectedMemory]
+    /// Which goes first where there is no room; the others stay.
+    static let going: [ProcessStatusField] = [.free, .count, .selectedMemory, .topDisk, .topCPU, .diskWritten, .diskRead, .visible, .threads]
+
+    var title: String {
+        switch self {
+        case .cpu: "CPU Usage"
+        case .used: "Physical Memory"
+        case .free: "Free Memory"
+        case .count: "Processes"
+        case .threads: "Threads"
+        case .visible: "Visible"
+        case .selected: "Selected"
+        case .diskRead: "Disk Read"
+        case .diskWritten: "Disk Written"
+        case .topCPU: "Highest CPU"
+        case .topDisk: "Highest Disk"
+        case .selectedMemory: "Selected Memory"
+        }
+    }
+
+    var tip: String {
+        switch self {
+        case .cpu: "How much of all processor cores is in use"
+        case .used: "Memory in use: apps, wired and compressed"
+        case .free: "Memory that is not in use, or that can be given away at once"
+        case .count: "All processes, also those a search hides"
+        case .threads: "The threads of all processes together"
+        case .visible: "The rows of the list, without those in closed branches"
+        case .selected: "How many are selected"
+        case .diskRead: "Read from all disks now"
+        case .diskWritten: "Written to all disks now"
+        case .topCPU: "The program that uses most of the CPU now. 100% is all cores of this Mac"
+        case .topDisk: "The program that reads and writes most now"
+        case .selectedMemory: "The memory of the selected programs together"
+        }
+    }
+
+    /// What has to be read for it.
+    var reads: ProcessReads {
+        switch self {
+        case .cpu: .cpuTotal
+        case .used, .free: .memoryTotal
+        case .threads: .threadTotal
+        case .diskRead, .diskWritten: .diskTotal
+        case .topCPU, .topDisk: .coalitions         // without them only the person's own programs can lead
+        case .count, .visible, .selected, .selectedMemory: []
+        }
+    }
+
+    /// As they were kept. nil, another shape, or only names this version does not know: the usual ones. None at all is a choice.
+    static func on(stored: Any?) -> Set<ProcessStatusField> {
+        guard let names = stored as? [Any] else { return usual }
+        let known = Set(names.compactMap { ($0 as? String).flatMap(ProcessStatusField.init(rawValue:)) })
+        return known.isEmpty && !names.isEmpty ? usual : known
+    }
+}
+
+/// What the status bar shows of the list, besides the numbers of the Mac.
+struct ProcessListNumbers: Equatable {
+    /// Hidden by the rules of the View menu, and not on the list as the parent of another one.
+    var hidden = 0
+    var rules: Set<ProcessHideRule> = []
+    /// nil: no reading yet.
+    var visible: Int?
+    /// nil: none, or the field is off.
+    var topCPU: ProcessLeader?, topDisk: ProcessLeader?
+    /// nil: nothing is selected, or macOS tells none of them.
+    var selectedMemory: Double?
+    /// How many of the selected ones macOS does not tell.
+    var untold = 0
+}
+
+extension ProcessStatusBar {
+    /// In their order; without the first `less` of those that give way in a narrow window.
+    static func fields(_ numbers: ProcessStatusNumbers, selected: Int, on: Set<ProcessStatusField> = ProcessStatusField.usual, less: Int = 0) -> [Field] {
+        let gone = going(on).prefix(less)
+        return ProcessStatusField.allCases.compactMap { field in
+            guard on.contains(field), !gone.contains(field), field != .selected || selected > 0 else { return nil }
+            return Field(id: field.rawValue, text: text(field, numbers, selected), tip: tip(field, numbers.list))
+        }
+    }
+
+    static func going(_ on: Set<ProcessStatusField>) -> [ProcessStatusField] { ProcessStatusField.going.filter(on.contains) }
+
+    private static func text(_ field: ProcessStatusField, _ numbers: ProcessStatusNumbers, _ selected: Int) -> String {
+        let mac = numbers.mac, list = numbers.list, dash = ProcessCellContent.dash
+        func rate(_ value: Double?) -> String { value.flatMap { $0.isFinite ? StatsFormat.rateMenu($0) : nil } ?? dash }
+        switch field {
+        case .cpu: return "CPU usage: \(mac.cpuText)"
+        case .used: return "Physical memory: \(mac.usedText)"
+        case .free: return "Free memory: \(mac.freeText)"
+        case .count:
+            let hidden = list.hidden > 0 && numbers.processes != nil ? " (\(list.hidden.formatted()) hidden)" : ""
+            return "Processes: \(numbers.processes.map { $0.formatted() } ?? dash)\(hidden)"
+        case .threads: return "Threads: \(mac.threads.map { $0.formatted() } ?? dash)"
+        case .visible: return "Visible: \(list.visible.map { $0.formatted() } ?? dash)"
+        case .selected: return "Selected: \(selected.formatted())"
+        case .diskRead: return "Disk read: \(rate(mac.diskRead))"
+        case .diskWritten: return "Disk written: \(rate(mac.diskWritten))"
+        case .topCPU: return "Highest CPU: \(leader(list.topCPU) { ProcessFormat.share($0) ?? dash })"
+        case .topDisk: return "Highest disk: \(leader(list.topDisk) { rate($0) })"
+        case .selectedMemory: return "Selected memory: \(list.selectedMemory.map { StatsFormat.bytes($0) } ?? dash)"
+        }
+    }
+
+    /// "name (pid): 12.50%". A long name is cut, the number never.
+    private static func leader(_ leader: ProcessLeader?, _ text: (Double) -> String) -> String {
+        guard let leader else { return ProcessCellContent.dash }
+        let name = ProcessText.shown(leader.name)
+        return "\(name.count > 24 ? String(name.prefix(23)) + "\u{2026}" : name) (\(leader.id.pid)): \(text(leader.value))"
+    }
+
+    private static func tip(_ field: ProcessStatusField, _ list: ProcessListNumbers) -> String {
+        switch field {
+        case .count where list.hidden > 0:
+            "\(field.tip). \(list.hidden.formatted()) hidden by \(ProcessHideRule.names(list.rules)), in the View menu"
+        case .selectedMemory where list.untold > 0:
+            "\(field.tip). macOS does not tell that of \(list.untold.formatted()) of them"
+        default: field.tip
+        }
+    }
+}
+
+/// Lies over the status bar and takes only the click that opens a menu; every other one goes through.
+struct ProcessRightClick: NSViewRepresentable {
+    let menu: () -> NSMenu?
+
+    func makeNSView(context: Context) -> ProcessRightClickView { ProcessRightClickView() }
+    func updateNSView(_ view: ProcessRightClickView, context: Context) { view.onMenu = menu }
+}
+
+final class ProcessRightClickView: NSView {
+    var onMenu: () -> NSMenu? = { nil }
+
+    static func opensMenu(_ event: NSEvent?) -> Bool {
+        guard let event else { return false }
+        return event.type == .rightMouseDown || event.type == .leftMouseDown && event.modifierFlags.contains(.control)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { Self.opensMenu(NSApp?.currentEvent) ? super.hitTest(point) : nil }
+    override func menu(for event: NSEvent) -> NSMenu? { onMenu() }
+    override func isAccessibilityElement() -> Bool { false }
+}

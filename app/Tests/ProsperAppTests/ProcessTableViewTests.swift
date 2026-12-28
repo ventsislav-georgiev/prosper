@@ -212,7 +212,7 @@ final class ProcessTableViewTests: XCTestCase {
 
         init(_ rows: [ProcessRow]) async {
             feed = ProcessFeed(rows)
-            model = feed.model()
+            model = feed.model(columns: ProcessColumn.texts)
             controller = ProcessTableController(model: model)
             window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 904), styleMask: [.borderless], backing: .buffered, defer: true)
             window.isReleasedWhenClosed = false
@@ -376,17 +376,17 @@ final class ProcessTableViewTests: XCTestCase {
             let cell = s.table.tableColumn(withIdentifier: .init("cpu"))?.headerCell
             return (cell?.stringValue ?? "", cell?.accessibilityLabel())
         }
-        XCTAssertTrue(header() == ("CPU", "CPU, all programs together not known, not sorted"))
+        XCTAssertTrue(header() == ("CPU per Core", "CPU per Core, all programs together not known, not sorted"))
         s.click(.cpu)
         XCTAssertEqual(s.pids(), [2, 1, 3])
-        XCTAssertTrue(header() == ("CPU \u{2193}", "CPU, all programs together not known, sorted descending"), "\(header())")
+        XCTAssertTrue(header() == ("CPU per Core \u{2193}", "CPU per Core, all programs together not known, sorted descending"), "\(header())")
         XCTAssertEqual(s.cell(2, .name)?.triangle?.isHidden, true)
         s.click(.cpu)
         XCTAssertEqual(s.pids(), [1, 2, 3])
-        XCTAssertTrue(header() == ("CPU \u{2191}", "CPU, all programs together not known, sorted ascending"), "\(header())")
+        XCTAssertTrue(header() == ("CPU per Core \u{2191}", "CPU per Core, all programs together not known, sorted ascending"), "\(header())")
         s.click(.cpu)
         XCTAssertEqual(s.controller.shown.map(\.depth), [0, 1, 0])
-        XCTAssertTrue(header() == ("CPU", "CPU, all programs together not known, not sorted"))
+        XCTAssertTrue(header() == ("CPU per Core", "CPU per Core, all programs together not known, not sorted"))
     }
 
     func testRightAndLeftOpenCloseAndGoToTheParent() async {
@@ -425,10 +425,10 @@ final class ProcessTableViewTests: XCTestCase {
 
     func testARowSaysNamePIDAndCPUAndIsFoundByItsName() async {
         let s = await stage([fakeProcess(1, name: "Наблюдател", cpu: 0.25), fakeProcess(2, cpu: nil)])
-        XCTAssertEqual(s.table.rowView(atRow: 0, makeIfNecessary: false)?.accessibilityLabel(), "Наблюдател, PID 1, CPU 25%")
+        XCTAssertEqual(s.table.rowView(atRow: 0, makeIfNecessary: false)?.accessibilityLabel(), "Наблюдател, PID 1, CPU \(ofMac(0.25))")
         XCTAssertEqual(s.table.rowView(atRow: 1, makeIfNecessary: false)?.accessibilityLabel(), "p2, PID 2, CPU not known")
         await s.next([fakeProcess(1, name: "Наблюдател", cpu: 0.5), fakeProcess(2, cpu: nil)])
-        XCTAssertEqual(s.table.rowView(atRow: 0, makeIfNecessary: false)?.accessibilityLabel(), "Наблюдател, PID 1, CPU 50%")
+        XCTAssertEqual(s.table.rowView(atRow: 0, makeIfNecessary: false)?.accessibilityLabel(), "Наблюдател, PID 1, CPU \(ofMac(0.5))")
         XCTAssertTrue(s.table.allowsTypeSelect)
         let found = s.table.tableColumns.map { s.controller.tableView(s.table, typeSelectStringFor: $0, row: 0) }
         XCTAssertEqual(found.compactMap { $0 }, ["Наблюдател"], "by name only")
@@ -449,8 +449,8 @@ final class ProcessTableViewTests: XCTestCase {
             XCTAssertEqual(s.cell(1, column)?.label.textColor, NSColor(Neon.textSecondary), "\(column)")
             XCTAssertEqual(s.cell(2, column)?.label.textColor, NSColor(Neon.textPrimary), "\(column)")
         }
-        XCTAssertEqual(s.table.rowView(atRow: 0, makeIfNecessary: false)?.accessibilityLabel(), "launcher, PID 1, CPU 0%, does not fit the search")
-        XCTAssertEqual(s.table.rowView(atRow: 1, makeIfNecessary: false)?.accessibilityLabel(), "worker, PID 2, CPU 0%")
+        XCTAssertEqual(s.table.rowView(atRow: 0, makeIfNecessary: false)?.accessibilityLabel(), "launcher, PID 1, CPU 0.00%, does not fit the search")
+        XCTAssertEqual(s.table.rowView(atRow: 1, makeIfNecessary: false)?.accessibilityLabel(), "worker, PID 2, CPU 0.00%")
         await search(s, "", fits: [1, 2, 3])
         XCTAssertEqual(s.cell(1, .name)?.label.textColor, NSColor(Neon.textPrimary))
     }

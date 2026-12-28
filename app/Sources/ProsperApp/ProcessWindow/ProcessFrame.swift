@@ -23,6 +23,9 @@ final class ProcessFrame: ObservableObject {
         var tab = ""
         /// #3133: the small graphs of the toolbar that are switched off, by name.
         var graphsOff: Set<String> = []
+        /// #3124: the rules of the View menu for the list, and what the status bar shows.
+        var hides: Set<ProcessHideRule> = [], scrollsToNew = false
+        var fields = ProcessStatusField.usual
     }
     /// Where Tab stops: the toolbar, or the menu row while the toolbar is hidden; the search field; the table.
     enum Stop: CaseIterable { case bar, search, table }
@@ -48,6 +51,8 @@ final class ProcessFrame: ObservableObject {
     var popUp: (NSMenu, NSView) -> Void = { _, _ in }
     /// macOS's own "Keyboard navigation" is on: Tab then stops at every button, and the system has the order.
     var systemHasTab: () -> Bool = { false }
+    /// #3124: a mouse button is down.
+    var isPressed: () -> Bool = { false }
     /// The window sets both. `setOnTop` hears the kept value at once.
     var close: () -> Void = {}
     var setOnTop: ((Bool) -> Void)? { didSet { setOnTop?(settings.isOnTop) } }
@@ -64,6 +69,7 @@ final class ProcessFrame: ObservableObject {
         popUp = { menu, view in menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY : 0), in: view) }
         systemHasTab = { NSApp?.isFullKeyboardAccessEnabled ?? false }
         services.goLive()
+        isPressed = { NSEvent.pressedMouseButtons != 0 }
     }
 
     func stop() {
@@ -78,6 +84,7 @@ final class ProcessFrame: ObservableObject {
         hover.clear()
         numbers.take(ProcessTotals())
         numbers.take(processes: nil)
+        numbers.take(ProcessListNumbers())
     }
 
     func change(_ edit: (inout Settings) -> Void) {

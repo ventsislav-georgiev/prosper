@@ -89,8 +89,8 @@ struct ProcessCellContent: Equatable {
     /// What VoiceOver says for the whole row.
     static func spoken(_ item: FlatRow, _ kind: ProcessRowKind? = nil) -> String {
         let row = item.row
-        return "\(row.shownName), PID \(row.id.pid), CPU \(ProcessColumn.cpu.spec.text(row) ?? "not known")"
-            + (kind.map { ", \($0.word)" } ?? "") + (item.fits ? "" : ", does not fit the search")
+        return "\(row.shownName), PID \(row.id.pid), CPU \(ProcessColumn.cpuOfMac.spec.text(row) ?? "not known")"
+            + (kind.map { ", \($0.word)" } ?? "") + (item.isRuled ? ", hidden by the View menu, shown for a program below it" : item.fits ? "" : ", does not fit the search")
     }
 }
 
@@ -117,6 +117,8 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     /// As the table has them now, left to right; during a drag it is ahead of the model.
     private var columns: [ProcessColumn] { table.tableColumns.compactMap { ProcessColumn(rawValue: $0.identifier.rawValue) } }
     private var isArranging = false
+    /// #3124: fingers on the trackpad or the mouse on the scroll bar; a menu of the app is open.
+    private var isScrolling = false, isInMenu = false
 
     init(model: ProcessInspectorModel, icons: ProcessIcons = ProcessIcons()) {
         self.model = model
@@ -170,6 +172,14 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         icons.onCome = { [weak self] in self?.fillIcons() }
         model.onScreen = { [weak self] in self?.onScreen() ?? [] }
         model.onChange = { [weak self] in self?.refresh() }
+        model.onNew = { [weak self] in self?.goTo(new: $0) }
+        table.onTouch = { [weak model] in model?.touch() }
+        for (name, body) in [(NSScrollView.willStartLiveScrollNotification, #selector(scrollBegins)), (NSScrollView.didLiveScrollNotification, #selector(scrollGoesOn)),
+                             (NSScrollView.didEndLiveScrollNotification, #selector(scrollEnds))] {
+            NotificationCenter.default.addObserver(self, selector: body, name: name, object: scroll)
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(menuOpens), name: NSMenu.didBeginTrackingNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(menuCloses), name: NSMenu.didEndTrackingNotification, object: nil)
         model.onColours = { [weak self] in self?.fillCells() }
         model.onColumns = { [weak self] in
             if self?.arrangeColumns() == true { self?.sizeColumns() }
@@ -408,6 +418,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
 
     private func select(_ ids: [ProcessIdentity], _ places: [ProcessIdentity: Int]) {
         away = model.isSearching ? Set(ids.filter { places[$0] == nil }) : []
+        if !away.isEmpty { away = away.filter { !model.isRuledOut($0) } }      // #3124: a rule takes it out of the choice
         let still = IndexSet(ids.compactMap { places[$0] })
         if still != table.selectedRowIndexes { table.selectRowIndexes(still, byExtendingSelection: false) }
     }
@@ -419,7 +430,10 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         tellSelection()
     }
 
-    private func tellSelection() { model.actions.select(selectedIDs) }
+    private func tellSelection() {
+        model.actions.select(selectedIDs)
+        if !isRefreshing { model.tellList() }
+    }
     /// #3091: without the ones that have ended: what is done with a selection is not done with them.
     private var selectedIDs: [ProcessIdentity] {
         table.selectedRowIndexes.compactMap { shown.indices.contains($0) && !isEnded($0) ? shown[$0].id : nil }
@@ -437,6 +451,20 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         guard let place = shown.firstIndex(where: { $0.id == id }), !isEnded(place) else { return }
         takeKeys(pick: false)
         table.selectRowIndexes([place], byExtendingSelection: false)
+        table.scrollRowToVisible(place)
+    }
+
+    // MARK: new programs (#3124)
+
+    @objc private func scrollBegins() { isScrolling = true; model.touch() }
+    @objc private func scrollGoesOn() { model.touch() }
+    @objc private func scrollEnds() { isScrolling = false; model.touch() }
+    @objc private func menuOpens() { isInMenu = true }
+    @objc private func menuCloses() { isInMenu = false }
+
+    /// Shows its row and selects nothing.
+    private func goTo(new id: ProcessIdentity) {
+        guard !isScrolling, !isInMenu, model.isCalm, let place = shown.firstIndex(where: { $0.id == id }) else { return }
         table.scrollRowToVisible(place)
     }
 
@@ -727,6 +755,13 @@ final class ProcessNSTableView: NSTableView {
     var onMenu: ((_ row: Int) -> NSMenu?)?
     /// #3090: a panel or a question is open: the table does nothing and Tab passes it by.
     var isQuiet: () -> Bool = { false }
+    /// #3124: a key or the wheel.
+    var onTouch: (() -> Void)?
+
+    override func scrollWheel(with event: NSEvent) {
+        onTouch?()
+        super.scrollWheel(with: event)
+    }
 
     override var acceptsFirstResponder: Bool { !isQuiet() && super.acceptsFirstResponder }
 
@@ -766,6 +801,7 @@ final class ProcessNSTableView: NSTableView {
 
     override func keyDown(with event: NSEvent) {
         guard !isQuiet() else { return }
+        onTouch?()
         let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if held.isEmpty, event.specialKey == .rightArrow || event.specialKey == .leftArrow,
            onBranchKey?(event.specialKey == .rightArrow) == true { return }

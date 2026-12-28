@@ -6,7 +6,8 @@ import StatsCore
 /// reader all ask there.
 enum ProcessColumn: String, CaseIterable, Sendable {
     case name, pid, parentPID, children
-    case cpu, cpuHistory, cpuOfMac, cpuAverage, cpuSystem, cpuProgram, cpuTime
+    /// #3124: `cpuOfMac` is the usual one, "CPU"; `cpu` counts a core as 100 % and is "CPU per Core".
+    case cpuOfMac, cpuHistory, cpu, cpuAverage, cpuSystem, cpuProgram, cpuTime
     case gpu, gpuTime, gpuHistory
     case memory, memoryHistory, peakMemory, memoryChange, residentMemory, virtualSize
     case disk, diskHistory, diskRead, diskWrite, diskReadTotal, diskWrittenTotal
@@ -46,22 +47,24 @@ enum ProcessColumn: String, CaseIterable, Sendable {
             return .number("Children", "Number of children", width: 80, reads: .children, text: F.whole) { $0.children.map { Double($0) } }
 
         case .cpu:
-            return .counted("CPU", width: 70, isUsual: true, isRate: true, total: .cpu, text: StatsFormat.percent, together: F.percent,
-                            own: { $0.rates?.cpu }, group: { $0.rates.cpu })
+            return .counted("CPU per Core", width: 108, isRate: true, total: .cpu, text: StatsFormat.percent, together: F.percent,
+                            own: { $0.rates?.cpu }, group: { $0.rates.cpu }).saying(ProcessColumnSpec.aboutCore)
         case .cpuHistory: return Self.cpuOfMac.made.graph("CPU History", width: 100, isUsual: true, reads: .coalitions)
         case .cpuOfMac:
-            return .counted("Mac CPU", "CPU, share of the whole Mac", width: 80, isRate: true, total: .cpuOfMac, text: F.percent,
+            return .counted("CPU", width: 70, isUsual: true, isRate: true, total: .cpuOfMac, text: F.share,
                             own: { ($0.rates?.cpu).map { $0 / F.cores } }, group: { $0.rates.cpu.map { $0 / F.cores } })
+                .saying(ProcessColumnSpec.aboutMac)
         case .cpuAverage:
             return .counted("CPU avg", "CPU, average since the start", width: 80, ownLacks: ProcessColumnSpec.noStart, text: F.percent, own: { row in
                 row.age.flatMap { age in age > 0 ? row.numbers.map { $0.cpuSeconds / age } : nil }
-            }, group: { $0.cpuAverage })
+            }, group: { $0.cpuAverage }).saying(ProcessColumnSpec.aboutCore)
         case .cpuSystem:
             return .number("CPU sys", "CPU used by the system for the program", width: 80, isRate: true, text: F.percent) { $0.rates?.cpuSystem }
+                .saying(ProcessColumnSpec.aboutCore)
         case .cpuProgram:
             return .number("CPU own", "CPU used by the program itself", width: 80, isRate: true, text: F.percent) {
                 $0.rates.flatMap { rates in rates.cpuSystem.map { max(rates.cpu - $0, 0) } }
-            }
+            }.saying(ProcessColumnSpec.aboutCore)
         case .cpuTime:
             return .counted("CPU time", "CPU time in all", width: 100, text: F.cpuTime, own: { $0.numbers?.cpuSeconds }, group: { $0.cpuSeconds })
 
@@ -132,6 +135,7 @@ enum ProcessColumn: String, CaseIterable, Sendable {
             }
         case .appCPU:
             return .app("App CPU", "CPU of the app with its helpers", width: 80, isRate: true, reads: .appUse, text: StatsFormat.percent) { $0.rates.cpu }
+                .saying(ProcessColumnSpec.aboutCore)
         case .appMemory:
             return .app("App memory", "Memory of the app with its helpers", width: 100, reads: .appMembers, text: StatsFormat.bytes) {
                 $0.members > $0.membersWithoutMemory ? $0.memory : nil
@@ -240,6 +244,15 @@ struct ProcessColumnSpec: Sendable {
     let sorted: @Sendable (_ rows: [ProcessRow], _ ascending: Bool) -> [ProcessRow]
     /// #3116: more about the numbers, for the tooltip of the header.
     var about: String?
+
+    /// #3124: what 100 % is.
+    static let aboutCore = "100% is one core. A program that keeps several busy has more."
+    static let aboutMac = "100% is all cores of this Mac."
+    func saying(_ about: String) -> Self {
+        var spec = self
+        spec.about = about
+        return spec
+    }
 
     static func words<Key: Comparable & Sendable>(
         _ title: String, _ name: String? = nil, width: CGFloat, isUsual: Bool = false, reads: ProcessReads = [], lacking: Text? = nil,
@@ -412,10 +425,10 @@ enum ProcessFormat {
     }
 
     @Sendable static func whole(_ value: Double) -> String? { Int(exactly: value.rounded()).map { String($0) } }
-    /// With a tenth: a share of the whole Mac is often below one percent.
+    /// With a tenth.
     @Sendable static func percent(_ share: Double) -> String? { String(format: "%.1f%%", share * 100) }
 
-    /// #3116: of the GPU, of which most programs use little.
+    /// #3116: of the GPU or, #3124, of the whole Mac, of which most programs use little.
     @Sendable static func share(_ share: Double) -> String? { String(format: "%.2f%%", share * 100) }
 
     @Sendable static func watts(_ watts: Double) -> String? {

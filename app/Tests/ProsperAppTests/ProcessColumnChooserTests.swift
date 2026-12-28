@@ -204,7 +204,7 @@ final class ProcessColumnChooserTests: XCTestCase {
         XCTAssertEqual(all.compactMap(\.column), ProcessColumnGroup.allCases.flatMap(\.columns))
         XCTAssertEqual(all.filter { $0.column == nil }.map(\.text), ProcessColumnGroup.allCases.map(\.rawValue))
         XCTAssertEqual(all.filter { $0.isShown == true }.compactMap(\.column).count, 8)
-        XCTAssertEqual(all.first { $0.column == .cpu }?.spoken, "CPU, shown")
+        XCTAssertEqual(all.first { $0.column == .cpuOfMac }?.spoken, "CPU, shown")
         XCTAssertEqual(all.first { $0.column == .nice }?.spoken, "Nice value, hidden")
         let found = ProcessPickRow.all([.name], filter: "W\u{E4}keups")
         XCTAssertEqual(found.map(\.text), ["Energy", "Wakeups per second"])

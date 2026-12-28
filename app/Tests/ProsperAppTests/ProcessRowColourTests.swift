@@ -273,9 +273,9 @@ final class ProcessRowColourTableTests: XCTestCase {
         XCTAssertEqual(s.kinds(), [.own, .ended, .own, .new])
         XCTAssertEqual(s.row(2)?.kind, .ended)
         XCTAssertEqual(s.row(4)?.kind, .new)
-        XCTAssertEqual(s.cell(2, .cpu)?.label.stringValue, "50%", "its last values")
-        XCTAssertEqual(s.row(2)?.accessibilityLabel(), "p2, PID 2, CPU 50%, ended")
-        XCTAssertEqual(s.row(4)?.accessibilityLabel(), "p4, PID 4, CPU 0%, new")
+        XCTAssertEqual(s.cell(2, .cpuOfMac)?.label.stringValue, ofMac(0.5), "its last values")
+        XCTAssertEqual(s.row(2)?.accessibilityLabel(), "p2, PID 2, CPU \(ofMac(0.5)), ended")
+        XCTAssertEqual(s.row(4)?.accessibilityLabel(), "p4, PID 4, CPU 0.00%, new")
         XCTAssertEqual(s.cell(4)?.label.toolTip?.contains("New: Has just started"), true)
         await eventually("one timer") { s.marks.waits == [.seconds(1)] }
         await s.next([program(1), program(3), program(4)])
@@ -285,7 +285,7 @@ final class ProcessRowColourTableTests: XCTestCase {
         XCTAssertEqual(s.pids(), [1, 3, 4])
         XCTAssertEqual(s.kinds(), [.own, .own, .own])
         XCTAssertEqual(s.row(4)?.kind, .own)
-        XCTAssertEqual(s.row(4)?.accessibilityLabel(), "p4, PID 4, CPU 0%, yours")
+        XCTAssertEqual(s.row(4)?.accessibilityLabel(), "p4, PID 4, CPU 0.00%, yours")
         XCTAssertTrue(s.model.marking == nil, "no timer without such a row")
         XCTAssertEqual(s.marks.most, 1)
     }

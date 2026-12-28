@@ -78,6 +78,10 @@ tag from the now-released section and put it on the new top draft.
   moved with Command-Option-Up and Command-Option-Down. (#3147)
 - Process Inspector has a second tab, Services: the background jobs of macOS and of your apps, with whether each one
   runs, when it starts and which file it runs. You can search, sort and copy the list; it changes nothing. (#3148)
+- Process Inspector: the View menu can hide other users' processes and macOS's own, close or open all branches, and
+  scroll to new ones. CPU is now the share of the whole Mac; the column of before is called CPU per Core, and columns you
+  chose earlier keep it. A right-click on the status bar chooses its fields, among them threads, disk rates and the
+  busiest programs. (#3124)
 
 ## v2.213.0
 

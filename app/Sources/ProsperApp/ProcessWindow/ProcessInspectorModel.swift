@@ -74,7 +74,7 @@ actor ProcessReader {
         let marks = past.marks(for: rows), listed = rows + marks.endedRows
         let found = finder.find(search, in: listed)
         var tree = tree
-        let flat = tree.rows(of: listed, fitting: found.fitting)
+        let flat = tree.rows(of: listed, fitting: found.fitting, hidden: found.hidden)
         return Reading(reads: reads, rows: rows, found: found, flat: flat, tree: tree, totals: all,
                        traits: ProcessRowTraits.of(rows), marks: marks, leaders: leaders)
     }
@@ -93,6 +93,8 @@ struct RowSearchStatus: Equatable, Sendable {
     var total = 0
     /// No row at all is left. With a hit in a branch the person closed there still is its parent.
     var isEmpty = false
+    /// #3124: and the rules of the View menu are why.
+    var isRuled = false
     var problem: RowSearchProblem?
 
     var count: String { "\(shown) of \(total) shown" }
@@ -122,6 +124,8 @@ final class ProcessInspectorModel: ObservableObject {
     private(set) var columns: [ProcessColumn]
     /// The table's refresh, called after each change of `rows`; and after each change of `columns`.
     var onChange: (() -> Void)?, onColumns: (() -> Void)?
+    /// #3124: this one has started since the last reading, and has a row; the table sets it.
+    var onNew: ((ProcessIdentity) -> Void)?
     /// #3122: all processes, after each reading; for the windows of single programs.
     var onReading: (([ProcessRow]) -> Void)?
     /// #3133: hears of each reading who led. It is the window's, and stays when the window closes.
@@ -160,6 +164,14 @@ final class ProcessInspectorModel: ObservableObject {
 
     /// Rows are hidden by a search now.
     var isSearching: Bool { found.fitting != nil }
+    /// #3124: a rule of the View menu hides it, and a search has no part in that.
+    func isRuledOut(_ id: ProcessIdentity) -> Bool { found.hidden.contains(id) }
+    /// The text with the rules: what the rows are looked through for.
+    private var query: RowSearch {
+        var all = search
+        all.hides = frame.settings.hides
+        return all
+    }
 
     // #3091: the row colours: the ones that are switched off, what is true of each process, and the new and ended ones.
     private(set) var coloursOff: Set<ProcessRowKind>
@@ -178,7 +190,10 @@ final class ProcessInspectorModel: ObservableObject {
 
     private var last: [ProcessRow] = []
     /// What `last` was read with.
-    private var lastReads = ProcessReads()
+    private var lastReads = ProcessReads(), lastStatusReads = ProcessReads()
+    private var lastLeaders: ProcessLeaders?
+    /// #3124: when the person last scrolled or typed.
+    private var touched: SuspendingClock.Instant?
     private var found = RowsFound()
     private var hasRead = false, isStarted = false, isStopped = false
     private var task: Task<Void, Never>?, matching: Task<Void, Never>?, saying: Task<Void, Never>?
@@ -255,7 +270,7 @@ final class ProcessInspectorModel: ObservableObject {
         (onColours, traits, roundEnds) = (nil, [:], [:])
         marks = ProcessRowMarks()
         reader.close()
-        (onChange, onColumns, onScreen, focusField, focusTable) = (nil, nil, nil, nil, nil)
+        (onChange, onColumns, onNew, onScreen, focusField, focusTable) = (nil, nil, nil, nil, nil, nil)
         (onReading, history, leaders, alsoReads) = (nil, nil, nil, { [] })
         actions.stop()
         choice.stop()
@@ -336,8 +351,9 @@ final class ProcessInspectorModel: ObservableObject {
         begun = now()
         round += 1
         // #3116: nobody sees the GPU column of a covered window; the windows of single programs show its readings too.
-        let reads = (isCovered ? reads.subtracting(.gpu) : reads).union(alsoReads())
-        return (tree, search, reads, statusReads, reads.isDisjoint(with: .facts) ? [] : onScreen?() ?? [],
+        let reads = (isCovered ? reads.subtracting(.gpu) : reads).union(alsoReads()).union(statusReads.intersection(.coalitions))
+        lastStatusReads = statusReads
+        return (tree, query, reads, statusReads, reads.isDisjoint(with: .facts) ? [] : onScreen?() ?? [],
                 ProcessRowPast(last: last, marks: marks, isGap: isGap, round: round, off: coloursOff))
     }
 
@@ -345,23 +361,29 @@ final class ProcessInspectorModel: ObservableObject {
     private func endReading(_ reading: ProcessReader.Reading?, startedWith started: FlatTree, _ searched: RowSearch) -> Next {
         isReading = false
         took = begun.map { $0.duration(to: now()) } ?? .zero
+        let query = query
+        var came = Set<ProcessIdentity>()
         if let reading {
+            came = newcomers(in: reading.rows)
             last = reading.rows
             lastReads = reading.reads
             totals = reading.totals
-            if !isCovered { frame.numbers.take(totals) }
+            if !isCovered {
+                frame.numbers.take(totals, disk: showsDisk)
+                lastLeaders = reading.leaders
+            }
             frame.numbers.take(processes: Set(last.lazy.map(\.id)).count)
             hasRead = true
             keepGraphs(of: Set(reading.marks.ended.keys))   // before the history hears that they are gone
             onReading?(last)
             leaders?.take(reading.leaders)
             takeMarks(of: reading)
-            if search != searched, search.isOn {
+            if query != searched, query.isNeeded {
                 match()                                     // typed during the reading: these rows, the new text
             } else {
                 matching?.cancel()                          // it would bring older rows' answer
-                found = search == searched ? reading.found : RowsFound()
-                if tree == started, search == searched, marks == reading.marks {
+                found = query == searched ? reading.found : RowsFound()
+                if tree == started, query == searched, marks == reading.marks {
                     tree = reading.tree
                     show(reading.flat)
                 } else {
@@ -369,6 +391,7 @@ final class ProcessInspectorModel: ObservableObject {
                 }
             }
         }
+        goToNewest(of: came)
         if isAskedAgain {
             isAskedAgain = false
             isReading = true
@@ -382,7 +405,89 @@ final class ProcessInspectorModel: ObservableObject {
     }
 
     /// #3094: the status bar has the same numbers as the header, from the same reading. Covered or hidden it asks for none.
-    private var statusReads: ProcessReads { isCovered || !frame.settings.showsStatusBar ? [] : [.cpuTotal, .memoryTotal] }
+    private var statusReads: ProcessReads { isCovered || !frame.settings.showsStatusBar ? [] : frame.settings.fields.reduce(into: []) { $0.formUnion($1.reads) } }
+    private var showsDisk: Bool { !frame.settings.fields.isDisjoint(with: [.diskRead, .diskWritten]) }
+
+    /// #3124: another choice of fields. What the last reading did not take is read now; paused it is a dash until the next one.
+    func fieldsChanged() {
+        guard !isStopped, hasRead else { return }
+        if !isCovered { frame.numbers.take(totals, disk: showsDisk) }
+        tellList()
+        if !refresh.isPaused, !lastStatusReads.isSuperset(of: statusReads) { refreshNow() }
+    }
+
+    /// What the status bar says of the list itself.
+    func tellList() {
+        guard !isStopped, hasRead else { return }
+        let fields = frame.settings.fields, chosen = Set(actions.selected)
+        var new = ProcessListNumbers()
+        if !found.hidden.isEmpty {
+            new.hidden = found.hidden.subtracting(rows.lazy.map(\.id)).subtracting(marks.ended.keys).count
+            new.rules = frame.settings.hides
+        }
+        if fields.contains(.visible) { new.visible = rows.lazy.filter { !self.isEnded($0.id) }.count }
+        if fields.contains(.topCPU) { new.topCPU = lastLeaders?.cpu }
+        if fields.contains(.topDisk) { new.topDisk = lastLeaders?.disk }
+        if fields.contains(.selectedMemory), !chosen.isEmpty {
+            var once = Set<ProcessIdentity>()
+            for row in last where chosen.contains(row.id) && once.insert(row.id).inserted {
+                if let memory = row.numbers?.memory { new.selectedMemory = (new.selectedMemory ?? 0) + Double(memory) } else { new.untold += 1 }
+            }
+        }
+        frame.numbers.take(new)
+    }
+
+    // MARK: the rules of the View menu, and new programs (#3124)
+
+    /// The rows stay as they are until the reader has looked at them, as with a text. The branches and the choice stay too.
+    func hidesChanged() {
+        guard !isStopped else { return }
+        matching?.cancel()
+        guard hasRead else { return }                       // the first reading does it
+        if query.isNeeded { return match() }
+        found = RowsFound()
+        reorder()
+    }
+
+    func turnOffRules() {
+        guard !isAsking else { return }
+        frame.change { $0.hides = [] }
+        hidesChanged()
+    }
+
+    func setAllOpen(_ open: Bool) {
+        guard !isStopped else { return }
+        tree.setAllOpen(open, in: last + marks.endedRows, inSearch: isSearching)
+        reorder()
+    }
+
+    /// A row that a rule hides is not selected any more, also while no table is there to say so.
+    private func dropRuledOut() {
+        guard actions.selected.contains(where: found.hidden.contains) else { return }
+        let there = Set(rows.lazy.map(\.id))
+        actions.select(actions.selected.filter { there.contains($0) || !found.hidden.contains($0) })
+    }
+
+    static let calm = Duration.seconds(2)
+    func touch() { touched = now() }
+    /// The person does nothing now that a list moving by itself would disturb.
+    var isCalm: Bool { !isAsking && !frame.isPressed() && (touched.map { $0.duration(to: now()) >= Self.calm } ?? true) }
+
+    /// Those that have started since the last reading. After a gap none: nobody knows when they came. One that the kernel only
+    /// left out of the last list is older than the newest there.
+    private func newcomers(in rows: [ProcessRow]) -> Set<ProcessIdentity> {
+        func start(_ id: ProcessIdentity) -> (Int, Int32) { (id.startSeconds, id.startMicroseconds) }
+        guard frame.settings.scrollsToNew, hasRead, !isGap, let newest = last.lazy.map({ start($0.id) }).max(by: <) else { return [] }
+        let before = Set(last.lazy.map(\.id))
+        return Set(rows.lazy.map(\.id).filter { !before.contains($0) && start($0) >= newest })
+    }
+
+    /// Of several the last one that has a row. One that is hidden moves nothing.
+    private func goToNewest(of came: Set<ProcessIdentity>) {
+        guard !came.isEmpty else { return }
+        let seen = rows.lazy.filter { came.contains($0.id) && $0.fits }.map(\.id)
+        if let newest = seen.max(by: { ($0.startSeconds, $0.startMicroseconds, $0.pid) < ($1.startSeconds, $1.startMicroseconds, $1.pid) }) { onNew?(newest) }
+    }
 
     // MARK: row colours (#3091)
 
@@ -541,6 +646,7 @@ final class ProcessInspectorModel: ObservableObject {
 
     private func change(to new: RowSearch) {
         guard new != search, !isStopped else { return }
+        touch()
         let wasOn = search.isOn
         search = new
         matching?.cancel()
@@ -548,7 +654,8 @@ final class ProcessInspectorModel: ObservableObject {
         tree.searchChanged()
         guard new.isOn else {
             guard wasOn else { return }
-            found = RowsFound()
+            found = RowsFound(hidden: found.hidden)
+            if hasRead, query.isNeeded { match() }          // a rule whose answer was on its way
             reorder()
             return
         }
@@ -565,7 +672,7 @@ final class ProcessInspectorModel: ObservableObject {
     /// The rows stay as they are until the reader has the answer: matching never holds the main thread.
     private func match() {
         matching?.cancel()
-        let reader = reader, search = search, rows = last + marks.endedRows
+        let reader = reader, search = query, rows = last + marks.endedRows
         matching = Task { [weak self] in
             guard let found = await reader.find(search, in: rows), !Task.isCancelled else { return }
             self?.found = found
@@ -573,7 +680,7 @@ final class ProcessInspectorModel: ObservableObject {
         }
     }
 
-    private func reorder() { show(tree.rows(of: last + marks.endedRows, fitting: found.fitting)) }
+    private func reorder() { show(tree.rows(of: last + marks.endedRows, fitting: found.fitting, hidden: found.hidden)) }
 
     private func show(_ new: [FlatRow]) {
         rows = new
@@ -583,9 +690,14 @@ final class ProcessInspectorModel: ObservableObject {
             now = RowSearchStatus(isOn: true, shown: new.lazy.filter { $0.fits && !self.isEnded($0.id) }.count, total: total,
                                   isEmpty: new.isEmpty && total > 0, problem: found.problem)
         }
+        if new.isEmpty, !last.isEmpty, !found.hidden.isEmpty, found.fitting?.isEmpty != true {
+            (now.isEmpty, now.isRuled, now.total) = (true, true, Set(last.lazy.map(\.id)).count)
+        }
         if status != now { status = now }
         actions.take(last, new)
         onChange?()
+        dropRuledOut()
+        tellList()
         actions.fillCard()
     }
 }

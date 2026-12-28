@@ -10,13 +10,15 @@ enum ProcessCommand: Hashable {
     case systemInfo(String?)
     /// #3133: this small graph in the toolbar.
     case graph(String)
+    /// #3124
+    case hide(ProcessHideRule), collapse, expand, scrollToNew, field(ProcessStatusField)
     /// #3148: an option of the tab Services, by its name.
     case services(ServiceOption)
 
-    /// #3148: these are about the programs, columns, colours and search of the tab Processes.
+    /// #3148: these are about the programs, columns, colours, rules and search of the tab Processes.
     private var isOfProcesses: Bool {
         switch self {
-        case .columns, .colours, .mode, .end, .forceEnd, .details: true
+        case .columns, .colours, .mode, .hide, .collapse, .expand, .scrollToNew, .end, .forceEnd, .details: true
         default: false
         }
     }
@@ -74,6 +76,14 @@ enum ProcessCommand: Hashable {
         case .services(let option):
             let one = ServiceOption.all.first { $0.id == option.rawValue }
             return Look(title: one?.title ?? "", tip: one?.hint ?? "", isOn: model.frame.services.list.isOn(option.rawValue))
+        case .hide(let rule): return Look(title: rule.title, tip: rule.tip, isOn: frame.hides.contains(rule))
+        case .collapse, .expand:
+            let title = self == .collapse ? "Collapse All" : "Expand All", isTree = model.tree.sort == nil
+            let tip = self == .collapse ? "Close every branch of the tree" : "Open every branch of the tree"
+            return Look(title: title, tip: isTree ? tip : "\(title): the list is sorted by a column. Click its title until the arrow is gone", isEnabled: isTree)
+        case .scrollToNew:
+            return Look(title: "Scroll to New Processes", tip: "Show the row of a program that has just started, while you do nothing in the list", isOn: frame.scrollsToNew)
+        case .field(let field): return Look(title: field.title, tip: field.tip, isOn: frame.fields.contains(field))
         case .statusBar: return Look(title: "Show Status Bar", tip: "The Mac's own numbers at the bottom", isOn: frame.showsStatusBar)
         case .onTop: return Look(title: "Keep on Top", tip: "Keep this window above the windows of other apps", isOn: frame.isOnTop)
         case .end: return ending("End", "ask the selected programs to quit (\u{2318}\u{232B})", "xmark.circle")
@@ -106,6 +116,16 @@ enum ProcessCommand: Hashable {
             model.focusTable?(false)            // the search field moves to another row, and would drop the keys
             frame.change { $0.showsToolbar.toggle() }
         case .graph(let name): frame.change { $0.graphsOff.formSymmetricDifference([name]) }
+        case .hide(let rule):
+            frame.change { $0.hides.formSymmetricDifference([rule]) }
+            model.hidesChanged()
+            model.announce("\(rule.title), \(frame.settings.hides.contains(rule) ? "on" : "off")")
+        case .collapse: model.setAllOpen(false)
+        case .expand: model.setAllOpen(true)
+        case .scrollToNew: frame.change { $0.scrollsToNew.toggle() }
+        case .field(let field):
+            frame.change { $0.fields.formSymmetricDifference([field]) }
+            model.fieldsChanged()
         case .statusBar: frame.change { $0.showsStatusBar.toggle() }
         case .onTop: frame.change { $0.isOnTop.toggle() }
         case .end: actions.ask(force: false, actions.selected)
@@ -139,13 +159,18 @@ struct ProcessMenu {
     /// #3133: also the right-click menu of the toolbar.
     static let graphs = ProcessToolGraph.names.map { Entry.command(.graph($0)) }
 
+    /// #3124: of the list; and the right-click menu of the status bar.
+    static let list = ProcessHideRule.allCases.map { Entry.command(.hide($0)) } + [.command(.collapse), .command(.expand), .command(.scrollToNew)]
+    static let fields = ProcessStatusField.allCases.map { Entry.command(.field($0)) }
+
     static let all = [
         ProcessMenu(name: "System", entries: [.command(.settings), .line, .command(.close)]),
         ProcessMenu(name: "View", entries: [
             .command(.systemInfo(nil)), .line,
             .command(.columns), .command(.colours), .below("Search Options", RowSearch.Mode.allCases.map { .command(.mode($0)) }), .line,
+        ] + list + [.line,
             .command(.refresh), .below("Refresh Interval", ProcessInterval.allCases.map { .command(.every($0)) }), .command(.automatic), .line,
-            .command(.toolbar), .below("Toolbar Graphs", graphs), .command(.statusBar), .command(.onTop),
+            .command(.toolbar), .below("Toolbar Graphs", graphs), .command(.statusBar), .below("Status Bar Fields", fields), .command(.onTop),
         ]),
     ]
 

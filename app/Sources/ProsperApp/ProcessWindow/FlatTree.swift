@@ -22,6 +22,8 @@ struct FlatRow: Equatable, Sendable {
     let isOpen: Bool
     /// false: a parent that a search shows only because a process below it fits.
     var fits = true
+    /// #3124: a parent that a rule of the View menu hides, shown only because of a program below it.
+    var isRuled = false
 
     var id: ProcessIdentity { row.id }
 }
@@ -43,23 +45,35 @@ struct FlatTree: Equatable, Sendable {
         }
     }
 
+    /// #3124: every branch at once. launchd and the kernel stay open: nearly everything stands below them, and the list would be one row.
+    mutating func setAllOpen(_ open: Bool, in reading: [ProcessRow], inSearch: Bool = false) {
+        var all = Set<ProcessIdentity>(), once = Set<ProcessIdentity>(minimumCapacity: reading.count)
+        if !open {
+            let tree = ProcessTable.treeOrder(reading.filter { once.insert($0.id).inserted })
+            for (item, next) in zip(tree, tree.dropFirst()) where next.depth > item.depth && item.row.id.pid > 1 { all.insert(item.row.id) }
+        }
+        if inSearch { closedInSearch = all } else { closed = all }
+    }
+
     /// Another text, other modes, or no search any more.
     mutating func searchChanged() { closedInSearch = [] }
 
     /// Also forgets the closed branches of processes that are not in this reading. `fitting`: the processes a search
-    /// found, nil without one. In the tree the rows above them are shown too; sorted by a column they are not.
-    mutating func rows(of reading: [ProcessRow], fitting: Set<ProcessIdentity>? = nil) -> [FlatRow] {
+    /// found, nil without one. In the tree the rows above them are shown too; sorted by a column they are not. #3124: so it is
+    /// with `hidden`, what the rules of the View menu hide; they open no branch that the person closed.
+    mutating func rows(of reading: [ProcessRow], fitting: Set<ProcessIdentity>? = nil, hidden: Set<ProcessIdentity> = []) -> [FlatRow] {
         // A process that ends while the kernel lists them can be listed twice; a row's identity must be unique.
         var ids = Set<ProcessIdentity>(minimumCapacity: reading.count)
         let rows = reading.filter { ids.insert($0.id).inserted }
         closed.formIntersection(ids)
         closedInSearch.formIntersection(ids)
+        let allowed = hidden.isEmpty ? fitting : (fitting ?? ids).subtracting(hidden)
         if let sort {
-            let hits = fitting.map { fitting in rows.filter { fitting.contains($0.id) } } ?? rows
+            let hits = allowed.map { allowed in rows.filter { allowed.contains($0.id) } } ?? rows
             return sort.column.spec.sorted(hits, sort.ascending).map { FlatRow(row: $0, depth: 0, hasChildren: false, isOpen: false) }
         }
         var tree = ProcessTable.treeOrder(rows.sorted(by: Self.older))
-        if let fitting { tree = Self.withParents(tree, fitting) }
+        if let allowed { tree = Self.withParents(tree, allowed) }
         let closed = fitting == nil ? closed : closedInSearch
         var result: [FlatRow] = []
         result.reserveCapacity(tree.count)
@@ -70,7 +84,7 @@ struct FlatTree: Equatable, Sendable {
             let isOpen = hasChildren && !closed.contains(item.row.id)
             closedDepth = hasChildren && !isOpen ? item.depth : .max
             result.append(FlatRow(row: item.row, depth: item.depth, hasChildren: hasChildren, isOpen: isOpen,
-                                  fits: fitting?.contains(item.row.id) ?? true))
+                                  fits: allowed?.contains(item.row.id) ?? true, isRuled: hidden.contains(item.row.id)))
         }
         return result
     }

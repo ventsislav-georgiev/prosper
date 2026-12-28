@@ -248,6 +248,9 @@ enum Preferences {
         static let processInspectorOnTop = "processInspectorOnTop"
         static let processInspectorTab = "processInspectorTab"
         static let processInspectorGraphsOff = "processInspectorGraphsOff"
+        static let processInspectorHides = "processInspectorHides"
+        static let processInspectorScrollsToNew = "processInspectorScrollsToNew"
+        static let processInspectorStatusFields = "processInspectorStatusFields"
         static let processInspectorColoursOff = "processInspectorColoursOff"
         static let processInspectorSystemPage = "processInspectorSystemPage"
         static let processInspectorSystemCores = "processInspectorSystemCores"
@@ -1981,7 +1984,10 @@ enum Preferences {
                                   showsStatusBar: defaults.object(forKey: Keys.processInspectorStatusBar) as? Bool ?? true,
                                   isOnTop: defaults.object(forKey: Keys.processInspectorOnTop) as? Bool ?? false,
                                   tab: defaults.object(forKey: Keys.processInspectorTab) as? String ?? "",
-                                  graphsOff: ProcessToolGraph.off(stored: defaults.object(forKey: Keys.processInspectorGraphsOff)))
+                                  graphsOff: ProcessToolGraph.off(stored: defaults.object(forKey: Keys.processInspectorGraphsOff)),
+                                  hides: ProcessHideRule.on(stored: defaults.object(forKey: Keys.processInspectorHides)),
+                                  scrollsToNew: defaults.object(forKey: Keys.processInspectorScrollsToNew) as? Bool ?? false,
+                                  fields: ProcessStatusField.on(stored: defaults.object(forKey: Keys.processInspectorStatusFields)))
         }
         set {
             defaults.set(newValue.showsToolbar, forKey: Keys.processInspectorToolbar)
@@ -1989,6 +1995,9 @@ enum Preferences {
             defaults.set(newValue.isOnTop, forKey: Keys.processInspectorOnTop)
             defaults.set(newValue.tab, forKey: Keys.processInspectorTab)
             defaults.set(newValue.graphsOff.sorted(), forKey: Keys.processInspectorGraphsOff)
+            defaults.set(newValue.hides.map(\.rawValue).sorted(), forKey: Keys.processInspectorHides)
+            defaults.set(newValue.scrollsToNew, forKey: Keys.processInspectorScrollsToNew)
+            defaults.set(newValue.fields.map(\.rawValue).sorted(), forKey: Keys.processInspectorStatusFields)
         }
     }
 

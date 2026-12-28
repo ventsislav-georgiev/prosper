@@ -101,19 +101,20 @@ struct ProcessSearchStatus: View {
     }
 }
 
-/// #3023: in place of the rows when no process fits.
+/// #3023: in place of the rows when no process fits or, #3124, when the rules of the View menu hide all of them.
 struct ProcessSearchEmpty: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var model: ProcessInspectorModel
 
     var body: some View {
         if model.status.isEmpty {
+            let words = Self.words(model.status, model.frame.settings.hides)
             VStack(spacing: sz(8)) {
-                Text("No process fits this search").font(Neon.font(13, weight: .semibold)).foregroundStyle(Neon.textPrimary)
-                Text("All \(model.status.total) are hidden. Press Escape in the search field to see them again.")
+                Text(words.title).font(Neon.font(13, weight: .semibold)).foregroundStyle(Neon.textPrimary)
+                Text(words.text)
                     .font(Neon.font(12)).foregroundStyle(Neon.textSecondary).multilineTextAlignment(.center)
-                Button { model.type("") } label: {
-                    Text("Show All Processes").font(Neon.font(12, weight: .semibold)).foregroundStyle(Neon.textPrimary)
+                Button { if model.status.isRuled { model.turnOffRules() } else { model.type("") } } label: {
+                    Text(words.button).font(Neon.font(12, weight: .semibold)).foregroundStyle(Neon.textPrimary)
                         .padding(.horizontal, sz(12)).padding(.vertical, sz(5))
                         .background(RoundedRectangle(cornerRadius: sz(7)).fill(Neon.cardHi))
                         .overlay(RoundedRectangle(cornerRadius: sz(7)).stroke(Neon.stroke, lineWidth: 1))
@@ -122,5 +123,14 @@ struct ProcessSearchEmpty: View {
             }
             .padding(sz(20))
         }
+    }
+
+    static func words(_ status: RowSearchStatus, _ rules: Set<ProcessHideRule>) -> (title: String, text: String, button: String) {
+        guard status.isRuled else {
+            return ("No process fits this search", "All \(status.total) are hidden. Press Escape in the search field to see them again.",
+                    rules.isEmpty ? "Show All Processes" : "Clear Search")
+        }
+        return (status.isOn ? "All that fit this search are hidden" : "All processes are hidden",
+                "The View menu has these on: \(ProcessHideRule.names(rules)).", "Turn Them Off")
     }
 }

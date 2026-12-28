@@ -93,6 +93,9 @@ public struct ProcessReads: OptionSet, Sendable, Hashable {
 
     /// #3116: one walk over the clients of the GPU, by ProcessGPUBook; `ProcessTable.read` does not look at it.
     public static let gpu = ProcessReads(rawValue: 16_384)
+
+    /// #3124: how many threads the whole Mac has: one call, by ProcessTotalsBook.
+    public static let threadTotal = ProcessReads(rawValue: 32_768)
 }
 
 /// What came of a call that is made only when asked for.

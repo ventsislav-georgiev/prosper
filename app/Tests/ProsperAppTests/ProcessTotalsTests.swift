@@ -32,7 +32,9 @@ final class FakeTotals: @unchecked Sendable {
     var asked: [Int] { locked { _asked } }
     /// The disk reader waits here when there is one.
     var gate: DispatchSemaphore? { get { locked { _gate } } set { lock.withLock { _gate = newValue } } }
-    private var _gate: DispatchSemaphore?
+    private var _gate: DispatchSemaphore?, _threadsAsked = 0
+    /// #3124
+    var threadsAsked: Int { locked { _threadsAsked } }
 
     private func ask(_ place: Int) throws {
         let fails = lock.withLock { _asked[place] += 1; return _fails }
@@ -48,7 +50,7 @@ final class FakeTotals: @unchecked Sendable {
                 let load = isFirst ? 0 : self.load
                 return CPUSample(total: load, performance: 0, efficiency: 0, system: 0, user: 0, idle: 1 - load, perCore: [], isLoadKnown: !isFirst)
             }
-        }, memory: {
+        }, threads: { self.lock.withLock { self._threadsAsked += 1 }; return 4_872 }, memory: {
             return {
                 try self.ask(1)
                 return MemorySample(total: 16 << 30, used: self.used, app: 0, wired: 0, compressed: 0, free: (16 << 30) - self.used, pressure: 0, swapUsed: 0)
@@ -90,7 +92,7 @@ final class ProcessTotalsTests: XCTestCase {
         func texts(_ totals: ProcessTotals) -> [ProcessColumn: String] {
             Dictionary(uniqueKeysWithValues: ProcessColumn.allCases.compactMap { c in c.spec.total.map { (c, $0(totals) ?? "none") } })
         }
-        XCTAssertEqual(texts(all), [.cpu: StatsFormat.percent(0.5 * ProcessFormat.cores), .cpuOfMac: "50.0%", .gpu: "none", .memory: "8.0 GB",
+        XCTAssertEqual(texts(all), [.cpu: StatsFormat.percent(0.5 * ProcessFormat.cores), .cpuOfMac: "50.00%", .gpu: "none", .memory: "8.0 GB",
                                     .disk: "3.0 MB/s", .diskRead: "2.0 MB/s", .diskWrite: "1.0 MB/s"])
         XCTAssertEqual(texts(ProcessTotals(diskRead: 5)), [.cpu: "none", .cpuOfMac: "none", .gpu: "none", .memory: "none", .disk: "none", .diskRead: "5 B/s", .diskWrite: "none"])
         XCTAssertEqual(Set(texts(ProcessTotals(cpu: .nan, memory: .infinity, diskRead: .nan, diskWritten: .nan)).values), ["none"])
@@ -281,26 +283,26 @@ final class ProcessTotalsHeaderTests: XCTestCase {
         addTeardownBlock { @MainActor in s.end() }
         return s
     }
-    private let dash = "\u{2013}", half = StatsFormat.percent(0.5 * ProcessFormat.cores)
+    private let dash = "\u{2013}", half = "50.00%"
 
     func testTheNumberStandsUnderTheTitleAndIsSaid() async {
         let s = await stage()
-        XCTAssertEqual([s.total(.cpu), s.total(.memory), s.total(.disk)], [dash, "8.0 GB", dash])
-        XCTAssertEqual(s.said(.cpu), "CPU, all programs together not known, not sorted")
+        XCTAssertEqual([s.total(.cpuOfMac), s.total(.memory), s.total(.disk)], [dash, "8.0 GB", dash])
+        XCTAssertEqual(s.said(.cpuOfMac), "CPU, all programs together not known, not sorted")
         XCTAssertTrue(s.total(.pid) == nil && s.total(.name) == nil)
         await s.next()
-        XCTAssertEqual([s.total(.cpu), s.total(.memory), s.total(.disk)], [half, "8.0 GB", "3.0 MB/s"])
-        XCTAssertEqual(s.said(.cpu), "CPU, all programs together \(half), not sorted")
-        XCTAssertEqual(s.column(.cpu)?.headerToolTip, "CPU, all programs together \(half)")
-        s.model.click(.cpu)
-        XCTAssertEqual(s.column(.cpu)?.headerCell.stringValue, "CPU \u{2193}", "the title keeps its arrow")
-        XCTAssertEqual(s.said(.cpu), "CPU, all programs together \(half), sorted descending")
+        XCTAssertEqual([s.total(.cpuOfMac), s.total(.memory), s.total(.disk)], [half, "8.0 GB", "3.0 MB/s"])
+        XCTAssertEqual(s.said(.cpuOfMac), "CPU, all programs together \(half), not sorted")
+        XCTAssertEqual(s.column(.cpuOfMac)?.headerToolTip, "CPU, all programs together \(half)\n100% is all cores of this Mac.")
+        s.model.click(.cpuOfMac)
+        XCTAssertEqual(s.column(.cpuOfMac)?.headerCell.stringValue, "CPU \u{2193}", "the title keeps its arrow")
+        XCTAssertEqual(s.said(.cpuOfMac), "CPU, all programs together \(half), sorted descending")
         XCTAssertEqual(s.said(.pid), "PID, not sorted")
-        let copy = s.column(.cpu)?.headerCell.copy() as? NSCell
+        let copy = s.column(.cpuOfMac)?.headerCell.copy() as? NSCell
         XCTAssertEqual(copy?.representedObject as? String, half, "AppKit draws a copy while a header is dragged")
         s.model.type("p299")
         await eventually("searched") { s.model.rows.count == 1 }
-        XCTAssertEqual(s.total(.cpu), half, "a search does not change it")
+        XCTAssertEqual(s.total(.cpuOfMac), half, "a search does not change it")
         XCTAssertEqual(s.total(.memory), "8.0 GB")
     }
 
@@ -328,17 +330,17 @@ final class ProcessTotalsHeaderTests: XCTestCase {
     func testHiddenAndShownAgainItStartsWithADash() async {
         let s = await stage()
         await s.next()
-        s.model.setShown(.cpu, false)
+        s.model.setShown(.cpuOfMac, false)
         await s.next()
         XCTAssertEqual(s.feed.askedTotals.last, [.memoryTotal, .diskTotal])
         let reads = s.feed.reads
         s.mac.pass()
-        s.model.setShown(.cpu, true)
-        XCTAssertEqual(s.total(.cpu), dash)
+        s.model.setShown(.cpuOfMac, true)
+        XCTAssertEqual(s.total(.cpuOfMac), dash)
         await eventually("read at once") { s.feed.reads == reads + 1 && s.feed.waits.count == reads + 1 }
-        XCTAssertEqual(s.total(.cpu), dash, "no rate over the hidden time")
+        XCTAssertEqual(s.total(.cpuOfMac), dash, "no rate over the hidden time")
         await s.next()
-        XCTAssertEqual(s.total(.cpu), half)
+        XCTAssertEqual(s.total(.cpuOfMac), half)
     }
 
     func testPausedTheNumbersStayAndNothingIsRead() async {
@@ -347,12 +349,12 @@ final class ProcessTotalsHeaderTests: XCTestCase {
         let asked = s.mac.asked
         s.model.togglePause()
         s.mac.load = 1
-        s.model.setShown(.cpuOfMac, true)
+        s.model.setShown(.cpu, true)
         s.model.setShown(.threads, true)
         try? await Task.sleep(for: .milliseconds(60))
         XCTAssertEqual(s.mac.asked, asked)
-        XCTAssertEqual(s.total(.cpu), half)
-        XCTAssertEqual(s.total(.cpuOfMac), "50.0%", "of the same reading")
+        XCTAssertEqual(s.total(.cpuOfMac), half)
+        XCTAssertEqual(s.total(.cpu), StatsFormat.percent(0.5 * ProcessFormat.cores), "of the same reading")
     }
 
     func testTheHeaderIsDrawnAgainOnlyForAnotherNumber() async {
@@ -372,7 +374,7 @@ final class ProcessTotalsHeaderTests: XCTestCase {
         await s.next()
         s.table.moveColumn(2, toColumn: 5)
         XCTAssertEqual(s.model.columns.last, .cpu)
-        XCTAssertEqual(s.table.tableColumns.map { $0.headerCell.representedObject as? String }, [nil, nil, "8.0 GB", "3.0 MB/s", nil, half])
+        XCTAssertEqual(s.table.tableColumns.map { $0.headerCell.representedObject as? String }, [nil, nil, "8.0 GB", "3.0 MB/s", nil, StatsFormat.percent(0.5 * ProcessFormat.cores)])
         s.mac.load = 0.25
         await s.next()
         XCTAssertEqual(s.total(.cpu), StatsFormat.percent(0.25 * ProcessFormat.cores))
@@ -383,7 +385,7 @@ final class ProcessTotalsHeaderTests: XCTestCase {
         s.mac.fails = true
         await s.next([fakeProcess(7)])
         XCTAssertEqual(s.controller.shown.map(\.id.pid), [7])
-        XCTAssertEqual([s.total(.cpu), s.total(.memory), s.total(.disk)], [dash, dash, dash])
+        XCTAssertEqual([s.total(.cpuOfMac), s.total(.memory), s.total(.disk)], [dash, dash, dash])
     }
 
     func testAColumnThatComesDuringAReadingIsReadAfterItAndAClosedWindowDropsIt() async {

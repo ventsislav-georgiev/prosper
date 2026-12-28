@@ -225,8 +225,8 @@ final class ProcessTableColumnsTests: XCTestCase {
         let cores = Double(ProcessInfo.processInfo.processorCount)
         let texts: [ProcessColumn: String] = [
             .name: "tool", .pid: "7", .parentPID: "3", .children: "2",
-            .cpu: "150%", .cpuOfMac: String(format: "%.1f%%", 150 / cores), .cpuAverage: "4.1%", .cpuSystem: "50.0%", .cpuProgram: "100.0%",
-            .cpuTime: "1:02:05", .cpuHistory: String(format: "%.1f%%", 150 / cores), .memoryHistory: "50 MB", .diskHistory: "2.0 MB/s",
+            .cpu: "150%", .cpuOfMac: String(format: "%.2f%%", 150 / cores), .cpuAverage: "4.1%", .cpuSystem: "50.0%", .cpuProgram: "100.0%",
+            .cpuTime: "1:02:05", .cpuHistory: String(format: "%.2f%%", 150 / cores), .memoryHistory: "50 MB", .diskHistory: "2.0 MB/s",
             .gpu: "12.35%", .gpuTime: "1:15.50", .gpuHistory: "12.35%",
             .memory: "50 MB", .peakMemory: "80 MB", .memoryChange: "\u{2212}5 MB", .residentMemory: "60 MB", .virtualSize: "4.0 GB",
             .disk: "2.0 MB/s", .diskRead: "2.0 MB/s", .diskWrite: "3 KB/s", .diskReadTotal: "3 MB", .diskWrittenTotal: "2.0 GB",
@@ -265,7 +265,7 @@ final class ProcessTableColumnsTests: XCTestCase {
         }
         XCTAssertEqual(Set(ProcessColumn.allCases.map(\.spec.name)).count, ProcessColumn.allCases.count)
         XCTAssertEqual(Set(ProcessColumn.allCases.map(\.spec.title)).count, ProcessColumn.allCases.count)
-        XCTAssertEqual(ProcessColumn.usual, [.name, .pid, .cpu, .cpuHistory, .gpu, .memory, .disk, .user])
+        XCTAssertEqual(ProcessColumn.usual, [.name, .pid, .cpuOfMac, .cpuHistory, .gpu, .memory, .disk, .user])
         XCTAssertEqual(ProcessColumn.usual.map(\.spec.title), ["Name", "PID", "CPU", "CPU History", "GPU", "Memory", "Disk", "User"])
         XCTAssertEqual(ProcessColumn.usual.map(\.spec.width), [300, 70, 70, 100, 70, 90, 100, 130])
     }
@@ -297,7 +297,7 @@ final class ProcessTableColumnsTests: XCTestCase {
         XCTAssertEqual(ProcessColumn.reads([.name, .threads, .faults], sort: nil), .task)
         XCTAssertEqual(ProcessColumn.reads([.name, .children], sort: ProcessSort(column: .openFiles, ascending: true)), [.children, .files])
         let calls = ProcessColumn.allCases.filter { !$0.spec.reads.isEmpty }
-        XCTAssertEqual(calls, [.children, .cpu, .cpuHistory, .cpuOfMac, .cpuAverage, .cpuTime, .gpu, .gpuTime, .gpuHistory, .memory, .memoryHistory, .virtualSize, .disk, .diskHistory, .diskRead, .diskWrite, .diskReadTotal, .diskWrittenTotal,
+        XCTAssertEqual(calls, [.children, .cpuOfMac, .cpuHistory, .cpu, .cpuAverage, .cpuTime, .gpu, .gpuTime, .gpuHistory, .memory, .memoryHistory, .virtualSize, .disk, .diskHistory, .diskRead, .diskWrite, .diskReadTotal, .diskWrittenTotal,
                                .state, .threads, .switches, .faults, .openFiles, .power, .energy, .appCPU, .appMemory, .appPower,
                                .signer, .team, .sandboxed, .hardened, .appName, .version, .bundleID, .responsible])
     }
@@ -439,7 +439,7 @@ final class ProcessTableColumnChoiceTests: XCTestCase {
         XCTAssertEqual(column?.headerCell.stringValue, "Parent")
         XCTAssertEqual(column?.headerCell.accessibilityLabel(), "Parent PID, not sorted")
         XCTAssertEqual(column?.width ?? 0, sz(70), accuracy: 0.5)
-        XCTAssertEqual(table.tableColumn(withIdentifier: .init("cpu"))?.headerToolTip, "CPU, all programs together not known")
+        XCTAssertEqual(table.tableColumn(withIdentifier: .init("cpu"))?.headerToolTip, "CPU per Core, all programs together not known\n100% is one core. A program that keeps several busy has more.")
         XCTAssertTrue(table.tableColumn(withIdentifier: .init("user"))?.headerToolTip == nil)
 
         model.setShown(.cpu, false)
@@ -533,7 +533,7 @@ final class ProcessTableColumnChoiceTests: XCTestCase {
         XCTAssertEqual(clip.bounds.minY, top, accuracy: 0.5)
         XCTAssertEqual(table.tableColumns.map(\.width).sorted(), widths)
         XCTAssertEqual(model.tree.sort?.column, .cpu)
-        XCTAssertEqual(table.tableColumns.last?.headerCell.accessibilityLabel(), "CPU, all programs together not known, sorted descending")
+        XCTAssertEqual(table.tableColumns.last?.headerCell.accessibilityLabel(), "CPU per Core, all programs together not known, sorted descending")
         feed.rows = (1...300).map { fakeProcess($0, cpu: Double($0), memory: 9 << 20) }
         XCTAssertEqual(feed.reads, 1, "a move reads nothing")
         feed.go()
@@ -550,12 +550,12 @@ final class ProcessTableColumnChoiceTests: XCTestCase {
         XCTAssertEqual([may(2, -1), may(2, 1), may(1, 5)], [true, true, true])
         table.moveColumn(2, toColumn: 0)
         XCTAssertEqual(ids(controller), ProcessColumn.usual.map(\.rawValue), "put back")
-        for (column, place) in [(ProcessColumn.name, 2), (.cpu, 0), (.cpu, -1), (.cpu, 8), (.cpu, 2), (.threads, 1)] {
+        for (column, place) in [(ProcessColumn.name, 2), (.cpuOfMac, 0), (.cpuOfMac, -1), (.cpuOfMac, 8), (.cpuOfMac, 2), (.threads, 1)] {
             XCTAssertFalse(model.move(column, to: place), "\(column) \(place)")
         }
         XCTAssertEqual(kept, [])
         model.stop()
-        XCTAssertFalse(model.move(.cpu, to: 1))
+        XCTAssertFalse(model.move(.cpuOfMac, to: 1))
         XCTAssertEqual(kept, [], "a closed window keeps nothing")
     }
 
@@ -591,7 +591,7 @@ final class ProcessTableColumnChoiceTests: XCTestCase {
         feed.held = true
         feed.go()
         await eventually("reading") { feed.running == 1 }
-        model.click(.cpu)
+        model.click(.cpuOfMac)
         choose("All")
         window.contentView?.layoutSubtreeIfNeeded()
         XCTAssertEqual(ids(controller), ["name"] + many.map(\.rawValue), "in the set's order")

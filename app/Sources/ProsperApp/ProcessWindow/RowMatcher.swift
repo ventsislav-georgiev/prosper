@@ -10,6 +10,8 @@ struct RowSearch: Equatable, Sendable {
 
     var text = ""
     private(set) var modes: Set<Mode> = []
+    /// #3124: the rules of the View menu. They hold with and without a text, and `isOn` does not know them.
+    var hides: Set<ProcessHideRule> = []
 
     /// Regular Expression and Fuzzy Match are two ways to read the text: one turns the other off.
     mutating func toggle(_ mode: Mode) {
@@ -21,6 +23,8 @@ struct RowSearch: Equatable, Sendable {
 
     /// Only blanks are no search.
     var isOn: Bool { !text.allSatisfy(\.isWhitespace) }
+    /// Something can be hidden, so somebody has to look.
+    var isNeeded: Bool { isOn || !hides.isEmpty }
 }
 
 /// Why a search hides nothing although a text is typed.
@@ -164,8 +168,10 @@ private extension Character {
 
 /// The processes that fit.
 struct RowsFound: Equatable, Sendable {
-    /// nil: nothing is hidden.
+    /// nil: the search hides nothing.
     var fitting: Set<ProcessIdentity>?
+    /// #3124: what the rules hide, whether it fits the search or not.
+    var hidden: Set<ProcessIdentity> = []
     var problem: RowSearchProblem?
 }
 
@@ -188,6 +194,12 @@ struct RowFinder: Sendable {
     private(set) var folded = 0, asked = 0
 
     mutating func find(_ search: RowSearch, in rows: [ProcessRow], limit: UInt64 = RowFinder.limit) -> RowsFound {
+        var found = fitting(search, in: rows, limit)
+        found.hidden = search.hides.hidden(in: rows)
+        return found
+    }
+
+    private mutating func fitting(_ search: RowSearch, in rows: [ProcessRow], _ limit: UInt64) -> RowsFound {
         if search != matcher.search {
             let next = RowMatcher(search)
             if next.form != matcher.form { known = [:] }

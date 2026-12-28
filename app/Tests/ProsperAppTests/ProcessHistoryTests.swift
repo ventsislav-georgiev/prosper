@@ -248,7 +248,7 @@ final class ProcessStatisticsTests: XCTestCase {
         XCTAssertEqual(ids(second), [.cpu, .cpuAverage, .cpuSystem, .cpuUser], "unknown is last both ways")
         XCTAssertNil(Sort.after(second, click: .value))
         XCTAssertEqual(Sort.after(first, click: .property), Sort(column: .property, ascending: true))
-        XCTAssertEqual(ids(.init(column: .property, ascending: true)), [.cpu, .cpuAverage, .cpuSystem, .cpuUser])
+        XCTAssertEqual(ids(.init(column: .property, ascending: true)), [.cpuAverage, .cpuSystem, .cpuUser, .cpu], "by the names: CPU per Core is the last")
     }
 
     func testWhatIsKeptOfTheList() {
@@ -379,7 +379,7 @@ final class ProcessPagesTests: XCTestCase {
         XCTAssertEqual(model.live.performance.cpu.samples.count, 512, "full from the first moment")
         await settle(window)
         let graphs = views(ProcessGraphView.self, in: window.contentView)
-        XCTAssertEqual(graphs.map(\.data.title), ["CPU", "Memory", "Disk", "GPU"])
+        XCTAssertEqual(graphs.map(\.data.title), ["CPU per Core", "Memory", "Disk", "GPU"])
         XCTAssertEqual(graphs.first?.data.samples.count, 512)
         await read(r, [made(cpu: 0.7), made(8)])
         XCTAssertEqual(model.live.performance.cpu.newest, 602)
@@ -514,7 +514,7 @@ final class ProcessPagesTests: XCTestCase {
         let usual = titles()
         XCTAssertEqual(usual.filter { $0.hasPrefix("#") }, ["# CPU", "# GPU", "# Memory", "# Disk", "# Other", "# Energy"])
         XCTAssertEqual(usual.last, "# Energy", "folded as it was kept")
-        XCTAssertEqual(Array(usual.prefix(4)), ["# CPU", "CPU", "CPU (user)", "CPU (system)"])
+        XCTAssertEqual(Array(usual.prefix(4)), ["# CPU", "CPU per Core", "CPU (user)", "CPU (system)"])
         let rate = try XCTUnwrap(usual.firstIndex(of: "Switches per second"))
         XCTAssertEqual((table.view(atColumn: 1, row: rate, makeIfNecessary: true) as? ProcessStatisticCell)?.label.toolTip, ProcessColumnSpec.tooEarly)
         table.collapseItem(table.item(atRow: 0))
@@ -549,7 +549,7 @@ final class ProcessPagesTests: XCTestCase {
             XCTAssertTrue(table.performKeyEquivalent(with: copy))
             XCTAssertNotNil(Pasteboard.general.string(forType: .string), plain)
         }
-        XCTAssertEqual(Pasteboard.general.string(forType: .string), "CPU\t150.0%\t50.0%\t150.0%\t100.0%\t100.0%\t100.0%")
+        XCTAssertEqual(Pasteboard.general.string(forType: .string), "CPU per Core\t150.0%\t50.0%\t150.0%\t100.0%\t100.0%\t100.0%")
         let menu = controller.menu(row: 2, column: 3)
         XCTAssertEqual(menu.items.map(\.title), ["Copy", "Copy \"Max\"", "Copy All", "", "Sort By"])
         (menu.items.dropFirst().first as? ProcessMenuItem)?.press()

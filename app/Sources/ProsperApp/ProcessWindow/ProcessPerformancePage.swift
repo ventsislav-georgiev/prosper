@@ -27,7 +27,7 @@ final class ProcessDetailLive: ObservableObject {
 
 /// The four graphs of the Performance page.
 struct ProcessPerformance: Equatable {
-    var cpu = ProcessGraphData(title: "CPU", first: .init(name: "System", color: .cpuSystem), second: .init(name: "User", color: .cpuUser),
+    var cpu = ProcessGraphData(title: "CPU per Core", first: .init(name: "System", color: .cpuSystem), second: .init(name: "User", color: .cpuUser),
                                unit: .percent, scale: .peak(floor: 1))
     var memory = ProcessGraphData(title: "Memory", first: .init(name: "Memory", color: .memory), unit: .bytes, scale: .peak(floor: 1_048_576))
     var disk = ProcessGraphData(title: "Disk", first: .init(name: "Read", color: .read), second: .init(name: "Write", color: .write),

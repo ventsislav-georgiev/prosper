@@ -11,9 +11,12 @@ func fakeProcess(_ pid: Int32, parent: Int32 = 0, start: Int = 10, name: String?
                rates: cpu.map { ProcessRates(cpu: $0, diskRead: disk, diskWritten: 0) })
 }
 
-/// The usual columns as they were before the graph (#3092) and the GPU (#3116).
+/// #3124: how the list says a share of the whole Mac, of a program that uses so many cores.
+func ofMac(_ cpu: Double) -> String { String(format: "%.2f%%", cpu / ProcessFormat.cores * 100) }
+
+/// The usual columns as they were before the graph (#3092), the GPU (#3116) and the CPU of the whole Mac (#3124).
 extension ProcessColumn {
-    static let texts = usual.filter { $0.graph == nil && $0 != .gpu }
+    static let texts: [ProcessColumn] = [.name, .pid, .cpu, .memory, .disk, .user]
 }
 
 /// #3022: the visible rows of the Process Inspector's table: tree, branches and the three-step sort.

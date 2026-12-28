@@ -147,31 +147,21 @@ struct ProcessStatusBar: View {
         let id: String, text: String, tip: String
     }
 
-    /// In their order; without the first `less` of those that give way in a narrow window.
-    static func fields(_ numbers: ProcessStatusNumbers, selected: Int, less: Int = 0) -> [Field] {
-        let mac = numbers.mac
-        var all = [
-            Field(id: "cpu", text: "CPU usage: \(mac.cpuText)", tip: "How much of all processor cores is in use"),
-            Field(id: "used", text: "Physical memory: \(mac.usedText)", tip: "Memory in use: apps, wired and compressed"),
-            Field(id: "free", text: "Free memory: \(mac.freeText)", tip: "Memory that is not in use, or that can be given away at once"),
-            Field(id: "count", text: "Processes: \(numbers.processes.map { $0.formatted() } ?? ProcessCellContent.dash)", tip: "All processes, also those a search hides"),
-        ]
-        if selected > 0 { all.append(Field(id: "selected", text: "Selected: \(selected.formatted())", tip: "How many are selected")) }
-        let gone = ["free", "count"].prefix(less)
-        return all.filter { !gone.contains($0.id) }
-    }
-
-    /// #3148: on the tab Services: how many of them, in place of the processes; its words give way after the free memory.
-    static func fields(_ numbers: ProcessStatusNumbers, _ services: ProcessServicesLive, less: Int) -> [Field] {
-        fields(numbers, selected: 0, less: min(less, 1)).filter { $0.id != "count" } + [services.field(length: max(less - 1, 0))]
+    /// #3148: on the tab Services: how many of them, in place of what is about the list of processes; its words give way
+    /// after the free memory, then the rest.
+    static func fields(_ numbers: ProcessStatusNumbers, _ services: ProcessServicesLive, on: Set<ProcessStatusField> = ProcessStatusField.usual, less: Int) -> [Field] {
+        let mac = on.subtracting(ProcessStatusField.ofTheList), free = mac.contains(.free) ? 1 : 0
+        let gone = min(less, free) + max(less - free - 2, 0), length = min(max(less - free, 0), 2)
+        return fields(numbers, selected: 0, on: mac, less: gone) + (on.contains(.count) ? [services.field(length: length)] : [])
     }
 
     var body: some View {
         HStack(spacing: 0) {
+            let on = frame.settings.fields
             ViewThatFits(in: .horizontal) {
-                ForEach(0..<4) { less in
+                ForEach(0...(frame.isOnServices ? Self.going(on.subtracting(ProcessStatusField.ofTheList)).count + 2 : Self.going(on).count), id: \.self) { less in
                     HStack(spacing: 0) {
-                        ForEach(frame.isOnServices ? Self.fields(numbers, services, less: less) : Self.fields(numbers, selected: actions.selection.count, less: less)) { field in
+                        ForEach(frame.isOnServices ? Self.fields(numbers, services, on: on, less: less) : Self.fields(numbers, selected: actions.selection.count, on: on, less: less)) { field in
                             SystemField(field: field, model: model) { text(field.text) }
                             line
                         }
@@ -188,6 +178,9 @@ struct ProcessStatusBar: View {
         .overlay(alignment: .top) { Rectangle().fill(Neon.stroke).frame(height: 1) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Status bar")
+        .overlay {
+            ProcessRightClick { [weak model] in model.flatMap { $0.isAsking ? nil : ProcessMenu.menu(ProcessMenu.fields, in: $0) } }
+        }
     }
 
     private func text(_ text: String) -> some View {

@@ -1,0 +1,70 @@
+{
+ "entry": 3124,
+ "filter": "ProcessHideRulesTests",
+ "mutants": [
+  {
+   "name": "a-user-without-a-name-is-shown",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessHideRules.swift",
+   "old": "case .others: row.userID != ownUser",
+   "new": "case .others: row.userID != ownUser && row.user != nil",
+   "filter": "ProcessHideRulesTests/testWhoseAProgramIs",
+   "expect": "killed"
+  },
+  {
+   "name": "a-rule-hides-nothing-in-the-tree",
+   "file": "app/Sources/ProsperApp/ProcessWindow/FlatTree.swift",
+   "old": "hidden.isEmpty ? fitting : (fitting ?? ids).subtracting(hidden)",
+   "new": "hidden.isEmpty ? fitting : (fitting ?? ids)",
+   "filter": "ProcessHideRulesTests/testAHiddenParentStaysGreyAboveItsProgram",
+   "expect": "killed"
+  },
+  {
+   "name": "a-hidden-row-stays-chosen",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "        onChange?()\n        dropRuledOut()\n",
+   "new": "        onChange?()\n",
+   "filter": "ProcessHideRulesTests/testWithoutATableTheChoiceGoesToo",
+   "expect": "killed"
+  },
+  {
+   "name": "a-search-brings-back-what-a-rule-took-from-the-choice",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+   "old": "away = away.filter { !model.isRuledOut($0) }",
+   "new": "away = away.filter { _ in true }",
+   "filter": "ProcessHideRulesTests/testNothingHiddenIsChosenAndEndDoesNothing",
+   "expect": "killed"
+  },
+  {
+   "name": "after-a-pause-all-are-new",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "guard frame.settings.scrollsToNew, hasRead, !isGap, let newest",
+   "new": "guard frame.settings.scrollsToNew, hasRead, let newest",
+   "filter": "ProcessHideRulesTests/testANewProgramIsShownOnlyWhileNothingIsDone",
+   "expect": "killed"
+  },
+  {
+   "name": "the-list-jumps-under-the-fingers",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+   "old": "guard !isScrolling, !isInMenu, model.isCalm,",
+   "new": "guard !isInMenu, model.isCalm,",
+   "filter": "ProcessHideRulesTests/testANewProgramIsShownOnlyWhileNothingIsDone",
+   "expect": "killed"
+  },
+  {
+   "name": "the-header-has-other-decimals-than-the-status-bar",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessColumns.swift",
+   "old": "total: .cpuOfMac, text: F.share,",
+   "new": "total: .cpuOfMac, text: F.percent,",
+   "filter": "ProcessHideRulesTests/testTheTotalsAreOfTheWholeMac",
+   "expect": "killed"
+  },
+  {
+   "name": "a-hidden-program-that-ends-is-shown-in-red",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "finder.find(search, in: listed)",
+   "new": "finder.find(search, in: rows)",
+   "filter": "ProcessHideRulesTests/testAHiddenProgramThatEndsIsNotShownInRed",
+   "expect": "killed"
+  }
+ ]
+}

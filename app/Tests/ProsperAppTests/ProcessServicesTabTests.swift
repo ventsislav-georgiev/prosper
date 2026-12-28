@@ -280,7 +280,7 @@ final class ProcessServicesTabTests: XCTestCase {
         s.table?.selectRowIndexes([0], byExtendingSelection: false)
         for flags in [NSEvent.ModifierFlags.command, [.command, .option], []] { try s.press(51, "\u{7F}", flags) }
         try s.press(36, "\r")
-        for command in [ProcessCommand.end, .forceEnd, .details, .columns, .colours, .mode(.regex)] {
+        for command in [ProcessCommand.end, .forceEnd, .details, .columns, .colours, .mode(.regex), .hide(.macOS), .collapse, .expand, .scrollToNew] {
             let look = command.look(in: s.model)
             XCTAssertFalse(look.isEnabled, "\(command)")
             XCTAssertFalse(look.tip.isEmpty)
@@ -288,6 +288,7 @@ final class ProcessServicesTabTests: XCTestCase {
         }
         XCTAssertTrue(s.model.actions.question == nil && s.model.choice.panel == nil && opened == 0 && s.model.actions.isCardOpen)
         XCTAssertEqual(s.model.search.modes, [])
+        XCTAssertTrue(s.model.frame.settings.hides.isEmpty && !s.model.frame.settings.scrollsToNew)
         XCTAssertEqual(["End\u{2026}", "Force End\u{2026}"].map { s.button($0)?.isEnabled }, [false, false])
         XCTAssertEqual(["Refresh", "Options", "System Information", "Pause"].map { s.button($0)?.isEnabled }, [true, true, true, true])
         await s.open(.processes)
@@ -403,6 +404,19 @@ final class ProcessServicesTabTests: XCTestCase {
         s.feed.held = false
         for _ in 0..<10 { try? await Task.sleep(for: .milliseconds(5)) }
         XCTAssertTrue(live.list.rows.isEmpty && live.reader == nil && live.list.main == nil, "closed")
+    }
+
+    /// #3124: the fields the person chose, without those about the list of processes.
+    func testTheChosenFieldsOfTheStatusBar() async throws {
+        let s = try await stage(), all = Set(ProcessStatusField.allCases)
+        func ids(_ on: Set<ProcessStatusField>, _ less: Int = 0) -> [String] { ProcessStatusBar.fields(s.model.frame.numbers, s.live, on: on, less: less).map(\.id) }
+        XCTAssertEqual(ids(ProcessStatusField.usual), ["cpu", "used", "free", "services"])
+        XCTAssertEqual(ids(all), ["cpu", "used", "free", "threads", "diskRead", "diskWritten", "topCPU", "topDisk", "services"])
+        XCTAssertEqual(ids([.threads, .selected, .visible]), ["threads"], "the services stand where the processes would")
+        XCTAssertEqual(ids(all, 3), ["cpu", "used", "threads", "diskRead", "diskWritten", "topCPU", "topDisk", "services"], "then its words get shorter")
+        XCTAssertEqual(ids(all, 4), ["cpu", "used", "threads", "diskRead", "diskWritten", "topCPU", "services"])
+        XCTAssertEqual(ids(all, ProcessStatusBar.going(all.subtracting(ProcessStatusField.ofTheList)).count + 2), ["cpu", "used", "services"])
+        XCTAssertEqual(ids([.count, .threads], 2), ["threads", "services"], "no free memory to give away first")
     }
 
     // MARK: look

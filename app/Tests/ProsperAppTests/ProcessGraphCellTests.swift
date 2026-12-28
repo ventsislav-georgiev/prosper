@@ -201,7 +201,7 @@ final class ProcessGraphBarTests: XCTestCase {
 
     func testTheWords() {
         let samples = [(0.0, 3.1), (20, 0.2), (40, 0.42)].map { ProcessSample(time: at($0.0), cpu: $0.1 * ProcessFormat.cores / 10, cpuSystem: 0) }
-        XCTAssertEqual(ProcessGraphKind.cpu.words(now: "4.2%", samples), "CPU now 4.2% of this Mac, highest 31.0% in the last 40 s")
+        XCTAssertEqual(ProcessGraphKind.cpu.words(now: "4.2%", samples), "CPU now 4.2% of this Mac, highest 31.00% in the last 40 s")
         XCTAssertEqual(ProcessGraphKind.cpu.words(now: "4.2%", Array(samples.suffix(1))), "CPU now 4.2% of this Mac", "one reading has no highest")
         XCTAssertEqual(ProcessGraphKind.memory.words(now: nil, []), "Memory now not known")
         let disk = [ProcessSample(time: at(9), diskRead: 1_000_000, diskWrite: 1_000_000), ProcessSample(time: at(3), diskRead: 0, diskWrite: 0)]
@@ -388,8 +388,8 @@ final class ProcessGraphCellTests: XCTestCase {
         XCTAssertTrue(Preferences.defaults.object(forKey: key) == nil, "opening the window is no choice")
         model.setShown(.cpuHistory, false)
         model.setShown(.gpu, false)
-        XCTAssertEqual(Preferences.defaults.object(forKey: key) as? [String], old)
-        XCTAssertEqual(Preferences.processInspectorColumns, ProcessColumn.texts, "hidden it stays hidden")
+        XCTAssertEqual(Preferences.defaults.object(forKey: key) as? [String], ["name", "pid", "cpuOfMac", "memory", "disk", "user"])
+        XCTAssertEqual(Preferences.processInspectorColumns, [.name, .pid, .cpuOfMac, .memory, .disk, .user], "hidden it stays hidden")
         model.stop()
     }
 
@@ -629,7 +629,7 @@ final class ProcessGraphCellTests: XCTestCase {
     func testTooltipAndVoiceOverAreMadeWhenAsked() async throws {
         let cores = ProcessFormat.cores, s = try await stage([program(1, cpu: 0.31 * cores), refused(2, members: 2), refused(3)])
         await s.next([program(1, cpu: 0.042 * cores), refused(2, members: 2), refused(3)])
-        let cell = try XCTUnwrap(s.cell(1)), said = "CPU now 4.2% of this Mac, highest 31.0% in the last 2 s"
+        let cell = try XCTUnwrap(s.cell(1)), said = "CPU now 4.20% of this Mac, highest 31.00% in the last 2 s"
         XCTAssertEqual(cell.view(cell, stringForToolTip: 0, point: .zero, userData: nil), said)
         XCTAssertEqual(cell.accessibilityValue() as? String, said)
         XCTAssertEqual(cell.accessibilityRole(), .staticText, "no picture")

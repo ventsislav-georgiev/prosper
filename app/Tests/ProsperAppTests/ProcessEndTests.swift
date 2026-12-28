@@ -490,7 +490,7 @@ final class ProcessEndTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(broken.minY, 0, "inside its row")
         XCTAssertEqual(s.cell(15, .name)?.label.stringValue, "other and more")
         XCTAssertEqual(s.cell(15, .user)?.label.frame.height, s.cell(14, .user)?.label.frame.height)
-        XCTAssertEqual(s.table?.rowView(atRow: s.place(15), makeIfNecessary: false)?.accessibilityLabel(), "other and more, PID 15, CPU 0%")
+        XCTAssertEqual(s.table?.rowView(atRow: s.place(15), makeIfNecessary: false)?.accessibilityLabel(), "other and more, PID 15, CPU 0.00%")
         XCTAssertEqual(s.cell(15, .name)?.triangle?.accessibilityLabel(), "Close the branch of other and more")
         s.select([15])
         s.actions.toggleCard()
@@ -515,7 +515,7 @@ final class ProcessEndTests: XCTestCase {
             func isSlanted(_ pid: Int32, _ column: ProcessColumn) -> Bool? {
                 s.cell(pid, column)?.label.font?.fontDescriptor.symbolicTraits.contains(.italic)
             }
-            for column in ProcessColumn.texts {
+            for column in [ProcessColumn.name, .pid, .cpuOfMac, .memory, .disk, .user] {
                 XCTAssertEqual(isSlanted(11, column), true, "\(column), contrast \(high)")
                 XCTAssertEqual(isSlanted(13, column), false, "\(column), contrast \(high)")
             }
