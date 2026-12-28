@@ -5,8 +5,8 @@
   {
    "name": "a-formula-runs-in-a-spreadsheet",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessListFile.swift",
-   "old": "if isFormula(text) { text = \"'\" + text }",
-   "new": "if text.hasPrefix(\"=\") { text = \"'\" + text }",
+   "old": "if isFormula(text) ||",
+   "new": "if text.hasPrefix(\"=\") ||",
    "filter": "ProcessListSaveTests/testNothingRunsInASpreadsheet",
    "expect": "killed"
   },
@@ -79,6 +79,22 @@
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessListFile.swift",
    "old": ".drop { $0 == \"\\\"\" || $0.properties.isWhitespace }",
    "new": "",
+   "filter": "ProcessListSaveTests/testNothingRunsInASpreadsheet",
+   "expect": "killed"
+  },
+  {
+   "name": "a-number-inside-a-cell-goes-on-in-the-next",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessListFile.swift",
+   "old": "if isSign(cell.first) { out.append(\"'\") }",
+   "new": "if isFormula(String(cell)) { out.append(\"'\") }",
+   "filter": "ProcessListSaveTests/testNothingRunsInASpreadsheet",
+   "expect": "killed"
+  },
+  {
+   "name": "a-number-that-begins-the-line-goes-on",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessListFile.swift",
+   "old": "field(cell, isFirst: place == 0)",
+   "new": "field(cell)",
    "filter": "ProcessListSaveTests/testNothingRunsInASpreadsheet",
    "expect": "killed"
   }

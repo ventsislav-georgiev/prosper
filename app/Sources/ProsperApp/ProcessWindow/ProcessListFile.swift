@@ -54,16 +54,17 @@ enum ProcessListFile {
         for cells in [table.titles] + table.rows.map(\.cells) {
             for (place, cell) in cells.enumerated() {
                 if place > 0 { out += "," }
-                out += field(cell)
+                out += field(cell, isFirst: place == 0)
             }
             out += "\r\n"
         }
         return out
     }
 
-    static func field(_ cell: String) -> String {
+    /// `isFirst`: in its line, so the next cell can go on with a number, as in `guarded`.
+    static func field(_ cell: String, isFirst: Bool = false) -> String {
         var text = lines(cell)
-        if isFormula(text) { text = "'" + text }
+        if isFormula(text) || isFirst && isSign(text.unicodeScalars.first { !$0.properties.isWhitespace }) { text = "'" + text }
         text = guarded(text)
         guard text.utf8.contains(where: { $0 == 0x2C || $0 == 0x22 || $0 == 0x0A || $0 == 0x0D }) else { return text }
         return "\"" + text.replacingOccurrences(of: "\"", with: "\"\"") + "\""
@@ -95,7 +96,8 @@ enum ProcessListFile {
             out.append(contentsOf: rest[...place])
             rest = rest[rest.index(after: place)...]
             let cell = rest.prefix { !parts($0) }.drop { $0 == "\"" || $0.properties.isWhitespace }
-            if isFormula(String(cell)) { out.append("'") }
+            // A number too: the next cell of the line would go on with it.
+            if isSign(cell.first) { out.append("'") }
         }
         out.append(contentsOf: rest)
         return String(out)
@@ -107,9 +109,11 @@ enum ProcessListFile {
         let all = text.unicodeScalars
         if all.first == "\t" || all.first == "\r" { return true }
         let rest = all.drop { $0.properties.isWhitespace }
-        guard let first = rest.first, first == "=" || first == "+" || first == "-" || first == "@" else { return false }
+        guard let first = rest.first, isSign(first) else { return false }
         return first == "=" || first == "@" || !isNumber(rest.dropFirst())
     }
+
+    private static func isSign(_ scalar: Unicode.Scalar?) -> Bool { scalar == "=" || scalar == "+" || scalar == "-" || scalar == "@" }
 
     /// Digits, with single points or commas between them, after the sign, and perhaps a unit ("-3 KB", "-1.5 MB/s", "-2%"):
     /// a few letters with no digit, bracket or mark name nothing that a spreadsheet could run.
