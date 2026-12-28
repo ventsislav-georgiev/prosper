@@ -184,7 +184,13 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         model.onColumns = { [weak self] in
             if self?.arrangeColumns() == true { self?.sizeColumns() }
         }
+        away = Set(model.actions.selected)          // #3149: this table is made anew at each change of tab
         refresh()
+        table.onCome = { [weak self] in
+            guard let self, let id = self.model.takeWanted() else { return }
+            table.window?.contentView?.layoutSubtreeIfNeeded()          // it has its height, so the row can be scrolled to
+            pick(id)
+        }
     }
 
     // MARK: columns (#3087)
@@ -757,6 +763,8 @@ final class ProcessNSTableView: NSTableView {
     var isQuiet: () -> Bool = { false }
     /// #3124: a key or the wheel.
     var onTouch: (() -> Void)?
+    /// #3149: it stands in a window, and the views around it too.
+    var onCome: (() -> Void)?
 
     override func scrollWheel(with event: NSEvent) {
         onTouch?()
@@ -817,6 +825,7 @@ final class ProcessNSTableView: NSTableView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let window, window.firstResponder === window { window.makeFirstResponder(self) }
+        if window != nil { DispatchQueue.main.async { [weak self] in self?.onCome?() } }
     }
 }
 

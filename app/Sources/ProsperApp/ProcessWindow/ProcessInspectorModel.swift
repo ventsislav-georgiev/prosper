@@ -150,7 +150,7 @@ final class ProcessInspectorModel: ObservableObject {
     /// #3094: what stands around the table.
     let frame = ProcessFrame()
     /// A panel or a question has the keys now.
-    var isAsking: Bool { actions.question != nil || choice.panel != nil }
+    var isAsking: Bool { actions.question != nil || choice.panel != nil || frame.services.actions.question != nil }
 
     /// Nothing of the window can be seen. Seen again, it is read at once and not at the end of the long wait.
     var isCovered = false {
@@ -447,6 +447,41 @@ final class ProcessInspectorModel: ObservableObject {
         if query.isNeeded { return match() }
         found = RowsFound()
         reorder()
+    }
+
+    /// #3149: the row that the table of the tab Processes shows when it comes.
+    private(set) var wanted: ProcessIdentity?
+    func takeWanted() -> ProcessIdentity? {
+        defer { wanted = nil }
+        return wanted
+    }
+
+    /// #3149: from a service to its program: the tab Processes with its row chosen. A search or a rule that hides it stays, and is
+    /// named. nil: it is shown.
+    func goToProgram(_ pid: Int32) -> String? {
+        let gone = "its program is not in the list of Processes. It may have ended, or the list is older"
+        guard !isStopped, !isAsking, let row = last.last(where: { $0.id.pid == pid }), !isEnded(row.id),
+              actions.isThere(EndTarget(id: row.id, name: row.shownName)) else { return gone }
+        if isRuledOut(row.id) { return "a rule of the View menu hides its program in the tab Processes" }
+        if let fitting = found.fitting, !fitting.contains(row.id) { return "the search in the tab Processes hides its program" }
+        if tree.sort == nil {
+            var once = Set<ProcessIdentity>()
+            let all = ProcessTable.treeOrder(last.filter { once.insert($0.id).inserted }.sorted(by: FlatTree.older))
+            if let place = all.firstIndex(where: { $0.row.id == row.id }) {
+                var depth = all[place].depth
+                for item in all[..<place].reversed() where item.depth < depth {
+                    tree.setOpen(item.row.id, true, inSearch: isSearching)
+                    depth = item.depth
+                }
+            }
+        }
+        reorder()
+        guard rows.contains(where: { $0.id == row.id }) else { return gone }
+        actions.select([row.id])
+        wanted = row.id
+        frame.change { $0.tab = ProcessTab.processes.name }
+        announce("\(row.shownName), in the tab Processes")
+        return nil
     }
 
     func turnOffRules() {

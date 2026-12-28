@@ -207,11 +207,14 @@ struct ProcessInspectorView: View {
             if !frame.isOnServices {
                 ProcessCard(actions: model.actions).modifier(behind)
                 ProcessEndResults(actions: model.actions).modifier(behind)
+            } else {
+                ServiceResults(actions: frame.services.actions, job: { [weak model] in model?.frame.services.jobs[$0] }).modifier(behind)
             }
             if frame.settings.showsStatusBar { ProcessStatusBar(model: model).modifier(behind) }
         }
         .overlay { ProcessHoverLayer(hover: frame.hover) }
         .overlay { ProcessQuestionLayer(actions: model.actions) }
+        .overlay { ServiceQuestionLayer(actions: frame.services.actions) }
         .overlay { ProcessColumnLayer(choice: model.choice) }
         .background(SettingsBackground())
     }

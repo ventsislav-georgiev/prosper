@@ -6,7 +6,7 @@ import XCTest
 @testable import StatsCore
 
 /// #3148: made-up jobs in made-up folders. A reading can be held, and the waits end by hand.
-private final class ServiceFeed: @unchecked Sendable {
+final class ServiceFeed: @unchecked Sendable {
     private let lock = NSLock()
     private var _loaded: [LaunchDomain: [LaunchLoaded]] = [:], _disabled: [LaunchDomain: [String: Bool]] = [.user: [:], .system: [:]]
     private var _asked = 0, _files = 0, _held = false, _waits: [Duration] = [], _going = 0
@@ -60,21 +60,21 @@ private final class ServiceFeed: @unchecked Sendable {
 
 @MainActor
 final class ProcessServicesTabTests: XCTestCase {
-    @MainActor private final class Stage {
+    @MainActor final class Stage {
         let feed: ServiceFeed, processes: ProcessFeed, w = ProcessInspectorWindow(), window: NSWindow, model: ProcessInspectorModel
         var covered = false, shown: [URL] = []
         var live: ProcessServicesLive { model.frame.services }
         var list: PlainList { live.list }
         var labels: [String] { list.visible.map { $0.cells.first?.text ?? "" } }
 
-        init(_ feed: ServiceFeed, _ rows: [ProcessRow], size: NSSize, tab: String, paused: Bool) throws {
+        init(_ feed: ServiceFeed, _ rows: [ProcessRow], size: NSSize, tab: String, paused: Bool, signals: ProcessSignals? = nil) throws {
             let processes = ProcessFeed(rows), mac = FakeTotals()
             (self.feed, self.processes) = (feed, processes)
             (mac.load, mac.used) = (0.0421, 9 << 30)
             w.present = { _ in }
             w.rememberFrame = { $0.setContentSize(size) }
             w.makeModel = {
-                let model = processes.model(totals: mac.book())
+                let model = processes.model(signals: signals, totals: mac.book())
                 model.frame.services.reader = LaunchJobReader(feed.source)
                 model.frame.services.pause = { try await feed.wait($0) }
                 model.frame.change { $0.tab = tab }
@@ -191,6 +191,14 @@ final class ProcessServicesTabTests: XCTestCase {
         XCTAssertEqual(line(["--token:YWJj=", "--secretKey:abc=def"]), "/bin/x --token:Hidden --secretKey:Hidden", "whichever sign comes first")
         XCTAssertEqual(line(["-xhttps://example:a=c@example.com"]), "/bin/x -xhttps:Hidden")
         XCTAssertEqual(line(["/Users/example/a.txt", "", "a\nb"]), "/bin/x /Users/example/a.txt \"\" a\\nb")
+
+        // #3149
+        for hidden in [["--password", "-abc"], ["-u", "name:abc"], ["--user", "name:abc"], ["--pwd", "abc"], ["-pwd", "-abc"]] {
+            XCTAssertEqual(line(hidden + ["-v"]), "/bin/x \(hidden[0]) Hidden -v")
+        }
+        XCTAssertEqual(line(["--user=name:abc", "--pwd=abc"]), "/bin/x --user=Hidden --pwd=Hidden")
+        XCTAssertEqual(line(["-c", "curl -u name" + ":abc example.com"]), "/bin/x -c Hidden")
+        XCTAssertEqual(line(["-u", "name", "--user", "name", "--user=name", "-c", "ls -u name"]), "/bin/x -u name --user name --user=name -c ls -u name", "a name alone is none")
 
         let s = try await stage { try $0.put("com.example.secret", .own, ["ProgramArguments": ["/bin/ls", "--token=made-up"]]); $0.loaded = [.user: [], .system: []] }
         s.list.filter = "made-up"
@@ -318,8 +326,8 @@ final class ProcessServicesTabTests: XCTestCase {
         XCTAssertTrue(s.model.refresh.isPaused)
 
         let menu = try XCTUnwrap(table.onMenu?(2, 0))
-        XCTAssertEqual(menu.items.map(\.title), ["Show Plist in Finder", "Show Program in Finder", "", "Copy", "Copy \"Name\"", "Copy All", "", "Sort By", "Columns"])
-        for item in menu.items.prefix(2) { (item as? ProcessMenuItem)?.press() }
+        XCTAssertEqual(menu.items.map(\.title), ["Start", "Stop\u{2026}", "Restart\u{2026}", "", "Disable\u{2026}", "", "Go to Program", "Show Plist in Finder", "Show Program in Finder", "", "Copy", "Copy \"Name\"", "Copy All", "", "Sort By", "Columns"])
+        for item in menu.items where item.title.hasPrefix("Show") { (item as? ProcessMenuItem)?.press() }
         XCTAssertEqual(s.shown.map(\.lastPathComponent), ["com.example.sync.plist", "ls"])
         let view = try XCTUnwrap(ProcessMenu.all.last)
         XCTAssertEqual(ProcessMenu.menu(view.entries(in: s.model), in: s.model).items.prefix(3).map(\.title), ["Hide Apple's Services", "Hide Arguments That May Be Secret", ""])
@@ -436,7 +444,7 @@ final class ProcessServicesTabTests: XCTestCase {
                 XCTAssertLessThanOrEqual(title, (sz(column.width) - sz(12)).rounded(.down), "\(column.title) \(size)")
             }
             let look = PlainListLook(generation: 1, isMain: true)
-            for (column, text) in [("start", "Always kept running"), ("status", "Not loaded"), ("type", "Daemon (all)"), ("pid", "99999")] {
+            for (column, text) in [("start", "Always kept running"), ("status", "Not loaded"), ("status", "Restarting"), ("type", "Daemon (all)"), ("pid", "99999")] {
                 let width = ServiceColumn.all.first { $0.id == column }?.width ?? 0
                 XCTAssertLessThanOrEqual(wide(text, look.digits) + 4, sz(width) - 2 * look.gap, "\(text) \(size)")     // a label has 2 points at each side
             }

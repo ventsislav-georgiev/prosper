@@ -4,7 +4,7 @@ import ProsperEngineKernel
 import StatsCore
 import SwiftUI
 
-// #3148: the tab Services: the background jobs of launchd. Only looking: nothing here starts, stops or changes one.
+// #3148: the tab Services: the background jobs of launchd. Nothing here starts, stops or changes one: ProcessServiceActions does.
 
 /// The raw value is what is stored.
 enum ServiceColumn: String, CaseIterable, Sendable {
@@ -63,8 +63,7 @@ struct ServiceCommand: Equatable {
     }
 
     private static func isSecret(_ argument: String, after before: String) -> Bool {
-        // "--token" and then its value; a switch after it is another switch.
-        if before.hasPrefix("-"), !before.contains("="), !argument.hasPrefix("-"), ProcessSecret(before, argument) != nil { return true }
+        if ProcessSecret.isValue(argument, after: before) || ProcessSecret.hasSwitch(argument) { return true }
         guard argument.contains(where: { $0 == "=" || $0 == ":" || $0.isWhitespace }) else { return false }
         return ProcessSecret(argument, argument) != nil
     }
@@ -110,7 +109,7 @@ extension LaunchJob {
     var startCell: PlainListCell {
         let atStart = domain == .user ? "At login" : "At start"
         // Said by hand it counts more than the property list, so the list alone is not the whole truth.
-        let doubt = isDisabled == nil ? " Whether it is disabled was not told." : ""
+        let doubt = isDisabled == nil ? " Whether it is disabled was not told." : disabledRead.map { " Whether it is disabled was last told at \($0.formatted(date: .omitted, time: .standard))." } ?? ""
         switch start {
         case .always: return PlainListCell("Always kept running", 0, hint: "macOS starts it again whenever it ends." + doubt)
         case .atStart:
@@ -118,7 +117,7 @@ extension LaunchJob {
             return PlainListCell(atStart, 1, hint: (domain == .user ? "It starts when you log in." : "It starts with the Mac.") + again + doubt)
         case .schedule: return PlainListCell("On a schedule", 2, hint: (wakeWords.first?.detail ?? "") + doubt)
         case .onDemand: return PlainListCell("On demand", 3, hint: "macOS starts it when something needs it. The column Wakes on says what." + doubt)
-        case .disabled: return PlainListCell("Disabled", 4, hint: "macOS does not start it.")
+        case .disabled: return PlainListCell("Disabled", 4, hint: "macOS does not start it." + doubt)
         case .notTold: return PlainListCell(unknown: "It is not told when it starts.")
         }
     }
@@ -223,8 +222,11 @@ struct ServiceTotals: Equatable, Sendable {
 struct ServiceRows: Sendable {
     struct Files: Sendable { let plist: String?, program: String? }
     var rows: [PlainListRow] = [], files: [String: Files] = [:], totals = ServiceTotals()
+    /// #3149: what the menu is about.
+    var jobs: [String: LaunchJob] = [:]
 
-    init(_ reading: LaunchReading, hidesSecrets: Bool) {
+    /// `work`: the job that an action is at work on, and the word for it.
+    init(_ reading: LaunchReading, hidesSecrets: Bool, work: (id: String, word: String)? = nil) {
         for job in reading.jobs {
             let command = ServiceCommand(job.arguments, hides: hidesSecrets)
             var cells = ServiceColumn.allCases.map { $0.cell(job, command) }
@@ -232,7 +234,12 @@ struct ServiceRows: Sendable {
             // As in the original: grey is what is disabled or does not run.
             let isGrey = job.state == .stopped || job.state == .notLoaded || job.isDisabled == true
             if isGrey { for n in cells.indices { cells[n].isDim = true } }
-            let status = job.status, start = job.startCell, isMissing = job.plist?.isProgramMissing == true
+            var status = job.status
+            if let work, work.id == job.id, let place = ServiceColumn.allCases.firstIndex(of: .status) {
+                status = PlainListCell(work.word, -1, hint: "Prosper waits for what macOS says of it.")
+                cells[place] = status
+            }
+            let start = job.startCell, isMissing = job.plist?.isProgramMissing == true
             let spoken = [job.shownLabel, status.order == .unknown ? "status not told" : status.text, start.order == .unknown ? "start type not told" : start.text]
                 + (isMissing ? ["its program is not there"] : [])
             // "running" finds what runs, and not what is "Always kept running".
@@ -244,6 +251,7 @@ struct ServiceRows: Sendable {
             (row.program, row.holdsSecret) = (job.program, command.maySecret)
             if command.maySecret, !hidesSecrets { row.secretColumn = ServiceColumn.command.rawValue }
             rows.append(row)
+            jobs[job.id] = job
             files[job.id] = Files(plist: job.plist?.path, program: isMissing ? nil : job.program.flatMap { $0.hasPrefix("/") ? $0 : nil })
             if job.isApple {
                 totals.apples += 1
@@ -276,10 +284,16 @@ final class ProcessServicesLive: ObservableObject {
     var reader: LaunchJobReader?
     var pause: ProcessInspectorModel.Pause = { try await Task.sleep(for: $0, tolerance: $0 / 10) }
     var reveal: (URL) -> Void = { _ in }
+    /// #3149: without `goLive` it has nobody who could do anything.
+    let actions = ServiceActions()
+    /// #3149: an action changed something that no reading in the list has shown yet: how many times.
+    private var owed = 0
 
     private weak var model: ProcessInspectorModel?
     private var watch: AnyCancellable?
     private var refresh = ProcessRefreshState(), files: [String: ServiceRows.Files] = [:]
+    /// #3149
+    private(set) var jobs: [String: LaunchJob] = [:]
     private var reading: Task<Void, Never>?, waiting: Task<Void, Never>?
     /// On screen and not paused at the last look; and the open tab, seen or not.
     private var wasOn = false, wasChosen = false, isStarted = false
@@ -301,10 +315,12 @@ final class ProcessServicesLive: ObservableObject {
         reveal = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
         let user = getuid()
         // Reading only: it prints what was enabled and disabled by hand, which no call of macOS tells.
-        reader = LaunchJobReader(.live(home: NSHomeDirectory()) { domain in
+        let reader = LaunchJobReader(.live(home: NSHomeDirectory()) { domain in
             let answer = await ProcessRun.run(argv: ["/bin/launchctl", "print-disabled", domain == .user ? "gui/\(user)" : "system"], cwd: URL(fileURLWithPath: "/"), timeout: 3, maxBytes: 1 << 18)
             return answer.ok && !answer.truncated ? answer.stdout : nil
         })
+        self.reader = reader
+        actions.doer = .live(reader)
     }
 
     /// Before the window has its views: the list looks at `main` when its view is made.
@@ -314,6 +330,10 @@ final class ProcessServicesLive: ObservableObject {
     }
 
     private func dress() {
+        actions.announce = { [weak model] in model?.announce($0) }
+        actions.giveKeys = { [weak model] in model?.focusTable?(false) }
+        actions.goTo = { [weak model] in model?.goToProgram($0) ?? "the window is closed" }
+        actions.onChange = { [weak self] in self?.redraw() }
         list.onOption = { [weak self] in
             self?.isOwed = true
             self?.ask(isFull: false)
@@ -324,6 +344,8 @@ final class ProcessServicesLive: ObservableObject {
         main.onPause = { [weak model] in if model?.isAsking == false { model?.togglePause() } }
         main.onTab = { [weak model] in model?.tab(from: .table, back: $0) ?? false }
         main.onTable = { [weak model] focus in model?.focusTable = focus }
+        main.entries = { [weak self] rows in self.map { live in live.actions.entries(rows.compactMap { live.jobs[$0.id] }) } ?? [] }
+        main.onEscape = { [weak self] in self?.actions.cancel() ?? false }
         main.acts = [("Show Plist in Finder", "The property list that describes the service", { [weak self] in self?.files[$0.id]?.plist != nil }, { [weak self] in self?.show($0, \.plist) }),
                      ("Show Program in Finder", "The file that runs", { [weak self] in self?.files[$0.id]?.program != nil }, { [weak self] in self?.show($0, \.program) })]
         list.main = main
@@ -341,12 +363,20 @@ final class ProcessServicesLive: ObservableObject {
         if let path = files[row.id]?[keyPath: file] { reveal(URL(fileURLWithPath: path)) }
     }
 
+    /// #3149: the word of an action came or went, or it is over. Also while paused; a tab that is not seen has it when it is.
+    private func redraw() {
+        isOwed = true
+        owed += 1
+        ask(isFull: true)
+    }
+
     func stop() {
+        actions.stop()
         for running in [reading, waiting] { running?.cancel() }
         (reading, waiting, watch, model, reader) = (nil, nil, nil, nil, nil)
         (list.main, list.focusField, list.focusTable, list.onOption) = (nil, nil, nil, nil)
         list.empty()
-        (files, reveal, wasOn, wasChosen, isStarted) = ([:], { _ in }, false, false, false)
+        (files, jobs, reveal, wasOn, wasChosen, isStarted, owed) = ([:], [:], { _ in }, false, false, false, 0)
     }
 
     /// The tab is chosen and its window can be seen.
@@ -361,6 +391,7 @@ final class ProcessServicesLive: ObservableObject {
             waiting = nil
             if wasOn { list.rest() }
             if isSeen, state == .late, reading == nil { state = .paused }
+            if isSeen, owed > 0, state != .paused, reading == nil { ask(isFull: true) }
             return
         }
         if !wasOn { ask(isFull: isOpened) } else if waiting != nil { wait() }
@@ -369,6 +400,7 @@ final class ProcessServicesLive: ObservableObject {
     /// One reading, also while paused, and never two at once.
     func ask(isFull: Bool) {
         guard isSeen, let reader else { return }
+        let isFull = isFull || owed > 0, owes = owed
         guard reading == nil else {
             (isAsked, isFullAsked) = (true, isFullAsked || isFull)
             return
@@ -380,12 +412,13 @@ final class ProcessServicesLive: ObservableObject {
             let answer = await reader.read(isFull: isFull)
             if Task.isCancelled { return }
             if let (made, past) = self?.begin(answer) {
+                let work = self?.actions.work.map { (id: $0.job.id, word: $0.action.now) }
                 let (rows, new) = await ProcessDetailWork.kernel { () -> (ServiceRows, PlainListMade) in
-                    let rows = ServiceRows(answer.reading, hidesSecrets: made.hides)
+                    let rows = ServiceRows(answer.reading, hidesSecrets: made.hides, work: work)
                     return (rows, past.made(rows.rows, at: 0, longest: .infinity, off: made.off))
                 }
                 if Task.isCancelled { return }
-                self?.take(rows, new, isRefused: answer.reading.isRefused)
+                self?.take(rows, new, isRefused: answer.reading.isRefused, owes)
             }
             self?.end()
         }
@@ -397,12 +430,14 @@ final class ProcessServicesLive: ObservableObject {
             isOwed = isOwed || !answer.isSame
             return nil
         }
-        isOwed = false                  // an option that is turned from here on owes the next reading
+        isOwed = false                  // an action or an option that is turned from here on owes the next reading
         return ((list.isOn(ServiceOption.hideSecrets.rawValue), model?.coloursOff ?? []), list.past())
     }
 
-    private func take(_ rows: ServiceRows, _ made: PlainListMade, isRefused: Bool) {
+    private func take(_ rows: ServiceRows, _ made: PlainListMade, isRefused: Bool, _ owes: Int) {
         guard isSeen else { return isOwed = true }
+        if owes == owed { owed = 0 }
+        jobs = rows.jobs
         files = rows.files
         list.take(made)
         if totals != rows.totals { totals = rows.totals }

@@ -27,15 +27,7 @@ struct ProcessEndResults: View {
     @ObservedObject var actions: ProcessActions
 
     var body: some View {
-        if !actions.notes.isEmpty {
-            HStack(alignment: .top, spacing: sz(8)) {
-                if actions.notes.count <= 3 { lines } else { ScrollView { lines }.frame(height: sz(96)) }
-                ProcessButton(title: "Clear") { actions.clearNotes() }
-            }
-            .padding(.horizontal, sz(10)).padding(.vertical, sz(6))
-            .background(Neon.cardHi)
-            .overlay(alignment: .top) { Rectangle().fill(Neon.stroke).frame(height: 1) }
-        }
+        if !actions.notes.isEmpty { ProcessResultBar(count: actions.notes.count, clear: { actions.clearNotes() }) { lines } }
     }
 
     private var lines: some View {
@@ -52,6 +44,38 @@ struct ProcessEndResults: View {
     }
 }
 
+/// #3149: what holds the lines, here and in the tab Services.
+struct ProcessResultBar<Lines: View>: View {
+    let count: Int
+    /// nil: there is nothing to clear.
+    let clear: (() -> Void)?
+    @ViewBuilder let lines: Lines
+
+    var body: some View {
+        HStack(alignment: .top, spacing: sz(8)) {
+            if count <= 3 { lines } else { ScrollView { lines }.frame(height: sz(96)) }
+            if let clear { ProcessButton(title: "Clear", action: clear).help("Take these lines away") }
+        }
+        .padding(.horizontal, sz(10)).padding(.vertical, sz(6))
+        .background(Neon.cardHi)
+        .overlay(alignment: .top) { Rectangle().fill(Neon.stroke).frame(height: 1) }
+    }
+}
+
+/// #3149: what the card asks: about programs, or about services.
+protocol ProcessAsking {
+    var title: String { get }
+    var names: [String] { get }
+    var warning: String { get }
+    var hidden: String? { get }
+    var leftOut: [String] { get }
+    var verb: String { get }
+    var spoken: String { get }
+    /// The title of a third button, which does more than `verb`.
+    var also: String? { get }
+}
+extension EndQuestion: ProcessAsking { var also: String? { nil } }
+
 /// The question over the whole window, while there is one.
 struct ProcessQuestionLayer: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
@@ -63,14 +87,16 @@ struct ProcessQuestionLayer: View {
 }
 
 struct ProcessQuestionCard: View {
-    let question: EndQuestion
+    let question: any ProcessAsking
     let answer: (Bool) -> Void
-    /// Tab moves the mark to the other button, Space presses the marked one. It starts on Cancel.
-    @State private var marksEnd = false
+    var answerAlso: () -> Void = {}
+    /// Tab moves the mark to the next button, Space presses the marked one. It starts on Cancel, 0.
+    @State private var mark = 0
+    private func press() { if mark == 2 { answerAlso() } else { answer(mark == 1) } }
 
     var body: some View {
         ZStack {
-            QuestionKeys(spoken: question.spoken, cancel: { answer(false) }, turn: { marksEnd.toggle() }, press: { answer(marksEnd) })
+            QuestionKeys(spoken: question.spoken, cancel: { answer(false) }, turn: { mark = (mark + 1) % (question.also == nil ? 2 : 3) }, press: press)
             VStack(alignment: .leading, spacing: sz(10)) {
                 Text(question.title).font(Neon.font(14, weight: .semibold)).foregroundStyle(Neon.textPrimary)
                     .lineLimit(2).truncationMode(.middle).accessibilityAddTraits(.isHeader)
@@ -80,8 +106,9 @@ struct ProcessQuestionCard: View {
                 }
                 HStack(spacing: sz(8)) {
                     Spacer(minLength: 0)
-                    ProcessButton(title: "Cancel", isMarked: !marksEnd) { answer(false) }.keyboardShortcut(.defaultAction)
-                    ProcessButton(title: question.verb, isMarked: marksEnd) { answer(true) }
+                    ProcessButton(title: "Cancel", isMarked: mark == 0) { answer(false) }.keyboardShortcut(.defaultAction).help("Do nothing (Esc)")
+                    ProcessButton(title: question.verb, isMarked: mark == 1) { answer(true) }.help(question.title)
+                    if let also = question.also { ProcessButton(title: also, isMarked: mark == 2) { answerAlso() }.help("\(question.verb), then end what runs") }
                 }
             }
             .padding(sz(16))

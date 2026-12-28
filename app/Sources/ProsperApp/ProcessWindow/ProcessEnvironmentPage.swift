@@ -69,6 +69,27 @@ enum ProcessSecret: Sendable {
         }
     }
 
+    /// #3149: `value` stands after the switch `before` on a command line: "--token abc", "--pwd abc", and "-u name:password", where a
+    /// plain "-u name" is none. What starts with one "-" can be a password; with two it is taken for the next switch.
+    static func isValue(_ value: String, after before: String) -> Bool {
+        guard before.hasPrefix("-"), !before.contains("="), !value.isEmpty, !value.hasPrefix("--") else { return false }
+        let name = before.drop { $0 == "-" }.lowercased()
+        if isLogin(name) { return value.contains(":") }
+        return name == "pwd" || ProcessSecret(before, value) != nil
+    }
+    private static func isLogin(_ name: some StringProtocol) -> Bool { ["u", "user", "proxy-user"].contains(name) }
+
+    /// #3149: the same inside one argument: "--user=name:password", or a whole line for a shell.
+    static func hasSwitch(_ argument: String) -> Bool {
+        if argument.hasPrefix("--"), let sign = argument.firstIndex(of: "=") {
+            let name = argument[..<sign].drop { $0 == "-" }.lowercased(), value = argument[sign...].dropFirst()
+            if isLogin(name) && value.contains(":") || name == "pwd" && !value.isEmpty { return true }
+        }
+        guard argument.contains(where: \.isWhitespace) else { return false }
+        let words = argument.split(whereSeparator: \.isWhitespace).map(String.init)
+        return zip(words, words.dropFirst()).contains { isValue($1, after: $0) } || words.contains { hasSwitch($0) }
+    }
+
     /// scheme://name:password@host, anywhere in it; the name can be empty. #3145: scheme://token@host too, where nothing but the
     /// token stands between. One pass, however long the text is.
     static func hasPassword(_ value: String) -> Bool {

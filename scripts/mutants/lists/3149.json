@@ -1,0 +1,70 @@
+{
+ "entry": 3149,
+ "filter": "LaunchJobsDoerTests|ProcessServiceActionsTests|ProcessServicesTabTests",
+ "mutants": [
+  {
+   "name": "any-label-goes-through",
+   "file": "app/Sources/StatsCore/LaunchDoer.swift",
+   "old": "return isPlain(job.label) ? nil : \"its label has signs that Prosper does not pass on\"",
+   "new": "return nil",
+   "filter": "LaunchJobsDoerTests/testOnlyPlainLabelsGoThrough",
+   "expect": "killed"
+  },
+  {
+   "name": "the-domain-of-the-whole-mac",
+   "file": "app/Sources/StatsCore/LaunchDoer.swift",
+   "old": "guard job.domain == .user, job.plist.map({ $0.place.domain == .user }) ?? true else {",
+   "new": "guard job.domain == .user || job.domain == .system else {",
+   "filter": "LaunchJobsDoerTests/testOnlyThePersonsOwnDomainAndWhatTheRulesLetThrough",
+   "expect": "killed"
+  },
+  {
+   "name": "another-number-is-the-same-job",
+   "file": "app/Sources/StatsCore/LaunchDoer.swift",
+   "old": "now.plist == asked.plist, asked.pid == nil || now.pid == asked.pid else",
+   "new": "now.plist == asked.plist else",
+   "filter": "LaunchJobsDoerTests/testWhatChangedSinceTheMenuIsLeftAlone",
+   "expect": "killed"
+  },
+  {
+   "name": "another-plist-is-the-same-job",
+   "file": "app/Sources/StatsCore/LaunchDoer.swift",
+   "old": "guard now.label == asked.label, now.plist == asked.plist, asked.pid",
+   "new": "guard now.label == asked.label, asked.pid",
+   "filter": "LaunchJobsDoerTests/testWhatChangedSinceTheMenuIsLeftAlone",
+   "expect": "killed"
+  },
+  {
+   "name": "prospers-own-by-its-label",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServiceActions.swift",
+   "old": "label == Self.ownLabel || label.hasPrefix(Self.ownLabel + \".\") || app",
+   "new": "app",
+   "filter": "ProcessServiceActionsTests/testProspersOwnAndProtectedProgramsAreRefused",
+   "expect": "killed"
+  },
+  {
+   "name": "the-exit-code-is-the-outcome",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServiceActions.swift",
+   "old": "if let now, LaunchDoer.isReached(action, job, now) { return nil }",
+   "new": "if sent == .accepted || now.map({ LaunchDoer.isReached(action, job, $0) }) == true { return nil }",
+   "filter": "ProcessServiceActionsTests/testTheOutcomeIsWhatIsRead",
+   "expect": "killed"
+  },
+  {
+   "name": "a-password-with-a-dash-is-shown",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessEnvironmentPage.swift",
+   "old": "!value.isEmpty, !value.hasPrefix(\"--\") else { return false }",
+   "new": "!value.isEmpty, !value.hasPrefix(\"-\") else { return false }",
+   "filter": "ProcessServicesTabTests/testSecretsInACommandLine",
+   "expect": "killed"
+  },
+  {
+   "name": "the-last-word-on-disabled-is-lost",
+   "file": "app/Sources/StatsCore/LaunchJobs.swift",
+   "old": "guard let words else { return _ = missed.insert(domain) }",
+   "new": "guard let words else { disabled[domain] = nil; return _ = missed.insert(domain) }",
+   "filter": "LaunchJobsDoerTests/testTheLastWordOnDisabledIsKept",
+   "expect": "killed"
+  }
+ ]
+}

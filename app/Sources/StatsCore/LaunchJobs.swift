@@ -171,6 +171,8 @@ public struct LaunchJob: Sendable, Equatable, Identifiable {
     public let isDisabled: Bool?
     /// Another file with this label for the same domain; launchd has loaded one of them.
     public let twin: String?
+    /// #3149: `isDisabled` is from an older answer, of then: macOS did not tell it since.
+    public internal(set) var disabledRead: Date?
 
     public var program: String? { plist?.program ?? loaded?.program }
     public var arguments: [String] { plist.map { $0.arguments.isEmpty ? loaded?.arguments ?? [] : $0.arguments } ?? loaded?.arguments ?? [] }
@@ -292,6 +294,12 @@ public actor LaunchJobReader {
     private let files = LaunchCall<Files>("files"), running = LaunchCall<[LaunchDomain: [LaunchLoaded]]>("jobs"), dates = LaunchCall<[String]>("dates")
     private var known: Files?
     private var disabled: [LaunchDomain: [String: Bool]] = [:]
+    /// #3149: when each of them was told; and the domains that did not tell it the last time, whose old answer stays.
+    private var toldAt: [LaunchDomain: Date] = [:], missed: Set<LaunchDomain> = []
+    /// #3149: for one job, beside the readings: neither has to wait for the other.
+    private let looks = LaunchCall<Look>("look")
+    private struct Look: Sendable { let plist: LaunchPlist?, loaded: [LaunchLoaded]? }
+    nonisolated var folders: [LaunchFolder] { source.folders }
     private var last: LaunchReading?
     /// The last answer of each domain: with none now, its jobs stay in the list, and what they do is not told.
     private var before: [LaunchDomain: [LaunchLoaded]] = [:]
@@ -308,17 +316,39 @@ public actor LaunchJobReader {
         if isDue {
             // A stuck disk: what was known stays.
             if let new = await files.ask(limit, { Self.files(folders) }) { (known, filesRead) = (new, filesRead + 1) }
-            for domain in LaunchDomain.allCases { disabled[domain] = await source.disabled(domain) }
+            for domain in LaunchDomain.allCases { hear(await source.disabled(domain), domain) }
         }
         let now = await running.ask(limit) {
             var all: [LaunchDomain: [LaunchLoaded]] = [:]
             for domain in LaunchDomain.allCases { all[domain] = loaded(domain) }
             return all
         } ?? [:]
-        let reading = Self.joined(known?.plists ?? [], now, disabled, unread: known?.unread ?? folders.map(\.path), before: before)
+        let reading = Self.joined(known?.plists ?? [], now, disabled, unread: known?.unread ?? folders.map(\.path), before: before, old: toldAt.filter { missed.contains($0.key) })
         before.merge(now) { $1 }
         defer { last = reading }
         return (reading, reading == last)
+    }
+
+    /// launchctl was refused, late or cut: what it said before still counts, with its date.
+    private func hear(_ words: [String: Bool]?, _ domain: LaunchDomain) {
+        guard let words else { return _ = missed.insert(domain) }
+        (disabled[domain], toldAt[domain]) = (words, Date())
+        missed.remove(domain)
+    }
+
+    /// #3149: the one job as it is this moment, with its property list read again; no reading of the list hears of it. nil: not
+    /// told in time. `withDisabled`: whether it is disabled is asked too, and not told where there is no answer now.
+    func now(_ asked: LaunchJob, withDisabled: Bool) async -> LaunchJob? {
+        let loaded = source.loaded, domain = asked.domain, old = asked.plist, label = asked.label
+        guard let seen = await looks.ask(limit, { Look(plist: old.map { LaunchPlist.read($0.path, $0.place) }, loaded: loaded(domain)?.filter { $0.label == label }) }) else { return nil }
+        var words = disabled[domain]
+        if withDisabled {
+            words = await source.disabled(domain)
+            hear(words, domain)
+        }
+        let all = Self.joined(seen.plist.map { [$0] } ?? [], seen.loaded.map { [domain: $0] } ?? [:], words.map { [domain: $0] } ?? [:]).jobs
+        if let one = all.first(where: { $0.plist?.path == old?.path }) { return one }
+        return LaunchJob(id: asked.id, label: label, domain: domain, plist: nil, loaded: nil, state: seen.loaded == nil ? .notTold : .notLoaded, isDisabled: words?[label], twin: nil)
     }
 
     private static func stamps(_ folders: [LaunchFolder]) -> [String] {
@@ -345,7 +375,7 @@ public actor LaunchJobReader {
     }
 
     static func joined(_ plists: [LaunchPlist], _ loaded: [LaunchDomain: [LaunchLoaded]], _ disabled: [LaunchDomain: [String: Bool]], unread: [String] = [],
-                       before: [LaunchDomain: [LaunchLoaded]] = [:]) -> LaunchReading {
+                       before: [LaunchDomain: [LaunchLoaded]] = [:], old: [LaunchDomain: Date] = [:]) -> LaunchReading {
         struct Key: Hashable { let domain: LaunchDomain, label: String }
         var now: [Key: LaunchLoaded] = [:], paths: [Key: [String]] = [:]
         for (domain, jobs) in loaded { for job in jobs { now[Key(domain: domain, label: job.label)] = job } }
@@ -359,7 +389,7 @@ public actor LaunchJobReader {
                              state: one.map { $0.pid.map { .running($0) } ?? .stopped } ?? (isTold ? .notLoaded : .notTold),
                              // What was said by hand, else the property list where it can be read.
                              isDisabled: words.flatMap { $0[key.label] ?? (isKnown ? plist?.isDisabled : one == nil ? nil : false) },
-                             twin: paths[key]?.first { $0 != plist?.path })
+                             twin: paths[key]?.first { $0 != plist?.path }, disabledRead: words == nil ? nil : old[key.domain])
         }
         var reading = LaunchReading()
         reading.unread = unread

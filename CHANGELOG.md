@@ -88,6 +88,9 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector's row colours are calmer and belong together, in dark and light themes: programs of macOS, which most
   rows are, are nearly plain, and new, ended and rare ones stand out without shouting. They are also easier to tell apart
   for people who do not see red and green well. (#3158)
+- Process Inspector, Services: start, stop, restart, enable and disable your own background jobs from a row's menu,
+  with a question first where something ends, and go straight to the program of a service in the tab Processes.
+  More passwords in command lines are hidden, such as the one after `-u name:`. (#3149)
 
 ## v2.213.0
 

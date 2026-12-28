@@ -269,6 +269,11 @@ final class PlainList: ObservableObject {
         let iconColumn: String, icons: ProcessIcons
         var acts: [(title: String, hint: String, can: (PlainListRow) -> Bool, run: (PlainListRow) -> Void)] = []
         var onRefresh: () -> Void = {}, onPause: () -> Void = {}, onTab: (_ back: Bool) -> Bool = { _ in false }
+        /// #3149: an entry about all chosen rows; before `acts`, whose entries are about one row. nil: a line.
+        struct Entry { let title: String, hint: String, isEnabled: Bool, run: () -> Void }
+        var entries: (_ rows: [PlainListRow]) -> [Entry?] = { _ in [] }
+        /// #3149: Escape. false: there was nothing to end.
+        var onEscape: () -> Bool = { false }
         /// Has the way to give the keys to the list; `pick`: with nothing selected, select a row.
         var onTable: (_ focus: @escaping (_ pick: Bool) -> Void) -> Void = { _ in }
     }
@@ -662,7 +667,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         table.onMenu = { [weak self] in self?.menu(row: $0, column: $1) }
         table.onOpen = { [weak self] in self?.open(row: $0) ?? false }
         if let main = list.main {
-            (table.onRefresh, table.onPause, table.onTab, table.takesKeys) = (main.onRefresh, main.onPause, main.onTab, true)
+            (table.onRefresh, table.onPause, table.onTab, table.takesKeys, table.onEscape) = (main.onRefresh, main.onPause, main.onTab, true, main.onEscape)
             main.icons.onCome = { [weak self] in self?.fill() }
             main.onTable { [weak self] in self?.takeKeys(pick: $0) }
         }
@@ -903,6 +908,11 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
             let lines = rows.compactMap(copying.text), isSecret = list.secretCopies.contains(copying.one) && rows.contains(where: \.holdsSecret)
             add(lines.count > 1 ? copying.many : copying.one, to: menu, isEnabled: !lines.isEmpty) { [weak self] in self?.put(lines, isSecret: isSecret) }
         }
+        for entry in list.main?.entries(rows) ?? [] {
+            guard let entry else { menu.addItem(.separator()); continue }
+            add(entry.title, to: menu, isEnabled: entry.isEnabled, entry.run)
+            menu.items.last?.toolTip = entry.hint
+        }
         for act in list.main?.acts ?? [] {
             add(act.title, to: menu, isEnabled: rows.count == 1 && rows.allSatisfy(act.can)) { rows.first.map(act.run) }
             menu.items.last?.toolTip = act.hint
@@ -951,7 +961,7 @@ final class PlainListTable: NSTableView {
     var onOpen: ((_ row: Int?) -> Bool)?
     var onMenu: ((_ row: Int, _ column: Int) -> NSMenu?)?
     /// #3148: only in the main window, as in ProcessNSTableView.
-    var onRefresh: (() -> Void)?, onPause: (() -> Void)?, onTab: ((_ back: Bool) -> Bool)?, takesKeys = false
+    var onRefresh: (() -> Void)?, onPause: (() -> Void)?, onTab: ((_ back: Bool) -> Bool)?, takesKeys = false, onEscape: (() -> Bool)?
 
     /// The tab before this one had the keys, and its list goes only after this one has come.
     override func viewDidMoveToWindow() {
@@ -973,6 +983,7 @@ final class PlainListTable: NSTableView {
         let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if event.keyCode == 36 || event.keyCode == 76, held.isEmpty, !event.isARepeat, onOpen?(nil) == true { return }
         if event.keyCode == 48, held.isEmpty || held == .shift, onTab?(held == .shift) == true { return }
+        if event.keyCode == 53, held.isEmpty, !event.isARepeat, onEscape?() == true { return }
         super.keyDown(with: event)
     }
 
