@@ -1,0 +1,28 @@
+Binary Images:
+       0x100000000 -        0x1000fffff +Example App (Renderer) (2.1 (77)) <00000000-0000-0000-0000-000000000001> /Applications/Example App.app/Contents/MacOS/Example App (Renderer)
+       0x300000000 -        0x3000fffff  libsystem_kernel.dylib (1) <00000000-0000-0000-0000-000000000003> /usr/lib/system/libsystem_kernel.dylib
+       0x200000000 -                ??? +com.example.engine (2.1 - 77) <00000000-0000-0000-0000-000000000002> /Applications/Example App.app/Contents/Frameworks/Engine.framework/Engine
+       not an address - 0x5 nothing (1) <0> /nothing
+
+A line of a report that nobody knows
+Call graph:
+    100 Thread_7: worker: one   DispatchQueue_9: com.example.queue (a)  (serial)
+    + 100 void* std::__1::__thread_proxy<std::__1::tuple<void (*)(int)>>(void*)  (in Example App (Renderer)) + 12  [0x100000010]
+    +   60 Example::Loop<int (int), (Kind)2>::run(char const*) const  (in Example App (Renderer)) + 8,4  [0x100000020,0x10000001c]  Loop (old).cpp:12
+    +   ! 60 -[EXView(Drawing) draw:in:]  (in Engine) + 99999999999999999999  [0x200000020]
+    +   !   60 <deduplicated_symbol>  (in Engine) + 4  [0x200000030]  EXView.mm
+    +   40 closure #1 (in Example) in run()  (in Example App (Renderer)) + 1,x  [0x100000040,...]
+    +     what is this
+    +       40 ???  (in <unknown binary>)  [0x7000]
+    100 Thread_8   DispatchQueue_<multiple>
+      100 ???  (in Example App (Renderer))  load address 0x100000000 + 0x740  [0x100000740]
+        99999999999 read  (in libsystem_kernel.dylib) + 8  [0x300000010]
+    100 something else
+      100 read  (in libsystem_kernel.dylib) + 8  [0x300000010]
+    100 Thread_9   DispatchQueue_1: com.apple.main-thread  (serial)
+      100 __psynch_mutexwait  (in libsystem_kernel.dylib) + 8  [0x300000010]
+
+Physical footprint:         1.2G
+OS Version:      macOS 99.0 (99A1)
+Process:         Example App (Renderer) [70]
+Path:            /Applications/Example App.app/Contents/MacOS/Example App (Renderer)

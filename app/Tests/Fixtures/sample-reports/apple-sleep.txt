@@ -1,0 +1,49 @@
+Analysis of sampling sleep (pid 92946) every 1 millisecond
+Process:         sleep [92946]
+Path:            /bin/sleep
+Load Address:    0x1024f4000
+Identifier:      sleep
+Version:         336.40.1
+Code Type:       ARM64E
+Platform:        macOS
+Parent Process:  zsh [92889]
+Target Type:     live task
+
+Date/Time:       2026-12-28 13:08:42.959 +0000
+Launch Time:     2026-12-28 13:08:42.176 +0000
+OS Version:      macOS 27.2.1 (26B131)
+Report Version:  7
+Analysis Tool:   /usr/bin/sample
+
+Physical footprint:         1104K
+Physical footprint (peak):  1104K
+Idle exit:                  untracked
+----
+
+Call graph:
+    812 Thread_894276906   DispatchQueue_1: com.apple.main-thread  (serial)
+      812 start  (in dyld) + 6652  [0x198570d7c]
+        812 ???  (in sleep)  load address 0x1024f4000 + 0x740  [0x1024f4740]
+          812 nanosleep  (in libsystem_c.dylib) + 220  [0x19866b054]
+            812 __semwait_signal  (in libsystem_kernel.dylib) + 8  [0x198603308]
+
+Total number in stack (recursive counted multiple, when >=5):
+
+Sort by top of stack, same collapsed (when >= 5):
+        __semwait_signal  (in libsystem_kernel.dylib)        812
+
+Binary Images:
+       0x1024f4000 -        0x1024f4a03 +sleep (336.40.1) <02C588B2-3C1A-34BD-8BEF-B7475C01A752> /bin/sleep
+       0x1984bc000 -        0x19850b657  libobjc.A.dylib (973.1) <1FF743DE-675D-30F9-82EC-A3B6801513D7> /usr/lib/libobjc.A.dylib
+       0x19850c000 -        0x19851623f  libsharedcache.dylib (0) <CC10ABDC-ED8D-3926-B9DE-AC253B79A2CD> /usr/lib/libsharedcache.dylib
+       0x198517000 -        0x19853ed23  libdyld.dylib (27104) <7ADDD814-2C61-3D07-B047-E6FDD97BA360> /usr/lib/system/libdyld.dylib
+       0x19853f000 -        0x1985fec83  dyld (1.0.0 - 27104) <D8104ED6-185E-3A2F-AD71-B91EDDBE2598> /usr/lib/dyld
+       0x1985ff000 -        0x19863da5b  libsystem_kernel.dylib (13432.41.4) <F2BCEB9A-0FEC-3C92-B6EA-8E37157050A8> /usr/lib/system/libsystem_kernel.dylib
+       0x19863e000 -        0x19864a8ab  libsystem_pthread.dylib (553.40.2) <D5E656B3-84B5-368D-A6E7-CCC1A736FB75> /usr/lib/system/libsystem_pthread.dylib
+       0x19864b000 -        0x19865cb8b  libsystem_notify.dylib (368.40.2) <266B92EF-8350-347C-9086-B53BA04523CF> /usr/lib/system/libsystem_notify.dylib
+       0x19865d000 -        0x1986dfcd3  libsystem_c.dylib (1786.40.6) <4BF47EBB-4CD0-3F4A-995A-717B8550CB12> /usr/lib/system/libsystem_c.dylib
+       0x199f31000 -        0x199f870ff  libsystem_malloc.dylib (886.41.1) <22C6E10E-C6CC-3475-BDE0-270D72950E6A> /usr/lib/system/libsystem_malloc.dylib
+       0x199f88000 -        0x199f91b13  libsystem_darwin.dylib (1786.40.6) <4EE808C0-2386-3971-804B-BB42288EE0C9> /usr/lib/system/libsystem_darwin.dylib
+       0x19cc1c000 -        0x19cc71127  libxpc.dylib (3298.40.28) <F6D8FB8F-6BA0-3857-B356-21C448C954A1> /usr/lib/system/libxpc.dylib
+       0x19d5c3000 -        0x19d6091df  libdispatch.dylib (1605.40.4) <6F5E8225-AD67-3644-AFEF-25A4A43BF604> /usr/lib/system/libdispatch.dylib
+       0x19d60a000 -        0x19d6134f3  libsystem_platform.dylib (402.40.3) <FDF30FD1-5E97-3348-BEE7-BA386574A75F> /usr/lib/system/libsystem_platform.dylib

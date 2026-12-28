@@ -1,0 +1,96 @@
+Analysis of sampling sw (pid 92947) every 1 millisecond
+Process:         sw [92947]
+Path:            /Users/USER/*/sw
+Load Address:    0x1020c8000
+Identifier:      sw
+Version:         0
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  zsh [92889]
+Target Type:     live task
+
+Date/Time:       2026-12-28 13:08:42.956 +0000
+Launch Time:     2026-12-28 13:08:42.177 +0000
+OS Version:      macOS 27.2.1 (26B131)
+Report Version:  7
+Analysis Tool:   /usr/bin/sample
+
+Physical footprint:         1952K
+Physical footprint (peak):  1952K
+Idle exit:                  untracked
+----
+
+Call graph:
+    810 Thread_894276909   DispatchQueue_1: com.apple.main-thread  (serial)
+    + 810 start  (in dyld) + 6652  [0x198570d7c]
+    +   810 main  (in sw) + 1216  [0x1020c9420]
+    +     810 -[NSRunLoop(NSRunLoop) run]  (in Foundation) + 64  [0x198d4cc0c]
+    +       810 -[NSRunLoop(NSRunLoop) runMode:beforeDate:]  (in Foundation) + 212  [0x198cd3d6c]
+    +         810 _CFRunLoopRunSpecificWithOptions  (in CoreFoundation) + 536  [0x19c8e2c10]
+    +           810 __CFRunLoopRun  (in CoreFoundation) + 1172  [0x19c808310]
+    +             810 __CFRunLoopServiceMachPort  (in CoreFoundation) + 160  [0x19c809ac8]
+    +               810 mach_msg  (in libsystem_kernel.dylib) + 24  [0x1985fffac]
+    +                 810 mach_msg_overwrite  (in libsystem_kernel.dylib) + 480  [0x198608a28]
+    +                   810 mach_msg2_internal  (in libsystem_kernel.dylib) + 76  [0x1986128e0]
+    +                     810 mach_msg2_trap  (in libsystem_kernel.dylib) + 8  [0x1985ffc20]
+    810 Thread_894277022   DispatchQueue_31: example.queue  (serial)
+    + 810 start_wqthread  (in libsystem_pthread.dylib) + 8  [0x19863fcc4]
+    +   810 _pthread_wqthread  (in libsystem_pthread.dylib) + 292  [0x198640f80]
+    +     810 _dispatch_workloop_worker_thread  (in libdispatch.dylib) + 720  [0x19d5d785c]
+    +       810 _dispatch_root_queue_drain_deferred_wlh  (in libdispatch.dylib) + 284  [0x19d5d7f58]
+    +         810 _dispatch_lane_invoke  (in libdispatch.dylib) + 392  [0x19d5cdabc]
+    +           810 _dispatch_lane_serial_drain  (in libdispatch.dylib) + 744  [0x19d5ccfc0]
+    +             810 _dispatch_client_callout  (in libdispatch.dylib) + 16  [0x19d5de5a0]
+    +               810 _dispatch_call_block_and_release  (in libdispatch.dylib) + 32  [0x19d5c4a34]
+    +                 810 thunk for @escaping @callee_guaranteed @Sendable () -> ()  (in sw) + 48  [0x1020c9db8]
+    +                   810 closure #3 in   (in sw) + 16  [0x1020c9d80]
+    +                     810 sleep  (in libsystem_c.dylib) + 52  [0x198674e88]
+    +                       810 nanosleep  (in libsystem_c.dylib) + 220  [0x19866b054]
+    +                         810 __semwait_signal  (in libsystem_kernel.dylib) + 8  [0x198603308]
+    810 Thread_894277023: example.loader
+    + 810 thread_start  (in libsystem_pthread.dylib) + 8  [0x19863fcd0]
+    +   810 _pthread_start  (in libsystem_pthread.dylib) + 136  [0x198644ce4]
+    +     810 __NSThread__start__  (in Foundation) + 732  [0x198ccdc98]
+    +       810 thunk for @escaping @callee_guaranteed @Sendable () -> ()  (in sw) + 48  [0x1020c9db8]
+    +         810 closure #2 in   (in sw) + 48  [0x1020c9b6c]
+    +           810 Loader.waitForAnswer(_:)  (in sw) + 40  [0x1020c9bc0]
+    +             810 _dispatch_semaphore_wait_slow  (in libdispatch.dylib) + 132  [0x19d5c6b28]
+    +               810 _dispatch_sema4_wait  (in libdispatch.dylib) + 28  [0x19d5c649c]
+    +                 810 semaphore_wait_trap  (in libsystem_kernel.dylib) + 8  [0x1985ffb9c]
+    810 Thread_894277025
+      810 thread_start  (in libsystem_pthread.dylib) + 8  [0x19863fcd0]
+        810 _pthread_start  (in libsystem_pthread.dylib) + 136  [0x198644ce4]
+          810 __NSThread__block_start__  (in Foundation) + 76  [0x198e8b348]
+            810 thunk for @escaping @callee_guaranteed @Sendable () -> ()  (in sw) + 48  [0x1020c9db8]
+              810 closure #4 in   (in sw) + 192  [0x1020c9f9c]
+                810 _dispatch_sync_f_slow  (in libdispatch.dylib) + 144  [0x19d5d4328]
+                  810 __DISPATCH_WAIT_FOR_QUEUE__  (in libdispatch.dylib) + 432  [0x19d5d47dc]
+                    810 _dispatch_event_loop_wait_for_ownership  (in libdispatch.dylib) + 384  [0x19d5e8560]
+                      810 _dispatch_kq_poll  (in libdispatch.dylib) + 220  [0x19d5e7b84]
+                        810 kevent_id  (in libsystem_kernel.dylib) + 8  [0x198601a70]
+
+Total number in stack (recursive counted multiple, when >=5):
+
+Sort by top of stack, same collapsed (when >= 5):
+        __semwait_signal  (in libsystem_kernel.dylib)        810
+        kevent_id  (in libsystem_kernel.dylib)        810
+        mach_msg2_trap  (in libsystem_kernel.dylib)        810
+        semaphore_wait_trap  (in libsystem_kernel.dylib)        810
+
+Binary Images:
+       0x1020c8000 -        0x1020cb5eb +sw (0) <49FA2EB3-C3FB-3D50-A79D-741141D50C68> /Users/*/sw
+       0x1984bc000 -        0x19850b657  libobjc.A.dylib (973.1) <1FF743DE-675D-30F9-82EC-A3B6801513D7> /usr/lib/libobjc.A.dylib
+       0x19850c000 -        0x19851623f  libsharedcache.dylib (0) <CC10ABDC-ED8D-3926-B9DE-AC253B79A2CD> /usr/lib/libsharedcache.dylib
+       0x198517000 -        0x19853ed23  libdyld.dylib (27104) <7ADDD814-2C61-3D07-B047-E6FDD97BA360> /usr/lib/system/libdyld.dylib
+       0x19853f000 -        0x1985fec83  dyld (1.0.0 - 27104) <D8104ED6-185E-3A2F-AD71-B91EDDBE2598> /usr/lib/dyld
+       0x1985ff000 -        0x19863da5b  libsystem_kernel.dylib (13432.41.4) <F2BCEB9A-0FEC-3C92-B6EA-8E37157050A8> /usr/lib/system/libsystem_kernel.dylib
+       0x19863e000 -        0x19864a8ab  libsystem_pthread.dylib (553.40.2) <D5E656B3-84B5-368D-A6E7-CCC1A736FB75> /usr/lib/system/libsystem_pthread.dylib
+       0x19864b000 -        0x19865cb8b  libsystem_notify.dylib (368.40.2) <266B92EF-8350-347C-9086-B53BA04523CF> /usr/lib/system/libsystem_notify.dylib
+       0x19865d000 -        0x1986dfcd3  libsystem_c.dylib (1786.40.6) <4BF47EBB-4CD0-3F4A-995A-717B8550CB12> /usr/lib/system/libsystem_c.dylib
+       0x1986e0000 -        0x198c7954f  libswiftCore.dylib (6.4.2 - 6.4.2.1.9) <EC0C27EC-C327-3027-80FA-2F2FF76C4D52> /usr/lib/swift/libswiftCore.dylib
+       0x198c7a000 -        0x199f30177  com.apple.Foundation (6.9 - 5027.1.8) <3F6D1ACE-7756-3B52-A297-8E7ADA36194F> /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+       0x199f31000 -        0x199f870ff  libsystem_malloc.dylib (886.41.1) <22C6E10E-C6CC-3475-BDE0-270D72950E6A> /usr/lib/system/libsystem_malloc.dylib
+       0x19c788000 -        0x19cc1b32f  com.apple.CoreFoundation (6.9 - 5027.1.8) <0E72BE04-5C19-3F5D-9809-94553E6A31F0> /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+       0x19cc1c000 -        0x19cc71127  libxpc.dylib (3298.40.28) <F6D8FB8F-6BA0-3857-B356-21C448C954A1> /usr/lib/system/libxpc.dylib
+       0x19d5c3000 -        0x19d6091df  libdispatch.dylib (1605.40.4) <6F5E8225-AD67-3644-AFEF-25A4A43BF604> /usr/lib/system/libdispatch.dylib
+       0x19d60a000 -        0x19d6134f3  libsystem_platform.dylib (402.40.3) <FDF30FD1-5E97-3348-BEE7-BA386574A75F> /usr/lib/system/libsystem_platform.dylib

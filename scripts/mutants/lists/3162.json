@@ -1,0 +1,54 @@
+{
+ "entry": 3162,
+ "filter": "SampleReportTests|StuckReasonTests",
+ "mutants": [
+  {
+   "name": "a-line-without-its-end-is-read",
+   "file": "app/Sources/StatsCore/SampleReport.swift",
+   "old": "guard stop < end, lines < limits.lines else {",
+   "new": "guard lines < limits.lines else {",
+   "filter": "SampleReportTests/testACutReport",
+   "expect": "killed"
+  },
+  {
+   "name": "no-limit-of-depth",
+   "file": "app/Sources/StatsCore/SampleReport.swift",
+   "old": "guard open.count < limits.depth else { report.isCut = true; return }",
+   "new": "",
+   "filter": "SampleReportTests/testLimits",
+   "expect": "killed"
+  },
+  {
+   "name": "the-path-goes-on-into-a-small-rest",
+   "file": "app/Sources/StatsCore/SampleReport.swift",
+   "old": "calls[$0].samples >= own[here] ? $0 : nil",
+   "new": "calls[$0].samples >= 0 ? $0 : nil",
+   "filter": "StuckReasonTests/testWordsHoldNoNames",
+   "expect": "killed"
+  },
+  {
+   "name": "a-queue-is-an-idle-wait",
+   "file": "app/Sources/StatsCore/StuckReason.swift",
+   "old": "self = caller == .lock ? .lock : .idle",
+   "new": "self = .idle",
+   "filter": "StuckReasonTests/testTheSwiftProgram",
+   "expect": "killed"
+  },
+  {
+   "name": "any-library-can-wait",
+   "file": "app/Sources/StatsCore/StuckReason.swift",
+   "old": "guard call.library?.hasPrefix(\"libsystem_kernel\") == true else { self = .busy; return }",
+   "new": "",
+   "filter": "StuckReasonTests/testReasonsByTheLastCallsAndWhoCalledThem",
+   "expect": "killed"
+  },
+  {
+   "name": "paused-is-not-told",
+   "file": "app/Sources/StatsCore/StuckReason.swift",
+   "old": "sentence = if state == .stopped {",
+   "new": "sentence = if state == .zombie {",
+   "filter": "StuckReasonTests/testTheProgram",
+   "expect": "killed"
+  }
+ ]
+}
