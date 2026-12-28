@@ -196,6 +196,7 @@ final class ProcessTableColumnsTests: XCTestCase {
         row.facts.bundle = .given(ProcessBundle(name: "App \(k)", version: "\(k).0", identifier: "com.example.\(k)"))
         row.facts.responsible = .given(ProcessResponsible(pid: 50, name: "owner \(k)"))
         row.gpu = .given(ProcessGPU(clients: 1, seconds: Double(k), share: Double(k) / 10))
+        row.comment = "note \(k)"
         return row
     }
     /// Nothing is known of it.
@@ -216,6 +217,7 @@ final class ProcessTableColumnsTests: XCTestCase {
             switchRate: 250, openFiles: .given(11))
         row.architecture = .rosetta
         row.gpu = .given(ProcessGPU(clients: 2, seconds: 75.5, share: 0.12345))
+        row.comment = "Keep\n[this](https://example.com)\u{202E}"
         row.group = ProcessGroup(members: 3, memory: Double(70 << 20), membersWithoutMemory: 1, usage: .given(CoalitionUsage()),
                                  rates: .init(cpu: 1.75, power: 3.21))
         row.facts.signing = .given(ProcessSigning(flags: 0x2000_0001, team: "ABCDE12345"))
@@ -236,6 +238,7 @@ final class ProcessTableColumnsTests: XCTestCase {
             .started: row.id.started.formatted(date: .numeric, time: .standard), .age: "1 d 1 h", .path: "/usr/bin/tool",
             .signer: "Developer (ABCDE12345)", .team: "ABCDE12345", .sandboxed: "No", .hardened: "No", .architecture: "Intel (Rosetta)",
             .appName: "Example App", .version: "1.2", .bundleID: "com.example.app", .responsible: "Example (5)",
+            .comment: "Keep [this](https://example.com)",
         ]
         for column in ProcessColumn.allCases {
             let content = ProcessCellContent(FlatRow(row: row, depth: 0, hasChildren: false, isOpen: false), column)

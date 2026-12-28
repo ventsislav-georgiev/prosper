@@ -179,6 +179,7 @@ public struct ProcessRow: Sendable, Equatable, Identifiable {
     public internal(set) var isTraced = false                       // #3091: a debugger holds it
     public internal(set) var isBackground: Bool?                    // #3091: macOS gave it the background role; nil: refused
     public internal(set) var gpu = ProcessAnswer<ProcessGPU>.notAsked   // #3116
+    public var comment: String?                                     // #3095: what the person wrote about the program; nil: nothing
 }
 
 /// A row in tree order. What is below a row is what follows it with a greater depth.

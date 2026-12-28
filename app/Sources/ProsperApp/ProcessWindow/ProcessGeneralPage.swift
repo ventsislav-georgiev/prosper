@@ -144,7 +144,7 @@ struct ProcessGeneralContent: Equatable {
 
 // MARK: - The page
 
-/// Two framed groups: the file, and the process.
+/// Framed groups: the file, the process, and the comment (#3095).
 struct ProcessGeneralPage: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var model: ProcessDetailModel
@@ -155,6 +155,7 @@ struct ProcessGeneralPage: View {
             VStack(spacing: sz(8)) {
                 ProcessFramedGroup(title: "File") { file(now) }
                 ProcessFramedGroup(title: "Process") { process(now) }
+                if let note = model.note { ProcessNoteGroup(editor: note) }
             }
             .padding(sz(10))
         }

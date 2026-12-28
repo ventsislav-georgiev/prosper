@@ -115,6 +115,8 @@ tag from the now-released section and put it on the new top draft.
 - A double-click on the title bar of Agent Sessions zooms the window, or does what macOS is set to do. (#3163)
 - Command-W goes by the letter in every window: Command-comma on Dvorak and Command-Z on AZERTY close none. (#3163)
 - Keep on Top also holds for the window of one program and for Why Is It Stuck. (#3166)
+- Process Inspector: write a comment for a program and find it by it; it is still there after a restart. (#3095)
+- Process Inspector: Highlight in a row's menu gives a program one of six colours, for several rows at once. (#3095)
 
 ## v2.213.0
 

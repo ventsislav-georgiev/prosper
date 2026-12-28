@@ -15,7 +15,7 @@ enum ProcessColumn: String, CaseIterable, Sendable {
     case threads, switches, faults, wakeups, openFiles
     case power, energy, fastCores
     case appCPU, appMemory, appPower
-    case started, age, path
+    case started, age, path, comment
     case signer, team, sandboxed, hardened, architecture
     case appName, version, bundleID, responsible
 
@@ -155,6 +155,9 @@ enum ProcessColumn: String, CaseIterable, Sendable {
         case .path:
             return .words("Path", "Path of the program", width: 320, lacking: { _ in ProcessColumnSpec.noPath },
                           text: { $0.path.map(ProcessText.shown) }, key: { $0.path.map(F.folded) })
+        case .comment:          // #3095
+            return .words("Comment", "Comment that you wrote", width: 220, lacking: { $0.path == nil ? ProcessColumnSpec.noPath : "You wrote no comment." },
+                          text: { $0.comment.map(ProcessText.shown) }, key: { $0.comment.map { F.folded(ProcessText.shown($0)) } })
 
         // #3088
         case .signer:

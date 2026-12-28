@@ -15,6 +15,7 @@ struct ProcessColourLegend: View {
                                   keys.field = $0
                                   keys.add($0, at: 0)
                               }, onTab: { [keys] in _ = keys.turn(from: keys.field, back: $0) })
+            ProcessHighlightLine()
             HStack(spacing: sz(8)) {
                 ProcessPanelButton(keys: keys, place: 1, title: "Reset", isOn: !off.isEmpty, hint: "Switch all colours on",
                                    cancel: { choice.close() }) { choice.model?.setColoursOff([]) }
@@ -22,6 +23,26 @@ struct ProcessColourLegend: View {
                 ProcessPanelButton(keys: keys, place: 2, title: "Done", cancel: { choice.close() }) { choice.close() }
             }
         }
+    }
+}
+
+/// #3095: the colours of the row menu. There is nothing to switch.
+struct ProcessHighlightLine: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+
+    var body: some View {
+        let paints = ProcessRowPaint.all()
+        HStack(spacing: sz(4)) {
+            ForEach(ProcessRowKind.highlights, id: \.self) { kind in
+                Rectangle().fill(Color(nsColor: paints[kind]?.fill ?? .clear)).overlay(Rectangle().strokeBorder(Neon.stroke, lineWidth: 1))
+                    .frame(width: sz(14), height: sz(16)).help(kind.name)
+            }
+            Text(ProcessRowKind.highlighted).font(Neon.font(12)).foregroundStyle(Neon.textPrimary).lineLimit(1).padding(.leading, sz(6))
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, sz(28))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(ProcessRowKind.highlighted): \(ProcessRowKind.highlights.map(\.name).joined(separator: ", "))")
     }
 }
 

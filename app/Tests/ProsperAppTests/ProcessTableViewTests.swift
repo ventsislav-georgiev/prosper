@@ -43,6 +43,8 @@ final class ProcessFeed: @unchecked Sendable {
                           coloursOff: Set<ProcessRowKind> = Set(ProcessRowKind.allCases),
                           keepColours: @escaping (Set<ProcessRowKind>) -> Void = { _ in },
                           highlighting: @escaping ProcessInspectorModel.Pause = { _ in try await Task.sleep(for: .seconds(3_600)) },
+                          notes: ProcessNoteStore? = nil,
+                          readArguments: @escaping @Sendable (ProcessIdentity) -> ProcessDetailAnswer<ProcessArguments> = { _ in .not(.refused) },
                           facts: (any ProcessFactReader)? = nil, coalitions: (any CoalitionReader)? = nil, totals: ProcessTotalsBook? = nil, gpu: ProcessGPUBook? = nil,
                           now: @escaping () -> SuspendingClock.Instant = { ProcessFeed.still },
                           ending: @escaping ProcessInspectorModel.Pause = { _ in try await Task.sleep(for: .seconds(3_600)) }) -> ProcessInspectorModel {
@@ -52,7 +54,7 @@ final class ProcessFeed: @unchecked Sendable {
         let model = ProcessInspectorModel(source: { await self.read($0) }, facts: facts, coalitions: coalitions, totals: totals, gpu: gpu, signals: signals ?? none,
                                           interval: interval, keep: keep,
                                           columns: columns, keepColumns: keepColumns, sets: sets, keepSets: keepSets,
-                                          coloursOff: coloursOff, keepColours: keepColours, now: now,
+                                          notes: notes, readArguments: readArguments, coloursOff: coloursOff, keepColours: keepColours, now: now,
                                           pause: { try await self.wait($0) },
                                           resting: { _ in try await Task.sleep(for: .milliseconds(20)) }, ending: ending,
                                           highlighting: highlighting)

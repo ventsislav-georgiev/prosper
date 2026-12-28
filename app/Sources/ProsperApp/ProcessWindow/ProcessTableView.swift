@@ -553,6 +553,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         menu.addItem(.separator())
         menu.addItem(priorityItem(ids, actions))
         menu.addItem(backgroundItem(ids, actions))
+        if let items = actions.noteItems?(ids) { items.forEach(menu.addItem) }      // #3095
         menu.addItem(.separator())
         menu.addItem(ProcessMenuItem(title: actions.isCardOpen ? "Hide Details" : "Show Details") { [weak actions] in
             actions?.toggleCard()
@@ -1070,7 +1071,7 @@ final class ProcessCell: NSView {
         identifier = .init(column.rawValue)
         label.alignment = column.spec.isText ? .left : .right
         label.lineBreakMode = column == .path ? .byTruncatingMiddle : .byTruncatingTail
-        label.allowsExpansionToolTips = column == .path     // the whole path when it does not fit
+        label.allowsExpansionToolTips = column == .path || column == .comment     // the whole path when it does not fit
         if column == .name {
             let ground = ProcessNameGround()
             ground.isHidden = true

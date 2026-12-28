@@ -1,0 +1,70 @@
+{
+ "entry": 3095,
+ "filter": "ProcessNotesTests|ProcessNotesListTests|ProcessNoteEditorTests",
+ "mutants": [
+  {
+   "name": "paths-that-only-look-the-same-share-an-entry",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNotes.swift",
+   "old": "return count == b.utf8.count && a.withCString { one in b.withCString { memcmp(one, $0, count) == 0 } }",
+   "new": "return a == b || count < 0",
+   "filter": "ProcessNotesTests/testAnEntryIsForItsPathAndItsArgumentsOnly",
+   "expect": "killed"
+  },
+  {
+   "name": "unknown-fields-are-lost",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNotes.swift",
+   "old": "            var one = fields(note.rest)\n",
+   "new": "            var one: [String: Any] = [:]\n",
+   "filter": "ProcessNotesTests/testTheFileKeepsEverythingAndWhatANewerVersionWrote",
+   "expect": "killed"
+  },
+  {
+   "name": "no-limit",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNotes.swift",
+   "old": "        if new.all.count > Self.most, new.all.count > notes.all.count { return Self.full }\n",
+   "new": "",
+   "filter": "ProcessNotesTests/testTheLimitAndTheEntryThatGoesAway",
+   "expect": "killed"
+  },
+  {
+   "name": "an-entry-written-during-a-reading-is-lost",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "            let isNoted = reading.edition == noteLook.edition\n",
+   "new": "            let isNoted = true\n",
+   "filter": "ProcessNotesListTests/testAnEntryWrittenDuringAReadingIsNotLost",
+   "expect": "killed"
+  },
+  {
+   "name": "a-highlight-hides-new-and-ended",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "return kind == .new || kind == .ended ? kind : noted[id]?.kind ?? kind",
+   "new": "return noted[id]?.kind ?? kind",
+   "filter": "ProcessNotesListTests/testAHighlightGoesBeforeTheOtherColoursButNotBeforeNewAndEnded",
+   "expect": "killed"
+  },
+  {
+   "name": "a-branch-is-closed-again-and-again",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "if !folded.contains(row.id), noted[row.id]?.isCollapsed == true",
+   "new": "if noted[row.id]?.isCollapsed == true",
+   "filter": "ProcessNotesListTests/testABranchIsClosedOnceWhenItsProgramAppears",
+   "expect": "killed"
+  },
+  {
+   "name": "leaving-the-field-saves-nothing",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteEditor.swift",
+   "old": "        if isLeft { onLeave() }\n",
+   "new": "",
+   "filter": "ProcessNoteEditorTests/testLeavingTheFieldCommandSAnotherPageAndClosingSave",
+   "expect": "killed"
+  },
+  {
+   "name": "an-answer-for-the-program-before-is-taken",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteEditor.swift",
+   "old": "guard let self, !isStopped, round == self.round else { return }",
+   "new": "guard let self, !isStopped else { return }",
+   "filter": "ProcessNoteEditorTests/testAnotherProgramInTheSameProcess",
+   "expect": "killed"
+  }
+ ]
+}

@@ -67,10 +67,13 @@ struct RowMatcher: Sendable {
         let name: String, path: String?, user: String
         /// #3094: the name as the table shows it, where that is another text (line breaks are spaces there).
         let shown: String?
+        /// #3095: on one line, as in its column.
+        let comment: String?
         init(_ row: ProcessRow, _ form: Form) {
             name = form.of(row.name)
             shown = row.shownName == row.name ? nil : form.of(row.shownName)
             path = row.path.map(form.of)
+            comment = row.comment.map { form.of(ProcessText.shown($0)) }
             user = form.of(row.user ?? String(row.userID))      // as the table shows it
         }
     }
@@ -136,13 +139,14 @@ struct RowMatcher: Sendable {
         case .pid(let wanted): found = pid == wanted
         case _ where pid == number: found = true
         case .text(let needle):
-            found = [texts.name, texts.shown, texts.path, texts.user].contains { $0?.range(of: needle, options: .literal) != nil }
+            found = [texts.name, texts.shown, texts.path, texts.user, texts.comment].contains { $0?.range(of: needle, options: .literal) != nil }
         case .fuzzy(let needle):
             // Each folder of a path by itself: over a whole path nearly every short text would fit.
-            found = ([texts.name, texts.shown ?? texts.name, texts.user] + (texts.path?.split(separator: "/").map(String.init) ?? []))
+            found = ([texts.name, texts.shown ?? texts.name, texts.user] + (texts.path?.split(separator: "/").map(String.init) ?? [])
+                + (texts.comment?.split(separator: " ").map(String.init) ?? []))
                 .contains { SearchScore.isSubsequence(needle, of: $0) }
         case .regex(let regex):
-            found = Self.first(regex, in: [texts.name, texts.shown, texts.path, texts.user], isLate)
+            found = Self.first(regex, in: [texts.name, texts.shown, texts.path, texts.user, texts.comment], isLate)
         }
         return found.map { $0 != excludes }
     }
@@ -182,7 +186,7 @@ struct RowFinder: Sendable {
     static let limit: UInt64 = 250_000_000
 
     private struct Known: Sendable {
-        let row: (name: String, path: String?, user: String?)
+        let row: (name: String, path: String?, user: String?, comment: String?)
         let texts: RowMatcher.Texts
         var fits: Bool?
     }
@@ -220,11 +224,11 @@ struct RowFinder: Sendable {
         for row in rows {
             var item: Known
             // A program that starts another one in its place keeps its identity and gets a new name.
-            if let old = known[row.id], old.row == (row.name, row.path, row.user) {
+            if let old = known[row.id], old.row == (row.name, row.path, row.user, row.comment) {
                 item = old
             } else {
                 folded += 1
-                item = Known(row: (row.name, row.path, row.user), texts: .init(row, matcher.form))
+                item = Known(row: (row.name, row.path, row.user, row.comment), texts: .init(row, matcher.form))
             }
             if item.fits == nil {
                 asked += 1

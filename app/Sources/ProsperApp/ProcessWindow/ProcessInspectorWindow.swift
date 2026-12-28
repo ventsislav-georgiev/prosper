@@ -83,6 +83,7 @@ final class ProcessInspectorWindow {
         let model = ProcessInspectorModel(interval: Preferences.processInspectorInterval, keep: { Preferences.processInspectorInterval = $0 },
                               columns: Preferences.processInspectorColumns, keepColumns: { Preferences.processInspectorColumns = $0 },
                               sets: Preferences.processInspectorColumnSets, keepSets: { Preferences.processInspectorColumnSets = $0 },
+                              notes: .live, readArguments: ProcessDetailSource.live { try? BoundedFileRead.data(URL(fileURLWithPath: $0), maxBytes: $1) }.arguments,
                               coloursOff: Preferences.processInspectorColoursOff, keepColours: { Preferences.processInspectorColoursOff = $0 })
         model.frame.goLive()
         return model

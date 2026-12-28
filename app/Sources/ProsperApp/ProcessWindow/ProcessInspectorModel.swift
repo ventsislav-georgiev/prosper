@@ -17,6 +17,8 @@ actor ProcessReader {
         var traits: [ProcessIdentity: ProcessRowTraits] = [:]
         var marks = ProcessRowMarks()
         var leaders: ProcessLeaders     // #3133
+        /// #3095: the entries of its programs, and which edition of them this is.
+        var noted: [ProcessIdentity: ProcessNote] = [:], edition = 0
     }
 
     private var table = ProcessTable()
@@ -55,7 +57,7 @@ actor ProcessReader {
 
     /// `first`: the rows on screen, whose facts are asked first. `mac`: what is read of the whole Mac besides the columns' totals.
     func read(_ tree: FlatTree, _ search: RowSearch, _ reads: ProcessReads, mac: ProcessReads = [], first: Set<ProcessIdentity> = [],
-              past: ProcessRowPast = ProcessRowPast()) async -> Reading? {
+              past: ProcessRowPast = ProcessRowPast(), notes: ProcessNoteLook = ProcessNoteLook()) async -> Reading? {
         async let ofMac = totals?.read(reads.union(mac))
         let read: [ProcessRow]?
         let reading = Perf.begin("process.read")
@@ -73,13 +75,14 @@ actor ProcessReader {
         if reads.contains(.gpu) { all.gpu = ProcessGPU.total(rows) }
         let ordering = Perf.begin("process.order")
         defer { Perf.end("process.order", ordering) }
+        let noted = notes.fill(&rows)
         // #3091: a row that has just ended is searched and put in order like the others, so it stays where it was.
         let marks = past.marks(for: rows), listed = rows + marks.endedRows
         let found = finder.find(search, in: listed)
         var tree = tree
         let flat = tree.rows(of: listed, fitting: found.fitting, hidden: found.hidden)
         return Reading(reads: reads, rows: rows, found: found, flat: flat, tree: tree, totals: all,
-                       traits: ProcessRowTraits.of(rows), marks: marks, leaders: leaders)
+                       traits: ProcessRowTraits.of(rows), marks: marks, leaders: leaders, noted: noted, edition: notes.edition)
     }
 
     /// A text typed between two readings. nil: another one was typed before this one's turn came.
@@ -206,6 +209,13 @@ final class ProcessInspectorModel: ObservableObject {
     /// How long the last reading took, on a clock that stands still while the Mac sleeps.
     private var took = Duration.zero
     private var begun: SuspendingClock.Instant?
+    /// #3095
+    let notes: ProcessNoteStore?
+    private let readArguments: @Sendable (ProcessIdentity) -> ProcessDetailAnswer<ProcessArguments>
+    private var noteLook = ProcessNoteLook(), noted: [ProcessIdentity: ProcessNote] = [:]
+    private var noteWatch: AnyCancellable?
+    /// Those that were there once with a known entry: a branch is closed when its program appears, and not again.
+    private var folded = Set<ProcessIdentity>()
     private let reader: ProcessReader
     private let pause: Pause, resting: Pause, highlighting: Pause
     private let keepColours: (Set<ProcessRowKind>) -> Void
@@ -225,6 +235,8 @@ final class ProcessInspectorModel: ObservableObject {
          keepColumns: @escaping ([ProcessColumn]) -> Void = { _ in },
          sets: [ProcessColumnSet] = [],
          keepSets: @escaping ([ProcessColumnSet]) -> Void = { _ in },
+         notes: ProcessNoteStore? = nil,
+         readArguments: @escaping @Sendable (ProcessIdentity) -> ProcessDetailAnswer<ProcessArguments> = { _ in .not(.refused) },
          coloursOff: Set<ProcessRowKind> = [],
          keepColours: @escaping (Set<ProcessRowKind>) -> Void = { _ in },
          now: @escaping () -> SuspendingClock.Instant = { SuspendingClock.now },
@@ -235,6 +247,8 @@ final class ProcessInspectorModel: ObservableObject {
         refresh = ProcessRefreshState(interval: interval)
         actions = ProcessActions(signals: signals, pause: ending)
         choice = ProcessColumnChoice(sets: sets, keep: keepSets)
+        (self.notes, self.readArguments) = (notes, readArguments)
+        noteLook.notes = notes?.notes ?? ProcessNotes()
         reader = ProcessReader(source: source, facts: facts, coalitions: coalitions, totals: totals, gpu: gpu)
         self.keep = keep
         self.columns = columns
@@ -249,6 +263,9 @@ final class ProcessInspectorModel: ObservableObject {
         frame.services.join(self)
         actions.announce = { [weak self] in self?.announce($0) }
         actions.onWaited = { [weak self] in self?.refreshNow() }
+        guard let notes else { return }
+        actions.noteItems = { [weak self] in self?.noteItems($0) ?? [] }
+        noteWatch = notes.changes.sink { [weak self] in MainActor.assumeIsolated { self?.notesChanged() } }
     }
 
     deinit {
@@ -263,6 +280,7 @@ final class ProcessInspectorModel: ObservableObject {
         guard !isStarted else { return }
         isStarted = true
         frame.services.start()          // #3148
+        if let problem = notes?.problem { actions.tell(ProcessIdentity(pid: -1, startSeconds: 0, startMicroseconds: 0), problem) }      // #3095
         run()
     }
 
@@ -272,6 +290,8 @@ final class ProcessInspectorModel: ObservableObject {
         (task, matching, saying, marking) = (nil, nil, nil, nil)
         (onColours, traits, roundEnds) = (nil, [:], [:])
         marks = ProcessRowMarks()
+        (noteWatch, noteLook, noted, folded) = (nil, ProcessNoteLook(), [:], [])
+        actions.noteItems = nil
         reader.close()
         (onChange, onColumns, onNew, onScreen, focusField, focusTable) = (nil, nil, nil, nil, nil, nil)
         (onReading, history, leaders, alsoReads) = (nil, nil, nil, { [] })
@@ -339,8 +359,8 @@ final class ProcessInspectorModel: ObservableObject {
         rest()
         let reader = reader, pause = pause
         task = Task { [weak self] in
-            while let (tree, search, reads, mac, first, past) = self?.beginReading() {
-                let reading = await reader.read(tree, search, reads, mac: mac, first: first, past: past)
+            while let (tree, search, reads, mac, first, past, notes) = self?.beginReading() {
+                let reading = await reader.read(tree, search, reads, mac: mac, first: first, past: past, notes: notes)
                 if Task.isCancelled { return }              // closed meanwhile: the reading is dropped
                 guard let next = self?.endReading(reading, startedWith: tree, search) else { return }
                 switch next {
@@ -357,7 +377,7 @@ final class ProcessInspectorModel: ObservableObject {
 
     private enum Next { case read, wait(Duration), rest }
 
-    private func beginReading() -> (FlatTree, RowSearch, ProcessReads, ProcessReads, Set<ProcessIdentity>, ProcessRowPast) {
+    private func beginReading() -> (FlatTree, RowSearch, ProcessReads, ProcessReads, Set<ProcessIdentity>, ProcessRowPast, ProcessNoteLook) {
         isReading = true
         begun = now()
         round += 1
@@ -365,7 +385,7 @@ final class ProcessInspectorModel: ObservableObject {
         let reads = (isCovered ? reads.subtracting(.gpu) : reads).union(alsoReads()).union(statusReads.intersection(.coalitions))
         lastStatusReads = statusReads
         return (tree, query, reads, statusReads, reads.isDisjoint(with: .facts) ? [] : onScreen?() ?? [],
-                ProcessRowPast(last: last, marks: marks, isGap: isGap, round: round, off: coloursOff))
+                ProcessRowPast(last: last, marks: marks, isGap: isGap, round: round, off: coloursOff), noteLook)
     }
 
     /// nil reading: the list could not be read; the old rows stay until the next try.
@@ -377,6 +397,10 @@ final class ProcessInspectorModel: ObservableObject {
         if let reading {
             came = newcomers(in: reading.rows)
             last = reading.rows
+            // #3095: written during the reading: these rows, the new entries.
+            let isNoted = reading.edition == noteLook.edition
+            noted = isNoted ? reading.noted : noteLook.fill(&last)
+            foldNew()
             lastReads = reading.reads
             totals = reading.totals
             if !isCovered {
@@ -389,12 +413,12 @@ final class ProcessInspectorModel: ObservableObject {
             onReading?(last)
             leaders?.take(reading.leaders)
             takeMarks(of: reading)
-            if query != searched, query.isNeeded {
+            if query != searched || !isNoted, query.isNeeded {
                 match()                                     // typed during the reading: these rows, the new text
             } else {
                 matching?.cancel()                          // it would bring older rows' answer
                 found = query == searched ? reading.found : RowsFound()
-                if tree == started, query == searched, marks == reading.marks {
+                if tree == started, query == searched, isNoted, marks == reading.marks {
                     tree = reading.tree
                     show(reading.flat)
                 } else {
@@ -402,6 +426,7 @@ final class ProcessInspectorModel: ObservableObject {
                 }
             }
         }
+        if reading != nil { askArguments() }
         goToNewest(of: came)
         if isAskedAgain {
             isAskedAgain = false
@@ -548,13 +573,76 @@ final class ProcessInspectorModel: ObservableObject {
         if let newest = seen.max(by: { ($0.startSeconds, $0.startMicroseconds, $0.pid) < ($1.startSeconds, $1.startMicroseconds, $1.pid) }) { onNew?(newest) }
     }
 
+    // MARK: comments and highlights (#3095)
+
+    /// Written now, or the arguments of a program have come: the rows on screen, without another reading.
+    private func notesChanged() {
+        guard !isStopped else { return }
+        noteLook.notes = notes?.notes ?? ProcessNotes()
+        noteLook.edition += 1
+        guard hasRead else { return }                       // the first reading does it
+        noted = noteLook.fill(&last)
+        askArguments()
+        foldNew()
+        reorder()
+        onColours?()
+        if query.isNeeded { match() }
+    }
+
+    /// Before the rows are put in order. Only what has just come is closed: a tick set now closes nothing under the person's eyes.
+    private func foldNew() {
+        guard notes != nil else { return }
+        var there = Set<ProcessIdentity>(minimumCapacity: last.count)
+        for row in last where !noteLook.isLate(row) {
+            there.insert(row.id)
+            if !folded.contains(row.id), noted[row.id]?.isCollapsed == true { tree.setOpen(row.id, false) }
+        }
+        folded = there
+    }
+
+    /// Only of programs that have an entry with arguments, once each.
+    private func askArguments() {
+        guard !isStopped, notes != nil else { return }
+        let paths = Dictionary(last.lazy.map { ($0.id, $0.path) }, uniquingKeysWith: { a, _ in a })
+        noteLook.programs = noteLook.programs.filter { paths[$0.key] == .some($0.value.path) }
+        let wanted = last.compactMap { row -> ProcessIdentity? in
+            guard let path = row.path, noteLook.notes.needsArguments(path), noteLook.programs[row.id] == nil else { return nil }
+            noteLook.programs[row.id] = .init(path: path)
+            return row.id
+        }
+        guard !wanted.isEmpty else { return }
+        let read = readArguments
+        Task { [weak self] in
+            let told = await ProcessDetailWork.files { wanted.map { ($0, read($0)) } }
+            guard let self, !isStopped else { return }
+            for (id, answer) in told {
+                noteLook.programs[id]?.isLate = false
+                if let found = answer.value, !found.isCut { noteLook.programs[id]?.arguments = found.list }
+            }
+            notesChanged()
+        }
+    }
+
+    /// Of a program without a readable path there is none; one whose arguments are still being read is passed over.
+    func noteTargets(_ ids: [ProcessIdentity]) -> [NoteTarget] {
+        let wanted = Set(ids)
+        var once = Set<ProcessIdentity>()
+        return last.compactMap { row in
+            guard wanted.contains(row.id), let path = row.path, !noteLook.isLate(row), once.insert(row.id).inserted else { return nil }
+            return NoteTarget(id: row.id, key: noted[row.id]?.key ?? .init(path: path), note: noted[row.id])
+        }
+    }
+    func hasChildren(_ id: ProcessIdentity) -> Bool { last.contains { $0.parentPID == id.pid && $0.id != id } }
+
     // MARK: row colours (#3091)
 
     func kind(of id: ProcessIdentity) -> ProcessRowKind? {
         var all = traits[id] ?? []
         if marks.new[id] != nil { all.insert(ProcessRowTraits(.new)) }
         if isEnded(id) { all.insert(ProcessRowTraits(.ended)) }
-        return ProcessRowKind.first(all, off: coloursOff)
+        let kind = ProcessRowKind.first(all, off: coloursOff)
+        // #3095: the person's own colour goes before all but the second of one that has just come or gone.
+        return kind == .new || kind == .ended ? kind : noted[id]?.kind ?? kind
     }
 
     /// Its row is still there, for a second, and nothing can be done with it.

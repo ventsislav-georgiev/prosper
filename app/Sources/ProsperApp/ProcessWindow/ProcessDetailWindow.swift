@@ -122,6 +122,8 @@ final class ProcessDetailModel: ObservableObject {
     let rights: PlainList
     let rightsReader: ProcessRightsReader
     private var isRevealing = false
+    /// #3095: the comment. nil: there is nowhere to keep one.
+    let note: ProcessNoteEditor?
     private let coloursOff: () -> Set<ProcessRowKind>
     private let history: ProcessHistory, keepLayout: (ProcessStatisticsLayout) -> Void
     private(set) var statistics = ProcessStatistics()
@@ -165,6 +167,7 @@ final class ProcessDetailModel: ObservableObject {
          history: ProcessHistory = ProcessHistory(), layout: ProcessStatisticsLayout = ProcessStatisticsLayout(),
          keepLayout: @escaping (ProcessStatisticsLayout) -> Void = { _ in },
          list: (_ page: String) -> PlainListLayout = { _ in PlainListLayout() }, keepList: @escaping (_ page: String, PlainListLayout) -> Void = { _, _ in },
+         notes: ProcessNoteStore? = nil, quitting: NotificationCenter = .default,
          coloursOff: @escaping () -> Set<ProcessRowKind> = { [] }, now: @escaping () -> Date = Date.init,
          pause: @escaping ProcessInspectorModel.Pause = { try await Task.sleep(for: $0, tolerance: $0 / 10) },
          ending: @escaping ProcessInspectorModel.Pause = { try await Task.sleep(for: $0) },
@@ -198,6 +201,8 @@ final class ProcessDetailModel: ObservableObject {
                            options: ProcessRightsOption.all, layout: list(seventh), keep: { keepList(seventh, $0) }, highlighting: highlighting)
         rightsReader = ProcessRightsReader(id: row.id, read: source.rights, list: rights, live: live)
         actions = ProcessActions(signals: signals, pause: ending)
+        let read = source.arguments, id = row.id
+        note = notes.map { ProcessNoteEditor(store: $0, path: row.path, quitting: quitting) { await ProcessDetailWork.files { read(id) } } }
         (self.source, fetchIcon, self.interval, self.isFed, self.now) = (source, icon, interval, isFed, now)
         (self.keepPage, self.pause) = (keepPage, pause)
         files.copying = [("Copy Path", "Copy Paths", { $0.path })]
@@ -269,6 +274,7 @@ final class ProcessDetailModel: ObservableObject {
         environmentReader.forget()
         rightsReader.forget()
         arguments = .hidden
+        note?.stop()
         onTitle = nil
         actions.stop()
     }
@@ -399,6 +405,7 @@ final class ProcessDetailModel: ObservableObject {
         actions.take(reading, [])
         if isOther {
             arguments = .hidden         // the ones shown were the other program's
+            note?.move(to: row.path)
             environmentReader.forget()
             environmentReader.ask()
             rightsReader.forget()
@@ -441,6 +448,7 @@ final class ProcessDetailModel: ObservableObject {
 
     func turn(to new: ProcessPage) {
         guard new != page, !isStopped else { return }
+        note?.save()
         list?.rest()
         restFiles()
         libraryReader.rest()
@@ -697,6 +705,13 @@ final class ProcessDetailModel: ObservableObject {
         }
     }
 
+    /// #3095: a comment that cannot be saved is shown once more before the window closes with it.
+    func mayClose() -> Bool {
+        guard let note, !note.mayClose() else { return true }
+        turn(to: .general)
+        return false
+    }
+
     func openParent() {
         guard isLive, let parent = state.parent else { return }
         actions.open(parent)
@@ -757,7 +772,7 @@ final class ProcessDetailWindows {
                            history: history, layout: Preferences.processInspectorStatistics,
                            keepLayout: { Preferences.processInspectorStatistics = $0 },
                            list: Preferences.processInspectorList, keepList: Preferences.keepProcessInspectorList,
-                           coloursOff: { Preferences.processInspectorColoursOff })
+                           notes: .live, coloursOff: { Preferences.processInspectorColoursOff })
     }
     var isCovered: (NSWindow) -> Bool = { !$0.occlusionState.contains(.visible) }
     var isOnTop: () -> Bool = { Preferences.processInspectorFrame.isOnTop }
@@ -846,6 +861,7 @@ final class ProcessDetailWindows {
         window.onRefresh = { [weak model] in model?.refreshNow() }
         window.onEscape = { [weak model] in model?.escape() ?? false }
         window.isAsking = { [weak model] in model?.actions.question != nil }
+        window.mayClose = { [weak model] in model?.mayClose() ?? true }
         window.title = model.title
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.titlebarAppearsTransparent = true
@@ -867,6 +883,9 @@ class ProcessDetailNSWindow: MinimumKeepingWindow {
     var isAsking: () -> Bool = { false }
     /// #3129: true when it was for something in the window.
     var onEscape: () -> Bool = { false }
+    /// #3095: asked by the close button, Command-W and Escape.
+    var mayClose: () -> Bool = { true }
+    @objc func windowShouldClose(_ sender: NSWindow) -> Bool { mayClose() }
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, event.keyCode == 53, !event.isARepeat, !isAsking(),

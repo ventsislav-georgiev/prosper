@@ -9,8 +9,12 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
     case unsigned
     /// #3140: of a region of memory, as `unsigned`; also in this order.
     case executable, changed, privatePages
+    /// #3095: the person gave it to the program. No switch; one line in the legend for all.
+    case highlightRed, highlightOrange, highlightYellow, highlightGreen, highlightBlue, highlightPurple
     static let allCases: [ProcessRowKind] = [.new, .ended, .debugged, .suspended, .background, .root, .system, .job, .own]
     static let ofPages: [ProcessRowKind] = [.unsigned, .executable, .changed, .privatePages]
+    static let highlights = ProcessHighlight.allCases.map(\.kind)
+    static let highlighted = "Highlighted by you"
 
     var name: String {
         switch self {
@@ -27,6 +31,12 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
         case .executable: "Executable"
         case .changed: "Changed"
         case .privatePages: "Private"
+        case .highlightRed: "Red"
+        case .highlightOrange: "Orange"
+        case .highlightYellow: "Yellow"
+        case .highlightGreen: "Green"
+        case .highlightBlue: "Blue"
+        case .highlightPurple: "Purple"
         }
     }
 
@@ -45,6 +55,7 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
         case .executable: "The program can run code from it"
         case .changed: "The program has changed its own copy of it"
         case .privatePages: "Has pages in memory that no other program uses"
+        case .highlightRed, .highlightOrange, .highlightYellow, .highlightGreen, .highlightBlue, .highlightPurple: Self.highlighted
         }
     }
 
@@ -56,6 +67,7 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
         case .own: "yours"
         case .unsigned: "no valid signature"
         case .privatePages: "private"
+        case .highlightRed, .highlightOrange, .highlightYellow, .highlightGreen, .highlightBlue, .highlightPurple: "highlighted \(name.lowercased())"
         default: rawValue
         }
     }
@@ -77,6 +89,12 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
         case .executable: 0xF587C2
         case .changed: 0x5CC6EB
         case .privatePages: 0xFFF0E0
+        case .highlightRed: 0xF19899
+        case .highlightOrange: 0xFE7E41
+        case .highlightYellow: 0xDFD463
+        case .highlightGreen: 0x7CB78E
+        case .highlightBlue: 0x5F98E8
+        case .highlightPurple: 0xC478E6
         }
     }
 
@@ -97,6 +115,12 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
         case .executable: (0.65, 0.5)
         case .changed: (0.78, 0.85)
         case .privatePages: (0.35, 0.95)
+        case .highlightRed: (0.74, 0.46)
+        case .highlightOrange: (0.82, 0.72)
+        case .highlightYellow: (0.76, 0.76)
+        case .highlightGreen: (0.88, 0.72)
+        case .highlightBlue: (0.78, 0.64)
+        case .highlightPurple: (0.64, 0.42)
         }
     }
 
@@ -222,7 +246,7 @@ struct ProcessRowPaint {
     @MainActor static func all() -> [ProcessRowKind: ProcessRowPaint] {
         let text = NSColor(Neon.textPrimary), dim = NSColor(Neon.textSecondary), ground = NSColor(Neon.card)
         let isDark = luminance(text) > luminance(ground)
-        return Dictionary(uniqueKeysWithValues: (ProcessRowKind.allCases + ProcessRowKind.ofPages).map { kind in
+        return Dictionary(uniqueKeysWithValues: (ProcessRowKind.allCases + ProcessRowKind.ofPages + ProcessRowKind.highlights).map { kind in
             let light = color(kind.rgb), fill = isDark ? darkened(light, kind.dark, under: text) : light
             let shown = contrast(text, fill) >= leastContrast ? text
                 : contrast(.black, fill) >= contrast(.white, fill) ? NSColor.black : NSColor.white
@@ -279,6 +303,11 @@ enum ProcessNameTip {
         }
         if let bundle = row.facts.bundle.value, let name = bundle.name {
             lines.append(line("Bundle", ([name] + [bundle.version, bundle.identifier.map { "(\($0))" }].compactMap { $0 }).joined(separator: " ")))
+        }
+        // #3095: its lines stay lines. Whoever wrote the file: other signs without a picture are shown as nothing but a space.
+        if let comment = row.comment {
+            let cut = comment.count > 1_024 ? comment.prefix(1_024) + "\u{2026}" : comment[...]
+            lines += ["Comment:"] + cut.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map { ProcessText.shown(String($0)) }
         }
         return lines.joined(separator: "\n")
     }

@@ -637,6 +637,9 @@ final class ProcessActions: ObservableObject {
 
     func clearNotes() { (notes, started) = ([], [:]) }
 
+    /// #3095: "Highlight" and "Collapse by Default" of the row menu. nil: there is nowhere to keep them.
+    var noteItems: (([ProcessIdentity]) -> [NSMenuItem])?
+
     /// A line about one program that is not about ending it.
     func tell(_ id: ProcessIdentity, _ text: String) { say([EndNote(id: id, text: text)]) }
 
