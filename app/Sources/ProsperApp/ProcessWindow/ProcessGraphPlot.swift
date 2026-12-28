@@ -8,6 +8,10 @@ struct ProcessGraphSample: Equatable, Sendable {
     var first: Double?, second: Double?
     /// #3142: only looked at when the graph has a third series.
     var third: Double?
+    /// #3146: the same with a fourth.
+    var fourth: Double?
+    /// #3146: of the line around the stack, where the graph has one. The two have their own gaps.
+    var whole: Double?
     /// A line of the caller for the hover text.
     var note: String?
     /// #3133: the program that used most then.
@@ -31,8 +35,8 @@ struct ProcessGraphPlot: Equatable {
         let index: Int
         /// The middle of the sample's two points.
         let x: CGFloat
-        /// The line of the first series, that of the first two, and that of the sum. The same with one series.
-        let first: CGFloat, second: CGFloat, total: CGFloat
+        /// The line of the first series, that of the first two, of the first three, and that of the sum. The same with one series.
+        let first: CGFloat, second: CGFloat, third: CGFloat, total: CGFloat
         let value: Double
     }
 
@@ -41,14 +45,16 @@ struct ProcessGraphPlot: Equatable {
     let top: Double
     /// Samples that follow each other without a gap, oldest first.
     let runs: [[Point]]
+    /// #3146: the same of the line around the stack; nil: the graph has none.
+    let outline: [[Point]]?
     let columns: [CGFloat], rows: [CGFloat]
     /// The indices that are on screen.
     let visible: Range<Int>
-    /// The newest of the highest, and of the lowest, points.
+    /// The newest of the highest, and of the lowest, points, of the line around the stack where there is one.
     let highest: Point?, lowest: Point?
 
-    init(samples: [ProcessGraphSample], isStacked: Bool, hasThird: Bool = false, scale: ProcessGraphScale, newest: Int, size: CGSize,
-         hasGrid: Bool = true) {
+    init(samples: [ProcessGraphSample], isStacked: Bool, hasThird: Bool = false, hasFourth: Bool = false, hasWhole: Bool = false,
+         scale: ProcessGraphScale, newest: Int, size: CGSize, hasGrid: Bool = true) {
         let asked = size
         // 100,000 points: far more than a screen, so the grid never has more than a few thousand lines.
         let fits = asked.width > 0 && asked.height > 0 && asked.width <= 100_000 && asked.height <= 100_000
@@ -56,30 +62,38 @@ struct ProcessGraphPlot: Equatable {
         self.size = size
         let most = (size.width / Self.step).rounded(.up)
         let shown = most < CGFloat(samples.count) ? Int(most) : samples.count
-        visible = (samples.count - shown)..<samples.count
+        let visible = (samples.count - shown)..<samples.count
+        self.visible = visible
 
-        let values = visible.map { Self.value(samples[$0], isStacked: isStacked, hasThird: hasThird) }
-        let peak = values.reduce(0) { max($0, $1?.total ?? 0) }
+        let values = visible.map { Self.value(samples[$0], isStacked: isStacked, hasThird: hasThird, hasFourth: hasFourth) }
+        let wholes: [Value?]? = hasWhole ? visible.map { Self.whole(samples[$0]).map { (first: $0, second: $0, third: $0, total: $0) } } : nil
+        let peak = (values + (wholes ?? [])).reduce(0) { max($0, $1?.total ?? 0) }
         let top = Self.top(scale, peak: peak)
         self.top = top
 
         // One point stays free above, so that a line at the top is not cut in half.
         func y(_ value: Double) -> CGFloat { 1 + max(0, size.height - 1) * CGFloat(1 - min(1, value / top)) }
-        var runs: [[Point]] = [], run: [Point] = [], highest: Point?, lowest: Point?
-        for (index, value) in zip(visible, values) {
-            guard let value else {
-                if !run.isEmpty { runs.append(run) }
-                run = []
-                continue
+        func joined(_ values: [Value?]) -> [[Point]] {
+            var runs: [[Point]] = [], run: [Point] = []
+            for (index, value) in zip(visible, values) {
+                guard let value else {
+                    if !run.isEmpty { runs.append(run) }
+                    run = []
+                    continue
+                }
+                let x = size.width - 1 - Self.step * CGFloat(samples.count - 1 - index)
+                run.append(Point(index: index, x: x, first: y(value.first), second: y(value.second), third: y(value.third), total: y(value.total), value: value.total))
             }
-            let x = size.width - 1 - Self.step * CGFloat(samples.count - 1 - index)
-            let point = Point(index: index, x: x, first: y(value.first), second: y(value.second), total: y(value.total), value: value.total)
+            if !run.isEmpty { runs.append(run) }
+            return runs
+        }
+        runs = joined(values)
+        outline = wholes.map(joined)
+        var highest: Point?, lowest: Point?
+        for point in (outline ?? runs).joined() {
             if point.value >= highest?.value ?? 0 { highest = point }
             if point.value <= lowest?.value ?? .infinity { lowest = point }
-            run.append(point)
         }
-        if !run.isEmpty { runs.append(run) }
-        self.runs = runs
         self.highest = highest
         self.lowest = lowest
 
@@ -90,15 +104,23 @@ struct ProcessGraphPlot: Equatable {
         rows = hasGrid ? parts.map { 1 + (size.height - 1) * $0 } : []
     }
 
-    /// The first series, the first two together and the sum; nil is a gap.
-    static func value(_ sample: ProcessGraphSample, isStacked: Bool, hasThird: Bool = false) -> (first: Double, second: Double, total: Double)? {
+    typealias Value = (first: Double, second: Double, third: Double, total: Double)
+
+    /// The first series, the first two and the first three together, and the sum; nil is a gap.
+    static func value(_ sample: ProcessGraphSample, isStacked: Bool, hasThird: Bool = false, hasFourth: Bool = false) -> Value? {
         guard let first = sample.first, first.isFinite, first >= 0 else { return nil }
-        guard isStacked else { return (first, first, first) }
+        guard isStacked else { return (first, first, first, first) }
         guard let second = sample.second, second.isFinite, second >= 0, (first + second).isFinite else { return nil }
-        guard hasThird else { return (first, first + second, first + second) }
+        guard hasThird else { return (first, first + second, first + second, first + second) }
         guard let third = sample.third, third.isFinite, third >= 0, (first + second + third).isFinite else { return nil }
-        return (first, first + second, first + second + third)
+        let three = first + second + third
+        guard hasFourth else { return (first, first + second, three, three) }
+        guard let fourth = sample.fourth, fourth.isFinite, fourth >= 0, (three + fourth).isFinite else { return nil }
+        return (first, first + second, three, three + fourth)
     }
+
+    /// #3146: nil is a gap.
+    static func whole(_ sample: ProcessGraphSample) -> Double? { sample.whole.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } }
 
     /// In steps of 1, 2, 5, 10, 20 ... times the floor, so the scale stands still while the peak moves a little.
     static func top(_ scale: ProcessGraphScale, peak: Double) -> Double {
@@ -126,7 +148,10 @@ struct ProcessGraphPlot: Equatable {
         visible.contains(index) ? size.width - 1 - Self.step * CGFloat(visible.upperBound - 1 - index) : nil
     }
 
-    func point(_ index: Int) -> Point? {
+    func point(_ index: Int) -> Point? { Self.point(index, in: runs) }
+    /// #3146: on the line around the stack.
+    func outline(_ index: Int) -> Point? { outline.flatMap { Self.point(index, in: $0) } }
+    private static func point(_ index: Int, in runs: [[Point]]) -> Point? {
         for run in runs {
             guard let start = run.first?.index, let end = run.last?.index, (start...end).contains(index) else { continue }
             return run[index - start]
@@ -136,7 +161,7 @@ struct ProcessGraphPlot: Equatable {
 
     /// #3100: the newest of the highest points that are not left of `x`.
     func highest(from x: CGFloat) -> Point? {
-        runs.joined().reduce(nil) { best, point in point.x >= x && point.value >= best?.value ?? 0 ? point : best }
+        (outline ?? runs).joined().reduce(nil) { best, point in point.x >= x && point.value >= best?.value ?? 0 ? point : best }
     }
 
     /// Left of and above the peak; right of it at the left edge, under the corner text where they meet.

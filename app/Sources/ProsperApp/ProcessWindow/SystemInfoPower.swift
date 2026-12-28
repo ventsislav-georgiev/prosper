@@ -7,22 +7,39 @@ extension ProcessGraphData.Series {
     static let chipCPU = Self(name: "CPU", color: .cpuUser)
     static let chipGPU = Self(name: "GPU", color: .graphics)
     static let chipNeural = Self(name: "Neural engine", color: .neural)
+    static let chipMemory = Self(name: "Memory", color: .memory)
+    static let wholeMac = Self(name: "Whole Mac", color: .whole)
     static let batteryIn = Self(name: "In", color: .read)
     static let batteryOut = Self(name: "Out", color: .write)
 }
 
 extension SystemReading {
-    /// The three parts on each other. The line of the time has the chip's own total, which may have more in it than the three.
+    /// #3146: this Mac tells the watts of all of it. Then they are the line, the values and the energy, also where it also tells
+    /// those of its chip: one reading without them is a gap, not a fall to the chip alone.
+    var isWholeMac: Bool { samples.contains { $0.powerWhole != nil } }
+    var powerLine: Value { isWholeMac ? \.powerWhole : \.powerTotal }
+    /// #3146: the parts this Mac tells, from the bottom of the stack up.
+    var powerParts: [(series: ProcessGraphData.Series, value: Value)] {
+        let all: [(series: ProcessGraphData.Series, value: Value)] = [(.chipCPU, \.powerCPU), (.chipGPU, \.powerGPU), (.chipNeural, \.powerANE), (.chipMemory, \.powerMemory)]
+        return all.filter { part in samples.contains { $0[keyPath: part.value] != nil } }
+    }
+
+    /// The parts on each other. Their sum is all of the chip; where the whole Mac is told, it is a line of its own around them.
     var powerGraph: ProcessGraphData {
-        var data = graph("Power", .chipCPU, \.powerCPU, .chipGPU, \.powerGPU, unit: .watts, scale: .peak(floor: 5))
-        data.third = .chipNeural
-        data.sum = "Together"
-        for (place, sample) in zip(data.samples.indices, samples) {
-            data.samples[place].third = sample.powerANE
-            data.samples[place].note = sample.powerTotal.map { "\(SystemPowerText.all) \(SystemText.text($0, .watts))" }
+        let parts = powerParts, isWhole = isWholeMac
+        func series(_ place: Int) -> ProcessGraphData.Series? { parts.indices.contains(place) ? parts[place].series : nil }
+        func value(_ sample: MacSample, _ place: Int) -> Double? { parts.indices.contains(place) ? sample[keyPath: parts[place].value] : nil }
+        var data = ProcessGraphData(title: "Power", first: series(0) ?? .chipCPU, second: series(1), third: series(2), fourth: series(3),
+                                    unit: .watts, scale: .peak(floor: 5), newest: taken)
+        if isWhole { (data.whole, data.rest) = (.wholeMac, SystemPowerText.rest) }
+        data.sum = SystemPowerText.all
+        data.samples = samples.map {
+            ProcessGraphSample(time: $0.time, first: value($0, 0), second: value($0, 1), third: value($0, 2), fourth: value($0, 3), whole: $0.powerWhole)
         }
         return data
     }
+    /// What the colours of the graph mean.
+    var powerLegend: [ProcessGraphData.Series] { (isWholeMac ? [.wholeMac] : []) + powerParts.map(\.series) }
 
     var chargeGraph: ProcessGraphData {
         graph("Battery", .init(name: "Charge", color: .charge), \.charge, unit: .charge, scale: .fixed(1))
@@ -35,13 +52,16 @@ extension SystemReading {
         }, newest: taken)
     }
 
-    /// The highest total the graphs still have.
-    var highestPower: Double? { samples.compactMap(\.powerTotal).max() }
+    /// The highest the history still has.
+    var highestPower: Double? {
+        let line = powerLine
+        return samples.compactMap { $0[keyPath: line] }.max()
+    }
 }
 
 extension SystemSection {
     static let power = SystemSection(name: "Power", isThere: { $0.hasPower }, series: { $0.powerGraph },
-                                     values: { [SystemText.text($0.newest?.powerTotal, .watts)] }, page: { AnyView(SystemPowerPage(reading: $0)) })
+                                     values: { [SystemText.text($0.newest?[keyPath: $0.powerLine], .watts)] }, page: { AnyView(SystemPowerPage(reading: $0)) })
 
     static let battery = SystemSection(name: "Battery", isThere: { $0.hasBattery }, series: { $0.chargeGraph }, values: {
         [SystemText.text($0.newest?.charge, .charge), SystemPowerText.state($0.latest.battery)]
@@ -50,9 +70,20 @@ extension SystemSection {
 
 enum SystemPowerText {
     static let all = "All of the chip"
-    static let byTheChip = "Measured by the chip, not at the plug"
+    static let whole = "Whole Mac", rest = "Everything else"
+    static let wholeTip = "What the Mac's own power sensor says all of it uses. Apple does not describe this sensor, so take it as a good estimate."
+    static let notTold = "Not told by this Mac"
     static let allTip = "What the chip says it uses itself: CPU, GPU, neural engine and memory. The screen, the disk and the rest of the Mac are not in it, "
         + "so a meter at the plug shows more."
+
+    /// #3146: over the graph. Short for the whole Mac: five colours stand beside it in the smallest window.
+    static func used(_ reading: SystemReading) -> String { reading.isWholeMac ? "Used:" : "Used by the chip:" }
+
+    /// #3146: what is measured, at the upper right of the page.
+    static func side(_ reading: SystemReading) -> String {
+        guard reading.isWholeMac else { return "Measured by the chip, not at the plug" }
+        return reading.samples.contains { $0.powerTotal != nil } ? "The whole Mac, and what its chip counts" : "The whole Mac, by its own sensor"
+    }
 
     /// "3:12 left", "0:45 until full", "Full", "Not charging", "Calculating…"
     static func state(_ battery: BatterySample?) -> String {
@@ -83,24 +114,35 @@ enum SystemPowerText {
 
 extension SystemFigures {
     @MainActor static func power(_ reading: SystemReading, locale: Locale = .current) -> [SystemFigures] {
-        let now = reading.newest, memory = reading.latest.power?.dramWatts ?? 0
+        let now = reading.newest, isWhole = reading.isWholeMac, line = reading.powerLine, what = isWhole ? "the whole Mac" : "all of the chip"
         func watts(_ name: String, _ value: Double?, _ tip: String) -> Row { Row(name: name, value: SystemText.text(value, .watts), tip: tip) }
+        let tips = ["CPU": "What the processor uses now", "GPU": "What the GPU uses now", "Memory": "What the memory uses now",
+                    "Neural engine": "What the neural engine uses now: the part for machine learning"]
+        var rows: [Row] = isWhole ? [watts(SystemPowerText.whole, now?.powerWhole, SystemPowerText.wholeTip)] : []
+        if let adapter = reading.latest.power?.adapterWatts, adapter > 0 {
+            rows.append(watts("From the adapter", adapter, "What comes in from the power adapter now, for the Mac and for its battery"))
+        }
+        rows += reading.powerParts.map { watts($0.series.name, now?[keyPath: $0.value], tips[$0.series.name] ?? "") }
+        if !isWhole { rows.append(watts(SystemPowerText.all, now?.powerTotal, SystemPowerText.allTip)) }
+        // The parts are known one reading after the whole Mac, so a single one says nothing yet.
+        let last = reading.samples.suffix(2)
+        if isWhole, last.count == 2, last.allSatisfy({ $0.powerWhole != nil && $0.powerTotal == nil }) {
+            let isGPU = reading.powerParts.contains { $0.series == .chipGPU }
+            rows.append(Row(name: isGPU ? "Other parts" : "Its parts", value: SystemPowerText.notTold,
+                            tip: "The chip of this Mac does not say what its processor, neural engine and memory use"))
+        }
         // The history may begin before anybody asked for the power.
-        let first = reading.samples.first { $0.powerTotal != nil }?.time
+        let first = reading.samples.first { $0[keyPath: line] != nil }?.time
         let since = first.map { SystemText.since($0, now: now?.time ?? Date(), locale: locale) } ?? "Since the start"
-        let covered = reading.covered(\.powerTotal)
+        let covered = reading.covered(line), gaps = "Times without a reading are left out"
         return [
-            SystemFigures(title: "Now", rows: [
-                watts("CPU", now?.powerCPU, "What the processor uses now"),
-                watts("GPU", now?.powerGPU, "What the GPU uses now"),
-                watts("Neural engine", now?.powerANE, "What the neural engine uses now: the part for machine learning"),
-            ] + (memory.isFinite && memory > 0 ? [watts("Memory", memory, "What the memory uses now")] : [])
-                + [watts(SystemPowerText.all, now?.powerTotal, SystemPowerText.allTip)]),
+            SystemFigures(title: "Now", rows: rows),
             SystemFigures(title: since, rows: [
-                watts("Average", covered.map { $0.sum / $0.seconds }, "All of the chip on average, since the graph begins. Times without a reading are left out"),
-                watts("Highest", reading.highestPower, "The highest second of all of the chip, since the graph begins"),
+                Row(name: "Of", value: isWhole ? SystemPowerText.whole : SystemPowerText.all, tip: "The three values below are those of \(what)"),
+                watts("Average", covered.map { $0.sum / $0.seconds }, "What \(what) used on average since then. \(gaps)"),
+                watts("Highest", reading.highestPower, "The highest reading of \(what) since then. The graph shows as much of that time as fits"),
                 Row(name: "Energy used", value: covered.flatMap { ProcessFormat.energy($0.sum) } ?? ProcessCellContent.dash,
-                    tip: "Used by all of the chip since the graph begins. Times without a reading are left out"),
+                    tip: "What \(what) used since then, all together. \(gaps)"),
             ]),
         ]
     }
@@ -144,9 +186,11 @@ struct SystemBigValues: View {
     let all: [One]
 
     static func power(_ reading: SystemReading) -> [One] {
-        [One(name: SystemPowerText.all, spoken: SystemPowerText.all, value: SystemText.text(reading.newest?.powerTotal, .watts), tip: SystemPowerText.allTip),
-         One(name: "Highest", spoken: "Highest", value: SystemText.text(reading.highestPower, .watts),
-             tip: "The highest second of all of the chip, since the graph begins")]
+        let isWhole = reading.isWholeMac, name = isWhole ? SystemPowerText.whole : SystemPowerText.all
+        return [One(name: name, spoken: name, value: SystemText.text(reading.newest?[keyPath: reading.powerLine], .watts),
+                    tip: isWhole ? SystemPowerText.wholeTip : SystemPowerText.allTip),
+                One(name: "Highest", spoken: "Highest", value: SystemText.text(reading.highestPower, .watts),
+                    tip: "The highest reading of \(isWhole ? "the whole Mac" : "all of the chip") the history still has, about 8 minutes. The graph shows as much of it as fits")]
     }
     static func battery(_ reading: SystemReading) -> [One] {
         [One(name: "Charge", spoken: "Charge", value: SystemText.text(reading.newest?.charge, .charge), tip: "How full the battery is"),
@@ -191,12 +235,11 @@ struct SystemPowerPage: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     let reading: SystemReading
     static let none = "This Mac gives no numbers for its power."
-    static let legend: [ProcessGraphData.Series] = [.chipCPU, .chipGPU, .chipNeural]
 
     var body: some View {
         if reading.hasPower {
-            SystemPage(title: "Power", side: SystemPowerText.byTheChip) {
-                SystemPageGraph(label: "Used by the chip:", data: reading.powerGraph, legend: Self.legend)
+            SystemPage(title: "Power", side: SystemPowerText.side(reading)) {
+                SystemPageGraph(label: SystemPowerText.used(reading), data: reading.powerGraph, legend: reading.powerLegend)
             } numbers: {
                 SystemBigValues(all: SystemBigValues.power(reading))
                 SystemFigureBoxes(groups: SystemFigures.power(reading))

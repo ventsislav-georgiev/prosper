@@ -65,8 +65,10 @@ final class FakeMac: @unchecked Sendable {
     // #3142
     var hasPower = false, power = FakeMac.power(8, 4.2, 0.5, 1.5), powerReads = 0, during: (() -> Void)?
     var hasBattery = false, battery = FakeMac.battery(), batteryReads = 0
-    static func power(_ cpu: Double, _ gpu: Double, _ neural: Double, _ memory: Double = 0) -> PowerSample {
-        PowerSample(cpuWatts: cpu, gpuWatts: gpu, aneWatts: neural, dramWatts: memory, totalWatts: cpu + gpu + neural + memory)
+    /// As the reader answers: 0 of the processor and of the memory is a counter that stands still.
+    static func power(_ cpu: Double, _ gpu: Double, _ neural: Double, _ memory: Double = 0, whole: Double? = nil, adapter: Double? = nil) -> PowerSample {
+        PowerSample(cpuWatts: cpu > 0 ? cpu : nil, gpuWatts: gpu, aneWatts: cpu > 0 ? neural : nil, dramWatts: memory > 0 ? memory : nil,
+                    wholeMacWatts: whole, adapterWatts: adapter)
     }
     static func battery(_ charge: Double = 0.84, watts: Double = -15, isPluggedIn: Bool = false, left: Int = 192, full: Int = -1, adapter: Double = 0) -> BatterySample {
         BatterySample(charge: charge, isCharging: watts > 0, isPluggedIn: isPluggedIn, timeToEmpty: left, timeToFull: full, cycleCount: 1_123, health: 0.91,

@@ -7,6 +7,8 @@ enum ProcessGraphColor: CaseIterable, Sendable {
     case cpuSystem, cpuUser, memory, swap, read, write, gpu
     /// #3142: the GPU and the neural engine beside the processor, and the charge of the battery.
     case graphics, neural, charge
+    /// #3146: the line around all others.
+    case whole
 
     /// Of the theme. One that reads under 3:1 on a card is mixed with the text colour until it does not.
     @MainActor var color: NSColor {
@@ -15,6 +17,7 @@ enum ProcessGraphColor: CaseIterable, Sendable {
         case .cpuUser, .gpu: Neon.blue
         case .memory, .write: Neon.indigo
         case .read, .graphics, .charge: Neon.terminal
+        case .whole: Neon.textSecondary
         }
         let base = NSColor(wanted), text = NSColor(Neon.textPrimary)
         for part in [0, 0.25, 0.5, 0.75] {
@@ -56,6 +59,10 @@ struct ProcessGraphData: Equatable {
     var second: Series?
     /// #3142: stacked on the second.
     var third: Series?
+    /// #3146: stacked on the third.
+    var fourth: Series?
+    /// #3146: a line of its own around the stack, with a quiet fill; and the name of the room between the two.
+    var whole: Series?, rest = ""
     /// #3142: the name of the sum in the hover text, where it is not the title.
     var sum = ""
     var unit = ProcessGraphUnit.percent, scale = ProcessGraphScale.fixed(1)
@@ -75,13 +82,20 @@ struct ProcessGraphData: Equatable {
 
     /// A third series stands only on a second.
     var isTriple: Bool { second != nil && third != nil }
-    func value(_ sample: ProcessGraphSample) -> (first: Double, second: Double, total: Double)? {
-        ProcessGraphPlot.value(sample, isStacked: second != nil, hasThird: isTriple)
+    var isFourfold: Bool { isTriple && fourth != nil }
+    func value(_ sample: ProcessGraphSample) -> ProcessGraphPlot.Value? {
+        ProcessGraphPlot.value(sample, isStacked: second != nil, hasThird: isTriple, hasFourth: isFourfold)
+    }
+    func plot(_ size: CGSize, hasGrid: Bool = true) -> ProcessGraphPlot {
+        ProcessGraphPlot(samples: samples, isStacked: second != nil, hasThird: isTriple, hasFourth: isFourfold, hasWhole: whole != nil, scale: scale,
+                         newest: newest, size: size, hasGrid: hasGrid)
     }
 
     /// #3142: whose line the highest one is at a point: a series of 0 has its line on the one below. y runs down.
     func upper(at point: ProcessGraphPlot.Point) -> Series {
-        if let third, isTriple, point.total < point.second { return third }
+        if let whole { return whole }
+        if let fourth, isFourfold, point.total < point.third { return fourth }
+        if let third, isTriple, point.third < point.second { return third }
         if let second, point.second < point.first { return second }
         return first
     }
@@ -98,14 +112,22 @@ struct ProcessGraphData: Equatable {
         guard samples.indices.contains(index) else { return [] }
         let sample = samples[index]
         var lines: [Line] = []
-        if let value = value(sample) {
-            if let second {
-                lines = [Line(text: "\(sum.isEmpty ? title : sum) \(unit.text(value.total))")]
-                if let third { lines.append(Line(text: "\(third.name) \(unit.text(value.total - value.second))", color: third.color)) }
-                lines += [Line(text: "\(second.name) \(unit.text(value.second - value.first))", color: second.color),
-                          Line(text: "\(first.name) \(unit.text(value.first))", color: first.color)]
+        if let whole {
+            if let all = ProcessGraphPlot.whole(sample) {
+                lines = [Line(text: "\(whole.name) \(unit.text(all))", color: whole.color)]
+                if let value = value(sample) {
+                    // Under a twentieth it would read 0.0.
+                    if all - value.total >= 0.05 { lines.append(Line(text: "\(rest) \(unit.text(all - value.total))")) }
+                    lines += parts(value)
+                }
             } else {
-                lines = [Line(text: "\(first.name) \(unit.text(value.first))", color: first.color)]
+                lines = [Line(text: "No reading")]
+            }
+        } else if let value = value(sample) {
+            if second != nil {
+                lines = [Line(text: "\(sum.isEmpty ? title : sum) \(unit.text(value.total))")] + parts(value)
+            } else {
+                lines = parts(value)
             }
         } else {
             lines = [Line(text: "No reading")]
@@ -117,6 +139,16 @@ struct ProcessGraphData: Equatable {
         lines.append(Line(text: Self.clock.string(from: sample.time)))
         if let note = sample.note, !note.isEmpty { lines.append(Line(text: note)) }
         return lines
+    }
+
+    /// Each series, from the top of the stack down.
+    private func parts(_ value: ProcessGraphPlot.Value) -> [Line] {
+        func line(_ series: Series, _ part: Double) -> Line { Line(text: "\(series.name) \(unit.text(part))", color: series.color) }
+        guard let second else { return [line(first, value.first)] }
+        var lines: [Line] = []
+        if let fourth, isFourfold { lines.append(line(fourth, value.total - value.third)) }
+        if let third { lines.append(line(third, value.third - value.second)) }
+        return lines + [line(second, value.second - value.first), line(first, value.first)]
     }
 
     @MainActor static let clock: DateFormatter = {
@@ -171,8 +203,7 @@ class ProcessGraphView: NSView, NSViewToolTipOwner {
 
     var plot: ProcessGraphPlot {
         if let kept { return kept }
-        let plot = ProcessGraphPlot(samples: data.samples, isStacked: data.second != nil, hasThird: data.isTriple, scale: data.scale,
-                                    newest: data.newest, size: bounds.size, hasGrid: hasGrid)
+        let plot = data.plot(bounds.size, hasGrid: hasGrid)
         kept = plot
         return plot
     }
@@ -249,7 +280,9 @@ class ProcessGraphView: NSView, NSViewToolTipOwner {
         defer { markShown() }
         guard mark != nil, let index = marked, let x = plot.x(of: index) else { return markView.show(nil) }
         markView.show(.init(x: x, point: plot.point(index), isStacked: data.second != nil, first: look.color(data.first.color),
-                            second: look.color(data.second?.color ?? data.first.color), third: data.isTriple ? data.third.map { look.color($0.color) } : nil, look: look,
+                            second: look.color(data.second?.color ?? data.first.color), third: data.isTriple ? data.third.map { look.color($0.color) } : nil,
+                            fourth: data.isFourfold ? data.fourth.map { look.color($0.color) } : nil, outline: plot.outline(index),
+                            whole: data.whole.map { look.color($0.color) }, look: look,
                             lines: style == .large ? word.map { [.init(text: $0.text)] } ?? data.lines(index) : []))
     }
 
@@ -359,17 +392,25 @@ class ProcessGraphView: NSView, NSViewToolTipOwner {
             for y in plot.rows { CGRect(x: 0, y: y.rounded(.down), width: bounds.width, height: 1).fill(using: .sourceOver) }
         }
         let first = look.color(data.first.color)
-        fill(plot, first, upper: \.first, lower: nil, in: context)
+        if let whole = data.whole.map({ look.color($0.color) }), let outline = plot.outline {
+            fill(outline, whole, upper: \.total, lower: nil, strength: 0.4, in: context)
+            stroke(outline, whole, \.total, in: context)
+        }
+        fill(plot.runs, first, upper: \.first, lower: nil, in: context)
+        if data.isFourfold, let fourth = data.fourth.map({ look.color($0.color) }) {
+            fill(plot.runs, fourth, upper: \.total, lower: \.third, in: context)
+            stroke(plot.runs, fourth, \.total, in: context)
+        }
         if data.isTriple, let third = data.third.map({ look.color($0.color) }) {
-            fill(plot, third, upper: \.total, lower: \.second, in: context)
-            stroke(plot, third, \.total, in: context)
+            fill(plot.runs, third, upper: \.third, lower: \.second, in: context)
+            stroke(plot.runs, third, \.third, in: context)
         }
         if let second = data.second {
             let color = look.color(second.color)
-            fill(plot, color, upper: \.second, lower: \.first, in: context)
-            stroke(plot, color, \.second, in: context)
+            fill(plot.runs, color, upper: \.second, lower: \.first, in: context)
+            stroke(plot.runs, color, \.second, in: context)
         }
-        stroke(plot, first, \.first, in: context)
+        stroke(plot.runs, first, \.first, in: context)
         guard isLarge else { return }
         drawFade(in: context)
         look.line.setFill()
@@ -385,34 +426,33 @@ class ProcessGraphView: NSView, NSViewToolTipOwner {
             + [CGPoint(x: last.x + 1, y: last[keyPath: y])]
     }
 
-    private func fill(_ plot: ProcessGraphPlot, _ color: NSColor, upper: KeyPath<ProcessGraphPlot.Point, CGFloat>,
-                      lower: KeyPath<ProcessGraphPlot.Point, CGFloat>?, in context: CGContext) {
-        guard !plot.runs.isEmpty,
-              let fade = CGGradient(colorsSpace: nil, colors: [color.withAlphaComponent(0.6).cgColor, color.withAlphaComponent(0.25).cgColor] as CFArray,
-                                    locations: nil) else { return }
+    private func fill(_ runs: [[ProcessGraphPlot.Point]], _ color: NSColor, upper: KeyPath<ProcessGraphPlot.Point, CGFloat>,
+                      lower: KeyPath<ProcessGraphPlot.Point, CGFloat>?, strength: CGFloat = 1, in context: CGContext) {
+        let ends = [0.6, 0.25].map { color.withAlphaComponent($0 * strength).cgColor }
+        guard !runs.isEmpty, let fade = CGGradient(colorsSpace: nil, colors: ends as CFArray, locations: nil) else { return }
         let path = CGMutablePath()
-        for run in plot.runs {
+        for run in runs {
             let above = trace(run, upper)
             guard let start = above.first, let end = above.last else { continue }
             path.addLines(between: above)
             if let lower {
                 for point in trace(run, lower).reversed() { path.addLine(to: point) }
             } else {
-                path.addLine(to: CGPoint(x: end.x, y: plot.size.height))
-                path.addLine(to: CGPoint(x: start.x, y: plot.size.height))
+                path.addLine(to: CGPoint(x: end.x, y: bounds.height))
+                path.addLine(to: CGPoint(x: start.x, y: bounds.height))
             }
             path.closeSubpath()
         }
         context.saveGState()
         context.addPath(path)
         context.clip()
-        context.drawLinearGradient(fade, start: .zero, end: CGPoint(x: 0, y: plot.size.height), options: [])
+        context.drawLinearGradient(fade, start: .zero, end: CGPoint(x: 0, y: bounds.height), options: [])
         context.restoreGState()
     }
 
-    private func stroke(_ plot: ProcessGraphPlot, _ color: NSColor, _ y: KeyPath<ProcessGraphPlot.Point, CGFloat>, in context: CGContext) {
+    private func stroke(_ runs: [[ProcessGraphPlot.Point]], _ color: NSColor, _ y: KeyPath<ProcessGraphPlot.Point, CGFloat>, in context: CGContext) {
         let path = CGMutablePath()
-        for run in plot.runs { path.addLines(between: trace(run, y)) }
+        for run in runs { path.addLines(between: trace(run, y)) }
         context.addPath(path)
         context.setStrokeColor(color.cgColor)
         context.setLineWidth(style == .large ? 1.5 : 1)
@@ -506,7 +546,8 @@ extension EnvironmentValues {
 /// The marked sample over the graph: a line, a dot on each series and, on a large graph, its text. It takes no click.
 final class ProcessGraphMarkView: NSView {
     struct Shown {
-        let x: CGFloat, point: ProcessGraphPlot.Point?, isStacked: Bool, first: NSColor, second: NSColor, third: NSColor?, look: ProcessGraphLook
+        let x: CGFloat, point: ProcessGraphPlot.Point?, isStacked: Bool, first: NSColor, second: NSColor, third: NSColor?
+        let fourth: NSColor?, outline: ProcessGraphPlot.Point?, whole: NSColor?, look: ProcessGraphLook
         let lines: [ProcessGraphData.Line]
     }
     private(set) var shown: Shown?
@@ -534,14 +575,16 @@ final class ProcessGraphMarkView: NSView {
         let look = shown.look
         look.dim.setFill()
         CGRect(x: shown.x.rounded(.down), y: 0, width: 1, height: bounds.height).fill(using: .sourceOver)
+        if let point = shown.outline, let whole = shown.whole { Self.dot(CGPoint(x: point.x, y: point.total), whole, look) }
         if let point = shown.point {
-            if let third = shown.third { Self.dot(CGPoint(x: point.x, y: point.total), third, look) }
+            if let fourth = shown.fourth { Self.dot(CGPoint(x: point.x, y: point.total), fourth, look) }
+            if let third = shown.third { Self.dot(CGPoint(x: point.x, y: point.third), third, look) }
             if shown.isStacked { Self.dot(CGPoint(x: point.x, y: point.second), shown.second, look) }
             Self.dot(CGPoint(x: point.x, y: point.first), shown.first, look)
         }
         guard !shown.lines.isEmpty else { return }
         let size = ProcessGraphPlate.size(shown.lines, look)
-        ProcessGraphPlate.draw(shown.lines, in: ProcessGraphPlot.plate(size, at: CGPoint(x: shown.x, y: shown.point?.total ?? bounds.midY), in: bounds.size), look)
+        ProcessGraphPlate.draw(shown.lines, in: ProcessGraphPlot.plate(size, at: CGPoint(x: shown.x, y: (shown.outline ?? shown.point)?.total ?? bounds.midY), in: bounds.size), look)
     }
 }
 

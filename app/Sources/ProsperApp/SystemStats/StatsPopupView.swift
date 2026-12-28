@@ -83,10 +83,6 @@ struct StatsPopupView: View {
 
     private let facts = SystemFacts.current
 
-    /// Rough full-load ANE power for util estimation — no residency channel exists.
-    /// ponytail: calibration knob; Apple-silicon ANE peaks roughly here, tune per chip.
-    private let aneWattsPeak: Double = 8.0
-
     /// Live fan readout for the sensors popover. Refreshed every few store ticks
     /// while open — an unprivileged SMC open/close, never the write path.
     @State private var fans: [FanReading] = []
@@ -277,7 +273,8 @@ struct StatsPopupView: View {
         case .gpu: gpuGauges
         case .battery: batteryPrimary
         case .network: networkPrimary
-        case .power, .sensors: bigReadout
+        case .power: powerPrimary
+        case .sensors: bigReadout
         }
     }
 
@@ -429,6 +426,21 @@ struct StatsPopupView: View {
             .font(Neon.font(28, weight: .bold, design: .rounded).monospacedDigit())
             .foregroundStyle(ringColor)
             .frame(maxWidth: .infinity)
+    }
+
+    /// #3146: the number, and of what it is.
+    private var powerPrimary: some View {
+        let shown = PowerRows.headline(store.snapshot.power)
+        return VStack(spacing: sz(2)) {
+            Text(shown.value).font(Neon.font(28, weight: .bold, design: .rounded).monospacedDigit()).foregroundStyle(ringColor)
+            if !shown.name.isEmpty { Text(shown.name).font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary) }
+        }
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+        .help(shown.tip)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(shown.name.isEmpty ? "Power" : shown.name)
+        .accessibilityValue(shown.value)
     }
 
     // MARK: - Usage history chart (single, or dual up/down for network)
@@ -735,8 +747,8 @@ struct StatsPopupView: View {
             // ANE has no public residency channel; derive a rough utilization from its
             // power draw vs a peak estimate. ponytail: heuristic divisor, tune if it
             // reads wrong on other chips — there's no exact source to compare against.
-            if let p = store.snapshot.power, p.aneWatts > 0.01 {
-                kv("ANE utilization", StatsFormat.percent(min(1, p.aneWatts / aneWattsPeak)))
+            if let use = PowerRows.neuralUse(store.snapshot.power) {
+                kv("ANE utilization", StatsFormat.percent(use))
             }
             if g.usedMemory > 0 { kv("VRAM in use", StatsFormat.bytes(Double(g.usedMemory))) }
             if !g.fps.isNaN && g.fps > 0 { kv("FPS", String(format: "%.0f", g.fps)) }
@@ -746,11 +758,14 @@ struct StatsPopupView: View {
     private func powerDetail(_ p: PowerSample) -> some View {
         VStack(alignment: .leading, spacing: sz(6)) {
             section("Details")
-            kv("CPU", StatsFormat.watts(p.cpuWatts))
-            kv("GPU", StatsFormat.watts(p.gpuWatts))
-            kv("ANE", StatsFormat.watts(p.aneWatts))
-            if p.dramWatts > 0 { kv("DRAM", StatsFormat.watts(p.dramWatts)) }
-            kv("Total", StatsFormat.watts(p.totalWatts))
+            ForEach(PowerRows.details(p), id: \.name) { row in
+                kv(row.name, row.value)
+                    .contentShape(Rectangle())
+                    .help(row.tip)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(row.name)
+                    .accessibilityValue(row.value)
+            }
         }
     }
 
@@ -1522,6 +1537,32 @@ struct StatsPopupView: View {
             Spacer(minLength: sz(8))
             trailing()
         }
+    }
+}
+
+/// #3146: what the popup of Power says, in the words of System Information. What the Mac does not tell has no row.
+enum PowerRows {
+    struct Row: Equatable { let name: String, value: String, tip: String }
+
+    /// Rough full-load ANE power for util estimation — no residency channel exists.
+    /// ponytail: calibration knob; Apple-silicon ANE peaks roughly here, tune per chip.
+    static let neuralPeak: Double = 8
+    /// 0...1; nil: its watts are not told, or it rests.
+    static func neuralUse(_ power: PowerSample?) -> Double? { power?.aneWatts.flatMap { $0 > 0.01 ? min(1, $0 / neuralPeak) : nil } }
+
+    static func headline(_ power: PowerSample?) -> Row {
+        guard let power, let watts = power.watts else { return Row(name: "", value: "—", tip: "This Mac tells no watts, or not yet") }
+        let isWhole = power.wholeMacWatts != nil
+        return Row(name: isWhole ? SystemPowerText.whole : "Chip", value: StatsFormat.watts(watts), tip: isWhole ? SystemPowerText.wholeTip : SystemPowerText.allTip)
+    }
+
+    static func details(_ power: PowerSample) -> [Row] {
+        [(SystemPowerText.whole, power.wholeMacWatts, SystemPowerText.wholeTip),
+         ("From the adapter", power.adapterWatts.flatMap { $0 > 0 ? $0 : nil }, "What comes in from the power adapter now, for the Mac and for its battery"),
+         ("CPU", power.cpuWatts, "What the processor uses now"), ("GPU", power.gpuWatts, "What the GPU uses now"),
+         ("Neural engine", power.aneWatts, "What the neural engine uses now: the part for machine learning"),
+         ("Memory", power.dramWatts, "What the memory uses now"), ("Chip", power.chipWatts, SystemPowerText.allTip)]
+            .compactMap { name, watts, tip in watts.map { Row(name: name, value: StatsFormat.watts($0), tip: tip) } }
     }
 }
 

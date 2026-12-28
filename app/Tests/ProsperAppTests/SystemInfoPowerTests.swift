@@ -96,15 +96,15 @@ final class SystemInfoPowerTests: XCTestCase {
         func last() -> MacSample? { history.samples().samples.last }
         mac.tick()
         mac.tick()
-        mac.power = PowerSample(cpuWatts: .nan, gpuWatts: -1, aneWatts: 0, totalWatts: .infinity)
+        mac.power = PowerSample(cpuWatts: .nan, gpuWatts: -1, aneWatts: .infinity)
         mac.tick()
         XCTAssertTrue(history.samples().latest.hasPower == true, "it gave some before")
         mac.tick()
         XCTAssertTrue(last()?.powerCPU == nil && last()?.powerGPU == nil && last()?.powerANE == nil && last()?.powerTotal == nil)
-        mac.power = PowerSample(cpuWatts: 3, gpuWatts: -1, aneWatts: 0, totalWatts: .nan)
+        mac.power = PowerSample(cpuWatts: 3, gpuWatts: -1, aneWatts: 0, wholeMacWatts: .nan)
         mac.tick()
-        XCTAssertTrue(last()?.powerCPU == 3 && last()?.powerGPU == nil && last()?.powerANE == 0 && last()?.powerTotal == nil)
-        XCTAssertTrue(SystemText.text(last()?.powerTotal, .watts) == dash && SystemPowerText.signed(.nan, "%.1f") == dash)
+        XCTAssertTrue(last()?.powerCPU == 3 && last()?.powerGPU == nil && last()?.powerANE == 0 && last()?.powerTotal == 3 && last()?.powerWhole == nil)
+        XCTAssertTrue(SystemText.text(last()?.powerWhole, .watts) == dash && SystemPowerText.signed(.nan, "%.1f") == dash)
 
         func battery(_ charge: Double, volts: Double, amps: Double) -> MacSample? {
             mac.battery = BatterySample(charge: charge, isCharging: false, isPluggedIn: false, timeToEmpty: -1, timeToFull: -1, cycleCount: 0, health: .nan,
@@ -134,8 +134,8 @@ final class SystemInfoPowerTests: XCTestCase {
     }
 
     func testTheSizeInTheCommentIsRight() {
-        XCTAssertEqual(MemoryLayout<MacSample>.stride, 280)
-        XCTAssertEqual(MemoryLayout<MacSample>.stride * MacHistory.length / 1_000, 143)
+        XCTAssertEqual(MemoryLayout<MacSample>.stride, 312)
+        XCTAssertEqual(MemoryLayout<MacSample>.stride * MacHistory.length / 1_000, 159)
     }
 
     // MARK: the sections
@@ -201,13 +201,13 @@ final class SystemInfoPowerTests: XCTestCase {
         let reading = reading(mac())
         XCTAssertEqual(SystemSection.power.values(reading), ["14.2 W"])
         XCTAssertEqual(SystemBigValues.power(reading).map { "\($0.name) \($0.value)" }, ["All of the chip 14.2 W", "Highest 14.2 W"])
-        XCTAssertEqual(values(SystemFigures.power(reading)), ["CPU 8.0 W", "GPU 4.2 W", "Neural engine 0.5 W", "Memory 1.5 W", "All of the chip 14.2 W",
+        XCTAssertEqual(values(SystemFigures.power(reading)), ["CPU 8.0 W", "GPU 4.2 W", "Neural engine 0.5 W", "Memory 1.5 W", "All of the chip 14.2 W", "Of All of the chip",
                                                               "Average 14.2 W", "Highest 14.2 W", "Energy used 4 mWh"])
         let mac = mac()
         mac.power = FakeMac.power(8, 4.2, 0.5)
         XCTAssertFalse(values(SystemFigures.power(self.reading(mac))).contains { $0.hasPrefix("Memory") }, "a chip that does not tell it")
         let none = SystemReading()
-        XCTAssertEqual(Set(SystemFigures.power(none).flatMap(\.rows).map(\.value)), [dash])
+        XCTAssertEqual(Set(SystemFigures.power(none).flatMap(\.rows).map(\.value)), [dash, SystemPowerText.all])
         XCTAssertEqual(SystemFigures.power(none).last?.title, "Since the start")
         XCTAssertEqual(SystemBigValues.power(none).map(\.value), [dash, dash])
         XCTAssertTrue(SystemPowerText.allTip.contains("a meter at the plug shows more"))
@@ -299,8 +299,7 @@ final class SystemInfoPowerTests: XCTestCase {
     // MARK: the graph
 
     private func plot(_ data: ProcessGraphData) -> ProcessGraphPlot {
-        ProcessGraphPlot(samples: data.samples, isStacked: data.second != nil, hasThird: data.isTriple, scale: data.scale, newest: data.newest,
-                         size: CGSize(width: 200, height: 101))
+        data.plot(CGSize(width: 200, height: 101))
     }
 
     func testTheScaleFollowsThePeakInSteps() {
@@ -316,14 +315,14 @@ final class SystemInfoPowerTests: XCTestCase {
         XCTAssertEqual(top([]), 5)
     }
 
-    func testThreePartsStandOnEachOther() throws {
+    func testTheFourPartsStandOnEachOther() throws {
         let mac = mac()
         mac.power = FakeMac.power(2, 1, 1, 0.5)
         let data = reading(mac).powerGraph, points = plot(data).runs.flatMap { $0 }
         XCTAssertEqual(points.count, 1)
         let point = try XCTUnwrap(points.last)
-        for (y, wanted) in zip([point.first, point.second, point.total], [61, 41, 21] as [CGFloat]) { XCTAssertEqual(y, wanted, accuracy: 0.001) }
-        XCTAssertEqual(data.upper(at: point), .chipNeural)
+        for (y, wanted) in zip([point.first, point.second, point.third, point.total], [61, 41, 21, 11] as [CGFloat]) { XCTAssertEqual(y, wanted, accuracy: 0.001) }
+        XCTAssertEqual(data.upper(at: point), .chipMemory)
         mac.power = FakeMac.power(2, 1, 0)
         let calm = reading(mac).powerGraph
         XCTAssertEqual(plot(calm).highest.map { calm.upper(at: $0) }, .chipGPU, "the neural engine rests: the line is that of the GPU")
@@ -331,20 +330,20 @@ final class SystemInfoPowerTests: XCTestCase {
         let filling = reading(mac).batteryWattsGraph
         XCTAssertEqual(plot(filling).highest.map { filling.upper(at: $0) }, .batteryIn)
         XCTAssertEqual(data.lines(1).map(\.text).filter { $0.hasSuffix("W") },
-                       ["Together 4.0 W", "Neural engine 1.0 W", "GPU 1.0 W", "CPU 2.0 W", "All of the chip 4.5 W"])
-        XCTAssertEqual(data.lines(1).compactMap(\.color), [.neural, .graphics, .cpuUser])
+                       ["All of the chip 4.5 W", "Memory 0.5 W", "Neural engine 1.0 W", "GPU 1.0 W", "CPU 2.0 W"])
+        XCTAssertEqual(data.lines(1).compactMap(\.color), [.memory, .neural, .graphics, .cpuUser])
         XCTAssertEqual(data.lines(0).first?.text, "No reading")
         var gap = data
         gap.samples[1].third = nil
         XCTAssertTrue(plot(gap).runs.isEmpty, "part of a sum is no sum")
-        // Drawn: from the bottom up three colours.
+        // Drawn: from the bottom up four colours.
         let view = ProcessGraphView(data, style: .small)
         view.frame = NSRect(x: 0, y: 0, width: 20, height: 101)
         let picture = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: picture)
         let part = CGFloat(picture.pixelsHigh) / 101
-        let inks = [90, 51, 31, 10].map { picture.colorAt(x: picture.pixelsWide - 2, y: Int(CGFloat($0) * part)) }
-        XCTAssertEqual(Set(inks.map { $0.map { "\($0)" } ?? "" }).count, 4, "three parts and nothing above them: \(inks)")
+        let inks = [90, 51, 31, 16, 5].map { picture.colorAt(x: picture.pixelsWide - 2, y: Int(CGFloat($0) * part)) }
+        XCTAssertEqual(Set(inks.map { $0.map { "\($0)" } ?? "" }).count, 5, "four parts and nothing above them: \(inks)")
     }
 
     func testVoiceOverSaysTheNewestValueWithNameAndUnit() {
@@ -355,7 +354,7 @@ final class SystemInfoPowerTests: XCTestCase {
             return "\(view.accessibilityLabel() ?? ""): \(view.accessibilityValue() as? String ?? "")"
         }
         let power = says(reading.powerGraph), graphs = SystemBatteryPage.graphs(reading)
-        for part in ["Power: Together 12.7 W", "Neural engine 0.5 W", "GPU 4.2 W", "CPU 8.0 W", "All of the chip 14.2 W"] {
+        for part in ["Power: All of the chip 14.2 W", "Memory 1.5 W", "Neural engine 0.5 W", "GPU 4.2 W", "CPU 8.0 W", "highest 14.2 W"] {
             XCTAssertTrue(power.contains(part), power)
         }
         XCTAssertTrue(says(graphs.charge).hasPrefix("Battery: Charge 84%"))
@@ -378,10 +377,13 @@ final class SystemInfoPowerTests: XCTestCase {
         _ = ThemeStore.shared       // its first use sets the size, also when this row runs alone
         let scale = ThemeRuntime.scale
         defer { ThemeRuntime.scale = scale }
-        for (size, still) in [Preferences.uiScaleRange.lowerBound, 1, Preferences.uiScaleRange.upperBound].flatMap({ [($0, false), ($0, true)] }) {
+        // Only the chip; everything told; this Mac: the whole and the GPU.
+        let told = [FakeMac.power(100, 80, 8.8, 9.9), FakeMac.power(100, 80, 8.8, 9.9, whole: 288.8, adapter: 299.9), FakeMac.power(0, 80, 0, whole: 288.8, adapter: 299.9)]
+        for (size, still, power) in [Preferences.uiScaleRange.lowerBound, 1, Preferences.uiScaleRange.upperBound]
+            .flatMap({ size in told.enumerated().map { (size, $0.offset == 1, $0.element) } + [(size, false, told[1])] }) {
             ThemeRuntime.scale = CGFloat(size)
             let mac = mac(), least = SystemInfoWindow.contentMinSize(scale: CGFloat(size)), room = least.width - SystemRowView.width - 2 * sz(3) - 2 - 2 * sz(7)
-            mac.power = FakeMac.power(100, 80, 8.8, 9.9)
+            mac.power = power
             mac.battery = FakeMac.battery(1, watts: -100, left: 1_439)
             let model = model(mac)
             let host = NSHostingView(rootView: SystemInfoView(model: model).environment(\._accessibilityReduceMotion, still))
@@ -422,10 +424,11 @@ final class SystemInfoPowerTests: XCTestCase {
             calculating = FakeMac.battery(0.5, watts: 1, isPluggedIn: true)
             XCTAssertLessThanOrEqual(column(SystemPowerText.state(calculating)), SystemRowView.textWidth)
             let title = Text("Battery").font(Neon.font(19, weight: .semibold))
-            XCTAssertLessThanOrEqual(width(HStack(spacing: sz(12)) { title; Text(SystemPowerText.byTheChip).font(Neon.font(15)) }), room, "\(size)")
+            XCTAssertLessThanOrEqual(width(HStack(spacing: sz(12)) { title; Text(SystemPowerText.side(reading)).font(Neon.font(15)) }), room, "\(size)")
             XCTAssertLessThanOrEqual(width(HStack(spacing: sz(12)) {
-                Text("Used by the chip:").font(Neon.font(12))
-                ForEach(SystemPowerPage.legend, id: \.name) { SystemLegendItem(series: $0) }
+                Text(SystemPowerText.used(reading)).font(Neon.font(12))
+                Spacer(minLength: 0)
+                ForEach(reading.powerLegend, id: \.name) { SystemLegendItem(series: $0) }
             }), room, "\(size)")
             model.stop()
         }
@@ -455,7 +458,7 @@ final class SystemInfoPowerTests: XCTestCase {
         cost("power, the first", 1) { _ = try? readers.power() }
         try await Task.sleep(for: .milliseconds(200))
         if let power = try? readers.power() {
-            for watts in [power.cpuWatts, power.gpuWatts, power.aneWatts, power.dramWatts, power.totalWatts] {
+            for watts in [power.cpuWatts, power.gpuWatts, power.aneWatts, power.dramWatts, power.chipWatts, power.wholeMacWatts, power.adapterWatts].compactMap({ $0 }) {
                 XCTAssertTrue(watts.isFinite && watts >= 0 && watts < 2_000, "\(watts)")
             }
             print("POWER \(power)")
@@ -479,7 +482,8 @@ final class SystemInfoPowerTests: XCTestCase {
         store.setAvailable([("dark", "theme-default", ThemeAppearance.dark), ("light", "theme-daylight", .light)].map {
             ThemeDescriptor(id: $0.0, title: $0.0, appearance: $0.2, extensionID: "test", jsonPath: themes.appendingPathComponent("\($0.1)/theme.json"))
         })
-        for (theme, isSmall) in [("dark", false), ("light", false), ("dark", true)] {
+        // "whole": the whole Mac and the GPU, as an M4 Pro tells; "all": the parts of the chip too.
+        for (theme, isSmall, kind) in [("dark", false, "whole"), ("light", false, "whole"), ("dark", true, "whole"), ("dark", false, "all"), ("dark", false, "chip")] {
             store.select(id: theme)
             NSApplication.shared.appearance = NSAppearance(named: theme == "dark" ? .darkAqua : .aqua)
             let mac = mac(), scale = ThemeRuntime.scale, model = model(mac)
@@ -490,14 +494,19 @@ final class SystemInfoPowerTests: XCTestCase {
             model.start()
             for n in 0..<420 {
                 let wave = max(0, sin(Double(n) / 9) + sin(Double(n) / 2.7) / 3)
-                mac.power = FakeMac.power(3 + wave * 14, 1 + max(0, sin(Double(n) / 23)) * 9, n % 90 < 12 ? 4 : 0.1, 1.2 + wave)
+                let gpu = 1 + max(0, sin(Double(n) / 23)) * 9, neural = n % 90 < 12 ? 4 : 0.1, all = 24.8 + wave * 21 + gpu * 1.2 + neural
+                mac.power = switch kind {
+                case "whole": FakeMac.power(0, gpu / 6, 0, whole: all, adapter: all + 1.4)
+                case "all": FakeMac.power(3 + wave * 14, gpu, neural, 1.2 + wave, whole: all, adapter: all + 1.4)
+                default: FakeMac.power(3 + wave * 14, gpu, neural, 1.2 + wave)
+                }
                 (mac.system, mac.user) = (0.05 + wave / 10, 0.1 + wave / 4)
                 let isIn = n > 230, charge = isIn ? min(1, 0.52 + Double(n - 230) / 900) : 0.7 - Double(n) / 1_280
                 mac.battery = FakeMac.battery(charge, watts: isIn ? 58 - Double(n - 230) / 6 : -12 - wave * 9, isPluggedIn: isIn, left: 192, full: 45, adapter: isIn ? 96 : 0)
                 mac.tick()
             }
             await eventually("told") { model.reading.taken == 420 }
-            for page in [nil, "Power", "Battery"] as [String?] {
+            for page in (kind == "whole" ? [nil, "Power", "Battery"] : ["Power"]) as [String?] {
                 model.turn(to: page)
                 for _ in 0..<8 { host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(10)) }
                 let picture = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width) * 2, pixelsHigh: Int(size.height) * 2,
@@ -505,7 +514,8 @@ final class SystemInfoPowerTests: XCTestCase {
                                                              colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
                 picture.size = size
                 host.cacheDisplay(in: host.bounds, to: picture)
-                let name = "look-\(theme)-\(page?.lowercased() ?? "summary-7")\(isSmall ? "-small" : "").png"
+                let isKind = page == "Power" && !isSmall
+                let name = "look-\(theme)-\(page?.lowercased() ?? "summary-7")\(isKind ? "-\(kind)" : "")\(isSmall ? "-small" : "").png"
                 try picture.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent(name))
             }
             model.stop()

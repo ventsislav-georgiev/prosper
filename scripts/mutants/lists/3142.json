@@ -6,8 +6,8 @@
   {
    "name": "the-average-over-a-break-is-shown-as-now",
    "file": "app/Sources/StatsCore/MacHistory.swift",
-   "old": "let power = isPowerKnown ? given.flatMap(Self.usable) : nil",
-   "new": "let power = given.flatMap(Self.usable)",
+   "old": "let power = (isPowerKnown ? given : given?.ofThisMoment)",
+   "new": "let power = given",
    "filter": "SystemInfoPowerTests/testTheFirstPowerAndOneOverABreakAreGaps",
    "expect": "killed"
   },
@@ -37,10 +37,10 @@
   },
   {
    "name": "a-processor-that-stands-still-is-zero-watts",
-   "file": "app/Sources/StatsCore/MacHistory.swift",
-   "old": "return power.cpuWatts != 0 && all.contains",
-   "new": "return all.contains",
-   "filter": "SystemInfoPowerTests/testASectionIsThereOnlyOnAMacThatHasIt",
+   "file": "app/Sources/StatsCore/PowerReader.swift",
+   "old": "joules.flatMap { $0 > 0 ? $0 / span : nil }",
+   "new": "joules.map { $0 / span }",
+   "filter": "StatsPowerTests/testWhatIsToldAndWhatIsNot",
    "expect": "killed"
   },
   {
@@ -56,7 +56,7 @@
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGraphPlot.swift",
    "old": "guard let third = sample.third, third.isFinite, third >= 0, (first + second + third).isFinite else { return nil }",
    "new": "let third = sample.third ?? 0",
-   "filter": "SystemInfoPowerTests/testThreePartsStandOnEachOther",
+   "filter": "SystemInfoPowerTests/testTheFourPartsStandOnEachOther",
    "expect": "killed"
   },
   {

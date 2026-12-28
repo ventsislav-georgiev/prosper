@@ -55,10 +55,16 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: the window of one program has a new page, Memory: the map of its memory, region by region, with
   address, type, size, protection, use, and how much is in memory, private and shared. Filter it by an address inside a
   region, show free ranges, or colour private, executable and changed regions. (#3140)
-- System Information has two new sections. Power shows the watts of the CPU, GPU and neural engine over time, on Macs
-  whose chip tells them, with the average and the energy used. Battery shows the charge, the watts in and out, the
-  time left, health, cycles, temperature and the adapter. (#3142)
+- System Information has two new sections. Power shows the watts of the whole Mac over time, and of the CPU, GPU, neural
+  engine and memory where the chip tells them, with the average and the energy used. Battery shows the charge, the watts
+  in and out, the time left, health, cycles, temperature and the adapter. (#3142)
 - System Stats shows the health and capacity of the battery again on macOS 27, which tells them in another place. (#3142)
+- Process Inspector: the window of one program has a new page, Environment: the variables it was started with, by name
+  and value, with a filter and colours for what is special to it. Values that may be secret stay hidden until you ask
+  for one. With nine tabs the row of tabs is closer, and it scrolls where it does not fit. (#3132)
+- System Stats and System Information show the watts of your whole Mac, also on Macs whose chip does not count its own.
+  The Power section draws them as a line around what the CPU, GPU, neural engine and memory use, where the chip tells it.
+  (#3146)
 
 ## v2.213.0
 

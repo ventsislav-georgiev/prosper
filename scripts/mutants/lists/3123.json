@@ -5,8 +5,8 @@
   {
    "name": "a-gap-is-joined",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGraphPlot.swift",
-   "old": "                if !run.isEmpty { runs.append(run) }\n                run = []\n                continue\n",
-   "new": "                continue\n",
+   "old": "                    if !run.isEmpty { runs.append(run) }\n                    run = []\n                    continue\n",
+   "new": "                    continue\n",
    "filter": "ProcessGraphPlotTests/testAGapSplitsTheLine",
    "expect": "killed"
   },

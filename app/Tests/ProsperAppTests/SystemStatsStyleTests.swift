@@ -88,9 +88,14 @@ final class SystemStatsStyleTests: XCTestCase {
                                      health: 0.9, powerWatts: -5, temperature: 30)
         XCTAssertEqual(StatsModule.battery.rampValue(snap)!, 0.8, accuracy: 0.001)
 
-        // power clamps at 60W
-        snap.power = PowerSample(cpuWatts: 30, gpuWatts: 40, aneWatts: 0, totalWatts: 70)
-        XCTAssertEqual(StatsModule.power.rampValue(snap)!, 1.0, accuracy: 0.001)
+        // the chip clamps at 60 W, a whole Mac (#3146) at 120 W
+        for (power, wanted) in [(PowerSample(cpuWatts: 30, gpuWatts: 40, aneWatts: 0), 1), (PowerSample(cpuWatts: 30), 0.5), (PowerSample(wholeMacWatts: 66), 0.55),
+                                (PowerSample(wholeMacWatts: 10), 0.0833), (PowerSample(wholeMacWatts: 300), 1)] as [(PowerSample, Double)] {
+            snap.power = power
+            XCTAssertEqual(StatsModule.power.rampValue(snap) ?? -1, wanted, accuracy: 0.001)
+        }
+        snap.power = PowerSample(gpuWatts: 3)
+        XCTAssertNil(StatsModule.power.rampValue(snap), "not told is not 0 W")
 
         XCTAssertNil(StatsModule.network.rampValue(snap), "network is channel-coloured, no ramp")
     }

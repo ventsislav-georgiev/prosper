@@ -382,8 +382,8 @@ struct StatsWidthGate {
 
     /// What a widget's width depends on besides style/scale. Non-network widgets
     /// reserve `primaryWidthSample()` (monospaced digits), so a value no longer than
-    /// the sample cannot move the width; only one that overflows it (power ≥ 100 W)
-    /// keys on its text. Network has no sample: its width follows the rate strings.
+    /// the sample cannot move the width; only one that overflows it keys on its text
+    /// (none does today: #3146, power from 100 W on has no tenth). Network has no sample: its width follows the rate strings.
     static func key(_ m: StatsModule, _ snap: StatsSnapshot, showUnit: Bool) -> String {
         if m == .network {
             let n = snap.network

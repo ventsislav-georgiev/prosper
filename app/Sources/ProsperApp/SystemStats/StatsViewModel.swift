@@ -97,7 +97,9 @@ extension StatsModule {
         // Normalize temp to 0…1 over a 30–100 °C comfort→hot band.
         case .sensors: return s.headlineTemperature(pinned: Preferences.sensorsHeadlineSensor).map { min(1, max(0, ($0 - 30) / 70)) }
         case .battery: return s.battery.map { 1 - $0.charge }   // ramp reddens as it drains
-        case .power: return s.power.map { min(1, $0.totalWatts / 60) }
+        // #3146: a whole Mac uses more than its chip: 120 W is a large laptop at full load, whose 65 W of a busy hour are then
+        // half and whose idle 10 W still move.
+        case .power: return s.power.flatMap { power in power.watts.map { min(1, $0 / (power.wholeMacWatts == nil ? 60 : 120)) } }
         case .network: return nil
         }
     }
@@ -124,7 +126,8 @@ extension StatsModule {
         case .gpu: return s.gpu.map { StatsFormat.percent($0.utilization) } ?? "—"
         case .sensors: return s.headlineTemperature(pinned: Preferences.sensorsHeadlineSensor).map { StatsFormat.temp($0) } ?? "—"
         case .battery: return s.battery.map { StatsFormat.percent($0.charge) } ?? "—"
-        case .power: return s.power.map { StatsFormat.watts($0.totalWatts) } ?? "—"
+        // #3146: from 100 W on without the tenth, so that the width holds.
+        case .power: return s.power?.watts.map { $0 < 99.95 ? StatsFormat.watts($0) : String(format: "%.0fW", $0) } ?? "—"
         case .network: return ""   // rendered as two channels
         }
     }

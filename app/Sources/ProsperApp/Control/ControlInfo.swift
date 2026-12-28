@@ -69,7 +69,13 @@ enum ControlInfo {
         if let d = s.disk { o["disk"] = .object(["readBytesPerSec": num(d.readBytesPerSec), "writeBytesPerSec": num(d.writeBytesPerSec)]) }
         if let n = s.network { o["network"] = .object(["uploadBytesPerSec": num(n.uploadBytesPerSec), "downloadBytesPerSec": num(n.downloadBytesPerSec)]) }
         if let g = s.gpu { o["gpu"] = .object(["utilization": num(g.utilization)]) }
-        if let p = s.power { o["power"] = .object(["totalWatts": num(p.totalWatts)]) }
+        if let p = s.power {
+            // #3146: totalWatts is the number of the menu bar: of the whole Mac, else of the chip; null: not told.
+            var power: [String: ControlJSON] = ["totalWatts": p.watts.map(num) ?? .null]
+            if let chip = p.chipWatts { power["chipWatts"] = num(chip) }
+            if let whole = p.wholeMacWatts { power["wholeMacWatts"] = num(whole) }
+            o["power"] = .object(power)
+        }
         if let b = s.battery {
             o["battery"] = .object(["charge": num(b.charge), "charging": .bool(b.isCharging), "pluggedIn": .bool(b.isPluggedIn),
                                     "cycles": num(Double(b.cycleCount)), "health": num(b.health)])

@@ -1,0 +1,63 @@
+{
+ "entry": "3146",
+ "suite": "app",
+ "filter": "StatsPowerTests",
+ "mutants": [
+  {
+   "name": "any-number-is-the-whole-mac",
+   "file": "app/Sources/StatsCore/PowerReader.swift",
+   "old": "type == \"flt \", value.isFinite, value > 0, value <= Self.most else",
+   "new": "value.isFinite else",
+   "filter": "StatsPowerTests/testOnlyASaneNumberIsTheWholeMac",
+   "expect": "killed"
+  },
+  {
+   "name": "a-resting-neural-engine-is-not-told",
+   "file": "app/Sources/StatsCore/PowerReader.swift",
+   "old": "aneWatts: works ? energy.ane.map { $0 / span } : moving(energy.ane)",
+   "new": "aneWatts: moving(energy.ane)",
+   "filter": "StatsPowerTests/testRestIsZeroOnlyWhereTheCountersWork",
+   "expect": "killed"
+  },
+  {
+   "name": "a-total-without-the-processor",
+   "file": "app/Sources/StatsCore/PowerReader.swift",
+   "old": "cpuWatts.map { [gpuWatts, aneWatts, dramWatts].compactMap { $0 }.reduce($0, +) }",
+   "new": "[cpuWatts, gpuWatts, aneWatts, dramWatts].compactMap { $0 }.reduce(0, +)",
+   "filter": "StatsPowerTests/testWhatIsToldAndWhatIsNot",
+   "expect": "killed"
+  },
+  {
+   "name": "all-channels-are-asked-for",
+   "file": "app/Sources/StatsCore/IOReportKit.swift",
+   "old": "return ChipEnergy.part(name) != nil",
+   "new": "return !name.isEmpty",
+   "filter": "StatsPowerTests/testOnlyTheUsedChannelsAreAskedFor",
+   "expect": "killed"
+  },
+  {
+   "name": "the-chart-falls-to-the-chip",
+   "file": "app/Sources/StatsCore/StatsPoller.swift",
+   "old": "return hadWholeMac ? power.wholeMacWatts : power.chipWatts",
+   "new": "return power.watts",
+   "filter": "StatsPowerTests/testTheChartNeverMixesTheTwo",
+   "expect": "killed"
+  },
+  {
+   "name": "the-peak-is-that-of-the-parts",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGraphPlot.swift",
+   "old": "for point in (outline ?? runs).joined() {",
+   "new": "for point in runs.joined() {",
+   "filter": "StatsPowerTests/testTheHighestInTheGraphAndUnderItAreOneNumber",
+   "expect": "killed"
+  },
+  {
+   "name": "the-tenth-widens-the-menu-bar",
+   "file": "app/Sources/ProsperApp/SystemStats/StatsViewModel.swift",
+   "old": "$0 < 99.95 ? StatsFormat.watts($0) : String(format: \"%.0fW\", $0)",
+   "new": "StatsFormat.watts($0)",
+   "filter": "StatsPowerTests/testTheMenuBarSaysTheWholeMacElseTheChipElseNothing",
+   "expect": "killed"
+  }
+ ]
+}

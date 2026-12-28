@@ -14,16 +14,20 @@
 import Foundation
 import CoreFoundation
 
-public struct PowerSample: Sendable, Equatable {
-    public let cpuWatts: Double
-    public let gpuWatts: Double
-    public let aneWatts: Double      // Apple Neural Engine
-    public let dramWatts: Double     // DRAM (0 if the SoC doesn't report it)
-    public let totalWatts: Double
-    public init(cpuWatts: Double, gpuWatts: Double, aneWatts: Double,
-                dramWatts: Double = 0, totalWatts: Double) {
-        self.cpuWatts = cpuWatts; self.gpuWatts = gpuWatts
-        self.aneWatts = aneWatts; self.dramWatts = dramWatts; self.totalWatts = totalWatts
+/// #3146: joules since the last reading, as the chip's counters moved. nil: no such counter, or nothing to compare with.
+struct ChipEnergy: Equatable {
+    var cpu: Double?, gpu: Double?, ane: Double?, dram: Double?
+
+    /// The AGGREGATE channels by exact name (summing substrings double-counts: "GPU Energy" duplicates "GPU", and per-core
+    /// EACC_/PACC_ channels roll up into "CPU Energy"). nil: a channel that is not used.
+    static func part(_ channel: String) -> WritableKeyPath<ChipEnergy, Double?>? {
+        switch channel {
+        case "CPU Energy": \.cpu
+        case "GPU Energy": \.gpu
+        case "ANE", "ANE Energy": \.ane
+        case "DRAM", "DRAM Energy": \.dram
+        default: nil
+        }
     }
 }
 
@@ -58,11 +62,8 @@ public final class IOReportKit {
     private let subscription: AnyObject
     private let channels: CFMutableDictionary
     private var prevSample: CFDictionary?
-    private var prevTime: Double = 0
-    private let now: () -> Double
 
-    public init?(now: @escaping () -> Double = NetworkReader.monotonicSeconds) {
-        self.now = now
+    public init?() {
         guard let h = dlopen("/usr/lib/libIOReport.dylib", RTLD_NOW) else { return nil }
         func sym(_ n: String) -> UnsafeMutableRawPointer? { dlsym(h, n) }
         guard let pCopy = sym("IOReportCopyChannelsInGroup"),
@@ -84,7 +85,8 @@ public final class IOReportKit {
         self.getInt        = unsafeBitCast(pInt, to: GetIntT.self)
         self.getUnit       = unsafeBitCast(pUnit, to: GetUnitT.self)
 
-        guard let chans = copyChannels("Energy Model" as CFString, nil, 0)?.takeRetainedValue() else { return nil }
+        guard let all = copyChannels("Energy Model" as CFString, nil, 0)?.takeRetainedValue() else { return nil }
+        let chans = Self.onlyUsed(all)
         self.channels = chans
         var subbed: Unmanaged<CFMutableDictionary>?
         guard let sub = createSub(nil, chans, &subbed, 0, nil)?.takeRetainedValue() else { return nil }
@@ -92,42 +94,41 @@ public final class IOReportKit {
         _ = subbed?.takeRetainedValue()   // balance the +1 from the out-param
     }
 
-    /// One power reading. First call seeds the baseline → returns zeros.
-    public func read() -> PowerSample? {
-        guard let cur = createSamples(subscription, channels, nil)?.takeRetainedValue() else { return nil }
-        let t = now()
-        defer { prevSample = cur; prevTime = t }
-        guard let prev = prevSample else { return PowerSample(cpuWatts: 0, gpuWatts: 0, aneWatts: 0, totalWatts: 0) }   // seed
-        let dt = max(t - prevTime, 0.0001)
-        guard let d = delta(prev, cur, nil)?.takeRetainedValue() else { return nil }
+    /// #3146: the group without the channels nobody reads (an M4 Pro has 278, of which 4 are used): a reading costs less.
+    /// A list of another shape than `LegendChannel = (id, format, name)`, and one with none of the used, stays as it is.
+    static func onlyUsed(_ all: CFMutableDictionary) -> CFMutableDictionary {
+        let key = "IOReportChannels", group = all as NSMutableDictionary
+        guard let channels = group[key] as? [NSDictionary] else { return all }
+        let used = channels.filter { channel in
+            guard let legend = channel["LegendChannel"] as? [Any], legend.count > 2, let name = legend[2] as? String else { return false }
+            return ChipEnergy.part(name) != nil
+        }
+        guard !used.isEmpty, let few = group.mutableCopy() as? NSMutableDictionary else { return all }
+        few[key] = used as NSArray
+        return few as CFMutableDictionary
+    }
 
-        // Match the authoritative AGGREGATE channels by exact name (summing
-        // substrings double-counts: "GPU Energy" duplicates "GPU", and per-core
-        // EACC_/PACC_ channels roll up into "CPU Energy"). Scale per-channel by
-        // its unit label — the Energy Model mixes mJ / µJ / nJ.
-        var energyJ: [String: Double] = [:]   // domain → Joules over the interval
+    /// The first call only begins to count: every part is nil. nil: no sample was taken, so the next one counts from the
+    /// same moment.
+    func energy() -> ChipEnergy? {
+        guard let cur = createSamples(subscription, channels, nil)?.takeRetainedValue() else { return nil }
+        defer { prevSample = cur }
+        var energy = ChipEnergy()
+        guard let prev = prevSample, let d = delta(prev, cur, nil)?.takeRetainedValue() else { return energy }
+
+        // Scale per-channel by its unit label — the Energy Model mixes mJ / µJ / nJ.
         iterate(d) { [getName, getInt, getUnit] ch in
             guard let ch else { return 0 }
             // Get-rule (+0): use takeUnretainedValue, NOT takeRetainedValue —
             // the latter over-releases the CFString and segfaults under load.
             let name = (getName(ch)?.takeUnretainedValue() as String?) ?? ""
+            guard let part = ChipEnergy.part(name) else { return 0 }
             let unit = (getUnit(ch)?.takeUnretainedValue() as String?) ?? "mJ"
             let scale: Double = unit == "nJ" ? 1e9 : (unit == "uJ" || unit == "µJ" ? 1e6 : 1e3)
-            let joules = Double(getInt(ch, 0)) / scale
-            switch name {
-            case "CPU Energy":               energyJ["cpu", default: 0] += joules
-            case "GPU Energy":               energyJ["gpu", default: 0] += joules
-            case "ANE", "ANE Energy":        energyJ["ane", default: 0] += joules
-            case "DRAM", "DRAM Energy":      energyJ["dram", default: 0] += joules
-            default: break
-            }
+            // An Ultra may have a name more than once.
+            energy[keyPath: part] = (energy[keyPath: part] ?? 0) + Double(getInt(ch, 0)) / scale
             return 0
         }
-        let cpu = (energyJ["cpu"] ?? 0) / dt
-        let gpu = (energyJ["gpu"] ?? 0) / dt
-        let ane = (energyJ["ane"] ?? 0) / dt
-        let dram = (energyJ["dram"] ?? 0) / dt
-        return PowerSample(cpuWatts: cpu, gpuWatts: gpu, aneWatts: ane,
-                           dramWatts: dram, totalWatts: cpu + gpu + ane + dram)
+        return energy
     }
 }

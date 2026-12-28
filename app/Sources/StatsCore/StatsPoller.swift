@@ -137,7 +137,7 @@ public final class StatsPoller {
     private var network: NetworkReader?
     private var disk: DiskReader?
     private var gpu: GPUReader?
-    private var power: IOReportKit?
+    private var power: PowerReader?, hadWholeMac = false
     private var sensors: IOHIDSensors?
     private var powerSensors: PowerSensorReader?
     private var battery: BatteryReader?
@@ -244,7 +244,8 @@ public final class StatsPoller {
         // GPU's popup shows ANE utilization, derived from ANE power — so the
         // IOReport reader is created for GPU too, but its history is only pushed
         // when the Power module itself is enabled (see poll()).
-        if enabled.contains(.power) || enabled.contains(.gpu) { power = IOReportKit() }
+        // #3146: the GPU alone needs no watts of the whole Mac.
+        if enabled.contains(.power) || enabled.contains(.gpu) { power = PowerReader(whole: enabled.contains(.power)) }
         if enabled.contains(.sensors) { sensors = IOHIDSensors(); powerSensors = PowerSensorReader() }
         if enabled.contains(.battery) {
             battery = BatteryReader()
@@ -278,6 +279,13 @@ public final class StatsPoller {
     }
 
     deinit { stopPowerSourceNotifications() }
+
+    /// #3146: the point for the chart; nil: none. Where the whole Mac was told once, a reading without it is left out: the
+    /// watts of the chip alone would look like a fall.
+    static func charted(_ power: PowerSample, _ hadWholeMac: inout Bool) -> Double? {
+        if power.wholeMacWatts != nil { hadWholeMac = true }
+        return hadWholeMac ? power.wholeMacWatts : power.chipWatts
+    }
 
     private func poll() {
         // While a popup is open, every tick is a "slow" tick so temps/power refresh
@@ -322,7 +330,7 @@ public final class StatsPoller {
         // while no popup is open so an idle tick does no IOReport work.
         if slow, enabled.contains(.power) || procFlag.get(), let p = power?.read() {
             latest.power = p
-            if enabled.contains(.power) { push("power", p.totalWatts) }
+            if enabled.contains(.power), let watts = Self.charted(p, &hadWholeMac) { push("power", watts) }
         }
         if slow {
             // exelban/stats parity: their default list is the NAMED SMC set only

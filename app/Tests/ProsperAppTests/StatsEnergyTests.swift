@@ -65,7 +65,7 @@ final class StatsEnergyTests: XCTestCase {
 
     private func power(_ watts: Double, history: [Double]) -> StatsSnapshot {
         var s = StatsSnapshot()
-        s.power = PowerSample(cpuWatts: watts, gpuWatts: 0, aneWatts: 0, totalWatts: watts)
+        s.power = PowerSample(cpuWatts: watts, gpuWatts: 0, aneWatts: 0)
         s.histories = ["power": history]
         return s
     }

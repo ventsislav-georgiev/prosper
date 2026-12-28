@@ -25,14 +25,17 @@ final class StatsWidthGateTests: XCTestCase {
         XCTAssertFalse(gate.needsResize(.battery, key: k2, style: style, scale: 1), "value tick must not resize")
     }
 
-    func testPowerOverflowingSampleStillResizes() {
-        var lo = StatsSnapshot(), hi = StatsSnapshot()
-        lo.power = PowerSample(cpuWatts: 5, gpuWatts: 0, aneWatts: 0, totalWatts: 12.3)
-        hi.power = PowerSample(cpuWatts: 90, gpuWatts: 30, aneWatts: 0, totalWatts: 123.4)
+    /// #3146: a whole Mac may use more than 100 W; from there on the tenth goes, not the room of the neighbours.
+    func testPowerHoldsItsWidth() {
+        func key(_ watts: Double) -> String {
+            var snapshot = StatsSnapshot()
+            snapshot.power = PowerSample(wholeMacWatts: watts)
+            return StatsWidthGate.key(.power, snapshot, showUnit: true)
+        }
         var gate = StatsWidthGate()
-        _ = gate.needsResize(.power, key: StatsWidthGate.key(.power, lo, showUnit: true), style: style, scale: 1)
-        XCTAssertTrue(gate.needsResize(.power, key: StatsWidthGate.key(.power, hi, showUnit: true),
-                                       style: style, scale: 1), "\"123.4W\" is wider than the \"99.9W\" sample")
+        _ = gate.needsResize(.power, key: key(9.9), style: style, scale: 1)
+        for watts in [9.9, 99.94, 99.96, 123.4, 1_000] { XCTAssertFalse(gate.needsResize(.power, key: key(watts), style: style, scale: 1), "\(watts)") }
+        XCTAssertFalse(gate.needsResize(.power, key: StatsWidthGate.key(.power, StatsSnapshot(), showUnit: true), style: style, scale: 1), "not told")
     }
 
     func testNetworkKeysOnRates() {

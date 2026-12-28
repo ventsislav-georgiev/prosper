@@ -1,10 +1,10 @@
 // #3123: the last 512 readings of the whole Mac, for graphs. One owner (`shared`), one timer.
 //
 // It samples only while somebody holds a token; the last release stops the timer and keeps the samples. The values come
-// from the readers the menu bar uses (CPUReader, MemoryReader, DiskReader, NetworkReader, GPUReader, IOReportKit,
+// from the readers the menu bar uses (CPUReader, MemoryReader, DiskReader, NetworkReader, GPUReader, PowerReader,
 // BatteryReader), so there is one way to count.
 //
-// #3142: a sample is 280 bytes beside its cores, so 512 are 143 KB.
+// #3146: a sample is 312 bytes beside its cores, so 512 are 159 KB.
 //
 // A value that could not be read, or a rate with no usable reading before it, is nil: a gap, never 0.
 
@@ -54,13 +54,16 @@ public struct MacSample: Sendable, Equatable {
     public var cores: MacCores?
     /// #3142: watts, as the chip itself counts them. The total has the memory too, where the chip tells it.
     public var powerCPU: Double?, powerGPU: Double?, powerANE: Double?, powerTotal: Double?
+    /// #3146: of the memory, and of the whole Mac as the SMC tells it.
+    public var powerMemory: Double?, powerWhole: Double?
     /// #3142: 0...1, and the watts that go in; below 0: that come out. Read every tenth tick, and the same until the next.
     public var charge: Double?, batteryWatts: Double?
 
     public init(time: Date, steady: Double = 0, cpuSystem: Double? = nil, cpuUser: Double? = nil, memoryUsed: Double? = nil,
                 swapUsed: Double? = nil, diskRead: Double? = nil, diskWrite: Double? = nil, netReceived: Double? = nil, netSent: Double? = nil,
                 gpu: Double? = nil, gpuMemory: Double? = nil, cores: MacCores? = nil, powerCPU: Double? = nil, powerGPU: Double? = nil,
-                powerANE: Double? = nil, powerTotal: Double? = nil, charge: Double? = nil, batteryWatts: Double? = nil) {
+                powerANE: Double? = nil, powerTotal: Double? = nil, powerMemory: Double? = nil, powerWhole: Double? = nil,
+                charge: Double? = nil, batteryWatts: Double? = nil) {
         self.time = time; self.steady = steady
         self.cpuSystem = cpuSystem; self.cpuUser = cpuUser
         self.memoryUsed = memoryUsed; self.swapUsed = swapUsed
@@ -69,6 +72,7 @@ public struct MacSample: Sendable, Equatable {
         self.gpu = gpu; self.gpuMemory = gpuMemory
         self.cores = cores
         self.powerCPU = powerCPU; self.powerGPU = powerGPU; self.powerANE = powerANE; self.powerTotal = powerTotal
+        self.powerMemory = powerMemory; self.powerWhole = powerWhole
         self.charge = charge; self.batteryWatts = batteryWatts
     }
 }
@@ -104,7 +108,6 @@ struct MacReaders {
     var disk: () throws -> DiskSample
     var network: () throws -> NetworkSample = { throw StatsError.unavailable("network") }
     var gpu: () throws -> GPUSample = { throw StatsError.unavailable("GPU") }
-    /// #3142: the first reading, and one after a break, is no answer yet: see `MacHistory.usable`.
     var power: () throws -> PowerSample = { throw StatsError.unavailable("power") }
     var battery: () throws -> BatterySample = { throw StatsError.unavailable("battery") }
 
@@ -112,13 +115,13 @@ struct MacReaders {
         var cpu = CPUReader(frequency: false), memory = MemoryReader(), disk = DiskReader(smart: false)
         var network = NetworkReader(link: false, longest: MacHistory.longest), gpu = GPUReader(frameRate: false), battery = BatteryReader()
         // Made when it is first asked for: the main window never asks.
-        var kit: IOReportKit?, isMade = false
+        var power: PowerReader?
         cpu.sampleFrequency = false
         return MacReaders(cpu: { try cpu.read() }, memory: { try memory.read() }, disk: { try disk.read() },
                           network: { try network.read() }, gpu: { try gpu.read() }, power: {
-            if !isMade { (kit, isMade) = (IOReportKit(), true) }
-            guard let now = kit?.read() else { throw StatsError.unavailable("power") }
-            return now
+            let reader = power ?? PowerReader()
+            power = reader
+            return reader.read()
         }, battery: { try battery.read() })
     }
 }
@@ -163,7 +166,7 @@ public final class MacHistory: @unchecked Sendable {
     private var lastRun = 0, last: (steady: Double, date: Date) = (0, .distantPast)
     /// #3142: when the power was last read; the battery as last read, and the ticks until it is read again.
     private var powerAt: Double?, battery: BatterySample?, batteryWait = 0
-    /// #3142: a power reading takes 4 to 5 ms, so a chip that gives none is asked again only after a break or a new start.
+    /// #3142: a power reading takes about 3 ms, so a Mac that gives none is asked again only after a break or a new start.
     private var hadPower = false, isPowerNone = false
 
     init(ticks: @escaping Ticks = MacHistory.timer,
@@ -220,10 +223,11 @@ public final class MacHistory: @unchecked Sendable {
         let readsPower = asked.contains(.power) && !isPowerNone, given = readsPower ? (try? readers.power()) : nil
         let isPowerKnown = follows && powerAt.map { now.steady - $0 <= Self.longest } ?? false
         if given != nil { powerAt = now.steady }
-        let power = isPowerKnown ? given.flatMap(Self.usable) : nil
-        // A first reading says nothing yet about a Mac whose chip gives none.
-        let isPowerTold = readsPower && (given == nil || isPowerKnown)
-        if power != nil { hadPower = true }
+        // The parts are an average since the last reading, so none over a break. #3146: the whole Mac is known at once.
+        let power = (isPowerKnown ? given : given?.ofThisMoment).flatMap { $0 == PowerSample() ? nil : $0 }
+        // A first reading says nothing yet about a Mac that tells only its chip.
+        let isPowerTold = readsPower && (given == nil || isPowerKnown || power?.watts != nil)
+        if power?.watts != nil { hadPower = true }
         if isPowerTold, !hadPower { isPowerNone = true }
         let givesPower = hadPower
         readBattery(asked.contains(.battery) ? readers.battery : nil, isNew: !follows)
@@ -247,10 +251,8 @@ public final class MacHistory: @unchecked Sendable {
             sample.gpuMemory = gpu.isMemoryKnown ? Double(gpu.usedMemory) : nil
         }
         if let power {
-            sample.powerCPU = Self.watts(power.cpuWatts)
-            sample.powerGPU = Self.watts(power.gpuWatts)
-            sample.powerANE = Self.watts(power.aneWatts)
-            sample.powerTotal = Self.watts(power.totalWatts)
+            (sample.powerCPU, sample.powerGPU, sample.powerANE, sample.powerMemory) = (power.cpuWatts, power.gpuWatts, power.aneWatts, power.dramWatts)
+            (sample.powerTotal, sample.powerWhole) = (power.chipWatts, power.wholeMacWatts)
         }
         if let battery {
             sample.charge = (0...1).contains(battery.charge) ? battery.charge : nil
@@ -276,14 +278,6 @@ public final class MacHistory: @unchecked Sendable {
             MainActor.assumeIsolated { for id in told { self?.told(id)?() } }
         }
     }
-
-    /// #3142. A processor that has just read this used some energy: 0 W is a counter that stands still (an M4 Pro on macOS
-    /// 27.2 has one for the processor, while that of the GPU goes on), and the total without it would be wrong.
-    private static func usable(_ power: PowerSample) -> PowerSample? {
-        let all = [power.cpuWatts, power.gpuWatts, power.aneWatts, power.dramWatts, power.totalWatts]
-        return power.cpuWatts != 0 && all.contains { $0.isFinite && $0 > 0 } ? power : nil
-    }
-    private static func watts(_ value: Double) -> Double? { value.isFinite && value >= 0 ? value : nil }
 
     /// #3142, on `queue`. `read` nil: nobody asks. At the first tick, after a break and at every tenth from there.
     private func readBattery(_ read: (() throws -> BatterySample)?, isNew: Bool) {
