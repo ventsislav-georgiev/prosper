@@ -504,7 +504,7 @@ final class KillProcessSupportTests: XCTestCase {
 
     /// Refused only for a suspend: each can be resumed, and Finder and the Dock can be ended.
     func testWhatIsNeededToResumeIsNotSuspended() {
-        for name in ["Dock", "Finder", "SystemUIServer", "ControlCenter", "WindowManager", "TextInputMenuAgent", "cfprefsd", "lsd", "tccd", "pboard", "distnoted"] {
+        for name in ["Dock", "Finder", "SystemUIServer", "ControlCenter", "WindowManager", "VoiceOver", "TextInputMenuAgent", "cfprefsd", "lsd", "tccd", "pboard", "distnoted", "fontd"] {
             let stop = suspend(true, 501, name: "/System/Example/" + name)
             XCTAssertEqual(stop.why, KillProcessSupport.neededToResume[name], name)
             XCTAssertTrue(stop.why != nil, name)

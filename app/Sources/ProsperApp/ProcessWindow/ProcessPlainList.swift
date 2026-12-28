@@ -567,6 +567,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
             table.reloadData()
         } else if shown.count > count {
             table.insertRows(at: IndexSet(count..<shown.count), withAnimation: [])
+            table.renewColumnLines()
         } else if shown.count < count {
             table.removeRows(at: IndexSet(shown.count..<count), withAnimation: [])
         }
@@ -771,6 +772,15 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
             menu.addItem(item)
         }
         return menu
+    }
+}
+
+extension NSTableView {
+    /// Rows that are inserted have no lines between the columns until the lines are asked for again (seen in a window that is not drawn).
+    func renewColumnLines() {
+        let lines = gridStyleMask
+        gridStyleMask = []
+        gridStyleMask = lines
     }
 }
 

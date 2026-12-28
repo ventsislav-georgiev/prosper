@@ -396,6 +396,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
             table.removeRows(at: gone, withAnimation: [])
             table.insertRows(at: came, withAnimation: [])
             table.endUpdates()
+            if !came.isEmpty { table.renewColumnLines() }
         }
         select(selected + away, places)
         if let anchor, let place = places[anchor.id] { scrollBack(place, to: anchor.offset) }

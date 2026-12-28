@@ -127,9 +127,9 @@ package enum KillProcessSupport {
     package static let neededToResume: [String: String] = {
         let windows = "without it you may not reach the window to resume it", keys = "without it the keyboard may not answer"
         let waits = "other programs wait for it, Prosper too"
-        return ["Dock": windows, "Finder": windows, "SystemUIServer": windows, "ControlCenter": windows, "WindowManager": windows,
+        return ["Dock": windows, "Finder": windows, "SystemUIServer": windows, "ControlCenter": windows, "WindowManager": windows, "VoiceOver": windows,
                 "TextInputMenuAgent": keys, "TextInputSwitcher": keys, "imklaunchagent": keys, "universalaccessd": keys,
-                "cfprefsd": waits, "lsd": waits, "tccd": waits, "pboard": waits, "distnoted": waits]
+                "cfprefsd": waits, "lsd": waits, "tccd": waits, "pboard": waits, "distnoted": waits, "fontd": waits]
     }()
 
     /// The parent of `pid` now, or nil when it cannot be read.

@@ -372,7 +372,8 @@ final class ProcessActions: ObservableObject {
 
     private func begin(_ asked: EndQuestion, _ refused: [EndNote] = []) {
         let ids = Set(asked.targets.map(\.id))
-        notes.removeAll { ids.contains($0.id) }
+        // The line that asked goes too, also when its first program has ended meanwhile.
+        notes.removeAll { ids.contains($0.id) || !ids.isDisjoint(with: $0.more?.ids ?? []) }
         round += 1
         guard asked.root != nil, asked.action != .resume else { return send(asked, round, refused) }
         // Before the first signal: a child whose parent has ended is launchd's, and no longer found below it.

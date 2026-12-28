@@ -330,6 +330,22 @@ final class ProcessSuspendTests: XCTestCase {
         XCTAssertEqual(r.notes, [])
     }
 
+    func testTheLineGoesWhenOneOfTheNewOnesEndedAndTheOtherIsTaken() async {
+        let r = rig(family), born = [row(31, parent: 13, start: 20, "new"), row(32, parent: 13, start: 21, "newer")]
+        r.actions.ask(.end, tree: true, [family[1].id])
+        born.forEach(r.fake.add)
+        r.fake.listed = family + born
+        r.actions.answer(true)
+        await eventually("said") { r.notes == ["2 programs that started meanwhile were left alone: new (31), newer (32)"] }
+        r.fake.end(31)
+        r.show(family + [born[1]])
+        if let note = r.actions.notes.last { r.actions.askMore(note) }
+        XCTAssertEqual(r.actions.question?.title, "End newer (32)?")
+        r.actions.answer(true)
+        XCTAssertEqual(r.fake.sent.last, "32 TERM")
+        XCTAssertEqual(r.notes, [])
+    }
+
     func testAListThatCannotBeReadIsTheWindowsOwn() async {
         let r = rig(family), new = row(31, parent: 12, start: 20, "new")
         r.actions.ask(.suspend, tree: true, [family[1].id])

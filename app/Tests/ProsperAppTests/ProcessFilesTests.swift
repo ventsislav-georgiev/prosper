@@ -401,7 +401,7 @@ final class ProcessFilesPageTests: XCTestCase {
         XCTAssertEqual(r.files.reads, reads, "covered")
         r.files.answer = .given(ProcessFileReading([file(6, "/d")], time: 3))
         cover(r, window, false)
-        await eventually("seen again") { r.files.reads == reads + 1 && !model.isAskingFiles }
+        await eventually("seen again") { r.files.reads > reads && !model.isAskingFiles }   // or twice: the `go` from while it was covered is still there
         XCTAssertEqual(seen(model.files), ["/d"])
         window.close()
         reads = r.files.reads
