@@ -64,10 +64,11 @@ public enum PlaceWords {
 
     /// Above the preview of a shift.
     public static func shift(_ shift: KeptShift, locale: Locale) -> String {
-        let moving = shift.rows.count { $0.outcome == .shifted || $0.outcome == .withParent }
+        let moving = shift.rows.count { [.shifted, .withParent, .lost].contains($0.outcome) }
         func rows(_ count: Int) -> String { count == 1 ? "1 row" : "\(count.formatted(.number.locale(locale))) rows" }
         let all = "\(rows(moving)) of \(shift.rows.count.formatted(.number.locale(locale))) will move."
-        return shift.along == 0 ? all : all + " So will \(rows(shift.along)) counted from them."
+        return all + (shift.along == 0 ? "" : " So will \(rows(shift.along)) counted from them.")
+            + (shift.lost == 0 ? "" : " Then \(rows(shift.lost)) will have no address.")
     }
 
     /// Beside a row of the preview; nil where the new text says it all.
@@ -75,6 +76,7 @@ public enum PlaceWords {
         switch outcome {
         case .shifted: nil
         case .withParent: "Moves with the row above it."
+        case .lost: "Moves with the row above it, to outside of all possible addresses."
         case .refused: "Stays: it would be outside of all possible addresses."
         case .group: "A group has no address."
         }

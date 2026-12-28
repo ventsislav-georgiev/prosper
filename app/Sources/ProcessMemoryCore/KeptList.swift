@@ -559,15 +559,20 @@ public struct KeptList: Sendable {
             guard let item = tree.items[id] else { continue }
             open.append(contentsOf: item.children.reversed())
             guard let data = item.content.data else { continue }
-            var state = data.place.workedOut(in: libraries, parent: item.parent.flatMap { now[$0] })
-            if case .at(let address) = state, address > UInt64.max - UInt64(data.kind.size - 1) { state = .nowhere(.pastEnd) }
-            now[id] = state
+            now[id] = workedOut(data, parent: item.parent.flatMap { now[$0] })
         }
         for (id, state) in placed where now[id] != state {
             states[id] = nil
             notes[id] = nil
         }
         placed = now
+    }
+
+    /// `parent`: what the row above was worked out to.
+    func workedOut(_ data: KeptData, parent: PlaceState?) -> PlaceState {
+        let state = data.place.workedOut(in: libraries, parent: parent)
+        if case .at(let address) = state, address > UInt64.max - UInt64(data.kind.size - 1) { return .nowhere(.pastEnd) }
+        return state
     }
 
     private mutating func note(_ id: KeptID, _ reason: KeptMiss, _ way: KeptPlan.Way) {

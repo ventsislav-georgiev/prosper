@@ -9,7 +9,7 @@
      "old": "if isThere { standing.append(write) }", "new": "if isThere || !isThere { standing.append(write) }",
      "expect": "killed", "filter": "ProcessMemoryPlaceListTests/testNothingPlannedForTheOldAddressCountsAtARowThatMoved", "note": "a plan only; the row writes nothing"},
     {"name": "m3_a_child_is_shifted_with_its_parent_and_again", "file": "app/Sources/ProcessMemoryCore/PlaceShift.swift",
-     "old": "let parent = parent(of: id), moving.contains(parent) {", "new": "let parent = parent(of: id), moving.contains(parent), !isChosen {",
+     "old": "let parent = parent(of: id), let above = moved[parent] {", "new": "let parent = parent(of: id), let above = moved[parent], !isChosen {",
      "expect": "killed", "filter": "ProcessMemoryPlaceListTests/testAShiftMovesEachRowOnce", "note": "no process"},
     {"name": "m4_one_of_two_libraries_of_a_name_is_taken", "file": "app/Sources/ProcessMemoryCore/PlaceLibraries.swift",
      "old": "        guard found.count == 1 else { throw .severalLibraries }\n        return entries[first].isProgram", "new": "        return entries[first].isProgram",
@@ -25,6 +25,9 @@
      "expect": "killed", "filter": "ProcessMemoryPlaceListTests/testAValueIsPutBackWhenTheRowIsBackOrDeleted", "note": "a plan only; the row writes nothing"},
     {"name": "m8_a_refusal_says_the_name", "file": "app/Sources/ProcessMemoryCore/PlaceReader.swift",
      "old": "\"\\(reason) at \\(range)\"", "new": "\"\\(reason) at \\(range) \\(suggestion ?? \"\")\"",
-     "expect": "killed", "filter": "ProcessMemoryPlaceTests/testNoReasonCarriesANameAPathOrAnAddress", "note": "made-up name"}
+     "expect": "killed", "filter": "ProcessMemoryPlaceTests/testNoReasonCarriesANameAPathOrAnAddress", "note": "made-up name"},
+    {"name": "m9_the_preview_hides_who_falls_out", "file": "app/Sources/ProcessMemoryCore/PlaceShift.swift",
+     "old": "if case .at? = address(of: id), case .nowhere = state { isLost = true }", "new": "if case .at? = address(of: id), case .nowhere = state { isLost = false }",
+     "expect": "killed", "filter": "ProcessMemoryPlaceListTests/testAShiftMovesEachRowOnce", "note": "no process"}
   ]
 }

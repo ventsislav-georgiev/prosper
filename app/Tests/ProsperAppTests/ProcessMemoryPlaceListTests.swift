@@ -252,7 +252,16 @@ final class ProcessMemoryPlaceListTests: XCTestCase {
         XCTAssertEqual(try list.shift([low, child], by: distance(-8)).rows.map(\.outcome), [.refused, .shifted])
         XCTAssertEqual(refusal { _ = try list.shift([try id("group")], by: self.distance(1)) }, .groupsHaveNoAddress)
         XCTAssertEqual(refusal { _ = try list.shift([], by: self.distance(1)) }, .nothingChosen)
-        for outcome in [KeptShift.Outcome.withParent, .refused, .group] { XCTAssertNotNil(PlaceWords.outcome(outcome)) }
+        // The parent still fits, the rows counted from it no longer do: said before it is done.
+        let high = try XCTUnwrap(try list.add([row("high", .address(.max - 0x20), .uint8)]).first)
+        let falls = try XCTUnwrap(try list.add([row("falls", .afterParent(distance(0x18)), .uint8)], at: .into(high)).first)
+        let under = try XCTUnwrap(try list.add([row("under", .afterParent(distance(1)), .uint8)], at: .into(falls)).first)
+        let over = try list.shift([high, falls], by: distance(0x10))
+        XCTAssertEqual(over.rows.map(\.outcome), [.shifted, .lost])
+        XCTAssertEqual(PlaceWords.shift(over, locale: english), "2 rows of 2 will move. So will 1 row counted from them. Then 2 rows will have no address.")
+        try list.apply(over)
+        XCTAssertEqual([high, falls, under].map { list.address(of: $0) }, [.at(.max - 0x10), .nowhere(.pastEnd), .nowhere(.noParentAddress)])
+        for outcome in [KeptShift.Outcome.withParent, .lost, .refused, .group] { XCTAssertNotNil(PlaceWords.outcome(outcome)) }
     }
 
     func testHundredsOfActsOverAllForms() throws {
