@@ -23,6 +23,8 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: the window of one program has a new page, Threads. It lists each thread with its number, CPU, name,
   state and priority, the busiest first. Sort, move, hide and widen its columns, filter it with words (Command-F), and
   copy rows, a column or the whole list. (#3129)
+- Process Inspector: each program has a small CPU graph in its row, and a click on its title brings the busiest to the
+  top. Memory History and Disk History are in the column chooser. Point at a graph to read its highest value. (#3092)
 
 ## v2.213.0
 

@@ -6,9 +6,9 @@ import StatsCore
 /// reader all ask there.
 enum ProcessColumn: String, CaseIterable, Sendable {
     case name, pid, parentPID, children
-    case cpu, cpuOfMac, cpuAverage, cpuSystem, cpuProgram, cpuTime
-    case memory, peakMemory, memoryChange, residentMemory, virtualSize
-    case disk, diskRead, diskWrite, diskReadTotal, diskWrittenTotal
+    case cpu, cpuHistory, cpuOfMac, cpuAverage, cpuSystem, cpuProgram, cpuTime
+    case memory, memoryHistory, peakMemory, memoryChange, residentMemory, virtualSize
+    case disk, diskHistory, diskRead, diskWrite, diskReadTotal, diskWrittenTotal
     case user, root, nice, state
     case threads, switches, faults, wakeups, openFiles
     case power, energy, fastCores
@@ -47,6 +47,7 @@ enum ProcessColumn: String, CaseIterable, Sendable {
         case .cpu:
             return .counted("CPU", width: 70, isUsual: true, isRate: true, total: .cpu, text: StatsFormat.percent, together: F.percent,
                             own: { $0.rates?.cpu }, group: { $0.rates.cpu })
+        case .cpuHistory: return Self.cpuOfMac.made.graph("CPU History", width: 100, isUsual: true, reads: .coalitions)
         case .cpuOfMac:
             return .counted("Mac CPU", "CPU, share of the whole Mac", width: 80, isRate: true, total: .cpuOfMac, text: F.percent,
                             own: { ($0.rates?.cpu).map { $0 / F.cores } }, group: { $0.rates.cpu.map { $0 / F.cores } })
@@ -64,6 +65,7 @@ enum ProcessColumn: String, CaseIterable, Sendable {
             return .counted("CPU time", "CPU time in all", width: 100, text: F.cpuTime, own: { $0.numbers?.cpuSeconds }, group: { $0.cpuSeconds })
 
         case .memory: return .number("Memory", width: 90, isUsual: true, total: .memory, text: StatsFormat.bytes) { ($0.numbers?.memory).map { Double($0) } }
+        case .memoryHistory: return Self.memory.made.graph("Memory History", width: 112, reads: .memoryTotal)
         case .peakMemory: return .number("Peak", "Peak memory", width: 90, text: StatsFormat.bytes) { ($0.numbers?.peakMemory).map { Double($0) } }
         case .memoryChange:
             return .number("Change", "Memory change since the last reading", width: 90, isRate: true, text: F.change) { $0.rates?.memoryChange }
@@ -76,6 +78,7 @@ enum ProcessColumn: String, CaseIterable, Sendable {
             return .counted("Disk", width: 100, isUsual: true, isRate: true, total: .disk, text: StatsFormat.rateMenu, own: { $0.diskRate }, group: { all in
                 all.rates.diskRead.flatMap { read in all.rates.diskWritten.map { read + $0 } }
             })
+        case .diskHistory: return Self.disk.made.graph("Disk History", width: 100, reads: [.coalitions, .diskTotal])
         case .diskRead:
             return .counted("Read/s", "Disk read rate", width: 100, isRate: true, total: .diskRead, text: StatsFormat.rateMenu,
                             own: { $0.rates?.diskRead }, group: { $0.rates.diskRead })
@@ -240,6 +243,12 @@ struct ProcessColumnSpec: Sendable {
             case .given(let value): none(value)
             }
         }, text: shown, key: { row in shown(row).map { isYesNo ? ($0 == "Yes" ? "0" : "1") : ProcessFormat.folded($0) } })
+    }
+
+    /// #3092: the past of this value. Its order, its text and why there is none are those of the value of now.
+    func graph(_ title: String, width: CGFloat, isUsual: Bool = false, reads: ProcessReads) -> Self {
+        Self(title: title, name: title, width: width, isText: false, isUsual: isUsual, isRate: isRate, reads: reads, lacking: lacking, note: note,
+             total: nil, text: text, sorted: sorted)
     }
 
     /// A value that is not finite is none.

@@ -224,7 +224,7 @@ final class ProcessTableColumnsTests: XCTestCase {
         let texts: [ProcessColumn: String] = [
             .name: "tool", .pid: "7", .parentPID: "3", .children: "2",
             .cpu: "150%", .cpuOfMac: String(format: "%.1f%%", 150 / cores), .cpuAverage: "4.1%", .cpuSystem: "50.0%", .cpuProgram: "100.0%",
-            .cpuTime: "1:02:05",
+            .cpuTime: "1:02:05", .cpuHistory: String(format: "%.1f%%", 150 / cores), .memoryHistory: "50 MB", .diskHistory: "2.0 MB/s",
             .memory: "50 MB", .peakMemory: "80 MB", .memoryChange: "\u{2212}5 MB", .residentMemory: "60 MB", .virtualSize: "4.0 GB",
             .disk: "2.0 MB/s", .diskRead: "2.0 MB/s", .diskWrite: "3 KB/s", .diskReadTotal: "3 MB", .diskWrittenTotal: "2.0 GB",
             .user: "root", .root: "Yes", .nice: "5", .state: "Sleeping",
@@ -262,9 +262,9 @@ final class ProcessTableColumnsTests: XCTestCase {
         }
         XCTAssertEqual(Set(ProcessColumn.allCases.map(\.spec.name)).count, ProcessColumn.allCases.count)
         XCTAssertEqual(Set(ProcessColumn.allCases.map(\.spec.title)).count, ProcessColumn.allCases.count)
-        XCTAssertEqual(ProcessColumn.usual, [.name, .pid, .cpu, .memory, .disk, .user])
-        XCTAssertEqual(ProcessColumn.usual.map(\.spec.title), ["Name", "PID", "CPU", "Memory", "Disk", "User"])
-        XCTAssertEqual(ProcessColumn.usual.map(\.spec.width), [300, 70, 70, 90, 100, 130])
+        XCTAssertEqual(ProcessColumn.usual, [.name, .pid, .cpu, .cpuHistory, .memory, .disk, .user])
+        XCTAssertEqual(ProcessColumn.usual.map(\.spec.title), ["Name", "PID", "CPU", "CPU History", "Memory", "Disk", "User"])
+        XCTAssertEqual(ProcessColumn.usual.map(\.spec.width), [300, 70, 70, 100, 90, 100, 130])
     }
 
     func testADashSaysWhy() {
@@ -294,7 +294,7 @@ final class ProcessTableColumnsTests: XCTestCase {
         XCTAssertEqual(ProcessColumn.reads([.name, .threads, .faults], sort: nil), .task)
         XCTAssertEqual(ProcessColumn.reads([.name, .children], sort: ProcessSort(column: .openFiles, ascending: true)), [.children, .files])
         let calls = ProcessColumn.allCases.filter { !$0.spec.reads.isEmpty }
-        XCTAssertEqual(calls, [.children, .cpu, .cpuOfMac, .cpuAverage, .cpuTime, .memory, .virtualSize, .disk, .diskRead, .diskWrite, .diskReadTotal, .diskWrittenTotal,
+        XCTAssertEqual(calls, [.children, .cpu, .cpuHistory, .cpuOfMac, .cpuAverage, .cpuTime, .memory, .memoryHistory, .virtualSize, .disk, .diskHistory, .diskRead, .diskWrite, .diskReadTotal, .diskWrittenTotal,
                                .state, .threads, .switches, .faults, .openFiles, .power, .energy, .appCPU, .appMemory, .appPower,
                                .signer, .team, .sandboxed, .hardened, .appName, .version, .bundleID, .responsible])
     }
@@ -406,7 +406,7 @@ final class ProcessTableColumnChoiceTests: XCTestCase {
     func testAColumnComesAndGoesAndTheRestStays() async throws {
         let feed = ProcessFeed((1...300).map { fakeProcess($0, parent: $0 == 2 ? 1 : 0, path: "/opt/p\($0)") })
         var kept: [[ProcessColumn]] = []
-        let model = feed.model(keepColumns: { kept.append($0) }), (controller, window) = await started(feed, model)
+        let model = feed.model(columns: ProcessColumn.texts, keepColumns: { kept.append($0) }), (controller, window) = await started(feed, model)
         let table = controller.table, clip = controller.scroll.contentView
         XCTAssertEqual(ids(controller), ["name", "pid", "cpu", "memory", "disk", "user"])
         model.setOpen(ProcessIdentity(pid: 1, startSeconds: 10, startMicroseconds: 0), false)
@@ -471,20 +471,20 @@ final class ProcessTableColumnChoiceTests: XCTestCase {
             + ["", "Choose Columns\u{2026}", "Column Sets", "Usual Columns", "", "Row Colours\u{2026}"])
         XCTAssertEqual(items(menu).count, ProcessColumn.allCases.count)
         XCTAssertEqual(Set(items(menu).map(\.title)), Set(ProcessColumn.allCases.map(\.spec.name)), "every column once")
-        XCTAssertEqual(Set(items(menu).filter { $0.state == .on }.map(\.title)), ["Name", "PID", "CPU", "Memory", "Disk", "User"])
+        XCTAssertEqual(Set(items(menu).filter { $0.state == .on }.map(\.title)), ["Name", "PID", "CPU", "CPU History", "Memory", "Disk", "User"])
         XCTAssertEqual(items(menu).filter { !$0.isEnabled }.map(\.title), ["Name"])
         XCTAssertEqual(menu.items.first { $0.title == "Usual Columns" }?.isEnabled, false, "they are shown")
         press(items(menu).first { $0.title == "Nice value" })
         press(menu.items.first)
-        XCTAssertEqual(ids(controller), ["name", "pid", "memory", "disk", "user", "nice"])
+        XCTAssertEqual(ids(controller), ["name", "pid", "cpuHistory", "memory", "disk", "user", "nice"])
         let next = try XCTUnwrap(header.onMenu?(0))
-        XCTAssertEqual(Set(items(next).filter { $0.state == .on }.map(\.title)), ["Name", "PID", "Memory", "Disk", "User", "Nice value"])
+        XCTAssertEqual(Set(items(next).filter { $0.state == .on }.map(\.title)), ["Name", "PID", "CPU History", "Memory", "Disk", "User", "Nice value"])
         XCTAssertEqual(next.items.first?.title, "Hide Name")
         XCTAssertEqual(next.items.first?.isEnabled, false)
         XCTAssertEqual(header.onMenu?(-1)?.items.first?.title, "Process", "past the last column there is nothing to hide")
         press(next.items.first { $0.title == "Usual Columns" })
         XCTAssertEqual(model.columns, ProcessColumn.usual)
-        let rect = header.headerRect(ofColumn: 3), at = header.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+        let rect = header.headerRect(ofColumn: 4), at = header.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
         let click = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: at, modifierFlags: [], timestamp: 0, windowNumber: 0,
                                                      context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         XCTAssertEqual(header.menu(for: click)?.items.first?.title, "Hide Memory", "the one under the pointer")
@@ -506,7 +506,7 @@ final class ProcessTableColumnChoiceTests: XCTestCase {
     func testADraggedHeaderChangesTheOrderAndNothingElse() async throws {
         let feed = ProcessFeed((1...300).map { fakeProcess($0, cpu: Double($0)) })
         var kept: [[ProcessColumn]] = []
-        let model = feed.model(keepColumns: { kept.append($0) }), (controller, window) = await started(feed, model)
+        let model = feed.model(columns: ProcessColumn.texts, keepColumns: { kept.append($0) }), (controller, window) = await started(feed, model)
         let table = controller.table, clip = controller.scroll.contentView
         XCTAssertTrue(table.allowsColumnReordering)
         model.click(.cpu)
@@ -547,7 +547,7 @@ final class ProcessTableColumnChoiceTests: XCTestCase {
         XCTAssertEqual([may(2, -1), may(2, 1), may(1, 5)], [true, true, true])
         table.moveColumn(2, toColumn: 0)
         XCTAssertEqual(ids(controller), ProcessColumn.usual.map(\.rawValue), "put back")
-        for (column, place) in [(ProcessColumn.name, 2), (.cpu, 0), (.cpu, -1), (.cpu, 6), (.cpu, 2), (.threads, 1)] {
+        for (column, place) in [(ProcessColumn.name, 2), (.cpu, 0), (.cpu, -1), (.cpu, 7), (.cpu, 2), (.threads, 1)] {
             XCTAssertFalse(model.move(column, to: place), "\(column) \(place)")
         }
         XCTAssertEqual(kept, [])

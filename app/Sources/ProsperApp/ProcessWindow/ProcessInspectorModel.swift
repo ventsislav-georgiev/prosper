@@ -150,7 +150,10 @@ final class ProcessInspectorModel: ObservableObject {
     // #3091: the row colours: the ones that are switched off, what is true of each process, and the new and ended ones.
     private(set) var coloursOff: Set<ProcessRowKind>
     private var traits: [ProcessIdentity: ProcessRowTraits] = [:]
-    private(set) var marks = ProcessRowMarks()
+    private(set) var marks = ProcessRowMarks() { didSet { keepGraphs(of: Set(marks.ended.keys)) } }
+    /// #3092: the past of every program, for the graphs in the table. nil: they stay empty.
+    var history: ProcessHistory?
+    private var keptGraphs: Set<ProcessIdentity> = []
     static let markTime = Duration.seconds(1)
     /// Since the last reading the list was not looked at for a while: the next one marks nothing.
     private var isGap = true
@@ -236,7 +239,7 @@ final class ProcessInspectorModel: ObservableObject {
         marks = ProcessRowMarks()
         reader.close()
         (onChange, onColumns, onScreen, focusField, focusTable) = (nil, nil, nil, nil, nil)
-        onReading = nil
+        (onReading, history) = (nil, nil)
         actions.stop()
         choice.stop()
         frame.stop()
@@ -330,6 +333,7 @@ final class ProcessInspectorModel: ObservableObject {
             if !isCovered { frame.numbers.take(totals) }
             frame.numbers.take(processes: Set(last.lazy.map(\.id)).count)
             hasRead = true
+            keepGraphs(of: Set(reading.marks.ended.keys))   // before the history hears that they are gone
             onReading?(last)
             takeMarks(of: reading)
             if search != searched, search.isOn {
@@ -435,6 +439,14 @@ final class ProcessInspectorModel: ObservableObject {
             change { $0.expire(through: oldest) }
             waitForMarks()
         }
+    }
+
+    /// #3092: an ended row keeps its graph as long as it is shown; then the history frees it.
+    private func keepGraphs(of ended: Set<ProcessIdentity>) {
+        guard ended != keptGraphs else { return }
+        for id in ended.subtracting(keptGraphs) { history?.hold(id) }
+        for id in keptGraphs.subtracting(ended) { history?.release(id, isLast: false) }
+        keptGraphs = ended
     }
 
     // MARK: columns (#3087)

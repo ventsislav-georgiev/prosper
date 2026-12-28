@@ -368,7 +368,7 @@ final class ProcessTotalsHeaderTests: XCTestCase {
     }
 
     func testADraggedColumnTakesItsNumberAlong() async {
-        let s = await stage()
+        let s = await stage(nil, ProcessColumn.texts)
         await s.next()
         s.table.moveColumn(2, toColumn: 5)
         XCTAssertEqual(s.model.columns.last, .cpu)
@@ -536,7 +536,7 @@ final class ProcessHeldNameTests: XCTestCase {
             XCTAssertEqual(header.name.menu(for: try event(.rightMouseDown, NSPoint(x: 10, y: 5), in: header.name))?.items.first?.title, "Hide Name")
 
             s.table.moveColumn(3, toColumn: 1)
-            XCTAssertEqual(s.model.columns.prefix(3), [.name, .memory, .pid], "past the held name")
+            XCTAssertEqual(s.model.columns.prefix(3), [.name, .cpuHistory, .pid], "past the held name")
             s.table.moveColumn(3, toColumn: 0)
             XCTAssertEqual(s.model.columns.first, .name, "not before it")
             s.lay()

@@ -353,7 +353,7 @@ final class ProcessRefreshTests: XCTestCase {
             (row(user: 777, numbers: true, cpu: 0.5), [nil, nil, nil]),
         ]
         for (item, hints) in causes {
-            for column in ProcessColumn.usual {
+            for column in ProcessColumn.texts {
                 let content = ProcessCellContent(item, column, ownUser: 777)
                 let hint = [ProcessColumn.cpu, .memory, .disk].firstIndex(of: column).flatMap { hints[$0] }
                 XCTAssertEqual(content.hint, hint, "\(column)")
@@ -391,7 +391,7 @@ final class ProcessRefreshTests: XCTestCase {
             feed.rows = rows(round)
             feed.go()
             await eventually("refreshed") { feed.waits.count == round + 1 }
-            XCTAssertEqual(controller.changedCells - before, made * 3, "CPU, memory and disk; name, PID and user stay")
+            XCTAssertEqual(controller.changedCells - before, made * 4, "CPU, its graph, memory and disk; name, PID and user stay")
             XCTAssertEqual(feed.reads, round + 1)
         }
     }

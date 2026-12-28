@@ -156,9 +156,9 @@ final class ProcessColumnChooserTests: XCTestCase {
         var kept: [[ProcessColumn]] = []
         var choice: ProcessColumnChoice { model.choice }
 
-        init(still: Bool, size: NSSize) async {
+        init(still: Bool, size: NSSize, columns: [ProcessColumn]) async {
             var keep: ([ProcessColumn]) -> Void = { _ in }
-            model = feed.model(keepColumns: { keep($0) })
+            model = feed.model(columns: columns, keepColumns: { keep($0) })
             window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: true)
             keep = { [unowned self] in kept.append($0) }
             window.isReleasedWhenClosed = false
@@ -186,8 +186,8 @@ final class ProcessColumnChooserTests: XCTestCase {
         func hasKeys(_ field: NSTextField?) -> Bool { field != nil && (window.firstResponder as? NSTextView)?.delegate === field }
     }
 
-    private func stage(still: Bool = false, size: NSSize = NSSize(width: 980, height: 640)) async -> Stage {
-        let s = await Stage(still: still, size: size)
+    private func stage(still: Bool = false, size: NSSize = NSSize(width: 980, height: 640), columns: [ProcessColumn] = ProcessColumn.usual) async -> Stage {
+        let s = await Stage(still: still, size: size, columns: columns)
         addTeardownBlock { @MainActor in s.model.stop(); s.window.contentView = nil }
         return s
     }
@@ -203,7 +203,7 @@ final class ProcessColumnChooserTests: XCTestCase {
         let all = ProcessPickRow.all(ProcessColumn.usual, filter: " ")
         XCTAssertEqual(all.compactMap(\.column), ProcessColumnGroup.allCases.flatMap(\.columns))
         XCTAssertEqual(all.filter { $0.column == nil }.map(\.text), ProcessColumnGroup.allCases.map(\.rawValue))
-        XCTAssertEqual(all.filter { $0.isShown == true }.compactMap(\.column).count, 6)
+        XCTAssertEqual(all.filter { $0.isShown == true }.compactMap(\.column).count, 7)
         XCTAssertEqual(all.first { $0.column == .cpu }?.spoken, "CPU, shown")
         XCTAssertEqual(all.first { $0.column == .nice }?.spoken, "Nice value, hidden")
         let found = ProcessPickRow.all([.name], filter: "W\u{E4}keups")
@@ -250,7 +250,7 @@ final class ProcessColumnChooserTests: XCTestCase {
         all.keyDown(with: try key(49))
         XCTAssertEqual(s.model.columns.last, .nice)
         XCTAssertEqual(s.table?.tableColumns.last?.identifier.rawValue, "nice", "at once in the table behind it")
-        XCTAssertEqual(s.feed.said.last, "Nice value, 7 of 7")
+        XCTAssertEqual(s.feed.said.last, "Nice value, 8 of 8")
         await s.settle()
         let cell = try XCTUnwrap(all.view(atColumn: 0, row: nice, makeIfNecessary: false) as? ProcessPickCell)
         XCTAssertEqual(cell.tick.state, .on)
@@ -275,7 +275,7 @@ final class ProcessColumnChooserTests: XCTestCase {
     }
 
     func testTheOrderByKeysButtonsAndDragging() async throws {
-        let s = await stage()
+        let s = await stage(columns: ProcessColumn.texts)
         s.choice.openChooser()
         await s.settle()
         let order = try XCTUnwrap(s.order), reads = s.feed.reads

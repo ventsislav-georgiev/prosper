@@ -313,7 +313,7 @@ final class ProcessTableViewTests: XCTestCase {
             XCTAssertEqual(cell?.label.textColor, NSColor(Neon.textSecondary), "\(column)")
             XCTAssertEqual(cell?.label.alignment, .right, "\(column)")
         }
-        XCTAssertEqual(ProcessColumn.usual.map { s.cell(2, $0)?.label.stringValue }, ["p2", "2", "150%", "5 MB", "2.0 MB/s", "example"])
+        XCTAssertEqual(ProcessColumn.texts.map { s.cell(2, $0)?.label.stringValue }, ["p2", "2", "150%", "5 MB", "2.0 MB/s", "example"])
         XCTAssertEqual(s.cell(2, .cpu)?.label.textColor, NSColor(Neon.textPrimary))
         XCTAssertTrue(s.cell(2, .cpu)?.label.toolTip == nil)
         XCTAssertEqual(s.cell(3, .cpu)?.label.toolTip, "Known after the next reading.")
@@ -441,7 +441,7 @@ final class ProcessTableViewTests: XCTestCase {
     func testAParentIsDimAndSaysThatItDoesNotFit() async {
         let s = await stage([fakeProcess(1, name: "launcher"), fakeProcess(2, parent: 1, name: "worker"), fakeProcess(3)])
         await search(s, "worker", fits: [1, 2])
-        for column in ProcessColumn.usual {
+        for column in ProcessColumn.texts {
             XCTAssertEqual(s.cell(1, column)?.label.textColor, NSColor(Neon.textSecondary), "\(column)")
             XCTAssertEqual(s.cell(2, column)?.label.textColor, NSColor(Neon.textPrimary), "\(column)")
         }

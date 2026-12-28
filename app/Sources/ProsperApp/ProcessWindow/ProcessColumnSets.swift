@@ -13,9 +13,9 @@ extension ProcessColumn {
     var group: ProcessColumnGroup {
         switch self {
         case .name, .pid, .parentPID, .children, .user, .root, .state, .started, .age, .path: .process
-        case .cpu, .cpuOfMac, .cpuAverage, .cpuSystem, .cpuProgram, .cpuTime, .fastCores, .nice: .cpu
-        case .memory, .peakMemory, .memoryChange, .residentMemory, .virtualSize: .memory
-        case .disk, .diskRead, .diskWrite, .diskReadTotal, .diskWrittenTotal: .disk
+        case .cpu, .cpuHistory, .cpuOfMac, .cpuAverage, .cpuSystem, .cpuProgram, .cpuTime, .fastCores, .nice: .cpu
+        case .memory, .memoryHistory, .peakMemory, .memoryChange, .residentMemory, .virtualSize: .memory
+        case .disk, .diskHistory, .diskRead, .diskWrite, .diskReadTotal, .diskWrittenTotal: .disk
         case .power, .energy, .wakeups: .energy
         case .appCPU, .appMemory, .appPower, .appName, .version, .bundleID, .responsible: .app
         case .signer, .team, .sandboxed, .hardened: .signing

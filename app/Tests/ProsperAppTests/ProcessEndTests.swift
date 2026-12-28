@@ -447,7 +447,7 @@ final class ProcessEndTests: XCTestCase {
             func isSlanted(_ pid: Int32, _ column: ProcessColumn) -> Bool? {
                 s.cell(pid, column)?.label.font?.fontDescriptor.symbolicTraits.contains(.italic)
             }
-            for column in ProcessColumn.usual {
+            for column in ProcessColumn.texts {
                 XCTAssertEqual(isSlanted(11, column), true, "\(column), contrast \(high)")
                 XCTAssertEqual(isSlanted(13, column), false, "\(column), contrast \(high)")
             }

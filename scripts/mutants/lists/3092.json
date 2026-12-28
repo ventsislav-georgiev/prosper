@@ -1,0 +1,70 @@
+{
+ "entry": 3092,
+ "filter": "ProcessGraphBarTests|ProcessGraphCellTests",
+ "mutants": [
+  {
+   "name": "a-new-reading-is-not-drawn",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGraphCell.swift",
+   "old": "guard isOther || reading != self.reading else",
+   "new": "guard isOther else",
+   "filter": "ProcessGraphCellTests/testTheHistoryHasAReadingBeforeTheTableDrawsIt",
+   "expect": "killed"
+  },
+  {
+   "name": "an-ended-row-loses-its-graph",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "            keepGraphs(of: Set(reading.marks.ended.keys))   // before the history hears that they are gone\n",
+   "new": "",
+   "filter": "ProcessGraphCellTests/testAnEndedRowKeepsItsGraphForItsSecond",
+   "expect": "killed"
+  },
+  {
+   "name": "a-gap-is-a-zero",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGraphCell.swift",
+   "old": "                if isOpen { bars.append(last) }\n                isOpen = false\n                continue\n",
+   "new": "                continue\n",
+   "filter": "ProcessGraphBarTests/testAGapIsNoLineAndZeroHasNoInk",
+   "expect": "killed"
+  },
+  {
+   "name": "a-picture-that-moves-stands-still",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGraphCell.swift",
+   "old": "let bar = bars.first, bar.x <= 0, bar.end >= width {",
+   "new": "let bar = bars.first {",
+   "filter": "ProcessGraphBarTests/testWhichPicturesStandStill",
+   "expect": "killed"
+  },
+  {
+   "name": "a-paused-graph-moves",
+   "file": "app/Sources/StatsCore/ProcessHistory.swift",
+   "old": "max(track.count - (track.taken - track.listed), 0)",
+   "new": "track.count",
+   "filter": "ProcessGraphCellTests/testPausedTheGraphsStandStill",
+   "expect": "killed"
+  },
+  {
+   "name": "a-new-theme-is-not-drawn",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGraphCell.swift",
+   "old": "paint != self.paint || look.generation != self.look?.generation",
+   "new": "paint != self.paint",
+   "filter": "ProcessGraphCellTests/testThemeAndSizeOfTheOpenWindow",
+   "expect": "killed"
+  },
+  {
+   "name": "memory-beside-itself-only",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGraphCell.swift",
+   "old": "max(highest, (mac.memory ?? 0) / 4)",
+   "new": "highest",
+   "filter": "ProcessGraphBarTests/testTheScalesOfMemoryAndDisk",
+   "expect": "killed"
+  },
+  {
+   "name": "the-window-of-a-program-tells-its-group",
+   "file": "app/Sources/StatsCore/ProcessHistory.swift",
+   "old": "memory == nil ? ProcessSample(time: time) : self",
+   "new": "self",
+   "filter": "ProcessGraphCellTests/testAProgramAloneInItsGroupHasAGraph",
+   "expect": "killed"
+  }
+ ]
+}

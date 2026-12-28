@@ -29,6 +29,13 @@ struct ProcessTableLook {
     let slanted = Self.slanted(.systemFont(ofSize: sz(12)))
     let slantedDigits = Self.slanted(.monospacedDigitSystemFont(ofSize: sz(12), weight: .regular))
     let rowHeight = sz(18), headerHeight = sz(24), totalHeight = sz(14), gap = sz(6), indent = sz(14), icon = sz(16)
+    /// #3092: the colours of the graphs, on each ground a row can have.
+    let inks: ProcessGraphInks
+
+    init(generation: Int) {
+        self.generation = generation
+        inks = ProcessGraphInks(paints)
+    }
 
     func paint(_ kind: ProcessRowKind?) -> ProcessRowPaint? { kind.flatMap { paints[$0] } }
 
@@ -509,10 +516,47 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
             let item = self.shown[place]
             self.fill(view as? ProcessRowView, item)
             for (n, column) in columns.enumerated() {
-                guard let cell = view.view(atColumn: n) as? ProcessCell else { continue }
-                if cell.show(self.content(item, column), self.look) { self.changedCells += 1 }
+                let cell = view.view(atColumn: n)
+                if let graph = cell as? ProcessGraphCell {
+                    if self.show(item, in: graph) { self.changedCells += 1 }
+                } else if let cell = cell as? ProcessCell, cell.show(self.content(item, column), self.look) {
+                    self.changedCells += 1
+                }
             }
         }
+    }
+
+    // MARK: graphs (#3092)
+
+    /// Each time the history is asked, and for how many samples: for the test that only cells which are drawn ask.
+    var onAsk: ((ProcessIdentity, Int) -> Void)?
+
+    /// A cell asks the history when it is drawn, which AppKit does for the ones on screen only; here only one that was drawn
+    /// and stood still.
+    private func show(_ item: FlatRow, in graph: ProcessGraphCell) -> Bool {
+        graph.show(item.id, reading: model.history?.readings ?? 0, item.fits ? model.kind(of: item.id) : nil, isDim: !item.fits, look)
+    }
+
+    func samples(_ id: ProcessIdentity, _ most: Int) -> [ProcessSample] {
+        guard let history = model.history, most > 0 else { return [] }
+        onAsk?(id, most)
+        return history.newestListed(id, most)
+    }
+    func points(_ id: ProcessIdentity, _ most: Int, _ kind: ProcessGraphKind) -> [ProcessPoint] {
+        guard let history = model.history, most > 0 else { return [] }
+        onAsk?(id, most)
+        return history.points(id, most, kind)
+    }
+    var totals: ProcessTotals { model.totals }
+
+    /// The tooltip and what VoiceOver says, made when somebody asks.
+    func words(_ graph: ProcessGraphCell) -> String {
+        let place = table.row(for: graph)
+        guard shown.indices.contains(place), shown[place].id == graph.id else { return "" }
+        let row = shown[place].row, spec = graph.column.spec, now = spec.text(row)
+        let said = graph.kind.words(now: now, samples(shown[place].id, graph.most))
+        let more = now == nil ? spec.missing(row, isOwn: row.userID == ProcessCellContent.ownUser) : spec.note?(row)
+        return said + (more.map { "\n" + $0 } ?? "")
     }
 
     private func content(_ item: FlatRow, _ column: ProcessColumn) -> ProcessCellContent {
@@ -552,6 +596,11 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard let id = tableColumn?.identifier, let column = ProcessColumn(rawValue: id.rawValue),
               shown.indices.contains(row) else { return nil }
+        if let kind = column.graph {
+            let graph = tableView.makeView(withIdentifier: id, owner: nil) as? ProcessGraphCell ?? ProcessGraphCell(column, kind, self)
+            _ = show(shown[row], in: graph)
+            return graph
+        }
         let cell = tableView.makeView(withIdentifier: id, owner: nil) as? ProcessCell ?? ProcessCell(column) { [weak self] cell in
             self?.triangle(cell)
         }

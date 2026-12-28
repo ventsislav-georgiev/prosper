@@ -26,9 +26,26 @@ public struct ProcessSample: Sendable, Equatable {
 
     init(_ row: ProcessRow, at time: Date, hasRates: Bool) {
         let rates = hasRates ? row.rates : nil
-        self.init(time: time, cpu: rates?.cpu, cpuSystem: rates?.cpuSystem, memory: row.numbers.map { Double($0.memory) },
-                  diskRead: rates?.diskRead, diskWrite: rates?.diskWritten)
+        // #3092: as in the columns: where macOS refuses the numbers of a program, those of its group while it is alone there.
+        let group = hasRates && row.numbers == nil ? row.group.flatMap { $0.isOne && $0.hasOwnRates ? $0.rates : nil } : nil
+        self.init(time: time, cpu: rates?.cpu ?? group?.cpu, cpuSystem: rates?.cpuSystem, memory: row.numbers.map { Double($0.memory) },
+                  diskRead: rates?.diskRead ?? group?.diskRead, diskWrite: rates?.diskWritten ?? group?.diskWritten)
     }
+
+    /// Without what is known of its group only; a program's own numbers always come with its memory.
+    var own: ProcessSample { memory == nil ? ProcessSample(time: time) : self }
+}
+
+/// #3092: what a small graph in the list shows.
+public enum ProcessGraphKind: Sendable { case cpu, memory, disk }
+
+/// #3092: one reading as a small graph needs it. Two plain numbers and no optionals: thousands are made at each reading.
+public struct ProcessPoint: Sendable, Equatable {
+    /// Never negative or infinite. NaN: a gap.
+    public let all: Double
+    /// Of it the system part, or what was read; 0 where that is not known.
+    public let part: Double
+    public init(all: Double, part: Double) { (self.all, self.part) = (all, part) }
 }
 
 /// A sample in 20 bytes. A pair (system and all, read and both) is its sum and the first one's share of it, so the parts
@@ -54,6 +71,22 @@ struct PackedProcessSample {
         let disk = Self.value(disk), read = Self.part(read, of: disk)
         return ProcessSample(time: start.addingTimeInterval(Double(time) / 100), cpu: Self.value(cpu), cpuSystem: Self.part(system, of: Self.value(cpu)),
                              memory: Self.value(memory), diskRead: read, diskWrite: read.flatMap { read in disk.map { max($0 - read, 0) } })
+    }
+
+    /// #3092: the same numbers as `sample` has.
+    func point(_ kind: ProcessGraphKind) -> ProcessPoint {
+        let number = kind == .cpu ? cpu : kind == .memory ? memory : disk
+        guard number.isFinite else { return ProcessPoint(all: .nan, part: 0) }
+        let all = Double(number)
+        switch kind {
+        case .cpu: return ProcessPoint(all: all, part: system == Self.unknown ? 0 : all * Double(system) / Self.whole)
+        case .memory: return ProcessPoint(all: all, part: 0)
+        case .disk:
+            guard read != Self.unknown else { return ProcessPoint(all: .nan, part: 0) }
+            let part = all * Double(read) / Self.whole, rest = all - part
+            let both = rest > 0 ? part + rest : part
+            return ProcessPoint(all: both, part: part)
+        }
     }
 
     private static func number(_ value: Double?) -> Float { value.map { $0.isFinite && $0 >= 0 ? Float($0) : .nan } ?? .nan }
@@ -86,6 +119,8 @@ public final class ProcessHistory {
         private(set) var count = 0
         private var next = 0
         var taken = 0
+        /// #3092: `taken` as it was at the last reading of all processes.
+        var listed = 0
         var room: Int { kept.count }
         deinit { kept.deallocate() }        // the samples are plain numbers
         var last = Date.distantPast
@@ -131,7 +166,33 @@ public final class ProcessHistory {
     public func newest(_ id: ProcessIdentity, _ most: Int = length) -> [ProcessSample] {
         guard let track = tracks[id], most > 0 else { return [] }
         let all = track.count, shown = min(most, all)
-        return (all - shown..<all).map { track[$0].sample(since: start) }
+        return (all - shown..<all).map { track[$0].sample(since: start).own }
+    }
+
+    /// #3092: how many readings of all processes were kept. While it stands still, so do the graphs in the list.
+    public var readings: Int { round }
+    /// `newest` for the list: up to its last reading, so not what the window of one program has read since; and with the CPU
+    /// and the disk of a program that is alone in its group.
+    public func newestListed(_ id: ProcessIdentity, _ most: Int) -> [ProcessSample] {
+        guard let track = tracks[id] else { return [] }
+        return listed(track, most).map { track[$0].sample(since: start) }
+    }
+    /// `newestListed` for one graph.
+    public func points(_ id: ProcessIdentity, _ most: Int, _ kind: ProcessGraphKind) -> [ProcessPoint] {
+        var points: [ProcessPoint] = []
+        guard let track = tracks[id] else { return points }
+        let places = listed(track, most), end = places.upperBound
+        points.reserveCapacity(places.count)
+        var place = places.lowerBound
+        while place < end {             // not `for`: this is most of the work of a debug build
+            points.append(track[place].point(kind))
+            place += 1
+        }
+        return points
+    }
+    private func listed(_ track: Track, _ most: Int) -> Range<Int> {
+        let all = max(track.count - (track.taken - track.listed), 0), shown = min(most, all)
+        return all - max(shown, 0)..<all
     }
 
     /// What the samples take, with the room not used yet.
@@ -142,7 +203,10 @@ public final class ProcessHistory {
     /// A finished reading of all processes. What it does not have has ended, and is freed unless a window holds it.
     public func take(_ rows: [ProcessRow], at time: Date, longest: Double = 5) {
         round += 1
-        for row in rows where row.state != .zombie { add(row, at: time, longest: longest) }
+        for row in rows where row.state != .zombie {
+            let track = enter(row, at: time, longest: longest)
+            track.listed = track.taken
+        }
         free { $0.round != round }
     }
 
@@ -153,7 +217,9 @@ public final class ProcessHistory {
     }
 
     /// One process, read by its own window.
-    public func add(_ row: ProcessRow, at time: Date, longest: Double = 5) {
+    public func add(_ row: ProcessRow, at time: Date, longest: Double = 5) { _ = enter(row, at: time, longest: longest) }
+
+    private func enter(_ row: ProcessRow, at time: Date, longest: Double) -> Track {
         let track = tracks[row.id] ?? Track()
         let since = time.timeIntervalSince(track.last)
         let follows = since >= 0 && since <= longest
@@ -163,6 +229,7 @@ public final class ProcessHistory {
         track.last = time
         track.round = round
         tracks[row.id] = track
+        return track
     }
 
     // MARK: who needs it

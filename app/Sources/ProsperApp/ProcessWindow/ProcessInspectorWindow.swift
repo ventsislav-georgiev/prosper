@@ -74,6 +74,7 @@ final class ProcessInspectorWindow {
             return true
         }
         let model = makeModel()
+        model.history = details.history
         model.onReading = { [weak self, weak model] in
             if let model { self?.details.take($0, isCovered: model.isCovered, interval: model.refresh.interval.time) }
         }
