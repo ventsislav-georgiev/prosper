@@ -114,18 +114,20 @@ final class AgentWindowRemoteRowsTests: XCTestCase {
         let (m, store, _) = model(lister, sessions: [local])
         defer { m.close() }
         XCTAssertEqual(lister.calls, [["--ls-json", "--remote"]], "one remote call on show")
-        XCTAssertEqual(m.sections.map(\.title), ["Sessions", AgentSidebar.otherMachinesTitle])
+        XCTAssertEqual(m.sections.map(\.title), [AgentSidebar.needsYouTitle, "Sessions", AgentSidebar.otherMachinesTitle])
         let other = try XCTUnwrap(m.sections.last)
-        XCTAssertEqual(other.rows.map(\.id), [.remote(host: "host-a", name: "api"), .remote(host: "host-a", name: "web"),
+        XCTAssertEqual(m.sections.first?.rows.map(\.id), [.remote(host: "host-a", name: "api")], "#3172: the blocked one")
+        XCTAssertEqual(m.sections.first?.rows.map(\.title), ["api-qa"])
+        XCTAssertEqual(other.rows.map(\.id), [.remote(host: "host-a", name: "web"),
                                               .remote(host: "host-b", name: "build")], "grouped under the host, then by name")
-        XCTAssertEqual(other.rows.map(\.title), ["api-qa", "web", "build"])
-        XCTAssertEqual(other.rows.map(\.detail), ["Terminal only", "Stale", "Terminal only"])
-        XCTAssertEqual(other.rows.map { $0.remote?.host }, ["host-a", "host-a", "host-b"], "the host label's value")
+        XCTAssertEqual(other.rows.map(\.title), ["web", "build"])
+        XCTAssertEqual(other.rows.map(\.detail), ["Stale", "Working"])
+        XCTAssertEqual(other.rows.map { $0.remote?.host }, ["host-a", "host-b"], "the badge's value")
         XCTAssertTrue(AgentSidebar.collapsible.contains(AgentSidebar.otherMachinesTitle))
         // The local row is the one the island's values alone build.
         let alone = AgentSidebar.sections(sessions: [local], history: [], sort: store.sort, groups: store.sessionGroups,
                                           details: store.details, now: AgentWindowD1Tests.now)
-        XCTAssertEqual(m.sections.first, alone.first)
+        XCTAssertEqual(m.sections.first { $0.id == "Sessions" }, alone.first)
         XCTAssertEqual(store.sessions, [local], "remote rows never enter the island's store")
     }
 
@@ -158,18 +160,18 @@ final class AgentWindowRemoteRowsTests: XCTestCase {
         }
     }
 
-    // MARK: (c) no island state
+    // MARK: (c) its host's state, no island session
 
     @MainActor
-    func testRemoteRowShowsNoIslandState() throws {
+    func testRemoteRowShowsItsHostsStateAndNoIslandSession() throws {
         let lister = Lister(Self.fixture)
         let (m, _, _) = model(lister, sessions: [])
         defer { m.close() }
         let row = try XCTUnwrap(m.row(.remote(host: "host-a", name: "api")))
-        XCTAssertTrue(row.state == nil, "dch said blocked; the island cannot answer it, so no state is shown")
+        XCTAssertEqual(row.state, .blocked, "#3172: as dch said")
         XCTAssertTrue(row.session == nil && row.record == nil)
         XCTAssertEqual(row.age, "")
-        XCTAssertFalse(m.sections.contains { $0.title == AgentSidebar.needsYouTitle }, "a remote blocked row is not Needs you")
+        XCTAssertEqual(m.sections.first?.title, AgentSidebar.needsYouTitle, "#3172: a remote blocked row is in Needs you")
         XCTAssertTrue(m.selection == nil, "the first fill never picks a remote row (an attach takes it from its device)")
     }
 

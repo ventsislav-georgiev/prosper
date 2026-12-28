@@ -33,8 +33,8 @@
   {
    "name": "history-lights-mark",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "if case let .session(d, n)? = p.target { busy.contains(AgentSessionKey(dir: d, name: n)) } else { false }",
-   "new": "if case let .session(d, n)? = p.target { busy.contains(AgentSessionKey(dir: d, name: n)) } else if case let .history(d, n, _)? = p.target { busy.contains(AgentSessionKey(dir: d, name: n)) } else { false }",
+   "old": "Self.liveKey(p.target).map(busy.contains) ?? false",
+   "new": "if case let .history(d, n, _)? = p.target { busy.contains(AgentSessionKey(dir: d, name: n)) } else { Self.liveKey(p.target).map(busy.contains) ?? false }",
    "expect": "killed"
   }
  ]

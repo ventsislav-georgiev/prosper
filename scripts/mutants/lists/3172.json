@@ -1,0 +1,69 @@
+{
+ "entry": 3172,
+ "filter": "AgentSidebarRemoteStateTests",
+ "mutants": [
+  {
+   "name": "unknown-word-reads-idle",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "guard let word, [\"working\", \"idle\", \"blocked\", \"done\"].contains(word) else { return nil }",
+   "new": "guard let word else { return nil }",
+   "expect": "killed"
+  },
+  {
+   "name": "stale-keeps-its-state",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "state: stale ? nil : Remote.state(",
+   "new": "state: Remote.state(",
+   "expect": "killed"
+  },
+  {
+   "name": "blocked-stays-in-other-machines",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "var needsYou: Bool { state == .blocked }",
+   "new": "var needsYou: Bool { false }",
+   "expect": "killed"
+  },
+  {
+   "name": "same-short-name-not-told-apart",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "(same[short.lowercased()]?.count ?? 1) > 1 ?",
+   "new": "(same[short.lowercased()]?.count ?? 1) > 2 ?",
+   "expect": "killed"
+  },
+  {
+   "name": "remote-need-not-counted",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        for r in remote where r.needsYou { out[AgentSidebar.key(r)] = .blocked }   // #3172\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "unknown-state-shrinks-the-row",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "Text(row.detail.isEmpty ? \" \" : row.detail)",
+   "new": "Text(row.detail)",
+   "expect": "killed"
+  },
+  {
+   "name": "name-cuts-the-title",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "floor: host != nil && hostName ? .infinity : Self.badgeTitleFloor",
+   "new": "floor: Self.badgeTitleFloor",
+   "expect": "killed"
+  },
+  {
+   "name": "badge-not-capped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "return CGSize(width: min(ideal.width, cap), height: ideal.height)",
+   "new": "return CGSize(width: ideal.width, height: ideal.height)",
+   "expect": "killed"
+  },
+  {
+   "name": "follow-line-with-a-new-state-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "if let rows = AgentSidebar.parseRemote(line), rows != remoteSessions {",
+   "new": "if let rows = AgentSidebar.parseRemote(line), rows.map(\\.name) != remoteSessions.map(\\.name) {",
+   "expect": "killed"
+  }
+ ]
+}

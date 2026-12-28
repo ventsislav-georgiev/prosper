@@ -58,7 +58,7 @@ extension XrayTarget {
     /// #2196 (operator 2026-11-30: "the whole new right sidebar is only for agentic sessions from claude and codex only"):
     /// a live session AgentKind.of names no agent for (a shell, a dch that says neither) has no X-ray: no target, so no
     /// drawer, menu item, key, count click or follow; the pane headers draw no button. The row is
-    /// rebuilt when dch reports an agent, so a Claude started in a shell gets X-ray then. Remote rows carry no agent: not judged.
+    /// rebuilt when dch reports an agent, so a Claude started in a shell gets X-ray then. Remote rows: not judged (an older dch names no agent).
     static func shell(_ row: AgentSidebar.Row?) -> Bool {
         row?.session.map { AgentSidebar.AgentKind.of($0) == nil } ?? false
     }

@@ -132,6 +132,9 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: Comments and Highlights edits the chosen entry below the list: comment, colour, collapse (#3171).
 - Browser pane: when you pick a part with the keys, a quick Return after an arrow key now takes the right part.
   (#3177)
+- **Agent Sessions**: a session of another Mac shows working, idle, done or needs input, like a local one. (#3172)
+- **Agent Sessions**: the other Mac is a small badge in the corner of the row, and needs input is in Needs you.
+  (#3172)
 
 ## v2.213.0
 

@@ -2484,15 +2484,17 @@ struct AgentSidebarTitleRow: View {
     /// "6/17 active \u{B7} <robot glyph> 9" by countLine (active = working or blocked; the robot part is left out at
     /// subs 0), narrow the same without "active", long the full split
     /// for the tooltip and VoiceOver: "4 working, 2 need input, 3 done, 8 idle \u{B7} 9 sub-agents" (zero parts left out).
-    /// A row with no state reads as idle. n = 0 has no count: the caller shows nothing.
+    /// #3172: a row with no state (another Mac's, stale or not said) is counted as unknown. n = 0 has no count: the caller shows nothing.
     static func countText(_ rows: [(state: AgentState?, agents: Int)]) -> (short: String, narrow: String, long: String, subs: Int) {
-        func n(_ s: AgentState) -> Int { rows.filter { ($0.state ?? .idle) == s }.count }
+        func n(_ s: AgentState?) -> Int { rows.filter { $0.state == s }.count }
+        let unknown = n(nil)
         let (blocked, working, done, idle) = (n(.blocked), n(.working), n(.done), n(.idle))
         // #1467 m1: each term and the running total kept to 0...maxAgents, so no + can overflow whatever a caller passes.
         let subs = rows.reduce(0) { min($0 + min(max(0, $1.agents), DchListRow.maxAgents), DchListRow.maxAgents) }
         let ratio = "\(working + blocked)/\(rows.count)"
         let parts = [working > 0 ? "\(working) working" : nil, blocked > 0 ? "\(blocked) need\(blocked == 1 ? "s" : "") input" : nil,
-                     done > 0 ? "\(done) done" : nil, idle > 0 ? "\(idle) idle" : nil].compactMap { $0 }
+                     done > 0 ? "\(done) done" : nil, idle > 0 ? "\(idle) idle" : nil,
+                     unknown > 0 ? "\(unknown) unknown" : nil].compactMap { $0 }
         let tail = subs > 0 ? " \u{B7} \(subs) sub-agent\(subs == 1 ? "" : "s")" : ""
         return ("\(ratio) active", ratio, parts.joined(separator: ", ") + tail, subs)
     }
@@ -2962,8 +2964,8 @@ struct AgentSidebarRowView: View, Equatable {
     /// The row's one accessibility label (#1379: Mini's tooltip and label too).
     var accessibilityWords: String {
         ([row.block?.words, row.title, row.record?.pinned == true ? "pinned" : nil,
-          AgentPaneLayout.splitsEnabled && inView ? "in view" : nil, row.detail, row.agentKind?.rawValue,
-          show.modelWords(model: row.model, effort: row.effort)] + row.countWords
+          AgentPaneLayout.splitsEnabled && inView ? "in view" : nil, row.detail.isEmpty ? nil : row.detail, row.agentKind?.rawValue,
+          hostWords, show.modelWords(model: row.model, effort: row.effort)] + row.countWords
          + [ageShown ? AgentIsland.ago(row.age) : nil]).compactMap { $0 }.joined(separator: ", ")
     }
 
@@ -3016,7 +3018,7 @@ struct AgentSidebarRowView: View, Equatable {
     /// (rows 1-9 with Shortcut on), and the needs-you mark (blocked or done); the full row's words are its tooltip and its one
     /// VoiceOver label, and the hover shows the whole name beside the row after `AgentMiniTip.delay` (`hover`).
     var miniBody: some View {
-        let needs = row.session.map(AgentSidebar.needsYou) ?? false
+        let needs = row.needsYou
         let number = shownNumber.flatMap { $0 <= 9 ? $0 : nil }   // #1470: rows 10-18 (Option-Command) still jump, unmarked
         return Self.miniLine(mark: stateMark, name: Self.miniName(row.title), number: number, selected: selected,
                              ink: row.state == nil ? ink(.quiet) : inks?.primary ?? Neon.textPrimary, title: row.title) {
@@ -3343,6 +3345,8 @@ extension AgentSidebarRowView {
     /// The state mark's slot (#1371: moved out of `body` unchanged, the island's session row draws it too).
     var stateMark: some View {
         Self.stateMark(row.state, kind: row.agentKind, block: row.block != nil, pinned: row.record?.pinned == true, pin: ink(.quiet), inks: inks)
+            // #3172: a remote session whose host did not say its state: the slot stays empty (the hollow dot means ended or stale)
+            .opacity(row.remote.map { $0.state == nil && !$0.stale } ?? false ? 0 : 1)
     }
 
     /// #1661: the mark itself, by state; a Layouts row draws it too (its layout's working or idle), so its name starts at
@@ -3455,15 +3459,15 @@ extension AgentSidebarRowView {
 
     /// The first line. #1345: the title, then the model and effort badges trailing (#1268's slot). Operator 2026-11-16
     /// ("Cut the name first"): the title is cut down to `badgeTitleFloor` before a badge goes; below that the model's
-    /// badge goes (the effort's alone, same floor), then both, and the title alone truncates as before. #1365: on a row
-    /// with a host the hidden host slot goes before any badge (both badges then end at the line's edge, not above the
-    /// age); the effort step has none (it is reached only when both badges without it do not fit, and with it it is wider).
+    /// badge goes (the effort's alone, same floor), then both, and the title alone truncates as before. #3172: a row of
+    /// another Mac ends in that Mac's badge: its name only while the whole title fits beside it, else the symbol alone,
+    /// which every step keeps.
     var titleLine: some View {
         ViewThatFits(in: .horizontal) {
             titleLine(badges: true)
-            titleLine(badges: true, hostSlot: false)
-            titleLine(badges: true, effortOnly: true, hostSlot: false)
-            titleLine(badges: false)
+            titleLine(badges: true, hostName: false)
+            titleLine(badges: true, effortOnly: true, hostName: false)
+            titleLine(badges: false, hostName: false)
         }
     }
 
@@ -3474,19 +3478,20 @@ extension AgentSidebarRowView {
     }
 
     /// #1345: `badges` puts the model slot at the end (a Claude row only; `effortOnly`, the effort's badge alone), then,
-    /// on a row with a host, a hidden host slot as wide as line two's, so the badges end right above the age. With the
-    /// badges the title keeps `badgeTitleFloor` (ViewThatFits counts only that), so it is cut before they go. #1365:
-    /// `hostSlot` false leaves the hidden host slot out.
-    func titleLine(badges: Bool, effortOnly: Bool = false, hostSlot: Bool = true) -> some View {
+    /// on a row with a host, its badge (#3172), the row's top right corner. With the badges the title keeps
+    /// `badgeTitleFloor` (ViewThatFits counts only that), so it is cut before they go. #3172: `hostName` false leaves the
+    /// Mac's symbol alone; true, the title counts whole, so a title is never cut for the name.
+    func titleLine(badges: Bool, effortOnly: Bool = false, hostName: Bool = true) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: sz(6)) {
             let me = modelEffort
-            let withBadges = badges && row.modelSlot && (me.modelSlot || me.effortSlot)   // #1455: none shown, no slot
+            let withModel = badges && row.modelSlot && (me.modelSlot || me.effortSlot)   // #1455: none shown, no slot
+            let host = row.remote?.host ?? row.host, withBadges = withModel || host != nil
             let title = Text(row.title).font(Neon.font(12.5, weight: .medium))
                 .foregroundStyle(row.state == nil ? ink(.quiet) : inks?.primary ?? Neon.textPrimary)
                 .lineLimit(1).truncationMode(.middle)
                 .modifier(AgentSidebarRowProbe(kind: "title", title: row.title))
             if withBadges {
-                AgentWidthFloor(floor: Self.badgeTitleFloor) { title }.layoutPriority(1)
+                AgentWidthFloor(floor: host != nil && hostName ? .infinity : Self.badgeTitleFloor) { title }.layoutPriority(1)
             } else {
                 title
             }
@@ -3504,9 +3509,14 @@ extension AgentSidebarRowView {
                 if AgentPaneLayout.splitsEnabled { inViewSlot }
             }
             if withBadges {
-                HStack(spacing: sz(5)) {   // line two's spacing between the age and the host
-                    modelSlotView(effortOnly: effortOnly)
-                    if hostSlot, let h = row.remote?.host ?? row.host { Self.hostSlot(h).hidden() }
+                HStack(alignment: .firstTextBaseline, spacing: sz(3)) {   // the badges' own gap
+                    if withModel { modelSlotView(effortOnly: effortOnly) }
+                    if let host {
+                        Self.hostBadge(hostName ? row.hostName ?? AgentSidebar.shortHost(host) : nil, host: host, selected: selected,
+                                       palette: inks?.badges ?? ThemeRuntime.palette)
+                            .modifier(AgentSidebarRowProbe(kind: hostName ? "hostName" : "hostSymbol", title: row.title))
+                            .frame(height: 0)   // as the model's: never the line's height
+                    }
                 }
             }
         }
@@ -3598,11 +3608,43 @@ extension AgentSidebarRowView {
 
     /// #1268: one badge: 8.5 medium (the PR chips are 9.5), padding sz(3) x sz(1), radius sz(3).
     static func badge(_ text: String, _ look: BadgeLook, palette p: ThemePalette = ThemeRuntime.palette) -> some View {
-        Text(text).font(Neon.font(8.5, weight: .medium)).foregroundStyle(p[keyPath: look.text])
+        badge(Text(text), look, palette: p)
+    }
+
+    /// #3172: `cap`: the most the text takes, cut in the middle past it (the Mac's badge, which never gives way in its line).
+    static func badge(_ text: Text, _ look: BadgeLook, palette p: ThemePalette, cap: CGFloat? = nil) -> some View {
+        let label = text.font(Neon.font(8.5, weight: .medium)).foregroundStyle(p[keyPath: look.text])
             .lineLimit(1).truncationMode(.middle)
+        return Group { if let cap { AgentWidthCap(cap: cap) { label } } else { label } }
             .padding(.horizontal, sz(3)).padding(.vertical, sz(1))
             .background(RoundedRectangle(cornerRadius: sz(3)).fill(p[keyPath: look.fill].opacity(look.opacity)))
     }
+
+    /// #3172: the most a row's Mac badge takes (at scale 1), its symbol and padding included.
+    static let hostBadgeWidth: CGFloat = 70
+    /// #3172: a pane header has the room: about 20 characters more.
+    static let hostHeaderWidth: CGFloat = 180
+    static let hostSymbol = "desktopcomputer"
+
+    /// #3172: the other Mac's badge in the model badge's neutral look (and its ink on the selected row): the symbol and
+    /// `name`, or the symbol alone (nil, or a name with nothing to show). The help and VoiceOver say the whole host.
+    static func hostBadge(_ name: String?, host: String, selected: Bool, width: CGFloat = hostBadgeWidth,
+                          palette: ThemePalette = ThemeRuntime.palette) -> some View {
+        let symbol = Text(Image(systemName: hostSymbol))
+        let text = name.flatMap { $0.isEmpty ? nil : symbol + Text(verbatim: " " + $0) } ?? symbol
+        return badge(text, hostLook(selected: selected), palette: palette, cap: sz(width) - 2 * sz(3))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(hostWords(host))
+            .help(hostWords(host))   // after the element: a help set on an ignored child never reaches AX
+    }
+    static func hostLook(selected: Bool) -> BadgeLook { badges(model: "", effort: nil, selected: selected).first?.look ?? neutralLook }
+
+    /// #3172: "On mac-studio.local"; a host with nothing to show (invisible characters only) is "On another Mac".
+    static func hostWords(_ host: String) -> String {
+        let whole = hostLabel(host)
+        return "On \(whole.isEmpty ? "another Mac" : whole)"
+    }
+    var hostWords: String? { (row.remote?.host ?? row.host).map(Self.hostWords) }
 
     /// #1268: which text with which look, in drawing order: the model's (neutral), then the effort's (by level); no
     /// model, none (an effort comes only with a model). On the selected row (the chip's `active: selected`) a look with
@@ -3682,7 +3724,7 @@ extension AgentSidebarRowView {
     func detailLine(_ chips: [String], open: Int = 0) -> some View {
         HStack(spacing: sz(5)) {
             if stateShown {
-                Text(row.detail).font(Neon.font(10.5))
+                Text(row.detail.isEmpty ? " " : row.detail).font(Neon.font(10.5))   // #3172: an unknown state keeps the line's height
                     .foregroundStyle(row.state == .blocked ? ink(.blocked) : ink(.quiet))
                     .lineLimit(1)
             }
@@ -3706,21 +3748,12 @@ extension AgentSidebarRowView {
             }
             Spacer(minLength: 0)
             if ageShown && (!row.age.isEmpty || row.state != nil) { ageSlot }
-            if let h = row.remote?.host ?? row.host { Self.hostSlot(h, ink: ink(.quiet)) }   // #1324: a remote History row's too
         }
     }
 
-    /// #836 (a): the host label, in a slot of one fixed width on every remote row, so a longer host never moves the
-    /// line and a row's width never flickers; a long name is cut in the middle.
-    static let hostWidth: CGFloat = 84
     /// #1330 (R836-q2): a host from dch is outside text: shown through OutsideText.shown; argv and keys keep it raw.
-    static func hostLabel(_ host: String) -> String { OutsideText.shown(host) }
-    static func hostSlot(_ host: String, ink: Color = AgentSidebarRowView.ink(.quiet, selected: false)) -> some View {
-        Text(hostLabel(host)).font(Neon.font(10, weight: .medium)).foregroundStyle(ink)
-            .lineLimit(1).truncationMode(.middle)
-            .frame(width: sz(hostWidth), alignment: .trailing)
-            .help("On \(hostLabel(host))")
-    }
+    /// #3172: whole (remoteOK takes at most 256 bytes).
+    static func hostLabel(_ host: String) -> String { AgentSidebar.hostLabel(host) }
 }
 
 /// #1476: every pane header's X-ray button, just before the "...": open, the accent on a subtle fill and read as
@@ -3814,7 +3847,8 @@ struct AgentRemoteHeader: View {
             if let switcher {   // #1513: the host stays its own text beside it, so the tooltip is the title and the hint
                 AgentPaneSwitcherButton(text: text, size: 15, title: row.title, project: nil, help: row.title, switcher: switcher)
             } else { text }
-            Text(AgentSidebarRowView.hostLabel(remote.host)).font(Neon.font(11, weight: .medium)).foregroundStyle(Neon.textSecondary).lineLimit(1)
+            AgentSidebarRowView.hostBadge(row.hostName ?? AgentSidebar.shortHost(remote.host), host: remote.host, selected: false,
+                                          width: AgentSidebarRowView.hostHeaderWidth)   // #3172: the row's badge
             Spacer(minLength: sz(4))
             let noList = none == row.id
             Button { Self.todosTapped(in: AgentsNSWindow.window(of: pane), clear: { none = nil }) { none = row.id } } label: {
@@ -6233,6 +6267,19 @@ struct AgentWidthFloor: Layout {
         guard let w = proposal.width else { return CGSize(width: least, height: ideal.height) }
         let fit = s.sizeThatFits(ProposedViewSize(width: max(w, least), height: proposal.height))
         return CGSize(width: max(fit.width, least), height: fit.height)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,
+                              proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+    }
+}
+
+/// #3172: its child at its ideal width, `cap` at most, whatever it is offered: it never gives way and never spreads.
+struct AgentWidthCap: Layout {
+    let cap: CGFloat
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let ideal = subviews.first?.sizeThatFits(.unspecified) else { return .zero }
+        return CGSize(width: min(ideal.width, cap), height: ideal.height)
     }
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         subviews.first?.place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,

@@ -28,6 +28,7 @@ enum ControlNav {
         guard m.keepingKeys({ m.nextNeedsYou() }) else { throw ControlError(noPane) }
         var title = "a session"
         if case .live(let k)? = m.selection, let s = m.store?.sessions.first(where: { $0.key == k }) { title = s.title }
+        if let r = m.selectedRow, r.remote != nil { title = r.title }   // #3172
         return ControlChange(summary: "jump to \(title)", result: .string(title), verb: "shown", object: title, undo: { [weak m] in
             guard let m, !m.closed, m.newSession == nil else { return ControlChange.undoRefused() }
             let was = (m.layout, m.selection)

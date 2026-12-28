@@ -22,7 +22,7 @@ extension AgentWindowD1Tests {
             ("one blocked, one sub-agent", [(.blocked, 1)], "1/1 active", "1/1", 1, "1 needs input \u{B7} 1 sub-agent"),
             ("all idle", [(.idle, 0), (.idle, 0), (.idle, 0)], "0/3 active", "0/3", 0, "3 idle"),
             ("one working, one done", [(.working, 0), (.done, 0)], "1/2 active", "1/2", 0, "1 working, 1 done"),
-            ("no state reads as idle", [(nil, 0)], "0/1 active", "0/1", 0, "1 idle"),
+            ("#3172: no state is unknown, never idle", [(nil, 0), (.idle, 0)], "0/2 active", "0/2", 0, "1 idle, 1 unknown"),
             ("no sessions", [], "0/0 active", "0/0", 0, ""),
         ]
         for (name, set, short, narrow, subs, long) in table {

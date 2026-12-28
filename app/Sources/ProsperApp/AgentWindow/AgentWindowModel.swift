@@ -32,6 +32,14 @@ enum AgentSidebar {
             if AgentIsland.runsCodex(s, records: []) { return .codex }
             return s.agent == "claude" || (s.agent == nil && s.claudeSessionID?.isEmpty == false) ? .claude : nil
         }
+        /// #3172: a remote row's `agent` word; another word or none: no agent named.
+        static func of(word: String?) -> AgentKind? {
+            switch word {
+            case "claude": .claude
+            case "codex": .codex
+            default: nil
+            }
+        }
     }
 
     /// #836: one `dch --ls-json --remote` row that carries a "host" key: dch writes the plain name and the host apart
@@ -42,6 +50,16 @@ enum AgentSidebar {
         let alias: String
         let stale: Bool
         let cwd: String?
+        /// #3172: nil when the host did not say, said another word, or is stale (what it was is not what it is).
+        var state: AgentState? = nil
+        var agent: AgentKind? = nil
+        /// #3172: it waits for the person: blocked only (a done one stays in Other machines).
+        var needsYou: Bool { state == .blocked }
+        /// A state word dch documents, else nil: never idle for a word this build does not know (AgentState(dch:) reads those as idle).
+        static func state(_ word: String?) -> AgentState? {
+            guard let word, ["working", "idle", "blocked", "done"].contains(word) else { return nil }
+            return AgentState(dch: word)
+        }
     }
 
     /// #1324 (a): one `dch --history --json --remote` record that carries a "host" key, keyed AgentSessionKey("@" + host,
@@ -78,15 +96,19 @@ enum AgentSidebar {
         var record: DchHistoryRecord?
         /// #836: a row from another machine; nil for local and History rows.
         var remote: Remote?
-        /// #1324: a remote History row's host (the host slot); its record is keyed "@" + host, as step A's remote key.
+        /// #1324: a remote History row's host (its badge); its record is keyed "@" + host, as step A's remote key.
         var host: String?
+        /// #3172: the badge's name of the row's Mac (`hostNames`); nil for a local row.
+        var hostName: String?
         /// #1203: a live Claude session's row (it has a transcript) keeps the model slot, with or without a value;
         /// Codex, shell and History rows have none.
         var modelSlot = false
         /// #1203: the short name of the last answer's model ("Opus 4.7") and its effort word; effort only with a model.
         var model: String?
         var effort: String?
-        /// #2002 (gap 3): the live row's agent marker; nil for a shell, History and remote rows.
+        /// #3172: it waits for the person, on this Mac or another.
+        var needsYou: Bool { session.map(AgentSidebar.needsYou) ?? remote?.needsYou ?? false }
+        /// #2002 (gap 3): the live row's agent marker (#3172: a remote one's too); nil for a shell and History rows.
         var agentKind: AgentKind?
         /// #2790: this row is a block drawn under its agent (`nested`); nil for every other row, a block with no agent too.
         var block: BlockChild?
@@ -253,15 +275,19 @@ enum AgentSidebar {
         var out: [Section] = []
         func add(_ title: String, _ rows: [Row], id: String? = nil) { if !rows.isEmpty { out.append(Section(title: title, rows: rows, id: id)) } }
         let live = { (s: AgentSession) in row(s, details: details, now: now, action: actions[s.key]) }
-        add(needsYouTitle, needs.map(live))
+        // #3172: a remote blocked one after the local blocked (its activity is not known), before the done; host, then name.
+        let names = hostNames(Set(remote.map(\.host)).union(remoteHistory.map(\.host)))
+        let far = remote.sorted { ($0.host, $0.name) < ($1.host, $1.name) }
+        let waiting = needs.prefix { $0.state == .blocked }
+        add(needsYouTitle, waiting.map(live) + far.filter(\.needsYou).map { row($0, names: names) } + needs.dropFirst(waiting.count).map(live))
         add("Sessions", rest.primary.map(live))
         // #1757: one section per group, in order. #2106: an empty one too (its header and "\u{22EF}"), unless hideEmptyGroups.
         for g in rest.groups where !(hideEmptyGroups && g.sessions.isEmpty) {
             out.append(Section(title: g.group.name, rows: g.sessions.map(live), id: groupFold(g.group.id)))
         }
         if let pulled { out = nesting(out, pulled.children, groups: groups, row: live) }   // #2790
-        // #836: grouped under their host (host, then name), after the local live rows.
-        add(otherMachinesTitle, remote.sorted { ($0.host, $0.name) < ($1.host, $1.name) }.map(row))
+        // #836: grouped under their host (host, then name), after the local live rows; #3172: the blocked are in Needs you.
+        add(otherMachinesTitle, far.filter { !$0.needsYou }.map { row($0, names: names) })
         // #1324 (a): after the local records (unchanged), each host's, capped per host as dch's picker does (50 names).
         let stale = Set(remoteHistory.filter(\.stale).map(\.record.id))
         // R1364-s1: a name live on a host hides that host's records only (the key carries "@" + host).
@@ -278,10 +304,10 @@ enum AgentSidebar {
             let kept = newest.filter { AgentIsland.historyMatches($0, host: host, query: query) }
             return AgentIsland.cappedHistory(kept, live: live)
         }
-        let far = Dictionary(grouping: remoteHistory, by: \.host).sorted { $0.key < $1.key }
+        let farHistory = Dictionary(grouping: remoteHistory, by: \.host).sorted { $0.key < $1.key }
             .flatMap { shown($0.value.map(\.record), host: $0.key, live: liveFar) }
-            .map { row($0, now: now, stale: stale.contains($0.id), action: actions[$0.id]) }
-        let rows = shown(history, host: nil, live: liveHere).map { row($0, now: now) } + far
+            .map { row($0, now: now, stale: stale.contains($0.id), action: actions[$0.id], names: names) }
+        let rows = shown(history, host: nil, live: liveHere).map { row($0, now: now) } + farHistory
         if query.isEmpty { add("History", rows) } else if total > 0 { out.append(Section(title: "History", rows: rows, total: total)) }
         return out
     }
@@ -413,20 +439,46 @@ enum AgentSidebar {
             age: r.lastSeen > 0 ? AgentIsland.age(now - r.lastSeen) : "", prs: [], record: r)
     }
 
-    /// #1324 (a): a remote record's row: the local row's text (its Resume's text while one runs or after), the host slot.
-    static func row(_ r: DchHistoryRecord, now: TimeInterval, stale: Bool, action: String?) -> Row {
-        Row(id: .history(r.id), title: OutsideText.shown(r.title), state: nil,   // #1330 (R836-q2)
+    /// #1324 (a): a remote record's row: the local row's text (its Resume's text while one runs or after), the host's badge.
+    static func row(_ r: DchHistoryRecord, now: TimeInterval, stale: Bool, action: String?, names: [String: String] = [:]) -> Row {
+        let host = String(r.key.dir.dropFirst())
+        return Row(id: .history(r.id), title: OutsideText.shown(r.title), state: nil,   // #1330 (R836-q2)
             detail: action.map { OutsideText.shown($0) } ?? (stale ? "Stale \u{00B7} " : "") + "Ended \u{00B7} " + AgentIsland.endLabel(r.end),
             age: r.lastSeen > 0 ? AgentIsland.age(now - r.lastSeen) : "", prs: [], record: r,
-            host: String(r.key.dir.dropFirst()))
+            host: host, hostName: names[host])
     }
 
-    /// #836 (c): no island state (the island answers only for local sessions): no state glyph, no age, nothing to answer.
-    static func row(_ r: Remote) -> Row {
+    /// #3172: the state and agent its host said, drawn by a local row's own code; a stale row says so and an unknown state
+    /// says nothing. No age and no island session behind it (`session` nil: nothing here answers it). `names`: hostNames.
+    static func row(_ r: Remote, names: [String: String] = [:]) -> Row {
         // #1330 (R836-q2): outside text, drawn as the layout names are; the id keeps the raw host and name (argv).
-        Row(id: .remote(host: r.host, name: r.name), title: OutsideText.shown(r.alias.isEmpty ? r.name : r.alias), state: nil,
-            detail: r.stale ? "Stale" : "Terminal only", age: "", prs: [], remote: r)
+        Row(id: .remote(host: r.host, name: r.name), title: OutsideText.shown(r.alias.isEmpty ? r.name : r.alias), state: r.state,
+            detail: r.stale ? "Stale" : r.state?.label ?? "", age: "", prs: [], remote: r, hostName: names[r.host],
+            agentKind: r.agent)
     }
+
+    /// #1330 (R836-q2): a host from dch is outside text, whole (remoteOK takes at most 256 bytes); argv and keys keep it raw.
+    static func hostLabel(_ host: String) -> String { OutsideText.shown(host, max: 256) }
+
+    /// #3172: a host as its badge names it: without its domain (and an ssh user); an IP address has none and stays whole.
+    static func shortHost(_ host: String) -> String {
+        let whole = hostLabel(host)
+        let name = whole.split(separator: "@").last.map(String.init) ?? whole
+        guard !name.contains(":"), name.contains(where: \.isLetter), let label = name.split(separator: ".").first else { return name }
+        return String(label)
+    }
+
+    /// #3172: each host's badge name; hosts whose short names are the same (whatever the case) keep their whole names.
+    static func hostNames(_ hosts: Set<String>) -> [String: String] {
+        let same = Dictionary(grouping: hosts) { shortHost($0).lowercased() }
+        return Dictionary(uniqueKeysWithValues: hosts.map { h in
+            let short = shortHost(h)
+            return (h, (same[short.lowercased()]?.count ?? 1) > 1 ? hostLabel(h) : short)
+        })
+    }
+
+    /// #3172: a remote session's key in the window's own maps (needs, working): "@" + host, never a local one's.
+    static func key(_ r: Remote) -> AgentSessionKey { AgentSessionKey(dir: "@" + r.host, name: r.name) }
 
     /// #836 (a): the rows of `dch --ls-json --remote` output that carry a "host"; local rows (no "host") are the island's.
     /// nil when the bytes are not a JSON array (a timed-out or failed call): the caller keeps what it had. A name or host
@@ -441,7 +493,8 @@ enum AgentSidebar {
                   seen.insert([host, name]).inserted else { continue }
             let alias = (o["alias"] as? String).flatMap { ok($0) ? $0 : nil } ?? ""
             let stale = (o["stale"] as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() && $0.boolValue } ?? false
-            out.append(Remote(host: host, name: name, alias: alias, stale: stale, cwd: o["cwd"] as? String))
+            out.append(Remote(host: host, name: name, alias: alias, stale: stale, cwd: o["cwd"] as? String,
+                              state: stale ? nil : Remote.state(o["state"] as? String), agent: AgentKind.of(word: o["agent"] as? String)))
         }
         return out
     }
@@ -2340,12 +2393,12 @@ final class AgentWindowModel: ObservableObject {
     /// #2790: a block under its agent counts by its own state, in whatever section its agent is.
     func nextNeedingYou() -> AgentSidebar.RowID? {
         let rows = sections.flatMap { s in
-            s.rows.filter { r in r.block == nil ? s.id == AgentSidebar.needsYouTitle : r.session.map(AgentSidebar.needsYou) ?? false }
+            s.rows.filter { r in r.block == nil ? s.id == AgentSidebar.needsYouTitle : r.needsYou }
         }
         let mine = layout.panes.first { $0.id == layout.focused }?.target
         let after = rows.firstIndex { target($0.id) == mine }.map { Array(rows[($0 + 1)...] + rows[..<$0]) } ?? rows
-        guard let next = after.first(where: { $0.state == .blocked }) ?? after.first, case .live = next.id else { return nil }
-        return next.id
+        // #3172: a remote one too: the person's ⌘J picks it as a click does; an agent's jump never puts it into a pane (keysStay).
+        return (after.first { $0.state == .blocked } ?? after.first)?.id
     }
 
     /// #1862 n180 (#1864 reuses it for sessions.focus): `select(id)` would put another target into the focused pane (the
@@ -2400,10 +2453,20 @@ final class AgentWindowModel: ObservableObject {
     /// with the gate off or before the first visible refresh (every Layouts row idle).
     @Published private(set) var working: Set<AgentSessionKey>?
 
-    static func needing(_ sessions: [AgentSession]) -> [AgentSessionKey: PaneNeed] {
+    static func needing(_ sessions: [AgentSession], remote: [AgentSidebar.Remote] = []) -> [AgentSessionKey: PaneNeed] {
         var out: [AgentSessionKey: PaneNeed] = [:]
         for s in sessions where AgentSidebar.needsYou(s) { out[s.key] = s.state == .blocked ? .blocked : .done }
+        for r in remote where r.needsYou { out[AgentSidebar.key(r)] = .blocked }   // #3172
         return out
+    }
+
+    /// #3172: a pane target's key in `needs` and `working`; nil for a History, browser or empty pane.
+    static func liveKey(_ t: PaneTarget?) -> AgentSessionKey? {
+        switch t {
+        case let .session(d, n)?: AgentSessionKey(dir: d, name: n)
+        case let .remote(h, n)?: AgentSessionKey(dir: "@" + h, name: n)
+        case .history?, .web?, nil: nil
+        }
     }
 
     /// The map from `needs`, the active layout as it is now and the stored layouts: a pure read; nil with the gate off.
@@ -2413,13 +2476,10 @@ final class AgentWindowModel: ObservableObject {
     }
 
     static func attention(_ needs: [AgentSessionKey: PaneNeed], active: PaneLayout, stored: [PaneLayout]) -> Attention {
-        func key(_ t: PaneTarget?) -> AgentSessionKey? {
-            if case let .session(d, n)? = t { AgentSessionKey(dir: d, name: n) } else { nil }   // history, remote: none
-        }
         var a = Attention()
-        for p in active.panes { if let k = key(p.target), let v = needs[k] { a.panes[p.id] = v } }
+        for p in active.panes { if let k = liveKey(p.target), let v = needs[k] { a.panes[p.id] = v } }
         for l in stored where l.id != active.id {
-            let blocked = Set(l.panes.compactMap { key($0.target) }.filter { needs[$0] == .blocked })
+            let blocked = Set(l.panes.compactMap { liveKey($0.target) }.filter { needs[$0] == .blocked })
             if !blocked.isEmpty { a.layouts[l.id] = blocked.count }
         }
         return a
@@ -2444,10 +2504,8 @@ final class AgentWindowModel: ObservableObject {
         return s.layouts.prefix(PaneLayoutStore.maxLayouts).enumerated().map { i, stored in
             let l = stored.id == layout.id ? layout : stored   // the active one as it is now (island off too)
             let name = l.name ?? PaneLayoutStore.automaticName(l.panes.map { layoutTitle($0.target) })
-            // #1661: any pane's session working; an empty pane, a gone session, history or remote: idle
-            let working = l.panes.contains { p in
-                if case let .session(d, n)? = p.target { busy.contains(AgentSessionKey(dir: d, name: n)) } else { false }
-            }
+            // #1661: any pane's session working (#3172: a remote one too); an empty pane, a gone session or history: idle
+            let working = l.panes.contains { p in Self.liveKey(p.target).map(busy.contains) ?? false }
             return LayoutRow(id: l.id, number: i + 1, name: OutsideText.shown(name), active: l.id == layout.id,
                              blocked: counts[l.id] ?? 0, working: working)
         }
@@ -2764,9 +2822,10 @@ final class AgentWindowModel: ObservableObject {
         // #1469: an effort switch's next answer; one that kept another level says so on its row.
         for (key, text) in interaction.effortLanded(sessions) { refusal = AgentWindowRefusal(id: .live(key), text: text) }
         // #901 B3 step 5 (section 10): the attention source, on this visible refresh only; gate off: stays nil.
-        let n = AgentPaneLayout.splitsEnabled ? Self.needing(sessions) : nil
+        let n = AgentPaneLayout.splitsEnabled ? Self.needing(sessions, remote: remoteSessions) : nil
         if n != needs { needs = n }
-        let w = AgentPaneLayout.splitsEnabled ? Set(sessions.lazy.filter { $0.state == .working }.map(\.key)) : nil
+        let w = AgentPaneLayout.splitsEnabled ? Set(sessions.lazy.filter { $0.state == .working }.map(\.key))
+            .union(remoteSessions.lazy.filter { $0.state == .working }.map(AgentSidebar.key)) : nil
         if w != working { working = w }
         // #1324: a remote Resume's text by its record id ("@" + host: never a local key).
         let inputs = SidebarInputs(blocks: store?.agentBlocks ?? false, history: history, sort: sort, groups: groups, details: details,
