@@ -47,8 +47,8 @@ enum StatsFormat {
     static func temp(_ celsius: Double) -> String { String(format: "%.0f°", celsius) }
     /// Detail-list temperature, exelban-style one decimal + unit: "37.3°C".
     static func tempDetail(_ celsius: Double) -> String { String(format: "%.1f°C", celsius) }
-    /// #3143: where a whole degree is enough, as in graphs: "37 °C".
-    static func tempWhole(_ celsius: Double) -> String { String(format: "%.0f °C", celsius) }
+    /// #3143: where a whole degree is enough, as in graphs: "37°C".
+    static func tempWhole(_ celsius: Double) -> String { String(format: "%.0f°C", celsius) }
     static func volts(_ v: Double) -> String { String(format: "%.3fV", v) }
     static func amps(_ a: Double) -> String { String(format: "%.2fA", a) }
     static func watts(_ w: Double) -> String { String(format: "%.1fW", w) }

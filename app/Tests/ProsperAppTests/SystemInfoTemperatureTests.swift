@@ -172,8 +172,8 @@ final class SystemInfoTemperatureTests: XCTestCase {
         mac.tick()
         var now = SystemReading()
         now.take(history.samples(), nil)
-        XCTAssertEqual(SystemSection.temperatures.values(now), ["CPU 58 °C", "GPU 51 °C"])
-        XCTAssertEqual(SystemBigValues.temperatures(now).map { "\($0.name): \($0.value)" }, ["Hottest CPU sensor: 58 °C", "Hottest GPU sensor: 51 °C"])
+        XCTAssertEqual(SystemSection.temperatures.values(now), ["CPU 58°C", "GPU 51°C"])
+        XCTAssertEqual(SystemBigValues.temperatures(now).map { "\($0.name): \($0.value)" }, ["Hottest CPU sensor: 58°C", "Hottest GPU sensor: 51°C"])
         mac.heat = MacHeat(sensors: [TempSensor(name: "CPU performance core 1", celsius: 40.25), TempSensor(name: "Sensor", celsius: 30), TempSensor(name: "Sensor", celsius: 31)])
         for _ in 0..<5 { mac.tick() }
         now.take(history.samples(), nil)
@@ -208,18 +208,18 @@ final class SystemInfoTemperatureTests: XCTestCase {
         XCTAssertEqual(shape.lowest?.value, 40)
         let usual = data([(70, 40), (60, 50)])
         XCTAssertEqual(plot(usual).highest.map { usual.upper(at: $0) }, .chipCPU)
-        XCTAssertEqual(crossed.lines(1).prefix(2).map(\.text), ["CPU 60 °C", "GPU 80 °C"])
+        XCTAssertEqual(crossed.lines(1).prefix(2).map(\.text), ["CPU 60°C", "GPU 80°C"])
         XCTAssertEqual(crossed.lines(1).compactMap(\.color), [.cpuUser, .graphics])
         XCTAssertEqual(crossed.lines(1).count, 3, "no sum and no rest")
         let gap = data([(50, 40), (nil, 80), (55, nil), (nil, nil)])
-        XCTAssertEqual(gap.lines(1).first?.text, "GPU 80 °C")
-        XCTAssertEqual(gap.lines(2).first?.text, "CPU 55 °C")
+        XCTAssertEqual(gap.lines(1).first?.text, "GPU 80°C")
+        XCTAssertEqual(gap.lines(2).first?.text, "CPU 55°C")
         XCTAssertEqual(gap.lines(3).first?.text, "No reading")
         XCTAssertEqual([plot(gap).outline?.count, plot(gap).runs.count], [2, 1], "each has its own gaps")
         let view = ProcessGraphView(usual, style: .large)
         view.frame = NSRect(x: 0, y: 0, width: 200, height: 111)
         let says = view.accessibilityValue() as? String ?? ""
-        XCTAssertTrue(says.hasPrefix("CPU 60 °C, GPU 50 °C") && says.contains("lowest 40 °C, highest 70 °C"), says)
+        XCTAssertTrue(says.hasPrefix("CPU 60°C, GPU 50°C") && says.contains("lowest 40°C, highest 70°C"), says)
     }
 
     // MARK: the page and the column
@@ -434,9 +434,23 @@ final class SystemInfoTemperatureTests: XCTestCase {
             XCTAssertTrue(celsius.isNaN || TempSensor.isSane(celsius))
             print("BATTERY \(celsius) degrees")
         }
-        let stop = PowerSourceWatch.start {}
-        stop()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    }
+
+    /// The window starts and ends one each time it is covered, so none may leave a port behind. Of 100 that do, 100 stay.
+    func testAListenerThatEndedLeavesNothing() {
+        func ports() -> Int {
+            var names: mach_port_name_array_t?, types: mach_port_type_array_t?, count: mach_msg_type_number_t = 0, other: mach_msg_type_number_t = 0
+            guard mach_port_names(mach_task_self_, &names, &count, &types, &other) == KERN_SUCCESS else { return 0 }
+            for (list, length) in [(names.map { vm_address_t(UInt(bitPattern: $0)) }, count), (types.map { vm_address_t(UInt(bitPattern: $0)) }, other)] {
+                if let list { vm_deallocate(mach_task_self_, list, vm_size_t(length) * 4) }
+            }
+            return Int(count)
+        }
+        PowerSourceWatch.start {}()
+        let before = ports()
+        XCTAssertGreaterThan(before, 0)
+        for _ in 0..<100 { autoreleasepool { PowerSourceWatch.start {}() } }
+        XCTAssertLessThan(ports() - before, 50)
     }
 
     /// Pictures for a person, only with PROSPER_RENDER_DIR.
