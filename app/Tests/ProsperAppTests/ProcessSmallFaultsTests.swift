@@ -322,6 +322,7 @@ final class ProcessSmallFaultsTests: XCTestCase {
                 return tree[..<place].last { $0.depth == tree[place].depth - 1 }?.row.id
             }
             XCTAssertEqual([child, below, itsOwn].map { parent($0.id) }, [new.id, child.id, old.id])
+            XCTAssertEqual([child, below, itsOwn].map { ProcessDetailSource.parent(of: $0, in: rows)?.id }, [new.id, child.id, old.id], "the card and the window of one program name the same")
         }
     }
 
@@ -370,6 +371,11 @@ final class ProcessSmallFaultsTests: XCTestCase {
         XCTAssertEqual(history.newest(id, 1).first?.cpu, 799, "its own window has them all")
         history.take([row(800)], at: day + 800)
         XCTAssertEqual(history.points(id, 3, .cpu).map(\.all), [798, 799, 800], "read again")
+        history.hold(id)
+        history.freeAllNotHeld()
+        let bytes = history.bytes
+        for n in 801..<805 { history.add(row(Double(n)), at: day + Double(n)) }
+        XCTAssertEqual(history.bytes, bytes, "the main window closed: no copy for a list that is not there")
     }
 
     // MARK: 10. numbers

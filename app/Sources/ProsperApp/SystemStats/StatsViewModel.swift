@@ -45,7 +45,7 @@ enum StatsFormat {
         return "\(n)%"
     }
     static func temp(_ celsius: Double) -> String { String(format: "%.0f°", celsius) }
-    /// #3151: a temperature everywhere but in the menu bar: "37 °C". The sensors are not right to a tenth.
+    /// #3151: a temperature everywhere but in the menu bar and in the ring of the popup: "37 °C". The sensors are not right to a tenth.
     static func tempWhole(_ celsius: Double) -> String { String(format: "%.0f °C", celsius) }
     static func volts(_ v: Double) -> String { String(format: "%.3fV", v) }
     static func amps(_ a: Double) -> String { String(format: "%.2fA", a) }

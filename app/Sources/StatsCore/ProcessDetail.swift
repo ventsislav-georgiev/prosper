@@ -267,7 +267,8 @@ public struct ProcessDetailSource: Sendable {
     /// A younger process with the parent's number is another one.
     public static func parent(of row: ProcessRow, in rows: [ProcessRow]) -> ProcessRow? {
         guard row.parentPID != row.id.pid else { return nil }
-        return rows.first { $0.id.pid == row.parentPID && !$0.id.isYounger(than: row.id) }
+        // #3151: the youngest of them, while the row of an ended one with the same pid is still there.
+        return rows.filter { $0.id.pid == row.parentPID && !$0.id.isYounger(than: row.id) }.max { $1.id.isYounger(than: $0.id) }
     }
 
     /// An answer counts only when the same program still has the pid after it.

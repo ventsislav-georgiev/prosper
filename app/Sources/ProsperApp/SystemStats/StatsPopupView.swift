@@ -288,7 +288,7 @@ struct StatsPopupView: View {
         return HStack(spacing: sz(16)) {
             if let t = maxTemp {
                 StatsRing(value: min(1, max(0, (t - 30) / 70)), color: tempColor(t),
-                          lineWidth: sz(6), label: StatsFormat.tempWhole(t))
+                          lineWidth: sz(6), label: StatsFormat.temp(t))       // "105 °C" has no room in the ring
                     .frame(width: sz(58), height: sz(58))
             }
             SegmentedRing(

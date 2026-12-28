@@ -30,11 +30,7 @@ struct ProcessCardContent: Equatable {
             parent = nil
             return
         }
-        // A younger process with the parent's number is another one.
-        let above = reading.first {
-            $0.id.pid == row.parentPID
-                && ($0.id.startSeconds, $0.id.startMicroseconds) <= (row.id.startSeconds, row.id.startMicroseconds)
-        }
+        let above = ProcessDetailSource.parent(of: row, in: reading)
         parent = Parent(pid: row.parentPID, name: above?.shownName,
                         row: above.flatMap { above in shown.contains { $0.id == above.id } ? above.id : nil })
     }

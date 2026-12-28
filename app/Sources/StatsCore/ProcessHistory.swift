@@ -262,7 +262,10 @@ public final class ProcessHistory {
     /// The readings of all processes ended.
     public func freeAllNotHeld() {
         free { _ in true }
-        for track in tracks.values { track.letGo() }
+        for track in tracks.values {
+            track.letGo()
+            track.listed = 0        // no list: the window of one program that reads on needs no copy of it
+        }
     }
 
     private func free(_ isDone: (Track) -> Bool) {
