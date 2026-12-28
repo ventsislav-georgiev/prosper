@@ -65,6 +65,22 @@
    "new": "?.isAsking() != nil || true }",
    "filter": "ProcessListSaveTests/testAQuestionInTheWindowComesFirst",
    "expect": "killed"
+  },
+  {
+   "name": "a-cell-inside-a-cell-runs",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessListFile.swift",
+   "old": "        text = guarded(text)\n",
+   "new": "",
+   "filter": "ProcessListSaveTests/testNothingRunsInASpreadsheet",
+   "expect": "killed"
+  },
+  {
+   "name": "a-doubled-quote-hides-a-formula",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessListFile.swift",
+   "old": ".drop { $0 == \"\\\"\" || $0.properties.isWhitespace }",
+   "new": "",
+   "filter": "ProcessListSaveTests/testNothingRunsInASpreadsheet",
+   "expect": "killed"
   }
  ]
 }

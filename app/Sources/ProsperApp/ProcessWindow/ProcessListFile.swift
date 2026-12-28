@@ -64,6 +64,7 @@ enum ProcessListFile {
     static func field(_ cell: String) -> String {
         var text = lines(cell)
         if isFormula(text) { text = "'" + text }
+        text = guarded(text)
         guard text.utf8.contains(where: { $0 == 0x2C || $0 == 0x22 || $0 == 0x0A || $0 == 0x0D }) else { return text }
         return "\"" + text.replacingOccurrences(of: "\"", with: "\"\"") + "\""
     }
@@ -80,6 +81,24 @@ enum ProcessListFile {
             part = .init()
         }
         return out + ProcessText.shown(String(part))
+    }
+
+    /// Where the comma is the decimal sign, a spreadsheet parts a line at ";" (others at a tab), and quotes that do not begin the line
+    /// do not count there: so what follows one inside a cell can begin a cell of its own. A quote there is doubled by `field`, which
+    /// is an empty text to such a reader, and the rest still runs.
+    private static func guarded(_ text: String) -> String {
+        func parts(_ scalar: Unicode.Scalar) -> Bool { scalar == ";" || scalar == "\t" || scalar == "\n" || scalar == "\r" }
+        let all = text.unicodeScalars
+        guard all.contains(where: parts) else { return text }
+        var out = String.UnicodeScalarView(), rest = all[...]
+        while let place = rest.firstIndex(where: parts) {
+            out.append(contentsOf: rest[...place])
+            rest = rest[rest.index(after: place)...]
+            let cell = rest.prefix { !parts($0) }.drop { $0 == "\"" || $0.properties.isWhitespace }
+            if isFormula(String(cell)) { out.append("'") }
+        }
+        out.append(contentsOf: rest)
+        return String(out)
     }
 
     /// A program chooses its own name, and a spreadsheet would run "=...". Looked at by scalars: a sign with an accent on it is
