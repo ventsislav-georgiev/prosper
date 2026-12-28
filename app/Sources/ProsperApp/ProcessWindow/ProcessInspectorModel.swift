@@ -593,7 +593,12 @@ final class ProcessInspectorModel: ObservableObject {
     private func foldNew() {
         guard notes != nil else { return }
         var there = Set<ProcessIdentity>(minimumCapacity: last.count)
-        for row in last where !noteLook.isLate(row) {
+        for row in last {
+            // Its arguments are asked for only now: one that was there before stays as the person has it.
+            if noteLook.isLate(row) {
+                if folded.contains(row.id) { there.insert(row.id) }
+                continue
+            }
             there.insert(row.id)
             if !folded.contains(row.id), noted[row.id]?.isCollapsed == true { tree.setOpen(row.id, false) }
         }

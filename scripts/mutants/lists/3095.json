@@ -65,6 +65,9 @@
    "new": "guard let self, !isStopped else { return }",
    "filter": "ProcessNoteEditorTests/testAnotherProgramInTheSameProcess",
    "expect": "killed"
-  }
+  },
+  {"name": "undo-is-not-an-edit", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteEditor.swift", "old": "ProcessNoteTextView(usingTextLayoutManager: false)", "new": "ProcessNoteTextView(frame: .zero)", "filter": "ProcessNoteEditorTests/testUndoIsAnEditAndNothingIsLeftOfItOnAnotherPage", "expect": "killed"},
+  {"name": "undo-outlives-the-field", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteEditor.swift", "old": "        if new !== window, let textStorage { undoManager?.removeAllActions(withTarget: textStorage) }\n", "new": "", "filter": "ProcessNoteEditorTests/testUndoIsAnEditAndNothingIsLeftOfItOnAnotherPage", "expect": "killed", "note": "the row looks at canUndo and undoes nothing afterwards"},
+  {"name": "an-open-branch-closes-when-arguments-come", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift", "old": "                if folded.contains(row.id) { there.insert(row.id) }\n", "new": "", "filter": "ProcessNotesListTests/testABranchThatIsOpenStaysOpenWhenAnEntryWithArgumentsComes", "expect": "killed"}
  ]
 }

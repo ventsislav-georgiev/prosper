@@ -233,7 +233,8 @@ struct ProcessNoteField: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView(), view = ProcessNoteTextView(frame: .zero)
+        // Not TextKit 2: there macOS tells nobody that Undo has changed the text.
+        let scroll = NSScrollView(), view = ProcessNoteTextView(usingTextLayoutManager: false)
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -288,6 +289,12 @@ final class ProcessNoteTextView: NSTextView {
         let isLeft = super.resignFirstResponder()
         if isLeft { onLeave() }
         return isLeft
+    }
+
+    /// What can be undone belongs to the window and outlives this view; macOS throws when the text it names is gone.
+    override func viewWillMove(toWindow new: NSWindow?) {
+        if new !== window, let textStorage { undoManager?.removeAllActions(withTarget: textStorage) }
+        super.viewWillMove(toWindow: new)
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {

@@ -318,6 +318,21 @@ final class ProcessNotesListTests: XCTestCase {
         XCTAssertTrue(store.notes.all.isEmpty)
     }
 
+    func testABranchThatIsOpenStaysOpenWhenAnEntryWithArgumentsComes() async {
+        let store = ProcessNoteStore(file: nil), parent = fakeProcess(20, parent: 1, name: "shell", path: "/opt/shell"), child = fakeProcess(21, parent: 20, name: "child", path: "/opt/child")
+        put(store, note("/opt/shell", nil, "", collapsed: true))
+        let feed = ProcessFeed([launcher, parent, child])
+        let model = feed.model(notes: store, readArguments: { _ in .given(ProcessArguments(["shell", "-l"])) })
+        let id = parent.id
+        await started(feed, model)
+        XCTAssertTrue(row(model, child.id) == nil, "closed when it appeared")
+        model.setOpen(parent.id, true)
+        XCTAssertTrue(row(model, child.id) != nil)
+        put(store, note("/opt/shell", ["shell", "-l"], "mine", collapsed: true))
+        await eventually("its arguments are known") { self.row(model, id)?.comment == "mine" }
+        XCTAssertTrue(row(model, child.id) != nil, "the person had opened it")
+    }
+
     func testAProblemWithTheFileIsSaidInTheWindow() async throws {
         let file = tempDir().appendingPathComponent("notes.json")
         try Data("no".utf8).write(to: file)
@@ -488,6 +503,30 @@ final class ProcessNoteEditorTests: XCTestCase {
         window.performClose(nil)
         XCTAssertEqual(windows.count, 0)
         XCTAssertEqual(kept(), "by closing")
+    }
+
+    /// Undo of the Edit menu goes to the window, whose undo manager outlives the field.
+    func testUndoIsAnEditAndNothingIsLeftOfItOnAnotherPage() throws {
+        let (_, model, window, field) = try opened(ProcessNoteStore(file: nil)), undo = try XCTUnwrap(window.undoManager)
+        func turnTheLoop() { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }       // an undo group ends with it
+        XCTAssertTrue(window.makeFirstResponder(field))
+        field.insertText("one", replacementRange: field.selectedRange())
+        turnTheLoop()
+        field.breakUndoCoalescing()
+        field.insertText(" two", replacementRange: field.selectedRange())
+        turnTheLoop()
+        XCTAssertEqual(model.note?.text, "one two")
+        undo.undo()
+        XCTAssertEqual(field.string, "one")
+        XCTAssertEqual(model.note?.text, "one", "what the field shows is what is saved")
+        turnTheLoop()
+        XCTAssertTrue(undo.canUndo)
+        model.turn(to: .statistics)
+        window.contentView?.layoutSubtreeIfNeeded()
+        turnTheLoop()
+        window.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertTrue(views(ProcessNoteTextView.self, in: window.contentView).isEmpty)
+        XCTAssertFalse(undo.canUndo || undo.canRedo, "macOS throws for a text that is gone")
     }
 
     func testAWindowWhoseTextCannotBeSavedStaysOpenOnce() async throws {
