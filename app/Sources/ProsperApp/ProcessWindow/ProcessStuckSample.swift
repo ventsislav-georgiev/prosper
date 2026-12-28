@@ -136,7 +136,8 @@ enum ProcessStuckAnswer: Sendable {
     case found(ProcessStuckResult)
     /// Also when another program has its pid now.
     case ended
-    case late
+    /// With the seconds it was given.
+    case late(Int)
     /// macOS did not say whether it is still the same program.
     case unsure
     /// With the last words of `sample`.
@@ -147,13 +148,13 @@ enum ProcessStuckAnswer: Sendable {
 /// Runs `sample`. The seams are what a row replaces: no row looks at a program of the person.
 struct ProcessStuckSampler: Sendable {
     static let tool = "/usr/bin/sample"
-    /// For the whole run: a large program needs a while for its names.
-    static let longest: TimeInterval = 20
+    /// For the whole run: a large program needs a while for its names after the look itself.
+    static func longest(_ seconds: Int) -> Int { seconds + 20 }
     static let mostBytes = 64 << 20, mostWords = 300
 
     var look: @Sendable (ProcessIdentity) -> ProcessLook
-    var run: @Sendable (_ argv: [String]) async -> ProcessRun.Result = { argv in
-        await ProcessRun.run(argv: argv, cwd: URL(fileURLWithPath: "/"), timeout: ProcessStuckSampler.longest, maxBytes: 1 << 16, longest: ProcessStuckSampler.longest, isCounted: false)
+    var run: @Sendable (_ argv: [String], _ longest: TimeInterval) async -> ProcessRun.Result = { argv, longest in
+        await ProcessRun.run(argv: argv, cwd: URL(fileURLWithPath: "/"), timeout: longest, maxBytes: 1 << 16, longest: longest, isCounted: false)
     }
     /// The app's temporary folder.
     var parent: @Sendable () -> String = { NSTemporaryDirectory() }
@@ -175,7 +176,7 @@ struct ProcessStuckSampler: Sendable {
         case .there, .ended: return .ended
         case .failed: return .unsure
         }
-        let ran = await run([Self.tool, String(id.pid), String(seconds), "-file", file])
+        let ran = await run([Self.tool, String(id.pid), String(seconds), "-file", file], TimeInterval(Self.longest(seconds)))
         if Task.isCancelled { return .stopped }
         let after: ProcessState
         switch await ProcessDetailWork.kernel({ look(id) }) {
@@ -183,7 +184,7 @@ struct ProcessStuckSampler: Sendable {
         case .there, .ended: return .ended
         case .failed: return .unsure
         }
-        if ran.timedOut { return .late }
+        if ran.timedOut { return .late(Self.longest(seconds)) }
         if ran.error != nil { return .notStarted }
         // Paused all the time, not only at one end of it.
         let state = before == .stopped && after != .stopped ? after : before == after ? after : .unknown

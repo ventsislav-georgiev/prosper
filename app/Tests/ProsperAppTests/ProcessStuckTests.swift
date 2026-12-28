@@ -45,7 +45,7 @@ private final class FakeSample: @unchecked Sendable {
         if let bytes { try? bytes.write(to: URL(fileURLWithPath: file)) }
     }
     var sampler: ProcessStuckSampler {
-        ProcessStuckSampler(look: { _ in self.look() }, run: { argv in
+        ProcessStuckSampler(look: { _ in self.look() }, run: { argv, _ in
             self.ran(argv)
             if self.isLong { return await ProcessRun.run(argv: ["/bin/sleep", "30"], cwd: URL(fileURLWithPath: "/"), isCounted: false) }
             while self.held, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(2)) }
@@ -61,7 +61,7 @@ final class ProcessStuckSampleTests: XCTestCase {
         switch answer {
         case .found: "found"
         case .ended: "ended"
-        case .late: "late"
+        case .late(let longest): "late \(longest)"
         case .unsure: "unsure"
         case .refused(let words): "refused: \(words)"
         case .notStarted: "not started"
@@ -101,7 +101,7 @@ final class ProcessStuckSampleTests: XCTestCase {
     func testLateRefusedAndUnreadable() async throws {
         let refusal = "sample[12]: sample cannot examine process 7 (waits) because you do not have appropriate privileges to examine it; try running with `sudo`.\n"
         let rows: [(String?, ProcessRun.Result, String)] = [
-            (nil, .init(status: 143, timedOut: true), "late"), (nil, .init(error: "argv[1] does not exist"), "not started"),
+            (nil, .init(status: 143, timedOut: true), "late 21"), (nil, .init(error: "argv[1] does not exist"), "not started"),
             (nil, .init(status: 1, stderr: "Sampling\n" + refusal), "refused: sample[12]: sample cannot examine process 7 (waits) because you do not have appropriate privileges to examine it."),
             (nil, .init(status: 0), "refused: "), ("no report at all\n", .init(status: 0), "no report"), ("no report at all\n", .init(status: 1, stdout: "why\n"), "refused: why"),
         ]
@@ -115,7 +115,7 @@ final class ProcessStuckSampleTests: XCTestCase {
         XCTAssertEqual(ProcessStuckSampler.words("one\n a\u{202E}b\u{7}c \n \n"), " a b c ")
         XCTAssertEqual(ProcessStuckSampler.words(String(repeating: "x", count: 999)), String(repeating: "x", count: 300) + "\u{2026}")
         XCTAssertEqual(ProcessStuckSampler.words("Use SUDO for it"), "", "no hint at a password")
-        let nowhere = ProcessStuckSampler(look: { _ in .ended }, run: { _ in XCTFail("started"); return .init() }, parent: { "/nowhere/at/all" })
+        let nowhere = ProcessStuckSampler(look: { _ in .ended }, run: { _, _ in XCTFail("started"); return .init() }, parent: { "/nowhere/at/all" })
         let got = await nowhere.take(tool.id, seconds: 1)
         XCTAssertEqual(word(got), "not started")
     }
@@ -210,6 +210,8 @@ final class ProcessStuckSampleTests: XCTestCase {
         guard case .found(let result) = got else { return XCTFail(word(got)) }
         XCTAssertEqual(result.report.pid, child.processIdentifier)
         XCTAssertEqual(result.found.sentence, "It sleeps until a set time has passed.")
+        let threads = try XCTUnwrap(ProcessThreadReading.read(child.processIdentifier)).threads
+        XCTAssertEqual(result.report.threads.map(\.number).sorted(), threads.map(\.id).sorted(), "the page Threads finds its thread by this number")
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: parent), [])
         XCTAssertTrue(child.isRunning, "it goes on")
     }

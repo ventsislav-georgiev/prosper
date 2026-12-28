@@ -107,7 +107,7 @@ final class ProcessStuckModel: ObservableObject {
         if case .found(let new) = answer { return show(new) }
         let new: Problem = switch answer {
         case .ended: Problem(text: "The program ended while it was looked at.")
-        case .late: Problem(text: "It took longer than \(Int(ProcessStuckSampler.longest)) seconds to look at \(name). Prosper ended its look; the program goes on.")
+        case .late(let longest): Problem(text: "It took longer than \(longest) seconds to look at \(name). Prosper ended its look; the program goes on.")
         case .unsure: Problem(text: "macOS does not tell whether \(name) is still the same program.")
         case .refused(let words):            // a full disk ends here too
             Problem(text: words.contains("cannot examine") ? "macOS does not let Prosper look at \(name)." : "Prosper could not look at \(name).", detail: words)
