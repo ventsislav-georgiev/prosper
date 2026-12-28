@@ -262,12 +262,14 @@ final class ProcessStatisticsController: NSObject, NSOutlineViewDataSource, NSOu
     }
 
     /// The longest name; a rate with its mark; a count of nine digits.
+    /// In whole points, as `widths` rounds down. Measured at the smallest text size, where letters are widest for their size.
     static func leastWidth(_ column: ProcessStatisticColumn) -> CGFloat {
-        switch column {
-        case .property: sz(146)
-        case .value: sz(86)
-        default: sz(80)
+        let least: CGFloat = switch column {
+        case .property: 155
+        case .value: 87
+        default: 83
         }
+        return sz(least).rounded(.up)
     }
 
     /// The columns share the width of the window.

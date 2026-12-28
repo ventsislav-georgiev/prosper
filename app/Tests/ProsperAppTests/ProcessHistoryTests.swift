@@ -564,7 +564,7 @@ final class ProcessPagesTests: XCTestCase {
         let scale = ThemeRuntime.scale
         defer { ThemeRuntime.scale = scale }
         let row = made(cpu: 11.234, system: 1.234, memory: 123 << 20, read: 123_400_000, write: 123_400_000)
-        for (size, still) in [(0.85, true), (1, false), (1.5, true)] as [(CGFloat, Bool)] {
+        for (size, still) in [(0.7, true), (0.85, true), (1, false), (1.5, true)] as [(CGFloat, Bool)] {
             ThemeRuntime.scale = size
             let r = rig(page: .statistics), (model, window) = try await opened(r)
             window.contentView = NSHostingView(rootView: ProcessDetailView(model: model).environment(\._accessibilityReduceMotion, still))
@@ -580,7 +580,8 @@ final class ProcessPagesTests: XCTestCase {
                     for column in 0..<table.numberOfColumns {
                         guard let cell = table.view(atColumn: column, row: place, makeIfNecessary: true) as? ProcessStatisticCell else { XCTFail("no cell"); continue }
                         cell.layoutSubtreeIfNeeded()
-                        XCTAssertLessThanOrEqual(cell.label.intrinsicContentSize.width, cell.label.frame.width + 0.5, "\(cell.label.stringValue) at \(size), \(column)")
+                        // Rounded up: the same text was 60.5 wide on one Mac and 61 on another.
+                        XCTAssertLessThanOrEqual(cell.label.intrinsicContentSize.width.rounded(.up), cell.label.frame.width + 0.5, "\(cell.label.stringValue) at \(size), \(column)")
                     }
                 }
                 model.turn(to: .performance)
