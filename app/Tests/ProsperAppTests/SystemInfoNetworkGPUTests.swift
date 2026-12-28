@@ -310,7 +310,7 @@ final class SystemInfoNetworkGPUTests: XCTestCase {
         let mac = FakeMac(), history = mac.history()
         mac.hasGPU = false
         let model = SystemInfoModel(history: history, machine: FakeMac.machine, read: { _ in SystemDetail() }, page: "GPU")
-        XCTAssertEqual(model.shown.count, 5, "not known yet")
+        XCTAssertEqual(model.shown.count, 7, "not known yet")
         model.start()
         mac.tick()
         await eventually("told") { model.reading.taken == 1 }

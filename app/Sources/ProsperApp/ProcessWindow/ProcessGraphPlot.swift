@@ -2,10 +2,12 @@ import CoreGraphics
 import Foundation
 import StatsCore
 
-/// #3123: one reading. A value that is nil, negative, NaN or infinite is a gap; with two series both must be there.
+/// #3123: one reading. A value that is nil, negative, NaN or infinite is a gap; with more series all must be there.
 struct ProcessGraphSample: Equatable, Sendable {
     let time: Date
     var first: Double?, second: Double?
+    /// #3142: only looked at when the graph has a third series.
+    var third: Double?
     /// A line of the caller for the hover text.
     var note: String?
     /// #3133: the program that used most then.
@@ -29,8 +31,8 @@ struct ProcessGraphPlot: Equatable {
         let index: Int
         /// The middle of the sample's two points.
         let x: CGFloat
-        /// The line of the first series, and that of the sum. The same with one series.
-        let first: CGFloat, total: CGFloat
+        /// The line of the first series, that of the first two, and that of the sum. The same with one series.
+        let first: CGFloat, second: CGFloat, total: CGFloat
         let value: Double
     }
 
@@ -45,7 +47,8 @@ struct ProcessGraphPlot: Equatable {
     /// The newest of the highest, and of the lowest, points.
     let highest: Point?, lowest: Point?
 
-    init(samples: [ProcessGraphSample], isStacked: Bool, scale: ProcessGraphScale, newest: Int, size: CGSize, hasGrid: Bool = true) {
+    init(samples: [ProcessGraphSample], isStacked: Bool, hasThird: Bool = false, scale: ProcessGraphScale, newest: Int, size: CGSize,
+         hasGrid: Bool = true) {
         let asked = size
         // 100,000 points: far more than a screen, so the grid never has more than a few thousand lines.
         let fits = asked.width > 0 && asked.height > 0 && asked.width <= 100_000 && asked.height <= 100_000
@@ -55,7 +58,7 @@ struct ProcessGraphPlot: Equatable {
         let shown = most < CGFloat(samples.count) ? Int(most) : samples.count
         visible = (samples.count - shown)..<samples.count
 
-        let values = visible.map { Self.value(samples[$0], isStacked: isStacked) }
+        let values = visible.map { Self.value(samples[$0], isStacked: isStacked, hasThird: hasThird) }
         let peak = values.reduce(0) { max($0, $1?.total ?? 0) }
         let top = Self.top(scale, peak: peak)
         self.top = top
@@ -70,7 +73,7 @@ struct ProcessGraphPlot: Equatable {
                 continue
             }
             let x = size.width - 1 - Self.step * CGFloat(samples.count - 1 - index)
-            let point = Point(index: index, x: x, first: y(value.first), total: y(value.total), value: value.total)
+            let point = Point(index: index, x: x, first: y(value.first), second: y(value.second), total: y(value.total), value: value.total)
             if point.value >= highest?.value ?? 0 { highest = point }
             if point.value <= lowest?.value ?? .infinity { lowest = point }
             run.append(point)
@@ -87,12 +90,14 @@ struct ProcessGraphPlot: Equatable {
         rows = hasGrid ? parts.map { 1 + (size.height - 1) * $0 } : []
     }
 
-    /// The first series and the sum; nil is a gap.
-    static func value(_ sample: ProcessGraphSample, isStacked: Bool) -> (first: Double, total: Double)? {
+    /// The first series, the first two together and the sum; nil is a gap.
+    static func value(_ sample: ProcessGraphSample, isStacked: Bool, hasThird: Bool = false) -> (first: Double, second: Double, total: Double)? {
         guard let first = sample.first, first.isFinite, first >= 0 else { return nil }
-        guard isStacked else { return (first, first) }
+        guard isStacked else { return (first, first, first) }
         guard let second = sample.second, second.isFinite, second >= 0, (first + second).isFinite else { return nil }
-        return (first, first + second)
+        guard hasThird else { return (first, first + second, first + second) }
+        guard let third = sample.third, third.isFinite, third >= 0, (first + second + third).isFinite else { return nil }
+        return (first, first + second, first + second + third)
     }
 
     /// In steps of 1, 2, 5, 10, 20 ... times the floor, so the scale stands still while the peak moves a little.

@@ -39,6 +39,15 @@ final class FakeMac: @unchecked Sendable {
                 self.gpuReads += 1
                 if self.fails || !self.hasGPU { throw Broken() }
                 return self.gpu
+            }, power: {
+                self.powerReads += 1
+                self.during?()
+                if self.fails || !self.hasPower { throw Broken() }
+                return self.power
+            }, battery: {
+                self.batteryReads += 1
+                if self.fails || !self.hasBattery { throw Broken() }
+                return self.battery
             })
         })
     }
@@ -53,6 +62,17 @@ final class FakeMac: @unchecked Sendable {
     var adapters = [NetworkAdapter(name: "utun4", receive: 0, send: 0, received: 2 << 20, sent: 1 << 20),
                     NetworkAdapter(name: "en5", hasMoved: false),
                     NetworkAdapter(name: "en0", receive: 3_000_000, send: 250_000, received: 5 << 30, sent: 8 << 20)]
+    // #3142
+    var hasPower = false, power = FakeMac.power(8, 4.2, 0.5, 1.5), powerReads = 0, during: (() -> Void)?
+    var hasBattery = false, battery = FakeMac.battery(), batteryReads = 0
+    static func power(_ cpu: Double, _ gpu: Double, _ neural: Double, _ memory: Double = 0) -> PowerSample {
+        PowerSample(cpuWatts: cpu, gpuWatts: gpu, aneWatts: neural, dramWatts: memory, totalWatts: cpu + gpu + neural + memory)
+    }
+    static func battery(_ charge: Double = 0.84, watts: Double = -15, isPluggedIn: Bool = false, left: Int = 192, full: Int = -1, adapter: Double = 0) -> BatterySample {
+        BatterySample(charge: charge, isCharging: watts > 0, isPluggedIn: isPluggedIn, timeToEmpty: left, timeToFull: full, cycleCount: 1_123, health: 0.91,
+                      powerWatts: watts, temperature: 30.46, voltage: 12, amperage: watts / 12, currentCapacity: 5_000, maxCapacity: 6_068,
+                      adapterWatts: adapter, designCapacity: 6_669)
+    }
     static let links = ["en0": NetworkLink(name: "Wi-Fi", isConnected: true, speed: 866_700_000), "en5": NetworkLink(name: "Ethernet", isConnected: false),
                         "utun4": NetworkLink(isConnected: true)]
     func tick(after seconds: Double = 1) {
@@ -575,7 +595,9 @@ final class ProcessSystemInfoTests: XCTestCase {
                 XCTAssertLessThanOrEqual(width(text, SystemLabel.value), SystemGraphView.room)
             }
             for name in SystemSection.all.map(\.name) { XCTAssertLessThanOrEqual(width(name, SystemLabel.title), SystemRowView.textWidth) }
-            let mac = FakeMac(), history = mac.history(), least = SystemInfoWindow.contentMinSize(scale: CGFloat(size))
+            let mac = FakeMac()
+            (mac.hasPower, mac.hasBattery) = (true, true)
+            let history = mac.history(), least = SystemInfoWindow.contentMinSize(scale: CGFloat(size))
             let model = SystemInfoModel(history: history, machine: FakeMac.machine, read: { FakeDetail().read($0) })
             let host = NSHostingView(rootView: SystemInfoView(model: model).environment(\._accessibilityReduceMotion, still))
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: least), styleMask: [.borderless], backing: .buffered, defer: true)
@@ -592,7 +614,7 @@ final class ProcessSystemInfoTests: XCTestCase {
                 for _ in 0..<6 { host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(5)) }
                 func all(_ view: NSView) -> [NSView] { view is ProcessGraphView || view is SystemRowView ? [view] : view.subviews.flatMap(all) }
                 let views = all(host)
-                XCTAssertEqual(views.count, section == nil ? 5 : section == "CPU" ? 7 : 8, "\(section ?? "summary")")
+                XCTAssertEqual(views.count, section == nil ? 7 : section == "CPU" || section == "Power" ? 9 : 10, "\(section ?? "summary")")
                 for view in views {
                     let frame = view.convert(view.bounds, to: host)
                     XCTAssertTrue(host.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame), "\(section ?? "summary") at \(size): \(frame)")
@@ -608,7 +630,8 @@ final class ProcessSystemInfoTests: XCTestCase {
             var reading = model.reading
             reading.detail = SystemDetail(load: [12.31, 11.98, 10.75], uptime: 40 * 86_400, processes: 1_612, memory: FakeMac.memory(level: 2))
             for (name, groups) in [("CPU", SystemFigures.cpu(reading)), ("Memory", SystemFigures.memory(reading)), ("Disk", SystemFigures.disk(reading)),
-                                   ("Network", SystemFigures.network(reading)), ("GPU", SystemFigures.gpu(reading))] {
+                                   ("Network", SystemFigures.network(reading)), ("GPU", SystemFigures.gpu(reading)),
+                                   ("Power", SystemFigures.power(reading)), ("Battery", SystemFigures.battery(reading))] {
                 let boxes = NSHostingView(rootView: SystemFigureBoxes(groups: groups))
                 XCTAssertLessThanOrEqual(boxes.fittingSize.width, room, "\(name) at \(size)")
             }

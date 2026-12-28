@@ -24,18 +24,19 @@ public struct BatterySample: Sendable, Equatable {
     public let currentCapacity: Int     // mAh now (0 if unknown)
     public let maxCapacity: Int         // mAh full (0 if unknown)
     public let adapterWatts: Double     // power-adapter rating, 0 if none/unknown
+    public let designCapacity: Int      // #3142: mAh full when new (0 if unknown)
     public init(charge: Double, isCharging: Bool, isPluggedIn: Bool,
                 timeToEmpty: Int, timeToFull: Int, cycleCount: Int, health: Double,
                 powerWatts: Double, temperature: Double,
                 voltage: Double = .nan, amperage: Double = .nan,
-                currentCapacity: Int = 0, maxCapacity: Int = 0, adapterWatts: Double = 0) {
+                currentCapacity: Int = 0, maxCapacity: Int = 0, adapterWatts: Double = 0, designCapacity: Int = 0) {
         self.charge = charge; self.isCharging = isCharging; self.isPluggedIn = isPluggedIn
         self.timeToEmpty = timeToEmpty; self.timeToFull = timeToFull
         self.cycleCount = cycleCount; self.health = health
         self.powerWatts = powerWatts; self.temperature = temperature
         self.voltage = voltage; self.amperage = amperage
         self.currentCapacity = currentCapacity; self.maxCapacity = maxCapacity
-        self.adapterWatts = adapterWatts
+        self.adapterWatts = adapterWatts; self.designCapacity = designCapacity
     }
 }
 
@@ -71,13 +72,14 @@ public struct BatteryReader: StatsReader {
             amperage: reg.amperage,
             currentCapacity: reg.currentCapacity,
             maxCapacity: reg.maxCapacity,
-            adapterWatts: reg.adapterWatts)
+            adapterWatts: reg.adapterWatts,
+            designCapacity: reg.designCapacity)
     }
 
     private struct SmartBattery {
         var cycleCount = 0; var health = Double.nan; var watts = 0.0; var temperature = Double.nan
         var voltage = Double.nan; var amperage = Double.nan
-        var currentCapacity = 0; var maxCapacity = 0; var adapterWatts = 0.0
+        var currentCapacity = 0; var maxCapacity = 0; var adapterWatts = 0.0; var designCapacity = 0
     }
 
     private static func smartBattery() -> SmartBattery {
@@ -91,6 +93,7 @@ public struct BatteryReader: StatsReader {
 
         out.cycleCount = (d["CycleCount"] as? Int) ?? 0
         let design = (d["DesignCapacity"] as? Int) ?? 0
+        out.designCapacity = design
         let maxCap = (d["AppleRawMaxCapacity"] as? Int) ?? (d["MaxCapacity"] as? Int) ?? 0
         if design > 0 { out.health = min(1, Double(maxCap) / Double(design)) }
         // Voltage (mV) × Amperage (mA, signed) → W. Amperage<0 = discharging.

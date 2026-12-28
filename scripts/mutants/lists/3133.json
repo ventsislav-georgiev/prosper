@@ -53,7 +53,7 @@
   {
    "name": "a-gap-names-a-leader",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGraphView.swift",
-   "old": "guard samples.indices.contains(index), ProcessGraphPlot.value(samples[index], isStacked: second != nil) != nil else { return nil }",
+   "old": "guard samples.indices.contains(index), value(samples[index]) != nil else { return nil }",
    "new": "guard samples.indices.contains(index) else { return nil }",
    "filter": "ProcessToolGraphsTests/testADoubleClickOpensTheProgramThatLed",
    "expect": "killed"

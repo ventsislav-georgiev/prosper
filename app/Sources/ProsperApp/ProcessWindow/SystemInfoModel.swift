@@ -67,6 +67,9 @@ struct SystemReading: Equatable {
     var newest: MacSample? { samples.last }
     /// #3137: a Mac that never gave a number for it has none.
     var hasGPU: Bool { latest.hasGPU ?? true }
+    /// #3142
+    var hasPower: Bool { latest.hasPower ?? true }
+    var hasBattery: Bool { latest.hasBattery ?? true }
     var cpu: Double? { newest.flatMap { now in now.cpuSystem.flatMap { system in now.cpuUser.map { system + $0 } } } }
 
     typealias Value = KeyPath<MacSample, Double?>
@@ -89,14 +92,17 @@ struct SystemReading: Equatable {
     }
 
     /// The bytes behind a rate, over the whole history. nil: no rate is known.
-    func moved(_ rate: Value) -> Double? {
-        var sum: Double?
+    func moved(_ rate: Value) -> Double? { covered(rate)?.sum }
+    /// #3142: and the seconds in which the rate was known.
+    func covered(_ rate: Value) -> (sum: Double, seconds: Double)? {
+        var sum = 0.0, seconds = 0.0
         for (before, now) in zip(samples, samples.dropFirst()) {
             let span = now.time.timeIntervalSince(before.time)
             guard let rate = now[keyPath: rate], rate.isFinite, rate >= 0, span > 0, span <= Self.longest else { continue }
-            sum = (sum ?? 0) + rate * span
+            sum += rate * span
+            seconds += span
         }
-        return sum
+        return seconds > 0 ? (sum, seconds) : nil
     }
     /// The history has a gap where more seconds passed.
     private static let longest: Double = 7
@@ -162,7 +168,7 @@ struct SystemSection {
     let values: (SystemReading) -> [String]
     let page: (SystemReading) -> AnyView
 
-    static let all = [cpu, memory, disk, network, gpu]
+    static let all = [cpu, memory, disk, network, gpu, power, battery]
 
     static let cpu = SystemSection(name: "CPU", needs: .load, series: {
         $0.graph("CPU", .system, \.cpuSystem, .user, \.cpuUser,
@@ -420,7 +426,7 @@ final class SystemInfoModel: ObservableObject {
         guard isStarted, !isStopped, !isCovered, token == nil else { return }
         // #3137: every page has all the graphs, so all of it is read while this window can be seen; the main window asks for less.
         // #3138: so are the cores, on every page: the reader has their numbers anyway, and the graphs are full when they are turned on.
-        token = history.hold([.network, .gpu, .cores]) { [weak self] in self?.take() }
+        token = history.hold([.network, .gpu, .cores, .power, .battery]) { [weak self] in self?.take() }
         take()
     }
 

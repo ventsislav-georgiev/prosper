@@ -17,7 +17,7 @@ struct SystemInfoView: View {
                         .padding(sz(7)).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else {
-                VStack(spacing: 4) {
+                VStack(spacing: sz(4)) {
                     ForEach(Array(model.shown.enumerated()), id: \.element.name) { place, section in
                         SystemGraph(data: section.series(model.reading), lines: section.values(model.reading), key: place + 1,
                                     generation: liveTheme.generation, open: model.opens(section.name))
@@ -287,10 +287,19 @@ struct SystemPage<Graphs: View, Numbers: View>: View {
 struct SystemPageGraph: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     let label: String, data: ProcessGraphData
+    /// #3142: what the colours mean, at the right of the name.
+    var legend: [ProcessGraphData.Series] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: sz(2)) {
-            if !label.isEmpty { Text(label).font(Neon.font(12)).foregroundStyle(Neon.textPrimary).accessibilityHidden(true) }
+            if !label.isEmpty {
+                HStack(spacing: sz(12)) {
+                    Text(label).fixedSize()
+                    Spacer(minLength: 0)
+                    ForEach(legend, id: \.name) { SystemLegendItem(series: $0) }
+                }
+                .font(Neon.font(12)).foregroundStyle(Neon.textPrimary).accessibilityHidden(true)
+            }
             ProcessGraph(data: data).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }

@@ -55,6 +55,9 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: the window of one program has a new page, Memory: the map of its memory, region by region, with
   address, type, size, protection, use, and how much is in memory, private and shared. Filter it by an address inside a
   region, show free ranges, or colour private, executable and changed regions. (#3140)
+- System Information has two new sections. Power shows the watts of the CPU, GPU and neural engine over time, on Macs
+  whose chip tells them, with the average and the energy used. Battery shows the charge, the watts in and out, the
+  time left, health, cycles, temperature and the adapter. (#3142)
 
 ## v2.213.0
 

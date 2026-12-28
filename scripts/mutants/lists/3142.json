@@ -1,0 +1,63 @@
+{
+ "entry": "3142",
+ "suite": "app",
+ "filter": "SystemInfoPowerTests",
+ "mutants": [
+  {
+   "name": "the-average-over-a-break-is-shown-as-now",
+   "file": "app/Sources/StatsCore/MacHistory.swift",
+   "old": "let power = isPowerKnown ? given.flatMap(Self.usable) : nil",
+   "new": "let power = given.flatMap(Self.usable)",
+   "filter": "SystemInfoPowerTests/testTheFirstPowerAndOneOverABreakAreGaps",
+   "expect": "killed"
+  },
+  {
+   "name": "the-battery-is-read-at-every-tick",
+   "file": "app/Sources/StatsCore/MacHistory.swift",
+   "old": "batteryWait = Self.batteryEvery - 1",
+   "new": "batteryWait = 0",
+   "filter": "SystemInfoPowerTests/testNothingIsReadWhileNobodyAsksAndTheBatteryAtEachTenthTick",
+   "expect": "killed"
+  },
+  {
+   "name": "no-current-is-zero-watts",
+   "file": "app/Sources/StatsCore/MacHistory.swift",
+   "old": "sample.batteryWatts = isKnown ? battery.powerWatts : nil",
+   "new": "sample.batteryWatts = battery.powerWatts",
+   "filter": "SystemInfoPowerTests/testWhatIsNoNumberIsAGap",
+   "expect": "killed"
+  },
+  {
+   "name": "a-ups-is-a-battery-of-the-mac",
+   "file": "app/Sources/StatsCore/MacHistory.swift",
+   "old": "$0.voltage.isFinite || $0.health.isFinite || $0.maxCapacity > 0 ? $0 : nil",
+   "new": "$0",
+   "filter": "SystemInfoPowerTests/testASectionIsThereOnlyOnAMacThatHasIt",
+   "expect": "killed"
+  },
+  {
+   "name": "a-processor-that-stands-still-is-zero-watts",
+   "file": "app/Sources/StatsCore/MacHistory.swift",
+   "old": "return power.cpuWatts != 0 && all.contains",
+   "new": "return all.contains",
+   "filter": "SystemInfoPowerTests/testASectionIsThereOnlyOnAMacThatHasIt",
+   "expect": "killed"
+  },
+  {
+   "name": "watts-out-are-lost",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoPower.swift",
+   "old": "sample.batteryWatts.map { max(0, -$0) }",
+   "new": "sample.batteryWatts.map { max(0, $0) }",
+   "filter": "SystemInfoPowerTests/testFromTheAdapterToItsOwnPowerAndBack",
+   "expect": "killed"
+  },
+  {
+   "name": "without-the-neural-engine-the-rest-is-the-sum",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGraphPlot.swift",
+   "old": "guard let third = sample.third, third.isFinite, third >= 0, (first + second + third).isFinite else { return nil }",
+   "new": "let third = sample.third ?? 0",
+   "filter": "SystemInfoPowerTests/testThreePartsStandOnEachOther",
+   "expect": "killed"
+  }
+ ]
+}
