@@ -314,6 +314,10 @@ private enum SaysKey {
     /// #2891: the keys on WebKit itself: Down, another page, Down and Return.
     func testTheKeysOnARealPage() async throws {
         AgentWebPickView.isKey = { _ in true }
+        // For a red row (#3177): nothing said: the step was lost; "There is nothing more that way.": .none; another sentence: .failed.
+        let said = WebBox<[String]>([]), quiet = RecorderView.announce
+        RecorderView.announce = { said.value.append($0) }
+        defer { RecorderView.announce = quiet }
         let r = try await rig(), v = try await pickMode(r) { pages.ask(r.id) }, part = CGRect(x: 0, y: 0, width: 300, height: 100)
         r.win.sendEvent(try stroke(r, 125, "\u{f701}"))
         let one = await until { v.outline == part }
@@ -322,10 +326,11 @@ private enum SaysKey {
         let two = await until { r.host.layoutSubtreeIfNeeded(); self.pages.refresh(); return self.pages.front(self.key)?.state?.title == "two" && v.outline == nil }
         XCTAssertTrue(two, "the outline of the page before is gone: \(String(describing: v.outline))")
         XCTAssertTrue(v.isOn && r.win.firstResponder === v)
+        said.value = []
         r.win.sendEvent(try stroke(r, 125, "\u{f701}"))
         r.win.sendEvent(try stroke(r, 36, "\r"))
         let taken = await until { r.host.layoutSubtreeIfNeeded(); return self.pages.asks[r.id]?.pick?.text == "Part of two" && r.win.firstResponder is AgentWebAskTextView }
-        XCTAssertTrue(taken, "\(String(describing: pages.asks[r.id]))")
+        XCTAssertTrue(taken, "said: \(said.value), \(String(describing: pages.asks[r.id]))")
         let heard = await log(r)
         XCTAssertFalse(heard.contains("key"), heard)
     }

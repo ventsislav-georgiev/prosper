@@ -130,6 +130,8 @@ tag from the now-released section and put it on the new top draft.
   as it is shown. (#3167)
 - The phone now gets each session's group from Prosper's session server, so it no longer has to guess it (#3176).
 - Process Inspector: Comments and Highlights edits the chosen entry below the list: comment, colour, collapse (#3171).
+- Browser pane: when you pick a part with the keys, a quick Return after an arrow key now takes the right part.
+  (#3177)
 
 ## v2.213.0
 

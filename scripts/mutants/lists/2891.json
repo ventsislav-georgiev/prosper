@@ -18,7 +18,7 @@
      "old": "            guard isReal else { return }\n", "new": "",
      "expect": "killed", "filter": "AgentWebAskTests/testWhoLeads", "note": "AppKit tells of a mouse that did not move"},
     {"name": "m6_a_repeat_replaces_the_return", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPickView.swift",
-     "old": "        if event.isARepeat, case .pick? = waiting { return }\n", "new": "",
+     "old": "        case (.pick?, _) where event.isARepeat, (.step(_, thenPick: true)?, _) where event.isARepeat: return\n", "new": "",
      "expect": "killed", "filter": "AgentWebAskTests/testAHeldDownAndThenReturn", "note": "Return would be lost while Down is still held"},
     {"name": "m7_a_failed_step_still_picks", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPickView.swift",
      "old": "if didLead == nil { outline = nil } else { waiting = nil }", "new": "if didLead == nil { outline = nil }",

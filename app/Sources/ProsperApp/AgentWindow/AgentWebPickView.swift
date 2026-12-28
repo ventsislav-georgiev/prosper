@@ -37,8 +37,9 @@ final class AgentWebPickView: NSView {
     private var keysLead = false
     /// Where the mouse was last, in the window: an event at the same place is AppKit's own.
     private var lastMouse: NSPoint?
-    private enum Key { case step(WebStep), pick }
-    /// The one key that waits for the answer on its way.
+    /// `thenPick`: a Return came after the step and takes the part the step leads to (#3177).
+    private enum Key { case step(WebStep, thenPick: Bool = false), pick }
+    /// The one key that waits for the answer on its way. A step and its Return are one, so they are dropped together.
     private var waiting: Key?
     /// It is said once that the page does not answer, until it does.
     private var hasFailed = false
@@ -186,7 +187,8 @@ final class AgentWebPickView: NSView {
         case .pick?:
             if outline != nil, keysLead || place != nil { pages.takePick(id, at: keysLead ? nil : place) }
             return
-        case .step(let to)?:
+        case .step(let to, let thenPick)?:
+            if thenPick { waiting = .pick }   // now for the answer of this step
             // Where the mouse points, also when that is not answered yet.
             (step, at) = (to, !keysLead && (outline != nil || isNew) ? place : nil)
             keysLead = true
@@ -345,11 +347,14 @@ final class AgentWebPickView: NSView {
         }
     }
 
-    /// The newest key wins, but no repeat of a held one takes the place of a Return.
+    /// The newest key wins, but a Return keeps the step before it, and no repeat of a held key takes the place of a Return.
     private func press(_ key: Key, _ event: NSEvent) {
         guard isOn, pages?.asks[id]?.isReading == false else { return }
-        if event.isARepeat, case .pick? = waiting { return }
-        waiting = key
+        switch (waiting, key) {
+        case (.pick?, _) where event.isARepeat, (.step(_, thenPick: true)?, _) where event.isARepeat: return
+        case (.step(let to, _)?, .pick): waiting = .step(to, thenPick: true)
+        default: waiting = key
+        }
         look()
     }
 

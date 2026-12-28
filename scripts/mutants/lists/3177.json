@@ -1,0 +1,18 @@
+{
+  "entry": 3177,
+  "filter": "AgentWebAskTests",
+  "mutants": [
+    {"name": "m1_return_replaces_the_waiting_step", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPickView.swift",
+     "old": "        case (.step(let to, _)?, .pick): waiting = .step(to, thenPick: true)\n", "new": "",
+     "expect": "killed", "filter": "AgentWebAskTests/testAQuickReturnTakesTheNextPart", "note": "Return would take the part before, or nothing"},
+    {"name": "m2_a_failed_step_picks_through_the_new_way", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPickView.swift",
+     "old": "if didLead == nil { outline = nil } else { waiting = nil }", "new": "if didLead == nil { outline = nil }",
+     "expect": "killed", "filter": "AgentWebAskTests/testAQuickReturnAfterAStepThatLeadsNowhere", "note": "the part before would be taken after a step that failed"},
+    {"name": "m3_the_mouse_leaves_the_return", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPickView.swift",
+     "old": "(keysLead, waiting, turns) = (false, nil, turns + 1)", "new": "(keysLead, waiting, turns) = (false, waiting.map { _ in .pick }, turns + 1)",
+     "expect": "killed", "filter": "AgentWebAskTests/testWhatDropsAQuickReturn", "note": "a part would be taken after the person moved the mouse"},
+    {"name": "m4_a_repeat_replaces_the_step_and_its_return", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPickView.swift",
+     "old": "where event.isARepeat, (.step(_, thenPick: true)?, _) where event.isARepeat: return", "new": "where event.isARepeat: return",
+     "expect": "killed", "filter": "AgentWebAskTests/testTheNewestStepAndAQuickReturn", "note": "Return would be lost while an arrow key is still held"}
+  ]
+}

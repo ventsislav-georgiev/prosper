@@ -1024,6 +1024,187 @@ import XCTest
         XCTAssertTrue(v.isOn)
     }
 
+    // MARK: - A Return right after a step that still waits (#3177)
+
+    /// The keys lead and the timer's question is on its way, with the outline on `part` or with none; the answers of steps and picks wait too.
+    private func behindATimer(hasOutline: Bool = true, line: UInt = #line) async throws -> (Rig, AgentWebPickView, AskEngine) {
+        let r = try await rig(), v = try await pickMode(r), e = r.engine
+        (e.stepped, e.here) = (link, link)
+        try press(r, v, 125)
+        let there = await until { v.outline == self.part }
+        XCTAssertTrue(there, line: line)
+        if !hasOutline {
+            e.here = WebPointAnswer.none
+            let gone = await until { v.outline == nil }
+            XCTAssertTrue(gone, line: line)
+        }
+        (e.stepped, e.here, e.picked, e.steps) = (nil, nil, nil, [])
+        let asked = await until { v.look(); return e.heldHeres.count == 1 }
+        XCTAssertTrue(asked, line: line)
+        XCTAssertEqual(v.outline, hasOutline ? part : nil, line: line)
+        return (r, v, e)
+    }
+    /// The timer, as often as it likes.
+    private func tick(_ v: AgentWebPickView) { for _ in 0..<3 { v.look() } }
+    private func picks(_ e: AskEngine) -> Int { e.presents + e.picksAt.count }
+
+    /// The question of the timer is answered, then the one step that must come; nothing is taken before its answer.
+    private func stepComes(_ e: AskEngine, _ v: AgentWebPickView, _ want: String = "next", here: WebPointAnswer? = nil, line: UInt = #line) async {
+        XCTAssertEqual(e.steps, [], "one question at a time", line: line)
+        e.heldHeres.popLast()?.resume(returning: here ?? link)
+        let asked = await until { e.heldSteps.count == 1 }
+        XCTAssertTrue(asked, "the step is lost", line: line)
+        tick(v)
+        XCTAssertEqual(e.steps, [want], line: line)
+        XCTAssertEqual(picks(e), 0, "not the part before", line: line)
+    }
+
+    private func takesTheNext(hasOutline: Bool, line: UInt = #line) async throws {
+        let (r, v, e) = try await behindATimer(hasOutline: hasOutline, line: line), mine = pick("the next", r.id)
+        try press(r, v, 125)
+        tick(v)
+        try press(r, v, 36)
+        tick(v)
+        await stepComes(e, v, here: hasOutline ? link : WebPointAnswer.none, line: line)
+        e.heldSteps.popLast()?.resume(returning: words)
+        let taken = await until { e.heldPicks.count == 1 }
+        XCTAssertTrue(taken, line: line)
+        XCTAssertEqual(v.outline, other, line: line)
+        tick(v)
+        e.heldPicks.popLast()?.resume(returning: .picked(mine))
+        let isIn = await until { self.pages.asks[r.id]?.pick == mine }
+        XCTAssertTrue(isIn, line: line)
+        XCTAssertEqual([e.steps.count, e.presents, e.picksAt.count], [1, 1, 0], line: line)
+    }
+    func testAQuickReturnTakesTheNextPart() async throws { try await takesTheNext(hasOutline: true) }
+    func testAQuickReturnTakesTheFirstPart() async throws { try await takesTheNext(hasOutline: false) }
+
+    /// The step had to wait, and then it failed: the Return is gone with it. When it went nowhere, the Return takes the part that has the outline.
+    func testAQuickReturnAfterAStepThatLeadsNowhere() async throws {
+        var (r, v, e) = try await behindATimer()
+        let clock = WebBox(ContinuousClock.now)
+        v.now = { clock.value }
+        try press(r, v, 125)
+        try press(r, v, 36)
+        await stepComes(e, v)
+        e.heldSteps.popLast()?.resume(returning: .failed("the page does not answer"))
+        let told = await until { self.said.last == "The page does not answer." }
+        XCTAssertTrue(told)
+        clock.value = clock.value + .seconds(2)
+        let goesOn = await until { v.look(); return e.heldHeres.count == 1 }
+        XCTAssertTrue(goesOn, "nothing waits, so the timer asks again")
+        e.heldHeres.popLast()?.resume(returning: link)
+        let again = await until { v.look(); return e.heldHeres.count == 1 }
+        XCTAssertTrue(again)
+        XCTAssertEqual(picks(e), 0)
+        XCTAssertEqual(e.steps, ["next"])
+        e.heldHeres.popLast()?.resume(returning: link)
+        try press(r, v, 53)
+
+        pages.engine?.closeAll()
+        windows.forEach { $0.contentView = nil }
+        shown?.close()
+        AgentWebPages.shared = AgentWebPages()
+        pages.isOn = { true }
+        pages.agentsControl = { true }
+        (r, v, e) = try await behindATimer()
+        try press(r, v, 125)
+        try press(r, v, 36)
+        await stepComes(e, v)
+        e.heldSteps.popLast()?.resume(returning: WebPointAnswer.none)
+        let taken = await until { e.presents == 1 }
+        XCTAssertTrue(taken)
+        XCTAssertEqual(v.outline, part)
+        XCTAssertEqual(said.last, "There is nothing more that way.")
+        e.heldPicks.popLast()?.resume(returning: WebPickAnswer.none)
+    }
+
+    /// Of several steps only the newest is asked, and a step after the Return drops it; the repeat of a held key does not.
+    func testTheNewestStepAndAQuickReturn() async throws {
+        let (r, v, e) = try await behindATimer()
+        for code: UInt16 in [126, 125, 125, 36] { try press(r, v, code) }
+        for _ in 0..<5 { try press(r, v, 126, held: true) }
+        await stepComes(e, v)
+        try press(r, v, 126)   // and one while the step is on its way
+        e.heldSteps.popLast()?.resume(returning: words)
+        let second = await until { e.heldSteps.count == 1 }
+        XCTAssertTrue(second)
+        XCTAssertEqual(picks(e), 0, "the step after the Return dropped it")
+        e.heldSteps.popLast()?.resume(returning: link)
+        let asked = await until { v.look(); return e.heldHeres.count == 1 }
+        XCTAssertTrue(asked)
+
+        e.steps = []
+        for code: UInt16 in [125, 36, 126] { try press(r, v, code) }
+        await stepComes(e, v, "previous")
+        e.heldSteps.popLast()?.resume(returning: words)
+        let quiet = await until { v.look(); return e.heldHeres.count == 1 }
+        XCTAssertTrue(quiet, "nothing waits")
+        XCTAssertEqual(picks(e), 0)
+
+        e.steps = []
+        for code: UInt16 in [125, 125, 36] { try press(r, v, code) }
+        await stepComes(e, v)
+        e.heldSteps.popLast()?.resume(returning: words)
+        let taken = await until { e.heldPicks.count == 1 }
+        XCTAssertTrue(taken)
+        tick(v)
+        XCTAssertEqual([e.steps.count, e.presents, e.picksAt.count], [1, 1, 0])
+        e.heldPicks.popLast()?.resume(returning: WebPickAnswer.none)
+    }
+
+    /// Each end drops the step and its Return: while the step waits, and while it is on its way.
+    func testWhatDropsAQuickReturn() async throws {
+        let drops: [(String, @MainActor (Rig, AgentWebPickView) throws -> Void)] = [
+            ("the mouse", { _, v in v.mouseMoved(with: try self.mouse(.mouseMoved, 6, 7, v)) }), ("the wheel", { _, v in try self.wheel(v) }),
+            ("Escape", { r, v in try self.press(r, v, 53) }), ("another page", { _, v in v.covers(NSView()) }),
+            ("not key", { _, v in
+                AgentWebPickView.isKey = { _ in false }
+                v.look()
+                AgentWebPickView.isKey = { _ in true }
+            }),
+        ]
+        for (name, drop) in drops {
+            for isAsked in [false, true] {
+                let what = "\(name), the step is \(isAsked ? "on its way" : "waiting")"
+                pages.engine?.closeAll()
+                windows.forEach { $0.contentView = nil }
+                shown?.close()
+                AgentWebPages.shared = AgentWebPages()
+                pages.isOn = { true }
+                pages.agentsControl = { true }
+                let (r, v, e) = try await behindATimer()
+                v.mouseMoved(with: try mouse(.mouseMoved, 5, 7, v))   // where it rests; the first event is a move, so the keys take the lead again
+                e.heldHeres.popLast()?.resume(returning: link)
+                (e.seen, e.stepped) = (link, link)
+                try press(r, v, 125)
+                let leads = await until { v.look(); return e.heldHeres.count == 1 }
+                XCTAssertTrue(leads, what)
+                (e.stepped, e.steps, e.places) = (nil, [], [])
+                try press(r, v, 125)
+                try press(r, v, 36)
+                if isAsked { await stepComes(e, v) }
+                try drop(r, v)
+                let answered = isAsked ? e.heldSteps.popLast() : e.heldHeres.popLast()
+                XCTAssertTrue(answered != nil, what)
+                answered?.resume(returning: words)
+                if name == "Escape" {
+                    for _ in 0..<50 { await Task.yield() }
+                    v.look()
+                    XCTAssertFalse(v.isOn, what)
+                } else {
+                    // The next question is of the mouse or of the timer: nothing waits.
+                    let goesOn = await until { v.look(); return e.heldHeres.count == 1 || !e.places.isEmpty }
+                    XCTAssertTrue(goesOn, what)
+                }
+                XCTAssertEqual(picks(e), 0, what)
+                XCTAssertEqual(e.steps.count, isAsked ? 1 : 0, what)
+                XCTAssertTrue(pages.asks[r.id]?.pick == nil, what)
+                e.heldHeres.popLast()?.resume(returning: link)
+            }
+        }
+    }
+
     /// The first step begins at the mouse. Then the keys lead, until the mouse is moved or the wheel turned.
     func testWhoLeads() async throws {
         let r = try await rig(), v = try await pickMode(r), e = r.engine, under = CGRect(x: 1, y: 2, width: 3, height: 4)
