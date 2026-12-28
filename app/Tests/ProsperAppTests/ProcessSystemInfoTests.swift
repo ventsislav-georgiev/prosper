@@ -561,6 +561,7 @@ final class ProcessSystemInfoTests: XCTestCase {
 
     /// At the smallest window, for each interface size: every text has its room, and the graphs keep theirs.
     func testNothingIsCutAtTheSmallestWindow() async throws {
+        _ = ThemeStore.shared       // its first use sets the size, also when this row runs alone
         let scale = ThemeRuntime.scale
         defer { ThemeRuntime.scale = scale }
         func width(_ text: String, _ font: NSFont) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }

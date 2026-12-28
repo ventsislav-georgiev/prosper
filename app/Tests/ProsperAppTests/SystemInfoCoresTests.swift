@@ -436,6 +436,7 @@ final class SystemInfoCoresTests: XCTestCase {
 
     /// At the smallest window, each size of the interface, with and without motion.
     func testAllCellsFitAtTheSmallestWindow() async throws {
+        _ = ThemeStore.shared       // its first use sets the size, also when this row runs alone
         let scale = ThemeRuntime.scale
         defer { ThemeRuntime.scale = scale }
         for (size, still) in [(Preferences.uiScaleRange.lowerBound, false), (1, true), (1, false), (Preferences.uiScaleRange.upperBound, true)] {
