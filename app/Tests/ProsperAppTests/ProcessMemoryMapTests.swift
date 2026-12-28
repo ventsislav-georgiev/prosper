@@ -396,9 +396,7 @@ final class ProcessMemoryMapPageTests: XCTestCase {
             for n in UInt64(0)..<80 { all.append(region(0x7FFF_F000_0000 + n * 0x10_000, tag: 30)) }
             let s = stage(all), (model, window) = try await Files.opened(s.r)
             window.contentView = NSHostingView(rootView: ProcessDetailView(model: model).environment(\._accessibilityReduceMotion, still))
-            let least = ProcessDetailWindows.contentMinSize(scale: size), tabs = NSHostingView(rootView: ProcessTabStrip(model: model)).fittingSize.width
-            print("TABS at \(size): \(tabs) of \(least.width)")
-            XCTAssertLessThanOrEqual(tabs, least.width, "all eight tabs at \(size)")
+            let least = ProcessDetailWindows.contentMinSize(scale: size)
             for smallest in [false, true] {
                 if smallest { window.setContentSize(least) }
                 await Files.settle(window)

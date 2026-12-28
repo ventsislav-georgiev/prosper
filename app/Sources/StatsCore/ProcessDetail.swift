@@ -54,7 +54,10 @@ public struct ProcessArguments: Sendable, Equatable {
     /// shortcut: a program that wrote one long title over all its arguments leaves fewer than `count`, and variables follow
     /// as arguments, as in `ps`; the kernel does not say where the arguments end.
     /// nil: this is not such an answer.
-    static func parse(_ bytes: UnsafeRawBufferPointer) -> ProcessArguments? {
+    static func parse(_ bytes: UnsafeRawBufferPointer) -> ProcessArguments? { split(bytes)?.arguments }
+
+    /// #3132: `end`: behind the last argument, where the environment begins. It can be past the last byte.
+    static func split(_ bytes: UnsafeRawBufferPointer) -> (arguments: ProcessArguments, end: Int)? {
         let head = MemoryLayout<Int32>.size
         guard bytes.count > head else { return nil }
         let count = bytes.loadUnaligned(as: Int32.self)
@@ -65,12 +68,12 @@ public struct ProcessArguments: Sendable, Equatable {
         while list.count < count, at < bytes.count {
             guard let end = bytes[at...].firstIndex(of: 0) else {
                 list.append(String(decoding: bytes[at...], as: UTF8.self))
-                return ProcessArguments(list, isCut: true)
+                return (ProcessArguments(list, isCut: true), bytes.count)
             }
             list.append(String(decoding: bytes[at..<end], as: UTF8.self))
             at = end + 1
         }
-        return ProcessArguments(list, isCut: list.count < count)
+        return (ProcessArguments(list, isCut: list.count < count), at)
     }
 }
 
@@ -177,6 +180,10 @@ public struct ProcessDetailSource: Sendable {
     public var libraryFiles = ProcessLibraryFiles()
     /// #3140: every region, read when it is asked for and not again and again.
     public var memory: @Sendable (ProcessIdentity, _ isWanted: () -> Bool) -> ProcessDetailAnswer<MemoryMapReading> = { _, _ in .given(MemoryMapReading()) }
+    /// #3132: read when it is asked for. Passwords are among them.
+    public var environment: @Sendable (ProcessIdentity) -> ProcessDetailAnswer<ProcessEnvironmentReading> = { _ in .given(ProcessEnvironmentReading()) }
+    /// nil: not known what every program of this login gets.
+    public var login: @Sendable () -> [String: String]? = { nil }
     /// nil: it has ended.
     public var facts: @Sendable (ProcessIdentity) -> ProcessDetailFacts?
     public var folder: @Sendable (ProcessIdentity) -> ProcessDetailAnswer<String>
@@ -223,6 +230,8 @@ public struct ProcessDetailSource: Sendable {
             ask(id, record) { MemoryMapReading.read(id.pid, onlyFiles: true, isWanted: isWanted).map { ProcessLibraryReading($0, program: ProcessSource.livePath(id.pid)) } }
         }
         source.memory = { id, isWanted in ask(id, record) { MemoryMapReading.read(id.pid, onlyFiles: false, isWanted: isWanted) } }
+        source.environment = { id in ask(id, record) { liveEnvironment(id.pid) } }
+        source.login = ProcessEnvironmentReading.liveLogin
         source.libraryFiles = .live { calls.bundle(around: $0) }
         return source
     }
@@ -289,7 +298,10 @@ public struct ProcessDetailSource: Sendable {
     }
 
     /// The answer holds the environment too. Its memory is wiped before it is given back.
-    static func liveArguments(_ pid: Int32) -> ProcessArguments? {
+    static func liveArguments(_ pid: Int32) -> ProcessArguments? { liveStart(pid, ProcessArguments.parse) }
+    static func liveEnvironment(_ pid: Int32) -> ProcessEnvironmentReading? { liveStart(pid, ProcessEnvironmentReading.parse(whole:)) }
+
+    private static func liveStart<Value>(_ pid: Int32, _ parse: (UnsafeRawBufferPointer) -> Value?) -> Value? {
         var most: Int32 = 0, size = MemoryLayout<Int32>.size
         guard sysctlbyname("kern.argmax", &most, &size, nil, 0) == 0, most > 0, most <= 1 << 24 else { return nil }
         let room = Int(most), buffer = UnsafeMutableRawPointer.allocate(byteCount: room, alignment: 8)
@@ -300,6 +312,6 @@ public struct ProcessDetailSource: Sendable {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         size = room
         guard sysctl(&mib, UInt32(mib.count), buffer, &size, nil, 0) == 0, size > 0, size <= room else { return nil }
-        return ProcessArguments.parse(UnsafeRawBufferPointer(start: buffer, count: size))
+        return parse(UnsafeRawBufferPointer(start: buffer, count: size))
     }
 }

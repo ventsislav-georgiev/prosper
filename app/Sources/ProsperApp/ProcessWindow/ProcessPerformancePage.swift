@@ -17,6 +17,9 @@ final class ProcessDetailLive: ObservableObject {
     /// #3140: its rows are in `ProcessDetailModel.memory`.
     @Published var memory = ProcessMemoryState.late
     @Published var isReadingMemory = false
+    /// #3132: its rows are in `ProcessDetailModel.environment`.
+    @Published var environment = ProcessEnvironmentState.late
+    @Published var isReadingEnvironment = false
 }
 
 /// The three graphs of the Performance page.

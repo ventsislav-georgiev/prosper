@@ -25,6 +25,8 @@ struct PlainListCell: Equatable, Sendable {
     enum Order: Equatable, Sendable { case unknown, number(Double), text(String) }
     let text: String, order: Order
     var hint: String?, isDim = false, isBold = false
+    /// #3132: when `text` is only its beginning: what the filter looks in and Copy takes.
+    var whole: String?
 
     /// With what it is sorted by; by its text when there is no number.
     init(_ text: String, _ number: Double? = nil, hint: String? = nil, isDim: Bool = false) {
@@ -34,7 +36,9 @@ struct PlainListCell: Equatable, Sendable {
     /// #3135: sorted by another text than the one it shows.
     init(_ text: String, sortedBy key: String, hint: String? = nil) { (self.text, order, self.hint) = (text, .text(key), hint) }
     /// Not known: a dash that says why.
-    init(unknown why: String) { (text, order, hint, isDim) = (ProcessCellContent.dash, .unknown, why, true) }
+    init(unknown why: String) { self.init(ProcessCellContent.dash, unknown: why) }
+    /// #3132: a word in its place; the filter does not find it, and the order does not tell it.
+    init(_ word: String, unknown why: String) { (text, order, hint, isDim) = (word, .unknown, why, true) }
     /// There is none, and an empty place says it.
     init(none why: String) { (text, order, hint, isDim) = ("", .unknown, why, true) }
 }
@@ -64,7 +68,7 @@ struct PlainListRow: Identifiable, Equatable, Sendable {
 
     init(id: String, cells: [PlainListCell], spoken: String, kind: ProcessRowKind? = nil) {
         (self.id, self.cells, self.spoken, self.kind) = (id, cells, spoken, kind)
-        words = RowMatcher.Form.folded.of(cells.lazy.filter { $0.order != .unknown }.map(\.text).joined(separator: "\n"))
+        words = RowMatcher.Form.folded.of(cells.lazy.filter { $0.order != .unknown }.map { $0.whole ?? $0.text }.joined(separator: "\n"))
     }
 }
 
@@ -248,6 +252,8 @@ final class PlainList: ObservableObject {
     var onOption: (() -> Void)?
     /// What the first entry of a row's menu, Return and a double click do with a row that `canOpen`; nil: nothing.
     var opening: (title: String, hint: String, run: (PlainListRow) -> Void)?
+    /// #3132: the entry is not there, instead of grey, for other rows.
+    var isOpeningOnlyWhereItCan = false
     /// What else the menu copies, a line for each chosen row that has it.
     var copying: [(one: String, many: String, text: (PlainListRow) -> String?)] = []
     private let keep: (PlainListLayout) -> Void
@@ -797,7 +803,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
 
     private func selected() -> [PlainListRow] { table.selectedRowIndexes.compactMap { shown.indices.contains($0) ? shown[$0] : nil } }
     private func texts(_ row: PlainListRow, _ columns: [PlainListColumn]) -> String {
-        columns.compactMap { list.places[$0.id] }.map { row.cells.indices.contains($0) ? row.cells[$0].text : "" }.joined(separator: "\t")
+        columns.compactMap { list.places[$0.id] }.map { row.cells.indices.contains($0) ? row.cells[$0].whole ?? row.cells[$0].text : "" }.joined(separator: "\t")
     }
     private func put(_ lines: [String]) {
         guard !lines.isEmpty else { return }
@@ -836,8 +842,9 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         if row >= 0, !table.selectedRowIndexes.contains(row) { table.selectRowIndexes([row], byExtendingSelection: false) }
         let menu = NSMenu(), rows = selected(), columns = list.shownColumns
         menu.autoenablesItems = false
-        if let opening = list.opening {
-            add(opening.title, to: menu, isEnabled: rows.count == 1 && rows.first?.canOpen == true) { rows.first.map(opening.run) }
+        let canOpen = rows.count == 1 && rows.first?.canOpen == true
+        if let opening = list.opening, canOpen || !list.isOpeningOnlyWhereItCan {
+            add(opening.title, to: menu, isEnabled: canOpen) { rows.first.map(opening.run) }
             menu.items.last?.toolTip = opening.hint
         }
         for copying in list.copying {

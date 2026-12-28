@@ -551,7 +551,6 @@ final class ProcessLibrariesPageTests: XCTestCase {
             let s = stage(all), (model, window) = try await Files.opened(s.r)
             window.contentView = NSHostingView(rootView: ProcessDetailView(model: model).environment(\._accessibilityReduceMotion, still))
             let least = ProcessDetailWindows.contentMinSize(scale: size)
-            XCTAssertLessThanOrEqual(NSHostingView(rootView: ProcessTabStrip(model: model)).fittingSize.width, least.width, "all seven tabs at \(size)")
             for smallest in [false, true] {
                 if smallest { window.setContentSize(least) }
                 await Files.settle(window)

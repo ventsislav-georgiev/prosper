@@ -1,0 +1,62 @@
+{
+ "entry": 3132,
+ "filter": "ProcessEnvironmentReadingTests|ProcessEnvironmentLineTests|ProcessEnvironmentPageTests",
+ "mutants": [
+  {
+   "name": "apples-strings-are-shown",
+   "file": "app/Sources/StatsCore/ProcessEnvironment.swift",
+   "old": "if equals != nil, apples.contains(name) { break }",
+   "new": "",
+   "filter": "ProcessEnvironmentReadingTests/testApplesOwnTextsAreNotShown",
+   "expect": "killed"
+  },
+  {
+   "name": "half-a-value-is-shown",
+   "file": "app/Sources/StatsCore/ProcessEnvironment.swift",
+   "old": "else { return ProcessEnvironmentReading(all, isCut: true) }",
+   "new": "else { return ProcessEnvironmentReading(all + [ProcessVariable(\"DB\", String(decoding: bytes[at...], as: UTF8.self))], isCut: true) }",
+   "filter": "ProcessEnvironmentReadingTests/testAnAnswerThatEndsInsideAVariable",
+   "expect": "killed"
+  },
+  {
+   "name": "a-hidden-value-is-found-by-the-filter-and-copied",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessEnvironmentPage.swift",
+   "old": "if let secret { return PlainListCell(\"Hidden\", unknown: secret.hint) }",
+   "new": "if let secret { var cell = PlainListCell(\"Hidden\", hint: secret.hint); cell.whole = variable.value; return cell }",
+   "filter": "ProcessEnvironmentPageTests/testAHiddenValueIsNowhere",
+   "expect": "killed"
+  },
+  {
+   "name": "a-hidden-value-is-spoken",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessEnvironmentPage.swift",
+   "old": "secret != nil ? \"value hidden\"",
+   "new": "secret != nil ? variable.value ?? \"\"",
+   "filter": "ProcessEnvironmentPageTests/testAHiddenValueIsNowhere",
+   "expect": "killed"
+  },
+  {
+   "name": "an-address-with-a-password-is-shown",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessEnvironmentPage.swift",
+   "old": "} else if Self.hasPassword(value) {",
+   "new": "} else if false {",
+   "filter": "ProcessEnvironmentLineTests/testWhatMayBeSecret",
+   "expect": "killed"
+  },
+  {
+   "name": "a-shown-value-stays-after-leaving",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessEnvironmentPage.swift",
+   "old": "        rest()\n        shown = []\n",
+   "new": "        rest()\n",
+   "filter": "ProcessEnvironmentPageTests/testShowValueIsForOneRowAndUntilThePageIsLeft",
+   "expect": "killed"
+  },
+  {
+   "name": "another-program-keeps-the-first-ones-values",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+   "old": "            environmentReader.forget()\n            environmentReader.ask()\n",
+   "new": "",
+   "filter": "ProcessEnvironmentPageTests/testAnotherProgramInItsPlaceRefusedAndEnded",
+   "expect": "killed"
+  }
+ ]
+}

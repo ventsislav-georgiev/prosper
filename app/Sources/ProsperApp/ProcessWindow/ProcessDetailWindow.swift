@@ -7,7 +7,7 @@ import os
 /// #3122: the pages of the window for one process, in the order of their tabs. A new one is a case here and its view in
 /// `ProcessDetailPage`. The raw value is what is stored.
 enum ProcessPage: String, CaseIterable, Sendable {
-    case general, statistics, performance, threads, libraries, memory, files, connections
+    case general, statistics, performance, threads, libraries, memory, environment, files, connections
 
     /// A name that is none of these, or no text at all, is the first page.
     init(stored: Any?) { self = (stored as? String).flatMap(Self.init(rawValue:)) ?? .general }
@@ -20,6 +20,7 @@ enum ProcessPage: String, CaseIterable, Sendable {
         case .threads: "Threads"
         case .libraries: "Libraries"
         case .memory: "Memory"
+        case .environment: "Environment"
         case .files: "Open Files"
         case .connections: "Connections"
         }
@@ -66,7 +67,7 @@ enum ProcessDetailWork {
         queue.qualityOfService = .background
         return queue
     }()
-    enum Call: Hashable { case files, regions, libraryFiles, memory, signatures }
+    enum Call: Hashable { case files, regions, libraryFiles, memory, environment, signatures }
     private struct Asked: Hashable { let program: ProcessIdentity, call: Call }
     private static let asked = OSAllocatedUnfairLock<Set<Asked>>(initialState: [])
 
@@ -116,6 +117,9 @@ final class ProcessDetailModel: ObservableObject {
     /// #3140: the list of the Memory page, and what reads it.
     let memory: PlainList
     let memoryReader: ProcessMemoryReader
+    /// #3132: the list of the Environment page, and what reads it.
+    let environment: PlainList
+    let environmentReader: ProcessEnvironmentReader
     private var isRevealing = false
     private let coloursOff: () -> Set<ProcessRowKind>
     private let history: ProcessHistory, keepLayout: (ProcessStatisticsLayout) -> Void
@@ -136,6 +140,7 @@ final class ProcessDetailModel: ObservableObject {
             if isCovered { list?.rest() }
             if isCovered { libraryReader.rest() }
             if isCovered { memoryReader.rest() }
+            if isCovered { environmentReader.rest() }
             if isCovered { rest() } else { refreshNow() }
         }
     }
@@ -181,6 +186,10 @@ final class ProcessDetailModel: ObservableObject {
         memory = PlainList(name: fifth, columns: ProcessMemoryColumn.all, usual: ProcessMemoryColumn.usual, options: ProcessMemoryOption.all, layout: list(fifth),
                            keep: { keepList(fifth, $0) }, highlighting: highlighting)
         memoryReader = ProcessMemoryReader(id: row.id, read: source.memory, list: memory, live: live)
+        let sixth = ProcessPage.environment.rawValue, login = source.login()
+        environment = PlainList(name: sixth, columns: ProcessEnvironmentColumn.all(hasGroups: login != nil), usual: ProcessEnvironmentColumn.usual,
+                                options: ProcessEnvironmentOption.all(hasGroups: login != nil), layout: list(sixth), keep: { keepList(sixth, $0) }, highlighting: highlighting)
+        environmentReader = ProcessEnvironmentReader(id: row.id, read: source.environment, login: login, list: environment, live: live)
         actions = ProcessActions(signals: signals, pause: ending)
         (self.source, fetchIcon, self.interval, self.isFed, self.now) = (source, icon, interval, isFed, now)
         (self.keepPage, self.pause) = (keepPage, pause)
@@ -195,6 +204,8 @@ final class ProcessDetailModel: ObservableObject {
         memory.opening = libraries.opening
         memoryReader.isOnPage = { [weak self] in self.map { !$0.isStopped && !$0.isCovered && $0.page == .memory } ?? false }
         memoryReader.isLive = { [weak self] in self?.isLive ?? false }
+        environmentReader.isOnPage = { [weak self] in self.map { !$0.isStopped && !$0.isCovered && $0.page == .environment } ?? false }
+        environmentReader.isLive = { [weak self] in self?.isLive ?? false }
         actions.onWaited = { [weak self] in self?.refreshNow() }
         actions.announce = { text in
             NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
@@ -227,6 +238,7 @@ final class ProcessDetailModel: ObservableObject {
         for list in [threads, files, connections, libraries, memory] { list.rest() }
         libraryReader.rest()
         memoryReader.rest()
+        environmentReader.forget()
         arguments = .hidden
         onTitle = nil
         actions.stop()
@@ -245,6 +257,7 @@ final class ProcessDetailModel: ObservableObject {
     func refreshNow() {
         libraryReader.isDue = true
         memoryReader.want()
+        environmentReader.want()
         run(isAsked: true)
     }
 
@@ -321,7 +334,7 @@ final class ProcessDetailModel: ObservableObject {
     /// Only for the page on screen.
     private func refreshNumbers() {
         switch page {
-        case .general, .threads, .libraries, .memory, .files, .connections: break
+        case .general, .threads, .libraries, .memory, .environment, .files, .connections: break
         case .statistics:
             let lines = statistics.lines(history.newest(id))
             if lines != live.lines { live.lines = lines }
@@ -342,6 +355,8 @@ final class ProcessDetailModel: ObservableObject {
         actions.take(reading, [])
         if isOther {
             arguments = .hidden         // the ones shown were the other program's
+            environmentReader.forget()
+            environmentReader.ask()
             askOnce()
             onTitle?(title)
         }
@@ -359,8 +374,10 @@ final class ProcessDetailModel: ObservableObject {
         if live.connections == .late { live.connections = .not(ProcessGeneralContent.text(.ended)) }
         if live.libraries == .late { live.libraries = .not(ProcessGeneralContent.text(.ended)) }
         if live.memory == .late { live.memory = .not(ProcessGeneralContent.text(.ended)) }
+        if live.environment == .late { live.environment = .not(ProcessGeneralContent.text(.ended)) }
         libraryReader.rest()
         memoryReader.rest()
+        environmentReader.rest()
         draw()
         onTitle?(title)
         actions.announce("\(state.row.shownName) ended")
@@ -378,9 +395,13 @@ final class ProcessDetailModel: ObservableObject {
         list?.rest()
         libraryReader.rest()
         memoryReader.rest()
+        environmentReader.leave()
         page = new
         keepPage(new)
-        if ended != nil { refreshNumbers() }        // the last values
+        if ended != nil {                           // the last values
+            refreshNumbers()
+            environmentReader.showLast()
+        }
         refreshPage()
     }
 
@@ -395,6 +416,7 @@ final class ProcessDetailModel: ObservableObject {
         case .threads: askThreads()
         case .libraries: libraryReader.ask()
         case .memory: memoryReader.ask()
+        case .environment: environmentReader.ask()
         case .files: askFiles()
         case .connections: askConnections()
         }
@@ -503,6 +525,7 @@ final class ProcessDetailModel: ObservableObject {
         case .threads: threads
         case .libraries: libraries
         case .memory: memory
+        case .environment: environment
         case .files: files
         case .connections: connections
         }
@@ -825,6 +848,7 @@ struct ProcessDetailPage: View {
         case .threads: ProcessThreadsPage(live: model.live, list: model.threads)
         case .libraries: ProcessLibrariesPage(live: model.live, list: model.libraries)
         case .memory: ProcessMemoryPage(live: model.live, list: model.memory, isOver: model.ended != nil) { [weak model] in model?.memoryReader.refresh() }
+        case .environment: ProcessEnvironmentPage(live: model.live, list: model.environment, isOver: model.ended != nil) { [weak model] in model?.environmentReader.refresh() }
         case .files: ProcessFilesPage(live: model.live, list: model.files)
         case .connections: ProcessConnectionsPage(live: model.live, list: model.connections)
         }
@@ -832,33 +856,92 @@ struct ProcessDetailPage: View {
 }
 
 struct ProcessTabStrip: View {
-    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var model: ProcessDetailModel
 
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(ProcessPage.allCases, id: \.self) { page in
-                let isOn = page == model.page
-                Button { model.turn(to: page) } label: {
-                    Text(page.title).font(Neon.font(12, weight: isOn ? .semibold : .regular))
-                        .foregroundStyle(isOn ? Neon.textPrimary : Neon.textSecondary)
-                        .padding(.horizontal, sz(12)).frame(height: sz(24))
-                        .background(isOn ? Neon.card : .clear)
-                        .overlay(alignment: .top) {
-                            Rectangle().fill(ThemeRuntime.increaseContrast ? Neon.stroke : Neon.blue).frame(height: isOn ? sz(2) : 0)
-                        }
-                        .overlay(alignment: .trailing) { Rectangle().fill(Neon.stroke).frame(width: 1) }
-                        .contentShape(Rectangle())
+        ProcessTabs(titles: ProcessPage.allCases.map(\.title), chosen: ProcessPage.allCases.firstIndex(of: model.page) ?? 0) { model.turn(to: ProcessPage.allCases[$0]) }
+    }
+}
+
+/// #3132: the tabs have less space inside when the window is narrow. Where they do not fit even so, no word is cut: they
+/// scroll, the open one is always in view, and an arrow at each side turns to the tab beside it.
+struct ProcessTabs: View {
+    /// At each side of a word, the usual one first.
+    static let spaces: [CGFloat] = [12, 10, 8, 6]
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    let titles: [String], chosen: Int
+    let turn: (Int) -> Void
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            ForEach(Self.spaces, id: \.self) { space in
+                HStack(spacing: 0) {
+                    tabs(space)
+                    Spacer(minLength: 0)
                 }
-                .buttonStyle(.plain)
-                .help("\(page.title) (next tab: \u{2303}\u{21E5})")
-                .accessibilityAddTraits(isOn ? .isSelected : [])
             }
-            Spacer(minLength: 0)
+            scroller
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .bottom) { Rectangle().fill(Neon.stroke).frame(height: 1) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Pages")
+    }
+
+    func tabs(_ space: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            ForEach(titles.indices, id: \.self) { place in
+                let isOn = place == chosen
+                Button { turn(place) } label: {
+                    // As wide as when it is open, so that no tab moves and the space stays the same.
+                    ZStack {
+                        Text(titles[place]).font(Neon.font(12, weight: .semibold)).hidden()
+                        Text(titles[place]).font(Neon.font(12, weight: isOn ? .semibold : .regular))
+                            .foregroundStyle(isOn ? Neon.textPrimary : Neon.textSecondary)
+                    }
+                    .lineLimit(1).fixedSize()
+                    .padding(.horizontal, sz(space)).frame(height: sz(24))
+                    .background(isOn ? Neon.card : .clear)
+                    .overlay(alignment: .top) {
+                        Rectangle().fill(ThemeRuntime.increaseContrast ? Neon.stroke : Neon.blue).frame(height: isOn ? sz(2) : 0)
+                    }
+                    .overlay(alignment: .trailing) { Rectangle().fill(Neon.stroke).frame(width: 1) }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("\(titles[place]) (next tab: \u{2303}\u{21E5})")
+                .accessibilityAddTraits(isOn ? .isSelected : [])
+                .id(place)
+            }
+        }
+    }
+
+    private var scroller: some View {
+        HStack(spacing: 0) {
+            arrow("chevron.left", "Previous tab (\u{2303}\u{21E7}\u{21E5})", -1)
+            ScrollViewReader { reader in
+                ScrollView(.horizontal) { tabs(Self.spaces[1]) }
+                    .scrollIndicators(.never)
+                    .onAppear { reader.scrollTo(chosen) }
+                    .onChange(of: chosen) { _, now in reader.scrollTo(now) }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in reader.scrollTo(chosen) }
+            }
+            .frame(height: sz(24))
+            arrow("chevron.right", "Next tab (\u{2303}\u{21E5})", 1)
+        }
+    }
+
+    private func arrow(_ symbol: String, _ hint: String, _ step: Int) -> some View {
+        Button { if titles.indices.contains(chosen + step) { turn(chosen + step) } } label: {
+            Image(systemName: symbol).font(Neon.font(10, weight: .semibold)).foregroundStyle(Neon.textSecondary)
+                .frame(width: sz(18), height: sz(24))
+                .overlay(alignment: step < 0 ? .trailing : .leading) { Rectangle().fill(Neon.stroke).frame(width: 1) }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!titles.indices.contains(chosen + step))
+        .help(hint)
+        .accessibilityLabel(step < 0 ? "Previous tab" : "Next tab")
     }
 }
 
