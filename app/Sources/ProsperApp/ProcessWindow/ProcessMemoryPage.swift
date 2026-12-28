@@ -15,7 +15,7 @@ enum ProcessMemoryColumn: String, CaseIterable, Sendable {
         case .type: PlainListColumn(id: rawValue, title: "Type", hint: "What kind of memory it is, in Apple's words. The part of macOS that asked for it gives it its name.", width: 108)
         case .size: PlainListColumn(id: rawValue, title: "Size", hint: "How many addresses it takes. Not all of them need to have memory.", width: 74, isRight: true)
         case .protection: PlainListColumn(id: rawValue, title: "Protection", hint: "What the program may do with it: read (r), write (w), run code from it (x).", width: 84)
-        case .use: PlainListColumn(id: rawValue, title: "Use", hint: "The file it comes from, or what else is known of it.", width: 74, isWide: true, isCutInMiddle: true)
+        case .use: PlainListColumn(id: rawValue, title: "Use", hint: "The file it comes from, or what else is known of it.", width: 70, isWide: true, isCutInMiddle: true)
         case .resident: PlainListColumn(id: rawValue, title: "Resident", hint: "How much of it is in memory now.", width: 76, isRight: true)
         case .own: PlainListColumn(id: rawValue, title: "Private", hint: "In memory, and no other program uses it.", width: 74, isRight: true)
         case .shared: PlainListColumn(id: rawValue, title: "Shared", hint: "In memory, and other programs use it too, or can.", width: 74, isRight: true)
