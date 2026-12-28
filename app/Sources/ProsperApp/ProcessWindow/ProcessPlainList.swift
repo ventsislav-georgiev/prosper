@@ -47,7 +47,11 @@ struct PlainListCell: Equatable, Sendable {
 struct PlainListRow: Identifiable, Equatable, Sendable {
     let id: String
     /// One for each column of the page, shown or not.
-    let cells: [PlainListCell]
+    private let made: PlainListCells
+    var cells: [PlainListCell] { made.all }
+    /// nil: the page has no such column.
+    func cell(_ place: Int) -> PlainListCell? { made.cell(place) }
+    var makesCells: Bool { made.make != nil }
     /// What VoiceOver says for the row.
     let spoken: String
     var kind: ProcessRowKind?
@@ -73,9 +77,29 @@ struct PlainListRow: Identifiable, Equatable, Sendable {
 
     /// `words`: what the filter looks in, when that is not the texts of the cells.
     init(id: String, cells: [PlainListCell], spoken: String, kind: ProcessRowKind? = nil, words: String? = nil) {
-        (self.id, self.cells, self.spoken, self.kind) = (id, cells, spoken, kind)
+        (self.id, self.made, self.spoken, self.kind) = (id, PlainListCells(cells: cells), spoken, kind)
         self.words = RowMatcher.Form.folded.of(words ?? cells.lazy.filter { $0.order != .unknown }.map { $0.whole ?? $0.text }.joined(separator: "\n"))
     }
+    /// #3160: `make` gives the cell at a place each time one is asked for: for a page with very many rows.
+    init(id: String, count: Int, spoken: String, kind: ProcessRowKind?, make: @escaping @Sendable (Int) -> PlainListCell) {
+        self.init(id: id, cells: (0..<count).map(make), spoken: spoken, kind: kind, made: PlainListCells(count: count, make: make))
+    }
+    private init(id: String, cells: [PlainListCell], spoken: String, kind: ProcessRowKind?, made: PlainListCells) {
+        let words = PlainListRow(id: id, cells: cells, spoken: spoken).words
+        (self.id, self.made, self.spoken, self.kind, self.words) = (id, made, spoken, kind, words)
+    }
+}
+
+/// #3160: the cells of a row, kept or made when asked for. Kept, the eleven of a memory region take 1 KB.
+struct PlainListCells: Equatable, Sendable {
+    var cells: [PlainListCell] = [], count = 0
+    var make: (@Sendable (Int) -> PlainListCell)?
+    var all: [PlainListCell] { make.map { (0..<count).map($0) } ?? cells }
+    func cell(_ place: Int) -> PlainListCell? {
+        guard let make else { return cells.indices.contains(place) ? cells[place] : nil }
+        return (0..<count).contains(place) ? make(place) : nil
+    }
+    static func == (one: Self, other: Self) -> Bool { one.all == other.all }
 }
 
 /// #3131: a choice of a page in the menu over its list: it hides the rows that name it, or the page does something with it.
@@ -219,7 +243,7 @@ struct PlainListPast: Sendable {
     /// What is not known is last both ways; equal ones stay as they were.
     private static func ordered(_ rows: [PlainListRow], by sort: Sort, _ places: [String: Int]) -> [PlainListRow] {
         guard let place = places[sort.column] else { return rows }
-        let keys = rows.map { $0.cells.indices.contains(place) ? $0.cells[place].order : .unknown }
+        let keys = rows.map { $0.cell(place)?.order ?? .unknown }
         return keys.indices.sorted { a, b in
             switch (keys[a], keys[b]) {
             case (.unknown, .unknown): return a < b
@@ -256,6 +280,8 @@ final class PlainList: ObservableObject {
     let options: [PlainListOption]
     var hiddenWords = "without a name"
     var onOption: (() -> Void)?
+    /// #3160: other columns are shown, or in another order.
+    var onColumns: (() -> Void)?
     /// What the first entry of a row's menu, Return and a double click do with a row that `canOpen`; nil: nothing.
     var opening: (title: String, hint: String, run: (PlainListRow) -> Void)?
     /// #3132: the entry is not there, instead of grey, for other rows.
@@ -492,8 +518,10 @@ final class PlainList: ObservableObject {
         var new = layout
         edit(&new)
         guard new != layout else { return }
+        let isOther = new.shown != layout.shown
         layout = new
         keep(new)
+        if isOther { onColumns?() }
     }
 }
 
@@ -750,9 +778,9 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     private func put(_ row: PlainListRow, _ column: String, in cell: PlainListCellView?) {
-        guard let cell, let place = list.places[column], row.cells.indices.contains(place) else { return }
+        guard let cell, let place = list.places[column], let content = row.cell(place) else { return }
         let icon = list.main.flatMap { $0.iconColumn == column ? $0.icons.image(for: row.program) : nil }
-        if cell.show(row.cells[place], look, row.shownKind, icon: icon) { changedCells += 1 }
+        if cell.show(content, look, row.shownKind, icon: icon) { changedCells += 1 }
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { shown.count }
@@ -873,7 +901,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
 
     private func selected() -> [PlainListRow] { table.selectedRowIndexes.compactMap { shown.indices.contains($0) ? shown[$0] : nil } }
     private func texts(_ row: PlainListRow, _ columns: [PlainListColumn]) -> String {
-        columns.compactMap { list.places[$0.id] }.map { row.cells.indices.contains($0) ? row.cells[$0].whole ?? row.cells[$0].text : "" }.joined(separator: "\t")
+        columns.compactMap { list.places[$0.id] }.map(row.cell).map { $0?.whole ?? $0?.text ?? "" }.joined(separator: "\t")
     }
     /// #3145: a secret has the mark that clipboard histories pass over, Prosper's own too. Text and mark come in one step: a
     /// history that looks in between would take the text.

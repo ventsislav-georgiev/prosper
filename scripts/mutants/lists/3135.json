@@ -35,10 +35,10 @@
    "expect": "killed"
   },
   {
-   "name": "no-name-is-asked-again",
+   "name": "the-file-is-read-for-each-name",
    "file": "app/Sources/StatsCore/ProcessServices.swift",
-   "old": "kept.updateValue(name, forKey: one)",
-   "new": "if name != nil { kept.updateValue(name, forKey: one) }",
+   "old": "names = all\n",
+   "new": "_ = all\n",
    "filter": "ProcessConnectionReadingTests/testServices",
    "expect": "killed"
   },

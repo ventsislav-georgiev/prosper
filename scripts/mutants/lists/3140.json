@@ -21,8 +21,8 @@
   {
    "name": "a-guard-page-is-reserved",
    "file": "app/Sources/StatsCore/MemoryRegionKind.swift",
-   "old": "(tag == 30 || isOfMalloc) && mostProtection & 7 != 0 ? .guardPage : .reserved",
-   "new": "false ? .guardPage : .reserved",
+   "old": "tag == 31 || tag == 30 || isOfMalloc ? .guardPage : .reserved",
+   "new": "tag == 31 ? .guardPage : .reserved",
    "filter": "MemoryMapRegionTests/testKindsAndUses",
    "expect": "killed"
   },

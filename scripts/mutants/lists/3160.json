@@ -1,0 +1,70 @@
+{
+  "entry": 3160,
+  "filter": "ProcessReaderFaultsTests|ProcessCallLineTests",
+  "mutants": [
+    {
+      "name": "after-an-action-all-is-read",
+      "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+      "old": "actions.onWaited = { [weak self] in self?.run(isAsked: true) }",
+      "new": "actions.onWaited = { [weak self] in self?.refreshNow() }",
+      "filter": "ProcessReaderFaultsTests/testAfterAnActionTheMapStaysUntilItsOwnRefresh",
+      "expect": "killed"
+    },
+    {
+      "name": "the-line-has-no-bound",
+      "file": "app/Sources/ProsperApp/ProcessWindow/ProcessCallLine.swift",
+      "old": "while out < most, let at",
+      "new": "while let at",
+      "filter": "ProcessCallLineTests/testNoMoreThanTheBoundAreOutAndOneThatComesBackFreesItsPlace",
+      "expect": "killed"
+    },
+    {
+      "name": "a-closed-window-keeps-its-place",
+      "file": "app/Sources/ProsperApp/ProcessWindow/ProcessLibrariesPage.swift",
+      "old": "        ProcessDetailWork.line.sweep()\n",
+      "new": "",
+      "filter": "ProcessReaderFaultsTests/testAWindowWhoseTurnHasNotComeSaysSoAndLeavesTheLineWhenClosed",
+      "expect": "killed"
+    },
+    {
+      "name": "names-are-asked-for-hidden-columns",
+      "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+      "old": "services = hasServices ? source.services : nil",
+      "new": "services = Optional(source.services)",
+      "filter": "ProcessReaderFaultsTests/testNoPortIsNamedWhileNoColumnShowsIt",
+      "expect": "killed"
+    },
+    {
+      "name": "a-long-time-is-the-rate-of-now",
+      "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+      "old": "longest: longest, hasRates: hasRates)",
+      "new": "longest: longest)",
+      "filter": "ProcessPagesTests/testAfterTheMainWindowReadTheFirstRateOfItsOwnIsAGap",
+      "expect": "killed"
+    },
+    {
+      "name": "nothing-behind-it-is-not-reserved",
+      "file": "app/Sources/StatsCore/MemoryRegionKind.swift",
+      "old": "if share == .empty, resident == 0, swapped == 0 { return .reserved }",
+      "new": "",
+      "filter": "MemoryMapRegionTests/testKindsAndUses",
+      "expect": "killed"
+    },
+    {
+      "name": "no-groups-for-the-toolbar",
+      "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+      "old": "isLed ? .coalitions : []",
+      "new": "[]",
+      "filter": "ProcessToolGraphsTests/testTheGroupsAreReadWhileAGraphNamesWhoLed",
+      "expect": "killed"
+    },
+    {
+      "name": "the-map-keeps-its-cells",
+      "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift",
+      "old": "made: PlainListCells(count: count, make: make))",
+      "new": "made: PlainListCells(cells: (0..<count).map(make)))",
+      "filter": "ProcessReaderFaultsTests/testARowOfTheMapMakesItsCellsWhenTheyAreAskedFor",
+      "expect": "killed"
+    }
+  ]
+}

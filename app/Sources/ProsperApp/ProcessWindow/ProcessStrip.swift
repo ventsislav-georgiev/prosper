@@ -36,6 +36,7 @@ struct ProcessStrip: NSViewRepresentable {
             view.system = { [weak model] in model?.frame.system() }
             view.menuOf = { [weak model] in model.map { ProcessMenu.menu(ProcessMenu.graphs, in: $0) } }
             view.hover = model.frame.hover
+            view.onGraphs = { [weak model] in model?.graphsChanged($0) }
             model.frame.onSample = { [weak view] in view?.renewGraphs() }
         }
         view.onTab = { [weak model] back in
@@ -118,6 +119,9 @@ final class ProcessStripView: NSView {
     // #3133: the small graphs, at the right end; only as many as have room.
     private(set) var graphs: [ProcessToolGraphView] = []
     var system: () -> SystemReading? = { nil }
+    /// #3160: others are on screen now, by name.
+    var onGraphs: (Set<String>) -> Void = { _ in }
+    private var shownGraphs: Set<String> = []
     var menuOf: () -> NSMenu? = { nil }
     weak var hover: ProcessHover?
 
@@ -214,6 +218,11 @@ final class ProcessStripView: NSView {
             if graph.isHidden != (n >= count) { graph.isHidden = n >= count }
         }
         if isNew { renewGraphs() }
+        let shown = Set(graphs.prefix(count).map(\.item.title))
+        if shown != shownGraphs {
+            shownGraphs = shown
+            onGraphs(shown)
+        }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? { isQuiet || isAsking() ? nil : menuOf() ?? super.menu(for: event) }

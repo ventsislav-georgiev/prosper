@@ -5,8 +5,8 @@
   {
    "name": "a-covered-window-reads-the-numbers",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
-   "old": "isCovered || !frame.settings.showsStatusBar ? [] :",
-   "new": "!frame.settings.showsStatusBar ? [] :",
+   "old": "guard !isCovered else { return [] }\n        let settings",
+   "new": "let settings",
    "filter": "ProcessFrameTests/testPausedCoveredOrHiddenTheNumbersAreNotRead",
    "expect": "killed"
   },

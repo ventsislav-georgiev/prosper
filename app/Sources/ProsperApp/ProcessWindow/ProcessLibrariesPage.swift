@@ -51,7 +51,8 @@ struct ProcessLibraryLine {
     let library: ProcessLibrary, facts: ProcessLibraryStore.Facts
     private var file: MemoryRegion.File { library.file }
     private var slice: MachOFile.Slice? { facts.contents?.code?.slice(at: library.offset) ?? facts.contents?.code?.slices.first }
-    private var isRead: Bool { facts.place == .there && facts.contents?.isUnread == false }
+    private var isLookedAt: Bool { facts.place == .there || facts.place == .personal }
+    private var isRead: Bool { isLookedAt && facts.contents?.isUnread == false }
 
     /// nil: not known (yet).
     var kind: Kind? {
@@ -66,7 +67,7 @@ struct ProcessLibraryLine {
         }
     }
 
-    var isLate: Bool { facts.place == nil || facts.place == .there && facts.contents == nil }
+    var isLate: Bool { facts.place == nil || isLookedAt && facts.contents == nil }
 
     var name: String { ProcessText.shown((file.path as NSString).lastPathComponent) }
 
@@ -79,7 +80,7 @@ struct ProcessLibraryLine {
         case .guarded: return "macOS guards this file's folder."
         case .remote: return "It is on a network, which is not asked."
         case .noPath: return "macOS does not tell its path."
-        case .there: break
+        case .there, .personal: break
         }
         guard let contents = facts.contents else { return Self.notYet }
         return contents.isUnread ? "macOS refuses to open the file." : nil
@@ -143,9 +144,10 @@ struct ProcessLibraryLine {
                 guard let slice, let code = facts.contents?.code else { return PlainListCell(none: "Only programs and libraries are for a processor.") }
                 return PlainListCell(slice.architecture, hint: code.slices.count > 1 ? "The file has \(code.slices.map(\.architecture).joined(separator: ", "))." : nil)
             }
-        case .modified:
+        case .modified, .fileSize:
+            if ProcessLibraryFiles.isPersonal(library) { return PlainListCell(none: "Prosper does not tell this of data in a person's folder.") }
+            if column == .fileSize { return PlainListCell(Self.bytes(UInt64(clamping: file.size)), Double(file.size), hint: "\(file.size.formatted()) bytes") }
             return PlainListCell(Date(timeIntervalSince1970: file.modified).formatted(date: .abbreviated, time: .shortened), file.modified)
-        case .fileSize: return PlainListCell(Self.bytes(UInt64(clamping: file.size)), Double(file.size), hint: "\(file.size.formatted()) bytes")
         }
     }
 
@@ -234,7 +236,11 @@ struct ProcessLibraryRows: Equatable, Sendable {
 final class ProcessWanted: Sendable {
     private let on = OSAllocatedUnfairLock(initialState: true)
     var isOn: Bool { on.withLock { $0 } }
-    func stop() { on.withLock { $0 = false } }
+    /// #3160: and what still waits for its turn gives it up.
+    func stop() {
+        on.withLock { $0 = false }
+        ProcessDetailWork.line.sweep()
+    }
 }
 
 /// Reads for the Libraries page in three steps, each beside the main thread and each shown when it is there: the regions, what
@@ -285,7 +291,7 @@ final class ProcessLibraryReader {
         (isDue, passed, isAsking) = (false, 0, true)
         let id = id, read = source.libraries, visit = visit
         Task { [weak self] in
-            let found = await ProcessDetailWork.openFiles(of: id, for: .regions) { read(id) { visit.isOn } }
+            let found = await ProcessDetailWork.openFiles(of: id, for: .regions, visit) { read(id) { visit.isOn } }
             guard let self else { return }
             isAsking = false
             // Left meanwhile, and perhaps back already: then at once.
@@ -309,7 +315,7 @@ final class ProcessLibraryReader {
         isLooking = true
         let id = id, files = source.libraryFiles, store = store, visit = visit
         Task { [weak self] in
-            _ = await ProcessDetailWork.openFiles(of: id, for: .libraryFiles) { store.look(all, files) { visit.isOn } }
+            _ = await ProcessDetailWork.openFiles(of: id, for: .libraryFiles, visit) { store.look(all, files) { visit.isOn } }
             guard let self else { return }
             isLooking = false
             if isCurrent(visit) { show() }
@@ -333,7 +339,7 @@ final class ProcessLibraryReader {
             for one in all {
                 // No reader is held while a disk is waited for. nil: an earlier one has not come back.
                 guard self?.goesOn(visit, &shown) == true,
-                      await ProcessDetailWork.openFiles(of: id, for: .signatures, { store.check(one, read) }) != nil else { break }
+                      await ProcessDetailWork.openFiles(of: id, for: .signatures, visit, { store.check(one, read) }) != nil else { break }
             }
             guard let self else { return }
             isChecking = false

@@ -160,6 +160,8 @@ public enum ProcessLibraryPlace: Sendable, Equatable {
     case gone, replaced
     /// macOS could ask the person; a network may not answer.
     case guarded, remote
+    /// #3160: data in a person's folder: not asked whether it is still there.
+    case personal
     case noPath
 }
 
@@ -199,7 +201,8 @@ public struct ProcessLibraryFiles: Sendable {
 
     /// Data in a person's folder: the photos, contacts and calendars that a program has mapped are here, and macOS asks before
     /// another program opens them. Code is always mapped to run.
-    static func isPersonal(_ one: ProcessLibrary) -> Bool { !one.canRun && one.file.path.hasPrefix("/Users/") }
+    /// #3160: nor are they looked at where they lie.
+    public static func isPersonal(_ one: ProcessLibrary) -> Bool { !one.canRun && one.file.path.hasPrefix("/Users/") }
 
     /// MNT_NOWAIT: what the kernel remembers. No disk is asked.
     @Sendable static func liveRemoteDisks() -> Set<UInt32> { Set(disks().filter { !$0.isLocal }.map(\.id)) }
@@ -276,13 +279,16 @@ public final class ProcessLibraryStore: @unchecked Sendable {       // everythin
         let remote = files.remoteDisks()
         for one in all {
             guard isWanted() else { return }
-            let place = files.place(one.file, remote), key = Key(one)
+            let isPersonal = ProcessLibraryFiles.isPersonal(one), key = Key(one)
+            // `place` asks nothing of a file without a path, on a network or in a guarded folder, and says which it is.
+            let isLeft = isPersonal && one.file.isPath && !remote.contains(one.file.disk) && !ProcessBundle.isGuarded(one.file.path)
+            let place = isLeft ? .personal : files.place(one.file, remote)
             let isKnown = lock.withLock {
                 places[one.id] = place
                 return contents[key] != nil
             }
-            guard place == .there, !isKnown else { continue }
-            let new = ProcessLibraryFiles.isPersonal(one) ? files.unopened(one.file) : files.contents(one.file)
+            guard place == .there || place == .personal, !isKnown else { continue }
+            let new = isPersonal ? files.unopened(one.file) : files.contents(one.file)
             lock.withLock {
                 if contents.count >= most { contents = [:] }
                 contents[key] = new

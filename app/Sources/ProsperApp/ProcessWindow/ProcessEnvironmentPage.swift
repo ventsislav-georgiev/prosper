@@ -285,7 +285,7 @@ final class ProcessEnvironmentReader {
         live.isReadingEnvironment = true
         let id = id, read = read, visit = visit
         Task { [weak self] in
-            let found = await ProcessDetailWork.openFiles(of: id, for: .environment) { read(id) }
+            let found = await ProcessDetailWork.openFiles(of: id, for: .environment, visit) { read(id) }
             guard let self else { return }
             isAsking = false
             defer { if !isShowing, !isAsking { live.isReadingEnvironment = false } }

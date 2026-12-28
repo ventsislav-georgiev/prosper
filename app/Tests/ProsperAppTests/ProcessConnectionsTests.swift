@@ -4,6 +4,7 @@ import ProsperClipboard
 import ProsperEngineKernel
 import SwiftUI
 import XCTest
+import os
 @testable import ProsperApp
 @testable import StatsCore
 
@@ -21,7 +22,7 @@ private func listener(_ number: Int32, _ port: UInt16, host: String = "0.0.0.0")
 private func udp(_ number: Int32, _ port: UInt16, host: String = "0.0.0.0", isAny: Bool = true) -> ProcessOpenFile {
     ProcessOpenFile(number, .socket, socket: ProcessSocket(family: host.contains(":") ? .ipv6 : .ipv4, kind: .udp, local: Address(host: host, port: port, isAny: isAny)), object: UInt64(number))
 }
-private let noNames = ProcessServices { _, _ in nil }
+private let noNames = ProcessServices { nil }
 private let noon = Date(timeIntervalSince1970: 1_800_000_000)
 
 /// #3135: what a socket's numbers become.
@@ -130,29 +131,22 @@ final class ProcessConnectionReadingTests: XCTestCase {
     }
 
     func testServices() {
-        final class Asked: @unchecked Sendable {
-            let lock = NSLock()
-            var all: [String] = [], inside = 0, most = 0
-        }
-        let asked = Asked()
-        let services = ProcessServices(most: 3) { port, isUDP in
-            asked.lock.withLock { asked.all.append("\(port) \(isUDP)"); asked.inside += 1; asked.most = max(asked.most, asked.inside) }
+        let reads = OSAllocatedUnfairLock(initialState: 0)
+        let services = ProcessServices {
+            reads.withLock { $0 += 1 }
             usleep(200)
-            asked.lock.withLock { asked.inside -= 1 }
-            return [443: "https", 53: isUDP ? "domain" : "other"][port]
+            return Data("https 443/tcp\ndomain 53/udp\nother 53/tcp\nlate 50000/tcp\n".utf8)
         }
         let rows = made([tcp(1), tcp(2, 9_999), udp(3, 53), listener(4, 53)], services).rows
         XCTAssertEqual(rows.map { cell($0, .remoteService)?.text }, ["https", "https", "", ""])
         XCTAssertEqual(rows.map { cell($0, .localService)?.text }, ["", "", "domain", "other"])
         XCTAssertEqual(cell(rows.dropFirst().first, .localService)?.hint, "This Mac's list has no name for port 9999.")
-        XCTAssertEqual(asked.lock.withLock { asked.all }, ["443 false", "9999 false", "53 true", "53 false"], "each once, also one without a name; none that macOS gives to anybody")
-        XCTAssertEqual(services.count, 1, "no more than three are kept: at the fourth it begins anew")
-        XCTAssertTrue(services.name(0, isUDP: false) == nil && services.name(443, isUDP: false) == "https")
+        XCTAssertTrue(services.name(0, isUDP: false) == nil && services.name(50_000, isUDP: false) == nil && services.name(443, isUDP: true) == nil)
         DispatchQueue.concurrentPerform(iterations: 64) { n in
             let name = services.name([443, 53, 7_000, 8_000][n % 4], isUDP: false)
             if name != ["https", "other", nil, nil][n % 4] { XCTFail("\(n): \(name ?? "none")") }
         }
-        XCTAssertEqual(asked.lock.withLock { asked.most }, 1, "one question at a time")
+        XCTAssertEqual(reads.withLock { $0 }, 1, "the file is read once")
         // The Mac's own file, and nothing else.
         XCTAssertEqual([ProcessServices.live.name(443, isUDP: false), ProcessServices.live.name(53, isUDP: true)], ["https", "domain"])
     }

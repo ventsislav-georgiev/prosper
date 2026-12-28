@@ -224,6 +224,36 @@ final class ProcessToolGraphsTests: XCTestCase {
         }
     }
 
+    /// #3160: without the groups only the person's own programs could lead.
+    func testTheGroupsAreReadWhileAGraphNamesWhoLed() async throws {
+        let r = await rig(1_200), model = try XCTUnwrap(r.model)
+        model.frame.change { $0.fields = [] }
+        model.show([.name, .memory])            // the usual columns need the groups themselves
+        func next() async -> ProcessReads? {
+            let before = r.feed.waits.count
+            r.feed.go()
+            await eventually("the next reading") { r.feed.waits.count > before }
+            await r.settle()
+            return r.feed.asked.last
+        }
+        var reads = await next()
+        XCTAssertEqual(reads?.contains(.coalitions), true)
+        model.frame.change { $0.graphsOff = ["CPU", "Disk"] }
+        await r.settle()
+        XCTAssertEqual(r.names, ["Memory"])
+        reads = await next()
+        XCTAssertEqual(reads?.contains(.coalitions), false, "Memory names nobody")
+        let before = r.feed.reads
+        model.frame.change { $0.graphsOff = ["CPU"] }
+        await r.settle()
+        await eventually("it does not wait for the next reading") { r.feed.reads > before }
+        XCTAssertEqual(r.feed.asked.last?.contains(.coalitions), true)
+        model.frame.change { $0.showsToolbar = false }
+        await r.settle()
+        reads = await next()
+        XCTAssertEqual(reads?.contains(.coalitions), false)
+    }
+
     // MARK: on and off
 
     func testEachIsSwitchedOffAloneAndTheTwoMenusSayTheSame() async throws {

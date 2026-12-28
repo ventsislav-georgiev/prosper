@@ -536,7 +536,7 @@ final class ProcessStatusFieldsTests: XCTestCase {
     }
 
     func testNothingIsReadForAFieldThatIsOffAndNothingTwice() async throws {
-        let s = try await stage()
+        let s = try await stage { $0.graphsOff = Set(ProcessToolGraph.names) }      // #3160: they say who led, and ask for the groups
         XCTAssertEqual(s.mac.asked, [1, 1, 0], "CPU and memory; the table is told nothing of what only the status bar shows")
         XCTAssertEqual(s.feed.askedTotals.last, [])
         XCTAssertEqual(s.feed.asked.last, [])

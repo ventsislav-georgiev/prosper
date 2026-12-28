@@ -28,6 +28,10 @@ enum ProcessRightsWords {
         ("com.apple.security.temporary-exception.files.home-relative-path.read-write", "Reads and changes these files of your home folder in spite of the sandbox"),
         ("com.apple.security.temporary-exception.mach-lookup.global-name", "Talks to these services in spite of the sandbox"),
         ("com.apple.security.temporary-exception.apple-events", "Controls these apps in spite of the sandbox"),
+        ("com.apple.security.temporary-exception.shared-preference.read-only", "Reads these settings of other apps in spite of the sandbox"),
+        ("com.apple.security.temporary-exception.shared-preference.read-write", "Reads and changes these settings of other apps in spite of the sandbox"),
+        ("com.apple.security.temporary-exception.iokit-user-client-class", "Talks to these drivers in spite of the sandbox"),
+        ("com.apple.security.temporary-exception.sbpl", "Has these rules of its own in the sandbox"),
         // Devices and personal information. macOS still asks the person for most of them.
         ("com.apple.security.device.camera", "May ask to use the camera"),
         ("com.apple.security.device.audio-input", "May ask to record sound"),
@@ -52,6 +56,8 @@ enum ProcessRightsWords {
         ("com.apple.security.cs.disable-executable-page-protection", "May change its own code while it runs"),
         ("com.apple.security.cs.debugger", "Is a debugger: may look into other programs"),
         ("com.apple.security.get-task-allow", "Other programs may look into it and change it"),
+        ("com.apple.security.hardened-process", "Has more protection against attacks through its memory"),
+        ("com.apple.security.hardened-process.checked-allocations", "Its memory is tagged, so that a wrong use of it ends the program"),
         ("com.apple.security.hypervisor", "Runs virtual machines"),
         ("com.apple.security.virtualization", "Runs virtual machines through Apple's framework"),
         // The keychain, iCloud and Apple's services.
@@ -60,10 +66,12 @@ enum ProcessRightsWords {
         ("com.apple.developer.team-identifier", "The team of its developer"),
         ("com.apple.developer.icloud-services", "Uses these parts of iCloud"),
         ("com.apple.developer.icloud-container-identifiers", "Keeps data in these iCloud containers"),
+        ("com.apple.developer.icloud-container-environment", "Uses its iCloud containers for development or for production"),
         ("com.apple.developer.ubiquity-container-identifiers", "Keeps documents in these iCloud containers"),
         ("com.apple.developer.ubiquity-kvstore-identifier", "Keeps small settings in iCloud"),
         ("com.apple.developer.aps-environment", "Gets push notifications"),
         ("com.apple.developer.associated-domains", "Belongs to these web sites: their links and passwords"),
+        ("com.apple.developer.homekit", "May ask to control the devices of your home"),
         ("com.apple.developer.applesignin", "Offers Sign in with Apple"),
         ("com.apple.developer.networking.networkextension", "Filters or carries the traffic of the network"),
         ("com.apple.developer.endpoint-security.client", "Watches what other programs do, to protect this Mac"),
@@ -72,7 +80,7 @@ enum ProcessRightsWords {
     static let meanings = Dictionary(table.map { ($0.key, $0.meaning) }, uniquingKeysWith: { first, _ in first })
 
     /// Apple keeps these for its own programs.
-    static func isOnlyForMacOS(_ key: String) -> Bool { key.hasPrefix("com.apple.private.") }
+    static func isOnlyForMacOS(_ key: String) -> Bool { key.hasPrefix("com.apple.private.") || key.hasPrefix("com.apple.rootless.") }
 
     /// Lets the program, or others through it, do more than it could without.
     static func widens(_ key: String) -> Bool {

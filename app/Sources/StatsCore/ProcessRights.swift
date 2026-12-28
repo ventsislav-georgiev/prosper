@@ -131,7 +131,8 @@ public enum ProcessEntitlements: Sendable, Equatable {
         let end = bytes.lastIndex { $0 > 0x20 }.map { $0 + 1 } ?? bytes.startIndex
         let text = bytes[..<end].drop { $0 <= 0x20 }
         guard !text.isEmpty else { return [] }
-        // Only XML: the reader of property lists goes as deep as the text does, on the thread's stack, and takes older forms too.
+        // Only XML: the reader of property lists takes older forms too. And not too deep: on macOS 27 it refuses a text with some
+        // hundred lists in each other, which an older one need not do, and `ProcessEntitlement.text` goes as deep as the lists.
         guard text.first == UInt8(ascii: "<"), isShallow(text),
               let all = (try? PropertyListSerialization.propertyList(from: Data(text), format: nil)) as? [String: Any] else { return nil }
         return all.sorted { $0.key < $1.key }.map { ProcessEntitlement($0.key, any: $0.value) }

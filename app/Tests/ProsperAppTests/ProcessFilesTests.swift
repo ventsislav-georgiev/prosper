@@ -312,7 +312,7 @@ final class ProcessFilesPageTests: XCTestCase {
         let row: ProcessRow
         var covered = false, page = ProcessPage.files, off: Set<ProcessRowKind> = [], kept: [String: PlainListLayout] = [:], revealed: [URL] = []
         /// #3135
-        var clock: Date?, services = ProcessServices { _, _ in nil }
+        var clock: Date?, services = ProcessServices { nil }
         /// #3131: another page gives its own answers.
         var answers: ((inout ProcessDetailSource) -> Void)?, layouts: [String: PlainListLayout] = [:]
         init() {

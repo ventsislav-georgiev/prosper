@@ -78,15 +78,16 @@ struct ProcessConnection {
         return socket.kind == .udp ? "It has no fixed other end." : "It is not connected."
     }
 
-    private func service(_ port: UInt16, _ none: String, _ services: ProcessServices) -> PlainListCell {
+    private func service(_ port: UInt16, _ none: String, _ services: ProcessServices?) -> PlainListCell {
         guard port > 0 else { return PlainListCell(none: none) }
+        guard let services else { return PlainListCell(unknown: "The names are read while one of the service columns is shown.") }
         guard socket.kind == .tcp || socket.kind == .udp, let name = services.name(port, isUDP: socket.kind == .udp).map(ProcessText.shown), !name.isEmpty else {
             return PlainListCell(none: "This Mac's list has no name for port \(port).")
         }
         return PlainListCell(name, hint: "Port \(port) is usually for this. The program can use it for something else.")
     }
 
-    func cell(_ column: ProcessConnectionColumn, _ seen: ProcessSocketTimes.Seen, now: Date, _ services: ProcessServices) -> PlainListCell {
+    func cell(_ column: ProcessConnectionColumn, _ seen: ProcessSocketTimes.Seen, now: Date, _ services: ProcessServices?) -> PlainListCell {
         func port(_ port: UInt16, _ none: String) -> PlainListCell { port > 0 ? PlainListCell(String(port), Double(port)) : PlainListCell(none: none) }
         let noPort = "It has no port yet."
         switch column {
@@ -215,7 +216,8 @@ enum ProcessConnectionsState: Equatable, Sendable {
 struct ProcessConnectionRows: Equatable, Sendable {
     let rows: [PlainListRow], state: ProcessConnectionsState
 
-    init(_ reading: ProcessFileReading, _ times: inout ProcessSocketTimes, now: Date, _ services: ProcessServices) {
+    /// No `services`: neither of their columns is shown, and no name is asked for.
+    init(_ reading: ProcessFileReading, _ times: inout ProcessSocketTimes, now: Date, _ services: ProcessServices?) {
         let all = reading.files.compactMap(ProcessConnection.init)
         times.take(all.map(\.id), at: now)
         let seen = times.all ?? [:]

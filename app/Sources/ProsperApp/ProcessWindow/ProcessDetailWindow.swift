@@ -53,36 +53,22 @@ enum ProcessDetailWork {
         await withCheckedContinuation { waiting in fileQueue.addOperation { waiting.resume(returning: call()) } }
     }
 
-    /// #3130: these wait for a disk too, and are asked again and again. They have threads of their own, and a program has one
-    /// at most, however often its window is closed and opened: a stuck one holds up no other page and no other program.
-    private static let openQueue: OperationQueue = {
-        let queue = OperationQueue()
-        queue.maxConcurrentOperationCount = 80      // as many as there can be windows, for each of the first four calls
-        queue.qualityOfService = .userInitiated
-        return queue
-    }()
-    /// #3131: signatures are read behind everything else.
-    private static let signatureQueue: OperationQueue = {
-        let queue = OperationQueue()
-        queue.maxConcurrentOperationCount = 20
-        queue.qualityOfService = .background
-        return queue
-    }()
+    /// #3130: these wait for a disk too, and are asked again and again. A program has one of each kind at most, however often
+    /// its window is closed and opened. #3160: all windows together have this many out, well under the 64 threads that macOS
+    /// gives a process for such work. #3131: signatures are read behind everything else.
+    static let mostOut = 24
+    static let line = ProcessCallLine(most: mostOut, mostLast: 8)
     enum Call: Hashable { case files, regions, libraryFiles, memory, environment, rights, signatures }
     private struct Asked: Hashable { let program: ProcessIdentity, call: Call }
     private static let asked = OSAllocatedUnfairLock<Set<Asked>>(initialState: [])
 
-    /// nil: an earlier call of this kind for this program has not come back.
-    static func openFiles<Value: Sendable>(of program: ProcessIdentity, for kind: Call = .files, _ call: @escaping @Sendable () -> Value) async -> Value? {
+    /// nil: an earlier call of this kind for this program has not come back, or before this one had its turn `visit` was over.
+    static func openFiles<Value: Sendable>(of program: ProcessIdentity, for kind: Call = .files, _ visit: ProcessWanted, _ call: @escaping @Sendable () -> Value) async -> Value? {
         let id = Asked(program: program, call: kind)
         guard asked.withLock({ $0.insert(id).inserted }) else { return nil }
-        return await withCheckedContinuation { waiting in
-            (kind == .signatures ? signatureQueue : openQueue).addOperation {
-                let value = call()
-                asked.withLock { _ = $0.remove(id) }
-                waiting.resume(returning: value)
-            }
-        }
+        let value = await line.run(isLast: kind == .signatures, isWanted: { visit.isOn }, call)
+        asked.withLock { _ = $0.remove(id) }
+        return value
     }
 }
 
@@ -108,10 +94,21 @@ final class ProcessDetailModel: ObservableObject {
     /// #3130: the list of the Open Files page.
     let files: PlainList
     private(set) var isAskingFiles = false
+    private var filesVisit = ProcessWanted()
+    /// The page is left, covered or closed, or the program ended.
+    private func restFiles() {
+        filesVisit.stop()
+        filesVisit = ProcessWanted()
+    }
     /// #3135: the list of the Connections page.
     let connections: PlainList
     private var socketTimes = ProcessSocketTimes()
     private(set) var isAskingConnections = false
+    /// #3160: the names of the ports are asked for only while a column shows them. `hasServices`: the last reading did.
+    private var showsServices: Bool {
+        connections.shownColumns.contains { $0.id == ProcessConnectionColumn.localService.rawValue || $0.id == ProcessConnectionColumn.remoteService.rawValue }
+    }
+    private var hasServices = false
     /// #3131: the list of the Libraries page, and what reads it.
     let libraries: PlainList
     let libraryReader: ProcessLibraryReader
@@ -142,6 +139,7 @@ final class ProcessDetailModel: ObservableObject {
         didSet {
             guard isCovered != oldValue else { return }
             if isCovered { list?.rest() }
+            if isCovered { restFiles() }
             if isCovered { libraryReader.rest() }
             if isCovered { memoryReader.rest() }
             if isCovered { environmentReader.rest() }
@@ -204,6 +202,10 @@ final class ProcessDetailModel: ObservableObject {
         (self.keepPage, self.pause) = (keepPage, pause)
         files.copying = [("Copy Path", "Copy Paths", { $0.path })]
         connections.copying = [("Copy Remote Address", "Copy Remote Addresses", ProcessConnectionColumn.remoteAddress)]
+        connections.onColumns = { [weak self] in
+            guard let self, showsServices, !hasServices, isLive, !isCovered, page == .connections else { return }
+            askConnections()
+        }
         files.opening = ("Show in Finder", "Selects the file or folder in the Finder (Return)", { [weak self] in self?.showInFinder($0) })
         libraries.copying = files.copying
         libraries.opening = ("Show in Finder", "Selects the file in the Finder (Return)", { [weak self] in self?.showInFinder($0) })
@@ -217,7 +219,8 @@ final class ProcessDetailModel: ObservableObject {
         environmentReader.isLive = { [weak self] in self?.isLive ?? false }
         rightsReader.isOnPage = { [weak self] in self.map { !$0.isStopped && !$0.isCovered && $0.page == .rights } ?? false }
         rightsReader.isLive = { [weak self] in self?.isLive ?? false }
-        actions.onWaited = { [weak self] in self?.refreshNow() }
+        // #3160: only the program itself: a signal changes neither its memory map nor what is read once like it.
+        actions.onWaited = { [weak self] in self?.run(isAsked: true) }
         actions.announce = { text in
             NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                                  userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.low.rawValue])
@@ -259,6 +262,7 @@ final class ProcessDetailModel: ObservableObject {
         isStopped = true
         rest()
         for list in [threads, files, connections, libraries, memory] { list.rest() }
+        restFiles()
         libraryReader.rest()
         memoryReader.rest()
         environmentReader.forget()
@@ -327,12 +331,23 @@ final class ProcessDetailModel: ObservableObject {
         switch found {
         case .there(let row, let parent):
             show(row, parent: parent, [row] + [parent].compactMap { $0 })
+            let hasRates = ratesAreOfNow(now())
             guard !isFed() else { return }      // asked for by hand: the main window counts, and has the better rates
-            history.add(row, at: now(), longest: longest)
+            history.add(row, at: now(), longest: longest, hasRates: hasRates)
             count(row)                          // the page is drawn after it, by the loop
         case .ended: end()
         case .failed: break             // the next one may tell
         }
+    }
+
+    /// #3160: the rates go back to the last look of this window itself. While the main window read, that can be long ago, and
+    /// the history has no gap to show it. As in ProcessTable: a look too soon after another shows its rates once more.
+    private var looked: Date?, hasRatesOfNow = true
+    private func ratesAreOfNow(_ time: Date) -> Bool {
+        let since = looked.map { time.timeIntervalSince($0) }
+        if let since, (0..<ProcessTable.shortestSpan).contains(since) { return hasRatesOfNow }
+        (looked, hasRatesOfNow) = (time, since.map { (0...longest).contains($0) } ?? true)
+        return hasRatesOfNow
     }
 
     // MARK: numbers (#3128)
@@ -406,6 +421,7 @@ final class ProcessDetailModel: ObservableObject {
         if live.memory == .late { live.memory = .not(ProcessGeneralContent.text(.ended)) }
         if live.environment == .late { live.environment = .not(ProcessGeneralContent.text(.ended)) }
         if live.rights == .late { live.rights = .not(ProcessGeneralContent.text(.ended)) }
+        restFiles()
         libraryReader.rest()
         memoryReader.rest()
         environmentReader.rest()
@@ -425,6 +441,7 @@ final class ProcessDetailModel: ObservableObject {
     func turn(to new: ProcessPage) {
         guard new != page, !isStopped else { return }
         list?.rest()
+        restFiles()
         libraryReader.rest()
         memoryReader.rest()
         environmentReader.leave()
@@ -496,9 +513,9 @@ final class ProcessDetailModel: ObservableObject {
     private func askFiles() {
         guard !isAskingFiles else { return }
         isAskingFiles = true
-        let id = id, read = source.files, longest = longest, off = coloursOff(), past = files.past()
+        let id = id, read = source.files, longest = longest, off = coloursOff(), past = files.past(), visit = filesVisit
         Task { [weak self] in
-            let found = await ProcessDetailWork.openFiles(of: id) { () -> (answer: ProcessDetailAnswer<ProcessFilesState>, made: PlainListMade?) in
+            let found = await ProcessDetailWork.openFiles(of: id, visit) { () -> (answer: ProcessDetailAnswer<ProcessFilesState>, made: PlainListMade?) in
                 switch read(id) {
                 case .given(let reading):
                     let new = ProcessFileRows(reading)
@@ -509,7 +526,9 @@ final class ProcessDetailModel: ObservableObject {
             }
             guard let self else { return }
             isAskingFiles = false
-            guard isLive, !isCovered, page == .files, let found else { return }
+            guard isLive, !isCovered, page == .files else { return }
+            // Left before its turn came, and back already: then at once.
+            guard let found else { return visit.isOn ? () : askFiles() }
             switch found.answer {
             case .given(let new):
                 if let made = found.made { files.take(made) }
@@ -525,8 +544,8 @@ final class ProcessDetailModel: ObservableObject {
     /// #3135: as `askThreads`, and beside `askFiles`: a disk that holds that one does not hold this one.
     private func askConnections() {
         guard !isAskingConnections else { return }
-        isAskingConnections = true
-        let id = id, read = source.sockets, services = source.services, longest = longest, off = coloursOff(), before = socketTimes, past = connections.past(), now = now()
+        (isAskingConnections, hasServices) = (true, showsServices)
+        let id = id, read = source.sockets, services = hasServices ? source.services : nil, longest = longest, off = coloursOff(), before = socketTimes, past = connections.past(), now = now()
         Task { [weak self] in
             let (answer, made, times) = await ProcessDetailWork.kernel { () -> (ProcessDetailAnswer<ProcessConnectionsState>, PlainListMade?, ProcessSocketTimes) in
                 switch read(id) {
@@ -551,6 +570,7 @@ final class ProcessDetailModel: ObservableObject {
                 connections.empty()
                 live.connections = .not(ProcessGeneralContent.text(why))
             }
+            if showsServices, !hasServices { askConnections() }         // shown during the reading
         }
     }
 

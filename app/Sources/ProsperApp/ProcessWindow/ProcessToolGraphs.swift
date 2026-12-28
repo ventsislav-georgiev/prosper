@@ -6,6 +6,8 @@ import SwiftUI
 enum ProcessToolGraph {
     /// Left to right. In a narrow window the last one goes first.
     static let names = ["CPU", "Memory", "Disk"]
+    /// #3160: those that say which program led.
+    static let led: Set<String> = ["CPU", "Disk"]
     /// One graph is between these wide.
     static var least: CGFloat { sz(60) }
     static var most: CGFloat { sz(90) }

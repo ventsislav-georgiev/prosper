@@ -46,6 +46,8 @@ final class ProcessFrame: ObservableObject {
     var system: () -> SystemReading? = { nil }
     /// #3133: the history has a new sample; the toolbar sets it.
     var onSample: (() -> Void)?
+    /// #3160: the small graphs that have a place on screen, by name; the toolbar sets it.
+    var graphsShown: Set<String> = []
     let hover = ProcessHover()
     /// Under this view.
     var popUp: (NSMenu, NSView) -> Void = { _, _ in }
@@ -80,7 +82,7 @@ final class ProcessFrame: ObservableObject {
         popUp = { _, _ in }
         close = {}
         (setOnTop, focusMenus, focusTools) = (nil, nil, nil)
-        (system, onSample) = ({ nil }, nil)
+        (system, onSample, graphsShown) = ({ nil }, nil, [])
         hover.clear()
         numbers.take(ProcessTotals())
         numbers.take(processes: nil)

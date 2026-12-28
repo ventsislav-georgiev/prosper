@@ -401,6 +401,31 @@ final class ProcessPagesTests: XCTestCase {
         XCTAssertEqual(r.windows.history.count, 0)
     }
 
+    /// #3160: its rates go back to its own last look, and the main window read in between.
+    func testAfterTheMainWindowReadTheFirstRateOfItsOwnIsAGap() async throws {
+        let r = rig(), (model, _) = try await opened(r)
+        r.fake.look = .there(made(cpu: 0.9), parent: nil)
+        await eventually("it waits") { r.fake.waits == 1 }
+        model.refreshNow()
+        await eventually("its own look") { r.fake.count("look") == 1 && r.fake.waits == 2 }
+        for _ in 0..<20 { await read(r, [made(cpu: 0.7)]) }
+        XCTAssertEqual(r.windows.history.newest(model.id, 1).last?.cpu ?? 0, 0.7, accuracy: 1e-6)
+        r.main.window?.close()
+        let taken = r.windows.history.taken(model.id)
+        func next() async -> ProcessSample? {
+            let waits = r.fake.waits
+            r.seconds += 2
+            r.fake.go()
+            await eventually("its next look") { r.fake.waits == waits + 1 }
+            return r.windows.history.newest(model.id, 1).last
+        }
+        let first = await next()
+        XCTAssertEqual(r.windows.history.taken(model.id), taken + 1)
+        XCTAssertTrue(first != nil && first?.cpu == nil && first?.memory != nil, "22 s are no reading of now")
+        let second = await next()
+        XCTAssertEqual(second?.cpu ?? 0, 0.9, accuracy: 1e-6)
+    }
+
     func testALookFinishedAfterTheMainWindowCameBackIsNotCounted() async throws {
         let r = rig(), (model, _) = try await opened(r)
         r.fake.look = .there(made(cpu: 0.9), parent: nil)

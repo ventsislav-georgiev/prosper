@@ -231,18 +231,19 @@ public final class ProcessHistory {
     }
 
     /// One process, read by its own window.
-    public func add(_ row: ProcessRow, at time: Date, longest: Double = 5) {
+    /// #3160: `hasRates` false: its rates are of a longer time than one reading, and are not kept.
+    public func add(_ row: ProcessRow, at time: Date, longest: Double = 5, hasRates: Bool = true) {
         tracks[row.id]?.hold()
-        _ = enter(row, at: time, longest: longest)
+        _ = enter(row, at: time, longest: longest, hasRates: hasRates)
     }
 
-    private func enter(_ row: ProcessRow, at time: Date, longest: Double) -> Track {
+    private func enter(_ row: ProcessRow, at time: Date, longest: Double, hasRates: Bool = true) -> Track {
         let track = tracks[row.id] ?? Track()
         let since = time.timeIntervalSince(track.last)
         let follows = since >= 0 && since <= longest
         // The rates of the first one after a gap are those of the gap.
         if !follows, track.taken > 0 { track.add(PackedProcessSample(ProcessSample(time: time), since: start)) }
-        track.add(PackedProcessSample(ProcessSample(row, at: time, hasRates: follows || track.taken == 0), since: start))
+        track.add(PackedProcessSample(ProcessSample(row, at: time, hasRates: hasRates && (follows || track.taken == 0)), since: start))
         track.last = time
         track.round = round
         tracks[row.id] = track

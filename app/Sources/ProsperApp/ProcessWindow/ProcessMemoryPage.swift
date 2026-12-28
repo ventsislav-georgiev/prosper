@@ -33,7 +33,7 @@ enum ProcessMemoryOption: String, CaseIterable, Sendable {
     static let all: [PlainListOption] = allCases.map { one in
         switch one {
         case .hideFree: PlainListOption(id: one.rawValue, title: "Hide Free Ranges", hint: "Leaves out the gaps between two regions.", isUsual: true)
-        case .hideReserved: PlainListOption(id: one.rawValue, title: "Hide Reserved Ranges", hint: "Leaves out addresses without any right and without memory.", isUsual: true)
+        case .hideReserved: PlainListOption(id: one.rawValue, title: "Hide Reserved Ranges", hint: "Leaves out addresses that are only set aside: no memory is behind them yet.", isUsual: true)
         case .hideGuard: PlainListOption(id: one.rawValue, title: "Hide Guard Pages", hint: "Leaves out the pages beside stacks and heaps that stop a program which runs over their end.")
         case .highlightPrivate: PlainListOption(id: one.rawValue, title: "Highlight Private", hint: "Colours regions with pages in memory that no other program uses.")
         case .highlightExecutable: PlainListOption(id: one.rawValue, title: "Highlight Executable", hint: "Colours regions that the program can run code from. This colour comes before the other two.")
@@ -48,6 +48,7 @@ struct ProcessMemoryLine {
     /// Of the kernel, in bytes.
     let page: UInt64
 
+    private static let columns = ProcessMemoryColumn.allCases
     static func hex(_ address: UInt64) -> String { "0x" + String(address, radix: 16) }
 
     /// "rw-"
@@ -93,7 +94,7 @@ struct ProcessMemoryLine {
             guard let file = region.file else {
                 let hint: String? = switch region.use {
                 case .sharedCache: "The shared cache of Apple's libraries: the same for all programs."
-                case .reserved: "Only the addresses are taken; there is no memory."
+                case .reserved: "Only the addresses are taken; there is no memory yet."
                 default: nil
                 }
                 return PlainListCell(useText, hint: hint)
@@ -123,7 +124,7 @@ struct ProcessMemoryLine {
 
     func row(_ on: Set<ProcessMemoryOption>) -> PlainListRow {
         let kind = colour(on)
-        var row = PlainListRow(id: Self.hex(region.address), cells: ProcessMemoryColumn.allCases.map(cell), spoken: kind.map { "\(spoken), \($0.word)" } ?? spoken, kind: kind)
+        var row = PlainListRow(id: Self.hex(region.address), count: Self.columns.count, spoken: kind.map { "\(spoken), \($0.word)" } ?? spoken, kind: kind) { cell(Self.columns[$0]) }
         row.span = Self.span(region.address, region.size)
         switch region.use {
         case .guardPage: row.option = ProcessMemoryOption.hideGuard.rawValue
@@ -266,7 +267,7 @@ final class ProcessMemoryReader {
         live.isReadingMemory = true
         let id = id, read = read, visit = visit
         Task { [weak self] in
-            let found = await ProcessDetailWork.openFiles(of: id, for: .memory) { read(id) { visit.isOn } }
+            let found = await ProcessDetailWork.openFiles(of: id, for: .memory, visit) { read(id) { visit.isOn } }
             guard let self else { return }
             isAsking = false
             // With new regions the button says so until their rows are there.

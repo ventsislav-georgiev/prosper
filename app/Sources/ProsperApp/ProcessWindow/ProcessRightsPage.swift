@@ -28,7 +28,7 @@ enum ProcessRightsOption: String, CaseIterable, Sendable {
     static let all = allCases.map { one in
         switch one {
         case .hideGroups: PlainListOption(id: one.rawValue, title: "Hide Groups", hint: "Leaves out the groups that the program belongs to.")
-        case .hideSystem: PlainListOption(id: one.rawValue, title: "Hide Entitlements of the System", hint: "Leaves out com.apple.private: Apple keeps these for macOS and does not describe them.")
+        case .hideSystem: PlainListOption(id: one.rawValue, title: "Hide Entitlements of the System", hint: "Leaves out com.apple.private and com.apple.rootless: Apple keeps these for macOS and does not describe them.")
         case .highlightReach: PlainListOption(id: one.rawValue, title: "Highlight What Widens Its Reach", hint: "Colours what lets the program, or others through it, do more than usual: debugging, foreign libraries, code in any memory, and what is only for macOS.")
         case .highlightGuards: PlainListOption(id: one.rawValue, title: "Highlight Protections", hint: "Colours the protections that are on: sandbox, hardened runtime, library validation.")
         }
@@ -272,7 +272,7 @@ final class ProcessRightsReader {
         live.isReadingRights = true
         let id = id, read = read, visit = visit
         Task { [weak self] in
-            let found = await ProcessDetailWork.openFiles(of: id, for: .rights) { read(id) }
+            let found = await ProcessDetailWork.openFiles(of: id, for: .rights, visit) { read(id) }
             guard let self else { return }
             isAsking = false
             defer { if !isAsking { live.isReadingRights = false } }

@@ -176,7 +176,7 @@ public struct ProcessDetailSource: Sendable {
     public var files: @Sendable (ProcessIdentity) -> ProcessDetailAnswer<ProcessFileReading> = { _ in .given(ProcessFileReading()) }
     /// #3135: its sockets alone. They wait for no disk.
     public var sockets: @Sendable (ProcessIdentity) -> ProcessDetailAnswer<ProcessFileReading> = { _ in .given(ProcessFileReading()) }
-    public var services = ProcessServices { _, _ in nil }
+    public var services = ProcessServices { nil }
     /// #3131: `isWanted`: asked between two calls. The files themselves are looked into apart from it.
     public var libraries: @Sendable (ProcessIdentity, _ isWanted: () -> Bool) -> ProcessDetailAnswer<ProcessLibraryReading> = { _, _ in .given(ProcessLibraryReading()) }
     public var libraryFiles = ProcessLibraryFiles()

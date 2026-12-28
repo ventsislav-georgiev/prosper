@@ -416,7 +416,12 @@ final class ProcessInspectorModel: ObservableObject {
     }
 
     /// #3094: the status bar has the same numbers as the header, from the same reading. Covered or hidden it asks for none.
-    private var statusReads: ProcessReads { isCovered || !frame.settings.showsStatusBar ? [] : frame.settings.fields.reduce(into: []) { $0.formUnion($1.reads) } }
+    /// #3160: a graph of the toolbar that says who led needs the groups, as "Highest CPU" does.
+    private var statusReads: ProcessReads {
+        guard !isCovered else { return [] }
+        let settings = frame.settings, isLed = settings.showsToolbar && !frame.graphsShown.isDisjoint(with: ProcessToolGraph.led)
+        return (settings.showsStatusBar ? settings.fields : []).reduce(into: isLed ? .coalitions : []) { $0.formUnion($1.reads) }
+    }
     private var showsDisk: Bool { !frame.settings.fields.isDisjoint(with: [.diskRead, .diskWritten]) }
 
     /// #3124: another choice of fields. What the last reading did not take is read now; paused it is a dash until the next one.
@@ -425,6 +430,12 @@ final class ProcessInspectorModel: ObservableObject {
         if !isCovered { frame.numbers.take(totals, disk: showsDisk) }
         tellList()
         if !refresh.isPaused, !lastStatusReads.isSuperset(of: statusReads) { refreshNow() }
+    }
+
+    /// #3160: other graphs are in the toolbar. In the middle of a layout: nothing is published here.
+    func graphsChanged(_ shown: Set<String>) {
+        frame.graphsShown = shown
+        if !isStopped, hasRead, !refresh.isPaused, !lastStatusReads.isSuperset(of: statusReads) { refreshNow() }
     }
 
     /// What the status bar says of the list itself.

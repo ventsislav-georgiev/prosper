@@ -102,6 +102,9 @@ tag from the now-released section and put it on the new top draft.
   search. (#3151)
 - Process Inspector: sizes over 1,024 GB are shown in TB, and temperatures are written the same way on every
   page. (#3151)
+- Process Inspector: a program window reads the memory map again only when asked, in half the memory. (#3160)
+- Process Inspector: a stuck disk holds up no more than its own calls; data in your folders is not looked at. (#3160)
+- Process Inspector: reserved memory, graphs after a pause, toolbar leaders and more entitlements are right. (#3160)
 
 ## v2.213.0
 

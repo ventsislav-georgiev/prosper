@@ -16,11 +16,13 @@ extension MemoryRegion {
     public var use: Use {
         if file != nil { return .file }
         if hasNoRights, resident == 0 {
-            // Seen: the ones of stacks and of malloc could be given rights; what malloc only reserves could not.
-            return tag == 31 || (tag == 30 || isOfMalloc) && mostProtection & 7 != 0 ? .guardPage : .reserved
+            // #3160: as vmmap: also the ones of malloc that can never be given rights.
+            return tag == 31 || tag == 30 || isOfMalloc ? .guardPage : .reserved
         }
         // Without a tag, or with the ones of its page tables (32, 35) or of dyld's libraries (33).
         if [0, 32, 33, 35].contains(tag), Self.sharedRegions.contains(where: { $0.contains(address) }) { return .sharedCache }
+        // #3160: "(reserved)" in vmmap: it has rights, but nothing is behind it until the program first uses it.
+        if share == .empty, resident == 0, swapped == 0 { return .reserved }
         return isOfMalloc ? .heap : tag == 30 ? .stack : .other
     }
 
