@@ -1,0 +1,121 @@
+import Foundation
+
+/// The texts of the list. None of the reasons carries a name, an address or a value.
+public enum KeptWords {
+    /// What the name column shows.
+    public static func name(_ row: KeptContent) -> String {
+        row.name.isEmpty ? (row.isGroup ? "Group" : "No name") : row.name
+    }
+
+    public static func kind(_ kind: ValueType) -> String {
+        let size = kind.size == 1 ? "1 byte" : "\(kind.size) bytes"
+        if kind.isDecimal { return "Decimal, \(size)" }
+        return "Whole number, \(size)" + (kind.wholeLimits?.lowerBound == 0 ? ", never below zero" : "")
+    }
+
+    /// Nil when there is a value to show.
+    public static func state(_ state: KeptState) -> String? {
+        switch state {
+        case .notRead: "Not read yet."
+        case .cannotBeRead: "Cannot be read."
+        case .bytes: nil
+        }
+    }
+
+    public static func refusal(_ refusal: KeptRefusal, locale: Locale) -> String {
+        switch refusal {
+        case .nothingChosen: "No row is selected."
+        case .noSuchRow: "That row is no longer in the list."
+        case .intoItself: "A row cannot go inside itself."
+        case .tooManyRows(let limit): "The list can hold \(number(limit, locale)) rows at most."
+        case .tooDeep(let limit): "Rows can be nested \(number(limit, locale)) deep at most."
+        case .groupsOnly: "A group has no value of its own."
+        }
+    }
+
+    public static func miss(_ miss: KeptMiss) -> String {
+        switch miss {
+        case .typed(let refusal): typed(refusal)
+        case .dividedByZero: "Nothing can be divided by zero."
+        case .leavesRest: "This whole number cannot be divided evenly."
+        case .noNumberThere: "The value there now is not a number to calculate with."
+        case .notRead: "The value has not been read yet, so there is nothing to calculate with."
+        case .cannotBeRead: "The value cannot be read."
+        case .group: "A group has no value of its own."
+        case .sameBytes: "Another selected row already changes the same place in memory."
+        case .refused: "The program did not take the value."
+        case .otherValueThere: "The value has changed in the meantime, so it was left alone."
+        case .noAnswer: "It is not known whether the value was written."
+        }
+    }
+
+    private static func typed(_ refusal: TypedValueRefusal) -> String {
+        switch refusal {
+        case .empty: "Type a value."
+        case .notANumber: "This is not a number."
+        case .unfinished: "The number is not finished."
+        case .notWhole: "This kind holds whole numbers only."
+        case .negative: "This kind holds no numbers below zero. To take 5 away, type +-5."
+        case .tooLarge: "The number is outside what this kind can hold."
+        case .tooSmall: "The number is too close to zero for this kind."
+        case .tooManyDigits: "The number has too many digits."
+        }
+    }
+
+    /// Under the field for a new value.
+    public static let changeHint = "+5, *2 and /2 calculate with each row's own value. -5 sets minus five; to take 5 away, type +-5."
+
+    public static func note(_ note: KeptNote) -> String {
+        switch note {
+        case .notChanged(let reason): "Not changed. " + miss(reason)
+        case .notPutBack(let reason): "Not put back. " + miss(reason)
+        }
+    }
+
+    public static func report(_ report: KeptReport, locale: Locale) -> String {
+        let word = report.way == .undo ? "put back" : "changed"
+        if report.changed == report.chosen { return "\(rows(report.changed, locale)) \(word)." }
+        return "\(number(report.changed, locale)) of \(number(report.chosen, locale)) \(word)."
+    }
+
+    /// Before a delete; `count` from `countToDelete`.
+    public static func delete(_ count: Int, locale: Locale) -> String {
+        count == 1 ? "1 row will be deleted."
+            : "\(rows(count, locale)) will be deleted, including those inside the selected ones."
+    }
+
+    /// "Undo Delete 4 Rows"; put "Redo" in front for a redo.
+    public static func act(_ act: KeptAct, locale: Locale) -> String {
+        let rows = act.rows == 1 ? "Row" : "\(number(act.rows, locale)) Rows"
+        return switch act.kind {
+        case .add: "Add \(rows)"
+        case .delete: "Delete \(rows)"
+        case .move: "Move \(rows)"
+        case .group: "Group \(rows)"
+        case .order: "Sort \(rows)"
+        case .name: "Rename \(rows)"
+        case .kind: "Change Kind of \(rows)"
+        case .hex: "Change Hex of \(rows)"
+        case .color: "Change Color of \(rows)"
+        case .value: "Change Value of \(rows)"
+        }
+    }
+
+    /// What VoiceOver reads for a row: name, value or its state, kind, and what went wrong last.
+    public static func spoken(_ id: KeptID, in list: KeptList, locale: Locale) -> String {
+        guard let row = list[id] else { return "" }
+        guard let data = row.data, let state = list.state(of: id) else {
+            let below = rows(list.children(of: id).count, locale)
+            return row.name.isEmpty ? "Group, \(below)" : "\(row.name), group, \(below)"
+        }
+        let value = list.text(of: id, locale: locale) ?? Self.state(state).map { String($0.dropLast()) } ?? ""
+        let text = "\(name(row)), \(value), \(kind(data.kind))"
+        return list.note(of: id).map { text + ". " + note($0) } ?? text
+    }
+
+    private static func rows(_ count: Int, _ locale: Locale) -> String {
+        count == 1 ? "1 row" : "\(number(count, locale)) rows"
+    }
+
+    private static func number(_ value: Int, _ locale: Locale) -> String { value.formatted(.number.locale(locale)) }
+}

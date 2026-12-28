@@ -1,0 +1,24 @@
+{
+  "entry": 3159,
+  "filter": "ProcessMemoryKeptListTests|ProcessMemoryKeptValueTests",
+  "mutants": [
+    {"name": "m1_a_row_goes_into_itself", "file": "app/Sources/ProcessMemoryCore/KeptList.swift",
+     "old": "guard Set(above).isDisjoint(with: tops) else { throw .intoItself }", "new": "guard !above.isEmpty || !tops.isEmpty else { throw .intoItself }",
+     "expect": "killed", "filter": "ProcessMemoryKeptListTests/testMoving", "note": "the row stops at the missing refusal and never walks the loop"},
+    {"name": "m2_undo_writes_over_another_value", "file": "app/Sources/ProcessMemoryCore/KeptList.swift",
+     "old": "bytes: $0.old, seen: $0.new)", "new": "bytes: $0.old, seen: nil)",
+     "expect": "killed", "filter": "ProcessMemoryKeptListTests/testUndoPutsBackEachRowsOwnBytesWhereOursStillLie", "note": "the memory is a dictionary of the row"},
+    {"name": "m3_a_late_answer_counts_for_another_kind", "file": "app/Sources/ProcessMemoryCore/KeptList.swift",
+     "old": "guard let data = self[row.id]?.data, data.readsLike(row.data) else { continue }", "new": "guard let data = self[row.id]?.data else { continue }",
+     "expect": "killed", "filter": "ProcessMemoryKeptListTests/testReadsAskOncePerAddressForShownRowsOnly", "note": "no process"},
+    {"name": "m4_an_answer_of_the_ended_program_counts", "file": "app/Sources/ProcessMemoryCore/KeptList.swift",
+     "old": "guard reads.run == run, answers.count", "new": "guard answers.count",
+     "expect": "killed", "filter": "ProcessMemoryKeptListTests/testTheEndOfTheProgramTakesValuesAndTheirStepsOnly", "note": "no process"},
+    {"name": "m5_the_same_bytes_are_written_twice", "file": "app/Sources/ProcessMemoryCore/KeptList.swift",
+     "old": "guard taken.isDisjoint(with: covered) else { throw .sameBytes }", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryKeptListTests/testAPlanHoldsEachRowsOwnBytesAndSaysWhoCannotTakeIt", "note": "no process"},
+    {"name": "m6_a_rest_is_cut", "file": "app/Sources/ProcessMemoryCore/KeptValue.swift",
+     "old": "            guard own % other == 0 else { throw .leavesRest }\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryKeptValueTests/testArithmeticOnTheRowsOwnValue", "note": "5 / 2 becomes 2 without a word"}
+  ]
+}
