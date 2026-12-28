@@ -93,6 +93,7 @@ tag from the now-released section and put it on the new top draft.
   More passwords in command lines are hidden, such as the one after `-u name:`. (#3149)
 - The numbers in the menu bar cost the Mac less work each time they change: the items are now drawn directly, and one
   whose number did not change is left alone. (#3153)
+- A double-click on the title bar now zooms Process Inspector, Settings, Marketplace, chat and extension windows. (#3161)
 
 ## v2.213.0
 

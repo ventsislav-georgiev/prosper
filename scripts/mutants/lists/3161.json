@@ -1,0 +1,18 @@
+{
+  "entry": 3161,
+  "filter": "TitleBarDoubleClickTests",
+  "mutants": [
+    {"name": "m1_a_single_click_counts", "file": "app/Sources/ProsperApp/SettingsWindow.swift",
+     "old": "guard event.type == .leftMouseDown, event.clickCount == 2 else { return false }", "new": "guard event.type == .leftMouseDown else { return false }",
+     "expect": "killed", "filter": "TitleBarDoubleClickTests/testSettingsMarketplaceAndChat", "note": "a single click is only asked about, never sent"},
+    {"name": "m2_the_buttons_lose_theirs", "file": "app/Sources/ProsperApp/SettingsWindow.swift",
+     "old": "return !(buttons + accessories).contains {", "new": "return !accessories.contains {",
+     "expect": "killed", "filter": "TitleBarDoubleClickTests/testSettingsMarketplaceAndChat", "note": "asked about, never sent"},
+    {"name": "m3_the_strip_is_only_its_upper_half", "file": "app/Sources/ProsperApp/SettingsWindow.swift",
+     "old": "if p.y >= contentLayoutRect.maxY {", "new": "if p.y >= (contentLayoutRect.maxY + frame.height) / 2 {",
+     "expect": "killed", "filter": "TitleBarDoubleClickTests/testSettingsMarketplaceAndChat", "note": "the row sends no event the window does not take"},
+    {"name": "m4_taken_and_nothing_runs", "file": "app/Sources/ProsperApp/SettingsWindow.swift",
+     "old": "if isTitleDoubleClick(event) { return onTitleDoubleClick(self) }", "new": "if isTitleDoubleClick(event) { return }",
+     "expect": "killed", "filter": "TitleBarDoubleClickTests/testTheProcessInspectorsWindows", "note": "the event is still taken: passed on, AppKit could zoom or minimise a real window"}
+  ]
+}

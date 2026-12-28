@@ -697,30 +697,6 @@ final class TextViewerNSWindow: MinimumKeepingWindow {
         perform(Self.route(event)) || super.performKeyEquivalent(with: event)
     }
 
-    /// #2329: a title-bar double-click; a seam, a row records it. Live: the system setting (Zoom, Minimize, Do Nothing),
-    /// as the Agent Sessions header's drag view runs it.
-    var onTitleDoubleClick: @MainActor (NSWindow) -> Void = { AgentWindowDragView.titleDoubleClick($0) }
-
-    /// #2329: a double-click on the transparent title bar (not its buttons) or on the header's empty parts (where its
-    /// AgentWindowDragView is the hit) is taken here, before any view gets it, so nothing between the window and the
-    /// drag view (the hosting view's own mouse handling, the first click's window drag) can keep it from the setting.
-    func isTitleDoubleClick(_ event: NSEvent) -> Bool {
-        guard event.type == .leftMouseDown, event.clickCount == 2 else { return false }
-        let p = event.locationInWindow
-        if p.y >= contentLayoutRect.maxY {
-            return ![NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].contains { kind in
-                standardWindowButton(kind).map { $0.convert($0.bounds, to: nil).contains(p) } ?? false
-            }
-        }
-        guard let content = contentView, let frame = content.superview else { return false }
-        return content.hitTest(frame.convert(p, from: nil)) is AgentWindowDragView
-    }
-
-    override func sendEvent(_ event: NSEvent) {
-        if isTitleDoubleClick(event) { return onTitleDoubleClick(self) }
-        super.sendEvent(event)
-    }
-
     /// #1726: what a routed key does, for the key (above) and the File / View / Find menus alike. False: not acted on now
     /// (the key goes on to super).
     @discardableResult func perform(_ r: KeyRoute) -> Bool {
@@ -887,7 +863,7 @@ struct TextViewerHeader: View {
     }
 
     /// The file name. #2329: no hit of its own, so a press on it is the drag view's (it moves the window) and a
-    /// double-click the window's title-bar one (TextViewerNSWindow.isTitleDoubleClick).
+    /// double-click the window's title-bar one (MinimumKeepingWindow.isTitleDoubleClick).
     static func name(_ shown: String) -> some View {
         Text(shown)
             .font(Neon.font(13, weight: .semibold))

@@ -26,25 +26,7 @@ final class MarketplaceWindow {
 
         let installer = MarketInstaller(seams: .live(registry))
         let native = NativeInstallModel.live(registry: registry)   // #2722: shared with Settings > Extensions
-        let hosting = NSHostingController(rootView: Themed {
-            MarketplaceRootView(registry: registry, installer: installer, native: native)
-        })
-        hosting.sizingOptions = []   // #1933: the window's size and minimum are set below, not by SwiftUI
-        let win = MarketplaceClosableWindow(contentViewController: hosting)
-        win.title = "Extension Marketplace"
-        win.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-        win.titlebarAppearsTransparent = true
-        win.titleVisibility = .hidden
-        win.isMovableByWindowBackground = false
-        win.identifier = NSUserInterfaceItemIdentifier("prosper.marketplaceWindow")
-        let s = ThemeRuntime.scale
-        win.setContentSize(NSSize(width: 760 * s, height: 720 * s))
-        win.contentMinSize = NSSize(width: 520 * s, height: 460 * s)
-        SettingsWindow.applyWindowOpacity(win)
-        win.isReleasedWhenClosed = false
-        win.setFrameAutosaveName("ProsperMarketplaceWindow")
-        if !win.setFrameUsingName("ProsperMarketplaceWindow") { win.centerOnScreen() }
-        win.clampToContentMinSize()
+        let win = Self.makeWindow(MarketplaceRootView(registry: registry, installer: installer, native: native))
         window = win
 
         closeObserver = NotificationCenter.default.addObserver(
@@ -61,6 +43,29 @@ final class MarketplaceWindow {
             }
         }
         DockPolicy.present(win)
+    }
+
+    /// The window, built but not shown (tests pass a stand-in `root`, for the live one needs the registry, and a nil
+    /// `autosave`: no frame is read from or written to the defaults).
+    static func makeWindow<Root: View>(_ root: Root, autosave: String? = "ProsperMarketplaceWindow") -> NSWindow {
+        let hosting = NSHostingController(rootView: Themed { root })
+        hosting.sizingOptions = []   // #1933: the window's size and minimum are set below, not by SwiftUI
+        let win = MarketplaceClosableWindow(contentViewController: hosting)
+        win.title = "Extension Marketplace"
+        win.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        win.titlebarAppearsTransparent = true
+        win.titleVisibility = .hidden
+        win.isMovableByWindowBackground = false
+        win.identifier = NSUserInterfaceItemIdentifier("prosper.marketplaceWindow")
+        let s = ThemeRuntime.scale
+        win.setContentSize(NSSize(width: 760 * s, height: 720 * s))
+        win.contentMinSize = NSSize(width: 520 * s, height: 460 * s)
+        SettingsWindow.applyWindowOpacity(win)
+        win.isReleasedWhenClosed = false
+        if let autosave { win.setFrameAutosaveName(autosave) }
+        if !(autosave.map { win.setFrameUsingName($0) } ?? false) { win.centerOnScreen() }
+        win.clampToContentMinSize()
+        return win
     }
 }
 

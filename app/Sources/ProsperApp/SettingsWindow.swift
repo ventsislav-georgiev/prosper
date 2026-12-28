@@ -188,6 +188,34 @@ class MinimumKeepingWindow: NSWindow {
         get { super.contentMinSize }
         set { if newValue != .zero { super.contentMinSize = newValue } }
     }
+
+    /// #2329, #3161: a title-bar double-click; a seam, a row records it. Live: the system setting (Zoom, Minimize, Do
+    /// Nothing), as the Agent Sessions header's drag view runs it. No @MainActor in the type: the compiler then gives the
+    /// getter two names, and the subclasses in other files do not link.
+    var onTitleDoubleClick: (NSWindow) -> Void = { AgentWindowDragView.titleDoubleClick($0) }
+
+    /// #2329, #3161: a double-click on the title bar (not its buttons, nor a title bar accessory) or where an
+    /// AgentWindowDragView is the hit (the Text Viewer's header) is taken here, before any view gets it, so nothing between
+    /// the window and the title bar (the hosting view's own mouse handling, the first click's window drag) can keep it from
+    /// the setting. A window that cannot be resized, or is in full screen, leaves it to AppKit.
+    func isTitleDoubleClick(_ event: NSEvent) -> Bool {
+        guard event.type == .leftMouseDown, event.clickCount == 2 else { return false }
+        guard styleMask.contains(.resizable), !styleMask.contains(.fullScreen) else { return false }
+        let p = event.locationInWindow
+        if p.y >= contentLayoutRect.maxY {
+            let buttons: [NSView] = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap { standardWindowButton($0) }
+            let accessories: [NSView] = titlebarAccessoryViewControllers.filter { !$0.isHidden }.map { $0.view }
+            return !(buttons + accessories).contains { $0.convert($0.bounds, to: nil).contains(p) }
+        }
+        guard let content = contentView, let frame = content.superview else { return false }
+        return content.hitTest(frame.convert(p, from: nil)) is AgentWindowDragView
+    }
+
+    /// A subclass that takes events of its own passes the rest to super.
+    override func sendEvent(_ event: NSEvent) {
+        if isTitleDoubleClick(event) { return onTitleDoubleClick(self) }
+        super.sendEvent(event)
+    }
 }
 
 private final class CommandWClosableWindow: MinimumKeepingWindow {
