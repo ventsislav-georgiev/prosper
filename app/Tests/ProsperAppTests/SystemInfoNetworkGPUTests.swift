@@ -48,13 +48,27 @@ final class SystemInfoNetworkGPUTests: XCTestCase {
         var now = try reader.read()
         XCTAssertEqual([now.downloadBytesPerSec, now.uploadBytesPerSec], [2_000, 10])
         wire.time += 1
-        wire.set([("en0", 4, 1_500, 20)])
+        wire.set([("en0", 4, 500, 20)])
         now = try reader.read()
-        XCTAssertFalse(now.isKnown, "sent began again: no gigabytes")
-        XCTAssertEqual(now.uploadBytesPerSec, 0)
-        XCTAssertTrue(now.adapters.last?.send == nil)
-        XCTAssertEqual(now.adapters.last?.receive, 500)
-        XCTAssertEqual(now.totalUploaded, 10)
+        XCTAssertFalse(now.isKnown, "it began again: no gigabytes")
+        XCTAssertEqual([now.downloadBytesPerSec, now.uploadBytesPerSec], [0, 0])
+        XCTAssertTrue(now.adapters.last?.send == nil && now.adapters.last?.receive == nil)
+        XCTAssertEqual([now.totalDownloaded, now.totalUploaded], [2_000, 10])
+    }
+
+    /// 10 Gbps read each second, and 1 Gbps read each 10 seconds: 1.25 GB between two readings, a turn-over every fourth.
+    func testATurnOverWithManyBytesIsNoGap() throws {
+        for seconds in [1.0, 10] {
+            let wire = Wire()
+            var reader = wire.reader(longest: .infinity), received: UInt32 = 0, sent: UInt32 = 0
+            for turn in 0..<12 {
+                wire.set([("en0", 4, received, sent)])
+                let now = try reader.read()
+                if turn > 0 { XCTAssertEqual([now.downloadBytesPerSec, now.uploadBytesPerSec], [1_250_000_000 / seconds, 2_000_000 / seconds], "\(turn)") }
+                wire.time += seconds
+                (received, sent) = (received &+ 1_250_000_000, sent &+ 2_000_000)
+            }
+        }
     }
 
     func testAnAdapterThatComesGoesAndComesBackIsNoPeak() throws {
@@ -109,7 +123,7 @@ final class SystemInfoNetworkGPUTests: XCTestCase {
         mac.tick()
         mac.tick()
         XCTAssertEqual([mac.networkReads, mac.gpuReads], [0, 0], "the main window")
-        XCTAssertFalse(history.samples().latest.isGPUAsked)
+        XCTAssertTrue(history.samples().latest.hasGPU == nil)
         let system = history.hold([.network, .gpu])
         XCTAssertEqual(mac.starts, 1)
         mac.tick()
@@ -220,6 +234,13 @@ final class SystemInfoNetworkGPUTests: XCTestCase {
         mac.tick()
         await eventually("told") { model.reading.taken == 3 }
         XCTAssertEqual(model.shown.count, 5, "one failure is a gap")
+        // The main window reads on while this one is covered, for more than the graphs keep.
+        let main = history.hold()
+        model.isCovered = true
+        for _ in 0...MacHistory.length { mac.tick() }
+        model.isCovered = false
+        XCTAssertEqual(model.shown.count, 5, "seen again, before the GPU is read")
+        main.release()
         model.stop()
     }
 

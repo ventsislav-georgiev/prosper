@@ -56,8 +56,8 @@ struct SystemReading: Equatable {
     var latest = MacNow()
 
     var newest: MacSample? { samples.last }
-    /// #3137: a reading that fails once does not make the GPU go; a Mac that never gave a number for it has none.
-    var hasGPU: Bool { !latest.isGPUAsked || latest.gpu != nil || samples.contains { $0.gpu != nil || $0.gpuMemory != nil } }
+    /// #3137: a Mac that never gave a number for it has none.
+    var hasGPU: Bool { latest.hasGPU ?? true }
     var cpu: Double? { newest.flatMap { now in now.cpuSystem.flatMap { system in now.cpuUser.map { system + $0 } } } }
 
     typealias Value = KeyPath<MacSample, Double?>

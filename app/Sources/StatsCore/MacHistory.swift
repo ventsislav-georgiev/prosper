@@ -44,8 +44,8 @@ public struct MacNow: Sendable, Equatable {
     /// When the bytes of `network` began to be counted.
     public var networkSince: Date?
     public var gpu: GPUSample?
-    /// false: the GPU was never asked for, so it is not known whether there is one.
-    public var isGPUAsked = false
+    /// nil: it was never asked for. A reading that fails once does not make it go.
+    public var hasGPU: Bool?
     public init() {}
 }
 
@@ -174,7 +174,7 @@ public final class MacHistory: @unchecked Sendable {
             guard run == self.run else { return [] }   // released during the reading: not kept
             (latest.network, latest.gpu) = (network, gpu)
             if network != nil, latest.networkSince == nil { latest.networkSince = now.date }
-            if asked.contains(.gpu) { latest.isGPUAsked = true }
+            if asked.contains(.gpu) { latest.hasGPU = gpu != nil || latest.hasGPU == true }
             if !follows, !ring.isEmpty { add(MacSample(time: now.date, steady: now.steady)) }
             add(sample)
             return holders.filter { $0.value.told != nil }.map(\.key).sorted()

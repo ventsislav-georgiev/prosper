@@ -6,9 +6,17 @@
   {
    "name": "a-new-start-of-a-counter-is-gigabytes",
    "file": "app/Sources/StatsCore/NetworkReader.swift",
-   "old": "        if now < before, bytes > 1 << 30 { return nil }\n",
-   "new": "",
+   "old": "let isNew = one.beganAgain(after: before)",
+   "new": "let isNew = false",
    "filter": "SystemInfoNetworkGPUTests/testATurnOverIsRightAndANewStartIsAGap",
+   "expect": "killed"
+  },
+  {
+   "name": "a-turn-over-is-a-new-start",
+   "file": "app/Sources/StatsCore/NetworkReader.swift",
+   "old": "received <= before.received && sent <= before.sent &&",
+   "new": "(received < before.received || sent < before.sent) &&",
+   "filter": "SystemInfoNetworkGPUTests/testATurnOverWithManyBytesIsNoGap",
    "expect": "killed"
   },
   {

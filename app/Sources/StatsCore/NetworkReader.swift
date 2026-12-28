@@ -16,6 +16,12 @@ struct NetworkCounter {
     struct ID: Hashable { let name: String, index: UInt32 }
     let id: ID
     var received: UInt32, sent: UInt32
+
+    /// Both fall when an adapter begins again. When one turns over the other goes on: also a fast download sends answers.
+    /// Few bytes explain a turn-over of both.
+    func beganAgain(after before: NetworkCounter) -> Bool {
+        received <= before.received && sent <= before.sent && max(received &- before.received, sent &- before.sent) > 1 << 30
+    }
 }
 
 /// #3137: the part of one adapter in a `NetworkSample`.
@@ -81,7 +87,8 @@ public struct NetworkReader: StatsReader {
             var adapter = NetworkAdapter(name: one.id.name, hasMoved: one.received != 0 || one.sent != 0)
             // One that just came has no reading before: it counts from here on.
             if follows, let before = last[one.id] {
-                let received = Self.moved(before.received, one.received, in: dt), sent = Self.moved(before.sent, one.sent, in: dt)
+                let isNew = one.beganAgain(after: before)
+                let received = isNew ? nil : Self.moved(before.received, one.received, in: dt), sent = isNew ? nil : Self.moved(before.sent, one.sent, in: dt)
                 if received == nil || sent == nil { isKnown = false }
                 adapter.receive = received.map { Double($0) / dt }
                 adapter.send = sent.map { Double($0) / dt }
@@ -111,11 +118,9 @@ public struct NetworkReader: StatsReader {
             interfaceName: link.name, ipv4: link.ipv4, ssid: link.ssid, adapters: adapters, isKnown: isKnown)
     }
 
-    /// The bytes between two readings of a counter. nil: it began again. A fall is a turn-over only when few bytes explain
-    /// it, and more than 25 GB/s is above any Mac's link.
+    /// The bytes between two readings of a counter. nil: more than 25 GB/s, which is above any Mac's link.
     static func moved(_ before: UInt32, _ now: UInt32, in seconds: Double) -> UInt64? {
         let bytes = UInt64(now &- before)
-        if now < before, bytes > 1 << 30 { return nil }
         return Double(bytes) <= 25_000_000_000 * seconds ? bytes : nil
     }
 

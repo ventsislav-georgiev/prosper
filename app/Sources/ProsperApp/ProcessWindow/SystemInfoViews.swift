@@ -436,6 +436,11 @@ struct SystemAdapterTable: View {
     static var line: CGFloat { sz(17) }
     static var font: NSFont { .monospacedDigitSystemFont(ofSize: sz(11), weight: .regular) }
 
+    /// What a scroll bar that is always there takes from the lines; the heads stand over them.
+    static func bar(_ lines: Int) -> CGFloat {
+        lines > most && NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+    }
+
     struct Column: Identifiable {
         let id: String, tip: String, width: CGFloat, value: (SystemAdapter) -> String
     }
@@ -459,6 +464,7 @@ struct SystemAdapterTable: View {
             }
             .font(Neon.font(11, weight: .semibold)).foregroundStyle(Neon.textSecondary)
             .padding(.horizontal, sz(6)).padding(.vertical, sz(3))
+            .padding(.trailing, Self.bar(rows.count))
             .accessibilityHidden(true)          // each line says it
             Rectangle().fill(Neon.stroke).frame(height: 1)
             if rows.isEmpty {
