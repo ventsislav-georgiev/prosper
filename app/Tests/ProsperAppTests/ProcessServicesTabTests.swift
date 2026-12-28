@@ -198,6 +198,8 @@ final class ProcessServicesTabTests: XCTestCase {
         }
         XCTAssertEqual(line(["--user=name:abc", "--pwd=abc"]), "/bin/x --user=Hidden --pwd=Hidden")
         XCTAssertEqual(line(["-c", "curl -u name" + ":abc example.com"]), "/bin/x -c Hidden")
+        XCTAssertEqual(line(["-uname" + ":abc", "-uname"]), "/bin/x -uname:Hidden -uname", "right behind the letter")
+        XCTAssertEqual(line(["-c", "curl -uname" + ":abc example.com"]), "/bin/x -c Hidden")
         XCTAssertEqual(line(["-u", "name", "--user", "name", "--user=name", "-c", "ls -u name"]), "/bin/x -u name --user name --user=name -c ls -u name", "a name alone is none")
 
         let s = try await stage { try $0.put("com.example.secret", .own, ["ProgramArguments": ["/bin/ls", "--token=made-up"]]); $0.loaded = [.user: [], .system: []] }

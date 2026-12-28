@@ -85,6 +85,8 @@ enum ProcessSecret: Sendable {
             let name = argument[..<sign].drop { $0 == "-" }.lowercased(), value = argument[sign...].dropFirst()
             if isLogin(name) && value.contains(":") || name == "pwd" && !value.isEmpty { return true }
         }
+        // "-uname:password", the login right behind the letter.
+        if argument.hasPrefix("-u"), !argument.contains(where: \.isWhitespace), argument.contains(":") { return true }
         guard argument.contains(where: \.isWhitespace) else { return false }
         let words = argument.split(whereSeparator: \.isWhitespace).map(String.init)
         return zip(words, words.dropFirst()).contains { isValue($1, after: $0) } || words.contains { hasSwitch($0) }
