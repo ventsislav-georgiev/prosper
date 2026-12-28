@@ -1,0 +1,176 @@
+import Foundation
+
+public enum ScanControl: CaseIterable, Sendable {
+    /// First Search or New Search, by state.
+    case search
+    case next, undo, cancel
+    case value, secondValue, hex, rule
+    case kind, sign, step
+    case start, end
+    /// The one preset there is: both addresses empty.
+    case allMemory
+}
+
+public enum ScanKey: String, Sendable {
+    case enter = "\u{21A9}"
+    case escape = "\u{238B}"
+    /// With Option, so Command-Z stays with the text in the field.
+    case optionCommandZ = "\u{2325}\u{2318}Z"
+    case optionCommandN = "\u{2325}\u{2318}N"
+}
+
+/// How one control stands now.
+public struct ScanLook: Equatable, Sendable {
+    public let isThere: Bool
+    public let isOn: Bool
+    /// Why it is grey: the tooltip, and the hint for VoiceOver. Nil when it is on or not there.
+    public let reason: String?
+    public let title: String
+    /// What VoiceOver calls it.
+    public let voice: String
+    public let key: ScanKey?
+}
+
+/// What stands beside a field.
+public struct ScanNote: Equatable, Sendable {
+    public let text: String
+    /// Words of the button that sends `takeOffer`; nil when there is no way out in one press.
+    public let offer: String?
+}
+
+extension ScanPanel {
+    private enum Standing {
+        case on, hidden
+        case grey(String)
+    }
+
+    public func look(_ control: ScanControl) -> ScanLook {
+        let standing = standing(control)
+        let words = ScanWords.name(control, isNew: held != nil, takesBackNew: kept != nil && phase == .before)
+        var (isThere, isOn, reason) = (true, true, String?.none)
+        switch standing {
+        case .on: break
+        case .hidden: (isThere, isOn) = (false, false)
+        case .grey(let why): (isOn, reason) = (false, why)
+        }
+        return ScanLook(isThere: isThere, isOn: isOn, reason: reason, title: words.title, voice: words.voice,
+                        key: key(control))
+    }
+
+    private func key(_ control: ScanControl) -> ScanKey? {
+        switch control {
+        case .search: held == nil ? .enter : .optionCommandN
+        case .next: held == nil ? nil : .enter
+        case .undo: .optionCommandZ
+        case .cancel: .escape
+        case .value, .secondValue, .hex, .rule, .kind, .sign, .step, .start, .end, .allMemory: nil
+        }
+    }
+
+    private func standing(_ control: ScanControl) -> Standing {
+        // Not there at all, whatever the state.
+        switch control {
+        case .cancel:
+            guard case .searching(let search) = phase else { return .hidden }
+            return search.isStopping ? .grey("The search is being stopped.") : .on
+        case .value where fields.rule.typedValues < 1, .secondValue where fields.rule.typedValues < 2,
+             .hex where fields.type.isDecimal, .sign where fields.type.isDecimal, .step where fields.type.size == 1:
+            return .hidden
+        default: break
+        }
+        switch phase {
+        case .noProgram: return .grey("Choose a program first.")
+        case .programRefused: return .grey("Prosper may not read this program. Choose another one.")
+        case .programEnded: return .grey("The program has ended. Choose a program to search again.")
+        case .searching: return .grey("Wait until the search ends, or cancel it.")
+        case .before: return standingBefore(control)
+        case .between: return standingBetween(control)
+        }
+    }
+
+    private func standingBefore(_ control: ScanControl) -> Standing {
+        switch control {
+        case .search: missing.map(Standing.grey) ?? .on
+        case .next: .grey("Do a first search before this.")
+        case .undo: kept == nil ? .grey("There is nothing to go back to.") : .on
+        default: .on
+        }
+    }
+
+    private func standingBetween(_ control: ScanControl) -> Standing {
+        switch control {
+        case .next:
+            if held?.found == 0 { return .grey("There are no results left to search in.") }
+            return missing.map(Standing.grey) ?? .on
+        case .undo: return held?.before == nil ? .grey("There is no step to go back to.") : .on
+        case .kind, .sign, .step, .start, .end, .allMemory: return .grey("Start a new search to change this.")
+        default: return .on
+        }
+    }
+
+    /// The first thing that keeps a search from starting.
+    private var missing: String? {
+        for control in [ScanControl.value, .secondValue, .start, .end] {
+            if let text = problem(control) { return text }
+        }
+        return nil
+    }
+
+    private func problem(_ control: ScanControl) -> String? {
+        switch control {
+        case .value, .secondValue:
+            let field: RuleRefusal.Field = control == .value ? .first : .second
+            return fields.refusal(field, locale: locale).map {
+                ScanWords.refusal($0, type: fields.type, isHex: fields.isHex, locale: locale)
+            }
+        case .start: return fields.startFault.map(ScanWords.address)
+        case .end: return fields.endFault.map(ScanWords.address)
+        default: return nil
+        }
+    }
+
+    /// What stands beside a field that can be typed in now. An empty value says nothing until Enter was pressed.
+    public func note(_ control: ScanControl) -> ScanNote? {
+        guard look(control).isOn, let text = problem(control) else { return nil }
+        let field: RuleRefusal.Field
+        switch control {
+        case .value: field = .first
+        case .secondValue: field = .second
+        default: return ScanNote(text: text, offer: nil)
+        }
+        if !isPressed, fields.refusal(field, locale: locale) == .empty { return nil }
+        let offer = look(.kind).isOn ? fields.offer(field, locale: locale) : nil
+        return ScanNote(text: text, offer: offer.map { "Use \(ScanWords.name($0))" })
+    }
+
+    /// The preset is shown as chosen.
+    public var isAllMemory: Bool { (try? fields.range()) == .all }
+
+    /// The line that says what goes on or what happened; nil when there is nothing to say.
+    public var status: String? {
+        switch phase {
+        case .noProgram: return nil
+        case .programRefused: return "macOS does not let Prosper read this program."
+        case .programEnded: return "The program has ended, and its results are gone. What you typed is still here."
+        case .searching(let search): return ScanWords.progress(search, locale: locale)
+        case .before, .between: break
+        }
+        switch news {
+        case nil: return nil
+        case .found(let rule, let isFirst):
+            guard let found = held?.found else { return nil }
+            return ScanWords.found(found, rule: rule, isFirst: isFirst, isDecimal: fields.type.isDecimal, locale: locale)
+        case .stopped(let why): return "\(ScanWords.stop(why, locale: locale)) \(left)"
+        case .refused(let why): return "\(ScanWords.refusal(why)) \(left)"
+        case .newSearch: return kept == nil ? nil : left
+        case .wentBack: return "One step back. \(left)"
+        }
+    }
+
+    /// What is left after something ended early.
+    private var left: String {
+        if let held { return "Your \(ScanWords.results(held.found, locale: locale)) still here." }
+        if let kept { return "Undo brings back your \(ScanWords.count(kept.held.found, locale: locale))." }
+        return "Nothing was kept."
+    }
+}

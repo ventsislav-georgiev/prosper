@@ -1,0 +1,24 @@
+{
+  "entry": 3157,
+  "filter": "ProcessMemoryPanelTests|ProcessMemoryPanelFieldTests",
+  "mutants": [
+    {"name": "m1_a_late_answer_counts", "file": "app/Sources/ProcessMemoryCore/ScanPanel.swift",
+     "old": "guard case .searching(let search) = phase, search.number == number else { return nil }\n            return finish(search, outcome)", "new": "guard case .searching(let search) = phase else { return nil }\n            return finish(search, outcome)",
+     "expect": "killed", "filter": "ProcessMemoryPanelTests/testALateAnswerChangesNothing", "note": "the answer of an earlier search ends the one that runs"},
+    {"name": "m2_cancel_is_asked_twice", "file": "app/Sources/ProcessMemoryCore/ScanPanelControls.swift",
+     "old": "return search.isStopping ? .grey(\"The search is being stopped.\") : .on", "new": "return .on",
+     "expect": "killed", "filter": "ProcessMemoryPanelTests/testWhichControlIsOnInEachState", "note": "Cancel stays on while the engine stops"},
+    {"name": "m3_forget_during_a_search", "file": "app/Sources/ProcessMemoryCore/ScanPanel.swift",
+     "old": "                kept?.isFinal = true\n                return nil\n", "new": "                kept?.isFinal = true\n                return .forget\n",
+     "expect": "killed", "filter": "ProcessMemoryPanelTests/testNewSearchAndBack", "note": "the time of New Search runs out and cancels the search that runs"},
+    {"name": "m4_an_offer_looks_at_one_field_only", "file": "app/Sources/ProcessMemoryCore/ScanPanelFields.swift",
+     "old": "return fitting.first { refusal(other, as: $0, locale: locale) == nil } ?? fitting.first", "new": "return fitting.first",
+     "expect": "killed", "filter": "ProcessMemoryPanelFieldTests/testOffersChangeTheKindAndNothingElse", "note": "two offers send a person back and forth"},
+    {"name": "m5_hex_reads_plain_digits", "file": "app/Sources/ProcessMemoryCore/ScanPanelFields.swift",
+     "old": "if !hasMark { result += \"0x\" }", "new": "if !hasMark { result += \"\" }",
+     "expect": "killed", "filter": "ProcessMemoryPanelFieldTests/testHexThereAndBackAtTheLimitsOfEachKind", "note": "Hex is on and 10 means ten"},
+    {"name": "m6_the_start_is_not_moved_to_a_step", "file": "app/Sources/ProcessMemoryCore/ScanPanelFields.swift",
+     "old": "addingReportingOverflow(beyond == 0 ? 0 : step - beyond)", "new": "addingReportingOverflow(0)",
+     "expect": "killed", "filter": "ProcessMemoryPanelTests/testARangeAndAStepReachTheEngine", "note": "an odd start looks between the places where values lie"}
+  ]
+}
