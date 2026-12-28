@@ -297,7 +297,7 @@ final class SystemInfoNetworkGPUTests: XCTestCase {
     }
 
     func testTheLineOfATunnelSaysThatTheSumLeavesItOut() {
-        let mac = FakeMac(), says = "Its traffic also passes through another adapter, so the sum leaves it out."
+        let mac = FakeMac(), says = "Not in the sum: what it carries usually passes through another adapter too."
         mac.adapters = [NetworkAdapter(name: "utun4", receive: 0, send: 0, isInside: true), NetworkAdapter(name: "en0", receive: 0, send: 0)]
         let rows = SystemAdapter.all(reading(mac))
         XCTAssertEqual(rows.map(\.tip), ["Wi-Fi (en0)", "utun4\n\(says)"])

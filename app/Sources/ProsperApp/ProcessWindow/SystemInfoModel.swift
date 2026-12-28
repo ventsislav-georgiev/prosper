@@ -192,7 +192,7 @@ struct SystemAdapter: Equatable, Identifiable {
     /// #3139: its traffic is also that of another adapter.
     var isInside = false
 
-    static let inside = "Its traffic also passes through another adapter, so the sum leaves it out."
+    static let inside = "Not in the sum: what it carries usually passes through another adapter too."
     var tip: String { (name == id ? id : "\(name) (\(id))") + (isInside ? "\n\(Self.inside)" : "") }
     /// What VoiceOver says after the name.
     @MainActor var spoken: String {
