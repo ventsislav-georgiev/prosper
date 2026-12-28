@@ -437,10 +437,9 @@ final class ExtensionPanels {
 // MARK: - Live windows
 
 /// #2619: a panel's window. Esc and Cmd-W close it as the close button does (a close by the person).
-private final class ExtensionPanelWindow: MinimumKeepingWindow {
+final class ExtensionPanelWindow: MinimumKeepingWindow {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.modifierFlags.contains(.command),
-           event.keyCode == 13 || event.charactersIgnoringModifiers?.lowercased() == "w" {
+        if isCommandW(event) {
             performClose(nil)
             return true
         }

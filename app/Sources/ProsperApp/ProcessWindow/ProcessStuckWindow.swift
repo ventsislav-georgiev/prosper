@@ -302,6 +302,7 @@ final class ProcessStuckWindows {
         ProcessStuckModel(id: row.id, name: row.shownName, sampler: sampler, line: line, list: Preferences.processInspectorList, keepList: Preferences.keepProcessInspectorList)
     }
     var ownPID = getpid()
+    var isOnTop: () -> Bool = { Preferences.processInspectorFrame.isOnTop }
     var present: (NSWindow) -> Void = { DockPolicy.present($0) }
     var rememberFrame: (_ window: NSWindow, _ beside: NSWindow?) -> Void = { window, beside in
         if !window.setFrameUsingName(ProcessStuckWindows.frameName) { window.centerOnScreen() }
@@ -339,6 +340,7 @@ final class ProcessStuckWindows {
         }
         rememberFrame(window, newest)
         window.clampToContentMinSize()
+        window.keep(onTop: isOnTop())
         newest = window
         func watch(_ name: Notification.Name, _ run: @escaping @MainActor (NSWindow) -> Void) -> NSObjectProtocol {
             NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak window] _ in
@@ -354,6 +356,9 @@ final class ProcessStuckWindows {
         model.look(thread: thread)
         return nil
     }
+
+    /// #3166: Keep on Top was turned on or off in the main window.
+    func follow(onTop: Bool) { for entry in entries.values { entry.window.keep(onTop: onTop) } }
 
     private func closed(_ id: ProcessIdentity, _ window: NSWindow) {
         guard let entry = entries.removeValue(forKey: id) else { return }

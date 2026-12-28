@@ -1260,7 +1260,7 @@ final class AgentsNSWindow: NSWindow {
                 if hiddenPaneHasKeys { makeFirstResponder(nil) }
                 return
             }
-            return super.sendEvent(event)
+            return deliver(event)
         }
         // #900 B2 step 5a (7.5): a divider's down, drags and up go to the model before the first-click rule (gate on only).
         if AgentPaneLayout.splitsEnabled, let model, [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown].contains(event.type) {
@@ -1304,8 +1304,19 @@ final class AgentsNSWindow: NSWindow {
         if event.type == .keyDown, event.keyCode == 48, responderKind != .terminal { sidebarFocused = false }   // Tab: focus moves on
         if let model, routed == .some(.sidebar), Self.handle(event, model) { return }
         if case .card? = routed, let routed, perform(routed) { holdCardKey(routed, event); return }   // #2264
-        if let webKeys { webKeys.clicking(event) { super.sendEvent(event) } } else { super.sendEvent(event) }   // #2849
+        if let webKeys { webKeys.clicking(event) { deliver(event) } } else { deliver(event) }   // #2849
     }
+
+    /// #3163: a double-click on the title bar, or on a header's drag view, runs the system setting here, once: the view does
+    /// not get it. Asked last, after every rule above.
+    private func deliver(_ event: NSEvent) {
+        if takesTitleDoubleClick(event) { return onTitleDoubleClick(self) }
+        super.sendEvent(event)
+    }
+    /// Only Standard has a title bar over its content.
+    func takesTitleDoubleClick(_ event: NSEvent) -> Bool { isTitleDoubleClick(event, hasStrip: style == .standard) }
+    /// As MinimumKeepingWindow's: a row records it.
+    var onTitleDoubleClick: (NSWindow) -> Void = { AgentWindowDragView.titleDoubleClick($0) }
 
     /// #901 B3 step 3 (8.1, 12.1): ⌃1…⌃9 switch to layout N and ⌃Tab to the previous one (the MRU pair), from every
     /// responder, the terminal too (12.2: window-level); sendEvent runs before the responder's keyDown. True: consumed,

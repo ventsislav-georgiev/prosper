@@ -120,8 +120,9 @@ final class ProcessInspectorWindow {
         self.model = model
         model.frame.close = { [weak win] in win?.close() }
         model.frame.setOnTop = { [weak self, weak win] in
-            win?.level = $0 ? .floating : .normal
             self?.system.follow(onTop: $0)
+            self?.details.follow(onTop: $0)
+            win?.keep(onTop: $0)   // last: whatever macOS does with the order at a new level, this window is in use
         }
         model.frame.openSystem = { [weak self] in self?.system.open($0) }
         win.onSystem = { [weak model] in if let model { ProcessCommand.systemInfo(nil).run(in: model) } }
@@ -220,6 +221,12 @@ struct ProcessInspectorView: View {
         .overlay { ProcessColumnLayer(choice: model.choice) }
         .background(SettingsBackground())
     }
+}
+
+extension NSWindow {
+    /// #3166: Keep on Top, for every window of the Process Inspector: when it opens and when the switch turns. Only the
+    /// level: nothing is ordered to the front and no window takes the keys.
+    func keep(onTop: Bool) { level = onTop ? .floating : .normal }
 }
 
 /// #3021: Settings › Process Inspector, under the manifest's header: the shortcut, and nothing more.

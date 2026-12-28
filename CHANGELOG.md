@@ -112,6 +112,9 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: the window of one program always says how many programs below it are not ended. (#3156)
 - Process Inspector: "Why Is It Stuck..." says in one sentence what a program waits for or is busy with. (#3103)
 - Process Inspector: the same window shows the stacks of all threads, to search, copy and save. (#3103)
+- A double-click on the title bar of Agent Sessions zooms the window, or does what macOS is set to do. (#3163)
+- Command-W goes by the letter in every window: Command-comma on Dvorak and Command-Z on AZERTY close none. (#3163)
+- Keep on Top also holds for the window of one program and for Why Is It Stuck. (#3166)
 
 ## v2.213.0
 

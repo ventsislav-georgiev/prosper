@@ -660,10 +660,7 @@ private struct ActionBar: View {
 /// `performClose` honors `isReleasedWhenClosed = false`, so the window is reused.
 private final class ExtensionWindow: MinimumKeepingWindow {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        // Match ⌘W by keycode (kVK_ANSI_W = 13), layout-independent: under a non-Latin
-        // layout charactersIgnoringModifiers is the layout glyph, not "w".
-        if event.modifierFlags.contains(.command),
-           event.keyCode == 13 || event.charactersIgnoringModifiers?.lowercased() == "w" {
+        if isCommandW(event) {
             performClose(nil)
             return true
         }

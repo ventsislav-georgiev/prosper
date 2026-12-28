@@ -1,4 +1,5 @@
 import ProsperExtensions
+import ProsperExtensionsMac
 import ProsperClipboard
 import ProsperLauncher
 import AppKit
@@ -177,6 +178,26 @@ extension NSWindow {
     }
 }
 
+extension NSWindow {
+    /// #2329, #3161: a double-click on the title bar (not its buttons, nor a title bar accessory) or where an
+    /// AgentWindowDragView is the hit (the Text Viewer's header) is taken here, before any view gets it, so nothing between
+    /// the window and the title bar (the hosting view's own mouse handling, the first click's window drag) can keep it from
+    /// the setting. A window that cannot be resized, is in full screen or has a question on it leaves it to AppKit.
+    /// #3163: `hasStrip` false: the content reaches the top edge (two styles of Agent Sessions), so only a drag view counts.
+    func isTitleDoubleClick(_ event: NSEvent, hasStrip: Bool = true) -> Bool {
+        guard event.type == .leftMouseDown, event.clickCount == 2 else { return false }
+        guard styleMask.contains(.resizable), !styleMask.contains(.fullScreen), attachedSheet == nil else { return false }
+        let p = event.locationInWindow
+        if hasStrip, p.y >= contentLayoutRect.maxY {
+            let buttons: [NSView] = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap { standardWindowButton($0) }
+            let accessories: [NSView] = titlebarAccessoryViewControllers.filter { !$0.isHidden }.map { $0.view }
+            return !(buttons + accessories).contains { $0.convert($0.bounds, to: nil).contains(p) }
+        }
+        guard let content = contentView, let frame = content.superview else { return false }
+        return content.hitTest(frame.convert(p, from: nil)) is AgentWindowDragView
+    }
+}
+
 /// NSWindow that closes on ⌘W. As a menu-bar agent (LSUIElement) Prosper has no
 /// standard File ▸ Close menu item, so the system ⌘W never reaches this window —
 /// we handle the key equivalent ourselves. `performClose` honors the close button;
@@ -194,21 +215,20 @@ class MinimumKeepingWindow: NSWindow {
     /// getter two names, and the subclasses in other files do not link.
     var onTitleDoubleClick: (NSWindow) -> Void = { AgentWindowDragView.titleDoubleClick($0) }
 
-    /// #2329, #3161: a double-click on the title bar (not its buttons, nor a title bar accessory) or where an
-    /// AgentWindowDragView is the hit (the Text Viewer's header) is taken here, before any view gets it, so nothing between
-    /// the window and the title bar (the hosting view's own mouse handling, the first click's window drag) can keep it from
-    /// the setting. A window that cannot be resized, is in full screen or has a question on it leaves it to AppKit.
-    func isTitleDoubleClick(_ event: NSEvent) -> Bool {
-        guard event.type == .leftMouseDown, event.clickCount == 2 else { return false }
-        guard styleMask.contains(.resizable), !styleMask.contains(.fullScreen), attachedSheet == nil else { return false }
-        let p = event.locationInWindow
-        if p.y >= contentLayoutRect.maxY {
-            let buttons: [NSView] = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap { standardWindowButton($0) }
-            let accessories: [NSView] = titlebarAccessoryViewControllers.filter { !$0.isHidden }.map { $0.view }
-            return !(buttons + accessories).contains { $0.convert($0.bounds, to: nil).contains(p) }
-        }
-        guard let content = contentView, let frame = content.superview else { return false }
-        return content.hitTest(frame.convert(p, from: nil)) is AgentWindowDragView
+    /// #3163: the key that types w under Command in the layout in use, nil: none does. A seam: a row gives the answer.
+    var keyOfW: () -> UInt16? = { KeyboardSource.keyOfCommandW() }
+
+    /// #3163: Command-W with any other modifiers, by the letter: the key W (13) is a comma on Dvorak and a Z on AZERTY. A
+    /// Cyrillic layout gives the Latin letter in `characters` (not asked with Option, which types other letters). An event
+    /// without it, as our own injected Command-W (KeyInjector) can be, counts on the key W if that key types w under
+    /// Command, or if no key of the layout does (Azeri, five Sami ones).
+    func isCommandW(_ event: NSEvent) -> Bool {
+        guard event.modifierFlags.contains(.command) else { return false }
+        if event.charactersIgnoringModifiers?.lowercased() == "w" { return true }
+        if !event.modifierFlags.contains(.option), event.characters?.lowercased() == "w" { return true }
+        guard event.keyCode == 13 else { return false }
+        let key = keyOfW()
+        return key == nil || key == 13
     }
 
     /// A subclass that takes events of its own passes the rest to super.
@@ -220,11 +240,7 @@ class MinimumKeepingWindow: NSWindow {
 
 private final class CommandWClosableWindow: MinimumKeepingWindow {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        // Match ⌘W by virtual keycode (kVK_ANSI_W), not character: under a non-Latin
-        // layout charactersIgnoringModifiers is the layout glyph ("в" on Bulgarian), so
-        // a char check misses our synthetic ⌘W. The W key's keycode is layout-independent.
-        if event.modifierFlags.contains(.command),
-           event.keyCode == 13 || event.charactersIgnoringModifiers?.lowercased() == "w" {
+        if isCommandW(event) {
             performClose(nil)
             return true
         }

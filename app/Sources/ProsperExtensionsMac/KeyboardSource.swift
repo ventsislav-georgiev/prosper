@@ -14,6 +14,29 @@ package enum KeyboardSource {
         return id(of: src) ?? ""
     }
 
+    /// #3163: the key that types w with Command held in the layout in use; nil: none of its keys does, or the layout has no
+    /// data of its own. For an input method it is the layout under it. Reads only, on the main thread as every TIS call.
+    package static func keyOfCommandW() -> UInt16? {
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let pointer = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+        let data = Unmanaged<CFData>.fromOpaque(pointer).takeUnretainedValue()
+        guard let bytes = CFDataGetBytePtr(data) else { return nil }
+        let keyboard = UInt32(LMGetKbdType()), held = UInt32(cmdKey >> 8) & 0xff
+        return bytes.withMemoryRebound(to: UCKeyboardLayout.self, capacity: 1) { layout in
+            key(of: "w") { code in
+                var dead: UInt32 = 0, count = 0, text = [UniChar](repeating: 0, count: 4)
+                let status = UCKeyTranslate(layout, code, UInt16(kUCKeyActionDown), held, keyboard,
+                                            OptionBits(kUCKeyTranslateNoDeadKeysMask), &dead, text.count, &count, &text)
+                return status == noErr ? String(utf16CodeUnits: text, count: min(count, text.count)) : nil
+            }
+        }
+    }
+
+    /// The first key whose text is `letter`; `text` is asked for the 128 keys a keyboard can have.
+    package static func key(of letter: String, text: (UInt16) -> String?) -> UInt16? {
+        (0..<128).first { text($0)?.lowercased() == letter }
+    }
+
     package static func layoutsJSON() -> String {
         guard let list = TISCreateInputSourceList(nil, false)?.takeRetainedValue() as? [TISInputSource] else { return "[]" }
         // Only selectable sources: TISCreateInputSourceList(_, false) returns ALL

@@ -1,0 +1,27 @@
+{
+  "entry": 3163,
+  "filter": "CommandWTests",
+  "mutants": [
+    {"name": "m1_a_strip_in_every_style", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "isTitleDoubleClick(event, hasStrip: style == .standard)", "new": "isTitleDoubleClick(event)",
+     "expect": "killed", "filter": "AgentWindowStyleTests/testADoubleClickOnTheTitleBarAndTheHeaders", "note": "No title bar: the plus is only asked about, never sent"},
+    {"name": "m2_the_setting_runs_twice", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "if takesTitleDoubleClick(event) { return onTitleDoubleClick(self) }", "new": "if takesTitleDoubleClick(event) { onTitleDoubleClick(self); return onTitleDoubleClick(self) }",
+     "expect": "killed", "filter": "AgentWindowStyleTests/testADoubleClickOnTheTitleBarAndTheHeaders", "note": "the event is still taken: passed on, AppKit could zoom or minimise a real window"},
+    {"name": "m3_the_key_without_the_question", "file": "app/Sources/ProsperApp/SettingsWindow.swift",
+     "old": "return key == nil || key == 13", "new": "return key == nil || key != nil",
+     "expect": "killed", "filter": "CommandWTests/testSettingsMarketplaceAndChat"},
+    {"name": "m4_a_layout_without_a_w", "file": "app/Sources/ProsperApp/SettingsWindow.swift",
+     "old": "return key == nil || key == 13", "new": "return key == 13",
+     "expect": "killed", "filter": "CommandWTests/testSettingsMarketplaceAndChat"},
+    {"name": "m5_not_the_letter", "file": "app/Sources/ProsperApp/SettingsWindow.swift",
+     "old": "if event.charactersIgnoringModifiers?.lowercased() == \"w\" { return true }", "new": "",
+     "expect": "killed", "filter": "CommandWTests/testSettingsMarketplaceAndChat"},
+    {"name": "m6_opened_under_the_main_window", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessStuckWindow.swift",
+     "old": "        window.keep(onTop: isOnTop())\n", "new": "",
+     "expect": "killed", "filter": "ProcessKeepOnTopTests/testOpenedWhileOn"},
+    {"name": "m7_the_switch_does_not_reach_them", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorWindow.swift",
+     "old": "            self?.details.follow(onTop: $0)\n", "new": "",
+     "expect": "killed", "filter": "ProcessKeepOnTopTests/testTheSwitchReachesTheOpenWindowsAndPresentsNone"}
+  ]
+}

@@ -138,8 +138,9 @@ final class TitleBarDoubleClickTests: XCTestCase {
     }
 
     /// The next window with a transparent title bar cannot forget it: each `x.titlebarAppearsTransparent = true` in the
-    /// sources is followed to the class of x, and that class must come from MinimumKeepingWindow. Two are left out:
-    /// Agent Sessions (its own styles and sendEvent) and the model download's notice (it cannot be resized).
+    /// sources is followed to the class of x, and that class must come from MinimumKeepingWindow or ask isTitleDoubleClick
+    /// itself, as Agent Sessions does (its rows: AgentWindowStyleTests.testADoubleClickOnTheTitleBarAndTheHeaders). One is
+    /// left out: the model download's notice (it cannot be resized, so there is nothing to zoom).
     func testEveryWindowWithATransparentTitleBarHasTheHandling() throws {
         func found(_ pattern: String, _ text: String) throws -> [[String]] {
             let all = text as NSString
@@ -152,12 +153,15 @@ final class TitleBarDoubleClickTests: XCTestCase {
         let files = (FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
             .filter { $0.pathExtension == "swift" }
         XCTAssertGreaterThan(files.count, 100, "control: the sources were walked")
-        var parents: [String: String] = [:], sites: [(file: String, type: String)] = []
+        var parents: [String: String] = [:], asks: Set<String> = [], sites: [(file: String, type: String)] = []
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)
             if text.contains("Window: ") {
                 for m in try found(#"class (\w+Window): (\w+)"#, text) where m.count == 3 { parents[m[1]] = m[2] }
             }
+            // The class around the first call of the shared handling.
+            if let call = text.range(of: "isTitleDoubleClick(event"),
+               let type = try found(#"class (\w+Window): "#, String(text[..<call.lowerBound])).last?.last { asks.insert(type) }
             guard text.contains("titlebarAppearsTransparent = true") else { continue }
             let lines = text.components(separatedBy: "\n")
             for (i, line) in lines.enumerated() where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
@@ -169,12 +173,13 @@ final class TitleBarDoubleClickTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(sites.count, 8, "control: the windows were found: \(sites)")
+        XCTAssertEqual(asks, ["MinimumKeepingWindow", "AgentsNSWindow"], "control: the classes that ask")
         func hasIt(_ type: String) -> Bool {
             var type = type, steps = 0
-            while type != "MinimumKeepingWindow", let parent = parents[type], steps < 10 { (type, steps) = (parent, steps + 1) }
-            return type == "MinimumKeepingWindow"
+            while !asks.contains(type), let parent = parents[type], steps < 10 { (type, steps) = (parent, steps + 1) }
+            return asks.contains(type)
         }
         XCTAssertEqual(Set(sites.filter { !hasIt($0.type) }.map { "\($0.file): \($0.type)" }),
-                       ["AgentsWindow.swift: AgentsNSWindow", "ModelSetup.swift: NSWindow"])
+                       ["ModelSetup.swift: NSWindow"])
     }
 }

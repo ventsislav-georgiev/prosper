@@ -760,6 +760,7 @@ final class ProcessDetailWindows {
                            coloursOff: { Preferences.processInspectorColoursOff })
     }
     var isCovered: (NSWindow) -> Bool = { !$0.occlusionState.contains(.visible) }
+    var isOnTop: () -> Bool = { Preferences.processInspectorFrame.isOnTop }
     var present: (NSWindow) -> Void = { DockPolicy.present($0) }
     /// The size and place of the one closed or changed last; beside another open one a little lower. No autosave name: only
     /// one window at a time can have it.
@@ -788,6 +789,7 @@ final class ProcessDetailWindows {
         model.onTitle = { [weak window] in window?.title = $0 }
         rememberFrame(window, newest)
         window.clampToContentMinSize()
+        window.keep(onTop: isOnTop())
         newest = window
         func watch(_ name: Notification.Name, _ run: @escaping @MainActor (NSWindow) -> Void) -> NSObjectProtocol {
             NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak window] _ in
@@ -814,6 +816,12 @@ final class ProcessDetailWindows {
         history.release(id, isLast: !hasMain())
         DockPolicy.windowDidHide(window)
         DispatchQueue.main.async { window.contentViewController = nil }
+    }
+
+    /// #3166: Keep on Top was turned on or off in the main window.
+    func follow(onTop: Bool) {
+        for entry in entries.values { entry.window.keep(onTop: onTop) }
+        stuck.follow(onTop: onTop)
     }
 
     private func closeAll() { for entry in Array(entries.values) { entry.window.close() } }
@@ -873,7 +881,7 @@ class ProcessDetailNSWindow: MinimumKeepingWindow {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        if ProcessNSTableView.isCommand("w", event) {          // #3151: the letter, not the key: that one is a comma on Dvorak
+        if held == .command, isCommandW(event) {          // #3151, #3163: the letter, not the key: that one is a comma on Dvorak
             performClose(nil)
             return true
         }

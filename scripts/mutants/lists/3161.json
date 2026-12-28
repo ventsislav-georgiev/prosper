@@ -9,7 +9,7 @@
      "old": "return !(buttons + accessories).contains {", "new": "return !accessories.contains {",
      "expect": "killed", "filter": "TitleBarDoubleClickTests/testSettingsMarketplaceAndChat", "note": "asked about, never sent"},
     {"name": "m3_the_strip_is_only_its_upper_half", "file": "app/Sources/ProsperApp/SettingsWindow.swift",
-     "old": "if p.y >= contentLayoutRect.maxY {", "new": "if p.y >= (contentLayoutRect.maxY + frame.height) / 2 {",
+     "old": "if hasStrip, p.y >= contentLayoutRect.maxY {", "new": "if hasStrip, p.y >= (contentLayoutRect.maxY + frame.height) / 2 {",
      "expect": "killed", "filter": "TitleBarDoubleClickTests/testSettingsMarketplaceAndChat", "note": "the row sends no event the window does not take"},
     {"name": "m4_taken_and_nothing_runs", "file": "app/Sources/ProsperApp/SettingsWindow.swift",
      "old": "if isTitleDoubleClick(event) { return onTitleDoubleClick(self) }", "new": "if isTitleDoubleClick(event) { return }",

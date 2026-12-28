@@ -491,6 +491,63 @@ final class AgentWindowStyleTests: XCTestCase {
         XCTAssertFalse(w.isVisible)
     }
 
+    private func down(_ win: NSWindow, _ p: CGPoint, _ clicks: Int = 2) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: p, modifierFlags: [], timestamp: 0, windowNumber: win.windowNumber,
+                                         context: nil, eventNumber: 0, clickCount: clicks, pressure: 1))
+    }
+
+    /// #3163: a double-click on the title bar of Standard (red at base: nothing took it) and on each header in every style runs
+    /// the setting once, on this window; the buttons, the title row's "+" and the content keep theirs. The seam records, so
+    /// nothing zooms or goes to the Dock; an event is handed over only when the window takes it.
+    func testADoubleClickOnTheTitleBarAndTheHeaders() throws {
+        try withStyleRow {
+            for style in AgentWindowStyle.allCases {
+                Preferences.agentWindowStyle = style
+                try built { win in
+                    var ran: [NSWindow] = [], sent = 0
+                    win.onTitleDoubleClick = { ran.append($0) }
+                    win.raise = { _ in }
+                    @MainActor func runs(_ p: CGPoint, _ what: String) throws {
+                        XCTAssertFalse(win.takesTitleDoubleClick(try down(win, p, 1)), "\(what) \(style): a single click")
+                        guard win.takesTitleDoubleClick(try down(win, p)) else { return XCTFail("\(what) \(style): a double-click at \(p)") }
+                        win.sendEvent(try down(win, p))
+                        sent += 1
+                        XCTAssertEqual(ran.count, sent, "\(what) \(style): once")
+                    }
+                    let content = try XCTUnwrap(win.contentView), frames = dragFrames(content)
+                    XCTAssertGreaterThan(frames.count, 1, "control: the title row and the session header, \(style)")
+                    for f in frames {
+                        let p = stride(from: f.minX + 2, to: f.maxX, by: 4).map { CGPoint(x: $0, y: f.midY) }.first { hit(win, $0) is AgentWindowDragView }
+                        try runs(try XCTUnwrap(p, "an empty part of \(f), \(style)"), "a header")
+                    }
+                    let row = try XCTUnwrap(frames.first)
+                    let plus = CGPoint(x: row.maxX - sz(14) - sz(9), y: row.maxY - AgentSidebarTitleRow.padTop - sz(9))
+                    XCTAssertFalse(win.takesTitleDoubleClick(try down(win, plus)), "\"+\" \(style)")
+                    let r = win.contentLayoutRect
+                    if style == .noTitleBar { XCTAssertGreaterThan(plus.y, r.maxY, "control: \"+\" is where the hidden title bar is") }
+                    if style == .standard {
+                        XCTAssertGreaterThan(win.frame.height, r.maxY + 10, "control: a title bar above the content")
+                        let strip = [CGPoint(x: r.midX, y: r.maxY + 1), CGPoint(x: r.midX, y: win.frame.height - 8), CGPoint(x: r.maxX - 12, y: win.frame.height - 8)]
+                        for p in strip { try runs(p, "the title bar") }
+                        for b in Self.buttons {
+                            let button = try XCTUnwrap(win.standardWindowButton(b)), f = button.convert(button.bounds, to: nil)
+                            XCTAssertFalse(win.takesTitleDoubleClick(try down(win, CGPoint(x: f.midX, y: f.midY))), "button \(b.rawValue)")
+                        }
+                        XCTAssertFalse(win.takesTitleDoubleClick(try down(win, CGPoint(x: r.midX, y: r.midY))), "the content")
+                        // Statistics covers the content, not the title bar.
+                        let model = try XCTUnwrap(win.model)
+                        model.statsBins = { [] }
+                        model.openStats()
+                        XCTAssertTrue(model.covered, "control")
+                        try runs(strip[1], "the title bar over Statistics")
+                        model.closeStats()
+                    }
+                    XCTAssertTrue(ran.allSatisfy { $0 === win })
+                }
+            }
+        }
+    }
+
     // MARK: The settings
 
     func testTheSettingsRoundTripThroughPreferences() throws {

@@ -21,7 +21,7 @@
   {
    "name": "command-w-by-the-key",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
-   "old": "if ProcessNSTableView.isCommand(\"w\", event) {",
+   "old": "if held == .command, isCommandW(event) {",
    "new": "if held == .command, event.keyCode == 13 {",
    "filter": "ProcessSmallFaultsTests/testCommandWGoesByTheLetter",
    "expect": "killed"

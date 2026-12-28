@@ -48,7 +48,7 @@ final class SystemInfoWindow {
         if let page { model.turn(to: page) }
         rememberFrame(window)
         window.clampToContentMinSize()
-        follow(onTop: isOnTop(), window)
+        window.keep(onTop: isOnTop())
         (self.window, self.model) = (window, model)
         func watch(_ name: Notification.Name, _ run: @escaping @MainActor (NSWindow) -> Void) {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak window] _ in
@@ -65,8 +65,7 @@ final class SystemInfoWindow {
     }
 
     /// Keep on Top was turned on or off in the main window.
-    func follow(onTop: Bool) { if let window { follow(onTop: onTop, window) } }
-    private func follow(onTop: Bool, _ window: NSWindow) { window.level = onTop ? .floating : .normal }
+    func follow(onTop: Bool) { window?.keep(onTop: onTop) }
 
     private func closed(_ window: NSWindow) {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
