@@ -49,7 +49,8 @@ final class ProcessNoteEditor: ObservableObject {
         look()
     }
 
-    var isDirty: Bool { text != (saved?.comment ?? "") || isOnly != (saved?.key.arguments != nil) }
+    /// #3169: also with the old text typed again while another one is kept: it takes the other's place, and Revert is there.
+    var isDirty: Bool { isOther || text != (saved?.comment ?? "") || isOnly != (saved?.key.arguments != nil) }
     /// Nothing can be typed before it is known which entry it belongs to.
     var canType: Bool { path != nil && !(isAsking && saved == nil && text.isEmpty) }
 
@@ -253,7 +254,7 @@ struct ProcessNoteGroup: View {
     }
 }
 
-/// The field with its frame: in a program's own window and under the list of all entries (#3169).
+/// The field with its frame.
 struct ProcessNoteBox: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var editor: ProcessNoteEditor

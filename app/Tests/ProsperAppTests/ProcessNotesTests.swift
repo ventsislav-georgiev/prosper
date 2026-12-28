@@ -602,6 +602,12 @@ final class ProcessNoteEditorTests: XCTestCase {
         XCTAssertTrue(e.message == nil && store.notes.all == [note("/opt/tool", nil, "mine again", .red)], "saved, it is gone")
         e.type("and on")
         XCTAssertTrue(e.message == nil)
+        put(store, note("/opt/tool", nil, "theirs", .red))
+        e.type("mine again")
+        XCTAssertTrue(e.isDirty, "the text from before, but another one is kept: Revert is there")
+        XCTAssertTrue(e.save())
+        XCTAssertEqual(store.notes.all.map(\.comment), ["mine again"], "it takes its place, as the line said")
+        XCTAssertTrue(e.message == nil && !e.isDirty)
     }
 
     /// Marked text as an input method sets it; no input method is asked, for the window never has the keys.

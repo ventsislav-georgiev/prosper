@@ -65,6 +65,14 @@
    "new": "if let rows, before <= readings { take(rows) }",
    "filter": "ProcessNoteListTests/testAnOlderReadingDoesNotReplaceANewerOne",
    "expect": "killed"
+  },
+  {
+   "name": "the-old-text-typed-again-is-not-saved",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteEditor.swift",
+   "old": "var isDirty: Bool { isOther || text",
+   "new": "var isDirty: Bool { text",
+   "filter": "ProcessNoteEditorTests/testATextBeingTypedStaysAndIsToldOfAnotherOne",
+   "expect": "killed"
   }
  ]
 }
