@@ -6,8 +6,8 @@
   {
    "name": "the-main-window-keeps-the-cores-too",
    "file": "app/Sources/StatsCore/MacHistory.swift",
-   "old": "if asked.contains(.cores) { sample.cores = MacCores(cpu.perCore) }",
-   "new": "sample.cores = MacCores(cpu.perCore)",
+   "old": "if asked.contains(.cores) { sample.cores = MacCores(cpu.perCore, system: cpu.perCoreSystem) }",
+   "new": "sample.cores = MacCores(cpu.perCore, system: cpu.perCoreSystem)",
    "filter": "SystemInfoCoresTests/testOnlyWhoAsksHasTheCoresKept",
    "expect": "killed"
   },
@@ -38,8 +38,8 @@
   {
    "name": "old-readings-belong-to-other-cores",
    "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoCores.swift",
-   "old": "$0.cores.flatMap { $0.count == count ? $0[core.place] : nil }",
-   "new": "$0.cores.flatMap { $0[core.place] }",
+   "old": "sample.cores.flatMap { $0.count == count ? $0 : nil }",
+   "new": "sample.cores",
    "filter": "SystemInfoCoresTests/testAnotherNumberOfCoresBreaksTheLines",
    "expect": "killed"
   },

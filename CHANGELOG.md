@@ -50,6 +50,8 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: the window of one program has a new page, Libraries: the files it has loaded or mapped, with base
   address, size and description. Sort and filter them, hide Apple's, see unsigned ones in colour, and add columns for
   version, signer, type and architecture. (#3131)
+- System Information: the graph of each processor core now shows system and user in two colours, as the large CPU
+  graph does. Tab stops once at the cores, and the arrow keys go from core to core. (#3141)
 
 ## v2.213.0
 

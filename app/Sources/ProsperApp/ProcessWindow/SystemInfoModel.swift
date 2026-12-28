@@ -136,6 +136,16 @@ enum SystemText {
         let clock = String(format: "%02d:%02d:%02d", seconds / 3_600 % 24, seconds / 60 % 60, seconds % 60)
         return seconds >= 86_400 ? "\(seconds / 86_400) d \(clock)" : clock
     }
+    /// #3141: "Since 15:46:41", and "Since 27.12.26, 15:46:41" on another day than `now`, as the Mac's region writes both.
+    static func since(_ date: Date, now: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        let format = DateFormatter()
+        format.locale = locale
+        format.calendar = calendar
+        format.timeZone = calendar.timeZone
+        format.dateStyle = calendar.isDate(date, inSameDayAs: now) ? .none : .short
+        format.timeStyle = .medium
+        return "Since \(format.string(from: date))"
+    }
 }
 
 /// #3100: one section of System Information: a name, which is kept, its series and its page. A new one is a new line in `all`;
@@ -155,7 +165,7 @@ struct SystemSection {
     static let all = [cpu, memory, disk, network, gpu]
 
     static let cpu = SystemSection(name: "CPU", needs: .load, series: {
-        $0.graph("CPU", .init(name: "System", color: .cpuSystem), \.cpuSystem, .init(name: "User", color: .cpuUser), \.cpuUser,
+        $0.graph("CPU", .system, \.cpuSystem, .user, \.cpuUser,
                  unit: .percent, scale: .fixed(1), leader: \.cpu)
     }, values: { [SystemText.text($0.cpu, .percent)] }, page: { AnyView(SystemCPUPage(reading: $0)) })
 
@@ -279,7 +289,7 @@ struct SystemFigures: Equatable, Identifiable {
     }
 
     @MainActor static func disk(_ reading: SystemReading) -> [SystemFigures] {
-        let now = reading.newest, since = reading.samples.first.map { "Since \(ProcessGraphData.clock.string(from: $0.time))" } ?? "Since the start"
+        let now = reading.newest, since = reading.samples.first.map { SystemText.since($0.time, now: now?.time ?? Date()) } ?? "Since the start"
         return [
             SystemFigures(title: "Now", rows: [
                 Row(name: "Read", value: SystemText.text(now?.diskRead, .bytesPerSecond), tip: "Read from all disks in the last second"),
@@ -295,7 +305,7 @@ struct SystemFigures: Equatable, Identifiable {
     /// #3137: macOS tells other programs no true count since the start of the Mac, so the bytes are those that were seen here.
     @MainActor static func network(_ reading: SystemReading) -> [SystemFigures] {
         let now = reading.newest, all = reading.latest.network
-        let since = reading.latest.networkSince.map { "Since \(ProcessGraphData.clock.string(from: $0))" } ?? "Since the start"
+        let since = reading.latest.networkSince.map { SystemText.since($0, now: now?.time ?? Date()) } ?? "Since the start"
         func row(_ name: String, _ rate: Double?, _ tip: String) -> Row {
             Row(name: name, value: SystemText.bits(bytes: rate), tip: "\(tip) in the last second: \(SystemText.text(rate, .bytesPerSecond))")
         }

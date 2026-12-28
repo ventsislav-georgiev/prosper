@@ -22,7 +22,8 @@ final class FakeMac: @unchecked Sendable {
             MacReaders(cpu: {
                 if self.fails { throw Broken() }
                 return CPUSample(total: self.system + self.user, performance: 0, efficiency: 0, system: self.system, user: self.user,
-                                 idle: 1 - self.system - self.user, perCore: self.cores, isLoadKnown: self.isLoadKnown, kinds: self.kinds)
+                                 idle: 1 - self.system - self.user, perCore: self.cores, isLoadKnown: self.isLoadKnown, kinds: self.kinds,
+                                 perCoreSystem: self.coreSystem ?? self.cores.map { $0 / 4 })
             }, memory: {
                 if self.fails { throw Broken() }
                 return FakeMac.memory(used: self.used, swap: self.swap)
@@ -43,6 +44,8 @@ final class FakeMac: @unchecked Sendable {
     }
     // #3138: as the reader gives them, the cores that save power first
     var cores: [Double] = (0..<12).map { Double($0) / 20 }, isLoadKnown = true
+    /// #3141: nil: a quarter of each.
+    var coreSystem: [Double]?
     var kinds: [CPUCoreKind?] = CPUReader.kinds(count: 12, performance: 8, efficiency: 4, eFirst: true)
     // #3137
     var received = 3_000_000.0, sent = 250_000.0, networkFails = false, hasGPU = true, networkReads = 0, gpuReads = 0

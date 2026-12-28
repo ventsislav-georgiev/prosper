@@ -103,7 +103,7 @@ protocol SystemStop: NSView {
 
 /// #3100: the window's keys. Escape and Command-W close it, 1 to 9 open a section, Command-[ and Backspace go back, up and
 /// down go through the sections, Tab through every graph. #3138: S turns the graphs of the cores on and off, up and down go
-/// from one of them to the next.
+/// from one of them to the next; #3141: for Tab they are one stop.
 final class SystemInfoNSWindow: MarketplaceClosableWindow {
     weak var model: SystemInfoModel?
     /// The keys 1 to 9 of the upper row, also on a keyboard whose digits need Shift.
@@ -122,7 +122,7 @@ final class SystemInfoNSWindow: MarketplaceClosableWindow {
 
     private func take(_ event: NSEvent) -> Bool {
         let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        if event.keyCode == 48, held.isEmpty || held == .shift { return goOn(in: stops, by: held == .shift ? -1 : 1, isRound: true) }
+        if event.keyCode == 48, held.isEmpty || held == .shift { return goOn(in: tabStops, by: held == .shift ? -1 : 1, isRound: true) }
         guard held.isEmpty else { return false }
         switch event.keyCode {
         case 126: return goOn(in: likeFocus, by: -1, isRound: false)
@@ -198,6 +198,13 @@ final class SystemInfoNSWindow: MarketplaceClosableWindow {
     /// What up and down go through: the graphs of the cores from one of them, else the sections.
     private var likeFocus: [NSView] {
         firstResponder is SystemCoreView ? stops.filter { $0 is SystemCoreView } : stops.filter { $0 is any SystemStop }
+    }
+
+    /// #3141: what Tab goes through: every stop, but of the cores only one.
+    private var tabStops: [NSView] {
+        let stops = self.stops
+        let cell = stops.lazy.compactMap { $0.superview as? SystemCoreGridView }.first?.tabCell
+        return stops.filter { !($0 is SystemCoreView) || $0 === cell }
     }
 
     /// Everything the keys can stand on: the left column from top to bottom, then the page line by line.

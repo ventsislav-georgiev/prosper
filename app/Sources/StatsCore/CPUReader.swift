@@ -81,34 +81,44 @@ public struct CPUReader: StatsReader {
                              freqE: f.0, freqP: f.1, isLoadKnown: false, kinds: kinds)
         }
         let isLoadKnown = Self.isLoadKnown(from: prev, to: cur)
-
-        var perCore = [Double](repeating: 0, count: n)
-        var sumUser = 0.0, sumSys = 0.0, sumIdle = 0.0, sumTotal = 0.0
-        for c in 0..<n {
-            let du = Double(cur[c].user &- prev[c].user)
-            let ds = Double(cur[c].system &- prev[c].system)
-            let di = Double(cur[c].idle &- prev[c].idle)
-            let dn = Double(cur[c].nice &- prev[c].nice)
-            let busy = du + ds + dn
-            let tot = busy + di
-            perCore[c] = tot > 0 ? busy / tot : 0
-            sumUser += du; sumSys += ds; sumIdle += di; sumTotal += tot
-        }
+        let load = Self.load(from: prev, to: cur)
         prev = cur
 
         // Total busy = everything not idle (includes nice), matching Activity Monitor.
-        let total = sumTotal > 0 ? (sumTotal - sumIdle) / sumTotal : 0
-        let (eLoad, pLoad) = clusterLoads(perCore)
+        let total = load.all > 0 ? (load.all - load.idle) / load.all : 0
+        let (eLoad, pLoad) = clusterLoads(load.perCore)
         return CPUSample(
             total: max(0, min(1, total)),
             performance: pLoad,
             efficiency: eLoad,
-            system: sumTotal > 0 ? sumSys / sumTotal : 0,
-            user: sumTotal > 0 ? sumUser / sumTotal : 0,
-            idle: sumTotal > 0 ? sumIdle / sumTotal : 1,
-            perCore: perCore,
+            system: load.all > 0 ? load.system / load.all : 0,
+            user: load.all > 0 ? load.user / load.all : 0,
+            idle: load.all > 0 ? load.idle / load.all : 1,
+            perCore: load.perCore,
             loadAverage: loadAvg, uptimeSeconds: uptime,
-            freqE: f.0, freqP: f.1, isLoadKnown: isLoadKnown, kinds: kinds)
+            freqE: f.0, freqP: f.1, isLoadKnown: isLoadKnown, kinds: kinds, perCoreSystem: load.perCoreSystem)
+    }
+
+    /// #3141: what each core did between two readings, 0...1 of its own time, all of it and the system's part; and the ticks
+    /// of all cores together. A core that did not move did nothing.
+    static func load(from before: [Ticks], to now: [Ticks])
+        -> (perCore: [Double], perCoreSystem: [Double], user: Double, system: Double, idle: Double, all: Double) {
+        var perCore: [Double] = [], perCoreSystem: [Double] = []
+        perCore.reserveCapacity(now.count)
+        perCoreSystem.reserveCapacity(now.count)
+        var sumUser = 0.0, sumSys = 0.0, sumIdle = 0.0, sumTotal = 0.0
+        for (a, b) in zip(before, now) {
+            let du = Double(b.user &- a.user)
+            let ds = Double(b.system &- a.system)
+            let di = Double(b.idle &- a.idle)
+            let dn = Double(b.nice &- a.nice)
+            let busy = du + ds + dn
+            let tot = busy + di
+            perCore.append(tot > 0 ? busy / tot : 0)
+            perCoreSystem.append(tot > 0 ? ds / tot : 0)
+            sumUser += du; sumSys += ds; sumIdle += di; sumTotal += tot
+        }
+        return (perCore, perCoreSystem, sumUser, sumSys, sumIdle, sumTotal)
     }
 
     /// #3117: time has passed and no counter went back. The counters are 32 bits wide and start again at 0 when full, so

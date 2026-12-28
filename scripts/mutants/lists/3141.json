@@ -1,0 +1,47 @@
+{
+ "entry": "3141",
+ "suite": "app",
+ "filter": "SystemInfoCoresTests|SystemInfoNetworkGPUTests",
+ "mutants": [
+  {
+   "name": "the-whole-stands-on-the-systems-part",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoCores.swift",
+   "old": "one.system.map { max(0, use - $0) }",
+   "new": "one.system.map { _ in use }",
+   "filter": "SystemInfoCoresTests/testACellHasTheSeriesOfTheLargeGraph",
+   "expect": "killed"
+  },
+  {
+   "name": "tab-stops-at-every-core",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoWindow.swift",
+   "old": "goOn(in: tabStops, by:",
+   "new": "goOn(in: stops, by:",
+   "filter": "SystemInfoCoresTests/testTheCoresAreOneStopForTab",
+   "expect": "killed"
+  },
+  {
+   "name": "tab-always-goes-to-the-first-core",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoCores.swift",
+   "old": "cells.first { $0 === stood } ?? cells.first",
+   "new": "cells.first",
+   "filter": "SystemInfoCoresTests/testTheCoresAreOneStopForTab",
+   "expect": "killed"
+  },
+  {
+   "name": "a-parked-cluster-has-the-speed-from-before-the-break",
+   "file": "app/Sources/StatsCore/CPUSpeed.swift",
+   "old": "follows ? source ?? make() : make()",
+   "new": "source ?? make()",
+   "filter": "SystemInfoCoresTests/testAfterABreakAParkedClusterHasNoOldSpeed",
+   "expect": "killed"
+  },
+  {
+   "name": "since-never-says-the-day",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoModel.swift",
+   "old": "calendar.isDate(date, inSameDayAs: now) ? .none : .short",
+   "new": ".none",
+   "filter": "SystemInfoNetworkGPUTests/testSinceSaysTheDayWhenItIsNotToday",
+   "expect": "killed"
+  }
+ ]
+}

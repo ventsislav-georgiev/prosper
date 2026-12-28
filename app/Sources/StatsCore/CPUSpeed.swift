@@ -2,6 +2,8 @@
 //
 // `CPUFrequency` measures between two of its own readings, so each `CPUSpeedReader` has one of its own: the menu bar's is
 // never asked and never moved. A reading with nothing shortly before it has no speed to give, only the highest.
+// #3141: such a reading also begins with a new `CPUFrequency`: it repeats the last speed of a cluster that is parked, and
+// after a break that would be one from before it.
 
 import Foundation
 
@@ -38,10 +40,11 @@ public final class CPUSpeedReader: @unchecked Sendable {
 
     public func read() -> CPUSpeed {
         lock.withLock {
-            let source = source ?? make(), time = now()
-            self.source = source
+            let time = now()
             // The page was away, or the Mac slept: the clocks would be those of the whole time between.
             let follows = last.map { time > $0 && time - $0 <= MacHistory.longest } ?? false
+            let source = follows ? source ?? make() : make()
+            self.source = source
             last = time
             let clock = source.read()       // also when it is not used: the next one is measured from here
             func known(_ value: Double?) -> Double? { value.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } }

@@ -36,6 +36,12 @@ struct SystemCore: Equatable, Sendable {
     }
 }
 
+/// #3141: the parts of the processor's use, the same on the large graph and on that of a core.
+extension ProcessGraphData.Series {
+    static let system = Self(name: "System", color: .cpuSystem)
+    static let user = Self(name: "User", color: .cpuUser)
+}
+
 extension SystemReading {
     var canBePerCore: Bool { machine.logical > 1 }
     var showsCores: Bool { isPerCore && canBePerCore }
@@ -45,9 +51,18 @@ extension SystemReading {
     var cores: [SystemCore] { SystemCore.all(count: coreCount, kinds: latest.coreKinds) }
 
     /// `last`: only so many samples, the newest. A reading with another number of cores is a gap: its places are other cores.
+    /// #3141: system and user as on the large graph. If one of the samples has the use of the core but not the system's part,
+    /// all of them show the use in one colour: no part is shown as a 0 nobody read.
     func graph(of core: SystemCore, among count: Int, last: Int) -> ProcessGraphData {
-        ProcessGraphData(title: core.name, first: .init(name: "Use", color: .cpuUser), unit: .percent, scale: .fixed(1), samples: samples.suffix(last).map {
-            ProcessGraphSample(time: $0.time, first: $0.cores.flatMap { $0.count == count ? $0[core.place] : nil }, note: core.name)
+        let shown = samples.suffix(last).map { sample in
+            let cores = sample.cores.flatMap { $0.count == count ? $0 : nil }
+            return (time: sample.time, use: cores?[core.place], system: cores?.system(core.place))
+        }
+        let isSplit = shown.allSatisfy { $0.use == nil || $0.system != nil }
+        return ProcessGraphData(title: "CPU", first: isSplit ? .system : .init(name: "Use", color: .cpuUser), second: isSplit ? .user : nil,
+                                unit: .percent, scale: .fixed(1), samples: shown.map { one in
+            ProcessGraphSample(time: one.time, first: isSplit ? one.system : one.use,
+                               second: isSplit ? one.use.flatMap { use in one.system.map { max(0, use - $0) } } : nil, note: core.name)
         }, newest: taken)
     }
 }
@@ -207,7 +222,7 @@ enum SystemCoreText: CaseIterable {
 /// The graph of one core. Its hover text is shown by the grid, for a cell is too small for it.
 class SystemCoreView: ProcessGraphView {
     private(set) var core = SystemCore(place: 0, kind: nil, number: 1), text = SystemCoreText.none
-    var whenMarked: () -> Void = {}
+    var whenMarked: () -> Void = {}, whenFocused: () -> Void = {}
 
     init(_ data: ProcessGraphData) { super.init(data, style: .tool) }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
@@ -218,7 +233,9 @@ class SystemCoreView: ProcessGraphView {
         show(data)
     }
 
-    var lines: [String] { text.lines(core, data.samples.last?.first) }
+    /// System and user together, of the newest sample.
+    var use: Double? { data.samples.last.flatMap { ProcessGraphPlot.value($0, isStacked: data.second != nil)?.total } }
+    var lines: [String] { text.lines(core, use) }
     /// nil: nothing is marked. Where there is no sample yet, only the name.
     var hover: (lines: [ProcessGraphData.Line], at: CGPoint)? {
         guard let mark else { return nil }
@@ -232,7 +249,14 @@ class SystemCoreView: ProcessGraphView {
     override var hasGrid: Bool { true }
     override func markShown() { whenMarked() }
     override var acceptsFirstResponder: Bool { true }
-    override func accessibilityHelp() -> String? { "Left and right arrow read single samples. Up and down arrow go to the other cores." }
+    override func becomeFirstResponder() -> Bool {
+        whenFocused()
+        return super.becomeFirstResponder()
+    }
+    override func accessibilityLabel() -> String? { core.name }
+    override func accessibilityHelp() -> String? {
+        "Left and right arrow read single samples. Up and down arrow go to the other cores. Tab leaves the cores."
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
@@ -277,6 +301,9 @@ final class SystemCoreGridView: NSView {
     let plate = SystemCorePlate()
     private let make: (ProcessGraphData) -> SystemCoreView
     private var reading = SystemReading(), generation = 0, isPlacing = false
+    /// #3141: the one the keys stood on last, which may be gone, and the one Tab goes to.
+    private weak var stood: SystemCoreView?
+    var tabCell: SystemCoreView? { cells.first { $0 === stood } ?? cells.first }
 
     init(make: @escaping (ProcessGraphData) -> SystemCoreView = { SystemCoreView($0) }) {
         self.make = make
@@ -340,6 +367,7 @@ final class SystemCoreGridView: NSView {
             if place == cells.count {
                 let cell = make(data)
                 cell.whenMarked = { [weak self] in self?.hover() }
+                cell.whenFocused = { [weak self, weak cell] in self?.stood = cell }
                 addSubview(cell, positioned: .below, relativeTo: plate)
                 cells.append(cell)
             }

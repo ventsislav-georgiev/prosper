@@ -131,7 +131,9 @@ final class SystemInfoCoresTests: XCTestCase {
         let last = history.samples().samples.last
         XCTAssertEqual(last?.cores?.count, 12)
         for place in 0..<12 { XCTAssertEqual(last?.cores?[place] ?? -1, mac.cores[place], accuracy: 0.00001) }
+        for place in 0..<12 { XCTAssertEqual(last?.cores?.system(place) ?? -1, mac.cores[place] / 4, accuracy: 0.00001) }
         XCTAssertTrue(last?.cores?[12] == nil && last?.cores?[-1] == nil)
+        XCTAssertTrue(last?.cores?.system(12) == nil && last?.cores?.system(-1) == nil)
         XCTAssertEqual(history.samples().latest.coreKinds.count, 12)
         XCTAssertEqual([mac.networkReads, mac.gpuReads], [0, 0], "only what was asked for")
         system.release()
@@ -165,7 +167,99 @@ final class SystemInfoCoresTests: XCTestCase {
         mac.cores = [.nan, 0, 1.5, -1]
         mac.tick()
         XCTAssertEqual((0..<4).map { newest()?[$0] }, [nil, 0, 1, nil])
+        XCTAssertEqual((0..<4).map { newest()?.system($0) == nil }, [true, false, false, true], "no part of what is not known")
         token.release()
+    }
+
+    // MARK: system and user (#3141)
+
+    func testTheTicksOfEachCoreGiveBothShares() throws {
+        let top = UInt32.max
+        let before: [CPUReader.Ticks] = [(100, 200, 300, 400), (top - 9, top - 19, 100, 0), (7, 7, 7, 7)]
+        let now: [CPUReader.Ticks] = [(130, 210, 350, 410), (10, 10, 140, 10), (7, 7, 7, 7)]
+        let load = CPUReader.load(from: before, to: now)
+        XCTAssertEqual(load.perCore, [0.5, 0.6, 0], "the second one's counters began again at 0, the third did not move")
+        XCTAssertEqual(load.perCoreSystem, [0.1, 0.3, 0])
+        XCTAssertEqual([load.user, load.system, load.idle, load.all], [50, 40, 90, 200])
+    }
+
+    func testBothSharesComeBackWithinOneStep() {
+        let step = 1.0 / 65_534, use = (0...200).map { Double($0) / 200 }, system = use.map { $0 * $0 }
+        let cores = MacCores(use, system: system)
+        XCTAssertEqual(cores?.count, use.count)
+        for place in use.indices {
+            XCTAssertEqual(cores?[place] ?? -1, use[place], accuracy: step)
+            XCTAssertEqual(cores?.system(place) ?? -1, system[place], accuracy: step)
+            XCTAssertLessThanOrEqual(cores?.system(place) ?? 2, cores?[place] ?? -1)
+        }
+        let odd = MacCores([0.5, 0.5, .nan, 0.5], system: [0.7, .nan, 0.2, -1])
+        XCTAssertEqual(odd?.system(0), odd?[0], "never more than the whole")
+        XCTAssertEqual((1..<4).map { odd?.system($0) == nil }, [true, true, true])
+        XCTAssertEqual((0..<4).map { odd?[$0] == nil }, [false, false, true, false])
+        let short = MacCores([0.5, 0.5], system: [0.1])
+        XCTAssertEqual(short?.count, 2)
+        XCTAssertTrue(short?[1] != nil && short?.system(0) == nil, "of another number of cores")
+        XCTAssertTrue(MacCores([], system: []) == nil)
+    }
+
+    func testACellHasTheSeriesOfTheLargeGraph() async throws {
+        let r = rig()
+        r.system.open()
+        await r.tick(3)
+        let reading = try XCTUnwrap(r.model?.reading), large = SystemSection.cpu.series(reading), cells = r.grid?.cells ?? []
+        XCTAssertEqual(cells.count, 12)
+        XCTAssertEqual([large.first.color, large.second?.color], [.cpuSystem, .cpuUser])
+        func heads(_ data: ProcessGraphData) -> [String] { data.lines(data.samples.count - 1).prefix(3).compactMap { $0.text.split(separator: " ").first.map(String.init) } }
+        XCTAssertEqual(heads(large), ["CPU", "User", "System"])
+        for cell in cells {
+            XCTAssertEqual(cell.data.first, large.first)
+            XCTAssertEqual(cell.data.second, large.second)
+            XCTAssertEqual(heads(cell.data), heads(large))
+            XCTAssertEqual(cell.data.lines(2).map(\.color).prefix(3), large.lines(2).map(\.color).prefix(3))
+            let use = r.mac.cores[cell.core.place]
+            XCTAssertEqual(cell.data.samples.last?.first ?? -1, use / 4, accuracy: 0.0001, "the system's part is below")
+            XCTAssertEqual(cell.data.samples.last?.second ?? -1, use * 3 / 4, accuracy: 0.0001)
+        }
+    }
+
+    func testWithoutTheSystemsPartTheWholeIsDrawn() async {
+        let r = rig()
+        r.mac.coreSystem = []
+        r.system.open()
+        await r.tick(3)
+        let cell = r.grid?.cells.first
+        XCTAssertEqual(cell?.data.first, .init(name: "Use", color: .cpuUser))
+        XCTAssertTrue(cell != nil && cell?.data.second == nil)
+        XCTAssertEqual(cell?.data.lines(2).first?.text, "Use 20.0%")
+        XCTAssertEqual(cell?.use ?? -1, 0.2, accuracy: 0.0001)
+        XCTAssertEqual(cell?.data.samples.map { $0.first == nil }, [true, false, false])
+        r.mac.coreSystem = nil
+        await r.tick()
+        XCTAssertTrue(cell?.data.second == nil, "while one without it is seen, no part is shown as 0")
+        XCTAssertEqual(cell?.use ?? -1, 0.2, accuracy: 0.0001)
+    }
+
+    /// The colours of a cell with both parts are those of one that is all system below and of one that is all user above.
+    func testACellIsDrawnInBothColours() throws {
+        func pixels(system: Double, user: Double) throws -> (upper: NSColor, lower: NSColor) {
+            var reading = SystemReading()
+            reading.samples = (0..<80).map { MacSample(time: Date(timeIntervalSince1970: Double($0)), cores: MacCores([system + user], system: [system])) }
+            reading.taken = 80
+            let cell = SystemCoreView(reading.graph(of: SystemCore(place: 0, kind: nil, number: 1), among: 1, last: 80))
+            cell.frame = NSRect(x: 0, y: 0, width: 100, height: 100)
+            let picture = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 100, pixelsHigh: 100, bitsPerSample: 8, samplesPerPixel: 4,
+                                                         hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            cell.cacheDisplay(in: cell.bounds, to: picture)
+            return (try XCTUnwrap(picture.colorAt(x: 53, y: 36)), try XCTUnwrap(picture.colorAt(x: 53, y: 76)))
+        }
+        func distance(_ a: NSColor, _ b: NSColor) -> CGFloat {
+            abs(a.redComponent - b.redComponent) + abs(a.greenComponent - b.greenComponent) + abs(a.blueComponent - b.blueComponent)
+        }
+        let both = try pixels(system: 0.4, user: 0.4), system = try pixels(system: 0.8, user: 0), user = try pixels(system: 0, user: 0.8)
+        XCTAssertGreaterThan(distance(system.lower, user.lower), 0.1)
+        XCTAssertGreaterThan(distance(system.upper, user.upper), 0.1)
+        XCTAssertLessThan(distance(both.lower, system.lower), 0.03)
+        XCTAssertLessThan(distance(both.upper, user.upper), 0.03)
     }
 
     func testAnotherNumberOfCoresBreaksTheLines() async {
@@ -173,7 +267,7 @@ final class SystemInfoCoresTests: XCTestCase {
         r.system.open()
         await r.tick(3)
         XCTAssertEqual(r.grid?.cells.count, 12)
-        XCTAssertEqual(r.grid?.cells.first?.data.samples.last?.first ?? -1, 0.2, accuracy: 0.001, "P1 is the fifth of the list")
+        XCTAssertEqual(r.grid?.cells.first?.use ?? -1, 0.2, accuracy: 0.001, "P1 is the fifth of the list")
         r.mac.cores = (0..<10).map { _ in 0.5 }
         r.mac.kinds = CPUReader.kinds(count: 10, performance: 8, efficiency: 2, eFirst: true)
         await r.tick()
@@ -202,20 +296,19 @@ final class SystemInfoCoresTests: XCTestCase {
         XCTAssertEqual(cells.count, 12)
         for cell in cells {
             let use = r.mac.cores[cell.core.place]
-            XCTAssertEqual(cell.data.samples.last?.first, sample?[cell.core.place])
+            XCTAssertEqual(cell.use ?? -1, sample?[cell.core.place] ?? -2, accuracy: 0.000001)
             XCTAssertTrue(cell.lines.joined(separator: " ").contains(SystemText.text(use, .percent)), "\(cell.core.short): \(cell.lines)")
             XCTAssertEqual(cell.data.newest, r.model?.reading.taken)
             XCTAssertEqual(cell.data.scale, .fixed(1))
-            XCTAssertTrue(cell.data.second == nil)
             XCTAssertEqual(cell.accessibilityLabel(), cell.core.name)
-            XCTAssertTrue((cell.accessibilityValue() as? String ?? "").hasPrefix("Use \(SystemText.text(use, .percent))"))
+            XCTAssertTrue((cell.accessibilityValue() as? String ?? "").hasPrefix("CPU \(SystemText.text(use, .percent)), User "))
         }
         r.mac.fails = true
         await r.tick()
         XCTAssertTrue(r.grid?.cells.allSatisfy { $0.lines.last?.hasSuffix(ProcessCellContent.dash) == true } == true, "a gap is no 0")
     }
 
-    func testTheHoverTextHasUseTimeCoreAndKind() async throws {
+    func testTheHoverTextHasBothPartsTimeCoreAndKind() async throws {
         let r = rig()
         r.system.open()
         await r.tick(3)
@@ -223,7 +316,7 @@ final class SystemInfoCoresTests: XCTestCase {
         XCTAssertTrue(grid.plate.isHidden)
         let time = ProcessGraphData.clock.string(from: try XCTUnwrap(r.model?.reading.newest?.time))
         cell.set(.pointer(cell.bounds.width - 1))
-        XCTAssertEqual(grid.plate.lines.map(\.text), ["Use 20.0%", time, "Core 1, performance"])
+        XCTAssertEqual(grid.plate.lines.map(\.text), ["CPU 20.0%", "User 15.0%", "System 5.0%", time, "Core 1, performance"])
         XCTAssertFalse(grid.plate.isHidden)
         XCTAssertTrue(grid.bounds.contains(grid.plate.frame), "\(grid.plate.frame)")
         second.set(.pointer(second.bounds.width - 1))       // entered before the other one is left
@@ -336,7 +429,7 @@ final class SystemInfoCoresTests: XCTestCase {
         XCTAssertEqual(r.focus, "Back")
         try await press(48, "\t")
         XCTAssertEqual(r.focus, "P1")
-        try await press(48, "\t")
+        try await press(125)
         XCTAssertEqual(r.focus, "P2", "along the line, not down")
         for _ in 0..<20 { try await press(125) }
         XCTAssertEqual(r.focus, "E4", "it stops at the last")
@@ -350,16 +443,88 @@ final class SystemInfoCoresTests: XCTestCase {
         XCTAssertEqual(r.grid?.plate.lines.last?.text, "Core 3, efficiency")
         try await press(36, "\r")
         XCTAssertEqual(r.model?.page, "CPU", "Return opens nothing")
-        for _ in 0..<2 { try await press(48, "\t") }
+        try await press(48, "\t")
         XCTAssertEqual(r.focus, "switch")
         XCTAssertEqual(r.grid?.plate.isHidden, true, "the mark went with the keys")
         try await press(48, "\u{19}", .shift)
-        XCTAssertEqual(r.focus, "E4")
+        XCTAssertEqual(r.focus, "E3", "back to the one it left")
         try await press(1, "s")
         XCTAssertTrue(r.grid == nil)
         XCTAssertEqual(r.focus, "CPU", "the cell is gone, the keys are not")
         try await press(1, "s")
         XCTAssertEqual(r.focus, "CPU")
+    }
+
+    /// #3141
+    func testTheCoresAreOneStopForTab() async throws {
+        for count in [1, 8, 32] {
+            let r = rig()
+            (r.mac.cores, r.mac.kinds) = (Array(repeating: 0.5, count: count), [])
+            r.system.open()
+            await r.tick(2)
+            let window = try XCTUnwrap(r.window)
+            func tab(_ isBack: Bool = false) throws { window.sendEvent(try key(48, isBack ? "\u{19}" : "\t", isBack ? .shift : [])) }
+            func down(_ times: Int) throws { for _ in 0..<times { window.sendEvent(try key(125, "")) } }
+            XCTAssertEqual(r.grid?.cells.count, count)
+            try tab()
+            var way: [String?] = [r.focus]
+            for _ in 0..<8 { try tab(); way.append(r.focus) }
+            XCTAssertEqual(way, ["CPU", "Memory", "Disk", "Network", "GPU", "Back", "Core 1", "switch", "CPU"], "\(count)")
+            way = []
+            for _ in 0..<8 { try tab(true); way.append(r.focus) }
+            XCTAssertEqual(way, ["switch", "Core 1", "Back", "GPU", "Network", "Disk", "Memory", "CPU"], "\(count)")
+            for _ in 0..<6 { try tab() }
+            try down(2)
+            let stood = "Core \(min(3, count))"
+            XCTAssertEqual(r.focus, stood)
+            try tab()
+            XCTAssertEqual(r.focus, "switch", "\(count)")
+            try tab(true)
+            XCTAssertEqual(r.focus, stood, "the one it left")
+            try tab(true)
+            XCTAssertEqual(r.focus, "Back", "\(count)")
+            try tab()
+            XCTAssertEqual(r.focus, stood, "from the other side too")
+            XCTAssertTrue(r.grid?.cells.allSatisfy { $0.isAccessibilityElement() && $0.accessibilityHelp()?.contains("Tab leaves the cores") == true } == true)
+            r.window?.close()
+        }
+    }
+
+    func testTabAfterTheNumberOfCoresChanged() async throws {
+        let r = rig()
+        func have(_ count: Int) async {
+            (r.mac.cores, r.mac.kinds) = (Array(repeating: 0.5, count: count), [])
+            await r.tick()
+            XCTAssertEqual(r.grid?.cells.count, count)
+        }
+        r.system.open()
+        await r.tick(2)
+        await have(32)
+        let window = try XCTUnwrap(r.window)
+        func press(_ code: UInt16, _ text: String = "", _ flags: NSEvent.ModifierFlags = [], times: Int = 1) throws {
+            for _ in 0..<times { window.sendEvent(try key(code, text, flags)) }
+        }
+        try press(48, "\t", times: 7)
+        XCTAssertEqual(r.focus, "Core 1")
+        try press(125, times: 40)
+        XCTAssertEqual(r.focus, "Core 32")
+        try press(48, "\t")
+        await have(8)
+        XCTAssertEqual(r.focus, "switch")
+        try press(48, "\u{19}", .shift)
+        XCTAssertEqual(r.focus, "Core 1", "the one it left is gone")
+        try press(125, times: 7)
+        await have(32)
+        XCTAssertEqual(r.focus, "Core 8", "more of them move nothing")
+        try press(48, "\t")
+        XCTAssertEqual(r.focus, "switch")
+        try press(48, "\u{19}", .shift)
+        XCTAssertEqual(r.focus, "Core 8")
+        await have(4)       // under the keys
+        try press(48, "\t")
+        XCTAssertEqual(r.focus, "CPU", "Tab begins at the page's row")
+        try press(48, "\t", times: 6)
+        XCTAssertEqual(r.focus, "Core 1")
     }
 
     // MARK: who reads what
@@ -414,7 +579,41 @@ final class SystemInfoCoresTests: XCTestCase {
         clock.time += 1
         clock.value = (.nan, 0)
         XCTAssertEqual(reader.read(), CPUSpeed(performance: .init(top: 4.51), efficiency: .init(top: 2.75)), "no number is no 0")
-        XCTAssertEqual([clock.made, clock.reads], [1, 4])
+        XCTAssertEqual([clock.made, clock.reads], [2, 4], "a new one after the break")
+    }
+
+    /// #3141: a source as `CPUFrequency` is: the first reading gives nothing, a parked cluster keeps its last speed.
+    func testAfterABreakAParkedClusterHasNoOldSpeed() {
+        final class Mac: @unchecked Sendable { var time = 100.0, made = 0, fast = 3.92 }
+        final class Clock: @unchecked Sendable { var isSeeded = false, kept = (e: Double.nan, p: Double.nan) }
+        let mac = Mac()
+        let reader = CPUSpeedReader(now: { mac.time }, make: {
+            mac.made += 1
+            let clock = Clock()
+            return .init(top: (2.75, 4.51), read: {
+                if clock.isSeeded { clock.kept = (2.1, mac.fast.isNaN ? clock.kept.p : mac.fast) }
+                clock.isSeeded = true
+                return clock.kept
+            })
+        })
+        func next(after seconds: Double, fast: Double) -> CPUSpeed {
+            mac.time += seconds
+            mac.fast = fast
+            return reader.read()
+        }
+        XCTAssertTrue(next(after: 0, fast: .nan).performance.now == nil)
+        XCTAssertTrue(next(after: 1, fast: .nan).performance.now == nil, "parked since the first reading")
+        XCTAssertEqual(next(after: 1, fast: 3.92).performance.now, 3.92)
+        XCTAssertEqual(next(after: 1, fast: .nan).performance.now, 3.92, "parked while it is looked at, as in the menu bar")
+        XCTAssertEqual(mac.made, 1)
+        for pause in [60, 5.5, -30] {
+            XCTAssertTrue(next(after: pause, fast: .nan) == CPUSpeed(performance: .init(top: 4.51), efficiency: .init(top: 2.75)), "\(pause)")
+            let parked = next(after: 1, fast: .nan)
+            XCTAssertTrue(parked.performance.now == nil, "\(pause): the one from before")
+            XCTAssertEqual(parked.efficiency.now, 2.1)
+            XCTAssertEqual(next(after: 1, fast: 3).performance.now, 3)
+        }
+        XCTAssertEqual(mac.made, 4)
     }
 
     func testTheSpeedsAsText() {
@@ -519,7 +718,8 @@ final class SystemInfoCoresTests: XCTestCase {
             var reading = SystemReading(machine: FakeMac.machine, isPerCore: true)
             func sample(_ n: Int) -> MacSample {
                 let use = (0..<count).map { (sin(Double(n + $0 * 9) / 7) + 1) / 2 }
-                return MacSample(time: Date(timeIntervalSince1970: Double(n)), cpuSystem: use.first.map { $0 / 3 }, cpuUser: use.first.map { $0 / 2 }, cores: MacCores(use))
+                return MacSample(time: Date(timeIntervalSince1970: Double(n)), cpuSystem: use.first.map { $0 / 3 }, cpuUser: use.first.map { $0 / 2 },
+                                 cores: MacCores(use, system: use.map { $0 / 3 }))
             }
             reading.samples = (0..<512).map(sample)
             reading.taken = 512
@@ -573,9 +773,11 @@ final class SystemInfoCoresTests: XCTestCase {
         cost("speed, next", 1) { _ = speed.read() }
         let cpu = try? readers.cpu()
         XCTAssertEqual(cpu?.kinds.count, cpu?.perCore.count)
+        XCTAssertEqual(cpu?.perCoreSystem.count, cpu?.perCore.count)
+        XCTAssertTrue(cpu.map { zip($0.perCoreSystem, $0.perCore).allSatisfy { $0 >= 0 && $0 <= $1 } } == true)
         cost("cpu") { _ = try? readers.cpu() }
         let use = Array(repeating: 0.5, count: 32)
-        cost("32 cores packed", 1_000) { _ = MacCores(use) }
+        cost("32 cores packed", 1_000) { _ = MacCores(use, system: use) }
         let mac = FakeMac(), history = mac.history(), token = history.hold([.cores])
         mac.cores = use
         for _ in 0..<513 { mac.tick() }
@@ -613,6 +815,7 @@ final class SystemInfoCoresTests: XCTestCase {
                     return min(1, core < slow ? 0.25 + wave * 0.3 : 0.03 + wave * 0.7 / Double(1 + core % 4))
                 }
                 let use = mac.cores.reduce(0, +) / Double(count)
+                mac.coreSystem = mac.cores.enumerated().map { $1 * (0.25 + 0.1 * Double($0 % 3)) }
                 (mac.system, mac.user) = (use * 0.3, use * 0.7)
                 mac.tick()
             }

@@ -337,6 +337,62 @@ final class SystemInfoNetworkGPUTests: XCTestCase {
 
     private func views(_ view: NSView) -> [NSView] { view is ProcessGraphView || view is SystemRowView ? [view] : view.subviews.flatMap(views) }
 
+    /// #3141
+    func testSinceSaysTheDayWhenItIsNotToday() throws {
+        func calendar(_ hours: Int) throws -> Calendar {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: hours * 3_600))
+            return calendar
+        }
+        let utc = try calendar(0), german = Locale(identifier: "de_DE")
+        func date(_ day: Int, _ hour: Int, _ minute: Int, _ second: Int) throws -> Date {
+            try XCTUnwrap(utc.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute, second: second)))
+        }
+        let begin = try date(27, 15, 46, 41)
+        XCTAssertEqual(SystemText.since(begin, now: try date(27, 23, 59, 59), calendar: utc, locale: german), "Since 15:46:41")
+        XCTAssertEqual(SystemText.since(begin, now: try date(28, 0, 0, 0), calendar: utc, locale: german), "Since 27.12.26, 15:46:41", "over midnight")
+        XCTAssertEqual(SystemText.since(begin, now: try date(26, 9, 0, 0), calendar: utc, locale: german), "Since 27.12.26, 15:46:41", "the clock was set back")
+        XCTAssertEqual(SystemText.since(begin, now: try date(28, 0, 0, 0), calendar: try calendar(-2), locale: german), "Since 13:46:41", "still the same day there")
+        XCTAssertTrue(SystemText.since(begin, now: try date(28, 9, 0, 0), calendar: utc, locale: Locale(identifier: "en_US")).hasPrefix("Since 12/27/26, 3:46:41"))
+
+        var reading = SystemReading()
+        reading.samples = [MacSample(time: Date(timeIntervalSince1970: 1_000_000))]
+        reading.latest.networkSince = Date(timeIntervalSince1970: 1_000_000)
+        let today = SystemFigures.network(reading).last?.title ?? ""
+        reading.samples.append(MacSample(time: Date(timeIntervalSince1970: 1_000_000 + 3 * 86_400)))
+        let later = SystemFigures.network(reading).last?.title ?? ""
+        XCTAssertEqual(today, "Since \(ProcessGraphData.clock.string(from: Date(timeIntervalSince1970: 1_000_000)))")
+        XCTAssertGreaterThan(later.count, today.count, "the page asks with its newest sample")
+    }
+
+    /// #3141: with the day too, at the smallest window and each size of the interface, as regions with long forms write it.
+    func testSinceWithTheDayFitsItsBox() async throws {
+        let scale = ThemeRuntime.scale
+        defer { ThemeRuntime.scale = scale }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let begin = Date(timeIntervalSince1970: 1_798_411_601)       // 2026-12-27 22:46:41
+        for size in [Preferences.uiScaleRange.lowerBound, 1, Preferences.uiScaleRange.upperBound] {
+            ThemeRuntime.scale = CGFloat(size)
+            let mac = FakeMac()
+            let model = SystemInfoModel(history: mac.history(), machine: FakeMac.machine, read: { FakeDetail().read($0) }, page: "Network")
+            let host = NSHostingView(rootView: SystemInfoView(model: model).environment(\._accessibilityReduceMotion, true))
+            host.frame = NSRect(origin: .zero, size: SystemInfoWindow.contentMinSize(scale: CGFloat(size)))
+            model.start()
+            mac.tick()
+            await eventually("told") { model.reading.taken == 1 }
+            for _ in 0..<6 { host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(5)) }
+            let page = views(host).filter { ($0 as? ProcessGraphView)?.style == .large }.map(\.frame.width).max() ?? 0
+            let room = min(sz(210), (page - sz(6)) / 2) - 2 * sz(6)
+            for region in ["en_US", "en_GB", "de_DE", "bg_BG", "hu_HU", "sq_AL", "pt_BR", "ko_KR", "ja_JP", "zh_Hant_TW", "th_TH", "vi_VN", "fa_IR", "ar_EG"] {
+                let text = SystemText.since(begin, now: begin + 86_400, calendar: calendar, locale: Locale(identifier: region))
+                let width = NSHostingView(rootView: Text(text).font(Neon.font(11, weight: .semibold)).fixedSize()).fittingSize.width
+                XCTAssertTrue(width > 0 && width <= room, "\(region) at \(size): \(text) is \(width) of \(room)")
+            }
+            model.stop()
+        }
+    }
+
     /// With four and with five sections, at the smallest window, each size of the interface, with and without motion.
     func testTheSummaryFitsWithFourAndWithFive() async throws {
         let scale = ThemeRuntime.scale

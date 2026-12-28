@@ -7,22 +7,30 @@
 
 import Foundation
 
-/// #3138: the use of each core at one reading, in the order of `CPUSample.perCore`. Two bytes a core, in steps of 0.0015 %:
-/// 512 readings of 32 cores are 512 x (8 + 32 + 64) = 53 KB.
+/// #3138: the use of each core at one reading, in the order of `CPUSample.perCore`, and #3141 the system's part of it. Two
+/// bytes each, so four a core, in steps of 0.0015 %: 512 readings of 32 cores are 512 x (8 + 32 + 128) = 86 KB.
 public struct MacCores: Sendable, Equatable {
     private static let whole: Double = 65_534, none = UInt16.max
+    /// First the use of each core, then the system's part of each.
     private let parts: [UInt16]
 
-    /// nil: no core at all.
-    public init?(_ use: [Double]) {
+    /// nil: no core at all. A `system` of another length is not known.
+    public init?(_ use: [Double], system: [Double] = []) {
         guard !use.isEmpty else { return nil }
-        parts = use.map { $0.isFinite && $0 >= 0 ? UInt16((min(1, $0) * Self.whole).rounded()) : Self.none }
+        func pack(_ value: Double) -> UInt16 { value.isFinite && value >= 0 ? UInt16((min(1, value) * Self.whole).rounded()) : Self.none }
+        let isSplit = system.count == use.count
+        parts = use.map(pack) + use.indices.map { isSplit ? pack(min(system[$0], use[$0])) : Self.none }
     }
-    public var count: Int { parts.count }
+    public var count: Int { parts.count / 2 }
     /// 0...1; nil: that core gave no number, or there is none of that number.
     public subscript(_ place: Int) -> Double? {
-        parts.indices.contains(place) && parts[place] != Self.none ? Double(parts[place]) / Self.whole : nil
+        (0..<count).contains(place) ? unpack(parts[place]) : nil
     }
+    /// #3141: 0...1 of the core, never more than its use; nil: not known.
+    public func system(_ place: Int) -> Double? {
+        self[place] == nil ? nil : unpack(parts[count + place])
+    }
+    private func unpack(_ part: UInt16) -> Double? { part == Self.none ? nil : Double(part) / Self.whole }
 }
 
 public struct MacSample: Sendable, Equatable {
@@ -180,7 +188,7 @@ public final class MacHistory: @unchecked Sendable {
         if follows, let cpu, cpu.isLoadKnown {
             sample.cpuSystem = cpu.system
             sample.cpuUser = max(0, cpu.total - cpu.system)
-            if asked.contains(.cores) { sample.cores = MacCores(cpu.perCore) }
+            if asked.contains(.cores) { sample.cores = MacCores(cpu.perCore, system: cpu.perCoreSystem) }
         }
         if follows, let disk {
             sample.diskRead = disk.isReadKnown ? disk.readBytesPerSec : nil
