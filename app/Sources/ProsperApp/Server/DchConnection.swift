@@ -198,6 +198,11 @@ enum DchFrame {
             // #1519: the Mac row's model and effort (only when not the Default's) and its age's epoch seconds.
             if !row.model.isEmpty, row.model.utf8.count <= DchListRow.maxModelBytes { o["model"] = row.model }
             if AgentModelEffort.levels.contains(row.effort) { o["effort"] = row.effort }
+            // #3176: as dch serve sends them (serve.c:529-537@f815d43): the name as dch gave it, null in none, no key when
+            // dch did not say. A Text Viewer editor session is in no group, whoever names one (split, #1109 R9).
+            let edit = TerminalEditor.isEditSession(row.name)
+            if let g = row.group { o["group"] = edit || g.isEmpty ? NSNull() as Any : g }
+            if let g = row.groupManual { o["group_manual"] = edit || g.isEmpty ? NSNull() as Any : g }
             // Whole minutes (the Mac's age slot is minute-grained), so the watch payload moves once a minute, not per tick.
             let minute = row.activityEpoch / 60 * 60
             if minute > 0 { o["activity"] = minute }
@@ -1448,6 +1453,7 @@ final class DchWatchHub: @unchecked Sendable {
                        // shortcut: AgentSession.shells is [] for dch's [] and for no key alike, so the cached list sends no "shells"
                        // for either (as a fork does for no key); upgrade when AgentSession keeps the nil.
                        shells: s.shells.isEmpty ? nil : s.shells, agent: s.agent,
+                       group: s.group, groupManual: s.groupManual,   // #3176
                        questions: s.questions, schedules: s.schedules)
         }
         return Cache(dir: remote, rows: rows)

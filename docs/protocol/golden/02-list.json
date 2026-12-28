@@ -19,7 +19,9 @@
             "?meta_epoch": "int",
             "?model": "string~.+",
             "?effort": "string~low|medium|high|xhigh|max",
-            "?activity": "int"
+            "?activity": "int",
+            "?group": "any",
+            "?group_manual": "any"
           }
         ]
       }

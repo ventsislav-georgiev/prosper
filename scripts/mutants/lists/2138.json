@@ -69,8 +69,8 @@
   {
    "name": "q-cache-drop",
    "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
-   "old": "agent: s.agent,\n                       questions: s.questions, schedules",
-   "new": "agent: s.agent, schedules",
+   "old": "questions: s.questions, schedules",
+   "new": "schedules",
    "expect": "killed",
    "note": "SessionQuestionsCountTests/testIslandCacheCarriesTheCount: 0 and 3 read nil"
   },

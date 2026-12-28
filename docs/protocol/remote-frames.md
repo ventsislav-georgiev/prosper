@@ -65,6 +65,9 @@ The conformance set in [`golden/`](golden/) runs against any server: see
   dch #167 / dch 1.55.0): `name_ok` refuses the bidi marks U+200E, U+200F, U+061C and the line and
   paragraph separators U+2028, U+2029 too, so a name holding one gets `invalid session name` (0x01,
   0x02, every ctl name) and 0x04/0x06 run no dch for it.
+- **1.1 amendment, 2026-12-28** (Prosper #3176): 0x11 rows may carry `group` and `group_manual`, the
+  two keys `dch serve` sends already (serve.c:529-537 at f815d43). Still `proto` `"1.1"`: optional keys
+  an older client ignores.
 - A minor bump only adds: new optional keys, new frames, new `ops` names. A client ignores
   keys and `ops` it does not know.
 - A major bump breaks. A client that reads a newer major than its own refuses the host
@@ -346,6 +349,8 @@ until the island publishes again at least 5 s later. Each row's keys are sorted.
 | `model` | string | no | Prosper #1519: the session's model as the Mac row's badge names it (e.g. `Opus 4.7`), only when it differs from the Mac's Default model; absent when equal, unknown or over 128 bytes. An older client ignores it. |
 | `effort` | string | no | Prosper #1519: `low`, `medium`, `high`, `xhigh` or `max`, only when it differs from the Mac's Default effort; absent otherwise. |
 | `activity` | int | no | Prosper #1519: the session's last activity (epoch seconds, the Mac row's age is computed from it); absent when unknown (0). |
+| `group` | string or null | no | Since #3176: the name of the session's group as dch gave it, never folded (a client compares names exactly). `null`: in no group (Prosper also for a Text Viewer editor session). Absent: unknown (dch older than 1.196.0), so a client places the row by the groups' patterns itself. |
+| `group_manual` | string or null | no | Since #3176: the group the session was moved to by hand. `null`: Automatic (Prosper also for an editor session). Absent: unknown, read as Automatic. |
 
 A payload that is not a JSON array is an error on the phone (it keeps its rows). No error reply.
 

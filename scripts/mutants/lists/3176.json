@@ -1,0 +1,55 @@
+{
+ "entry": 3176,
+ "filter": "SessionGroupWireTests",
+ "mutants": [
+  {
+   "name": "null-for-unknown",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if let g = row.group { o[\"group\"] = edit || g.isEmpty ?",
+   "new": "do { let g = row.group ?? \"\"; o[\"group\"] = edit || g.isEmpty ?",
+   "expect": "killed"
+  },
+  {
+   "name": "manual-null-for-unknown",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if let g = row.groupManual { o[\"group_manual\"] = edit || g.isEmpty ?",
+   "new": "do { let g = row.groupManual ?? \"\"; o[\"group_manual\"] = edit || g.isEmpty ?",
+   "expect": "killed"
+  },
+  {
+   "name": "cache-does-not-carry",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "group: s.group, groupManual: s.groupManual,   // #3176\n                       questions",
+   "new": "group: nil, groupManual: nil,   // #3176\n                       questions",
+   "expect": "killed"
+  },
+  {
+   "name": "empty-sent-as-string",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "o[\"group\"] = edit || g.isEmpty ?",
+   "new": "o[\"group\"] = edit ?",
+   "expect": "killed"
+  },
+  {
+   "name": "manual-empty-sent-as-string",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "o[\"group_manual\"] = edit || g.isEmpty ?",
+   "new": "o[\"group_manual\"] = edit ?",
+   "expect": "killed"
+  },
+  {
+   "name": "no-editor-rule",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "let edit = TerminalEditor.isEditSession(row.name)",
+   "new": "let edit = false",
+   "expect": "killed"
+  },
+  {
+   "name": "answered-loses-group",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "group: s.group, groupManual: s.groupManual,   // #3176",
+   "new": "group: nil, groupManual: nil,   // #3176",
+   "expect": "killed"
+  }
+ ]
+}

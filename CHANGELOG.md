@@ -128,6 +128,7 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: the menu of a program lists its windows, to bring to front, minimize, restore or close (#3150).
 - Process Inspector: "Save…" (Command-S) writes the processes, the services or any other list to a text or CSV file,
   as it is shown. (#3167)
+- The phone now gets each session's group from Prosper's session server, so it no longer has to guess it (#3176).
 
 ## v2.213.0
 

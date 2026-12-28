@@ -276,6 +276,30 @@ final class AgentSessionGroupMoveTests: XCTestCase {
         XCTAssertTrue(AgentIsland.overlayMoved([], [key: m]).moved.isEmpty, "the row left")
     }
 
+    /// #3176: the phone's list is built from the island's rows: a move is in them before dch has it, a stale list
+    /// keeps it, and a refusal puts the old place back.
+    @MainActor
+    func testAMoveShownEarlyIsInThePhonesListAndARefusalTakesItBack() {
+        let s = session("api", group: "", manual: ""), rec = Launches(), st = store([s]), c = controller(st, rec)
+        let hold = DispatchSemaphore(value: 0)
+        rec.hold = hold
+        rec.status = 1
+        rec.output = #"{"name":"api","group":null,"result":"failed","reason":"no_group"}"# + "\n"
+        func sent(_ rows: [AgentSession]) -> String {
+            let cache = DchWatchHub.cache(island: c.published(rows), dirs: [Self.dir], remote: Self.dir)
+            return String(decoding: cache.map { DchFrame.listPayload($0.rows) } ?? Data(), as: UTF8.self)
+        }
+        let old = #""group":null,"group_manual":null"#, new = #""group":"Work","group_manual":"Work""#
+        XCTAssertTrue(sent(st.sessions).contains(old))
+        XCTAssertTrue(c.setGroup(s, group: "Work"))
+        XCTAssertTrue(sent(st.sessions).contains(new), "before dch answered")
+        let stale = AgentIsland.overlayMoved([s], [s.key: AgentIsland.MovedGroup(to: ("Work", "Work"), was: ("", ""))])
+        XCTAssertTrue(sent(stale.sessions).contains(new), "a list read before dch wrote")
+        hold.signal()
+        settle(c) { !c.runner.isBusy(s.key) && st.actions[s.key] == AgentIsland.noGroupText }
+        XCTAssertTrue(sent(st.sessions).contains(old), "refused: back")
+    }
+
     func testGroupSetFailureWordsEachReasonAndHowTheCallEnded() {
         func r(_ status: Int32, _ reason: String?, stopped: Bool = false) -> DchActionResult {
             DchActionResult(status: status, json: reason.map { [DchJSONLine(name: "api", result: "failed", reason: $0)] } ?? [],
