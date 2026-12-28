@@ -47,13 +47,15 @@ struct ProcessGraphPlot: Equatable {
     let runs: [[Point]]
     /// #3146: the same of the line around the stack; nil: the graph has none.
     let outline: [[Point]]?
+    /// The lines that nothing stands above.
+    private let tops: [[Point]]
     let columns: [CGFloat], rows: [CGFloat]
     /// The indices that are on screen.
     let visible: Range<Int>
-    /// The newest of the highest, and of the lowest, points, of the line around the stack where there is one.
+    /// The newest of the highest, and of the lowest, points, of the line around the stack where there is one, or of two lines.
     let highest: Point?, lowest: Point?
 
-    init(samples: [ProcessGraphSample], isStacked: Bool, hasThird: Bool = false, hasFourth: Bool = false, hasWhole: Bool = false,
+    init(samples: [ProcessGraphSample], isStacked: Bool, hasThird: Bool = false, hasFourth: Bool = false, hasWhole: Bool = false, areLines: Bool = false,
          scale: ProcessGraphScale, newest: Int, size: CGSize, hasGrid: Bool = true) {
         let asked = size
         // 100,000 points: far more than a screen, so the grid never has more than a few thousand lines.
@@ -90,7 +92,9 @@ struct ProcessGraphPlot: Equatable {
         runs = joined(values)
         outline = wholes.map(joined)
         var highest: Point?, lowest: Point?
-        for point in (outline ?? runs).joined() {
+        // #3143: of two lines each may have the highest.
+        tops = areLines ? (outline ?? []) + runs : outline ?? runs
+        for point in tops.joined() {
             if point.value >= highest?.value ?? 0 { highest = point }
             if point.value <= lowest?.value ?? .infinity { lowest = point }
         }
@@ -161,7 +165,7 @@ struct ProcessGraphPlot: Equatable {
 
     /// #3100: the newest of the highest points that are not left of `x`.
     func highest(from x: CGFloat) -> Point? {
-        (outline ?? runs).joined().reduce(nil) { best, point in point.x >= x && point.value >= best?.value ?? 0 ? point : best }
+        tops.joined().reduce(nil) { best, point in point.x >= x && point.value >= best?.value ?? 0 ? point : best }
     }
 
     /// Left of and above the peak; right of it at the left edge, under the corner text where they meet.

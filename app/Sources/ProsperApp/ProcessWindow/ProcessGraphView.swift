@@ -35,6 +35,8 @@ enum ProcessGraphUnit: Sendable {
     case bytes, bytesPerSecond
     /// #3142; `charge`: of 0...1, in whole percent, as a battery gives it.
     case watts, charge
+    /// #3143
+    case celsius, rpm
 
     func text(_ value: Double) -> String {
         switch self {
@@ -43,6 +45,8 @@ enum ProcessGraphUnit: Sendable {
         case .bytesPerSecond: StatsFormat.rateMenu(value)
         case .watts: String(format: "%.1f W", value)
         case .charge: String(format: "%.0f%%", value * 100)
+        case .celsius: StatsFormat.tempWhole(value)
+        case .rpm: String(format: "%.0f RPM", value)
         }
     }
 }
@@ -63,6 +67,8 @@ struct ProcessGraphData: Equatable {
     var fourth: Series?
     /// #3146: a line of its own around the stack, with a quiet fill; and the name of the room between the two.
     var whole: Series?, rest = ""
+    /// #3143: `whole` and `first` are two lines that may cross, no line around a stack. There is no other series then.
+    var areLines = false
     /// #3142: the name of the sum in the hover text, where it is not the title.
     var sum = ""
     var unit = ProcessGraphUnit.percent, scale = ProcessGraphScale.fixed(1)
@@ -87,13 +93,13 @@ struct ProcessGraphData: Equatable {
         ProcessGraphPlot.value(sample, isStacked: second != nil, hasThird: isTriple, hasFourth: isFourfold)
     }
     func plot(_ size: CGSize, hasGrid: Bool = true) -> ProcessGraphPlot {
-        ProcessGraphPlot(samples: samples, isStacked: second != nil, hasThird: isTriple, hasFourth: isFourfold, hasWhole: whole != nil, scale: scale,
+        ProcessGraphPlot(samples: samples, isStacked: second != nil, hasThird: isTriple, hasFourth: isFourfold, hasWhole: whole != nil, areLines: areLines, scale: scale,
                          newest: newest, size: size, hasGrid: hasGrid)
     }
 
     /// #3142: whose line the highest one is at a point: a series of 0 has its line on the one below. y runs down.
     func upper(at point: ProcessGraphPlot.Point) -> Series {
-        if let whole { return whole }
+        if let whole { return areLines && !(samples.indices.contains(point.index) && ProcessGraphPlot.whole(samples[point.index]) == point.value) ? first : whole }
         if let fourth, isFourfold, point.total < point.third { return fourth }
         if let third, isTriple, point.third < point.second { return third }
         if let second, point.second < point.first { return second }
@@ -112,7 +118,12 @@ struct ProcessGraphData: Equatable {
         guard samples.indices.contains(index) else { return [] }
         let sample = samples[index]
         var lines: [Line] = []
-        if let whole {
+        if areLines, let whole {
+            lines = [(whole, ProcessGraphPlot.whole(sample)), (first, value(sample)?.first)].compactMap { series, value in
+                value.map { Line(text: "\(series.name) \(unit.text($0))", color: series.color) }
+            }
+            if lines.isEmpty { lines = [Line(text: "No reading")] }
+        } else if let whole {
             if let all = ProcessGraphPlot.whole(sample) {
                 lines = [Line(text: "\(whole.name) \(unit.text(all))", color: whole.color)]
                 if let value = value(sample) {
@@ -396,7 +407,7 @@ class ProcessGraphView: NSView, NSViewToolTipOwner {
             fill(outline, whole, upper: \.total, lower: nil, strength: 0.4, in: context)
             stroke(outline, whole, \.total, in: context)
         }
-        fill(plot.runs, first, upper: \.first, lower: nil, in: context)
+        fill(plot.runs, first, upper: \.first, lower: nil, strength: data.areLines ? 0.4 : 1, in: context)
         if data.isFourfold, let fourth = data.fourth.map({ look.color($0.color) }) {
             fill(plot.runs, fourth, upper: \.total, lower: \.third, in: context)
             stroke(plot.runs, fourth, \.total, in: context)

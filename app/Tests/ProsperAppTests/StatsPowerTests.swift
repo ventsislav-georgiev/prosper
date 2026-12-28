@@ -184,6 +184,7 @@ final class StatsPowerTests: XCTestCase {
     func testThePopupSaysWhatIsTold() {
         func rows(_ power: PowerSample) -> [String] { PowerRows.details(power).map { "\($0.name) \($0.value)" } }
         XCTAssertEqual(rows(whole), ["Whole Mac 64.2W", "From the adapter 65.1W", "GPU 0.4W"])
+        XCTAssertTrue(PowerRows.details(whole).contains { $0.tip.contains("about a second later") }, "#3143")
         XCTAssertEqual(rows(chip), ["CPU 8.0W", "GPU 4.0W", "Neural engine 0.5W", "Chip 12.5W"])
         XCTAssertEqual(rows(PowerSample(cpuWatts: 8, gpuWatts: 4, aneWatts: 0, dramWatts: 1.5, wholeMacWatts: 123.4)),
                        ["Whole Mac 123.4W", "CPU 8.0W", "GPU 4.0W", "Neural engine 0.0W", "Memory 1.5W", "Chip 13.5W"])

@@ -1558,7 +1558,7 @@ enum PowerRows {
 
     static func details(_ power: PowerSample) -> [Row] {
         [(SystemPowerText.whole, power.wholeMacWatts, SystemPowerText.wholeTip),
-         ("From the adapter", power.adapterWatts.flatMap { $0 > 0 ? $0 : nil }, "What comes in from the power adapter now, for the Mac and for its battery"),
+         ("From the adapter", power.adapterWatts.flatMap { $0 > 0 ? $0 : nil }, SystemPowerText.adapterTip),
          ("CPU", power.cpuWatts, "What the processor uses now"), ("GPU", power.gpuWatts, "What the GPU uses now"),
          ("Neural engine", power.aneWatts, "What the neural engine uses now: the part for machine learning"),
          ("Memory", power.dramWatts, "What the memory uses now"), ("Chip", power.chipWatts, SystemPowerText.allTip)]

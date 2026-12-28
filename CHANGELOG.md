@@ -65,6 +65,9 @@ tag from the now-released section and put it on the new top draft.
 - System Stats and System Information show the watts of your whole Mac, also on Macs whose chip does not count its own.
   The Power section draws them as a line around what the CPU, GPU, neural engine and memory use, where the chip tells it.
   (#3146)
+- Process Inspector: System Information has a Temperatures section with the hottest CPU and GPU sensors, the fans and
+  a table of every named sensor. The battery's temperature is back on macOS 27, also in System Stats, and the Battery
+  page changes at once when the Mac is plugged in or unplugged. (#3143)
 
 ## v2.213.0
 

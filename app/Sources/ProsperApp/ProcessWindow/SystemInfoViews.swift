@@ -17,7 +17,8 @@ struct SystemInfoView: View {
                         .padding(sz(7)).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else {
-                VStack(spacing: sz(4)) {
+                // #3143: two lines of text beside each graph also fit with nine in the smallest window.
+                VStack(spacing: sz(model.shown.count > 8 ? 2 : 4)) {
                     ForEach(Array(model.shown.enumerated()), id: \.element.name) { place, section in
                         SystemGraph(data: section.series(model.reading), lines: section.values(model.reading), key: place + 1,
                                     generation: liveTheme.generation, open: model.opens(section.name))
@@ -45,7 +46,7 @@ struct SystemColumn: View {
             }
             SystemRow(name: SystemRowView.back, tip: "Back to all graphs (\u{2318}[ or Backspace)", generation: liveTheme.generation,
                       open: model.opens(nil))
-                .frame(maxHeight: sz(36))
+                .frame(maxHeight: sz(model.shown.count > 8 ? 26 : 36))      // #3143: the rows need the room
             Spacer(minLength: 0)
         }
         .accessibilityElement(children: .contain)
@@ -107,7 +108,9 @@ final class SystemGraphView: ProcessGraphView, SystemStop {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        SystemLabel.draw(name, lines, in: CGRect(x: sz(8), y: sz(6), width: Self.room, height: bounds.height - sz(8)), look)
+        // #3143: in a low graph the text stands in the middle, so that its last line is not left out.
+        let above = max(0, min(sz(6), (bounds.height - SystemLabel.height(lines.count)) / 2))
+        SystemLabel.draw(name, lines, in: CGRect(x: sz(8), y: above, width: Self.room, height: bounds.height - above), look)
         if isUnder { SystemLabel.outline(bounds) }
     }
 
@@ -458,7 +461,7 @@ struct SystemAdapterTable: View {
     static var font: NSFont { .monospacedDigitSystemFont(ofSize: sz(11), weight: .regular) }
 
     /// What a scroll bar that is always there takes from the lines; the heads stand over them.
-    static func bar(_ lines: Int) -> CGFloat {
+    static func bar(_ lines: Int, most: Int = SystemAdapterTable.most) -> CGFloat {
         lines > most && NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
     }
 

@@ -71,6 +71,8 @@ extension SystemSection {
 enum SystemPowerText {
     static let all = "All of the chip"
     static let whole = "Whole Mac", rest = "Everything else"
+    /// #3143: the Mac's own sensor (PSTR) follows the adapter's (PDTR) about a second later.
+    static let adapterTip = "What comes in from the power adapter now, for the Mac and for its battery. After a change the whole Mac follows about a second later."
     static let wholeTip = "What the Mac's own power sensor says all of it uses. Apple does not describe this sensor, so take it as a good estimate."
     static let notTold = "Not told by this Mac"
     static let allTip = "What the chip says it uses itself: CPU, GPU, neural engine and memory. The screen, the disk and the rest of the Mac are not in it, "
@@ -120,7 +122,7 @@ extension SystemFigures {
                     "Neural engine": "What the neural engine uses now: the part for machine learning"]
         var rows: [Row] = isWhole ? [watts(SystemPowerText.whole, now?.powerWhole, SystemPowerText.wholeTip)] : []
         if let adapter = reading.latest.power?.adapterWatts, adapter > 0 {
-            rows.append(watts("From the adapter", adapter, "What comes in from the power adapter now, for the Mac and for its battery"))
+            rows.append(watts("From the adapter", adapter, SystemPowerText.adapterTip))
         }
         rows += reading.powerParts.map { watts($0.series.name, now?[keyPath: $0.value], tips[$0.series.name] ?? "") }
         if !isWhole { rows.append(watts(SystemPowerText.all, now?.powerTotal, SystemPowerText.allTip)) }

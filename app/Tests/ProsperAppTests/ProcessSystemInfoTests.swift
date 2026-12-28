@@ -18,6 +18,10 @@ final class FakeMac: @unchecked Sendable {
             self.starts += 1
             (self.queue, self.fire) = (queue, fire)
             return { self.stops += 1; self.fire = nil }
+        }, watch: { changed in
+            self.watches += 1
+            self.changed = changed
+            return { self.unwatches += 1; self.changed = nil }
         }, clock: { (self.steady, self.wall) }, readers: {
             MacReaders(cpu: {
                 if self.fails { throw Broken() }
@@ -48,6 +52,10 @@ final class FakeMac: @unchecked Sendable {
                 self.batteryReads += 1
                 if self.fails || !self.hasBattery { throw Broken() }
                 return self.battery
+            }, heat: { all, isNew in
+                self.heatReads.append((all, isNew))
+                if self.fails || !self.hasHeat { throw Broken() }
+                return self.heat
             })
         })
     }
@@ -65,6 +73,22 @@ final class FakeMac: @unchecked Sendable {
     // #3142
     var hasPower = false, power = FakeMac.power(8, 4.2, 0.5, 1.5), powerReads = 0, during: (() -> Void)?
     var hasBattery = false, battery = FakeMac.battery(), batteryReads = 0
+    // #3143
+    var hasHeat = false, heat = FakeMac.heat(), heatReads: [(all: Bool, isNew: Bool)] = []
+    var watches = 0, unwatches = 0, changed: (@Sendable () -> Void)?
+    /// The Mac is plugged in or unplugged; back when the history has seen it.
+    func powerChanges() {
+        changed?()
+        queue?.sync {}
+    }
+    /// 28 sensors, as an M4 Pro names them. The first of each part is the hottest.
+    static func heat(cpu: Double = 58, gpu: Double = 51, fans: [Double] = [1_371, 1_462]) -> MacHeat {
+        func some(_ name: String, _ count: Int, _ top: Double) -> [TempSensor] { (0..<count).map { TempSensor(name: "\(name) \($0 + 1)", celsius: top - Double($0) * 0.7) } }
+        let rest = [("Airflow left", 45.6), ("Airflow right", 45), ("NAND", 32.8), ("Battery 1", 30.4), ("Battery 2", 31.1), ("Airport", 47.4)]
+        return MacHeat(sensors: some("CPU efficiency core", 4, cpu - 2) + some("CPU performance core", 8, cpu) + some("GPU", 8, gpu) + some("Memory", 2, 44)
+                       + rest.map { TempSensor(name: $0.0, celsius: $0.1) },
+                       fans: fans.enumerated().map { FanSpeed(id: $0.offset, rpm: $0.element, lowest: 1_350, highest: 5_777) })
+    }
     /// As the reader answers: 0 of the processor and of the memory is a counter that stands still.
     static func power(_ cpu: Double, _ gpu: Double, _ neural: Double, _ memory: Double = 0, whole: Double? = nil, adapter: Double? = nil) -> PowerSample {
         PowerSample(cpuWatts: cpu > 0 ? cpu : nil, gpuWatts: gpu, aneWatts: cpu > 0 ? neural : nil, dramWatts: memory > 0 ? memory : nil,
@@ -598,7 +622,7 @@ final class ProcessSystemInfoTests: XCTestCase {
             }
             for name in SystemSection.all.map(\.name) { XCTAssertLessThanOrEqual(width(name, SystemLabel.title), SystemRowView.textWidth) }
             let mac = FakeMac()
-            (mac.hasPower, mac.hasBattery) = (true, true)
+            (mac.hasPower, mac.hasBattery, mac.hasHeat) = (true, true, true)
             let history = mac.history(), least = SystemInfoWindow.contentMinSize(scale: CGFloat(size))
             let model = SystemInfoModel(history: history, machine: FakeMac.machine, read: { FakeDetail().read($0) })
             let host = NSHostingView(rootView: SystemInfoView(model: model).environment(\._accessibilityReduceMotion, still))
@@ -616,17 +640,17 @@ final class ProcessSystemInfoTests: XCTestCase {
                 for _ in 0..<6 { host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(5)) }
                 func all(_ view: NSView) -> [NSView] { view is ProcessGraphView || view is SystemRowView ? [view] : view.subviews.flatMap(all) }
                 let views = all(host)
-                XCTAssertEqual(views.count, section == nil ? 7 : section == "CPU" || section == "Power" ? 9 : 10, "\(section ?? "summary")")
+                XCTAssertEqual(views.count, section == nil ? 8 : section == "CPU" || section == "Power" ? 10 : 11, "\(section ?? "summary")")
                 for view in views {
                     let frame = view.convert(view.bounds, to: host)
                     XCTAssertTrue(host.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame), "\(section ?? "summary") at \(size): \(frame)")
-                    if view is ProcessGraphView { XCTAssertGreaterThanOrEqual(frame.height, sz(60), "\(section ?? "summary") at \(size)") }
+                    if view is ProcessGraphView, section != nil { XCTAssertGreaterThanOrEqual(frame.height, sz(60), "\(section ?? "summary") at \(size)") }
                     if let row = view as? SystemRowView, row.graph != nil { XCTAssertGreaterThanOrEqual(frame.height, SystemLabel.height(2), "\(size)") }
                 }
                 if section == nil {
                     let heights = views.map(\.frame.height)
                     XCTAssertLessThanOrEqual((heights.max() ?? 0) - (heights.min() ?? 0), 1, "equal heights")
-                    XCTAssertGreaterThanOrEqual(views.first?.frame.height ?? 0, SystemLabel.height(2) + sz(8))
+                    XCTAssertGreaterThanOrEqual(views.first?.frame.height ?? 0, SystemLabel.height(2))
                 }
             }
             var reading = model.reading

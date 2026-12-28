@@ -46,8 +46,8 @@
   {
    "name": "the-peak-is-that-of-the-parts",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGraphPlot.swift",
-   "old": "for point in (outline ?? runs).joined() {",
-   "new": "for point in runs.joined() {",
+   "old": "tops = areLines ? (outline ?? []) + runs : outline ?? runs",
+   "new": "tops = areLines ? (outline ?? []) + runs : runs",
    "filter": "StatsPowerTests/testTheHighestInTheGraphAndUnderItAreOneNumber",
    "expect": "killed"
   },

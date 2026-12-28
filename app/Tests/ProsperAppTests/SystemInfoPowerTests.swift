@@ -134,8 +134,8 @@ final class SystemInfoPowerTests: XCTestCase {
     }
 
     func testTheSizeInTheCommentIsRight() {
-        XCTAssertEqual(MemoryLayout<MacSample>.stride, 312)
-        XCTAssertEqual(MemoryLayout<MacSample>.stride * MacHistory.length / 1_000, 159)
+        XCTAssertEqual(MemoryLayout<MacSample>.stride, 376)
+        XCTAssertEqual(MemoryLayout<MacSample>.stride * MacHistory.length / 1_000, 192)
     }
 
     // MARK: the sections
@@ -144,7 +144,7 @@ final class SystemInfoPowerTests: XCTestCase {
         let first = ["CPU", "Memory", "Disk", "Network", "GPU"]
         for (power, battery) in [(true, true), (true, false), (false, true), (false, false)] {
             let mac = mac(power: power, battery: battery), model = model(mac)
-            XCTAssertEqual(names(model), first + ["Power", "Battery"], "not known yet")
+            XCTAssertEqual(names(model), first + ["Power", "Temperatures", "Battery"], "not known yet")
             model.start()
             mac.tick()
             await eventually("told") { model.reading.taken == 1 }
@@ -372,7 +372,7 @@ final class SystemInfoPowerTests: XCTestCase {
         for one in SystemBigValues.power(reading) + SystemBigValues.battery(reading) { XCTAssertTrue(one.tip.count > 10 && !one.spoken.isEmpty) }
     }
 
-    /// Both pages and the summary of all seven, at the smallest window, three sizes of the interface, with and without motion.
+    /// Both pages and the summary of all eight, at the smallest window, three sizes of the interface, with and without motion.
     func testNothingIsCutAtTheSmallestWindow() async throws {
         _ = ThemeStore.shared       // its first use sets the size, also when this row runs alone
         let scale = ThemeRuntime.scale
@@ -384,6 +384,7 @@ final class SystemInfoPowerTests: XCTestCase {
             ThemeRuntime.scale = CGFloat(size)
             let mac = mac(), least = SystemInfoWindow.contentMinSize(scale: CGFloat(size)), room = least.width - SystemRowView.width - 2 * sz(3) - 2 - 2 * sz(7)
             mac.power = power
+            mac.hasHeat = true
             mac.battery = FakeMac.battery(1, watts: -100, left: 1_439)
             let model = model(mac)
             let host = NSHostingView(rootView: SystemInfoView(model: model).environment(\._accessibilityReduceMotion, still))
@@ -391,7 +392,7 @@ final class SystemInfoPowerTests: XCTestCase {
             model.start()
             for _ in 0..<3 { mac.tick() }
             await eventually("told") { model.reading.taken == 3 }
-            for (page, count) in [(nil, 7), ("Power", 9), ("Battery", 10)] as [(String?, Int)] {
+            for (page, count) in [(nil, 8), ("Power", 10), ("Battery", 11)] as [(String?, Int)] {
                 model.turn(to: page)
                 for _ in 0..<6 { host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(5)) }
                 let views = graphs(host), what = "\(page ?? "summary") at \(size)"
@@ -402,7 +403,7 @@ final class SystemInfoPowerTests: XCTestCase {
                     if let row = view as? SystemRowView {
                         if row.graph != nil { XCTAssertGreaterThanOrEqual(frame.height, SystemLabel.height(2), what) }
                     } else {
-                        XCTAssertGreaterThanOrEqual(frame.height, page == nil ? SystemLabel.height(2) + sz(8) : sz(60), what)
+                        XCTAssertGreaterThanOrEqual(frame.height, page == nil ? SystemLabel.height(2) : sz(60), what)
                     }
                 }
             }

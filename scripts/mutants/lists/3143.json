@@ -1,0 +1,63 @@
+{
+ "entry": "3143",
+ "suite": "app",
+ "filter": "SystemInfoTemperatureTests",
+ "mutants": [
+  {
+   "name": "the-sensors-are-read-each-second",
+   "file": "app/Sources/StatsCore/MacHistory.swift",
+   "old": "heatWait = Self.heatEvery - 1",
+   "new": "heatWait = 0",
+   "filter": "SystemInfoTemperatureTests/testReadAtEachFifthTickAndEverySensorOnlyWhileAskedFor",
+   "expect": "killed"
+  },
+  {
+   "name": "the-table-is-read-on-every-page",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoModel.swift",
+   "old": "let parts = token == nil ? [] : section?.parts ?? []",
+   "new": "let parts: Set<MacPart> = token == nil ? [] : [.temperatures, .sensors]",
+   "filter": "SystemInfoTemperatureTests/testTheWindowReadsTheTableOnlyOnItsPage",
+   "expect": "killed"
+  },
+  {
+   "name": "any-number-is-a-temperature",
+   "file": "app/Sources/StatsCore/TemperatureReader.swift",
+   "old": "{ celsius > 0 && celsius < 150 }",
+   "new": "{ !celsius.isNaN }",
+   "filter": "SystemInfoTemperatureTests/testTheHottestIsThatOfSystemStats",
+   "expect": "killed"
+  },
+  {
+   "name": "the-peak-is-that-of-the-first-line",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGraphPlot.swift",
+   "old": "tops = areLines ? (outline ?? []) + runs : outline ?? runs",
+   "new": "tops = outline ?? runs",
+   "filter": "SystemInfoTemperatureTests/testTheTwoLinesDoNotStandOnEachOther",
+   "expect": "killed"
+  },
+  {
+   "name": "back-takes-the-room-of-nine",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoViews.swift",
+   "old": "sz(model.shown.count > 8 ? 26 : 36)",
+   "new": "sz(36)",
+   "filter": "SystemInfoTemperatureTests/testEveryRowHasRoomForItsTextAtTheSmallestWindow",
+   "expect": "killed"
+  },
+  {
+   "name": "the-smc-is-not-asked-for-the-battery",
+   "file": "app/Sources/StatsCore/BatteryReader.swift",
+   "old": "if let celsius = smc(key), PowerSensorReader.isSane(celsius) { return celsius }",
+   "new": "if let celsius = smc(key), celsius < 0 { return celsius }",
+   "filter": "SystemInfoTemperatureTests/testTheTemperatureOfTheBatteryFromEachPlace",
+   "expect": "killed"
+  },
+  {
+   "name": "the-listener-outlives-its-window",
+   "file": "app/Sources/StatsCore/MacHistory.swift",
+   "old": "        unwatch?()\n        unwatch = isBatteryAsked",
+   "new": "        unwatch = isBatteryAsked",
+   "filter": "SystemInfoTemperatureTests/testNobodyListensForAHolderWithoutTheBattery",
+   "expect": "killed"
+  }
+ ]
+}

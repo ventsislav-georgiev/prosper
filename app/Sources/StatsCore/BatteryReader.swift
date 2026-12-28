@@ -8,6 +8,7 @@
 import Foundation
 import IOKit
 import IOKit.ps
+import SMCKit
 
 public struct BatterySample: Sendable, Equatable {
     public let charge: Double          // 0...1
@@ -43,6 +44,9 @@ public struct BatterySample: Sendable, Equatable {
 public struct BatteryReader: StatsReader {
     public init() {}
 
+    /// #3143: opened at the first battery that does not tell its temperature itself, and kept.
+    private lazy var smc = try? SMC()
+
     public mutating func read() throws -> BatterySample {
         guard let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let list = IOPSCopyPowerSourcesList(blob)?.takeRetainedValue() as? [CFTypeRef],
@@ -57,7 +61,7 @@ public struct BatteryReader: StatsReader {
         let pluggedIn = state == kIOPSACPowerValue
         let charging = (desc[kIOPSIsChargingKey] as? Bool) ?? false
 
-        let reg = Self.smartBattery()
+        let reg = Self.smartBattery { key in smc?.read(key)?.double }
         return BatterySample(
             charge: min(1, max(0, charge)),
             isCharging: charging,
@@ -95,7 +99,20 @@ public struct BatteryReader: StatsReader {
                 value("AppleRawCurrentCapacity", old ? "CurrentCapacity" : ""))
     }
 
-    private static func smartBattery() -> SmartBattery {
+    /// #3143: in °C, NaN: not told. The first that is sane: AppleSmartBattery, its "BatteryData", and the SMC, which is the only
+    /// one on macOS 27.
+    static func temperature(_ d: [String: Any], smc: (String) -> Double?) -> Double {
+        let inner = d["BatteryData"] as? [String: Any]
+        for place in [d, inner] {
+            if let hundredths = place?["Temperature"] as? Int, TempSensor.isSane(Double(hundredths) / 100) { return Double(hundredths) / 100 }
+        }
+        for key in PowerSensorReader.batteryKeys {
+            if let celsius = smc(key), PowerSensorReader.isSane(celsius) { return celsius }
+        }
+        return .nan
+    }
+
+    private static func smartBattery(smc: (String) -> Double?) -> SmartBattery {
         var out = SmartBattery()
         let svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
         guard svc != 0 else { return out }
@@ -120,7 +137,7 @@ public struct BatteryReader: StatsReader {
                 out.watts = out.voltage * out.amperage
             }
         }
-        if let temp = d["Temperature"] as? Int { out.temperature = Double(temp) / 100.0 } // 1/100 °C
+        out.temperature = temperature(d, smc: smc)
         // Adapter wattage lives in the AdapterDetails sub-dict when plugged in.
         if let adapter = d["AdapterDetails"] as? [String: Any],
            let w = adapter["Watts"] as? Int { out.adapterWatts = Double(w) }

@@ -339,10 +339,7 @@ public final class StatsPoller {
             // behind a default-off toggle there — it's noise once the named rows
             // resolve. Keep HID as the fallback so an unknown future chip (no
             // generation table) still shows die temps instead of an empty pane.
-            let smcTemps = powerSensors?.temperatures() ?? []
-            let temps = smcTemps.contains { $0.name.hasPrefix("CPU ") }
-                ? smcTemps
-                : smcTemps + (sensors?.read() ?? [])
+            let temps = TempSensor.all(smc: powerSensors?.temperatures() ?? []) { sensors?.read() ?? [] }
             // Aggregates first: Average/Hottest CPU/GPU lead the popup list.
             if !temps.isEmpty { latest.temperatures = tempAggregates(temps) + temps }
         }

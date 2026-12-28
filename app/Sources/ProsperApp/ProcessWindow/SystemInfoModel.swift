@@ -61,6 +61,8 @@ struct SystemReading: Equatable {
     var leaders: [ProcessLeaders?] = []
     /// #3137: of the newest sample.
     var latest = MacNow()
+    /// #3143: the highest of each sensor since the window has read it, by its name.
+    var peaks: [String: Double] = [:]
     /// #3138: what the person chose; `showsCores` is what is shown.
     var isPerCore = false
 
@@ -80,6 +82,7 @@ struct SystemReading: Equatable {
         samples = now.samples.count > last ? Array(now.samples.suffix(last)) : now.samples
         (taken, latest) = (now.taken, now.latest)
         leaders = history?.leaders(of: samples) ?? []
+        notePeaks()
     }
 
     func graph(_ title: String, _ first: ProcessGraphData.Series, _ value: Value, _ second: ProcessGraphData.Series? = nil, _ other: Value? = nil,
@@ -160,6 +163,8 @@ enum SystemText {
 struct SystemSection {
     let name: String
     var needs: SystemNeed?
+    /// #3143: what the history reads only while this page is open.
+    var parts: Set<MacPart> = []
     /// #3137: false: this Mac has no such part. The section is left out, but its page, if it is open, says so.
     var isThere: (SystemReading) -> Bool = { _ in true }
     /// The graph of the summary and of the left column.
@@ -168,7 +173,7 @@ struct SystemSection {
     let values: (SystemReading) -> [String]
     let page: (SystemReading) -> AnyView
 
-    static let all = [cpu, memory, disk, network, gpu, power, battery]
+    static let all = [cpu, memory, disk, network, gpu, power, temperatures, battery]
 
     static let cpu = SystemSection(name: "CPU", needs: .load, series: {
         $0.graph("CPU", .system, \.cpuSystem, .user, \.cpuUser,
@@ -368,6 +373,8 @@ final class SystemInfoModel: ObservableObject {
 
     private let history: MacHistory, read: @Sendable (SystemNeed) -> SystemDetail, keep: (String) -> Void, keepPerCore: (Bool) -> Void
     private var token: MacHistory.Token?
+    /// #3143: of the open page alone.
+    private var pageToken: MacHistory.Token?
     private var isStarted = false, isStopped = false, isReading = false
     /// Goes up with each page and each rest: an answer from before is dropped.
     private var turn = 0
@@ -409,6 +416,7 @@ final class SystemInfoModel: ObservableObject {
         if let page { previous = page }
         page = new
         keep(new ?? "")
+        holdPage()
         forget()
         ask()
     }
@@ -426,13 +434,22 @@ final class SystemInfoModel: ObservableObject {
         guard isStarted, !isStopped, !isCovered, token == nil else { return }
         // #3137: every page has all the graphs, so all of it is read while this window can be seen; the main window asks for less.
         // #3138: so are the cores, on every page: the reader has their numbers anyway, and the graphs are full when they are turned on.
-        token = history.hold([.network, .gpu, .cores, .power, .battery]) { [weak self] in self?.take() }
+        // #3143: of the temperatures only the hottest, for the graphs.
+        token = history.hold([.network, .gpu, .cores, .power, .battery, .temperatures]) { [weak self] in self?.take() }
+        holdPage()
         take()
+    }
+
+    /// #3143: while the window can be seen.
+    private func holdPage() {
+        let parts = token == nil ? [] : section?.parts ?? []
+        pageToken = parts.isEmpty ? nil : history.hold(parts)
     }
 
     private func rest() {
         token?.release()
         token = nil
+        holdPage()
         forget()
     }
 
@@ -445,7 +462,8 @@ final class SystemInfoModel: ObservableObject {
     private func take() {
         guard token != nil else { return }
         let now = history.samples()
-        if now.taken != reading.taken {
+        // #3143: the battery also comes between two samples, when the Mac is plugged in or unplugged.
+        if now.taken != reading.taken || now.latest.battery != reading.latest.battery {
             var new = reading
             new.take(now, leaders)
             reading = new

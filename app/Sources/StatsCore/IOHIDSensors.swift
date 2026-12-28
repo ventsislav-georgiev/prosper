@@ -28,11 +28,16 @@ public func tempAggregates(_ temps: [TempSensor]) -> [TempSensor] {
     var out: [TempSensor] = []
     for (prefix, label) in [("CPU ", "CPU"), ("GPU ", "GPU")] {
         let vals = temps.filter { $0.name.hasPrefix(prefix) }.map(\.celsius)
-        guard vals.count > 1, let mx = vals.max() else { continue }
+        guard vals.count > 1, let mx = hottestTemp(temps, label) else { continue }
         out.append(TempSensor(name: "Average \(label)", celsius: vals.reduce(0, +) / Double(vals.count)))
         out.append(TempSensor(name: "Hottest \(label)", celsius: mx))
     }
     return out
+}
+
+/// #3143: "CPU" or "GPU": the hottest sensor of that part, also where it has only one.
+public func hottestTemp(_ temps: [TempSensor], _ part: String) -> Double? {
+    temps.filter { $0.name.hasPrefix(part + " ") }.map(\.celsius).max()
 }
 
 /// A labeled voltage or current rail (SMC `flt ` sensor). `unit` distinguishes
@@ -114,7 +119,7 @@ public final class IOHIDSensors {
         for (s, name) in services {
             guard let ev = copyEvt(s, Int64(Self.kTemperature), 0, 0)?.takeRetainedValue() else { continue }
             let v = getFloat(ev, Int64(Self.kTemperature) << 16)
-            guard v > 0, v < 150 else { continue }   // reject bogus/unpopulated
+            guard TempSensor.isSane(v) else { continue }   // reject bogus/unpopulated
             out.append(TempSensor(name: name, celsius: v))
         }
         return out

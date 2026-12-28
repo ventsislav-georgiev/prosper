@@ -181,10 +181,19 @@ public final class PowerSensorReader {
         return out
     }
 
+    static func isSane(_ celsius: Double) -> Bool { celsius > 10 && celsius < 130 }
+
+    /// #3143: what is held for a core that sleeps is too old after a break.
+    func forget() { lastTemp = [:] }
+
+    /// #3143: the battery packs, for a Mac whose AppleSmartBattery has no temperature. "TB1T" is "Battery 1" above.
+    static let batteryKeys = ["TB1T", "TB2T"]
+
     /// Named SMC temperatures present on this Mac. Same resolve-once pattern as
     /// the rails: probe the curated keys with a sanity range (a key can exist but
     /// read 0 on a model without that sensor), then read only the live ones.
-    public func temperatures() -> [TempSensor] {
+    /// #3143: `wanted`: only those with such a name are read.
+    public func temperatures(_ wanted: (String) -> Bool = { _ in true }) -> [TempSensor] {
         let list = resolvedTemps ?? {
             // Generation table first so the popup lists cores before the misc
             // sensors; dedupe by label (M4 lists base-die and Pro/Max GPU keys
@@ -203,7 +212,7 @@ public final class PowerSensorReader {
                 seen.insert(label)
             }
             for (key, label) in Self.temperatureKeys where !seen.contains(label) {
-                guard let v = smc.read(key)?.double, v > 10, v < 130 else { continue }
+                guard let v = smc.read(key)?.double, Self.isSane(v) else { continue }
                 r.append((key, label))
                 seen.insert(label)
             }
@@ -212,11 +221,11 @@ public final class PowerSensorReader {
         }()
         var out: [TempSensor] = []
         out.reserveCapacity(list.count)
-        for (key, label) in list {
+        for (key, label) in list where wanted(label) {
             // Hold the last sane value through a parked/bogus reading (exelban's
             // "broken sensors" fix) so rows don't flicker out when a core sleeps.
             var v = smc.read(key)?.double ?? 0
-            if !(v > 10 && v < 130) {
+            if !Self.isSane(v) {
                 guard let held = lastTemp[key] else { continue }
                 v = held
             }
