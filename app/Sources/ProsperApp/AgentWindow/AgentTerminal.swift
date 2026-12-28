@@ -290,6 +290,7 @@ final class AgentTerminalController: ObservableObject {
             sessionPty = nil   // #896: the last session's size never shows on this one
             closeFind(refocus: false)   // QA #694 INFO-1: the find bar goes with the session, the keys stay put
         })
+        images.sessionChanged()   // #3173
     }
 
     /// #2142: the terminal fades in from 0 over `fadeFor` (Reduce Motion: shown at once).

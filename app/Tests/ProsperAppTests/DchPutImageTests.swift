@@ -77,7 +77,7 @@ final class DchPutImageTests: XCTestCase {
             (.needsDch, "Sending an image to studio needs dch 1.304.0 or later on this Mac."),
             (.unreadable, "This could not be read as an image, so nothing was sent."),
             (.tooLarge, "The image is too large to send (over 32 MB)."),
-            (.unsupported, "Prosper on studio has to be updated before it takes images."),
+            (.unsupported, "studio takes no images. It needs Prosper with Remote Terminal on."),
             (.refused("not allowed"), "studio refused the image: not allowed"),
             (.refused(""), "studio refused the image."),
             (.lost, "studio was not reached or the connection was lost. The image may have arrived."),
@@ -88,7 +88,7 @@ final class DchPutImageTests: XCTestCase {
         for (o, text) in words { XCTAssertEqual(RemoteImage.words(o, mac: "studio"), text) }
     }
 
-    /// SIGABRT's number is exit 6's: a crash must not read as "has to be updated".
+    /// SIGABRT's number is exit 6's: a crash must not read as "takes no images".
     func testASignalDeathIsNoExitCode() throws {
         let dir = tempDir()
         XCTAssertEqual(put(Data([1]), try script(dir, "cat > /dev/null; kill -ABRT $$; sleep 5")), .interrupted)

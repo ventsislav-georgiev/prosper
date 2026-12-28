@@ -252,6 +252,25 @@ final class RemoteImagePasteTests: XCTestCase {
         }
     }
 
+    /// Escape in another session is that session's: the image goes on, and the line no longer offers it.
+    func testEscapeInAnotherSessionIsThatSessions() {
+        rows { r in
+            r.rig.c.sendImage(.bytes(Self.png))
+            r.rig.clock.advance(1)
+            r.rig.c.attach(T.key)
+            r.rig.grid(80, 24)
+            XCTAssertEqual(r.rig.c.imageLine, "Sending the image to studio.")
+            r.key(53, "\u{1b}")
+            XCTAssertEqual(r.keys, [53], "the agent shown gets it")
+            XCTAssertEqual(r.jobs.last?.job.child.isCancelled, false)
+            r.rig.c.attach(Self.remote)
+            XCTAssertEqual(r.rig.c.imageLine, "Sending the image to studio. Escape stops it.")
+            r.key(53, "\u{1b}")
+            XCTAssertEqual(r.keys, [53], "back in its session it stops the image")
+            XCTAssertEqual(r.jobs.last?.job.child.isCancelled, true)
+        }
+    }
+
     func testAnotherSessionShownMeansNoControlVAndTheWords() {
         rows { r in
             r.rig.c.sendImage(.bytes(Self.png))

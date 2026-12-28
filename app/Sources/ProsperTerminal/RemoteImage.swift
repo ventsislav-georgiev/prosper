@@ -89,8 +89,13 @@ package enum RemoteImage {
 
     // MARK: The words
 
-    package static func sending(_ mac: String) -> String { "Sending the image to \(mac). Escape stops it." }
-    package static func busy(_ mac: String) -> String { "An image is still on its way to \(mac). Escape stops it." }
+    /// `stops`: the image's own session is shown, so Escape is the image's.
+    package static func sending(_ mac: String, stops: Bool = true) -> String {
+        "Sending the image to \(mac)." + (stops ? " Escape stops it." : "")
+    }
+    package static func busy(_ mac: String, stops: Bool = true) -> String {
+        "An image is still on its way to \(mac)." + (stops ? " Escape stops it." : "")
+    }
     package static func stopped(_ mac: String) -> String { "Stopped sending the image to \(mac). It may have arrived." }
     package static func waiting(_ mac: String) -> String { "The image is on the clipboard of \(mac). Control-V pastes it there." }
 
@@ -103,7 +108,8 @@ package enum RemoteImage {
             return "Sending an image to \(mac) needs dch \(DchCommand.versionString(DchPutImage.minimumDch)) or later on this Mac."
         case .unreadable: return "This could not be read as an image, so nothing was sent."
         case .tooLarge: return "The image is too large to send (over 32 MB)."
-        case .unsupported: return "Prosper on \(mac) has to be updated before it takes images."
+        // dch sends to every Prosper, old ones too: exit 6 is a Mac that answers with `dch serve`.
+        case .unsupported: return "\(mac) takes no images. It needs Prosper with Remote Terminal on."
         case .refused(let why): return "\(mac) refused the image" + with(why)
         case .lost: return "\(mac) was not reached or the connection was lost. The image may have arrived."
         case .interrupted: return "Sending the image to \(mac) was interrupted. It may have arrived."
@@ -140,6 +146,9 @@ package final class RemoteImageSender {
     private var ids = 0, lines = 0
     /// This transfer has had a line (a second paste's), so the quiet one is not needed.
     private var told = false
+    /// The line on show is about the transfer under way.
+    private var onWay = false
+    private var text: String?
 
     package init(core: AgentTerminalCore) { self.core = core }
 
@@ -148,7 +157,7 @@ package final class RemoteImageSender {
     /// No client, so nothing would take the ^V: nothing, as before.
     package func start(_ source: RemoteImage.Source) {
         guard let core, let key = core.key, let host = core.remoteHost, let client = core.child else { return }
-        if let t = travelling { return say(RemoteImage.busy(t.mac)) }
+        if let t = travelling { say(RemoteImage.busy(t.mac, stops: shown)); onWay = true; return }
         ids += 1
         let id = ids, mac = OutsideText.shown(host), child = XrayChild()
         travelling = (id, mac, key)
@@ -157,7 +166,7 @@ package final class RemoteImageSender {
         say(nil)   // the last one's words
         told = false
         core.after(Self.quietFor) { [weak self] in
-            if let self, self.travelling?.id == id, !self.told { self.say(RemoteImage.sending(mac)) }
+            if let self, self.travelling?.id == id, !self.told { self.say(RemoteImage.sending(mac, stops: self.shown)); self.onWay = true }
         }
         send(Job(host: host, source: source, child: child, version: core.clientVersion)) { [weak self] outcome in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.ended(id, outcome) } }
@@ -176,9 +185,19 @@ package final class RemoteImageSender {
         core.input([0x16])
     }
 
-    /// Escape: true when an image was on its way (the key goes no further).
+    /// The image's own session is the one shown: in another one Escape is that session's.
+    private var shown: Bool { travelling.map { core?.key == $0.key } ?? false }
+
+    /// The terminal shows another session, or the image's again: the line says what Escape does now.
+    package func sessionChanged() {
+        guard let t = travelling, onWay else { return }
+        let now = RemoteImage.sending(t.mac, stops: shown)
+        if now != text { say(now); onWay = true }
+    }
+
+    /// Escape: true when this session's image was on its way (the key goes no further).
     package func stop() -> Bool {
-        guard let t = travelling else { return false }
+        guard let t = travelling, shown else { return false }
         child?.cancel()
         forget()
         say(RemoteImage.stopped(t.mac), for: Self.wordsFor)
@@ -198,6 +217,8 @@ package final class RemoteImageSender {
     private func say(_ text: String?, for time: TimeInterval? = nil) {
         lines += 1
         told = true
+        onWay = false
+        self.text = text
         let shown = lines
         line(text)
         guard let time else { return }
