@@ -578,6 +578,12 @@ final class ProcessNoteEditorTests: XCTestCase {
         nothing.type("a" + String(repeating: "\u{301}", count: 20_000))
         nothing.stop()
         XCTAssertEqual(kept(), most)
+        for blank in ["", " "] {
+            let huge = editor(store)
+            huge.type(blank + "a" + String(repeating: "\u{301}", count: 20_000) + most)
+            huge.stop()
+            XCTAssertEqual(kept(), most, "nothing that can be seen fits")
+        }
     }
 
     func testATextBeingTypedStaysAndIsToldOfAnotherOne() {

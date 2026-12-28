@@ -23,7 +23,31 @@
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteList.swift",
    "old": "if !isTyped, list.selection.isEmpty, let place",
    "new": "if list.selection.isEmpty, let place",
-   "filter": "ProcessNotePanelTests/testDeleteInTheListAndUndoWhileTyped",
+   "filter": "ProcessNotePanelTests/testDeleteWhileAShortTextIsTypedDoesNotBringTheEntryBack",
+   "expect": "killed"
+  },
+  {
+   "name": "the-comment-takes-command-s-from-the-list",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteEditor.swift",
+   "old": ", (window?.firstResponder as? PlainListTable)?.onSave == nil else {",
+   "new": " else {",
+   "filter": "ProcessNotePanelWindowTests/testCommandSIsOfTheListOnlyWhileItHasTheKeys",
+   "expect": "killed"
+  },
+  {
+   "name": "an-emptied-field-stays-after-its-entry",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteEditor.swift",
+   "old": "if isFixed, saved != nil, there == nil, ProcessNoteStore.isBlank(text) {",
+   "new": "if false {",
+   "filter": "ProcessNotePanelTests/testDeleteAfterTheTextWasEmptiedGoesOn",
+   "expect": "killed"
+  },
+  {
+   "name": "blanks-that-fit-take-the-kept-comment-away",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteEditor.swift",
+   "old": "guard !ProcessNoteStore.isBlank(beginning) else { return }",
+   "new": "guard !beginning.isEmpty else { return }",
+   "filter": "ProcessNoteEditorTests/testWhatIsTooLongIsCountedAndItsBeginningOutlivesTheField",
    "expect": "killed"
   },
   {

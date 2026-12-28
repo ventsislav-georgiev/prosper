@@ -142,7 +142,7 @@ final class ProcessNoteEditor: ObservableObject {
     private func keepWhatFits() {
         guard !save(), ProcessNoteStore.tooMany(text) != nil else { return }
         let beginning = ProcessNoteStore.fitting(text)
-        guard !beginning.isEmpty else { return }       // one sign alone can be too much: the comment that is kept stays
+        guard !ProcessNoteStore.isBlank(beginning) else { return }       // one sign alone can be too much: the comment that is kept stays
         text = beginning
         save()
     }
@@ -195,6 +195,11 @@ final class ProcessNoteEditor: ObservableObject {
         guard !isStopped, let path else { return }
         guard !isDirty else {
             let there = store.notes.note(saved?.key ?? .init(path: path, arguments: isOnly ? arguments : nil)), now = there?.comment ?? ""
+            // Emptied, and then the entry was removed: that is what was typed, so nothing is left to save.
+            if isFixed, saved != nil, there == nil, ProcessNoteStore.isBlank(text) {
+                (message, isOther, isGone) = (nil, false, false)
+                return take()
+            }
             let other = now != saved?.comment ?? "" && now != text
             let gone = isFixed && saved != nil && there == nil && !text.isEmpty
             if other != isOther || gone != isGone {
@@ -393,7 +398,8 @@ final class ProcessNoteTextView: NSTextView {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard ProcessNSTableView.isCommand("s", event) else { return super.performKeyEquivalent(with: event) }
+        // #3167: with the keys in a list that can be saved it is the list's, whichever of the two is asked first.
+        guard ProcessNSTableView.isCommand("s", event), (window?.firstResponder as? PlainListTable)?.onSave == nil else { return super.performKeyEquivalent(with: event) }
         if !event.isARepeat { onLeave() }
         return true
     }

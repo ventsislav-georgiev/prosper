@@ -189,6 +189,42 @@ final class ProcessNotePanelTests: XCTestCase {
         XCTAssertTrue(r.model.editor == nil)
     }
 
+    /// A text that could be saved: going on to the next row would save it, and with it bring back what has just been removed.
+    func testDeleteWhileAShortTextIsTypedDoesNotBringTheEntryBack() async throws {
+        let r = Rig(three())
+        await r.choose("a")
+        r.model.editor?.type("mine")
+        r.list.onDelete?()
+        await r.turn()
+        XCTAssertEqual(r.names, ["b", "c"], "it stays removed")
+        XCTAssertEqual(r.chosen, [], "the choice does not go on: the text is not saved")
+        XCTAssertEqual(r.model.editor?.text, "mine")
+        XCTAssertEqual(r.model.editor?.message?.hasPrefix(ProcessNoteEditor.removedMeanwhile), true)
+        XCTAssertTrue(r.model.undo())
+        await r.turn()
+        XCTAssertEqual(r.comment("a"), "first")
+        XCTAssertEqual(r.model.editor?.text, "mine")
+    }
+
+    /// An emptied field of an entry that is removed is nothing to keep: the choice goes on, and no field stays without an entry.
+    func testDeleteAfterTheTextWasEmptiedGoesOn() async throws {
+        for blank in ["", " "] {
+            let r = Rig(three())
+            await r.choose("a")
+            r.model.editor?.type(blank)
+            r.list.onDelete?()
+            await r.turn()
+            XCTAssertEqual(r.names, ["b", "c"])
+            XCTAssertEqual(r.chosen, ["b"])
+            XCTAssertEqual(r.model.editor?.text, r.comment("b"))
+            XCTAssertTrue(r.model.editor?.message == nil)
+            XCTAssertTrue(r.model.undo())
+            await r.turn()
+            XCTAssertEqual(r.comment("a"), "first")
+            XCTAssertEqual(r.model.editor?.text, "first")
+        }
+    }
+
     func testDeleteInTheListAndUndoWhileTyped() async throws {
         let r = Rig(three())
         await r.choose("a")
@@ -425,8 +461,9 @@ final class ProcessNotePanelWindowTests: XCTestCase {
         XCTAssertTrue(window.performKeyEquivalent(with: try key("s", 1, .command)))
         XCTAssertTrue(saved == 0 && comment(store, "/opt/a") == "typed first", "\(saved) \(comment(store, "/opt/a") ?? "none")")
         XCTAssertTrue(window.makeFirstResponder(table))
+        XCTAssertFalse(first.performKeyEquivalent(with: try key("s", 1, .command)), "the comment leaves it, whichever is asked first")
         XCTAssertTrue(window.performKeyEquivalent(with: try key("s", 1, .command)))
-        XCTAssertEqual(saved, 1, "the list is asked first")
+        XCTAssertEqual(saved, 1, "the list's")
     }
 
     func testUndoOfOneEntryDoesNotReachAnother() async throws {
