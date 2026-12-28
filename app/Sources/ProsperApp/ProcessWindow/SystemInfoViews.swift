@@ -17,7 +17,7 @@ struct SystemInfoView: View {
                 }
             } else {
                 VStack(spacing: 4) {
-                    ForEach(Array(model.sections.enumerated()), id: \.element.name) { place, section in
+                    ForEach(Array(model.shown.enumerated()), id: \.element.name) { place, section in
                         SystemGraph(data: section.series(model.reading), lines: section.values(model.reading), key: place + 1,
                                     generation: liveTheme.generation, open: model.opens(section.name))
                     }
@@ -36,7 +36,7 @@ struct SystemColumn: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ForEach(Array(model.sections.enumerated()), id: \.element.name) { place, section in
+            ForEach(Array(model.shown.enumerated()), id: \.element.name) { place, section in
                 SystemRow(name: section.name, data: section.series(model.reading), lines: section.values(model.reading),
                           tip: "Open \(section.name) (\(place + 1))", isChosen: section.name == model.page,
                           generation: liveTheme.generation, open: model.opens(section.name))
@@ -395,6 +395,138 @@ struct SystemDiskPage: View {
             SystemPageGraph(label: "Write:", data: graphs.write)
         } numbers: {
             SystemFigureBoxes(groups: SystemFigures.disk(reading))
+        }
+    }
+}
+
+/// #3137: both ways over all adapters, and a table of the adapters.
+struct SystemNetworkPage: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    let reading: SystemReading
+
+    static func graphs(_ reading: SystemReading) -> (send: ProcessGraphData, receive: ProcessGraphData) {
+        func graph(_ name: String, _ color: ProcessGraphColor, _ value: SystemReading.Value) -> ProcessGraphData {
+            var data = reading.graph(name, .init(name: name, color: color), value, unit: .bytesPerSecond, scale: .peak(floor: 4_000))
+            data.corner = SystemText.text(reading.newest?[keyPath: value], .bytesPerSecond)
+            return data
+        }
+        return (graph("Send", .write, \.netSent), graph("Receive", .read, \.netReceived))
+    }
+
+    var body: some View {
+        let graphs = Self.graphs(reading)
+        SystemPage(title: "Network", side: "All adapters") {
+            SystemPageGraph(label: "Send:", data: graphs.send)
+            SystemPageGraph(label: "Receive:", data: graphs.receive)
+        } numbers: {
+            SystemAdapterTable(rows: SystemAdapter.all(reading), isRead: reading.detail.links != nil && reading.latest.network != nil)
+            SystemFigureBoxes(groups: SystemFigures.network(reading))
+        }
+    }
+}
+
+/// #3137: up to `most` lines are seen at once; the rest is scrolled to, also with Page Up and Page Down.
+struct SystemAdapterTable: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    let rows: [SystemAdapter]
+    /// false: nothing is said about adapters yet.
+    let isRead: Bool
+
+    static let most = 5
+    static var line: CGFloat { sz(17) }
+    static var font: NSFont { .monospacedDigitSystemFont(ofSize: sz(11), weight: .regular) }
+
+    struct Column: Identifiable {
+        let id: String, tip: String, width: CGFloat, value: (SystemAdapter) -> String
+    }
+    static let columns = [
+        Column(id: "Link state", tip: "Up: connected. Down: not connected", width: 34, value: \.state),
+        Column(id: "Link speed", tip: "How fast the connection can be, in bits per second", width: 72, value: \.speed),
+        Column(id: "Receive", tip: "Received in the last second, in bits", width: 67, value: \.receive),
+        Column(id: "Send", tip: "Sent in the last second, in bits", width: 67, value: \.send),
+        Column(id: "Bytes received", tip: "Received while this window could be seen", width: 56, value: \.received),
+        Column(id: "Bytes sent", tip: "Sent while this window could be seen", width: 56, value: \.sent),
+    ]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .bottom, spacing: sz(4)) {
+                Text("Adapter").frame(maxWidth: .infinity, alignment: .leading).help("The name in System Settings, or the one macOS uses itself")
+                ForEach(Self.columns) { column in
+                    Text(column.id).multilineTextAlignment(.trailing).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        .frame(width: sz(column.width), alignment: .trailing).help(column.tip)
+                }
+            }
+            .font(Neon.font(11, weight: .semibold)).foregroundStyle(Neon.textSecondary)
+            .padding(.horizontal, sz(6)).padding(.vertical, sz(3))
+            .accessibilityHidden(true)          // each line says it
+            Rectangle().fill(Neon.stroke).frame(height: 1)
+            if rows.isEmpty {
+                Text(isRead ? "No adapter is in use." : "").font(Neon.font(11)).foregroundStyle(Neon.textSecondary).frame(height: Self.line)
+            } else {
+                ScrollView(.vertical) {
+                    VStack(spacing: 0) { ForEach(rows) { row($0) } }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: Self.line * CGFloat(min(rows.count, Self.most)))
+            }
+        }
+        .background(Neon.card)
+        .overlay(Rectangle().stroke(Neon.stroke, lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Adapters")
+    }
+
+    private func row(_ row: SystemAdapter) -> some View {
+        HStack(spacing: sz(4)) {
+            Text(row.name).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+            ForEach(Self.columns) { Text($0.value(row)).frame(width: sz($0.width), alignment: .trailing) }
+        }
+        .lineLimit(1)
+        .font(Font(Self.font)).foregroundStyle(Neon.textPrimary)
+        .padding(.horizontal, sz(6)).frame(height: Self.line)
+        .contentShape(Rectangle())
+        .help(row.name == row.id ? row.id : "\(row.name) (\(row.id))")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(row.name)
+        .accessibilityValue(Self.columns.map { "\($0.id) \($0.value(row))" }.joined(separator: ", "))
+    }
+}
+
+/// #3137
+struct SystemGPUPage: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    let reading: SystemReading
+    static let none = "This Mac gives no numbers for its GPU."
+
+    /// "Apple M3 Max, 40 cores"
+    static func name(_ gpu: GPUSample?) -> String {
+        guard let gpu else { return "" }
+        return gpu.coreCount > 0 ? "\(gpu.name), \(gpu.coreCount) cores" : gpu.name
+    }
+
+    static func graphs(_ reading: SystemReading) -> (use: ProcessGraphData, memory: ProcessGraphData) {
+        var use = SystemSection.gpu.series(reading)
+        use.corner = SystemText.text(reading.newest?.gpu, .percent)
+        var memory = reading.graph("GPU memory", .init(name: "GPU memory", color: .memory), \.gpuMemory, unit: .bytes,
+                                   scale: reading.machine.memory > 0 ? .fixed(reading.machine.memory) : .peak(floor: 1_073_741_824))
+        memory.corner = SystemText.used(reading, \.gpuMemory)
+        return (use, memory)
+    }
+
+    var body: some View {
+        if reading.hasGPU {
+            let graphs = Self.graphs(reading)
+            SystemPage(title: "GPU", side: Self.name(reading.latest.gpu)) {
+                SystemPageGraph(label: "GPU:", data: graphs.use)
+                SystemPageGraph(label: "Memory:", data: graphs.memory)
+            } numbers: {
+                SystemFigureBoxes(groups: SystemFigures.gpu(reading))
+            }
+        } else {
+            SystemPage(title: "GPU", side: "") {
+                Text(Self.none).font(Neon.font(13)).foregroundStyle(Neon.textSecondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } numbers: { EmptyView() }
         }
     }
 }

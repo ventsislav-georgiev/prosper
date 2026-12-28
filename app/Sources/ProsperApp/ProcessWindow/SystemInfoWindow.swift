@@ -131,12 +131,30 @@ final class SystemInfoNSWindow: MarketplaceClosableWindow {
         case 51:
             if !event.isARepeat { _ = back() }
             return true
+        case 115, 116, 119, 121: return scroll(event.keyCode)
         default:
             let place = event.charactersIgnoringModifiers.flatMap { Int($0) } ?? Self.digits.firstIndex(of: event.keyCode).map { $0 + 1 }
             guard let model, let place, (1...9).contains(place) else { return false }
-            if place <= model.sections.count { turn(to: model.sections[place - 1].name) }
+            let sections = model.shown
+            if place <= sections.count { turn(to: sections[place - 1].name) }
             return true
         }
+    }
+
+    /// #3137: the page's table, if it is longer than its room. The keys stand on no line of it, so these move it from anywhere.
+    private func scroll(_ code: UInt16) -> Bool {
+        func first(_ view: NSView) -> NSScrollView? { (view as? NSScrollView) ?? view.subviews.reduce(nil) { $0 ?? first($1) } }
+        guard let scroll = contentView.flatMap(first), let document = scroll.documentView else { return false }
+        let clip = scroll.contentView, page = clip.bounds.height, most = max(0, document.frame.height - page)
+        let wanted = switch code {
+        case 115: CGFloat(0)
+        case 119: most
+        case 116: clip.bounds.minY - page
+        default: clip.bounds.minY + page
+        }
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: min(max(wanted, 0), most)))
+        scroll.reflectScrolledClipView(clip)
+        return true
     }
 
     private func back() -> Bool {

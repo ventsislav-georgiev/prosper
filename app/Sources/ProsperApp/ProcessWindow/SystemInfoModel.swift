@@ -16,13 +16,15 @@ extension SystemMachine {
 }
 
 /// #3100: what a page needs and the history does not carry.
-enum SystemNeed: Sendable { case load, memory }
+enum SystemNeed: Sendable { case load, memory, links }
 
 struct SystemDetail: Equatable, Sendable {
     /// Over 1, 5 and 15 minutes; empty: not known.
     var load: [Double] = []
     var uptime: Int?, processes: Int?
     var memory: MemorySample?
+    /// #3137: by BSD name. nil: not read yet.
+    var links: [String: NetworkLink]?
 
     /// Asked off the main thread, once for each new sample and only for the open page.
     static let live: @Sendable (SystemNeed) -> SystemDetail = { need in
@@ -35,6 +37,7 @@ struct SystemDetail: Equatable, Sendable {
         case .memory:
             var reader = MemoryReader()
             return SystemDetail(memory: try? reader.read())
+        case .links: return SystemDetail(links: NetworkLinks.shared.read())
         }
     }
 }
@@ -49,17 +52,21 @@ struct SystemReading: Equatable {
     var detail = SystemDetail()
     /// #3133: who led, one answer for each sample.
     var leaders: [ProcessLeaders?] = []
+    /// #3137: of the newest sample.
+    var latest = MacNow()
 
     var newest: MacSample? { samples.last }
+    /// #3137: a reading that fails once does not make the GPU go; a Mac that never gave a number for it has none.
+    var hasGPU: Bool { !latest.isGPUAsked || latest.gpu != nil || samples.contains { $0.gpu != nil || $0.gpuMemory != nil } }
     var cpu: Double? { newest.flatMap { now in now.cpuSystem.flatMap { system in now.cpuUser.map { system + $0 } } } }
 
     typealias Value = KeyPath<MacSample, Double?>
     typealias Leader = KeyPath<ProcessLeaders, ProcessLeader?>
 
     /// `last`: only so many, the newest.
-    @MainActor mutating func take(_ now: (samples: [MacSample], taken: Int), _ history: ProcessLeaderHistory?, last: Int = .max) {
+    @MainActor mutating func take(_ now: (samples: [MacSample], taken: Int, latest: MacNow), _ history: ProcessLeaderHistory?, last: Int = .max) {
         samples = now.samples.count > last ? Array(now.samples.suffix(last)) : now.samples
-        taken = now.taken
+        (taken, latest) = (now.taken, now.latest)
         leaders = history?.leaders(of: samples) ?? []
     }
 
@@ -98,10 +105,20 @@ enum SystemText {
         return whole >= 1 && whole == whole.rounded() ? String(format: "%.0f GB", whole) : text(bytes, .bytes)
     }
     /// "9.8 GB / 16 GB"
-    static func used(_ reading: SystemReading) -> String {
-        let used = text(reading.newest?.memoryUsed, .bytes)
+    static func used(_ reading: SystemReading, _ value: SystemReading.Value = \.memoryUsed) -> String {
+        let used = text(reading.newest?[keyPath: value], .bytes)
         return reading.machine.memory > 0 ? "\(used) / \(size(reading.machine.memory))" : used
     }
+    /// #3137: "358.6 Mbps", "1 Gbps", as speeds of links are given.
+    static func bits(_ perSecond: Double?) -> String {
+        guard let perSecond, perSecond.isFinite, perSecond >= 0 else { return ProcessCellContent.dash }
+        for (unit, one) in [("Gbps", 1e9), ("Mbps", 1e6), ("Kbps", 1e3)] where perSecond >= one {
+            let text = String(format: "%.1f", perSecond / one)
+            return "\(text.hasSuffix(".0") ? String(text.dropLast(2)) : text) \(unit)"
+        }
+        return String(format: "%.0f bps", perSecond)
+    }
+    static func bits(bytes: Double?) -> String { bits(bytes.map { $0 * 8 }) }
     static func share(_ reading: SystemReading) -> String {
         reading.machine.memory > 0 ? text(reading.newest?.memoryUsed.map { min(1, $0 / reading.machine.memory) }, .percent) : ProcessCellContent.dash
     }
@@ -118,13 +135,15 @@ enum SystemText {
 struct SystemSection {
     let name: String
     var needs: SystemNeed?
+    /// #3137: false: this Mac has no such part. The section is left out, but its page, if it is open, says so.
+    var isThere: (SystemReading) -> Bool = { _ in true }
     /// The graph of the summary and of the left column.
     let series: (SystemReading) -> ProcessGraphData
     /// One or two lines beside it, of the newest sample.
     let values: (SystemReading) -> [String]
     let page: (SystemReading) -> AnyView
 
-    static let all = [cpu, memory, disk]
+    static let all = [cpu, memory, disk, network, gpu]
 
     static let cpu = SystemSection(name: "CPU", needs: .load, series: {
         $0.graph("CPU", .init(name: "System", color: .cpuSystem), \.cpuSystem, .init(name: "User", color: .cpuUser), \.cpuUser,
@@ -142,6 +161,46 @@ struct SystemSection {
     }, values: {
         ["R: \(SystemText.text($0.newest?.diskRead, .bytesPerSecond))", "W: \(SystemText.text($0.newest?.diskWrite, .bytesPerSecond))"]
     }, page: { AnyView(SystemDiskPage(reading: $0)) })
+
+    /// #3137: bytes, as in the menu bar; the page gives the same rates in bits below its graphs.
+    static let network = SystemSection(name: "Network", needs: .links, series: {
+        $0.graph("Network", .init(name: "Receive", color: .read), \.netReceived, .init(name: "Send", color: .write), \.netSent,
+                 unit: .bytesPerSecond, scale: .peak(floor: 4_000))
+    }, values: {
+        ["R: \(SystemText.text($0.newest?.netReceived, .bytesPerSecond))", "S: \(SystemText.text($0.newest?.netSent, .bytesPerSecond))"]
+    }, page: { AnyView(SystemNetworkPage(reading: $0)) })
+
+    static let gpu = SystemSection(name: "GPU", isThere: { $0.hasGPU }, series: {
+        $0.graph("GPU", .init(name: "Use", color: .gpu), \.gpu, unit: .percent, scale: .fixed(1))
+    }, values: { [SystemText.text($0.newest?.gpu, .percent), SystemText.used($0, \.gpuMemory)] }, page: { AnyView(SystemGPUPage(reading: $0)) })
+}
+
+/// #3137: a line of the network page's table.
+struct SystemAdapter: Equatable, Identifiable {
+    /// "en0"
+    let id: String
+    let name: String, state: String, speed: String, receive: String, send: String, received: String, sent: String
+
+    /// Each adapter that is connected or has moved bytes. Those with a name in System Settings first, then tunnels.
+    static func all(_ reading: SystemReading) -> [SystemAdapter] {
+        guard let links = reading.detail.links, let adapters = reading.latest.network?.adapters else { return [] }
+        let shown = adapters.filter { $0.hasMoved || links[$0.name]?.isConnected == true }
+        let names = Dictionary(shown.compactMap { links[$0.name]?.name }.map { ($0, 1) }, uniquingKeysWith: +)
+        func place(_ name: String) -> Int {
+            links[name]?.name != nil ? links[name]?.isConnected == true ? 0 : 1 : name.hasPrefix("utun") ? 2 : 3
+        }
+        return shown.sorted {
+            let (one, two) = (place($0.name), place($1.name))
+            return one != two ? one < two : $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }.map { one in
+            let link = links[one.name]
+            // Two of one name are told apart by the name the system gives them.
+            let name = link?.name.map { names[$0] == 1 ? $0 : "\($0) (\(one.name))" } ?? one.name
+            return SystemAdapter(id: one.name, name: name, state: link?.isConnected.map { $0 ? "Up" : "Down" } ?? ProcessCellContent.dash,
+                                 speed: SystemText.bits(link?.speed), receive: SystemText.bits(bytes: one.receive), send: SystemText.bits(bytes: one.send),
+                                 received: SystemText.text(Double(one.received), .bytes), sent: SystemText.text(Double(one.sent), .bytes))
+        }
+    }
 }
 
 /// #3100: a box of numbers under the graphs of a page.
@@ -214,6 +273,44 @@ struct SystemFigures: Equatable, Identifiable {
             ]),
         ]
     }
+
+    /// #3137: macOS tells other programs no true count since the start of the Mac, so the bytes are those that were seen here.
+    @MainActor static func network(_ reading: SystemReading) -> [SystemFigures] {
+        let now = reading.newest, all = reading.latest.network
+        let since = reading.latest.networkSince.map { "Since \(ProcessGraphData.clock.string(from: $0))" } ?? "Since the start"
+        func row(_ name: String, _ rate: Double?, _ tip: String) -> Row {
+            Row(name: name, value: SystemText.bits(bytes: rate), tip: "\(tip) in the last second: \(SystemText.text(rate, .bytesPerSecond))")
+        }
+        return [
+            SystemFigures(title: "Now", rows: [
+                row("Receive", now?.netReceived, "Received by all adapters"),
+                row("Send", now?.netSent, "Sent by all adapters"),
+            ]),
+            SystemFigures(title: since, rows: [
+                Row(name: "Bytes received", value: SystemText.text(all.map { Double($0.totalDownloaded) }, .bytes),
+                    tip: "Received by all adapters while this window could be seen"),
+                Row(name: "Bytes sent", value: SystemText.text(all.map { Double($0.totalUploaded) }, .bytes),
+                    tip: "Sent by all adapters while this window could be seen"),
+            ]),
+        ]
+    }
+
+    /// #3137: what the reader does not have has no row; use and memory in use always have one.
+    static func gpu(_ reading: SystemReading) -> [SystemFigures] {
+        let now = reading.newest, gpu = reading.latest.gpu
+        func part(_ name: String, _ value: Double?, _ tip: String) -> [Row] {
+            value.flatMap { $0.isFinite ? [Row(name: name, value: SystemText.text($0, .percent), tip: tip)] : nil } ?? []
+        }
+        let allocated = gpu.map { Double($0.allocatedMemory) } ?? 0
+        return [
+            SystemFigures(title: "GPU", rows: [Row(name: "Use", value: SystemText.text(now?.gpu, .percent), tip: "How much of the time the GPU is busy")]
+                + part("Renderer", gpu?.renderUtil, "The part that computes the colours of the pixels")
+                + part("Tiler", gpu?.tilerUtil, "The part that sorts the shapes into tiles of the picture")),
+            SystemFigures(title: "Memory", rows: [
+                Row(name: "In use", value: SystemText.text(now?.gpuMemory, .bytes), tip: "Memory of this Mac that the GPU uses now"),
+            ] + (allocated > 0 ? [Row(name: "Allocated", value: SystemText.text(allocated, .bytes), tip: "Memory of this Mac set aside for the GPU")] : [])),
+        ]
+    }
 }
 
 /// #3100: what the window shows. It holds the history while the window can be seen, and has no timer of its own.
@@ -253,6 +350,8 @@ final class SystemInfoModel: ObservableObject {
     }
 
     var section: SystemSection? { sections.first { $0.name == page } }
+    /// #3137: what this Mac has, and the open page in any case.
+    var shown: [SystemSection] { sections.filter { $0.name == page || $0.isThere(reading) } }
 
     func start() {
         guard !isStarted else { return }
@@ -281,7 +380,8 @@ final class SystemInfoModel: ObservableObject {
 
     private func wake() {
         guard isStarted, !isStopped, !isCovered, token == nil else { return }
-        token = history.hold { [weak self] in self?.take() }
+        // #3137: every page has all the graphs, so all of it is read while this window can be seen; the main window asks for less.
+        token = history.hold([.network, .gpu]) { [weak self] in self?.take() }
         take()
     }
 

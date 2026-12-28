@@ -103,7 +103,7 @@ final class ProcessToolGraphsTests: XCTestCase {
     // MARK: the room
 
     func testTheNamesAreThoseOfSystemInformation() {
-        XCTAssertEqual(ProcessToolGraph.names, SystemSection.all.map(\.name))
+        XCTAssertEqual(ProcessToolGraph.names, SystemSection.all.prefix(3).map(\.name))
     }
 
     func testEachWidthInNumbers() {
@@ -428,7 +428,7 @@ final class ProcessToolGraphsTests: XCTestCase {
         func led(_ graphs: [ProcessGraphView]) -> [String] {
             graphs.map { graph in graph.data.lines(graph.data.samples.count - 1).map(\.text).first { $0.contains("(") } ?? "-" }
         }
-        XCTAssertEqual(led(r.page), ["compiler (42): 12.5%", "-", "backup (77): 3.1 MB/s"])
+        XCTAssertEqual(led(r.page), ["compiler (42): 12.5%", "-", "backup (77): 3.1 MB/s", "-", "-"])
         for (page, wanted) in [("CPU", ["compiler (42): 12.5%"]), ("Memory", ["-", "-"]), ("Disk", ["backup (77): 3.1 MB/s", "backup (77): 3.1 MB/s"])] {
             r.system.model?.turn(to: page)
             await r.settle()
@@ -498,7 +498,7 @@ final class ProcessToolGraphsTests: XCTestCase {
 
         r.system.model?.turn(to: nil)
         await r.settle()
-        let summary = try XCTUnwrap(r.page.last)
+        let summary = try XCTUnwrap(r.page.first { ($0 as? SystemGraphView)?.name == "Disk" })
         summary.mouseDown(with: try mouse(.leftMouseDown, summary, x: summary.bounds.maxX - 1, clicks: 2))
         XCTAssertEqual(r.system.model?.page, "Disk", "a graph of the summary opens its page")
         XCTAssertEqual(r.opened.count, 1)

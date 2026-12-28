@@ -1,34 +1,69 @@
 // Network throughput via `getifaddrs` AF_LINK byte counters.
 //
-// Sums in/out bytes across all non-loopback link interfaces, then rates the
-// delta over elapsed monotonic time. First read seeds the baseline (0 rate).
-// Counters are 32-bit and wrap (~4 GB); wrap-safe `&-` subtraction tolerates
-// the occasional glitch sample — exelban/stats accepts the same tradeoff.
+// Rates the delta of each non-loopback link interface over elapsed monotonic time and sums them. First read seeds the
+// baseline (0 rate). macOS gives other programs only the low 32 bits of these counters, rounded to 1 KB, also through
+// the 64-bit call: they turn over every ~4 GB and say nothing about the time since boot. #3137: each adapter is
+// compared with itself, so one that comes or goes no longer looks like gigabytes.
 
 import Foundation
 import Darwin
 import SystemConfiguration
 import CoreWLAN
 
+/// #3137: one adapter as the kernel counts it.
+struct NetworkCounter {
+    /// A made-again adapter of the same name has another index.
+    struct ID: Hashable { let name: String, index: UInt32 }
+    let id: ID
+    var received: UInt32, sent: UInt32
+}
+
+/// #3137: the part of one adapter in a `NetworkSample`.
+public struct NetworkAdapter: Sendable, Equatable {
+    /// "en0"
+    public let name: String
+    /// Bytes per second. nil: there is no usable reading before this one.
+    public var receive: Double?, send: Double?
+    /// Bytes since the reader began.
+    public var received: UInt64, sent: UInt64
+    /// It has moved bytes since this Mac was started, perhaps before the reader began.
+    public var hasMoved: Bool
+
+    public init(name: String, receive: Double? = nil, send: Double? = nil, received: UInt64 = 0, sent: UInt64 = 0, hasMoved: Bool = true) {
+        self.name = name; self.receive = receive; self.send = send
+        self.received = received; self.sent = sent; self.hasMoved = hasMoved
+    }
+}
+
 public struct NetworkReader: StatsReader {
-    private var prevIn: UInt32 = 0
-    private var prevOut: UInt32 = 0
+    private var last: [NetworkCounter.ID: NetworkCounter] = [:]
+    /// By name: an adapter that comes back goes on.
+    private var moved: [String: (received: UInt64, sent: UInt64)] = [:]
     private var prevTime: Double = 0
     private var seeded = false
     private var cumIn: UInt64 = 0
     private var cumOut: UInt64 = 0
-    private let now: () -> Double
+    private let now: () -> Double, counters: () -> [NetworkCounter]?, longest: Double
     // Held once, not rebuilt each tick: the dynamic-store session and the CoreWLAN
     // client are designed to persist. Link identity (interface/IP/SSID) is resolved
     // on a coarse cadence — it changes on the order of seconds-to-never, not 1 Hz.
     private let scStore: SCDynamicStore?
-    private let wifi = CWWiFiClient.shared()
+    private let wifi: CWWiFiClient?
     private var link: (name: String?, ipv4: String?, ssid: String?) = (nil, nil, nil)
     private var linkTick = 0
 
     public init(now: @escaping () -> Double = NetworkReader.monotonicSeconds) {
+        self.init(now: now, link: true)
+    }
+
+    /// `link`: false asks for no address and no Wi-Fi name. More than `longest` seconds between two readings are not counted.
+    init(now: @escaping () -> Double = NetworkReader.monotonicSeconds, link: Bool, longest: Double = .infinity,
+         counters: @escaping () -> [NetworkCounter]? = NetworkReader.live) {
         self.now = now
-        self.scStore = SCDynamicStoreCreate(nil, "prosper.net" as CFString, nil, nil)
+        self.counters = counters
+        self.longest = longest
+        self.scStore = link ? SCDynamicStoreCreate(nil, "prosper.net" as CFString, nil, nil) : nil
+        self.wifi = link ? CWWiFiClient.shared() : nil
     }
 
     public static func monotonicSeconds() -> Double {
@@ -38,35 +73,50 @@ public struct NetworkReader: StatsReader {
     }
 
     public mutating func read() throws -> NetworkSample {
-        let (inB, outB) = Self.totals()
-        let t = now()
-
-        guard seeded else {
-            prevIn = inB; prevOut = outB; prevTime = t; seeded = true
-            return NetworkSample(uploadBytesPerSec: 0, downloadBytesPerSec: 0,
-                                 totalUploaded: 0, totalDownloaded: 0)
+        guard let counters = counters() else { throw StatsError.unavailable("getifaddrs") }
+        let t = now(), dt = t - prevTime
+        let follows = seeded && dt > 0 && dt <= longest
+        var dIn: UInt64 = 0, dOut: UInt64 = 0, isKnown = follows, adapters: [NetworkAdapter] = []
+        for one in counters {
+            var adapter = NetworkAdapter(name: one.id.name, hasMoved: one.received != 0 || one.sent != 0)
+            // One that just came has no reading before: it counts from here on.
+            if follows, let before = last[one.id] {
+                let received = Self.moved(before.received, one.received, in: dt), sent = Self.moved(before.sent, one.sent, in: dt)
+                if received == nil || sent == nil { isKnown = false }
+                adapter.receive = received.map { Double($0) / dt }
+                adapter.send = sent.map { Double($0) / dt }
+                dIn += received ?? 0
+                dOut += sent ?? 0
+                moved[one.id.name, default: (0, 0)].received += received ?? 0
+                moved[one.id.name, default: (0, 0)].sent += sent ?? 0
+            }
+            (adapter.received, adapter.sent) = moved[one.id.name] ?? (0, 0)
+            adapters.append(adapter)
         }
-        let dt = max(t - prevTime, 0.0001)
-        var dIn = UInt64(inB &- prevIn)     // wrap-safe
-        var dOut = UInt64(outB &- prevOut)
-        prevIn = inB; prevOut = outB; prevTime = t
-        // A 32-bit counter reset (iface down/up, not a true ~4 GB wrap) shows as a
-        // near-2^32 delta and `&-` can't tell it from real traffic. Gate on a sane
-        // ceiling — 25 GB/s is above any Mac NIC/Thunderbolt link — and drop the
-        // glitch so it poisons neither the rate nor the cumulative totals.
-        let maxBytes = UInt64(25_000_000_000 * dt)
-        if dIn > maxBytes { dIn = 0 }
-        if dOut > maxBytes { dOut = 0 }
+        last = Dictionary(counters.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+        prevTime = t
         cumIn += dIn; cumOut += dOut
 
-        if linkTick % 10 == 0 { link = primaryLink() }   // ~10 s; identity rarely changes
-        linkTick += 1
+        // ~10 s; identity rarely changes. Not on the first read.
+        if seeded, scStore != nil {
+            if linkTick % 10 == 0 { link = primaryLink() }
+            linkTick += 1
+        }
+        seeded = true
         return NetworkSample(
-            uploadBytesPerSec: Double(dOut) / dt,
-            downloadBytesPerSec: Double(dIn) / dt,
+            uploadBytesPerSec: follows ? Double(dOut) / dt : 0,
+            downloadBytesPerSec: follows ? Double(dIn) / dt : 0,
             totalUploaded: cumOut,
             totalDownloaded: cumIn,
-            interfaceName: link.name, ipv4: link.ipv4, ssid: link.ssid)
+            interfaceName: link.name, ipv4: link.ipv4, ssid: link.ssid, adapters: adapters, isKnown: isKnown)
+    }
+
+    /// The bytes between two readings of a counter. nil: it began again. A fall is a turn-over only when few bytes explain
+    /// it, and more than 25 GB/s is above any Mac's link.
+    static func moved(_ before: UInt32, _ now: UInt32, in seconds: Double) -> UInt64? {
+        let bytes = UInt64(now &- before)
+        if now < before, bytes > 1 << 30 { return nil }
+        return Double(bytes) <= 25_000_000_000 * seconds ? bytes : nil
     }
 
     /// The default-route interface plus its IPv4 and (if Wi-Fi) SSID. All nil-able:
@@ -77,7 +127,7 @@ public struct NetworkReader: StatsReader {
               let global = SCDynamicStoreCopyValue(store, "State:/Network/Global/IPv4" as CFString) as? [String: Any],
               let name = global["PrimaryInterface"] as? String
         else { return (nil, nil, nil) }
-        let ssid = wifi.interface(withName: name)?.ssid()
+        let ssid = wifi?.interface(withName: name)?.ssid()
         return (name, Self.ipv4(for: name), ssid)
     }
 
@@ -101,13 +151,13 @@ public struct NetworkReader: StatsReader {
         return nil
     }
 
-    /// Aggregate (in, out) bytes across non-loopback link-layer interfaces.
-    static func totals() -> (UInt32, UInt32) {
+    /// Each non-loopback link-layer interface. nil: macOS gave no list.
+    static func live() -> [NetworkCounter]? {
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return (0, 0) }
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
         defer { freeifaddrs(ifaddr) }
 
-        var inSum: UInt32 = 0, outSum: UInt32 = 0
+        var found: [NetworkCounter] = []
         var ptr: UnsafeMutablePointer<ifaddrs>? = first
         while let cur = ptr {
             defer { ptr = cur.pointee.ifa_next }
@@ -117,9 +167,9 @@ public struct NetworkReader: StatsReader {
             if name.hasPrefix("lo") { continue }   // loopback
             guard let data = cur.pointee.ifa_data else { continue }
             let d = data.assumingMemoryBound(to: if_data.self).pointee
-            inSum = inSum &+ d.ifi_ibytes
-            outSum = outSum &+ d.ifi_obytes
+            let index = addr.withMemoryRebound(to: sockaddr_dl.self, capacity: 1) { UInt32($0.pointee.sdl_index) }
+            found.append(NetworkCounter(id: .init(name: name, index: index), received: d.ifi_ibytes, sent: d.ifi_obytes))
         }
-        return (inSum, outSum)
+        return found
     }
 }

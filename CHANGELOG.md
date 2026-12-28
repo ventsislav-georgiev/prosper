@@ -34,6 +34,9 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: the window of one program has a new page, Open Files: its files, folders, sockets and pipes, with
   path or addresses. Filter it, show a file in Finder, copy its path. New and closed rows light up for a second, on the
   Threads page too. (#3130)
+- Process Inspector: System Information has two new pages. Network shows what your Mac sends and receives, with a line
+  for each adapter: its link, its speed and its bytes. GPU shows how busy the graphics processor is and the memory it
+  uses. In System Stats, an adapter that comes or goes no longer shows as gigabytes of traffic. (#3137)
 
 ## v2.213.0
 

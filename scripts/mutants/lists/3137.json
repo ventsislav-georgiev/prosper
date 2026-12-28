@@ -1,0 +1,55 @@
+{
+ "entry": "3137",
+ "suite": "app",
+ "filter": "SystemInfoNetworkGPUTests",
+ "mutants": [
+  {
+   "name": "a-new-start-of-a-counter-is-gigabytes",
+   "file": "app/Sources/StatsCore/NetworkReader.swift",
+   "old": "        if now < before, bytes > 1 << 30 { return nil }\n",
+   "new": "",
+   "filter": "SystemInfoNetworkGPUTests/testATurnOverIsRightAndANewStartIsAGap",
+   "expect": "killed"
+  },
+  {
+   "name": "a-sleep-is-counted",
+   "file": "app/Sources/StatsCore/NetworkReader.swift",
+   "old": "let follows = seeded && dt > 0 && dt <= longest",
+   "new": "let follows = seeded && dt > 0",
+   "filter": "SystemInfoNetworkGPUTests/testASleepIsNotCounted",
+   "expect": "killed"
+  },
+  {
+   "name": "the-main-window-reads-the-gpu-too",
+   "file": "app/Sources/StatsCore/MacHistory.swift",
+   "old": "gpu = asked.contains(.gpu) ? (try? readers.gpu()) : nil",
+   "new": "gpu = try? readers.gpu()",
+   "filter": "SystemInfoNetworkGPUTests/testOnlyWhoAsksIsReadFor",
+   "expect": "killed"
+  },
+  {
+   "name": "a-gpu-that-does-not-say-is-zero",
+   "file": "app/Sources/StatsCore/MacHistory.swift",
+   "old": "sample.gpu = gpu.isUseKnown ? gpu.utilization : nil",
+   "new": "sample.gpu = gpu.utilization",
+   "filter": "SystemInfoNetworkGPUTests/testOneReaderFailsAndTheOthersGoOn",
+   "expect": "killed"
+  },
+  {
+   "name": "a-mac-without-a-gpu-shows-the-section",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoModel.swift",
+   "old": "sections.filter { $0.name == page || $0.isThere(reading) }",
+   "new": "sections",
+   "filter": "SystemInfoNetworkGPUTests/testAMacWithoutAGPULeavesItOut",
+   "expect": "killed"
+  },
+  {
+   "name": "bytes-stand-where-bits-should",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoModel.swift",
+   "old": "bits(bytes.map { $0 * 8 })",
+   "new": "bits(bytes)",
+   "filter": "SystemInfoNetworkGPUTests/testTheNewestSampleStandsBesideTheGraphs",
+   "expect": "killed"
+  }
+ ]
+}

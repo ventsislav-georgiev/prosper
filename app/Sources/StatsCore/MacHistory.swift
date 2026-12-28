@@ -1,7 +1,7 @@
 // #3123: the last 512 readings of the whole Mac, for graphs. One owner (`shared`), one timer.
 //
 // It samples only while somebody holds a token; the last release stops the timer and keeps the samples. The values come
-// from the readers the menu bar uses (CPUReader, MemoryReader, DiskReader), so there is one way to count.
+// from the readers the menu bar uses (CPUReader, MemoryReader, DiskReader, NetworkReader, GPUReader), so there is one way to count.
 //
 // A value that could not be read, or a rate with no usable reading before it, is nil: a gap, never 0.
 
@@ -17,14 +17,36 @@ public struct MacSample: Sendable, Equatable {
     public var memoryUsed: Double?, swapUsed: Double?
     /// Bytes per second.
     public var diskRead: Double?, diskWrite: Double?
+    /// #3137: bytes per second, all adapters together.
+    public var netReceived: Double?, netSent: Double?
+    /// #3137: 0...1, and bytes of the shared memory.
+    public var gpu: Double?, gpuMemory: Double?
 
     public init(time: Date, steady: Double = 0, cpuSystem: Double? = nil, cpuUser: Double? = nil, memoryUsed: Double? = nil,
-                swapUsed: Double? = nil, diskRead: Double? = nil, diskWrite: Double? = nil) {
+                swapUsed: Double? = nil, diskRead: Double? = nil, diskWrite: Double? = nil, netReceived: Double? = nil, netSent: Double? = nil,
+                gpu: Double? = nil, gpuMemory: Double? = nil) {
         self.time = time; self.steady = steady
         self.cpuSystem = cpuSystem; self.cpuUser = cpuUser
         self.memoryUsed = memoryUsed; self.swapUsed = swapUsed
         self.diskRead = diskRead; self.diskWrite = diskWrite
+        self.netReceived = netReceived; self.netSent = netSent
+        self.gpu = gpu; self.gpuMemory = gpuMemory
     }
+}
+
+/// #3137: what is read only while a holder asks for it.
+public enum MacPart: Sendable { case network, gpu }
+
+/// #3137: of the newest reading, what the samples do not keep.
+public struct MacNow: Sendable, Equatable {
+    /// nil: not read, or it failed.
+    public var network: NetworkSample?
+    /// When the bytes of `network` began to be counted.
+    public var networkSince: Date?
+    public var gpu: GPUSample?
+    /// false: the GPU was never asked for, so it is not known whether there is one.
+    public var isGPUAsked = false
+    public init() {}
 }
 
 /// What a tick reads.
@@ -32,11 +54,15 @@ struct MacReaders {
     var cpu: () throws -> CPUSample
     var memory: () throws -> MemorySample
     var disk: () throws -> DiskSample
+    var network: () throws -> NetworkSample = { throw StatsError.unavailable("network") }
+    var gpu: () throws -> GPUSample = { throw StatsError.unavailable("GPU") }
 
     static func real() -> MacReaders {
         var cpu = CPUReader(frequency: false), memory = MemoryReader(), disk = DiskReader(smart: false)
+        var network = NetworkReader(link: false, longest: MacHistory.longest), gpu = GPUReader(frameRate: false)
         cpu.sampleFrequency = false
-        return MacReaders(cpu: { try cpu.read() }, memory: { try memory.read() }, disk: { try disk.read() })
+        return MacReaders(cpu: { try cpu.read() }, memory: { try memory.read() }, disk: { try disk.read() },
+                          network: { try network.read() }, gpu: { try gpu.read() })
     }
 }
 
@@ -61,7 +87,7 @@ public final class MacHistory: @unchecked Sendable {
     typealias Told = @MainActor @Sendable () -> Void
     /// Starts calling the block on the queue, at once and then each interval; gives back what stops it.
     typealias Ticks = (DispatchQueue, @escaping @Sendable () -> Void) -> () -> Void
-    private struct Holder { let told: Told? }
+    private struct Holder { let parts: Set<MacPart>, told: Told? }
 
     private let queue = DispatchQueue(label: "prosper.mac-history", qos: .utility)
     private let ticks: Ticks, clock: () -> (steady: Double, date: Date), makeReaders: () -> MacReaders
@@ -71,7 +97,7 @@ public final class MacHistory: @unchecked Sendable {
     private var run = 0                     // one more at each start and each stop
     private var stop: (() -> Void)?
     private var ring = RingBuffer<MacSample>(capacity: MacHistory.length)
-    private var taken = 0
+    private var taken = 0, latest = MacNow()
 
     // Owned by `queue`.
     private var readers: MacReaders?
@@ -83,12 +109,13 @@ public final class MacHistory: @unchecked Sendable {
         self.ticks = ticks; self.clock = clock; self.makeReaders = readers
     }
 
-    /// `told` runs on the main thread after each new sample, never after the release.
-    public func hold(told: (@MainActor @Sendable () -> Void)? = nil) -> Token {
+    /// `parts`: what to read beside processor, memory and disks. `told` runs on the main thread after each new sample,
+    /// never after the release.
+    public func hold(_ parts: Set<MacPart> = [], told: (@MainActor @Sendable () -> Void)? = nil) -> Token {
         lock.withLock {
             let id = nextID
             nextID += 1
-            holders[id] = Holder(told: told)
+            holders[id] = Holder(parts: parts, told: told)
             if holders.count == 1 {
                 run += 1
                 let mine = run
@@ -99,7 +126,7 @@ public final class MacHistory: @unchecked Sendable {
     }
 
     /// Oldest first, and how many were ever taken: the number of the last one.
-    public func samples() -> (samples: [MacSample], taken: Int) { lock.withLock { (ring.snapshot(), taken) } }
+    public func samples() -> (samples: [MacSample], taken: Int, latest: MacNow) { lock.withLock { (ring.snapshot(), taken, latest) } }
 
     private func release(_ id: Int) {
         // Dropped after the lock: its block may be the last owner of another token, whose end comes here too.
@@ -115,7 +142,8 @@ public final class MacHistory: @unchecked Sendable {
     }
 
     private func tick(_ run: Int) {
-        guard lock.withLock({ run == self.run }) else { return }
+        let asked: Set<MacPart>? = lock.withLock { run == self.run ? holders.values.reduce(into: []) { $0.formUnion($1.parts) } : nil }
+        guard let asked else { return }
         if readers == nil { readers = makeReaders() }
         guard let readers else { return }
         let now = clock(), steady = now.steady - last.steady, wall = now.date.timeIntervalSince(last.date)
@@ -124,6 +152,7 @@ public final class MacHistory: @unchecked Sendable {
         last = now
         // Read even when the rate is not used: the next one compares with this.
         let cpu = try? readers.cpu(), memory = try? readers.memory(), disk = try? readers.disk()
+        let network = asked.contains(.network) ? (try? readers.network()) : nil, gpu = asked.contains(.gpu) ? (try? readers.gpu()) : nil
         var sample = MacSample(time: now.date, steady: now.steady, memoryUsed: memory.map { Double($0.used) }, swapUsed: memory.map { Double($0.swapUsed) })
         if follows, let cpu, cpu.isLoadKnown {
             sample.cpuSystem = cpu.system
@@ -133,8 +162,19 @@ public final class MacHistory: @unchecked Sendable {
             sample.diskRead = disk.isReadKnown ? disk.readBytesPerSec : nil
             sample.diskWrite = disk.isWriteKnown ? disk.writeBytesPerSec : nil
         }
+        if follows, let network, network.isKnown {
+            sample.netReceived = network.downloadBytesPerSec
+            sample.netSent = network.uploadBytesPerSec
+        }
+        if let gpu {
+            sample.gpu = gpu.isUseKnown ? gpu.utilization : nil
+            sample.gpuMemory = gpu.isMemoryKnown ? Double(gpu.usedMemory) : nil
+        }
         let told: [Int] = lock.withLock {
             guard run == self.run else { return [] }   // released during the reading: not kept
+            (latest.network, latest.gpu) = (network, gpu)
+            if network != nil, latest.networkSince == nil { latest.networkSince = now.date }
+            if asked.contains(.gpu) { latest.isGPUAsked = true }
             if !follows, !ring.isEmpty { add(MacSample(time: now.date, steady: now.steady)) }
             add(sample)
             return holders.filter { $0.value.told != nil }.map(\.key).sorted()

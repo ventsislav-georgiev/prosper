@@ -29,9 +29,26 @@ final class FakeMac: @unchecked Sendable {
             }, disk: {
                 if self.fails { throw Broken() }
                 return DiskSample(readBytesPerSec: self.read, writeBytesPerSec: self.written, totalRead: 0, totalWritten: 0, volumes: [])
+            }, network: {
+                self.networkReads += 1
+                if self.fails || self.networkFails { throw Broken() }
+                return NetworkSample(uploadBytesPerSec: self.sent, downloadBytesPerSec: self.received, totalUploaded: 9 << 20, totalDownloaded: 5 << 30,
+                                     adapters: self.adapters)
+            }, gpu: {
+                self.gpuReads += 1
+                if self.fails || !self.hasGPU { throw Broken() }
+                return self.gpu
             })
         })
     }
+    // #3137
+    var received = 3_000_000.0, sent = 250_000.0, networkFails = false, hasGPU = true, networkReads = 0, gpuReads = 0
+    var gpu = GPUSample(utilization: 0.4, name: "Example M9 Pro", usedMemory: 2 << 30, renderUtil: 0.35, tilerUtil: 0.1, coreCount: 20, allocatedMemory: 5 << 30)
+    var adapters = [NetworkAdapter(name: "utun4", receive: 0, send: 0, received: 2 << 20, sent: 1 << 20),
+                    NetworkAdapter(name: "en5", hasMoved: false),
+                    NetworkAdapter(name: "en0", receive: 3_000_000, send: 250_000, received: 5 << 30, sent: 8 << 20)]
+    static let links = ["en0": NetworkLink(name: "Wi-Fi", isConnected: true, speed: 866_700_000), "en5": NetworkLink(name: "Ethernet", isConnected: false),
+                        "utun4": NetworkLink(isConnected: true)]
     func tick(after seconds: Double = 1) {
         steady += seconds
         wall += seconds
@@ -57,6 +74,7 @@ final class FakeDetail: @unchecked Sendable {
         switch need {
         case .load: return SystemDetail(load: [2.31, 1.98, 1.75], uptime: 273_906, processes: 612)
         case .memory: return SystemDetail(memory: FakeMac.memory())
+        case .links: return SystemDetail(links: FakeMac.links)
         }
     }
 }
@@ -213,6 +231,46 @@ final class ProcessSystemInfoTests: XCTestCase {
 
     // MARK: keys
 
+    /// #3137: a table longer than its room.
+    func testPageKeysMoveTheTableOfAdapters() async throws {
+        let r = rig()
+        r.mac.adapters = (0..<12).map { NetworkAdapter(name: "en\($0)", receive: 0, send: 0, received: 1, sent: 1) }
+        r.page = "Network"
+        r.system.open()
+        await r.tick(2)
+        await eventually("the links") { r.model?.reading.detail.links != nil }
+        await r.settle()
+        let window = try XCTUnwrap(r.window), scroll = try XCTUnwrap(r.views(NSScrollView.self).first), clip = scroll.contentView
+        let page = clip.bounds.height, end = (scroll.documentView?.frame.height ?? 0) - page
+        XCTAssertGreaterThan(end, page, "two pages and more")
+        for (code, wanted) in [(121, page), (116, 0), (116, 0), (119, end), (121, end), (115, 0)] as [(UInt16, CGFloat)] {
+            window.sendEvent(try key(code, ""))
+            XCTAssertEqual(clip.bounds.minY, wanted, accuracy: 0.5, "key \(code)")
+        }
+        r.model?.turn(to: "CPU")
+        await r.settle()
+        XCTAssertTrue(r.views(NSScrollView.self).isEmpty)
+        window.sendEvent(try key(121, ""))      // nothing to move
+        XCTAssertEqual(r.model?.page, "CPU")
+    }
+
+    /// #3137
+    func testClosedWhileTheLinksAreRead() async throws {
+        let r = rig()
+        r.page = "Network"
+        r.detail.held = true
+        r.system.open()
+        await r.tick()
+        await eventually("asked") { r.detail.asked == [.links] }
+        let model = try XCTUnwrap(r.model)
+        r.window?.close()
+        r.detail.held = false
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertNil(model.reading.detail.links)
+        XCTAssertNil(r.model)
+        XCTAssertEqual(r.detail.asked, [.links])
+    }
+
     func testKeysOpenGoBackAndMove() async throws {
         let r = rig()
         r.system.open()
@@ -223,7 +281,7 @@ final class ProcessSystemInfoTests: XCTestCase {
             if code == 36 || code == 49 { window.firstResponder?.keyDown(with: event) } else { window.sendEvent(event) }
             await r.settle()
         }
-        XCTAssertEqual(r.views(SystemGraphView.self).map(\.name), ["CPU", "Memory", "Disk"])
+        XCTAssertEqual(r.views(SystemGraphView.self).map(\.name), ["CPU", "Memory", "Disk", "Network", "GPU"])
         try await press(125, "")
         XCTAssertEqual(r.focus, "CPU", "first the first")
         try await press(125, "")
@@ -231,8 +289,8 @@ final class ProcessSystemInfoTests: XCTestCase {
         try await press(36, "\r")
         XCTAssertEqual(r.model?.page, "Memory")
         XCTAssertEqual(r.focus, "Memory", "the keys go on in its row")
-        XCTAssertEqual(r.views(SystemRowView.self).map(\.name), ["CPU", "Memory", "Disk", "Back"])
-        for _ in 0..<3 { try await press(125, "") }
+        XCTAssertEqual(r.views(SystemRowView.self).map(\.name), ["CPU", "Memory", "Disk", "Network", "GPU", "Back"])
+        for _ in 0..<5 { try await press(125, "") }
         XCTAssertEqual(r.focus, "Back", "it stops at the end")
         try await press(48, "\t")
         XCTAssertEqual((window.firstResponder as? ProcessGraphView)?.data.title, "Memory", "then the page's graphs")
@@ -247,8 +305,8 @@ final class ProcessSystemInfoTests: XCTestCase {
         XCTAssertEqual(r.focus, "Memory", "back at the graph it came from")
         try await press(20, "3")
         XCTAssertEqual(r.model?.page, "Disk")
-        try await press(21, "4")
-        XCTAssertEqual(r.model?.page, "Disk", "no fourth section")
+        try await press(26, "7")
+        XCTAssertEqual(r.model?.page, "Disk", "no seventh section")
         try await press(18, "&")
         XCTAssertEqual(r.model?.page, "CPU", "a keyboard whose digits need Shift")
         XCTAssertTrue(window.performKeyEquivalent(with: try key(33, "[", .command)))
@@ -257,7 +315,7 @@ final class ProcessSystemInfoTests: XCTestCase {
         await r.settle()
         try await press(49, " ")
         XCTAssertEqual(r.model?.page, "CPU", "Space on the graph it went back to")
-        for _ in 0..<3 { try await press(125, "") }
+        for _ in 0..<5 { try await press(125, "") }
         try await press(49, " ")
         XCTAssertTrue(r.model?.page == nil, "Space on Back")
     }
@@ -270,7 +328,7 @@ final class ProcessSystemInfoTests: XCTestCase {
             await r.settle()
             let click = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
                                                          context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-            r.views(SystemGraphView.self).last?.mouseDown(with: click)
+            r.views(SystemGraphView.self).first { $0.name == "Disk" }?.mouseDown(with: click)
             XCTAssertEqual(r.model?.page, "Disk")
             await r.settle()
             let row = try XCTUnwrap(r.views(SystemRowView.self).first), graph = try XCTUnwrap(row.graph)
@@ -387,7 +445,7 @@ final class ProcessSystemInfoTests: XCTestCase {
         r.system.open()
         await r.settle()
         var reading: SystemReading { r.model?.reading ?? SystemReading() }
-        func texts() -> [[String]] { r.views(SystemGraphView.self).map(\.lines) }
+        func texts() -> [[String]] { r.views(SystemGraphView.self).prefix(3).map(\.lines) }
         XCTAssertEqual(texts(), [[dash], [dash, "\(dash) / 16 GB"], ["R: \(dash)", "W: \(dash)"]], "no sample yet")
         await r.tick(2)
         XCTAssertEqual(texts(), [["30.0%"], ["56.2%", "9.0 GB / 16 GB"], ["R: 2.0 MB/s", "W: 500 KB/s"]])
@@ -517,15 +575,16 @@ final class ProcessSystemInfoTests: XCTestCase {
             window.contentView = host
             defer { model.stop(); window.contentView = nil }
             model.start()
+            mac.adapters += (5...12).map { NetworkAdapter(name: "utun\($0)", receive: 1, send: 1) }
             for _ in 0..<4 { mac.tick() }
             let room = least.width - SystemRowView.width - 2 * sz(3) - 2 - 2 * sz(7)
             for section in [nil] + SystemSection.all.map({ Optional($0.name) }) {
                 model.turn(to: section)
-                if section == "CPU" || section == "Memory" { await eventually("read") { model.reading.detail != SystemDetail() } }
+                if section == "CPU" || section == "Memory" || section == "Network" { await eventually("read") { model.reading.detail != SystemDetail() } }
                 for _ in 0..<6 { host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(5)) }
                 func all(_ view: NSView) -> [NSView] { view is ProcessGraphView || view is SystemRowView ? [view] : view.subviews.flatMap(all) }
                 let views = all(host)
-                XCTAssertEqual(views.count, section == nil ? 3 : section == "CPU" ? 5 : 6, "\(section ?? "summary")")
+                XCTAssertEqual(views.count, section == nil ? 5 : section == "CPU" ? 7 : 8, "\(section ?? "summary")")
                 for view in views {
                     let frame = view.convert(view.bounds, to: host)
                     XCTAssertTrue(host.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame), "\(section ?? "summary") at \(size): \(frame)")
@@ -540,7 +599,8 @@ final class ProcessSystemInfoTests: XCTestCase {
             }
             var reading = model.reading
             reading.detail = SystemDetail(load: [12.31, 11.98, 10.75], uptime: 40 * 86_400, processes: 1_612, memory: FakeMac.memory(level: 2))
-            for (name, groups) in [("CPU", SystemFigures.cpu(reading)), ("Memory", SystemFigures.memory(reading)), ("Disk", SystemFigures.disk(reading))] {
+            for (name, groups) in [("CPU", SystemFigures.cpu(reading)), ("Memory", SystemFigures.memory(reading)), ("Disk", SystemFigures.disk(reading)),
+                                   ("Network", SystemFigures.network(reading)), ("GPU", SystemFigures.gpu(reading))] {
                 let boxes = NSHostingView(rootView: SystemFigureBoxes(groups: groups))
                 XCTAssertLessThanOrEqual(boxes.fittingSize.width, room, "\(name) at \(size)")
             }
@@ -556,7 +616,7 @@ final class ProcessSystemInfoTests: XCTestCase {
         let graphs = r.views(SystemGraphView.self)
         store.setScale(scale == 1.2 ? 1.1 : 1.2)
         await r.settle()
-        XCTAssertEqual(graphs.count, 3)
+        XCTAssertEqual(graphs.count, 5)
         XCTAssertTrue(zip(r.views(SystemGraphView.self), graphs).allSatisfy { $0 === $1 })
         XCTAssertTrue(graphs.allSatisfy { $0.look.generation == store.generation && $0.data.fade == SystemGraphView.fade })
     }
@@ -571,12 +631,12 @@ final class ProcessSystemInfoTests: XCTestCase {
             XCTAssertFalse((graph.accessibilityValue() as? String ?? "").isEmpty)
             XCTAssertFalse((graph.toolTip ?? "").isEmpty)
         }
-        XCTAssertEqual(r.views(SystemGraphView.self).last?.accessibilityPerformPress(), true)
+        XCTAssertEqual(r.views(SystemGraphView.self).first { $0.name == "Disk" }?.accessibilityPerformPress(), true)
         await r.settle()
         XCTAssertEqual(r.model?.page, "Disk")
         let rows = r.views(SystemRowView.self)
-        XCTAssertEqual(rows.map { $0.accessibilityLabel() }, ["CPU", "Memory", "Disk", "Back"])
-        XCTAssertEqual(rows.map { $0.accessibilityValue() as? String }, ["30.0%", "56.2%, 9.0 GB / 16 GB", "R: 2.0 MB/s, W: 500 KB/s", ""])
+        XCTAssertEqual(rows.map { $0.accessibilityLabel() }, ["CPU", "Memory", "Disk", "Network", "GPU", "Back"])
+        XCTAssertEqual(rows.map { $0.accessibilityValue() as? String }, ["30.0%", "56.2%, 9.0 GB / 16 GB", "R: 2.0 MB/s, W: 500 KB/s", "R: 3.0 MB/s, S: 250 KB/s", "40.0%, 2.0 GB / 16 GB", ""])
         XCTAssertTrue(rows.allSatisfy { !($0.toolTip ?? "").isEmpty })
         XCTAssertEqual(rows.filter(\.isChosen).map(\.name), ["Disk"])
         XCTAssertTrue(NSImage(systemSymbolName: "chart.xyaxis.line", accessibilityDescription: nil) != nil)
