@@ -376,7 +376,7 @@ final class ProcessConnectionsPageTests: XCTestCase {
         XCTAssertEqual((table.rowView(atRow: 1, makeIfNecessary: true) as? ProcessRowView)?.accessibilityLabel(), "TCP, 192.0.2.4 port 443, established")
         func menu(_ row: Int) throws -> ProcessMenuItem {
             let menu = controller.menu(row: row, column: 1)
-            XCTAssertEqual(menu.items.dropFirst().map(\.title), ["", "Copy", "Copy \"Local port\"", "Copy All", "", "Sort By", "Columns"])
+            XCTAssertEqual(menu.items.dropFirst().map(\.title), ["", "Copy", "Copy \"Local port\"", "Copy All", "", "Sort By", "Columns", "", "Save\u{2026}"])
             return try XCTUnwrap(menu.items.first as? ProcessMenuItem)
         }
         XCTAssertEqual(try (0..<3).map { try menu($0).isEnabled }, [false, true, true], "nobody is at the other end of the first")

@@ -289,7 +289,7 @@ final class ProcessRightsPageTests: XCTestCase {
         XCTAssertTrue(table.table.onOpen?(8) == false && list.visible.allSatisfy { !$0.canOpen }, "Return and a double click do nothing")
 
         let place = try XCTUnwrap(names(list).firstIndex(of: "keychain-access-groups")), menu = table.menu(row: place, column: 0)
-        XCTAssertEqual(menu.items.map(\.title), ["Copy Name", "Copy Value", "", "Copy", "Copy \"Name\"", "Copy All", "", "Sort By", "Columns"])
+        XCTAssertEqual(menu.items.map(\.title), ["Copy Name", "Copy Value", "", "Copy", "Copy \"Name\"", "Copy All", "", "Sort By", "Columns", "", "Save\u{2026}"])
         for (title, text) in [("Copy Name", "keychain-access-groups"), ("Copy Value", "one, two"), ("Copy", "keychain-access-groups\tShares keychain items with the programs of these groups\tone, two")] {
             try XCTUnwrap(menu.items.first { $0.title == title } as? ProcessMenuItem).press()
             XCTAssertEqual(Pasteboard.general.string(forType: .string), text)

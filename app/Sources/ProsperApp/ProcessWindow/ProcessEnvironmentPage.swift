@@ -238,6 +238,7 @@ final class ProcessEnvironmentReader {
         list.copying = [("Copy Name", "Copy Names", { [weak self] in self?.variable($0)?.name }),
                         ("Copy Value", "Copy Values", { [weak self] in self?.variable($0)?.value })]
         list.secretCopies = ["Copy Value"]
+        list.warning = (ProcessEnvironmentColumn.value.rawValue, "This file will hold the values of the variables, which can contain passwords.")
         list.onOption = { [weak self] in self?.show() }
     }
 

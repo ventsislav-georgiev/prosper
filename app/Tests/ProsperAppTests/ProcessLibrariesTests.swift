@@ -536,7 +536,7 @@ final class ProcessLibrariesPageTests: XCTestCase {
         XCTAssertEqual(seen(model), ["libb.dylib", "liba.dylib", "browser"], "0xf000 before 0x10000: by the number")
         await Files.settle(window)
         let menu = controller.menu(row: 0, column: 0)
-        XCTAssertEqual(menu.items.map(\.title), ["Show in Finder", "Copy Path", "", "Copy", "Copy \"Name\"", "Copy All", "", "Sort By", "Columns"])
+        XCTAssertEqual(menu.items.map(\.title), ["Show in Finder", "Copy Path", "", "Copy", "Copy \"Name\"", "Copy All", "", "Sort By", "Columns", "", "Save\u{2026}"])
         XCTAssertTrue(menu.items.prefix(2).allSatisfy(\.isEnabled))
         XCTAssertEqual(ProcessPage(stored: "libraries"), .libraries)
     }

@@ -180,6 +180,7 @@ final class ProcessInspectorWindow {
         model.frame.openSystem = { [weak self] in self?.system.open($0) }
         model.frame.openNotes = { [weak self] in self?.notes.open() }
         win.onSystem = { [weak model] in if let model { ProcessCommand.systemInfo(nil).run(in: model) } }
+        win.onSave = { [weak model] in if let model { ProcessCommand.save.run(in: model) } }
         coverObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeOcclusionStateNotification, object: win, queue: .main
         ) { [weak self, weak win] _ in

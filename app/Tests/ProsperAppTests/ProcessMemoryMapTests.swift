@@ -347,7 +347,7 @@ final class ProcessMemoryMapPageTests: XCTestCase {
         XCTAssertEqual(seen(list), ["0x20000", "0x10000", "0xf000"])
         await Files.settle(window)
         let menu = controller.menu(row: 0, column: 0)
-        XCTAssertEqual(menu.items.map(\.title), ["Show in Finder", "Copy Address", "Copy Path", "", "Copy", "Copy \"Base address\"", "Copy All", "", "Sort By", "Columns"])
+        XCTAssertEqual(menu.items.map(\.title), ["Show in Finder", "Copy Address", "Copy Path", "", "Copy", "Copy \"Base address\"", "Copy All", "", "Sort By", "Columns", "", "Save\u{2026}"])
         XCTAssertTrue(menu.items.prefix(3).allSatisfy(\.isEnabled))
         XCTAssertEqual(controller.menu(row: 1, column: 0).items.prefix(3).map(\.isEnabled), [false, true, false], "a stack has no file")
         XCTAssertEqual(list.copying.map { $0.text(list.visible[0]) }, ["0x20000", "/opt/example/liba.dylib"])

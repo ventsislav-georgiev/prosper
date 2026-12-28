@@ -315,6 +315,7 @@ final class ProcessServicesLive: ObservableObject {
     private static func list(_ layout: PlainListLayout = .init(), keep: @escaping (PlainListLayout) -> Void = { _ in }) -> PlainList {
         let list = PlainList(name: "services", columns: ServiceColumn.all, usual: ServiceColumn.usual, isMarking: true, options: ServiceOption.all, layout: layout, keep: keep)
         list.hiddenWords = "of Apple"
+        list.warning = (ServiceColumn.command.rawValue, "This file will hold the arguments of the programs, which can contain passwords.")
         return list
     }
 

@@ -1,0 +1,70 @@
+{
+ "entry": 3167,
+ "filter": "ProcessListSaveTests",
+ "mutants": [
+  {
+   "name": "a-formula-runs-in-a-spreadsheet",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessListFile.swift",
+   "old": "if isFormula(text) { text = \"'\" + text }",
+   "new": "if text.hasPrefix(\"=\") { text = \"'\" + text }",
+   "filter": "ProcessListSaveTests/testNothingRunsInASpreadsheet",
+   "expect": "killed"
+  },
+  {
+   "name": "a-number-below-zero-is-taken-for-a-formula",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessListFile.swift",
+   "old": "return first == \"=\" || first == \"@\" || !isNumber(rest.dropFirst())",
+   "new": "return true",
+   "filter": "ProcessListSaveTests/testNothingRunsInASpreadsheet",
+   "expect": "killed"
+  },
+  {
+   "name": "a-line-break-is-not-in-quotes",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessListFile.swift",
+   "old": "$0 == 0x2C || $0 == 0x22 || $0 == 0x0A || $0 == 0x0D",
+   "new": "$0 == 0x2C || $0 == 0x22",
+   "filter": "ProcessListSaveTests/testCSVIsAsRFC4180",
+   "expect": "killed"
+  },
+  {
+   "name": "an-old-file-gets-another-mode",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessListFile.swift",
+   "old": "if why == nil, isThere, fchmod(",
+   "new": "if why == nil, !isThere, fchmod(",
+   "filter": "ProcessListSaveTests/testANewFileIsForThePersonAloneAndAnOldOneKeepsItsMode",
+   "expect": "killed"
+  },
+  {
+   "name": "the-panel-does-not-say-what-the-file-holds",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessListSave.swift",
+   "old": "columns.contains { $0.id == one.column } ? one.text : nil",
+   "new": "columns.contains { $0.id == one.column } ? nil : one.text",
+   "filter": "ProcessListSaveTests/testAHiddenValueStaysHiddenAndThePanelSaysWhatTheFileHolds",
+   "expect": "killed"
+  },
+  {
+   "name": "the-panel-outlives-its-window",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessListSave.swift",
+   "old": "self?.forget(place, id)?.end()",
+   "new": "_ = self?.isAsking",
+   "filter": "ProcessListSaveTests/testThePanelGoesWithItsWindow",
+   "expect": "killed"
+  },
+  {
+   "name": "the-list-takes-the-key-from-the-comment",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift",
+   "old": "if let onSave, window?.firstResponder === self, ProcessNSTableView",
+   "new": "if let onSave, ProcessNSTableView",
+   "filter": "ProcessListSaveTests/testTheListHasTheKeyOnlyWhileItHasTheKeys",
+   "expect": "killed"
+  },
+  {
+   "name": "save-goes-past-a-question",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessListSave.swift",
+   "old": "?.isAsking() != true }",
+   "new": "?.isAsking() != nil || true }",
+   "filter": "ProcessListSaveTests/testAQuestionInTheWindowComesFirst",
+   "expect": "killed"
+  }
+ ]
+}

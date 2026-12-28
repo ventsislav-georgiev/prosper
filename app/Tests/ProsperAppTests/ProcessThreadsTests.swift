@@ -424,7 +424,7 @@ final class ProcessThreadsPageTests: XCTestCase {
         XCTAssertTrue(table.performKeyEquivalent(with: try key("a", code: 0)))
         XCTAssertEqual(list.selection, ["1", "2", "3"])
         let menu = controller.menu(row: 0, column: 4)
-        XCTAssertEqual(menu.items.map(\.title), ["Stack\u{2026}", "", "Copy", "Copy \"State\"", "Copy All", "", "Sort By", "Columns"])
+        XCTAssertEqual(menu.items.map(\.title), ["Stack\u{2026}", "", "Copy", "Copy \"State\"", "Copy All", "", "Sort By", "Columns", "", "Save\u{2026}"])
         (menu.items.dropFirst(3).first as? ProcessMenuItem)?.press()
         XCTAssertEqual(copied(), "Waiting\nStopped\nWaiting")
         (menu.items.dropFirst(4).first as? ProcessMenuItem)?.press()

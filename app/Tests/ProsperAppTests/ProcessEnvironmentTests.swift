@@ -202,7 +202,7 @@ final class ProcessEnvironmentPageTests: XCTestCase {
         table.update()
 
         let menu = table.menu(row: 1, column: 1)
-        XCTAssertEqual(menu.items.map(\.title), ["Show Value", "Copy Name", "Copy Value", "", "Copy", "Copy \"Value\"", "Copy All", "", "Sort By", "Columns"])
+        XCTAssertEqual(menu.items.map(\.title), ["Show Value", "Copy Name", "Copy Value", "", "Copy", "Copy \"Value\"", "Copy All", "", "Sort By", "Columns", "", "Save\u{2026}"])
         XCTAssertEqual(try copied("Copy", menu), "example_token\tHidden")
         XCTAssertEqual(try copied("Copy \"Value\"", menu), "Hidden")
         XCTAssertEqual(try copied("Copy All", menu), "Name\tValue\nDB\tHidden\nexample_token\tHidden\nPATH\t/usr/bin")

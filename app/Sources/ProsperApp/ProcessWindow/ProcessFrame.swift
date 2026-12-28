@@ -53,6 +53,8 @@ final class ProcessFrame: ObservableObject {
     let hover = ProcessHover()
     /// #3150
     let finder = ProcessWindowFinder()
+    /// #3167
+    var saver = ProcessListSaver.shared
     /// Under this view.
     var popUp: (NSMenu, NSView) -> Void = { _, _ in }
     /// macOS's own "Keyboard navigation" is on: Tab then stops at every button, and the system has the order.
@@ -132,11 +134,17 @@ final class ProcessNSWindow: MarketplaceClosableWindow {
     var onTurnTab: ((_ back: Bool) -> Void)?
     /// #3100: Command-I. By its letter, not its key: on Dvorak that key is C.
     var onSystem: (() -> Void)?
+    /// #3167: Command-S.
+    var onSave: (() -> Void)?
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.type == .keyDown, event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
            event.characters?.lowercased() == "i" || event.charactersIgnoringModifiers?.lowercased() == "i", let onSystem {
             if !event.isARepeat { onSystem() }
+            return true
+        }
+        if let onSave, ProcessNSTableView.isCommand("s", event) {
+            if !event.isARepeat { onSave() }
             return true
         }
         return super.performKeyEquivalent(with: event)

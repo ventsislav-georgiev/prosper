@@ -104,7 +104,7 @@ final class ProcessFrameTests: XCTestCase {
         s.button("View")?.performClick(nil)
         XCTAssertEqual(s.menus.count, 2)
         let system = s.menus.first, view = s.menus.last
-        XCTAssertEqual(system?.items.map(\.title), ["Settings\u{2026}", "", "Close Window"])
+        XCTAssertEqual(system?.items.map(\.title), ["Save\u{2026}", "", "Settings\u{2026}", "", "Close Window"])
         XCTAssertEqual(view?.items.map(\.title), ["System Information", "Why Is It Stuck\u{2026}", "Find Window", "Comments and Highlights\u{2026}", "", "Columns\u{2026}", "Row Colours\u{2026}", "Search Options", "",
                                                   "Hide Other Users' Processes", "Hide Apple's System Processes", "Collapse All", "Expand All", "Scroll to New Processes", "", "Refresh Now", "Refresh Interval",
                                                   "Refresh Automatically", "", "Show Toolbar", "Toolbar Graphs", "Show Status Bar", "Status Bar Fields", "Keep on Top"])

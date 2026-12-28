@@ -507,7 +507,7 @@ final class ProcessFilesPageTests: XCTestCase {
 
         func menu(_ row: Int) -> [String: ProcessMenuItem] {
             let menu = controller.menu(row: row, column: 0)
-            XCTAssertEqual(menu.items.map(\.title), ["Show in Finder", "Copy Path", "", "Copy", "Copy \"Kind\"", "Copy All", "", "Sort By", "Columns"])
+            XCTAssertEqual(menu.items.map(\.title), ["Show in Finder", "Copy Path", "", "Copy", "Copy \"Kind\"", "Copy All", "", "Sort By", "Columns", "", "Save\u{2026}"])
             return Dictionary(menu.items.compactMap { $0 as? ProcessMenuItem }.map { ($0.title, $0) }, uniquingKeysWith: { a, _ in a })
         }
         XCTAssertEqual((0..<5).map { menu($0)["Show in Finder"]?.isEnabled }, [true, true, true, false, false])

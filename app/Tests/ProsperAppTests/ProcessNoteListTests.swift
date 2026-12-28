@@ -411,7 +411,7 @@ final class ProcessNoteWindowTests: XCTestCase {
         XCTAssertEqual(cell(0, 1)?.icon?.image?.size, .zero, "a cell that is used again loses its mark")
 
         let menu = controller.menu(row: 0, column: 0)
-        XCTAssertEqual(menu.items.map(\.title), ["Go to Program", "Copy Path", "Show in Finder", "", "Highlight", "Collapse by Default", "", "Remove", "", "Copy", "Copy \"Program\"", "Copy All", "", "Sort By", "Columns"])
+        XCTAssertEqual(menu.items.map(\.title), ["Go to Program", "Copy Path", "Show in Finder", "", "Highlight", "Collapse by Default", "", "Remove", "", "Copy", "Copy \"Program\"", "Copy All", "", "Sort By", "Columns", "", "Save\u{2026}"])
         XCTAssertEqual(menu.items.first?.isEnabled, true)
         let other = controller.menu(row: 1, column: 0)
         XCTAssertEqual(other.items.first?.isEnabled, false)

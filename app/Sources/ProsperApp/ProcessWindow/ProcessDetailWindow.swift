@@ -205,6 +205,7 @@ final class ProcessDetailModel: ObservableObject {
                            options: ProcessRightsOption.all, layout: list(seventh), keep: { keepList(seventh, $0) }, highlighting: highlighting)
         rightsReader = ProcessRightsReader(id: row.id, read: source.rights, list: rights, live: live)
         services = ServicePage(layout: list(ServicePage.name)) { keepList(ServicePage.name, $0) }
+        for one in [threads, files, connections, libraries, memory, environment, rights, services.list] { one.program = row.shownName }      // #3167
         actions = ProcessActions(signals: signals, pause: ending)
         let read = source.arguments, id = row.id
         note = notes.map { ProcessNoteEditor(store: $0, path: row.path, quitting: quitting) { await ProcessDetailWork.files { read(id) } } }

@@ -315,6 +315,11 @@ final class PlainList: ObservableObject {
     /// #3169: a picture before the text, outside the main window; the rows are as high as there. nil: this column has none.
     struct Pictures { let icons: ProcessIcons, image: (_ row: PlainListRow, _ column: String) -> NSImage? }
     var pictures: Pictures?
+    /// #3167: the program in the suggested name of a saved file; and what the panel says while a column is shown.
+    var program: String?, warning: (column: String, text: String)?
+    var saver = ProcessListSaver.shared
+    /// #3167: why the last file was not saved, for a line under the list.
+    @Published var notSaved: String?
     /// #3169: where the filter looks.
     var searched = "in any column"
     private let keep: (PlainListLayout) -> Void
@@ -606,12 +611,24 @@ struct PlainListView: View {
                     }
                 }
                 .overlay(alignment: .top) { if !isBare { Rectangle().fill(Neon.stroke).frame(height: 1) } }
+            if let problem = list.notSaved { notSaved(problem) }
             if !isBare { Text(status + (left.isEmpty || status.isEmpty ? "" : (status.hasSuffix(".") ? " " : ". ") + left)).monospacedDigit().font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(1)
                 .padding(.horizontal, sz(8)).frame(maxWidth: .infinity, minHeight: sz(20), alignment: .leading)
                 .help(statusHint)
                 .background(Neon.card)
                 .overlay(alignment: .top) { Rectangle().fill(Neon.stroke).frame(height: 1) } }
         }
+    }
+
+    private func notSaved(_ text: String) -> some View {
+        HStack(spacing: sz(8)) {
+            Text(verbatim: text).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            ProcessSmallButton(title: "OK", hint: "Takes this line away", isOn: true) { [weak list] in list?.notSaved = nil }
+        }
+        .padding(.horizontal, sz(8)).padding(.vertical, sz(3)).frame(maxWidth: .infinity, minHeight: sz(24), alignment: .leading)
+        .background(Neon.card)
+        .overlay(alignment: .top) { Rectangle().fill(Neon.stroke).frame(height: 1) }
     }
 
     /// #3130: how many the list hides by itself.
@@ -727,6 +744,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
             main.icons.onCome = { [weak self] in self?.fill() }
             main.onTable { [weak self] in self?.takeKeys(pick: $0) }
         }
+        if list.main == nil { table.onSave = { [weak self] in self?.save() } }       // #3167: in the main window the window has the key
         table.onDelete = list.onDelete
         if let pictures = list.pictures {
             table.takesKeys = true
@@ -965,6 +983,12 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         menu.addItem(item)
     }
 
+    /// #3167. A question in the window waits for its answer first.
+    private func save() {
+        guard list.saver.isFree(table.window) else { return }
+        list.save(in: table.window)
+    }
+
     /// Which columns are shown: for the header.
     func columnMenu() -> NSMenu {
         let menu = NSMenu(), shown = Set(list.shownColumns.map(\.id))
@@ -1032,6 +1056,10 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
             item.submenu = below
             menu.addItem(item)
         }
+        menu.addItem(.separator())
+        add("Save\u{2026}", to: menu, isEnabled: !shown.isEmpty) { [weak self] in self?.save() }
+        menu.items.last?.toolTip = shown.isEmpty ? ProcessListSaver.none : "Writes this list to a file, as it is shown"
+        menu.items.last?.keyEquivalent = "s"
         return menu
     }
 }
@@ -1101,8 +1129,8 @@ final class PlainListTable: NSTableView {
     var onRefresh: (() -> Void)?, onPause: (() -> Void)?, onTab: ((_ back: Bool) -> Bool)?, takesKeys = false, onEscape: (() -> Bool)?
     /// #3151: it came into a window, a moment later.
     var onCome: (() -> Void)?
-    /// #3169
-    var onDelete: (() -> Void)?
+    /// #3169, #3167
+    var onDelete: (() -> Void)?, onSave: (() -> Void)?
 
     /// The tab before this one had the keys, and its list goes only after this one has come.
     override func viewDidMoveToWindow() {
@@ -1142,6 +1170,10 @@ final class PlainListTable: NSTableView {
         }
         if let onPause, window?.firstResponder === self, ProcessNSTableView.isCommand("p", event) {
             if !event.isARepeat { onPause() }
+            return true
+        }
+        if let onSave, window?.firstResponder === self, ProcessNSTableView.isCommand("s", event) {
+            if !event.isARepeat { onSave() }
             return true
         }
         if window?.firstResponder === self, !event.isARepeat {

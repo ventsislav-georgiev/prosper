@@ -56,6 +56,7 @@ final class ProcessStuckModel: ObservableObject {
         threads = PlainList(name: "threads", columns: ProcessStuckList.threads, layout: list(threadsName), keep: { keepList(threadsName, $0) })
         calls = PlainList(name: "stack", columns: ProcessStuckList.calls, options: ProcessStuckList.options, layout: list(callsName), keep: { keepList(callsName, $0) })
         calls.hiddenWords = "of macOS"
+        (threads.program, calls.program) = (name, name)         // #3167
         threads.onSelect = { [weak self] in
             guard let self, threads.selection.count == 1, let one = threads.selection.first else { return }
             pick(one)

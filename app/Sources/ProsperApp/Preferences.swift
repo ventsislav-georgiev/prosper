@@ -252,6 +252,7 @@ enum Preferences {
         static let processInspectorScrollsToNew = "processInspectorScrollsToNew"
         static let processInspectorStatusFields = "processInspectorStatusFields"
         static let processInspectorColoursOff = "processInspectorColoursOff"
+        static let processInspectorSaveKind = "processInspectorSaveKind"
         static let processInspectorSystemPage = "processInspectorSystemPage"
         static let processInspectorSystemCores = "processInspectorSystemCores"
         static let processInspectorSystemOrder = "processInspectorSystemOrder"
@@ -1999,6 +2000,12 @@ enum Preferences {
             defaults.set(newValue.scrollsToNew, forKey: Keys.processInspectorScrollsToNew)
             defaults.set(newValue.fields.map(\.rawValue).sorted(), forKey: Keys.processInspectorStatusFields)
         }
+    }
+
+    /// #3167: the kind of file that a list was saved as last. No Settings pane has it.
+    static var processInspectorSaveKind: ProcessListKind {
+        get { defaults.string(forKey: Keys.processInspectorSaveKind).flatMap(ProcessListKind.init) ?? .text }
+        set { defaults.set(newValue.rawValue, forKey: Keys.processInspectorSaveKind) }
     }
 
     /// #3091: the row colours of the Process Inspector that are switched off, in its window. No Settings pane has it.

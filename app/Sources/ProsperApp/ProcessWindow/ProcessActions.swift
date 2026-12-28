@@ -647,6 +647,9 @@ final class ProcessActions: ObservableObject {
     /// A line about one program that is not about ending it.
     func tell(_ id: ProcessIdentity, _ text: String) { say([EndNote(id: id, text: text)]) }
 
+    /// #3167: that line is over.
+    func untell(_ id: ProcessIdentity) { if notes.contains(where: { $0.id == id }) { notes.removeAll { $0.id == id } } }
+
     // MARK: its own window (#3122)
 
     /// One program at a time; with several selected nothing opens.

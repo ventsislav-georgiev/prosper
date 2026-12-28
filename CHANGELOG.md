@@ -126,6 +126,8 @@ tag from the now-released section and put it on the new top draft.
   (#3169).
 - Process Inspector: press Find Window, drag to a window, let go to see its program; with Option, to end it (#3150).
 - Process Inspector: the menu of a program lists its windows, to bring to front, minimize, restore or close (#3150).
+- Process Inspector: "Save…" (Command-S) writes the processes, the services or any other list to a text or CSV file,
+  as it is shown. (#3167)
 
 ## v2.213.0
 

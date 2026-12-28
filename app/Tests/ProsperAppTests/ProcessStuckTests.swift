@@ -206,6 +206,14 @@ final class ProcessStuckSampleTests: XCTestCase {
         let id = ProcessIdentity(pid: child.processIdentifier, startSeconds: Int(start / 1_000_000), startMicroseconds: Int32(start % 1_000_000)), parent = tempDir().path
         var sampler = ProcessStuckSampler.live()
         sampler.parent = { parent }
+        // On a busy Mac it is still starting: a sample then shows that work, and its one thread twice.
+        var still = 0, before = -1.0
+        for _ in 0..<500 where still < 10 {
+            let thread = ProcessThreadReading.read(child.processIdentifier)?.threads.first
+            still = thread?.state == .waiting && thread?.cpuSeconds == before ? still + 1 : 0
+            before = thread?.cpuSeconds ?? -1
+            try await Task.sleep(for: .milliseconds(20))
+        }
         let got = await sampler.take(id, seconds: 1)
         guard case .found(let result) = got else { return XCTFail(word(got)) }
         XCTAssertEqual(result.report.pid, child.processIdentifier)

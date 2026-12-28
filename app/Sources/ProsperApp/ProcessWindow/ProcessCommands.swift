@@ -4,6 +4,8 @@ import AppKit
 /// one place; `ProcessMenu` and `tools` say where it stands.
 enum ProcessCommand: Hashable {
     case settings, close
+    /// #3167: the list of the open tab.
+    case save
     case columns, colours, refresh, every(ProcessInterval), automatic, mode(RowSearch.Mode), toolbar, statusBar, onTop
     case options, end, forceEnd, details, pause
     /// #3103, #3169
@@ -56,6 +58,9 @@ enum ProcessCommand: Hashable {
         }
         switch self {
         case .settings: return Look(title: "Settings\u{2026}", tip: "Open the settings of the Process Inspector")
+        case .save:
+            let isEmpty = model.frame.isOnServices ? model.frame.services.list.visible.isEmpty : model.rows.isEmpty
+            return Look(title: "Save\u{2026}", tip: isEmpty ? ProcessListSaver.none : "Write the list of this tab to a file, as it is shown (\u{2318}S)", isEnabled: !isEmpty, key: "s")
         case .options: return Look(title: "Options", tip: "Open the settings of the Process Inspector", symbol: "gearshape")
         case .close: return Look(title: "Close Window", tip: "Close this window", key: "w")
         case .systemInfo:
@@ -113,6 +118,7 @@ enum ProcessCommand: Hashable {
         switch self {
         case .settings, .options: frame.openSettings()
         case .close: frame.close()
+        case .save: model.save()
         case .systemInfo(let page): frame.openSystem(page)
         case .stuck: actions.openStuck(actions.selected)
         case .notes: frame.openNotes()
@@ -176,7 +182,7 @@ struct ProcessMenu {
     static let fields = ProcessStatusField.allCases.map { Entry.command(.field($0)) }
 
     static let all = [
-        ProcessMenu(name: "System", entries: [.command(.settings), .line, .command(.close)]),
+        ProcessMenu(name: "System", entries: [.command(.save), .line, .command(.settings), .line, .command(.close)]),
         ProcessMenu(name: "View", entries: [
             .command(.systemInfo(nil)), .command(.stuck), .command(.findWindow), .command(.notes), .line,
             .command(.columns), .command(.colours), .below("Search Options", RowSearch.Mode.allCases.map { .command(.mode($0)) }), .line,
