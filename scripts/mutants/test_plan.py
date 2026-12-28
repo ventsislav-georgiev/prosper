@@ -30,6 +30,9 @@ def pin_estimates(test):
 class SincePlan(unittest.TestCase):
     def setUp(self):
         pin_estimates(self)
+        rotation = unittest.mock.patch.object(run, "ROTATION", 42)  # these rows count in it, whatever the real one is
+        rotation.start()
+        self.addCleanup(rotation.stop)
         self.tmp = tempfile.TemporaryDirectory(dir=os.environ.get("MUT_SCRATCH"))
         self.r = self.tmp.name
         for rel, body in {
