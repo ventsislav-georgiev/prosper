@@ -1,7 +1,7 @@
 // Shared observable state for every System Stats view (menu-bar widgets +
 // popover). The controller pushes a fresh snapshot here once per poll tick on
-// the main thread; all hosted SwiftUI views observe this one object, so the
-// menu bar and any open popover redraw together off a single source of truth.
+// the main thread; the popover observes this one object and the controller hands
+// the same snapshot to each menu bar item, so both show a single source of truth.
 
 import SwiftUI
 import StatsCore

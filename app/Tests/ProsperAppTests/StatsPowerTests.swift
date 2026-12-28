@@ -206,7 +206,7 @@ final class StatsPowerTests: XCTestCase {
                 store.snapshot = snapshot(power)
                 store.snapshot.histories = ["power": [9, 40, 20]]
                 return popup ? NSHostingView(rootView: StatsPopupView(module: .power, store: store)).fittingSize.width
-                    : NSHostingView(rootView: StatsMenuWidget(module: .power, store: store)).fittingSize.width
+                    : StatsItemView(.power).take(store.snapshot, style: store.style, length: 0) ?? 0
             }
             let all = PowerSample(cpuWatts: 100, gpuWatts: 99.9, aneWatts: 20, dramWatts: 20, wholeMacWatts: 288.8, adapterWatts: 299.9)
             XCTAssertEqual(width(all, popup: true), width(nil, popup: true), "\(size)")

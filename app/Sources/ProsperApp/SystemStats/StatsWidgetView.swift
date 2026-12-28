@@ -1,134 +1,336 @@
-// The compact view hosted inside each menu-bar NSStatusItem button, plus the
-// Canvas/ring primitives it draws with. Mirrors exelban/Stats: a small label
-// stacked above the value, the value coloured by the module's threshold ramp,
-// honouring the user's left/center/right alignment. Monospaced digits + a hidden
-// width-reservation keep the item from resizing (and shoving its neighbours) as
-// the reading changes.
+// What each menu bar item of System Stats shows: a small label above the value, a filled line, both, two network rates or a
+// battery, coloured by the module's threshold ramp. Mirrors exelban/Stats. Monospaced digits and a reserved width keep the
+// item from resizing (and shoving its neighbours) as the reading changes. Below it, the rings of the popup.
 
-import SwiftUI
+import CoreText
 import StatsCore
+import SwiftUI
 
-/// One menu-bar item's content: a stacked label + value and/or a sparkline,
-/// coloured by the module's threshold ramp. Network renders two rate channels;
-/// battery renders a glyph.
-struct StatsMenuWidget: View {
-    let module: StatsModule
-    @ObservedObject var store: StatsStore
+@MainActor
+private var thickness: CGFloat { NSStatusBar.system.thickness }
 
-    private var thickness: CGFloat { NSStatusBar.system.thickness }
-    private var alignment: StatsWidgetAlignment { store.style.alignment }
+/// One small filled line chart, as drawn: two equal ones look the same.
+struct StatsLine: Equatable {
+    /// Each height in 255ths, about a tenth of a pixel in the menu bar.
+    let levels: [UInt8]
 
-    private var hAlign: HorizontalAlignment {
-        switch alignment { case .leading: .leading; case .center: .center; case .trailing: .trailing }
+    /// `normalizeToMax` rescales to the window's own max (for unbounded metrics like power); otherwise 0…1. NaN draws as 0.
+    init(_ values: [Double], normalizeToMax: Bool) {
+        let top = normalizeToMax ? Swift.max(values.filter { !$0.isNaN }.max() ?? 1, 0.0001) : 1.0
+        levels = values.map { StatsItemFace.part($0 / top) }.map { UInt8(($0 * 255).rounded()) }
     }
-    private var cellAlign: Alignment {
-        switch alignment { case .leading: .leading; case .center: .center; case .trailing: .trailing }
-    }
+}
 
-    var body: some View {
-        let cfg = store.style.config(module)
-        content(cfg)
-            .padding(.horizontal, sz(3))
-            .frame(height: thickness)
-            .fixedSize()
+/// Everything one item draws, as a value: an equal face is neither measured nor drawn again (#3153).
+struct StatsItemFace: Equatable {
+    enum Content: Equatable {
+        case reading(line: StatsLine?, label: String?, value: String?, sample: String, tone: RGBAColor)
+        case rates(up: String, down: String, upTone: RGBAColor, downTone: RGBAColor)
+        case battery(charge: Double, charging: Bool, tone: RGBAColor)
     }
+    let content: Content
+    let alignment: StatsWidgetAlignment
+    /// Of the menu bar.
+    let height: CGFloat
+    /// The theme's size, which `sz` reads.
+    let scale: CGFloat
 
-    @ViewBuilder
-    private func content(_ cfg: ModuleWidgetConfig) -> some View {
+    @MainActor
+    init(_ module: StatsModule, _ snap: StatsSnapshot, style: StatsWidgetStyle) {
+        let cfg = style.config(module), tone = cfg.rampTone(module.rampValue(snap) ?? 0)
+        alignment = style.alignment
+        height = thickness
+        scale = ThemeRuntime.scale
         switch module {
         case .network:
-            networkChannels(cfg)
+            content = .rates(up: StatsFormat.rateMenu(snap.network?.uploadBytesPerSec ?? 0),
+                             down: StatsFormat.rateMenu(snap.network?.downloadBytesPerSec ?? 0), upTone: cfg.up, downTone: cfg.down)
         case .battery:
-            MenuBattery(charge: store.snapshot.battery?.charge ?? 0,
-                        charging: store.snapshot.battery?.isCharging ?? false,
-                        color: cfg.rampColor(module.rampValue(store.snapshot) ?? 0),
-                        height: thickness)
+            content = .battery(charge: Self.part(snap.battery?.charge ?? 0), charging: snap.battery?.isCharging ?? false, tone: tone)
         default:
-            let ramp = module.rampValue(store.snapshot) ?? 0
-            HStack(spacing: sz(4)) {
-                if cfg.mode != .textOnly, let key = module.historyKey {
-                    Sparkline(values: store.history(key), color: cfg.rampColor(ramp),
-                              normalizeToMax: key == "power")
-                        .frame(width: sz(24), height: thickness - sz(10))
-                }
-                if cfg.mode != .graph { valueStack(cfg, ramp) }
-            }
+            let key = cfg.mode == .textOnly ? nil : module.historyKey, text = cfg.mode != .graph
+            content = .reading(line: key.map { StatsLine(snap.histories[$0] ?? [], normalizeToMax: $0 == "power") },
+                               label: text && cfg.showLabel ? module.shortLabel : nil,
+                               value: text ? module.primaryText(snap, showUnit: cfg.showUnit) : nil,
+                               sample: module.primaryWidthSample(), tone: tone)
         }
     }
 
-    /// Label stacked above value. Alignment positions the (usually narrower) value
-    /// under the label — this is what makes left/center/right visibly differ.
-    private func valueStack(_ cfg: ModuleWidgetConfig, _ ramp: Double) -> some View {
-        VStack(alignment: hAlign, spacing: -2) {
-            if cfg.showLabel {
-                Text(module.shortLabel)
-                    .font(.system(size: 8, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.secondary)
+    /// 0…1, NaN as 0.
+    static func part(_ value: Double) -> Double { value.isNaN ? 0 : min(1, max(0, value)) }
+}
+
+/// A face laid out: its size and its pieces, origin at the top left. Colours are resolved while drawing, as AppKit draws the
+/// item once for each appearance (light and dark menu bar, pressed).
+@MainActor
+struct StatsItemPlan {
+    enum Ink: Equatable {
+        case secondary, white
+        case tone(RGBAColor, Double = 1)
+        var color: NSColor {
+            switch self {
+            case .secondary: .secondaryLabelColor
+            case .white: .white
+            case .tone(let c, let part): NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a * part)
             }
-            ZStack(alignment: cellAlign) {
-                Text(module.primaryWidthSample()).hidden()
-                Text(module.primaryText(store.snapshot, showUnit: cfg.showUnit))
-                    .foregroundStyle(cfg.rampColor(ramp))
+        }
+    }
+    enum Shape {
+        /// The box's top left is the frame's origin, `ascent` the way down to the base line.
+        case text(CTLine, ascent: CGFloat)
+        case fill(CGPath), stroke(CGPath, CGFloat)
+        /// Filled, and cut at its frame as SwiftUI's canvas did.
+        case cut(CGPath)
+        case symbol(NSImage)
+    }
+    struct Piece {
+        let shape: Shape
+        let frame: CGRect
+        let ink: Ink
+    }
+
+    private(set) var size = CGSize.zero
+    private(set) var pieces: [Piece] = []
+    /// Pixels per point: a text's box ends on whole pixels.
+    private let pixels: CGFloat
+
+    private static func font(_ size: CGFloat, digits: Bool) -> NSFont {
+        let plain = NSFont.systemFont(ofSize: size, weight: .semibold)
+        var d = plain.fontDescriptor.withDesign(.rounded) ?? plain.fontDescriptor
+        if digits {
+            d = d.addingAttributes([.featureSettings: [[NSFontDescriptor.FeatureKey.typeIdentifier: kNumberSpacingType,
+                                                        .selectorIdentifier: kMonospacedNumbersSelector]]])
+        }
+        return NSFont(descriptor: d, size: size) ?? plain
+    }
+    /// A font with the height of its line and the way down to the base line as SwiftUI had them (measured beside the SwiftUI
+    /// item at one and two pixels per point, #3153).
+    private struct Face {
+        let font: NSFont
+        let height: CGFloat, base: CGFloat
+    }
+    private static let labelFont = Face(font: font(8, digits: false), height: 10, base: 8)
+    private static let valueFont = Face(font: font(11, digits: true), height: 14, base: 11)
+    private static let rateFont = Face(font: font(9, digits: true), height: 11, base: 9)
+
+    private struct Box {
+        let line: CTLine
+        let size: CGSize
+        let ascent: CGFloat
+    }
+
+    private func box(_ text: String, _ face: Face) -> Box {
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
+            .font: face.font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
+        ]))
+        let wide = CTLineGetTypographicBounds(line, nil, nil, nil)
+        return Box(line: line, size: CGSize(width: up(wide), height: face.height), ascent: face.base)
+    }
+    private func up(_ v: CGFloat) -> CGFloat { ((v * pixels) - 0.001).rounded(.up) / pixels }
+    private func snap(_ v: CGFloat) -> CGFloat { (v * pixels).rounded() / pixels }
+    /// Its edges on whole pixels.
+    private func snap(_ r: CGRect) -> CGRect {
+        CGRect(x: snap(r.minX), y: snap(r.minY), width: snap(r.maxX) - snap(r.minX), height: snap(r.maxY) - snap(r.minY))
+    }
+
+    /// `mirrored`: right to left, the pieces in the other order as SwiftUI had them; a line keeps its direction.
+    init(_ face: StatsItemFace, pixels: CGFloat, mirrored: Bool) {
+        self.pixels = max(1, pixels)
+        let high = face.height, pad = 3 * face.scale
+        var x = pad
+        switch face.content {
+        case .reading(let line, let label, let value, let sample, let tone):
+            if let line {
+                let h = max(0, high - 10 * face.scale)
+                let frame = CGRect(x: x, y: (high - h) / 2, width: 24 * face.scale, height: h)
+                chart(line, frame, tone)
+                x = frame.maxX
             }
-            .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+            guard let value else { break }
+            if line != nil { x += 4 * face.scale }
+            let name = label.map { box($0, Self.labelFont) }, text = box(value, Self.valueFont)
+            let reserved = max(box(sample, Self.valueFont).size.width, text.size.width), wide = max(reserved, name?.size.width ?? 0)
+            /// Where a piece this wide stands in the column.
+            func at(_ w: CGFloat, _ room: CGFloat) -> CGFloat {
+                switch face.alignment { case .leading: 0; case .center: (room - w) / 2; case .trailing: room - w }
+            }
+            var y = (high - text.size.height - (name.map { $0.size.height - 2 } ?? 0)) / 2
+            if let name {
+                add(name, x + at(name.size.width, wide), y, .secondary)
+                y += name.size.height - 2
+            }
+            add(text, x + at(reserved, wide) + at(text.size.width, reserved), y, .tone(tone))
+            x += wide
+        case .rates(let up, let down, let upTone, let downTone):
+            // Room for a realistic worst case ("99.9 MB/s", about 800 Mbps); a rarer burst grows the item a hair.
+            let rows = [(up, "↑", upTone), (down, "↓", downTone)].map { rate, arrow, tone in
+                (rate: box(rate, Self.rateFont), arrow: box(arrow, Self.rateFont), room: box("99.9 MB/s" + arrow, Self.rateFont).size.width, tone: tone)
+            }
+            let gap = 2 * face.scale
+            let wide = rows.map { max($0.room, $0.rate.size.width + gap + $0.arrow.size.width) }.max() ?? 0
+            var y = (high - rows.map(\.rate.size.height).reduce(0, +) + 2) / 2
+            for row in rows {
+                let arrowX = x + wide - row.arrow.size.width
+                add(row.arrow, arrowX, y, .tone(row.tone))
+                add(row.rate, arrowX - gap - row.rate.size.width, y, .tone(row.tone))
+                y += row.rate.size.height - 2
+            }
+            x += wide
+        case .battery(let charge, let charging, let tone):
+            let s = face.scale, h = max(11, high - 11 * s), w = h * 1.9, y = (high - h) / 2
+            func round(_ r: CGRect, _ radius: CGFloat) -> CGPath { RoundedRectangle(cornerRadius: radius).path(in: r).cgPath }
+            let shell = snap(CGRect(x: x, y: y, width: w, height: h))
+            pieces.append(Piece(shape: .stroke(round(shell, 3 * s), 1.4 * s), frame: shell, ink: .secondary))
+            let level = snap(CGRect(x: x + 2 * s, y: y + 2 * s, width: max(2 * s, (w - 4 * s) * charge), height: h - 4 * s))
+            pieces.append(Piece(shape: .fill(round(level, 1.5 * s)), frame: level, ink: .tone(tone)))
+            if charging, let bolt = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: h * 0.55, weight: .bold).applying(.init(paletteColors: [.white]))) {
+                let r = bolt.size
+                pieces.append(Piece(shape: .symbol(bolt), frame: CGRect(x: x + (w - r.width) / 2, y: y + (h - r.height) / 2, width: r.width, height: r.height), ink: .white))
+            }
+            let knob = snap(CGRect(x: x + w + 1, y: (high - h * 0.4) / 2, width: 2 * s, height: h * 0.4))
+            pieces.append(Piece(shape: .fill(round(knob, 0.5)), frame: knob, ink: .secondary))
+            x += w + 1 + 2 * s
+        }
+        size = CGSize(width: up(x + pad), height: high)
+        if mirrored { mirror() }
+    }
+
+    private mutating func add(_ box: Box, _ x: CGFloat, _ y: CGFloat, _ ink: Ink) {
+        pieces.append(Piece(shape: .text(box.line, ascent: box.ascent), frame: CGRect(origin: CGPoint(x: snap(x), y: (y * pixels).rounded(.down) / pixels), size: box.size), ink: ink))
+    }
+
+    private mutating func chart(_ line: StatsLine, _ r: CGRect, _ tone: RGBAColor) {
+        guard line.levels.count > 1 else { return }
+        let path = CGMutablePath()
+        path.addLines(between: line.levels.enumerated().map { i, level in
+            CGPoint(x: r.minX + r.width * CGFloat(i) / CGFloat(line.levels.count - 1), y: r.minY + r.height * (1 - CGFloat(level) / 255))
+        })
+        let under = CGMutablePath()
+        under.addPath(path)
+        under.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
+        under.addLine(to: CGPoint(x: r.minX, y: r.maxY))
+        under.closeSubpath()
+        pieces.append(Piece(shape: .fill(under), frame: r, ink: .tone(tone, 0.22)))
+        // The stroke of 120 points crosses itself again and again, which made it the dear part of each copy. Its outline is
+        // worked out once per change and then only filled, in about a thirtieth of the time.
+        let outline = path.copy(strokingWithWidth: 1.5, lineCap: .butt, lineJoin: .miter, miterLimit: 10).normalized(using: .winding)
+        pieces.append(Piece(shape: .cut(outline), frame: r, ink: .tone(tone)))
+    }
+
+    private mutating func mirror() {
+        pieces = pieces.map { p in
+            let frame = CGRect(origin: CGPoint(x: size.width - p.frame.maxX, y: p.frame.minY), size: p.frame.size)
+            var move = CGAffineTransform(translationX: frame.minX - p.frame.minX, y: 0)
+            let shape: Shape = switch p.shape {
+            case .fill(let path): .fill(path.copy(using: &move) ?? path)
+            case .stroke(let path, let w): .stroke(path.copy(using: &move) ?? path, w)
+            case .cut(let path): .cut(path.copy(using: &move) ?? path)
+            case .text, .symbol: p.shape
+            }
+            return Piece(shape: shape, frame: frame, ink: p.ink)
         }
     }
 
-    private func networkChannels(_ cfg: ModuleWidgetConfig) -> some View {
-        let n = store.snapshot.network
-        // Upload on top, download below, the ↑/↓ arrow trailing each rate — and each
-        // line reserves the widest string so megabyte rates can't widen the item.
-        return VStack(alignment: .trailing, spacing: -2) {
-            channelLine(StatsFormat.rateMenu(n?.uploadBytesPerSec ?? 0), "↑", cfg.up.color)
-            channelLine(StatsFormat.rateMenu(n?.downloadBytesPerSec ?? 0), "↓", cfg.down.color)
-        }
-        .font(.system(size: 9, weight: .semibold, design: .rounded).monospacedDigit())
-    }
-
-    private func channelLine(_ rate: String, _ arrow: String, _ color: Color) -> some View {
-        ZStack(alignment: .trailing) {
-            // Reserve a realistic worst-case ("99.9 MB/s" ≈ 800 Mbps) so the channel
-            // stays fixed-width without the dead space a 3-digit MB/s sample left. A
-            // rarer >100 MB/s burst can grow the item a hair — acceptable over the gap.
-            Text("99.9 MB/s\(arrow)").hidden()
-            HStack(spacing: sz(2)) {
-                Text(rate)
-                Text(arrow)
+    /// Into a context whose y goes down, with the current drawing appearance.
+    func draw(in ctx: CGContext) {
+        for p in pieces {
+            switch p.shape {
+            case .text(let line, let ascent):
+                p.ink.color.setFill()
+                ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+                ctx.textPosition = CGPoint(x: p.frame.minX, y: snap(p.frame.minY + ascent))
+                CTLineDraw(line, ctx)
+            case .fill(let path):
+                p.ink.color.setFill()
+                ctx.addPath(path)
+                ctx.fillPath()
+            case .stroke(let path, let width):
+                p.ink.color.setStroke()
+                ctx.setLineWidth(width)
+                ctx.addPath(path)
+                ctx.strokePath()
+            case .cut(let path):
+                ctx.saveGState()
+                ctx.clip(to: p.frame)
+                p.ink.color.setFill()
+                ctx.addPath(path)
+                ctx.fillPath()
+                ctx.restoreGState()
+            case .symbol(let image):
+                image.draw(in: p.frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             }
-            .foregroundStyle(color)
         }
     }
 }
 
-/// Filled line chart of a small value window. `normalizeToMax` rescales to the
-/// window's own max (for unbounded metrics like power/net); otherwise 0…1.
-struct Sparkline: View {
-    let values: [Double]
-    let color: Color
-    var normalizeToMax = false
+/// The content of one menu bar item: ONE plain view that draws itself (#3153). After each change AppKit copies an item for the
+/// menu bars and lays its view out anew twice for each copy; for a hosted SwiftUI view that was most of the cost of a tick.
+@MainActor
+class StatsItemView: NSView {
+    let module: StatsModule
+    private var snapshot = StatsSnapshot()
+    private(set) var face: StatsItemFace?
+    private var kept: (plan: StatsItemPlan, pixels: CGFloat, mirrored: Bool)?
+    /// How often it was laid out and drawn, for the rows.
+    private(set) var measured = 0, drawn = 0
 
-    var body: some View {
-        Canvas { ctx, size in
-            guard values.count > 1 else { return }
-            let maxV = normalizeToMax ? Swift.max(values.max() ?? 1, 0.0001) : 1.0
-            let n = values.count
-            func point(_ i: Int) -> CGPoint {
-                let x = size.width * CGFloat(i) / CGFloat(n - 1)
-                let y = size.height * (1 - CGFloat(min(1, max(0, values[i] / maxV))))
-                return CGPoint(x: x, y: y)
-            }
-            var line = Path()
-            line.move(to: point(0))
-            for i in 1..<n { line.addLine(to: point(i)) }
-            var fill = line
-            fill.addLine(to: CGPoint(x: size.width, y: size.height))
-            fill.addLine(to: CGPoint(x: 0, y: size.height))
-            fill.closeSubpath()
-            ctx.fill(fill, with: .color(color.opacity(0.22)))
-            ctx.stroke(line, with: .color(color), lineWidth: 1.5)
+    init(_ module: StatsModule) {
+        self.module = module
+        super.init(frame: .zero)
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    /// Takes a sample and says the item's new length, nil when it stays (`length` is the one it has). The change, the measuring
+    /// and the width are one step in this order, so a width is never of the text before.
+    func take(_ snap: StatsSnapshot, style: StatsWidgetStyle, length: CGFloat) -> CGFloat? {
+        snapshot = snap
+        let new = StatsItemFace(module, snap, style: style)
+        guard new != face else { return nil }
+        face = new
+        kept = nil
+        needsDisplay = true
+        guard let wide = plan()?.size.width, abs(length - wide) > 0.5 else { return nil }
+        return wide
+    }
+
+    /// Kept until the face, the pixels per point or the direction change.
+    func plan() -> StatsItemPlan? {
+        guard let face else { return nil }
+        let pixels = window?.backingScaleFactor ?? 2, mirrored = userInterfaceLayoutDirection == .rightToLeft
+        if let kept, kept.pixels == pixels, kept.mirrored == mirrored { return kept.plan }
+        measured += 1
+        let plan = StatsItemPlan(face, pixels: pixels, mirrored: mirrored)
+        kept = (plan, pixels, mirrored)
+        return plan
+    }
+
+    override var isFlipped: Bool { true }
+    /// Clicks are the button's.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let plan = plan(), let ctx = NSGraphicsContext.current?.cgContext else { return }
+        drawn += 1
+        let pixels = window?.backingScaleFactor ?? 2
+        ctx.translateBy(x: ((bounds.width - plan.size.width) / 2 * pixels).rounded(.down) / pixels,
+                        y: ((bounds.height - plan.size.height) / 2 * pixels).rounded(.down) / pixels)
+        plan.draw(in: ctx)
+    }
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
+    override func accessibilityLabel() -> String? { StatsController.moduleName(module) }
+    override func accessibilityValue() -> Any? {
+        switch module {
+        case .network:
+            let n = snapshot.network
+            return "Up \(StatsFormat.rateMenu(n?.uploadBytesPerSec ?? 0)), down \(StatsFormat.rateMenu(n?.downloadBytesPerSec ?? 0))"
+        case .battery:
+            return module.primaryText(snapshot, showUnit: true) + (snapshot.battery?.isCharging == true ? ", charging" : "")
+        default:
+            return module.primaryText(snapshot, showUnit: true)
         }
-        // No .drawingGroup(): Canvas already composites efficiently; an offscreen
-        // Metal pass for a 24pt line would be steady wasted energy in a forever widget.
     }
 }
 
@@ -187,39 +389,5 @@ struct SegmentedRing: View {
             acc = end
         }
         return out
-    }
-}
-
-/// A compact battery outline for the menu bar, filled to `charge` with a charging
-/// bolt overlay — scaled to fit the bar thickness.
-struct MenuBattery: View {
-    let charge: Double
-    let charging: Bool
-    let color: Color
-    let height: CGFloat
-
-    var body: some View {
-        let h = max(11, height - sz(11))
-        let w = h * 1.9
-        return HStack(spacing: 1) {
-            ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: sz(3))
-                    .stroke(Color.secondary, lineWidth: sz(1.4))
-                    .frame(width: w, height: h)
-                RoundedRectangle(cornerRadius: sz(1.5))
-                    .fill(color)
-                    .frame(width: max(sz(2), (w - sz(4)) * CGFloat(min(1, max(0, charge)))), height: h - sz(4))
-                    .padding(.leading, sz(2))
-                if charging {
-                    Image(systemName: "bolt.fill")
-                        .font(.system(size: h * 0.55, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: w, height: h)
-                }
-            }
-            RoundedRectangle(cornerRadius: 0.5)
-                .fill(Color.secondary)
-                .frame(width: sz(2), height: h * 0.4)
-        }
     }
 }

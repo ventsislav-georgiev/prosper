@@ -91,6 +91,8 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector, Services: start, stop, restart, enable and disable your own background jobs from a row's menu,
   with a question first where something ends, and go straight to the program of a service in the tab Processes.
   More passwords in command lines are hidden, such as the one after `-u name:`. (#3149)
+- The numbers in the menu bar cost the Mac less work each time they change: the items are now drawn directly, and one
+  whose number did not change is left alone. (#3153)
 
 ## v2.213.0
 

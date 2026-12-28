@@ -1,0 +1,55 @@
+{
+ "entry": "3153",
+ "suite": "app",
+ "filter": "StatsTickWorkTests",
+ "mutants": [
+  {
+   "name": "an-item-draws-each-tick",
+   "file": "app/Sources/ProsperApp/SystemStats/StatsWidgetView.swift",
+   "old": "guard new != face else { return nil }",
+   "new": "",
+   "filter": "StatsTickWorkTests/testNothingNewIsNeitherMeasuredNorDrawn",
+   "expect": "killed"
+  },
+  {
+   "name": "the-width-is-of-the-text-before",
+   "file": "app/Sources/ProsperApp/SystemStats/StatsWidgetView.swift",
+   "old": "        face = new\n        kept = nil\n        needsDisplay = true\n        guard let wide = plan()?.size.width, abs(length - wide) > 0.5 else { return nil }",
+   "new": "        let before = plan()?.size.width\n        face = new\n        kept = nil\n        needsDisplay = true\n        guard let wide = before ?? plan()?.size.width, abs(length - wide) > 0.5 else { return nil }",
+   "filter": "StatsTickWorkTests/testTheLengthIsOfTheTextShownNow",
+   "expect": "killed"
+  },
+  {
+   "name": "a-change-is-not-drawn",
+   "file": "app/Sources/ProsperApp/SystemStats/StatsWidgetView.swift",
+   "old": "        needsDisplay = true\n",
+   "new": "",
+   "filter": "StatsTickWorkTests/testOneChangedNumberDrawsItsOwnItemOnly",
+   "expect": "killed"
+  },
+  {
+   "name": "each-copy-measures-again",
+   "file": "app/Sources/ProsperApp/SystemStats/StatsWidgetView.swift",
+   "old": "if let kept, kept.pixels == pixels, kept.mirrored == mirrored { return kept.plan }",
+   "new": "",
+   "filter": "StatsTickWorkTests/testCopiesMeasureNothing",
+   "expect": "killed"
+  },
+  {
+   "name": "the-label-keeps-one-colour",
+   "file": "app/Sources/ProsperApp/SystemStats/StatsWidgetView.swift",
+   "old": "case .secondary: .secondaryLabelColor",
+   "new": "case .secondary: .white",
+   "filter": "StatsTickWorkTests/testTheValueAndTheLabelAreDrawn",
+   "expect": "killed"
+  },
+  {
+   "name": "the-item-takes-the-click",
+   "file": "app/Sources/ProsperApp/SystemStats/StatsWidgetView.swift",
+   "old": "override func hitTest(_ point: NSPoint) -> NSView? { nil }",
+   "new": "",
+   "filter": "StatsTickWorkTests/testClicksAndVoiceOver",
+   "expect": "killed"
+  }
+ ]
+}

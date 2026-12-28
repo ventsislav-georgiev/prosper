@@ -50,10 +50,11 @@ struct ModuleWidgetConfig: Codable, Equatable, Sendable {
     var down: RGBAColor        // network download channel
 
     /// Threshold colour for a 0…1 value (clamped). Below med → low, etc.
-    func rampColor(_ value: Double) -> Color {
-        if value >= highThreshold { return high.color }
-        if value >= medThreshold { return med.color }
-        return low.color
+    func rampColor(_ value: Double) -> Color { rampTone(value).color }
+    func rampTone(_ value: Double) -> RGBAColor {
+        if value >= highThreshold { return high }
+        if value >= medThreshold { return med }
+        return low
     }
 }
 

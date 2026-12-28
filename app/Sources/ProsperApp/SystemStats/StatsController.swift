@@ -22,7 +22,7 @@ final class StatsController {
     private(set) var store = StatsStore(style: SystemStatsStore.load())
     /// Read by the start rows (#2808); only this class writes it.
     private(set) var poller: StatsPoller?
-    private var items: [StatsModule: (item: NSStatusItem, host: NSHostingView<StatsMenuWidget>)] = [:]
+    private var items: [StatsModule: (item: NSStatusItem, view: StatsItemView)] = [:]
     private var buttonModule: [ObjectIdentifier: StatsModule] = [:]
     private lazy var popover: NSPopover = {
         let p = NSPopover()
@@ -174,7 +174,7 @@ final class StatsController {
                     return
                 }
                 self.heldSnapshot = nil
-                let perfOp = Perf.begin("stats.render")   // #2359: the publish and resize pass (the redraw lands in the commit)
+                let perfOp = Perf.begin("stats.render")   // #2359: the publish and resize pass (the redraw and AppKit's copies come later)
                 self.store.snapshot = snap
                 self.resizeItems()
                 Perf.end("stats.render", perfOp)
@@ -201,8 +201,8 @@ final class StatsController {
 
     // MARK: - Status items
 
-    /// Human label for the menu-bar manager's order/preview lists.
-    private static func moduleName(_ m: StatsModule) -> String {
+    /// Human label for the menu-bar manager's order/preview lists and for VoiceOver.
+    nonisolated static func moduleName(_ m: StatsModule) -> String {
         switch m {
         case .cpu: "CPU"; case .memory: "RAM"; case .disk: "Disk"
         case .network: "Network"; case .gpu: "GPU"
@@ -219,52 +219,45 @@ final class StatsController {
             items[m] = nil
         }
         // Add items for newly shown modules.
-        for m in widthGate.admit(modules, live: items.keys) {
+        for m in Self.missing(modules, live: items.keys) {
             let item = ProsperStatusItems.bar.statusItem(withLength: NSStatusItem.variableLength)
             item.autosaveName = "ProsperStats-\(m.rawValue)"
             // .content (not .control): Stats icons stay in the managed set so the user
             // can order/preview them — the whole point of multi-icon ordering.
             ProsperStatusItems.register(item, role: .content, name: Self.moduleName(m))
             guard let button = item.button else { continue }
-            let host = NSHostingView(rootView: StatsMenuWidget(module: m, store: store))
-            host.translatesAutoresizingMaskIntoConstraints = false
-            button.addSubview(host)
+            let view = StatsItemView(m)
+            view.translatesAutoresizingMaskIntoConstraints = false
+            button.addSubview(view)
             NSLayoutConstraint.activate([
-                host.leadingAnchor.constraint(equalTo: button.leadingAnchor),
-                host.trailingAnchor.constraint(equalTo: button.trailingAnchor),
-                host.topAnchor.constraint(equalTo: button.topAnchor),
-                host.bottomAnchor.constraint(equalTo: button.bottomAnchor),
+                view.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+                view.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+                view.topAnchor.constraint(equalTo: button.topAnchor),
+                view.bottomAnchor.constraint(equalTo: button.bottomAnchor),
             ])
             if !expanded.install(on: item) {
                 button.target = self
                 button.action = #selector(itemClicked(_:))
             }
             buttonModule[ObjectIdentifier(button)] = m
-            items[m] = (item, host)
+            items[m] = (item, view)
         }
         resizeItems()
     }
 
-    /// Width-probe memo (#189: keyed on what moves the width, not on the value).
-    /// Without it every status item paid a forced `layoutSubtreeIfNeeded` +
-    /// `fittingSize` every tick forever.
-    private var widthGate = StatsWidthGate()
-
-    /// Sync each item's width to its content. Only writes when it actually changed
-    /// — every length write relayouts the whole menu bar.
+    /// Gives each item the newest sample and writes its width when that moved: every length write lays out the whole menu bar.
     private func resizeItems() {
-        for (m, pair) in items {
-            let key = StatsWidthGate.key(m, store.snapshot, showUnit: store.style.config(m).showUnit)
-            guard widthGate.needsResize(m, key: key, style: store.style, scale: ThemeRuntime.scale)
-            else { continue }
-            // Resolve any pending SwiftUI invalidation so fittingSize reflects the
-            // string just published (else the item lags a tick when a digit-count
-            // boundary changes the width). The cost that matters — the `length`
-            // write that relayouts the whole menu bar — stays guarded below.
-            pair.host.layoutSubtreeIfNeeded()
-            let w = pair.host.fittingSize.width
-            if w > 0, abs(pair.item.length - w) > 0.5 { pair.item.length = w }
+        for (item, view) in items.values {
+            if let length = view.take(store.snapshot, style: store.style, length: item.length) { item.length = length }
         }
+    }
+
+    /// Modules in `wanted` with no live item, i.e. the items to create.
+    /// #237: a module repeated in `wanted` (a persisted order can carry duplicates) counts once, by its first occurrence, else
+    /// syncItems would create two items and leak the first.
+    nonisolated static func missing(_ wanted: [StatsModule], live: some Collection<StatsModule>) -> [StatsModule] {
+        var seen = Set(live)
+        return wanted.filter { seen.insert($0).inserted }
     }
 
     @objc private func itemClicked(_ sender: NSStatusBarButton) {
@@ -336,7 +329,7 @@ private final class PopoverDelegate: NSObject, NSPopoverDelegate {
 }
 
 /// #769: skips a tick's main-thread publish when nothing the menu-bar widgets draw
-/// changed. The key mirrors `StatsMenuWidget`: the rate strings for network, the
+/// changed. The key mirrors `StatsItemFace`: the rate strings for network, the
 /// charge/bolt/ramp colour for battery, else the sparkline series (graph modes),
 /// the value text and the ramp colour, plus the theme scale (a resize input). Style
 /// changes go through `reload()`, which publishes and resizes on its own.
@@ -371,53 +364,5 @@ struct StatsDeliverGate {
     mutating func admit(_ key: [AnyHashable], popupShown: Bool) -> Bool {
         defer { last = key }
         return popupShown || key != last
-    }
-}
-
-/// #189: decides which stats status items need a width re-measure on a tick.
-struct StatsWidthGate {
-    private var keys: [StatsModule: String] = [:]
-    private var style: StatsWidgetStyle?
-    private var scale: CGFloat = 0
-
-    /// What a widget's width depends on besides style/scale. Non-network widgets
-    /// reserve `primaryWidthSample()` (monospaced digits), so a value no longer than
-    /// the sample cannot move the width; only one that overflows it keys on its text
-    /// (none does today: #3146, power from 100 W on has no tenth). Network has no sample: its width follows the rate strings.
-    static func key(_ m: StatsModule, _ snap: StatsSnapshot, showUnit: Bool) -> String {
-        if m == .network {
-            let n = snap.network
-            return StatsFormat.rateMenu(n?.uploadBytesPerSec ?? 0)
-                + StatsFormat.rateMenu(n?.downloadBytesPerSec ?? 0)
-        }
-        let text = m.primaryText(snap, showUnit: showUnit)
-        return text.count > m.primaryWidthSample().count ? text : ""
-    }
-
-    /// True when `m` must be measured: its key moved, it is new/forgotten, or the
-    /// style or theme scale changed (which re-probes every module once).
-    mutating func needsResize(_ m: StatsModule, key: String, style: StatsWidgetStyle, scale: CGFloat) -> Bool {
-        if style != self.style || scale != self.scale {
-            keys = [:]
-            self.style = style
-            self.scale = scale
-        }
-        guard keys[m] != key else { return false }
-        keys[m] = key
-        return true
-    }
-
-    mutating func forget(_ m: StatsModule) { keys[m] = nil }
-
-    /// Modules in `wanted` with no live item, i.e. the items to (re-)create. Each is
-    /// forgotten so a fresh item (re-enable after teardown) is measured once.
-    /// #237: a module repeated in `wanted` (a persisted order can carry duplicates)
-    /// is admitted once — its first occurrence — else syncItems would create two
-    /// items and leak the first.
-    mutating func admit(_ wanted: [StatsModule], live: some Collection<StatsModule>) -> [StatsModule] {
-        var seen = Set(live)
-        let fresh = wanted.filter { seen.insert($0).inserted }
-        for m in fresh { forget(m) }
-        return fresh
     }
 }
