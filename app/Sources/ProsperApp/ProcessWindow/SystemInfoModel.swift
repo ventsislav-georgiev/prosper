@@ -189,6 +189,15 @@ struct SystemAdapter: Equatable, Identifiable {
     /// "en0"
     let id: String
     let name: String, state: String, speed: String, receive: String, send: String, received: String, sent: String
+    /// #3139: its traffic is also that of another adapter.
+    var isInside = false
+
+    static let inside = "Its traffic also passes through another adapter, so the sum leaves it out."
+    var tip: String { (name == id ? id : "\(name) (\(id))") + (isInside ? "\n\(Self.inside)" : "") }
+    /// What VoiceOver says after the name.
+    @MainActor var spoken: String {
+        SystemAdapterTable.columns.map { "\($0.id) \($0.value(self))" }.joined(separator: ", ") + (isInside ? ". \(Self.inside)" : "")
+    }
 
     /// Each adapter that is connected or has moved bytes. Those with a name in System Settings first, then tunnels.
     static func all(_ reading: SystemReading) -> [SystemAdapter] {
@@ -207,7 +216,7 @@ struct SystemAdapter: Equatable, Identifiable {
             let name = link?.name.map { names[$0] == 1 ? $0 : "\($0) (\(one.name))" } ?? one.name
             return SystemAdapter(id: one.name, name: name, state: link?.isConnected.map { $0 ? "Up" : "Down" } ?? ProcessCellContent.dash,
                                  speed: SystemText.bits(link?.speed), receive: SystemText.bits(bytes: one.receive), send: SystemText.bits(bytes: one.send),
-                                 received: SystemText.text(Double(one.received), .bytes), sent: SystemText.text(Double(one.sent), .bytes))
+                                 received: SystemText.text(Double(one.received), .bytes), sent: SystemText.text(Double(one.sent), .bytes), isInside: one.isInside)
         }
     }
 }

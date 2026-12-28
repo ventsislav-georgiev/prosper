@@ -95,7 +95,7 @@ public struct NetworkSample: Sendable, Equatable {
     public let interfaceName: String?   // primary active interface, e.g. "en0"
     public let ipv4: String?            // its IPv4 address
     public let ssid: String?            // Wi-Fi network name, nil on wired/none
-    /// #3137: each adapter; together they are the numbers above.
+    /// #3137: each adapter; those that are not inside another are together the numbers above.
     public let adapters: [NetworkAdapter]
     /// #3137: false: the rates miss something (the first reading, a counter that began again) and are not a real 0.
     public let isKnown: Bool

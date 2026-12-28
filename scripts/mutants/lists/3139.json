@@ -1,0 +1,31 @@
+{
+ "entry": "3139",
+ "suite": "app",
+ "filter": "SystemInfoNetworkGPUTests",
+ "mutants": [
+  {
+   "name": "the-sum-takes-all-adapters",
+   "file": "app/Sources/StatsCore/NetworkReader.swift",
+   "old": "                if !adapter.isInside {\n",
+   "new": "                do {\n",
+   "filter": "SystemInfoNetworkGPUTests/testATunnelIsNotCountedTwice",
+   "expect": "killed"
+  },
+  {
+   "name": "a-tunnel-can-make-the-sum-unknown",
+   "file": "app/Sources/StatsCore/NetworkReader.swift",
+   "old": "                if !adapter.isInside {\n                    if received == nil || sent == nil { isKnown = false }\n",
+   "new": "                if received == nil || sent == nil { isKnown = false }\n                if !adapter.isInside {\n",
+   "filter": "SystemInfoNetworkGPUTests/testATunnelNeverMakesTheSumUnknown",
+   "expect": "killed"
+  },
+  {
+   "name": "ipsec-is-counted",
+   "file": "app/Sources/StatsCore/NetworkReader.swift",
+   "old": "\"utun\", \"ipsec\", \"ppp\"",
+   "new": "\"utun\", \"ppp\"",
+   "filter": "SystemInfoNetworkGPUTests/testWhichAdaptersAreInsideAnother",
+   "expect": "killed"
+  }
+ ]
+}

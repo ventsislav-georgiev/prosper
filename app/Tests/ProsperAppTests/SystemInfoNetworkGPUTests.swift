@@ -24,12 +24,12 @@ final class SystemInfoNetworkGPUTests: XCTestCase {
     func testEachAdapterIsRatedAndTheSumIsTheirs() throws {
         let wire = Wire()
         var reader = wire.reader()
-        wire.set([("en0", 4, 1_000, 500), ("utun4", 9, 100, 100)])
+        wire.set([("en0", 4, 1_000, 500), ("en8", 9, 100, 100)])
         let first = try reader.read()
         XCTAssertFalse(first.isKnown, "nothing before it")
         XCTAssertTrue(first.adapters.allSatisfy { $0.receive == nil && $0.send == nil && $0.hasMoved })
         wire.time += 2
-        wire.set([("en0", 4, 5_000, 1_500), ("utun4", 9, 300, 100)])
+        wire.set([("en0", 4, 5_000, 1_500), ("en8", 9, 300, 100)])
         let next = try reader.read()
         XCTAssertTrue(next.isKnown)
         XCTAssertEqual([next.downloadBytesPerSec, next.uploadBytesPerSec], [2_100, 500])
@@ -106,6 +106,87 @@ final class SystemInfoNetworkGPUTests: XCTestCase {
         wire.time += 1
         wire.set([("en0", 4, 2_000_000_300, 0)])
         XCTAssertEqual(try reader.read().downloadBytesPerSec, 300)
+    }
+
+    // MARK: #3139: what travels inside another adapter
+
+    func testATunnelIsNotCountedTwice() throws {
+        let wire = Wire()
+        var reader = wire.reader()
+        wire.set([("utun3", 20, 500, 70), ("en0", 4, 900, 80)])
+        _ = try reader.read()
+        wire.time += 1
+        wire.set([("utun3", 20, 1_000_500, 10_070), ("en0", 4, 1_100_900, 11_080)])
+        let now = try reader.read()
+        XCTAssertTrue(now.isKnown)
+        XCTAssertEqual([now.downloadBytesPerSec, now.uploadBytesPerSec], [1_100_000, 11_000])
+        XCTAssertEqual([now.totalDownloaded, now.totalUploaded], [1_100_000, 11_000])
+        XCTAssertEqual(now.adapters, [
+            NetworkAdapter(name: "utun3", receive: 1_000_000, send: 10_000, received: 1_000_000, sent: 10_000, isInside: true),
+            NetworkAdapter(name: "en0", receive: 1_100_000, send: 11_000, received: 1_100_000, sent: 11_000),
+        ], "each line keeps its own")
+    }
+
+    func testABridgeIsCountedByItsMembers() throws {
+        let wire = Wire()
+        var reader = wire.reader()
+        wire.set([("bridge0", 8, 0, 0), ("en1", 5, 0, 0), ("en2", 6, 0, 0)])
+        _ = try reader.read()
+        wire.time += 1
+        wire.set([("bridge0", 8, 700, 50), ("en1", 5, 400, 30), ("en2", 6, 300, 20)])
+        let now = try reader.read()
+        XCTAssertEqual([now.downloadBytesPerSec, now.uploadBytesPerSec], [700, 50])
+        XCTAssertEqual(now.adapters.map(\.isInside), [true, false, false])
+    }
+
+    func testATunnelNeverMakesTheSumUnknown() throws {
+        let wire = Wire()
+        var reader = wire.reader(), received: UInt32 = 0
+        func read(_ tunnel: (index: UInt32, received: UInt32, sent: UInt32)?, en0 fixed: UInt32? = nil) throws -> NetworkSample {
+            wire.time += 1
+            received = fixed ?? received + 1_000
+            wire.set([("en0", 4, received, received)] + (tunnel.map { [("utun3", $0.index, $0.received, $0.sent)] } ?? []))
+            return try reader.read()
+        }
+        func sum(_ now: NetworkSample, _ what: String) {
+            XCTAssertTrue(now.isKnown, what)
+            XCTAssertEqual([now.downloadBytesPerSec, now.uploadBytesPerSec], [1_000, 1_000], what)
+        }
+        _ = try read(nil, en0: 3_000_000_000)
+        sum(try read((9, 3_000_000_000, 3_000_000_000)), "it comes")
+        sum(try read(nil), "it goes")
+        sum(try read((10, 3_000_000_000, 3_000_000_000)), "it comes back")
+        let again = try read((10, 20, 20))
+        sum(again, "it begins again")
+        XCTAssertTrue(again.adapters.last?.name == "utun3" && again.adapters.last?.receive == nil, "its own speed is not known")
+        sum(try read((10, .max - 99, 40)), "4 GB in a second")
+        let over = try read((10, 100, 60))
+        sum(over, "it turns over")
+        XCTAssertEqual(over.adapters.last?.receive, 200)
+        XCTAssertFalse(try read((10, 200, 80), en0: 5).isKnown, "en0 begins again")
+    }
+
+    func testOnlyATunnelIsAKnownZero() throws {
+        let wire = Wire()
+        var reader = wire.reader()
+        wire.set([("utun3", 9, 0, 0)])
+        _ = try reader.read()
+        wire.time += 1
+        wire.set([("utun3", 9, 5_000, 600)])
+        let now = try reader.read()
+        XCTAssertTrue(now.isKnown)
+        XCTAssertEqual([now.downloadBytesPerSec, now.uploadBytesPerSec], [0, 0])
+        XCTAssertEqual([now.totalDownloaded, now.totalUploaded], [0, 0])
+        XCTAssertEqual(now.adapters.last?.receive, 5_000)
+    }
+
+    func testWhichAdaptersAreInsideAnother() {
+        for name in ["utun0", "utun12", "ipsec0", "ppp0", "gif0", "stf0", "bridge0", "bridge100", "bond0", "vlan0", "vmenet0", "feth0", "tun0", "tap1", "utun"] {
+            XCTAssertTrue(NetworkAdapter.isInside(name), name)
+        }
+        for name in ["en0", "en12", "awdl0", "llw0", "ap1", "anpi0", "pdp_ip0", "tunnel0", "entun1", "tapes0", "xyz3", "0utun", "7", ""] {
+            XCTAssertFalse(NetworkAdapter.isInside(name), name)
+        }
     }
 
     func testALinkIsUpOnlyWithItsCable() {
@@ -213,6 +294,16 @@ final class SystemInfoNetworkGPUTests: XCTestCase {
         XCTAssertEqual(SystemAdapter.all(two).last?.state, dash, "it came after the links were read")
         two.detail.links = nil
         XCTAssertTrue(SystemAdapter.all(two).isEmpty)
+    }
+
+    func testTheLineOfATunnelSaysThatTheSumLeavesItOut() {
+        let mac = FakeMac(), says = "Its traffic also passes through another adapter, so the sum leaves it out."
+        mac.adapters = [NetworkAdapter(name: "utun4", receive: 0, send: 0, isInside: true), NetworkAdapter(name: "en0", receive: 0, send: 0)]
+        let rows = SystemAdapter.all(reading(mac))
+        XCTAssertEqual(rows.map(\.tip), ["Wi-Fi (en0)", "utun4\n\(says)"])
+        XCTAssertEqual(rows.map { $0.spoken.hasSuffix(". \(says)") }, [false, true])
+        XCTAssertTrue(rows.allSatisfy { $0.spoken.hasPrefix("Link state Up, Link speed ") })
+        XCTAssertEqual(rows.first?.spoken.contains(says), false)
     }
 
     func testAMacWithoutAGPULeavesItOut() async {

@@ -504,10 +504,10 @@ struct SystemAdapterTable: View {
         .font(Font(Self.font)).foregroundStyle(Neon.textPrimary)
         .padding(.horizontal, sz(6)).frame(height: Self.line)
         .contentShape(Rectangle())
-        .help(row.name == row.id ? row.id : "\(row.name) (\(row.id))")
+        .help(row.tip)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.name)
-        .accessibilityValue(Self.columns.map { "\($0.id) \($0.value(row))" }.joined(separator: ", "))
+        .accessibilityValue(row.spoken)
     }
 }
 

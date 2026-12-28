@@ -3,7 +3,8 @@
 // Rates the delta of each non-loopback link interface over elapsed monotonic time and sums them. First read seeds the
 // baseline (0 rate). macOS gives other programs only the low 32 bits of these counters, rounded to 1 KB, also through
 // the 64-bit call: they turn over every ~4 GB and say nothing about the time since boot. #3137: each adapter is
-// compared with itself, so one that comes or goes no longer looks like gigabytes.
+// compared with itself, so one that comes or goes no longer looks like gigabytes. #3139: what goes through a VPN is
+// counted in the tunnel and again in Wi-Fi or Ethernet, so the sum leaves the tunnel out.
 
 import Foundation
 import Darwin
@@ -34,10 +35,22 @@ public struct NetworkAdapter: Sendable, Equatable {
     public var received: UInt64, sent: UInt64
     /// It has moved bytes since this Mac was started, perhaps before the reader began.
     public var hasMoved: Bool
+    /// #3139: its bytes also pass through another adapter, so no sum may count them.
+    public var isInside: Bool
 
-    public init(name: String, receive: Double? = nil, send: Double? = nil, received: UInt64 = 0, sent: UInt64 = 0, hasMoved: Bool = true) {
+    public init(name: String, receive: Double? = nil, send: Double? = nil, received: UInt64 = 0, sent: UInt64 = 0, hasMoved: Bool = true,
+                isInside: Bool = false) {
         self.name = name; self.receive = receive; self.send = send
-        self.received = received; self.sent = sent; self.hasMoved = hasMoved
+        self.received = received; self.sent = sent; self.hasMoved = hasMoved; self.isInside = isInside
+    }
+
+    /// Tunnels, then what joins or divides other adapters (the members of a bond are the en adapters), then virtual machines.
+    // shortcut: a ppp over an old serial modem has no adapter under it and is not counted; better when somebody has one.
+    private static let inside: Set<String> = ["utun", "ipsec", "ppp", "gif", "stf", "tun", "tap", "bridge", "bond", "vlan", "vmenet", "feth"]
+
+    /// #3139: by the letters before the number, compared whole. A name nobody knows is counted.
+    static func isInside(_ name: String) -> Bool {
+        inside.contains(String(name.prefix { !("0"..."9").contains($0) }))
     }
 }
 
@@ -84,16 +97,19 @@ public struct NetworkReader: StatsReader {
         let follows = seeded && dt > 0 && dt <= longest
         var dIn: UInt64 = 0, dOut: UInt64 = 0, isKnown = follows, adapters: [NetworkAdapter] = []
         for one in counters {
-            var adapter = NetworkAdapter(name: one.id.name, hasMoved: one.received != 0 || one.sent != 0)
+            var adapter = NetworkAdapter(name: one.id.name, hasMoved: one.received != 0 || one.sent != 0,
+                                         isInside: NetworkAdapter.isInside(one.id.name))
             // One that just came has no reading before: it counts from here on.
             if follows, let before = last[one.id] {
                 let isNew = one.beganAgain(after: before)
                 let received = isNew ? nil : Self.moved(before.received, one.received, in: dt), sent = isNew ? nil : Self.moved(before.sent, one.sent, in: dt)
-                if received == nil || sent == nil { isKnown = false }
                 adapter.receive = received.map { Double($0) / dt }
                 adapter.send = sent.map { Double($0) / dt }
-                dIn += received ?? 0
-                dOut += sent ?? 0
+                if !adapter.isInside {
+                    if received == nil || sent == nil { isKnown = false }
+                    dIn += received ?? 0
+                    dOut += sent ?? 0
+                }
                 moved[one.id.name, default: (0, 0)].received += received ?? 0
                 moved[one.id.name, default: (0, 0)].sent += sent ?? 0
             }

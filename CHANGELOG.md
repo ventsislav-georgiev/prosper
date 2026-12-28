@@ -45,6 +45,8 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: the CPU page of System Information can show one graph per core, performance cores first (key S or
   the box under the figures). It also shows how fast the performance and efficiency cores run now, beside the highest
   speed they have. (#3138)
+- System Stats and Process Inspector: the network speed no longer counts VPN traffic twice, once in the tunnel and once
+  in Wi-Fi or Ethernet. With a VPN, or a virtual machine, the numbers are smaller than before. (#3139)
 
 ## v2.213.0
 
