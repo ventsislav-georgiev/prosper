@@ -1,0 +1,24 @@
+{
+  "entry": 3178,
+  "filter": "AgentWindowRemoteArmTests",
+  "mutants": [
+    {"name": "m1_a_step_attaches", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "if manual, arms, !keysStay, case let .remote(h, n)? = id {", "new": "if manual, !keysStay, case let .remote(h, n)? = id {",
+     "expect": "killed", "filter": "AgentWindowRemoteArmTests/testSteppingDownAndUpTheListAttachesNoRemoteSession", "note": "walking down the list would take over each session it passes"},
+    {"name": "m6_an_agents_undo_attaches", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "if manual, arms, !keysStay, case let .remote(h, n)? = id {", "new": "if manual, arms, case let .remote(h, n)? = id {",
+     "expect": "killed", "filter": "AgentWindowRemoteArmTests/testReturnAttachesNothingUnderTheFormARenameOrForAnAgent", "note": "an agent's undo of sessions.focus goes back to a row that was only shown"},
+    {"name": "m2_return_in_the_sidebar_only_focuses", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "return !event.isARepeat && model.attachShown() || model.focusSelection()", "new": "return model.focusSelection()",
+     "expect": "killed", "filter": "AgentWindowRemoteArmTests/testReturnInTheSidebarAndInThePaneEachAttachTheShownSessionOnce", "note": "Return on a shown session would do nothing"},
+    {"name": "m3_return_in_the_pane_does_nothing", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "return v == .resume && model.attachShown() || model.runShownRecordPill(v)", "new": "return model.runShownRecordPill(v)",
+     "expect": "killed", "filter": "AgentWindowRemoteArmTests/testReturnInTheSidebarAndInThePaneEachAttachTheShownSessionOnce", "note": "the card's key would be dead"},
+    {"name": "m4_an_agents_jump_stops_at_a_session_no_pane_shows", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "let open = agent ?? keysStay ? after.filter", "new": "let open = agent ?? false ? after.filter",
+     "expect": "killed", "filter": "AgentWindowRemoteArmTests/testAnAgentsJumpPassesARemoteSessionNoPaneShows", "note": "the jump would be refused with a local session waiting"},
+    {"name": "m5_the_jump_leaves_the_other_pane_unattached", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "            attachShown()   // #3178: a remote one that is not attached there, as a click on it; attached: nothing more\n", "new": "",
+     "expect": "killed", "filter": "AgentWindowRemoteArmTests/testThePersonsJumpAttachesARemoteSessionThatStandsInAnotherPane", "note": "the person's jump would show the card where a click attaches"}
+  ]
+}

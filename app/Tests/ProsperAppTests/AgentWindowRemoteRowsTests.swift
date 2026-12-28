@@ -53,11 +53,11 @@ final class AgentWindowRemoteRowsTests: XCTestCase {
 
     /// A visible window model on the fake list and a recording terminal; transcript watches are counted.
     @MainActor
-    func model(_ lister: Lister, sessions: [AgentSession]) -> (AgentWindowModel, AgentIslandStore, Log) {
+    func model(_ lister: Lister, sessions: [AgentSession], layouts: UserDefaults? = nil) -> (AgentWindowModel, AgentIslandStore, Log) {
         let log = Log()
         let store = AgentIslandStore(geometry: AgentWindowD1Tests.geometry)
         store.sessions = sessions
-        let m = AgentWindowModel()
+        let m = AgentWindowModel(layouts: layouts)
         m.now = { AgentWindowD1Tests.now }
         m.openSession = { _ in }
         m.resume = { _ in }

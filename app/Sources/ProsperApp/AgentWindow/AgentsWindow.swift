@@ -585,7 +585,8 @@ final class AgentsNSWindow: NSWindow {
         case stopOrRemove
         /// #2264: a key on the focused pane's History card, with nothing that types: its pill's verb. Backspace or Forward
         /// Delete Remove (unasked), Return Resume, Shift-Return Resume (no message). #2545: on the empty pane's card Return
-        /// is New shell and Shift-Return New session (AgentWindowModel.runEmptyPaneKey).
+        /// is New shell and Shift-Return New session (AgentWindowModel.runEmptyPaneKey). #3178: on
+        /// a remote session's Attach card Return is Attach (attachShown).
         case card(AgentWindowVerb)
         /// #1110: Command-1...9, the numbered row at that position (1-based). #1470: Option-Command-1...9 are rows 10...18.
         case jump(Int)
@@ -832,8 +833,8 @@ final class AgentsNSWindow: NSWindow {
         case .newSession: model.openNewSession()
         case .newShell: model.startShell()
         case .stopOrRemove: model.askStopOrRemove()
-        // not a History card: #2545 the empty pane's card; neither: false, the key goes on
-        case .card(let v): return model.runShownRecordPill(v) || model.runEmptyPaneKey(v)
+        // #3178: Return on a remote session's Attach card; not a History card: #2545 the empty pane's card; none: false, the key goes on
+        case .card(let v): return v == .resume && model.attachShown() || model.runShownRecordPill(v) || model.runEmptyPaneKey(v)
         case .xray(let band): return toggleXray(band)   // below the gate: false, so the key goes on (passes through)
         case .xrayBoth: return toggleXrayBoth()   // #2522: the same gate and shell-pane pass-through
         case .web:   // #2862
@@ -1416,7 +1417,8 @@ final class AgentsNSWindow: NSWindow {
         case 124: model.collapseSelected(false)
         // Return, keypad Enter: #822/#845 into the terminal (Ghostty is the "⋯" menu's first item).
         // A History row, an ended session's row: nothing takes input, so it passes on.
-        case 36, 76: return model.focusSelection()
+        // #3178: a remote row that is shown but not attached is attached first (a held key's repeats never do).
+        case 36, 76: return !event.isARepeat && model.attachShown() || model.focusSelection()
         default: return false
         }
         return true

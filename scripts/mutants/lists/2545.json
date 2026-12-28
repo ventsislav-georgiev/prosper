@@ -5,8 +5,8 @@
   {
    "name": "M1_card_route_unwired",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "return model.runShownRecordPill(v) || model.runEmptyPaneKey(v)",
-   "new": "return model.runShownRecordPill(v)",
+   "old": "model.runShownRecordPill(v) || model.runEmptyPaneKey(v)",
+   "new": "model.runShownRecordPill(v)",
    "expect": "killed"
   },
   {

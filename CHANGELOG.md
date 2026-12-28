@@ -135,6 +135,7 @@ tag from the now-released section and put it on the new top draft.
 - **Agent Sessions**: a session of another Mac shows working, idle, done or needs input, like a local one. (#3172)
 - **Agent Sessions**: the other Mac is a small badge in the corner of the row, and needs input is in Needs you.
   (#3172)
+- Agent Sessions: stepping onto another Mac's session with the keys only shows it; Return takes it over. (#3178)
 
 ## v2.213.0
 

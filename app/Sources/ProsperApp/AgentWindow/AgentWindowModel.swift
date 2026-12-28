@@ -2375,10 +2375,12 @@ final class AgentWindowModel: ObservableObject {
         if !keysStay, let s = sections.first(where: { $0.rows.contains { $0.id == next } }), isCollapsed(s.id) { setCollapsed(s.id, false) }
         if let p = shown(layout) {
             focusPane(p)
+            attachShown()   // #3178: a remote one that is not attached there, as a click on it; attached: nothing more
         } else if let other = layouts?.layouts.first(where: { $0.id != layout.id && shown($0) != nil }), let p = shown(other),
                   (switching ?? { self.switchLayout($0, focus: $1) })(other.id, p) == nil {
             // The keys move only once switched; adopt's own focusSelection ran only if they were the pane's already.
             if keyFocus != .pane { keyFocus = .pane; focusSelection() }
+            attachShown()   // #3178
         } else {
             guard !(keysStay && wouldRetargetFocusedPane(next)) else { return false }
             keyFocus = .pane
@@ -2388,17 +2390,37 @@ final class AgentWindowModel: ObservableObject {
         return true
     }
 
+    /// #3178: the person's Return on the focused pane's remote session that is shown but not attached (its Attach card), and
+    /// their ⌘J to one in a pane: its one attach, and the keys go into it. False, nothing done: anything else is shown, it is
+    /// attached, the form or a name field has the keys, or an agent asks (keysStay). The confirm card takes its Return
+    /// before any route (AgentsNSWindow.takesConfirmKey); under the form nothing is held (follow lets it go).
+    @discardableResult
+    func attachShown() -> Bool {
+        guard !keysStay, !typingName, let r = focusedRemote,
+              terminal.held == AgentTerminalSpawn.remoteKey(host: r.host, name: r.name) else { return false }
+        terminal.attachHeld()
+        focusSelection()
+        return true
+    }
+
     /// ⌘J's pick (nextNeedsYou's): the Needs you rows after the focused pane's session, wrapping, the first blocked one,
     /// else the first done one; nil: no other live session needs you. Reads only.
     /// #2790: a block under its agent counts by its own state, in whatever section its agent is.
-    func nextNeedingYou() -> AgentSidebar.RowID? {
+    /// #3178: `agent`: an agent's jump asks (nil: as keysStay says).
+    func nextNeedingYou(agent: Bool? = nil) -> AgentSidebar.RowID? {
         let rows = sections.flatMap { s in
             s.rows.filter { r in r.block == nil ? s.id == AgentSidebar.needsYouTitle : r.needsYou }
         }
         let mine = layout.panes.first { $0.id == layout.focused }?.target
         let after = rows.firstIndex { target($0.id) == mine }.map { Array(rows[($0 + 1)...] + rows[..<$0]) } ?? rows
-        // #3172: a remote one too: the person's ⌘J picks it as a click does; an agent's jump never puts it into a pane (keysStay).
-        return (after.first { $0.state == .blocked } ?? after.first)?.id
+        // #3172: a remote one too: the person's ⌘J attaches it as a click does, also where it stands in a pane unattached.
+        // #3178: an agent's jump puts none into a pane and attaches none: one that no pane of any layout shows is left out
+        // there, so the next session that can be shown is found.
+        let all = [layout] + (layouts?.layouts.filter { $0.id != layout.id } ?? [])
+        let open = agent ?? keysStay ? after.filter { r in
+            r.remote == nil || all.contains { $0.panes.contains { $0.target == target(r.id) } }
+        } : after
+        return (open.first { $0.state == .blocked } ?? open.first)?.id
     }
 
     /// #1862 n180 (#1864 reuses it for sessions.focus): `select(id)` would put another target into the focused pane (the
@@ -3021,7 +3043,8 @@ final class AgentWindowModel: ObservableObject {
     /// `manual`: the human's pick (a click, a key, a menu); it drops a pending follow-to-History.
     /// Any change of row drops the confirm strip's question (R5).
     /// #847: a manual pick also closes the New session form and drops a pending spawn's selection.
-    func select(_ id: AgentSidebar.RowID?, manual: Bool = true, placement: PaneLayout.Placement = .focused) {
+    /// #3178: `arms` false: a step with the keys (move): a remote row is shown, never attached.
+    func select(_ id: AgentSidebar.RowID?, manual: Bool = true, arms: Bool = true, placement: PaneLayout.Placement = .focused) {
         let sp = Perf.begin("agents.switch")   // #2077
         defer { Perf.end("agents.switch", sp) }
         // #2500: the steps are their own floored ops, agents.switch.<step>, so a slow switch names its step in the field
@@ -3053,10 +3076,11 @@ final class AgentWindowModel: ObservableObject {
         case let .failure(r):
             paneRefusal = r   // R899-2: kept for the pane notice line, never dropped silently
         }
-        // #1330 (R836-q1): only the human's pick (a click, a key) arms a remote attach; follow() alone never starts one.
+        // #1330 (R836-q1): only the human's pick (a click, ⌘J) arms a remote attach; follow() alone never starts one, nor
+        // does a step through the list (#3178: it would take over each session it passes) or an agent's jump or its undo.
         // #1477 b3: armed after the move, on the pane the pick focused (rule 1 can move the focus to another pane's terminal).
         step("agents.switch.follow")
-        if manual, case let .remote(h, n)? = id { terminal.arm(AgentTerminalSpawn.remoteKey(host: h, name: n)) }
+        if manual, arms, !keysStay, case let .remote(h, n)? = id { terminal.arm(AgentTerminalSpawn.remoteKey(host: h, name: n)) }
         follow(xray: false)
         step("agents.switch.xray")   // #2500: the X-ray drawer's follow (AgentsNSWindow.followXray), follow()'s last act as before
         if !closed { noteXrayShown() }   // follow()'s own rule: a closed window's follow returns before its defer
@@ -3151,7 +3175,7 @@ final class AgentWindowModel: ObservableObject {
     }
 
     /// #2859: the same for an agent's jump (nextNeedsYou), always to another session: the layout has no pane with it, so another one is shown.
-    var jumpEndsTyping: Bool { typesInPaneField && nextNeedingYou().map { fieldFollowsFocus || layout.pane(showing: target($0)) == nil } == true }
+    var jumpEndsTyping: Bool { typesInPaneField && nextNeedingYou(agent: true).map { fieldFollowsFocus || layout.pane(showing: target($0)) == nil } == true }
 
     /// #1538: a pick on a made layout (select). A session the layout shows: the browse rule on the layout (its pane focused; from the
     /// single-pane view, back to the layout as it was left). Any other: the single-pane view shows it, the layout parked
@@ -3644,17 +3668,18 @@ final class AgentWindowModel: ObservableObject {
     }
 
     /// Up/down: the next or previous shown row across groups, clamped; from none, the first.
+    /// #3178: a remote row is only shown (its Attach card); Return attaches it (attachShown).
     func move(_ delta: Int) {
         let ids = navigableIDs
         guard !ids.isEmpty else { return }
         // #900 B2 step 4 (7.1, OQ-1): with the gate on and several panes the step goes through PaneLayout.walk: a row
         // shown in another pane is skipped and the end is a no-op (no wrap). One pane or the gate off: today's walk.
         if AgentPaneLayout.splitsEnabled, layout.panes.count > 1 {
-            if let t = layout.walk(ids.map { target($0) }, down: delta > 0), let id = Self.rowID(t) { select(id) }
+            if let t = layout.walk(ids.map { target($0) }, down: delta > 0), let id = Self.rowID(t) { select(id, arms: false) }
             return
         }
-        guard let sel = selection, let i = ids.firstIndex(of: sel) else { return select(ids[0]) }
-        select(ids[min(max(i + delta, 0), ids.count - 1)])
+        guard let sel = selection, let i = ids.firstIndex(of: sel) else { return select(ids[0], arms: false) }
+        select(ids[min(max(i + delta, 0), ids.count - 1)], arms: false)
     }
 
     /// #1342: the sidebar's drawn rows by section. #1785: built once per real change, never per selection or draw.

@@ -111,8 +111,8 @@ final class AgentTerminalController: ObservableObject {
     /// #836: the attached session is on another machine.
     var remoteHost: String? { core.remoteHost }
     /// #1330 (R836-q1): a remote attach takes the session from the device holding it (dch exit 5 there), so one starts
-    /// only for the key the human armed (a click, a key, Attach); Reconnect is retry() on it. Any other attach or a
-    /// detach (hide, the row gone, the New session form) drops it.
+    /// only for the key the human armed (a click, ⌘J, Return, Attach; #3178: never a step
+    /// through the list); Reconnect is retry() on it. Any other attach or a detach (hide, the row gone, the New session form) drops it.
     private(set) var armed: AgentSessionKey?
     /// #1330: a remote session shown but not attached: its card offers Attach.
     @Published private(set) var held: AgentSessionKey?
@@ -384,12 +384,13 @@ final class AgentTerminalController: ObservableObject {
 
     /// #1330: remote `key` focused but not armed: nothing attached, the card with Attach.
     func hold(_ key: AgentSessionKey) {
-        if self.key != nil { attach(nil, leave: .detach) }
+        // #3178: .keep: a step from a local session keeps its client, as any switch does (#1790; a remote one always detaches).
+        if self.key != nil { attach(nil, leave: .keep) }
         armed = nil
         if held != key { held = key }
     }
 
-    /// #1330: the card's Attach.
+    /// #1330: the card's Attach; #3178: and Return's (AgentWindowModel.attachShown).
     func attachHeld() {
         guard let k = held else { return }
         arm(k)
@@ -842,7 +843,7 @@ struct AgentTerminalPane: View {
         switch controller.phase {
         case .idle where controller.held != nil:
             AgentTerminalCard(icon: "desktopcomputer", text: AgentTerminalController.heldText) {
-                AgentPillButton(title: "Attach", icon: "arrow.right.circle", tint: Neon.blue) { controller.attachHeld() }
+                AgentPillButton(title: "Attach", icon: "arrow.right.circle", tint: Neon.blue, key: "↩") { controller.attachHeld() }
             }
         case .idle, .attaching, .live:
             EmptyView()

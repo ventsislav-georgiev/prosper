@@ -6,7 +6,7 @@ import ProsperTerminal
 @testable import ProsperDCH
 
 /// #1330 (R836-q1): a remote attach takes the session from the device holding it (dch exit 5 there), so it starts only
-/// from the human: a click, a keyboard pick, Attach or Reconnect. A window show, a restored target, a row dropped and
+/// from the human: a click, ⌘J, Return, Attach or Reconnect (#3178: never a step through the list). A window show, a restored target, a row dropped and
 /// listed again or the New session form closing shows the Attach card instead. (R836-q2): host, name and alias are
 /// outside text, drawn through OutsideText.shown; argv keeps them raw. Fakes only (AgentWindowRemoteRowsTests' model:
 /// a fake remote list, a recording spawn); no dch, no host, no window shown.
@@ -22,8 +22,9 @@ final class AgentWindowRemoteArmTests: XCTestCase {
         @MainActor func session(_ name: String, _ state: AgentState = .idle) -> AgentSession { base.session(name, state) }
         @MainActor func spin(until done: () -> Bool) { base.spin(until: done) }
         @MainActor
-        func model(_ lister: Lister, sessions: [AgentSession]) -> (AgentWindowModel, AgentIslandStore, AgentWindowRemoteRowsTests.Log) {
-            let (m, store, log) = base.model(lister, sessions: sessions)
+        func model(_ lister: Lister, sessions: [AgentSession],
+                   layouts: UserDefaults? = nil) -> (AgentWindowModel, AgentIslandStore, AgentWindowRemoteRowsTests.Log) {
+            let (m, store, log) = base.model(lister, sessions: sessions, layouts: layouts)
             let first = m.terminal
             m.paneAfter = { _, _ in }   // an unfocused pane's rest is never run here
             m.makeTerminal = {
@@ -166,15 +167,18 @@ final class AgentWindowRemoteArmTests: XCTestCase {
         XCTAssertEqual(m.terminal.held, Self.apiKey)
     }
 
-    // MARK: a keyboard pick and Reconnect
+    // MARK: a step, Return and Reconnect
 
     @MainActor
-    func testAKeyboardPickAndReconnectEachStartExactlyOneAttach() throws {
+    func testAStepAttachesNothingAndReturnAndReconnectEachStartExactlyOneAttach() throws {
         let (m, _, log) = rows.model(Lister(AgentWindowRemoteRowsTests.fixture), sessions: [])
         defer { m.close() }
         XCTAssertTrue(m.selection == nil)
         m.move(1)   // from none: the first row, host-a's api
         XCTAssertEqual(m.selection, Self.api)
+        XCTAssertEqual(log.spawns.count, 0, "#3178: a step only shows it")
+        XCTAssertEqual(m.terminal.held, Self.apiKey)
+        XCTAssertTrue(AgentsNSWindow.handle(key(36), m), "Return in the sidebar")
         XCTAssertEqual(log.spawns.count, 1)
         log.ios.last?.exit(1)
         rows.spin { m.terminal.phase != .live }
@@ -416,5 +420,231 @@ final class AgentWindowRemoteArmTests: XCTestCase {
         XCTAssertEqual(apiSpawns(log), 1, "a re-show: 0")
         m.terminal.attachHeld()
         XCTAssertEqual(apiSpawns(log), 2, "the human's Attach: exactly one")
+    }
+
+    // MARK: #3178 a step shows, Return attaches
+
+    /// host-a's "api" and "db", both blocked: they stand in Needs you after a local blocked one.
+    static let blocked = #"[{"name":"api","alias":"","host":"host-a","state":"blocked","stale":false,"cwd":null},{"name":"db","alias":"","host":"host-a","state":"blocked","stale":false,"cwd":null}]"#
+    static let db = AgentSidebar.RowID.remote(host: "host-a", name: "db")
+    static let dbKey = AgentTerminalSpawn.remoteKey(host: "host-a", name: "db")
+    static func local(_ name: String) -> AgentSidebar.RowID { .live(AgentSessionKey(dir: AgentWindowRemoteRowsTests.dir, name: name)) }
+
+    @MainActor
+    func remoteSpawns(_ log: AgentWindowRemoteRowsTests.Log) -> Int { log.spawns.filter { $0.args.contains("--host") }.count }
+
+    func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags = [], held: Bool = false) -> NSEvent {
+        let chars = code == 76 ? "\u{3}" : "\r"
+        return NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+                                characters: chars, charactersIgnoringModifiers: chars, isARepeat: held, keyCode: code)!
+    }
+
+    /// A never-shown window on `m`, the panes holding the keys.
+    @MainActor
+    func window(_ m: AgentWindowModel) -> AgentsNSWindow {
+        let win = AgentsNSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: true)
+        win.isReleasedWhenClosed = false
+        win.raise = { _ in }
+        win.model = m
+        m.keyFocus = .pane
+        return win
+    }
+
+    @MainActor
+    func testSteppingDownAndUpTheListAttachesNoRemoteSession() throws {
+        let (m, _, log) = rows.model(Lister(Self.blocked), sessions: [rows.session("api", .blocked), rows.session("here")])
+        defer { m.close() }
+        let ids = [Self.local("api"), Self.api, Self.db, Self.local("here")]
+        XCTAssertEqual(m.navigableIDs, ids, "premise: the remote ones on the way")
+        m.click(Self.local("api"))
+        let down = Array(ids.dropFirst()), up = Array(ids.dropLast().reversed())
+        for (id, step) in down.map({ ($0, 1) }) + up.map({ ($0, -1) }) {
+            m.move(step)
+            XCTAssertEqual(m.selection, id)
+            XCTAssertEqual(remoteSpawns(log), 0, "\(id), \(step)")
+            if id == Self.api || id == Self.db {
+                XCTAssertEqual(m.terminal.held, id == Self.api ? Self.apiKey : Self.dbKey, "its Attach card")
+                XCTAssertEqual(m.terminal.phase, .idle)
+            }
+        }
+        XCTAssertEqual(m.terminal.phase, .live, "the local one")
+        XCTAssertEqual(log.spawns.count, 2, "each local one kept its client on the way, as on any switch")
+        XCTAssertEqual(log.children.map(\.terminated), [0, 0])
+        // A click after the step: one. A step at the end that stays on the row leaves it attached; a step away detaches it.
+        m.move(1)
+        m.click(Self.api)
+        XCTAssertEqual(remoteSpawns(log), 1)
+        m.move(-1)
+        XCTAssertEqual(log.children.last?.terminated, 1, "stepped away: detached")
+        m.move(1)
+        XCTAssertEqual(remoteSpawns(log), 1)
+        XCTAssertEqual(m.terminal.held, Self.apiKey)
+    }
+
+    @MainActor
+    func testAStepAtTheEndOfTheListLeavesAnAttachedSessionAttached() throws {
+        let (m, _, log) = rows.model(Lister(Self.blocked), sessions: [])
+        defer { m.close() }
+        m.click(Self.db)
+        XCTAssertEqual(remoteSpawns(log), 1)
+        m.move(1)
+        XCTAssertEqual(m.selection, Self.db)
+        XCTAssertEqual(m.terminal.key, Self.dbKey)
+        XCTAssertEqual(remoteSpawns(log), 1)
+        XCTAssertEqual(log.children.last?.terminated, 0)
+    }
+
+    @MainActor
+    func testReturnInTheSidebarAndInThePaneEachAttachTheShownSessionOnce() throws {
+        for code: UInt16 in [36, 76] {
+            let (m, _, log) = rows.model(Lister(Self.blocked), sessions: [])
+            let win = window(m)
+            defer { win.close(); m.close() }
+            // The sidebar's.
+            m.move(1)
+            XCTAssertTrue(AgentsNSWindow.handle(key(code, held: true), m))
+            XCTAssertEqual(remoteSpawns(log), 0, "\(code): a held key's repeat")
+            XCTAssertTrue(AgentsNSWindow.handle(key(code), m))
+            XCTAssertEqual(remoteSpawns(log), 1, "\(code)")
+            XCTAssertEqual(m.terminal.key, Self.apiKey)
+            XCTAssertTrue(m.terminal.focusPending, "\(code): the keys go into it")
+            XCTAssertTrue(AgentsNSWindow.handle(key(code), m))
+            XCTAssertEqual(remoteSpawns(log), 1, "\(code): attached, no second")
+            // The pane's, through the window.
+            m.move(1)
+            XCTAssertEqual(m.terminal.held, Self.dbKey)
+            XCTAssertTrue(win.responderKind == .other && !win.sidebarFocused, "premise")
+            _ = win.performKeyEquivalent(with: key(code, .shift))
+            _ = win.performKeyEquivalent(with: key(code, held: true))
+            XCTAssertEqual(remoteSpawns(log), 1, "\(code): Shift-Return and a repeat")
+            XCTAssertTrue(win.performKeyEquivalent(with: key(code)))
+            XCTAssertEqual(remoteSpawns(log), 2, "\(code)")
+            XCTAssertEqual(m.terminal.key, Self.dbKey)
+            _ = win.performKeyEquivalent(with: key(code))
+            XCTAssertEqual(remoteSpawns(log), 2, "\(code): attached, no second")
+        }
+    }
+
+    @MainActor
+    func testReturnAttachesNothingUnderTheFormARenameOrForAnAgent() throws {
+        let pref = "agentIslandNewSessionCommand"
+        let saved = Preferences.defaults.object(forKey: pref)
+        defer { Preferences.defaults.set(saved, forKey: pref) }
+        Preferences.agentIslandNewSessionCommand = "claude"
+        let (m, store, log) = rows.model(Lister(Self.blocked), sessions: [], layouts: AgentWindowD1Tests().layoutSuite())
+        let win = window(m)
+        defer { win.close(); m.close() }
+        store.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 74, 0])
+        let island = AgentIslandController()
+        island.chooseFolder = { _ in XCTFail("no chooser here") }
+        m.island = { island }
+        m.home = "/Users/example"
+        m.move(1)
+        XCTAssertEqual(m.terminal.held, Self.apiKey)
+        XCTAssertFalse(m.keepingKeys { m.attachShown() }, "an agent")
+        XCTAssertEqual(m.terminal.held, Self.apiKey)
+        m.keepingKeys { m.select(Self.db) }
+        XCTAssertEqual(m.terminal.held, Self.dbKey, "an agent's undo goes back to a row that was only shown")
+        m.keepingKeys { m.select(Self.api) }
+        XCTAssertEqual(m.terminal.held, Self.apiKey)
+        XCTAssertEqual(remoteSpawns(log), 0)
+        m.beginLayoutRename(m.layout.id)
+        XCTAssertTrue(m.typingName, "premise")
+        _ = win.performKeyEquivalent(with: key(36))
+        XCTAssertFalse(m.attachShown(), "a name field")
+        m.endLayoutRename(m.layout.id, nil)
+        m.openNewSession()
+        XCTAssertTrue(m.newSession != nil)
+        _ = win.performKeyEquivalent(with: key(36))
+        XCTAssertFalse(m.attachShown(), "the form")
+        XCTAssertEqual(remoteSpawns(log), 0)
+        m.cancelNewSession()
+        XCTAssertTrue(m.attachShown())
+        XCTAssertEqual(remoteSpawns(log), 1)
+    }
+
+    /// PaneLayout.walk's step: the focused pane goes down the list beside a pane with a local session.
+    @MainActor
+    func testSteppingInOneOfTwoPanesAttachesNoRemoteSession() throws {
+        XCTAssertTrue(AgentPaneLayout.splitsEnabled)
+        let (m, _, log) = rows.model(Lister(Self.blocked), sessions: [rows.session("api", .blocked), rows.session("here")])
+        defer { m.close() }
+        m.paneArea = Self.wideArea
+        m.adopt(AgentWindowD1Tests().paneLayout(["api", "here"].map { .session(dir: AgentWindowRemoteRowsTests.dir, name: $0) }))
+        for (step, id) in [(1, Self.api), (1, Self.db), (1, Self.db), (-1, Self.api), (-1, Self.local("api"))] {
+            m.move(step)
+            XCTAssertEqual(m.selection, id)
+            XCTAssertEqual(remoteSpawns(log), 0, "\(id)")
+        }
+        m.move(1)
+        XCTAssertTrue(AgentsNSWindow.handle(key(36), m))
+        XCTAssertEqual(remoteSpawns(log), 1)
+        XCTAssertEqual(m.terminal.key, Self.apiKey)
+    }
+
+    // MARK: #3178 the jump to a session that needs you
+
+    /// The remote blocked one comes first and no pane shows it: the agent's jump goes to the local one in the other pane.
+    @MainActor
+    func testAnAgentsJumpPassesARemoteSessionNoPaneShows() throws {
+        let (m, _, log) = rows.model(Lister(Self.blocked), sessions: [rows.session("web"), rows.session("here", .done)])
+        let win = window(m)
+        defer { win.close(); m.close() }
+        m.paneArea = Self.wideArea
+        m.adopt(AgentWindowD1Tests().paneLayout(["web", "here"].map { .session(dir: AgentWindowRemoteRowsTests.dir, name: $0) }))
+        m.keyFocus = .sidebar
+        XCTAssertEqual(m.nextNeedingYou(), Self.api, "the person's")
+        // They type in a field of the pane (its find bar): the jump stays in this layout, so the field does too.
+        let field = NSTextField(frame: CGRect(x: 0, y: 0, width: 100, height: 20))
+        win.contentView?.addSubview(field)
+        XCTAssertTrue(win.makeFirstResponder(field))
+        XCTAssertTrue(m.typesInPaneField, "premise")
+        XCTAssertFalse(m.jumpEndsTyping)
+        XCTAssertTrue(m.keepingKeys { m.nextNeedsYou() })
+        XCTAssertEqual(m.selection, Self.local("here"))
+        XCTAssertEqual(remoteSpawns(log), 0)
+        XCTAssertTrue(m.keyFocus == .sidebar, "the keys stay")
+        // One that a pane shows is still a stop, and is not attached.
+        m.adopt(AgentWindowD1Tests().paneLayout([.session(dir: AgentWindowRemoteRowsTests.dir, name: "web"), .remote(host: "host-a", name: "db")]))
+        XCTAssertTrue(m.keepingKeys { m.nextNeedsYou() })
+        XCTAssertEqual(m.selection, Self.db)
+        XCTAssertEqual(m.terminal.held, Self.dbKey)
+        XCTAssertEqual(remoteSpawns(log), 0)
+    }
+
+    @MainActor
+    func testThePersonsJumpAttachesARemoteSessionThatStandsInAnotherPane() throws {
+        let one = Self.blocked.replacingOccurrences(of: #""name":"db","alias":"","host":"host-a","state":"blocked""#, with: #""name":"db","alias":"","host":"host-a","state":"idle""#)
+        let (m, _, log) = rows.model(Lister(one), sessions: [rows.session("web")])
+        defer { m.close() }
+        let (local, remote) = remoteSplit(m)
+        XCTAssertTrue(m.nextNeedsYou())
+        XCTAssertEqual(m.layout.focused, remote.id)
+        XCTAssertEqual(apiSpawns(log), 1, "not attached there: as a click")
+        XCTAssertEqual(m.terminal.key, Self.apiKey)
+        m.focusPane(local.id)
+        XCTAssertTrue(m.nextNeedsYou())
+        XCTAssertEqual(m.layout.focused, remote.id)
+        XCTAssertEqual(apiSpawns(log), 1, "attached there: only the focus moves")
+        XCTAssertEqual(log.children.last?.terminated, 0)
+    }
+
+    /// The same for a pane of another layout: the person's jump attaches it, an agent's only shows it.
+    @MainActor
+    func testAJumpToARemoteSessionInAnotherLayout() throws {
+        for isAgent in [true, false] {
+            let base = AgentWindowD1Tests(), d = base.layoutSuite()
+            let a = base.paneLayout([.session(dir: AgentWindowRemoteRowsTests.dir, name: "web")])
+            let b = base.paneLayout([.session(dir: AgentWindowRemoteRowsTests.dir, name: "here"), .remote(host: "host-a", name: "api")])
+            d.set(try PaneLayoutStore(layouts: [a, b], active: a.id, mru: [a.id]).encode(), forKey: "agentWindowLayouts")
+            let (m, _, log) = rows.model(Lister(AgentWindowRemoteRowsTests.fixture), sessions: [rows.session("web"), rows.session("here")], layouts: d)
+            defer { m.close() }
+            m.paneArea = Self.wideArea
+            XCTAssertEqual(m.layout.id, a.id, "premise")
+            XCTAssertTrue(isAgent ? m.keepingKeys { m.nextNeedsYou() } : m.nextNeedsYou())
+            XCTAssertEqual(m.layout.id, b.id)
+            XCTAssertEqual(m.selection, Self.api)
+            XCTAssertEqual(apiSpawns(log), isAgent ? 0 : 1, "agent \(isAgent)")
+        }
     }
 }
