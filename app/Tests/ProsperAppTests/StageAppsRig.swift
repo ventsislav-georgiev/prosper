@@ -63,8 +63,8 @@ final class StageAppsRig: @unchecked Sendable {
     }
     func shut() { isOpen = false; close(pipe) }
 
-    /// The next message; nil after `seconds` or at the pipe's end.
-    func hear(_ seconds: Double = 5) -> StageMessage? {
+    /// The next message; nil after `seconds` or at the pipe's end. 100 keys take 1 s here and took more than 5 on GitHub's Mac.
+    func hear(_ seconds: Double = 20) -> StageMessage? {
         let end = Date(timeIntervalSinceNow: seconds)
         while true {
             if let m = try? decoder.next() {
@@ -84,7 +84,7 @@ final class StageAppsRig: @unchecked Sendable {
     }
 
     /// The next message that is no news.
-    func hearWord(_ seconds: Double = 5) -> StageMessage? {
+    func hearWord(_ seconds: Double = 20) -> StageMessage? {
         while let m = hear(seconds) { if case .news = m { continue } else { return m } }
         return nil
     }
