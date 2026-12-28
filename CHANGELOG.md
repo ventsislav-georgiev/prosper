@@ -58,6 +58,7 @@ tag from the now-released section and put it on the new top draft.
 - System Information has two new sections. Power shows the watts of the CPU, GPU and neural engine over time, on Macs
   whose chip tells them, with the average and the energy used. Battery shows the charge, the watts in and out, the
   time left, health, cycles, temperature and the adapter. (#3142)
+- System Stats shows the health and capacity of the battery again on macOS 27, which tells them in another place. (#3142)
 
 ## v2.213.0
 

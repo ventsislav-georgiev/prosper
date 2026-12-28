@@ -82,6 +82,19 @@ public struct BatteryReader: StatsReader {
         var currentCapacity = 0; var maxCapacity = 0; var adapterWatts = 0.0; var designCapacity = 0
     }
 
+    /// #3142: in mAh, 0: not told. macOS 27 has them in "BatteryData", older ones beside it. The nominal one is what macOS's own
+    /// "Maximum Capacity" is made of. `MaxCapacity` is mAh on an Intel Mac and a plain 100 (percent) on Apple silicon.
+    static func capacities(_ d: [String: Any]) -> (design: Int, full: Int, now: Int) {
+        let inner = d["BatteryData"] as? [String: Any] ?? [:]
+        func value(_ keys: String...) -> Int {
+            for key in keys { if let one = (d[key] ?? inner[key]) as? Int, one > 0 { return one } }
+            return 0
+        }
+        let old = value("MaxCapacity") > 100
+        return (value("DesignCapacity"), value("NominalChargeCapacity", "AppleRawMaxCapacity", old ? "MaxCapacity" : ""),
+                value("AppleRawCurrentCapacity", old ? "CurrentCapacity" : ""))
+    }
+
     private static func smartBattery() -> SmartBattery {
         var out = SmartBattery()
         let svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
@@ -92,10 +105,9 @@ public struct BatteryReader: StatsReader {
               let d = props?.takeRetainedValue() as? [String: Any] else { return out }
 
         out.cycleCount = (d["CycleCount"] as? Int) ?? 0
-        let design = (d["DesignCapacity"] as? Int) ?? 0
-        out.designCapacity = design
-        let maxCap = (d["AppleRawMaxCapacity"] as? Int) ?? (d["MaxCapacity"] as? Int) ?? 0
-        if design > 0 { out.health = min(1, Double(maxCap) / Double(design)) }
+        let held = capacities(d)
+        (out.designCapacity, out.maxCapacity, out.currentCapacity) = (held.design, held.full, held.now)
+        if held.design > 0, held.full > 0 { out.health = min(1, Double(held.full) / Double(held.design)) }
         // Voltage (mV) × Amperage (mA, signed) → W. Amperage<0 = discharging.
         if let mV = d["Voltage"] as? Int {
             out.voltage = Double(mV) / 1000.0
@@ -109,8 +121,6 @@ public struct BatteryReader: StatsReader {
             }
         }
         if let temp = d["Temperature"] as? Int { out.temperature = Double(temp) / 100.0 } // 1/100 °C
-        out.currentCapacity = (d["AppleRawCurrentCapacity"] as? Int) ?? (d["CurrentCapacity"] as? Int) ?? 0
-        out.maxCapacity = maxCap
         // Adapter wattage lives in the AdapterDetails sub-dict when plugged in.
         if let adapter = d["AdapterDetails"] as? [String: Any],
            let w = adapter["Watts"] as? Int { out.adapterWatts = Double(w) }

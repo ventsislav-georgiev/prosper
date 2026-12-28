@@ -58,6 +58,22 @@
    "new": "let third = sample.third ?? 0",
    "filter": "SystemInfoPowerTests/testThreePartsStandOnEachOther",
    "expect": "killed"
+  },
+  {
+   "name": "the-capacity-is-read-in-the-old-place-only",
+   "file": "app/Sources/StatsCore/BatteryReader.swift",
+   "old": "(d[key] ?? inner[key]) as? Int",
+   "new": "d[key] as? Int",
+   "filter": "SystemInfoPowerTests/testTheCapacitiesOfEachKindOfMac",
+   "expect": "killed"
+  },
+  {
+   "name": "a-hundred-percent-is-a-hundred-mah",
+   "file": "app/Sources/StatsCore/BatteryReader.swift",
+   "old": "value(\"MaxCapacity\") > 100",
+   "new": "value(\"MaxCapacity\") > 0",
+   "filter": "SystemInfoPowerTests/testTheCapacitiesOfEachKindOfMac",
+   "expect": "killed"
   }
  ]
 }

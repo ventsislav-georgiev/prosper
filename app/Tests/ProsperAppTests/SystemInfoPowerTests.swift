@@ -433,6 +433,17 @@ final class SystemInfoPowerTests: XCTestCase {
 
     // MARK: this Mac
 
+    /// As ioreg gives them: macOS 27 on Apple silicon, an older macOS there, an Intel Mac, and one that tells nothing of use.
+    func testTheCapacitiesOfEachKindOfMac() {
+        func all(_ d: [String: Any]) -> [Int] { let now = BatteryReader.capacities(d); return [now.design, now.full, now.now] }
+        let inner: [String: Any] = ["DesignCapacity": 8_579, "NominalChargeCapacity": 8_294, "AppleRawMaxCapacity": 8_050, "AppleRawCurrentCapacity": 8_039,
+                                    "MaxCapacity": 100, "CurrentCapacity": 100]
+        XCTAssertEqual(all(["MaxCapacity": 100, "CurrentCapacity": 100, "BatteryData": inner]), [8_579, 8_294, 8_039])
+        XCTAssertEqual(all(["MaxCapacity": 100, "CurrentCapacity": 84, "DesignCapacity": 6_669, "AppleRawMaxCapacity": 6_068, "AppleRawCurrentCapacity": 5_000]), [6_669, 6_068, 5_000])
+        XCTAssertEqual(all(["MaxCapacity": 7_000, "CurrentCapacity": 3_500, "DesignCapacity": 7_336]), [7_336, 7_000, 3_500])
+        XCTAssertEqual(all(["MaxCapacity": 100, "CurrentCapacity": 84]), [0, 0, 0], "100 percent is not 100 mAh")
+    }
+
     /// Sane or none: a Mac of CI has no battery and may give no power. Also what a reading costs, for the report.
     func testTheRealReadersAreSaneOrSayNothing() async throws {
         let readers = MacReaders.real()
@@ -452,7 +463,7 @@ final class SystemInfoPowerTests: XCTestCase {
         if let battery = try? readers.battery() {
             XCTAssertTrue((0...1).contains(battery.charge))
             XCTAssertTrue(!battery.powerWatts.isNaN && abs(battery.powerWatts) < 500)
-            XCTAssertTrue(battery.designCapacity >= 0 && battery.maxCapacity >= 0)
+            XCTAssertTrue(battery.designCapacity >= 0 && (battery.maxCapacity == 0 || battery.maxCapacity > 100), "\(battery.maxCapacity) mAh")
         }
         cost("power") { _ = try? readers.power() }
         cost("battery") { _ = try? readers.battery() }
