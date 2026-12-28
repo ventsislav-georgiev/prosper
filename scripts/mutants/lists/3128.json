@@ -65,6 +65,14 @@
    "new": "",
    "filter": "ProcessPagesTests/testItOpensWithItsPastAndGoesOnByItself",
    "expect": "killed"
+  },
+  {
+   "name": "the-smallest-window-is-too-narrow-for-the-columns",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+   "old": "NSSize(width: 690 * scale",
+   "new": "NSSize(width: 640 * scale",
+   "filter": "ProcessPagesTests/testNothingIsCutAtTheSmallestAndEachBoxIsAsHigh",
+   "expect": "killed"
   }
  ]
 }
