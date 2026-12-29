@@ -45,8 +45,8 @@ tag from the now-released section and put it on the new top draft.
 - Agents window: sessions of your other Macs now stand where they would on this Mac: in Needs you, in Sessions, in
   their group and, for a block, under its agent. A group that only another Mac has gets its own section in that Mac's
   colour. Command-1 to Command-9 count these rows too; just after the window opens they can still move, as the other
-  Mac's sessions come in a moment later. The other Mac needs Prosper 2.214.0 or newer for its groups and 2.215.0 for
-  its blocks; with an older one its sessions stay under Other machines. (#3191)
+  Mac's sessions come in a moment later. With a Prosper older than 2.214.0 on the other Mac, only its sessions that
+  wait for you move; the rest stay under Other machines. Its blocks stand under their agent from 2.215.0 on. (#3191)
 - Agents window: another Mac's sessions no longer leave the list and come back each time the window opens. They stay
   for up to seven seconds, marked stale, until that Mac has answered. A very long list from other Macs no longer stops
   the list from updating. (#3190)
