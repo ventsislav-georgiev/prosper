@@ -84,6 +84,8 @@ struct ProcessListNumbers: Equatable {
     var selectedMemory: Double?
     /// How many of the selected ones macOS does not tell.
     var untold = 0
+    /// #3198: all the selected ones belong to this one.
+    var selectedSession: ProcessRowSession?
 }
 
 extension ProcessStatusBar {
@@ -115,15 +117,18 @@ extension ProcessStatusBar {
         case .diskWritten: return "Disk written: \(rate(mac.diskWritten))"
         case .topCPU: return "Highest CPU: \(leader(list.topCPU) { ProcessFormat.share($0) ?? dash })"
         case .topDisk: return "Highest disk: \(leader(list.topDisk) { rate($0) })"
-        case .selectedMemory: return "Selected memory: \(list.selectedMemory.map { StatsFormat.bytes($0) } ?? dash)"
+        case .selectedMemory:
+            let session = list.selectedSession.flatMap { one in one.memoryText.map { " (all of \(cut(one.shownName)): \($0))" } } ?? ""
+            return "Selected memory: \(list.selectedMemory.map { StatsFormat.bytes($0) } ?? dash)\(session)"
         }
     }
+
+    private static func cut(_ name: String) -> String { name.count > 24 ? String(name.prefix(23)) + "\u{2026}" : name }
 
     /// "name (pid): 12.50%". A long name is cut, the number never.
     private static func leader(_ leader: ProcessLeader?, _ text: (Double) -> String) -> String {
         guard let leader else { return ProcessCellContent.dash }
-        let name = ProcessText.shown(leader.name)
-        return "\(name.count > 24 ? String(name.prefix(23)) + "\u{2026}" : name) (\(leader.id.pid))\(leader.more): \(text(leader.value))"
+        return "\(cut(ProcessText.shown(leader.name))) (\(leader.id.pid))\(leader.more): \(text(leader.value))"
     }
 
     private static func tip(_ field: ProcessStatusField, _ list: ProcessListNumbers) -> String {

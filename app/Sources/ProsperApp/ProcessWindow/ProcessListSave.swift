@@ -191,7 +191,7 @@ extension ProcessInspectorModel {
         let columns = columns, rows = rows, chosen = Set(actions.selected)
         return ProcessListShot(list: ProcessTab.processes.name, program: nil, count: rows.count, chosen: rows.count { chosen.contains($0.id) }) { onlyChosen in
             ProcessListTable(titles: columns.map(\.spec.title), tree: columns.firstIndex(of: .name), rows: rows.lazy.filter { !onlyChosen || chosen.contains($0.id) }.map { item in
-                .init(cells: columns.map { item.text($0) ?? ProcessCellContent.dash }, depth: item.depth)
+                .init(cells: columns.map { item.text($0) ?? $0.spec.none }, depth: item.depth)
             })
         }
     }

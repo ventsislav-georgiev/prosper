@@ -59,7 +59,7 @@ struct ProcessTableLook {
 struct ProcessCellContent: Equatable {
     enum Branch { case none, open, closed }
     var text: String
-    var hint: String?                       // why there is no number
+    var hint: String?                       // why there is no number, or why it is not sure (#3198)
     var note: String?                       // #3089: what counts in the number that is there
     var depth = 0
     var branch = Branch.none
@@ -75,10 +75,11 @@ struct ProcessCellContent: Equatable {
         isDim = !item.fits
         if let value = item.text(column) {
             text = value
-            note = item.note(column)
+            hint = spec.unsure?(row)
+            if hint == nil { note = item.note(column) }
         } else {
-            text = Self.dash
-            hint = spec.missing(row, isOwn: row.userID == ownUser)
+            text = spec.none
+            if !text.isEmpty { hint = spec.missing(row, isOwn: row.userID == ownUser) }
         }
         if column == .name {
             depth = item.depth

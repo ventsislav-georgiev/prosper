@@ -197,6 +197,7 @@ final class ProcessTableColumnsTests: XCTestCase {
         row.facts.responsible = .given(ProcessResponsible(pid: 50, name: "owner \(k)"))
         row.gpu = .given(ProcessGPU(clients: 1, seconds: Double(k), share: Double(k) / 10))
         row.comment = "note \(k)"
+        row.session = ProcessRowSession(name: "s\(k)", master: ProcessIdentity(pid: 50, startSeconds: 1, startMicroseconds: 0))
         return row
     }
     /// Nothing is known of it.
@@ -218,6 +219,7 @@ final class ProcessTableColumnsTests: XCTestCase {
         row.architecture = .rosetta
         row.gpu = .given(ProcessGPU(clients: 2, seconds: 75.5, share: 0.12345))
         row.comment = "Keep\n[this](https://example.com)\u{202E}"
+        row.session = ProcessRowSession(name: "api\u{202E}", master: row.id)
         row.group = ProcessGroup(members: 3, memory: Double(70 << 20), membersWithoutMemory: 1, usage: .given(CoalitionUsage()),
                                  rates: .init(cpu: 1.75, power: 3.21))
         row.facts.signing = .given(ProcessSigning(flags: 0x2000_0001, team: "ABCDE12345"))
@@ -238,7 +240,7 @@ final class ProcessTableColumnsTests: XCTestCase {
             .started: row.id.started.formatted(date: .numeric, time: .standard), .age: "1 d 1 h", .path: "/usr/bin/tool",
             .signer: "Developer (ABCDE12345)", .team: "ABCDE12345", .sandboxed: "No", .hardened: "No", .architecture: "Intel (Rosetta)",
             .appName: "Example App", .version: "1.2", .bundleID: "com.example.app", .responsible: "Example (5)",
-            .comment: "Keep [this](https://example.com)",
+            .comment: "Keep [this](https://example.com)", .session: "api",
         ]
         for column in ProcessColumn.allCases {
             let content = ProcessCellContent(FlatRow(row: row, depth: 0, hasChildren: false, isOpen: false), column)
@@ -302,7 +304,7 @@ final class ProcessTableColumnsTests: XCTestCase {
         let calls = ProcessColumn.allCases.filter { !$0.spec.reads.isEmpty }
         XCTAssertEqual(calls, [.children, .cpuOfMac, .cpuHistory, .cpu, .cpuAverage, .cpuTime, .gpu, .gpuTime, .gpuHistory, .memory, .memoryHistory, .virtualSize, .disk, .diskHistory, .diskRead, .diskWrite, .diskReadTotal, .diskWrittenTotal,
                                .state, .threads, .switches, .faults, .openFiles, .power, .energy, .appCPU, .appMemory, .appPower,
-                               .signer, .team, .sandboxed, .hardened, .appName, .version, .bundleID, .responsible])
+                               .signer, .team, .sandboxed, .hardened, .appName, .version, .bundleID, .responsible, .session])
     }
 
     @MainActor

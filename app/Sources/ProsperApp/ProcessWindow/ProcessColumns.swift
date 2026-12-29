@@ -18,6 +18,7 @@ enum ProcessColumn: String, CaseIterable, Sendable {
     case started, age, path, comment
     case signer, team, sandboxed, hardened, architecture
     case appName, version, bundleID, responsible
+    case session
 
     private static let specs = Dictionary(uniqueKeysWithValues: allCases.map { ($0, $0.made) })
     var spec: ProcessColumnSpec { Self.specs[self] ?? made }
@@ -31,7 +32,7 @@ enum ProcessColumn: String, CaseIterable, Sendable {
              .threads, .switches, .faults, .wakeups, .openFiles, .power, .energy: true
         case .name, .pid, .parentPID, .children, .cpuHistory, .cpuAverage, .cpuTime, .gpuTime, .gpuHistory, .memoryHistory, .peakMemory,
              .diskHistory, .user, .root, .nice, .state, .fastCores, .appCPU, .appMemory, .appPower, .started, .age, .path, .comment,
-             .signer, .team, .sandboxed, .hardened, .architecture, .appName, .version, .bundleID, .responsible: false
+             .signer, .team, .sandboxed, .hardened, .architecture, .appName, .version, .bundleID, .responsible, .session: false
         }
     }
 
@@ -196,6 +197,7 @@ enum ProcessColumn: String, CaseIterable, Sendable {
         case .bundleID: return .fact("Bundle ID", width: 220, reads: .bundle, \.bundle, none: ProcessColumnSpec.noBundle) { $0.identifier }
         case .responsible:
             return .fact("Responsible", "Responsible app", width: 170, reads: .responsible, \.responsible, text: F.responsible)
+        case .session: return .session
         }
     }
 }
@@ -259,7 +261,7 @@ struct ProcessColumnSpec: Sendable {
     /// Why there is no value, where the reasons above do not say it.
     let lacking: Text?
     /// #3089: what is to be said about a value that is there.
-    let note: Text?
+    var note: Text?
     /// #3117: the number of the whole Mac under the title, in the unit of the rows. nil: the column has none. Its text is nil: a dash.
     let total: (@Sendable (ProcessTotals) -> String?)?
     /// nil: a dash.
@@ -267,6 +269,11 @@ struct ProcessColumnSpec: Sendable {
     let sorted: @Sendable (_ rows: [ProcessRow], _ ascending: Bool) -> [ProcessRow]
     /// #3116: more about the numbers, for the tooltip of the header.
     var about: String?
+
+    /// #3198: about a value that is only said to be so; its cell is drawn like one without a value.
+    var unsure: Text?
+    /// #3198: what stands where there is no value. Empty: and nothing says why.
+    var none = ProcessCellContent.dash
 
     /// #3196: the value of a row and the text of any such value; nil: a text.
     var number: Number?
@@ -322,6 +329,16 @@ struct ProcessColumnSpec: Sendable {
             case .given(let value): none(value)
             }
         }, text: shown, key: { row in shown(row).map { isYesNo ? ($0 == "Yes" ? "0" : "1") : ProcessFormat.folded($0) } })
+    }
+
+    /// #3198
+    static var session: Self {
+        var spec = words("Agent Session", width: 130, reads: .sessions, text: { $0.session?.text }, key: { $0.session.map { ProcessFormat.folded($0.text) } })
+        spec.about = "The Agent Session that a program runs in. Point at a name for the memory of the whole session."
+        spec.unsure = { row in row.session.flatMap { $0.master == nil ? $0.tip : nil } }
+        spec.note = { $0.session?.tip }
+        spec.none = ""
+        return spec
     }
 
     /// #3092: the past of this value. Its order, its text and why there is none are those of the value of now.

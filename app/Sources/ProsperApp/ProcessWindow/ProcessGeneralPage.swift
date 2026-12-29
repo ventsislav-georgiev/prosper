@@ -13,6 +13,7 @@ struct ProcessDetailState {
     var bundle = ProcessDetailAnswer<ProcessBundle>.late
     var signature = ProcessDetailAnswer<ProcessSignature>.late
     var folder = ProcessDetailAnswer<String>.late
+    var session: ProcessRowSession?         // #3198
 }
 
 /// The texts of the General page, and what can be pressed. No field is ever empty: it says why there is no value.
@@ -21,6 +22,8 @@ struct ProcessGeneralContent: Equatable {
 
     let name, signature, version, path, folder, started, parent, responsible, user, kind, bundleID, sandboxed, hardened: String
     let canOpenParent, canReveal, canAskArguments: Bool
+    /// #3198: the only one without a line where there is none.
+    let session: String?
 
     init(_ state: ProcessDetailState, now: Date, locale: Locale = .current, zone: TimeZone = .current) {
         let row = state.row, bundle = state.bundle
@@ -50,6 +53,7 @@ struct ProcessGeneralContent: Equatable {
         }
         sandboxed = Self.text(state.facts) { Self.text($0.isSandboxed) { $0 ? "Yes" : "No" } }
         hardened = Self.text(state.facts) { Self.text($0.signing) { $0.isHardened ? "Yes" : "No" } }
+        session = state.session?.tip
         canOpenParent = state.parent != nil && !state.isEnded
         canReveal = row.path != nil && !state.isEnded
         canAskArguments = !state.isEnded
@@ -193,6 +197,9 @@ struct ProcessGeneralPage: View {
             ProcessSmallButton(symbol: "magnifyingglass", title: "Open the parent's window", isOn: now.canOpenParent) { model.openParent() }
         }
         line("Responsible app") { ProcessValue(title: "Responsible app", text: now.responsible) }
+        if let session = now.session {
+            line("Agent Session") { ProcessValue(title: "Agent Session", text: session, hint: "The session that started this program, with the memory of all its programs") }
+        }
         line("User") { ProcessValue(title: "User", text: now.user) }
         line("Kind") { ProcessValue(title: "Kind", text: now.kind) }
         line("Bundle ID") { ProcessValue(title: "Bundle ID", text: now.bundleID) }

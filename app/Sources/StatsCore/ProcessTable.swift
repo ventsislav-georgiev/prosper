@@ -96,6 +96,9 @@ public struct ProcessReads: OptionSet, Sendable, Hashable {
 
     /// #3124: how many threads the whole Mac has: one call, by ProcessTotalsBook.
     public static let threadTotal = ProcessReads(rawValue: 32_768)
+
+    /// #3198: which Agent Session each program belongs to, by ProcessSessionBook, which a reading never waits for.
+    public static let sessions = ProcessReads(rawValue: 65_536)
 }
 
 /// What came of a call that is made only when asked for.
@@ -180,6 +183,20 @@ public struct ProcessRow: Sendable, Equatable, Identifiable {
     public internal(set) var isBackground: Bool?                    // #3091: macOS gave it the background role; nil: refused
     public internal(set) var gpu = ProcessAnswer<ProcessGPU>.notAsked   // #3116
     public var comment: String?                                     // #3095: what the person wrote about the program; nil: nothing
+    public var session: ProcessRowSession?                          // #3198: nil: none is known, or not asked for
+}
+
+/// #3198: the Agent Session of a program, or the one that a program without a parent says it was started by.
+public struct ProcessRowSession: Sendable, Equatable {
+    public let name: String
+    /// nil: it only says so. Two sessions can have one name.
+    public let master: ProcessIdentity?
+    /// All programs of that session in the reading, and their memory; nil: macOS tells that of none.
+    public var programs = 0, memory: Double?
+    /// How many of them have no known memory.
+    public var untold = 0
+
+    public init(name: String, master: ProcessIdentity?) { (self.name, self.master) = (name, master) }
 }
 
 /// A row in tree order. What is below a row is what follows it with a greater depth.

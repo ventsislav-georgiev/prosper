@@ -264,6 +264,16 @@ final class ProcessDetailModel: ObservableObject {
         if isFed() { startGPU() }          // else `run` reads it now
     }
 
+    /// #3198: the page that names the Agent Session can be seen.
+    var showsSession: Bool { isLive && !isCovered && page == .general }
+    /// Has the sessions looked for, where the main window does not; set by the windows of single programs.
+    var askSession: () -> Void = {}
+    func take(_ session: ProcessRowSession?) {
+        guard showsSession else { return }
+        state.session = session
+        draw()
+    }
+
     /// #3151: the main window reads the GPU now, set by the windows of single programs.
     var startMainGPU: () -> Void = {}
     /// A share of the GPU needs two readings. The first is taken when the page comes, so the next reading has the share. It
@@ -488,6 +498,7 @@ final class ProcessDetailModel: ObservableObject {
         case .general:
             draw()
             askFolder()
+            if !isFed() { askSession() }
         case .statistics, .performance: refreshNumbers()
         case .threads: askThreads()
         case .libraries: libraryReader.ask()
@@ -763,12 +774,20 @@ final class ProcessDetailWindows {
             stuck.extLive = extLive
             services.extLive = extLive
             if !extLive { closeAll() }
+            if !extLive { sessions.forget() }
         }
     }
     /// #3103: the windows Why Is It Stuck. They stay when the window of their program closes.
     let stuck = ProcessStuckWindows()
     /// #3155: the windows of single services, and the last reading of all.
     let services = ServiceWindows()
+    /// #3198: the Agent Sessions, for the list of the main window too.
+    let sessions = ProcessSessionBook()
+    var showsSession: Bool { entries.values.contains { $0.model.showsSession } }
+    func takeSessions() {
+        guard let last = sessions.last else { return }
+        for (id, entry) in entries { entry.model.take(last.session(of: id)) }
+    }
     private var entries: [ProcessIdentity: Entry] = [:]
     private weak var newest: NSWindow?
 
@@ -826,6 +845,7 @@ final class ProcessDetailWindows {
         stuck.serve(model)
         model.services.join(services.book) { [weak self] in self?.services.open($0) }
         model.startMainGPU = { [weak self] in self?.startMainGPU() }
+        model.askSession = { [weak self] in self?.sessions.askAlone() }
         model.openNet = { [weak self] in self?.openNet($0, $1) }
         model.onTitle = { [weak window] in window?.title = $0 }
         rememberFrame(window, newest)
@@ -846,6 +866,7 @@ final class ProcessDetailWindows {
         // macOS selects the first value of a window it shows for the first time, and a selected value takes no new text.
         window.makeFirstResponder(nil)
         model.start()
+        if let last = sessions.last { model.take(last.session(of: id)) }
         return nil
     }
 
@@ -855,6 +876,7 @@ final class ProcessDetailWindows {
         keepFrame(window)
         entry.model.stop()
         history.release(id, isLast: !hasMain())
+        sessions.settle()
         DockPolicy.windowDidHide(window)
         DispatchQueue.main.async { window.contentViewController = nil }
     }

@@ -36,9 +36,11 @@ struct ProcessSessions: Sendable {
     var user = getuid()
     /// For all masters together.
     var patience: TimeInterval = 1
+    /// #3198: for who asks again and again. nil: everything is asked anew.
+    var kept: Kept?
     private static let atOnce = 8
 
-    private enum Answer { case noMaster, silent, unlisted, named(String) }
+    fileprivate enum Answer { case noMaster, silent, unlisted, named(String) }
 
     /// `folders`: where the listed sessions have their sockets. `known`: the names that dch lists or knows as ended.
     func find(_ rows: [ProcessRow], folders: [String], known: Set<String>) -> Found {
@@ -69,9 +71,10 @@ struct ProcessSessions: Sendable {
             if let nearest { found.masterOf[each.row.id] = nearest }
         }
 
+        kept?.forget(allBut: rows)
         let names = known.union(found.masters.compactMap(\.name))
         for row in rows where row.userID == user && found.masterOf[row.id] == nil && Self.mayBeLeftOver(row) {
-            guard isStill(row, parent: 1), leader(row.id.pid) > 1, let says = label(row.id.pid),
+            guard isStill(row, parent: 1), leader(row.id.pid) > 1, let says = said(row.id, names),
                   isStill(row, parent: 1), names.contains(says) else { continue }
             found.startedBySays[row.id] = says
         }
@@ -118,7 +121,17 @@ struct ProcessSessions: Sendable {
         }
     }
 
+    private func said(_ id: ProcessIdentity, _ names: Set<String>) -> String? {
+        guard let kept else { return label(id.pid) }
+        return kept.label(id, names) { label(id.pid) }
+    }
+
     private func ask(_ row: ProcessRow, _ folders: [String]) -> Answer {
+        guard let kept else { return askNow(row, folders) }
+        return kept.answer(row.id) { askNow(row, folders) }
+    }
+
+    private func askNow(_ row: ProcessRow, _ folders: [String]) -> Answer {
         let pid = row.id.pid
         guard isStill(row), let arguments = calls.arguments(pid) else { return .silent }
         guard let path = CallerSession.masterPath(arguments) else { return .noMaster }
@@ -127,6 +140,62 @@ struct ProcessSessions: Sendable {
         case .success(let session): return .named(session.name)
         case .failure(.otherFolder): return .unlisted
         case .failure: return .silent
+        }
+    }
+}
+
+/// #3198: what is kept between two calls of `find`, each under pid and start time: the answer of a dch program for `time`, and
+/// that a label was read, for as long as the program lives. One that has just started is asked at once, one that ended is gone.
+extension ProcessSessions {
+    final class Kept: Sendable {
+        static let time: TimeInterval = 10
+        private struct Master {
+            let asked: TimeInterval
+            /// nil: it has not answered yet, and is not asked a second time.
+            var answer: Answer?
+        }
+        private struct State {
+            var masters: [ProcessIdentity: Master] = [:]
+            /// Not the label: it can be a refused one, which stays nowhere. A hash with the seed of this run of Prosper is
+            /// enough to know the name again when dch lists it later. nil: it says nothing.
+            var labels: [ProcessIdentity: Int?] = [:]
+        }
+        private let state = OSAllocatedUnfairLock(initialState: State())
+        private let now: @Sendable () -> TimeInterval
+
+        init(now: @escaping @Sendable () -> TimeInterval = { NetworkReader.monotonicSeconds() }) { self.now = now }
+
+        fileprivate func answer(_ id: ProcessIdentity, _ ask: () -> Answer) -> Answer {
+            let time = now()
+            let held: Answer? = state.withLock { all in
+                if let old = all.masters[id] {
+                    guard let answer = old.answer else { return .silent }
+                    if time - old.asked < Self.time { return answer }
+                }
+                all.masters[id] = Master(asked: time)
+                return nil
+            }
+            if let held { return held }
+            let answer = ask()
+            state.withLock { $0.masters[id]?.answer = answer }
+            return answer
+        }
+
+        fileprivate func label(_ id: ProcessIdentity, _ names: Set<String>, _ read: () -> String?) -> String? {
+            if let known = state.withLock({ $0.labels[id] }) {
+                return known.flatMap { hash in names.first { $0.hashValue == hash } }
+            }
+            let hash = read().map { (text: $0, hash: $0.hashValue) }
+            state.withLock { $0.labels[id] = .some(hash?.hash) }
+            return hash?.text
+        }
+
+        fileprivate func forget(allBut rows: [ProcessRow]) {
+            let there = Set(rows.lazy.map(\.id))
+            state.withLock { all in
+                all.masters = all.masters.filter { there.contains($0.key) }
+                all.labels = all.labels.filter { there.contains($0.key) }
+            }
         }
     }
 }

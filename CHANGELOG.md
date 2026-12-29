@@ -89,6 +89,9 @@ tag from the now-released section and put it on the new top draft.
 - Settings, General, Remote Terminal has a new row, Pair iPhone: it shows a code that lets your iPhone recognize this
   Mac, says what is missing when there is no code, and lets you make a new key. Scanning it needs a version of Prosper
   Remote that can do so. (#3272)
+- Process Inspector: a new column "Agent Session" (off at first) shows which agent session each program runs in. Point
+  at a name for the memory of the whole session; the window of a program and the status bar show it too. A program
+  whose parent has ended shows the session it says it was started by. (#3198)
 
 ## v2.214.0
 

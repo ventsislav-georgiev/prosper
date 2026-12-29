@@ -15,6 +15,7 @@ final class ProcessInspectorWindow {
         shared.history = .shared
         shared.details.services.book.make = { (ProcessServicesLive.newReader(), ProcessServicesLive.live().doer) }
         shared.details.services.book.reveal = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+        shared.details.sessions.tools = .live()
         shared.notes.goLive()
         shared.background.goLive()
         shared.pings.tools = .live()
@@ -84,6 +85,11 @@ final class ProcessInspectorWindow {
         details.openNet = { [weak self] in self?.openNet($0, $1) }
         traces.openNet = { [weak self] in self?.openNet($0, $1) }
         details.startMainGPU = { [weak self] in self?.model?.startGPU() }
+        details.sessions.isWanted = { [weak self] in self.map { $0.model?.wantsSessions == true || $0.details.showsSession } ?? false }
+        details.sessions.onAnswer = { [weak self] in
+            self?.model?.sessionsChanged()
+            self?.details.takeSessions()
+        }
         details.isFed = { [weak self] in self?.model.map { !$0.refresh.isPaused && !$0.isCovered } ?? false }
     }
 
@@ -187,7 +193,12 @@ final class ProcessInspectorWindow {
         model.frame.services.onUnseen = { [weak self] in self?.details.services.book.changed() }
         model.frame.services.known = { [weak self] id in self?.details.services.book.last?.jobs.first { $0.id == id } }
         model.leaders = leaders
-        model.alsoReads = { [weak self] in self?.details.showsGPU == true ? .gpu : [] }
+        model.sessions = details.sessions
+        model.alsoReads = { [weak self] in
+            var reads: ProcessReads = self?.details.showsGPU == true ? .gpu : []
+            if self?.details.showsSession == true { reads.insert(.sessions) }
+            return reads
+        }
         model.frame.system = { [weak self] in self?.reading() }
         model.actions.properties = { [weak self] in self?.details.open($0, $1) }
         model.actions.stuck = { [weak self] in self?.details.stuck.open($0) }
@@ -240,6 +251,7 @@ final class ProcessInspectorWindow {
                 self.window = nil
                 self.awaited = nil
                 self.details.services.book.rest()
+                self.details.sessions.settle()
                 self.details.history.freeAllNotHeld()
                 DockPolicy.windowDidHide(win)
                 win.setFrameAutosaveName("")   // frees the name for a window opened before this one is gone

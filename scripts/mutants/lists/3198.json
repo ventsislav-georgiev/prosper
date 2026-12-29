@@ -1,0 +1,30 @@
+{
+  "entry": 3198,
+  "filter": "ProcessSessionLookTests|ProcessSessionBookTests",
+  "mutants": [
+    {"name": "m1_the_label_counts_as_belonging", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessSessionBook.swift",
+     "old": "ProcessRowSession(name: $0, master: nil) }", "new": "ProcessRowSession(name: $0, master: id) }",
+     "expect": "killed", "filter": "ProcessSessionLookTests/testTheNearestMasterTheOneWithoutANameAndTheLabel"},
+    {"name": "m2_unknown_memory_is_not_said", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessSessionBook.swift",
+     "old": " else { untold += 1 }", "new": "",
+     "expect": "killed", "filter": "ProcessSessionLookTests/testMemoryThatIsNotKnown"},
+    {"name": "m3_two_runs_at_a_time", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessSessionBook.swift",
+     "old": "if isRunning { next = rows } else { run(rows) }", "new": "run(rows)",
+     "expect": "killed", "filter": "ProcessSessionBookTests/testOnOffAndOnQuicklyIsOneRunAtATime"},
+    {"name": "m4_an_answer_for_a_window_that_is_gone", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessSessionBook.swift",
+     "old": "        guard isWanted() else { return settle() }           // the column went or the window closed meanwhile\n", "new": "",
+     "expect": "killed", "filter": "ProcessSessionBookTests/testAnAnswerForAWindowThatIsGone"},
+    {"name": "m5_masters_asked_with_each_reading", "file": "app/Sources/ProsperApp/Control/ControlProcesses.swift",
+     "old": "if time - old.asked < Self.time { return answer }", "new": "_ = answer",
+     "expect": "killed", "filter": "ProcessSessionBookTests/testMastersAreAskedEveryTenSecondsAndANewOneAtOnce"},
+    {"name": "m6_a_label_read_again", "file": "app/Sources/ProsperApp/Control/ControlProcesses.swift",
+     "old": "state.withLock { $0.labels[id] = .some(hash?.hash) }", "new": "_ = hash?.hash",
+     "expect": "killed", "filter": "ProcessSessionBookTests/testALabelIsReadOnceAndKnownWhenItsNameIs", "note": "the label is made up"},
+    {"name": "m7_a_covered_window_asks", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+     "old": "reads.subtracting([.gpu, .sessions])", "new": "reads.subtracting(.gpu)",
+     "expect": "killed", "filter": "ProcessSessionBookTests/testACoveredWindowAsksNothing"},
+    {"name": "m8_a_selection_with_a_program_outside", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+     "old": "if of.count != 1 || of.contains(nil) { new.selectedSession = nil }", "new": "if of.count > 2 { new.selectedSession = nil }",
+     "expect": "killed", "filter": "ProcessSessionBookTests/testTheSelectionOfOneSession"}
+  ]
+}
