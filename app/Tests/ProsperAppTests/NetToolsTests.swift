@@ -806,7 +806,7 @@ final class NetTraceTests: XCTestCase {
     func testNamesSwitchedOffWhileTheyWaitForTheirTurn() {
         let turns = Box<@Sendable () -> Bool>()
         net.now = { [c] in c.now }
-        let t = NetTrace(clock: c.clock, open: net.open, reverse: { [named] in named.add($0); turns.add($1) }, id: 0x4321, deliver: c.deliver)
+        let t = NetTrace(clock: c.clock, open: net.open, reverse: { [named] address, isWanted, _ in named.add(address); turns.add(isWanted) }, id: 0x4321, deliver: c.deliver)
         start(t)
         play { hop, _ in hop < 2 ? .router("198.51.100.1") : .target }
         t.setNames(true)
