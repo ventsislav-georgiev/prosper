@@ -91,7 +91,8 @@ final class ProcessSessionBook {
         }
     }
     /// How often the windows of single programs together have all processes read.
-    static let ownEvery: TimeInterval = 1
+    /// One reading of 887 programs is about 17 ms (measured).
+    static let ownEvery: TimeInterval = 5
 
     /// nil: nothing is ever asked.
     var tools: Tools?

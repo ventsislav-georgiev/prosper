@@ -9,7 +9,7 @@ import XCTest
 private final class MadeUpDch: @unchecked Sendable {
     private let lock = NSLock()
     private var _rows: [ProcessRow] = [], _names: [Int32: String] = [:], _labels: [Int32: String] = [:], _known: Set<String> = [], _time = 1_000.0
-    private var _asked: [Int32] = [], _read: [Int32] = [], _runs = 0, _lists = 0, _running = 0, _most = 0, _held = false, _onAsk: (@Sendable () -> Void)?
+    private var _asked: [Int32] = [], _read: [Int32] = [], _runs = 0, _starts = 0, _lists = 0, _running = 0, _most = 0, _held = false, _onAsk: (@Sendable () -> Void)?
     private func with<Value>(_ body: () -> Value) -> Value { lock.withLock(body) }
 
     var rows: [ProcessRow] { get { with { _rows } } set { with { _rows = newValue } } }
@@ -24,6 +24,8 @@ private final class MadeUpDch: @unchecked Sendable {
     var asked: [Int32] { with { _asked }.sorted() }
     var read: [Int32] { with { _read }.sorted() }
     var runs: Int { with { _runs } }
+    /// Counted before the queue, where a second run would wait behind the first.
+    var starts: Int { with { _starts } }
     var lists: Int { with { _lists } }
     var most: Int { with { _most } }
 
@@ -52,7 +54,7 @@ private final class MadeUpDch: @unchecked Sendable {
             usleep(3_000)
             self.with { self._running -= 1 }
             return ["/Users/example/.dch"]
-        }, rows: { self.with { self._lists += 1; return self._rows } }, known: { self.known }, now: { self.time })
+        }, rows: { self.with { self._lists += 1; return self._rows } }, known: { self.with { self._starts += 1; return self._known } }, now: { self.time })
     }
 }
 
@@ -241,7 +243,7 @@ final class ProcessSessionBookTests: XCTestCase {
         let waits = r.feed.waits.count
         r.model.setShown(.session, true)
         await eventually("read with the column") { r.feed.waits.count > waits }
-        XCTAssertEqual(r.dch.runs, 1, "the first one still waits for its answer")
+        XCTAssertEqual([r.dch.starts, r.dch.runs], [1, 1], "the first one still waits for its answer")
         r.dch.held = false
         await eventually("the answer") { r.texts == self.all }
         await r.rest()
@@ -283,9 +285,11 @@ final class ProcessSessionBookTests: XCTestCase {
         await r.rest()
         XCTAssertEqual(r.dch.asked.count, 4, "one that still has not answered is not asked again")
         r.dch.held = false
-        try? await Task.sleep(for: .milliseconds(50))
-        await r.next()
-        await eventually("and counts, or it is asked again") { r.texts[11] == "api" }
+        for _ in 0..<60 where r.texts[11] != "api" {        // the late answer counts with the first reading after it
+            try? await Task.sleep(for: .milliseconds(50))
+            await r.next()
+        }
+        XCTAssertEqual(r.texts[11], "api", "and counts, or it is asked again")
     }
 
     func testMastersAreAskedEveryTenSecondsAndANewOneAtOnce() async {
@@ -429,7 +433,7 @@ final class ProcessSessionBookTests: XCTestCase {
         await eventually("waits") { w.fake.waits == 1 }
         w.fake.go()
         await eventually("waits again") { w.fake.waits == 2 }
-        XCTAssertEqual(w.dch.runs, before, "not twice in a second")
+        XCTAssertEqual(w.dch.runs, before, "not twice in five seconds")
         model.turn(to: .statistics)
         w.dch.time += 5
         w.fake.go()
