@@ -16,6 +16,8 @@ struct ProcessGraphSample: Equatable, Sendable {
     var note: String?
     /// #3133: the program that used most then.
     var leader: ProcessLeader?
+    /// #3180: what happened where there is no value, in a graph that marks it.
+    var lost: String?
 }
 
 enum ProcessGraphScale: Equatable, Sendable {

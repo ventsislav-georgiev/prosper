@@ -4,7 +4,7 @@ import Foundation
 /// the columns; it publishes nothing at a refresh.
 @MainActor
 final class ProcessColumnChoice: ObservableObject {
-    enum Panel { case chooser, naming, colours, toolbar }
+    enum Panel { case chooser, naming, colours, toolbar, address }
 
     @Published private(set) var panel: Panel?
     @Published private(set) var sets: [ProcessColumnSet]
@@ -17,6 +17,8 @@ final class ProcessColumnChoice: ObservableObject {
     @Published private(set) var isReplacing = false
 
     weak var model: ProcessInspectorModel? { didSet { toolbar.model = model } }
+    /// #3180
+    let address = ProcessAddressQuestion()
     /// #3170
     let toolbar = ProcessToolEditor()
     /// The search field takes no keys while a panel is open; its view sets this.
@@ -29,12 +31,14 @@ final class ProcessColumnChoice: ObservableObject {
     init(sets: [ProcessColumnSet], keep: @escaping ([ProcessColumnSet]) -> Void) {
         self.sets = sets
         self.keep = keep
+        address.choice = self
     }
 
     var columns: [ProcessColumn] { model?.columns ?? [.name] }
 
     func stop() {
         isStopped = true
+        address.forget()
         panel = nil
         quietField = nil
     }
@@ -57,8 +61,12 @@ final class ProcessColumnChoice: ObservableObject {
         open(.toolbar)
     }
 
+    /// #3180
+    func openAddress() { open(.address) }
+
     func close() {
         guard panel != nil else { return }
+        address.forget()
         panel = nil
         quietField?(false)
         model?.focusTable?(false)

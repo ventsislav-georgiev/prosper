@@ -9,6 +9,8 @@ enum ProcessGraphColor: CaseIterable, Sendable {
     case graphics, neural, charge
     /// #3146: the line around all others.
     case whole
+    /// #3180: a ping without an answer.
+    case lost
 
     /// Of the theme. One that reads under 3:1 on a card is mixed with the text colour until it does not.
     @MainActor var color: NSColor {
@@ -18,6 +20,7 @@ enum ProcessGraphColor: CaseIterable, Sendable {
         case .memory, .write: Neon.indigo
         case .read, .graphics, .charge: Neon.terminal
         case .whole: Neon.textSecondary
+        case .lost: Color(red: 0.86, green: 0.2, blue: 0.18)
         }
         let base = NSColor(wanted), text = NSColor(Neon.textPrimary)
         for part in [0, 0.25, 0.5, 0.75] {
@@ -37,6 +40,8 @@ enum ProcessGraphUnit: Sendable {
     case watts, charge
     /// #3143
     case celsius, rpm
+    /// #3180
+    case milliseconds
 
     func text(_ value: Double) -> String {
         switch self {
@@ -47,6 +52,7 @@ enum ProcessGraphUnit: Sendable {
         case .charge: String(format: "%.0f%%", value * 100)
         case .celsius: StatsFormat.tempWhole(value)
         case .rpm: String(format: "%.0f RPM", value)
+        case .milliseconds: String(format: "%.2f ms", value)
         }
     }
 }
@@ -80,6 +86,8 @@ struct ProcessGraphData: Equatable {
     var corner = ""
     /// #3100: how far from its left edge a large graph fades into the background, for a text of the caller. 0: not at all.
     var fade: CGFloat = 0
+    /// #3180: samples with `lost` are marks of this colour over the full height; nil: they are gaps like any other.
+    var lost: ProcessGraphColor?
 
     struct Line: Equatable {
         let text: String
@@ -134,6 +142,8 @@ struct ProcessGraphData: Equatable {
             } else {
                 lines = [Line(text: "No reading")]
             }
+        } else if let lost, let what = sample.lost {
+            lines = [Line(text: what, color: lost)]
         } else if let value = value(sample) {
             if second != nil {
                 lines = [Line(text: "\(sum.isEmpty ? title : sum) \(unit.text(value.total))")] + parts(value)
@@ -422,6 +432,13 @@ class ProcessGraphView: NSView, NSViewToolTipOwner {
             stroke(plot.runs, color, \.second, in: context)
         }
         stroke(plot.runs, first, \.first, in: context)
+        // Over the lines: the ends of the ones beside it would cover the foot of a mark.
+        if let lost = data.lost {
+            look.color(lost).setFill()
+            for index in plot.visible where data.samples[index].lost != nil {
+                if let x = plot.x(of: index) { CGRect(x: x - 1, y: 0, width: ProcessGraphPlot.step, height: bounds.height).fill() }
+            }
+        }
         guard isLarge else { return }
         drawFade(in: context)
         look.line.setFill()

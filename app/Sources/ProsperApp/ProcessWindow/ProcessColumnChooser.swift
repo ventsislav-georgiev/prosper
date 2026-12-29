@@ -12,6 +12,7 @@ struct ProcessColumnLayer: View {
         case .naming: ProcessSetNameCard(choice: choice)
         case .colours: ProcessColourLegend(choice: choice)
         case .toolbar: if let model = choice.model { ProcessToolbarEditorView(editor: choice.toolbar, frame: model.frame, close: { choice.close() }) }
+        case .address: ProcessAddressCard(question: choice.address)
         case nil: EmptyView()
         }
     }
@@ -50,7 +51,7 @@ struct ProcessPanel<Content: View>: View {
     }
 }
 
-private extension View {
+extension View {
     func processField() -> some View {
         padding(.horizontal, sz(8)).padding(.vertical, sz(4))
             .background(RoundedRectangle(cornerRadius: sz(7)).fill(Neon.cardHi))

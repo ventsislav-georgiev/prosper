@@ -402,7 +402,7 @@ final class ProcessToolbarTests: XCTestCase {
         }
         let all = ProcessMenu.all.flatMap { commands($0.entries) }
         XCTAssertEqual(Set(all).count, all.count)
-        XCTAssertEqual(try menu("Tools", s).items.map(\.title), ["Why Is It Stuck\u{2026}", "Find Window", "Comments and Highlights\u{2026}", "", "Open Activity Monitor"])
+        XCTAssertEqual(try menu("Tools", s).items.map(\.title), ["Why Is It Stuck\u{2026}", "Find Window", "Comments and Highlights\u{2026}", "", "Ping Address\u{2026}", "", "Open Activity Monitor"])
         XCTAssertTrue(item("Customize Toolbar\u{2026}", try menu("View", s))?.isEnabled == true)
         ProcessCommand.toolbar.run(in: s.model)
         let hidden = try XCTUnwrap(item("Customize Toolbar\u{2026}", try menu("View", s)))

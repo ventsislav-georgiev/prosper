@@ -75,6 +75,7 @@ extension ProcessGraphData {
         let peak = samples.suffix(Int(most)).reduce(0) { max($0, ProcessGraphPlot.value($1, isStacked: second != nil)?.total ?? 0) }
         let top = ProcessGraphPlot.top(scale, peak: peak)
         if case .percent = unit { return StatsFormat.percent(top) }
+        if case .milliseconds = unit { return String(format: "%.0f ms", top) }
         return unit.text(top)
     }
 }

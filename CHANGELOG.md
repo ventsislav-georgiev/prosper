@@ -25,6 +25,8 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: a new Tools menu. Why Is It Stuck, Find Window, and Comments and Highlights moved there from View,
   and it opens Activity Monitor. (#3170)
 - Menu bar network stats: another program's ping can no longer give a wrong latency. (#3182)
+- Process Inspector: Tools > "Ping Address…" asks for an address or a name and opens a window that pings it every
+  second, with a graph of the times, the lost pings, and the numbers to copy. (#3180)
 
 ## v2.214.0
 

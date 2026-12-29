@@ -1,0 +1,30 @@
+{
+  "entry": 3180,
+  "filter": "ProcessAddressPanelTests|ProcessPingWindowTests|ProcessKeepOnTopTests",
+  "mutants": [
+    {"name": "m1_a_lost_ping_is_a_point_at_0", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPingModel.swift",
+     "old": "addingTimeInterval(-1), lost: Self.sentence(outcome))", "new": "addingTimeInterval(-1), first: 0)",
+     "expect": "killed", "filter": "ProcessPingWindowTests/testTheGraphWithoutAnswersWithOneAndWithMany", "note": "a dead line would look like the best one"},
+    {"name": "m2_a_closed_window_pings_on", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPingWindow.swift",
+     "old": "        entry.model.stop()\n", "new": "",
+     "expect": "killed", "filter": "ProcessPingWindowTests/testClosedWhileAPingIsOnItsWayAndBeforeTheFirst"},
+    {"name": "m3_the_same_address_twice", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPingWindow.swift",
+     "old": "if let window = window(found.used) {", "new": "if let window = window(found.used), count > 5 {",
+     "expect": "killed", "filter": "ProcessPingWindowTests/testTheSameAddressTwiceAndTwoAddresses"},
+    {"name": "m4_giving_up_a_lookup_closes_the_panel", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessAddressPanel.swift",
+     "old": "if isLooking { giveUp() } else { choice?.close() }", "new": "choice?.close()",
+     "expect": "killed", "filter": "ProcessAddressPanelTests/testALookupIsGivenUp"},
+    {"name": "m5_looked_up_while_typing", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessAddressPanel.swift",
+     "old": "        giveUp()\n        text = new", "new": "        giveUp()\n        text = new\n        press()",
+     "expect": "killed", "filter": "ProcessAddressPanelTests/testANameIsLookedUpOnlyAfterThePress", "note": "the row's resolver is a fake"},
+    {"name": "m6_the_scale_makes_10_ms_a_mountain", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPingModel.swift",
+     "old": "scale: .peak(floor: 200)", "new": "scale: .peak(floor: 10)",
+     "expect": "killed", "filter": "ProcessPingWindowTests/testTheGraphWithoutAnswersWithOneAndWithMany"},
+    {"name": "m7_a_pause_that_pings", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPingModel.swift",
+     "old": "        rest()\n        state = .paused", "new": "        state = .paused",
+     "expect": "killed", "filter": "ProcessPingWindowTests/testNumbersPauseAndGoOn"},
+    {"name": "m8_keep_on_top_forgets_the_ping_windows", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorWindow.swift",
+     "old": "            self?.pings.follow(onTop: $0)\n", "new": "",
+     "expect": "killed", "filter": "ProcessKeepOnTopTests/testTheSwitchReachesTheOpenWindowsAndPresentsNone"}
+  ]
+}

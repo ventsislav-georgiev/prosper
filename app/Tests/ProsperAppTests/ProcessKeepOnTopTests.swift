@@ -7,9 +7,9 @@ import XCTest
 /// window. The windows are built and never shown; `present` is counted, so a row sees that nothing is ordered to the front.
 @MainActor
 final class ProcessKeepOnTopTests: XCTestCase {
-    /// The six windows with nothing of this Mac behind them.
+    /// The seven windows with nothing of this Mac behind them.
     @MainActor final class Rig {
-        let pages = ProcessPagesTests.Rig([fakeProcess(1)]), row = fakeProcess(1), job = ServiceStage.job("com.example.one")
+        let pages = ProcessPagesTests.Rig([fakeProcess(1)]), row = fakeProcess(1), job = ServiceStage.job("com.example.one"), pinged = ProcessPingStage.found("192.0.2.10")
         let mac = FakeMac(), detail = FakeDetail(), history: MacHistory
         var main: ProcessInspectorWindow { pages.main }
         var onTop = false, presented: [String] = []
@@ -43,6 +43,10 @@ final class ProcessKeepOnTopTests: XCTestCase {
             notes.present = { [unowned self] _ in presented.append("notes") }
             notes.isOnTop = { [unowned self] in onTop }
             notes.rememberFrame = { _ in }
+            let pings = main.pings
+            pings.present = { [unowned self] _ in presented.append("ping") }
+            pings.isOnTop = { [unowned self] in onTop }
+            (pings.rememberFrame, pings.keepFrame) = ({ _, _ in }, { _ in })
         }
         func openChildren() {
             main.system.open()
@@ -50,10 +54,11 @@ final class ProcessKeepOnTopTests: XCTestCase {
             _ = main.details.stuck.open(row)
             _ = main.details.services.open(job)
             main.notes.open()
+            main.pings.open(pinged)
         }
         var children: [(name: String, window: NSWindow?)] {
             [("System Information", main.system.window), ("one program", main.details.window(row.id)), ("stuck", main.details.stuck.window(row.id)), ("service", main.details.services.window(job)),
-             ("Comments and Highlights", main.notes.window)]
+             ("Comments and Highlights", main.notes.window), ("Ping", main.pings.window(pinged.used))]
         }
         func done() {
             pages.fake.held = false
@@ -92,7 +97,7 @@ final class ProcessKeepOnTopTests: XCTestCase {
         XCTAssertTrue(r.main.show())
         r.openChildren()
         check(r, .normal, "opened while off")
-        let presented = ["main", "system", "detail", "stuck", "service", "notes"]
+        let presented = ["main", "system", "detail", "stuck", "service", "notes", "ping"]
         XCTAssertEqual(r.presented, presented)
         let model = try XCTUnwrap(r.main.model)
         ProcessCommand.onTop.run(in: model)
@@ -111,6 +116,6 @@ final class ProcessKeepOnTopTests: XCTestCase {
         r.openChildren()
         XCTAssertTrue(r.main.show())
         check(r, .normal, "the main window says off")
-        XCTAssertEqual(r.presented, ["system", "detail", "stuck", "service", "notes", "main"])
+        XCTAssertEqual(r.presented, ["system", "detail", "stuck", "service", "notes", "ping", "main"])
     }
 }

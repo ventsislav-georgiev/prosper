@@ -16,6 +16,7 @@ final class ProcessInspectorWindow {
         shared.details.services.book.reveal = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
         shared.notes.goLive()
         shared.background.goLive()
+        shared.pings.tools = .live()
         return shared
     }()
     /// AppDelegate.applyThemedWindowSizing finds the open window by this.
@@ -29,6 +30,7 @@ final class ProcessInspectorWindow {
             system.extLive = extLive
             notes.extLive = extLive
             background.extLive = extLive
+            pings.extLive = extLive
             if !extLive { window?.close() }
             if !extLive { leaders.removeAll() }
             if !extLive { awaited = nil }
@@ -42,6 +44,8 @@ final class ProcessInspectorWindow {
     let notes = ProcessNoteWindow()
     /// #3168: the programs that are always in the background, also while no window is open.
     let background = ProcessBackgroundKeeper()
+    /// #3180: the Ping windows. They stay when this one closes.
+    let pings = ProcessPingWindows()
     /// #3100: held while this window can be seen, so that System Information opens with full graphs. nil, as in a row's own window: none.
     var history: MacHistory?
     /// #3133: who led at each reading of the list. It stays when the window closes; only a reading of the list adds to it.
@@ -179,11 +183,14 @@ final class ProcessInspectorWindow {
             self?.system.follow(onTop: $0)
             self?.details.follow(onTop: $0)
             self?.notes.follow(onTop: $0)
+            self?.pings.follow(onTop: $0)
             win?.keep(onTop: $0)   // last: whatever macOS does with the order at a new level, this window is in use
         }
         model.frame.setOpacity = { [weak win] in win?.alphaValue = CGFloat($0) / 100 }
         model.frame.openSystem = { [weak self] in self?.system.open($0) }
         model.frame.openNotes = { [weak self] in self?.notes.open() }
+        model.frame.openPing = { [weak self] in self?.pings.open($0) }
+        model.choice.address.lookUp = { [weak self] in self?.pings.tools.lookUp($0, $1) ?? {} }
         win.onSystem = { [weak model] in if let model { ProcessCommand.systemInfo(nil).run(in: model) } }
         win.onSave = { [weak model] in if let model { ProcessCommand.save.run(in: model) } }
         coverObserver = NotificationCenter.default.addObserver(
