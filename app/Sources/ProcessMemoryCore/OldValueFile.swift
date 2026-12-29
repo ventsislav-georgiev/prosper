@@ -55,7 +55,7 @@ final class OldValueFile: @unchecked Sendable {
         live.drop()
     }
 
-    private static func prepare(_ folder: URL) throws(OldValueFault) {
+    static func prepare(_ folder: URL) throws(OldValueFault) {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])

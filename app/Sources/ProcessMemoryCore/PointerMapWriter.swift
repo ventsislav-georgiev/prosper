@@ -48,10 +48,8 @@ public final class PointerMapWriter: @unchecked Sendable, PointerMapPrivate {
         (self.file, self.mask, self.made, self.calls) = (file, mask, made, calls)
         self.limits = Limits(memory: max(limits.memory, 1 << 16), file: limits.file)
         let folder = file.deletingLastPathComponent()
+        try PointerMapPassing.prepare(folder)
         do { scratch = try OldValueFile(folder: folder, calls: calls.file) } catch { throw PointerMapFault(error) }
-        // One that was there already may be open to others.
-        guard chmod(folder.path, 0o700) == 0 else { throw .folder }
-        PointerMapPassing.sweep(folder)
     }
 
     // MARK: Pairs
@@ -159,7 +157,7 @@ public final class PointerMapWriter: @unchecked Sendable, PointerMapPrivate {
         var head = PointerMapHead()
         guard tables.isWhole else { throw .notWhole }
         let tableBytes = try tables.encoded(into: &head)
-        head.madeMilliseconds = Int64(exactly: (made.timeIntervalSince1970 * 1000).rounded()) ?? 0
+        head.madeMilliseconds = PointerMapHead.milliseconds(made)
         head.mask = mask
         try layDown()
         room = nil

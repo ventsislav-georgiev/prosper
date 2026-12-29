@@ -1,0 +1,138 @@
+import Foundation
+
+/// #3193: the paths a search has found, from a file.
+///
+/// Opening checks everything but the rows: the mark, the version, the head's own sum, every length against the file's, the
+/// settings and the libraries (they are read into memory). Damaged rows are nil or wrong, but never lead outside; `check`
+/// looks at each one. The object has its own copy (`PointerMapMapping`): the file can be replaced, cut or deleted meanwhile.
+///
+/// It can be read without the map it came from. `match` leads to a map, that one or another.
+public final class PointerResults: Sendable, PointerMapPrivate {
+    /// When the map was made that was searched, and the program's own file in it.
+    public let mapMade: Date
+    public let program: UUID?
+    /// The address the search began at.
+    public let target: UInt64
+    public let settings: PointerSearchSettings
+    public let end: PointerResultsEnd
+    public let count: Int
+    /// Bytes of the file.
+    public let size: Int
+    /// Those paths start in, and nothing else of the map.
+    public let libraries: [PointerResultsLibrary]
+
+    private let mapping: PointerMapMapping
+    private let rowSum: UInt64
+    private let rowSize: Int
+    private let segmentCounts: [Int]
+
+    /// Without the settings and the libraries, some kilobytes: to be shown beforehand.
+    public static func size(ofPaths paths: UInt64, depth: Int) -> UInt64 {
+        guard PointerSearchSettings.depths.contains(depth) else { return .max }
+        var head = PointerResultsHead()
+        (head.depth, head.count) = (UInt32(depth), paths)
+        return head.layout?.total ?? .max
+    }
+
+    public convenience init(opening file: URL) throws(PointerMapFault) { try self.init(opening: file, calls: PointerMapCalls()) }
+
+    init(opening file: URL, calls: PointerMapCalls) throws(PointerMapFault) {
+        let mapping = try PointerMapMapping(file, calls: calls), bytes = mapping.bytes
+        let head = try PointerResultsHead(reading: bytes)
+        guard let layout = head.layout, let tablesAt = Int(exactly: layout.settings), tablesAt <= bytes.count,
+              let count = Int(exactly: head.count) else { throw .damaged }
+        let tables = try PointerResultsTables(reading: UnsafeRawBufferPointer(rebasing: bytes[tablesAt...]), head: head)
+        self.mapping = mapping
+        self.count = count
+        size = bytes.count
+        mapMade = Date(timeIntervalSince1970: Double(head.mapMilliseconds) / 1000)
+        (program, target, end, rowSum) = (head.program, head.target, head.end, head.rowSum)
+        (settings, libraries) = (tables.settings, tables.libraries)
+        rowSize = Int(PointerResultsRow.size(depth: tables.settings.depth))
+        segmentCounts = tables.libraries.map(\.segments.count)
+    }
+
+    // MARK: Rows
+
+    /// `row` is below `count` and `index` below the words of a row: each caller sees to that. The head's layout has shown
+    /// that all rows are in the file.
+    private func word(_ row: Int, _ index: Int) -> UInt64 {
+        UInt64(littleEndian: mapping.bytes.load(fromByteOffset: PointerMapHead.size + row * rowSize + index * 8, as: UInt64.self))
+    }
+
+    /// Nil when the row names what is not in the table or has no possible count of offsets.
+    private func parts(_ row: Int) -> (library: Int, segment: Int, count: Int)? {
+        let parts = PointerResultsRow.parts(ofFirst: word(row, 0))
+        guard segmentCounts.indices.contains(parts.library), parts.segment < segmentCounts[parts.library],
+              (1...settings.depth).contains(parts.count) else { return nil }
+        return parts
+    }
+
+    /// Nil: a damaged row, or there is none of this number.
+    public func row(_ number: Int) -> PointerResultsPath? {
+        guard number >= 0, number < count, let parts = parts(number) else { return nil }
+        return PointerResultsPath(library: parts.library, segment: parts.segment, offset: word(number, 1),
+                                  offsets: (0..<parts.count).map { Int64(bitPattern: word(number, 2 + $0)) })
+    }
+
+    /// As many as there are of these, each at its place, nil for a damaged one. They are copied: ask for a page, not for all.
+    public func rows(_ range: Range<Int>) -> [PointerResultsPath?] { range.clamped(to: 0..<count).map(row) }
+
+    // MARK: The full check
+
+    /// Reads every row: its start in the table, a possible count of offsets, nothing behind them, and all rows as they were
+    /// written (by a sum over them, so by chance and not by proof).
+    public func check(isCancelled: () -> Bool = { false }) throws(PointerMapFault) {
+        var sum: UInt64 = 0
+        for row in 0..<count {
+            if row % 4096 == 0, isCancelled() { throw .cancelled }
+            guard let parts = parts(row) else { throw .damaged }
+            for index in 0..<2 + settings.depth {
+                let word = word(row, index)
+                guard index < 2 + parts.count || word == 0 else { throw .damaged }
+                sum = PointerResultsRow.sum(sum, word)
+            }
+        }
+        guard sum == rowSum else { throw .damaged }
+        if isCancelled() { throw .cancelled }
+    }
+
+    /// Where the starts of this file are in a map. Make it once for all rows.
+    public func match(_ map: PointerMap) -> PointerResultsMatch { PointerResultsMatch(libraries, map) }
+}
+
+/// The way from a file's own numbers to those of one map: a library by its path, a segment by its name.
+public struct PointerResultsMatch: Sendable, PointerMapPrivate {
+    /// Numbers of the file's libraries the map does not have. A path that is there twice, in the file or in the map, counts
+    /// as not there: nothing tells which one is meant.
+    public let missing: [Int]
+    /// Numbers of those the map has with another UUID: another version, so offsets may lead elsewhere. Not refused.
+    public let changed: [Int]
+    /// For each library of the file: its number in the map, and its segments'.
+    private let numbers: [(library: Int, segments: [Int?])?]
+
+    fileprivate init(_ libraries: [PointerResultsLibrary], _ map: PointerMap) {
+        let ours = Dictionary(grouping: libraries.indices) { libraries[$0].path }
+        let theirs = Dictionary(grouping: map.libraries.indices) { map.libraries[$0].entry.path }
+        var missing: [Int] = [], changed: [Int] = []
+        numbers = libraries.enumerated().map { number, library in
+            guard ours[library.path]?.count == 1, let found = theirs[library.path], found.count == 1, let at = found.first else {
+                missing.append(number)
+                return nil
+            }
+            if map.libraries[at].uuid != library.uuid { changed.append(number) }
+            var named: [String: [Int]] = [:]
+            for (index, segment) in map.libraries[at].segments.enumerated() { named[segment.name, default: []].append(index) }
+            return (at, library.segments.map { named[$0.name]?.dropFirst($0.before).first })
+        }
+        (self.missing, self.changed) = (missing, changed)
+    }
+
+    /// The path in the map's numbers. Nil: its library or segment is not there. Where the segment has become shorter,
+    /// `PointerMap.address(of:)` of the start can still be nil.
+    public func path(_ path: PointerResultsPath) -> PointerPath? {
+        guard numbers.indices.contains(path.library), let library = numbers[path.library],
+              library.segments.indices.contains(path.segment), let segment = library.segments[path.segment] else { return nil }
+        return PointerPath(start: PointerMapSpot(library: library.library, segment: segment, offset: path.offset), offsets: path.offsets)
+    }
+}

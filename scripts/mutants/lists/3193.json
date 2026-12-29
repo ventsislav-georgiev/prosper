@@ -1,0 +1,54 @@
+{
+ "entry": 3193,
+ "filter": "ProcessMemoryPointerResultsTests|ProcessMemoryPointerResultsDamageTests",
+ "mutants": [
+  {
+   "name": "the-tables-are-not-counted-against-the-limit",
+   "file": "app/Sources/ProcessMemoryCore/PointerResultsWriter.swift",
+   "old": "        tableSize += more - rowSize\n",
+   "new": "",
+   "filter": "ProcessMemoryPointerResultsTests/testAtALimitTheFileHoldsAsManyAsFitAndSaysSo",
+   "expect": "killed"
+  },
+  {
+   "name": "a-file-that-is-not-all-says-it-is-done",
+   "file": "app/Sources/ProcessMemoryCore/PointerResultsWriter.swift",
+   "old": "try write(isFull ? .disk : end)",
+   "new": "try write(end)",
+   "filter": "ProcessMemoryPointerResultsTests/testAtALimitTheFileHoldsAsManyAsFitAndSaysSo",
+   "expect": "killed"
+  },
+  {
+   "name": "a-discard-while-a-call-is-at-work-leaves-the-file",
+   "file": "app/Sources/ProcessMemoryCore/PointerResultsWriter.swift",
+   "old": "        defer { if stop.withLock({ isStopped }) { letGo() } }\n",
+   "new": "",
+   "filter": "ProcessMemoryPointerResultsTests/testTheEndBetweenCalls",
+   "expect": "killed"
+  },
+  {
+   "name": "the-second-segment-of-a-name-becomes-the-first",
+   "file": "app/Sources/ProcessMemoryCore/PointerResults.swift",
+   "old": "named[$0.name]?.dropFirst($0.before).first",
+   "new": "named[$0.name]?.first",
+   "filter": "ProcessMemoryPointerResultsTests/testTheWayBackToThisMapAndToAnother",
+   "expect": "killed"
+  },
+  {
+   "name": "rows-that-changed-places-are-not-seen",
+   "file": "app/Sources/ProcessMemoryCore/PointerResultsParts.swift",
+   "old": "PointerKey.mixed(place: word, value: sum)",
+   "new": "sum &+ PointerKey.mixed(place: word, value: 0)",
+   "filter": "ProcessMemoryPointerResultsDamageTests/testDamagedRowsOpenAndTheFullCheckFindsThem",
+   "expect": "killed"
+  },
+  {
+   "name": "what-stands-behind-the-offsets-is-not-looked-at",
+   "file": "app/Sources/ProcessMemoryCore/PointerResults.swift",
+   "old": "guard index < 2 + parts.count || word == 0 else { throw .damaged }",
+   "new": "",
+   "filter": "ProcessMemoryPointerResultsDamageTests/testDamagedRowsOpenAndTheFullCheckFindsThem",
+   "expect": "killed"
+  }
+ ]
+}

@@ -7,6 +7,7 @@ struct PointerMapCalls: Sendable {
     var sync: @Sendable (Int32) -> Bool = { fcntl($0, F_FULLFSYNC) == 0 || fsync($0) == 0 }
     var rename: @Sendable (String, String) -> Int32 = { Foundation.rename($0, $1) }
     var clone: @Sendable (Int32, String) -> Int32 = { fclonefileat($0, AT_FDCWD, $1, 0) }
+    var free: @Sendable (URL) -> UInt64 = { OldValueFile.freeSpace(of: $0) }
 }
 
 /// The names of files that are only there in passing. A crash can leave one behind; the next writer takes it away.
@@ -15,6 +16,15 @@ enum PointerMapPassing {
 
     static func name(_ prefix: String, beside file: URL) -> URL {
         file.deletingLastPathComponent().appendingPathComponent(prefix + UUID().uuidString)
+    }
+
+    /// For a folder of Process Lab's own, never for one a person chose: made when it is missing, for this person only, left
+    /// out of backups, swept.
+    static func prepare(_ folder: URL, now: Date = Date()) throws(PointerMapFault) {
+        do { try OldValueFile.prepare(folder) } catch { throw PointerMapFault(error) }
+        // One that was there already may be open to others.
+        guard chmod(folder.path, 0o700) == 0 else { throw .folder }
+        sweep(folder, now: now)
     }
 
     /// Takes away what a crash left: only our names, only this person's files, only what nobody holds and nobody has

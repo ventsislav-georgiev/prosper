@@ -173,10 +173,7 @@ struct PointerMapHead: Equatable {
 
     func encoded() -> [UInt8]? {
         guard let layout else { return nil }
-        var out = PointerMapBytes()
-        out.bytes = Self.mark
-        out.put(Self.byteOrder)
-        out.put(Self.version)
+        var out = Self.opening(mark: Self.mark, version: Self.version)
         out.put(madeMilliseconds)
         out.put(mask)
         out.put(program)
@@ -184,22 +181,45 @@ struct PointerMapHead: Equatable {
         out.put(tableSum)
         out.put(layout.total)
         for part in layout.parts { out.put(part.place); out.put(part.length); out.put(part.count) }
-        out.bytes += [UInt8](repeating: 0, count: Self.sumAt - out.bytes.count)
-        out.put(out.bytes.withUnsafeBytes(Self.sum))
+        return Self.sealed(out)
+    }
+
+    // The shell of a head, the same for every kind of file here: its mark first, the sum of the rest last.
+
+    static func opening(mark: [UInt8], version: UInt32) -> PointerMapBytes {
+        var out = PointerMapBytes()
+        out.bytes = mark
+        out.put(byteOrder)
+        out.put(version)
+        return out
+    }
+
+    static func sealed(_ head: PointerMapBytes) -> [UInt8] {
+        var out = head
+        out.bytes += [UInt8](repeating: 0, count: sumAt - out.bytes.count)
+        out.put(out.bytes.withUnsafeBytes(sum))
         return out.bytes
     }
 
+    /// `file`: the whole file. Gives what comes after the version.
+    static func reader(of file: UnsafeRawBufferPointer, mark: [UInt8], newest: UInt32) throws(PointerMapFault) -> PointerMapReader {
+        var from = PointerMapReader(file)
+        guard file.count >= mark.count, file.prefix(mark.count).elementsEqual(mark) else { throw .notAMap }
+        from.at = mark.count
+        guard try from.number(UInt32.self) == byteOrder else { throw .notAMap }
+        let version = try from.number(UInt32.self)
+        guard version <= newest else { throw .newer }
+        guard version == newest, file.count >= size else { throw .damaged }
+        guard sum(UnsafeRawBufferPointer(rebasing: file[..<sumAt]))
+                == UInt64(littleEndian: file.loadUnaligned(fromByteOffset: sumAt, as: UInt64.self)) else { throw .damaged }
+        return from
+    }
+
+    static func milliseconds(_ date: Date) -> Int64 { Int64(exactly: (date.timeIntervalSince1970 * 1000).rounded()) ?? 0 }
+
     /// `file`: the whole file. Everything the head says about places is compared with the real length here.
     init(reading file: UnsafeRawBufferPointer) throws(PointerMapFault) {
-        var from = PointerMapReader(file)
-        guard file.count >= Self.mark.count, file.prefix(Self.mark.count).elementsEqual(Self.mark) else { throw .notAMap }
-        from.at = Self.mark.count
-        guard try from.number(UInt32.self) == Self.byteOrder else { throw .notAMap }
-        let version = try from.number(UInt32.self)
-        guard version <= Self.version else { throw .newer }
-        guard version == Self.version, file.count >= Self.size else { throw .damaged }
-        guard Self.sum(UnsafeRawBufferPointer(rebasing: file[..<Self.sumAt]))
-                == UInt64(littleEndian: file.loadUnaligned(fromByteOffset: Self.sumAt, as: UInt64.self)) else { throw .damaged }
+        var from = try Self.reader(of: file, mark: Self.mark, newest: Self.version)
         madeMilliseconds = try from.number(Int64.self)
         mask = try from.number(UInt64.self)
         program = try from.uuid()

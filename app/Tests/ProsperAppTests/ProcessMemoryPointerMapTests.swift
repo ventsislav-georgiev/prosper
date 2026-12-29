@@ -265,8 +265,8 @@ final class ProcessMemoryPointerMapTests: XCTestCase {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/ProcessMemoryCore")
         let sources = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
-            .filter { $0.lastPathComponent.hasPrefix("PointerMap") || $0.lastPathComponent.hasPrefix("PointerSearch") }
-        XCTAssertGreaterThanOrEqual(sources.count, 6)
+            .filter { source in ["PointerMap", "PointerSearch", "PointerResults"].contains { source.lastPathComponent.hasPrefix($0) } }
+        XCTAssertGreaterThanOrEqual(sources.count, 9)
         for source in sources {
             let text = try String(contentsOf: source, encoding: .utf8)
             for word in ["print(", "NSLog", "Logger", "os_log", "dump(", "fatalError(", "syslog", "stderr"] {
@@ -279,14 +279,15 @@ final class ProcessMemoryPointerMapTests: XCTestCase {
         let search = try PointerSearch(map, from: .init(address: 0x1_1010))
         let things: [Any] = [search, search.settings, search.branch, PointerPath(start: .init(library: 1, segment: 2, offset: 3), offsets: [4]),
                              map, map.libraries, map.regions, map.names, map.libraries[0].segments, map.pairs(pointingInto: 0 ... .max),
-                             Array(map.pairs(pointingInto: 0 ... .max)), map.spot(of: 0x1_1010) as Any, try PointerMapRig.writer(file)]
+                             Array(map.pairs(pointingInto: 0 ... .max)), map.spot(of: 0x1_1010) as Any, try PointerMapRig.writer(file)] + (try PointerResultsRig.things(map, file.deletingLastPathComponent()))
         for thing in things {
             for text in ["\(thing)", String(reflecting: thing)] {
                 XCTAssertNil(text.firstMatch(of: /\d|Secret|example|__|Game|dylib/), "\(type(of: thing))")
             }
         }
-        let words = PointerMapFault.allCases.map(PointerMapWords.fault)
-        XCTAssertEqual(Set(words).count, words.count)
+        let words = PointerMapFault.allCases.map(PointerMapWords.fault) + PointerMapFault.allCases.map(PointerResultsWords.fault)
+        // One sentence is the same for both: that it was cancelled.
+        XCTAssertEqual(Set(words).count, words.count - 1)
         for text in words {
             XCTAssertTrue(text.hasSuffix(".") && text.count < 70, text)
             XCTAssertNil(text.firstMatch(of: /[\d\/]/), text)

@@ -29,7 +29,7 @@
   {
    "name": "a-newer-map-is-called-damaged",
    "file": "app/Sources/ProcessMemoryCore/PointerMapParts.swift",
-   "old": "guard version <= Self.version else { throw .newer }",
+   "old": "guard version <= newest else { throw .newer }",
    "new": "",
    "filter": "ProcessMemoryPointerMapDamageTests/testEveryByteOfTheHead",
    "expect": "killed"
