@@ -309,17 +309,23 @@ final class AgentSidebarRemoteStateTests: XCTestCase {
             AgentSidebar.sections(sessions: [], history: [], sort: .activity, groups: [], details: .all, now: Self.now,
                                   remote: hosts.map { remote(title, host: $0, .idle) }).flatMap(\.rows)
         }
-        func ideal(_ name: String, _ host: String) -> CGFloat {
-            NSHostingView(rootView: AgentSidebarRowView.hostBadge(name, host: host, selected: false,
-                                                                  width: AgentSidebarRowView.hostHeaderWidth)).fittingSize.width
+        // The badge alone, read as the header's is: a view without a window may count other pixels per point.
+        func ideal(_ name: String, _ host: String) throws -> CGFloat {
+            let words = AgentSidebarRowView.hostWords(host), restore = AXTreeSupport.axOn()
+            defer { restore() }
+            let (win, view) = AXTreeSupport.hosted(AgentSidebarRowView.hostBadge(name, host: host, selected: false,
+                                                                                 width: AgentSidebarRowView.hostHeaderWidth)
+                .fixedSize().frame(width: sz(700), height: sz(60)), CGSize(width: sz(700), height: sz(60)))
+            defer { win.close() }
+            return try XCTUnwrap(AXTreeSupport.poll(view) { $0.contains { $0.reads(words) } }.first { $0.reads(words) }).frame.width
         }
         try atScales { scale in
             // The row's name: short where it is the only one, whole where two Macs share it.
             let one = try XCTUnwrap(rows(["mini.office"]).first), two = try XCTUnwrap(rows(["mini.home", "mini.office"]).last)
             XCTAssertEqual([one.hostName, two.hostName], ["mini", "mini.office"])
             let short = try header(one, width: sz(700)), whole = try header(two, width: sz(700))
-            XCTAssertEqual(short.badge.width, ideal("mini", "mini.office"), accuracy: 1.5, "at \(scale)")
-            XCTAssertEqual(whole.badge.width, ideal("mini.office", "mini.office"), accuracy: 1.5, "at \(scale)")
+            XCTAssertEqual(short.badge.width, try ideal("mini", "mini.office"), accuracy: 1.5, "at \(scale)")
+            XCTAssertEqual(whole.badge.width, try ideal("mini.office", "mini.office"), accuracy: 1.5, "at \(scale)")
             XCTAssertGreaterThan(whole.badge.width, short.badge.width + sz(10), "control: the two names differ")
             XCTAssertTrue(short.helps.contains("On mini.office"), "the tooltip is whole: \(short.helps)")
             // 256 bytes: the badge at its cap, words whole, the title as with a short host.
