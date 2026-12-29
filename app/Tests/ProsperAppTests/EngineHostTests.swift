@@ -976,7 +976,7 @@ final class EngineHostTests: XCTestCase {
         expected["../ProsperAppBlock/StageClient.swift"] = ["app-block eu.illegible.prosper"]   // #3061
         expected["../ProsperExtensions/ExtensionRegistry.swift"] = ["extensions com.prosper.app", "async-runtime com.prosper.extensions"]
         XCTAssertEqual(found, expected)
-        XCTAssertEqual(count, 24, "DchOwnerCheck builds three, the registry two")
+        XCTAssertEqual(count, 25, "DchOwnerCheck builds three, the registry and MacKey two")
     }
 
     // MARK: Guards

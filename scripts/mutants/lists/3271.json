@@ -59,6 +59,14 @@
    "expect": "killed"
   },
   {
+   "name": "hidden_keys_read_as_no_key",
+   "file": "app/Sources/ProsperApp/Server/MacKey.swift",
+   "old": "ours.isEmpty && !items.isEmpty ? .status(noneInTheEnclave) : .keys(ours)",
+   "new": ".keys(ours)",
+   "filter": "MacKeyStoreTests/testWhatASearchGave",
+   "expect": "killed"
+  },
+  {
    "name": "hash_over_other_bytes",
    "file": "app/Sources/ProsperApp/Server/MacKeyCertificate.swift",
    "old": "SHA256.hash(data: point)",

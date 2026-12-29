@@ -206,20 +206,29 @@ struct MacKeyRealKeychain: MacKeychain {
     func find() -> MacKeysFound {
         var found: CFTypeRef?
         let status = SecItemCopyMatching(search() as CFDictionary, &found)
-        return Self.read(status, found)
-    }
-
-    /// What a search gave, without the keys of another kind.
-    static func read(_ status: OSStatus, _ found: CFTypeRef?) -> MacKeysFound {
-        if status == errSecItemNotFound { return .keys([]) }
-        guard status == errSecSuccess else { return .status(status) }
-        guard let items = found as? [AnyObject], items.allSatisfy({ CFGetTypeID($0) == SecKeyGetTypeID() }) else {
-            return .status(errSecInvalidKeyRef)
+        let (answer, ignored) = Self.read(status, found)
+        if ignored > 0 {
+            EngineHost.current.log.logger(category: "DchServer").error("Mac key: \(ignored, privacy: .public) under our tag not in the Enclave, ignored")
         }
-        return .keys(items.map { $0 as! SecKey }.filter { isOurKind(SecKeyCopyAttributes($0) as? [String: Any]) })
+        return answer
     }
 
-    /// Only a key that lies in the Enclave counts; any other is ignored, as if it were not there.
+    /// There are keys under our tag and none says that it lies in the Enclave. A status of its own, and not "no key": if the
+    /// system ever stops telling us, a person must not be asked to delete a good key for a new one that is hidden as well.
+    static let noneInTheEnclave = errSecNoSuchAttr
+
+    /// What a search gave, without the keys of another kind, and how many of those there were.
+    static func read(_ status: OSStatus, _ found: CFTypeRef?) -> (MacKeysFound, ignored: Int) {
+        if status == errSecItemNotFound { return (.keys([]), 0) }
+        guard status == errSecSuccess else { return (.status(status), 0) }
+        guard let items = found as? [AnyObject], items.allSatisfy({ CFGetTypeID($0) == SecKeyGetTypeID() }) else {
+            return (.status(errSecInvalidKeyRef), 0)
+        }
+        let ours = items.map { $0 as! SecKey }.filter { isOurKind(SecKeyCopyAttributes($0) as? [String: Any]) }
+        return (ours.isEmpty && !items.isEmpty ? .status(noneInTheEnclave) : .keys(ours), items.count - ours.count)
+    }
+
+    /// Only a key that lies in the Enclave counts; any other is never used.
     static func isOurKind(_ attributes: [String: Any]?) -> Bool {
         attributes?[kSecAttrTokenID as String] as? String == kind
     }

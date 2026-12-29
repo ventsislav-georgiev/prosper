@@ -310,17 +310,19 @@ final class MacKeyStoreTests: XCTestCase {
     /// The answers of a search, made up.
     func testWhatASearchGave() {
         func shown(_ status: OSStatus, _ found: CFTypeRef?) -> String {
-            switch MacKeyRealKeychain.read(status, found) {
-            case .keys(let keys): "\(keys.count) keys"
-            case .status(let status): "\(status)"
+            let (answer, ignored) = MacKeyRealKeychain.read(status, found)
+            return switch answer {
+            case .keys(let keys): "\(keys.count) keys, \(ignored) ignored"
+            case .status(let status): "\(status), \(ignored) ignored"
             }
         }
-        XCTAssertEqual(shown(errSecItemNotFound, nil), "0 keys")
-        XCTAssertEqual(shown(errSecInteractionNotAllowed, nil), "\(errSecInteractionNotAllowed)")
-        XCTAssertEqual(shown(errSecSuccess, nil), "\(errSecInvalidKeyRef)")
-        XCTAssertEqual(shown(errSecSuccess, ["no key"] as CFArray), "\(errSecInvalidKeyRef)")
-        // A key in memory has no token: it is not of our kind.
-        XCTAssertEqual(shown(errSecSuccess, [macKeyTestKey(), macKeyTestKey()] as CFArray), "0 keys")
+        XCTAssertEqual(shown(errSecItemNotFound, nil), "0 keys, 0 ignored")
+        XCTAssertEqual(shown(errSecSuccess, [] as CFArray), "0 keys, 0 ignored")
+        XCTAssertEqual(shown(errSecInteractionNotAllowed, nil), "\(errSecInteractionNotAllowed), 0 ignored")
+        XCTAssertEqual(shown(errSecSuccess, nil), "\(errSecInvalidKeyRef), 0 ignored")
+        XCTAssertEqual(shown(errSecSuccess, ["no key"] as CFArray), "\(errSecInvalidKeyRef), 0 ignored")
+        // A key in memory has no token: it is not of our kind. That is not "no key", which would ask a person for a new one.
+        XCTAssertEqual(shown(errSecSuccess, [macKeyTestKey(), macKeyTestKey()] as CFArray), "\(MacKeyRealKeychain.noneInTheEnclave), 2 ignored")
     }
 
     func testNoDescriptionShowsTheHash() throws {
