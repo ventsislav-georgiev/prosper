@@ -255,12 +255,12 @@ final class ControlNoticeTests: XCTestCase {
     /// A failure after the reply: the kind symbol, the title, the reason on the quiet line, no Undo, its session.
     func testAFailureNoticeHasTheKindSymbolAndTheReasonBelow() {
         let changes = ControlChanges()
-        var got: [(ControlNoticeContent, Bool, String?)] = []
+        var got: [(ControlNoticeContent, Bool, ControlNoticeSession?)] = []
         changes.present = { got.append(($0, $1 != nil, $2)) }
         changes.presentFailure(command: "sessions.say", title: "Message to api failed", why: "busy\u{202E}", session: "api")
         XCTAssertEqual(got.first?.0, ControlNoticeContent(symbol: "terminal", title: "Message to api failed", detail: "busy"))
         XCTAssertEqual(got.first?.1, false)
-        XCTAssertEqual(got.first?.2, "api")
+        XCTAssertEqual(got.first?.2, ControlNoticeSession(name: "api", mac: .this))
     }
 
     // MARK: - #2047: who sent it, the whole message, time to read it
@@ -532,13 +532,13 @@ final class ControlNoticeTests: XCTestCase {
     func testBodyClickOpensTheTargetElseTheSender() {
         let (st, _) = stack()
         var opened: [String] = []
-        st.open = { opened.append($0) }
+        st.open = { opened.append($0.name) }
         let changes = ControlChanges()
         changes.present = { st.show($0, undo: $1, session: $2) }
         changes.record(command: "sessions.say", change: ControlChange(summary: "API: hi", verb: "messaged", target: "API", body: "hi"), sender: "Perf")
         changes.record(command: "color", change: ControlChange(summary: "color to red"), sender: "Perf")
         changes.record(command: "color", change: ControlChange(summary: "color to blue"), sender: nil)
-        XCTAssertEqual(st.notices.map(\.session), ["API", "Perf", nil])
+        XCTAssertEqual(st.notices.map(\.session), [ControlNoticeSession(name: "API", mac: .this), ControlNoticeSession(name: "Perf", mac: .this), nil])
         st.notices.first?.bodyClicked()
         st.notices.first?.bodyClicked()
         XCTAssertEqual(opened, ["API", "Perf"])
@@ -661,14 +661,15 @@ final class ControlNoticeTests: XCTestCase {
     func testANoticeOpensTheChangesOwnSessionOverItsTarget() {
         let (st, _) = stack()
         var opened: [String] = []
-        st.open = { opened.append($0) }
+        st.open = { opened.append($0.name) }
         let changes = ControlChanges()
         changes.present = { st.show($0, undo: $1, session: $2) }
         changes.record(command: "sessions.new", change: ControlChange(summary: "web on mini", verb: "started", object: "web on mini",
-                                                                      target: "web on mini", body: "hi", session: "mini:web"), sender: "Perf")
+                                                                      target: "web on mini", body: "hi", session: "web", host: "mini"), sender: "Perf")
         XCTAssertEqual(st.notices.first?.text, "web on mini started\nby session Perf\nhi")
+        XCTAssertEqual(st.notices.first?.session, ControlNoticeSession(name: "web", mac: .other("mini")))
         st.notices.first?.bodyClicked()
-        XCTAssertEqual(opened, ["mini:web"])
+        XCTAssertEqual(opened, ["web"])
     }
 
     /// Where a click lands, by hit-testing a panel that is never shown (no window is ordered in, no event is posted):
@@ -677,7 +678,7 @@ final class ControlNoticeTests: XCTestCase {
     func testHitsOnTheTitleUndoAndXReachTheirOwnHandler() {
         let (st, _) = stack()
         var opened: [String] = [], ran: [String] = []
-        st.open = { opened.append($0) }
+        st.open = { opened.append($0.name) }
         for t in ["a", "b", "c"] { st.show(t, undo: { ran.append(t) }, session: "S" + t) }
         func hit(_ n: ControlNotice?, _ frame: (ControlNotice) -> NSRect) -> NSView? {
             guard let n, let c = n.nsPanel?.contentView else { XCTFail("no panel"); return nil }
@@ -731,6 +732,6 @@ final class ControlNoticeTests: XCTestCase {
 /// The stack rows' title-only notices ("a", "b", ...).
 @MainActor private extension ControlNotices {
     func show(_ title: String, undo: (@MainActor () -> Void)?, session: String?) {
-        show(ControlNoticeContent(symbol: nil, title: title), undo: undo, session: session)
+        show(ControlNoticeContent(symbol: nil, title: title), undo: undo, session: session.map { ControlNoticeSession(name: $0) })
     }
 }

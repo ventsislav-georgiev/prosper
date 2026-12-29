@@ -222,7 +222,7 @@ final class ControlSessionsHistoryTests: XCTestCase {
             let ch = try ControlSessions.resume(args(["id": "host-a:api"]))
             XCTAssertEqual(verbs.calls.count, 1)
             XCTAssertEqual(verbs.calls.last?.args, ["--host", "host-a", "--revive", "api.json", "--json"])
-            XCTAssertEqual(ch.result, .string("api"))
+            XCTAssertEqual(ch.result, .string("api")); XCTAssertEqual([ch.session, ch.host], ["api", "host-a"], "#3280: the notice knows the Mac")
             refused(try ControlSessions.resume(args(["id": "host-a:api"])), "api is busy: try again")
             XCTAssertEqual(verbs.calls.count, 1, "running: not run again")
             for extra in [["model": "opus"], ["effort": "high"]] {   // #2786: dch refuses both for host:name

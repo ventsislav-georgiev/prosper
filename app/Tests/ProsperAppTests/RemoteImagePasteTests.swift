@@ -360,7 +360,7 @@ final class RemoteImagePasteTests: XCTestCase {
         XCTAssertEqual(d.pasted, 0)
         d = drop(Self.remote) { $0.writeObjects([file as NSURL, URL(fileURLWithPath: "/Users/example/b.png") as NSURL]) }
         XCTAssertEqual(d.sent, [])
-        XCTAssertEqual(d.pasted, 1)
+        XCTAssertEqual(d.pasted, 0, "#3280: no path of this Mac either")
         d = drop(Self.remote) { $0.setString("hello", forType: .string) }
         XCTAssertEqual(d.sent, [])
         XCTAssertEqual(d.pasted, 1)

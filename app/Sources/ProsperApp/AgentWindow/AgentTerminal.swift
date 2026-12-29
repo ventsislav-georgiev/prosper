@@ -450,10 +450,23 @@ final class AgentTerminalController: ObservableObject {
     /// #3173: AgentTerminalHostOwner's.
     func sendImage(_ image: RemoteImage.Source) { images.start(image) }
     func stopImage() -> Bool { images.stop() }
+    /// #3280: AgentTerminalHostOwner's.
+    func refuseFiles(dropped: Bool) {
+        guard let remoteHost else { return }
+        say(RemoteFiles.refusal(dropped: dropped, mac: macName(remoteHost)))
+    }
+    /// #3280: another Mac's name as its rows show it (the window model answers).
+    var macName: (String) -> String = { AgentSidebar.shortHost($0) }
 
-    func show(_ text: String) {   // #1952: the command pill's "Copied" too
+    /// #3280: a line with something to read: it stays as long as an image's last word, and VoiceOver hears it.
+    func say(_ text: String) {
+        show(text, for: RemoteImageSender.wordsFor)
+        announce(text)
+    }
+
+    func show(_ text: String, for time: TimeInterval = AgentTerminalController.noticeFor) {   // #1952: the command pill's "Copied" too
         notice = text
-        after(Self.noticeFor) { [weak self] in if self?.notice == text { self?.notice = nil } }
+        after(time) { [weak self] in if self?.notice == text { self?.notice = nil } }
     }
 
     /// Hidden, deselected, switched to Transcript, closed: the client goes (SIGHUP, then SIGKILL).
@@ -488,7 +501,8 @@ final class AgentTerminalController: ObservableObject {
     /// #1357: a prosper-xray link to the ref card (a local session's only); never any other file or an app.
     func open(_ link: String) {
         if let url = URL(string: link), let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) {
-            openURL(url)
+            // #3280: localhost in a session of another Mac is that Mac's.
+            if let remoteHost { RemoteWebLink.open(url, on: remoteHost, openURL: openURL, say: { self.say($0) }) } else { openURL(url) }
             return
         }
         if let url = URL(string: link), url.scheme?.lowercased() == XrayRefLink.scheme {

@@ -47,8 +47,8 @@
   {
    "name": "no-notice-clean",
    "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
-   "old": "detail: OutsideText.shown(why, max: 200)), nil, session)",
-   "new": "detail: why), nil, session)",
+   "old": "detail: OutsideText.shown(why, max: 200)), nil,",
+   "new": "detail: why), nil,",
    "expect": "killed"
   },
   {

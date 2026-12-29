@@ -31,7 +31,7 @@ final class TerminalTargetTests: XCTestCase {
     /// Everything ProsperTerminal holds: PtyChild and the Foundation-only top of AgentTerminal.swift.
     /// #2697: and the host view (with the screen and the slot) and the look.
     static let terminalFiles = ["AgentTerminalAttach.swift", "AgentTerminalCore.swift", "AgentTerminalHostView.swift",
-                                "PtyChild.swift", "RemoteImage.swift",   // #3173
+                                "PtyChild.swift", "RemoteFiles.swift", "RemoteImage.swift",   // #3173
                                 "TerminalKeep.swift", "TerminalLook.swift", "TerminalView.swift"]
     /// The types split out of AgentWindow/AgentTerminal.swift (and PtyChild), declared in ProsperTerminal only. #2697: the
     /// view's protocols and its link token are new; AgentTerminalFileLink.Token names the token.
@@ -39,7 +39,7 @@ final class TerminalTargetTests: XCTestCase {
                              "AgentTerminalHostOverlay", "AgentTerminalHostOwner", "AgentTerminalHostSlot",
                              "AgentTerminalHostView", "AgentTerminalIO", "AgentTerminalInbox", "AgentTerminalLinkToken",
                              "AgentTerminalRowDrop", "AgentTerminalScreen", "AgentTerminalScreenEvents", "AgentTerminalSpawn",
-                             "AgentTerminalWriter", "PtyChild", "RemoteImage", "RemoteImageSender",   // #3173
+                             "AgentTerminalWriter", "PtyChild", "RemoteFiles", "RemoteImage", "RemoteImageSender",   // #3173
                              "TerminalKeep", "TerminalLanguage", "TerminalLook",
                              "TerminalLookProvider", "TerminalView"]
 

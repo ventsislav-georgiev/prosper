@@ -67,6 +67,12 @@ tag from the now-released section and put it on the new top draft.
 - Remote Terminal also answers on port 8772 of your Tailscale address, encrypted with a key that belongs to this Mac
   only, so that a later version of the iPhone app can tell it is talking to the right Mac. Port 8771 works as before.
   (#3274)
+- A localhost link in a session of another Mac now opens that Mac's page at the same port, and a line shows the full
+  address. Before, it opened whatever this Mac had at that port. (#3280)
+- Dropping or pasting files or a folder into a session of another Mac no longer types a path of this Mac there; a line
+  says files cannot go there yet. One image is still sent as before. (#3280)
+- A notice about a session of another Mac opens only that session, or says it is no longer listed, and extension
+  reference cards now learn which Mac a session is on instead of getting its folder as if it were here. (#3280)
 
 ## v2.214.0
 

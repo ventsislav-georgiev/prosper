@@ -790,6 +790,11 @@ final class XrayPanels: ObservableObject {
         m.dismiss = { Self.window(pane)?.cards.close() }
         m.fromDch = { Self.chaptersRead(pane, target) }
         m.openURL = { Self.model(pane)?.openURL($0) }
+        m.otherMac = { Self.otherMac(pane, target) }   // #3280
+        m.say = { line in   // the pane has no terminal of its own while the split gate is off
+            guard let w = Self.model(pane) else { return }
+            (pane == w.layout.focused ? w.terminal : w.runtimes[pane]?.terminal)?.say(line)
+        }
         m.cwd = { Self.cwd(pane, target) }
         m.liveNames = { Self.liveNames(pane, target) }   // #2024
         m.refResults = { XrayRefResults.on() ? Self.window(pane).map { XrayRefResults.of($0) } : nil }   // #1567
@@ -835,7 +840,17 @@ final class XrayPanels: ObservableObject {
         guard let m = model(pane) else { return nil }
         if let r = m.selectedRow, XrayTarget.of(r) == target,
            let c = [r.session?.cwd, r.remote?.cwd ?? nil, r.record?.cwd].compactMap({ $0 }).first(where: { !$0.isEmpty }) { return c }
-        return m.focusedRuntime?.transcript.cwd
+        // #3280: another Mac's session: the transcript in focus is this Mac's.
+        return target.dir == nil ? nil : m.focusedRuntime?.transcript.cwd
+    }
+
+    /// #3280: the host of a session of another Mac as dch gave it, from the rows; for one no row lists any more, from
+    /// the target's own "host:name" while that can be read in one way only. nil: this Mac's session, or not known.
+    static func otherMac(_ pane: UUID?, _ target: XrayTarget) -> String? {
+        guard target.dir == nil else { return nil }
+        if let r = pane.flatMap(model)?.remoteSessions.first(where: { "\($0.host):\($0.name)" == target.name }) { return r.host }
+        let parts = target.name.split(separator: ":", omittingEmptySubsequences: false)
+        return parts.count == 2 ? parts.first.map(String.init) : nil
     }
 
     /// One dch run: (path, argv, env) -> (exit status, stdout); -1 when it never ran or timed out.
@@ -1230,6 +1245,14 @@ final class XrayPanelModel: ObservableObject {
     var pushRef: ((AnyView, CGSize, @escaping @MainActor () -> Void) -> Void)?
     var dismiss: () -> Void = {}
     var openURL: (URL) -> Void = { _ in }
+    /// #3280: the session's host when it is another Mac's (XrayPanels.otherMac), and the line of its pane's terminal.
+    lazy var otherMac: () -> String? = { [target] in XrayPanels.otherMac(nil, target) }
+    var say: (String) -> Void = { _ in }
+    /// #3280: a link from the session's own text: localhost there is that Mac's (RemoteWebLink).
+    func openSessionLink(_ url: URL) {
+        guard target.dir == nil else { return openURL(url) }
+        RemoteWebLink.open(url, on: otherMac(), openURL: openURL, say: say)
+    }
     /// #2052: the Shells tab's Stop (the window model's stopShell): nil once stopped, else the reason.
     var stopShell: @MainActor (AgentSessionKey, String) async -> String? = { _, _ in "not available here" }
     /// #2053: the Agents tab's switch (the window model's viewAgent): a subagent id, or nil for main.
@@ -2409,7 +2432,10 @@ final class XrayPanelModel: ObservableObject {
     /// #1472: a link in the chapter card (XrayRefLink.open's rule): a ref of this panel's read opens
     /// its ref card; http, https and mailto: go to the system; anything else is dropped.
     func openLink(_ url: URL) -> XrayRefLink.Outcome {
-        XrayRefLink.open(url, refs: refs) { [weak self] in self?.openRef($0, fromCard: true) }   // #1944: over the chapter card
+        let outcome = XrayRefLink.open(url, refs: refs) { [weak self] in self?.openRef($0, fromCard: true) }   // #1944: over the chapter card
+        guard outcome == .system, target.dir == nil else { return outcome }
+        openSessionLink(url)   // #3280
+        return .handled
     }
 
     /// #1472: dch's `anchor` -> `i` for each chapter, by XrayChapters.parse's rules (schema 1, the newest maxRows, `i`
@@ -4176,7 +4202,7 @@ struct XrayShellRef: Equatable, Sendable {
 struct XrayBottomOpener: Equatable {
     weak var panel: XrayPanelModel?
     nonisolated static func == (a: Self, b: Self) -> Bool { a.panel === b.panel }
-    @MainActor func callAsFunction(_ u: URL) { panel?.openURL(u) }
+    @MainActor func callAsFunction(_ u: URL) { panel?.openSessionLink(u) }
     /// #2052: a Shells row's Stop, through the panel read at the click.
     @MainActor func stop(_ key: AgentSessionKey, _ id: String) async -> String? {
         guard let panel else { return "the drawer closed" }

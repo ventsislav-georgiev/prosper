@@ -190,14 +190,40 @@ enum ControlSessions {
     /// the keys into its terminal). None of sessions.focus's guards (formOpen, keysInPane, keepingKeys): those keep an
     /// agent off the person's keys, and this is the person. No live session by that name or title, two of them, or the
     /// island off: nothing is shown and nothing changes.
-    /// "<host>:<name>" (recordID's form for another Mac's) is that Mac's session, its sidebar row clicked when the
-    /// sidebar lists it; a local session resumed under a title two sessions share goes by the name it revived as.
-    static func open(name: String) {
-        guard let st = try? store() else { return }
-        if let s = try? session(name, in: st) { showForPerson()?.click(.live(s.key)); return }
-        guard let r = model()?.remoteSessions.first(where: { "\($0.host):\($0.name)" == name }) else { return }
-        showForPerson()?.click(.remote(host: r.host, name: r.name))
+    /// A local session resumed under a title two sessions share goes by the name it revived as.
+    /// #3280: another Mac's session is that Mac's only: its sidebar row clicked, or a line when no row lists it; never a
+    /// local one of that name or title, and a local one's notice never opens another Mac's. Where the change did not say
+    /// the Mac, "<host>:<name>" is another Mac's only when no local session has exactly that name.
+    static func open(_ s: ControlNoticeSession) {
+        switch s.mac {
+        case .this: openHere(s.name)
+        case .other(let host): openThere(host, s.name)
+        case .unsaid:
+            guard let st = try? store() else { return }
+            if st.sessions.contains(where: { $0.name == s.name }) { return openHere(s.name) }
+            if let r = model()?.remoteSessions.first(where: { "\($0.host):\($0.name)" == s.name }) { return openThere(r.host, r.name) }
+            if s.name.contains(":") { sayNotListed(s.name) } else { openHere(s.name) }
+        }
     }
+
+    private static func openHere(_ name: String) {
+        guard let st = try? store(), let s = try? session(name, in: st) else { return }
+        showForPerson()?.click(.live(s.key))
+    }
+
+    private static func openThere(_ host: String, _ name: String) {
+        func listed(_ m: AgentWindowModel?) -> Bool { m?.remoteSessions.contains { $0.host == host && $0.name == name } == true }
+        guard listed(model()) else { return sayNotListed("\(name) on \(host)") }
+        guard let m = showForPerson() else { return }
+        guard listed(m) else { return sayNotListed("\(name) on \(host)") }   // it went while the window came up
+        m.click(.remote(host: host, name: name))
+    }
+
+    private static func sayNotListed(_ what: String) {
+        say("\(OutsideText.shown(what, max: 80)) is not listed any more. Nothing was opened.")
+    }
+    /// #3280: one plain line, a notice of its own (none under XCTest: ControlChanges.present); rows record it.
+    static var say: @MainActor (String) -> Void = { ControlChanges.shared.present(ControlNoticeContent(symbol: "terminal", title: $0), nil, nil) }
 
     // MARK: - sessions.new
 
@@ -310,7 +336,7 @@ enum ControlSessions {
             return ControlChange(summary: name, result: .string(name), verb: "started", object: name, undo: undo(name, m), target: name, body: prompt)
         }
         return ControlChange(summary: "\(name) on \(host) (no undo on another Mac)", result: .string(name), verb: "started",
-                             object: "\(name) on \(host)", note: "No Undo on another Mac", target: "\(name) on \(host)", body: prompt, session: "\(host):\(name)")
+                             object: "\(name) on \(host)", note: "No Undo on another Mac", target: "\(name) on \(host)", body: prompt, session: name, host: host)
     }
 
     /// The images are written: their paths into the prompt, then Start.
@@ -513,7 +539,7 @@ enum ControlSessions {
         }
         return ControlChange(summary: "\(r.title) (a resume has no undo)", result: .string(name), verb: "resumed", object: r.title, note: "A resume has no Undo", target: r.title, body: message,
                              // The name it revived as (its title can be another session's too)
-                             session: remote ? "\(r.key.dir.dropFirst()):\(name)" : name)
+                             session: name, host: remote ? String(r.key.dir.dropFirst()) : "")
     }
 }
 

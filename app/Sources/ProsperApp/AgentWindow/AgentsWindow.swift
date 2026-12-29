@@ -1012,7 +1012,7 @@ final class AgentsNSWindow: NSWindow {
         }
         p.presentCard = { [weak self, weak model, weak p] t in
             guard let self, let anchor = XrayCardAnchor.view(for: pane, in: self) ?? self.contentView else { return }
-            let card = XrayTaskCard(task: t, now: p?.now() ?? Date(), open: { model?.openURL($0) })
+            let card = XrayTaskCard(task: t, now: p?.now() ?? Date(), open: { p?.openSessionLink($0) })
             self.cards.present(AnyView(card), size: XrayTaskCard.size, anchor: anchor) {}
         }
         panels.open[pane] = p

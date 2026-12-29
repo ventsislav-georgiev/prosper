@@ -26,7 +26,7 @@ final class ProsperControlTargetTests: XCTestCase {
                                   "func register", "func registerDescribe"],   // #2740: describe, for a host's registry
         // #2728: the change helper, so a host builds its state-changing commands as Prosper does
         "ControlChange.swift": ["struct ControlChange", "var summary", "var result", "var verb", "var object", "var note",
-                                "var undo", "var target", "var body", "var session", "init",
+                                "var undo", "var target", "var body", "var session", "var host", "init",   // #3280: host
                                 "var undoRefused", "func runUndo", "func change"],
         "ControlServer.swift": ["class ControlServer", "init", "func start", "func stop"],
     ]

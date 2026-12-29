@@ -2393,6 +2393,10 @@ final class AgentWindowModel: ObservableObject {
             interaction.run(command, session: liveSession(key), tell: tell)
         }
         terminal.transcriptPath = { [weak self] key in self?.liveSession(key)?.transcriptPath }   // #2393
+        terminal.macName = { [weak self] host in   // #3280: as `build` names the rows' Macs
+            guard let self else { return AgentSidebar.shortHost(host) }
+            return AgentSidebar.hostNames(Set(remoteSessions.map(\.host)).union(remoteHistory.map(\.host)))[host] ?? AgentSidebar.shortHost(host)
+        }
     }
 
     /// #1953: a pane's session by key, live rows only (focusedLive's rule: listed in the store now, the window open).

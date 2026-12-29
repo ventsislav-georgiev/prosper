@@ -58,11 +58,14 @@ package final class AgentGhosttyScreen: AgentTerminalScreen {
     func searchSelected(_ n: Int?)
     /// #3173: an image pasted or dropped into a session of another Mac (`remoteHost`).
     func sendImage(_ image: RemoteImage.Source)
+    /// #3280: any other file dropped or pasted there: nothing is typed, the owner says why.
+    func refuseFiles(dropped: Bool)
     /// Escape: true when an image was on its way there and is stopped.
     func stopImage() -> Bool
 }
 extension AgentTerminalHostOwner {
     package func sendImage(_ image: RemoteImage.Source) {}
+    package func refuseFiles(dropped: Bool) {}
     package func stopImage() -> Bool { false }
 }
 
@@ -579,6 +582,11 @@ package final class AgentTerminalHostView: AppTerminalView, TerminalSurfaceLifec
             hostOwner?.sendImage(image)
             return true
         }
+        // #3280: before libghostty, which types the path of any other file.
+        if hostOwner?.remoteHost != nil, RemoteFiles.isIn(sender.draggingPasteboard) {
+            hostOwner?.refuseFiles(dropped: true)
+            return false
+        }
         pastedDrop?(sender)
         return super.performDragOperation(sender)
     }
@@ -602,6 +610,8 @@ package final class AgentTerminalHostView: AppTerminalView, TerminalSurfaceLifec
         let pb = pasteboard()
         if hostOwner?.remoteHost != nil, let image = RemoteImage.source(pb) {
             hostOwner?.sendImage(image)
+        } else if hostOwner?.remoteHost != nil, RemoteFiles.isIn(pb) {   // #3280
+            hostOwner?.refuseFiles(dropped: false)
         } else if let text = pb.string(forType: .string) {
             let clean = Self.pasteText(text)
             if !clean.isEmpty { surface?.paste(text: clean) }

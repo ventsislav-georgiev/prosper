@@ -26,10 +26,13 @@ public struct ControlChange {
     /// The session a click on the notice opens, when `target` is not a name ControlSessions.open
     /// resolves ("<name> on <host>" for another Mac's, a resumed record's title). nil: `target`.
     public var session: String?
+    /// #3280: the Mac `session` is on: another Mac's host as dch names it, "" for this Mac. nil: not said. Read only
+    /// with `session`; a `target` is always this Mac's.
+    public var host: String?
 
     public init(summary: String, result: ControlJSON = .bool(true), verb: String = "changed", object: String? = nil,
                 note: String? = nil, undo: (@MainActor () -> Void)? = nil, target: String? = nil, body: String? = nil,
-                session: String? = nil) {
+                session: String? = nil, host: String? = nil) {
         self.summary = summary
         self.result = result
         self.verb = verb
@@ -39,6 +42,7 @@ public struct ControlChange {
         self.target = target
         self.body = body
         self.session = session
+        self.host = host
     }
 }
 

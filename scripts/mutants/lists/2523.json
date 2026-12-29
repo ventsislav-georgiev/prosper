@@ -138,7 +138,7 @@
   {
    "name": "record_drops_object_note",
    "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
-   "old": "session: c.session, object: c.object, note: c.note)",
+   "old": "session: c.session, host: c.host, object: c.object, note: c.note)",
    "new": "session: c.session)",
    "expect": "killed"
   },

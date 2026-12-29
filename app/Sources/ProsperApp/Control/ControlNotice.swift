@@ -18,6 +18,19 @@ struct ControlNoticeContent: Equatable {
     var text: String { ([title, detail] + [body ?? ""]).filter { !$0.isEmpty }.joined(separator: "\n") }
 }
 
+/// #3280: the session a click on a notice opens, and the Mac it is on: a name alone can be a local session's and another
+/// Mac's ("mini:api") at once.
+struct ControlNoticeSession: Equatable {
+    enum Mac: Equatable {
+        case this
+        case other(String)
+        /// The change did not say (ControlChange.host nil).
+        case unsaid
+    }
+    var name: String
+    var mac: Mac = .unsaid
+}
+
 /// #1808: the agent-change log (last `capacity` changes, in memory) and their pending undos.
 /// shortcut: the log does not survive a relaunch, persist it if `ctl log` ever needs history across launches.
 @MainActor
@@ -55,15 +68,16 @@ final class ControlChanges {
 
     /// Seam: shows the notice (text, undo, the session a click on it opens). The real panel, never under XCTest; rows
     /// swap in a recorder.
-    var present: @MainActor (_ content: ControlNoticeContent, _ undo: (@MainActor () -> Void)?, _ session: String?) -> Void = { content, undo, session in
+    var present: @MainActor (_ content: ControlNoticeContent, _ undo: (@MainActor () -> Void)?, _ session: ControlNoticeSession?) -> Void = { content, undo, session in
         guard NSClassFromString("XCTestCase") == nil else { return }
         ControlNotices.shared.show(content, undo: undo, session: session)
     }
 
     /// #2523: a change that failed after its reply (a new session that did not start, a message that did not land):
-    /// its kind symbol, `title`, the reason on the quiet line, no Undo; a click opens `session`.
+    /// its kind symbol, `title`, the reason on the quiet line, no Undo; a click opens `session`, one of this Mac.
     func presentFailure(command: String, title: String, why: String, session: String?) {
-        present(ControlNoticeContent(symbol: Self.symbol(for: command), title: title, detail: OutsideText.shown(why, max: 200)), nil, session)
+        present(ControlNoticeContent(symbol: Self.symbol(for: command), title: title, detail: OutsideText.shown(why, max: 200)), nil,
+                session.map { ControlNoticeSession(name: $0, mac: .this) })
     }
 
     /// #2523: the kind's leading symbol, by the command's first word.
@@ -113,12 +127,12 @@ final class ControlChanges {
     /// port's `record` (ControlCommand.change calls it), so it returns nothing; the entry is `entries.last`.
     func record(command: String, change c: ControlChange, sender: String?) {
         record(command: command, summary: c.summary, verb: c.verb, undo: c.undo, sender: sender, target: c.target, body: c.body,
-               session: c.session, object: c.object, note: c.note)
+               session: c.session, host: c.host, object: c.object, note: c.note)
     }
 
     @discardableResult
     func record(command: String, summary: String, verb: String = "changed", undo: (@MainActor () -> Void)? = nil,
-                sender: String? = nil, target: String? = nil, body: String? = nil, session: String? = nil,
+                sender: String? = nil, target: String? = nil, body: String? = nil, session: String? = nil, host: String? = nil,
                 object: String? = nil, note: String? = nil) -> Entry {
         nextID += 1
         // QA n123: a summary can carry agent text; clean it once here so the notice and `ctl log` never show bidi or control
@@ -137,7 +151,14 @@ final class ControlChanges {
         if undo != nil { click = { [weak self] in _ = self?.undo(id) } }
         // A click on the notice opens the session it is about: the change's own `session`, else the
         // target, else the calling session.
-        let session = session ?? target ?? rawSender
+        // #3280: a target and a caller are this Mac's.
+        let mac: ControlNoticeSession.Mac = switch host {
+        case _ where session == nil: .this
+        case nil: .unsaid
+        case ""?: .this
+        case let h?: .other(h)
+        }
+        let session = (session ?? target ?? rawSender).map { ControlNoticeSession(name: $0, mac: mac) }
         let content = Self.content(command: command, object: object.map { OutsideText.shown($0, max: Self.objectMax) },
                                    summary: summary, verb: OutsideText.shown(verb, max: 64), sender: sender, target: target,
                                    body: body, note: note.map { OutsideText.shown($0, max: Self.noteMax) })
@@ -250,15 +271,15 @@ final class ControlNotice: NSObject {
     var text: String { content.text }
     private(set) var size = NSSize.zero
     /// The session a body click opens; nil: the click only dismisses.
-    private(set) var session: String?
+    private(set) var session: ControlNoticeSession?
     /// The stack's hooks: this notice is done (timer, X, Undo or a click), and a body click with its session.
     var done: ((ControlNotice) -> Void)?
-    var open: ((String) -> Void)?
+    var open: ((ControlNoticeSession) -> Void)?
     /// The pointer on screen (the stack's seam), asked when the notice's time is up.
     var pointer: () -> NSPoint = { NSEvent.mouseLocation }
 
     /// Builds the panel and lays the notice out; the stack places and orders it. `closable` false: no X (the "+N more" row).
-    func set(_ content: ControlNoticeContent, undo: (@MainActor () -> Void)?, session: String?, closable: Bool = true) {
+    func set(_ content: ControlNoticeContent, undo: (@MainActor () -> Void)?, session: ControlNoticeSession?, closable: Bool = true) {
         self.content = content
         self.session = session
         pendingUndo = undo
@@ -515,14 +536,14 @@ final class ControlNotices {
     private(set) var notices: [ControlNotice] = []
     private let more = ControlNotice()
     /// Seam: the person's click opens the session as a click on its sidebar row does (ControlSessions.open: the window
-    /// shown and key, Prosper active); a name it cannot resolve is a no-op. Rows swap in a recorder.
-    var open: @MainActor (String) -> Void = { ControlSessions.open(name: $0) }
+    /// shown and key, Prosper active); a local name it cannot resolve is a no-op. Rows swap in a recorder.
+    var open: @MainActor (ControlNoticeSession) -> Void = { ControlSessions.open($0) }
     /// Seam: orders a panel in or out. Rows swap in a no-op so no panel is ever shown.
     var order: @MainActor (NSPanel, Bool) -> Void = { p, on in on ? p.orderFrontRegardless() : p.orderOut(nil) }
     /// Seam: the pointer on screen, for the hover hold (`ControlNotice.timeUp`). Rows swap in their own point.
     var pointer: @MainActor () -> NSPoint = { NSEvent.mouseLocation }
 
-    func show(_ content: ControlNoticeContent, undo: (@MainActor () -> Void)?, session: String?) {
+    func show(_ content: ControlNoticeContent, undo: (@MainActor () -> Void)?, session: ControlNoticeSession?) {
         let n = ControlNotice()
         n.set(content, undo: undo, session: session)
         n.done = { [weak self] in self?.remove($0) }

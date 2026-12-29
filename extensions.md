@@ -1084,7 +1084,7 @@ A span is underlined only when its rule has a handler **and** the same text appe
 ### The handler
 
 ```lua
-function xref_card(a)           -- a = { text, parts, dir, session }
+function xref_card(a)           -- a = { text, parts, dir, session, host }
   local n = a.parts[1]
   if n ~= "12" then return nil end                 -- nil or {}: no card
   return {
@@ -1099,7 +1099,7 @@ function xref_card(a)           -- a = { text, parts, dir, session }
 end
 ```
 
-**In** (one table): `text` the matched text, `parts` each placeholder's text in template order, `dir` the pane's directory, `session` the session name (`""` when unknown). Never any other line of the screen or the transcript.
+**In** (one table): `text` the matched text, `parts` each placeholder's text in template order, `dir` the pane's directory, `session` the session name (`""` when unknown). For a session on another Mac there is also `host`, the name of that Mac; `session` is then `host:name` and `dir` is `""`, because the folder is not on this Mac. `host` is absent for a session on this Mac. Never any other line of the screen or the transcript.
 
 **Out**: `nil` or an empty table (no card, "Nothing from <label>"); `{ error = "..." }` (the card shows the message, cut to 200 characters); or a card `{ title, subtitle, body, actions }`. Any other value, or a thrown error, fails the card. A card with every field empty is no card. The whole answer may be at most 64 KB.
 

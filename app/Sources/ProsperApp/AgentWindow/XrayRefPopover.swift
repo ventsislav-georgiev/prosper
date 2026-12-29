@@ -228,7 +228,7 @@ struct XrayRefPopover: View {
     /// Open: a url ref re-checked as http/https with a host (OQ-164: a file ref gets Copy only).
     static func openURL(_ e: XrayRefs.Entry) -> URL? { XrayRefContext.openable(e.text, shape: e.shape) }
 
-    func openLink() { if let u = Self.openURL(entry) { panel.openURL(u) } }
+    func openLink() { if let u = Self.openURL(entry) { panel.openSessionLink(u) } }
 
     /// #1944: a card opened from another card goes back to it; the first card closes.
     func escape() { Self.escape(&filter, close: back ?? panel.dismiss) }
@@ -654,7 +654,7 @@ struct XrayExtensionBlock: View {
     static func header(_ e: XrayRefs.Entry) -> [String] { [e.title + " " + e.text, XrayExtensionRefs.notIndexed] }
 
     func run(_ a: XrayExtensionRefs.Action) {
-        if let u = a.url { return panel.openURL(u) }
+        if let u = a.url { return panel.openURL(u) }   // the extension's own address, not the session's text (#3280)
         if let c = a.copy {
             pasteboard.clearContents()
             pasteboard.setString(c, forType: .string)

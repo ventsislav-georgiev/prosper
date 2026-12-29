@@ -1,0 +1,30 @@
+{
+ "entry": 3280,
+ "filter": "RemoteSessionThisMacTests",
+ "mutants": [
+  {"name": "link-opens-here", "file": "app/Sources/ProsperApp/AgentWindow/RemoteWebLink.swift",
+   "old": "guard isLoopback(named) else { return .asItIs }", "new": "guard isLoopback(named), named.isEmpty else { return .asItIs }", "expect": "killed"},
+  {"name": "link-host-is-this-mac", "file": "app/Sources/ProsperApp/AgentWindow/RemoteWebLink.swift",
+   "old": "guard !isLoopback(host) else { return nil }", "new": "", "expect": "killed"},
+  {"name": "link-keeps-the-password", "file": "app/Sources/ProsperApp/AgentWindow/RemoteWebLink.swift",
+   "old": "        parts.password = nil\n        parts.user = nil\n", "new": "", "expect": "killed"},
+  {"name": "xray-link-opens-here", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        RemoteWebLink.open(url, on: otherMac(), openURL: openURL, say: say)\n", "new": "        openURL(url)\n", "expect": "killed"},
+  {"name": "card-without-host", "file": "app/Sources/ProsperApp/AgentWindow/XrayExtensionRefs.swift",
+   "old": "if let host { (o[\"host\"], o[\"dir\"]) = (host, \"\") }", "new": "if host != nil { o[\"dir\"] = \"\" }", "expect": "killed"},
+  {"name": "folder-of-the-local-transcript", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "return target.dir == nil ? nil : m.focusedRuntime?.transcript.cwd", "new": "return m.focusedRuntime?.transcript.cwd", "expect": "killed"},
+  {"name": "gone-takes-the-local-one", "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
+   "old": "guard listed(model()) else { return sayNotListed(\"\\(name) on \\(host)\") }", "new": "guard listed(model()) else { return openHere(name) }", "expect": "killed"},
+  {"name": "notice-forgets-the-mac", "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "        case let h?: .other(h)\n", "new": "        case _?: .this\n", "expect": "killed"}
+ ],
+ "refused": [
+  {"name": "drop-types-the-path", "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "if hostOwner?.remoteHost != nil, RemoteFiles.isIn(sender.draggingPasteboard) {", "new": "if false {", "expect": "killed",
+   "note": "a pasteboard guard: not mutated; covered by RemoteSessionThisMacTests/testAFileInAnyFormIsRefusedAndNothingIsTyped"},
+  {"name": "paste-types-the-name", "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "} else if hostOwner?.remoteHost != nil, RemoteFiles.isIn(pb) {", "new": "} else if false {", "expect": "killed",
+   "note": "a pasteboard guard: not mutated; covered by RemoteSessionThisMacTests/testAFileInAnyFormIsRefusedAndNothingIsTyped"}
+ ]
+}

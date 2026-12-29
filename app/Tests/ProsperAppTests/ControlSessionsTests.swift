@@ -194,10 +194,10 @@ final class ControlSessionsTests: XCTestCase {
         defer { ControlSessions.showForPerson = saved }
         ControlSessions.showForPerson = { person += 1; return m }
         withSeams(model: m, show: m) {
-            ControlSessions.open(name: "nope")
+            ControlSessions.open(ControlNoticeSession(name: "nope"))
             XCTAssertEqual(person, 0, "unknown: nothing shown")
             XCTAssertEqual(m.selection, .live(base.paneKey("api")))
-            ControlSessions.open(name: "web")
+            ControlSessions.open(ControlNoticeSession(name: "web"))
             XCTAssertEqual(person, 1, "the person's show")
             XCTAssertEqual(shows, 0, "never the agent's quiet show")
             XCTAssertEqual(m.selection, .live(base.paneKey("web")))
@@ -210,7 +210,7 @@ final class ControlSessionsTests: XCTestCase {
             f.openNewSession()
             XCTAssertTrue(f.newSession != nil)
             ControlSessions.showForPerson = { f }
-            withSeams(model: f) { ControlSessions.open(name: "web") }
+            withSeams(model: f) { ControlSessions.open(ControlNoticeSession(name: "web")) }
             XCTAssertTrue(f.newSession == nil, "the form closes, as on a row click (sessions.focus refuses instead)")
             XCTAssertEqual(f.selection, .live(base.paneKey("web")))
         }
@@ -232,11 +232,11 @@ final class ControlSessionsTests: XCTestCase {
         defer { ControlSessions.showForPerson = saved }
         ControlSessions.showForPerson = { person += 1; return m }
         withSeams(model: m, show: m) {
-            ControlSessions.open(name: "host-a:nope")
-            ControlSessions.open(name: "host-b:web")
+            ControlSessions.open(ControlNoticeSession(name: "host-a:nope"))
+            ControlSessions.open(ControlNoticeSession(name: "host-b:web"))
             XCTAssertEqual(person, 0, "not a row the sidebar lists: nothing shown")
             XCTAssertEqual(m.selection, .live(base.paneKey("api")))
-            ControlSessions.open(name: "host-a:web")
+            ControlSessions.open(ControlNoticeSession(name: "host-a:web"))
             XCTAssertEqual(person, 1, "the person's show")
             XCTAssertEqual(shows, 0, "never the agent's quiet show")
             XCTAssertEqual(m.selection, .remote(host: "host-a", name: "web"), "its row clicked")

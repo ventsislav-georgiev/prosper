@@ -299,9 +299,11 @@ extension XrayExtensionRefs {
     static func key(_ m: Match) -> String { "xref:\(m.rule.extensionID)/\(m.rule.id):\(m.text)" }
 
     /// The handler's one argument, JSON {text, parts, dir, session}: the match and where it is, never a line of the screen
-    /// or of the transcript.
-    static func arg(_ m: Match, dir: String?, session: String?) -> String {
-        let o: [String: Any] = ["text": m.text, "parts": m.parts, "dir": dir ?? "", "session": session ?? ""]
+    /// or of the transcript. #3280: for a session of another Mac also `host`, `session` as "host:name" and no `dir`: that
+    /// folder is not on this Mac. The kept answers are keyed by the whole argument.
+    static func arg(_ m: Match, dir: String?, session: String?, host: String? = nil) -> String {
+        var o: [String: Any] = ["text": m.text, "parts": m.parts, "dir": dir ?? "", "session": session ?? ""]
+        if let host { (o["host"], o["dir"]) = (host, "") }
         let d = (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data("{}".utf8)
         return String(decoding: d, as: UTF8.self)
     }
@@ -395,8 +397,8 @@ final class XrayExtensionCalls {
     }
 
     /// The answer for `m`: kept, joined, or a new call on the lane.
-    func outcome(_ m: XrayExtensionRefs.Match, dir: String?, session: String?) -> Task<XrayExtensionRefs.Outcome, Never> {
-        let arg = XrayExtensionRefs.arg(m, dir: dir, session: session)
+    func outcome(_ m: XrayExtensionRefs.Match, dir: String?, session: String?, host: String? = nil) -> Task<XrayExtensionRefs.Outcome, Never> {
+        let arg = XrayExtensionRefs.arg(m, dir: dir, session: session, host: host)
         let key = Key(ext: m.rule.extensionID, rule: m.rule.id, arg: arg)
         if let k = kept[key] {
             if now().timeIntervalSince(k.at) < (k.outcome.isFailure ? Self.keepFailed : Self.keep) {
@@ -484,10 +486,10 @@ final class XrayExtensionCard: ObservableObject {
     @Published private(set) var outcome: XrayExtensionRefs.Outcome?
     private(set) var task: Task<Void, Never>?
 
-    init(_ m: XrayExtensionRefs.Match, calls: XrayExtensionCalls?, dir: String?, session: String?) {
+    init(_ m: XrayExtensionRefs.Match, calls: XrayExtensionCalls?, dir: String?, session: String?, host: String? = nil) {
         match = m
         guard let calls else { outcome = .unavailable; return }
-        let asked = calls.outcome(m, dir: dir, session: session)
+        let asked = calls.outcome(m, dir: dir, session: session, host: host)
         task = Task { @MainActor [weak self] in
             let o = await asked.value
             self?.outcome = o
@@ -511,7 +513,9 @@ extension XrayPanelModel {
     func extRef(_ e: XrayRefs.Entry, _ m: XrayExtensionRefs.Match, calls: XrayExtensionCalls?,
                 closed: @escaping @MainActor () -> Void = {}) {
         (refContext, refNote) = (nil, nil)
-        let card = XrayExtensionCard(m, calls: calls, dir: cwd(), session: target.name)
+        // #3280: never an empty host for another Mac's session: a handler would read that as this Mac.
+        let host = target.dir == nil ? otherMac() ?? target.name : nil
+        let card = XrayExtensionCard(m, calls: calls, dir: cwd(), session: target.name, host: host)
         presentRef(AnyView(XrayRefPopover(panel: self, entry: e, complete: true, ext: card)), XrayRefPopover.size, closed)
     }
 }
