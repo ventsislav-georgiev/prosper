@@ -24,6 +24,8 @@ SPARKLE = "Contents/Frameworks/Sparkle.framework"
 LLAMA = "Contents/Frameworks/llama.framework"
 HELPER = "Contents/MacOS/ProsperHelper"
 BROKER = "Contents/MacOS/ProsperExtensionBroker"
+MAIN = "Contents/MacOS/ProsperApp"
+GROUP = "keychain-access-groups"
 AUTOUPDATE = SPARKLE + "/Versions/B/Autoupdate"
 UPDATER = SPARKLE + "/Versions/B/Updater.app"
 XPC = SPARKLE + "/Versions/B/XPCServices"
@@ -247,6 +249,38 @@ class NestedEntitlementsTests(unittest.TestCase):
         r = run("/bin/bash", "-c", function + '\nno_debug_words "$1"', "-", self.path("Contents/MacOS/None"))
         self.assertEqual(r.returncode, 1)
         self.assertIn("cannot search", r.stderr)
+
+    def seal_with(self, keys):
+        """The app sealed again with these rights on its own program."""
+        self.resign("", keys, "--options", "runtime")
+
+    def test_the_apps_own_program_has_the_four_and_no_other(self):
+        self.sign()
+        four = {k: True for k in FOUR}
+        for keys in [{}, {JIT: True}, {**four, "com.apple.security.cs.debugger": True},
+                     {**four, "com.apple.security.get-task-allow": True}, {**four, AUDIO: False}]:
+            self.seal_with(keys)
+            self.assertRed(f"error: {MAIN} carries entitlements [")
+        self.seal_with(four)
+        self.assertEqual(self.check().returncode, 0)
+
+    def test_the_keychain_group_goes_with_the_profile(self):
+        self.sign()
+        with_group = {**{k: True for k in FOUR}, GROUP: ["TEAM.eu.illegible.prosper"]}
+        self.seal_with(with_group)
+        self.assertRed(f"error: {MAIN} carries entitlements [", GROUP)
+        with open(self.path("Contents/embedded.provisionprofile"), "w") as f:
+            f.write("made up")
+        self.seal_with(with_group)
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.seal()   # the profile is there, the second seal of bundle.sh failed
+        self.assertRed(f"error: {MAIN} carries entitlements [")
+
+    def test_a_plain_app_with_rights_is_red(self):
+        codesign("--force", "--deep", "--preserve-metadata=identifier", "--sign", "-", self.app)
+        self.seal()
+        self.assertRed(f"error: {MAIN} carries entitlements [", mode="check-plain")
 
     def test_an_unknown_program_is_red(self):
         self.sign()

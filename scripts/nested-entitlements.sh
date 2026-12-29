@@ -3,8 +3,9 @@
 # that fails the bundle when a program differs from it. bundle.sh runs both; the check also runs alone on any folder.
 #
 #   nested-entitlements.sh sign  <app> <codesign flags...>   sign each nested program again with its own row
-#   nested-entitlements.sh check <app>                       compare every nested Mach-O with its row, verify the seal,
-#                                                            refuse a ProsperAppStage with its debug words (a release)
+#   nested-entitlements.sh check <app>                       compare every nested Mach-O with its row and the app's own
+#                                                            program with its rights, verify the seal, refuse a
+#                                                            ProsperAppStage with its debug words (a release)
 #   nested-entitlements.sh check-plain <app>                 the same for a build signed without any entitlements
 #
 # Self-test: python3 -I -B scripts/ci/nested_entitlements_test.py
@@ -48,8 +49,24 @@ TABLE
 }
 rows() { table | grep -v '^#'; }
 
-# The app's own program is not nested: bundle.sh signs it with the app.
+# The app's own program is not nested: bundle.sh signs it with the app. #3051: its rights are checked too, so that a new one
+# is a decision made here. MLX needs JIT; Apple Events, calendars and audio input: the reasons stand in bundle.sh. The
+# keychain group needs the embedded profile: macOS does not start a program that has the group without it.
 MAIN=Contents/MacOS/ProsperApp
+MAIN_RIGHTS="com.apple.security.automation.apple-events $JIT com.apple.security.device.audio-input com.apple.security.personal-information.calendars"
+PROFILE=Contents/embedded.provisionprofile
+
+check_main() {
+  local app="$1" plain="$2" got want=""
+  if [[ "$plain" == 0 ]]; then
+    want="$MAIN_RIGHTS"
+    [[ ! -f "$app/$PROFILE" ]] || want="$want keychain-access-groups=<array>"
+  fi
+  if ! got="$(entitlements_of "$app/$MAIN")"; then
+    echo "error: $MAIN is not signed, or its entitlements cannot be read." >&2; return 1
+  fi
+  [[ "$got" == "$want" ]] || { echo "error: $MAIN carries entitlements [$got], this script says [$want]." >&2; return 1; }
+}
 
 sign_nested() {
   local app="$1" file target ents key plist
@@ -132,6 +149,7 @@ check_nested() {
       bad=1
     fi
   done <<< "$list"
+  check_main "$app" "$plain" || bad=1
   if [[ "$seen" == 0 ]]; then
     echo "error: no nested program found in $app" >&2
     bad=1
@@ -142,7 +160,7 @@ check_nested() {
   fi
   [[ "$bad" == 0 ]] || return 1
   if [[ "$plain" == 0 ]]; then
-    echo "Entitlements: $seen nested programs carry what the table says."
+    echo "Entitlements: $seen nested programs and the app carry what the table says."
   else
     echo "Entitlements: $seen nested programs, all in the table, carry none."
   fi
