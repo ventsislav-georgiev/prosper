@@ -5,10 +5,10 @@ import XCTest
 final class WebBlockTargetTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
-    private static let files = ["WebAddress.swift", "WebAgentEvent.swift", "WebBlock.swift", "WebBlocks.swift", "WebChoosing.swift", "WebCommands.swift", "WebConsole.swift", "WebConsoleScript.swift", "WebFocus.swift", "WebInput.swift", "WebInputGuards.swift",
+    private static let files = ["PasskeyAnswer.swift", "PasskeyAsk.swift", "WebAddress.swift", "WebAgentEvent.swift", "WebBlock.swift", "WebBlocks.swift", "WebChoosing.swift", "WebCommands.swift", "WebConsole.swift", "WebConsoleScript.swift", "WebFocus.swift", "WebInput.swift", "WebInputGuards.swift",
                                 "WebPageCommands.swift", "WebPageScript.swift", "WebPerson.swift", "WebPick.swift", "WebPickerNet.swift", "WebPointing.swift", "WebProxy.swift", "WebProxyAddress.swift", "WebProxyRequest.swift",
                                 "WebReader.swift", "WebReaderScript.swift", "WebRules.swift", "WebScreenshot.swift", "WebSteps.swift", "WebStrictCheck.swift", "WebWaiting.swift"]
-    private static let allowedImports: Set<String> = ["Foundation", "Darwin", "os", "AppKit", "WebKit", "Network", "ProsperEngineKernel", "ProsperControl", "ProsperBlockCore"]
+    private static let allowedImports: Set<String> = ["Foundation", "CryptoKit", "Darwin", "os", "AppKit", "WebKit", "Network", "ProsperEngineKernel", "ProsperControl", "ProsperBlockCore"]
     private static let publicNames: [String: [String]] = [
         "WebBlocks.swift": [
             "enum WebOpenState",

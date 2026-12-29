@@ -1,0 +1,30 @@
+{
+  "entry": 3251,
+  "filter": "PasskeyAskTests|PasskeyAnswerTests",
+  "mutants": [
+    {"name": "m1_the_label_border_is_left_out", "file": "app/Sources/ProsperWebBlock/PasskeyAsk.swift",
+     "old": "host.hasSuffix(\".\" + name),", "new": "host.hasSuffix(name),",
+     "expect": "killed", "filter": "PasskeyAskTests/testThePasskeyHostIsTheHostOrAParentOfIt", "note": "evilgoogle is no child of google"},
+    {"name": "m2_present_is_not_asked", "file": "app/Sources/ProsperWebBlock/PasskeyAnswer.swift",
+     "old": "        guard flags & 0x01 != 0 else { throw .personNotPresent }\n", "new": "",
+     "expect": "killed", "filter": "PasskeyAnswerTests/testEachFlag"},
+    {"name": "m3_verified_is_not_asked", "file": "app/Sources/ProsperWebBlock/PasskeyAnswer.swift",
+     "old": "        guard flags & 0x04 != 0 else { throw .personNotVerified }", "new": "",
+     "expect": "killed", "filter": "PasskeyAnswerTests/testEachFlag"},
+    {"name": "m4_the_challenge_is_not_compared", "file": "app/Sources/ProsperWebBlock/PasskeyAnswer.swift",
+     "old": "PasskeyAsk.bytes(fields[\"challenge\"]) == ask.challenge else", "new": "PasskeyAsk.bytes(fields[\"challenge\"]) != nil else",
+     "expect": "killed", "filter": "PasskeyAnswerTests/testTwoQuestionsWithSwappedAnswers"},
+    {"name": "m5_the_origin_is_compared_by_prefix", "file": "app/Sources/ProsperWebBlock/PasskeyAnswer.swift",
+     "old": "origin == \"https://\" + ask.host else", "new": "origin.hasPrefix(\"https://\" + ask.host) else",
+     "expect": "killed", "filter": "PasskeyAnswerTests/testClientDataIsComparedByItsFields"},
+    {"name": "m6_the_hash_of_the_rpId_is_left_out", "file": "app/Sources/ProsperWebBlock/PasskeyAnswer.swift",
+     "old": "        guard bytes.prefix(32).elementsEqual(SHA256.hash(data: Data(ask.rpId.utf8))) else { throw .rpIdHash }\n", "new": "",
+     "expect": "killed", "filter": "PasskeyAnswerTests/testAuthenticatorData"},
+    {"name": "m7_a_double_key_is_let_through", "file": "app/Sources/ProsperWebBlock/PasskeyAnswer.swift",
+     "old": "        guard members(of: data) == fields.count else { throw .clientDataDoubleKey }\n", "new": "",
+     "expect": "killed", "filter": "PasskeyAnswerTests/testAKeyThatStandsTwiceIsRefused"},
+    {"name": "m8_37_bytes_are_only_the_least", "file": "app/Sources/ProsperWebBlock/PasskeyAnswer.swift",
+     "old": "guard bytes.count == authenticatorDataSize else", "new": "guard bytes.count >= authenticatorDataSize else",
+     "expect": "killed", "filter": "PasskeyAnswerTests/testAuthenticatorData"}
+  ]
+}
