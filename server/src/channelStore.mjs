@@ -13,8 +13,9 @@
 // (requireSession) + gate + client_id read + insert + sign update (4 D1) + 2 KV (rate limit) + 3 KV
 // (wake flag); a pull 2 + 2 D1 (the gate SELECT; the serve SELECT, batched with the one UPDATE only
 // when the cursor moves or last_pull is a minute old); a post 2 + 3 D1 + 2 KV + one alert SELECT and
-// one APNs send per phone (deferred). Feed and pull read through the primary key (email, mac_id,
-// dir, seq); the test file's plan audit fails on a scan.
+// one APNs send per phone (deferred); a signin post 2 + 2 D1 (3 when repeated or refused), no KV,
+// and the same alert. Feed and pull read through the primary key (email, mac_id, dir, seq); the
+// test file's plan audit fails on a scan.
 
 import {
   parseSendRequest,
@@ -34,6 +35,9 @@ import {
   SEND_WINDOW_S,
   POST_LIMIT,
   POST_WINDOW_S,
+  SIGNIN_LIMIT,
+  SIGNIN_WINDOW_S,
+  SIGNIN_TTL_S,
   WAKE_LIMIT,
   WAKE_TTL_S,
 } from "./channelLogic.mjs";
@@ -256,7 +260,45 @@ export async function pull(deps, email, tokenHash, body) {
   return ok(200, { server_now: now, head: gate.head, messages: served.map(envelope) });
 }
 
-/** POST /channel/post (Mac): receipt | reply | prompt | sessions. Alerts the account's phones. */
+/**
+ * #2939, kind signin: one push "A sign-in is asked for" per request id, decided in D1. The id is kept as
+ * the client_id of a row in its own dir 'signin', which no feed, pull or cursor reads, so the unique
+ * index makes a repeat no second row whatever client_id the post carries. The same statement counts the
+ * last hour: past SIGNIN_LIMIT nothing is stored and the Mac gets 409, because its outbox drops a 4xx but
+ * holds every later message back while it retries a 429. Logs name the kind and the result only.
+ */
+async function postSignin(deps, email, v, name) {
+  const { db } = deps;
+  const now = deps.now();
+  const { for: id } = JSON.parse(v.body_json);
+  const row = await db
+    .prepare(
+      `INSERT INTO channel_messages (${COLS})
+       SELECT ?1, ?2, ?3, ${NEXT_SEQ}, ?4, ?5, ?6, '{}', NULL, ?7, ?8
+       WHERE COALESCE((SELECT created_at FROM channel_messages WHERE email = ?1 AND mac_id = ?2 AND dir = ?3
+         ORDER BY seq DESC LIMIT 1 OFFSET ${SIGNIN_LIMIT - 1}), 0) <= ?9
+       ON CONFLICT(email, mac_id, dir, client_id) DO NOTHING RETURNING seq`,
+    )
+    .bind(email, v.mac_id, "signin", messageId(), v.kind, id, now, now + PURGE_S, now - SIGNIN_WINDOW_S)
+    .first();
+  if (!row) {
+    return (await byClientId(db, email, v.mac_id, "signin", id)) ? ok(200, { server_now: now, id }) : fail(409, "signin_limit");
+  }
+  deps.defer(
+    (async () => {
+      try {
+        const text = alertText(v.kind, {});
+        const payload = channelAlertPayload(v.mac_id, name, id, text, v.kind);
+        await channelAlert(deps, email, payload, await collapseId(v.mac_id, id), 10, now + SIGNIN_TTL_S);
+      } catch {
+        console.warn("channel: signin alert failed");
+      }
+    })(),
+  );
+  return ok(201, { server_now: now, id });
+}
+
+/** POST /channel/post (Mac): receipt | reply | prompt | sessions | signin. Alerts the account's phones. */
 export async function postMessage(deps, email, tokenHash, body) {
   const p = parsePostRequest(body);
   if (p.error) return fail(400, p.error);
@@ -265,6 +307,7 @@ export async function postMessage(deps, email, tokenHash, body) {
   const gate = await macGate(db, email, v.mac_id, tokenHash, v.ref);
   const denied = macDecision(gate);
   if (denied) return fail(denied.status, denied.error);
+  if (v.kind === "signin") return postSignin(deps, email, v, cleanMacName(gate.name));
   if (v.ref !== null && !gate.ref_ok) return fail(400, "unknown_for");
   const now = deps.now();
   const stored = await byClientId(db, email, v.mac_id, "up", v.client_id);

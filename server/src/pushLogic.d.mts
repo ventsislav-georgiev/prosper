@@ -50,6 +50,7 @@ export type ApnsPush = {
   priority: 5 | 10;
   payload: unknown;
   collapseId?: string;
+  expiration?: number;
 };
 export type ApnsResult = "ok" | "drop" | "auth" | "error";
 export type FetchFn = (url: string, init: RequestInit) => Promise<Response>;

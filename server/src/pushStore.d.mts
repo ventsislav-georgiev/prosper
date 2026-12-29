@@ -37,6 +37,7 @@ export function channelAlert(
   payload: unknown,
   collapseId: string,
   priority?: 5 | 10,
+  expiration?: number,
 ): Promise<ApnsResult[]>;
 export function signedOutStatements(
   db: D1Database,

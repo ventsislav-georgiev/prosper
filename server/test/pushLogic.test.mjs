@@ -744,6 +744,9 @@ test("sendApns: host per env, topic per push type, headers, body; only via the i
   assert.equal(f.calls[1].init.headers["apns-push-type"], "alert");
   assert.equal(f.calls[1].init.headers["apns-priority"], "10");
   assert.equal(f.calls[1].init.headers["apns-collapse-id"], "c1");
+  assert.equal("apns-expiration" in f.calls[1].init.headers, false, "only a push that asks for one");
+  await sendApns(f.fn, auth, { row, pushType: "alert", priority: 10, payload: {}, expiration: 1798151800 });
+  assert.equal(f.calls[2].init.headers["apns-expiration"], "1798151800");
 });
 
 test("sendApns: classifies APNs answers, network errors are errors", async () => {

@@ -617,10 +617,10 @@ async function restart(deps, steps, now) {
  * never content) to every live `alert` token of the account, as dispatch's alert loop; dead tokens
  * are dropped through deliver. -> the APNs results.
  */
-export async function channelAlert(deps, email, payload, collapse, priority = 10) {
+export async function channelAlert(deps, email, payload, collapse, priority = 10, expiration = undefined) {
   const rows = await tokens(deps.db, deps.now(), `+kind = 'alert'`, email);
   if (!rows.length) return [];
-  return deliver(deps, rows.map((row) => ({ row, pushType: "alert", priority, payload, collapseId: collapse })));
+  return deliver(deps, rows.map((row) => ({ row, pushType: "alert", priority, payload, collapseId: collapse, expiration })));
 }
 
 /** deleteDevice: end every card showing the Mac (#573), then one batch: extra + the purge. */

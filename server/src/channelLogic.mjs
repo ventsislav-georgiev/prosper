@@ -21,17 +21,23 @@ export const SEND_LIMIT = 30; // down messages per mac per 15 min (wake.ts:55-58
 export const SEND_WINDOW_S = 900;
 export const POST_LIMIT = 120; // up posts per mac per minute
 export const POST_WINDOW_S = 60;
+// Sign-in pushes per mac per rolling hour, counted in D1: the Mac's own limit is 6 an hour, so an
+// honest Mac stays below this one even when its posts arrive bunched.
+export const SIGNIN_LIMIT = 8;
+export const SIGNIN_WINDOW_S = 3600;
+export const SIGNIN_TTL_S = 1800; // a request is over after 30 minutes: a phone reached later must not ring
 export const WAKE_LIMIT = 30; // the rl:wake:<id> budget POST /wake/:id spends (wake.ts:55-58)
 export const WAKE_TTL_S = 604800; // wake.ts SET_TTL
 
 export const DOWN_KINDS = ["send", "list_request"];
-export const UP_KINDS = ["receipt", "reply", "prompt", "sessions"];
+export const UP_KINDS = ["receipt", "reply", "prompt", "sessions", "signin"];
 export const RECEIPT_STATUSES = ["delivered", "delivered_unconfirmed", "not_delivered", "no_such_session"];
 export const VIAS = ["say", "wait", "set_default"];
 
 export const MAC_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 export const CLIENT_ID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 export const MESSAGE_ID_RE = /^m_[0-9a-f]{32}$/;
+export const SIGNIN_ID_RE = /^si-[a-z0-9]{26}$/; // the Mac's sign-in request: 128 random bits in base32
 const WAKE_ID_SHAPE = /^[\w.\-:]{1,80}$/; // wakeId.mjs WAKE_ID_RE
 
 const isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -115,6 +121,11 @@ export function checkUpBody(kind, body) {
     if (body.default !== undefined && !isStr(body.default, MAX_SESSION_NAME)) return bad;
     return { ref: null };
   }
+  if (kind === "signin") {
+    // {for, origin_ts} and no other key: what is asked for, and by whom, never reaches the server (#2939).
+    if (typeof body.for !== "string" || !SIGNIN_ID_RE.test(body.for) || !isInt(body.origin_ts)) return bad;
+    return Object.keys(body).length === 2 ? { ref: null } : bad;
+  }
   return bad;
 }
 
@@ -124,6 +135,7 @@ function parseMessage(b, kinds, check) {
   const kind = b.kind ?? (kinds === DOWN_KINDS ? "send" : undefined);
   if (!kinds.includes(kind)) return { error: "invalid_body" };
   if (!MAC_ID_RE.test(b.mac_id ?? "") || !CLIENT_ID_RE.test(b.client_id ?? "")) return { error: "invalid_body" };
+  if (kind === "signin" && Object.keys(b).length !== 4) return { error: "invalid_body" }; // no extra key out here either
   const body = bodyObject(b.body_json);
   if (!body) return { error: "invalid_body" };
   const c = check(kind, body);
@@ -226,14 +238,18 @@ export function alertText(kind, body) {
     if (body.status === "delivered" || body.status === "delivered_unconfirmed") return { body: "Message delivered", sound: false };
     return { body: "Message not delivered", sound: true };
   }
+  if (kind === "signin") return { body: "A sign-in is asked for", sound: true };
   return null;
 }
 
-/** The APNs payload (design 4.4): title the Mac's name, a generic body, never content. */
-export function channelAlertPayload(macId, macName, id, text) {
+/**
+ * The APNs payload (design 4.4): title the Mac's name, a generic body, never content. kind "signin"
+ * carries the sign-in request's id. Never a `session` key: an old phone app would open that session.
+ */
+export function channelAlertPayload(macId, macName, id, text, kind = "channel") {
   const aps = { alert: { title: macName, body: text.body }, "thread-id": macId };
   if (text.sound) aps.sound = "default";
-  return { aps, mac_id: macId, kind: "channel", id };
+  return { aps, mac_id: macId, kind, id };
 }
 
 /** A stored row -> the wire envelope (4.1 without origin_sig and expires_at). */

@@ -6,7 +6,7 @@ import { stripTypeScriptTypes } from "node:module";
 import { DatabaseSync } from "node:sqlite";
 import { sendApns } from "../src/pushLogic.mjs";
 import { acctTag } from "../src/wakeId.mjs";
-import { relayCanonical, SEND_LIMIT, POST_LIMIT, PURGE_S } from "../src/channelLogic.mjs";
+import { relayCanonical, SEND_LIMIT, POST_LIMIT, PURGE_S, SIGNIN_LIMIT, SIGNIN_WINDOW_S } from "../src/channelLogic.mjs";
 import { sendMessage, postMessage, pull, feed, listMacs, enroll, channelPurgeStatements } from "../src/channelStore.mjs";
 import { putToken, runCron, purgeAccount, purgeMac, logout, macTokenStatement } from "../src/pushStore.mjs";
 
@@ -599,6 +599,155 @@ test("round 2: logout clears the token-set row and answers the Mac's pending sen
   assert.equal(t.calls.length, 1);
   await purgeAccount(t.deps, ALICE);
   assert.equal(t.rows(`SELECT * FROM channel_mac_tokens WHERE email = ?`, ALICE).length, 0, "account deletion purges by email");
+});
+
+// ---- kind signin (#2939) --------------------------------------------------------------------
+
+const signinId = () => "si-" + String(++n).padStart(26, "a");
+const askSignin = (t, id = signinId(), extra = {}, who = "mac") => postMessage(t.deps, ALICE, H[who], upReq("signin", { for: id }, extra));
+const signinRows = (t) => t.rows(`SELECT * FROM channel_messages WHERE kind = 'signin'`);
+
+test("signin: 201, and the push is the Mac's name, a fixed text with sound, the Mac's id and the request's id", async () => {
+  const t = await setup();
+  const id = signinId();
+  assert.deepEqual(await askSignin(t, id), { status: 201, body: { server_now: T0, id } });
+  await t.settle();
+  assert.equal(t.calls.length, 1);
+  // The whole object: a `session` key would make an old phone app open that session.
+  assert.deepEqual(t.calls[0].body, {
+    aps: { alert: { title: "Studio", body: "A sign-in is asked for" }, "thread-id": MAC, sound: "default" },
+    mac_id: MAC,
+    kind: "signin",
+    id,
+  });
+  assert.equal(t.calls[0].headers["apns-push-type"], "alert");
+  assert.equal(t.calls[0].headers["apns-priority"], "10");
+  assert.equal(t.calls[0].headers["apns-expiration"], String(T0 + 1800), "over with the request");
+});
+
+test("signin: no other channel push has an expiry", async () => {
+  const t = await setup();
+  const s = (await say(t)).body.message;
+  await postMessage(t.deps, ALICE, H.mac, receipt(s.id));
+  await postMessage(t.deps, ALICE, H.mac, upReq("reply", { session: { name: "api" }, text: "x", unprompted: true }));
+  await t.settle();
+  assert.equal(t.calls.length, 2);
+  for (const c of t.calls) assert.equal("apns-expiration" in c.headers, false);
+});
+
+test("signin: an extra key or a wrong id is 400, with nothing stored and nothing pushed", async () => {
+  const t = await setup();
+  const id = signinId();
+  const refused = { status: 400, body: { error: "invalid_body" } };
+  for (const body of [{ for: id, url: "https://sso.example.com" }, { for: id, session: { name: "api" } }, {}, { for: "si-1" }, { for: id + "a" }]) {
+    assert.deepEqual(await postMessage(t.deps, ALICE, H.mac, upReq("signin", body)), refused);
+  }
+  assert.deepEqual(await askSignin(t, id, { target: "work" }), refused);
+  await t.settle();
+  assert.equal(signinRows(t).length + t.calls.length, 0);
+});
+
+test("signin: the Mac checks of the other kinds: not enrolled is 409, a foreign signer or Mac is 403", async () => {
+  const t = await setup();
+  const forbidden = { status: 403, body: { error: "forbidden" } };
+  assert.deepEqual(await askSignin(t, signinId(), {}, "mac2"), forbidden, "another Mac's Bearer");
+  assert.deepEqual(await askSignin(t, signinId(), {}, "phone"), forbidden, "a phone's Bearer");
+  assert.deepEqual(await askSignin(t, signinId(), { mac_id: BOB_MAC }), forbidden, "another account's Mac");
+  await enroll(t.deps, ALICE, H.mac, { mac_id: MAC, enabled: false });
+  assert.deepEqual(await askSignin(t), { status: 409, body: { error: "mac_not_enrolled" } });
+  await t.settle();
+  assert.equal(signinRows(t).length + t.calls.length, 0);
+});
+
+test("signin: one push per id: repeated with the same or another client_id, at once, and a day later", async () => {
+  const t = await setup();
+  const id = signinId();
+  const req = upReq("signin", { for: id });
+  const all = await Promise.all([req, req, { ...req, client_id: uuid() }].map((r) => postMessage(t.deps, ALICE, H.mac, r)));
+  assert.deepEqual(all.map((r) => r.status).sort(), [200, 200, 201]);
+  t.clock.now += 86400;
+  assert.deepEqual(await postMessage(t.deps, ALICE, H.mac, req), { status: 200, body: { server_now: t.clock.now, id } });
+  assert.equal((await askSignin(t, id)).status, 200, "another client_id");
+  await t.settle();
+  assert.equal(t.calls.length, 1);
+  assert.equal(signinRows(t).length, 1);
+  assert.equal((await askSignin(t, id, { mac_id: MAC2 }, "mac2")).status, 201, "an id is its Mac's own");
+  assert.equal((await postMessage(t.deps, ALICE, H.mac, { ...req, body_json: JSON.stringify({ origin_ts: T0, for: signinId() }) })).status, 201, "the id decides, not the client_id");
+});
+
+test("signin: past the limit of an hour the Mac gets 409 signin_limit and no push; the budget of other posts is untouched", async () => {
+  const t = await setup();
+  const first = signinId();
+  assert.equal((await askSignin(t, first)).status, 201);
+  t.clock.now += 60;
+  for (let i = 1; i < SIGNIN_LIMIT; i++) assert.equal((await askSignin(t)).status, 201);
+  const late = signinId();
+  const limited = { status: 409, body: { error: "signin_limit" } };
+  assert.deepEqual(await askSignin(t, late), limited);
+  assert.equal((await askSignin(t, first)).status, 200, "a repeat is still told it was asked");
+  assert.equal((await askSignin(t, signinId(), { mac_id: MAC2 }, "mac2")).status, 201, "per mac");
+  await t.settle();
+  assert.equal(t.calls.length, SIGNIN_LIMIT + 1);
+  assert.equal([...t.kv.m.keys()].some((k) => k.startsWith("rl:chpost:")), false, "no post counter was touched");
+  assert.equal((await postMessage(t.deps, ALICE, H.mac, upReq("sessions", { sessions: [] }))).status, 201, "other kinds go on");
+  t.clock.now = T0 + SIGNIN_WINDOW_S - 1;
+  assert.deepEqual(await askSignin(t, late), limited);
+  t.clock.now++; // the first is an hour old: one place, and the refused id was never spent
+  assert.equal((await askSignin(t, late)).status, 201);
+  assert.deepEqual(await askSignin(t), limited);
+});
+
+test("signin: a full posts counter does not hold a sign-in back", async () => {
+  const t = await setup();
+  t.kv.m.set(`rl:chpost:${await acctTag(ALICE)}:${MAC}`, { v: String(POST_LIMIT) });
+  assert.equal((await postMessage(t.deps, ALICE, H.mac, upReq("sessions", { sessions: [] }))).status, 429);
+  assert.equal((await askSignin(t)).status, 201);
+});
+
+test("signin: a phone with no token gets no push, and the post is still 201", async () => {
+  const t = await setup();
+  t.raw.exec(`DELETE FROM push_tokens`);
+  assert.equal((await askSignin(t)).status, 201);
+  await t.settle();
+  assert.equal(t.calls.length, 0);
+});
+
+test("signin: in no feed and no pull; seqs and cursors of the other kinds run on as if it were not there", async () => {
+  const t = await setup();
+  const s = (await say(t)).body.message;
+  const a = await postMessage(t.deps, ALICE, H.mac, receipt(s.id));
+  await askSignin(t);
+  await askSignin(t);
+  const b = await postMessage(t.deps, ALICE, H.mac, upReq("sessions", { sessions: [] }));
+  assert.deepEqual([a.body.message.seq, b.body.message.seq], [1, 2]);
+  const f = await feed(t.deps, ALICE, { mac_id: MAC });
+  assert.deepEqual(f.body.messages.map((m) => [m.dir, m.kind, m.seq]), [["down", "send", 1], ["up", "receipt", 1], ["up", "sessions", 2]]);
+  const p = await pullAs(t, 0);
+  assert.deepEqual([p.body.head, p.body.messages.map((m) => m.kind)], [1, ["send"]]);
+});
+
+test("signin: the row keeps the id only, goes with the 7-day purge, and leaves the seq floors alone", async () => {
+  const t = await setup();
+  const id = signinId();
+  await askSignin(t, id);
+  const [row] = signinRows(t);
+  assert.deepEqual([row.dir, row.client_id, row.body_json, row.purge_at], ["signin", id, "{}", T0 + PURGE_S]);
+  await t.deps.db.batch(channelPurgeStatements(t.deps.db, T0 + PURGE_S));
+  assert.equal(signinRows(t).length, 0);
+  assert.deepEqual(t.rows(`SELECT down_seq, up_seq FROM channel_macs WHERE mac_id = ?`, MAC), [{ down_seq: 0, up_seq: 0 }]);
+});
+
+test("signin: a push that fails is logged by kind and result only, and the post stays 201", async (c) => {
+  const lines = [];
+  for (const m of ["log", "info", "warn", "error"]) c.mock.method(console, m, (...a) => lines.push(a.join(" ")));
+  const t = await setup({
+    send: async (p) => {
+      throw new Error(`apns down for ${JSON.stringify(p.payload)}`);
+    },
+  });
+  assert.equal((await askSignin(t)).status, 201);
+  await t.settle();
+  assert.deepEqual(lines, ["channel: signin alert failed"]);
 });
 
 // ---- the plan audit (section 14: no scans) -------------------------------------------------

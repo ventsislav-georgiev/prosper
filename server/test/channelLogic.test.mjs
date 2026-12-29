@@ -70,6 +70,24 @@ test("logic: up bodies: receipt and prompt name `for`, a reply may name `to`, no
   assert.equal(parsePostRequest({ ...post("reply", { ...r, text: "x" }), kind: undefined }).error, "invalid_body", "no default kind");
 });
 
+test("logic: a signin body is {for, origin_ts} and nothing else, inside body_json and beside it", () => {
+  const SID = "si-" + "a2".repeat(13);
+  assert.deepEqual(parsePostRequest(post("signin", { for: SID })).value, { mac_id: MAC, kind: "signin", client_id: CID, body_json: JSON.stringify({ origin_ts: 1, for: SID }), ref: null });
+  const bad = (r, why) => assert.deepEqual(parsePostRequest(r), { error: "invalid_body" }, why);
+  for (const key of ["address", "url", "code", "target", "tool", "session", "sessions", "title", "text", "host", "id", "to", "x", "", "__proto__"]) {
+    // Written as text: a literal __proto__ key would set the prototype, JSON.parse makes it a real key.
+    for (const v of ['"a"', "null", "1"]) {
+      bad(post("signin", {}, { body_json: `{"for":"${SID}","origin_ts":1,${JSON.stringify(key)}:${v}}` }), `body key ${key}`);
+    }
+    if (key !== "__proto__") bad(post("signin", { for: SID }, { [key]: "a" }), `outer key ${key}`);
+  }
+  bad(post("signin", {}), "no id");
+  const wrong = [null, 1, "", "si-", SID.slice(0, -1), SID + "a", SID + "\n", " " + SID, SID.toUpperCase(), "si-" + "a".repeat(5000), "a".repeat(29), "si-" + "a.".repeat(13), "si-" + "é".repeat(26), MID, [SID], { id: SID }];
+  for (const id of wrong) bad(post("signin", { for: id }), `id ${String(id).slice(0, 40)}`);
+  for (const ts of [undefined, null, "1", 1.5, 1e300]) bad(post("signin", { for: SID, origin_ts: ts }), `origin_ts ${ts}`);
+  assert.equal(parseSendRequest(post("signin", { for: SID })).error, "invalid_body", "a phone cannot send one");
+});
+
 test("logic: enroll, pull and feed query rules", () => {
   assert.deepEqual(parseEnroll({ mac_id: MAC, enabled: true }).value, { mac_id: MAC, enabled: true, wake_id: null });
   assert.equal(parseEnroll({ mac_id: MAC, enabled: "1" }).error, "invalid_body");

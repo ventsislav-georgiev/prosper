@@ -1,7 +1,7 @@
 // Types for the pure channel rules (kept .mjs so `node --test` runs it raw).
 export type Dir = "down" | "up";
 export type DownKind = "send" | "list_request";
-export type UpKind = "receipt" | "reply" | "prompt" | "sessions";
+export type UpKind = "receipt" | "reply" | "prompt" | "sessions" | "signin";
 export type MessageRequest = { mac_id: string; kind: DownKind | UpKind; client_id: string; body_json: string; ref: string | null };
 export type Parsed<T> = { value: T; error?: undefined } | { error: string; value?: undefined };
 export type MessageRow = {
@@ -49,6 +49,9 @@ export const SEND_LIMIT: number;
 export const SEND_WINDOW_S: number;
 export const POST_LIMIT: number;
 export const POST_WINDOW_S: number;
+export const SIGNIN_LIMIT: number;
+export const SIGNIN_WINDOW_S: number;
+export const SIGNIN_TTL_S: number;
 export const WAKE_LIMIT: number;
 export const WAKE_TTL_S: number;
 export const DOWN_KINDS: DownKind[];
@@ -58,6 +61,7 @@ export const VIAS: string[];
 export const MAC_ID_RE: RegExp;
 export const CLIENT_ID_RE: RegExp;
 export const MESSAGE_ID_RE: RegExp;
+export const SIGNIN_ID_RE: RegExp;
 
 export function textOk(s: unknown): boolean;
 export function checkDownBody(kind: string, body: Record<string, unknown>): string | null;
@@ -83,5 +87,5 @@ export function relayCanonical(m: {
 export function downDecision(g: unknown): { status: 403 | 409; error: string } | null;
 export function macDecision(g: unknown): { status: 403 | 409; error: string } | null;
 export function alertText(kind: string, body: Record<string, unknown>): AlertText | null;
-export function channelAlertPayload(macId: string, macName: string, id: string, text: AlertText): unknown;
+export function channelAlertPayload(macId: string, macName: string, id: string, text: AlertText, kind?: "channel" | "signin"): unknown;
 export function envelope(r: MessageRow): Envelope;

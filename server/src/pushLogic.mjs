@@ -455,7 +455,8 @@ export const apnsHost = (env) => (env === "sandbox" ? "api.sandbox.push.apple.co
 
 /**
  * Send one push through `fetchFn` (the only way out to APNs; tests inject it).
- * p = {row: {token, env}, pushType: "alert"|"liveactivity", priority, payload, collapseId?}.
+ * p = {row: {token, env}, pushType: "alert"|"liveactivity", priority, payload, collapseId?, expiration?}.
+ * expiration (unix seconds): Apple gives up on a phone it has not reached by then; without one, its default.
  * The fetch is bounded (QA #431 L1): a stalled APNs is "error", so a request path that
  * ends cards before its delete still deletes inside the iOS client's 10 s.
  */
@@ -469,6 +470,7 @@ export async function sendApns(fetchFn, { jwt, topic, timeoutMs = APNS_TIMEOUT_M
     "content-type": "application/json",
   };
   if (p.collapseId) headers["apns-collapse-id"] = p.collapseId;
+  if (p.expiration) headers["apns-expiration"] = String(p.expiration);
   let res;
   try {
     res = await fetchFn(`https://${apnsHost(p.row.env)}/3/device/${p.row.token}`, {
