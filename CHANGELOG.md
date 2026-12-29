@@ -18,7 +18,15 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
-## v2.214.0 *(unreleased)*
+## v2.215.0 *(unreleased)*
+
+- Process Inspector: choose the toolbar's buttons, their order and their labels with View, Customize Toolbar. The View
+  menu also has the window's opacity. (#3170)
+- Process Inspector: a new Tools menu. Why Is It Stuck, Find Window, and Comments and Highlights moved there from View,
+  and it opens Activity Monitor. (#3170)
+- Menu bar network stats: another program's ping can no longer give a wrong latency. (#3182)
+
+## v2.214.0
 
 - Process Inspector: the window of one program has a new page, Threads. It lists each thread with its number, CPU, name,
   state and priority, the busiest first. Sort, move, hide and widen its columns, filter it with words (Command-F), and
@@ -139,11 +147,6 @@ tag from the now-released section and put it on the new top draft.
 - Paste or drop an image into a session that runs on another Mac: it goes onto that Mac's clipboard and into the
   session, as in a local one. Escape stops a large one on its way. Needs dch 1.304.0 on
   this Mac, which comes with this version.
-- Process Inspector: choose the toolbar's buttons, their order and their labels with View, Customize Toolbar. The View
-  menu also has the window's opacity. (#3170)
-- Process Inspector: a new Tools menu. Why Is It Stuck, Find Window, and Comments and Highlights moved there from View,
-  and it opens Activity Monitor. (#3170)
-- Menu bar network stats: another program's ping can no longer give a wrong latency. (#3182)
 
 ## v2.213.0
 
