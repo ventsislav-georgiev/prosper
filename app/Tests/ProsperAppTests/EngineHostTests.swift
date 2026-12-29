@@ -953,6 +953,7 @@ final class EngineHostTests: XCTestCase {
             "../ProsperDCH/DchCommand.swift": "DchServer com.prosper.app",   // #2642: DchCommand left DchConnection.swift; #2690: ProsperDCH
             "Server/DchOwnerCheck.swift": "DchServer com.prosper.app",
             "Server/DchSessionServer.swift": "DchServer com.prosper.app",
+            "Server/MacKey.swift": "DchServer com.prosper.app",   // #3271
             "Server/ProsperLLMServer.swift": "LLMServer com.prosper.app",
             "../ProsperSnippets/SnippetServices.swift": "snippets eu.illegible.prosper",   // #2702: the expander's log, moved with it
             "../ProsperExtensions/TimerScheduler.swift": "ext-timers com.prosper.app",   // #2731: moved from the app
@@ -974,7 +975,7 @@ final class EngineHostTests: XCTestCase {
         expected["../ProsperAppBlock/StageClient.swift"] = ["app-block eu.illegible.prosper"]   // #3061
         expected["../ProsperExtensions/ExtensionRegistry.swift"] = ["extensions com.prosper.app", "async-runtime com.prosper.extensions"]
         XCTAssertEqual(found, expected)
-        XCTAssertEqual(count, 22, "DchOwnerCheck builds three, the registry two")
+        XCTAssertEqual(count, 23, "DchOwnerCheck builds three, the registry two")
     }
 
     // MARK: Guards

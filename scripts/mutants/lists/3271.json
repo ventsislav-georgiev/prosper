@@ -1,0 +1,62 @@
+{
+ "entry": 3271,
+ "filter": "MacKeyStoreTests|MacKeyCertificateTests",
+ "mutants": [
+  {
+   "name": "key_made_when_locked",
+   "file": "app/Sources/ProsperApp/Server/MacKey.swift",
+   "old": "        case .status(errSecItemNotFound):\n",
+   "new": "        case .status(errSecItemNotFound), .status(errSecInteractionNotAllowed):\n",
+   "filter": "MacKeyStoreTests/testAnyOtherStatusMakesNoKey",
+   "expect": "killed"
+  },
+  {
+   "name": "key_made_beside_a_kept_hash",
+   "file": "app/Sources/ProsperApp/Server/MacKey.swift",
+   "old": "            guard keptHash == nil else { return .replacedNeedsAPerson }\n",
+   "new": "",
+   "filter": "MacKeyStoreTests/testAHashWithoutItsKeyMakesNoKey",
+   "expect": "killed"
+  },
+  {
+   "name": "kept_hash_overwritten",
+   "file": "app/Sources/ProsperApp/Server/MacKey.swift",
+   "old": "        guard let keptHash else {\n",
+   "new": "        guard let keptHash, keptHash == hash.text else {\n",
+   "filter": "MacKeyStoreTests/testAKeyThatIsThere",
+   "expect": "killed"
+  },
+  {
+   "name": "not_read_back",
+   "file": "app/Sources/ProsperApp/Server/MacKey.swift",
+   "old": "                guard Self.hash(of: key) == hash else { return .failed(errSecVerifyFailed) }\n",
+   "new": "",
+   "filter": "MacKeyStoreTests/testAKeyIsReadBackBeforeItCounts",
+   "expect": "killed"
+  },
+  {
+   "name": "hash_over_other_bytes",
+   "file": "app/Sources/ProsperApp/Server/MacKeyCertificate.swift",
+   "old": "SHA256.hash(data: point)",
+   "new": "SHA256.hash(data: point.dropFirst())",
+   "filter": "MacKeyCertificateTests/testTheHashOfTwoKnownPoints",
+   "expect": "killed"
+  },
+  {
+   "name": "synchronizable",
+   "file": "app/Sources/ProsperApp/Server/MacKey.swift",
+   "old": "                kSecAttrSynchronizable as String: false,\n            ] as",
+   "new": "                kSecAttrSynchronizable as String: true,\n            ] as",
+   "filter": "MacKeyStoreTests/testTheRealQueries",
+   "expect": "killed"
+  },
+  {
+   "name": "not_this_device_only",
+   "file": "app/Sources/ProsperApp/Server/MacKey.swift",
+   "old": "kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly",
+   "new": "kSecAttrAccessibleAfterFirstUnlock",
+   "filter": "MacKeyStoreTests/testTheRealQueries",
+   "expect": "killed"
+  }
+ ]
+}
