@@ -195,12 +195,12 @@ final class ControlProcessesSessionTests: XCTestCase {
             mac.add(n * 10 + 1, parent: n * 10)
         }
         mac.beforeOwner = { if $0.hasSuffix("/s3.sock") { gate.wait() } }
-        let start = ContinuousClock.now, found = mac.find(patience: 0.5), time = ContinuousClock.now - start
+        let start = ContinuousClock.now, found = mac.find(patience: 5), time = ContinuousClock.now - start
         gate.signal()
         XCTAssertEqual(found.withoutAnswer, 1)
         XCTAssertEqual(found.list.filter { $0.hasSuffix(":-") }, ["30:-", "31:-"])
         XCTAssertEqual(found.list.count, 24)
-        XCTAssertLessThan(time, .seconds(4))
+        XCTAssertLessThan(time, .seconds(20), "the silent one does not hold up the others for good")
     }
 
     func testALoop() {
