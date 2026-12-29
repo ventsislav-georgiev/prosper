@@ -357,7 +357,8 @@ final class LoRAWS6Tests: XCTestCase {
     @MainActor
     func testAWriteOffMainDoesNotWaitForMain() {
         LoRATrainer.startScheduler()
-        let defaults = scratchDefaults("loraWrite"), written = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) let defaults = scratchDefaults("loraWrite")   // any thread may write
+        let written = DispatchSemaphore(value: 0)
         DispatchQueue.global().async {
             defaults.set(1, forKey: "a")
             written.signal()
