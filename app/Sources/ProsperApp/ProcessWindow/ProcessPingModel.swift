@@ -62,6 +62,7 @@ final class ProcessPingModel: ObservableObject, ProcessAddressModel {
         case failed(NetProbeError)
     }
 
+    static func key(_ found: NetFound) -> NetAddress { found.used }
     let found: NetFound
     @Published private(set) var state = State.paused
     @Published private(set) var numbers = ProcessPingNumbers()

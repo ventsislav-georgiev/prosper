@@ -126,7 +126,7 @@ public final class NetWhois: @unchecked Sendable {
     /// The later answer first, then the first one with its server.
     public static func text(_ answers: [NetWhoisAnswer]) -> String {
         answers.enumerated().map { i, a in
-            (i == 0 ? "" : "The answer of \(a.server) before that:\n\n") + a.text + (a.problem.map { "\n\n" + $0.sentence } ?? "")
+            (i == 0 ? "" : i == answers.count - 1 ? "Original request to \(a.server):\n\n" : "The answer of \(a.server) before that:\n\n") + a.text + (a.problem.map { "\n\n" + $0.sentence } ?? "")
         }.joined(separator: "\n\n")
     }
 

@@ -241,6 +241,26 @@ public enum NetTarget: Equatable, Sendable {
         return name
     }
 
+    public var text: String {
+        switch self {
+        case let .address(a): a.text
+        case let .name(n): n
+        }
+    }
+
+    /// #3184: why public whois servers are not asked about it, for the middle of a sentence. nil: they can be.
+    public var whoisRefusal: String? {
+        switch self {
+        case let .address(a): return a.isPublic ? nil : "\(a.text) is not a public address"
+        case let .name(n):
+            var labels = n.lowercased().split(separator: ".", omittingEmptySubsequences: false)
+            while labels.last?.isEmpty == true { labels.removeLast() }
+            let isOwn = labels.count < 2 || Self.ownEndings.contains(String(labels.last ?? "")) || labels.suffix(2) == ["home", "arpa"]
+            return isOwn ? "\(n) is not a name of the public internet" : nil
+        }
+    }
+    private static let ownEndings: Set = ["local", "localhost", "internal", "lan", "home", "corp", "intranet", "test", "example", "invalid", "onion"]
+
     private static func isLetter(_ b: UInt8) -> Bool { (0x41...0x5a).contains(b) || (0x61...0x7a).contains(b) }
     private static func isDigit(_ b: UInt8) -> Bool { (0x30...0x39).contains(b) }
 }
@@ -449,17 +469,25 @@ enum NetText {
         return clean(String(s))
     }
 
+    /// #3184: a longer line is broken here: the Mac lays out a line as a whole, and takes seconds for one of 1 MB.
+    static let longestLine = 10_000
+
     static func clean(_ text: String) -> String {
-        var out = String.UnicodeScalarView(), wasCR = false
+        var out = String.UnicodeScalarView(), wasCR = false, line = 0
+        func add(_ u: UnicodeScalar) {
+            if line == longestLine { (_, line) = (out.append("\n"), 0) }
+            out.append(u)
+            line += 1
+        }
         for u in text.unicodeScalars {
             defer { wasCR = u == "\r" }
             switch u {
-            case "\r": out.append("\n")
-            case "\n": if !wasCR { out.append(u) }
-            case "\t": out.append(u)
+            case "\r": (_, line) = (out.append("\n"), 0)
+            case "\n": if !wasCR { (_, line) = (out.append(u), 0) }
+            case "\t": add(u)
             // Marks that turn the direction of the text around or break lines unseen.
             case "\u{061C}", "\u{200E}", "\u{200F}", "\u{2028}"..."\u{202E}", "\u{2066}"..."\u{2069}", "\u{FEFF}": break
-            default: if u.properties.generalCategory != .control { out.append(u) }
+            default: if u.properties.generalCategory != .control { add(u) }
             }
         }
         return String(out)

@@ -1,7 +1,7 @@
 import Foundation
 import StatsCore
 
-/// #3180, #3181: the tools that ask one address, in the order of the menus.
+/// #3180, #3181, #3184: the tools that ask about one address, in the order of the menus.
 enum ProcessNetTool: CaseIterable {
     /// The answer: why no window was opened, or nil.
     typealias Open = @MainActor (ProcessNetTool, NetFound) -> String?
@@ -11,17 +11,30 @@ enum ProcessNetTool: CaseIterable {
         init(_ why: String) { self.why = why }
     }
 
-    case ping, trace
+    case ping, trace, whois
 
-    var title: String { self == .ping ? "Ping" : "Traceroute" }
-    func hint(_ whom: String) -> String { self == .ping ? "Open a window that pings \(whom) every second" : "Open a window that shows the routers on the way to \(whom)" }
+    var title: String {
+        switch self {
+        case .ping: "Ping"
+        case .trace: "Traceroute"
+        case .whois: "Whois"
+        }
+    }
+    func hint(_ whom: String) -> String {
+        switch self {
+        case .ping: "Open a window that pings \(whom) every second"
+        case .trace: "Open a window that shows the routers on the way to \(whom)"
+        case .whois: "Open a window that asks public whois servers, unencrypted, about \(whom)"
+        }
+    }
 
     /// #3181: in the menu of a row. The address is the one the row had when the menu opened: the row can change under it.
     @MainActor
     static func entries(_ whom: Result<NetAddress, Refusal>, note: String = "", _ open: @escaping @MainActor (ProcessNetTool, NetFound) -> Void) -> [PlainList.Main.Entry?] {
         let whom = whom.flatMap { $0.isLoopback ? .failure(Refusal("\($0.text) is this Mac itself")) : .success($0) }
         return allCases.map { tool in
-            switch whom {
+            let whom = tool != .whois ? whom : whom.flatMap { one in NetTarget.address(one).whoisRefusal.map { .failure(Refusal($0)) } ?? .success(one) }
+            return switch whom {
             case .failure(let refusal): PlainList.Main.Entry(title: tool.title, hint: "\(tool.title) is not possible: \(refusal.why)", isEnabled: false) {}
             case .success(let one): PlainList.Main.Entry(title: tool.title, hint: tool.hint(one.text) + note, isEnabled: true) { open(tool, NetFound(name: nil, addresses: [one], used: one)) }
             }
@@ -73,6 +86,7 @@ private extension NetTraceHop {
 /// #3181: the way to one address, for as long as its window is open.
 @MainActor
 final class ProcessTraceModel: ObservableObject, ProcessAddressModel {
+    static func key(_ found: NetFound) -> NetAddress { found.used }
     let found: NetFound, list: PlainList
     @Published private(set) var state = NetTraceState.tracing
     /// Neither is kept: both are off in a new window.

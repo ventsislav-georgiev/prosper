@@ -36,6 +36,9 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: Tools > "Traceroute Address…" shows the routers on the way to an address or a name, with four
   times each, "Ping Continuously" and, if you tick it, their names. The connections of a program, and the routers in
   that table, now have Ping and Traceroute in their right-click menu. (#3181)
+- Process Inspector: Tools > "Whois Address…" shows what public whois servers say about an address or a name, as plain
+  text that you can search and copy. The right-click menus that have Ping and Traceroute now have Whois too. It is
+  off, with the reason, for addresses and names that only your own network knows. (#3184)
 
 ## v2.214.0
 

@@ -2,10 +2,13 @@ import AppKit
 import StatsCore
 import SwiftUI
 
-/// #3180: what a window about one address shows, from its opening to its closing.
+/// #3180: what a window about one address shows, from its opening to its closing. #3184: or about one name.
 @MainActor
 protocol ProcessAddressModel: AnyObject {
-    var found: NetFound { get }
+    /// What it is opened with, and what of that no other window has.
+    associatedtype Asked
+    associatedtype Key: Equatable
+    static func key(_ asked: Asked) -> Key
     var title: String { get }
     func start()
     func stop()
@@ -16,7 +19,7 @@ extension NetFound {
     var whom: String { name.map { "\($0) (\(used.text))" } ?? used.text }
 }
 
-/// #3180, #3181: the windows of one network tool, one for each address. They exist only while the Process Inspector's extension is
+/// #3180, #3181: the windows of one network tool, one for each address or name. They exist only while the Process Inspector's extension is
 /// on, and stay when its main window closes. A window works from its opening to its closing, also behind others.
 @MainActor
 class ProcessAddressWindows<Model: ProcessAddressModel> {
@@ -27,10 +30,10 @@ class ProcessAddressWindows<Model: ProcessAddressModel> {
         /// One place for all of them; no address is in it.
         let frameName: String
         let minSize: (CGFloat) -> NSSize, usualSize: (CGFloat) -> NSSize
-        let make: (NetFound, ProcessNetTools) -> Model, view: (Model) -> AnyView
+        let make: (Model.Asked, ProcessNetTools) -> Model, view: (Model) -> AnyView
     }
     private struct Entry {
-        let window: ProcessDetailNSWindow, model: Model
+        let key: Model.Key, window: ProcessDetailNSWindow, model: Model
         var observers: [NSObjectProtocol] = []
     }
     static var most: Int { 20 }
@@ -40,8 +43,8 @@ class ProcessAddressWindows<Model: ProcessAddressModel> {
     private var entries: [Entry] = []
     private weak var newest: NSWindow?
     var count: Int { entries.count }
-    func window(_ address: NetAddress) -> ProcessDetailNSWindow? { entries.first { $0.model.found.used == address }?.window }
-    func model(_ address: NetAddress) -> Model? { entries.first { $0.model.found.used == address }?.model }
+    func window(_ key: Model.Key) -> ProcessDetailNSWindow? { entries.first { $0.key == key }?.window }
+    func model(_ key: Model.Key) -> Model? { entries.first { $0.key == key }?.model }
 
     // Seams: a row orders no window front, touches no saved frame and reaches no network.
     var tools = ProcessNetTools()
@@ -66,14 +69,15 @@ class ProcessAddressWindows<Model: ProcessAddressModel> {
 
     /// Opens the window of this address and starts, or brings the open one to the front. The answer: why not, or nil.
     @discardableResult
-    func open(_ found: NetFound) -> String? {
+    func open(_ asked: Model.Asked) -> String? {
         guard extLive else { return "The Process Inspector is off." }
-        if let window = window(found.used) {
+        let key = Model.key(asked)
+        if let window = window(key) {
             present(window)
             return nil
         }
         guard entries.count < Self.most else { return kind.full }
-        let model = kind.make(found, tools), window = build(model)
+        let model = kind.make(asked, tools), window = build(model)
         prepare(window, model)
         rememberFrame(window, newest)
         window.clampToContentMinSize()
@@ -83,7 +87,7 @@ class ProcessAddressWindows<Model: ProcessAddressModel> {
                 MainActor.assumeIsolated { if let window { run(window) } }
             }
         }
-        entries.append(Entry(window: window, model: model, observers: [
+        entries.append(Entry(key: key, window: window, model: model, observers: [
             watch(NSWindow.didEndLiveResizeNotification) { [weak self] in self?.keepFrame($0) },
             watch(NSWindow.willCloseNotification) { [weak self] in self?.closed($0) },
         ]))
@@ -126,14 +130,17 @@ class ProcessAddressWindows<Model: ProcessAddressModel> {
     }
 }
 
-/// Whom, how, and how it stands now: over the graph and over the table.
+/// Whom, how, and how it stands now: over the graph, the table and the answer.
 struct ProcessAddressHeader: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
-    let found: NetFound, how: String, status: String
+    let whom: String, hint: String, how: String, status: String
+
+    init(whom: String, hint: String, how: String, status: String) { (self.whom, self.hint, self.how, self.status) = (whom, hint, how, status) }
+    init(found: NetFound, how: String, status: String) { self.init(whom: found.whom, hint: found.sentence, how: how, status: status) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: sz(4)) {
-            words(found.whom, 14, isStrong: true, hint: found.sentence)
+            words(whom, 14, isStrong: true, hint: hint)
             words(how, 12, hint: how)
             words(status, 12, hint: status)
         }

@@ -240,11 +240,14 @@ final class ProcessTraceWindowTests: XCTestCase {
         r.advance(1)
         let controller = try await controller(window)
         func items(_ row: Int) -> [ProcessMenuItem] { controller.menu(row: row, column: 5).items.filter { ["Ping", "Traceroute"].contains($0.title) }.compactMap { $0 as? ProcessMenuItem } }
-        XCTAssertEqual(controller.menu(row: 0, column: 5).items.prefix(6).map(\.title), ["Ping", "Traceroute", "", "Copy", "Copy \"IP Address\"", "Copy All"])
+        XCTAssertEqual(controller.menu(row: 0, column: 5).items.prefix(6).map(\.title), ["Ping", "Traceroute", "Whois", "", "Copy", "Copy \"IP Address\""])
         XCTAssertEqual(items(2).map(\.isEnabled), [false, false])
         XCTAssertEqual(items(2).last?.toolTip, "Traceroute is not possible: nobody answered at this hop")
         XCTAssertEqual(items(1).first?.toolTip, "Open a window that pings 198.51.100.2 every second, the first router of this hop")
-        let open = items(1)
+        // #3184
+        func whois(_ row: Int) -> ProcessMenuItem? { controller.menu(row: row, column: 5).items.first { $0.title == "Whois" } as? ProcessMenuItem }
+        XCTAssertEqual([1, 2].map { whois($0)?.toolTip }, ["Open a window that asks public whois servers, unencrypted, about 198.51.100.2, the first router of this hop", "Whois is not possible: nobody answered at this hop"])
+        let open = items(1), ask = whois(1)
         model.refresh()
         await ServiceStage.settle(window)
         XCTAssertEqual(items(0).first?.toolTip, "Ping is not possible: nobody has answered at this hop yet")
@@ -253,6 +256,11 @@ final class ProcessTraceWindowTests: XCTestCase {
         r.advance()
         XCTAssertEqual(r.presented.dropFirst().map(\.title), ["Ping 198.51.100.2", "Traceroute 198.51.100.2"], "the address the menu opened on")
         XCTAssertEqual([r.pings.count, r.traces.count], [1, 2])
+        XCTAssertTrue(r.net.servers.isEmpty)
+        ask?.press()
+        r.advance()
+        XCTAssertEqual(r.presented.last?.title, "Whois 198.51.100.2")
+        XCTAssertEqual(r.net.servers, ["whois.iana.org"])
         for n in 2...ProcessTraceWindows.most { _ = r.traces.open(Stage.found("192.0.2.\(100 + n)")) }
         XCTAssertEqual(r.traces.count, ProcessTraceWindows.most)
         await ServiceStage.settle(window)

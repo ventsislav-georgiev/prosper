@@ -19,6 +19,7 @@ final class ProcessInspectorWindow {
         shared.background.goLive()
         shared.pings.tools = .live()
         shared.traces.tools = .live()
+        shared.whois.tools = .live()
         return shared
     }()
     /// AppDelegate.applyThemedWindowSizing finds the open window by this.
@@ -34,6 +35,7 @@ final class ProcessInspectorWindow {
             background.extLive = extLive
             pings.extLive = extLive
             traces.extLive = extLive
+            whois.extLive = extLive
             if !extLive { window?.close() }
             if !extLive { leaders.removeAll() }
             if !extLive { awaited = nil }
@@ -51,10 +53,13 @@ final class ProcessInspectorWindow {
     let pings = ProcessPingWindows()
     /// #3181: the Traceroute windows; likewise.
     let traces = ProcessTraceWindows()
+    /// #3184: the Whois windows; likewise.
+    let whois = ProcessWhoisWindows()
     func openNet(_ tool: ProcessNetTool, _ found: NetFound) -> String? {
         switch tool {
         case .ping: pings.open(found)
         case .trace: traces.open(found)
+        case .whois: whois.open(.address(found.used))
         }
     }
     /// #3100: held while this window can be seen, so that System Information opens with full graphs. nil, as in a row's own window: none.
@@ -200,12 +205,14 @@ final class ProcessInspectorWindow {
             self?.notes.follow(onTop: $0)
             self?.pings.follow(onTop: $0)
             self?.traces.follow(onTop: $0)
+            self?.whois.follow(onTop: $0)
             win?.keep(onTop: $0)   // last: whatever macOS does with the order at a new level, this window is in use
         }
         model.frame.setOpacity = { [weak win] in win?.alphaValue = CGFloat($0) / 100 }
         model.frame.openSystem = { [weak self] in self?.system.open($0) }
         model.frame.openNotes = { [weak self] in self?.notes.open() }
         model.frame.openNet = { [weak self] in self?.openNet($0, $1) }
+        model.frame.openWhois = { [weak self] in self?.whois.open($0) }
         model.choice.address.lookUp = { [weak self] in self?.pings.tools.lookUp($0, $1) ?? {} }
         win.onSystem = { [weak model] in if let model { ProcessCommand.systemInfo(nil).run(in: model) } }
         win.onSave = { [weak model] in if let model { ProcessCommand.save.run(in: model) } }

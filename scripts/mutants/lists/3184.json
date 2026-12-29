@@ -1,0 +1,30 @@
+{
+  "entry": 3184,
+  "filter": "ProcessWhoisWindowTests|ProcessWhoisPanelTests",
+  "mutants": [
+    {"name": "m1_a_closed_window_asks_on", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWhoisWindow.swift",
+     "old": "        isStopped = true\n        rest()\n", "new": "        isStopped = true\n",
+     "expect": "killed", "filter": "ProcessWhoisWindowTests/testClosedWhileTheAnswerEndsAndAfter"},
+    {"name": "m2_refresh_twice_fast_asks_twice", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWhoisWindow.swift",
+     "old": "if case .asking = state { false } else { isStarted && !isStopped }", "new": "isStarted && !isStopped",
+     "expect": "killed", "filter": "ProcessWhoisWindowTests/testRefresh"},
+    {"name": "m3_a_broken_off_answer_reads_as_complete", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWhoisWindow.swift",
+     "old": "state = failure ?? answers.first.flatMap { answer in answer.problem.map { .failed(server: answer.server, $0) } } ?? .done", "new": "state = failure ?? .done",
+     "expect": "killed", "filter": "ProcessWhoisWindowTests/testFailuresAreToldAndTriedAgain"},
+    {"name": "m4_the_selection_stays_at_its_place_and_names_other_text", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWhoisWindow.swift",
+     "old": "picked.location + new.length - (old as NSString).length", "new": "picked.location",
+     "expect": "killed", "filter": "ProcessWhoisWindowTests/testTheSelectionStaysWhenALaterAnswerComes"},
+    {"name": "m5_a_name_is_looked_up_first", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessAddressPanel.swift",
+     "old": "case .success(let target) where tool == .whois:", "new": "case .success(let target) where tool == .whois && text.isEmpty:",
+     "expect": "killed", "filter": "ProcessWhoisPanelTests/testANameIsNotLookedUpFirst", "note": "the row's resolver is a fake"},
+    {"name": "m6_home_arpa_is_public", "file": "app/Sources/StatsCore/NetTarget.swift",
+     "old": " || labels.suffix(2) == [\"home\", \"arpa\"]", "new": "",
+     "expect": "killed", "filter": "ProcessWhoisWindowTests/testWhatPublicServersAreNotAskedAbout", "note": "the row only reads the function for these names"},
+    {"name": "m7_the_menu_offers_whois_for_a_private_address", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTraceModel.swift",
+     "old": "let whom = tool != .whois ? whom :", "new": "let whom = tool != .ping ? whom :",
+     "expect": "killed", "filter": "ProcessConnectionsPageTests/testWhoisInTheRowMenu", "note": "the row only records what would open"},
+    {"name": "m8_the_whois_windows_stay_without_the_extension", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorWindow.swift",
+     "old": "            whois.extLive = extLive\n", "new": "            if extLive { whois.extLive = extLive }\n",
+     "expect": "killed", "filter": "ProcessWhoisWindowTests/testTheOwnerIsLetGo"}
+  ]
+}

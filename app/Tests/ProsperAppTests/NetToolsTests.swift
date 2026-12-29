@@ -919,7 +919,8 @@ final class NetWhoisTests: XCTestCase {
         let two = NetWhoisAnswer(server: "whois.example.net", text: "the second", problem: nil)
         XCTAssertEqual(got.all, [.connecting(to: "whois.iana.org"), .answer(one), .referred(by: "whois.iana.org", to: "whois.example.net"),
                                  .connecting(to: "whois.example.net"), .answer(two), .finished([two, one])])
-        XCTAssertTrue(NetWhois.text([two, one]).hasPrefix("the second\n\nThe answer of whois.iana.org before that:"))
+        XCTAssertTrue(NetWhois.text([two, one]).hasPrefix("the second\n\nOriginal request to whois.iana.org:"))
+        XCTAssertTrue(NetWhois.text([one, two, one]).contains("\n\nThe answer of whois.example.net before that:\n\nthe second\n\nOriginal request to whois.iana.org:"), "#3184")
         assertAllClosed()
         w.stop()
     }
@@ -1035,7 +1036,8 @@ final class NetWhoisTests: XCTestCase {
         XCTAssertTrue(finished == nil, "exactly 1 MB is not too long")
         say(.received([98]))
         XCTAssertEqual(finished?.last?.problem, .tooLong)
-        XCTAssertEqual(finished?.last?.text.utf8.count, NetWhois.mostBytes)
+        XCTAssertEqual(finished?.last?.text.filter { $0 == "a" }.utf8.count, NetWhois.mostBytes)
+        XCTAssertEqual(finished?.last?.text.split(separator: "\n").map(\.count).max(), NetText.longestLine, "#3184")
         w.start(.name("example.com")) { [got] in got.add($0) }
         c.advance()
         say(.connected, .received(Array("half é".utf8.dropLast())), .failed("reset"))
@@ -1051,6 +1053,8 @@ final class NetWhoisTests: XCTestCase {
     func testAnAnswerIsPlainText() {
         XCTAssertEqual(NetText.decode([0x4d, 0xfc, 0x6c, 0x6c, 0x65, 0x72, 0x85, 0x0a]), "Müller\n", "Latin-1, its control character gone")
         XCTAssertEqual(NetText.decode(Array("Müller".utf8)), "Müller")
+        let line = String(repeating: "a", count: NetText.longestLine)
+        XCTAssertTrue(NetText.clean(line + "\r\n" + line + "\u{1b}\n" + line + "b\tc") == line + "\n" + line + "\n" + line + "\nb\tc", "#3184: only a longer line is broken")
         XCTAssertEqual(NetText.decode(Array("a\r\nb\rc\n\td\u{1b}[31m\0\u{7f}\u{9b}\u{202e}e\u{2066}<b>".utf8)), "a\nb\nc\n\td[31me<b>")
     }
 

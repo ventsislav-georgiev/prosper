@@ -90,6 +90,10 @@ final class TitleBarDoubleClickTests: XCTestCase {
         (traces.present, traces.rememberFrame, traces.keepFrame, traces.isOnTop) = ({ _ in }, { _, _ in }, { _ in }, { false })
         XCTAssertTrue(traces.open(found) == nil)
         try check(traces.window(found.used), "one Traceroute window")
+        let whois = r.main.whois
+        (whois.present, whois.rememberFrame, whois.keepFrame, whois.isOnTop) = ({ _ in }, { _, _ in }, { _ in }, { false })
+        XCTAssertTrue(whois.open(.name("example.com")) == nil)
+        try check(whois.window(.name("example.com")), "one Whois window")
         let services = r.windows.services, job = ServiceStage.job("com.example.one")
         (services.present, services.rememberFrame, services.keepFrame) = ({ _ in }, { _, _ in }, { _ in })
         XCTAssertTrue(services.open(job) == nil)

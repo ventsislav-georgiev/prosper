@@ -47,6 +47,15 @@ final class ProcessPingStage {
         var asked: [String] = [], answers: [@Sendable (NetResolved) -> Void] = []
         /// #3181: of each Traceroute window.
         var ways: [Way] = []
+        /// #3184: the whois servers that were looked up, what they are, and what was dialled.
+        var servers: [String] = [], serverAnswer: (String) -> NetResolved = { _ in .success([NetAddress("203.0.113.43")!]) }, talks: [Talk] = []
+    }
+    /// #3184: one connection to a whois server.
+    final class Talk: NetWhoisConnection, @unchecked Sendable {
+        var event: (@Sendable (NetWhoisEvent) -> Void)?, sent: [[UInt8]] = [], closes = 0
+        func start(_ event: @escaping @Sendable (NetWhoisEvent) -> Void) { self.event = event }
+        func send(_ bytes: [UInt8]) { sent.append(bytes) }
+        func close() { closes += 1 }
     }
     enum Reply { case right, unreachable(by: String), other(String), wrong, none }
     /// #3181: what one trace has open and has sent since it last began to listen, and the names it asked for.
@@ -72,6 +81,7 @@ final class ProcessPingStage {
     var presented: [NSWindow] = [], onTop = false
     var pings: ProcessPingWindows { s.w.pings }
     var traces: ProcessTraceWindows { s.w.traces }
+    var whoisWindows: ProcessWhoisWindows { s.w.whois }
     var question: ProcessAddressQuestion { s.model.choice.address }
 
     static func ip(_ text: String) -> NetAddress { NetAddress(text)! }
@@ -112,11 +122,38 @@ final class ProcessPingStage {
                 way.sockets.append(socket)
                 return .success(socket)
             }, reverse: { way.named.append($0); way.names.append($2) }, id: 0x4321, deliver: clock.deliver))
+        }, whois: { target, onStep in
+            let whois = NetWhois(clock: clock.clock, resolve: { net.servers.append($0); $1(net.serverAnswer($0)) }, dial: { _, _ in
+                let talk = Talk()
+                net.talks.append(talk)
+                return talk
+            }, deliver: clock.deliver)
+            whois.start(target) { step in MainActor.assumeIsolated { onStep(step) } }
+            return { whois.stop() }
         })
         traces.tools = pings.tools
+        let whois = s.w.whois
+        whois.present = { [unowned self] in presented.append($0) }
+        whois.isOnTop = { [unowned self] in onTop }
+        (whois.rememberFrame, whois.keepFrame) = ({ _, _ in }, { _ in })
+        whois.tools = pings.tools
     }
 
     func advance(_ seconds: Double = 0) { clock.advance(seconds) }
+
+    /// #3184: opens the window of this address or name; the first server is being dialled.
+    func whois(_ text: String = "example.com") throws -> (ProcessWhoisModel, ProcessDetailNSWindow) {
+        let target = try NetTarget.parse(text).get()
+        XCTAssertTrue(whoisWindows.open(target) == nil)
+        advance()
+        return (try XCTUnwrap(whoisWindows.model(target)), try XCTUnwrap(whoisWindows.window(target)))
+    }
+    /// The whole answer of the server that was dialled last, and what comes of it.
+    func say(_ text: String, end: NetWhoisEvent = .ended) {
+        let talk = net.talks.last
+        for event in [.connected, .received(Array(text.utf8)), end] { talk?.event?(event) }
+        advance()
+    }
 
     /// #3181: opens the window of this address; the first pings are on their way.
     func trace(_ text: String = "192.0.2.10", name: String? = nil) throws -> (ProcessTraceModel, ProcessDetailNSWindow, Way) {

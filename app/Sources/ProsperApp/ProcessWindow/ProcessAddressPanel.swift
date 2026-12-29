@@ -7,6 +7,8 @@ struct ProcessNetTools {
     var ping: (NetAddress, @escaping @MainActor (NetPing.Event) -> Void) -> () -> Void = { _, _ in {} }
     /// #3181: one for each window; it stops when nobody has it any more.
     var trace: () -> ProcessTracer = { ProcessTracer() }
+    /// #3184
+    var whois: (NetTarget, @escaping @MainActor (NetWhoisStep) -> Void) -> () -> Void = { _, _ in {} }
 
     static func live() -> Self {
         Self(lookUp: { target, done in
@@ -17,11 +19,15 @@ struct ProcessNetTools {
             let ping = NetPing()
             ping.start(address) { event in MainActor.assumeIsolated { onEvent(event) } }
             return { ping.stop() }
-        }, trace: { ProcessTracer(NetTrace()) })
+        }, trace: { ProcessTracer(NetTrace()) }, whois: { target, onStep in
+            let whois = NetWhois()
+            whois.start(target) { step in MainActor.assumeIsolated { onStep(step) } }
+            return { whois.stop() }
+        })
     }
 }
 
-/// #3180, #3181: the question "Ping Address…" and "Traceroute Address…". What was typed lives here while the panel is open, and nowhere else.
+/// #3180, #3181, #3184: the question "Ping Address…", "Traceroute Address…" and "Whois Address…". What was typed lives here while the panel is open, and nowhere else.
 @MainActor
 final class ProcessAddressQuestion: ObservableObject {
     static let looking = "Looking up the name\u{2026}"
@@ -59,6 +65,8 @@ final class ProcessAddressQuestion: ObservableObject {
         guard choice?.panel == .address, !isLooking else { return }
         switch NetTarget.parse(text) {
         case .failure(let why): say(why.sentence)
+        // #3184: whois asks about what was typed, so nothing is looked up first.
+        case .success(let target) where tool == .whois: if let why = choice?.model?.frame.openWhois(target) { say(why) } else { choice?.close() }
         case .success(let target):
             (isLooking, note) = (true, nil)
             if case .name = target { say(Self.looking) }
@@ -89,6 +97,7 @@ struct ProcessAddressCard: View {
     @State private var keys = ProcessChooserKeys()
 
     static let field = "Address or name"
+    static let whois = "What you type is sent to public whois servers, unencrypted."
 
     var body: some View {
         ProcessPanel(title: "\(question.tool.title) Address", size: CGSize(width: sz(400), height: 0), close: { question.cancel() }, first: { [keys] in keys.field }) {
@@ -101,6 +110,9 @@ struct ProcessAddressCard: View {
                                 keys.field = $0
                             })
                 .processField()
+            if question.tool == .whois {
+                Text(Self.whois).font(Neon.font(11)).foregroundStyle(Neon.textSecondary).fixedSize(horizontal: false, vertical: true)
+            }
             if let note = question.note {
                 Text(verbatim: note).font(Neon.font(12)).foregroundStyle(Neon.textPrimary).fixedSize(horizontal: false, vertical: true)
             }

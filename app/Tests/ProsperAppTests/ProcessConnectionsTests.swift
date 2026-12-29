@@ -401,6 +401,26 @@ final class ProcessConnectionsPageTests: XCTestCase {
         XCTAssertEqual(several.first?.toolTip, "Ping is not possible: select one connection")
     }
 
+    /// #3184
+    func testWhoisInTheRowMenu() async throws {
+        let r = rig(), hosts = ["192.0.2.4", "10.0.0.7", "127.0.0.1", "2001:db8::7", "fd00::1"]
+        let (_, window) = try await opened(r, [listener(3, 80)] + hosts.enumerated().map { place, host in
+            tcp(Int32(4 + place), UInt16(3_000 + place), to: Address(host: host, port: 443), host: host.contains(":") ? "2001:db8::5" : "198.51.100.5")
+        })
+        await Files.settle(window)
+        let table = try XCTUnwrap(Files.views(PlainListTable.self, in: window.contentView).first), controller = try XCTUnwrap(table.delegate as? PlainListController)
+        var asked: [String] = []
+        r.windows.openNet = { asked.append("\($0.title) \($1.whom)"); return nil }
+        let items = (0..<6).map { row in controller.menu(row: row, column: 1).items.first { $0.title == "Whois" } as? ProcessMenuItem }
+        XCTAssertEqual(items.map { $0?.isEnabled }, [false, true, false, false, true, false])
+        XCTAssertEqual(items.map { $0?.toolTip }, ["Whois is not possible: nobody is at the other end", "Open a window that asks public whois servers, unencrypted, about 192.0.2.4", "Whois is not possible: 10.0.0.7 is not a public address",
+                                                   "Whois is not possible: 127.0.0.1 is this Mac itself", "Open a window that asks public whois servers, unencrypted, about 2001:db8::7", "Whois is not possible: fd00::1 is not a public address"])
+        let ping = controller.menu(row: 2, column: 1).items.first { $0.title == "Ping" }
+        XCTAssertEqual(ping?.isEnabled, true, "a private address can still be pinged")
+        items.forEach { if $0?.isEnabled == true { $0?.press() } }
+        XCTAssertEqual(asked, ["Whois 192.0.2.4", "Whois 2001:db8::7"])
+    }
+
     func testTheRowsAndTheirMenu() async throws {
         let r = rig(), all = [tcp(4, 3_000), listener(3, 80), tcp(5, 4_000, to: Address(host: "2001:db8::7", port: 443), .closeWait, host: "2001:db8::5")]
         let (model, window) = try await opened(r, all)
@@ -413,7 +433,7 @@ final class ProcessConnectionsPageTests: XCTestCase {
         XCTAssertEqual((table.rowView(atRow: 1, makeIfNecessary: true) as? ProcessRowView)?.accessibilityLabel(), "TCP, 192.0.2.4 port 443, established")
         func menu(_ row: Int) throws -> ProcessMenuItem {
             let menu = controller.menu(row: row, column: 1)
-            XCTAssertEqual(menu.items.dropFirst().map(\.title), ["Ping", "Traceroute", "", "Copy", "Copy \"Local port\"", "Copy All", "", "Sort By", "Columns", "", "Save\u{2026}"])
+            XCTAssertEqual(menu.items.dropFirst().map(\.title), ["Ping", "Traceroute", "Whois", "", "Copy", "Copy \"Local port\"", "Copy All", "", "Sort By", "Columns", "", "Save\u{2026}"])
             return try XCTUnwrap(menu.items.first as? ProcessMenuItem)
         }
         XCTAssertEqual(try (0..<3).map { try menu($0).isEnabled }, [false, true, true], "nobody is at the other end of the first")

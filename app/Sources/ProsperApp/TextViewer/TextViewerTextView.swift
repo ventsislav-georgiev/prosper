@@ -28,6 +28,37 @@ final class TextViewerTextView: NSTextView {
         didSet { if fullWidth != oldValue { setFrameSize(frame.size) } }
     }
 
+    /// #3184: text from the network, to be read and no more: the full width beside a small edge, copied without its look, a menu
+    /// of its own, and the keys for the find bar, which the Text Viewer's window has itself.
+    var isAnswer = false
+    /// A seam: a row opens no find bar, which would read the search text of the Mac.
+    lazy var onFind: (NSTextFinder.Action) -> Void = { [weak self] in self?.find($0) }
+
+    func answerMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for (title, action, isOn) in [("Copy", #selector(copy(_:)), selectedRange().length > 0), ("Select All", #selector(selectAll(_:)), !string.isEmpty)] {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            (item.target, item.isEnabled) = (self, isOn)
+        }
+        return menu
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard isAnswer, case .find(let action) = TextViewerNSWindow.route(event) else { return super.performKeyEquivalent(with: event) }
+        onFind(action)
+        return true
+    }
+
+    /// The window has nothing else that takes the keys.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard isAnswer, window != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            if let self, let window, window.firstResponder === window { window.makeFirstResponder(self) }
+        }
+    }
+
     /// The side inset at `width`: centres the column, or the 20-pt edge alone in Full Width (points at `scale`).
     nonisolated static func sideInset(width: CGFloat, scale: CGFloat, fullWidth: Bool) -> CGFloat {
         let edge = 20 * scale
@@ -161,8 +192,8 @@ final class TextViewerTextView: NSTextView {
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        let side = Self.sideInset(width: newSize.width, scale: ThemeRuntime.scale, fullWidth: fullWidth)
-        if textContainerInset.width != side { textContainerInset = NSSize(width: side, height: sz(16)) }
+        let side = isAnswer ? sz(10) - (textContainer?.lineFragmentPadding ?? 0) : Self.sideInset(width: newSize.width, scale: ThemeRuntime.scale, fullWidth: fullWidth)
+        if textContainerInset.width != side { textContainerInset = NSSize(width: side, height: sz(isAnswer ? 8 : 16)) }
         fitPictures()
     }
 
@@ -215,7 +246,7 @@ final class TextViewerTextView: NSTextView {
         let pb = Pasteboard.general
         pb.clearContents()
         pb.setString(Self.plainString(part.string), forType: .string)
-        if let rtf = part.rtf(from: NSRange(location: 0, length: part.length), documentAttributes: [:]) { pb.setData(rtf, forType: .rtf) }
+        if !isAnswer, let rtf = part.rtf(from: NSRange(location: 0, length: part.length), documentAttributes: [:]) { pb.setData(rtf, forType: .rtf) }
     }
 
     override func cut(_ sender: Any?) {
@@ -243,6 +274,7 @@ final class TextViewerTextView: NSTextView {
     /// in it opens or previews: the stock one at a link has Copy Link (the real URL), Share and Quick
     /// Look Attachments (a preview of the link's URL). Elsewhere the stock menu.
     override func menu(for event: NSEvent) -> NSMenu? {
+        if isAnswer { return answerMenu() }
         guard let target = linkTarget(at: convert(event.locationInWindow, from: nil)) else { return super.menu(for: event) }
         let menu = NSMenu()
         menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "").target = self
