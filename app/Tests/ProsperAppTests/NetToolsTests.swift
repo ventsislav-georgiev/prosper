@@ -1055,6 +1055,8 @@ final class NetWhoisTests: XCTestCase {
         XCTAssertEqual(NetText.decode(Array("Müller".utf8)), "Müller")
         let line = String(repeating: "a", count: NetText.longestLine)
         XCTAssertTrue(NetText.clean(line + "\r\n" + line + "\u{1b}\n" + line + "b\tc") == line + "\n" + line + "\n" + line + "\nb\tc", "#3184: only a longer line is broken")
+        let mark = "\u{301}", all = String(repeating: mark, count: NetText.mostMarks)
+        XCTAssertTrue(NetText.clean("e" + all + mark + mark + "e" + mark) == "e" + all + "e" + mark, "#3184: more marks on one letter than any writing has")
         XCTAssertEqual(NetText.decode(Array("a\r\nb\rc\n\td\u{1b}[31m\0\u{7f}\u{9b}\u{202e}e\u{2066}<b>".utf8)), "a\nb\nc\n\td[31me<b>")
     }
 

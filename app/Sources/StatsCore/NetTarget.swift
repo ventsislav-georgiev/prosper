@@ -256,10 +256,25 @@ public enum NetTarget: Equatable, Sendable {
             var labels = n.lowercased().split(separator: ".", omittingEmptySubsequences: false)
             while labels.last?.isEmpty == true { labels.removeLast() }
             let isOwn = labels.count < 2 || Self.ownEndings.contains(String(labels.last ?? "")) || labels.suffix(2) == ["home", "arpa"]
+                || Self.isPrivateReverse(labels)
             return isOwn ? "\(n) is not a name of the public internet" : nil
         }
     }
-    private static let ownEndings: Set = ["local", "localhost", "internal", "lan", "home", "corp", "intranet", "test", "example", "invalid", "onion"]
+    /// A reverse name whose whole block is private. The front of an address stands for all that begin so: it is asked by its first and last.
+    private static func isPrivateReverse(_ labels: [Substring]) -> Bool {
+        let digits = labels.dropLast(2).reversed()
+        func isPrivate(_ front: [UInt8], _ size: Int) -> Bool {
+            !front.isEmpty && [0, 0xff].allSatisfy { NetAddress(bytes: front + [UInt8](repeating: $0, count: size - front.count))?.isPublic == false }
+        }
+        switch labels.suffix(2) {
+        case ["in-addr", "arpa"]: return isPrivate(digits.prefix(4).prefix { UInt8($0) != nil }.compactMap { UInt8($0) }, 4)
+        case ["ip6", "arpa"]:
+            let halves = digits.prefix(32).prefix { $0.count == 1 && UInt8($0, radix: 16) != nil }.compactMap { UInt8($0, radix: 16) }
+            return isPrivate(stride(from: 0, to: halves.count - 1, by: 2).map { halves[$0] << 4 | halves[$0 + 1] }, 16)
+        default: return false
+        }
+    }
+    private static let ownEndings: Set = ["local", "localhost", "localdomain", "internal", "private", "lan", "home", "corp", "intranet", "test", "example", "invalid", "onion"]
 
     private static func isLetter(_ b: UInt8) -> Bool { (0x41...0x5a).contains(b) || (0x61...0x7a).contains(b) }
     private static func isDigit(_ b: UInt8) -> Bool { (0x30...0x39).contains(b) }
@@ -471,9 +486,11 @@ enum NetText {
 
     /// #3184: a longer line is broken here: the Mac lays out a line as a whole, and takes seconds for one of 1 MB.
     static let longestLine = 10_000
+    /// Of marks over one letter, more than any writing has: the Mac takes seconds for thousands of them.
+    static let mostMarks = 16
 
     static func clean(_ text: String) -> String {
-        var out = String.UnicodeScalarView(), wasCR = false, line = 0
+        var out = String.UnicodeScalarView(), wasCR = false, line = 0, marks = 0
         func add(_ u: UnicodeScalar) {
             if line == longestLine { (_, line) = (out.append("\n"), 0) }
             out.append(u)
@@ -487,7 +504,12 @@ enum NetText {
             case "\t": add(u)
             // Marks that turn the direction of the text around or break lines unseen.
             case "\u{061C}", "\u{200E}", "\u{200F}", "\u{2028}"..."\u{202E}", "\u{2066}"..."\u{2069}", "\u{FEFF}": break
-            default: if u.properties.generalCategory != .control { add(u) }
+            default:
+                switch u.properties.generalCategory {
+                case .control: break
+                case .nonspacingMark, .enclosingMark, .spacingMark: marks += 1; if marks <= Self.mostMarks { add(u) }
+                default: marks = 0; add(u)
+                }
             }
         }
         return String(out)

@@ -25,6 +25,12 @@
      "expect": "killed", "filter": "ProcessConnectionsPageTests/testWhoisInTheRowMenu", "note": "the row only records what would open"},
     {"name": "m8_the_whois_windows_stay_without_the_extension", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorWindow.swift",
      "old": "            whois.extLive = extLive\n", "new": "            if extLive { whois.extLive = extLive }\n",
-     "expect": "killed", "filter": "ProcessWhoisWindowTests/testTheOwnerIsLetGo"}
+     "expect": "killed", "filter": "ProcessWhoisWindowTests/testTheOwnerIsLetGo"},
+    {"name": "m9_a_reverse_name_tells_a_private_address", "file": "app/Sources/StatsCore/NetTarget.swift",
+     "old": "                || Self.isPrivateReverse(labels)\n", "new": "",
+     "expect": "killed", "filter": "ProcessWhoisWindowTests/testWhatPublicServersAreNotAskedAbout"},
+    {"name": "m10_marks_without_end_on_one_letter", "file": "app/Sources/StatsCore/NetTarget.swift",
+     "old": "if marks <= Self.mostMarks { add(u) }", "new": "add(u)",
+     "expect": "killed", "filter": "NetWhoisTests/testAnAnswerIsPlainText"}
   ]
 }

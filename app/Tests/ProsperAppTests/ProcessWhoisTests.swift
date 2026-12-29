@@ -102,10 +102,11 @@ final class ProcessWhoisWindowTests: XCTestCase {
     func testWhatPublicServersAreNotAskedAbout() async throws {
         func why(_ text: String) throws -> String? { try NetTarget.parse(text).get().whoisRefusal }
         for text in ["192.168.1.1", "10.0.0.1", "127.0.0.1", "::1", "fe80::1", "fd00::1", "100.64.0.1", "::ffff:10.0.0.1"] { XCTAssertEqual(try why(text), "\(text) is not a public address") }
-        for text in ["printer", "com", "mac.local", "MAC.Local.", "a.localhost", "db.internal", "nas.lan", "nas.home", "nas.home.arpa", "a.b.corp", "x.intranet", "x.test", "x.example", "x.invalid", "x.onion"] {
+        for text in ["printer", "com", "mac.local", "MAC.Local.", "a.localhost", "db.internal", "nas.lan", "nas.home", "nas.home.arpa", "a.b.corp", "x.intranet", "x.test", "x.example", "x.invalid", "x.onion", "nas.localdomain", "x.private",
+                     "1.0.0.10.in-addr.arpa", "10.in-addr.arpa", "168.192.in-addr.arpa", "31.172.in-addr.arpa", "b._dns-sd._udp.0.1.168.192.in-addr.arpa", "1.0.0.127.in-addr.arpa", "d.f.ip6.arpa", "0.0.8.e.f.ip6.arpa"] {
             XCTAssertEqual(try why(text)?.hasSuffix(" is not a name of the public internet"), true, text)
         }
-        for text in ["example.com", "local.example.com", "home.example.org", "mylan.net", "notlocal.net", "1.0.0.10.in-addr.arpa", "8.8.8.8", "2001:db8::1"] { XCTAssertTrue(try why(text) == nil, text) }
+        for text in ["example.com", "local.example.com", "home.example.org", "mylan.net", "notlocal.net", "8.8.8.8.in-addr.arpa", "in-addr.arpa", "192.in-addr.arpa", "172.in-addr.arpa", "32.172.in-addr.arpa", "0-25.8.8.in-addr.arpa", "ip6.arpa", "1.0.0.2.ip6.arpa", "7.4.6.0.6.2.ip6.arpa", "10.in-addr.example.com", "8.8.8.8", "2001:db8::1"] { XCTAssertTrue(try why(text) == nil, text) }
         // Whoever built it.
         for name in ["NAS.LAN", "nas.lan.", "nas.HOME.arpa.", "", ".", "PRINTER."] { XCTAssertTrue(NetTarget.name(name).whoisRefusal != nil, name) }
         let r = try await stage()
@@ -300,6 +301,7 @@ final class ProcessWhoisWindowTests: XCTestCase {
             print("#3184 \(name), \(bytes) bytes: engine \(known - start), shown \(shown - known), to its end \(ended - shown), another width \(clock.now - ended)")
             XCTAssertEqual(view.string.utf16.count, model.text.utf16.count)
             XCTAssertLessThan(shown - known, .seconds(5), name)
+            XCTAssertLessThan(ended - shown, .seconds(3), name)
             r.done()
         }
     }
