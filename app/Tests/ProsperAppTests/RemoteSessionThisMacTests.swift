@@ -210,8 +210,8 @@ final class RemoteSessionThisMacTests: XCTestCase {
         let unknown = panel(XrayTarget(name: "fd7a::1:api", dir: nil))   // no row lists it: the host is the target's own (#3281)
         opened = []
         unknown.openSessionLink(link)
-        XCTAssertEqual(opened, ["http://[fd7a::1]:3000/x"])
-        XCTAssertEqual(said, ["Opened http://[fd7a::1]:3000/x"])
+        XCTAssertEqual(opened, [], "#3295: no entry names its address")
+        XCTAssertEqual(said.map { $0.hasPrefix("The address of fd7a::1 is not known: ") }, [true])
     }
 
     func testTheReferenceCardsOpenGoesToTheOtherMac() {
