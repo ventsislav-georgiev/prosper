@@ -3495,14 +3495,14 @@ extension AgentSidebarRowView {
         }
     }
 
-    /// #3192: line one of a remote row, widest first; the steps with no badge say `remoteMacBelow`.
+    /// #3192: line one of a remote row, widest first; the steps that carry the Mac's badge say `remoteMacHere`.
     var remoteTitle: some View {
         ViewThatFits(in: .horizontal) {
-            titleLine(badges: true)
-            titleLine(badges: true, hostName: false)
-            titleLine(badges: true, host: false).alignmentGuide(.remoteMacBelow) { _ in 0 }
-            titleLine(badges: true, effortOnly: true, host: false).alignmentGuide(.remoteMacBelow) { _ in 0 }
-            titleLine(badges: false, host: false).alignmentGuide(.remoteMacBelow) { _ in 0 }
+            titleLine(badges: true).alignmentGuide(.remoteMacHere) { _ in 0 }
+            titleLine(badges: true, hostName: false).alignmentGuide(.remoteMacHere) { _ in 0 }
+            titleLine(badges: true, host: false)
+            titleLine(badges: true, effortOnly: true, host: false)
+            titleLine(badges: false, host: false)
         }
     }
 
@@ -6352,10 +6352,10 @@ struct AgentWidthFloor: Layout {
 }
 
 extension HorizontalAlignment {
-    private enum RemoteMacBelow: AlignmentID { static func defaultValue(in context: ViewDimensions) -> CGFloat { 0 } }
-    /// #3192: set only on the forms of a remote row's line one that leave its Mac to line two; a ViewThatFits hands on the guide
-    /// of the form it picked. Read as set or not set, never as a place.
-    static var remoteMacBelow: HorizontalAlignment { HorizontalAlignment(RemoteMacBelow.self) }
+    private enum RemoteMacHere: AlignmentID { static func defaultValue(in context: ViewDimensions) -> CGFloat { 0 } }
+    /// #3192: set only on the forms of a remote row's line one that carry its Mac's badge; a ViewThatFits hands on the guide of
+    /// the form it picked. Read as set or not set, never as a place. Were it ever not handed on, the Mac would show twice, never not.
+    static var remoteMacHere: HorizontalAlignment { HorizontalAlignment(RemoteMacHere.self) }
 }
 
 /// #3192: the two lines of a remote row: line one, line two, and the Mac's symbol for the end of line two. Line one picks its
@@ -6369,7 +6369,7 @@ struct AgentRemoteLines: Layout {
     private func parts(_ width: CGFloat?, _ subviews: Subviews) -> Parts? {
         guard subviews.count == 3 else { return nil }
         let one = subviews[0].dimensions(in: ProposedViewSize(width: width, height: nil))
-        let below = one[explicit: .remoteMacBelow] != nil
+        let below = one[explicit: .remoteMacHere] == nil
         let room = below ? subviews[2].sizeThatFits(ProposedViewSize(width: .infinity, height: nil)).width + gap : 0
         let twoWidth = width.map { max(0, $0 - room) }
         var two = subviews[1].sizeThatFits(ProposedViewSize(width: twoWidth, height: nil))
