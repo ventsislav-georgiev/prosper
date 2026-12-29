@@ -19,19 +19,43 @@
    "expect": "killed"
   },
   {
-   "name": "kept_hash_overwritten",
+   "name": "hash_kept_only_after_the_look",
    "file": "app/Sources/ProsperApp/Server/MacKey.swift",
-   "old": "        guard let keptHash else {\n",
-   "new": "        guard let keptHash, keptHash == hash.text else {\n",
+   "old": "            settings.set(hash.text, forKey: Self.hashSetting)\n            switch look() {\n            case .status(let status): return MacKeyAnswer(status)\n            case .key(let key, let chosen): return",
+   "new": "            switch look() {\n            case .status(let status): return MacKeyAnswer(status)\n            case .key(let key, let chosen):\n                settings.set(hash.text, forKey: Self.hashSetting)\n                return",
+   "filter": "MacKeyStoreTests/testAKeyThatIsNeverFoundAgainIsMadeOnce",
+   "expect": "killed"
+  },
+  {
+   "name": "largest_hash_taken",
+   "file": "app/Sources/ProsperApp/Server/MacKey.swift",
+   "old": "hashed.min(by:",
+   "new": "hashed.max(by:",
+   "filter": "MacKeyStoreTests/testWithoutAKeptHashTheSmallestIsTaken",
+   "expect": "killed"
+  },
+  {
+   "name": "kept_hash_not_looked_for_first",
+   "file": "app/Sources/ProsperApp/Server/MacKey.swift",
+   "old": "hashed.first(where: { $0.hash.text == kept })",
+   "new": "hashed.first(where: { _ in kept == \"-\" })",
+   "filter": "MacKeyStoreTests/testTheKeptHashPicksOneOfTwoKeys",
+   "expect": "killed"
+  },
+  {
+   "name": "settings_not_corrected",
+   "file": "app/Sources/ProsperApp/Server/MacKey.swift",
+   "old": "        if keptHash != hash.text { settings.set(hash.text, forKey: Self.hashSetting) }\n",
+   "new": "",
    "filter": "MacKeyStoreTests/testAKeyThatIsThere",
    "expect": "killed"
   },
   {
-   "name": "not_read_back",
+   "name": "kind_not_checked",
    "file": "app/Sources/ProsperApp/Server/MacKey.swift",
-   "old": "                guard Self.hash(of: key) == hash else { return .failed(errSecVerifyFailed) }\n",
-   "new": "",
-   "filter": "MacKeyStoreTests/testAKeyIsReadBackBeforeItCounts",
+   "old": "        attributes?[kSecAttrTokenID as String] as? String == kind\n",
+   "new": "        true\n",
+   "filter": "MacKeyStoreTests/testOnlyAKeyInTheEnclaveCounts",
    "expect": "killed"
   },
   {

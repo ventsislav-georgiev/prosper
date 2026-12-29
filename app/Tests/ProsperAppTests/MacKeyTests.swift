@@ -6,37 +6,40 @@ import XCTest
 /// Stands in for the keychain and counts. No row here reaches the real one or the Secure Enclave.
 private final class FakeMacKeychain: MacKeychain, @unchecked Sendable {
     private let lock = NSLock()
-    private var key: SecKey?
+    private var keys: [SecKey]
     private var _makes = 0, _removes = 0
     var makes: Int { lock.withLock { _makes } }
     var removes: Int { lock.withLock { _removes } }
-    var holds: SecKey? { lock.withLock { key } }
+    /// The newest one.
+    var holds: SecKey? { lock.withLock { keys.last } }
 
     /// Set before the first call. A status here is what that call answers instead of doing its work.
     var findStatus: OSStatus?, makeStatus: OSStatus?, removeStatus: OSStatus?
     /// What every look after a making answers.
-    var afterMake: MacKeyFound?
+    var afterMake: MacKeysFound?
     /// Another program's key, there by the time ours is to be made.
     var meanwhile: SecKey?
+    /// Other programs' keys that come in together with ours.
+    var madeBeside: [SecKey] = []
 
-    init(_ key: SecKey? = nil) { self.key = key }
+    init(_ keys: SecKey...) { self.keys = keys }
 
-    func find() -> MacKeyFound {
+    func find() -> MacKeysFound {
         lock.withLock {
             if let findStatus { return .status(findStatus) }
             if _makes > 0, let afterMake { return afterMake }
-            return key.map(MacKeyFound.key) ?? .status(errSecItemNotFound)
+            return .keys(keys)
         }
     }
 
-    func make() -> MacKeyFound {
+    func make() -> MacKeyMade {
         usleep(2000)   // room for a second call to come in between
         return lock.withLock {
             _makes += 1
-            if let meanwhile { key = meanwhile; return .status(errSecDuplicateItem) }
+            if let meanwhile { keys.append(meanwhile); return .status(errSecDuplicateItem) }
             if let makeStatus { return .status(makeStatus) }
             let new = macKeyTestKey()
-            key = new
+            keys += madeBeside + [new]
             return .key(new)
         }
     }
@@ -45,8 +48,8 @@ private final class FakeMacKeychain: MacKeychain, @unchecked Sendable {
         lock.withLock {
             _removes += 1
             if let removeStatus { return removeStatus }
-            defer { key = nil }
-            return key == nil ? errSecItemNotFound : errSecSuccess
+            defer { keys = [] }
+            return keys.isEmpty ? errSecItemNotFound : errSecSuccess
         }
     }
 }
@@ -105,7 +108,39 @@ final class MacKeyStoreTests: XCTestCase {
         let key = macKeyTestKey(), other = macKeyTestKey()
         check("same hash", FakeMacKeychain(key), settings(text(key)), answer: "ready", key: key, makes: 0, kept: text(key))
         check("no hash", FakeMacKeychain(key), settings(), answer: "ready", key: key, makes: 0, kept: text(key))
-        check("another hash", FakeMacKeychain(key), settings(text(other)), answer: "replaced, needs a person", makes: 0, kept: text(other))
+        // Any program of the user can write the settings: the key wins, and none is made or removed.
+        for wrong in [text(other), "", 7, Data([1])] as [Any] {
+            check("another hash", FakeMacKeychain(key), settings(wrong), answer: "ready", key: key, makes: 0, kept: text(key))
+        }
+    }
+
+    func testTheKeptHashPicksOneOfTwoKeys() {
+        let one = macKeyTestKey(), two = macKeyTestKey()
+        for key in [one, two] {
+            check("kept", FakeMacKeychain(one, two), settings(text(key)), answer: "ready", key: key, makes: 0, kept: text(key))
+        }
+    }
+
+    func testWithoutAKeptHashTheSmallestIsTaken() {
+        let one = macKeyTestKey(), two = macKeyTestKey(), other = text(macKeyTestKey())
+        let smallest = text(one).utf8.lexicographicallyPrecedes(text(two).utf8) ? one : two
+        for hash in [nil, other] as [String?] {
+            check("in order", FakeMacKeychain(one, two), settings(hash), answer: "ready", key: smallest, makes: 0, kept: text(smallest))
+            check("turned", FakeMacKeychain(two, one), settings(hash), answer: "ready", key: smallest, makes: 0, kept: text(smallest))
+        }
+    }
+
+    /// One that gives no hash may be the right one: nothing is chosen, made or written.
+    func testAKeyThatCannotBeReadIsNotPassedOver() throws {
+        let odd = try XCTUnwrap(SecKeyCreateRandomKey([
+            kSecAttrKeyType as String: kSecAttrKeyTypeRSA, kSecAttrKeySizeInBits as String: 2048,
+            kSecPrivateKeyAttrs as String: [kSecAttrIsPermanent as String: false],
+        ] as [String: Any] as CFDictionary, nil))
+        XCTAssertTrue(MacKey.hash(of: odd) == nil)
+        let key = macKeyTestKey(), failed = "\(MacKeyAnswer.failed(errSecInvalidKeyRef))"
+        check("alone", FakeMacKeychain(odd), settings(), answer: failed, makes: 0, kept: nil)
+        check("beside another", FakeMacKeychain(odd, key), settings("kept"), answer: failed, makes: 0, kept: "kept")
+        check("beside the kept one", FakeMacKeychain(odd, key), settings(text(key)), answer: "ready", key: key, makes: 0, kept: text(key))
     }
 
     func testNothingThereMakesOneKeyAndKeepsItsHash() {
@@ -158,18 +193,39 @@ final class MacKeyStoreTests: XCTestCase {
         check("no group", noGroup, settings(), answer: "unavailable", makes: 1, kept: nil)
     }
 
-    func testAKeyIsReadBackBeforeItCounts() {
-        let differs = FakeMacKeychain()
-        differs.afterMake = .key(macKeyTestKey())
-        check("differs", differs, settings(), answer: "failed (-67808)", makes: 1, kept: nil)
-        let gone = FakeMacKeychain()
-        gone.afterMake = .status(errSecItemNotFound)
-        check("gone", gone, settings(), answer: "failed (-25300)", makes: 1, kept: nil)
+    func testAKeyThatIsNeverFoundAgainIsMadeOnce() {
+        let gone = FakeMacKeychain(), defaults = settings()
+        gone.afterMake = .keys([])
+        let key = MacKey(keychain: gone, settings: defaults)
+        XCTAssertEqual((0..<3).map { _ in "\(key.answer())" },
+                       ["failed (-25300)", "replaced, needs a person", "replaced, needs a person"])
+        XCTAssertEqual(gone.makes, 1)
+        XCTAssertNotNil(gone.holds)
+        XCTAssertEqual(kept(defaults), gone.holds.map(text))
+    }
 
-        // Locked in between, or ended there: the key that was made is the one found the next time.
+    func testWhatIsThereAfterTheMakingCounts() {
+        let other = macKeyTestKey(), differs = FakeMacKeychain()
+        differs.afterMake = .keys([other])
+        check("only another", differs, settings(), answer: "ready", key: other, makes: 1, kept: text(other))
+
+        // Another Prosper made some at the same time. Eight, so that the made one is hardly ever the smallest too.
+        let beside = FakeMacKeychain(), defaults = settings()
+        beside.madeBeside = (0..<8).map { _ in macKeyTestKey() }
+        let answer = MacKey(keychain: beside, settings: defaults).answer()
+        XCTAssertEqual("\(answer)", "new")
+        XCTAssertNotNil(answer.hash)
+        XCTAssertEqual(answer.hash?.text, beside.holds.map(text))
+        XCTAssertEqual(kept(defaults), answer.hash?.text)
+    }
+
+    /// Locked in between, or ended there: the key that was made is the one found the next time.
+    func testLockedAfterTheMaking() {
         let locked = FakeMacKeychain(), defaults = settings()
         locked.afterMake = .status(errSecInteractionNotAllowed)
-        check("locked", locked, defaults, answer: "failed (-25308)", makes: 1, kept: nil)
+        XCTAssertEqual("\(MacKey(keychain: locked, settings: defaults).answer())", "failed (-25308)")
+        XCTAssertNotNil(locked.holds)
+        XCTAssertEqual(kept(defaults), locked.holds.map(text))
         locked.afterMake = nil
         check("found again", locked, defaults, answer: "ready", key: locked.holds, makes: 1, kept: locked.holds.map(text))
     }
@@ -214,7 +270,7 @@ final class MacKeyStoreTests: XCTestCase {
 
     func testAMakeNewKeyThatFailsKeepsTheOldHash() {
         let old = macKeyTestKey()
-        func row(_ name: String, answer: String, makes: Int, then: String, _ change: (FakeMacKeychain) -> Void) {
+        func row(_ name: String, answer: String, makes: Int, then: String, keepsOld: Bool = true, _ change: (FakeMacKeychain) -> Void) {
             let keychain = FakeMacKeychain(old), defaults = settings(text(old))
             change(keychain)
             let key = MacKey(keychain: keychain, settings: defaults)
@@ -222,13 +278,49 @@ final class MacKeyStoreTests: XCTestCase {
             XCTAssertEqual(keychain.makes, makes, name)
             XCTAssertEqual(kept(defaults), text(old), name)
             XCTAssertEqual("\(key.answer())", then, "\(name), then")
+            XCTAssertEqual(kept(defaults) == text(old), keepsOld, "\(name), then")
             XCTAssertEqual(keychain.makes, makes, "\(name): none made by itself afterwards")
         }
         row("making fails", answer: "failed (-36)", makes: 1, then: "replaced, needs a person") { $0.makeStatus = errSecIO }
-        row("another was first", answer: "failed (-25299)", makes: 1, then: "replaced, needs a person") { $0.meanwhile = macKeyTestKey() }
-        row("read back differs", answer: "failed (-67808)", makes: 1, then: "replaced, needs a person") { $0.afterMake = .key(macKeyTestKey()) }
+        row("another was first", answer: "failed (-25299)", makes: 1, then: "ready", keepsOld: false) { $0.meanwhile = macKeyTestKey() }
         row("removing fails", answer: "failed (-25308)", makes: 0, then: "ready") { $0.removeStatus = errSecInteractionNotAllowed }
         row("no group", answer: "unavailable", makes: 0, then: "ready") { $0.removeStatus = errSecMissingEntitlement }
+    }
+
+    /// The old key is gone by then, so its hash is of no use.
+    func testAMakeNewKeyThatIsNotFoundAgainNeedsAPerson() {
+        let old = macKeyTestKey(), keychain = FakeMacKeychain(old), defaults = settings(text(old))
+        keychain.afterMake = .keys([])
+        let key = MacKey(keychain: keychain, settings: defaults)
+        XCTAssertEqual("\(key.makeNewKey())", "failed (-25300)")
+        XCTAssertEqual("\(key.answer())", "replaced, needs a person")
+        XCTAssertEqual(keychain.makes, 1)
+        XCTAssertNotNil(keychain.holds)
+        XCTAssertEqual(kept(defaults), keychain.holds.map(text))
+    }
+
+    func testOnlyAKeyInTheEnclaveCounts() {
+        let token = kSecAttrTokenID as String, enclave = kSecAttrTokenIDSecureEnclave as String
+        XCTAssertTrue(MacKeyRealKeychain.isOurKind([token: enclave]))
+        for other in [nil, [:], [token: "com.example.token"], [token: 7], ["other": enclave]] as [[String: Any]?] {
+            XCTAssertFalse(MacKeyRealKeychain.isOurKind(other), "\(other ?? [:])")
+        }
+    }
+
+    /// The answers of a search, made up.
+    func testWhatASearchGave() {
+        func shown(_ status: OSStatus, _ found: CFTypeRef?) -> String {
+            switch MacKeyRealKeychain.read(status, found) {
+            case .keys(let keys): "\(keys.count) keys"
+            case .status(let status): "\(status)"
+            }
+        }
+        XCTAssertEqual(shown(errSecItemNotFound, nil), "0 keys")
+        XCTAssertEqual(shown(errSecInteractionNotAllowed, nil), "\(errSecInteractionNotAllowed)")
+        XCTAssertEqual(shown(errSecSuccess, nil), "\(errSecInvalidKeyRef)")
+        XCTAssertEqual(shown(errSecSuccess, ["no key"] as CFArray), "\(errSecInvalidKeyRef)")
+        // A key in memory has no token: it is not of our kind.
+        XCTAssertEqual(shown(errSecSuccess, [macKeyTestKey(), macKeyTestKey()] as CFArray), "0 keys")
     }
 
     func testNoDescriptionShowsTheHash() throws {
@@ -271,7 +363,12 @@ final class MacKeyStoreTests: XCTestCase {
         XCTAssertEqual(query[kSecAttrApplicationTag as String] as? Data, MacKeyRealKeychain.tag)
         XCTAssertEqual(query[kSecUseDataProtectionKeychain as String] as? Bool, true)
         XCTAssertEqual(query[kSecAttrSynchronizable as String] as? Bool, false)
-        for group in [query, attributes, key] { XCTAssertTrue(group[kSecAttrAccessGroup as String] == nil, "the default group") }
+        let search = real.search()
+        XCTAssertEqual(search[kSecMatchLimit as String] as? String, kSecMatchLimitAll as String)
+        XCTAssertEqual(search[kSecReturnRef as String] as? Bool, true)
+        XCTAssertEqual(search[kSecAttrApplicationTag as String] as? Data, MacKeyRealKeychain.tag)
+        XCTAssertTrue(search[kSecAttrTokenID as String] == nil, "the kind is checked on what comes back")
+        for group in [query, search, attributes, key] { XCTAssertTrue(group[kSecAttrAccessGroup as String] == nil, "the default group") }
     }
 }
 

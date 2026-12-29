@@ -2,18 +2,25 @@ import Foundation
 import ProsperEngineKernel
 import Security
 
-/// What the keychain answered: a private key, or the status that says why there is none.
-enum MacKeyFound: @unchecked Sendable {   // a SecKey never changes
+/// What the keychain made: a private key, or the status that says why there is none.
+enum MacKeyMade: @unchecked Sendable {   // a SecKey never changes
     case key(SecKey)
+    case status(OSStatus)
+}
+
+/// What the keychain holds: all our keys in any order, none if the list is empty, or the status of any other answer.
+enum MacKeysFound: @unchecked Sendable {   // a SecKey never changes
+    case keys([SecKey])
     case status(OSStatus)
 }
 
 /// Where the Mac's key lies. Calls may block.
 protocol MacKeychain: Sendable {
-    func find() -> MacKeyFound
+    /// All of them: two Prospers at their first start can each have made one.
+    func find() -> MacKeysFound
     /// Makes a key that stays in the keychain.
-    func make() -> MacKeyFound
-    /// Removes the key for good.
+    func make() -> MacKeyMade
+    /// Removes every key of ours for good.
     func remove() -> OSStatus
 }
 
@@ -22,7 +29,7 @@ enum MacKeyAnswer: @unchecked Sendable, CustomStringConvertible, CustomDebugStri
     case ready(SecKey, MacKeyHash)
     /// As ready; the key was made just now.
     case new(SecKey, MacKeyHash)
-    /// The settings hold a hash and the keychain does not hold its key. Only a person may go on: a new key locks out
+    /// The settings hold a hash and the keychain holds no key at all. Only a person may go on: a new key locks out
     /// every paired phone.
     case replacedNeedsAPerson
     /// A build without Prosper's keychain group: no key, no TLS, and never a key in a file.
@@ -44,11 +51,17 @@ enum MacKeyAnswer: @unchecked Sendable, CustomStringConvertible, CustomDebugStri
     var debugDescription: String { description }
 }
 
-/// #3271: the key that proves to the phone that this is the right Mac. The key lies in the keychain; its hash lies in the
-/// settings too, so that a build that cannot see the key does not take that for a new Mac.
+/// #3271: the key that proves to the phone that this is the right Mac. The key lies in the keychain, and a key that is
+/// there wins: any program of the user can write the settings. Its hash lies in the settings too, for two things only: it
+/// picks one of several keys, and where no key is found it says that there was one, so that none is made in silence.
 final class MacKey: @unchecked Sendable {   // UserDefaults may be used from any thread; the rest never changes
     /// Of this Mac only: not one of SyncedKeys.
     static let hashSetting = "macKey.hash"
+
+    private enum Chosen {
+        case key(SecKey, MacKeyHash)
+        case status(OSStatus)
+    }
 
     private let keychain: any MacKeychain
     private let settings: UserDefaults
@@ -62,7 +75,7 @@ final class MacKey: @unchecked Sendable {   // UserDefaults may be used from any
     func answer() -> MacKeyAnswer { lock.withLock { logged(current()) } }
 
     /// ONLY for the button "Make a new key" (#3272), after a person said yes: every paired phone has to be paired again.
-    /// If it fails, the settings keep the old hash, so `answer()` does not make a key by itself afterwards.
+    /// If the making fails, the settings keep the old hash, so `answer()` does not make a key by itself afterwards.
     func makeNewKey() -> MacKeyAnswer {
         lock.withLock {
             let removed = keychain.remove()
@@ -72,44 +85,59 @@ final class MacKey: @unchecked Sendable {   // UserDefaults may be used from any
     }
 
     private func current() -> MacKeyAnswer {
-        switch keychain.find() {
-        case .key(let key): return found(key)
+        switch look() {
+        case .key(let key, let hash): return ready(key, hash)
         case .status(errSecItemNotFound):
             guard keptHash == nil else { return .replacedNeedsAPerson }
             let answer = made()
             // Another program of ours made it meanwhile: that one counts.
-            if case .failed(errSecDuplicateItem) = answer, case .key(let key) = keychain.find() { return found(key) }
+            if case .failed(errSecDuplicateItem) = answer, case .key(let key, let hash) = look() { return ready(key, hash) }
             return answer
         case .status(let status): return MacKeyAnswer(status)
         }
     }
 
-    private func found(_ key: SecKey) -> MacKeyAnswer {
-        guard let hash = Self.hash(of: key) else { return .failed(errSecInvalidKeyRef) }
-        guard let keptHash else {
-            settings.set(hash.text, forKey: Self.hashSetting)
-            return .ready(key, hash)
+    /// The one key of all that are there: the one with the kept hash, else the one with the smallest hash, so that two
+    /// Prospers choose the same. errSecItemNotFound: there is none.
+    private func look() -> Chosen {
+        switch keychain.find() {
+        case .status(let status): return .status(status)
+        case .keys(let keys):
+            let kept = keptHash
+            let hashed = keys.compactMap { key in Self.hash(of: key).map { (key: key, hash: $0) } }
+            if let one = hashed.first(where: { $0.hash.text == kept }) { return .key(one.key, one.hash) }
+            // One that cannot be read may be the right one.
+            guard hashed.count == keys.count else { return .status(errSecInvalidKeyRef) }
+            guard let one = hashed.min(by: { $0.hash.text.utf8.lexicographicallyPrecedes($1.hash.text.utf8) }) else {
+                return .status(errSecItemNotFound)
+            }
+            return .key(one.key, one.hash)
         }
-        return keptHash == hash.text ? .ready(key, hash) : .replacedNeedsAPerson
     }
 
-    /// Nothing counts before the keychain gave the same key back.
+    /// The settings follow the key.
+    private func ready(_ key: SecKey, _ hash: MacKeyHash) -> MacKeyAnswer {
+        if let kept = keptHash, kept != hash.text { log.notice("Mac key: the settings held another hash, corrected") }
+        if keptHash != hash.text { settings.set(hash.text, forKey: Self.hashSetting) }
+        return .ready(key, hash)
+    }
+
+    /// The hash is kept as soon as there is a key, before the keychain gives it back: a key that is then never found
+    /// needs a person, instead of one more key at every call.
     private func made() -> MacKeyAnswer {
         switch keychain.make() {
         case .status(let status): return MacKeyAnswer(status)
         case .key(let new):
             guard let hash = Self.hash(of: new) else { return .failed(errSecInvalidKeyRef) }
-            switch keychain.find() {
+            settings.set(hash.text, forKey: Self.hashSetting)
+            switch look() {
             case .status(let status): return MacKeyAnswer(status)
-            case .key(let key):
-                guard Self.hash(of: key) == hash else { return .failed(errSecVerifyFailed) }
-                settings.set(hash.text, forKey: Self.hashSetting)
-                return .new(key, hash)
+            case .key(let key, let chosen): return chosen == hash ? .new(key, chosen) : ready(key, chosen)
             }
         }
     }
 
-    /// Anything under the name counts as a hash, also what is not text: then no key is the right one.
+    /// Anything under the name counts as a hash, also what is not text: there was a key once.
     private var keptHash: String? { settings.object(forKey: Self.hashSetting).map { $0 as? String ?? "" } }
 
     private func logged(_ answer: MacKeyAnswer) -> MacKeyAnswer {
@@ -152,6 +180,11 @@ struct MacKeyRealKeychain: MacKeychain {
         ]
     }
 
+    /// All keys under the tag, of any kind: the kind is checked on what comes back.
+    func search() -> [String: Any] {
+        query().merging([kSecReturnRef as String: true, kSecMatchLimit as String: kSecMatchLimitAll]) { $1 }
+    }
+
     /// Usable with the screen locked, once the Mac was unlocked after its start; the person is never asked.
     func attributes() -> [String: Any]? {
         guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
@@ -170,16 +203,28 @@ struct MacKeyRealKeychain: MacKeychain {
         ]
     }
 
-    func find() -> MacKeyFound {
+    func find() -> MacKeysFound {
         var found: CFTypeRef?
-        let one = query().merging([kSecReturnRef as String: true, kSecMatchLimit as String: kSecMatchLimitOne]) { $1 }
-        let status = SecItemCopyMatching(one as CFDictionary, &found)
-        guard status == errSecSuccess else { return .status(status) }
-        guard let found, CFGetTypeID(found) == SecKeyGetTypeID() else { return .status(errSecInvalidKeyRef) }
-        return .key(found as! SecKey)
+        let status = SecItemCopyMatching(search() as CFDictionary, &found)
+        return Self.read(status, found)
     }
 
-    func make() -> MacKeyFound {
+    /// What a search gave, without the keys of another kind.
+    static func read(_ status: OSStatus, _ found: CFTypeRef?) -> MacKeysFound {
+        if status == errSecItemNotFound { return .keys([]) }
+        guard status == errSecSuccess else { return .status(status) }
+        guard let items = found as? [AnyObject], items.allSatisfy({ CFGetTypeID($0) == SecKeyGetTypeID() }) else {
+            return .status(errSecInvalidKeyRef)
+        }
+        return .keys(items.map { $0 as! SecKey }.filter { isOurKind(SecKeyCopyAttributes($0) as? [String: Any]) })
+    }
+
+    /// Only a key that lies in the Enclave counts; any other is ignored, as if it were not there.
+    static func isOurKind(_ attributes: [String: Any]?) -> Bool {
+        attributes?[kSecAttrTokenID as String] as? String == kind
+    }
+
+    func make() -> MacKeyMade {
         guard let attributes = attributes() else { return .status(errSecParam) }
         var error: Unmanaged<CFError>?
         if let key = SecKeyCreateRandomKey(attributes as CFDictionary, &error) { return .key(key) }
@@ -187,5 +232,6 @@ struct MacKeyRealKeychain: MacKeychain {
         return .status(OSStatus(exactly: CFErrorGetCode(error)) ?? errSecInternalComponent)
     }
 
+    /// Of any kind.
     func remove() -> OSStatus { SecItemDelete(query() as CFDictionary) }
 }
