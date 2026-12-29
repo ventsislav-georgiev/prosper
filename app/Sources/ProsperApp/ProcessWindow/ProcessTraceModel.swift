@@ -65,6 +65,11 @@ enum ProcessTraceColumn: String, CaseIterable {
     }
 }
 
+private extension NetTraceHop {
+    /// Nobody was heard here, and that can still change in this round.
+    var isWaiting: Bool { addresses.isEmpty && times.contains(.waiting) }
+}
+
 /// #3181: the way to one address, for as long as its window is open.
 @MainActor
 final class ProcessTraceModel: ObservableObject, ProcessAddressModel {
@@ -174,6 +179,7 @@ final class ProcessTraceModel: ObservableObject, ProcessAddressModel {
     }
 
     nonisolated static func row(_ hop: NetTraceHop, showsNames: Bool) -> PlainListRow {
+        let nobody = hop.isWaiting ? "Nobody has answered here yet." : "Nobody answered here."
         let addresses = hop.addresses.map(\.text), names = showsNames ? hop.addresses.compactMap { hop.names[$0] } : []
         let cells = ProcessTraceColumn.allCases.map { column -> PlainListCell in
             func time(_ place: Int) -> PlainListCell { cell(hop.times.indices.contains(place) ? hop.times[place] : .waiting) }
@@ -184,12 +190,12 @@ final class ProcessTraceModel: ObservableObject, ProcessAddressModel {
             case .time3: return time(2)
             case .time4: return time(3)
             case .address:
-                guard let first = addresses.first else { return PlainListCell(none: "Nobody answered here.") }
+                guard let first = addresses.first else { return PlainListCell(none: nobody) }
                 return PlainListCell(addresses.joined(separator: ", "), sortedBy: ProcessConnection.key(first),
                                      hint: addresses.joined(separator: "\n") + (hop.isTarget ? "\nThis is the target." : ""))
             case .name:
                 guard showsNames else { return PlainListCell(none: "The names are not asked for.") }
-                guard !names.isEmpty else { return PlainListCell(none: addresses.isEmpty ? "Nobody answered here." : "There is no name for it.") }
+                guard !names.isEmpty else { return PlainListCell(none: addresses.isEmpty ? nobody : "There is no name for it.") }
                 return PlainListCell(names.joined(separator: ", "), hint: hop.addresses.map { "\($0.text): \(hop.names[$0] ?? "no name")" }.joined(separator: "\n"))
             }
         }
@@ -212,7 +218,7 @@ final class ProcessTraceModel: ObservableObject, ProcessAddressModel {
 
     private func entries(_ rows: [PlainListRow]) -> [PlainList.Main.Entry?] {
         let hop = rows.count == 1 ? hops.first { String($0.number) == rows.first?.id } : nil
-        let whom: Result<NetAddress, ProcessNetTool.Refusal> = rows.count != 1 ? .failure(.init("select one hop")) : hop?.addresses.first.map { .success($0) } ?? .failure(.init("nobody answered at this hop"))
+        let whom: Result<NetAddress, ProcessNetTool.Refusal> = rows.count != 1 ? .failure(.init("select one hop")) : hop?.addresses.first.map { .success($0) } ?? .failure(.init(hop?.isWaiting == true ? "nobody has answered at this hop yet" : "nobody answered at this hop"))
         return ProcessNetTool.entries(whom, note: (hop?.addresses.count ?? 0) > 1 ? ", the first router of this hop" : "") { [weak self] in
             self?.list.notSaved = self?.openNet($0, $1)
         }

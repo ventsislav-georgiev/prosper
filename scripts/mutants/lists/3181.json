@@ -25,6 +25,9 @@
      "expect": "killed", "filter": "ProcessKeepOnTopTests/testTheSwitchReachesTheOpenWindowsAndPresentsNone"},
     {"name": "m8_the_trace_windows_stay_without_the_extension", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorWindow.swift",
      "old": "            traces.extLive = extLive\n", "new": "            if extLive { traces.extLive = extLive }\n",
-     "expect": "killed", "filter": "ProcessTraceWindowTests/testTheOwnerIsLetGo"}
+     "expect": "killed", "filter": "ProcessTraceWindowTests/testTheOwnerIsLetGo"},
+    {"name": "m9_a_name_in_the_queue_is_asked_without_the_tick", "file": "app/Sources/StatsCore/NetTrace.swift",
+     "old": "            return wantsNames\n", "new": "            return true\n",
+     "expect": "killed", "filter": "NetTraceTests/testNamesSwitchedOffWhileTheyWaitForTheirTurn", "note": "the row's resolver is a fake"}
   ]
 }

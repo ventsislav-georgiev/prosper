@@ -327,12 +327,19 @@ public final class NetTrace: @unchecked Sendable {
     private func askName(_ a: NetAddress, _ r: Int) {
         guard asked.insert(a).inserted else { return }
         _ = clock.after(0) { [weak self, reverse] in
-            guard self?.isWanted(r) == true else { return }
-            reverse(a, { [weak self] in self?.isWanted(r) == true }) { [weak self] in self?.name(a, $0, r) }
+            guard self?.isWanted(a, r) == true else { return }
+            reverse(a, { [weak self] in self?.isWanted(a, r) == true }) { [weak self] in self?.name(a, $0, r) }
         }
     }
 
-    private func isWanted(_ r: Int) -> Bool { lock.withLock { current == r } }
+    /// Asked right before the system is. Switched off meanwhile, the address may be asked again when the names are wanted once more.
+    private func isWanted(_ a: NetAddress, _ r: Int) -> Bool {
+        lock.withLock {
+            guard current == r else { return false }
+            if !wantsNames { asked.remove(a) }
+            return wantsNames
+        }
+    }
 
     private func name(_ a: NetAddress, _ text: String?, _ r: Int) {
         guard let text = text.flatMap(NetText.cleanName) else { return }

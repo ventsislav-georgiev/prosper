@@ -38,6 +38,7 @@ final class ProcessTraceWindowTests: XCTestCase {
         XCTAssertEqual(model.status, "Tracing the route\u{2026}")
         XCTAssertEqual(hops(model), ["1", "2", "3", "4"])
         XCTAssertEqual(texts(model, 0), ["1", "", "", "", "", "", ""])
+        XCTAssertEqual(model.list.visible.first?.cell(5)?.hint, "Nobody has answered here yet.")
         r.play(way, Self.mixed)
         XCTAssertEqual(model.state, .tracing, "it still waits for the silent hop")
         XCTAssertEqual(texts(model, 0).first, "1")
@@ -49,6 +50,7 @@ final class ProcessTraceWindowTests: XCTestCase {
         XCTAssertEqual(texts(model, 0), ["1", "<1 ms", "<1 ms", "<1 ms", "<1 ms", "198.51.100.1", ""])
         XCTAssertEqual(texts(model, 1).last { !$0.isEmpty }, "198.51.100.2, 198.51.100.12")
         XCTAssertEqual(texts(model, 2), ["3", "*", "*", "*", "*", "", ""])
+        XCTAssertEqual(model.list.visible.dropFirst(2).first?.cell(5)?.hint, "Nobody answered here.")
         XCTAssertEqual(texts(model, 3).dropFirst(4).first, "A filter forbids it.")
         XCTAssertEqual(model.list.visible.first?.cell(1)?.hint, "0.40 ms", "the hint has it")
         XCTAssertEqual(model.list.visible.last?.cell(5)?.hint, "192.0.2.10\nThis is the target.")
@@ -244,6 +246,8 @@ final class ProcessTraceWindowTests: XCTestCase {
         XCTAssertEqual(items(1).first?.toolTip, "Open a window that pings 198.51.100.2 every second, the first router of this hop")
         let open = items(1)
         model.refresh()
+        await ServiceStage.settle(window)
+        XCTAssertEqual(items(0).first?.toolTip, "Ping is not possible: nobody has answered at this hop yet")
         r.play(way) { hop, _ in hop < 3 ? .router("198.51.100.7\(hop)", 5) : .target(5) }
         open.forEach { $0.press() }
         r.advance()

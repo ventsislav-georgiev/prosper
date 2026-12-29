@@ -802,6 +802,31 @@ final class NetTraceTests: XCTestCase {
         XCTAssertEqual(got.all.count, n)
     }
 
+    /// A name that waits for its turn is not asked for once the names are switched off, and is when they are wanted again.
+    func testNamesSwitchedOffWhileTheyWaitForTheirTurn() {
+        let turns = Box<@Sendable () -> Bool>()
+        net.now = { [c] in c.now }
+        let t = NetTrace(clock: c.clock, open: net.open, reverse: { [named] in named.add($0); turns.add($1) }, id: 0x4321, deliver: c.deliver)
+        start(t)
+        play { hop, _ in hop < 2 ? .router("198.51.100.1") : .target }
+        t.setNames(true)
+        t.setNames(false)
+        c.advance()
+        XCTAssertEqual(named.all, [], "off before they were handed to the queue")
+        t.setNames(true)
+        c.advance()
+        XCTAssertEqual(named.all, [ip("198.51.100.1"), target])
+        XCTAssertEqual(turns.all.map { $0() }, [true, true])
+        t.setNames(false)
+        XCTAssertEqual(turns.all.map { $0() }, [false, false], "off while they stood in the queue")
+        t.setNames(true)
+        c.advance()
+        XCTAssertEqual(named.all.count, 4, "asked for again")
+        XCTAssertEqual(turns.all.suffix(2).map { $0() }, [true, true])
+        t.stop()
+        XCTAssertFalse(turns.all.contains { $0() })
+    }
+
     func testStopInEveryStateAndADroppedOwnerCloseOnce() {
         let route: (Int, Int) -> Answer? = { hop, _ in hop < 3 ? .router("198.51.100.\(hop)") : .target }
         var t: NetTrace? = make()
