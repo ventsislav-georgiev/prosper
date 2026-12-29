@@ -55,6 +55,8 @@ tag from the now-released section and put it on the new top draft.
   (#3189)
 - Process Inspector: View > Sort Child Processes and Sort Root Processes keep the tree when you sort by a column, a
   closed branch shows the sum of what it hides, and Collapse All at Start opens the list folded (#3196)
+- Agent Sessions: if dch fails to start once, its session controls come back after a minute, and the X-ray the next
+  time you open the Agents window. Before, they said that dch is too old until Prosper was started again. (#3276)
 
 ## v2.214.0
 

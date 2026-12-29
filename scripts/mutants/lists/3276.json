@@ -1,0 +1,22 @@
+{
+ "entry": "3276",
+ "filter": "AgentIslandControlsTests/testAProbeThatNeverStartedIsRerunOnceItsTTLHasPassed",
+ "mutants": [
+  {
+   "name": "3276-failed-start-kept-for-good",
+   "file": "app/Sources/ProsperDCH/DchCommand.swift",
+   "old": "}), r.status != -1 else {",
+   "new": "}) else {",
+   "expect": "killed",
+   "note": "#3276: status -1 is cached for the mtime again; the row that must fail is AgentIslandControlsTests/testAProbeThatNeverStartedIsRerunOnceItsTTLHasPassed (past the TTL it is asked again)"
+  },
+  {
+   "name": "3276-no-version-on-the-short-time",
+   "file": "app/Sources/ProsperDCH/DchCommand.swift",
+   "old": "versionCache.map[real] = (m, v, nil) }",
+   "new": "versionCache.map[real] = (m, v, v == nil ? Date().addingTimeInterval(probeTimeoutTTL) : nil) }",
+   "expect": "killed",
+   "note": "#3276: an answer that is no version expires as well; the row that must fail is AgentIslandControlsTests/testAProbeThatNeverStartedIsRerunOnceItsTTLHasPassed (runs() == 2)"
+  }
+ ]
+}

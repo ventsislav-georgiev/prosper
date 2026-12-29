@@ -135,42 +135,43 @@ package enum DchCommand {
 
     private final class VersionCache: @unchecked Sendable {
         let lock = NSLock()
-        /// `until`: a timed-out probe's expiry; nil for an answer, kept for the mtime.
+        /// `until`: the expiry of a probe that timed out or never started; nil for an answer, kept for the mtime.
         var map: [String: (mtime: TimeInterval, version: [Int]?, until: Date?)] = [:]
     }
     private static let versionCache = VersionCache()
 
-    /// #704: how long a timed-out probe stays nil before it is run again. A var only
+    /// #704: how long a probe that timed out or never started (#3276) stays nil before it is run again. A var only
     /// so tests can shorten it. ponytail: no in-flight dedupe, so calls during a hung
     /// candidate's first 4 s each probe it; add one if a hung dch is ever seen.
     nonisolated(unsafe) package static var probeTimeoutTTL: TimeInterval = 60
 
     /// `path --version`, cached per resolved path and mtime (a brew upgrade
     /// retargets the symlink, a rebuild moves the mtime), never per call. A
-    /// missing or non-executable path is nil; a timed-out probe is nil for
-    /// `probeTimeoutTTL` (#704), or until the mtime moves.
+    /// missing or non-executable path is nil; a probe that timed out (#704) or never
+    /// started (#3276) is nil for `probeTimeoutTTL`, or until the mtime moves.
     package static func probedVersion(_ path: String) -> [Int]? {
         let real = (path as NSString).resolvingSymlinksInPath
         guard FileManager.default.isExecutableFile(atPath: real), let m = mtime(real) else { return nil }
         if let hit = versionCache.lock.withLock({ versionCache.map[real] }), hit.mtime == m,
            hit.until.map({ Date() < $0 }) ?? true { return hit.version }
-        guard let out = bounded(islandTimeout, { onPid, onExit in
+        guard let r = bounded(islandTimeout, { onPid, onExit in
             runCapturingBoth(args: ["--version"], env: listEnv(dir: defaultSocketDir), path: real, onPid: onPid,
-                             onExit: onExit).out
-        }) else {
+                             onExit: onExit)
+        }), r.status != -1 else {   // -1: it never started (#3276)
             versionCache.lock.withLock {   // never over an overlapping call's answer (QA #518 LOW-1)
                 if let e = versionCache.map[real], e.mtime == m, e.until == nil { return }
                 versionCache.map[real] = (m, nil, Date().addingTimeInterval(probeTimeoutTTL))
             }
             return nil
         }
-        let v = parseVersion(String(decoding: out, as: UTF8.self))
+        let v = parseVersion(String(decoding: r.out, as: UTF8.self))
         versionCache.lock.withLock { versionCache.map[real] = (m, v, nil) }
         return v
     }
 
     /// #2170: probedVersion's cached answer for `path`, never a child: nil when it was not probed at this mtime (or it
-    /// timed out, or answered no version). A moved mtime (an upgrade or a downgrade) is a miss, so an older dch is probed.
+    /// timed out, never started, or answered no version). A moved mtime (an upgrade or a downgrade) is a miss, so an
+    /// older dch is probed.
     package static func cachedVersion(_ path: String) -> [Int]? {
         let real = (path as NSString).resolvingSymlinksInPath
         guard FileManager.default.isExecutableFile(atPath: real), let m = mtime(real),

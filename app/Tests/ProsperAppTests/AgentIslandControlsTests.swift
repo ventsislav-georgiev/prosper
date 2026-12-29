@@ -156,8 +156,57 @@ final class AgentIslandControlsTests: XCTestCase {
         }
     }
 
+    /// These probes must answer, however busy the Mac is (the product's 4 s bound failed once after 8.8 s).
+    private func allowSlowProbes() {
+        let timeout = DchCommand.islandTimeout
+        DchCommand.islandTimeout = 30
+        addTeardownBlock { DchCommand.islandTimeout = timeout }
+    }
+
+    /// #3276: a dch that could not be started is asked again after probeTimeoutTTL at the same mtime, not before; an
+    /// answer that is no version stays for the mtime, whatever the TTL.
+    func testAProbeThatNeverStartedIsRerunOnceItsTTLHasPassed() throws {
+        allowSlowProbes()
+        let ttl = DchCommand.probeTimeoutTTL
+        addTeardownBlock { DchCommand.probeTimeoutTTL = ttl }
+        let dir = tempDir(), count = dir.appendingPathComponent("count").path
+        func install(_ name: String, _ text: String) throws -> String {
+            let path = dir.appendingPathComponent(name).path
+            try text.write(toFile: path, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755, .modificationDate: Date(timeIntervalSince1970: 5_000)],
+                                                  ofItemAtPath: path)
+            return path
+        }
+        func answering(_ s: String) -> String { "#!/bin/sh\necho \"$1\" >> '\(count)'\necho '\(s)'\n" }
+        func runs() -> Int { ((try? String(contentsOfFile: count, encoding: .utf8)) ?? "").split(separator: "\n").count }
+        let broken = "#!\(dir.path)/no-such-interpreter\n"
+        XCTAssertEqual(DchCommand.runCapturingBoth(args: [], env: [:], path: try install("probe", broken)).status, -1, "it never starts")
+
+        DchCommand.probeTimeoutTTL = 3_600
+        let kept = try install("kept", broken)
+        XCTAssertNil(DchCommand.probedVersion(kept))
+        _ = try install("kept", answering("dch 1.71.0"))
+        XCTAssertNil(DchCommand.probedVersion(kept), "within the TTL the failed start stays nil")
+        XCTAssertEqual(runs(), 0, "and nothing runs")
+
+        DchCommand.probeTimeoutTTL = 0
+        let script = try install("dch", broken)
+        XCTAssertNil(DchCommand.probedVersion(script))
+        _ = try install("dch", answering("dch 1.71.0"))
+        XCTAssertNil(DchCommand.cachedVersion(script), "no answer yet")
+        XCTAssertEqual(DchCommand.probedVersion(script), [1, 71, 0], "past the TTL it is asked again at the same mtime")
+        XCTAssertEqual(DchCommand.cachedVersion(script), [1, 71, 0])
+        XCTAssertEqual(runs(), 1)
+
+        let odd = try install("odd", answering("no version"))
+        XCTAssertNil(DchCommand.probedVersion(odd))
+        XCTAssertNil(DchCommand.probedVersion(odd))
+        XCTAssertEqual(runs(), 2, "an answer that is no version is kept for the mtime")
+    }
+
     /// The probe runs `<path> --version` once per resolved path and mtime.
     func testVersionProbeIsCachedPerPathAndMtime() throws {
+        allowSlowProbes()
         let dir = tempDir(), script = dir.appendingPathComponent("dch").path, count = dir.appendingPathComponent("count").path
         func install(_ answer: String, mtime: TimeInterval) throws {
             try "#!/bin/sh\necho \"$1\" >> '\(count)'\necho '\(answer)'\n".write(toFile: script, atomically: true, encoding: .utf8)
@@ -182,6 +231,7 @@ final class AgentIslandControlsTests: XCTestCase {
 
     /// #2170: the cache read never runs the binary, and an answer of another mtime is a miss (an older dch is probed).
     func testCachedVersionReadsTheProbesAnswerWithoutRunningIt() throws {
+        allowSlowProbes()
         let dir = tempDir(), script = dir.appendingPathComponent("dch").path, count = dir.appendingPathComponent("count").path
         func install(_ answer: String, mtime: TimeInterval) throws {
             try "#!/bin/sh\necho \"$1\" >> '\(count)'\necho '\(answer)'\n".write(toFile: script, atomically: true, encoding: .utf8)
