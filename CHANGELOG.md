@@ -69,6 +69,7 @@ tag from the now-released section and put it on the new top draft.
   (#3274)
 
 ## v2.214.0
+
 - Process Inspector: the window of one program has a new page, Threads. It lists each thread with its number, CPU, name,
   state and priority, the busiest first. Sort, move, hide and widen its columns, filter it with words (Command-F), and
   copy rows, a column or the whole list. (#3129)
