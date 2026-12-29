@@ -30,9 +30,9 @@ tag from the now-released section and put it on the new top draft.
 - X-ray: on a busy Mac, a tab you open fills sooner. What you wait for no longer stands behind the other work of the
   Mac; later updates still use little power. (#2870)
 - Process Inspector: "Always in Background" in a program's right-click menu puts it in the background each time it
-  starts, so that other programs go first. It holds as long as Prosper runs, with the window open or closed. The
-  window Comments and Highlights shows which programs have it and takes it away again. Programs of macOS and those
-  that run in Prosper's sessions are left out. (#3168)
+  starts, so that other programs go first. It holds as long as Prosper runs with the Process Inspector turned on, also
+  while its window is closed. The window Comments and Highlights shows which programs have it and takes it away again.
+  Programs of macOS and those that run in Prosper's sessions are left out. (#3168)
 
 ## v2.214.0
 
