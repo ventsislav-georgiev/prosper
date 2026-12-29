@@ -62,6 +62,19 @@ public final class PointerMap: Sendable, PointerMapPrivate {
         segments = PlaceLibraries(entries, number: 0)
     }
 
+    /// #3194: the same map as an object of its own, for one thread. Each question counts references to the map and its lists;
+    /// several threads that count on the same object wait for one another most of the time. The bytes are shared.
+    func twin() -> PointerMap { PointerMap(twinOf: self) }
+
+    private init(twinOf map: PointerMap) {
+        mapping = PointerMapMapping(sharing: map.mapping)
+        (made, mask, program, count, size, pairSum) = (map.made, map.mask, map.program, map.count, map.size, map.pairSum)
+        (libraries, regions, names) = (map.libraries, map.regions, map.names)
+        // Copied one by one: a list that is only assigned is the same object.
+        spots = map.spots.map { $0 }
+        segments = PlaceLibraries(map.segments.entries.map { $0 }, number: 0)
+    }
+
     // MARK: Pairs
 
     /// `index` is below `count`: each caller sees to that. The head's layout has shown that both parts are in the file.

@@ -81,6 +81,14 @@ public struct PointerSearch: Sendable, PointerMapPrivate {
     /// Holds no more than one open step for each step of a path (ten at most).
     public func run(isCancelled: () -> Bool = { false }, progress report: (PointerSearchProgress) -> Void = { _ in },
                     found: (PointerPath) -> Bool) -> PointerSearchOutcome {
+        run(isCancelled: isCancelled, progress: report, handsOut: { _, _ in false }, found: found)
+    }
+
+    /// `handsOut` is asked before a place is gone on from, with the steps from there to the end, and says whether somebody
+    /// else does it. That one runs the search `branch` gives, which is `part` of this one, 0 to 1 (0: too small to count).
+    func run(isCancelled: () -> Bool, progress report: (PointerSearchProgress) -> Void,
+             handsOut: (_ depth: Int, _ branch: () -> (search: PointerSearch, part: Double)) -> Bool,
+             found: (PointerPath) -> Bool) -> PointerSearchOutcome {
         var now = PointerSearchProgress(), open: [PointerSearchStep] = [], nextLook = 0
         func ended(_ end: PointerSearchOutcome.End) -> PointerSearchOutcome {
             now.count(open)
@@ -129,10 +137,34 @@ public struct PointerSearch: Sendable, PointerMapPrivate {
                 }
                 if settings.stopsAtStart { continue }
             }
-            guard goesOn else { continue }
+            guard goesOn, !handsOut(depth + 1, { handedOut(holder.place, offset, open) }) else { continue }
             open.append(step(to: holder.place, offset: offset, depth: depth + 1, &now))
         }
         return ended(.done)
+    }
+
+    /// The same search from a place that `open` has led to. What lies behind it is known here, so nothing is looked up again.
+    private init(_ whole: PointerSearch, from branch: PointerSearchBranch, behind: [UInt64]) {
+        (map, settings, starts) = (whole.map, whole.settings, whole.starts)
+        (self.branch, self.behind) = (branch, behind)
+    }
+
+    /// The same search with nothing in it that another thread uses: see `PointerMap.twin`.
+    func on(_ twin: PointerMap) -> PointerSearch { PointerSearch(self, on: twin) }
+
+    private init(_ search: PointerSearch, on twin: PointerMap) {
+        var settings = search.settings
+        settings.lastOffsets = settings.lastOffsets.map { $0 }
+        (map, self.settings, starts) = (twin, settings, search.starts.map { $0 })
+        (branch, behind) = (search.branch, search.behind)
+    }
+
+    private func handedOut(_ place: UInt64, _ offset: Int64, _ open: [PointerSearchStep]) -> (search: PointerSearch, part: Double) {
+        let offsets = [offset] + open.dropFirst().reversed().map(\.offset) + branch.offsets
+        let search = PointerSearch(self, from: PointerSearchBranch(address: place, offsets: offsets),
+                                   behind: open.reversed().map(\.address) + behind)
+        // As `count` weighs it: only the first three steps are looked at.
+        return (search, open.count > 3 ? 0 : open.reduce(1) { $0 / Double(max($1.count, 1)) })
     }
 
     private func step(to address: UInt64, offset: Int64, depth: Int, _ now: inout PointerSearchProgress) -> PointerSearchStep {

@@ -109,6 +109,10 @@ final class PointerMapPassingFile {
 /// disk has no clones, the bytes are copied into such a nameless file.
 final class PointerMapMapping: @unchecked Sendable {
     let bytes: UnsafeRawBufferPointer
+    /// Whose bytes these are, when they are not its own.
+    private let owner: PointerMapMapping?
+
+    init(sharing owner: PointerMapMapping) { (bytes, self.owner) = (owner.bytes, owner) }
 
     init(_ file: URL, calls: PointerMapCalls) throws(PointerMapFault) {
         // Not waiting at a pipe that has this name.
@@ -133,10 +137,12 @@ final class PointerMapMapping: @unchecked Sendable {
         guard let start = mmap(nil, length, PROT_READ, MAP_PRIVATE, descriptor, 0), start != MAP_FAILED else {
             throw .cannotRead
         }
-        bytes = UnsafeRawBufferPointer(start: start, count: length)
+        (bytes, owner) = (UnsafeRawBufferPointer(start: start, count: length), nil)
     }
 
-    deinit { munmap(UnsafeMutableRawPointer(mutating: bytes.baseAddress), bytes.count) }
+    deinit {
+        if owner == nil { munmap(UnsafeMutableRawPointer(mutating: bytes.baseAddress), bytes.count) }
+    }
 
     private static func length(of descriptor: Int32) throws(PointerMapFault) -> Int {
         var info = stat()

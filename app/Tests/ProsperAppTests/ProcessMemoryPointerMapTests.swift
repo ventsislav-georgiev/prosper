@@ -277,7 +277,7 @@ final class ProcessMemoryPointerMapTests: XCTestCase {
         try PointerMapRig.write(PointerMapRig.pairs(20, seed: 9), to: file)
         let map = try PointerMap(opening: file)
         let search = try PointerSearch(map, from: .init(address: 0x1_1010))
-        let things: [Any] = [search, search.settings, search.branch, PointerPath(start: .init(library: 1, segment: 2, offset: 3), offsets: [4]),
+        let things: [Any] = [PointerSearchCrew(search), search, search.settings, search.branch, PointerPath(start: .init(library: 1, segment: 2, offset: 3), offsets: [4]),
                              map, map.libraries, map.regions, map.names, map.libraries[0].segments, map.pairs(pointingInto: 0 ... .max),
                              Array(map.pairs(pointingInto: 0 ... .max)), map.spot(of: 0x1_1010) as Any, try PointerMapRig.writer(file)] + (try PointerResultsRig.things(map, file.deletingLastPathComponent()))
         for thing in things {

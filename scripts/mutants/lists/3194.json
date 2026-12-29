@@ -1,0 +1,54 @@
+{
+ "entry": 3194,
+ "filter": "ProcessMemoryPointerSearchCrewTests",
+ "mutants": [
+  {
+   "name": "a-branch-forgets-the-way-it-was-reached-by",
+   "file": "app/Sources/ProcessMemoryCore/PointerSearch.swift",
+   "old": "behind: open.reversed().map(\\.address) + behind)",
+   "new": "behind: behind)",
+   "filter": "ProcessMemoryPointerSearchCrewTests/testFewBranchesNoPointerAndAFullQueue",
+   "expect": "killed"
+  },
+  {
+   "name": "who-hands-a-branch-out-goes-on-with-it-too",
+   "file": "app/Sources/ProcessMemoryCore/PointerSearch.swift",
+   "old": "guard goesOn, !handsOut(depth + 1, { handedOut(holder.place, offset, open) }) else { continue }",
+   "new": "guard goesOn else { continue }\n            _ = handsOut(depth + 1, { handedOut(holder.place, offset, open) })",
+   "filter": "ProcessMemoryPointerSearchCrewTests/testFewBranchesNoPointerAndAFullQueue",
+   "expect": "killed"
+  },
+  {
+   "name": "the-queue-has-no-end",
+   "file": "app/Sources/ProcessMemoryCore/PointerSearchCrew.swift",
+   "old": "guard !isOver, queue.count < limits.queue, target",
+   "new": "guard !isOver, target",
+   "filter": "ProcessMemoryPointerSearchCrewTests/testFewBranchesNoPointerAndAFullQueue",
+   "expect": "killed"
+  },
+  {
+   "name": "each-piece-is-let-in-whole-past-the-most-paths",
+   "file": "app/Sources/ProcessMemoryCore/PointerSearchCrew.swift",
+   "old": "let room = isRefused ? 0 : min(search.settings.mostPaths - accepted, paths.count)",
+   "new": "let room = isRefused ? 0 : paths.count",
+   "filter": "ProcessMemoryPointerSearchCrewTests/testStopLimitAndCancelAtEachPiece",
+   "expect": "killed"
+  },
+  {
+   "name": "a-no-leaves-the-pieces-that-wait",
+   "file": "app/Sources/ProcessMemoryCore/PointerSearchCrew.swift",
+   "old": "            pieces = []\n            gate.broadcast()",
+   "new": "            gate.broadcast()",
+   "filter": "ProcessMemoryPointerSearchCrewTests/testStopLimitAndCancelAtEachPiece",
+   "expect": "killed"
+  },
+  {
+   "name": "one-worker-too-many-never-waits",
+   "file": "app/Sources/ProcessMemoryCore/PointerSearchCrew.swift",
+   "old": "if now.working > target, !isOver {",
+   "new": "if now.working > PointerSearchCrew.workerNumbers.upperBound, !isOver {",
+   "filter": "ProcessMemoryPointerSearchCrewTests/testOneTooManyWaitsAndGoesOnLater",
+   "expect": "killed"
+  }
+ ]
+}
