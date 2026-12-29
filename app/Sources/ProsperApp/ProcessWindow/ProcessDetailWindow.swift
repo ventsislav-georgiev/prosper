@@ -154,6 +154,8 @@ final class ProcessDetailModel: ObservableObject {
         }
     }
 
+    /// #3181: the window sets it.
+    var openNet: ProcessNetTool.Open = { _, _ in nil }
     private(set) var state: ProcessDetailState
     private let source: ProcessDetailSource, fetchIcon: ProcessIcons.Fetch
     private let interval: () -> Duration, isFed: () -> Bool, now: () -> Date
@@ -213,6 +215,9 @@ final class ProcessDetailModel: ObservableObject {
         (self.keepPage, self.pause) = (keepPage, pause)
         files.copying = [("Copy Path", "Copy Paths", { $0.path })]
         connections.copying = [("Copy Remote Address", "Copy Remote Addresses", ProcessConnectionColumn.remoteAddress)]
+        connections.entries = { [weak self] rows in
+            ProcessNetTool.entries(ProcessConnectionColumn.remoteAddress(rows)) { self?.connections.notSaved = self?.openNet($0, $1) }
+        }
         connections.onColumns = { [weak self] in
             guard let self, showsServices, !hasServices, isLive, !isCovered, page == .connections else { return }
             askConnections()
@@ -780,6 +785,8 @@ final class ProcessDetailWindows {
     var hasMain: () -> Bool = { false }
     /// #3151: the main window reads the GPU now, not at its next turn.
     var startMainGPU: () -> Void = {}
+    /// #3181: from the row menu of the Connections page.
+    var openNet: ProcessNetTool.Open = { _, _ in nil }
     // Seams: a row orders no window front, touches no saved frame and reads no real process.
     lazy var makeModel: (ProcessRow, [ProcessRow]) -> ProcessDetailModel = { [unowned self] row, reading in
         ProcessDetailModel(row: row, reading: reading,
@@ -819,6 +826,7 @@ final class ProcessDetailWindows {
         stuck.serve(model)
         model.services.join(services.book) { [weak self] in self?.services.open($0) }
         model.startMainGPU = { [weak self] in self?.startMainGPU() }
+        model.openNet = { [weak self] in self?.openNet($0, $1) }
         model.onTitle = { [weak window] in window?.title = $0 }
         rememberFrame(window, newest)
         window.clampToContentMinSize()

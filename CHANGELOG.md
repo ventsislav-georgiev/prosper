@@ -33,6 +33,9 @@ tag from the now-released section and put it on the new top draft.
   starts, so that other programs go first. It holds as long as Prosper runs with the Process Inspector turned on, also
   while its window is closed. The window Comments and Highlights shows which programs have it and takes it away again.
   Programs of macOS and those that run in Prosper's sessions are left out. (#3168)
+- Process Inspector: Tools > "Traceroute Address…" shows the routers on the way to an address or a name, with four
+  times each, "Ping Continuously" and, if you tick it, their names. The connections of a program, and the routers in
+  that table, now have Ping and Traceroute in their right-click menu. (#3181)
 
 ## v2.214.0
 

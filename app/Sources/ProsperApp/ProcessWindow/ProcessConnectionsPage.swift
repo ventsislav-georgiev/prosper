@@ -34,6 +34,15 @@ enum ProcessConnectionColumn: String, CaseIterable, Sendable {
     }
 }
 
+extension ProcessConnectionColumn {
+    /// #3181: whom Ping and Traceroute ask, or why there is nobody.
+    static func remoteAddress(_ rows: [PlainListRow]) -> Result<NetAddress, ProcessNetTool.Refusal> {
+        guard let row = rows.first, rows.count == 1 else { return .failure(.init("select one connection")) }
+        guard let text = remoteAddress(row) else { return .failure(.init("nobody is at the other end")) }
+        return NetAddress(text).map { .success($0) } ?? .failure(.init("this Mac no longer has the interface of this address"))
+    }
+}
+
 /// One IPv4 or IPv6 socket as the page shows it.
 struct ProcessConnection {
     let file: ProcessOpenFile, socket: ProcessSocket

@@ -56,8 +56,8 @@ final class ProcessFrame: ObservableObject {
     var openSystem: (String?) -> Void = { _ in }
     /// #3169: Comments and Highlights. The window sets it.
     var openNotes: () -> Void = {}
-    /// #3180: the window that pings this one. The answer: why not, or nil.
-    var openPing: (NetFound) -> String? = { _ in nil }
+    /// #3180, #3181: the window of this tool for this address. The answer: why not, or nil.
+    var openNet: ProcessNetTool.Open = { _, _ in nil }
     /// #3170: opens it, and says why it could not, or nil. `goLive` sets it.
     var openActivityMonitor: (@escaping @MainActor @Sendable (String?) -> Void) -> Void = { _ in }
     /// #3170
@@ -109,7 +109,7 @@ final class ProcessFrame: ObservableObject {
         services.stop()
         keep = { _ in }
         openSettings = {}
-        (openSystem, openNotes, openPing) = ({ _ in }, {}, { _ in nil })
+        (openSystem, openNotes, openNet) = ({ _ in }, {}, { _, _ in nil })
         popUp = { _, _ in }
         close = {}
         (setOnTop, focusMenus, focusTools) = (nil, nil, nil)

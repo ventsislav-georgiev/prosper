@@ -5,6 +5,8 @@ import SwiftUI
 struct ProcessNetTools {
     var lookUp: (NetTarget, @escaping @MainActor (Result<NetFound, NetTargetError>) -> Void) -> () -> Void = { _, _ in {} }
     var ping: (NetAddress, @escaping @MainActor (NetPing.Event) -> Void) -> () -> Void = { _, _ in {} }
+    /// #3181: one for each window; it stops when nobody has it any more.
+    var trace: () -> ProcessTracer = { ProcessTracer() }
 
     static func live() -> Self {
         Self(lookUp: { target, done in
@@ -15,11 +17,11 @@ struct ProcessNetTools {
             let ping = NetPing()
             ping.start(address) { event in MainActor.assumeIsolated { onEvent(event) } }
             return { ping.stop() }
-        })
+        }, trace: { ProcessTracer(NetTrace()) })
     }
 }
 
-/// #3180: the question "Ping Address…". What was typed lives here while the panel is open, and nowhere else.
+/// #3180, #3181: the question "Ping Address…" and "Traceroute Address…". What was typed lives here while the panel is open, and nowhere else.
 @MainActor
 final class ProcessAddressQuestion: ObservableObject {
     static let looking = "Looking up the name\u{2026}"
@@ -28,6 +30,8 @@ final class ProcessAddressQuestion: ObservableObject {
     /// Why nothing opened, or that a name is being looked up.
     @Published private(set) var note: String?
     @Published private(set) var isLooking = false
+    /// What it is asked for; set before the panel opens.
+    @Published var tool = ProcessNetTool.ping
     weak var choice: ProcessColumnChoice?
     var lookUp = ProcessNetTools().lookUp
     private var end: (() -> Void)?
@@ -50,7 +54,7 @@ final class ProcessAddressQuestion: ObservableObject {
         text = new
     }
 
-    /// Return and the button Ping. An address goes the same way, which does not touch the network for it.
+    /// Return and the button with the name of the tool. An address goes the same way, which does not touch the network for it.
     func press() {
         guard choice?.panel == .address, !isLooking else { return }
         switch NetTarget.parse(text) {
@@ -66,7 +70,7 @@ final class ProcessAddressQuestion: ObservableObject {
         giveUp()
         switch result {
         case .failure(let why): say(why.sentence)
-        case .success(let found): if let why = choice?.model?.frame.openPing(found) { say(why) } else { choice?.close() }
+        case .success(let found): if let why = choice?.model?.frame.openNet(tool, found) { say(why) } else { choice?.close() }
         }
     }
 
@@ -87,7 +91,7 @@ struct ProcessAddressCard: View {
     static let field = "Address or name"
 
     var body: some View {
-        ProcessPanel(title: "Ping Address", size: CGSize(width: sz(400), height: 0), close: { question.cancel() }, first: { [keys] in keys.field }) {
+        ProcessPanel(title: "\(question.tool.title) Address", size: CGSize(width: sz(400), height: 0), close: { question.cancel() }, first: { [keys] in keys.field }) {
             ScaledTextField(placeholder: Self.field, text: Binding(get: { question.text }, set: { question.type($0) }),
                             onSubmit: { question.press() }, fontSize: 12.5, plain: true, ground: Neon.cardHi, focusOnAppear: true, onCancel: { question.cancel() },
                             onTab: { [keys] in keys.turn(from: keys.field, back: $0) },
@@ -104,7 +108,7 @@ struct ProcessAddressCard: View {
                 Spacer(minLength: 0)
                 ProcessPanelButton(keys: keys, place: 1, title: "Cancel", hint: question.isLooking ? "Stop looking up the name (Escape)" : "Close this panel (Escape)",
                                    cancel: { question.cancel() }) { question.cancel() }
-                ProcessPanelButton(keys: keys, place: 2, title: "Ping", isOn: !question.isLooking, hint: "Open a window that pings it every second (Return)",
+                ProcessPanelButton(keys: keys, place: 2, title: question.tool.title, isOn: !question.isLooking, hint: question.tool.hint("it") + " (Return)",
                                    cancel: { question.cancel() }) { question.press() }
             }
         }

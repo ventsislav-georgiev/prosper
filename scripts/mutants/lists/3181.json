@@ -1,0 +1,30 @@
+{
+  "entry": 3181,
+  "filter": "ProcessTraceWindowTests|ProcessConnectionsPageTests|ProcessKeepOnTopTests",
+  "mutants": [
+    {"name": "m1_a_closed_window_traces_on", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTraceModel.swift",
+     "old": "        isStopped = true\n        tracer.stop()\n", "new": "        isStopped = true\n",
+     "expect": "killed", "filter": "ProcessTraceWindowTests/testClosedWhileItEndsAndAfter"},
+    {"name": "m2_refresh_twice_fast_starts_twice", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTraceModel.swift",
+     "old": "isStarted && !isStopped && state != .tracing }", "new": "isStarted && !isStopped }",
+     "expect": "killed", "filter": "ProcessTraceWindowTests/testRefresh"},
+    {"name": "m3_the_tick_for_names_is_on_by_itself", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTraceModel.swift",
+     "old": "        isStarted = true\n        begin()", "new": "        isStarted = true\n        setNames(true)\n        begin()",
+     "expect": "killed", "filter": "ProcessTraceWindowTests/testTheNamesAreAskedForOnlyWithTheTick", "note": "the row's resolver is a fake"},
+    {"name": "m4_0_7_ms_is_1_ms", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTraceModel.swift",
+     "old": "let shown = (ms * 100).rounded() / 100", "new": "let shown = ms.rounded()",
+     "expect": "killed", "filter": "ProcessTraceWindowTests/testTheTextOfATime"},
+    {"name": "m5_stopped_pings_read_as_complete", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTraceModel.swift",
+     "old": "isHalted || state == .continuous", "new": "isHalted",
+     "expect": "killed", "filter": "ProcessTraceWindowTests/testPingContinuously"},
+    {"name": "m6_this_mac_can_be_pinged_from_a_row", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTraceModel.swift",
+     "old": "whom.flatMap { $0.isLoopback ?", "new": "whom.flatMap { $0.isLoopback && $0.isV6 ?",
+     "expect": "killed", "filter": "ProcessConnectionsPageTests/testPingAndTracerouteInTheRowMenu", "note": "the row only records what would open"},
+    {"name": "m7_keep_on_top_forgets_the_trace_windows", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorWindow.swift",
+     "old": "            self?.traces.follow(onTop: $0)\n", "new": "",
+     "expect": "killed", "filter": "ProcessKeepOnTopTests/testTheSwitchReachesTheOpenWindowsAndPresentsNone"},
+    {"name": "m8_the_trace_windows_stay_without_the_extension", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorWindow.swift",
+     "old": "            traces.extLive = extLive\n", "new": "            if extLive { traces.extLive = extLive }\n",
+     "expect": "killed", "filter": "ProcessTraceWindowTests/testTheOwnerIsLetGo"}
+  ]
+}

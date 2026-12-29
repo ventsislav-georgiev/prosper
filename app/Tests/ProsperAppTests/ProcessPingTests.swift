@@ -45,13 +45,33 @@ final class ProcessPingStage {
     final class Net: @unchecked Sendable {
         var sockets: [Socket] = [], refuses: Int32?
         var asked: [String] = [], answers: [@Sendable (NetResolved) -> Void] = []
+        /// #3181: of each Traceroute window.
+        var ways: [Way] = []
     }
     enum Reply { case right, unreachable(by: String), other(String), wrong, none }
+    /// #3181: what one trace has open and has sent since it last began to listen, and the names it asked for.
+    final class Way: @unchecked Sendable {
+        final class Hop: NetEchoSocket, @unchecked Sendable {
+            let received: (@Sendable (NetDatagram) -> Void)?
+            unowned let way: Way
+            var limit = 0, closes = 0
+            init(_ way: Way, _ received: (@Sendable (NetDatagram) -> Void)?) { (self.way, self.received) = (way, received) }
+            func setHopLimit(_ hops: Int) -> Bool { limit = hops; return true }
+            func send(_ packet: [UInt8], to: NetAddress) -> Int32 { way.sent.append((limit, packet, to)); return 0 }
+            func close() { closes += 1 }
+        }
+        var sockets: [Hop] = [], sent: [(hop: Int, packet: [UInt8], to: NetAddress)] = [], answered = 0
+        var named: [NetAddress] = [], names: [@Sendable (String?) -> Void] = []
+        var starts: Int { sockets.count { $0.received != nil } }
+        var isClosed: Bool { sockets.allSatisfy { $0.closes == 1 } }
+    }
+    enum HopReply { case router(String, Double), target(Double), forbidden(String, Double) }
 
     let s: ProcessServicesTabTests.Stage, net = Net()
     private let clock = Clock()
     var presented: [NSWindow] = [], onTop = false
     var pings: ProcessPingWindows { s.w.pings }
+    var traces: ProcessTraceWindows { s.w.traces }
     var question: ProcessAddressQuestion { s.model.choice.address }
 
     static func ip(_ text: String) -> NetAddress { NetAddress(text)! }
@@ -65,6 +85,10 @@ final class ProcessPingStage {
         pings.present = { [unowned self] in presented.append($0) }
         pings.isOnTop = { [unowned self] in onTop }
         (pings.rememberFrame, pings.keepFrame) = ({ _, _ in }, { _ in })
+        let traces = s.w.traces
+        traces.present = { [unowned self] in presented.append($0) }
+        traces.isOnTop = { [unowned self] in onTop }
+        (traces.rememberFrame, traces.keepFrame) = ({ _, _ in }, { _ in })
         pings.tools = ProcessNetTools(lookUp: { target, done in
             let lookup = NetLookup(clock: clock.clock, resolve: { net.asked.append($0); net.answers.append($1) }, deliver: clock.deliver)
             lookup.start(target) { result in MainActor.assumeIsolated { done(result) } }
@@ -78,10 +102,54 @@ final class ProcessPingStage {
             }, id: 0x1234, deliver: clock.deliver)
             ping.start(address) { event in MainActor.assumeIsolated { onEvent(event) } }
             return { ping.stop() }
+        }, trace: {
+            let way = Way()
+            net.ways.append(way)
+            return ProcessTracer(NetTrace(clock: clock.clock, open: { _, received in
+                if let code = net.refuses { return .failure(NetSocketError(code: code)) }
+                if received != nil { (way.sent, way.answered) = ([], 0) }
+                let socket = Way.Hop(way, received)
+                way.sockets.append(socket)
+                return .success(socket)
+            }, reverse: { way.named.append($0); way.names.append($2) }, id: 0x4321, deliver: clock.deliver))
         })
+        traces.tools = pings.tools
     }
 
     func advance(_ seconds: Double = 0) { clock.advance(seconds) }
+
+    /// #3181: opens the window of this address; the first pings are on their way.
+    func trace(_ text: String = "192.0.2.10", name: String? = nil) throws -> (ProcessTraceModel, ProcessDetailNSWindow, Way) {
+        let found = Self.found(text, name: name)
+        XCTAssertTrue(traces.open(found) == nil)
+        advance()
+        return (try XCTUnwrap(traces.model(found.used)), try XCTUnwrap(traces.window(found.used)), try XCTUnwrap(net.ways.last))
+    }
+    /// Answers what has left, each after its time, and what leaves then, until nothing new leaves. nil: no answer. `nth`: of its hop, from 0.
+    func play(_ way: Way, _ route: (_ hop: Int, _ nth: Int) -> HopReply?) {
+        advance()
+        while way.answered < way.sent.count {
+            let before = way.answered, all = way.sent
+            way.answered = all.count
+            var answers: [(ms: Double, datagram: NetDatagram)] = []
+            for (place, one) in all.enumerated().dropFirst(before) {
+                let isV6 = one.to.isV6
+                switch route(one.hop, all[..<place].count { $0.hop == one.hop }) {
+                case .router(let who, let ms)?: answers.append((ms, Packet.error(isV6 ? 3 : 11, 0, one.packet, to: one.to, from: Self.ip(who))))
+                case .forbidden(let who, let ms)?: answers.append((ms, Packet.error(isV6 ? 1 : 3, isV6 ? 1 : 13, one.packet, to: one.to, from: Self.ip(who))))
+                case .target(let ms)?: answers.append((ms, Packet.reply(one.packet, from: one.to)))
+                case nil: break
+                }
+            }
+            var passed = 0.0
+            for (_, one) in answers.enumerated().sorted(by: { ($0.element.ms, $0.offset) < ($1.element.ms, $1.offset) }) {
+                advance((one.ms - passed) / 1000)
+                passed = one.ms
+                way.sockets.last { $0.received != nil }?.received?(one.datagram)
+            }
+            advance()
+        }
+    }
     func answer(_ result: NetResolved) {
         net.answers.last?(result)
         advance()
@@ -115,7 +183,7 @@ final class ProcessPingStage {
 }
 
 @MainActor
-private func stage(_ test: XCTestCase, _ dir: URL, size: NSSize = NSSize(width: 980, height: 420)) async throws -> ProcessPingStage {
+func pingStage(_ test: XCTestCase, _ dir: URL, size: NSSize = NSSize(width: 980, height: 420)) async throws -> ProcessPingStage {
     _ = ThemeStore.shared
     let r = try ProcessPingStage(dir, size: size)
     test.addTeardownBlock { @MainActor in r.done() }
@@ -127,7 +195,7 @@ private func stage(_ test: XCTestCase, _ dir: URL, size: NSSize = NSSize(width: 
 @MainActor
 final class ProcessAddressPanelTests: XCTestCase {
     private func opened(_ typed: String? = nil) async throws -> ProcessPingStage {
-        let r = try await stage(self, tempDir("3180"))
+        let r = try await pingStage(self, tempDir("3180"))
         ProcessCommand.ping.run(in: r.s.model)
         await r.s.settle()
         XCTAssertTrue(r.s.model.choice.panel == .address)
@@ -142,7 +210,7 @@ final class ProcessAddressPanelTests: XCTestCase {
     }
 
     func testTheMenuEntryOpensAnEmptyPanel() async throws {
-        let r = try await stage(self, tempDir("3180")), tools = try XCTUnwrap(ProcessMenu.all.first { $0.name == "Tools" })
+        let r = try await pingStage(self, tempDir("3180")), tools = try XCTUnwrap(ProcessMenu.all.first { $0.name == "Tools" })
         let item = try XCTUnwrap(ProcessMenu.menu(tools.entries, in: r.s.model).items.first { $0.title == "Ping Address\u{2026}" } as? ProcessMenuItem)
         XCTAssertTrue(item.isEnabled)
         item.press()
@@ -284,7 +352,7 @@ final class ProcessAddressPanelTests: XCTestCase {
 
 @MainActor
 final class ProcessPingWindowTests: XCTestCase {
-    private func stage() async throws -> ProcessPingStage { try await ProsperAppTests.stage(self, tempDir("3180")) }
+    private func stage() async throws -> ProcessPingStage { try await pingStage(self, tempDir("3180")) }
 
     func testNumbersPauseAndGoOn() async throws {
         let r = try await stage(), (model, _) = try r.open()

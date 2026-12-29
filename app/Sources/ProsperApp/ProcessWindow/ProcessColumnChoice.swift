@@ -62,7 +62,11 @@ final class ProcessColumnChoice: ObservableObject {
     }
 
     /// #3180
-    func openAddress() { open(.address) }
+    func openAddress(_ tool: ProcessNetTool) {
+        guard panel == nil else { return }
+        address.tool = tool
+        open(.address)
+    }
 
     func close() {
         guard panel != nil else { return }

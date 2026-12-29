@@ -318,7 +318,7 @@ final class PlainList: ObservableObject {
     /// #3167: the program in the suggested name of a saved file; and what the panel says while a column is shown.
     var program: String?, warning: (column: String, text: String)?
     var saver = ProcessListSaver.shared
-    /// #3167: why the last file was not saved, for a line under the list.
+    /// #3167: why the last file was not saved, for a line under the list. #3181: or why no window was opened.
     @Published var notSaved: String?
     /// #3169: where the filter looks.
     var searched = "in any column"

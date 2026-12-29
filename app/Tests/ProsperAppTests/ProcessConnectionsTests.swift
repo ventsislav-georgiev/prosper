@@ -364,6 +364,43 @@ final class ProcessConnectionsPageTests: XCTestCase {
         XCTAssertEqual(gone.live.connections.instead, "Not known: it ended before this was read")
     }
 
+    /// #3181
+    func testPingAndTracerouteInTheRowMenu() async throws {
+        let r = rig(), long = "2001:db8:1111:2222:3333:4444:5555:6666"
+        let all = [listener(3, 80), tcp(4, 3_000), tcp(5, 4_000, to: Address(host: long, port: 443), host: "2001:db8::5"), tcp(6, 5_000, to: Address(host: "127.0.0.1", port: 80)),
+                   tcp(7, 6_000, to: Address(host: "::1", port: 80), host: "2001:db8::5"), tcp(8, 7_000, to: Address(host: "fe80::1", port: 80, zone: "gone9"), host: "2001:db8::5")]
+        let (model, window) = try await opened(r, all)
+        await Files.settle(window)
+        let table = try XCTUnwrap(Files.views(PlainListTable.self, in: window.contentView).first), controller = try XCTUnwrap(table.delegate as? PlainListController)
+        var asked: [String] = [], refusal: String?
+        r.windows.openNet = { asked.append("\($0.title) \($1.whom)"); return refusal }
+        func items(_ row: Int) -> [ProcessMenuItem] { controller.menu(row: row, column: 1).items.filter { ["Ping", "Traceroute"].contains($0.title) }.compactMap { $0 as? ProcessMenuItem } }
+        let off = [0: "nobody is at the other end", 3: "127.0.0.1 is this Mac itself", 4: "::1 is this Mac itself", 5: "this Mac no longer has the interface of this address"]
+        for (row, why) in off {
+            XCTAssertEqual(items(row).map(\.isEnabled), [false, false], why)
+            XCTAssertEqual(items(row).map(\.toolTip), ["Ping is not possible: \(why)", "Traceroute is not possible: \(why)"])
+        }
+        items(1).forEach { $0.press() }
+        items(2).forEach { $0.press() }
+        XCTAssertEqual(asked, ["Ping 192.0.2.4", "Traceroute 192.0.2.4", "Ping \(long)", "Traceroute \(long)"])
+        XCTAssertEqual(items(1).first?.toolTip, "Open a window that pings 192.0.2.4 every second")
+        XCTAssertTrue(model.connections.notSaved == nil)
+        refusal = ProcessPingWindows.full
+        items(1).first?.press()
+        XCTAssertEqual(model.connections.notSaved, refusal, "told under the list")
+        // The connection goes while the menu is open: the menu still means the address it opened on.
+        let open = items(1)
+        refusal = nil
+        await next(r, model, [listener(3, 80)], at: 1)
+        open.first?.press()
+        XCTAssertEqual(asked.last, "Ping 192.0.2.4")
+        XCTAssertTrue(model.connections.notSaved == nil)
+        table.selectAll(nil)
+        let several = controller.menu(row: -1, column: 1).items.filter { ["Ping", "Traceroute"].contains($0.title) }
+        XCTAssertEqual(several.map(\.isEnabled), [false, false])
+        XCTAssertEqual(several.first?.toolTip, "Ping is not possible: select one connection")
+    }
+
     func testTheRowsAndTheirMenu() async throws {
         let r = rig(), all = [tcp(4, 3_000), listener(3, 80), tcp(5, 4_000, to: Address(host: "2001:db8::7", port: 443), .closeWait, host: "2001:db8::5")]
         let (model, window) = try await opened(r, all)
@@ -376,7 +413,7 @@ final class ProcessConnectionsPageTests: XCTestCase {
         XCTAssertEqual((table.rowView(atRow: 1, makeIfNecessary: true) as? ProcessRowView)?.accessibilityLabel(), "TCP, 192.0.2.4 port 443, established")
         func menu(_ row: Int) throws -> ProcessMenuItem {
             let menu = controller.menu(row: row, column: 1)
-            XCTAssertEqual(menu.items.dropFirst().map(\.title), ["", "Copy", "Copy \"Local port\"", "Copy All", "", "Sort By", "Columns", "", "Save\u{2026}"])
+            XCTAssertEqual(menu.items.dropFirst().map(\.title), ["Ping", "Traceroute", "", "Copy", "Copy \"Local port\"", "Copy All", "", "Sort By", "Columns", "", "Save\u{2026}"])
             return try XCTUnwrap(menu.items.first as? ProcessMenuItem)
         }
         XCTAssertEqual(try (0..<3).map { try menu($0).isEnabled }, [false, true, true], "nobody is at the other end of the first")

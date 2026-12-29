@@ -86,6 +86,10 @@ final class TitleBarDoubleClickTests: XCTestCase {
         (pings.present, pings.rememberFrame, pings.keepFrame, pings.isOnTop) = ({ _ in }, { _, _ in }, { _ in }, { false })
         XCTAssertTrue(pings.open(found) == nil)
         try check(pings.window(found.used), "one Ping window")
+        let traces = r.main.traces
+        (traces.present, traces.rememberFrame, traces.keepFrame, traces.isOnTop) = ({ _ in }, { _, _ in }, { _ in }, { false })
+        XCTAssertTrue(traces.open(found) == nil)
+        try check(traces.window(found.used), "one Traceroute window")
         let services = r.windows.services, job = ServiceStage.job("com.example.one")
         (services.present, services.rememberFrame, services.keepFrame) = ({ _ in }, { _, _ in }, { _ in })
         XCTAssertTrue(services.open(job) == nil)

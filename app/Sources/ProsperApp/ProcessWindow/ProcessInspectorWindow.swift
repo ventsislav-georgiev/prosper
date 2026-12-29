@@ -18,6 +18,7 @@ final class ProcessInspectorWindow {
         shared.notes.goLive()
         shared.background.goLive()
         shared.pings.tools = .live()
+        shared.traces.tools = .live()
         return shared
     }()
     /// AppDelegate.applyThemedWindowSizing finds the open window by this.
@@ -32,6 +33,7 @@ final class ProcessInspectorWindow {
             notes.extLive = extLive
             background.extLive = extLive
             pings.extLive = extLive
+            traces.extLive = extLive
             if !extLive { window?.close() }
             if !extLive { leaders.removeAll() }
             if !extLive { awaited = nil }
@@ -47,6 +49,14 @@ final class ProcessInspectorWindow {
     let background = ProcessBackgroundKeeper()
     /// #3180: the Ping windows. They stay when this one closes.
     let pings = ProcessPingWindows()
+    /// #3181: the Traceroute windows; likewise.
+    let traces = ProcessTraceWindows()
+    func openNet(_ tool: ProcessNetTool, _ found: NetFound) -> String? {
+        switch tool {
+        case .ping: pings.open(found)
+        case .trace: traces.open(found)
+        }
+    }
     /// #3100: held while this window can be seen, so that System Information opens with full graphs. nil, as in a row's own window: none.
     var history: MacHistory?
     /// #3133: who led at each reading of the list. It stays when the window closes; only a reading of the list adds to it.
@@ -66,6 +76,8 @@ final class ProcessInspectorWindow {
         details.services.book.goToProgram = { [weak self] in self?.goToProgram($0, $1) }
         notes.goToProgram = { [weak self] in self?.goToProgram($0, $1) }
         notes.trouble = background.$trouble.eraseToAnyPublisher()
+        details.openNet = { [weak self] in self?.openNet($0, $1) }
+        traces.openNet = { [weak self] in self?.openNet($0, $1) }
         details.startMainGPU = { [weak self] in self?.model?.startGPU() }
         details.isFed = { [weak self] in self?.model.map { !$0.refresh.isPaused && !$0.isCovered } ?? false }
     }
@@ -187,12 +199,13 @@ final class ProcessInspectorWindow {
             self?.details.follow(onTop: $0)
             self?.notes.follow(onTop: $0)
             self?.pings.follow(onTop: $0)
+            self?.traces.follow(onTop: $0)
             win?.keep(onTop: $0)   // last: whatever macOS does with the order at a new level, this window is in use
         }
         model.frame.setOpacity = { [weak win] in win?.alphaValue = CGFloat($0) / 100 }
         model.frame.openSystem = { [weak self] in self?.system.open($0) }
         model.frame.openNotes = { [weak self] in self?.notes.open() }
-        model.frame.openPing = { [weak self] in self?.pings.open($0) }
+        model.frame.openNet = { [weak self] in self?.openNet($0, $1) }
         model.choice.address.lookUp = { [weak self] in self?.pings.tools.lookUp($0, $1) ?? {} }
         win.onSystem = { [weak model] in if let model { ProcessCommand.systemInfo(nil).run(in: model) } }
         win.onSave = { [weak model] in if let model { ProcessCommand.save.run(in: model) } }

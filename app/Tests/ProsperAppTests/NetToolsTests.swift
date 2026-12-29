@@ -105,7 +105,8 @@ private final class FakeNet: @unchecked Sendable {
 
 private func ip(_ text: String) -> NetAddress { NetAddress(text)! }
 
-private enum Packet {
+/// #3181: the rows of the Traceroute window use it too.
+enum Packet {
     static func header(_ proto: UInt8, to: [UInt8]) -> [UInt8] {
         [0x45, 0, 0, 0, 0, 0, 0, 0, 1, proto, 0, 0, 192, 0, 2, 99] + to
     }

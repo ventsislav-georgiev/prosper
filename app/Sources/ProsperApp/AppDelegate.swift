@@ -896,6 +896,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case ProcessPingWindows.themedIdentifier:   // #3180
                 SettingsWindow.applyWindowOpacity(win)
                 win.contentMinSize = ProcessPingWindows.contentMinSize(scale: scale)
+            case ProcessTraceWindows.themedIdentifier:   // #3181
+                SettingsWindow.applyWindowOpacity(win)
+                win.contentMinSize = ProcessTraceWindows.contentMinSize(scale: scale)
             default:
                 continue
             }

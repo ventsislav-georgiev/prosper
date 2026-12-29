@@ -107,6 +107,12 @@ public struct NetAddress: Hashable, Sendable {
         return !Self.refused.contains { $0.contains(bytes) }
     }
 
+    /// This Mac itself: 127.0.0.0/8, also inside an IPv6 address, and ::1.
+    public var isLoopback: Bool {
+        guard let four = isV6 ? inner : self else { return false }
+        return four.bytes.first == 127 || isV6 && four.bytes == [0, 0, 0, 1]
+    }
+
     private struct Range: Sendable {
         let base: [UInt8], bits: Int
         init(_ text: String, _ bits: Int) { base = NetAddress(text)?.bytes ?? []; self.bits = bits }
@@ -248,6 +254,8 @@ public struct NetFound: Equatable, Sendable {
     public let addresses: [NetAddress]
     /// The first one: the system sorts them by what this Mac can reach best.
     public let used: NetAddress
+
+    public init(name: String?, addresses: [NetAddress], used: NetAddress) { (self.name, self.addresses, self.used) = (name, addresses, used) }
 
     public var sentence: String {
         guard let name else { return "Using \(used.text)." }

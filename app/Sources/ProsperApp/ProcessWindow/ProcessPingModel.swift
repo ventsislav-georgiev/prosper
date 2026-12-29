@@ -55,7 +55,7 @@ struct ProcessPingNumbers: Equatable {
 
 /// #3180: one address that is pinged while its window is open.
 @MainActor
-final class ProcessPingModel: ObservableObject {
+final class ProcessPingModel: ObservableObject, ProcessAddressModel {
     enum State: Equatable {
         case running, paused
         /// It ended by itself.
@@ -76,7 +76,7 @@ final class ProcessPingModel: ObservableObject {
     }
 
     /// "example.com (192.0.2.10)"
-    var whom: String { found.name.map { "\($0) (\(found.used.text))" } ?? found.used.text }
+    var whom: String { found.whom }
     var title: String { "Ping \(found.name ?? found.used.text)" }
 
     // MARK: start and stop

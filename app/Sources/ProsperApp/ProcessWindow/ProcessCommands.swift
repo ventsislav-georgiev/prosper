@@ -22,8 +22,8 @@ enum ProcessCommand: Hashable {
     case findWindow
     /// #3170: the panel for the toolbar; this many percent; the Mac's own program.
     case customize, opacity(Int), activityMonitor
-    /// #3180: asks for an address.
-    case ping
+    /// #3180, #3181: asks for an address.
+    case ping, trace
 
     /// #3148: these are about the programs, columns, colours, rules and search of the tab Processes.
     private var isOfProcesses: Bool {
@@ -111,6 +111,7 @@ enum ProcessCommand: Hashable {
         case .opacity(let percent):
             return Look(title: percent == ProcessFrame.Settings.opaque ? "Opaque" : "\(percent)%", tip: "How solid this window is. Below 100% what is behind it shows through", isOn: frame.opacity == percent)
         case .ping: return Look(title: "Ping Address\u{2026}", tip: "Ask a computer for an answer every second, and see how long it takes")
+        case .trace: return Look(title: "Traceroute Address\u{2026}", tip: "Show the routers between this Mac and a computer, and how long each takes to answer")
         case .activityMonitor: return Look(title: "Open Activity Monitor", tip: "The program of macOS that shows what runs")
         case .end: return ending("End", "ask the selected programs to quit (\u{2318}\u{232B})", "xmark.circle")
         case .forceEnd: return ending("Force End", "end the selected programs at once (\u{2325}\u{2318}\u{232B})", "exclamationmark.octagon")
@@ -159,7 +160,8 @@ enum ProcessCommand: Hashable {
         case .statusBar: frame.change { $0.showsStatusBar.toggle() }
         case .onTop: frame.change { $0.isOnTop.toggle() }
         case .customize: model.choice.openToolbar()
-        case .ping: model.choice.openAddress()
+        case .ping: model.choice.openAddress(.ping)
+        case .trace: model.choice.openAddress(.trace)
         case .opacity(let percent): frame.change { $0.opacity = percent }
         case .activityMonitor:
             frame.services.actions.forget(ProcessActivityMonitor.noteID)
@@ -206,7 +208,7 @@ struct ProcessMenu {
             .below("Opacity", ProcessFrame.Settings.opacities.map { .command(.opacity($0)) }),
         ]),
         // #3170
-        ProcessMenu(name: "Tools", entries: [.command(.stuck), .command(.findWindow), .command(.notes), .line, .command(.ping), .line, .command(.activityMonitor)]),
+        ProcessMenu(name: "Tools", entries: [.command(.stuck), .command(.findWindow), .command(.notes), .line, .command(.ping), .command(.trace), .line, .command(.activityMonitor)]),
     ]
 
     /// Made anew each time it opens, so it shows what is true then.
