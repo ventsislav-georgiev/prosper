@@ -74,8 +74,7 @@ tag from the now-released section and put it on the new top draft.
 - A notice about a session of another Mac opens only that session, or says it is not listed, and extension
   reference cards now learn which Mac a session is on instead of getting its folder as if it were here. (#3280)
 - Agent Sessions: a session whose X-ray Prosper follows uses much less CPU while it is idle: 89% less in a
-  side-by-side
-  run (dch 1.306.0).
+  side-by-side run. This holds for sessions started or restarted after the update. (dch 1.306.0)
 
 ## v2.214.0
 
