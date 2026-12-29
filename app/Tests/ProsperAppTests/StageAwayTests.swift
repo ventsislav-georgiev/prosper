@@ -4,7 +4,7 @@ import XCTest
 
 private let real = StageDisplay(id: 1, vendor: 1, product: 1, serial: 1, isMain: true, width: 1728, height: 1117)
 
-private extension StageAppsRig {
+extension StageAppsRig {
     /// As measured: the real display leaves the list, and ours is the only and main one.
     func lock(tells: Bool = true) {
         maker.mark(locked: true, tells: tells) { held, others in

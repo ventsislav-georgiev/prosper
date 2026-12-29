@@ -1,0 +1,30 @@
+{
+  "entry": 3195,
+  "filter": "StageRestTests",
+  "mutants": [
+    {"name": "m1_open_is_answered_while_the_window_grows", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "            if app.hasCome, !isAtRest(app, now), now - (app.firstAt ?? now) < limits.restless { return }\n", "new": "",
+     "expect": "killed", "filter": "StageRestTests/testAWindowThatGrowsIsOpenWhenItHasGrown", "note": "made-up windows only"},
+    {"name": "m2_a_restless_window_is_waited_for_without_end", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "!isAtRest(app, now), now - (app.firstAt ?? now) < limits.restless {", "new": "!isAtRest(app, now) {",
+     "expect": "killed", "filter": "StageRestTests/testAWindowThatNeverRestsIsOpenAtTheLimit", "note": "the row waits 5 s for the answer and then fails"},
+    {"name": "m3_only_the_place_counts_for_the_rest", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "if s.rect != w.rect { (s.rect, s.still) = (w.rect, now) }", "new": "if (s.rect.x, s.rect.y) != (w.rect.x, w.rect.y) { s.still = now }\n            s.rect = w.rect",
+     "expect": "killed", "filter": "StageRestTests/testAWindowThatNeverRestsIsOpenAtTheLimit", "note": "a window that only grows counts as still"},
+    {"name": "m4_the_last_rectangle_is_not_told", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "guard isOther || moved.values.contains(where: { now - $0.still >= limits.still }), now", "new": "guard isOther, now",
+     "expect": "killed", "filter": "StageRestTests/testALaterWindowIsToldWhenItComesAndOnceMoreWhenItRests", "note": "Prosper keeps a rectangle that is no longer true"},
+    {"name": "m5_each_step_is_told", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "moved.values.contains(where: { now - $0.still >= limits.still })", "new": "!moved.isEmpty",
+     "expect": "killed", "filter": "StageRestTests/testARestlessLaterWindowIsNotToldAtEachStep", "note": "as before #3195"},
+    {"name": "m6_one_window_at_rest_is_enough", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "app.windows.values.allSatisfy {", "new": "app.windows.values.contains {",
+     "expect": "killed", "filter": "StageRestTests/testOneOfTwoWindowsIsRestless", "note": "the other one is refused as moved"},
+    {"name": "m7_the_wait_does_not_begin_again_after_a_lock", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "            (app.firstAt, app.hasCome) = (nil, false)\n", "new": "",
+     "expect": "killed", "filter": "StageRestTests/testAwayDuringTheWait", "note": "the lock uses up the limit"},
+    {"name": "m8_the_try_repeats_without_end", "file": "app/Sources/ProsperAppStageCore/StageProgram.swift",
+     "old": "if answer == .refused(.moved), tries < 3 {", "new": "if answer == .refused(.moved) {",
+     "expect": "killed", "filter": "StageRestTests/testTheTryRepeatsAnInputThatWasRefusedAsMoved", "note": "the debug try only"}
+  ]
+}

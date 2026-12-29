@@ -7,6 +7,11 @@ package struct StageAppLimits: Sendable {
     package var slow = 1.0
     /// From the request to the first window. Then the start is over, with a window or without.
     package var start = 20.0
+    /// #3195: a window that has kept its place and size this long is at rest. macOS lets a new one grow for about 0.2 s, with
+    /// pauses of up to 0.07 s, and what is sent to it meanwhile is refused as moved.
+    package var still = 0.25
+    /// From the first window to the answer to `open`, also when one never comes to rest.
+    package var restless = 1.5
     /// The fast look goes on this long after the first window came to rest: some programs lay a second one over it.
     package var settle = 1.0
     /// From one request to move a window to the next, and what an attached one waits after its owner has moved.
@@ -85,6 +90,8 @@ final class StageApps: @unchecked Sendable {
     }
     private struct Window {
         var rect: StageRect
+        /// #3195: since when it has this rectangle.
+        var still: Double
         /// Since when it is where it should be; nil: it is not.
         var there: Double?
         /// Since when it is not, and when it was asked last.
@@ -100,6 +107,8 @@ final class StageApps: @unchecked Sendable {
         var id: StageAppID?
         var job: Job, goal = Goal.stage
         var windows: [UInt32: Window] = [:]
+        /// #3195: when its first window was seen, and whether one has come to its place or stays. For the answer to `open`.
+        var firstAt: Double?, hasCome = false
         /// The end of the fast look.
         var calm: Double
         /// The last programs in front, each once and the newest last, and whether the front was given back.
@@ -501,6 +510,7 @@ final class StageApps: @unchecked Sendable {
             case .homing(let number, let until, let leaves): app.job = .homing(number, until: until + rested, leaves: leaves)
             }
             app.windows = [:]
+            (app.firstAt, app.hasCome) = (nil, false)
         }
         look()
     }
@@ -611,7 +621,11 @@ final class StageApps: @unchecked Sendable {
         switch app.job {
         case .none, .working: break
         case .opening(let number):
-            guard app.windows.values.contains(where: { $0.there != nil || $0.stays }) || now - app.since >= limits.start else { return }
+            if app.firstAt == nil, !app.windows.isEmpty { app.firstAt = now }
+            if app.windows.values.contains(where: { $0.there != nil || $0.stays }) { app.hasCome = true }
+            guard app.hasCome || now - app.since >= limits.start else { return }
+            // #3195: also when the start is over meanwhile, or the window has closed again: another one may come.
+            if app.hasCome, !isAtRest(app, now), now - (app.firstAt ?? now) < limits.restless { return }
             app.job = .none
             app.calm = now + limits.settle
             say(.answer(number, .opened(id, windows: UInt32(app.windows.count))))
@@ -626,6 +640,11 @@ final class StageApps: @unchecked Sendable {
             if leaves { return drop(app, .stillOpen(left: UInt32(left)), number) }
             say(.answer(number, .home(left: UInt32(left))))
         }
+    }
+
+    /// #3195: it has windows, and each is in its place, or stays, and keeps its rectangle.
+    private func isAtRest(_ app: App, _ now: Double) -> Bool {
+        !app.windows.isEmpty && app.windows.values.allSatisfy { ($0.there != nil || $0.stays) && now - $0.still >= limits.still }
     }
 
     private func drop(_ app: App, _ answer: StageAnswer, _ number: UInt32? = nil) {
@@ -654,8 +673,8 @@ final class StageApps: @unchecked Sendable {
         func isThere(_ rect: StageRect) -> Bool { if case .home = app.goal { isHome(rect, places) } else { places.stage?.holds(rect) ?? false } }
         let bySize = mine.sorted { $0.rect.area > $1.rect.area }
         for w in bySize {
-            var s = app.windows[w.id] ?? Window(rect: w.rect)
-            s.rect = w.rect
+            var s = app.windows[w.id] ?? Window(rect: w.rect, still: now)
+            if s.rect != w.rect { (s.rect, s.still) = (w.rect, now) }
             defer { app.windows[w.id] = s }
             if isThere(w.rect) {
                 (s.there, s.away, s.asked, s.owner, s.stays) = (s.there ?? now, nil, nil, nil, false)
@@ -692,12 +711,14 @@ final class StageApps: @unchecked Sendable {
         return (fitted, width != rect.width || height != rect.height)
     }
 
-    /// Prosper hears of windows that came, went, moved or stay, not more often than `news`, and only of a program it knows.
+    /// Prosper hears of windows that came, went or stay, not more often than `news`, and only of a program it knows. Of one
+    /// that moved or grew it hears when that one is at rest again (#3195), not at each step.
     private func tell(_ app: App, _ id: StageAppID, _ now: Double) {
         guard apps.contains(where: { $0 === app }), letting == nil else { return }
         if case .opening = app.job { return }
-        app.isUntold = app.windows.mapValues(\.stays) != app.told || app.windows.mapValues(\.rect) != app.rects
-        guard app.isUntold, now - app.toldAt >= limits.news else { return }
+        let isOther = app.windows.mapValues(\.stays) != app.told, moved = app.windows.filter { $0.value.rect != app.rects[$0.key] }
+        app.isUntold = isOther || !moved.isEmpty
+        guard isOther || moved.values.contains(where: { now - $0.still >= limits.still }), now - app.toldAt >= limits.news else { return }
         (app.told, app.rects, app.toldAt, app.isUntold) = (app.windows.mapValues(\.stays), app.windows.mapValues(\.rect), now, false)
         say(.news(.windows(id, count: UInt32(app.windows.count), staying: UInt32(app.windows.values.count { $0.stays }))))
     }

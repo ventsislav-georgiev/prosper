@@ -35,7 +35,7 @@ package enum StageProgram: Equatable, Sendable {
 
 #if DEBUG
 /// The try by hand: the server as Prosper would use it, spoken to from this same process. Prints the display list before
-/// and after, and of an app times and counts only. For the main queue; ends the process.
+/// and after, and of an app times, counts and the rectangles of its windows. For the main queue; ends the process.
 package enum StageTry {
     package static func run(seconds: Int, maker: any StageDisplayMaking, runner: (any StageRunning)? = nil, bundle: String? = nil, types: Bool = false) -> Never {
         setvbuf(stdout, nil, _IONBF, 0)
@@ -55,7 +55,7 @@ package enum StageTry {
             exit(end.rawValue)
         })
         let source = DispatchSource.makeReadSource(fileDescriptor: ends.prosper, queue: .main)
-        let box = Box()
+        let box = Box(StageTryTurn(types: types))
         source.setEventHandler {
             guard case .bytes(let bytes) = StagePipe.receive(ends.prosper) else { return }
             box.decoder.push(bytes)
@@ -73,8 +73,7 @@ package enum StageTry {
                     say(.request(2, .windows))
                 case .answer(let number, let answer) where (2...9).contains(number) && number != 3:
                     if number > 2 { print("after \(Int((now() - box.asked) * 1000)) ms") }
-                    if number == 2, types, case .windows(let windows, _, _) = answer { box.hand = windows.first(where: \.isInside).map { StageHand(app: $0.app, window: $0.id, rect: $0.rect) } }
-                    if let next = next(number, box.hand) {
+                    if let next = box.turn.after(number, answer) {
                         box.asked = now()
                         say(next)
                     } else if let app = box.app {
@@ -125,7 +124,10 @@ package enum StageTry {
     }
 
     nonisolated(unsafe) private static var kept: Any?   // main queue only
-    private final class Box: @unchecked Sendable { var decoder = StageDecoder(), app: StageAppID?, hand: StageHand?, asked = 0.0 }   // main queue only
+    private final class Box: @unchecked Sendable {   // main queue only
+        var decoder = StageDecoder(), app: StageAppID?, turn: StageTryTurn, asked = 0.0
+        init(_ turn: StageTryTurn) { self.turn = turn }
+    }
 
     private static func list(_ maker: any StageDisplayMaking, _ when: String) -> [StageDisplay] {
         let all = maker.displays().sorted { $0.id < $1.id }
@@ -138,16 +140,47 @@ package enum StageTry {
 #endif
 
 #if DEBUG
-/// Stands between the server and the real runner in a try and measures. Times are from the request to open.
+/// #3195: which request of a try comes next. One that is refused because the window has moved is sent again, three times at
+/// most, each time after a new list of windows. One of which a part went out is not, for that part would come twice.
+struct StageTryTurn {
+    let types: Bool
+    private(set) var hand: StageHand?
+    private var again: UInt32?, tries = 0
+
+    init(types: Bool) { self.types = types }
+
+    /// nil: that was all.
+    mutating func after(_ number: UInt32, _ answer: StageAnswer) -> StageMessage? {
+        guard types else { return nil }
+        if number == 2, case .windows(let windows, _, _) = answer {
+            let before = hand?.window
+            hand = windows.first { $0.isInside && (before == nil || $0.id == before) }.map { StageHand(app: $0.app, window: $0.id, rect: $0.rect) }
+            defer { again = nil }
+            return StageTry.next(again.map { $0 == 4 ? 2 : $0 - 1 } ?? 2, hand)   // the one before leads to it
+        }
+        if answer == .refused(.moved), tries < 3 {
+            (again, tries) = (number, tries + 1)
+            return .request(2, .windows)
+        }
+        tries = 0
+        return StageTry.next(number, hand)
+    }
+}
+
+/// Stands between the server and the real runner in a try and measures. Times are from the request to open. `say` gets the
+/// rectangles of the program's windows each time they have changed.
 package final class StageTryRunner: StageRunning, @unchecked Sendable {
     private let real: any StageRunning, maker: any StageDisplayMaking, now: @Sendable () -> Double
     private let lock = NSLock()
     private var asked = 0.0, pid: Int32?, answered: Double?, first: Double?, isOnReal = false, last = 0.0, onReal = 0.0
     private var moves = 0, taken: Double?, given: Double?, back: Double?, quitAt: Double?, ended: Double?
+    private var seen: [StageListed] = []
+    private let say: @Sendable (String) -> Void
 
     package init(_ real: any StageRunning, maker: any StageDisplayMaking,
-                 now: @escaping @Sendable () -> Double = { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }) {
-        (self.real, self.maker, self.now) = (real, maker, now)
+                 now: @escaping @Sendable () -> Double = { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 },
+                 say: @escaping @Sendable (String) -> Void = { print($0) }) {
+        (self.real, self.maker, self.say, self.now) = (real, maker, say, now)
     }
 
     package var report: [String] {
@@ -177,12 +210,18 @@ package final class StageTryRunner: StageRunning, @unchecked Sendable {
     package func windows() -> [StageListed] {
         let all = real.windows(), stage = maker.displays().first { $0.vendor == StageOrder.vendor && $0.product == StageOrder.product }
             .flatMap { StageRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
-        lock.withLock {
+        let news = lock.withLock { () -> String? in
             let mine = all.filter { $0.pid == pid && $0.counts }, time = now()
             if first == nil, !mine.isEmpty { first = time }
             if isOnReal { onReal += time - last }
             (isOnReal, last) = (mine.contains { w in !(stage?.holds(w.rect) ?? false) }, time)
+            let byID = mine.sorted { $0.id < $1.id }   // not front to back: a change of the order alone is no news
+            guard byID != seen else { return nil }
+            seen = byID
+            let rects = byID.map { "#\($0.id) \($0.rect.x),\($0.rect.y) \($0.rect.width)x\($0.rect.height)" }
+            return "windows at \(Int(((time - asked) * 1000).rounded())) ms: \(rects.isEmpty ? "none" : rects.joined(separator: "; "))"
         }
+        if let news { say(news) }
         return all
     }
     package func move(_ window: UInt32, of app: StageAppID, to rect: StageRect, resized: Bool) {
