@@ -184,9 +184,9 @@ final class DchListMappingTests: XCTestCase {
         for (way, got) in [("poll", polled), ("follow", followed ?? [])] {
             XCTAssertEqual(got.map(\.block), [nil, view, nil], way)
         }
-        // The phone's list frame says nothing of it.
-        let rows = DchCommand.parseListJSON(json)
-        XCTAssertEqual(DchFrame.listPayload(rows), DchFrame.listPayload(rows.map { var r = $0; r.block = nil; return r }))
+        // #3188: the phone's list frame says it, but not for the edit session.
+        let sent = DchCommand.parseListJSON(DchFrame.listPayload(DchCommand.parseListJSON(json)))
+        XCTAssertEqual(sent.map(\.block), [nil, view, nil], "the phone's list")
     }
 
     /// #2866: dch 1.299.1's rows of a program's own report (its tests/program_state_test.py "# 2"), one per kind of session.

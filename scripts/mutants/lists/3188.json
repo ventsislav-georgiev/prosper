@@ -1,0 +1,38 @@
+{
+ "entry": 3188,
+ "filter": "SessionBlockWireTests",
+ "mutants": [
+  {
+   "name": "edit-session-sends-block",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if let b = row.block, !edit {",
+   "new": "if let b = row.block {",
+   "expect": "killed",
+   "note": "testAnEditSessionAndAnOrdinaryOneSendNoKey"
+  },
+  {
+   "name": "cache-drops-block",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "agent: s.agent, block: s.block,   // #3188",
+   "new": "agent: s.agent, block: nil,   // #3188",
+   "expect": "killed",
+   "note": "testBothPathsSayTheSame"
+  },
+  {
+   "name": "answered-loses-block",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "        c.prompt = nil\n",
+   "new": "        c.prompt = nil\n        c.block = nil\n",
+   "expect": "killed",
+   "note": "testAnAnsweredSessionIsPublishedWhole"
+  },
+  {
+   "name": "answered-keeps-the-reason",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "        c.stateReason = nil\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testAnAnsweredSessionIsPublishedWhole"
+  }
+ ]
+}

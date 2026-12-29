@@ -203,6 +203,9 @@ enum DchFrame {
             let edit = TerminalEditor.isEditSession(row.name)
             if let g = row.group { o["group"] = edit || g.isEmpty ? NSNull() as Any : g }
             if let g = row.groupManual { o["group_manual"] = edit || g.isEmpty ? NSNull() as Any : g }
+            // #3188: a session a program spawned with --block, all three texts as they are ("" too), the form of dch's own list.
+            // None: no key, as DchListRow reads null and no key alike and cannot say which it was. An editor session is no block.
+            if let b = row.block, !edit { o["block"] = ["type": b.type, "title": b.title, "beside": b.beside] }
             // Whole minutes (the Mac's age slot is minute-grained), so the watch payload moves once a minute, not per tick.
             let minute = row.activityEpoch / 60 * 60
             if minute > 0 { o["activity"] = minute }
@@ -1452,7 +1455,7 @@ final class DchWatchHub: @unchecked Sendable {
                        model: me.model ?? "", effort: me.effort ?? "",
                        // shortcut: AgentSession.shells is [] for dch's [] and for no key alike, so the cached list sends no "shells"
                        // for either (as a fork does for no key); upgrade when AgentSession keeps the nil.
-                       shells: s.shells.isEmpty ? nil : s.shells, agent: s.agent,
+                       shells: s.shells.isEmpty ? nil : s.shells, agent: s.agent, block: s.block,   // #3188
                        group: s.group, groupManual: s.groupManual,   // #3176
                        questions: s.questions, schedules: s.schedules)
         }

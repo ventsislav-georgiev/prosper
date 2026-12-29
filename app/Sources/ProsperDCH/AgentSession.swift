@@ -86,7 +86,7 @@ package struct AgentSession: Equatable, Identifiable, Sendable {
     /// Last pty output, seconds since 1970. Refreshed every tick from the stat'd
     /// `.sock.act` mtime, so the age ticks without a dch fork.
     package var activity: TimeInterval
-    package let state: AgentState
+    package var state: AgentState
     package let agents: Int
     /// #506: dch 1.22's `meta` (open PRs, task counts); nil from older dch or none set.
     package var meta: DchSessionMeta? = nil
@@ -153,7 +153,8 @@ package struct AgentSession: Equatable, Identifiable, Sendable {
     /// #2802: DchListRow.relaunch and .prompt; nil when dch did not say, and for a Text Viewer edit session.
     package var relaunch: DchListRow.Relaunch? = nil
     package var prompt: DchListRow.Prompt? = nil
-    /// #2790: DchListRow.block; nil for an ordinary session and for a Text Viewer edit session. Never on the phone's wire.
+    /// #2790: DchListRow.block; nil for an ordinary session and for a Text Viewer edit session. #3188: the phone's list
+    /// says it (DchFrame.listPayload).
     package var block: DchListRow.Block? = nil
     /// #2866: DchListRow.stateReason and .programStatus; nil when dch did not say, and for a Text Viewer edit session. No list
     /// draws them: AgentIsland.onlyActivityMoved leaves them out, so the store and the sidebar rows may hold older ones than

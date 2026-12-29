@@ -21,7 +21,8 @@
             "?effort": "string~low|medium|high|xhigh|max",
             "?activity": "int",
             "?group": "any",
-            "?group_manual": "any"
+            "?group_manual": "any",
+            "?block": "object"
           }
         ]
       }

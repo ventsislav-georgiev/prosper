@@ -93,8 +93,8 @@
   {
    "name": "q-answering-drop",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-   "old": "                     questions: s.questions,   // #2138: and its open questions count\n",
-   "new": "",
+   "old": "c.wireState = \"working\"   // QA #606 INFO-1a",
+   "new": "c.questions = nil; c.wireState = \"working\"   // QA #606 INFO-1a",
    "expect": "killed",
    "note": "SessionQuestionsCountTests/testAnsweringKeepsTheCount: answering reads nil"
   },

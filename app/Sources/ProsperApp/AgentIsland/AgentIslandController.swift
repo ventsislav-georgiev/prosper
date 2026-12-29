@@ -2726,20 +2726,16 @@ final class AgentIslandController {
         }
     }
 
-    /// A blocked session the island is answering, as published: working. Pure, so a row pins the fields it keeps.
+    /// A blocked session the island is answering, as published: the session itself (#3188: a copy, so no field is lost),
+    /// working. Pure, so a row pins the fields it keeps.
     nonisolated static func answering(_ s: AgentSession) -> AgentSession {
-        AgentSession(key: s.key, alias: s.alias, activity: s.activity, state: .working,
-                     agents: s.agents, meta: s.meta, version: s.version, metaEpoch: s.metaEpoch,
-                     autoAllowed: s.autoAllowed, claudeSessionID: s.claudeSessionID, transcriptPath: s.transcriptPath,
-                     claudeForeground: s.claudeForeground,
-                     cwd: s.cwd, harness: s.harness,   // #1220: the phone's list frame carries it
-                     wireState: "working",   // QA #606 INFO-1a: deliberate, the cached list says it too
-                     subagents: s.subagents,   // #2146: the X-ray Agents list its count reads
-                     viewing: s.viewing,   // #2222: and the view it marks
-                     shells: s.shells,   // #1583: the card keeps its shells chip while the island answers
-                     group: s.group, groupManual: s.groupManual,   // #3176: the phone's list says them
-                     questions: s.questions,   // #2138: and its open questions count
-                     schedules: s.schedules)   // #2159
+        var c = s
+        c.state = .working
+        c.wireState = "working"   // QA #606 INFO-1a: deliberate, the cached list says it too
+        // #3188: both say why the session is blocked, which is untrue of a working row.
+        c.prompt = nil
+        c.stateReason = nil
+        return c
     }
 
     private func publish() {

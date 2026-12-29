@@ -47,8 +47,8 @@
   {
    "name": "answered-loses-group",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-   "old": "group: s.group, groupManual: s.groupManual,   // #3176",
-   "new": "group: nil, groupManual: nil,   // #3176",
+   "old": "c.wireState = \"working\"   // QA #606 INFO-1a",
+   "new": "(c.group, c.groupManual) = (nil, nil); c.wireState = \"working\"   // QA #606 INFO-1a",
    "expect": "killed"
   }
  ]

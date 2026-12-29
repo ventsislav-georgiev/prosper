@@ -45,8 +45,8 @@
   {
    "name": "2159-answering-drop",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-   "old": "schedules: s.schedules)   // #2159",
-   "new": "schedules: nil)   // #2159",
+   "old": "c.wireState = \"working\"   // QA #606 INFO-1a",
+   "new": "c.schedules = nil; c.wireState = \"working\"   // QA #606 INFO-1a",
    "expect": "killed",
    "note": "#2159: the row that must fail is SessionSchedulesWireTests/testAnsweringKeepsTheCount"
   }

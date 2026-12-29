@@ -68,6 +68,8 @@ The conformance set in [`golden/`](golden/) runs against any server: see
 - **1.1 amendment, 2026-12-28** (Prosper #3176): 0x11 rows may carry `group` and `group_manual`, the
   two keys `dch serve` sends already (serve.c:529-537 at f815d43). Still `proto` `"1.1"`: optional keys
   an older client ignores.
+- **1.1 amendment, 2026-12-29** (Prosper #3188): 0x11 rows may carry `block`, the key of dch's own
+  `--ls-json`. Still `proto` `"1.1"`: an optional key an older client ignores.
 - A minor bump only adds: new optional keys, new frames, new `ops` names. A client ignores
   keys and `ops` it does not know.
 - A major bump breaks. A client that reads a newer major than its own refuses the host
@@ -351,6 +353,7 @@ until the island publishes again at least 5 s later. Each row's keys are sorted.
 | `activity` | int | no | Prosper #1519: the session's last activity (epoch seconds, the Mac row's age is computed from it); absent when unknown (0). |
 | `group` | string or null | no | Since #3176: the name of the session's group as dch gave it, never folded (a client compares names exactly). `null`: in no group (Prosper also for a Text Viewer editor session). Absent: unknown (dch older than 1.196.0), so a client places the row by the groups' patterns itself. |
 | `group_manual` | string or null | no | Since #3176: the group the session was moved to by hand. `null`: Automatic (Prosper also for an editor session). Absent: unknown, read as Automatic. |
+| `block` | object | no | Since #3188: `{"type": string, "title": string, "beside": string}` for a session a program started as a block (`--block`): its kind, its title and the name of the session it belongs beside. `type` is never empty; `title` and `beside` may be `""`. Absent: an ordinary session, a Text Viewer editor session, or unknown. |
 
 A payload that is not a JSON array is an error on the phone (it keeps its rows). No error reply.
 

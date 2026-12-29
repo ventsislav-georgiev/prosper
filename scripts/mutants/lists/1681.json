@@ -26,8 +26,8 @@
   {
    "name": "answering-drops-shells",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-   "old": "shells: s.shells,   // #1583: the card keeps its shells chip",
-   "new": "shells: [],   // #1583: the card keeps its shells chip",
+   "old": "c.wireState = \"working\"   // QA #606 INFO-1a",
+   "new": "c.shells = []; c.wireState = \"working\"   // QA #606 INFO-1a",
    "expect": "killed"
   },
   {
