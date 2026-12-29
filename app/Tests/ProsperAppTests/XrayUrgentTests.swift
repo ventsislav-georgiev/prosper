@@ -169,9 +169,13 @@ final class XrayUrgentTests: XCTestCase {
         var line = Task { await p.nextLine() }
         await L().until { p.reader != nil }
         let t = try XCTUnwrap(p.reader), low = Self.priority(t)
+        // What a thread that began so has here: more than `low`, but the same where the whole process is held down, as on
+        // GitHub's Macs (`taskpolicy -c utility` does it here).
+        let up = await withCheckedContinuation { c in DispatchQueue.global(qos: .userInitiated).async { c.resume(returning: Self.priority(pthread_self())) } }
+        XCTAssertGreaterThanOrEqual(up, low)
+        if up == low { print("#2870: this process is held down, no thread can be raised in it") }
         p.raise(true)
-        let up = Self.priority(t)
-        XCTAssertGreaterThan(up, low)
+        XCTAssertEqual(Self.priority(t), up)
         p.raise(false)
         XCTAssertEqual(Self.priority(t), low)
         p.raise(true)
