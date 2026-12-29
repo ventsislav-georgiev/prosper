@@ -249,6 +249,7 @@ final class ProcessTraceWindowTests: XCTestCase {
         XCTAssertEqual([1, 2].map { whois($0)?.toolTip }, ["Open a window that asks public whois servers, unencrypted, about 198.51.100.2, the first router of this hop", "Whois is not possible: nobody answered at this hop"])
         let open = items(1), ask = whois(1)
         model.refresh()
+        r.advance()   // the first packets leave, and the hops are listed
         await ServiceStage.settle(window)
         XCTAssertEqual(items(0).first?.toolTip, "Ping is not possible: nobody has answered at this hop yet")
         r.play(way) { hop, _ in hop < 3 ? .router("198.51.100.7\(hop)", 5) : .target(5) }
