@@ -38,7 +38,9 @@ struct FlatRow: Equatable, Sendable {
     func note(_ column: ProcessColumn) -> String? {
         guard column.addsUp, let withHidden else { return column.spec.note?(row) }
         let own = column.spec.text(row) == nil ? nil : column.spec.note?(row)
-        return "Together " + withHidden + (own.map { ". \($0)" } ?? "")
+        let silent = ([row] + below).count { column.spec.number?.value($0) == nil }      // the sum is too low by these
+        return "Together " + withHidden + (silent == 0 ? "" : ". \(silent) of these \(below.count + 1) give\(silent == 1 ? "s" : "") no number")
+            + (own.map { ". \($0)" } ?? "")
     }
     var withHidden: String? { below.isEmpty ? nil : "with \(below.count) hidden program\(below.count == 1 ? "" : "s")" }
 }

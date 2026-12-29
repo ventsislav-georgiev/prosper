@@ -115,7 +115,8 @@ final class ProcessTreeSortTests: XCTestCase {
         var tree = made(nil, closed: [1])
         let row = tree.rows(of: mixed).first
         XCTAssertEqual(row?.text(.cpu), "50%", "also when the program's own is missing")
-        XCTAssertEqual(row?.note(.cpu), "Together with 3 hidden programs")
+        XCTAssertEqual(row?.note(.cpu), "Together with 3 hidden programs. 3 of these 4 give no number")
+        XCTAssertEqual(tree.rows(of: Array(mixed.prefix(2))).first?.note(.cpu), "Together with 1 hidden program. 1 of these 2 gives no number")
         let none = tree.rows(of: [mixed[0], mixed[2]]).first
         XCTAssertTrue(none?.text(.cpu) == nil)
         XCTAssertTrue(none.map { ProcessCellContent($0, .cpu).hint != nil } ?? false, "and says why")
