@@ -75,6 +75,127 @@ final class SessionBackendTests: XCTestCase {
         XCTAssertFalse(b.offers("status"))
     }
 
+    // MARK: #3277: a shim without an answer is asked again after probeTimeoutTTL (the probe seam; no shim runs)
+
+    /// The probe seam: its answers in turn (the last one stays), how often it was asked, whether ever on main.
+    private final class Asked: @unchecked Sendable {
+        private let lock = NSLock()
+        private var answers: [BackendInfo?], n = 0, main = false
+        init(_ answers: [BackendInfo?]) { self.answers = answers }
+        var count: Int { lock.withLock { n } }
+        var onMain: Bool { lock.withLock { main } }
+        func next() -> BackendInfo? {
+            lock.withLock {
+                n += 1
+                if Thread.isMainThread { main = true }
+                return answers.count > 1 ? answers.removeFirst() : answers.first ?? nil
+            }
+        }
+    }
+
+    private static func answer(_ interface: String = "1.0") -> BackendInfo? {
+        BackendInfo.parse(Data(#"{"interface":"\#(interface)","name":"x","version":"1","verbs":["list","status"]}"#.utf8))
+    }
+
+    /// A plain file at a fixed mtime; it is never run.
+    private func asked(_ name: String = "shim") throws -> String {
+        let path = tempDir().appendingPathComponent(name).path
+        XCTAssertTrue(FileManager.default.createFile(atPath: path, contents: Data()))
+        try Self.setMtime(path, 5_000)
+        return path
+    }
+
+    private static func setMtime(_ path: String, _ t: TimeInterval) throws {
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: t)], ofItemAtPath: path)
+    }
+
+    private func setTTL(_ s: TimeInterval) {
+        let was = DchCommand.probeTimeoutTTL
+        addTeardownBlock { DchCommand.probeTimeoutTTL = was }
+        DchCommand.probeTimeoutTTL = s
+    }
+
+    private func offersStatus(_ path: String, _ a: Asked) -> Bool {
+        offMain { SessionBackends.backend(at: path, probe: { _ in a.next() }).offers("status") }
+    }
+
+    func testAShimWithoutAnAnswerIsNotAskedAgainWithinItsTime() throws {
+        setTTL(3_600)
+        let path = try asked(), a = Asked([nil, Self.answer()])
+        XCTAssertFalse(offersStatus(path, a))
+        XCTAssertFalse(offersStatus(path, a), "kept for the time")
+        XCTAssertEqual(a.count, 1)
+        try Self.setMtime(path, 6_000)
+        XCTAssertTrue(offersStatus(path, a), "a new mtime is asked at once")
+        XCTAssertEqual(a.count, 2)
+    }
+
+    func testAShimWithoutAnAnswerIsAskedAgainPastItsTimeAndAnAnswerStays() throws {
+        setTTL(0)
+        let path = try asked(), a = Asked([nil, Self.answer(), nil])
+        XCTAssertFalse(offersStatus(path, a))
+        XCTAssertTrue(offersStatus(path, a), "past the time it is asked again at the same mtime")
+        XCTAssertTrue(offersStatus(path, a), "an answer stays for the mtime")
+        XCTAssertEqual(a.count, 2)
+        let newer = try asked("newer"), b = Asked([Self.answer("2.0"), nil])
+        for _ in 0..<2 {
+            XCTAssertTrue(offMain { SessionBackends.backend(at: newer, probe: { _ in b.next() }).isDefault }, "refused is an answer")
+        }
+        XCTAssertEqual(b.count, 1)
+    }
+
+    /// The outer probe ends without an answer after an overlapping one (made inside it) has kept its own.
+    func testAnOverlappingAnswerIsNotWrittenOverByAFailure() throws {
+        setTTL(3_600)
+        let path = try asked(), good = Asked([Self.answer(), nil]), later = Asked([nil])
+        _ = offMain {
+            SessionBackends.backend(at: path, probe: { p in
+                _ = SessionBackends.backend(at: p, probe: { _ in good.next() })
+                return nil
+            }).path
+        }
+        XCTAssertEqual(good.count, 1)
+        XCTAssertTrue(offersStatus(path, later), "the answer is still there")
+        XCTAssertEqual(later.count, 0)
+        // The same when the file was replaced meanwhile: the old file's failure says nothing about the new one.
+        let moved = try asked("moved"), new = Asked([Self.answer(), nil]), after = Asked([nil])
+        _ = offMain {
+            SessionBackends.backend(at: moved, probe: { p in
+                try? Self.setMtime(p, 6_000)
+                _ = SessionBackends.backend(at: p, probe: { _ in new.next() })
+                return nil
+            }).path
+        }
+        XCTAssertEqual(new.count, 1)
+        XCTAssertTrue(offersStatus(moved, after))
+        XCTAssertEqual(after.count, 0)
+    }
+
+    /// On main an expired failure starts one probe in the background and answers the required verbs at once; that probe
+    /// failing too, the next one past the time is started the same way.
+    func testOnMainAnExpiredFailureIsAskedInTheBackgroundOneAtATime() throws {
+        XCTAssertTrue(Thread.isMainThread)
+        setTTL(0)
+        let path = try asked(), a = Asked([nil, nil, Self.answer()]), gate = DispatchSemaphore(value: 0)
+        XCTAssertFalse(offersStatus(path, a))
+        let onMain: () -> Bool = {
+            SessionBackends.backend(at: path, probe: { _ in
+                let i = a.next()
+                if !Thread.isMainThread { _ = gate.wait(timeout: .now() + 20) }   // a mutant on main must fail, not hang
+                return i
+            }).offers("status")
+        }
+        for _ in 0..<5 { XCTAssertFalse(onMain(), "nothing waits: the required verbs meanwhile") }
+        XCTAssertFalse(a.onMain, "never probed on main")
+        for _ in 0..<10 { gate.signal() }
+        let end = Date().addingTimeInterval(10)
+        var landed = false
+        while !landed, Date() < end { landed = onMain(); Thread.sleep(forTimeInterval: 0.005) }
+        XCTAssertTrue(landed, "the later answer is kept")
+        XCTAssertEqual(a.count, 3, "one probe at a time")
+        XCTAssertFalse(a.onMain)
+    }
+
     func testDchVerbsComeFromItsVersion() {
         XCTAssertTrue(BackendInfo.dch(version: [1, 130, 0]).offers("passive"))
         XCTAssertFalse(BackendInfo.dch(version: [1, 129, 9]).offers("passive"))

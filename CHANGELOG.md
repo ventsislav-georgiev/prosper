@@ -59,6 +59,8 @@ tag from the now-released section and put it on the new top draft.
   time you open the Agents window. Before, they said that dch is too old until Prosper was started again. (#3276)
 - Agents can read which of your own programs run, how much memory they use and which agent session started them
   (`procs.list`), while Process Inspector is on (#3197)
+- Agent Sessions: a dch shim that fails to answer once is asked again after a minute. Before, it offered only the
+  basic commands until Prosper was started again. (#3277)
 
 ## v2.214.0
 

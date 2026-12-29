@@ -1,0 +1,30 @@
+{
+ "entry": "3277",
+ "filter": "SessionBackendTests/testAShimWithoutAnAnswerIsAskedAgainPastItsTimeAndAnAnswerStays|SessionBackendTests/testOnMainAnExpiredFailureIsAskedInTheBackgroundOneAtATime",
+ "mutants": [
+  {
+   "name": "3277-no-answer-kept-for-good",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
+   "old": "info == nil ? Date().addingTimeInterval(DchCommand.probeTimeoutTTL) : nil)",
+   "new": "nil)",
+   "expect": "killed",
+   "note": "#3277: a shim without an answer is never asked again at the same mtime; the row that must fail is SessionBackendTests/testAShimWithoutAnAnswerIsAskedAgainPastItsTimeAndAnAnswerStays"
+  },
+  {
+   "name": "3277-an-answer-expires-too",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
+   "old": "info == nil ? Date().addingTimeInterval(DchCommand.probeTimeoutTTL) : nil)",
+   "new": "Date().addingTimeInterval(DchCommand.probeTimeoutTTL))",
+   "expect": "killed",
+   "note": "#3277: a good answer is asked for again past the time; the row that must fail is SessionBackendTests/testAShimWithoutAnAnswerIsAskedAgainPastItsTimeAndAnAnswerStays"
+  },
+  {
+   "name": "3277-expired-failure-probed-on-main",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
+   "old": "} else if Thread.isMainThread {",
+   "new": "} else if Thread.isMainThread, cache.lock.withLock({ cache.map[path] == nil }) {",
+   "expect": "killed",
+   "note": "#3277: main probes an expired failure in line; the row that must fail is SessionBackendTests/testOnMainAnExpiredFailureIsAskedInTheBackgroundOneAtATime (its probe never waits on main, so it fails and does not hang)"
+  }
+ ]
+}

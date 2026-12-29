@@ -387,9 +387,28 @@ package enum SessionBackends {
 
     private final class Cache: @unchecked Sendable {
         let lock = NSLock()
-        var map: [String: (mtime: TimeInterval, info: BackendInfo?)] = [:]
+        /// `until` (#3277): the expiry of a probe without an answer; nil for an answer, kept for the mtime.
+        var map: [String: (mtime: TimeInterval, info: BackendInfo?, until: Date?)] = [:]
         /// Paths whose probe was started from main and has not landed: never a second one.
         var pending: Set<String> = []
+
+        /// The kept result for `path` at `mtime`; outer nil: ask (never asked, a new mtime, or a failure past its time).
+        func hit(_ path: String, _ mtime: TimeInterval) -> BackendInfo?? {
+            lock.withLock {
+                guard let e = map[path], e.mtime == mtime, e.until.map({ Date() < $0 }) ?? true else { return nil }
+                return .some(e.info)
+            }
+        }
+
+        /// Keeps a probe's result: an answer for the mtime, no answer for `DchCommand.probeTimeoutTTL` and never over an
+        /// overlapping probe's answer. A file replaced while it was asked keeps nothing: the next call asks the new one.
+        func keep(_ path: String, _ mtime: TimeInterval, _ info: BackendInfo?) {
+            guard (DchCommand.mtime(path) ?? 0) == mtime else { return }
+            lock.withLock {
+                if info == nil, let e = map[path], e.mtime == mtime, e.until == nil { return }
+                map[path] = (mtime, info, info == nil ? Date().addingTimeInterval(DchCommand.probeTimeoutTTL) : nil)
+            }
+        }
     }
     private static let cache = Cache()
 
@@ -404,25 +423,24 @@ package enum SessionBackends {
 
     /// The dch shim at `path` (a configured one), its handshake probed once per path and mtime. On main a miss is not
     /// probed there (the 4 s bound must never hold main): the shim offers only the required verbs until the probe lands.
-    /// A shim that does not answer `info` keeps the required verbs only; a newer interface major is refused: the
-    /// bundled dch.
+    /// A shim that does not answer `info` keeps the required verbs only and is asked again after
+    /// `DchCommand.probeTimeoutTTL` (#3277); a newer interface major is refused: the bundled dch.
     package static func backend(at path: String, probe: @escaping @Sendable (String) -> BackendInfo? = { handshake($0) })
         -> any SessionBackend<AgentSessionKey, DchListRow> {
         let m = DchCommand.mtime(path) ?? 0
-        let hit = cache.lock.withLock { cache.map[path] }.flatMap { $0.mtime == m ? $0 : nil }
         let info: BackendInfo?
-        if let hit { info = hit.info } else if Thread.isMainThread {
+        if let hit = cache.hit(path, m) { info = hit } else if Thread.isMainThread {
             if cache.lock.withLock({ cache.pending.insert(path).inserted }) {
                 let probe = probe
                 DispatchQueue.global(qos: .utility).async {
-                    let i = probe(path)
-                    cache.lock.withLock { cache.map[path] = (m, i); _ = cache.pending.remove(path) }
+                    cache.keep(path, m, probe(path))
+                    cache.lock.withLock { _ = cache.pending.remove(path) }
                 }
             }
             return DchShimBackend(path: path, handshake: nil)
         } else {
             info = probe(path)
-            cache.lock.withLock { cache.map[path] = (m, info) }
+            cache.keep(path, m, info)
         }
         if let info, info.interface.first != BackendInfo.major { return DchBackend(path: bundledPath) }
         return DchShimBackend(path: path, handshake: info)
