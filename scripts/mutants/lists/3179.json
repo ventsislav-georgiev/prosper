@@ -28,6 +28,15 @@
      "expect": "killed", "filter": "NetWhoisTests/testOnlyOneVisibleLineIsEverSent"},
     {"name": "m9_all_hops_through_one_socket", "file": "app/Sources/StatsCore/NetTrace.swift",
      "old": "if let s = senders[hop] { return s }", "new": "if let s = senders.values.first { _ = s.setHopLimit(hop); return s }",
-     "expect": "killed", "filter": "NetTraceTests/testEachHopLeavesThroughItsOwnSocketWhoseLimitIsSetOnce", "note": "macOS puts the limit set last on the whole burst: wrong routers in the table"}
+     "expect": "killed", "filter": "NetTraceTests/testEachHopLeavesThroughItsOwnSocketWhoseLimitIsSetOnce", "note": "macOS puts the limit set last on the whole burst: wrong routers in the table"},
+    {"name": "m10_the_numbers_begin_anew_with_each_start", "file": "app/Sources/StatsCore/NetPing.swift",
+     "old": "whole = NetPingStatistics(); number = 0", "new": "whole = NetPingStatistics(); number = 0; seq = 0",
+     "expect": "killed", "filter": "NetPingTests/testAnAnswerToTheRunBeforeIsNotOneOfThisRun"},
+    {"name": "m11_a_late_timer_ends_a_failed_trace_again", "file": "app/Sources/StatsCore/NetTrace.swift",
+     "old": "guard current == r, state == .tracing || state == .continuous else { return }", "new": "guard current == r else { return }",
+     "expect": "killed", "filter": "NetTraceTests/testATimerCancelledTooLateChangesNothing"},
+    {"name": "m12_two_sets_of_rounds", "file": "app/Sources/StatsCore/NetTrace.swift",
+     "old": "guard current == r, wantsContinuous, state == .complete || state == .stoppedAtLimit else { return }", "new": "guard current == r, wantsContinuous else { return }",
+     "expect": "killed", "filter": "NetTraceTests/testATimerCancelledTooLateChangesNothing"}
   ]
 }

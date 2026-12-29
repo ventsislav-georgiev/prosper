@@ -18,6 +18,8 @@ private final class FakeClock: @unchecked Sendable {
     private var timers: [(id: Int, at: Double, block: @Sendable () -> Void)] = []
     private var held: [@Sendable () -> Void] = []
     var holds = false
+    /// Like a timer that has fired and waits for the lock: taking it back does nothing.
+    var cancelsTooLate = false
 
     var waiting: Int { timers.count }
     var now: Double { time }
@@ -27,7 +29,7 @@ private final class FakeClock: @unchecked Sendable {
             self.next += 1
             let id = self.next
             self.timers.append((id, self.time + max(0, seconds), block))
-            return { self.timers.removeAll { $0.id == id } }
+            return { if !self.cancelsTooLate { self.timers.removeAll { $0.id == id } } }
         })
     }
     var deliver: NetDeliver { { self.held.append($0) } }
@@ -395,6 +397,21 @@ final class NetPingTests: XCTestCase {
         XCTAssertEqual(net.closes, [1, 1, 1])
     }
 
+    func testAnAnswerToTheRunBeforeIsNotOneOfThisRun() {
+        let p = started()
+        let first = last
+        c.advance(0.18)
+        p.start(target) { [got] in got.add($0) }
+        c.advance()
+        c.advance(0.02)
+        receive(Packet.reply(first, from: target))
+        XCTAssertEqual(pings, [], "it took 200 ms, not 20")
+        receive(Packet.reply(last, from: target))
+        isMs(pings.last?.outcome, 20)
+        XCTAssertEqual(pings.last?.number, 1)
+        p.stop()
+    }
+
     func testAFailedStartAndADroppedOwnerLeaveNothingOpen() {
         net.refuses = EPERM
         let p = started()
@@ -437,7 +454,7 @@ final class NetTraceTests: XCTestCase {
 
     private func make() -> NetTrace {
         net.now = { [c] in c.now }
-        return NetTrace(clock: c.clock, open: net.open, reverse: { [named, names] in named.add($0); names.add($1) }, id: 0x4321, deliver: c.deliver)
+        return NetTrace(clock: c.clock, open: net.open, reverse: { [named, names] in named.add($0); names.add($2) }, id: 0x4321, deliver: c.deliver)
     }
     private func start(_ t: NetTrace) { let got = self.got; t.start(target) { got.add($0) } }
     private var state: NetTraceState? { got.all.last?.state }
@@ -641,6 +658,51 @@ final class NetTraceTests: XCTestCase {
         XCTAssertEqual(net.closes, [0, 0, 0, 0, 0, 0, 0])
         t.stop()
         XCTAssertTrue(net.areClosedOnce)
+    }
+
+    func testATimerCancelledTooLateChangesNothing() {
+        let t = make()
+        c.cancelsTooLate = true
+        net.prepare = { [net] s in s.code = s.received == nil && net.run.count == 5 ? ENETUNREACH : 0 }
+        start(t)
+        c.advance()
+        guard let first = net.sent.first else { return XCTFail("nothing sent") }
+        net.hear(Packet.error(11, 0, first.packet, to: target, from: ip("198.51.100.1")))   // the next ping leaves, and fails
+        c.flush()
+        XCTAssertEqual(state, .failed(.unreachable(by: nil, .system(ENETUNREACH))))
+        let n = got.all.count
+        c.advance(5)
+        XCTAssertEqual(got.all.count, n, "a trace that has failed stays so")
+        XCTAssertTrue(net.areClosedOnce)
+
+        net.prepare = { _ in }
+        start(t)
+        play { hop, _ in hop < 3 ? .router("198.51.100.\(hop)") : .target }
+        XCTAssertEqual(state, .complete)
+        let runs = net.runs
+        t.setContinuous(true)
+        t.setContinuous(false)
+        c.advance()
+        XCTAssertEqual(net.runs, runs, "switched off again at once")
+        XCTAssertEqual(state, .complete)
+        t.setContinuous(true)
+        t.setContinuous(false)
+        t.setContinuous(true)
+        c.advance()
+        XCTAssertEqual(net.runs, runs + 1)
+        XCTAssertEqual(net.sent.map(\.hop), [1, 2, 3], "one round, not two")
+        t.stop()
+        XCTAssertTrue(net.areClosedOnce)
+    }
+
+    /// No name is looked up here: nobody wants it any more when its turn comes.
+    func testNamesHaveThreadsOfTheirOwnAndAStoppedTraceAsksForNone() {
+        XCTAssertFalse(NetTrace.nameThreads === NetLookup.threads)
+        let asked = Box<Bool>(), names = Box<String?>()
+        NetTrace.liveReverse(ip("127.0.0.1"), { asked.add(true); return false }) { names.add($0) }
+        NetTrace.nameThreads.waitUntilAllOperationsAreFinished()
+        XCTAssertEqual(asked.all.count, 1)
+        XCTAssertEqual(names.all.count, 0)
     }
 
     func testAHopWithoutASocketOrLimitLeavesNothingOpen() {
@@ -911,6 +973,19 @@ final class NetWhoisTests: XCTestCase {
         c.advance(15)
         XCTAssertEqual(problem, .slowToConnect)
         assertAllClosed()
+    }
+
+    func testATimeoutThatComesTooLateDoesNotEndAConnection() {
+        c.cancelsTooLate = true
+        let w = started()
+        c.advance(14)
+        say(.connected)
+        c.advance(2)
+        XCTAssertTrue(problem == nil)
+        say(.received(Array("domain: A\n".utf8)), .ended)
+        XCTAssertEqual(finished?.last?.text, "domain: A\n")
+        XCTAssertTrue(problem == nil)
+        w.stop()
     }
 
     func testTooLongBrokenOffAndEmpty() {

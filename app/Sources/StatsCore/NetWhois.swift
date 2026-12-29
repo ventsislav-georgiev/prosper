@@ -213,7 +213,7 @@ public final class NetWhois: @unchecked Sendable {
 
     private func connectTimeout(_ r: Int, _ s: Int) {
         lock.withLock {
-            guard current == r, stage == s else { return }
+            guard current == r, stage == s, !isConnected else { return }   // cancelled too late, it can come after the connection
             lastProblem = .slowToConnect
             guard clock.now() < deadline - 0.01, !addresses.isEmpty else { return fail(.slowToConnect, r) }
             dialNext(r)

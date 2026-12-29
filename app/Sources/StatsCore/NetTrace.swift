@@ -47,8 +47,8 @@ public struct NetTraceUpdate: Equatable, Sendable {
 
 /// `start`, `stop` and the two switches belong to one thread, the main one: after `stop` there no update comes any more.
 public final class NetTrace: @unchecked Sendable {
-    /// Ends when the owner stops or the system has the answer; nil = no name.
-    typealias Reverse = @Sendable (NetAddress, @escaping @Sendable (String?) -> Void) -> Void
+    /// Asks `isWanted` when it is its turn, and then the system; nil = no name.
+    typealias Reverse = @Sendable (NetAddress, _ isWanted: @escaping @Sendable () -> Bool, @escaping @Sendable (String?) -> Void) -> Void
 
     public static let pingsPerHop = 4, hopLimit = 20, mostUnderWay = 16
     /// The time for an answer, and the pause between continuous rounds.
@@ -156,7 +156,8 @@ public final class NetTrace: @unchecked Sendable {
 
     private func resume(_ r: Int) {
         lock.withLock {
-            guard current == r else { return }
+            // A cancelled timer that waited for the lock still comes: switched off again, or a second one.
+            guard current == r, wantsContinuous, state == .complete || state == .stoppedAtLimit else { return }
             timer = nil
             guard listen(r) else { return }
             state = .continuous
@@ -239,7 +240,8 @@ public final class NetTrace: @unchecked Sendable {
 
     private func expire(_ r: Int) {
         lock.withLock {
-            guard current == r else { return }
+            // Cancelled too late, it can come when the trace has just ended.
+            guard current == r, state == .tracing || state == .continuous else { return }
             timer = nil
             let now = clock.now()
             for (n, p) in pending where now - p.sentAt >= Self.second - 0.000_001 {
@@ -326,7 +328,7 @@ public final class NetTrace: @unchecked Sendable {
         guard asked.insert(a).inserted else { return }
         _ = clock.after(0) { [weak self, reverse] in
             guard self?.isWanted(r) == true else { return }
-            reverse(a) { [weak self] in self?.name(a, $0, r) }
+            reverse(a, { [weak self] in self?.isWanted(r) == true }) { [weak self] in self?.name(a, $0, r) }
         }
     }
 
@@ -350,8 +352,16 @@ public final class NetTrace: @unchecked Sendable {
         out.post(NetTraceUpdate(state: state, hops: all), r)
     }
 
-    @Sendable static func liveReverse(_ a: NetAddress, _ done: @escaping @Sendable (String?) -> Void) {
-        NetLookup.threads.addOperation {
+    /// Not those of `NetLookup`: routers whose names hang would keep every address from being looked up.
+    static let nameThreads: OperationQueue = {
+        let q = OperationQueue()
+        q.name = "net-names"; q.maxConcurrentOperationCount = 8; q.qualityOfService = .userInitiated
+        return q
+    }()
+
+    @Sendable static func liveReverse(_ a: NetAddress, _ isWanted: @escaping @Sendable () -> Bool, _ done: @escaping @Sendable (String?) -> Void) {
+        nameThreads.addOperation {
+            guard isWanted() else { return }
             var name = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             let code = a.withSockaddr { getnameinfo($0, $1, &name, socklen_t(name.count), nil, 0, NI_NAMEREQD) }
             done(code == 0 ? String(decoding: name.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self) : nil)

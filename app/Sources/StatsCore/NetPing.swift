@@ -292,20 +292,21 @@ public final class NetPing: @unchecked Sendable {
     private struct Pending { let seq: UInt16, number: Int, sentAt: Double }
 
     private let clock: NetClock, open: NetEchoOpener, out: NetHandOver<Event>
-    private let id: UInt16, firstSeq: UInt16
+    private let id: UInt16
     private let lock = NSLock()
     private var current: Int?
     private var socket: (any NetEchoSocket)?
     private var timer: NetClock.Cancel?
     private var pending: Pending?
-    private var seq: UInt16 = 0, number = 0
+    /// Goes on over every start: the answer to a ping of the run before must not fit one of this run.
+    private var seq: UInt16, number = 0
     private var history: [NetPingOutcome] = [], whole = NetPingStatistics()
 
     public convenience init() { self.init(clock: .live()) }
 
     init(clock: NetClock, open: @escaping NetEchoOpener = NetLiveEchoSocket.open, id: UInt16 = .random(in: 1 ... .max),
          firstSeq: UInt16 = 0, deliver: @escaping NetDeliver = netDeliverOnMain) {
-        self.clock = clock; self.open = open; self.id = id; self.firstSeq = firstSeq; out = NetHandOver(deliver)
+        self.clock = clock; self.open = open; self.id = id; seq = firstSeq; out = NetHandOver(deliver)
     }
 
     deinit { stop() }
@@ -335,7 +336,7 @@ public final class NetPing: @unchecked Sendable {
     private func begin(_ target: NetAddress, _ r: Int) {
         lock.withLock {
             guard current == r else { return }
-            history = []; whole = NetPingStatistics(); seq = firstSeq; number = 0
+            history = []; whole = NetPingStatistics(); number = 0
             switch open(target.isV6, { [weak self] in self?.received($0, target, r) }) {
             case let .failure(e):
                 shut()
