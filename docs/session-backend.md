@@ -769,3 +769,4 @@ Each is "the first dch that has it"; below it Prosper hides or refuses the featu
 | 1.196.0 / 1.202.0 | group set / remote group | `AgentIsland/AgentIslandActions.swift:518-520` |
 | 1.223.0 / 1.225.0 | X-ray prompts, refs, limit / exclusion text (phone) | `Server/DchCtl.swift:103-107` |
 | 1.304.0 | an image onto another Mac's clipboard | `ProsperDCH/DchPutImage.swift` |
+| 1.305.0 | the groups of other Macs, in one lasting answer (`--with-hosts`) | `ProsperDCH/AgentRemoteFollow.swift` |
