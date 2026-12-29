@@ -315,7 +315,8 @@ final class ProcessStripView: NSView {
     }
     private var all: [any ProcessStripStop] { buttons as [any ProcessStripStop] + [more] + (graphs as [any ProcessStripStop]) }
     override var acceptsFirstResponder: Bool { !isQuiet && !isAsking() && kind != .tabs }
-    override var canBecomeKeyView: Bool { acceptsFirstResponder && super.canBecomeKeyView }
+    /// #3170: a toolbar with nothing to stand on is no stop of the Mac's own keyboard navigation either.
+    override var canBecomeKeyView: Bool { acceptsFirstResponder && !(kind == .tools && stops.isEmpty) && super.canBecomeKeyView }
 
     override func becomeFirstResponder() -> Bool {
         layoutSubtreeIfNeeded()

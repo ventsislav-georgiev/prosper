@@ -107,7 +107,7 @@ enum ProcessCommand: Hashable {
             return Look(title: "Customize Toolbar\u{2026}", tip: frame.showsToolbar ? "Choose the buttons, their order and their texts" : "The toolbar is hidden. Switch on Show Toolbar first",
                         isEnabled: frame.showsToolbar)
         case .opacity(let percent):
-            return Look(title: percent == ProcessFrame.Settings.opaque ? "Opaque" : "\(percent)%", tip: "How much of what is behind this window shows through it", isOn: frame.opacity == percent)
+            return Look(title: percent == ProcessFrame.Settings.opaque ? "Opaque" : "\(percent)%", tip: "How solid this window is. Below 100% what is behind it shows through", isOn: frame.opacity == percent)
         case .activityMonitor: return Look(title: "Open Activity Monitor", tip: "The program of macOS that shows what runs")
         case .end: return ending("End", "ask the selected programs to quit (\u{2318}\u{232B})", "xmark.circle")
         case .forceEnd: return ending("Force End", "end the selected programs at once (\u{2325}\u{2318}\u{232B})", "exclamationmark.octagon")

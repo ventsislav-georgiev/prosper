@@ -362,9 +362,11 @@ final class ProcessToolbarTests: XCTestCase {
 
     func testAnEmptyToolbarStillHasItsMenuAndIsNoStop() async throws {
         let s = try await stage(), strip = try strip(s)
+        XCTAssertTrue(strip.canBecomeKeyView)
         s.model.frame.change { ($0.tools, $0.graphsOff) = ([], Set(ProcessToolGraph.names)) }
         await s.settle()
         XCTAssertTrue(strip.items.isEmpty && strip.isIdle)
+        XCTAssertFalse(strip.canBecomeKeyView, "nor of the Mac's own keyboard navigation")
         XCTAssertGreaterThan(strip.bounds.width, 500)
         XCTAssertEqual(strip.bounds.height, 26)
         let host = try XCTUnwrap(s.window.contentView), middle = strip.convert(NSPoint(x: 100, y: 10), to: host.superview)
@@ -380,6 +382,9 @@ final class ProcessToolbarTests: XCTestCase {
         s.model.choice.toolbar.add("pause")
         await s.settle()
         XCTAssertEqual(try titles(s), ["Pause"])
+        s.model.choice.close()
+        await s.settle()
+        XCTAssertTrue(strip.canBecomeKeyView)
     }
 
     // MARK: menus

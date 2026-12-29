@@ -140,7 +140,9 @@ tag from the now-released section and put it on the new top draft.
   session, as in a local one. Escape stops a large one on its way. Needs dch 1.304.0 on
   this Mac, which comes with this version.
 - Process Inspector: choose the toolbar's buttons, their order and their labels with View, Customize Toolbar. The View
-  menu also has the window's opacity, and a new Tools menu can open Activity Monitor. (#3170)
+  menu also has the window's opacity. (#3170)
+- Process Inspector: a new Tools menu. Why Is It Stuck, Find Window, and Comments and Highlights moved there from View,
+  and it opens Activity Monitor. (#3170)
 
 ## v2.213.0
 
