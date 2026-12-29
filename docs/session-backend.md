@@ -146,7 +146,8 @@ namespace given by `DCH_SOCKET_DIR`.
 - **Row keys.** Required: `name` (string), `activity_epoch` (int, seconds since 1970 of the last output), `state`
   (agent state). Optional keys Prosper reads: `alias`, `harness`, `version`, `cwd`, `cols`, `rows`, `clients`,
   `agent`, `agents`, `subagents`, `shells`, `viewing`, `meta`, `meta_epoch`, `auto_allowed`, `claude_session_id`,
-  `transcript_path`, `claude_foreground`, `group`, `group_manual`, `questions`, `schedules` (parsers:
+  `transcript_path`, `claude_foreground`, `group`, `group_manual`, `questions`, `schedules`,
+  `block`, `relaunch`, `prompt`, `state_reason`, `program_status` (parsers:
   `Server/DchCommand.swift:307-331`, `AgentWindow/AgentWindowModel.swift:10-67`). Bounds: `harness` at most
   24573 bytes, `agents` at most 9999, `cols`/`rows` 1-65535.
 - **Also answers:** for a dch shim, liveness (list membership) and activity (`activity_epoch`, keep-awake included;

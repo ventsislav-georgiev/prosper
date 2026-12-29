@@ -2732,7 +2732,8 @@ final class AgentIslandController {
         var c = s
         c.state = .working
         c.wireState = "working"   // QA #606 INFO-1a: deliberate, the cached list says it too
-        // #3188: both say why the session is blocked, which is untrue of a working row.
+        // #3188: both say why the session is blocked, which is untrue of a working row. `programStatus` stays: it is the
+        // program's own last report, not this row's state, and no reader of a published session asks for it.
         c.prompt = nil
         c.stateReason = nil
         return c
