@@ -1,0 +1,30 @@
+{
+  "entry": 3199,
+  "filter": "ProcessHelperCallTests|ProcessHelperGateTests|ProcessHelperDataTests",
+  "mutants": [
+    {"name": "m1_the_version_does_not_count", "file": "app/Sources/ProcessHelperCore/ProcessRef.swift",
+     "old": "return now == self ? .done : .gone", "new": "return now.pid == pid && now.uniqueID == uniqueID ? .done : .gone",
+     "expect": "killed", "filter": "ProcessHelperCallTests/testOnlyTheSameStartIsTheSameProgram", "note": "after an exec it is another program"},
+    {"name": "m2_a_switch_file_of_another_owner", "file": "app/Sources/ProcessHelperCore/HelperSwitch.swift",
+     "old": " && facts.st_uid == owner\n", "new": "\n",
+     "expect": "killed", "filter": "ProcessHelperDataTests/testASwitchFileOfAnotherOwnerIsOff", "note": "files of the test's own folder only"},
+    {"name": "m3_a_link_is_followed", "file": "app/Sources/ProcessHelperCore/HelperSwitch.swift",
+     "old": "openat(place, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK", "new": "openat(place, name, O_RDONLY | O_NONBLOCK",
+     "expect": "killed", "filter": "ProcessHelperDataTests/testALinkIsNotFollowed", "note": "a read inside the test's own folder"},
+    {"name": "m4_no_cap_on_the_entries", "file": "app/Sources/ProcessHelperCore/HelperFrame.swift",
+     "old": "guard !isCut, count < limits.entries, entry.count", "new": "guard !isCut, entry.count",
+     "expect": "killed", "filter": "ProcessHelperDataTests/testTheCapsCut", "note": "the reader refuses the longer frame"},
+    {"name": "m5_cut_is_not_set", "file": "app/Sources/ProcessHelperCore/HelperFrame.swift",
+     "old": "else { isCut = true; return false }", "new": "else { return false }",
+     "expect": "killed", "filter": "ProcessHelperDataTests/testTheCapsCut", "note": "an answer that lost its end looks whole"},
+    {"name": "m6_the_environment_stays_in", "file": "app/Sources/ProcessHelperCore/HelperArguments.swift",
+     "old": "while seen < count {", "new": "while seen < count || at < block.count {",
+     "expect": "killed", "filter": "ProcessHelperDataTests/testArgumentsWithoutTheEnvironment", "note": "made-up blocks only"},
+    {"name": "m7_the_time_between_calls_is_ignored", "file": "app/Sources/ProcessHelperCore/HelperGate.swift",
+     "old": "now < last || now - last < call.name.limits.gap", "new": "now < last",
+     "expect": "killed", "filter": "ProcessHelperGateTests/testTheTimeBetweenTwoCalls", "note": "made-up clock"},
+    {"name": "m8_an_unknown_bit_is_taken", "file": "app/Sources/ProcessHelperCore/HelperCall.swift",
+     "old": "guard groups == Self.reads,", "new": "guard groups & Self.reads != 0,",
+     "expect": "killed", "filter": "ProcessHelperCallTests/testAnUnknownGroupOrCallIsRefused", "note": "reads and actions together: refused"}
+  ]
+}

@@ -451,11 +451,17 @@ let package = Package(
             name: "ProtectedPrograms",
             linkerSettings: [.linkedFramework("Security")]
         ),
+        // #3199: the rules of the read-only root helper for Process Inspector: its calls, limits, frame, switch and log. No
+        // program and no XPC. Only the tests link it until the daemon does. App-only: the root Package.swift does not offer it.
+        .target(
+            name: "ProcessHelperCore",
+            dependencies: ["ProtectedPrograms"]
+        ),
         // Unit tests for the deterministic command-runner engines (calc, units).
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
             name: "ProsperAppTests",
-            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "ProsperExtensions", "ProsperExtensionsMac", "ProsperBlockCore", "ProsperWebBlock", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore", "ProcessMemoryCore", "ProtectedPrograms", "ProsperAppStageCore", "ProsperAppBlock",
+            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "ProsperExtensions", "ProsperExtensionsMac", "ProsperBlockCore", "ProsperWebBlock", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore", "ProcessMemoryCore", "ProcessHelperCore", "ProtectedPrograms", "ProsperAppStageCore", "ProsperAppBlock",
                            .product(name: "ProsperExtensionKit", package: "ExtensionKit"),
                            .product(name: "ProsperCore", package: "Core")]
         ),

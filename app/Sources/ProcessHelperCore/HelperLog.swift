@@ -1,0 +1,37 @@
+import Darwin
+
+/// #3199: every line the helper can log. Only numbers and values of closed lists go in, so a name, a path or an argument
+/// cannot be logged, not even by mistake. The daemon hands `text` to the unified log as it is.
+package enum HelperLogLine: Sendable, Equatable {
+    package enum End: Sendable { case idle, term }
+    package enum Setting: Sendable { case on, off }
+    package enum Outcome: Sendable { case done, declined }
+
+    case start(version: Int)
+    case end(End)
+    case clientRefused(user: uid_t)
+    case reads(Setting, user: uid_t, Outcome)
+    case asked(HelperCall.Name, pid: Int32, HelperResult)
+    /// pid 0: a call about all programs.
+    case failed(HelperCall.Name, pid: Int32, errno: Int32)
+
+    /// Arguments, open files and sockets are what a caller gains by the helper: that they were asked for is logged each time.
+    package static func line(for call: HelperCall, _ result: HelperResult) -> HelperLogLine? {
+        switch call {
+        case .processArguments(let ref), .openFiles(let ref), .sockets(let ref): .asked(call.name, pid: ref.pid, result)
+        case .processNumbers, .processDetails, .threads, .memoryMap, .whoHasFile, .connections: nil
+        }
+    }
+
+    package var text: String {
+        switch self {
+        case .start(let version): "start v=\(version)"
+        case .end(let why): "end \(why)"
+        case .clientRefused(let user): "client refused uid=\(user)"
+        case .reads(let setting, let user, let outcome): "reads \(setting) uid=\(user) \(outcome)"
+        case .asked(.processArguments, let pid, let result): "arguments pid=\(pid) \(result)"
+        case .asked(let call, let pid, let result): "\(call) pid=\(pid) \(result)"
+        case .failed(let call, let pid, let errno): "read call=\(call) pid=\(pid) errno=\(errno)"
+        }
+    }
+}
