@@ -1695,6 +1695,9 @@ private struct GeneralPane: View {
     @AppStorage(Preferences.agentControlKey, store: Preferences.defaults) private var agentControl = true
     /// #2791: off by default; off closes every page and browser pane.
     @AppStorage(Preferences.agentBrowserPaneKey, store: Preferences.defaults) private var browserPane = false
+    /// #3272: MacKey sets it, MacPairingSheet takes it away.
+    @AppStorage(MacKey.pairAgainSetting, store: Preferences.defaults) private var pairAgain = false
+    @State private var pairing = false
     /// #2079: off by default; a flip installs or removes the run-loop recorder live.
     @AppStorage(Preferences.perfDiagnosticsKey, store: Preferences.defaults) private var perfDiagnostics = false
 
@@ -1839,6 +1842,12 @@ private struct GeneralPane: View {
                 RunCommandsToggle(model: model)
                 NeonDivider()
                 RemoteTerminalStatusRows(model: model)
+                NeonDivider()
+                NeonRow("Pair iPhone", subtitle: MacPairingText.row(pairAgain: pairAgain)) {
+                    Button("Show Code\u{2026}") { pairing = true }
+                        .buttonStyle(.neon)
+                }
+                .sheet(isPresented: $pairing) { MacPairingSheet(enabled: model.remoteTerminalEnabled) }
                 NeonDivider()
                 NeonRow("Live status on iPhone", subtitle: liveStatusNote) {
                     Toggle("", isOn: Binding(
@@ -1990,7 +1999,9 @@ struct RemoteTerminalStatusRows: View {
 
     var body: some View {
         if model.remoteTerminalEnabled {
-            ForEach([server.bindStatus, check.status].compactMap { $0 }, id: \.self) { status in
+            // #3272: the TLS listener's line, only when something is wrong.
+            let pairing = MacPairingText.status(server.tlsState, plain: server.bindStatus)
+            ForEach([server.bindStatus, pairing, check.status].compactMap { $0 }, id: \.self) { status in
                 HStack(alignment: .firstTextBaseline, spacing: sz(8)) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(Neon.magenta)

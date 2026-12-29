@@ -102,6 +102,38 @@ enum DchListenerKind: Sendable { case plain, tls }
 struct DchTLSSetup: Sendable {
     let port: UInt16
     let key: @Sendable () -> MacKeyAnswer
+    /// #3272: MacKey.makeNewKey(), as slow. A server that was given none makes none.
+    var newKey: @Sendable () -> MacKeyAnswer = { .unavailable }
+}
+
+/// #3272: the TLS listener and its key as "Pair iPhone" shows them.
+enum DchTLSState: Equatable, Sendable {
+    case off
+    /// The key is on its way, or the listener is not ready yet.
+    case starting
+    case noAddress
+    case portTaken
+    /// Any other failure of the listener, with its number if it has one.
+    case notListening(Int32?)
+    /// The key the running listener shows and the address it listens on, always told together.
+    case ready(MacKeyHash, address: String)
+    /// MacKeyAnswer.unavailable, .replacedNeedsAPerson and .failed.
+    case unavailable
+    case replaced
+    case failed(OSStatus)
+
+    /// A key that works or one that is gone. Not after .failed: a good key may be there that only does not show itself.
+    var mayMakeNewKey: Bool {
+        switch self {
+        case .ready, .replaced: true
+        case .off, .starting, .noAddress, .portTaken, .notListening, .unavailable, .failed: false
+        }
+    }
+
+    static func after(_ error: any Error) -> DchTLSState {
+        guard case .posix(let code)? = error as? NWError else { return .notListening(nil) }
+        return code == .EADDRINUSE ? .portTaken : .notListening(code.rawValue)
+    }
 }
 
 /// #3274: one of the server's two listeners with its own retry. Touched only on the server's `lifecycle`.
@@ -134,12 +166,20 @@ private final class DchListenerSlot: @unchecked Sendable {
 
 final class DchSessionServer: ObservableObject, @unchecked Sendable {
     /// The only one with a TLS listener: every other user of the class stays away from the keychain.
-    static let shared = DchSessionServer(tls: DchTLSSetup(port: DchSessionServer.tlsPort, key: { MacKey.shared.answer() }))
+    static let shared = DchSessionServer(tls: DchTLSSetup(port: DchSessionServer.tlsPort, key: { MacKey.shared.answer() },
+                                                               newKey: { MacKey.shared.makeNewKey() }))
 
     /// QA #633 INFO 2: why the listener is not up while it retries (the port taken, say by
     /// `dch serve`, or no Tailscale address); nil while it listens or is off. Main thread only;
     /// Remote Terminal's settings show it beside the owner check's refusals.
     @Published private(set) var bindStatus: String?
+
+    /// #3272: these three are for "Pair iPhone" and main thread only.
+    @Published private(set) var tlsState = DchTLSState.off
+    /// A new key is being made: no second one meanwhile.
+    @Published private(set) var makingKey = false
+    /// The last making of a new key ended with this status.
+    @Published private(set) var newKeyFailure: OSStatus?
 
     /// Fixed port so the app connects deterministically (no discovery step).
     /// ponytail: hard-coded; advertise via Bonjour/MagicDNS SRV if it ever clashes.
@@ -177,7 +217,9 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
     /// #3274: the fetch of the key that is running; an answer for any other one is dropped. On `lifecycle`.
     private var keyTry: UUID?
     /// #3274: the hash of the key the TLS listener was made with. In no log line and no error text. On `lifecycle`.
-    private var tlsKeyHash: String?
+    private var tlsKeyHash: MacKeyHash?
+    /// #3272: what `tlsState` was last told. On `lifecycle`.
+    private var tlsTold = DchTLSState.off
     /// #2764: cancels the running path watch; nil while stopped. On `lifecycle`.
     private var pathWatchCancel: (@Sendable () -> Void)?
     /// #2764: the debounced address check a burst of path updates collapses into. On `lifecycle`.
@@ -186,6 +228,7 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
     // Seams (tests bind loopback on their own port and never sweep real dch clients).
     private let bindHost: @Sendable () -> String?
     private let tlsKey: (@Sendable () -> MacKeyAnswer)?
+    private let newTLSKey: (@Sendable () -> MacKeyAnswer)?
     private let retryBase: Double
     private let onReady: @Sendable () -> Void
     /// #776: the golden-frame test's loopback peer and its fakes on every accepted connection.
@@ -235,6 +278,7 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
         self.plain = DchListenerSlot(.plain, port: port, name: "dch server")
         self.tls = tls.map { DchListenerSlot(.tls, port: $0.port, name: "dch server (TLS)") }
         self.tlsKey = tls?.key
+        self.newTLSKey = tls?.newKey
         self.retryBase = retryBase
         self.onReady = onReady
         self.allowPeer = allowPeer
@@ -274,10 +318,15 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
 
     /// #3274: the hash of the Mac's key for the 0x18 reply, only while the TLS listener is ready. Never call from
     /// `lifecycle`.
-    var tlsHash: String? { lifecycle.sync { tls?.ready == true ? tlsKeyHash : nil } }
+    var tlsHash: String? { lifecycle.sync { tls?.ready == true ? tlsKeyHash : nil }?.text }
 
     private func isListening(_ kind: DchListenerKind) -> Bool {
         lifecycle.sync { (kind == .tls ? tls : plain)?.listener != nil }
+    }
+
+    /// #3272: `l` itself, not one that came after it: a connection taken with the old key must not live on beside a new one.
+    private func isCurrent(_ l: NWListener, _ kind: DchListenerKind) -> Bool {
+        lifecycle.sync { (kind == .tls ? tls : plain)?.listener === l }
     }
 
     /// 2, 4, 8 … seconds (for base 2), capped at 60.
@@ -320,11 +369,57 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
         fetchKey(for: tls)
     }
 
+    /// #3272: ONLY for the button "Make a New Key" in Settings, after a person said yes. Main never waits: the key is made
+    /// on the key queue, so after a fetch that runs there and before any later one.
+    @MainActor func makeNewMacKey() {
+        guard let newTLSKey, !makingKey, tlsState.mayMakeNewKey else { return }
+        makingKey = true
+        newKeyFailure = nil
+        keyQueue.async { [weak self] in
+            let failure = newTLSKey().failure
+            guard let self else { return }
+            self.lifecycle.async {
+                self.restartTLS()
+                // After restartTLS told its state: the old one never comes back with a button that can be pressed.
+                DispatchQueue.main.async {
+                    self.makingKey = false
+                    self.newKeyFailure = failure
+                }
+            }
+        }
+    }
+
+    /// #3272: a failure is said once; the next opening of the sheet starts without it.
+    @MainActor func forgetNewKeyFailure() { if newKeyFailure != nil { newKeyFailure = nil } }
+
+    /// On `lifecycle`. #3272: the TLS listener and all its connections end, and it starts again with the key that is there
+    /// now, also after an answer that was final. After a failed making too: the old key may be gone. Nothing starts if
+    /// Remote Terminal was turned off meanwhile. The plain listener and its connections are not touched.
+    private func restartTLS() {
+        guard let tls, plain.wanted else { return }
+        tls.drop()
+        tls.cancelRetry()
+        tls.attempt = 0
+        tls.wanted = true
+        keyTry = nil   // one that was asked for before the new key
+        tlsKeyHash = nil
+        dropConnections(of: .tls)
+        tell(.starting)
+        fetchKey(for: tls)
+    }
+
+    /// On `lifecycle`. #3272: in the order of the calls, so the last one stays.
+    private func tell(_ state: DchTLSState) {
+        guard state != tlsTold else { return }
+        tlsTold = state
+        DispatchQueue.main.async { self.tlsState = state }
+    }
+
     /// What the key queue made of the key.
     private enum KeyOutcome: @unchecked Sendable {   // the options are handed over, never shared
-        case listen(NWProtocolTLS.Options, hash: String)
-        case again
-        case never
+        case listen(NWProtocolTLS.Options, hash: MacKeyHash)
+        case again(OSStatus)
+        case never(DchTLSState)
     }
 
     /// On `lifecycle`. The key and its certificate anew for each start of the listener. Its answer counts only if neither
@@ -332,7 +427,14 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
     private func fetchKey(for slot: DchListenerSlot) {
         guard let tlsKey, keyTry == nil else { return }
         // No key is asked for while there is nothing to listen on; the plain listener reports it.
-        guard bindHost() != nil else { return scheduleRetry(slot) }
+        guard bindHost() != nil else {
+            tell(.noAddress)
+            return scheduleRetry(slot)
+        }
+        switch tlsTold {
+        case .off, .noAddress, .ready: tell(.starting)
+        case .starting, .portTaken, .notListening, .unavailable, .replaced, .failed: break   // stays until this try ends
+        }
         let mine = UUID()
         keyTry = mine
         keyQueue.async { [weak self] in
@@ -345,9 +447,10 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
     private static func outcome(of answer: MacKeyAnswer) -> KeyOutcome {
         switch answer {
         case .ready(let key, let hash), .new(let key, let hash):
-            MacKey.identity(of: key).flatMap(tlsOptions).map { .listen($0, hash: hash.text) } ?? .again
-        case .failed: .again
-        case .unavailable, .replacedNeedsAPerson: .never
+            MacKey.identity(of: key).flatMap(tlsOptions).map { .listen($0, hash: hash) } ?? .again(errSecInvalidKeyRef)
+        case .failed(let status): .again(status)
+        case .unavailable: .never(.unavailable)
+        case .replacedNeedsAPerson: .never(.replaced)
         }
     }
 
@@ -359,11 +462,13 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
         case .listen(let options, let hash):
             tlsKeyHash = hash
             try? bind(tls, signal: nil, options: options)
-        case .again:
+        case .again(let status):
             logFailure(tls, "\(tls.name): no key now")
+            tell(.failed(status))
             scheduleRetry(tls)
-        case .never:
+        case .never(let state):
             tls.wanted = false   // until the next start(); MacKey logged why
+            tell(state)
         }
     }
 
@@ -395,6 +500,7 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
             guard let host = bindHost() else {
                 logFailure(slot, "\(slot.name): no Tailscale address — refusing to bind")
                 setBindStatus(slot, Self.bindStatusText(nil, port: slot.port))
+                if slot.kind == .tls { tell(.noAddress) }
                 throw ServerError.noTailscale
             }
             let listener = try NWListener(using: Self.listenerParameters(host: host, tls: options),
@@ -408,10 +514,11 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
             listener.newConnectionHandler = { [weak self, weak listener, weak slot] conn in
                 guard let self, let listener, let slot, slot.listener === listener else { conn.cancel(); return }
                 let kind = slot.kind
-                self.queue.async { self.accept(conn, from: kind) }
+                self.queue.async { self.accept(conn, from: kind, of: listener) }
             }
             listener.start(queue: lifecycle)
         } catch {
+            if slot.kind == .tls, !(error is ServerError) { tell(.after(error)) }
             scheduleRetry(slot)
             throw error
         }
@@ -475,6 +582,7 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
             slot.attempt = 0
             slot.ready = true
             setBindStatus(slot, nil)
+            if slot.kind == .tls, let hash = tlsKeyHash, let host = slot.host { tell(.ready(hash, address: host)) }
             // The sweep runs ps + a 0.3 s sleep: not here. Once, with the plain listener.
             if slot.kind == .plain { queue.async(execute: onReady) }
         case .failed(let e):
@@ -483,12 +591,15 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
             if slot.listener === l {
                 slot.drop()
                 setBindStatus(slot, Self.bindStatusText(e, port: slot.port))
+                if slot.kind == .tls { tell(.after(e)) }
                 scheduleRetry(slot)
             }
             sem?.signal()
         default:
             // `.waiting`: it takes no connection until it is ready again.
-            if slot.listener === l { slot.ready = false }
+            guard slot.listener === l else { return }
+            slot.ready = false
+            if slot.kind == .tls, case .ready = tlsTold { tell(.starting) }
         }
     }
 
@@ -609,6 +720,7 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
             }
             keyTry = nil   // a key still on its way is dropped when it comes
             tlsKeyHash = nil
+            tell(.off)
             addressCheck?.cancel(); addressCheck = nil
             pathWatchCancel?(); pathWatchCancel = nil
         }
@@ -664,7 +776,7 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
         queue.async { self.watch.sidekickChanged() }
     }
 
-    private func accept(_ conn: NWConnection, from kind: DchListenerKind) {
+    private func accept(_ conn: NWConnection, from kind: DchListenerKind, of listener: NWListener) {
         // Belt-and-suspenders source-IP gate (the bind already restricts us).
         guard allowPeer(conn), let ip = Self.peerAddress(conn) else {
             log.error("dch server: rejecting non-Tailscale peer")
@@ -677,7 +789,7 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
             guard let self else { conn.cancel(); return }
             self.queue.async {
                 // A check that finishes after stop() must not add a connection stop() never closes.
-                guard verdict.allowed, self.isListening(kind) else { conn.cancel(); return }
+                guard verdict.allowed, self.isCurrent(listener, kind) else { conn.cancel(); return }
                 self.admit(conn, from: kind)
             }
         }

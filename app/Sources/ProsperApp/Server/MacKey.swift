@@ -39,6 +39,16 @@ enum MacKeyAnswer: @unchecked Sendable, CustomStringConvertible, CustomDebugStri
 
     init(_ status: OSStatus) { self = status == errSecMissingEntitlement ? .unavailable : .failed(status) }
 
+    /// #3272: why no key came; nil with one.
+    var failure: OSStatus? {
+        switch self {
+        case .ready, .new: nil
+        case .replacedNeedsAPerson: errSecItemNotFound
+        case .unavailable: errSecMissingEntitlement
+        case .failed(let status): status
+        }
+    }
+
     var description: String {
         switch self {
         case .ready: "ready"
@@ -60,6 +70,9 @@ final class MacKey: @unchecked Sendable {   // UserDefaults may be used from any
 
     /// Of this Mac only: not one of SyncedKeys.
     static let hashSetting = "macKey.hash"
+    /// #3272: true from the moment another key takes the place of the one the settings knew until a person has seen its
+    /// code. A yes or no, never the hash; of this Mac only as well.
+    static let pairAgainSetting = "macKey.pairAgain"
 
     private enum Chosen {
         case key(SecKey, MacKeyHash)
@@ -121,6 +134,7 @@ final class MacKey: @unchecked Sendable {   // UserDefaults may be used from any
     /// The settings follow the key.
     private func ready(_ key: SecKey, _ hash: MacKeyHash) -> MacKeyAnswer {
         if let kept = keptHash, kept != hash.text { log.notice("Mac key: the settings held another hash, corrected") }
+        pairAgain(for: hash)
         if keptHash != hash.text { settings.set(hash.text, forKey: Self.hashSetting) }
         return .ready(key, hash)
     }
@@ -132,12 +146,18 @@ final class MacKey: @unchecked Sendable {   // UserDefaults may be used from any
         case .status(let status): return MacKeyAnswer(status)
         case .key(let new):
             guard let hash = Self.hash(of: new) else { return .failed(errSecInvalidKeyRef) }
+            pairAgain(for: hash)
             settings.set(hash.text, forKey: Self.hashSetting)
             switch look() {
             case .status(let status): return MacKeyAnswer(status)
             case .key(let key, let chosen): return chosen == hash ? .new(key, chosen) : ready(key, chosen)
             }
         }
+    }
+
+    /// #3272, before the hash is kept: a first key has no phone that knows another one.
+    private func pairAgain(for hash: MacKeyHash) {
+        if let kept = keptHash, kept != hash.text { settings.set(true, forKey: Self.pairAgainSetting) }
     }
 
     /// Anything under the name counts as a hash, also what is not text: there was a key once.

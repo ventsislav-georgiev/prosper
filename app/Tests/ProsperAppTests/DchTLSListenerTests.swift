@@ -491,9 +491,10 @@ final class DchTLSListenerTests: XCTestCase {
         let server = try source("DchSessionServer"), connection = try source("DchConnection")
         XCTAssertEqual(DchSessionServer.tlsPort, 8772)
         XCTAssertTrue(server.contains(
-            "static let shared = DchSessionServer(tls: DchTLSSetup(port: DchSessionServer.tlsPort, key: { MacKey.shared.answer() }))"))
+            "static let shared = DchSessionServer(tls: DchTLSSetup(port: DchSessionServer.tlsPort, key: { MacKey.shared.answer() },\n"))
+        XCTAssertTrue(server.contains("newKey: { MacKey.shared.makeNewKey() }))\n"))
         XCTAssertTrue(server.contains("tls: DchTLSSetup? = nil"), "the default is no TLS listener")
-        XCTAssertEqual(server.components(separatedBy: "MacKey.shared").count, 2)
+        XCTAssertEqual(server.components(separatedBy: "MacKey.shared").count, 3)
         XCTAssertFalse(connection.contains("MacKey.shared"))
         let handle = try XCTUnwrap(connection.components(separatedBy: "func handle(type: UInt8, payload: Data) {\n").last)
         let first = handle.split(separator: "\n").first { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }

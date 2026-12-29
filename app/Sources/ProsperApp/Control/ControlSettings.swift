@@ -114,6 +114,8 @@ enum ControlSettings {
         "System Audio Recording": "permission status, granted in System Settings",
         "Enabled in System Settings but still not trusted?": "a repair button",
         "Prosper Remote": "a link to the iPhone app",
+        "Pair iPhone": "the Mac's key (#3272): shown on screen only, and only a person in Settings makes a new one",
+        "New key: pair your iPhone again": "a line about the Mac's key (#3272), gone once a person has seen the new code",
         "Stored entries": "a count",
         "Status": "account status readout",
         "Status refreshes by": "account status readout",

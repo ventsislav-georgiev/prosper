@@ -86,6 +86,9 @@ tag from the now-released section and put it on the new top draft.
 - A `localhost` link in a session of another Mac now opens at the address your Mac really uses to reach that Mac,
   never at its short name, which another machine could answer to. When that address is not known, or the Mac is not
   connected, nothing opens and a line says why. (#3295)
+- Settings, General, Remote Terminal has a new row, Pair iPhone: it shows a code that lets your iPhone recognize this
+  Mac, says what is missing when there is no code, and lets you make a new key. Scanning it needs a version of Prosper
+  Remote that can do so. (#3272)
 
 ## v2.214.0
 

@@ -1,0 +1,30 @@
+{
+ "entry": 3272,
+ "filter": "MacPairingTests",
+ "mutants": [
+  {"name": "name-not-cut", "file": "app/Sources/ProsperApp/Server/MacPairing.swift",
+   "old": ".prefix(Self.longestName)", "new": "", "expect": "killed",
+   "filter": "MacPairingTests/testTheQRTextFromAHashAnAddressAndAName"},
+  {"name": "hidden-key-may-be-replaced", "file": "app/Sources/ProsperApp/Server/DchSessionServer.swift",
+   "old": "!makingKey, tlsState.mayMakeNewKey else { return }", "new": "!makingKey else { return }", "expect": "killed",
+   "filter": "MacPairingTests/testKeysThatCannotBeCheckedAreNeverReplaced"},
+  {"name": "two-presses-two-keys", "file": "app/Sources/ProsperApp/Server/DchSessionServer.swift",
+   "old": "guard let newTLSKey, !makingKey, tlsState", "new": "guard let newTLSKey, tlsState", "expect": "killed",
+   "filter": "MacPairingTests/testTwoPressesMakeOneKeyAndMainGoesOn"},
+  {"name": "old-connections-live-on", "file": "app/Sources/ProsperApp/Server/DchSessionServer.swift",
+   "old": "        dropConnections(of: .tls)\n        tell(.starting)\n", "new": "        tell(.starting)\n", "expect": "killed",
+   "filter": "MacPairingTests/testANewKeyEndsTheTLSListenerAndItsConnectionsOnly"},
+  {"name": "listens-though-turned-off", "file": "app/Sources/ProsperApp/Server/DchSessionServer.swift",
+   "old": "        guard let tls, plain.wanted else { return }\n", "new": "        guard let tls else { return }\n", "expect": "killed",
+   "filter": "MacPairingTests/testNothingListensWhenItWasTurnedOffWhileTheKeyWasMade"},
+  {"name": "late-check-enters-the-new-listener", "file": "app/Sources/ProsperApp/Server/DchSessionServer.swift",
+   "old": "self.isCurrent(listener, kind) else", "new": "self.isListening(kind) else", "expect": "killed",
+   "filter": "MacPairingTests/testAConnectionOfTheOldListenerIsNotLetInAfterwards"},
+  {"name": "first-key-shows-the-line", "file": "app/Sources/ProsperApp/Server/MacKey.swift",
+   "old": "        if let kept = keptHash, kept != hash.text { settings.set(true,", "new": "        if keptHash != hash.text { settings.set(true,", "expect": "killed",
+   "filter": "MacPairingTests/testTheLifeOfTheNewKeyLine"},
+  {"name": "line-gone-without-a-code", "file": "app/Sources/ProsperApp/Server/MacPairing.swift",
+   "old": "        guard case .ready = state, !asked, settings", "new": "        guard !asked, settings", "expect": "killed",
+   "filter": "MacPairingTests/testTheLifeOfTheNewKeyLine"}
+ ]
+}

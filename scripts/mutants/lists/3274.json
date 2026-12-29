@@ -45,8 +45,8 @@
   {
    "name": "key_fetched_on_lifecycle",
    "file": "app/Sources/ProsperApp/Server/DchSessionServer.swift",
-   "old": "        keyQueue.async { [weak self] in\n",
-   "new": "        lifecycle.async { [weak self] in\n",
+   "old": "        keyQueue.async { [weak self] in\n            let outcome",
+   "new": "        lifecycle.async { [weak self] in\n            let outcome",
    "filter": "DchTLSListenerTests/testStartOnMainDoesNotWaitForASlowKey",
    "expect": "killed",
    "note": "the row's gate opens by itself after 4 s: slow, not a hang"
