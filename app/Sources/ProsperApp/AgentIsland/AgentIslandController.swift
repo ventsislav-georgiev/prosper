@@ -365,6 +365,10 @@ final class AgentIslandController {
         onStoreChanged?()
         // #2642: each list the feed lands (a tick's, a follow line's, a forced refresh's) comes here once, in order.
         feed.onList = { [weak self] sessions, _ in self?.apply(sessions) }
+        // #3279: before the first read below, whose own failure may be the one answered later.
+        DchCommand.onLateAnswer { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.answeredLate() } }
+        }
         feed.start(makePoller(), hidden: screen.hidden, every: pollEvery, onTick: seedTick())
         // #581: once per build, so the island can show with history and no live
         // session (after a reboot). A read only, never --revive.
@@ -2392,6 +2396,32 @@ final class AgentIslandController {
         after(Self.dchConfigSettle) { [weak self] in
             guard let self, self.dchConfigGen == gen else { return }
             self.syncDchConfig()
+        }
+    }
+
+    /// #3279: dch or the dch shim answered after a kept failure: the values that failure skipped go to its config and the
+    /// history is read again (setHistory moves the row menus' shim and control binary), once each. One run at a time: an
+    /// answer that comes while a run's work is still on `queue` makes one more run after it, however many came. With the
+    /// island off (store nil) nothing runs; its next reload() does both.
+    private var lateRun = false, lateAgain = false
+    private func answeredLate() {
+        guard store != nil else { return }
+        guard !lateRun else {
+            lateAgain = true
+            return
+        }
+        lateRun = true
+        dchConfigGen += 1   // a settle still waiting (syncDchConfigSoon) would send the same values a second time
+        syncDchConfig()
+        refreshHistory()
+        // `queue` is serial and both put their work on it above, so this comes after them, and after setHistory's hop.
+        queue.async { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                guard let self else { return }
+                let again = self.lateAgain
+                (self.lateRun, self.lateAgain) = (false, false)
+                if again { self.answeredLate() }
+            } }
         }
     }
     /// #1172: whether the newest list held true back (DchConfigWriter.holdsTrue over its versions); nil before a list.

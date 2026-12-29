@@ -75,6 +75,9 @@ tag from the now-released section and put it on the new top draft.
   reference cards now learn which Mac a session is on instead of getting its folder as if it were here. (#3280)
 - Agent Sessions: a session whose X-ray Prosper follows uses much less CPU while it is idle: 89% less in a
   side-by-side run. This holds for sessions started or restarted after the update. (dch 1.306.0)
+- Agent Sessions: when dch or a dch shim answers again after a time without an answer, Prosper sends the settings it
+  could not pass on and refreshes the session menus and the history. Before, that waited for the next change or a
+  restart. (#3279)
 
 ## v2.214.0
 

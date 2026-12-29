@@ -1,0 +1,78 @@
+{
+ "entry": "3279",
+ "filter": "AgentIslandLateAnswerTests",
+ "mutants": [
+  {
+   "name": "3279-every-shim-answer-tells",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
+   "old": "return info != nil && e?.until != nil",
+   "new": "return info != nil",
+   "filter": "AgentIslandLateAnswerTests/testAnAnswerAtTheStartRunsNothingMore",
+   "expect": "killed",
+   "note": "#3279: a first answer runs a sync and a read of its own; the row that must fail is AgentIslandLateAnswerTests/testAnAnswerAtTheStartRunsNothingMore"
+  },
+  {
+   "name": "3279-a-failure-tells",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
+   "old": "return info != nil && e?.until != nil",
+   "new": "return e?.until != nil",
+   "filter": "AgentIslandLateAnswerTests/testAFailureAfterAFailureRunsNothing",
+   "expect": "killed",
+   "note": "#3279: a failure after a failure runs a sync; the row that must fail is AgentIslandLateAnswerTests/testAFailureAfterAFailureRunsNothing"
+  },
+  {
+   "name": "3279-a-late-dch-answer-is-not-told",
+   "file": "app/Sources/ProsperDCH/DchCommand.swift",
+   "old": "return failed && v != nil",
+   "new": "return false",
+   "filter": "AgentIslandLateAnswerTests/testALateAnswerOfDchWritesItsConfigAndReadsTheHistoryOnce",
+   "expect": "killed",
+   "note": "#3279: dch's own late answer leaves its config unwritten; the row that must fail is AgentIslandLateAnswerTests/testALateAnswerOfDchWritesItsConfigAndReadsTheHistoryOnce"
+  },
+  {
+   "name": "3279-the-skipped-values-are-not-sent",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "        syncDchConfig()\n        refreshHistory()\n        // `queue` is serial",
+   "new": "        refreshHistory()\n        // `queue` is serial",
+   "filter": "AgentIslandLateAnswerTests/testALateAnswerSendsWhatWasSkippedAndReadsTheHistoryOnce",
+   "expect": "killed",
+   "note": "#3279: no config-set after the late answer; the row that must fail is AgentIslandLateAnswerTests/testALateAnswerSendsWhatWasSkippedAndReadsTheHistoryOnce"
+  },
+  {
+   "name": "3279-the-history-is-not-read",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "        syncDchConfig()\n        refreshHistory()\n        // `queue` is serial",
+   "new": "        syncDchConfig()\n        // `queue` is serial",
+   "filter": "AgentIslandLateAnswerTests/testALateAnswerSendsWhatWasSkippedAndReadsTheHistoryOnce",
+   "expect": "killed",
+   "note": "#3279: the row menus keep the old shim; the row that must fail is AgentIslandLateAnswerTests/testALateAnswerSendsWhatWasSkippedAndReadsTheHistoryOnce"
+  },
+  {
+   "name": "3279-runs-side-by-side",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "        lateRun = true\n",
+   "new": "",
+   "filter": "AgentIslandLateAnswerTests/testNoRunStartsWhileOneGoesAndLaterAnswersShareOne",
+   "expect": "killed",
+   "note": "#3279: a run starts while the one before it goes; the row that must fail is AgentIslandLateAnswerTests/testNoRunStartsWhileOneGoesAndLaterAnswersShareOne"
+  },
+  {
+   "name": "3279-the-waiting-settle-sends-again",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "        dchConfigGen += 1   // a settle still waiting",
+   "new": "        // a settle still waiting",
+   "filter": "AgentIslandLateAnswerTests/testASettingChangedDuringTheFailureGoesOutOnceWithTheNewestValue",
+   "expect": "killed",
+   "note": "#3279: the changed value goes out twice; the row that must fail is AgentIslandLateAnswerTests/testASettingChangedDuringTheFailureGoesOutOnceWithTheNewestValue"
+  },
+  {
+   "name": "3279-runs-with-the-island-off",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "        guard store != nil else { return }\n        guard !lateRun else {",
+   "new": "        guard !lateRun else {",
+   "filter": "AgentIslandLateAnswerTests/testAnIslandTurnedOffOrGoneRunsNothing",
+   "expect": "killed",
+   "note": "#3279: an island turned off meanwhile still sends; the row that must fail is AgentIslandLateAnswerTests/testAnIslandTurnedOffOrGoneRunsNothing"
+  }
+ ]
+}

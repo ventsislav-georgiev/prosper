@@ -4,7 +4,7 @@
 
 import Foundation
 import ProsperEngineKernel
-import os.log
+import os
 
 // MARK: - dch CLI
 
@@ -145,6 +145,14 @@ package enum DchCommand {
     /// candidate's first 4 s each probe it; add one if a hung dch is ever seen.
     nonisolated(unsafe) package static var probeTimeoutTTL: TimeInterval = 60
 
+    /// #3279: called, on the probing thread and outside the caches' locks, each time dch (probedVersion) or a dch shim
+    /// (SessionBackends) answers whose last kept probe gave no answer, a file replaced since included. Never for a first
+    /// answer, a failure or a cached answer; of two overlapping answers only the first. One listener: the island
+    /// controller, which does what the failure left undone.
+    private static let lateAnswer = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+    package static func onLateAnswer(_ f: @escaping @Sendable () -> Void) { lateAnswer.withLock { $0 = f } }
+    static func tellLateAnswer() { lateAnswer.withLock { $0 }?() }
+
     /// `path --version`, cached per resolved path and mtime (a brew upgrade
     /// retargets the symlink, a rebuild moves the mtime), never per call. A
     /// missing or non-executable path is nil; a probe that timed out (#704) or never
@@ -165,7 +173,12 @@ package enum DchCommand {
             return nil
         }
         let v = parseVersion(String(decoding: r.out, as: UTF8.self))
-        versionCache.lock.withLock { versionCache.map[real] = (m, v, nil) }
+        let late = versionCache.lock.withLock { () -> Bool in
+            let failed = versionCache.map[real]?.until != nil
+            versionCache.map[real] = (m, v, nil)
+            return failed && v != nil
+        }
+        if late { tellLateAnswer() }   // #3279
         return v
     }
 

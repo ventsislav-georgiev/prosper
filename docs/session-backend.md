@@ -121,6 +121,7 @@ on the main thread (`SessionBackends.backend(at:)`):
   verbs and keys, a major breaks. A newer major is refused and the bundled dch is used.
 - `verbs` turns optional verbs on; one not listed is never run. A shim that does not answer `info` (no JSON,
   non-zero exit, a timeout) keeps the [required verbs](#required-verbs) only, and is asked again after a minute.
+  When it then answers, Prosper sends the `config-set` values it had skipped and reads `history` again.
 - `compat_dch` (optional, `X.Y.Z`): the shim also forwards dch's raw argv at that dch version. Only then does the
   phone get its raw ctl ([Q4](#rulings)).
 - `config_keys` (optional, an array like `verbs`; absent: none): the `config-set` keys the shim acts on, of

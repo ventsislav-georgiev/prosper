@@ -404,10 +404,13 @@ package enum SessionBackends {
         /// overlapping probe's answer. A file replaced while it was asked keeps nothing: the next call asks the new one.
         func keep(_ path: String, _ mtime: TimeInterval, _ info: BackendInfo?) {
             guard (DchCommand.mtime(path) ?? 0) == mtime else { return }
-            lock.withLock {
-                if info == nil, let e = map[path], e.mtime == mtime, e.until == nil { return }
+            let late = lock.withLock { () -> Bool in
+                let e = map[path]
+                if info == nil, let e, e.mtime == mtime, e.until == nil { return false }
                 map[path] = (mtime, info, info == nil ? Date().addingTimeInterval(DchCommand.probeTimeoutTTL) : nil)
+                return info != nil && e?.until != nil
             }
+            if late { DchCommand.tellLateAnswer() }   // #3279
         }
     }
     private static let cache = Cache()
