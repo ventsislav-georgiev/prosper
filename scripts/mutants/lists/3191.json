@@ -1,0 +1,30 @@
+{
+  "entry": 3191,
+  "filter": "AgentSidebarRemotePlacesTests",
+  "mutants": [
+    {"name": "m1_a_far_group_gets_a_groups_prefix", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "\"farGroup:\" + SessionGroup.nameKey(name)", "new": "\"group:\" + SessionGroup.nameKey(name)",
+     "expect": "killed", "filter": "AgentSidebarRemotePlacesTests/testAGroupOnlyOtherMacsHaveHasNoMenuAndNoDropAndFolds", "note": "a menu, a drop target and a rename field for a group this Mac does not have"},
+    {"name": "m2_a_remote_drag_lights_the_groups", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "Self.isRemoteToken(token) || self?.rows", "new": "self?.rows",
+     "expect": "killed", "filter": "AgentSidebarRemotePlacesTests/testADragOfARemoteSessionLightsNoGroupAlsoFromAPaneWhoseRowIsNotListed", "note": "a hint only; the check at the drop stays"},
+    {"name": "m3_a_blocks_agent_by_name_alone", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "AgentSessionKey(dir: \"@\" + r.host, name: b.beside), agents.contains(agent)", "new": "AgentSessionKey(dir: \"@\" + r.host, name: b.beside), agents.contains(where: { $0.name == agent.name })",
+     "expect": "killed", "filter": "AgentSidebarRemotePlacesTests/testABlockStandsUnderItsAgentOfTheSameHostOnly", "note": "a namesake on another Mac takes the block"},
+    {"name": "m4_the_last_hosts_colour", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "if out.groups[i].color == nil { out", "new": "if g.color != nil { out",
+     "expect": "killed", "filter": "AgentSidebarRemotePlacesTests/testAGroupOfTwoOtherMacsTakesTheFirstHostsNameAndColourWhoeverAnswersFirst"},
+    {"name": "m5_no_word_on_a_group_is_no_group", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "case .notSaid: out.other.append(r)", "new": "case .notSaid: out.sessions.append(r)",
+     "expect": "killed", "filter": "AgentSidebarRemotePlacesTests/testTheSectionOfARowByItsHostsWordAndItsState"},
+    {"name": "m6_a_group_of_remote_rows_is_empty", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "g.sessions.isEmpty && far.here[i] == nil)", "new": "g.sessions.isEmpty)",
+     "expect": "killed", "filter": "AgentSidebarRemotePlacesTests/testHideEmptyGroupsShowsAGroupOfThisMacThatHoldsOnlyRemoteRows", "note": "its rows would be nowhere"},
+    {"name": "m7_a_remote_rows_new_time_moves_nothing", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "if ordered, let p = rows.last, !inOrder(p, r, by: .activity) { turned = true }\n                    rows.append(r)", "new": "rows.append(r)",
+     "expect": "killed", "filter": "AgentSidebarRemotePlacesTests/testNewTimesAgeAndOrderTheRowsAsABuildDoes"},
+    {"name": "m8_remote_rows_have_no_number", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "$0.session != nil || $0.remote != nil } ?? false", "new": "$0.session != nil } ?? false",
+     "expect": "killed", "filter": "AgentSidebarRemotePlacesTests/testTheNumberKeysCountRemoteRowsInTheOrderDrawn"}
+  ]
+}

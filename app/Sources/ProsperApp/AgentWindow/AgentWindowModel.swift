@@ -80,8 +80,8 @@ enum AgentSidebar {
         }
         /// #3190 (P2): this row once its host stopped answering: the state goes, the rest is what it said last.
         var asStale: Remote { var r = self; (r.stale, r.state) = (true, nil); return r }
-        /// #3172: it waits for the person: blocked only (a done one stays in Other machines).
-        var needsYou: Bool { state == .blocked }
+        /// #3172, #3191: it waits for the person, by a local row's rule: blocked or done (a stale one has no state).
+        var needsYou: Bool { state == .blocked || state == .done }
         /// A state word dch documents, else nil: never idle for a word this build does not know (AgentState(dch:) reads those as idle).
         static func state(_ word: String?) -> AgentState? {
             guard let word, ["working", "idle", "blocked", "done"].contains(word) else { return nil }
@@ -275,8 +275,14 @@ enum AgentSidebar {
     static func groupSessions(_ section: Section) -> [AgentSession]? {
         section.id.hasPrefix("group:") ? section.rows.filter { $0.block?.own != false }.compactMap(\.session) : nil
     }
+    /// #3191: a group of this Mac whose section also holds sessions of other Macs: its menu acts on none of them and says so.
+    static func holdsFar(_ section: Section) -> Bool {
+        section.id.hasPrefix("group:") && section.rows.contains { $0.remote != nil }
+    }
     /// #2061: a group section's colour (`colors`: AgentWindowModel.groupColors); nil for any other section.
+    /// #3191: a group that only other Macs have: its host's colour, if it sent one.
     static func groupColor(_ section: Section, _ colors: [String: String]) -> Color? {
+        if let far = section.farColor { return Color(hex: far) }
         guard section.id.hasPrefix("group:") else { return nil }
         return colors[String(section.id.dropFirst("group:".count))].flatMap { Color(hex: $0) }
     }
@@ -286,7 +292,9 @@ enum AgentSidebar {
         items > 0 || groupSessions(section) != nil || section.total != nil
     }
     /// #1759: what a header click folds: a fixed title above or any group's section.
-    static func folds(_ id: String) -> Bool { collapsible.contains(id) || id.hasPrefix("group:") }
+    static func folds(_ id: String) -> Bool { collapsible.contains(id) || id.hasPrefix("group:") || isFarGroup(id) }
+    /// #3191: `farGroupFold`'s form.
+    static func isFarGroup(_ id: String) -> Bool { id.hasPrefix("farGroup:") }
 
     /// Waiting for the human: blocked on a prompt, or done (the turn is over and the
     /// next message is theirs). Working and idle sessions are not.
@@ -297,12 +305,13 @@ enum AgentSidebar {
     /// one group only; empty sections are left out, but for a session group's (#2106: every group shows, with its
     /// "\u{22EF}", unless `hideEmptyGroups`).
     /// #829 G0: `actions` are the island's row texts; a running one replaces the state word.
-    /// #3189: `remoteHosts`: the hosts and their groups, not read yet: #3191 (P3) places the rows by them.
+    /// #3191: `remote` rows stand where a local one would (`placed`), in one order with the local ones; `remoteHosts`: the
+    /// hosts' groups, for the sections of groups this Mac does not have. `groupTabs` off: no groups here, so none of theirs.
     static func sections(sessions: [AgentSession], history: [DchHistoryRecord], sort: AgentIslandSort,
                          groups: [SessionGroup], details: AgentIslandRowDetails, now: TimeInterval,
                          actions: [AgentSessionKey: String] = [:], remote: [Remote] = [],
                          remoteHosts: [AgentRemoteList.Host] = [], remoteHistory: [RemoteRecord] = [], hideEmptyGroups: Bool = false,
-                         historyQuery: String = "", blocks: Bool = false) -> [Section] {
+                         historyQuery: String = "", blocks: Bool = false, groupTabs: Bool = true) -> [Section] {
         // #2790: the blocks with a listed agent come out before the split, so nothing below places an agent by them.
         let all = sessions, pulled = blocks && all.contains { $0.block != nil } ? nested(all) : nil
         let sessions = pulled?.rest ?? all
@@ -311,19 +320,33 @@ enum AgentSidebar {
         var out: [Section] = []
         func add(_ title: String, _ rows: [Row], id: String? = nil) { if !rows.isEmpty { out.append(Section(title: title, rows: rows, id: id)) } }
         let live = { (s: AgentSession) in row(s, details: details, now: now, action: actions[s.key]) }
-        // #3172: a remote blocked one after the local blocked (its activity is not known), before the done; host, then name.
         let names = hostNames(Set(remote.map(\.host)).union(remoteHistory.map(\.host)))
-        let far = remote.sorted { ($0.host, $0.name) < ($1.host, $1.name) }
-        let waiting = needs.prefix { $0.state == .blocked }
-        add(needsYouTitle, waiting.map(live) + far.filter(\.needsYou).map { row($0, details: details, now: now, names: names) } + needs.dropFirst(waiting.count).map(live))
-        add("Sessions", rest.primary.map(live))
+        // #3191: the other Macs' rows; no such row: nothing below differs from a list of this Mac alone.
+        let farPulled = blocks && remote.contains { $0.block != nil } ? nested(remote) : nil
+        let far = placed(farPulled?.rest ?? remote, groups: groups, hosts: remoteHosts, groupTabs: groupTabs)
+        let liveFarRow = { (r: Remote) -> Row in
+            var x = row(r, details: details, now: now, names: names)
+            x.age = age(of: r, now: now)
+            return x
+        }
+        func mixed(_ here: [AgentSession], _ there: [Remote], by order: AgentIslandSort) -> [Row] {
+            there.isEmpty ? here.map(live) : (here.map(live) + there.map(liveFarRow)).sorted { inOrder($0, $1, by: order) }
+        }
+        add(needsYouTitle, mixed(needs, far.needs, by: .activity))
+        add("Sessions", mixed(rest.primary, far.sessions, by: sort))
         // #1757: one section per group, in order. #2106: an empty one too (its header and "\u{22EF}"), unless hideEmptyGroups.
-        for g in rest.groups where !(hideEmptyGroups && g.sessions.isEmpty) {
-            out.append(Section(title: g.group.name, rows: g.sessions.map(live), id: groupFold(g.group.id)))
+        // #3191: one that holds only other Macs' sessions is not empty.
+        for (i, g) in rest.groups.enumerated() where !(hideEmptyGroups && g.sessions.isEmpty && far.here[i] == nil) {
+            out.append(Section(title: g.group.name, rows: mixed(g.sessions, far.here[i] ?? [], by: sort), id: groupFold(g.group.id)))
         }
         if let pulled { out = nesting(out, pulled.children, groups: groups, row: live) }   // #2790
-        // #836: grouped under their host (host, then name), after the local live rows; #3172: the blocked are in Needs you.
-        add(otherMachinesTitle, far.filter { !$0.needsYou }.map { row($0, details: details, now: now, names: names) })
+        // #3191: the groups only other Macs have, never empty.
+        for g in far.groups {
+            out.append(Section(title: g.title, rows: mixed([], g.rows, by: sort), id: farGroupFold(g.name), farColor: g.color))
+        }
+        // #836: grouped under their host (host, then name); #3191: the rows whose host does not say their group.
+        add(otherMachinesTitle, far.other.map(liveFarRow))
+        if let farPulled { out = nesting(out, farPulled.children, row: liveFarRow) }
         // #1324 (a): after the local records (unchanged), each host's, capped per host as dch's picker does (50 names).
         let stale = Set(remoteHistory.filter(\.stale).map(\.record.id))
         // R1364-s1: a name live on a host hides that host's records only (the key carries "@" + host).
@@ -397,6 +420,117 @@ enum AgentSidebar {
                    session: r.session, block: BlockChild(type: b.type, agent: agent, own: own))
     }
 
+    /// #3191: where the rows of other Macs stand, each list by host, then name.
+    struct FarPlaces {
+        /// A group no group here has the name of: as its first host names it, the first colour a host gave it.
+        struct Group { let name: String, title: String; var color: String?; let rows: [Remote] }
+        var needs: [Remote] = [], sessions: [Remote] = [], other: [Remote] = []
+        /// By the place in this Mac's `groups`.
+        var here: [Int: [Remote]] = [:]
+        /// Hosts A to Z, each host's groups in its order, then those its rows alone name, A to Z.
+        var groups: [Group] = []
+    }
+
+    /// #3191: a waiting row: Needs you. Else by its host's word on its group: this Mac's group of that name, whatever the
+    /// case (as AgentIsland.split); a group only other Macs have; none: Sessions, and every named one too with `groupTabs`
+    /// off here; no word: Other machines. This Mac's patterns are never tried on it.
+    static func placed(_ remote: [Remote], groups: [SessionGroup], hosts: [AgentRemoteList.Host], groupTabs: Bool) -> FarPlaces {
+        var out = FarPlaces()
+        guard !remote.isEmpty else { return out }
+        var index: [String: Int] = [:], far: [String: [Remote]] = [:]
+        for (i, g) in groups.enumerated() where index[SessionGroup.nameKey(g.name)] == nil { index[SessionGroup.nameKey(g.name)] = i }
+        for r in remote.sorted(by: { ($0.host, $0.name) < ($1.host, $1.name) }) {
+            if r.needsYou { out.needs.append(r); continue }
+            switch r.group {
+            case .notSaid: out.other.append(r)
+            case .ungrouped: out.sessions.append(r)
+            case .named(let name):
+                let key = SessionGroup.nameKey(name)
+                if !groupTabs { out.sessions.append(r) } else if let i = index[key] { out.here[i, default: []].append(r) } else { far[key, default: []].append(r) }
+            }
+        }
+        guard !far.isEmpty else { return out }
+        var at: [String: Int] = [:]
+        func take(_ g: AgentRemoteList.Group) {
+            if let i = at[g.key] {
+                if out.groups[i].color == nil { out.groups[i].color = g.color }
+            } else if let rows = far[g.key] {
+                at[g.key] = out.groups.count
+                out.groups.append(FarPlaces.Group(name: g.name, title: g.title, color: g.color, rows: rows))
+            }
+        }
+        // By the host's name, so who answered first changes neither place nor colour.
+        let said = Dictionary(hosts.map { ($0.host, $0.groups ?? []) }, uniquingKeysWith: { a, _ in a })
+        var named: [String: Set<String>] = [:]
+        for r in far.values.joined() { if case .named(let name) = r.group { named[r.host, default: []].insert(name) } }
+        for host in Set(said.keys).union(named.keys).sorted() {
+            said[host]?.forEach(take)
+            for name in (named[host] ?? []).sorted(by: { (SessionGroup.nameKey($0), $0) < (SessionGroup.nameKey($1), $1) }) {
+                take(AgentRemoteList.Group(id: nil, name: name, color: nil))
+            }
+        }
+        return out
+    }
+
+    /// #3191: `nested` for other Macs' rows: a block goes under a listed session of ITS host that is no block.
+    static func nested(_ remote: [Remote]) -> (rest: [Remote], children: [AgentSessionKey: [Remote]]) {
+        let agents = Set(remote.lazy.filter { $0.block == nil }.map { key($0) })
+        var rest: [Remote] = [], children: [AgentSessionKey: [Remote]] = [:]
+        for r in remote {
+            if let b = r.block, case let agent = AgentSessionKey(dir: "@" + r.host, name: b.beside), agents.contains(agent) {
+                children[agent, default: []].append(r)
+            } else {
+                rest.append(r)
+            }
+        }
+        return (rest, children)
+    }
+
+    /// #3191: `nesting` for other Macs' rows, in name order; the local children keep their places.
+    static func nesting(_ sections: [Section], _ children: [AgentSessionKey: [Remote]], row: (Remote) -> Row) -> [Section] {
+        sections.map { section in
+            var waits = section.blockWaits
+            let rows = section.rows.flatMap { r -> [Row] in
+                guard let agent = r.remote, let blocks = children[key(agent)] else { return [r] }
+                let under = blocks.map(row).sorted { inOrder($0, $1, by: .name) }
+                    .map { child($0, ofFar: OutsideText.shown(r.title, max: DchListRow.Block.maxText)) }
+                if under.contains(where: { $0.state == .blocked }) { waits = true }
+                return [r] + under
+            }
+            return Section(title: section.title, rows: rows, id: section.id, total: section.total, blockWaits: waits, farColor: section.farColor)
+        }
+    }
+
+    /// #3191: `child` for another Mac's block: the same parts, plus its Mac. `own` false: no group menu reaches it.
+    static func child(_ r: Row, ofFar agent: String) -> Row {
+        guard let x = r.remote, let b = x.block else { return r }
+        // blockTitle's rule: an alias that is the harness title is no rename.
+        let title = (x.alias.isEmpty || x.alias == x.harness) && !b.title.isEmpty ? b.title : r.title
+        return Row(id: r.id, title: title, state: r.state, detail: r.detail, age: r.age, prs: [], remote: x, hostName: r.hostName,
+                   block: BlockChild(type: b.type, agent: agent, own: false))
+    }
+
+    /// #3191: one order for live rows of this Mac and of others. `.activity`: `before`'s, an unknown state (a stale row's too)
+    /// after idle and an unknown time last in its state; `.name`: AgentIsland.sorted's, the host in the dir's place.
+    static func inOrder(_ a: Row, _ b: Row, by order: AgentIslandSort) -> Bool {
+        if order == .activity, let x = a.session, let y = b.session { return before(x, y) }
+        func place(_ r: Row) -> (title: String, state: Int, activity: TimeInterval, key: AgentSessionKey) {
+            if let s = r.session { return (s.title, s.state.rawValue, s.activity, s.key) }
+            guard let x = r.remote else { return (r.title, .max, 0, AgentSessionKey(dir: "", name: r.title)) }
+            return (x.title, x.state?.rawValue ?? .max, x.activity ?? 0, key(x))
+        }
+        let x = place(a), y = place(b)
+        switch order {
+        case .activity:
+            if x.state != y.state { return x.state < y.state }
+            if x.activity != y.activity { return x.activity > y.activity }
+        case .name:
+            let c = x.title.localizedStandardCompare(y.title)
+            if c != .orderedSame { return c == .orderedAscending }
+        }
+        return (x.key.name, x.key.dir) < (y.key.name, y.key.dir)
+    }
+
     /// Needs you's order, and AgentIsland.sorted's `.activity` one: state, newest activity, then name and dir.
     static func before(_ a: AgentSession, _ b: AgentSession) -> Bool {
         if a.state != b.state { return a.state < b.state }
@@ -412,15 +546,29 @@ enum AgentSidebar {
     /// and pattern); nil (build) when such a section holds a row with no session or two rows that tie (a key twice).
     /// #2790: a block under its agent is no part of that order: it goes back behind its agent's row wherever that lands, in
     /// the order it had (by name, which activity never moves).
-    /// #3189: `remote`: the remote rows with their new times, not read yet: #3191 (P3) ages and orders by them.
+    /// #3191: `remote`: the remote rows with their new times, aged and ordered as the live ones (`inOrder`); nil too when a
+    /// remote row is not in it. Other machines keeps its order, host then name.
     static func reaged(_ sections: [Section], sessions: [AgentSession], remote: [Remote] = [], sort: AgentIslandSort,
                        now: TimeInterval) -> [Section]? {
         let live = Dictionary(sessions.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        let far = Dictionary(remote.map { (RowID.remote(host: $0.host, name: $0.name), $0) }, uniquingKeysWith: { a, _ in a })
         var out: [Section] = []
         for section in sections {
-            let ordered = section.id == needsYouTitle || sort == .activity
+            let ordered = section.id == needsYouTitle || (sort == .activity && section.id != otherMachinesTitle)
             var rows: [Row] = [], turned = false, blocks: [RowID: [Row]] = [:]
             for var r in section.rows {
+                if r.remote != nil {   // #3191
+                    guard let x = far[r.id] else { return nil }
+                    (r.remote, r.age) = (x, age(of: x, now: now))
+                    if r.block != nil {
+                        guard let agent = rows.last?.id else { return nil }
+                        blocks[agent, default: []].append(r)
+                        continue
+                    }
+                    if ordered, let p = rows.last, !inOrder(p, r, by: .activity) { turned = true }
+                    rows.append(r)
+                    continue
+                }
                 if let k = r.session?.key {
                     guard let s = live[k] else { return nil }
                     if r.block != nil {   // #2790: `rows` holds no block, so its last is the agent
@@ -429,20 +577,18 @@ enum AgentSidebar {
                         blocks[agent, default: []].append(r)
                         continue
                     }
-                    if ordered, let p = rows.last?.session, !before(p, s) { turned = true }
                     r.session = s
                     r.age = AgentIsland.age(of: s, now: now)
+                    if ordered, let p = rows.last, !inOrder(p, r, by: .activity) { turned = true }
                 } else if let rec = r.record {
                     r.age = rec.lastSeen > 0 ? AgentIsland.age(now - rec.lastSeen) : ""
                 }
                 rows.append(r)
             }
             if turned {
-                let rowSessions = rows.compactMap(\.session)
-                guard rowSessions.count == rows.count else { return nil }
-                let pairs = zip(rowSessions, rows).sorted { before($0.0, $1.0) }
-                guard zip(pairs, pairs.dropFirst()).allSatisfy({ before($0.0.0, $0.1.0) }) else { return nil }
-                rows = pairs.map { $0.1 }
+                guard rows.allSatisfy({ $0.session != nil || $0.remote != nil }) else { return nil }
+                rows.sort { inOrder($0, $1, by: .activity) }
+                guard zip(rows, rows.dropFirst()).allSatisfy({ inOrder($0, $1, by: .activity) }) else { return nil }
             }
             if !blocks.isEmpty { rows = rows.flatMap { [$0] + (blocks[$0.id] ?? []) } }   // #2790
             out.append(Section(title: section.title, rows: rows, id: section.id, total: section.total,
@@ -1429,7 +1575,9 @@ final class AgentWindowModel: ObservableObject {
             // #2107: Settings' open group rows show the pick (its editor holds its own copy of the list).
             return NotificationCenter.default.post(name: .sessionGroupColorPickedInWindow, object: nil)
         }
-        AgentWindowControls.runGroup(v, name: name, rows: rows, island: island())
+        // #3191: `rows` are this Mac's alone (AgentSidebar.groupSessions); the question says so where others stand beside them.
+        AgentWindowControls.runGroup(v, name: name, rows: rows, island: island(),
+                                     onThisMac: sections.contains { $0.title == name && AgentSidebar.holdsFar($0) })
     }
 
     /// #2062: a row's Move to group item: the island's --group-set (nil: --auto), or New group… for this session.
@@ -2132,6 +2280,7 @@ final class AgentWindowModel: ObservableObject {
         let remoteHosts: [AgentRemoteList.Host], remoteHistory: [AgentSidebar.RemoteRecord]   // #3189
         let hideEmptyGroups: Bool   // #2106: a Settings flip rebuilds
         let historyQuery: String   // #2422: a filter's edit rebuilds
+        let groupTabs: Bool   // #3191: a Settings flip rebuilds
     }
     private var built: (sessions: [AgentSession], inputs: SidebarInputs)?
 
@@ -2523,7 +2672,7 @@ final class AgentWindowModel: ObservableObject {
     static func needing(_ sessions: [AgentSession], remote: [AgentSidebar.Remote] = []) -> [AgentSessionKey: PaneNeed] {
         var out: [AgentSessionKey: PaneNeed] = [:]
         for s in sessions where AgentSidebar.needsYou(s) { out[s.key] = s.state == .blocked ? .blocked : .done }
-        for r in remote where r.needsYou { out[AgentSidebar.key(r)] = .blocked }   // #3172
+        for r in remote where r.needsYou { out[AgentSidebar.key(r)] = r.state == .blocked ? .blocked : .done }   // #3172, #3191
         return out
     }
 
@@ -2937,7 +3086,7 @@ final class AgentWindowModel: ObservableObject {
         let inputs = SidebarInputs(blocks: store?.agentBlocks ?? false, history: history, sort: sort, groups: groups, details: details,
                                    actions: actions.merging(remoteResumeText) { a, _ in a }, remote: remoteContent,
                                    remoteHosts: remoteHosts, remoteHistory: remoteHistory, hideEmptyGroups: store?.hideEmptyGroups ?? false,
-                                   historyQuery: historyQuery)
+                                   historyQuery: historyQuery, groupTabs: store?.groupTabs ?? true)
         let t = now()
         let new: [AgentSidebar.Section]
         // #1634: the same sessions and titles, only activity or the clock moved (#2509: a reorder it made included): the
@@ -2957,7 +3106,7 @@ final class AgentWindowModel: ObservableObject {
             new = AgentSidebar.sections(sessions: sessions, history: history, sort: sort, groups: groups,
                                         details: details, now: t, actions: inputs.actions, remote: remoteSessions,
                                         remoteHosts: remoteHosts, remoteHistory: remoteHistory, hideEmptyGroups: inputs.hideEmptyGroups,
-                                        historyQuery: historyQuery, blocks: inputs.blocks)
+                                        historyQuery: historyQuery, blocks: inputs.blocks, groupTabs: inputs.groupTabs)
         }
         built = (sessions, inputs)
         if let map { map.update(mapRows()) }   // #2905: only while it is open
@@ -3099,8 +3248,16 @@ final class AgentWindowModel: ObservableObject {
     /// Folds or unfolds `title` (a header click); a section that never folds is left alone.
     func setCollapsed(_ title: String, _ on: Bool) {
         guard sidebarMode != .mini, AgentSidebar.folds(title) else { return }   // #1383: Mini never writes Full's fold
-        if on { collapsed.insert(title) } else { collapsed.remove(title) }
+        var folds = collapsed
+        if on { folds.insert(title) } else { folds.remove(title) }
+        // #3191: the names of other Macs' groups are stored, so only so many of them, this one always.
+        if on, AgentSidebar.isFarGroup(title) {
+            let others = folds.filter { AgentSidebar.isFarGroup($0) && $0 != title }.sorted()
+            folds.subtract(others.prefix(max(0, others.count - (Self.maxFarFolds - 1))))
+        }
+        collapsed = folds
     }
+    static let maxFarFolds = 64
 
     func toggleCollapsed(_ title: String) { setCollapsed(title, !isCollapsed(title)) }
 
@@ -3322,8 +3479,10 @@ final class AgentWindowModel: ObservableObject {
     /// #2811: it asks at a drag's start whether the row is a block under its agent, which no group takes.
     private(set) lazy var dragHints: AgentDragHints = {
         let hints = AgentDragHints()
+        // #3191: nor does one take another Mac's session: by the token's kind, since a pane's header drags one whose row is
+        // not listed (any more).
         hints.refusesGroups = { [weak self] token in
-            self?.rows.contains { $0.block != nil && Self.dragToken($0.id) == token } ?? false
+            Self.isRemoteToken(token) || self?.rows.contains { $0.block != nil && Self.dragToken($0.id) == token } ?? false
         }
         return hints
     }()
@@ -3390,6 +3549,9 @@ final class AgentWindowModel: ObservableObject {
         if case .history = id { return nil }
         return String(describing: id)
     }
+
+    /// #3191: `dragToken` of a remote row: the case's name leads it.
+    static func isRemoteToken(_ token: String) -> Bool { token.hasPrefix("remote(") }
 
     /// #1895 (rule 4): a pane header's drag payload: its session's row token, so a drop on another pane's edge moves the
     /// pane there (PaneLayout.split closes the pane that showed it) and on its centre swaps the two (put); always on, no
@@ -3784,7 +3946,7 @@ final class AgentWindowModel: ObservableObject {
         let drawn = drawnItems
         if let m = numberedMemo, m.collapsed == collapsed, m.mode == sidebarMode { return (m.items, m.numbers) }
         let items = Array(sections.filter { !isCollapsed($0.id) }.flatMap { drawn[$0.id] ?? [] }
-            .filter { $0.rows.first?.session != nil }.prefix(18))
+            .filter { $0.rows.first.map { $0.session != nil || $0.remote != nil } ?? false }.prefix(18))   // #3191: other Macs' too
         let numbers = Dictionary(items.enumerated().map { ($1.id, $0 + 1) }) { a, _ in a }
         numberedMemo = (collapsed, sidebarMode, items, numbers)
         numberedBuilds += 1

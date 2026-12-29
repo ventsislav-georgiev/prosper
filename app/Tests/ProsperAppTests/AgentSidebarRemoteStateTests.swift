@@ -140,7 +140,7 @@ final class AgentSidebarRemoteStateTests: XCTestCase {
         XCTAssertEqual(log.spawns.count, 1, "the person's pick")
         let pane = m.layout.focused
         for (state, section) in [("blocked", AgentSidebar.needsYouTitle), ("working", AgentSidebar.otherMachinesTitle),
-                                 ("blocked", AgentSidebar.needsYouTitle), ("done", AgentSidebar.otherMachinesTitle)] {
+                                 ("blocked", AgentSidebar.needsYouTitle), ("done", AgentSidebar.needsYouTitle)] {
             lister.answer(list(state))
             log.clock += AgentWindowModel.remoteIdleMax
             m.refresh()
@@ -158,9 +158,9 @@ final class AgentSidebarRemoteStateTests: XCTestCase {
         let s = AgentSidebar.sections(sessions: locals, history: [], sort: .activity, groups: [], details: .all, now: Self.now,
                                       remote: [remote("z", host: "host-b", .blocked), remote("a", .blocked), remote("d", .done),
                                                remote("c", .working)])
-        XCTAssertEqual(s.first?.rows.map(\.title), ["ask", "a", "z", "done"])
+        XCTAssertEqual(s.first?.rows.map(\.title), ["ask", "a", "z", "done", "d"], "#3191: a done one too, by the one order")
         XCTAssertEqual(s.last?.title, AgentSidebar.otherMachinesTitle)
-        XCTAssertEqual(s.last?.rows.map(\.title), ["c", "d"], "a done one stays there")
+        XCTAssertEqual(s.last?.rows.map(\.title), ["c"])
     }
 
     // MARK: 5. The window's counts and its jump

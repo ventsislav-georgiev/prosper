@@ -609,8 +609,8 @@ extension AgentIsland {
     static let restartAllForceQuestion = "Restart every agent, busy ones too? Each pauses for up to minutes."
     static let restartAllForceRunningText = "Restarting all agents…"
     /// #2060: a group header's Restart question: the group and its count ("Restart stale agents in 4 sessions in Sidekicks?").
-    static func restartGroupQuestion(_ n: Int, group: String, force: Bool) -> String {
-        "Restart \(force ? "every agent, busy ones too," : "stale agents") in \(n) session\(n == 1 ? "" : "s") in \(group)? Each pauses for up to minutes."
+    static func restartGroupQuestion(_ n: Int, group: String, force: Bool, onThisMac: Bool = false) -> String {
+        "Restart \(force ? "every agent, busy ones too," : "stale agents") in \(n) session\(n == 1 ? "" : "s")\(onThisMac ? " on this Mac" : "") in \(group)? Each pauses for up to minutes."
     }
 
     /// An explicit row click: `-f`, so a current agent restarts too.
@@ -1169,10 +1169,10 @@ extension AgentIsland {
     /// #749 (QA #572 INFO-R6): `dashed` of the `skipped` rows for their "-" name, the rest for an old dch.
     /// #991 (QA #576 INFO-7): one clause, "Skipped: N <why>[, N <why>].", short words, so the whole line
     /// fits the dir line's one line (AgentIslandControlsTests measures it).
-    static func stopAllQuestion(_ n: Int, skipped: Int, dashed: Int = 0, tab: String?, tabs: Bool = true) -> String {
+    static func stopAllQuestion(_ n: Int, skipped: Int, dashed: Int = 0, tab: String?, tabs: Bool = true, onThisMac: Bool = false) -> String {
         let old = max(0, skipped - dashed)
         let why = [old > 0 ? "\(old) old dch" : nil, dashed > 0 ? "\(dashed) \u{201C}-\u{201D} name\(dashed == 1 ? "" : "s")" : nil]
-        return "Stop \(n) session\(n == 1 ? "" : "s")\(scope(tab, tabs: tabs))?"
+        return "Stop \(n) session\(n == 1 ? "" : "s")\(onThisMac ? " on this Mac" : "")\(scope(tab, tabs: tabs))?"
             + (skipped > 0 ? " Skipped: " + why.compactMap { $0 }.joined(separator: ", ") + "." : "")
     }
 
@@ -1206,8 +1206,8 @@ extension AgentIsland {
     static func killQuestion(_ name: String) -> String { "End \(name)? \(killWarning)" }
 
     /// QA #572 INFO-4/5: the scope, and why a row is skipped (killArgs refuses a "-" name).
-    static func killAllQuestion(_ n: Int, skipped: Int, tab: String?, tabs: Bool = true) -> String {
-        "End \(n) session\(n == 1 ? "" : "s")\(scope(tab, tabs: tabs))? \(killWarning)" + dashSkipped(skipped)
+    static func killAllQuestion(_ n: Int, skipped: Int, tab: String?, tabs: Bool = true, onThisMac: Bool = false) -> String {
+        "End \(n) session\(n == 1 ? "" : "s")\(onThisMac ? " on this Mac" : "")\(scope(tab, tabs: tabs))? \(killWarning)" + dashSkipped(skipped)
     }
 
     /// `-k <name>`: one name per call, no --json (dch rejects it). Never `-kl` (every

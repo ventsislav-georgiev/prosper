@@ -110,7 +110,7 @@
   {
    "name": "group-tabs-not-set",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-   "old": "        store.groupTabs = EngineSettings.current.agentIslandSidekickTabs\n",
+   "old": "        store.groupTabs = EngineSettings.current.agentIslandSidekickTabs   // #3191: the same\n",
    "new": "",
    "expect": "killed"
   },

@@ -5,28 +5,28 @@
   {
    "name": "2509b-reorder-builds",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "                    if ordered, let p = rows.last?.session, !before(p, s) { turned = true }\n",
-   "new": "                    if ordered, let p = rows.last?.session, !before(p, s) { return nil }\n",
+   "old": "                    if ordered, let p = rows.last, !inOrder(p, r, by: .activity) { turned = true }\n                } else if let rec",
+   "new": "                    if ordered, let p = rows.last, !inOrder(p, r, by: .activity) { return nil }\n                } else if let rec",
    "expect": "killed"
   },
   {
    "name": "2509b-no-resort",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "                rows = pairs.map { $0.1 }\n",
-   "new": "                _ = pairs\n",
+   "old": "                rows.sort { inOrder($0, $1, by: .activity) }\n",
+   "new": "",
    "expect": "killed"
   },
   {
    "name": "2509b-mixed-section-sorted",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "                guard rowSessions.count == rows.count else { return nil }\n",
-   "new": "                _ = rowSessions\n",
+   "old": "                guard rows.allSatisfy({ $0.session != nil || $0.remote != nil }) else { return nil }\n",
+   "new": "",
    "expect": "killed"
   },
   {
    "name": "2509b-tie-kept",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "                guard zip(pairs, pairs.dropFirst()).allSatisfy({ before($0.0.0, $0.1.0) }) else { return nil }\n",
+   "old": "                guard zip(rows, rows.dropFirst()).allSatisfy({ inOrder($0, $1, by: .activity) }) else { return nil }\n",
    "new": "",
    "expect": "killed"
   },

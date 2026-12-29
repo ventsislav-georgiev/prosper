@@ -2071,7 +2071,8 @@ struct AgentSidebarList: View, Equatable {
                                            answerEdit: { model.answerGroupEdit($0, $1) },   // #2166
                                            history: Self.historyHeader(section, model: model),   // #2421
                                            filter: history && !folded ? { model.toggleHistoryFilter() } : nil,
-                                           blockWaits: section.blockWaits)   // #2811
+                                           blockWaits: section.blockWaits,   // #2811
+                                           onThisMac: !model.remoteSessions.isEmpty && AgentSidebar.holdsFar(section))   // #3191
                         .modifier(AgentGroupDropTarget(model: model, section: target,   // #2149
                                                        top: true, bottom: folded || items.isEmpty))   // #2295
                     }
@@ -2771,6 +2772,10 @@ struct AgentSectionHeader: View {
     var countText: String { total.map { "\(count) of \($0)" } ?? "\(count)" }
     /// #2811: AgentSidebar.Section.blockWaits: folded, the header draws the blocked mark beside the count and says so.
     var blockWaits = false
+    /// #3191: sessions of other Macs stand in this group too (AgentSidebar.holdsFar): its menu's help and Delete's question say
+    /// that they mean this Mac's.
+    var onThisMac = false
+    var menuHelp: String { "Restart, stop or end the sessions\(onThisMac ? " on this Mac" : "") in \(title)" }
     var hiddenBlockWaits: Bool { collapsed && blockWaits }
     /// The header's one accessibility label.
     var words: String { "\(title), \(countText)" + (hiddenBlockWaits ? ", a block needs you" : "") }
@@ -2798,7 +2803,7 @@ struct AgentSectionHeader: View {
     @ViewBuilder private func editLine(_ e: AgentWindowModel.GroupEdit) -> some View {
         if e.kind == .delete {
             VStack(alignment: .leading, spacing: sz(6)) {
-                Text(verbatim: AgentWindowControls.deleteGroupQuestion(e.name)).font(Neon.font(11)).foregroundStyle(Neon.textPrimary)
+                Text(verbatim: AgentWindowControls.deleteGroupQuestion(e.name, onThisMac: onThisMac)).font(Neon.font(11)).foregroundStyle(Neon.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: sz(8)) {
                     AgentPillButton(title: "Cancel", icon: "xmark", tint: Neon.textSecondary) { answerEdit(e, nil) }
@@ -2867,7 +2872,7 @@ struct AgentSectionHeader: View {
                 .menuStyle(.borderlessButton).menuIndicator(.hidden)
                 .frame(width: sz(18), height: sz(18))
                 .padding(.top, sz(8))   // the title's line: the header's top padding is sz(8) more than its bottom
-                .help(isHistory ? "Resume or clear History" : "Restart, stop or end the sessions in \(title)")
+                .help(isHistory ? "Resume or clear History" : menuHelp)
                 .accessibilityLabel(isHistory ? "History actions" : "\(title) actions")
             }
         }

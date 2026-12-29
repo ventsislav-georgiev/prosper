@@ -365,6 +365,8 @@ final class AgentIslandStore: ObservableObject {
         var tab: String?
         /// #2060: asked from a group header's "⋯" (`tab` is the group's name): the asked rows wherever the island's tab is.
         var group = false
+        /// #3191: sessions of other Macs stand in that group too; the question says that it means those of this Mac.
+        var onThisMac = false
     }
     @Published var asked = Asked()
     /// #744: a row's Kill asks first: the row whose "Kill <name>?" line is up.
@@ -494,14 +496,14 @@ final class AgentIslandStore: ObservableObject {
 
     /// Records a Stop all or Kill all question's rows; the caller sets its flag.
     /// #2060: `group`, the name of the group header asked from.
-    func ask(_ rows: [AgentSession], skipped: Int, dashed: Int = 0, global: Bool, group: String? = nil) {
+    func ask(_ rows: [AgentSession], skipped: Int, dashed: Int = 0, global: Bool, group: String? = nil, onThisMac: Bool = false) {
         asked = Asked(keys: Set(rows.map(\.key)), skipped: skipped, dashed: dashed,
-                      tab: group ?? (global ? nil : sessionTab.label), group: group != nil)
+                      tab: group ?? (global ? nil : sessionTab.label), group: group != nil, onThisMac: onThisMac)
     }
 
     /// #2060: the restart question up: a group's names the group and its count, else the island's.
     var restartAllQuestion: String {
-        asked.group ? AgentIsland.restartGroupQuestion(asked.keys.count, group: asked.tab ?? "", force: restartAllForce)
+        asked.group ? AgentIsland.restartGroupQuestion(asked.keys.count, group: asked.tab ?? "", force: restartAllForce, onThisMac: asked.onThisMac)
             : restartAllForce ? AgentIsland.restartAllForceQuestion : AgentIsland.restartAllQuestion
     }
 
@@ -509,10 +511,10 @@ final class AgentIslandStore: ObservableObject {
     /// "every tab" only while the tabs are on.
     var stopAllQuestion: String {
         AgentIsland.stopAllQuestion(asked.keys.count, skipped: asked.skipped, dashed: asked.dashed, tab: asked.tab,
-                                    tabs: !sessionGroups.isEmpty)
+                                    tabs: !sessionGroups.isEmpty, onThisMac: asked.onThisMac)
     }
     var killAllQuestion: String {
-        AgentIsland.killAllQuestion(asked.keys.count, skipped: asked.skipped, tab: asked.tab, tabs: !sessionGroups.isEmpty)
+        AgentIsland.killAllQuestion(asked.keys.count, skipped: asked.skipped, tab: asked.tab, tabs: !sessionGroups.isEmpty, onThisMac: asked.onThisMac)
     }
 
     /// #744: the session the row Kill question names, while it is still live.

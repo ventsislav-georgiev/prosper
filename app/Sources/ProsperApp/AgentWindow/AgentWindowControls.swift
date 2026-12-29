@@ -647,7 +647,10 @@ extension AgentWindowControls {
     /// #2166: a stored group's in-place edits, after Colour ▸.
     static let renameGroupLabel = "Rename\u{2026}", groupPatternLabel = "Pattern\u{2026}", deleteGroupLabel = "Delete\u{2026}"
     /// #2166: the header's delete question (Settings' remove asks nothing; a sidebar menu item asks once).
-    static func deleteGroupQuestion(_ name: String) -> String { "Delete \(name)? Sessions in it go back to automatic placement." }
+    /// #3191: `onThisMac`, other Macs' sessions stand in it too: they stay in their own Mac's group.
+    static func deleteGroupQuestion(_ name: String, onThisMac: Bool = false) -> String {
+        "Delete \(name)\(onThisMac ? " on this Mac" : "")? \(onThisMac ? "This Mac's sessions" : "Sessions") in it go back to automatic placement."
+    }
     /// The sidebar "\u{22EF}" button's help (a value, so a test pins it literally).
     static let sidebarMenuHelp = "New session, restart, stop or end all, History and Agent Island settings"
     /// Agent Island's Settings pane (Resources/extensions/agentisland/extension.toml: id and its sidebar section).
@@ -832,11 +835,12 @@ extension AgentWindowControls {
 
     /// #2060: a group menu item's run: the island's ask with the group's name and rows (its answer reaches no other row).
     @MainActor
-    static func runGroup(_ v: AgentSidebarVerb, name: String, rows: [AgentSession], island c: AgentIslandController) {
+    static func runGroup(_ v: AgentSidebarVerb, name: String, rows: [AgentSession], island c: AgentIslandController,
+                         onThisMac: Bool = false) {   // #3191: the question says "on this Mac"
         switch v {
-        case .restartAll(let force): c.askRestartAll(force: force, group: (name, rows))
-        case .stopAll: c.askStopAll(group: (name, rows))
-        case .killAll: c.askKillAll(group: (name, rows))
+        case .restartAll(let force): c.askRestartAll(force: force, group: (name, rows), onThisMac: onThisMac)
+        case .stopAll: c.askStopAll(group: (name, rows), onThisMac: onThisMac)
+        case .killAll: c.askKillAll(group: (name, rows), onThisMac: onThisMac)
         default: break
         }
     }

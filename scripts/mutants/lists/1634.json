@@ -12,7 +12,7 @@
   {
    "name": "order-guard-off",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "if ordered, let p = rows.last?.session, !before(p, s) { turned = true }",
+   "old": "                    if ordered, let p = rows.last, !inOrder(p, r, by: .activity) { turned = true }\n                } else if let rec",
    "new": "",
    "expect": "killed"
   },

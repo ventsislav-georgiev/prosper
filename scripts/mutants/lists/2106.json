@@ -5,15 +5,15 @@
   {
    "name": "always-hide",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "for g in rest.groups where !(hideEmptyGroups && g.sessions.isEmpty) {",
-   "new": "for g in rest.groups where !g.sessions.isEmpty {",
+   "old": "for (i, g) in rest.groups.enumerated() where !(hideEmptyGroups && g.sessions.isEmpty && far.here[i] == nil) {",
+   "new": "for (i, g) in rest.groups.enumerated() where !(g.sessions.isEmpty && far.here[i] == nil) {",
    "expect": "killed"
   },
   {
    "name": "never-hide",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "for g in rest.groups where !(hideEmptyGroups && g.sessions.isEmpty) {",
-   "new": "for g in rest.groups where true {",
+   "old": "for (i, g) in rest.groups.enumerated() where !(hideEmptyGroups && g.sessions.isEmpty && far.here[i] == nil) {",
+   "new": "for (i, g) in rest.groups.enumerated() where true {",
    "expect": "killed"
   },
   {

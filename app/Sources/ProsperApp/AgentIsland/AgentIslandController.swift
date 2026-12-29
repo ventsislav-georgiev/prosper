@@ -471,9 +471,9 @@ final class AgentIslandController {
         store.groupColors = Preferences.sessionGroupColors()   // #2061: before the groups, whose publish the window reads it on
         store.hideEmptyGroups = EngineSettings.current.agentIslandHideEmptyGroups   // #2106: the same
         store.agentBlocks = EngineSettings.current.agentBlocks   // #2790: the same
+        store.groupTabs = EngineSettings.current.agentIslandSidekickTabs   // #3191: the same
         store.sessionGroups = Self.groups
         store.storedGroupCount = EngineSettings.current.agentIslandSessionGroups.filter { !$0.isOff }.count   // #2062, #2070 n8
-        store.groupTabs = EngineSettings.current.agentIslandSidekickTabs
         refreshCards()
         layout()
     }
@@ -1153,12 +1153,12 @@ final class AgentIslandController {
     /// The "⋯" menu's Stop all in <tab>, or (#744 `global`) Stop all: only asks (the inline line).
     /// QA #572 F2: the rows are fixed now; the answer acts on no other row.
     /// #2060: `group`, a group header's name and its rows: the question and its answer reach those rows only.
-    func askStopAll(global: Bool = false, group: (name: String, rows: [AgentSession])? = nil) {
+    func askStopAll(global: Bool = false, group: (name: String, rows: [AgentSession])? = nil, onThisMac: Bool = false) {
         guard let store, store.stopGate.isOK else { return }   // #2512: Stop's own gate (restartGate for dch, as before)
         let t = store.stopTargets(global: global, in: group?.rows)
         guard !t.stop.isEmpty else { return }
         store.dropQuestions()
-        store.ask(t.stop, skipped: t.skipped, dashed: t.dashed, global: global, group: group?.name)
+        store.ask(t.stop, skipped: t.skipped, dashed: t.dashed, global: global, group: group?.name, onThisMac: onThisMac)
         store.confirmingStopAll = true
         layout()
     }
@@ -1303,12 +1303,12 @@ final class AgentIslandController {
 
     /// The "⋯" menu's Kill all in <tab>, or Kill all (`global`): only asks.
     /// QA #572 F1: the rows are fixed now; the answer acts on no other row.
-    func askKillAll(global: Bool = false, group: (name: String, rows: [AgentSession])? = nil) {
+    func askKillAll(global: Bool = false, group: (name: String, rows: [AgentSession])? = nil, onThisMac: Bool = false) {
         guard let store, store.verbGate("kill").isOK else { return }   // #2507
         let t = store.killTargets(global: global, in: group?.rows)
         guard !t.kill.isEmpty else { return }
         store.dropQuestions()
-        store.ask(t.kill, skipped: t.skipped, global: global, group: group?.name)
+        store.ask(t.kill, skipped: t.skipped, global: global, group: group?.name, onThisMac: onThisMac)
         store.confirmingKillAll = true
         layout()
     }
@@ -1478,10 +1478,10 @@ final class AgentIslandController {
     /// The "⋯" menu's Restart stale agents, or (#700) Restart all agents (force):
     /// only asks (the inline line); one restart question at a time.
     /// #2060: `group`, a group header's name and its rows: the answer restarts those rows by name, never `--all`.
-    func askRestartAll(force: Bool = false, group: (name: String, rows: [AgentSession])? = nil) {
+    func askRestartAll(force: Bool = false, group: (name: String, rows: [AgentSession])? = nil, onThisMac: Bool = false) {
         guard let store, store.restartGate.isOK, !store.sessions.isEmpty, group?.rows.isEmpty != true else { return }
         store.dropQuestions()
-        if let group { store.ask(group.rows, skipped: 0, global: false, group: group.name) }
+        if let group { store.ask(group.rows, skipped: 0, global: false, group: group.name, onThisMac: onThisMac) }
         store.restartAllForce = force
         store.confirmingRestartAll = true
         layout()

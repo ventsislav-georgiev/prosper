@@ -19,7 +19,7 @@
   {
    "name": "blocked-stays-in-other-machines",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "var needsYou: Bool { state == .blocked }",
+   "old": "var needsYou: Bool { state == .blocked || state == .done }",
    "new": "var needsYou: Bool { false }",
    "expect": "killed"
   },
@@ -33,7 +33,7 @@
   {
    "name": "remote-need-not-counted",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "        for r in remote where r.needsYou { out[AgentSidebar.key(r)] = .blocked }   // #3172\n",
+   "old": "        for r in remote where r.needsYou { out[AgentSidebar.key(r)] = r.state == .blocked ? .blocked : .done }   // #3172, #3191\n",
    "new": "",
    "expect": "killed"
   },

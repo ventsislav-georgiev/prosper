@@ -269,27 +269,31 @@ final class AgentRemoteListTests: XCTestCase {
         XCTAssertEqual(AgentSidebar.farGroupFold(" Night "), "farGroup:night")
     }
 
-    /// P1 draws nothing new: a row with every new value is the row without them, in the same section, but for its title.
-    func testOnlyTheTitleOfARowIsNew() throws {
+    /// #3191: its host's word on its group moves a row into this Mac's group of that name, whose pattern is never tried on it;
+    /// no other new value moves it, and an age pass gives what a fresh build does.
+    func testOnlyTheWordOnItsGroupMovesARow() throws {
         var plain = Remote(host: "studio", name: "docs-site", alias: "", stale: false, cwd: "/Users/sam/code/docs", state: .idle, agent: .claude)
         plain.harness = "Docs site"
-        func sections(_ r: Remote, _ hosts: [Host]) -> [AgentSidebar.Section] {
+        func sections(_ r: Remote, _ hosts: [Host], now: TimeInterval = Self.now) -> [AgentSidebar.Section] {
             AgentSidebar.sections(sessions: [], history: [], sort: .activity, groups: [SessionGroup(id: "g", name: "Backend", pattern: "docs")],
-                                  details: .all, now: Self.now, remote: [r], remoteHosts: hosts, hideEmptyGroups: true, blocks: true)
-        }
-        func drawn(_ s: [AgentSidebar.Section]) -> [AgentSidebar.Section] {
-            s.map { x in AgentSidebar.Section(title: x.title, rows: x.rows.map { var r = $0; r.remote = nil; return r }, id: x.id, total: x.total, blockWaits: x.blockWaits, farColor: x.farColor) }
+                                  details: .all, now: now, remote: [r], remoteHosts: hosts, hideEmptyGroups: true, blocks: true)
         }
         var full = Self.api
         full = Remote(host: "studio", name: "docs-site", alias: "", stale: false, cwd: full.cwd, state: .idle, agent: .claude, harness: "Docs site",
                       activity: full.activity, agents: 2, shells: 2, questions: 1, meta: full.meta, model: full.model, effort: full.effort,
                       block: full.block, group: full.group)
         let hosts = [Host(host: "studio", stale: false, groups: [Group(id: "g", name: "Backend", color: "#3B82F6")])]
-        let now = sections(full, hosts)
-        XCTAssertEqual(drawn(now), drawn(sections(plain, [])))
-        XCTAssertEqual(now.map(\.title), [AgentSidebar.otherMachinesTitle])
-        XCTAssertEqual(now.first?.rows.map(\.title), ["Docs site"])
-        XCTAssertEqual(AgentSidebar.reaged(now, sessions: [], remote: [full], sort: .activity, now: Self.now + 600), now)
+        let now = sections(full, hosts), before = sections(plain, [])
+        XCTAssertEqual(before.map(\.title), [AgentSidebar.otherMachinesTitle])
+        XCTAssertEqual(now.map(\.title), ["Backend"])
+        for s in [before, now] {
+            XCTAssertEqual(s.first?.rows.map(\.title), ["Docs site"])
+            XCTAssertEqual(s.first?.rows.map(\.state), [.idle])
+        }
+        full.group = .notSaid
+        XCTAssertEqual(sections(full, hosts).map(\.title), [AgentSidebar.otherMachinesTitle], "every other new value, and it stands where it stood")
+        full.group = Self.api.group
+        XCTAssertEqual(AgentSidebar.reaged(now, sessions: [], remote: [full], sort: .activity, now: Self.now + 600), sections(full, hosts, now: Self.now + 600))
     }
 
     // MARK: 7. Printed, no limit

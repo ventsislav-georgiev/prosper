@@ -16,7 +16,7 @@
   {"name": "unfolded_header_marks", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift", "old": "var hiddenBlockWaits: Bool { collapsed && blockWaits }", "new": "var hiddenBlockWaits: Bool { blockWaits }", "expect": "killed"},
   {"name": "header_draws_no_mark", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift", "old": "                if hiddenBlockWaits {   // #2811", "new": "                if false {   // #2811", "expect": "killed"},
   {"name": "header_words_missing", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift", "old": "                    .accessibilityLabel(words)\n", "new": "                    .accessibilityLabel(\"\\(title), \\(countText)\")\n", "expect": "killed"},
-  {"name": "list_not_wired", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift", "old": "blockWaits: section.blockWaits)   // #2811", "new": "blockWaits: false)", "expect": "killed"},
+  {"name": "list_not_wired", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift", "old": "blockWaits: section.blockWaits,   // #2811", "new": "blockWaits: false,", "expect": "killed"},
   {"name": "jump_leaves_the_fold", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift", "old": "isCollapsed(s.id) { setCollapsed(s.id, false) }\n        if let p = shown(layout)", "new": "isCollapsed(s.id) { }\n        if let p = shown(layout)", "expect": "killed"},
   {"name": "agent_jump_unfolds", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift", "old": "if !keysStay, let s = sections.first(where:", "new": "if let s = sections.first(where:", "expect": "killed"}
  ]
