@@ -92,7 +92,7 @@ public struct PlaceLibraries: Sendable, CustomStringConvertible {
         return .library(library, offset)
     }
 
-    private func index(at address: UInt64) -> Int? {
+    func index(at address: UInt64) -> Int? {
         var low = 0, high = stretches.count
         while low < high {
             let middle = low + (high - low) / 2

@@ -1,0 +1,173 @@
+import Foundation
+
+/// The system calls a test replaces. Each answers as the system's own does.
+struct PointerMapCalls: Sendable {
+    var file = FileCalls()
+    /// On the disk itself. Where a disk knows no F_FULLFSYNC, fsync has to do.
+    var sync: @Sendable (Int32) -> Bool = { fcntl($0, F_FULLFSYNC) == 0 || fsync($0) == 0 }
+    var rename: @Sendable (String, String) -> Int32 = { Foundation.rename($0, $1) }
+    var clone: @Sendable (Int32, String) -> Int32 = { fclonefileat($0, AT_FDCWD, $1, 0) }
+}
+
+/// The names of files that are only there in passing. A crash can leave one behind; the next writer takes it away.
+enum PointerMapPassing {
+    static let writing = "passing-", opening = "opening-"
+
+    static func name(_ prefix: String, beside file: URL) -> URL {
+        file.deletingLastPathComponent().appendingPathComponent(prefix + UUID().uuidString)
+    }
+
+    /// Takes away what a crash left: only our names, only this person's files, only what nobody holds and nobody has
+    /// touched for a minute.
+    static func sweep(_ folder: URL, now: Date = Date()) {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
+            guard let prefix = [writing, opening].first(where: name.hasPrefix),
+                  UUID(uuidString: String(name.dropFirst(prefix.count))) != nil else { continue }
+            let path = folder.appendingPathComponent(name).path
+            let held = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_EXLOCK)
+            guard held >= 0 else { continue }
+            defer { close(held) }
+            var info = stat()
+            guard fstat(held, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid(),
+                  Double(info.st_ctimespec.tv_sec) < now.timeIntervalSince1970 - 60 else { continue }
+            unlink(path)
+        }
+    }
+}
+
+/// The new map until it has its name. Goes away with this object unless it was given the name.
+final class PointerMapPassingFile {
+    let url: URL
+    private let descriptor: Int32
+    private let calls: PointerMapCalls
+    private var isNamed = false
+
+    init(beside file: URL, calls: PointerMapCalls) throws(PointerMapFault) {
+        url = PointerMapPassing.name(PointerMapPassing.writing, beside: file)
+        self.calls = calls
+        // The lock tells `sweep` that somebody is at work.
+        descriptor = open(url.path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW | O_EXLOCK | O_NONBLOCK, 0o600)
+        guard descriptor >= 0 else { throw PointerMapFault(OldValueFault(step: .create, code: errno)) }
+        var place = url, values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        // Before the first byte. Without it the file would land in a backup, so it is not written.
+        do { try place.setResourceValues(values) } catch { throw .cannotWrite }
+    }
+
+    deinit {
+        guard descriptor >= 0 else { return }
+        if !isNamed { unlink(url.path) }
+        close(descriptor)
+    }
+
+    func write(_ bytes: UnsafeRawBufferPointer, at offset: UInt64) throws(PointerMapFault) {
+        guard let offset = off_t(exactly: offset) else { throw .tooLarge }
+        var done = 0
+        while done < bytes.count, let from = bytes.baseAddress {
+            let count = calls.file.write(descriptor, from + done, bytes.count - done, offset + off_t(done))
+            if count < 0, errno == EINTR { continue }
+            guard count > 0 else { throw PointerMapFault(OldValueFault(step: .write, code: count < 0 ? errno : ENOSPC)) }
+            done += count
+        }
+    }
+
+    func write(_ bytes: [UInt8], at offset: UInt64) throws(PointerMapFault) {
+        try bytes.withUnsafeBytes { bytes in
+            Result { () throws(PointerMapFault) in try write(bytes, at: offset) }
+        }.get()
+    }
+
+    func sync() throws(PointerMapFault) {
+        guard calls.sync(descriptor) else { throw PointerMapFault(OldValueFault(step: .write, code: errno)) }
+    }
+
+    /// One step: the old file is there until the new one is.
+    func name(_ file: URL) throws(PointerMapFault) {
+        guard calls.rename(url.path, file.path) == 0 else {
+            throw PointerMapFault(OldValueFault(step: .write, code: errno))
+        }
+        isNamed = true
+    }
+}
+
+/// A file mapped into memory that nobody can change or cut.
+///
+/// A mapped page behind the end of a file that was cut ends the program that touches it (SIGBUS), and there is no way to
+/// ask first. A lock does not help: macOS locks are advice, and other programs do not ask. Reads instead of a mapping
+/// would be safe, but the search asks millions of times, and each question is some twenty reads. So the file is cloned:
+/// that takes no time and no room, and the clone's name goes away before it is used, so only this object has it. Where a
+/// disk has no clones, the bytes are copied into such a nameless file.
+final class PointerMapMapping: @unchecked Sendable {
+    let bytes: UnsafeRawBufferPointer
+
+    init(_ file: URL, calls: PointerMapCalls) throws(PointerMapFault) {
+        // Not waiting at a pipe that has this name.
+        let original = open(file.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+        guard original >= 0 else {
+            switch errno {
+            case ENOENT, ENOTDIR: throw .missing
+            case ELOOP: throw .notAMap
+            default: throw .cannotRead
+            }
+        }
+        defer { close(original) }
+        guard try Self.length(of: original) > 0 else { throw .notAMap }
+
+        let clone = Self.clone(original, beside: file, calls: calls)
+        defer { if let clone { close(clone) } }
+        // The copy keeps its file open until it is mapped.
+        let copy = clone == nil ? try Self.copy(original, beside: file, calls: calls) : nil
+        guard let descriptor = clone ?? copy?.descriptor else { throw .cannotRead }
+        let length = try Self.length(of: descriptor)
+        guard length > 0 else { throw .notAMap }
+        guard let start = mmap(nil, length, PROT_READ, MAP_PRIVATE, descriptor, 0), start != MAP_FAILED else {
+            throw .cannotRead
+        }
+        bytes = UnsafeRawBufferPointer(start: start, count: length)
+    }
+
+    deinit { munmap(UnsafeMutableRawPointer(mutating: bytes.baseAddress), bytes.count) }
+
+    private static func length(of descriptor: Int32) throws(PointerMapFault) -> Int {
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else { throw .cannotRead }
+        guard info.st_mode & S_IFMT == S_IFREG, let length = Int(exactly: info.st_size) else { throw .notAMap }
+        return length
+    }
+
+    /// Nil: this disk has no clones, or the clone could not be made nameless.
+    private static func clone(_ original: Int32, beside file: URL, calls: PointerMapCalls) -> Int32? {
+        let path = PointerMapPassing.name(PointerMapPassing.opening, beside: file).path
+        guard calls.clone(original, path) == 0 else { return nil }
+        let opened = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        if unlink(path) != 0 {
+            // A file locked in the Finder has a locked clone.
+            chflags(path, 0)
+            guard unlink(path) == 0 else {
+                if opened >= 0 { close(opened) }
+                return nil
+            }
+        }
+        return opened >= 0 ? opened : nil
+    }
+
+    private static func copy(_ original: Int32, beside file: URL,
+                             calls: PointerMapCalls) throws(PointerMapFault) -> OldValueFile {
+        let room = UnsafeMutableRawBufferPointer.allocate(byteCount: 1 << 20, alignment: 16)
+        defer { room.deallocate() }
+        do throws(OldValueFault) {
+            let copy = try OldValueFile(folder: file.deletingLastPathComponent(), calls: calls.file)
+            var at: off_t = 0
+            while true {
+                let count = calls.file.read(original, room.baseAddress!, room.count, at)
+                if count < 0, errno == EINTR { continue }
+                guard count >= 0 else { throw OldValueFault(step: .read, code: errno) }
+                guard count > 0 else { return copy }
+                try copy.write(UnsafeRawBufferPointer(rebasing: room[..<count]), at: at)
+                at += off_t(count)
+            }
+        } catch {
+            throw PointerMapFault(error) == .diskFull ? .diskFull : .cannotRead
+        }
+    }
+}

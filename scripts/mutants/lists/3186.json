@@ -1,0 +1,54 @@
+{
+ "entry": 3186,
+ "filter": "ProcessMemoryPointerMapTests|ProcessMemoryPointerMapDamageTests",
+ "mutants": [
+  {
+   "name": "a-pair-of-two-runs-is-kept-twice",
+   "file": "app/Sources/ProcessMemoryCore/PointerMapWriter.swift",
+   "old": "            if top.key != last {",
+   "new": "            if top.key != last || ready > 0 {",
+   "filter": "ProcessMemoryPointerMapTests/testManyPiecesFromSeveralThreadsGiveTheAnswersOfASlowSearch",
+   "expect": "killed"
+  },
+  {
+   "name": "the-limit-counts-only-while-pairs-come-in",
+   "file": "app/Sources/ProcessMemoryCore/PointerMapWriter.swift",
+   "old": "layout.total <= limits.file, ",
+   "new": "",
+   "filter": "ProcessMemoryPointerMapTests/testTheLimitOfTheFileHoldsToTheByte",
+   "expect": "killed"
+  },
+  {
+   "name": "the-new-map-is-not-checked-for-what-the-caller-gave",
+   "file": "app/Sources/ProcessMemoryCore/PointerMap.swift",
+   "old": "guard region < regions.count, regions[region].start <= key.first else { throw .damaged }",
+   "new": "guard region <= regions.count else { throw .damaged }",
+   "filter": "ProcessMemoryPointerMapTests/testWhatDoesNotFitTogetherIsNotSavedAndTheOldMapStays",
+   "expect": "killed"
+  },
+  {
+   "name": "a-newer-map-is-called-damaged",
+   "file": "app/Sources/ProcessMemoryCore/PointerMapParts.swift",
+   "old": "guard version <= Self.version else { throw .newer }",
+   "new": "",
+   "filter": "ProcessMemoryPointerMapDamageTests/testEveryByteOfTheHead",
+   "expect": "killed"
+  },
+  {
+   "name": "a-cancel-in-the-last-steps-is-not-seen",
+   "file": "app/Sources/ProcessMemoryCore/PointerMapWriter.swift",
+   "old": "check { stop.withLock { isStopped } }",
+   "new": "check()",
+   "filter": "ProcessMemoryPointerMapTests/testAFailedCallOrACancelAtEachStepLeavesTheOldMapAndNothingElse",
+   "expect": "killed"
+  },
+  {
+   "name": "a-range-past-the-last-address-is-wrapped",
+   "file": "app/Sources/ProcessMemoryCore/PointerMap.swift",
+   "old": "(over ? .max : high)",
+   "new": "(over ? max(high, under ? 0 : low) : high)",
+   "filter": "ProcessMemoryPointerMapTests/testARangeIsCutAtBothEnds",
+   "expect": "killed"
+  }
+ ]
+}
