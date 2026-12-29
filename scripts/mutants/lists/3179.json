@@ -37,6 +37,9 @@
      "expect": "killed", "filter": "NetTraceTests/testATimerCancelledTooLateChangesNothing"},
     {"name": "m12_two_sets_of_rounds", "file": "app/Sources/StatsCore/NetTrace.swift",
      "old": "guard current == r, wantsContinuous, state == .complete || state == .stoppedAtLimit else { return }", "new": "guard current == r, wantsContinuous else { return }",
-     "expect": "killed", "filter": "NetTraceTests/testATimerCancelledTooLateChangesNothing"}
+     "expect": "killed", "filter": "NetTraceTests/testATimerCancelledTooLateChangesNothing"},
+    {"name": "m13_another_programs_ping_is_the_menu_bars", "file": "app/Sources/StatsCore/NetPingReader.swift",
+     "old": "UInt16(buf[off + 5]) == id && ", "new": "UInt16(buf[off + 5]) >= 0 && ",
+     "expect": "killed", "filter": "NetPingTests/testTheMenuBarCountsOnlyTheAnswerToItsOwnPing", "note": "#3182"}
   ]
 }

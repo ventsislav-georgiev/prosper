@@ -98,7 +98,7 @@ public final class NetPingReader {
     }
 
     /// One ICMP echo round-trip in milliseconds, or nil on timeout/error. Validates
-    /// the reply is an echo-reply (type 0) echoing OUR seq, looping past stale or
+    /// the reply is an echo-reply (type 0) echoing OUR id and seq, looping past stale or
     /// foreign replies until the deadline — a timed-out ping N's late answer must not
     /// be mis-read as ping N+1's RTT.
     static func ping(host: String, seq: UInt16, timeout: Double) -> Double? {
@@ -140,23 +140,21 @@ public final class NetPingReader {
 
             let n = recv(fd, &recvBuf, recvBuf.count, 0)
             guard n > 0 else { return nil }   // timeout → recv returns -1 (EAGAIN)
-            guard let (type, rseq) = parseReply(recvBuf, count: n) else { continue }
-            guard type == 0, rseq == seq else { continue }   // not our echo-reply → keep waiting
+            guard isReply(recvBuf, count: n, id: id, seq: seq) else { continue }   // not our echo-reply → keep waiting
             return (NetworkReader.monotonicSeconds() - start) * 1000
         }
     }
 
-    /// Extract (icmpType, echoSeq) from a received buffer, skipping a leading IPv4
-    /// header if the kernel left one on (DGRAM sockets usually don't, raw do).
-    static func parseReply(_ buf: [UInt8], count n: Int) -> (UInt8, UInt16)? {
+    /// Whether the buffer holds the echo-reply to our request, skipping a leading IPv4 header if the kernel left one on.
+    /// #3182: the id counts too: every ICMP socket of the Mac hears the answers to all of them, also to another
+    /// program's ping with the same seq.
+    static func isReply(_ buf: [UInt8], count n: Int, id: UInt16, seq: UInt16) -> Bool {
         var off = 0
         if n >= 1, buf[0] >> 4 == 4 {                 // IPv4 header present
             off = Int(buf[0] & 0x0f) * 4
         }
-        guard n >= off + 8 else { return nil }        // need ICMP header (8 bytes)
-        let type = buf[off]
-        let rseq = UInt16(buf[off + 6]) << 8 | UInt16(buf[off + 7])
-        return (type, rseq)
+        guard n >= off + 8, buf[off] == 0 else { return false }        // need ICMP header (8 bytes)
+        return UInt16(buf[off + 4]) << 8 | UInt16(buf[off + 5]) == id && UInt16(buf[off + 6]) << 8 | UInt16(buf[off + 7]) == seq
     }
 
     /// Internet checksum (RFC 1071). The kernel recomputes it for DGRAM sockets,

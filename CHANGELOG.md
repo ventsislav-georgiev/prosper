@@ -143,6 +143,7 @@ tag from the now-released section and put it on the new top draft.
   menu also has the window's opacity. (#3170)
 - Process Inspector: a new Tools menu. Why Is It Stuck, Find Window, and Comments and Highlights moved there from View,
   and it opens Activity Monitor. (#3170)
+- Menu bar network stats: another program's ping can no longer give a wrong latency. (#3182)
 
 ## v2.213.0
 

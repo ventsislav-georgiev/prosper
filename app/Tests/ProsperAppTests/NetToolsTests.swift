@@ -397,6 +397,21 @@ final class NetPingTests: XCTestCase {
         XCTAssertEqual(net.closes, [1, 1, 1])
     }
 
+    /// #3182: the latency in the menu bar.
+    func testTheMenuBarCountsOnlyTheAnswerToItsOwnPing() {
+        let own = Packet.reply(NetEcho.request(0x1234, 0x0506, isV6: false), from: target).bytes
+        func isReply(_ b: [UInt8], count: Int? = nil, id: UInt16 = 0x1234, seq: UInt16 = 0x0506) -> Bool {
+            NetPingReader.isReply(b, count: count ?? b.count, id: id, seq: seq)
+        }
+        XCTAssertTrue(isReply(own))
+        XCTAssertTrue(isReply(Array(own.dropFirst(20))), "without the IPv4 header")
+        XCTAssertFalse(isReply(own, id: 0x1235), "another program's ping with the same number")
+        XCTAssertFalse(isReply(own, seq: 0x0507))
+        XCTAssertFalse(isReply(own, count: 27), "cut")
+        XCTAssertFalse(isReply(NetEcho.request(0x1234, 0x0506, isV6: false)), "a request")
+        XCTAssertFalse(isReply([], count: 0))
+    }
+
     func testAnAnswerToTheRunBeforeIsNotOneOfThisRun() {
         let p = started()
         let first = last
