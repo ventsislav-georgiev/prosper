@@ -424,6 +424,35 @@ final class AgentSidebarRemoteLookTests: XCTestCase {
         }
     }
 
+    /// The cost of a remote row, held without a clock: line two's forms are built once, whatever line one shows. (A ladder of
+    /// line one around line two builds and measures each of them again per step: 15 for a local row's 3.)
+    func testLineTwoOfARemoteRowIsBuiltOnceWhateverLineOneShows() throws {
+        var (forms, bodies) = (0, 0)
+        AgentSidebarRowView.detailProbe = { _ in forms += 1 }
+        AgentSidebarRowView.bodyProbe = { _ in bodies += 1 }
+        defer { AgentSidebarRowView.detailProbe = nil; AgentSidebarRowView.bodyProbe = nil }
+        func built(_ row: Row, _ width: CGFloat) -> (forms: Int, bodies: Int, mac: [String]) {
+            (forms, bodies) = (0, 0)
+            let seen = frames([(row, width)])[row.title] ?? [:]
+            return (forms, bodies, Self.macKinds.filter { seen[$0] != nil })
+        }
+        var steps = Set<String>()
+        try atScales([1]) { _ in
+            for title in ["api", Self.long] {
+                let (l, r) = pair(title, .idle)
+                for width in [CGFloat(200), 286, 420] {
+                    let here = built(l, width), there = built(r, width), at = "\(title) at \(width)"
+                    XCTAssertTrue(here.forms > 0 && here.bodies > 0 && there.bodies > 0, "control \(at)")
+                    // Per drawing of the row: SwiftUI may evaluate a body more than once.
+                    XCTAssertLessThanOrEqual(there.forms * here.bodies, (here.forms + 2 * here.bodies) * there.bodies,
+                                             "\(there.forms) in \(there.bodies), a local row \(here.forms) in \(here.bodies), \(at)")
+                    steps.formUnion(there.mac)
+                }
+            }
+        }
+        XCTAssertEqual(steps, Set(Self.macKinds), "control: every step was met")
+    }
+
     // MARK: 4. Stale
 
     func testAStaleRowKeepsWhatItSaidLastAndNoCountOfNow() throws {

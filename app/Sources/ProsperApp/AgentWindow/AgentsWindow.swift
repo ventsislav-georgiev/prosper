@@ -2934,6 +2934,8 @@ struct AgentSidebarRowView: View, Equatable {
     static let probeOwner = AgentProbeOwner()   // #2168
     /// #1786 tests: called with the row's title on every body evaluation (nil in the product).
     static var bodyProbe: ((String) -> Void)?
+    /// #3192 tests: called with the row's title for every form of line two that is built (nil in the product).
+    static var detailProbe: ((String) -> Void)?
     /// #1379: Mini's rail row.
     var mini = false
     /// #1452 b: the island's own inks (Agent Island > Follow theme off); nil, the theme's. The Agent Sessions rows never set it.
@@ -3476,8 +3478,8 @@ extension AgentSidebarRowView {
 
     /// The two lines. #3192: a live row of another Mac ends in that Mac's badge exactly once: its name on line one while the
     /// whole title fits beside it, else its symbol on line one while the title keeps `badgeTitleFloor`, else its symbol at the end
-    /// of line two, at the same right edge, and line one is a local row's own. Line one alone picks the step (line two counts
-    /// no width there), so line two knows where the Mac stands; it gives way by itself, as a local one does.
+    /// of line two, at the same right edge, and line one is a local row's own. Line one alone picks the step, once
+    /// (`AgentRemoteLines`); line two is built once and gives way by itself, as a local one does.
     @ViewBuilder var lines: some View {
         if row.remote == nil {
             VStack(alignment: .leading, spacing: sz(3)) {
@@ -3485,34 +3487,46 @@ extension AgentSidebarRowView {
                 detailVariants
             }
         } else {
-            ViewThatFits(in: .horizontal) {
-                remoteLines(titleLine(badges: true), mac: false)
-                remoteLines(titleLine(badges: true, hostName: false), mac: false)
-                remoteLines(ViewThatFits(in: .horizontal) {
-                    titleLine(badges: true, host: false)
-                    titleLine(badges: true, effortOnly: true, host: false)
-                    titleLine(badges: false, host: false)
-                }, mac: true)
+            AgentRemoteLines(spacing: sz(3), gap: sz(5)) {
+                remoteTitle
+                remoteDetail
+                macBelow
             }
         }
     }
 
-    func remoteLines(_ title: some View, mac: Bool) -> some View {
-        VStack(alignment: .leading, spacing: sz(3)) {
-            title
-            AgentWidthFloor(floor: 0) { remoteDetail(mac: mac) }
+    /// #3192: line one of a remote row, widest first; the steps with no badge say `remoteMacBelow`.
+    var remoteTitle: some View {
+        ViewThatFits(in: .horizontal) {
+            titleLine(badges: true)
+            titleLine(badges: true, hostName: false)
+            titleLine(badges: true, host: false).alignmentGuide(.remoteMacBelow) { _ in 0 }
+            titleLine(badges: true, effortOnly: true, host: false).alignmentGuide(.remoteMacBelow) { _ in 0 }
+            titleLine(badges: false, host: false).alignmentGuide(.remoteMacBelow) { _ in 0 }
         }
     }
 
-    /// #3192: `detailVariants` of a remote row, `mac`: with the Mac's symbol at its end. The symbol never goes: where even a cut
+    /// #3192: `detailVariants` of a remote row, in the room the Mac's symbol leaves. The symbol never goes: where even a cut
     /// state text leaves no room, the counts do (VoiceOver still says them).
-    func remoteDetail(mac: Bool) -> some View {
+    var remoteDetail: some View {
         ViewThatFits(in: .horizontal) {
-            detailLine(row.prs, mac: mac)
-            detailLine([], open: row.prCount, mac: mac)
-            detailLine([], mac: mac)
-            detailLine([], mac: mac, cut: true)
-            detailLine([], mac: mac, counts: false)
+            detailLine(row.prs)
+            detailLine([], open: row.prCount)
+            detailLine([])
+            detailLine([], cut: true)
+            detailLine([], counts: false)
+        }
+    }
+
+    /// #3192: the Mac's symbol for the end of line two, or nothing where `AgentRemoteLines` offers it no width.
+    var macBelow: some View {
+        ViewThatFits(in: .horizontal) {
+            if let host = row.remote?.host {
+                Self.hostBadge(nil, host: host, selected: selected, palette: inks?.badges ?? ThemeRuntime.palette)
+                    .modifier(AgentSidebarRowProbe(kind: "hostSymbolTwo", title: row.title))
+                    .frame(height: 0)   // as on line one: never the line's height
+            }
+            Color.clear.frame(width: 0, height: 0)
         }
     }
 
@@ -3781,10 +3795,10 @@ extension AgentSidebarRowView {
     /// or with `open` the open PRs' count as a blue group in their place.
     /// #1268: then the age slot, trailing (live and History rows), then the host slot. #1345: the model badges are on
     /// the first line, right above the age; the ⌘<n> chip is in the row's own column.
-    /// #3192, a remote row's: `mac`, its Mac's symbol ends the line; `cut`, the state text counts a few letters only; `counts`
-    /// false, no groups.
-    func detailLine(_ chips: [String], open: Int = 0, mac: Bool = false, cut: Bool = false, counts: Bool = true) -> some View {
-        HStack(spacing: sz(5)) {
+    /// #3192, a remote row's: `cut`, the state text counts a few letters only; `counts` false, no groups.
+    func detailLine(_ chips: [String], open: Int = 0, cut: Bool = false, counts: Bool = true) -> some View {
+        let _ = Self.detailProbe?(row.title)
+        return HStack(spacing: sz(5)) {
             if stateShown {
                 let text = Text(row.detail.isEmpty ? " " : row.detail).font(Neon.font(10.5))   // #3172: an unknown state keeps the line's height
                     .foregroundStyle(row.state == .blocked ? ink(.blocked) : ink(.quiet))
@@ -3811,11 +3825,6 @@ extension AgentSidebarRowView {
             }
             Spacer(minLength: 0)
             if ageShown && (!row.age.isEmpty || row.state != nil) { ageSlot }
-            if mac, let host = row.remote?.host {
-                Self.hostBadge(nil, host: host, selected: selected, palette: inks?.badges ?? ThemeRuntime.palette)
-                    .modifier(AgentSidebarRowProbe(kind: "hostSymbolTwo", title: row.title))
-                    .frame(height: 0)   // as on line one: never the line's height
-            }
         }
     }
 
@@ -6339,6 +6348,55 @@ struct AgentWidthFloor: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         subviews.first?.place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,
                               proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+    }
+}
+
+extension HorizontalAlignment {
+    private enum RemoteMacBelow: AlignmentID { static func defaultValue(in context: ViewDimensions) -> CGFloat { 0 } }
+    /// #3192: set only on the forms of a remote row's line one that leave its Mac to line two; a ViewThatFits hands on the guide
+    /// of the form it picked. Read as set or not set, never as a place.
+    static var remoteMacBelow: HorizontalAlignment { HorizontalAlignment(RemoteMacBelow.self) }
+}
+
+/// #3192: the two lines of a remote row: line one, line two, and the Mac's symbol for the end of line two. Line one picks its
+/// form by the width; if that form leaves the Mac out, the symbol gets its place and line two the rest, all in one layout pass.
+/// Else the symbol is offered no width and draws nothing. One ladder per line, none inside another: their cost multiplies.
+struct AgentRemoteLines: Layout {
+    let spacing: CGFloat, gap: CGFloat
+
+    private struct Parts { var one: ViewDimensions, two: CGSize, twoWidth: CGFloat?, below: Bool }
+
+    private func parts(_ width: CGFloat?, _ subviews: Subviews) -> Parts? {
+        guard subviews.count == 3 else { return nil }
+        let one = subviews[0].dimensions(in: ProposedViewSize(width: width, height: nil))
+        let below = one[explicit: .remoteMacBelow] != nil
+        let room = below ? subviews[2].sizeThatFits(ProposedViewSize(width: .infinity, height: nil)).width + gap : 0
+        let twoWidth = width.map { max(0, $0 - room) }
+        var two = subviews[1].sizeThatFits(ProposedViewSize(width: twoWidth, height: nil))
+        two.width = width == nil ? 0 : two.width + room   // asked for its ideal, line two counts no width
+        return Parts(one: one, two: two, twoWidth: twoWidth, below: below)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let p = parts(proposal.width, subviews) else { return .zero }
+        return CGSize(width: max(p.one.width, p.two.width), height: p.one.height + spacing + p.two.height)
+    }
+
+    /// The row's mark and number stand on line one's baseline.
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews,
+                           cache: inout ()) -> CGFloat? {
+        guide == .firstTextBaseline ? parts(proposal.width ?? bounds.width, subviews)?.one[explicit: guide] : nil
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        // The width it was sized for: `bounds` is wider where a line overflows, and would pick another form.
+        let width = proposal.width ?? bounds.width
+        guard let p = parts(width, subviews) else { return }
+        subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(width: width, height: nil))
+        let y = bounds.minY + p.one.height + spacing
+        subviews[1].place(at: CGPoint(x: bounds.minX, y: y), proposal: ProposedViewSize(width: p.twoWidth, height: nil))
+        subviews[2].place(at: CGPoint(x: bounds.minX + p.two.width, y: y + p.two.height / 2), anchor: .trailing,
+                          proposal: ProposedViewSize(width: p.below ? .infinity : 0, height: nil))
     }
 }
 
