@@ -29,7 +29,7 @@
 # directly, as `swift test --skip-build` does (same -XCTest list, same DYLD paths). Each
 # `swift test` loaded the package again (13-20 s) and re-planned the build, and the tree
 # shard 1 saved after it relinked ProsperApp and the test bundle in every next Build (~60 s).
-# Measured 2026-12-24 (runs 51559428312, 51600946020): 3885 s of tests, so ~971 s per shard, and 460-580 s of build in each.
+# Measured 2026-12-29 (run 52417835518): 6455 s of tests, so ~1614 s per shard (2026-12-24: 3885 s, ~971 s per shard).
 # Regenerate both timing files after a big test-time shift, from a green run's job log
 # (timestamped lines are fine):
 #   python3 -I -B scripts/ci/test_shards.py timings job.log \
@@ -82,10 +82,10 @@ concurrency:
 jobs:
   test:
     runs-on: xcode-27 # same image as release.yml: Xcode 27.0 = Swift 6.4
-    # Build step 25 + plan ~1 + Test step 30 + setup and cache restore ~2 + shard 1's bun (5) and cache
+    # Build step 25 + plan ~1 + Test step 45 + setup and cache restore ~2 + shard 1's bun (5) and cache
     # save (~3). Expected: build ~1-2 min for a test-only change, a few min for an app change, ~10 min
-    # cold (604 s in run 46456458470); tests ~16 min (~971 s per shard).
-    timeout-minutes: 70
+    # cold (604 s in run 46456458470); tests ~27 min (~1614 s per shard).
+    timeout-minutes: 85
     strategy:
       # Every shard reports its own reds; shard 1 also saves the build tree.
       fail-fast: false
@@ -269,8 +269,9 @@ jobs:
         id: test
         working-directory: app
         # Shorter than the job so a hung suite still reaches Summary with the log
-        # (run 3 sat 52 min in one test and the job limit left nothing behind).
-        timeout-minutes: 30
+        # (run 3 sat 52 min in one test and the job limit left nothing behind). 30 cut off run 52438979094, whose tests
+        # only took longer than the old timings said.
+        timeout-minutes: 45
         env:
           # Line-buffered xctest output through the tee pipe, so the last test
           # that started is in the log when the step is killed.
