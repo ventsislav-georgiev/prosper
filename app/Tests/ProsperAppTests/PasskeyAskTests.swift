@@ -94,10 +94,16 @@ final class PasskeyAskTests: XCTestCase {
         XCTAssertNil(refusal(S.message(["rpId": "google.example"]), from: S.origin("accounts.google.example"), hosts: ["accounts.google.example"]))
     }
 
-    func testAnEncodedParentMustBeListedItself() {
-        let host = "login.xn--bcher-kva.example", parent = S.message(["rpId": "xn--bcher-kva.example"])
-        XCTAssertEqual(refusal(parent, from: S.origin(host), hosts: [host]), .rpId)
-        XCTAssertNil(refusal(parent, from: S.origin(host), hosts: [host, "xn--bcher-kva.example"]))
+    /// The parent is part of the listed host's own name.
+    func testAnEncodedParentIsAParentLikeAnyOther() {
+        let host = "login.xn--bcher-kva.example"
+        XCTAssertNil(refusal(S.message(["rpId": "xn--bcher-kva.example"]), from: S.origin(host), hosts: [host]))
+        XCTAssertEqual(refusal(S.message(["rpId": "xn--kva.example"]), from: S.origin(host), hosts: [host]), .rpId)
+    }
+
+    func testAKeyIdNamedTwiceIsKeptOnce() throws {
+        let ids = [S.bytes(8), S.bytes(9), S.bytes(8), S.bytes(7)].map(S.text)
+        XCTAssertEqual(try S.ask(["allow": ids]).keyIds.map(\.count), [8, 9, 7], "in the order of the page")
     }
 
     func testSizesAtTheirLimitAndOnePast() {
@@ -110,7 +116,6 @@ final class PasskeyAskTests: XCTestCase {
         for (count, want) in [(0, nil), (64, nil), (65, .keyIds)] as [(Int, PasskeyAsk.Refusal?)] {
             XCTAssertEqual(refusal(S.message(["allow": (0..<count).map { S.text(S.bytes(8, UInt8($0))) }])), want, "\(count) key ids")
         }
-        XCTAssertEqual(refusal(S.message(["allow": [S.text(S.bytes(8)), S.text(S.bytes(9)), S.text(S.bytes(8))]])), .keyIds, "one twice")
         XCTAssertNil(refusal(S.message(["allow": nil])), "no list: the phone chooses")
     }
 
@@ -128,6 +133,17 @@ final class PasskeyAskTests: XCTestCase {
         let ring = NSMutableArray()
         ring.add(ring)
         XCTAssertEqual(refusal(["challenge": challenge, "x": ring]), .messageSize, "a list that holds itself comes to an end")
+        ring.removeAllObjects()
+    }
+
+    /// Counted only when it is taken out, such a list needs half a gigabyte and 0.2 s here, and far more at its largest. The
+    /// best of five: a machine that stands still for a moment does not count.
+    func testAListThatHoldsItselfManyTimesCostsNothing() {
+        let ring = NSMutableArray()
+        for _ in 0..<1000 { ring.add(ring) }
+        let clock = ContinuousClock()
+        let best = (0..<5).map { _ in clock.measure { XCTAssertFalse(PasskeyAsk.fits(ring)) } }.min()!
+        XCTAssertLessThan(best, .milliseconds(50))
         ring.removeAllObjects()
     }
 

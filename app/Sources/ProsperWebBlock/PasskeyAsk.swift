@@ -73,17 +73,16 @@ package struct PasskeyAsk: Equatable, Sendable, PasskeyPrivate {
         var rpId = host
         if let sent = fields["rpId"] {
             // A public suffix of two labels ("co.uk") passes: the system has no public list of them. The phone and iOS refuse it.
-            guard let text = sent as? String, let name = Self.name(text), host == name || host.hasSuffix("." + name),
-                  !Self.isEncoded(name) || hosts.contains(name) else { throw .rpId }
+            guard let text = sent as? String, let name = Self.name(text), host == name || host.hasSuffix("." + name) else { throw .rpId }
             rpId = name
         }
         guard let challenge = Self.bytes(fields["challenge"]), Self.challengeSizes.contains(challenge.count) else { throw .challenge }
         var keyIds: [Data] = []
         if let sent = fields["allow"] {
             guard let list = sent as? [Any], list.count <= Self.maxKeyIds else { throw .keyIds }
-            keyIds = list.compactMap(Self.bytes)
-            guard keyIds.count == list.count, keyIds.allSatisfy({ Self.keyIdSizes.contains($0.count) }),
-                  Set(keyIds).count == keyIds.count else { throw .keyIds }
+            let sentIds = list.compactMap(Self.bytes)
+            guard sentIds.count == list.count, sentIds.allSatisfy({ Self.keyIdSizes.contains($0.count) }) else { throw .keyIds }
+            for id in sentIds where !keyIds.contains(id) { keyIds.append(id) }   // the standard lets a page name one twice
         }
         var timeout: Double?
         if let sent = fields["timeout"] {
@@ -107,22 +106,20 @@ package struct PasskeyAsk: Equatable, Sendable, PasskeyPrivate {
         return name
     }
 
-    /// A name that stands for letters outside ASCII can look like another one, so it counts only when it is listed itself.
-    private static func isEncoded(_ name: String) -> Bool { name.split(separator: ".").contains { $0.hasPrefix("xn--") } }
-
     /// The size of a message that is not decoded yet: the text in it, and 8 bytes for each value so that many small ones, or a
-    /// list that holds itself, come to an end as well.
+    /// list that holds itself, come to an end as well. A value is counted before it is put into `open`: WebKit hands a list
+    /// that holds itself thousands of times over as it is, and `open` would grow to gigabytes.
     static func fits(_ message: Any) -> Bool {
-        var left = maxMessage, open = [message]
+        var left = maxMessage - 8, open = [message]
         while let value = open.popLast() {
-            left -= 8
             if let text = value as? String {
                 left -= text.utf8.count
             } else if let fields = value as? [String: Any] {
-                guard fields.count <= left else { return false }
-                for (key, value) in fields { left -= key.utf8.count; open.append(value) }
+                guard fields.count <= left / 8 else { return false }
+                for (key, value) in fields { left -= 8 + key.utf8.count; open.append(value) }
             } else if let list = value as? [Any] {
-                guard list.count <= left else { return false }
+                guard list.count <= left / 8 else { return false }
+                left -= 8 * list.count
                 open += list
             }
             guard left >= 0 else { return false }

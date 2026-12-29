@@ -3,7 +3,7 @@
   "filter": "PasskeyAskTests|PasskeyAnswerTests",
   "mutants": [
     {"name": "m1_the_label_border_is_left_out", "file": "app/Sources/ProsperWebBlock/PasskeyAsk.swift",
-     "old": "host.hasSuffix(\".\" + name),", "new": "host.hasSuffix(name),",
+     "old": "host.hasSuffix(\".\" + name) else", "new": "host.hasSuffix(name) else",
      "expect": "killed", "filter": "PasskeyAskTests/testThePasskeyHostIsTheHostOrAParentOfIt", "note": "evilgoogle is no child of google"},
     {"name": "m2_present_is_not_asked", "file": "app/Sources/ProsperWebBlock/PasskeyAnswer.swift",
      "old": "        guard flags & 0x01 != 0 else { throw .personNotPresent }\n", "new": "",
@@ -25,6 +25,10 @@
      "expect": "killed", "filter": "PasskeyAnswerTests/testAKeyThatStandsTwiceIsRefused"},
     {"name": "m8_37_bytes_are_only_the_least", "file": "app/Sources/ProsperWebBlock/PasskeyAnswer.swift",
      "old": "guard bytes.count == authenticatorDataSize else", "new": "guard bytes.count >= authenticatorDataSize else",
-     "expect": "killed", "filter": "PasskeyAnswerTests/testAuthenticatorData"}
+     "expect": "killed", "filter": "PasskeyAnswerTests/testAuthenticatorData"},
+    {"name": "m9_a_value_is_counted_when_taken_out", "file": "app/Sources/ProsperWebBlock/PasskeyAsk.swift",
+     "old": "        var left = maxMessage - 8, open = [message]\n        while let value = open.popLast() {\n            if let text = value as? String {\n                left -= text.utf8.count\n            } else if let fields = value as? [String: Any] {\n                guard fields.count <= left / 8 else { return false }\n                for (key, value) in fields { left -= 8 + key.utf8.count; open.append(value) }\n            } else if let list = value as? [Any] {\n                guard list.count <= left / 8 else { return false }\n                left -= 8 * list.count\n                open += list\n            }\n",
+     "new": "        var left = maxMessage, open = [message]\n        while let value = open.popLast() {\n            left -= 8\n            if let text = value as? String {\n                left -= text.utf8.count\n            } else if let fields = value as? [String: Any] {\n                guard fields.count <= left else { return false }\n                for (key, value) in fields { left -= key.utf8.count; open.append(value) }\n            } else if let list = value as? [Any] {\n                guard list.count <= left else { return false }\n                open += list\n            }\n",
+     "expect": "killed", "filter": "PasskeyAskTests/testAListThatHoldsItselfManyTimesCostsNothing", "note": "QA q2485 f1: half a gigabyte for one list"}
   ]
 }
