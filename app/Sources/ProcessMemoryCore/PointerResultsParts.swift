@@ -24,11 +24,25 @@ public struct PointerResultsSegment: Hashable, Sendable, PointerMapPrivate {
     public let name: String
     /// How many segments of the same name the library has before this one. Hardly ever more than 0.
     public let before: Int
+    /// #3258: how far from its library this segment began: `PointerMapSegment.start` less `PlaceEntry.start`, both addresses
+    /// in the running program when the map was made. To be shown and never to find a segment by: another version of the
+    /// library has other distances.
+    public let distance: UInt64
 
-    public init(name: String, before: Int = 0) { (self.name, self.before) = (name, before) }
+    public init(name: String, before: Int = 0, distance: UInt64) {
+        (self.name, self.before, self.distance) = (name, before, distance)
+    }
+
+    /// `number` is one of the library's segments. Nil: it begins before its library.
+    init?(_ number: Int, of library: PointerMapLibrary) {
+        let segment = library.segments[number]
+        let (distance, under) = segment.start.subtractingReportingOverflow(library.entry.start)
+        guard !under else { return nil }
+        self.init(name: segment.name, before: library.segments[..<number].count { $0.name == segment.name }, distance: distance)
+    }
 
     /// Bytes in the file.
-    var size: UInt64 { UInt64(4 + name.utf8.count + 4) }
+    var size: UInt64 { UInt64(4 + name.utf8.count + 4 + 8) }
 }
 
 /// A library paths start in, with those of its segments they start in, each in the order in which it was first met.
@@ -93,11 +107,13 @@ public enum PointerResultsWords {
 ///     head        256 bytes, see `encoded`
 ///     rows        16 bytes and 8 for each step the settings allow (`PointerResultsRow`)
 ///     settings    as they are encoded, JSON
-///     libraries   path, name, flags, UUID, count of segments, then each: name, how many of that name come before
+///     libraries   path, name, flags, UUID, count of segments, then each: name, how many of that name come before,
+///                 distance from the start of the library (8 bytes)
 ///
 /// Each part begins where the one before it ends and the last ends with the file. The rows come first because which
 /// libraries occur is known only after the last one.
 struct PointerResultsHead: Equatable {
+    /// Still 1 with the distances of #3258: until then nothing in Prosper had written such a file.
     static let version: UInt32 = 1
     static let settingsLimit: UInt64 = 1 << 16
     /// A map's tables have more in them, so what comes out of a map always fits.
@@ -216,6 +232,7 @@ struct PointerResultsTables: Equatable {
             for segment in library.segments {
                 try out.put(segment.name)
                 out.put(UInt32(clamping: segment.before))
+                out.put(segment.distance)
             }
         }
         head.libraries = .init(length: UInt64(out.bytes.count) - head.settingsLength, count: UInt64(libraries.count))
@@ -244,7 +261,8 @@ struct PointerResultsTables: Equatable {
             var segmentsLeft = try from.number(UInt32.self)
             while segmentsLeft > 0 {
                 segmentsLeft -= 1
-                library.segments.append(PointerResultsSegment(name: try from.text(), before: Int(try from.number(UInt32.self))))
+                library.segments.append(PointerResultsSegment(name: try from.text(), before: Int(try from.number(UInt32.self)),
+                                                              distance: try from.number()))
             }
             libraries.append(library)
         }

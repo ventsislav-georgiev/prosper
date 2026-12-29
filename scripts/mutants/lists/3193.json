@@ -21,8 +21,8 @@
   {
    "name": "a-discard-while-a-call-is-at-work-leaves-the-file",
    "file": "app/Sources/ProcessMemoryCore/PointerResultsWriter.swift",
-   "old": "        defer { if stop.withLock({ isStopped }) { letGo() } }\n",
-   "new": "",
+   "old": "        defer { if stop.withLock({ isStopped }) { letGo() } }\n        lock.lock()\n",
+   "new": "        lock.lock()\n",
    "filter": "ProcessMemoryPointerResultsTests/testTheEndBetweenCalls",
    "expect": "killed"
   },

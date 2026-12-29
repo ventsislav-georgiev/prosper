@@ -47,6 +47,7 @@ final class ProcessMemoryPointerResultsDamageTests: XCTestCase {
                     && results.libraries[path.library].segments.indices.contains(path.segment)
                     && (1...results.settings.depth).contains(path.offsets.count))
                 _ = match.path(path).flatMap { map.address(of: $0.start) }
+                _ = results.distance(of: path)
             }
             _ = results.row(results.count - 1)
         }
@@ -84,6 +85,9 @@ final class ProcessMemoryPointerResultsDamageTests: XCTestCase {
 
     func testEveryByteOfTheSettingsAndLibraries() throws {
         var opened = 0
+        // The distance of the last segment is the end of the file, so the walk goes over it.
+        let last = try XCTUnwrap(PointerResults(opening: file).libraries.last?.segments.last).distance
+        XCTAssertEqual(good.suffix(8).reversed().reduce(0) { $0 << 8 | UInt64($1) }, last)
         for at in tables..<good.count {
             for change in [0xFF, 1] as [UInt8] {
                 var bytes = good
@@ -104,6 +108,22 @@ final class ProcessMemoryPointerResultsDamageTests: XCTestCase {
             var bytes = good
             bytes.replaceSubrange(at..<at + old.utf8.count, with: Array(new.utf8))
             XCTAssertEqual(try refusal(mended(bytes)), wanted, new)
+        }
+    }
+
+    /// #3258: any 8 bytes can stand where the distance of a segment from its library is.
+    func testADistanceNoAddressCanHave() throws {
+        for (distance, offset, sum) in [(.max, 0, .max), (.max, 1, nil), (.max - 0xFFE, 0xFFF, nil), (.max - 0xFFF, 0xFFF, .max),
+                                        (1 << 63, 0xFFF, 1 << 63 + 0xFFF)] as [(UInt64, UInt64, UInt64?)] {
+            let what = "\(distance) and \(offset)", path = PointerPath(start: .init(library: 0, segment: 0, offset: offset), offsets: [8])
+            var bytes = try Rig.write(Array(repeating: path, count: count), to: file, try XCTUnwrap(map))
+            // The last 8 bytes of the file: there is one segment.
+            put(distance, bytes.count - 8, &bytes)
+            XCTAssertNil(try refusal(mended(bytes)), what)
+            let results = try PointerResults(opening: file), row = try XCTUnwrap(results.row(0), what)
+            XCTAssertEqual(results.libraries.first?.segments.first?.distance, distance, what)
+            XCTAssertEqual(results.distance(of: row), sum, what)
+            XCTAssertEqual(PointerMapRig.fault { try results.check() }, sum == nil ? .damaged : nil, what)
         }
     }
 

@@ -47,7 +47,17 @@ public final class PointerResultsWriter: @unchecked Sendable, PointerMapPrivate 
     private var isFull = false
 
     /// Paths taken so far.
-    public var count: Int { lock.withLock { Int(head.count) } }
+    public var count: Int { counted {} }
+
+    /// `meanwhile`: for a row, while this has the lock.
+    func counted(_ meanwhile: () -> Void) -> Int {
+        // As in `add`: a `discard` that came while this held the lock leaves the end to this.
+        defer { if stop.withLock({ isStopped }) { letGo() } }
+        return lock.withLock {
+            meanwhile()
+            return Int(head.count)
+        }
+    }
 
     /// `target`: the address the search begins at. Throws when the limits leave no room for a file without paths.
     public convenience init(file: URL, map: PointerMap, target: UInt64, settings: PointerSearchSettings,
@@ -108,7 +118,10 @@ public final class PointerResultsWriter: @unchecked Sendable, PointerMapPrivate 
         let source = map.libraries[path.start.library]
         var more = rowSize
         if known == nil { more += PointerResultsLibrary(source).size }
-        if segment == nil { more += PointerResultsSegment(name: source.segments[path.start.segment].name).size }
+        let new = segment == nil ? PointerResultsSegment(path.start.segment, of: source) : nil
+        // Neither: it begins before its library, so it has no distance from there.
+        guard segment != nil || new != nil else { throw .notWhole }
+        more += new?.size ?? 0
 
         let room = room ?? Self.room(file.deletingLastPathComponent(), limits, calls)
         self.room = room
@@ -119,7 +132,7 @@ public final class PointerResultsWriter: @unchecked Sendable, PointerMapPrivate 
             return
         }
         tableSize += more - rowSize
-        let number = segment.map { (known?.library ?? 0, $0) } ?? take(path.start, source)
+        let number = new.map { take(path.start, source, $0) } ?? (known?.library ?? 0, segment ?? 0)
         put(PointerResultsRow.first(library: number.0, segment: number.1, count: path.offsets.count))
         put(path.start.offset)
         for index in 0..<depth { put(index < path.offsets.count ? UInt64(bitPattern: path.offsets[index]) : 0) }
@@ -128,12 +141,11 @@ public final class PointerResultsWriter: @unchecked Sendable, PointerMapPrivate 
     }
 
     /// Gives a segment that was not met before its number, and its library if need be.
-    private func take(_ start: PointerMapSpot, _ source: PointerMapLibrary) -> (Int, Int) {
+    private func take(_ start: PointerMapSpot, _ source: PointerMapLibrary, _ segment: PointerResultsSegment) -> (Int, Int) {
         var entry = numbers[start.library] ?? (tables.libraries.count, [:])
         if entry.library == tables.libraries.count { tables.libraries.append(PointerResultsLibrary(source)) }
-        let name = source.segments[start.segment].name, number = tables.libraries[entry.library].segments.count
-        let before = source.segments[..<start.segment].count { $0.name == name }
-        tables.libraries[entry.library].segments.append(PointerResultsSegment(name: name, before: before))
+        let number = tables.libraries[entry.library].segments.count
+        tables.libraries[entry.library].segments.append(segment)
         entry.segments[start.segment] = number
         numbers[start.library] = entry
         return (entry.library, number)

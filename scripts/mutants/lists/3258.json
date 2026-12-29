@@ -1,0 +1,46 @@
+{
+ "entry": 3258,
+ "filter": "ProcessMemoryPointerResultsTests|ProcessMemoryPointerResultsDamageTests",
+ "mutants": [
+  {
+   "name": "every-segment-begins-where-its-library-does",
+   "file": "app/Sources/ProcessMemoryCore/PointerResultsParts.swift",
+   "old": "$0.name == segment.name }, distance: distance)",
+   "new": "$0.name == segment.name }, distance: 0)",
+   "filter": "ProcessMemoryPointerResultsTests/testWhereASegmentBeginsInItsLibraryAndTheSizeToTheByte",
+   "expect": "killed"
+  },
+  {
+   "name": "the-size-is-without-the-distance",
+   "file": "app/Sources/ProcessMemoryCore/PointerResultsParts.swift",
+   "old": "UInt64(4 + name.utf8.count + 4 + 8)",
+   "new": "UInt64(4 + name.utf8.count + 4)",
+   "filter": "ProcessMemoryPointerResultsTests/testWhereASegmentBeginsInItsLibraryAndTheSizeToTheByte",
+   "expect": "killed"
+  },
+  {
+   "name": "a-distance-that-runs-over-is-told",
+   "file": "app/Sources/ProcessMemoryCore/PointerResults.swift",
+   "old": "        return over ? nil : distance\n",
+   "new": "        return over ? distance : distance\n",
+   "filter": "ProcessMemoryPointerResultsDamageTests/testADistanceNoAddressCanHave",
+   "expect": "killed"
+  },
+  {
+   "name": "a-segment-is-found-by-its-distance",
+   "file": "app/Sources/ProcessMemoryCore/PointerResults.swift",
+   "old": "named[$0.name]?.dropFirst($0.before).first",
+   "new": "{ segment in named[segment.name]?.first { map.libraries[at].segments[$0].start &- map.libraries[at].entry.start == segment.distance } }($0)",
+   "filter": "ProcessMemoryPointerResultsTests/testASegmentThatMovedIsStillFound",
+   "expect": "killed"
+  },
+  {
+   "name": "a-stop-while-the-count-is-read-leaves-the-file",
+   "file": "app/Sources/ProcessMemoryCore/PointerResultsWriter.swift",
+   "old": "        defer { if stop.withLock({ isStopped }) { letGo() } }\n        return lock.withLock {\n",
+   "new": "        return lock.withLock {\n",
+   "filter": "ProcessMemoryPointerResultsTests/testAStopWhileTheCountIsReadLetsTheFileGo",
+   "expect": "killed"
+  }
+ ]
+}

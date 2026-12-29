@@ -69,7 +69,54 @@ final class ProcessMemoryPointerResultsTests: XCTestCase {
         try Rig.write([PointerPath(start: .init(library: 3, segment: 2, offset: 0x1FFF), offsets: [-8])], to: file, map)
         results = try PointerResults(opening: file)
         XCTAssertTrue(results.libraries.map(\.name) == ["libTwice.dylib"])
-        XCTAssertTrue(results.libraries.first?.segments == [PointerResultsSegment(name: "__DATA", before: 1)])
+        XCTAssertTrue(results.libraries.first?.segments == [PointerResultsSegment(name: "__DATA", before: 1, distance: 0x4000)])
+    }
+
+    /// #3258: with it a list can say "Game+0x1010" without the map.
+    func testWhereASegmentBeginsInItsLibraryAndTheSizeToTheByte() throws {
+        let map = try Rig.map(folder)
+        // Two segments of the program, the last segment there is, and two of one name.
+        let starts: [(library: Int, segment: Int, offset: UInt64, distance: UInt64)] = [
+            (0, 1, 0x10, 0x1010), (0, 3, 0, 0x4_0000), (1, 2, 0xFF, .max - 0x2_0000), (3, 2, 0x1FFF, 0x5FFF), (3, 0, 7, 7),
+        ]
+        let paths = starts.map { PointerPath(start: .init(library: $0.library, segment: $0.segment, offset: $0.offset), offsets: [8]) }
+        let bytes = try Rig.write(paths, to: file, map), results = try PointerResults(opening: file)
+        try results.check()
+        XCTAssertTrue(results.libraries.map(\.segments) == [
+            [PointerResultsSegment(name: "__DATA", distance: 0x1000), PointerResultsSegment(name: "__LINKEDIT", distance: 0x4_0000)],
+            [PointerResultsSegment(name: "", distance: .max - 0x2_00FF)],
+            [PointerResultsSegment(name: "__DATA", before: 1, distance: 0x4000), PointerResultsSegment(name: "__DATA", distance: 0)],
+        ])
+        XCTAssertEqual(results.rows(0..<paths.count).map { $0.flatMap(results.distance) }, starts.map { $0.distance })
+        for (library, segment) in [(-1, 0), (3, 0), (0, -1), (0, 2)] {
+            XCTAssertNil(results.distance(of: PointerResultsPath(library: library, segment: segment, offset: 0, offsets: [0])))
+        }
+
+        let settings = try PointerResultsTables.encoded(Rig.settings(5)).count, rows = Int(PointerResults.size(ofPaths: 5, depth: 5))
+        let tables = results.libraries.reduce(0) { $1.segments.reduce($0 + $1.size) { $0 + $1.size } }
+        XCTAssertEqual(bytes.count, rows + settings + Int(tables))
+        for (limit, fit) in [(bytes.count, 5), (bytes.count - 1, 4)] {
+            let writer = try Rig.writer(file, map, limit: UInt64(limit))
+            XCTAssertEqual(try writer.add(paths), fit == 5)
+            XCTAssertEqual(writer.count, fit)
+            try writer.finish(.done)
+            XCTAssertLessThanOrEqual(try Data(contentsOf: file).count, limit)
+        }
+        // The lowest byte first, behind all else of its segment.
+        XCTAssertEqual(Array(try Rig.write(Array(paths[..<1]), to: file, map).suffix(8)), [0, 0x10, 0, 0, 0, 0, 0, 0])
+    }
+
+    func testASegmentBeforeItsLibraryIsAFault() throws {
+        let map = try Rig.map(folder, [PointerMapLibrary(
+            entry: .init(name: "libLate.dylib", path: "/Users/example/libLate.dylib", start: 0x2000, size: 0x1000), uuid: nil, isApple: false,
+            segments: [.init(name: "__EARLY", start: 0x1FFF, length: 0x1000, access: .read),
+                       .init(name: "__TEXT", start: 0x2000, length: 0x1000, access: .read)])])
+        let paths = [0, 1].map { PointerPath(start: .init(library: 0, segment: $0, offset: 1), offsets: [8]) }
+        let writer = try Rig.writer(file, map)
+        XCTAssertTrue(try writer.add([paths[1]]))
+        XCTAssertEqual(PointerMapRig.fault { try writer.add([paths[0]]) }, .notWhole)
+        XCTAssertEqual(PointerMapRig.fault { try writer.finish(.done) }, .notWhole)
+        XCTAssertEqual(try PointerMapRig.inFolder(file), [])
     }
 
     func testEightThreadsAtOnceGiveTheSamePaths() throws {
@@ -244,6 +291,24 @@ final class ProcessMemoryPointerResultsTests: XCTestCase {
         XCTAssertEqual(try PointerResults(opening: file).count, 20)
     }
 
+    /// #3258: `discard` finds the lock taken and leaves; whoever has it lets the file go.
+    func testAStopWhileTheCountIsReadLetsTheFileGo() throws {
+        let map = try Rig.map(folder), paths = Rig.paths(20, depth: 5, seed: 18), writer = try Rig.writer(file, map)
+        try writer.add(paths)
+        XCTAssertEqual(try PointerMapRig.inFolder(file).count, 1)
+        XCTAssertEqual(writer.counted { writer.discard() }, 20)
+        XCTAssertEqual(try PointerMapRig.inFolder(file), [], "at once, not at the next call")
+        XCTAssertEqual(PointerMapRig.fault { try writer.finish(.done) }, .cancelled)
+
+        // Too late: the file has its name.
+        let done = try Rig.writer(file, map)
+        try done.add(paths)
+        try done.finish(.done)
+        XCTAssertEqual(done.counted { done.discard() }, 20)
+        XCTAssertEqual(try PointerMapRig.inFolder(file), ["a.paths"])
+        XCTAssertEqual(PointerMapRig.fault { try done.finish(.done) }, .closed)
+    }
+
     // MARK: The folder
 
     func testTheFolderIsForThisPersonOnlyAndACrashIsTidiedUp() throws {
@@ -313,6 +378,26 @@ final class ProcessMemoryPointerResultsTests: XCTestCase {
         for (library, segment) in [(-1, 0), (3, 0), (0, -1), (0, 9)] {
             XCTAssertTrue(same.path(PointerResultsPath(library: library, segment: segment, offset: 0, offsets: [0])) == nil)
         }
+    }
+
+    /// #3258: a new version of a program moves its segments. The second __DATA now begins elsewhere, and the first where the
+    /// second was.
+    func testASegmentThatMovedIsStillFound() throws {
+        let starts = [(0, 1), (3, 0), (3, 2)]
+        let paths = starts.map { PointerPath(start: .init(library: $0.0, segment: $0.1, offset: 0x20), offsets: [8]) }
+        try Rig.write(paths, to: file, try Rig.map(folder))
+        let results = try PointerResults(opening: file)
+        func moved(_ library: PointerMapLibrary, by distance: UInt64) -> PointerMapLibrary {
+            PointerMapLibrary(entry: library.entry, uuid: library.uuid, isApple: library.isApple, segments: library.segments.map {
+                .init(name: $0.name, start: $0.start + distance, length: $0.length, access: $0.access)
+            })
+        }
+        let map = try Rig.map(folder, [moved(Rig.libraries[0], by: 0x10_0000), Rig.libraries[1], Rig.libraries[2],
+                                       moved(Rig.libraries[3], by: 0x4000)])
+        let match = results.match(map), found = results.rows(0..<paths.count).map { $0.flatMap(match.path) }
+        XCTAssertTrue(match.missing.isEmpty && match.changed.isEmpty)
+        XCTAssertTrue(found == paths)
+        XCTAssertEqual(found.map { $0.flatMap { map.address(of: $0.start) } }, [0x11_1020, 0x9_4020, 0x9_8020])
     }
 
     // MARK: Measured, not judged

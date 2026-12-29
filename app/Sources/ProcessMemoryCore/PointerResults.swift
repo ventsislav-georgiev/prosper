@@ -24,7 +24,8 @@ public final class PointerResults: Sendable, PointerMapPrivate {
     private let mapping: PointerMapMapping
     private let rowSum: UInt64
     private let rowSize: Int
-    private let segmentCounts: [Int]
+    /// Of each library's segments, as in `libraries`.
+    private let distances: [[UInt64]]
 
     /// Without the settings and the libraries, some kilobytes: to be shown beforehand.
     public static func size(ofPaths paths: UInt64, depth: Int) -> UInt64 {
@@ -49,7 +50,7 @@ public final class PointerResults: Sendable, PointerMapPrivate {
         (program, target, end, rowSum) = (head.program, head.target, head.end, head.rowSum)
         (settings, libraries) = (tables.settings, tables.libraries)
         rowSize = Int(PointerResultsRow.size(depth: tables.settings.depth))
-        segmentCounts = tables.libraries.map(\.segments.count)
+        distances = tables.libraries.map { $0.segments.map(\.distance) }
     }
 
     // MARK: Rows
@@ -63,7 +64,7 @@ public final class PointerResults: Sendable, PointerMapPrivate {
     /// Nil when the row names what is not in the table or has no possible count of offsets.
     private func parts(_ row: Int) -> (library: Int, segment: Int, count: Int)? {
         let parts = PointerResultsRow.parts(ofFirst: word(row, 0))
-        guard segmentCounts.indices.contains(parts.library), parts.segment < segmentCounts[parts.library],
+        guard distances.indices.contains(parts.library), parts.segment < distances[parts.library].count,
               (1...settings.depth).contains(parts.count) else { return nil }
         return parts
     }
@@ -78,15 +79,24 @@ public final class PointerResults: Sendable, PointerMapPrivate {
     /// As many as there are of these, each at its place, nil for a damaged one. They are copied: ask for a page, not for all.
     public func rows(_ range: Range<Int>) -> [PointerResultsPath?] { range.clamped(to: 0..<count).map(row) }
 
+    /// How far the start of a path of this file lay from the start of its library when the map was made, so "Game+0x12A4C0"
+    /// can be shown without the map. Nil: this file has no such library or segment, or no address is that far (damage).
+    public func distance(of path: PointerResultsPath) -> UInt64? {
+        guard distances.indices.contains(path.library), distances[path.library].indices.contains(path.segment) else { return nil }
+        let (distance, over) = distances[path.library][path.segment].addingReportingOverflow(path.offset)
+        return over ? nil : distance
+    }
+
     // MARK: The full check
 
-    /// Reads every row: its start in the table, a possible count of offsets, nothing behind them, and all rows as they were
-    /// written (by a sum over them, so by chance and not by proof).
+    /// Reads every row: its start in the table and no further from its library than an address can be, a possible count of
+    /// offsets, nothing behind them, and all rows as they were written (by a sum over them, so by chance and not by proof).
     public func check(isCancelled: () -> Bool = { false }) throws(PointerMapFault) {
         var sum: UInt64 = 0
         for row in 0..<count {
             if row % 4096 == 0, isCancelled() { throw .cancelled }
-            guard let parts = parts(row) else { throw .damaged }
+            guard let parts = parts(row),
+                  !distances[parts.library][parts.segment].addingReportingOverflow(word(row, 1)).overflow else { throw .damaged }
             for index in 0..<2 + settings.depth {
                 let word = word(row, index)
                 guard index < 2 + parts.count || word == 0 else { throw .damaged }
