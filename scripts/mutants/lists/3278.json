@@ -1,0 +1,54 @@
+{
+ "entry": 3278,
+ "filter": "RemoteFramesGoldenTests",
+ "mutants": [
+  {
+   "name": "reply_key_renamed",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "        if let tls { info[\"tls\"] = tls }",
+   "new": "        if let tls { info[\"key\"] = tls }",
+   "filter": "RemoteFramesGoldenTests/testEveryGoldenFixturePassesOverTLS",
+   "expect": "killed"
+  },
+  {
+   "name": "hash_with_padding",
+   "file": "app/Sources/ProsperApp/Server/MacKeyCertificate.swift",
+   "old": ".replacingOccurrences(of: \"/\", with: \"_\").replacingOccurrences(of: \"=\", with: \"\")",
+   "new": ".replacingOccurrences(of: \"/\", with: \"_\")",
+   "filter": "RemoteFramesGoldenTests/testEveryGoldenFixturePassesOverTLS",
+   "expect": "killed"
+  },
+  {
+   "name": "hash_without_the_first_byte",
+   "file": "app/Sources/ProsperApp/Server/MacKeyCertificate.swift",
+   "old": "        let hash = SHA256.hash(data: point)\n",
+   "new": "        let hash = SHA256.hash(data: point.dropFirst())\n",
+   "filter": "RemoteFramesGoldenTests/testPythonRunnerReadsOnlyAWholeCertificate",
+   "expect": "killed"
+  },
+  {
+   "name": "long_length_in_one_byte",
+   "file": "app/Sources/ProsperApp/Server/MacKeyCertificate.swift",
+   "old": "        if content.count < 128 { length",
+   "new": "        if content.count < 256 { length",
+   "filter": "RemoteFramesGoldenTests/testPythonRunnerReadsOnlyAWholeCertificate",
+   "expect": "killed"
+  },
+  {
+   "name": "runner_takes_another_key",
+   "file": "docs/protocol/golden/run.py",
+   "old": "    if got != want:\n",
+   "new": "    if False:\n",
+   "filter": "RemoteFramesGoldenTests/testPythonRunnerSendsNothingToAnotherKey",
+   "expect": "killed"
+  },
+  {
+   "name": "runner_takes_a_cut_item",
+   "file": "docs/protocol/golden/run.py",
+   "old": "        if len(data) < at + n:\n",
+   "new": "        if False:\n",
+   "filter": "RemoteFramesGoldenTests/testPythonRunnerReadsOnlyAWholeCertificate",
+   "expect": "killed"
+  }
+ ]
+}

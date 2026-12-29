@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import Network
 import os.log
+import Security
 import XCTest
 @testable import ProsperApp
 import ProsperTerminal
@@ -26,6 +27,8 @@ final class RemoteFramesGoldenTests: XCTestCase {
     ]
 
     private var server: DchSessionServer!
+    /// #3278: the same server with a TLS listener too, only in the rows that ask for it (serveTLS).
+    private var secure: DchSessionServer?
     private var port: UInt16 = 0
     private let ran = Recorder()
     /// #777: the addresses the setUp server's owner check asked whois about.
@@ -63,8 +66,16 @@ final class RemoteFramesGoldenTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         DchCommand.dchPathOverride = script.path
         sockDir = tempDir("x1119").path
+        server = makeServer()
+        try server.start()
+        port = try XCTUnwrap(server.boundPort)
+        XCTAssertNotEqual(port, 0)
+        XCTAssertNotEqual(port, DchSessionServer.port, "never the live server's port")
+    }
+
+    private func makeServer(tls: DchTLSSetup? = nil) -> DchSessionServer {
         let ran = ran, rows = Self.rows, sockDir = sockDir
-        server = DchSessionServer(bindHost: { "127.0.0.1" }, port: 0, retryBase: 60, onReady: {},
+        let s = DchSessionServer(bindHost: { "127.0.0.1" }, port: 0, retryBase: 60, onReady: {},
                                   allowPeer: { _ in true },
                                   owner: Self.owner(asked: asked),
                                   configure: { c in
@@ -74,35 +85,44 @@ final class RemoteFramesGoldenTests: XCTestCase {
                                       c.rename = { ran.add(["-m", $0, $1]); return nil }
                                       c.clipboard.enabled = { false }
                                       c.commands.enabled = { false }
-                                  })
-        let s = server!
+                                  },
+                                  tls: tls)
         s.queue.sync {
             s.watch.remoteDir = { "/golden" }
             s.watch.sidekick = { DchSidekickOps.Value(pattern: "", updated: 0) }
             s.watch.island(DchWatchHub.Cache(dir: "/golden", rows: rows))
         }
-        try s.start()
-        port = try XCTUnwrap(s.boundPort)
-        XCTAssertNotEqual(port, 0)
-        XCTAssertNotEqual(port, DchSessionServer.port, "never the live server's port")
+        return s
     }
 
     override func tearDown() {
-        server?.stop()
-        _ = server?.isRunning
-        server?.queue.sync {}   // closes every connection, which SIGHUPs the fake dch
+        for s in [server, secure].compactMap({ $0 }) {
+            s.stop()
+            _ = s.isRunning
+            s.queue.sync {}   // closes every connection, which SIGHUPs the fake dch
+        }
         DchCommand.dchPathOverride = nil
         server = nil
+        secure = nil
         super.tearDown()
     }
 
     // MARK: - Golden fixtures
 
-    func testEveryGoldenFixturePassesAgainstTheServer() throws {
+    func testEveryGoldenFixturePassesAgainstTheServer() throws { try everyFixture(port: port) }
+
+    /// #3278: the same set inside TLS. Its client takes only the key named in 0x18.
+    func testEveryGoldenFixturePassesOverTLS() throws {
+        let (port, hash) = try serveTLS()
+        try everyFixture(port: port, tls: hash)
+    }
+
+    private func everyFixture(port: UInt16, tls: String? = nil) throws {
         let files = try FileManager.default.contentsOfDirectory(at: try goldenDir(), includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
         XCTAssertGreaterThanOrEqual(files.count, 16, "the fixtures are read from \(Self.golden.path)")
-        let ops = try handshakeOps()
+        let info = try machineInfo(port: port, tls: tls), ops = Set(info["ops"] as? [String] ?? [])
+        XCTAssertEqual(info["tls"] as? String, tls, "only a server with a TLS listener names a key")
         XCTAssertTrue(ops.contains("watch"), "the hub has a list, so every requires_op fixture runs")
         var skipped: [String] = []
         for file in files {
@@ -113,9 +133,9 @@ final class RemoteFramesGoldenTests: XCTestCase {
             for op in Self.requiredOps(fx) { XCTAssertTrue(ops.contains(op), "\(id) would be skipped") }
             // #838: 22 and 23 run only where create is off (testCtlFixturesAgainstAServerWithCreateOff).
             if let op = fx["unless_op"] as? String, ops.contains(op) { skipped.append(id); continue }
-            do { try run(fx) } catch { XCTFail("\(id): \(error)") }
+            do { try run(fx, port: port, tls: tls) } catch { XCTFail("\(id): \(error)") }
             for hex in fx["cleanup"] as? [String] ?? [] {
-                let c = try Client(port: port)
+                let c = try Client(port: port, tls: tls)
                 try c.send(Self.unhex(hex))
                 _ = try c.frame()
             }
@@ -176,8 +196,16 @@ final class RemoteFramesGoldenTests: XCTestCase {
     }
 
     /// The runner dch CI uses, against the same server: it must read the fixtures as this test does.
-    func testPythonRunnerPassesAgainstTheServer() throws {
-        let (status, text) = try python([try goldenDir().appendingPathComponent("run.py").path, "127.0.0.1:\(port)", "--mutating"])
+    func testPythonRunnerPassesAgainstTheServer() throws { try pythonRunnerPasses(["127.0.0.1:\(port)"]) }
+
+    /// #3278: run.py makes the hash from the certificate by itself, so Swift and Python agree on what `tls` is.
+    func testPythonRunnerPassesOverTLS() throws {
+        let exe = try Self.pythonWithTLS13(), (port, hash) = try serveTLS()
+        try pythonRunnerPasses(["127.0.0.1:\(port)", "--tls", hash], exe: exe)
+    }
+
+    private func pythonRunnerPasses(_ args: [String], exe: String = "/usr/bin/python3") throws {
+        let (status, text) = try python([try goldenDir().appendingPathComponent("run.py").path] + args + ["--mutating"], exe: exe)
         XCTAssertEqual(status, 0, text)
         XCTAssertTrue(text.contains("server=prosper proto=1.1"), text)
         // #838: only the create-off fixtures skip on a server that allows create; #1562: and the xray set, xray being off.
@@ -1037,6 +1065,154 @@ final class RemoteFramesGoldenTests: XCTestCase {
         XCTAssertEqual(over.first, DchFrame.error)
     }
 
+    // MARK: - run.py --tls (#3278)
+
+    /// Another key: exit 3 and not one byte inside TLS, in main and in a fixture's own connection. The wrong hash begins
+    /// with "-", as one in 64 does. The right hash against the same peer shows that the peer would have seen a frame.
+    func testPythonRunnerSendsNothingToAnotherKey() throws {
+        let exe = try Self.pythonWithTLS13(), (key, hash) = try Self.madeKey(), peer = try TLSPeer(key: key)
+        defer { peer.stop() }
+        let runPy = try goldenDir().appendingPathComponent("run.py").path, other = "-" + String(repeating: "A", count: 42)
+        let (status, text) = try python([runPy, "127.0.0.1:\(peer.port)", "--tls", other, "--timeout", "3"], exe: exe)
+        XCTAssertEqual(status, 3, text)
+        XCTAssertEqual(text, "WRONG KEY: the server shows another key: want \(other), got \(hash). Nothing was sent to it.\n")
+        XCTAssertTrue(peer.ended(1), "the connection is closed")
+        XCTAssertEqual(peer.bytes, Data())
+
+        let code = """
+            import sys
+            sys.path.insert(0, sys.argv[1])
+            import run
+            try:
+                run.run({"steps": [{"send": "08 00000000"}]}, ("127.0.0.1", int(sys.argv[2])), 3, sys.argv[3])
+            except run.WrongKey:
+                print("WRONG")
+            """
+        let (_, out) = try python(["-B", "-c", code, try goldenDir().path, "\(peer.port)", other], exe: exe)
+        XCTAssertEqual(out, "WRONG\n")
+        XCTAssertTrue(peer.ended(2), "the connection is closed")
+        XCTAssertEqual(peer.bytes, Data())
+
+        let right = try python([runPy, "127.0.0.1:\(peer.port)", "--tls", hash, "--timeout", "1"], exe: exe)
+        XCTAssertEqual(right.0, 2, right.1)
+        XCTAssertEqual(right.1, "FAIL handshake: timed out waiting for a frame\n")
+        XCTAssertEqual(peer.bytes, Data([0x08, 0, 0, 0, 0]))
+    }
+
+    /// The plain port behind --tls, and a peer that takes the connection and says nothing: an error, no hang.
+    func testPythonRunnerFailsWithTLSOnAPlainPort() throws {
+        let exe = try Self.pythonWithTLS13(), (_, hash) = try Self.madeKey(), silent = try SilentPeer()
+        for port in [port, silent.port] {
+            let (status, text) = try python([try goldenDir().appendingPathComponent("run.py").path, "127.0.0.1:\(port)",
+                                             "--tls", hash, "--timeout", "1"], exe: exe, kill: 15)
+            XCTAssertEqual(status, 2, text)
+            XCTAssertTrue(text.hasPrefix("FAIL handshake: "), text)
+        }
+        XCTAssertEqual(ran.all, [])
+    }
+
+    func testPythonRunnerRefusesAHashOfTheWrongFormAtTheStart() throws {
+        let good = try Self.madeKey().hash
+        for hash in ["", String(good.dropLast()), good + "A", String(good.dropLast()) + "=", "--mutating"] {
+            let (status, text) = try python([try goldenDir().appendingPathComponent("run.py").path, "127.0.0.1:\(port)", "--tls", hash])
+            XCTAssertEqual(status, 2, text)
+            XCTAssertTrue(text.contains("HASH is the 43 characters of `tls` in the 0x18 reply"), text)
+        }
+        XCTAssertEqual(asked.all, [], "it connected")
+    }
+
+    /// macOS's own python3 has an ssl module without TLS 1.3.
+    func testPythonRunnerSaysWhenItsPythonHasNoTLS13() throws {
+        try XCTSkipIf(Self.hasTLS13("/usr/bin/python3"), "/usr/bin/python3 has TLS 1.3 here")
+        let (status, text) = try python([try goldenDir().appendingPathComponent("run.py").path, "127.0.0.1:\(port)",
+                                         "--tls", try Self.madeKey().hash])
+        XCTAssertEqual(status, 2, text)
+        XCTAssertTrue(text.hasPrefix("FAIL --tls: this Python has no TLS 1.3"), text)
+        XCTAssertEqual(asked.all, [], "it connected")
+    }
+
+    /// run.py reads the key out of Prosper's certificate, and refuses one that is cut, has a byte too many, or has any
+    /// length on the way to the key one off.
+    func testPythonRunnerReadsOnlyAWholeCertificate() throws {
+        let (key, hash) = try Self.madeKey()
+        let point = try XCTUnwrap(SecKeyCopyPublicKey(key).flatMap { SecKeyCopyExternalRepresentation($0, nil) } as Data?)
+        let cert = try XCTUnwrap(MacKeyCertificate.der(point: point) { _ in Data(repeating: 7, count: 70) })
+        let code = """
+            import sys
+            sys.path.insert(0, sys.argv[1])
+            import run
+            cert = bytes.fromhex(sys.argv[2])
+            def read(c):
+                try:
+                    return run.key_hash(c)
+                except run.Fail:
+                    return "refused"
+            def lengths(at, end, path):
+                i = 0
+                while at < end:
+                    n, head = cert[at + 1], 2
+                    if n > 127:
+                        head += n & 127
+                        n = int.from_bytes(cert[at + 2:at + head], "big")
+                    yield from range(at + 1, at + head)
+                    if path and path[0] == i:
+                        yield from lengths(at + head, at + head + n, path[1:])
+                    at, i = at + head + n, i + 1
+            print(read(cert))
+            print({read(cert[:n]) for n in range(len(cert))}, read(cert + b"\\0"))
+            at = list(lengths(0, len(cert), [0, 0, 6]))
+            print(len(at) > 12, {read(cert[:i] + bytes([(cert[i] + d) % 256]) + cert[i + 1:]) for i in at for d in (1, 255)})
+            """
+        let (status, out) = try python(["-B", "-c", code, try goldenDir().path, cert.map { String(format: "%02x", $0) }.joined()])
+        XCTAssertEqual(status, 0, out)
+        XCTAssertEqual(out, "\(hash)\n{'refused'} refused\nTrue {'refused'}\n")
+    }
+
+    /// An ordinary P-256 key in memory only, and its hash.
+    private static func madeKey() throws -> (key: SecKey, hash: String) {
+        let attributes: [String: Any] = [
+            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+            kSecAttrKeySizeInBits as String: 256,
+            kSecPrivateKeyAttrs as String: [kSecAttrIsPermanent as String: false],
+        ]
+        let key = try XCTUnwrap(SecKeyCreateRandomKey(attributes as CFDictionary, nil))
+        return (key, try XCTUnwrap(MacKey.hash(of: key)).text)
+    }
+
+    /// The golden server once more, with a TLS listener on a port the system picks: that port and the key's hash.
+    private func serveTLS() throws -> (port: UInt16, hash: String) {
+        let (key, hash) = try Self.madeKey(), made = try XCTUnwrap(MacKey.hash(of: key))
+        let answer = MacKeyAnswer.ready(key, made)
+        let s = makeServer(tls: DchTLSSetup(port: 0, key: { answer }))
+        secure = s
+        try s.start()
+        let end = Date() + 5
+        while s.tlsHash == nil, Date() < end { usleep(5_000) }
+        XCTAssertEqual(s.tlsHash, hash, "the TLS listener never came up")
+        return (try XCTUnwrap(s.currentTLSListener?.port?.rawValue), hash)
+    }
+
+    private static func hasTLS13(_ exe: String) -> Bool {
+        let p = Process(), out = Pipe()
+        p.executableURL = URL(fileURLWithPath: exe)
+        p.arguments = ["-I", "-c", "import ssl; print(ssl.HAS_TLSv1_3)"]
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return false }
+        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        p.waitUntilExit()
+        return text == "True\n"
+    }
+
+    private static let tls13Python = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3"].first {
+        FileManager.default.isExecutableFile(atPath: $0) && hasTLS13($0)
+    }
+
+    private static func pythonWithTLS13() throws -> String {
+        guard let exe = tls13Python else { throw XCTSkip("no python3 with TLS 1.3 here; macOS's own has none (brew install python)") }
+        return exe
+    }
+
     // MARK: - Fixture runner
 
     /// QA #625 INFO-10: the fixtures live in the repo's docs/protocol, beside app/. Missing
@@ -1050,10 +1226,10 @@ final class RemoteFramesGoldenTests: XCTestCase {
         return Self.golden
     }
 
-    /// /usr/bin/python3 -I with `args`: exit status and stdout+stderr. Killed (its own pid) after `kill` s.
-    private func python(_ args: [String], kill: TimeInterval = 60) throws -> (Int32, String) {
+    /// `exe` -I with `args`: exit status and stdout+stderr. Killed (its own pid) after `kill` s.
+    private func python(_ args: [String], exe: String = "/usr/bin/python3", kill: TimeInterval = 60) throws -> (Int32, String) {
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        p.executableURL = URL(fileURLWithPath: exe)
         p.arguments = ["-I"] + args
         let out = Pipe()
         p.standardOutput = out
@@ -1080,23 +1256,23 @@ final class RemoteFramesGoldenTests: XCTestCase {
         (fx["requires_op"] as? [String]) ?? (fx["requires_op"] as? String).map { [$0] } ?? []
     }
 
-    private func handshakeOps() throws -> Set<String> {
-        let c = try Client(port: port)
+    private func machineInfo(port: UInt16, tls: String?) throws -> [String: Any] {
+        let c = try Client(port: port, tls: tls)
         try c.send(Data([0x08, 0, 0, 0, 0]))
         let (_, payload) = try c.frame()
-        return Set((try JSONSerialization.jsonObject(with: payload) as? [String: Any])?["ops"] as? [String] ?? [])
+        return try XCTUnwrap(try JSONSerialization.jsonObject(with: payload) as? [String: Any])
     }
 
     private struct Mismatch: Error, CustomStringConvertible { let description: String }
 
     /// One deadline per step, `timeout` (the spec's 5 s), as run.py.
-    private func run(_ fx: [String: Any], port: UInt16? = nil, timeout: TimeInterval = 5) throws {
+    private func run(_ fx: [String: Any], port: UInt16? = nil, tls: String? = nil, timeout: TimeInterval = 5) throws {
         for hex in fx["setup"] as? [String] ?? [] {   // #838: each on a fresh connection, one frame read
-            let s = try Client(port: port ?? self.port)
+            let s = try Client(port: port ?? self.port, tls: tls)
             try s.send(Self.unhex(hex))
             _ = try s.frame(timeout: timeout)
         }
-        let c = try Client(port: port ?? self.port)
+        let c = try Client(port: port ?? self.port, tls: tls)
         for step in fx["steps"] as? [[String: Any]] ?? [] {
             let end = Date() + timeout   // per step, as run.py's c.arm() (QA #627 INFO-4)
             if let hex = step["send"] as? String {
@@ -1200,9 +1376,14 @@ private final class Client {
     enum Failure: Error, Equatable { case connect, closed, timeout, oversize }
 
     private let fd: Int32
+    /// #3278: set: every byte goes through it and `fd` is -1.
+    private let link: TLSLink?
     private var buf = Data()
 
-    init(port: UInt16) throws {
+    /// `tls`: the hash of the only key it takes; nil: plain.
+    init(port: UInt16, tls: String? = nil) throws {
+        link = try tls.map { try TLSLink(port: port, hash: $0) }
+        guard link == nil else { fd = -1; return }
         fd = socket(AF_INET, SOCK_STREAM, 0)
         var addr = sockaddr_in()
         addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
@@ -1220,16 +1401,18 @@ private final class Client {
     /// An accepted socket (FakeServer's side).
     init(fd: Int32) {
         self.fd = fd
+        link = nil
         var one: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
     }
 
-    deinit { Darwin.close(fd) }
+    deinit { if fd >= 0 { Darwin.close(fd) } }
 
     /// A half-close: the server reads EOF, the socket still reads.
     func shutdownWrite() { Darwin.shutdown(fd, SHUT_WR) }
 
     func send(_ data: Data) throws {
+        if let link { return link.send(data) }
         try data.withUnsafeBytes { raw in
             var off = 0
             while off < raw.count {
@@ -1247,6 +1430,11 @@ private final class Client {
         while buf.count < n {
             let left = end.timeIntervalSinceNow
             guard left > 0 else { throw Failure.timeout }
+            if let link {
+                guard let more = try link.next(until: end) else { return false }
+                buf.append(more)
+                continue
+            }
             // at least 1 ms: a zero timeval waits forever
             var tv = timeval(tv_sec: Int(left), tv_usec: Int32(max((left - floor(left)) * 1e6, 1000)))
             setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
@@ -1294,6 +1482,140 @@ private final class Client {
             return true
         } catch Failure.timeout { return false }
     }
+}
+
+/// #3278: a TLS 1.3 connection to 127.0.0.1 for the blocking Client. It takes only the key with that hash.
+private final class TLSLink: @unchecked Sendable {   // `changed` guards what changes
+    private let conn: NWConnection
+    private let changed = NSCondition()
+    private var got = Data(), ready = false, ended = false
+
+    init(port: UInt16, hash: String) throws {
+        let queue = DispatchQueue(label: "golden-tls-client"), options = NWProtocolTLS.Options()
+        sec_protocol_options_set_min_tls_protocol_version(options.securityProtocolOptions, .TLSv13)
+        sec_protocol_options_set_verify_block(options.securityProtocolOptions, { _, trust, done in
+            let chain = SecTrustCopyCertificateChain(sec_trust_copy_ref(trust).takeRetainedValue()) as? [SecCertificate]
+            let point = chain?.first.flatMap(SecCertificateCopyKey).flatMap { SecKeyCopyExternalRepresentation($0, nil) } as Data?
+            done(point.flatMap(MacKeyHash.init(point:))?.text == hash)
+        }, queue)
+        conn = NWConnection(host: "127.0.0.1", port: try XCTUnwrap(NWEndpoint.Port(rawValue: port)), using: NWParameters(tls: options))
+        conn.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .ready: self?.change { $0.ready = true }
+            case .waiting, .failed, .cancelled: self?.change { $0.ended = true }
+            default: break
+            }
+        }
+        conn.start(queue: queue)
+        read()
+        let end = Date() + 5
+        let up = changed.withLock {
+            while !ready, !ended, changed.wait(until: end) {}
+            return ready
+        }
+        guard up else { throw Client.Failure.connect }
+    }
+
+    deinit { conn.cancel() }
+
+    private func change(_ what: (TLSLink) -> Void) {
+        changed.withLock { what(self); changed.broadcast() }
+    }
+
+    private func read() {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 1 << 16) { [weak self] data, _, done, error in
+            guard let self else { return }
+            self.change {
+                if let data { $0.got.append(data) }
+                if done || error != nil { $0.ended = true }
+            }
+            if !done, error == nil { self.read() }
+        }
+    }
+
+    func send(_ data: Data) { conn.send(content: data, completion: .contentProcessed { _ in }) }
+
+    /// What came since the last call; nil once the server closed; throws at `end`.
+    func next(until end: Date) throws -> Data? {
+        try changed.withLock {
+            while got.isEmpty, !ended { guard changed.wait(until: end) else { throw Client.Failure.timeout } }
+            defer { got = Data() }
+            return got.isEmpty ? nil : got
+        }
+    }
+}
+
+/// #3278: a TLS 1.3 listener on 127.0.0.1 with `key` that keeps what comes inside TLS and never answers.
+private final class TLSPeer: @unchecked Sendable {   // `lock` guards what changes
+    var port: UInt16 { listener.port?.rawValue ?? 0 }
+    private let listener: NWListener
+    private let lock = NSLock()
+    private var got = Data(), conns: [NWConnection] = [], over = 0
+
+    var bytes: Data { lock.withLock { got } }
+
+    init(key: SecKey) throws {
+        let options = try XCTUnwrap(MacKey.identity(of: key).flatMap(DchSessionServer.tlsOptions))
+        listener = try NWListener(using: DchSessionServer.listenerParameters(host: "127.0.0.1", tls: options), on: .any)
+        let queue = DispatchQueue(label: "golden-tls-peer"), up = DispatchSemaphore(value: 0)
+        listener.stateUpdateHandler = { if case .ready = $0 { up.signal() } }
+        listener.newConnectionHandler = { [weak self] conn in
+            guard let self else { return conn.cancel() }
+            self.lock.withLock { self.conns.append(conn) }
+            conn.start(queue: queue)
+            self.read(conn)
+        }
+        listener.start(queue: queue)
+        guard up.wait(timeout: .now() + 5) == .success else { throw Client.Failure.connect }
+    }
+
+    private func read(_ conn: NWConnection) {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 1 << 16) { [weak self] data, _, done, error in
+            guard let self else { return }
+            let more = !done && error == nil
+            self.lock.withLock {
+                if let data { self.got.append(data) }
+                if !more { self.over += 1 }
+            }
+            if more { self.read(conn) }
+        }
+    }
+
+    /// Within 5 s `n` connections came to their end.
+    func ended(_ n: Int) -> Bool {
+        let end = Date() + 5
+        while Date() < end, lock.withLock({ over < n }) { usleep(5_000) }
+        return lock.withLock { over == n }
+    }
+
+    func stop() {
+        listener.cancel()
+        for c in lock.withLock({ conns }) { c.cancel() }
+    }
+}
+
+/// #3278: a port on 127.0.0.1 where a connection is taken by the system and nobody ever reads or writes.
+private final class SilentPeer {
+    let port: UInt16
+    private let fd: Int32
+
+    init() throws {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        self.fd = fd
+        var addr = sockaddr_in(), len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let ok = withUnsafeMutablePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, len) == 0 && listen(fd, 4) == 0 && getsockname(fd, $0, &len) == 0
+            }
+        }
+        port = UInt16(bigEndian: addr.sin_port)
+        guard ok else { throw Client.Failure.connect }   // deinit closes fd
+    }
+
+    deinit { Darwin.close(fd) }
 }
 
 /// QA #625 INFO-R2: a loopback fake that speaks just enough of the protocol for fixture 12:

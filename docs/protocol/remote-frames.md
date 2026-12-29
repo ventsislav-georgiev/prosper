@@ -13,7 +13,7 @@ The conformance set in [`golden/`](golden/) runs against any server: see
 ## Transport and trust
 
 - Plain TCP, port 8771, IPv4 only. No TLS, no tokens, no pairing: Tailscale is the trust
-  boundary.
+  boundary. Prosper speaks the same frames inside TLS on 8772 too: see [Port 8772](#port-8772-the-same-frames-inside-tls).
 - Both servers set TCP_NODELAY on every accepted connection (dch serve: v1.58.0 remote.c :2445, called from serve.c :2480; Prosper since #888); a client should set it too.
 - Prosper binds the first IPv4 address in 100.64.0.0/10 it finds on any interface, which is
   Tailscale's on a normal Mac. With none it does not listen (it retries with backoff); it never
@@ -34,6 +34,43 @@ The conformance set in [`golden/`](golden/) runs against any server: see
 - A server must never bind a wider address than its Tailscale one on its own; `dch serve`
   binds another only when its operator names it (`--bind`). See
   [Decided defaults](#decided-defaults-for-dch-serve) for the rules `dch serve` follows.
+
+### Port 8772: the same frames inside TLS
+
+Prosper only (#3274). `dch serve` has no such port and never sends `tls`. 8771 stays as it is.
+
+- **Same server, same bytes.** 8772 is a second listener on the same address. Framing, `ops`, limits, TCP options, the
+  peer range and the owner check are those of 8771, and a refused peer is closed before a TLS handshake. The two listeners
+  come and go each for itself: either can be up without the other.
+- **TLS 1.3 only**, both as the lowest and the highest version. The server offers no session resumption and no tickets,
+  has early data off, and asks for no client certificate.
+- **The Mac's own key.** The server shows one self-signed certificate around a P-256 key that stays on this Mac. Its
+  name, serial number and dates are the same on every Mac and mean nothing.
+- **`tls` in 0x18** is the hash of that key: SHA-256 over the 65 bytes of the uncompressed public point (`0x04`, X, Y; not
+  over the certificate and not over its SubjectPublicKeyInfo), in base64url (`-` and `_`) without `=`: always 43 characters.
+  It is no secret.
+- **When it is there:** only while the 8772 listener is ready, in the replies on both ports. It is absent while the key is
+  being fetched, while the port is taken or the listener waits or failed, when the key is gone and a person has to
+  decide, and always in a build without Prosper's keychain group, which has no key and never opens 8772.
+
+How a client checks, on **every** connection to 8772 and before it sends a frame:
+
+1. It allows TLS 1.3 only and uses no resumption (a resumed connection shows no certificate), no early data (it can be
+   replayed) and no client certificate.
+2. It takes the public key of the certificate the server showed, makes the hash as above and compares all 43 characters
+   with the one it holds. Nothing else counts: no name, no date, no chain, no trust store.
+3. When they differ, or the key is not a P-256 key or cannot be read, it closes and sends nothing.
+
+What a client does with the value in 0x18:
+
+| `tls` | Client holds no hash for this host | Client holds one |
+|---|---|---|
+| missing | stays on 8771: an older Prosper, `dch serve`, or 8772 is not ready | keeps its hash and does not go back to 8771; 8772 is tried again later |
+| 43 characters of base64url | may dial 8772, and keeps the hash only after a connection there showed that very key | the same hash: nothing to do. Another one: never taken over by itself; a person decides |
+| anything else | as missing | as missing |
+
+A reply on 8771 is not proof of anything: the hash in it is worth what the network is worth. A client that does not know
+the key `tls` ignores it, as any unknown key.
 
 ## Versioning
 
@@ -70,6 +107,8 @@ The conformance set in [`golden/`](golden/) runs against any server: see
   an older client ignores.
 - **1.1 amendment, 2026-12-29** (Prosper #3188): 0x11 rows may carry `block`, the key of dch's own
   `--ls-json`. Still `proto` `"1.1"`: an optional key an older client ignores.
+- **1.1 amendment, 2026-12-29** (Prosper #3274): 0x18 may carry `tls`, and the same frames are served inside TLS on
+  [port 8772](#port-8772-the-same-frames-inside-tls). Still `proto` `"1.1"`: an optional key an older client ignores.
 - A minor bump only adds: new optional keys, new frames, new `ops` names. A client ignores
   keys and `ops` it does not know.
 - A major bump breaks. A client that reads a newer major than its own refuses the host
@@ -318,6 +357,7 @@ its own. Prosper never answers 0x08 with an error.
 | `name` | string | yes (1.0) | Display name. Prosper: the computer name (equal to `hostname`). |
 | `proto` | string | yes (1.0) | `"1.1"` (`"1.0"` before #838). See [Versioning](#versioning). |
 | `wakeId` | string | no | Prosper's remote-wake id, only while remote wake is set up. **A dch server leaves it absent.** |
+| `tls` | string | no | Prosper: the hash of the Mac's key, 43 characters, only while [port 8772](#port-8772-the-same-frames-inside-tls) is ready. **A dch server leaves it absent.** |
 
 Example (Prosper, clipboard sync off, no model, commands off, no watch):
 
@@ -879,7 +919,13 @@ never attaches. A 0x23 or 0x1f on an attached connection gets 0x13
 ```
 python3 docs/protocol/golden/run.py 100.x.y.z:8771             # read-only fixtures
 python3 docs/protocol/golden/run.py 100.x.y.z:8771 --mutating  # also 07, 08, 12, 14-16, 18, 26-29, 31-39, 42, 44, 45, 47: they run dch
+python3 docs/protocol/golden/run.py 100.x.y.z:8772 --tls HASH  # inside TLS; HASH is `tls` of the 0x18 reply
 ```
+
+With `--tls` each connection compares the key the server shows with HASH before it sends a frame. Another key, or a
+certificate that cannot be read, ends the run with a `WRONG KEY` line and exit code 3; a port that does not speak TLS is a
+refused handshake, exit code 2. It needs a Python whose `ssl` module has TLS 1.3, which macOS's own `/usr/bin/python3` has not
+(it says so, exit code 2); without `--tls` any Python 3 does.
 
 Without `--mutating` the runner skips, and prints as SKIP, every fixture marked `mutating`:
 07 (kill runs `dch -k`), 08 (rename runs `dch -m`), both on a name no session should have, and
@@ -945,7 +991,7 @@ a watch connection (the frame between the snapshot and the 0x13 depends on a sec
 fixtures, not written yet). Prosper's unit tests pin both.
 
 It exits 0 when every fixture that applies passes. Prosper's CI runs the same files against an
-in-process server with fakes for dch (`RemoteFramesGoldenTests`); that test fails with a clear
+in-process server with fakes for dch (`RemoteFramesGoldenTests`), over plain TCP and over TLS; that test fails with a clear
 message when `docs/protocol/golden` is not beside `app/`.
 
 ### Fixture format

@@ -18,7 +18,8 @@
           "os": "string~.+",
           "name": "string",
           "proto": "string~1\\.[0-9]+",
-          "?wakeId": "string"
+          "?wakeId": "string",
+          "?tls": "string~[A-Za-z0-9_-]{43}"
         }
       }
     }

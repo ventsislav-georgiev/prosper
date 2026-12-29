@@ -3,10 +3,12 @@
 
 Python 3 stdlib only. See ../remote-frames.md, "Golden frames", for the fixture format.
 
-    python3 run.py HOST:PORT [--mutating] [--fixtures DIR] [--timeout SECONDS]
+    python3 run.py HOST:PORT [--mutating] [--fixtures DIR] [--timeout SECONDS] [--tls HASH]
 
 Exit 0 when every fixture that applies passes, 1 on any failure, 2 on bad usage or a host
-that refuses the handshake. Without --mutating, fixtures marked "mutating" (07 kill, 08 rename,
+that refuses the handshake, 3 when --tls is given and the server shows another key. --tls runs the
+same fixtures inside TLS 1.3 and needs a Python whose ssl module has it (macOS's own /usr/bin/python3
+has not); HASH is the `tls` of the 0x18 reply. Without --mutating, fixtures marked "mutating" (07 kill, 08 rename,
 12, 14 and 15 attach, 16 create, 18 and 26-29 ctl after a create, 31 and 32 against a server
 without the id-shaped check: each runs dch on the server) are
 skipped and reported as SKIP.
@@ -31,6 +33,10 @@ class Fail(Exception):
 
 class TimedOut(Fail):
     pass
+
+
+class WrongKey(Exception):
+    """--tls: the server did not show the key asked for. No Fail: it ends the whole run."""
 
 
 def unhex(s):
@@ -83,12 +89,84 @@ def shape_ok(shape, v, path="$"):
     return f"{path}: bad shape {shape!r}"
 
 
+def der_items(data):
+    """The DER items that fill `data` to its last byte, as (tag, content). Strict: no guess at a wrong length."""
+    items = []
+    while data:
+        if len(data) < 2 or data[0] & 0x1F == 0x1F:
+            raise Fail("not DER: a bad tag or no length")
+        tag, n, at = data[0], data[1], 2
+        if n > 0x7F:
+            at += n & 0x7F
+            n = int.from_bytes(data[2:at], "big")
+            # the shortest form only, which also refuses the open length 0x80
+            if at > 6 or len(data) < at or n < 0x80 or data[2] == 0:
+                raise Fail("not DER: a bad length")
+        if len(data) < at + n:
+            raise Fail("not DER: cut short")
+        items.append((tag, data[at:at + n]))
+        data = data[at + n:]
+    return items
+
+
+def der_sequence(item, tags):
+    """What is in this SEQUENCE; its items must begin with `tags`."""
+    items = der_items(item[1]) if item[0] == 0x30 else []
+    if [t for t, _ in items[:len(tags)]] != tags:
+        raise Fail("not the certificate of a P-256 key")
+    return items
+
+
+def key_hash(cert):
+    """The hash of a DER certificate's P-256 key, written as `tls` in the 0x18 reply."""
+    import base64
+    import hashlib
+    whole = der_items(cert)
+    if len(whole) != 1:
+        raise Fail("not one certificate")
+    parts = der_sequence(whole[0], [0x30, 0x30, 0x03])
+    # version, serial, algorithm, issuer, dates, subject, key; extensions may follow
+    body = der_sequence(parts[0], [0xA0, 0x02, 0x30, 0x30, 0x30, 0x30, 0x30])
+    key = der_sequence(body[6], [0x30, 0x03])
+    kind, point = key[0][1], key[1][1]
+    # three parts, version 3; id-ecPublicKey, prime256v1; no unused bits and an uncompressed point
+    if (len(parts), len(key), body[0][1]) != (3, 2, b"\x02\x01\x02") or kind != unhex("06072a8648ce3d0201 06082a8648ce3d030107") \
+            or len(point) != 66 or point[:2] != b"\x00\x04":
+        raise Fail("not the certificate of a P-256 key")
+    return base64.urlsafe_b64encode(hashlib.sha256(point[1:]).digest()).decode().rstrip("=")
+
+
+def over_tls(sock, want):
+    """`sock` inside TLS 1.3, once the server's key has the hash `want`. Only the key counts: no name, date or chain."""
+    import ssl
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    ctx.minimum_version = ctx.maximum_version = ssl.TLSVersion.TLSv1_3
+    s = ctx.wrap_socket(sock)   # proves too that the server holds the key of its certificate
+    try:
+        got = key_hash(s.getpeercert(binary_form=True) or b"")
+    except Fail as e:
+        s.close()
+        raise WrongKey(f"the server's certificate cannot be read ({e})")
+    if got != want:
+        s.close()
+        raise WrongKey(f"the server shows another key: want {want}, got {got}")
+    return s
+
+
 class Conn:
     """One connection. Every wait ends at `self.end`, one deadline per step (arm() sets it),
     so a server that keeps sending cannot stretch a step past its timeout (QA #625 INFO-R3-4)."""
 
-    def __init__(self, addr, timeout):
+    def __init__(self, addr, timeout, tls=None):
         self.s = socket.create_connection(addr, timeout=timeout)
+        if tls:
+            try:
+                self.s = over_tls(self.s, tls)
+            except BaseException:
+                self.s.close()
+                raise
         self.timeout = timeout
         self.buf = b""
         self.arm()
@@ -171,9 +249,9 @@ def check_frame(want, t, payload):
     return None
 
 
-def one_frame(addr, timeout, hx):
+def one_frame(addr, timeout, hx, tls=None):
     """Send `hx` on a fresh connection, read one frame, close: a setup or cleanup step."""
-    c = Conn(addr, timeout)
+    c = Conn(addr, timeout, tls)
     try:
         c.send(unhex(hx))
         return c.frame()
@@ -192,13 +270,13 @@ def skip_reason(fx, ops):
     return None
 
 
-def run(fx, addr, timeout):
+def run(fx, addr, timeout, tls=None):
     for hx in fx.get("setup", []):
         try:
-            one_frame(addr, timeout, hx)
+            one_frame(addr, timeout, hx, tls)
         except (Fail, OSError) as e:
             raise Fail(f"setup: {e}")
-    c = Conn(addr, timeout)
+    c = Conn(addr, timeout, tls)
     try:
         for step in fx["steps"]:
             c.arm()   # per step, not per connection: pinned by RemoteFramesGoldenTests (QA #627 INFO-4)
@@ -222,8 +300,8 @@ def run(fx, addr, timeout):
         c.close()
 
 
-def handshake(addr, timeout):
-    c = Conn(addr, timeout)
+def handshake(addr, timeout, tls=None):
+    c = Conn(addr, timeout, tls)
     try:
         c.send(unhex("08 00000000"))
         t, payload = c.frame()
@@ -238,19 +316,43 @@ def handshake(addr, timeout):
     return info
 
 
+def usable_hash(s):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{43}", s):
+        raise argparse.ArgumentTypeError("HASH is the 43 characters of `tls` in the 0x18 reply")
+    return s
+
+
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "--tls" in argv[:-1]:   # joined, as one hash in 64 begins with "-", which argparse takes for an option
+        i = argv.index("--tls")
+        argv[i:i + 2] = ["--tls=" + argv[i + 1]]
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("target", help="host:port")
     ap.add_argument("--mutating", action="store_true", help="also run fixtures that change server state")
     ap.add_argument("--fixtures", default=os.path.dirname(os.path.abspath(__file__)))
     ap.add_argument("--timeout", type=float, default=10)
+    ap.add_argument("--tls", metavar="HASH", type=usable_hash, help="speak TLS 1.3 and send only to the key with this hash")
     a = ap.parse_args(argv)
     host, _, port = a.target.rpartition(":")
     if not host or not port.isdigit():
         ap.error("target must be host:port")
     addr = (host.strip("[]"), int(port))
+    if a.tls:
+        import ssl
+        if not ssl.HAS_TLSv1_3:
+            print(f"FAIL --tls: this Python has no TLS 1.3 ({ssl.OPENSSL_VERSION}); take another python3")
+            return 2
     try:
-        info = handshake(addr, a.timeout)
+        return run_all(a, addr)
+    except WrongKey as e:
+        print(f"WRONG KEY: {e}. Nothing was sent to it.")
+        return 3
+
+
+def run_all(a, addr):
+    try:
+        info = handshake(addr, a.timeout, a.tls)
     except (Fail, OSError, ValueError) as e:
         print(f"FAIL handshake: {e}")
         return 2
@@ -268,7 +370,7 @@ def main(argv=None):
             print(f"SKIP {fx['id']}: mutating (pass --mutating)")
             continue
         try:
-            run(fx, addr, a.timeout)
+            run(fx, addr, a.timeout, a.tls)
             print(f"PASS {fx['id']}")
         except (Fail, OSError) as e:
             failed += 1
@@ -276,7 +378,7 @@ def main(argv=None):
         finally:
             for hx in fx.get("cleanup", []):
                 try:
-                    one_frame(addr, a.timeout, hx)
+                    one_frame(addr, a.timeout, hx, a.tls)
                 except (Fail, OSError):
                     pass
     print("FAILED" if failed else "OK", f"({failed} failed)")
