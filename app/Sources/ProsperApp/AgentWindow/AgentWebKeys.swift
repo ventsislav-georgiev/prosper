@@ -161,7 +161,7 @@ import ProsperWebBlock
     func takes(_ event: NSEvent) -> Bool {
         if AgentsNSWindow.FocusClick.downs.contains(event.type) { isQuiet = false }
         guard isQuiet, event.type == .keyDown, event.modifierFlags.intersection([.command, .control]).isEmpty else { return false }
-        window?.model?.dropPendingResume()   // typed, as in sendEvent: a session that lists later takes no keyboard
+        window?.model?.typed()   // as in sendEvent: a session that lists later takes no keyboard
         return true
     }
 

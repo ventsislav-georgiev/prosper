@@ -297,7 +297,10 @@ final class RemoteSessionThisMacTests: XCTestCase {
         ControlSessions.islandStore = { st }
         ControlSessions.showForPerson = { during(m); return m }
         ControlSessions.say = { said.append($0) }
+        var waits: [@MainActor () -> Void] = []
+        m.remoteAfter = { waits.append($1) }
         ControlSessions.open(s)
+        waits.forEach { $0() }   // #3296: the wait for a row that never comes
         return (m.selection == .live(base.paneKey("start")) ? nil : m.selection, said)
     }
     private static let studioAPI = #"[{"name":"api","alias":"","host":"studio","state":"idle","stale":false,"cwd":null}]"#

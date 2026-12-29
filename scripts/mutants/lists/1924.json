@@ -54,7 +54,7 @@
   {
    "name": "no-key-drop",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "        if event.type == .keyDown { model?.dropPendingResume() }   // #1924: typed before the resumed session listed\n",
+   "old": "        if event.type == .keyDown { model?.typed() }   // #1924: typed before the resumed session listed\n",
    "new": "",
    "expect": "killed"
   },

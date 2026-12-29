@@ -191,7 +191,8 @@ enum ControlSessions {
     /// agent off the person's keys, and this is the person. No live session by that name or title, two of them, or the
     /// island off: nothing is shown and nothing changes.
     /// A local session resumed under a title two sessions share goes by the name it revived as.
-    /// #3280: another Mac's session is that Mac's only: its sidebar row clicked, or a line when no row lists it; never a
+    /// #3280: another Mac's session is that Mac's only: its sidebar row clicked, or a line when no row lists it
+    /// (#3296: within 8 seconds, for the notice of a session just started comes before that Mac's list); never a
     /// local one of that name or title, and a local one's notice never opens another Mac's. Where the change did not say
     /// the Mac, "<host>:<name>" is another Mac's only when no local session has exactly that name.
     static func open(_ s: ControlNoticeSession) {
@@ -212,11 +213,10 @@ enum ControlSessions {
     }
 
     private static func openThere(_ host: String, _ name: String) {
-        func listed(_ m: AgentWindowModel?) -> Bool { m?.remoteSessions.contains { $0.host == host && $0.name == name } == true }
-        guard listed(model()) else { return sayNotListed("\(name) on \(host)") }
-        guard let m = showForPerson() else { return }
-        guard listed(m) else { return sayNotListed("\(name) on \(host)") }   // it went while the window came up
-        m.click(.remote(host: host, name: name))
+        // #3296: shown before the row is there: only a window that shows asks the other Macs for their lists.
+        let listed = model()?.remoteLists(.remote(host: host, name: name)) == true
+        guard let m = showForPerson() else { return listed ? () : sayNotListed("\(name) on \(host)") }   // the island is off
+        m.clickWhenListed(host: host, name: name) { sayNotListed("\(name) on \(host)") }
     }
 
     private static func sayNotListed(_ what: String) {

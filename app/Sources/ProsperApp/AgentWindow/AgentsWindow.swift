@@ -364,6 +364,7 @@ final class AgentsWindow {
     private func hide(_ win: NSWindow) {
         guard grace == nil else { return }
         model?.setVisible(false)
+        model?.dropAwaitedRow()   // #3296: here, for a covered window keeps it
         dismissed(win)
         let t = Timer(timeInterval: Self.hideGrace, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { if let self, let w = self.window { self.teardown(w) } }
@@ -1272,7 +1273,7 @@ final class AgentsNSWindow: NSWindow {
                 return
             }
         }
-        if event.type == .keyDown { model?.dropPendingResume() }   // #1924: typed before the resumed session listed
+        if event.type == .keyDown { model?.typed() }   // #1924: typed before the resumed session listed
         var focusing = false
         let left = event.type == .leftMouseDown
         if FocusClick.downs.contains(event.type), let model {

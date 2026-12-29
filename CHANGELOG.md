@@ -81,6 +81,8 @@ tag from the now-released section and put it on the new top draft.
 - X-ray, Answer and Command-K on a session of another Mac always mean that session, also when this Mac has one named
   the same way (for example "mini:api"). With a dch older than 1.306.0, Answer and Command-K are refused in that case
   and nothing is changed. (#3281)
+- A click on the notice of a session just started or resumed on another Mac now waits up to 8 seconds for that Mac to
+  list it, then opens it, instead of saying at once that it is not listed (#3296).
 
 ## v2.214.0
 

@@ -1,0 +1,30 @@
+{
+ "entry": 3296,
+ "filter": "ControlNoticeRowWaitTests",
+ "mutants": [
+  {"name": "the-row-comes-and-nothing-opens", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        landAwaitedRow()   // after the refresh: the row is in the sidebar\n", "new": "",
+   "expect": "killed", "filter": "ControlNoticeRowWaitTests/testTheRowComesInTimeAndOpensOnce"},
+  {"name": "a-pick-does-not-end-the-wait", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        if manual, !keysStay { dropAwaitedRow() }   // #3296\n", "new": "",
+   "expect": "killed", "filter": "ControlNoticeRowWaitTests/testThePersonGoesOnMeanwhile"},
+  {"name": "an-agents-jump-ends-the-wait", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "if manual, !keysStay { dropAwaitedRow() }", "new": "if manual { dropAwaitedRow() }",
+   "expect": "killed", "filter": "ControlNoticeRowWaitTests/testAnAgentsJumpKeepsTheWait"},
+  {"name": "a-second-click-waits-anew", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        if let a = awaitedRow, a.id == id, a.form == newSession { return }\n", "new": "",
+   "expect": "killed", "filter": "ControlNoticeRowWaitTests/testTwoClicksAreOneWait"},
+  {"name": "an-old-waits-end-is-the-new-ones", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "let a = self.awaitedRow, a.turn == turn else { return }", "new": "let a = self.awaitedRow else { return }",
+   "expect": "killed", "filter": "ControlNoticeRowWaitTests/testAClickOnAnotherNoticeReplacesTheWait"},
+  {"name": "any-host-of-that-name", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "remoteSessions.contains { .remote(host: $0.host, name: $0.name) == id }", "new": "remoteSessions.contains { if case .remote(_, let n) = id { $0.name == n } else { false } }",
+   "expect": "killed", "filter": "ControlNoticeRowWaitTests/testTheSameNameOnAnotherHostIsNotIt"},
+  {"name": "a-changed-form-is-closed", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        if a.form == newSession { click(a.id) }\n", "new": "        click(a.id)\n",
+   "expect": "killed", "filter": "ControlNoticeRowWaitTests/testAFormThatWasOpenAtTheClick"},
+  {"name": "a-closed-window-waits-on", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        model?.dropAwaitedRow()   // #3296: here, for a covered window keeps it\n", "new": "",
+   "expect": "killed", "filter": "ControlNoticeRowWaitTests/testTheWindowClosesMeanwhile"}
+ ]
+}

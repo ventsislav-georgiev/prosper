@@ -2418,6 +2418,7 @@ final class AgentWindowModel: ObservableObject {
     func adopt(_ l: PaneLayout) {
         guard !closed else { return }
         let moved = l.focused != layout.focused
+        if moved, !keysStay { dropAwaitedRow() }   // #3296: another pane or layout
         // #900 B2 step 6b2d (3.1 :224): a focus change or another set of panes drops the pane refusal. Gate on only, and a
         // write only when one is set: a gate-off person never sees a publish from here.
         if AgentPaneLayout.splitsEnabled, paneRefusal != nil, moved || l.order != layout.order { paneRefusal = nil }
@@ -2940,13 +2941,11 @@ final class AgentWindowModel: ObservableObject {
             changed = true
         }
         let awaited = pendingSpawn.map { AgentTerminalSpawn.remoteHost($0.key) != nil } ?? false
-            || unseenStarts.contains { AgentTerminalSpawn.remoteHost($0.key) != nil }
+            || unseenStarts.contains { AgentTerminalSpawn.remoteHost($0.key) != nil } || awaitedRow != nil   // #3296
         if changed || awaited { remoteGap = Self.remoteEvery } else if listed {
             remoteGap = min(remoteGap * 2, Self.remoteIdleMax)
         }
-        guard changed || times, let s = store else { return }
-        refresh(sessions: s.sessions, history: s.history, sort: s.sort, groups: s.sessionGroups, details: s.details,
-                actions: s.actions)
+        if changed || times { relist() }
     }
 
     /// #1555: once per showing, the client's version decides follow or call (off main in the app, inline under XCTest).
@@ -3023,6 +3022,47 @@ final class AgentWindowModel: ObservableObject {
         guard let s = store else { return }
         refresh(sessions: s.sessions, history: s.history, sort: s.sort, groups: s.sessionGroups, details: s.details,
                 actions: s.actions)
+        landAwaitedRow()   // after the refresh: the row is in the sidebar
+    }
+
+    /// #3296: the row of another Mac a click on its notice waits for: that Mac's list comes a moment after the notice.
+    /// Dropped, with no word, when the person goes on: a pick, another pane or layout, a mouse-down in the sidebar, a key
+    /// typed, a new session or shell, a change in the open form, the window closed. A covered window or another app in
+    /// front drops nothing, nor does an agent's sessions.focus (keysStay).
+    private(set) var awaitedRow: (id: AgentSidebar.RowID, form: AgentNewSessionForm?, turn: Int)?
+    private var awaitedTurn = 0
+    static let awaitRowFor: TimeInterval = 8
+
+    func dropAwaitedRow() { awaitedRow = nil }
+
+    /// #3296: `click` on the row of session `name` of `host`, now or as soon as it is listed; `never` when it is not in time.
+    /// The same row again keeps the wait under way; another one replaces it.
+    func clickWhenListed(host: String, name: String, never: @escaping @MainActor () -> Void) {
+        let id = AgentSidebar.RowID.remote(host: host, name: name)
+        if remoteLists(id) { return click(id) }
+        if let a = awaitedRow, a.id == id, a.form == newSession { return }
+        awaitedTurn += 1
+        let turn = awaitedTurn
+        awaitedRow = (id, newSession, turn)
+        remoteAfter(Self.awaitRowFor) { [weak self] in
+            guard let self, let a = self.awaitedRow, a.turn == turn else { return }
+            self.awaitedRow = nil
+            if a.form == self.newSession { never() }
+        }
+        guard remoteFollows != true else { return }   // the follow child says it by itself
+        remoteAt = nil   // the list again at once
+        remoteGap = Self.remoteEvery
+        pollRemote()
+    }
+
+    private func landAwaitedRow() {
+        guard let a = awaitedRow, remoteLists(a.id) else { return }
+        awaitedRow = nil
+        if a.form == newSession { click(a.id) }
+    }
+
+    func remoteLists(_ id: AgentSidebar.RowID) -> Bool {
+        remoteSessions.contains { .remote(host: $0.host, name: $0.name) == id }
     }
 
     /// The child ended on its own: restarted after AgentTerminal's backoff (a child that lived `reconnectSettled`
@@ -3306,6 +3346,7 @@ final class AgentWindowModel: ObservableObject {
         defer { step(nil) }
         step("agents.switch.pick")
         if manual { removing = nil; pendingSpawn = nil; newSession = nil; pendingResume = nil }
+        if manual, !keysStay { dropAwaitedRow() }   // #3296
         // #831 A2 (3.5): into the focused pane through the browse rule, never straight into the tree. One pane: the
         // pick replaces its target (or swaps it for the name's own record, #580); B1: `selection` is its resolve, and
         // `settle()` drops the strip's question on a change of row.
@@ -3473,6 +3514,7 @@ final class AgentWindowModel: ObservableObject {
         let picked = fill ? layout.fill(target(id), in: pane) : layout.put(target(id), in: pane)
         guard case let .success(put) = picked, put != layout,
               case let .success(l) = put.focus(pane) else { return }
+        dropAwaitedRow()   // #3296
         removing = nil; pendingSpawn = nil; newSession = nil
         if paneRefusal != nil { paneRefusal = nil }
         layout = l
@@ -3920,6 +3962,7 @@ final class AgentWindowModel: ObservableObject {
     func dropPendingFocus() {
         terminal.dropPendingFocus()
         pendingResume = nil   // #1924
+        dropAwaitedRow()   // #3296
     }
 
     /// Up/down: the next or previous shown row across groups, clamped; from none, the first.
@@ -4115,6 +4158,7 @@ final class AgentWindowModel: ObservableObject {
     /// #2063: `group`, a group header's New session here: the form's Group picker opens on it (an open form takes it too).
     func openNewSession(folder: String? = nil, group: String? = nil) {
         newSessionFocus += 1
+        if !isUnseen { dropAwaitedRow() }   // #3296
         guard newSession == nil || launchKey != nil else {   // #2058: over a started pane, a new form
             if let group { setNewSessionGroup(group) }
             return
@@ -4451,6 +4495,7 @@ final class AgentWindowModel: ObservableObject {
     /// else at once in ⌘N's folder with its free name.
     @discardableResult
     func startShell() -> Bool {
+        if !isUnseen { dropAwaitedRow() }   // #3296
         let argv = [AgentNewSession.loginShell(shell), "-l"]
         if let f = newSession {
             guard canStartNewShell, newSessionShellRefusal == nil else { return false }
@@ -4907,6 +4952,12 @@ final class AgentWindowModel: ObservableObject {
 
     func dropPendingResume() { pendingResume = nil }
 
+    /// A key typed in the window: neither a resumed session (#1924) nor a row that lists later (#3296) takes the keyboard.
+    func typed() {
+        dropPendingResume()
+        dropAwaitedRow()
+    }
+
     /// #1924: the resumed session listed: into the pane it was asked from (choose: the pane takes it and the keys; a
     /// .session pane that resolves to it already only takes the keys), once, and only if that pane still holds the target
     /// it was asked on.
@@ -5055,6 +5106,7 @@ final class AgentWindowModel: ObservableObject {
         setVisible(false)
         closed = true
         pendingSpawn = nil   // its deadline timer goes with it
+        dropAwaitedRow()   // #3296: and its line
         unseenStarts = []
         subscription = nil
         // 11.2 "window closed: runtime freed": every pane's model stopped, then released (no pane model outlives this).
