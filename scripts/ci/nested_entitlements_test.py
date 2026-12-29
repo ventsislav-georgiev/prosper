@@ -23,6 +23,7 @@ FOUR = {JIT, EVENTS, CALENDARS, AUDIO}
 SPARKLE = "Contents/Frameworks/Sparkle.framework"
 LLAMA = "Contents/Frameworks/llama.framework"
 HELPER = "Contents/MacOS/ProsperHelper"
+PROCESS_HELPER = "Contents/MacOS/ProsperProcessHelper"
 BROKER = "Contents/MacOS/ProsperExtensionBroker"
 MAIN = "Contents/MacOS/ProsperApp"
 GROUP = "keychain-access-groups"
@@ -33,6 +34,7 @@ XPC = SPARKLE + "/Versions/B/XPCServices"
 # What each program must end up with, written out here a second time on purpose: a change of the table is a decision.
 WANT = {
     HELPER: set(),
+    PROCESS_HELPER: set(),
     "Contents/MacOS/CCPoolKeeper": set(),
     "Contents/MacOS/ProsperAppStage": set(),
     BROKER: set(),
@@ -181,6 +183,48 @@ class NestedEntitlementsTests(unittest.TestCase):
             os.remove(self.path("Contents/Helpers/" + name))
         self.sign()
         self.assertEqual(self.check().returncode, 0)
+
+    def test_the_process_helper_may_be_missing_and_has_no_right_when_there(self):
+        self.sign()
+        self.resign(PROCESS_HELPER, {"com.apple.security.cs.debugger": True})
+        self.seal()
+        self.assertRed(f"error: {PROCESS_HELPER} carries entitlements [com.apple.security.cs.debugger], the table says [].")
+        os.remove(self.path(PROCESS_HELPER))
+        self.sign()
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"{len(WANT) - 1} nested programs", r.stdout)
+
+    def test_bundle_sh_takes_the_process_helper_only_when_asked(self):
+        """Its own block of bundle.sh, run on an empty app: without the variable, with another value, with 1."""
+        with open(os.path.join(SCRIPTS, "bundle.sh"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertEqual(text.count("ProsperProcessHelper"), text[text.index("# #3200:"):text.index("# #1676:")].count("ProsperProcessHelper"))
+        block = text[text.index("# #3200:"):text.index("# #1676:")]
+        root = os.path.dirname(self.app)
+        app, built = os.path.join(root, "new", "Prosper.app"), os.path.join(root, "app/.build/release/ProsperProcessHelper")
+        os.makedirs(app + "/Contents/MacOS")
+        head = "set -euo pipefail\nROOT=$1; APP=$2; PROFILE=release; SIGN_FLAGS=(--force --sign - --options runtime)\n"
+
+        def bundle(value):
+            env = {"PATH": "/usr/bin:/bin", **({} if value is None else {"PROSPER_PROCESS_HELPER": value})}
+            return subprocess.run(["/bin/bash", "-c", head + block, "-", root, app], env=env, capture_output=True, text=True)
+
+        self.assertEqual(bundle("1").returncode, 1, "asked for and not built")
+        os.makedirs(os.path.dirname(built))
+        shutil.copy(self.exe, built)
+        for value in [None, "", "0"]:
+            self.assertEqual(bundle(value).returncode, 0)
+            self.assertEqual(os.listdir(app + "/Contents/MacOS"), [])
+            self.assertFalse(os.path.exists(app + "/Contents/Library"))
+        r = bundle("1")
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertIn("runtime", codesign("-dv", app + "/Contents/MacOS/ProsperProcessHelper").stderr)
+        label = "eu.illegible.prosper.processhelper"
+        with open(f"{app}/Contents/Library/LaunchDaemons/{label}.plist", "rb") as f:
+            self.assertEqual(plistlib.load(f), {
+                "Label": label, "BundleProgram": PROCESS_HELPER, "MachServices": {label: True},
+                "AssociatedBundleIdentifiers": ["eu.illegible.prosper"]})
 
     def test_a_signature_that_fails_stops_the_pass(self):
         r = run("/bin/bash", SCRIPT, "sign", self.app, "--force", "--sign", "No Such Identity 3047")

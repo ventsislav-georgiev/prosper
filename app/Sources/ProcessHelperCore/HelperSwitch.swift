@@ -8,8 +8,8 @@ package enum HelperSwitch: Sendable, Equatable {
     case on(user: uid_t)
 
     package static let systemFolder = "/Library/Application Support/Prosper"
-    static let name = "process-helper.json"
-    static let format = 1
+    package static let name = "process-helper.json"
+    package static let format = 1
 
     private struct Stored: Decodable {
         let format: Int
@@ -34,7 +34,7 @@ package enum HelperSwitch: Sendable, Equatable {
         return parse(Data(bytes[..<size]))
     }
 
-    private static func isSafe(_ opened: Int32, _ kind: mode_t, _ owner: uid_t) -> Bool {
+    package static func isSafe(_ opened: Int32, _ kind: mode_t, _ owner: uid_t) -> Bool {
         var facts = stat()
         return fstat(opened, &facts) == 0 && facts.st_mode & S_IFMT == kind && facts.st_uid == owner
             && facts.st_mode & (S_IWGRP | S_IWOTH) == 0

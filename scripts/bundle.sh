@@ -314,6 +314,40 @@ else
   echo "warn: $LID_HELPER_BIN not found — lid-stay-awake (openlid) will be inert. Run scripts/build.sh $PROFILE first." >&2
 fi
 
+# #3200: the read-only root daemon of Process Inspector (ProsperProcessHelper). Nothing registers it yet, so a bundle carries
+# it only with PROSPER_PROCESS_HELPER=1: no release ships a root program nobody can use. #3202 turns it on. launchd starts it
+# when the app asks for its Mach service, and it ends by itself: no RunAtLoad, no KeepAlive.
+if [[ "${PROSPER_PROCESS_HELPER:-}" == 1 ]]; then
+  PROCESS_HELPER_BIN="$ROOT/app/.build/$PROFILE/ProsperProcessHelper"
+  PROCESS_HELPER_LABEL="eu.illegible.prosper.processhelper"
+  [[ -x "$PROCESS_HELPER_BIN" ]] || { echo "error: $PROCESS_HELPER_BIN not found. Run scripts/build.sh $PROFILE first." >&2; exit 1; }
+  cp "$PROCESS_HELPER_BIN" "$APP/Contents/MacOS/ProsperProcessHelper"
+  mkdir -p "$APP/Contents/Library/LaunchDaemons"
+  cat > "$APP/Contents/Library/LaunchDaemons/$PROCESS_HELPER_LABEL.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>$PROCESS_HELPER_LABEL</string>
+	<key>BundleProgram</key>
+	<string>Contents/MacOS/ProsperProcessHelper</string>
+	<key>MachServices</key>
+	<dict>
+		<key>$PROCESS_HELPER_LABEL</key>
+		<true/>
+	</dict>
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>eu.illegible.prosper</string>
+	</array>
+</dict>
+</plist>
+PLIST
+  codesign "${SIGN_FLAGS[@]}" "$APP/Contents/MacOS/ProsperProcessHelper" >/dev/null 2>&1 || \
+    echo "warn: codesign ProsperProcessHelper failed." >&2
+fi
+
 # #1676: the ccpool port keeper (Contents/MacOS/CCPoolKeeper), a user-level process the app spawns while the ccpool
 # proxy runs; it holds the port across an update relaunch and hands it only to a peer signed as Prosper with this
 # same team, so it carries the app's identity.

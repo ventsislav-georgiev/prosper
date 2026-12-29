@@ -1,0 +1,31 @@
+{
+  "entry": 3200,
+  "filter": "ProcessHelperServerTests|ProcessHelperReadsTests|ProcessHelperSwitchFileTests",
+  "mutants": [
+    {"name": "m1_a_place_before_the_user_check", "file": "app/Sources/ProcessHelperService/ProcessHelperServer.swift",
+     "old": "guard !isEnding, ProcessHelperClientRule.isAtScreen(user, outside.userAtScreen()),\n                  gate.connect(lastID + 1, user: user) == .done else {",
+     "new": "lastID += 1\n            guard !isEnding, gate.connect(lastID + 1, user: user) == .done,\n                  ProcessHelperClientRule.isAtScreen(user, outside.userAtScreen()) else {",
+     "expect": "killed", "filter": "ProcessHelperServerTests/testTheUserIsCheckedBeforeAPlaceIsGiven", "note": "refused callers fill the four places"},
+    {"name": "m2_a_requirement_without_the_team", "file": "app/Sources/ProcessHelperService/ProcessHelperClientRule.swift",
+     "old": "        + \" and certificate leaf[subject.OU] = \\\"V5XV3994L8\\\"\"\n", "new": "",
+     "expect": "killed", "filter": "ProcessHelperServerTests/testTheRequirementCompiles", "note": "a text; no listener outside the test"},
+    {"name": "m3_a_requirement_without_the_version", "file": "app/Sources/ProcessHelperService/ProcessHelperClientRule.swift",
+     "old": "        + \" and \" + atLeast(lowestVersion)\n", "new": "",
+     "expect": "killed", "filter": "ProcessHelperServerTests/testTheRequirementCompiles", "note": "an old Prosper"},
+    {"name": "m4_a_failed_read_does_not_end", "file": "app/Sources/ProcessHelperService/ProcessHelperServer.swift",
+     "old": "                ended(id)\n", "new": "                if reading.result == .done { ended(id) }\n",
+     "expect": "killed", "filter": "ProcessHelperServerTests/testAFailedCallEndsToo", "note": "the connection stays busy"},
+    {"name": "m5_the_switch_is_read_once", "file": "app/Sources/ProcessHelperService/ProcessHelperServer.swift",
+     "old": "if now < switchReadAt || now - switchReadAt >= Self.switchAge {", "new": "if now < switchReadAt {",
+     "expect": "killed", "filter": "ProcessHelperServerTests/testTheSwitchIsReadAgainBetweenTwoCalls", "note": "turned off and still answered"},
+    {"name": "m6_the_facts_of_another_version", "file": "app/Sources/ProcessHelperService/ProcessHelperReads.swift",
+     "old": "token.val.5 == UInt32(bitPattern: ref.pid),\n              token.val.7 == UInt32(bitPattern: ref.pidVersion) else", "new": "token.val.5 == UInt32(bitPattern: ref.pid) else",
+     "expect": "killed", "filter": "ProcessHelperReadsTests/testTheTokenOfThisStartOnly", "note": "children of the test"},
+    {"name": "m7_others_may_read_the_switch_file", "file": "app/Sources/ProcessHelperService/HelperSwitchFile.swift",
+     "old": "O_NOFOLLOW | O_CLOEXEC, 0o600)", "new": "O_NOFOLLOW | O_CLOEXEC, 0o644)",
+     "expect": "killed", "filter": "ProcessHelperSwitchFileTests/testOnAndOff", "note": "files of the test's own folder only"},
+    {"name": "m8_an_unsafe_folder_is_repaired", "file": "app/Sources/ProcessHelperService/HelperSwitchFile.swift",
+     "old": "guard !isNew || fchmod(place, 0o755) == 0 else", "new": "guard fchmod(place, 0o755) == 0 else",
+     "expect": "killed", "filter": "ProcessHelperSwitchFileTests/testAnUnsafeFolderIsRefused", "note": "a folder of the test's own"}
+  ]
+}

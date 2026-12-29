@@ -452,16 +452,27 @@ let package = Package(
             linkerSettings: [.linkedFramework("Security")]
         ),
         // #3199: the rules of the read-only root helper for Process Inspector: its calls, limits, frame, switch and log. No
-        // program and no XPC. Only the tests link it until the daemon does. App-only: the root Package.swift does not offer it.
+        // program and no XPC. App-only, as the next two: the root Package.swift offers none of them.
         .target(
             name: "ProcessHelperCore",
             dependencies: ["ProtectedPrograms"]
+        ),
+        // #3200: that helper: its listener, client check, calls and end. The program is main.swift alone, so tests reach the rest.
+        // Nothing registers it, and bundle.sh takes it along only with PROSPER_PROCESS_HELPER=1.
+        .target(
+            name: "ProcessHelperService",
+            dependencies: ["ProcessHelperCore", "ProtectedPrograms"],
+            linkerSettings: [.linkedFramework("SystemConfiguration")]
+        ),
+        .executableTarget(
+            name: "ProsperProcessHelper",
+            dependencies: ["ProcessHelperService"]
         ),
         // Unit tests for the deterministic command-runner engines (calc, units).
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
             name: "ProsperAppTests",
-            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "ProsperExtensions", "ProsperExtensionsMac", "ProsperBlockCore", "ProsperWebBlock", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore", "ProcessMemoryCore", "ProcessHelperCore", "ProtectedPrograms", "ProsperAppStageCore", "ProsperAppBlock",
+            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "ProsperExtensions", "ProsperExtensionsMac", "ProsperBlockCore", "ProsperWebBlock", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore", "ProcessMemoryCore", "ProcessHelperCore", "ProcessHelperService", "ProtectedPrograms", "ProsperAppStageCore", "ProsperAppBlock",
                            .product(name: "ProsperExtensionKit", package: "ExtensionKit"),
                            .product(name: "ProsperCore", package: "Core")]
         ),

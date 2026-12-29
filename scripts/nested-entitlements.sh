@@ -22,6 +22,9 @@ table() {
   cat <<TABLE
 # Root daemon: pmset, IOKit power and SMC, XPC. No JIT, no Apple Events, no EventKit, no audio. Answers: itself (launchd).
 Contents/MacOS/ProsperHelper|Contents/MacOS/ProsperHelper|
+# Root daemon (#3200): reads of the kernel for Process Inspector, a signature check, XPC. None, above all not the debugger
+# one: it must not be able to open a program. Only in a bundle made with PROSPER_PROCESS_HELPER=1. Answers: itself (launchd).
+Contents/MacOS/ProsperProcessHelper|Contents/MacOS/ProsperProcessHelper|
 # Holds a socket and checks a signature (Darwin, Security); runs nothing. Answers: Prosper.
 Contents/MacOS/CCPoolKeeper|Contents/MacOS/CCPoolKeeper|
 # Owns the invisible display of app blocks and checks a signature (CoreGraphics, Security); runs nothing. Answers: Prosper.

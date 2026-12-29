@@ -240,7 +240,7 @@ jobs:
         # first model load without the MLX metallib. Fail here, before any signing.
         run: |
           R=app/.build/release
-          for f in "$R/ProsperApp" "$R/ProsperHelper" "$R/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib"; do
+          for f in "$R/ProsperApp" "$R/ProsperHelper" "$R/ProsperProcessHelper" "$R/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib"; do
             [[ -f "$f" ]] || { echo "::error::$f missing after build.sh"; exit 1; }
           done
           echo "release -> $(readlink "$R" || echo '(dir)')"
