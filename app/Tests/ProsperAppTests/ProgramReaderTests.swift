@@ -260,6 +260,83 @@ final class ProgramReaderTests: XCTestCase {
         XCTAssertEqual(ProgramVerdict.of(scan.further(known, main: nil, until: .now() + 20) { _ in }), .never(.unreadable))
     }
 
+    /// #3299. Its main program is a script, so nothing here is signed. It has the name of the bundle: macOS finds it by that
+    /// when there is no usable property list.
+    private func makeUnsigned(_ folder: URL, files: Int = 0) throws -> URL {
+        let app = folder.appendingPathComponent("Practice.app"), programs = app.appendingPathComponent("Contents/MacOS")
+        let resources = app.appendingPathComponent("Contents/Resources")
+        for place in [programs, resources] { try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true) }
+        try plist("com.example.practice").write(to: app.appendingPathComponent("Contents/Info.plist"))
+        try Data("#!/bin/sh\n".utf8).write(to: programs.appendingPathComponent("Practice"))
+        for number in 0..<files { try Data("x".utf8).write(to: resources.appendingPathComponent("\(number).txt")) }
+        return app
+    }
+
+    private func plist(_ id: String, size: Int = 0) throws -> Data {
+        var data = try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": id, "CFBundleExecutable": "Practice"], format: .xml, options: 0)
+        data.append(Data(repeating: 10, count: max(0, size - data.count)))   // empty lines after its end: whole without them
+        return data
+    }
+
+    func testWithoutTheFurtherLookNoOtherFileIsOpened() async throws {
+        let app = try makeUnsigned(tempDir(), files: 300)
+        for looksFurther in [true, false] {
+            let opened = Counter(), looked = Counter()
+            var reader = reader { _ in looked.add(); return [] }
+            XCTAssertTrue(reader.looksFurther, "on for everybody who does not say")
+            reader.looksFurther = looksFurther
+            reader.before = { if $0 == .part { opened.add() } }
+            let facts = await reader.facts(file: app, session: .none)
+            XCTAssertEqual(facts.signature, .unsigned)
+            XCTAssertEqual(facts.bundleID, "com.example.practice")
+            XCTAssertEqual(facts.user, getuid())
+            XCTAssertFalse(facts.tookTooLong)
+            XCTAssertEqual(facts.parts?.count, looksFurther ? 0 : nil)
+            XCTAssertEqual(opened.value >= 300, looksFurther, "\(opened.value)")
+            XCTAssertEqual(looked.value, looksFurther ? 1 : 0)
+            if !looksFurther { XCTAssertEqual(opened.value, 0) }
+        }
+    }
+
+    func testOnlyASmallRegularFileGivesTheBundleID() throws {
+        let app = try makeUnsigned(tempDir()), first = app.appendingPathComponent("Contents/Info.plist"), second = app.appendingPathComponent("Info.plist")
+        let other = app.appendingPathComponent("Contents/other.plist")
+        try plist("com.example.other").write(to: other)
+        let files = FileManager.default, most = 1 << 20
+        let rows: [(name: String, put: () throws -> Void, id: String?)] = [
+            ("a file", { try self.plist("com.example.first").write(to: first) }, "com.example.first"),
+            ("1 MB", { try self.plist("com.example.first", size: most).write(to: first) }, "com.example.first"),
+            ("1 MB and 1 byte", { try self.plist("com.example.first", size: most + 1).write(to: first) }, nil),
+            ("a link", { try files.createSymbolicLink(at: first, withDestinationURL: other) }, nil),
+            ("a folder", { try files.createDirectory(at: first, withIntermediateDirectories: false) }, nil),
+            ("absent", {}, nil),
+            ("empty", { try Data().write(to: first) }, nil),
+            ("no property list", { try Data("x".utf8).write(to: first) }, nil),
+            ("without an id", { try PropertyListSerialization.data(fromPropertyList: ["a": 1], format: .xml, options: 0).write(to: first) }, nil),
+        ]
+        for (name, put, id) in rows {
+            for hasSecond in [false, true] {
+                try? files.removeItem(at: first)
+                try? files.removeItem(at: second)
+                if hasSecond { try plist("com.example.second").write(to: second) }
+                try put()
+                XCTAssertEqual(ProgramReader.bundleID(at: app.path), id ?? (hasSecond ? "com.example.second" : nil), "\(name) \(hasSecond)")
+            }
+        }
+    }
+
+    /// Nobody writes into the pipe. The reader's own limit ends a wait for one.
+    func testAPipeAsThePropertyListIsNotWaitedFor() async throws {
+        let app = try makeUnsigned(tempDir()), pipe = app.appendingPathComponent("Contents/Info.plist").path
+        try FileManager.default.removeItem(atPath: pipe)
+        XCTAssertEqual(mkfifo(pipe, 0o600), 0)
+        let facts = await reader(limit: 5).facts(file: app, session: .none)
+        let writer = open(pipe, O_WRONLY | O_NONBLOCK)   // lets go of a reader that does wait
+        if writer >= 0 { close(writer) }
+        XCTAssertEqual(facts.signature, .unsigned, "not the answer of the clock")
+        XCTAssertTrue(facts.bundleID == nil)
+    }
+
     private final class Counter: @unchecked Sendable {   // `count` only under the lock
         private let lock = NSLock()
         private var count = 0

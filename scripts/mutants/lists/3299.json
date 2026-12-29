@@ -1,0 +1,30 @@
+{
+  "entry": 3299,
+  "filter": "ProgramReaderTests|ProcessHelperReadsTests",
+  "mutants": [
+    {"name": "m1_the_switch_is_ignored", "file": "app/Sources/ProtectedPrograms/ProgramReader.swift",
+     "old": "guard looksFurther, known.maker == nil", "new": "guard known.maker == nil",
+     "expect": "killed", "filter": "ProgramReaderTests/testWithoutTheFurtherLookNoOtherFileIsOpened", "note": "root walks through a folder a program chose"},
+    {"name": "m2_the_helper_leaves_it_on", "file": "app/Sources/ProcessHelperService/ProcessHelperReads.swift",
+     "old": "limit: 3, looksFurther: false, installed", "new": "limit: 3, installed",
+     "expect": "killed", "filter": "ProcessHelperReadsTests/testTheHelperReadsTheSignatureOnly", "note": "the same, by the call"},
+    {"name": "m3_a_linked_property_list", "file": "app/Sources/ProtectedPrograms/ProgramReader.swift",
+     "old": "O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC", "new": "O_RDONLY | O_NONBLOCK | O_CLOEXEC",
+     "expect": "killed", "filter": "ProgramReaderTests/testOnlyASmallRegularFileGivesTheBundleID", "note": "a read inside the test's own folder"},
+    {"name": "m4_a_pipe_is_waited_for", "file": "app/Sources/ProtectedPrograms/ProgramReader.swift",
+     "old": "O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC", "new": "O_RDONLY | O_NOFOLLOW | O_CLOEXEC",
+     "expect": "killed", "filter": "ProgramReaderTests/testAPipeAsThePropertyListIsNotWaitedFor", "note": "the reader's limit of 5 s ends the row, then the test opens the other end"},
+    {"name": "m5_any_size", "file": "app/Sources/ProtectedPrograms/ProgramReader.swift",
+     "old": "facts.st_mode & S_IFMT == S_IFREG, facts.st_size <= most else", "new": "facts.st_mode & S_IFMT == S_IFREG else",
+     "expect": "killed", "filter": "ProgramReaderTests/testOnlyASmallRegularFileGivesTheBundleID", "note": "a property list of 1 MB and 1 byte"},
+    {"name": "m6_a_failed_usage_is_zeros", "file": "app/Sources/ProcessHelperService/ProcessHelperReads.swift",
+     "old": "guard why == 0 else { return [UInt8](repeating: 0, count: 36) }", "new": "if why != 0 { info = rusage_info_v6() }",
+     "expect": "killed", "filter": "ProcessHelperReadsTests/testUsageNotReadAndEnergyNotCountedAreNoZeros", "note": "refused looks like a program that uses nothing"},
+    {"name": "m7_a_refusal_is_an_end", "file": "app/Sources/ProcessHelperService/ProcessHelperReads.swift",
+     "old": "ProcessRef.live(ref.pid) == .found(ref) ? .EPERM : .ESRCH", "new": ".ESRCH",
+     "expect": "killed", "filter": "ProcessHelperReadsTests/testARefusedTokenIsNotAnEndedProgram", "note": "root's programs as this user; nothing of them is read"},
+    {"name": "m8_the_errno_is_lost_on_the_way", "file": "app/Sources/ProcessHelperService/ProcessHelperReads.swift",
+     "old": "errno: error.code.rawValue)", "new": "errno: ESRCH)",
+     "expect": "killed", "filter": "ProcessHelperReadsTests/testARefusedTokenIsNotAnEndedProgram", "note": "the same, in the answer"}
+  ]
+}

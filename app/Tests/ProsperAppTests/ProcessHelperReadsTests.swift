@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import ProcessHelperCore
 @testable import ProcessHelperService
+@testable import StatsCore
 import XCTest
 
 /// #3200: each call of the root helper, on children of the test, as this user. Nothing here is root.
@@ -50,10 +51,107 @@ final class ProcessHelperReadsTests: XCTestCase {
         defer { child.end() }
         let ref = try ref(child.pid), all = try entries(.processNumbers)
         let entry = try XCTUnwrap(zip(refs(all), all).first { $0.0 == ref }?.1, "the child is in the list")
-        let task = try XCTUnwrap(record(entry, after: 16, proc_taskinfo()))
+        let task = try XCTUnwrap(record(entry, after: 52, proc_taskinfo()))
         XCTAssertEqual(task.pti_threadnum, 1)
         XCTAssertGreaterThan(task.pti_resident_size, 0)
         XCTAssertFalse(refs(all).contains { $0.pid <= 1 || $0.pid == getpid() })
+
+        // The child waits, so its numbers stand nearly still.
+        var usage = rusage_info_v6()
+        let rc = withUnsafeMutablePointer(to: &usage) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(child.pid, RUSAGE_INFO_V6, $0) }
+        }
+        XCTAssertEqual(rc, 0)
+        let numbers = try XCTUnwrap(self.usage(entry))
+        XCTAssertEqual(ProcessHelperReads.countsEnergy, ProcessSource.liveCountsEnergy)
+        XCTAssertEqual(numbers.state, ProcessSource.liveCountsEnergy ? 2 : 1)
+        let direct = [usage.ri_phys_footprint, usage.ri_diskio_bytesread, usage.ri_diskio_byteswritten, numbers.state == 2 ? usage.ri_energy_nj : 0]
+        XCTAssertGreaterThan(numbers.values.first ?? 0, 0)
+        for (ours, theirs) in zip(numbers.values, direct) {
+            XCTAssertLessThan(max(ours, theirs) - min(ours, theirs), 4 << 20, "\(numbers) \(direct)")
+        }
+    }
+
+    // MARK: usage (#3299)
+
+    private func usage(_ entry: Data) -> (state: UInt32, values: [UInt64])? {
+        guard let state = number(entry, 16, UInt32.self) else { return nil }
+        let values = [20, 28, 36, 44].compactMap { number(entry, $0, UInt64.self) }
+        return values.count == 4 ? (state, values) : nil
+    }
+
+    /// Of the kernel only what `ask` says.
+    private func made(_ countsEnergy: Bool, _ ask: (Int32) -> Int32) -> (state: UInt32, values: [UInt64], asked: [Int32])? {
+        var asked: [Int32] = []
+        let bytes = ProcessHelperReads.usage(70, countsEnergy: countsEnergy) { _, version, info in
+            asked.append(version)
+            (info.ri_phys_footprint, info.ri_diskio_bytesread, info.ri_diskio_byteswritten, info.ri_energy_nj) = (11, 12, 13, 14)
+            return ask(version)
+        }
+        XCTAssertEqual(bytes.count, 36)
+        return usage(Data([UInt8](repeating: 9, count: 16) + bytes)).map { ($0.state, $0.values, asked) }
+    }
+
+    func testUsageNotReadAndEnergyNotCountedAreNoZeros() throws {
+        for (countsEnergy, ask, state, values, asked) in [
+            (true, { _ in 0 }, 2, [11, 12, 13, 14], [6]), (false, { _ in 0 }, 1, [11, 12, 13, 0], [6]),
+            (true, { $0 == 6 ? EINVAL : 0 }, 1, [11, 12, 13, 0], [6, 4]),
+            (true, { _ in EPERM }, 0, [0, 0, 0, 0], [6]), (true, { _ in ESRCH }, 0, [0, 0, 0, 0], [6]), (true, { _ in EINVAL }, 0, [0, 0, 0, 0], [6, 4]),
+        ] as [(Bool, (Int32) -> Int32, UInt32, [UInt64], [Int32])] {
+            let made = try XCTUnwrap(made(countsEnergy, ask))
+            XCTAssertEqual(made.state, state)
+            XCTAssertEqual(made.values, values)
+            XCTAssertEqual(made.asked, asked)
+        }
+    }
+
+    private func numbers(_ ask: ProcessHelperReads.AskUsage) throws -> [Data] {
+        let limits = HelperCall.Name.processNumbers.limits
+        var frame = HelperFrame.Writer(limits)
+        XCTAssertEqual(ProcessHelperReads.numbers(getpid(), &frame, ask), 0)
+        return try XCTUnwrap(HelperFrame.read(frame.data, limits)).entries
+    }
+
+    func testAProgramWhoseUsageIsRefusedStaysInTheList() throws {
+        let child = try shell()
+        defer { child.end() }
+        let ref = try ref(child.pid), all = try numbers { _, _, _ in EPERM }
+        let entry = try XCTUnwrap(zip(refs(all), all).first { $0.0 == ref }?.1)
+        XCTAssertEqual(usage(entry)?.state, 0)
+        XCTAssertEqual(try XCTUnwrap(record(entry, after: 52, proc_taskinfo())).pti_threadnum, 1)
+    }
+
+    /// Between the two reads one child ends and another becomes `cat`, whose numbers are not the shell's.
+    func testAProgramThatEndsOrChangesBetweenTheTwoReads() throws {
+        let ends = try shell(), changes = try ProcessHelperChild("/bin/sh", ["-c", "echo a; read x; exec /bin/cat"])
+        defer { ends.end(); changes.end() }
+        XCTAssertEqual(changes.line(), "a")
+        var seen: Set<Int32> = []
+        let all = try numbers { pid, _, _ in
+            if pid == ends.pid {
+                seen.insert(pid)
+                ends.end()
+            } else if pid == changes.pid {
+                seen.insert(pid)
+                changes.say("go\nb\n")
+                XCTAssertEqual(changes.line(), "b")
+            }
+            return 0
+        }
+        XCTAssertEqual(seen, [ends.pid, changes.pid])
+        XCTAssertFalse(refs(all).contains { seen.contains($0.pid) })
+        XCTAssertFalse(all.isEmpty)
+    }
+
+    func testTheLargestFrameHoldsEveryProgram() {
+        let limits = HelperCall.Name.processNumbers.limits
+        let entry = [UInt8](repeating: 1, count: 16 + ProcessHelperReads.usage(getpid()).count + MemoryLayout<proc_taskinfo>.size)
+        XCTAssertEqual(entry.count, 148)
+        var frame = HelperFrame.Writer(limits)
+        for _ in 0..<8_192 { _ = entry.withUnsafeBytes { frame.add($0) } }
+        XCTAssertFalse(frame.isCut)
+        XCTAssertEqual(HelperFrame.read(frame.data, limits)?.entries.count, 8_192)
+        XCTAssertLessThanOrEqual(8_192 * (entry.count + 4), limits.bytes)
     }
 
     func testDetails() throws {
@@ -84,13 +182,37 @@ final class ProcessHelperReadsTests: XCTestCase {
         defer { child.end() }
         XCTAssertEqual(child.line(), "a")
         let shell = try ref(child.pid)
-        XCTAssertEqual(ProcessHelperReads.token(shell)?.count, 32)
-        XCTAssertNil(ProcessHelperReads.token(ProcessRef(pid: shell.pid, uniqueID: shell.uniqueID, pidVersion: shell.pidVersion &+ 1)))
+        XCTAssertEqual(try ProcessHelperReads.token(shell).get().count, 32)
+        XCTAssertEqual(whyNoToken(ProcessRef(pid: shell.pid, uniqueID: shell.uniqueID, pidVersion: shell.pidVersion &+ 1)), .ESRCH)
         child.say("go\nb\n")
         XCTAssertEqual(child.line(), "b")
-        XCTAssertNil(ProcessHelperReads.token(shell), "it is another program by now")
-        XCTAssertNotNil(ProcessHelperReads.token(try ref(child.pid)))
+        XCTAssertEqual(whyNoToken(shell), .ESRCH, "it is another program by now")
+        let cat = try ref(child.pid)
+        XCTAssertTrue(whyNoToken(cat) == nil)
         XCTAssertEqual(ProcessHelperReads.read(.processArguments(shell), person: getuid()), HelperReading(result: .gone))
+    }
+
+    private func whyNoToken(_ ref: ProcessRef) -> POSIXErrorCode? {
+        guard case .failure(let error) = ProcessHelperReads.token(ref) else { return nil }
+        return error.code
+    }
+
+    /// #3299: macOS refuses this user the token of root's programs; only their numbers are asked for here.
+    func testARefusedTokenIsNotAnEndedProgram() throws {
+        try XCTSkipIf(getuid() == 0, "root is refused nothing")
+        XCTAssertEqual(whyNoToken(try ref(1)), .EPERM)
+        let refused = (Int32(2)..<5_000).lazy.compactMap { pid -> ProcessRef? in
+            guard case .found(let ref) = ProcessRef.live(pid) else { return nil }
+            return self.whyNoToken(ref) == .EPERM ? ref : nil
+        }.first
+        XCTAssertEqual(ProcessHelperReads.read(.processArguments(try XCTUnwrap(refused)), person: getuid()), HelperReading(result: .unreadable, errno: EPERM))
+        let child = try ProcessHelperChild("/bin/cat", []), ended = try ref(child.pid)
+        child.end()
+        XCTAssertEqual(whyNoToken(ended), .ESRCH)
+    }
+
+    func testTheHelperReadsTheSignatureOnly() {
+        XCTAssertFalse(ProcessHelperReads.reader(501).looksFurther)
     }
 
     func testOpenFilesAndWhoHasOne() throws {
@@ -112,10 +234,11 @@ final class ProcessHelperReadsTests: XCTestCase {
         XCTAssertTrue(pipe != nil)
         XCTAssertGreaterThan(input.count, 8)
 
-        XCTAssertEqual(refs(try entries(.whoHasFile(device: facts.st_dev, inode: facts.st_ino))), [ref])
-        XCTAssertEqual(try entries(.whoHasFile(device: facts.st_dev &+ 1, inode: facts.st_ino)), [])
+        // Another program of the user (a search index, a virus scanner) may have it open too.
+        XCTAssertTrue(refs(try entries(.whoHasFile(device: facts.st_dev, inode: facts.st_ino))).contains(ref))
+        XCTAssertFalse(refs(try entries(.whoHasFile(device: facts.st_dev &+ 1, inode: facts.st_ino))).contains(ref))
         child.end()
-        XCTAssertEqual(try entries(.whoHasFile(device: facts.st_dev, inode: facts.st_ino)), [])
+        XCTAssertFalse(refs(try entries(.whoHasFile(device: facts.st_dev, inode: facts.st_ino))).contains(ref))
         XCTAssertEqual(ProcessHelperReads.read(.openFiles(ref), person: getuid()), HelperReading(result: .gone))
     }
 

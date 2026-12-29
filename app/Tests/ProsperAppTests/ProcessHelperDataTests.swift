@@ -151,6 +151,50 @@ final class ProcessHelperDataTests: XCTestCase {
         XCTAssertEqual(answer({ _ in }, now: ProcessRef(pid: 70, uniqueID: 7, pidVersion: 4)).0, .gone)
     }
 
+    /// #3299: why the helper's reader leaves both out: whatever they say, the answer is the one without them.
+    func testPartsAndInstalledCopiesNeverChangeTheAnswer() {
+        typealias Part = ProgramFacts.Part
+        var programs: [(name: String, change: (inout ProgramFacts) -> Void)] = [
+            ("plain", { _ in }), ("without a team", { $0.team = nil }), ("another user's", { $0.user = 0 }), ("of no known user", { $0.user = nil }),
+            ("macOS' own", { $0.isPlatform = true }), ("security, by its right", { $0.entitlements = [.endpointSecurity] }),
+            ("a filter, by its right", { $0.entitlements = [.networkFilter] }), ("Prosper's team", { $0.team = "OURTEAM" }),
+        ]
+        var listed: [Part] = []
+        for entry in ProtectedTable.entries + ProtectedTable.usingEntries {
+            var team: String?
+            if case .team(let known) = entry.maker { team = known }
+            listed.append(Part(identifier: entry.id ?? "org.example.part", team: team ?? "OTHERTEAM1"))
+            programs.append((entry.id ?? team ?? "", { [team] facts in
+                facts.identifier = entry.id ?? facts.identifier
+                facts.team = team
+                facts.isPlatform = entry.maker == .apple
+            }))
+        }
+        let parts: [[Part]?] = [[], [Part(identifier: "org.example.engine", team: "OTHERTEAM1")],
+                                [Part(identifier: "com.example.practice.helper", team: "OTHERTEAM1")], listed, nil]
+        var groups: Set<ProtectedTable.Group> = [], answers: Set<Bool> = []
+        for (name, change) in programs {
+            for signature in [.valid, .development, .unsigned, .invalid, .unreadable] as [ProgramFacts.Signature] {
+                var facts = ProgramFacts(ourTeam: "OURTEAM", person: 501, session: .none)
+                (facts.signature, facts.user, facts.team, facts.identifier) = (signature, 501, "OTHERTEAM1", "com.example.practice")
+                change(&facts)
+                if case .never(.listed(let group)) = ProgramVerdict.of(facts) { groups.insert(group) }
+                let without = HelperArguments.mayShow(facts)
+                answers.insert(without)
+                for part in parts {
+                    for copy in [nil, true, false] as [Bool?] {
+                        for late in [true, false] {
+                            (facts.parts, facts.makersCopyInstalled, facts.tookTooLong) = (part, copy, late)
+                            XCTAssertEqual(HelperArguments.mayShow(facts), without, "\(name) \(signature) \(part?.count ?? -1)")
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(groups, Set(ProtectedTable.Group.allCases).subtracting([.phone]), "that one is asked for `.using` only")
+        XCTAssertEqual(answers, [true, false])
+    }
+
     // MARK: random bytes
 
     /// SplitMix64: the same numbers each time.

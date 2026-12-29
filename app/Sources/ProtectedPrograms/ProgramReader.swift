@@ -13,11 +13,15 @@ package struct ProgramReader: Sendable {
     /// Where programs with this bundle id are installed (the app asks NSWorkspace). Called on the reader's queue, for each
     /// of the program's names.
     package var installed: @Sendable (_ bundleID: String) -> [URL]
+    /// Whether a program without a maker is asked for its parts and for installed copies. Without: `parts` stays nil, which
+    /// ProgramVerdict calls unreadable, unless a list, the session or the user says no before. #3299: off in the root helper.
+    package var looksFurther: Bool
     /// For tests: called before each step, on the reader's queue.
     var before: @Sendable (Step) -> Void = { _ in }
 
-    package init(ourTeam: String?, person: uid_t, limit: TimeInterval = 15, installed: @escaping @Sendable (String) -> [URL]) {
-        (self.ourTeam, self.person, self.limit, self.installed) = (ourTeam, person, limit, installed)
+    package init(ourTeam: String?, person: uid_t, limit: TimeInterval = 15, looksFurther: Bool = true,
+                 installed: @escaping @Sendable (String) -> [URL]) {
+        (self.ourTeam, self.person, self.limit, self.looksFurther, self.installed) = (ourTeam, person, limit, looksFurther, installed)
     }
 
     /// The running program an audit token names. The token names one start of it, so a reused process number is not found.
@@ -117,7 +121,7 @@ package struct ProgramReader: Sendable {
     /// What only a program without a maker is asked for: its parts, and whether the maker's own copy is installed. From `end`
     /// on the clock answers with what is noted here, and so does this.
     func further(_ known: ProgramFacts, main: String?, until end: DispatchTime, _ note: (ProgramFacts) -> Void) -> ProgramFacts {
-        guard known.maker == nil, !known.isPlatform, known.signature != .unreadable, let path = known.path else { return known }
+        guard looksFurther, known.maker == nil, !known.isPlatform, known.signature != .unreadable, let path = known.path else { return known }
         var facts = known, late = known
         late.tookTooLong = true
         note(late)
@@ -256,14 +260,27 @@ package struct ProgramReader: Sendable {
         return String(cString: real)
     }
 
-    /// For a bundle without a signature, whose Info.plist Security does not give.
-    private static func bundleID(at path: String) -> String? {
+    /// For a bundle without a signature, whose Info.plist Security does not give. The first place that gives an id counts, and
+    /// one that cannot be used is passed over: an id can only add a reason to say no or to ask.
+    static func bundleID(at path: String) -> String? {
         for place in ["Contents/Info.plist", "Info.plist"] {
-            guard let data = FileManager.default.contents(atPath: path + "/" + place) else { continue }
-            let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
-            return plist?["CFBundleIdentifier"] as? String
+            guard let data = smallFile(path + "/" + place),
+                  let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                  let id = plist["CFBundleIdentifier"] as? String else { continue }
+            return id
         }
         return nil
+    }
+
+    /// #3299: the root helper reads this too, and the program chose what lies there: a regular file of 1 MB at most, no link,
+    /// and no waiting for a pipe.
+    private static func smallFile(_ path: String) -> Data? {
+        let most = 1 << 20, file = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard file >= 0 else { return nil }
+        defer { close(file) }
+        var facts = stat()
+        guard fstat(file, &facts) == 0, facts.st_mode & S_IFMT == S_IFREG, facts.st_size <= most else { return nil }
+        return try? FileHandle(fileDescriptor: file, closeOnDealloc: false).read(upToCount: most)
     }
 
     /// Every signed program and library in the bundle but its main program; nil when one cannot be read, or in time. Links are

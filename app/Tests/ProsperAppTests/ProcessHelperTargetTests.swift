@@ -108,7 +108,7 @@ final class ProcessHelperServiceSourceTests: XCTestCase {
     func testTheKernelCallsAreTheseOnly() throws {
         let reads = try XCTUnwrap(try sources("ProcessHelperService")["ProcessHelperReads.swift"])
         XCTAssertEqual(try words("(?:proc_|task_|mach_|sysctl|csops)\\w*(?=\\()", reads),
-                       ["proc_pidinfo", "proc_pidfdinfo", "proc_listpids", "sysctl", "sysctlbyname", "task_name_for_pid", "task_info",
+                       ["proc_pidinfo", "proc_pidfdinfo", "proc_listpids", "proc_pid_rusage", "sysctl", "sysctlbyname", "task_name_for_pid", "task_info",
                         "mach_port_deallocate", "mach_port_name_t", "mach_msg_type_number_t", "task_flavor_t", "proc_taskinfo", "proc_threadinfo",
                         "proc_fdinfo", "proc_vnodepathinfo", "proc_regionwithpathinfo"])
     }
