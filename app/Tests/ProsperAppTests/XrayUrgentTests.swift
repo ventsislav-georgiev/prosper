@@ -151,7 +151,7 @@ final class XrayUrgentTests: XCTestCase {
     }
 
     /// The kernel's base priority of a thread (a QoS override shows there, not in qos_class_self).
-    static func priority(_ t: pthread_t) -> Int32 {
+    nonisolated static func priority(_ t: pthread_t) -> Int32 {
         var i = thread_extended_info_data_t()
         var n = mach_msg_type_number_t(MemoryLayout<thread_extended_info_data_t>.size / MemoryLayout<natural_t>.size)
         let r = withUnsafeMutablePointer(to: &i) { p in
