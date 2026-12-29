@@ -332,7 +332,10 @@ final class DCHTargetTests: XCTestCase {
         defer { DchBackend.naming = wasNaming; DchCommand.transportCheck = wasTransport }
         DchCommand.transportCheck = { false }
         ProsperDCHWiring.install()
-        XCTAssertEqual(DchCommand.transportCheck(), SystemInfo.networkReachable() && DchSessionServer.tailscaleIPv4() != nil)
+        // The network can go or come between two reads (29 Dec: both links down): compared only when it stood still.
+        func live() -> Bool { SystemInfo.networkReachable() && DchSessionServer.tailscaleIPv4() != nil }
+        let before = live(), wired = DchCommand.transportCheck()
+        if live() == before { XCTAssertEqual(wired, before) }
         let wiring = Self.code(try Self.source("Sources/ProsperApp/SessionBackend/SessionBackendApp.swift"))
         XCTAssertTrue(wiring.contains("DchCommand.transportCheck = { SystemInfo.networkReachable() && DchSessionServer.tailscaleIPv4() != nil }"))
         XCTAssertTrue(wiring.contains("DchBackend.naming = { argv, name in AgentIsland.naming(argv, name: name) }"))
