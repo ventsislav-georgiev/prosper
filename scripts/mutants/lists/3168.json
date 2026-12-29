@@ -1,0 +1,70 @@
+{
+ "entry": 3168,
+ "filter": "ProcessBackgroundKeeperTests",
+ "mutants": [
+  {
+   "name": "another-process-with-the-number-is-set",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessBackgroundKeeper.swift",
+   "old": "_ = calls.set(true, pid, start) ",
+   "new": "_ = calls.set(true, pid, calls.start(pid) ?? start) ",
+   "filter": "ProcessBackgroundKeeperTests/testANumberThatIsUsedAgain",
+   "expect": "killed"
+  },
+  {
+   "name": "the-events-are-not-read-after-the-list",
+   "file": "app/Sources/StatsCore/ProcessStartWatch.swift",
+   "old": "                read()                          // a number in the list",
+   "new": "                // a number in the list",
+   "filter": "ProcessBackgroundKeeperTests/testANewProcessWithTheNumberOfOneThatEndedIsFound",
+   "expect": "killed"
+  },
+  {
+   "name": "the-path-is-read-before-it-is-watched",
+   "file": "app/Sources/StatsCore/ProcessStartWatch.swift",
+   "old": "                    guard calls.attach(kqueue, pid, false) else { continue }\n                    watched.insert(pid)\n                    new.append(pid)\n                }\n                for pid in new {\n                    if isOver { return }\n                    found(pid)\n                }\n",
+   "new": "                    found(pid)\n                    guard calls.attach(kqueue, pid, false) else { continue }\n                    watched.insert(pid)\n                    new.append(pid)\n                }\n",
+   "filter": "ProcessBackgroundKeeperTests/testAnotherProgramInTheSameProcess",
+   "expect": "killed"
+  },
+  {
+   "name": "exec-is-not-heard",
+   "file": "app/Sources/StatsCore/ProcessStartWatch.swift",
+   "old": "                if event.isReplaced { replaced.insert(event.pid) }\n",
+   "new": "",
+   "filter": "ProcessBackgroundKeeperTests/testAnotherProgramInTheSameProcess",
+   "expect": "killed"
+  },
+  {
+   "name": "no-round-after-something-new",
+   "file": "app/Sources/StatsCore/ProcessStartWatch.swift",
+   "old": "                again = true                    // a process nobody watches",
+   "new": "                // a process nobody watches",
+   "filter": "ProcessBackgroundKeeperTests/testAtMostOneRoundASecond",
+   "expect": "killed"
+  },
+  {
+   "name": "the-exact-entry-wins-over-the-general-rule",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessBackgroundKeeper.swift",
+   "old": "        for note in notes.all where note.isAlwaysInBackground {",
+   "new": "        for note in notes.all where note.isAlwaysInBackground && !notes.needsArguments(note.key.path) {",
+   "filter": "ProcessBackgroundKeeperTests/testARuleForTheseArgumentsOnly",
+   "expect": "killed"
+  },
+  {
+   "name": "the-choice-by-hand-is-forgotten",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessBackgroundKeeper.swift",
+   "old": "            hands[Process(pid: id.pid, start: start)] = Hand(isOn: isOn, edition: edition)\n",
+   "new": "",
+   "filter": "ProcessBackgroundKeeperTests/testWhatThePersonDoesByHandGoesBeforeTheRule",
+   "expect": "killed"
+  },
+  {
+   "name": "it-goes-on-after-stop",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessBackgroundKeeper.swift",
+   "old": "    func end() { lock.withLock { run += 1 } }",
+   "new": "    func end() {}",
+   "filter": "ProcessBackgroundKeeperTests/testNothingIsSetAfterStop",
+   "expect": "killed"
+  }
+ ]
+}

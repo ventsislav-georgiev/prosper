@@ -47,12 +47,14 @@ struct ProcessNote: Equatable, Sendable {
     /// As it is stored. The name of a colour that only a newer version has stays, and gives no colour.
     var highlight: String?
     var isCollapsed = false
+    /// #3168: put in the background each time it starts, by ProcessBackgroundKeeper.
+    var isAlwaysInBackground = false
     /// The fields that only a newer version knows, as JSON.
     fileprivate(set) var rest: Data?
 
     var kind: ProcessRowKind? { highlight.flatMap(ProcessHighlight.init(rawValue:))?.kind }
     /// It says nothing, so it is not kept.
-    var isEmpty: Bool { comment.isEmpty && highlight == nil && !isCollapsed && rest == nil }
+    var isEmpty: Bool { comment.isEmpty && highlight == nil && !isCollapsed && !isAlwaysInBackground && rest == nil }
 
     init(_ key: Key) { self.key = key }
 }
@@ -75,6 +77,14 @@ struct ProcessNotes: Equatable, Sendable {
     func match(_ path: String, _ arguments: [String]?) -> ProcessNote? {
         if let arguments, needsArguments(path), let place = places[.init(path: path, arguments: arguments)] { return all[place] }
         return places[.init(path: path)].map { all[$0] }
+    }
+
+    /// #3168: which entry keeps a program in the background. Not as `match`: a comment on the exact entry does not switch the
+    /// general rule off. `arguments`: nil: not known.
+    enum BackgroundRule: Equatable, Sendable { case none, general, exact }
+    func backgroundRule(_ path: String, _ arguments: [String]?) -> BackgroundRule {
+        if let arguments, note(.init(path: path, arguments: arguments))?.isAlwaysInBackground == true { return .exact }
+        return note(.init(path: path))?.isAlwaysInBackground == true ? .general : .none
     }
 
     /// In place of the one with the same key; one that says nothing goes.
@@ -108,7 +118,7 @@ struct ProcessNotes: Equatable, Sendable {
 
     // MARK: the file
 
-    private static let entryFields: Set<String> = ["path", "arguments", "comment", "highlight", "collapsed"]
+    private static let entryFields: Set<String> = ["path", "arguments", "comment", "highlight", "collapsed", "background"]
 
     init() {}
 
@@ -138,6 +148,10 @@ struct ProcessNotes: Equatable, Sendable {
                 guard let isCollapsed = value as? Bool else { return nil }
                 note.isCollapsed = isCollapsed
             }
+            if let value = fields["background"] {
+                guard let isAlwaysInBackground = value as? Bool else { return nil }
+                note.isAlwaysInBackground = isAlwaysInBackground
+            }
             note.rest = other(fields, than: Self.entryFields)
             if !note.isEmpty { all.append(note) }
         }
@@ -157,6 +171,7 @@ struct ProcessNotes: Equatable, Sendable {
             if !note.comment.isEmpty { one["comment"] = note.comment }
             one["highlight"] = note.highlight
             if note.isCollapsed { one["collapsed"] = true }
+            if note.isAlwaysInBackground { one["background"] = true }
             return one
         }
         return try JSONSerialization.data(withJSONObject: top, options: [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes])
@@ -314,6 +329,12 @@ struct ProcessNoteLook: Sendable {
     func note(of row: ProcessRow) -> ProcessNote? {
         guard let path = row.path, !isLate(row) else { return nil }
         return notes.match(path, notes.needsArguments(path) ? programs[row.id]?.arguments : nil)
+    }
+
+    /// #3168: while the arguments are not known, only the general rule is.
+    func backgroundRule(of row: ProcessRow) -> ProcessNotes.BackgroundRule {
+        guard let path = row.path else { return .none }
+        return notes.backgroundRule(path, isLate(row) ? nil : programs[row.id]?.arguments)
     }
 
     func fill(_ rows: inout [ProcessRow]) -> [ProcessIdentity: ProcessNote] {

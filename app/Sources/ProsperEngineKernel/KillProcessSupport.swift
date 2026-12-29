@@ -155,10 +155,12 @@ package enum KillProcessSupport {
     }
 
     /// Whether `top` is a parent of `pid`, at any distance.
-    private static func isAbove(_ top: pid_t, _ pid: pid_t, _ parent: (pid_t) -> pid_t?) -> Bool {
+    private static func isAbove(_ top: pid_t, _ pid: pid_t, _ parent: (pid_t) -> pid_t?) -> Bool { isAbove(pid, parent) { $0 == top } }
+
+    private static func isAbove(_ pid: pid_t, _ parent: (pid_t) -> pid_t?, _ isIt: (pid_t) -> Bool) -> Bool {
         var seen: Set<pid_t> = [pid], at = pid
         while let up = parent(at), up > 1, seen.insert(up).inserted {
-            if up == top { return true }
+            if isIt(up) { return true }
             at = up
         }
         return false
@@ -233,6 +235,28 @@ package enum KillProcessSupport {
         guard let now = now(pid), start(pid) == expectedStart else { return "it has ended" }
         if nice < now { return cannotRaise }
         return set(PRIO_PROCESS, pid, nice) == 0 ? nil : "macOS did not allow it"
+    }
+
+    /// #3168: why no rule may put `pid` in the background each time its program starts, or nil. All that `setBackground` refuses,
+    /// then the programs of macOS, those of Prosper, and all that runs in one of its sessions: a session that outlives Prosper
+    /// is no child of the next one. `path`: as the kernel gives it. No default for the two that ask about a path.
+    package static func ruleRefusal(pid: pid_t, path: String?,
+                                    responsible: (pid_t) -> pid_t?,
+                                    isOfMacOS: (String) -> Bool,
+                                    isOfProsper: (String) -> Bool,
+                                    parent: (pid_t) -> pid_t? = processParent,
+                                    name: (pid_t) -> String? = processName,
+                                    owner: (pid_t) -> uid_t? = processOwner,
+                                    own: pid_t = getpid()) -> String? {
+        if let why = suspendRefusal(pid: pid, responsible: responsible, parent: parent, name: name, owner: owner, own: own) {
+            return goneReasons.contains(why) ? "it has ended" : whyNotSlowed(why)
+        }
+        guard let path, !path.isEmpty else { return "macOS does not tell the program's file" }
+        func isSession(_ name: String?) -> Bool { name?.split(separator: "/").last == "dch" }
+        if isSession(path) || isSession(name(pid)) { return "Prosper's sessions run in it" }
+        if isOfMacOS(path) { return "it is part of macOS" }
+        if isOfProsper(path) { return "it is a part of Prosper" }
+        return isAbove(pid, parent) { isSession(name($0)) } ? "it runs in one of Prosper's sessions" : nil
     }
 
     /// macOS's background state on or off. On is behind the rules of a suspend; off, as a resume, only behind `refusal`.

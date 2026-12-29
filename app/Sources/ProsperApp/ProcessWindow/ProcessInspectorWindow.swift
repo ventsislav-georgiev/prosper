@@ -15,6 +15,7 @@ final class ProcessInspectorWindow {
         shared.details.services.book.make = { (ProcessServicesLive.newReader(), ProcessServicesLive.live().doer) }
         shared.details.services.book.reveal = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
         shared.notes.goLive()
+        shared.background.goLive()
         return shared
     }()
     /// AppDelegate.applyThemedWindowSizing finds the open window by this.
@@ -27,6 +28,7 @@ final class ProcessInspectorWindow {
             details.extLive = extLive
             system.extLive = extLive
             notes.extLive = extLive
+            background.extLive = extLive
             if !extLive { window?.close() }
             if !extLive { leaders.removeAll() }
             if !extLive { awaited = nil }
@@ -38,6 +40,8 @@ final class ProcessInspectorWindow {
     let system = SystemInfoWindow()
     /// #3169: the window Comments and Highlights. It stays when this one closes.
     let notes = ProcessNoteWindow()
+    /// #3168: the programs that are always in the background, also while no window is open.
+    let background = ProcessBackgroundKeeper()
     /// #3100: held while this window can be seen, so that System Information opens with full graphs. nil, as in a row's own window: none.
     var history: MacHistory?
     /// #3133: who led at each reading of the list. It stays when the window closes; only a reading of the list adds to it.

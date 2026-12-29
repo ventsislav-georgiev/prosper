@@ -490,7 +490,8 @@ final class ProcessAppActionsTests: XCTestCase {
             try files.filter { try String(contentsOf: $0, encoding: .utf8).contains(text) }.map(\.lastPathComponent).sorted()
         }
         for name in ["setNice", "setBackground(", "KillProcessSupport.quit("] {
-            XCTAssertTrue(Set(try users(name)).isSubset(of: ["KillProcessSupport.swift", "ProcessActions.swift", "ProcessAppActions.swift"]), name)
+            let keeper = name == "setBackground(" ? ["ProcessBackgroundKeeper.swift"] : []      // #3168
+            XCTAssertTrue(Set(try users(name)).isSubset(of: ["KillProcessSupport.swift", "ProcessActions.swift", "ProcessAppActions.swift"] + keeper), name)
         }
         XCTAssertEqual(try users("ProcessSignals(apps: .live)"), ["ProcessDetailWindow.swift", "ProcessInspectorModel.swift"])
         XCTAssertFalse(ProcessSignals().apps.isApp(getpid()), "left out, no app is known")

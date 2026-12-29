@@ -178,6 +178,9 @@ extension ProcessActions {
         return Background(why: left.flatMap { refusal(.background(true), $0) } ?? "it has ended")
     }
 
+    /// #3168: makes the change and, where rules are kept, remembers that the person chose it for this one process.
+    static var changeByHand: (_ id: ProcessIdentity, _ isOn: Bool, _ set: () -> String?) -> String? = { _, _, set in set() }
+
     /// Asks nothing: it can be undone. On for all, unless all have it.
     func toggleBackground(_ ids: [ProcessIdentity]) {
         guard question == nil, !isStopped else { return }
@@ -187,7 +190,7 @@ extension ProcessActions {
         // Also those that were refused; one that has ended is left out, as it has no row of its own any more.
         for row in known(ids) where row.state != .zombie && signals.isInBackground(row.id.pid) == !on {
             let target = EndTarget(id: row.id, name: row.shownName)
-            if let why = signals.setBackground(on, row.id.pid, row.id.startedMicroseconds ?? 0) {
+            if let why = Self.changeByHand(row.id, on, { signals.setBackground(on, row.id.pid, row.id.startedMicroseconds ?? 0) }) {
                 refused.append(.refused(target, why))
             } else if signals.isInBackground(row.id.pid) == !on {
                 refused.append(.refused(target, "macOS did not change it"))
