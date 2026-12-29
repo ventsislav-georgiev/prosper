@@ -47,7 +47,14 @@ import XCTest
     // The person's calls are AgentWebAddressTests', on the engine itself.
     func openForPerson(beside session: String, address: String) async -> WebPersonAnswer { .over }
     func go(_ id: String, to address: String) async -> WebPersonAnswer { .over }
-    func reload(_ id: String) async -> WebPersonAnswer { .over }
+    /// #3223: the reloads, and how each is answered; none left: it loads.
+    var reloads: [String] = [], reloadAnswers: [WebPersonAnswer] = []
+    func reload(_ id: String) async -> WebPersonAnswer {
+        reloads.append(id)
+        if !reloadAnswers.isEmpty { return reloadAnswers.removeFirst() }
+        (views[id], states[id]) = (NSView(), Self.state("Page \(id)"))
+        return .loaded(id)
+    }
     func back(_ id: String) -> Bool { false }
     func forward(_ id: String) -> Bool { false }
     func stop(_ id: String) {}

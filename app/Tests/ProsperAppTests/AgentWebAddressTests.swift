@@ -293,6 +293,38 @@ import XCTest
         XCTAssertEqual(said, [])
     }
 
+    /// #3223: the card of the person's page too: it has the same Reload as the line, which is an icon.
+    func testTheCardOfAPageThatIsGoneHasReload() async throws {
+        let off = AXTreeSupport.axOn()
+        defer { off() }
+        let r = try rig(), id = try await opened(r, "/one"), pane = try XCTUnwrap(webPane(r))
+        for isCrash in [true, false] {
+            let view = try XCTUnwrap(view(id)), before = r.server.saw("/one")
+            if isCrash { view.guardian.webViewWebContentProcessDidTerminate(view) } else {
+                r.site.redirect("/one", to: "/file")   // a download, which no block takes
+                pages.submit(r.server.url("/one"), in: try XCTUnwrap(tab?.field))
+                let failed = await until { self.tab?.phase == .failed && self.tab?.moving == 0 }
+                XCTAssertTrue(failed, "\(String(describing: tab))")
+                r.site.redirect("/one", to: nil)
+            }
+            pages.refresh()
+            XCTAssertEqual(tab?.phase, isCrash ? .crashed : .failed)
+            let (win, host) = AXTreeSupport.hosted(
+                AgentWebPane(pages: pages, model: r.m, pane: pane, session: key, title: "api", ended: false, focused: false, compact: true)
+                    .environment(\.agentPaneID, pane).environment(\._accessibilityReduceMotion, isCrash), CGSize(width: 560, height: 300))
+            func onCard(_ name: String) -> (AXTreeNode) -> Bool { { $0.named(name) && $0.role == "AXButton" && $0.frame.width > 40 } }
+            let tree = AXTreeSupport.poll(host) { $0.contains(where: onCard("Reload")) }
+            XCTAssertEqual(tree.filter(onCard("Reload")).count, 1, "crashed \(isCrash)")
+            XCTAssertEqual(tree.filter(onCard("Close Page")).count, 1, "crashed \(isCrash)")
+            XCTAssertFalse(tree.contains { $0.named("Open Again") })
+            pages.reload(id)
+            let back = await settled("one")
+            XCTAssertTrue(back, "\(String(describing: tab))")
+            XCTAssertGreaterThan(r.server.saw("/one"), before)
+            win.contentView = nil
+        }
+    }
+
     // MARK: - The sentences
 
     /// Refused: the draft and the page stay. Failed: what went with the page is said, without the path. Each is read out once

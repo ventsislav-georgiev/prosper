@@ -19,6 +19,7 @@ Press the globe in the header of a running session, choose **Open Browser Pane**
 - **Back, forward, reload:** the buttons before the address. While a page loads, reload is stop.
 - **The whole address** is shown only while you are in the field. Otherwise you see it without the path.
 - **When something goes wrong,** a line under the address says why. If a page did not load, the page before it is closed, with its history and its sign-ins.
+- **A page that crashed or did not load** says so and has Reload and Close Page, also when Claude opened it. Reload opens the address again; the page stays Claude's, and no command of Claude starts again.
 - **A page that answers a form** is not loaded again by back, forward or reload, because that would send the form again.
 
 **Command-L** in a browser pane puts the keyboard in the address. Over a page Claude opened it starts a new page. Change the key in Settings > Shortcuts, with the other keys of Agent Sessions. While the browser pane is off, the key opens nothing.
@@ -79,7 +80,8 @@ Claude can point at a part of a page, for example the button you should press. Y
 - **A public page is blocked from this Mac**, but the block is not complete: now and then a request to this Mac may get through. The page does not see the reply. Do not rely on the pane to protect a local server that changes something on a plain request.
 - **A new window opens in the same page.** When a click or a key makes the page open a window, by a link, a form or a script, its page is loaded in place of the one you see, and Back returns. One click opens one window. A window that the page opens by itself, that sends a form (POST), that has no address or that leads from a public page to this Mac or the other way is not opened.
 - **A sign-in window that talks back to the page it came from does not work.** Many "Sign in with …" buttons open such a window. Here the page gets no window it could talk to, and is gone once the sign-in page is loaded.
-- **No downloads, no camera, no microphone.** File choosers do not open, and the page's messages and questions are answered with "no" without being shown.
+- **An upload field opens the Mac's file window, for your own click or key only.** It says which site gets the file, and a click of Claude or a script of the page opens none.
+- **No downloads, no camera, no microphone.** The page's messages and questions are answered with "no" without being shown.
 - **A site that asks for a password in a system dialog** (HTTP sign-in) or for a client certificate gets neither.
 
 ## Strict

@@ -61,6 +61,9 @@ tag from the now-released section and put it on the new top draft.
   (`procs.list`), while Process Inspector is on (#3197)
 - Agent Sessions: a dch shim that fails to answer once is asked again after a minute. Before, it offered only the
   basic commands until Prosper was started again. (#3277)
+- Browser pane: you can choose a file for an upload field. Only your own click opens the file window, never Claude's.
+  (#3223)
+- Browser pane: a page that crashed or failed has a Reload button, also when Claude opened it (#3223)
 
 ## v2.214.0
 

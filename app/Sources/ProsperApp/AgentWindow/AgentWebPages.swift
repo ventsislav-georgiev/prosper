@@ -534,6 +534,7 @@ import ProsperWebBlock
         }
     }
 
+    /// #3223: also a page Claude opened, from its card. That page stays Claude's: only a press on it takes it over.
     func reload(_ id: String) { move(id, { false }) { await $0.reload(id) } }
 
     func step(_ id: String, back: Bool) {
@@ -548,26 +549,34 @@ import ProsperWebBlock
         refresh()
     }
 
-    private func pageField(_ id: String) -> UUID? { key(of: id).flatMap { pages[$0]?.tabs.first { $0.id == id }?.field } }
+    private func pageField(_ id: String) -> UUID? { tab(of: id)?.field }
+
+    private func tab(of id: String) -> Tab? { key(of: id).flatMap { pages[$0]?.tabs.first { $0.id == id } } }
 
     private func move(_ id: String, _ stays: @escaping @MainActor () -> Bool, _ run: @escaping @MainActor (any AgentWebEngine) async -> WebPersonAnswer) {
-        guard let engine, let field = pageField(id), let was = tab(field) else { return }
-        say(nil, in: field)
-        change(id) { $0.moving += 1 }
+        guard let engine, let was = tab(of: id) else { return }
+        let asked = WebAddress.origin(URL(string: engine.fullAddress(of: id) ?? ""))   // `refresh` asks it for a page of the person only
+        change(id) {
+            ($0.said, $0.moving) = (nil, $0.moving + 1)
+            if !asked.isEmpty { $0.asked = asked }
+        }
         Task {
             let answer = await run(engine)
-            ended(answer, in: field, hadPage: was.phase == .page, stays)
+            ended(answer, on: id, in: was.field, hadPage: was.phase == .page, stays)
         }
     }
 
-    private func ended(_ answer: WebPersonAnswer, in field: UUID, hadPage: Bool, _ stays: @MainActor () -> Bool) {
-        if let id = tab(field)?.id { change(id) { $0.moving -= 1 } }
+    /// `id` nil: the open of a new page. `field` nil: a page Claude opened.
+    private func ended(_ answer: WebPersonAnswer, on id: String? = nil, in field: UUID?, hadPage: Bool, _ stays: @MainActor () -> Bool) {
+        func now() -> Tab? { id.map { self.tab(of: $0) } ?? field.flatMap { self.tab($0) } }
+        func say(_ text: String) { self.say(text, on: now(), in: field) }
+        if let id = now()?.id { change(id) { $0.moving -= 1 } }
         refresh()
         switch answer {
-        case .loaded: if stays() { leave(field) }
-        case .failed(_, let reason): say(Self.failed(tab(field)?.asked ?? "", reason, hadPage: hadPage), in: field)
-        case .refused(let why): say(Self.sentence(why), in: field)
-        case .notShown(let reason): say(AgentWindowModel.BesideRefusal(rawValue: reason)?.words ?? Self.sentence(reason), in: field)
+        case .loaded: if let field, stays() { leave(field) }
+        case .failed(_, let reason): say(Self.failed(now()?.asked ?? "", reason, hadPage: hadPage))
+        case .refused(let why): say(Self.sentence(why))
+        case .notShown(let reason): say(AgentWindowModel.BesideRefusal(rawValue: reason)?.words ?? Self.sentence(reason))
         case .over: break
         }
     }
@@ -584,8 +593,10 @@ import ProsperWebBlock
         return text.prefix(1).uppercased() + text.dropFirst() + "."
     }
 
-    private func say(_ text: String?, in field: UUID) {
-        if let tab = tab(field) {
+    private func say(_ text: String?, in field: UUID) { say(text, on: tab(field), in: field) }
+
+    private func say(_ text: String?, on tab: Tab?, in field: UUID?) {
+        if let tab {
             if tab.said != text { change(tab.id) { $0.said = text } }
         } else if let key = drafts.first(where: { $0.value.id == field })?.key {
             if drafts[key]?.said != text { drafts[key]?.said = text }
@@ -784,7 +795,12 @@ import ProsperWebBlock
                 now[key]?.tabs[i].isTaken = theirs
                 now[key]?.tabs[i].pointing = engine?.pointing(of: id)
                 now[key]?.tabs[i].view = engine?.view(for: id).map(ObjectIdentifier.init)
-                guard let was = now[key]?.tabs[i], was.field != nil else { continue }
+                guard let was = now[key]?.tabs[i] else { continue }
+                if was.field == nil {
+                    // #3223: what the last reload of Claude's page said is old once a page is there or Claude opens one.
+                    if was.said != nil, was.phase == .page || was.phase == .loading { now[key]?.tabs[i].said = nil }
+                    continue
+                }
                 let moves = engine?.moves(of: id), asked = WebAddress.origin(URL(string: engine?.fullAddress(of: id) ?? ""))
                 now[key]?.tabs[i].moves = moves
                 if !asked.isEmpty { now[key]?.tabs[i].asked = asked }

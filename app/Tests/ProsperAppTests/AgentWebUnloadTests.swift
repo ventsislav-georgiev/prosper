@@ -526,6 +526,121 @@ import XCTest
         return (o.value(forKey: "accessibilityChildren") as? [Any] ?? []).contains { self.press(name, in: $0, depth: depth + 1) }
     }
 
+    // MARK: - Reload on the card (#3223)
+
+    /// The buttons of the card of a page Claude opened that crashed or did not load.
+    func testTheCardOfAPageOfClaudeThatIsGoneHasReload() async throws {
+        let off = AXTreeSupport.axOn()
+        defer { off() }
+        let m = window(), a = try await open(), engine = try XCTUnwrap(stub)
+        let pane = try XCTUnwrap(m.layout.pane(showing: .web(dir: "/tmp/dch-test", name: "api")))
+        var last: NSWindow?
+        for (i, (isCrash, width, still)) in [(true, CGFloat(560), false), (false, 560, true), (true, 300, true), (false, 300, false)].enumerated() {
+            let what = "crashed \(isCrash), \(width) \(still)"
+            engine.states[a] = isCrash ? StubEngine.state(crashed: true) : nil
+            pages.refresh()
+            XCTAssertEqual(tab(a)?.phase, isCrash ? .crashed : .failed, what)
+            let (win, host) = AXTreeSupport.hosted(
+                AgentWebPane(pages: pages, model: m, pane: pane, session: key, title: "api", ended: false, focused: false, compact: true)
+                    .environment(\.agentPaneID, pane).environment(\._accessibilityReduceMotion, still), CGSize(width: width, height: 300))
+            let tree = AXTreeSupport.poll(host) { $0.contains { $0.named("Reload") } }
+            XCTAssertTrue(tree.contains { $0.named(isCrash ? "The page crashed" : "The page did not load") }, what)
+            XCTAssertFalse(tree.contains { $0.named("Open Again") }, what)
+            let buttons = ["Reload", "Close Page"].map { name in tree.first { $0.named(name) && $0.role == "AXButton" } }
+            for button in buttons {
+                XCTAssertTrue(button.map { $0.frame.minX >= win.frame.minX && $0.frame.maxX <= win.frame.maxX && $0.frame.width > 40 } == true, "\(what): \(String(describing: button))")
+            }
+            XCTAssertLessThan(buttons.first??.frame.maxX ?? .infinity, buttons.last??.frame.minX ?? 0, "\(what): Reload is first")
+            XCTAssertTrue(press("Reload", in: host), what)
+            let back = await until { self.tab(a)?.phase == .page && self.tab(a)?.moving == 0 }
+            XCTAssertTrue(back, what)
+            XCTAssertEqual(engine.reloads, Array(repeating: a, count: i + 1), what)
+            XCTAssertEqual([tab(a)?.isTaken, tab(a)?.isUsed], [false, false], "\(what): it stays Claude's")
+            last?.contentView = nil
+            last = win
+        }
+        last?.contentView = nil
+        XCTAssertEqual(engine.opens, [])
+    }
+
+    /// It did not load again: said over the card and read out once, until a page is there or the next try.
+    func testAReloadOfClaudesPageThatFailsSaysSo() async throws {
+        window()
+        let a = try await open(), engine = try XCTUnwrap(stub)
+        engine.states[a] = nil
+        pages.refresh()
+        engine.reloadAnswers = [.failed(a, reason: "timed out"), .refused("the page is closed")]
+        pages.reload(a)
+        XCTAssertEqual(tab(a)?.phase, .loading)
+        let line = "https://docs.example.test did not load (timed out). Reload tries the address again."
+        var told = await until { self.tab(a)?.said == line }
+        XCTAssertTrue(told, "\(String(describing: tab(a)))")
+        XCTAssertEqual(tab(a)?.phase, .failed)
+        pages.refresh()
+        XCTAssertEqual(tab(a)?.sentence, line, "it stays")
+        pages.reload(a)
+        XCTAssertTrue(tab(a)?.said == nil, "the next try")
+        told = await until { self.tab(a)?.said == "The page is closed." }
+        XCTAssertTrue(told)
+        XCTAssertEqual(said, [line, "The page is closed."])
+        engine.states[a] = StubEngine.state()   // Claude opened it again
+        pages.refresh()
+        XCTAssertTrue(tab(a)?.said == nil)
+        // Closed while it reloads.
+        engine.states[a] = nil
+        pages.refresh()
+        engine.reloadAnswers = [.failed(a, reason: "the block was closed")]
+        pages.reload(a)
+        pages.close(a)
+        await turns()
+        XCTAssertTrue(tab(a) == nil)
+        XCTAssertEqual(said.count, 2, "nothing to tell")
+    }
+
+    /// The engine itself. A web.wait that ran ends with the crash and is not started again; the page is not the person's after it.
+    func testAReloadOfAPageOfClaudeStartsNoCommandAgain() async throws {
+        let s = try real()
+        window()
+        let id = try await block(s.url("/a")), view = try XCTUnwrap(pages.engine?.view(for: id) as? WebBlockView)
+        let wait = Task { try await self.reply("web.wait", ["block": .string(id), "text": .string("never there"), "timeout": .number(15)]) }
+        let runs = await until { self.tab(id)?.running == 1 }
+        XCTAssertTrue(runs)
+        view.guardian.webViewWebContentProcessDidTerminate(view)
+        var ended = "answered"
+        do { _ = try await wait.value } catch { ended = (error as? ControlError)?.code ?? "\(error)" }
+        XCTAssertEqual(ended, "gone")
+        pages.refresh()
+        XCTAssertEqual(tab(id)?.phase, .crashed)
+        XCTAssertEqual(s.saw("/a"), 1)
+        pages.reload(id)
+        let back = await until { self.pages.refresh(); return self.tab(id)?.phase == .page && self.tab(id)?.moving == 0 }
+        XCTAssertTrue(back, "\(String(describing: tab(id)))")
+        XCTAssertEqual(s.saw("/a"), 2)
+        XCTAssertEqual(tab(id)?.running, 0, "no command runs")
+        XCTAssertTrue(pages.engine?.taking(of: id) == nil)
+        XCTAssertEqual(tab(id)?.isTaken, false)
+        guard case .object(let seen) = try await reply("web.snapshot", ["block": .string(id)]) else { return XCTFail("no snapshot") }
+        XCTAssertEqual(seen["title"], .string("orders"), "Claude goes on at once: \(seen)")
+    }
+
+    /// Claude's web.open that runs on a crashed page as the person reloads: it answers `gone`, once, and the person's load goes on.
+    func testAReloadEndsTheOpenOfClaudeThatRuns() async throws {
+        let s = try real()
+        window()
+        let id = try await block(s.url("/a")), view = try XCTUnwrap(pages.engine?.view(for: id) as? WebBlockView)
+        view.guardian.webViewWebContentProcessDidTerminate(view)   // the card's case: no page is on screen
+        let open = Task { try await self.reply("web.open", ["block": .string(id), "url": .string(s.url("/never"))]) }
+        let asked = await until { s.saw("/never") == 1 }
+        XCTAssertTrue(asked)
+        pages.reload(id)
+        var ended = "answered"
+        do { _ = try await open.value } catch { ended = (error as? ControlError)?.code ?? "\(error)" }
+        XCTAssertEqual(ended, "gone")
+        XCTAssertEqual(tab(id)?.running, 0)
+        XCTAssertTrue(pages.engine?.taking(of: id) == nil)
+        pages.close(id)
+    }
+
     /// The page in front of a pane on screen stays, the one behind goes and says so, the switch to it opens nothing, the button does.
     /// Once the pane is off screen the front one's time begins.
     func testTheUnloadedTab() async throws {
@@ -558,6 +673,7 @@ import XCTest
             pages.select(b)
             let tree = AXTreeSupport.poll(host) { $0.contains { $0.named("Open Again") } }
             XCTAssertTrue(tree.contains { $0.named("Unloaded to save memory") }, what)
+            XCTAssertFalse(tree.contains { $0.named("Reload") }, "\(what): it has Open Again (#3223)")
             for name in ["Open Again", "Close Page"] {
                 let button = tree.first { $0.named(name) && $0.role == "AXButton" }
                 XCTAssertTrue(button.map { $0.frame.minX >= win.frame.minX && $0.frame.maxX <= win.frame.maxX && $0.frame.width > 40 } == true, "\(what) \(name): \(String(describing: button))")

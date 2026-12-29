@@ -106,6 +106,8 @@ enum WebStroke {
     /// #2966: the newest press of a mouse button or a key, until a window of the page used it.
     enum Press { case persons, agents }
     private var unusedPress: Press?
+    /// #3223: when the person's newest press, or the way up of its button, came; nil once they gave the page back.
+    private var personPressed: ContinuousClock.Instant?
 
     init(_ view: WebBlockView) { self.view = view }
 
@@ -441,13 +443,15 @@ enum WebStroke {
         switch event.type {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             held.insert(max(0, min(event.buttonNumber, 31)))
-            unusedPress = .persons
+            (unusedPress, personPressed) = (.persons, now())
             let isFirst = takesOver()
             if event.type == .leftMouseDown { (presses, pressTakes) = (presses + 1, isFirst) }
         case .keyDown:
-            if !event.isARepeat { unusedPress = .persons }
+            if !event.isARepeat { (unusedPress, personPressed) = (.persons, now()) }
             if !event.modifierFlags.contains(.command) { takesOver() } else { view?.guardian.block?.console()?.commandSent(at: event.timestamp) }
-        case .leftMouseUp, .rightMouseUp, .otherMouseUp: held.remove(max(0, min(event.buttonNumber, 31)))
+        case .leftMouseUp, .rightMouseUp, .otherMouseUp:
+            held.remove(max(0, min(event.buttonNumber, 31)))
+            if personPressed != nil { personPressed = now() }
         default: break
         }
         release()   // first, or it would end the person's own press
@@ -480,6 +484,14 @@ enum WebStroke {
     func usesPress() -> Press? {
         defer { unusedPress = nil }
         return unusedPress
+    }
+
+    /// #3223: the same question for a file panel, which only the person opens. A script the app runs in the page counts as a
+    /// press for WebKit, so an old press of the person must not stand for what an agent does: after `quiet` one may act again.
+    func usesPersonsPress() -> Bool {
+        let at = personPressed
+        guard usesPress() == .persons, let at else { return false }
+        return now() - at < Self.quiet
     }
 
     func composition(_ on: Bool) {
@@ -519,7 +531,7 @@ enum WebStroke {
     }
 
     /// The agent need not wait for the 3 s after what the person did before.
-    func handedBack() { (last, pressTakes) = (nil, false) }
+    func handedBack() { (last, pressTakes, personPressed) = (nil, false, nil) }
 
     /// A composition whose frame the page removed reports no end.
     func keyboardLeft() { composing = false }

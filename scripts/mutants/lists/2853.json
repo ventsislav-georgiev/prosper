@@ -9,7 +9,7 @@
      "old": "guard drafts[key]?.id == field else { return }   // closed", "new": "// closed",
      "expect": "killed", "filter": "AgentWebAddressTests/testADraftThenReturnOpensThePage", "note": "two pages for one address"},
     {"name": "m3_a_loaded_page_takes_the_keyboard_from_new_text", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
-     "old": "case .loaded: if stays() { leave(field) }", "new": "case .loaded: leave(field)",
+     "old": "case .loaded: if let field, stays() { leave(field) }", "new": "case .loaded: if let field { leave(field) }",
      "expect": "killed", "filter": "AgentWebAddressTests/testALoadedPageTakesNoKeyboardFromNewText", "note": "what the person types next would land in the page"},
     {"name": "m4_a_load_overwrites_what_is_typed", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebAddress.swift",
      "old": "if f.currentEditor() == nil, f.stringValue != text", "new": "if f.stringValue != text",

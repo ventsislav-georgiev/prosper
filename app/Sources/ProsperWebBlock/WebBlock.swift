@@ -61,6 +61,7 @@ import WebKit
 
     package override func viewWillMove(toWindow new: NSWindow?) {
         if let new { net?.follow(new) }
+        guardian.block?.files.follow(new)
         super.viewWillMove(toWindow: new)
     }
 
@@ -143,6 +144,12 @@ import WebKit
     /// From the guard. The first drawing comes right after the load's end when the page hung until then, and not every page
     /// reports it by its color.
     func pageFinished() { observerStarts(surely: false) }
+
+    /// #3223: another page is in front.
+    package override func viewDidHide() {
+        super.viewDidHide()
+        guardian.block?.files.end()
+    }
 
     package override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -281,6 +288,8 @@ import WebKit
     private var refusedBefore = 0
     var isIncomplete: Bool { (port?.refused ?? 0) > refusedBefore }
     package private(set) var blockedHost: String?
+    /// #3223: the question of an upload field.
+    let files = WebFilePanel()
     /// #2966: why the newest window the page wanted was not opened, for the answer of the agent's click; every command empties it.
     var refusedWindow: String?
     /// The page on screen, as of its commit. view.url will not do: during a load it is the address being asked for, and a
@@ -575,6 +584,7 @@ import WebKit
     /// For what WebKit sends without the page the store has no way out to the internet: the proxy's port may belong to
     /// another program soon.
     private func end(_ state: WebOpenState) {
+        files.end()
         view.guardian.block = nil
         console()?.ended()
         view.input.dropNet()
@@ -611,6 +621,7 @@ import WebKit
     }
 
     func didCommit() {
+        files.end()
         console()?.committed()
         committed = isAsking ? nil : view.url
         isUnnamed = isAsking
@@ -659,8 +670,9 @@ import WebKit
         blockedHost = url.flatMap { WebAddress.host(of: $0) ?? $0.scheme } ?? ""
     }
 
-    /// The end `renews` asked for is no crash.
+    /// The end `renews` asked for is no crash. Any page before it is gone, and so is its file question.
     func processEnded() {
+        files.end()
         last = shown ?? last
         console()?.ended()
         (step, isStepping) = (nil, false)
@@ -677,7 +689,8 @@ import WebKit
     }
 }
 
-/// Answers everything a page can ask of the app. All of it is refused without showing anything, except a load of the
+/// Answers everything a page can ask of the app. All of it is refused without showing anything, except the question for a
+/// file that a press of the person led to (WebFilePanel, #3223) and a load of the
 /// block's own kind. Closed once the block is gone: then every load but the empty page is cancelled.
 @MainActor package final class WebBlockGuard: NSObject, WKNavigationDelegate, WKUIDelegate {
     private let kind: WebBlockKind
@@ -840,7 +853,11 @@ import WebKit
                          initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (String?) -> Void) { completionHandler(nil) }
 
     package func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo,
-                         completionHandler: @escaping @MainActor ([URL]?) -> Void) { completionHandler(nil) }
+                         completionHandler: @escaping @MainActor ([URL]?) -> Void) {
+        guard let block, let view = webView as? WebBlockView else { return completionHandler(nil) }
+        let page = view.url.flatMap(WebAddress.host(of:)) ?? ""
+        block.files.ask(WebFileQuestion(parameters, from: frame, on: page), isPersons: view.input.usesPersonsPress(), over: view, completionHandler)
+    }
 
     package func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
                          type: WKMediaCaptureType, decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) { decisionHandler(.deny) }

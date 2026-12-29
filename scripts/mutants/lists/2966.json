@@ -53,8 +53,8 @@
     {
       "name": "a-held-key-is-many-presses",
       "file": "app/Sources/ProsperWebBlock/WebInput.swift",
-      "old": "if !event.isARepeat { unusedPress = .persons }",
-      "new": "unusedPress = .persons",
+      "old": "if !event.isARepeat { (unusedPress, personPressed) = (.persons, now()) }",
+      "new": "(unusedPress, personPressed) = (.persons, now())",
       "expect": "killed",
       "filter": "WebWindowTests/testAKeyThatIsHeldDownIsOnePress"
     },

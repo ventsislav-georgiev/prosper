@@ -1,0 +1,31 @@
+{
+  "entry": 3223,
+  "filter": "WebFilePanelTests",
+  "mutants": [
+    {"name": "m1_any_press_counts", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "        guard usesPress() == .persons, let at else { return false }\n        return now() - at < Self.quiet\n",
+     "new": "        return usesPress() != nil || at == now()\n",
+     "expect": "killed", "filter": "WebFilePanelTests/testNobodyElseOpensIt"},
+    {"name": "m2_no_press_is_needed", "file": "app/Sources/ProsperWebBlock/WebFilePanel.swift",
+     "old": "        guard isPersons, let window", "new": "        guard let window",
+     "expect": "killed", "filter": "WebFilePanelTests/testOnePressOpensOnePanel"},
+    {"name": "m3_an_old_press_counts", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "        return now() - at < Self.quiet\n", "new": "        return now() >= at\n",
+     "expect": "killed", "filter": "WebFilePanelTests/testNobodyElseOpensIt"},
+    {"name": "m4_no_answer_when_the_block_closes", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "    private func end(_ state: WebOpenState) {\n        files.end()\n", "new": "    private func end(_ state: WebOpenState) {\n",
+     "expect": "killed", "filter": "WebFilePanelTests/testEveryEndAnswersOnceAndTakesThePanelAway"},
+    {"name": "m5_answered_twice", "file": "app/Sources/ProsperWebBlock/WebFilePanel.swift",
+     "old": "        (self.answer, takeAway, closing, window) = (nil, nil, nil, nil)", "new": "        (takeAway, closing, window) = (nil, nil, nil)",
+     "expect": "killed", "filter": "WebFilePanelTests/testEveryEndAnswersOnceAndTakesThePanelAway"},
+    {"name": "m6_several_files_always", "file": "app/Sources/ProsperWebBlock/WebFilePanel.swift",
+     "old": "= (true, folders, several)\n", "new": "= (true, folders, true)\n",
+     "expect": "killed", "filter": "WebFilePanelTests/testItTakesWhatThePageAllows"},
+    {"name": "m7_no_reload_on_the_card_of_claudes_page", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPane.swift",
+     "old": "                if tab.phase == .crashed || tab.phase == .failed {", "new": "                if tab.field != nil, tab.phase == .crashed || tab.phase == .failed {",
+     "expect": "killed", "filter": "AgentWebUnloadTests/testTheCardOfAPageOfClaudeThatIsGoneHasReload"},
+    {"name": "m8_reload_does_nothing_on_claudes_page", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "        guard let engine, let was = tab(of: id) else { return }", "new": "        guard let engine, let was = tab(of: id), was.field != nil else { return }",
+     "expect": "killed", "filter": "AgentWebUnloadTests/testAReloadOfClaudesPageThatFailsSaysSo"}
+  ]
+}

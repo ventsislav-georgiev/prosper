@@ -32,7 +32,7 @@ struct AgentWebPane: View {
     static let takenText = "You have this page", takenSymbol = "hand.raised.fill"
     static let takenSpoken = "You have this page. Claude waits until you give it back."
     static let pointsText = "Claude points at something", pointsSymbol = "cursorarrow.rays"
-    static let unloadedText = "Unloaded to save memory", unloadedSymbol = "moon.zzz", openAgain = "Open Again"
+    static let unloadedText = "Unloaded to save memory", unloadedSymbol = "moon.zzz", openAgain = "Open Again", reload = "Reload"
     static let strictHelp = "Strict turns on WebKit's lockdown (no WebRTC, slower, fewer features) the next time this page is opened and for new pages of this session, not for the page on screen."
     /// A page the person has not shared: the engine keeps its choice from the session, or an agent would learn of the page.
     static let strictHereHelp = "Strict turns on WebKit's lockdown (no WebRTC, slower, fewer features) the next time this page is opened, not for the page on screen. It counts for this page alone."
@@ -188,6 +188,7 @@ struct AgentWebPane: View {
             Text(what).font(Neon.font(13, weight: .semibold)).foregroundStyle(Neon.textPrimary)
             HStack(spacing: sz(8)) {
                 if tab.phase == .unloaded { AgentPillButton(title: Self.openAgain, icon: "arrow.clockwise", tint: Neon.blue) { pages.openAgain(tab.id) } }
+                if tab.phase == .crashed || tab.phase == .failed { AgentPillButton(title: Self.reload, icon: "arrow.clockwise", tint: Neon.blue) { pages.reload(tab.id) } }   // #3223
                 AgentPillButton(title: "Close Page", icon: "xmark", tint: Neon.textSecondary) { pages.close(tab.id) }
             }
         }
@@ -330,7 +331,7 @@ struct AgentWebLine: View {
         if tab?.isLoading == true {
             button("xmark", "Stop", on: true) { pages.stop(id) }
         } else {
-            button("arrow.clockwise", "Reload", on: tab != nil) { pages.reload(id) }
+            button("arrow.clockwise", AgentWebPane.reload, on: tab != nil) { pages.reload(id) }
         }
     }
 
