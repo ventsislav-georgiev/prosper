@@ -1,0 +1,33 @@
+{
+  "entry": 3179,
+  "filter": "NetPingTests|NetTraceTests|NetWhoisTests",
+  "mutants": [
+    {"name": "m1_a_lost_ping_counts_as_0_ms", "file": "app/Sources/StatsCore/NetPing.swift",
+     "old": "case .lost, .unreachable: lost += 1", "new": "case .lost, .unreachable: lost += 1; sent -= 1; add(.answered(ms: 0))",
+     "expect": "killed", "filter": "NetPingTests/testStatisticsWithLossesByHand", "note": "loss would make the numbers look better"},
+    {"name": "m2_a_late_answer_is_the_next_ones", "file": "app/Sources/StatsCore/NetPing.swift",
+     "old": "guard id == self.id, seq == p.seq else { return }", "new": "guard id == self.id else { return }",
+     "expect": "killed", "filter": "NetPingTests/testALateAnswerIsLostAndNeverTheNextOnes"},
+    {"name": "m3_a_result_after_stop", "file": "app/Sources/StatsCore/NetTarget.swift",
+     "old": "func end() { _ = replace(nil) }", "new": "func end() {}",
+     "expect": "killed", "filter": "NetPingTests/testStopFromEveryStateClosesOnceAndNothingComesAfter"},
+    {"name": "m4_no_router_heard_is_a_table_of_stars", "file": "app/Sources/StatsCore/NetTrace.swift",
+     "old": "guard heard || targetHop == 1 else", "new": "guard heard || round == 0 else",
+     "expect": "killed", "filter": "NetTraceTests/testNoRouterAtAllIsNotATableOfStars"},
+    {"name": "m5_more_than_16_under_way", "file": "app/Sources/StatsCore/NetTrace.swift",
+     "old": "mostUnderWay = 16", "new": "mostUnderWay = 20",
+     "expect": "killed", "filter": "NetTraceTests/testATargetThatNeverAnswersStopsAtTheLimitInAFewSecondsWithSixteenAtMost"},
+    {"name": "m6_a_private_address_through_a_name", "file": "app/Sources/StatsCore/NetWhois.swift",
+     "old": "guard a.isPublic else { continue }", "new": "guard a.isPublic || NetAddress(server) == nil else { continue }",
+     "expect": "killed", "filter": "NetWhoisTests/testNoReferralToAnAddressThatIsNotPublicAlsoNotThroughAName", "note": "a name of a stranger would reach the home network; the row's connections are fakes"},
+    {"name": "m7_endless_referrals", "file": "app/Sources/StatsCore/NetWhois.swift",
+     "old": "guard referrals < Self.mostReferrals else", "new": "guard referrals < 1_000 else",
+     "expect": "killed", "filter": "NetWhoisTests/testALoopEndsAndSixInARowAreCut"},
+    {"name": "m8_a_line_break_is_sent", "file": "app/Sources/StatsCore/NetWhois.swift",
+     "old": "text.utf8.allSatisfy({ (0x21...0x7e).contains($0) })", "new": "text.utf8.allSatisfy({ $0 < 0x7f })",
+     "expect": "killed", "filter": "NetWhoisTests/testOnlyOneVisibleLineIsEverSent"},
+    {"name": "m9_all_hops_through_one_socket", "file": "app/Sources/StatsCore/NetTrace.swift",
+     "old": "if let s = senders[hop] { return s }", "new": "if let s = senders.values.first { _ = s.setHopLimit(hop); return s }",
+     "expect": "killed", "filter": "NetTraceTests/testEachHopLeavesThroughItsOwnSocketWhoseLimitIsSetOnce", "note": "macOS puts the limit set last on the whole burst: wrong routers in the table"}
+  ]
+}
