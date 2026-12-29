@@ -102,12 +102,12 @@ final class AgentWindowRemoteRowsTests: XCTestCase {
 
     @MainActor
     func testRemoteRowsAreParsedGroupedUnderTheirHostAndLocalRowsStayAsTheyWere() throws {
-        let parsed = try XCTUnwrap(AgentSidebar.parseRemote(Data(Self.fixture.utf8)))
+        let parsed = try XCTUnwrap(AgentRemoteList.parse(Data(Self.fixture.utf8))?.rows)
         XCTAssertEqual(parsed.map { "\($0.host):\($0.name)" }, ["host-b:build", "host-a:api", "host-a:web"],
                        "only rows with a host; a flag-shaped, control-holding or empty name or host and a duplicate dropped")
-        XCTAssertTrue(AgentSidebar.parseRemote(Data("{}".utf8)) == nil, "not an array: nil (the caller keeps its rows)")
-        XCTAssertTrue(AgentSidebar.parseRemote(Data()) == nil)
-        XCTAssertEqual(AgentSidebar.parseRemote(Data("[]".utf8)), [])
+        XCTAssertTrue(AgentRemoteList.parse(Data("{}".utf8))?.rows == nil, "not an array: nil (the caller keeps its rows)")
+        XCTAssertTrue(AgentRemoteList.parse(Data())?.rows == nil)
+        XCTAssertEqual(AgentRemoteList.parse(Data("[]".utf8))?.rows, [])
 
         let lister = Lister(Self.fixture)
         let local = session("api")

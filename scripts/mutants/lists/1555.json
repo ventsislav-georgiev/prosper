@@ -33,8 +33,8 @@
   {
    "name": "bad-line-empties",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "if let rows = AgentSidebar.parseRemote(line), rows != remoteSessions {",
-   "new": "if case let rows = AgentSidebar.parseRemote(line) ?? [], rows != remoteSessions {",
+   "old": "if let rows = AgentRemoteList.parse(line)?.rows, !AgentRemoteList.sameButTimes(rows, remoteSessions) {",
+   "new": "if case let rows = AgentRemoteList.parse(line)?.rows ?? [], !AgentRemoteList.sameButTimes(rows, remoteSessions) {",
    "expect": "killed"
   },
   {

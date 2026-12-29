@@ -44,15 +44,39 @@ enum AgentSidebar {
 
     /// #836: one `dch --ls-json --remote` row that carries a "host" key: dch writes the plain name and the host apart
     /// (dch.c:16380-16397 at v1.74.0); `stale` is dch's own two-minute cache of a host that missed its probe.
-    struct Remote: Equatable {
+    struct Remote: Equatable, Sendable {
         let host: String
         let name: String
         let alias: String
-        let stale: Bool
+        var stale: Bool
         let cwd: String?
         /// #3172: nil when the host did not say, said another word, or is stale (what it was is not what it is).
         var state: AgentState? = nil
         var agent: AgentKind? = nil
+        // #3189: the rest of what its host says, read by AgentRemoteList; nil: not said, or not in its limits.
+        /// The title of what runs in it, as drawn.
+        var harness: String? = nil
+        /// Epoch seconds by the host's clock, above 0; only ever compared and subtracted. #3191 and #3192 (P3, P4) use it by `age`.
+        var activity: TimeInterval? = nil
+        /// #3192 (P4) draws the counts (0...9,999), the pull requests of `meta`, the model and the effort. A stale row keeps
+        /// its counts here: they were of then, so they are not drawn.
+        var agents: Int? = nil
+        var shells: Int? = nil
+        var questions: Int? = nil
+        var meta: DchSessionMeta? = nil
+        /// The short name, as drawn.
+        var model: String? = nil
+        var effort: String? = nil
+        /// #3191 (P3) places it under its agent, a session of the same host.
+        var block: DchListRow.Block? = nil
+        /// #3191 (P3) places it by this; #3190 (P2) writes a renamed group's new name into it.
+        var group: InGroup = .notSaid
+        /// #3189: its host's word on its group; a host that says nothing is not one that says "none".
+        enum InGroup: Equatable, Sendable { case notSaid, ungrouped, named(String) }
+        /// #3189: a local row's steps: the alias, else the harness title, else the name.
+        var title: String { alias.isEmpty ? harness ?? name : alias }
+        /// #3190 (P2): this row once its host stopped answering: the state goes, the rest is what it said last.
+        var asStale: Remote { var r = self; (r.stale, r.state) = (true, nil); return r }
         /// #3172: it waits for the person: blocked only (a done one stays in Other machines).
         var needsYou: Bool { state == .blocked }
         /// A state word dch documents, else nil: never idle for a word this build does not know (AgentState(dch:) reads those as idle).
@@ -90,6 +114,8 @@ enum AgentSidebar {
         var merged = 0
         /// #1558: the session's Claude's running shells (dch's `shells`, newest first); [] draws nothing.
         var shells: [DchShell] = []
+        /// #3192 (P4) sets and draws it: the shells of a remote row, whose host sends only their number.
+        var shellCount = 0
         /// #2138: the session's open questions (dch's `questions`); 0 (none, unknown, or the detail is off) draws nothing.
         var questions = 0
         var session: AgentSession?
@@ -176,8 +202,11 @@ enum AgentSidebar {
         /// #2811: a block drawn under its agent here is blocked; its folded header says so. Set by `nesting` alone, so a
         /// list with no block reads no row for it.
         let blockWaits: Bool
-        init(title: String, rows: [Row], id: String? = nil, total: Int? = nil, blockWaits: Bool = false) {
+        /// #3191 (P3): "#RRGGBB", the colour of a group that only other Macs have, from its host; nil for every other section.
+        let farColor: String?
+        init(title: String, rows: [Row], id: String? = nil, total: Int? = nil, blockWaits: Bool = false, farColor: String? = nil) {
             self.title = title; self.rows = rows; self.id = id ?? title; self.total = total; self.blockWaits = blockWaits
+            self.farColor = farColor
         }
     }
 
@@ -235,6 +264,9 @@ enum AgentSidebar {
     static let collapsible: Set<String> = ["Sessions", "Other machines", "History", "Layouts"]   // #901 B3 step 4b: Layouts
     /// #1759: a session group's section folds by its id, never its name; the stored fold set keeps this string form.
     static func groupFold(_ id: String) -> String { "group:" + id }
+    /// #3191 (P3): a section of a group that only other Macs have, by its name (two hosts have two ids for one name). Never
+    /// `group:`, which is what gives a section its menu, its drop target and its rename field.
+    static func farGroupFold(_ name: String) -> String { "farGroup:" + SessionGroup.nameKey(name) }
     /// #2060: a group section's live sessions, the rows its header's "\u{22EF}" acts on; nil for any other section.
     /// #2790: not a block that only its agent brought into the section.
     static func groupSessions(_ section: Section) -> [AgentSession]? {
@@ -262,10 +294,11 @@ enum AgentSidebar {
     /// one group only; empty sections are left out, but for a session group's (#2106: every group shows, with its
     /// "\u{22EF}", unless `hideEmptyGroups`).
     /// #829 G0: `actions` are the island's row texts; a running one replaces the state word.
+    /// #3189: `remoteHosts`: the hosts and their groups, not read yet: #3191 (P3) places the rows by them.
     static func sections(sessions: [AgentSession], history: [DchHistoryRecord], sort: AgentIslandSort,
                          groups: [SessionGroup], details: AgentIslandRowDetails, now: TimeInterval,
                          actions: [AgentSessionKey: String] = [:], remote: [Remote] = [],
-                         remoteHistory: [RemoteRecord] = [], hideEmptyGroups: Bool = false,
+                         remoteHosts: [AgentRemoteList.Host] = [], remoteHistory: [RemoteRecord] = [], hideEmptyGroups: Bool = false,
                          historyQuery: String = "", blocks: Bool = false) -> [Section] {
         // #2790: the blocks with a listed agent come out before the split, so nothing below places an agent by them.
         let all = sessions, pulled = blocks && all.contains { $0.block != nil } ? nested(all) : nil
@@ -279,7 +312,7 @@ enum AgentSidebar {
         let names = hostNames(Set(remote.map(\.host)).union(remoteHistory.map(\.host)))
         let far = remote.sorted { ($0.host, $0.name) < ($1.host, $1.name) }
         let waiting = needs.prefix { $0.state == .blocked }
-        add(needsYouTitle, waiting.map(live) + far.filter(\.needsYou).map { row($0, names: names) } + needs.dropFirst(waiting.count).map(live))
+        add(needsYouTitle, waiting.map(live) + far.filter(\.needsYou).map { row($0, details: details, now: now, names: names) } + needs.dropFirst(waiting.count).map(live))
         add("Sessions", rest.primary.map(live))
         // #1757: one section per group, in order. #2106: an empty one too (its header and "\u{22EF}"), unless hideEmptyGroups.
         for g in rest.groups where !(hideEmptyGroups && g.sessions.isEmpty) {
@@ -287,7 +320,7 @@ enum AgentSidebar {
         }
         if let pulled { out = nesting(out, pulled.children, groups: groups, row: live) }   // #2790
         // #836: grouped under their host (host, then name), after the local live rows; #3172: the blocked are in Needs you.
-        add(otherMachinesTitle, far.filter { !$0.needsYou }.map { row($0, names: names) })
+        add(otherMachinesTitle, far.filter { !$0.needsYou }.map { row($0, details: details, now: now, names: names) })
         // #1324 (a): after the local records (unchanged), each host's, capped per host as dch's picker does (50 names).
         let stale = Set(remoteHistory.filter(\.stale).map(\.record.id))
         // R1364-s1: a name live on a host hides that host's records only (the key carries "@" + host).
@@ -341,7 +374,7 @@ enum AgentSidebar {
                 return [r] + blocks.map { child(row($0), of: OutsideText.shown(r.title, max: DchListRow.Block.maxText), own: home[$0.key] == section.id) }
             }
             return Section(title: section.title, rows: rows, id: section.id, total: section.total,
-                           blockWaits: rows.contains { $0.block != nil && $0.state == .blocked })   // #2811
+                           blockWaits: rows.contains { $0.block != nil && $0.state == .blocked }, farColor: section.farColor)   // #2811
         }
     }
 
@@ -376,7 +409,8 @@ enum AgentSidebar {
     /// and pattern); nil (build) when such a section holds a row with no session or two rows that tie (a key twice).
     /// #2790: a block under its agent is no part of that order: it goes back behind its agent's row wherever that lands, in
     /// the order it had (by name, which activity never moves).
-    static func reaged(_ sections: [Section], sessions: [AgentSession], sort: AgentIslandSort,
+    /// #3189: `remote`: the remote rows with their new times, not read yet: #3191 (P3) ages and orders by them.
+    static func reaged(_ sections: [Section], sessions: [AgentSession], remote: [Remote] = [], sort: AgentIslandSort,
                        now: TimeInterval) -> [Section]? {
         let live = Dictionary(sessions.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
         var out: [Section] = []
@@ -409,7 +443,7 @@ enum AgentSidebar {
             }
             if !blocks.isEmpty { rows = rows.flatMap { [$0] + (blocks[$0.id] ?? []) } }   // #2790
             out.append(Section(title: section.title, rows: rows, id: section.id, total: section.total,
-                               blockWaits: section.blockWaits))   // #2811: a state never moves here
+                               blockWaits: section.blockWaits, farColor: section.farColor))   // #2811: a state never moves here
         }
         return out
     }
@@ -450,11 +484,18 @@ enum AgentSidebar {
 
     /// #3172: the state and agent its host said, drawn by a local row's own code; a stale row says so and an unknown state
     /// says nothing. No age and no island session behind it (`session` nil: nothing here answers it). `names`: hostNames.
-    static func row(_ r: Remote, names: [String: String] = [:]) -> Row {
+    /// #3189: `details` and `now` are not read yet: #3192 (P4) draws the counts, chips, model and age by them.
+    static func row(_ r: Remote, details: AgentIslandRowDetails = .all, now: TimeInterval = 0, names: [String: String] = [:]) -> Row {
         // #1330 (R836-q2): outside text, drawn as the layout names are; the id keeps the raw host and name (argv).
-        Row(id: .remote(host: r.host, name: r.name), title: OutsideText.shown(r.alias.isEmpty ? r.name : r.alias), state: r.state,
+        Row(id: .remote(host: r.host, name: r.name), title: OutsideText.shown(r.title), state: r.state,
             detail: r.stale ? "Stale" : r.state?.label ?? "", age: "", prs: [], remote: r, hostName: names[r.host],
             agentKind: r.agent)
+    }
+
+    /// #3189, for #3191 and #3192 (P3, P4): a local row's age rule by this Mac's clock: none while it works or with no time
+    /// said; a stale one has no state, so it shows the age of its last output.
+    static func age(of r: Remote, now: TimeInterval) -> String {
+        r.state == .working ? "" : r.activity.map { AgentIsland.age(now - $0) } ?? ""
     }
 
     /// #1330 (R836-q2): a host from dch is outside text, whole (remoteOK takes at most 256 bytes); argv and keys keep it raw.
@@ -479,25 +520,6 @@ enum AgentSidebar {
 
     /// #3172: a remote session's key in the window's own maps (needs, working): "@" + host, never a local one's.
     static func key(_ r: Remote) -> AgentSessionKey { AgentSessionKey(dir: "@" + r.host, name: r.name) }
-
-    /// #836 (a): the rows of `dch --ls-json --remote` output that carry a "host"; local rows (no "host") are the island's.
-    /// nil when the bytes are not a JSON array (a timed-out or failed call): the caller keeps what it had. A name or host
-    /// that is empty, over 256 bytes, starts with "-" (dch would read it as a flag) or holds a control character is
-    /// left out, as is a second row of the same host and name.
-    static func parseRemote(_ data: Data) -> [Remote]? {
-        guard !data.isEmpty, let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return nil }
-        let ok = remoteOK
-        var seen = Set<[String]>(), out: [Remote] = []
-        for o in rows {
-            guard let host = o["host"] as? String, let name = o["name"] as? String, ok(host), ok(name),
-                  seen.insert([host, name]).inserted else { continue }
-            let alias = (o["alias"] as? String).flatMap { ok($0) ? $0 : nil } ?? ""
-            let stale = (o["stale"] as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() && $0.boolValue } ?? false
-            out.append(Remote(host: host, name: name, alias: alias, stale: stale, cwd: o["cwd"] as? String,
-                              state: stale ? nil : Remote.state(o["state"] as? String), agent: AgentKind.of(word: o["agent"] as? String)))
-        }
-        return out
-    }
 
     /// #836: a name or host Prosper passes on: not empty, at most 256 bytes, no leading "-" (dch would read a flag),
     /// no C0 control or DEL.
@@ -1975,6 +1997,8 @@ final class AgentWindowModel: ObservableObject {
     private(set) var remoteGap: TimeInterval = remoteEvery
     /// #836: the last good `--ls-json --remote` rows; a call that failed or timed out keeps them.
     private(set) var remoteSessions: [AgentSidebar.Remote] = []
+    /// #3189: the hosts and the groups they said last, for #3191 (P3); #3190 (P2) fills it: empty until then.
+    private(set) var remoteHosts: [AgentRemoteList.Host] = []
     private var remoteInFlight = false
     private var remoteAt: TimeInterval?
     /// Counts remote list calls started (tests).
@@ -2084,7 +2108,8 @@ final class AgentWindowModel: ObservableObject {
     private struct SidebarInputs: Equatable {
         let blocks: Bool   // #2790: the switch: a flip rebuilds
         let history: [DchHistoryRecord], sort: AgentIslandSort, groups: [SessionGroup], details: AgentIslandRowDetails
-        let actions: [AgentSessionKey: String], remote: [AgentSidebar.Remote], remoteHistory: [AgentSidebar.RemoteRecord]
+        let actions: [AgentSessionKey: String], remote: [AgentSidebar.Remote]
+        let remoteHosts: [AgentRemoteList.Host], remoteHistory: [AgentSidebar.RemoteRecord]   // #3189
         let hideEmptyGroups: Bool   // #2106: a Settings flip rebuilds
         let historyQuery: String   // #2422: a filter's edit rebuilds
     }
@@ -2727,7 +2752,11 @@ final class AgentWindowModel: ObservableObject {
         remoteInFlight = false
         guard !closed else { return }
         var changed = false
-        if let data, let rows = AgentSidebar.parseRemote(data), rows != remoteSessions { remoteSessions = rows; changed = true }
+        // #3189: only new times change nothing drawn (#3190 renews the ages).
+        if let data, let rows = AgentRemoteList.parse(data)?.rows, !AgentRemoteList.sameButTimes(rows, remoteSessions) {
+            remoteSessions = rows
+            changed = true
+        }
         if let history, let recs = AgentSidebar.parseRemoteHistory(history), recs != remoteHistory {
             remoteHistory = recs
             changed = true
@@ -2781,7 +2810,10 @@ final class AgentWindowModel: ObservableObject {
         guard gen == followGen, !closed else { return }
         var changed = false
         for line in followLines.append(chunk) {
-            if let rows = AgentSidebar.parseRemote(line), rows != remoteSessions { remoteSessions = rows; changed = true }
+            if let rows = AgentRemoteList.parse(line)?.rows, !AgentRemoteList.sameButTimes(rows, remoteSessions) {   // #3189
+                remoteSessions = rows
+                changed = true
+            }
         }
         guard changed, let s = store else { return }
         refresh(sessions: s.sessions, history: s.history, sort: s.sort, groups: s.sessionGroups, details: s.details,
@@ -2852,7 +2884,7 @@ final class AgentWindowModel: ObservableObject {
         // #1324: a remote Resume's text by its record id ("@" + host: never a local key).
         let inputs = SidebarInputs(blocks: store?.agentBlocks ?? false, history: history, sort: sort, groups: groups, details: details,
                                    actions: actions.merging(remoteResumeText) { a, _ in a }, remote: remoteSessions,
-                                   remoteHistory: remoteHistory, hideEmptyGroups: store?.hideEmptyGroups ?? false,
+                                   remoteHosts: remoteHosts, remoteHistory: remoteHistory, hideEmptyGroups: store?.hideEmptyGroups ?? false,
                                    historyQuery: historyQuery)
         let t = now()
         let new: [AgentSidebar.Section]
@@ -2863,7 +2895,7 @@ final class AgentWindowModel: ObservableObject {
         let reaging = built.map { $0.inputs == inputs && !sections.isEmpty && AgentIsland.onlyActivityMoved(sessions, $0.sessions) } ?? false
         // #2509: the re-age (a reorder re-sorts there now, instead of building) is its own floored step, after the checks.
         if reaging { step("sidebar.refresh.reage") }
-        if reaging, let aged = AgentSidebar.reaged(sections, sessions: sessions, sort: sort, now: t) {
+        if reaging, let aged = AgentSidebar.reaged(sections, sessions: sessions, remote: remoteSessions, sort: sort, now: t) {
             // #2509: the same ages in the same places, and the same rows in those places (a re-sort can swap two "" ages).
             let same = aged.map(\.rows).map { $0.map(\.age) } == sections.map(\.rows).map { $0.map(\.age) }
                 && aged.map(\.rows).map { $0.map(\.id) } == sections.map(\.rows).map { $0.map(\.id) }
@@ -2872,7 +2904,7 @@ final class AgentWindowModel: ObservableObject {
             sectionBuilds += 1
             new = AgentSidebar.sections(sessions: sessions, history: history, sort: sort, groups: groups,
                                         details: details, now: t, actions: inputs.actions, remote: remoteSessions,
-                                        remoteHistory: remoteHistory, hideEmptyGroups: inputs.hideEmptyGroups,
+                                        remoteHosts: remoteHosts, remoteHistory: remoteHistory, hideEmptyGroups: inputs.hideEmptyGroups,
                                         historyQuery: historyQuery, blocks: inputs.blocks)
         }
         built = (sessions, inputs)

@@ -11,7 +11,7 @@
   },
   {
    "name": "stale-keeps-its-state",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteList.swift",
    "old": "state: stale ? nil : Remote.state(",
    "new": "state: Remote.state(",
    "expect": "killed"
@@ -61,8 +61,8 @@
   {
    "name": "follow-line-with-a-new-state-ignored",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "if let rows = AgentSidebar.parseRemote(line), rows != remoteSessions {",
-   "new": "if let rows = AgentSidebar.parseRemote(line), rows.map(\\.name) != remoteSessions.map(\\.name) {",
+   "old": "if let rows = AgentRemoteList.parse(line)?.rows, !AgentRemoteList.sameButTimes(rows, remoteSessions) {",
+   "new": "if let rows = AgentRemoteList.parse(line)?.rows, rows.map(\\.name) != remoteSessions.map(\\.name) {",
    "expect": "killed"
   }
  ]

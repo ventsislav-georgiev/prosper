@@ -20,7 +20,7 @@ final class AgentSidebarRemoteStateTests: XCTestCase {
     }
 
     func parsed(_ rest: String) throws -> Remote {
-        try XCTUnwrap(AgentSidebar.parseRemote(Data("[\(Self.json(rest))]".utf8))?.first)
+        try XCTUnwrap(AgentRemoteList.parse(Data("[\(Self.json(rest))]".utf8))?.rows.first)
     }
 
     func remote(_ name: String = "api", host: String = "host-a", _ state: AgentState?, stale: Bool = false,
@@ -89,7 +89,7 @@ final class AgentSidebarRemoteStateTests: XCTestCase {
 
     func testAStaleRowSaysStaleWithNoStateWhateverItWas() throws {
         let line = #"[{"name":"api","alias":"","host":"host-a","state":"working","agent":"claude","stale":true,"cwd":null}]"#
-        let r = try XCTUnwrap(AgentSidebar.parseRemote(Data(line.utf8))?.first), row = AgentSidebar.row(r)
+        let r = try XCTUnwrap(AgentRemoteList.parse(Data(line.utf8))?.rows.first), row = AgentSidebar.row(r)
         XCTAssertTrue(r.stale && r.state == nil && row.state == nil)
         XCTAssertEqual(row.detail, "Stale")
         XCTAssertFalse(AgentGlyph.mark(row.state, kind: row.agentKind) == .spinner, "no motion")

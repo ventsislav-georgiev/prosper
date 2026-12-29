@@ -1,0 +1,21 @@
+{
+  "entry": 3189,
+  "filter": "AgentRemoteListTests",
+  "mutants": [
+    {"name": "m1_activity_counts_as_a_new_list", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteList.swift",
+     "old": "var r = r; r.activity = nil; return r }", "new": "return r }",
+     "expect": "killed", "filter": "AgentRemoteListTests/testOnlyNewTimesAreNotANewList", "note": "each minute's line would build the sidebar"},
+    {"name": "m2_any_group_name_is_taken", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteList.swift",
+     "old": "guard DchGroupName.validName(s), text(s, maxBytes: .max) != nil else", "new": "guard text(s, maxBytes: .max) != nil else",
+     "expect": "killed", "filter": "AgentRemoteListTests/testAHostsGroups", "note": "a host's \"History\" or a name of any length would be a section"},
+    {"name": "m3_any_colour_is_taken", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteList.swift",
+     "old": "(o[\"color\"] as? String).flatMap(SessionGroup.validColor)", "new": "o[\"color\"] as? String",
+     "expect": "killed", "filter": "AgentRemoteListTests/testAHostsGroups", "note": "outside text would reach the colour code"},
+    {"name": "m4_a_count_has_no_upper_limit", "file": "app/Sources/ProsperDCH/DchListRow.swift",
+     "old": "return min(i, maxQuestions)", "new": "return i",
+     "expect": "killed", "filter": "AgentRemoteListTests/testAValueThatFailsIsAsIfAbsentAndTheRowAndEveryOtherValueStay", "note": "a count as wide as the row"},
+    {"name": "m5_a_missing_group_reads_as_null", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteList.swift",
+     "old": "guard let s = v as? String else { return .notSaid }", "new": "guard let s = v as? String else { return .ungrouped }",
+     "expect": "killed", "filter": "AgentRemoteListTests/testAValueThatFailsIsAsIfAbsentAndTheRowAndEveryOtherValueStay", "note": "rows of an older host would leave Other machines"}
+  ]
+}
