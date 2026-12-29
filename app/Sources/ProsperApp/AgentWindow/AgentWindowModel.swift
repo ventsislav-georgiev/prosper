@@ -117,7 +117,7 @@ enum AgentSidebar {
         var merged = 0
         /// #1558: the session's Claude's running shells (dch's `shells`, newest first); [] draws nothing.
         var shells: [DchShell] = []
-        /// #3192 (P4) sets and draws it: the shells of a remote row, whose host sends only their number.
+        /// #3192: the shells of a remote row, whose host sends only their number; 0 on every other row.
         var shellCount = 0
         /// #2138: the session's open questions (dch's `questions`); 0 (none, unknown, or the detail is off) draws nothing.
         var questions = 0
@@ -149,7 +149,7 @@ enum AgentSidebar {
 
         /// #1115: the groups beside the state text, agents, shells (#1558), open questions (#2138) then merged; a count of 0 is left out.
         var counts: [(Count, Int)] {
-            [(Count.agents, agents), (Count.shells, shells.count), (Count.questions, questions), (Count.merged, merged)].filter { $0.1 > 0 }
+            [(Count.agents, agents), (Count.shells, remote == nil ? shells.count : shellCount), (Count.questions, questions), (Count.merged, merged)].filter { $0.1 > 0 }
         }
         /// #1558: the shells group's help, the list itself (AgentSidebar.shellList); the others read their words.
         var countHelp: [Count: String] { shells.isEmpty ? [:] : [.shells: AgentSidebar.shellList(shells)] }
@@ -325,9 +325,7 @@ enum AgentSidebar {
         let farPulled = blocks && remote.contains { $0.block != nil } ? nested(remote) : nil
         let far = placed(farPulled?.rest ?? remote, groups: groups, hosts: remoteHosts, groupTabs: groupTabs)
         let liveFarRow = { (r: Remote) -> Row in
-            var x = row(r, details: details, now: now, names: names)
-            x.age = age(of: r, now: now)
-            return x
+            row(r, details: details, now: now, names: names)
         }
         func mixed(_ here: [AgentSession], _ there: [Remote], by order: AgentIslandSort) -> [Row] {
             there.isEmpty ? here.map(live) : (here.map(live) + there.map(liveFarRow)).sorted { inOrder($0, $1, by: order) }
@@ -632,13 +630,20 @@ enum AgentSidebar {
     }
 
     /// #3172: the state and agent its host said, drawn by a local row's own code; a stale row says so and an unknown state
-    /// says nothing. No age and no island session behind it (`session` nil: nothing here answers it). `names`: hostNames.
-    /// #3189: `details` and `now` are not read yet: #3192 (P4) draws the counts, chips, model and age by them.
+    /// says nothing. No island session behind it (`session` nil: nothing here answers it). `names`: hostNames.
+    /// #3192: the counts, chips, model, effort and age by the rules and Row details of a local row (above). A stale row has no
+    /// counts of now (they were of then); its pull requests, model and age stay. `modelSlot` only with something to put in it.
     static func row(_ r: Remote, details: AgentIslandRowDetails = .all, now: TimeInterval = 0, names: [String: String] = [:]) -> Row {
+        let (chips, more) = AgentIsland.prChips(r.meta, show: details, budget: .infinity)
+        let prs = chips.prefix(2).map(\.label) + (chips.count + more > 2 ? ["+\(chips.count + more - 2)"] : [])
+        func live(_ n: Int?, _ on: Bool) -> Int { on && !r.stale ? n ?? 0 : 0 }
         // #1330 (R836-q2): outside text, drawn as the layout names are; the id keeps the raw host and name (argv).
-        Row(id: .remote(host: r.host, name: r.name), title: OutsideText.shown(r.title), state: r.state,
-            detail: r.stale ? "Stale" : r.state?.label ?? "", age: "", prs: [], remote: r, hostName: names[r.host],
-            agentKind: r.agent)
+        return Row(id: .remote(host: r.host, name: r.name), title: OutsideText.shown(r.title), state: r.state,
+                   detail: r.stale ? "Stale" : r.state?.label ?? "", age: age(of: r, now: now), prs: prs, prCount: chips.count + more,
+                   prLinks: Array(chips.prefix(2)), agents: live(r.agents, details.agents), merged: details.merged ? max(0, r.meta?.merged ?? 0) : 0,
+                   shellCount: live(r.shells, details.shells), questions: live(r.questions, details.questions), remote: r,
+                   hostName: names[r.host], modelSlot: r.model != nil || r.effort != nil, model: r.model, effort: r.effort,
+                   agentKind: r.agent)
     }
 
     /// #3189, for #3191 and #3192 (P3, P4): a local row's age rule by this Mac's clock: none while it works or with no time

@@ -19,8 +19,8 @@
   {
    "name": "shells-count-after-merged",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "[(Count.agents, agents), (Count.shells, shells.count), (Count.questions, questions), (Count.merged, merged)]",
-   "new": "[(Count.agents, agents), (Count.merged, merged), (Count.shells, shells.count), (Count.questions, questions)]",
+   "old": "[(Count.agents, agents), (Count.shells, remote == nil ? shells.count : shellCount), (Count.questions, questions), (Count.merged, merged)]",
+   "new": "[(Count.agents, agents), (Count.merged, merged), (Count.shells, remote == nil ? shells.count : shellCount), (Count.questions, questions)]",
    "expect": "killed"
   },
   {

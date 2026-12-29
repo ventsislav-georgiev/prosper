@@ -19,8 +19,8 @@
   {
    "name": "row-not-outlined",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "open: ink(.blue), tinted: true,",
-   "new": "open: ink(.blue), tinted: false,",
+   "old": "open: ink(stale ? .quiet : .blue), tinted: true,",
+   "new": "open: ink(stale ? .quiet : .blue), tinted: false,",
    "expect": "killed"
   }
  ]

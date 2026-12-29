@@ -255,7 +255,7 @@ final class AgentSidebarRemoteStateTests: XCTestCase {
     }
 
     /// The name shows only beside a whole title, 70 points at most; a long title gets the symbol alone, and with the model
-    /// and effort badges both stay beside it.
+    /// and effort badges both stay beside it: the symbol goes to line two (#3192) until all three fit.
     func testTheBadgeGivesWayToTheTitleAndNeverPassesItsWidth() throws {
         try atScales { scale in
             let width = AgentWindowModel.fullSidebarWidth - sz(16), long = String(repeating: "session-", count: 9)
@@ -272,11 +272,14 @@ final class AgentSidebarRemoteStateTests: XCTestCase {
             var claude = AgentSidebar.row(remote(long, host: mac, .idle))
             claude.modelSlot = true; claude.model = "Fable 9.2"; claude.effort = "high"
             let g = frames(claude, width: width)
-            // Up to scale 1 the model's name gives way at the usual width; at 1.4 the text is narrower for its size and both
+            // Up to scale 1 the symbol gives way at the usual width; at 1.4 the text is narrower for its size and all three
             // just fit (to about a point), so either is right there.
-            if scale <= 1 { XCTAssertTrue(g["effort"] != nil && g["badges"] == nil, "\(g.keys) at \(scale)") }
-            let effort = try XCTUnwrap(g["effort"] ?? g["badges"], "\(g.keys) at \(scale)"), corner = try XCTUnwrap(g["hostSymbol"])
-            XCTAssertLessThanOrEqual(effort.maxX, corner.minX + 0.5)
+            let both = try XCTUnwrap(g["badges"], "\(g.keys) at \(scale)"), corner = try XCTUnwrap(g["hostSymbolTwo"] ?? g["hostSymbol"])
+            if scale <= 1 { XCTAssertTrue(g["hostSymbolTwo"] != nil && g["hostSymbol"] == nil, "\(g.keys) at \(scale)") }
+            if g["hostSymbol"] != nil { XCTAssertLessThanOrEqual(both.maxX, corner.minX + 0.5) } else {
+                XCTAssertGreaterThan(corner.midY, both.maxY, "under them at \(scale)")
+                XCTAssertEqual(both.maxX, corner.maxX, accuracy: 1, "one right edge at \(scale)")
+            }
             XCTAssertEqual(corner.maxX, symbol.maxX, accuracy: 1)
             let w = frames(claude, width: sz(314))
             let badges = try XCTUnwrap(w["badges"], "\(w.keys) at \(scale)"), end = try XCTUnwrap(w["hostSymbol"])

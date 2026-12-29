@@ -803,8 +803,8 @@ extension AgentRowModelEffortTests {
     }
 
     /// #1365 (R1345-s1): a remote Claude row (host "host-a", a carried label) at the sidebar's width, every scale, 1x and
-    /// 2x, by the probes: the title at its floor or over, the effort's badge, the Mac's symbol last. #3172: the symbol
-    /// stays and the model's name gives way; at sz(314) both badges and the symbol fit. Prints the widths behind it.
+    /// 2x, by the probes: the title at its floor or over, both badges. #3192: the Mac's symbol gives way, to the end of
+    /// line two; at sz(314) both badges and the symbol fit. Prints the widths behind it.
     @MainActor
     func testRemoteRowKeepsTheEffortBadgeAndItsMacsSymbolAtTheSidebarWidth() { bodytestRemoteRowKeepsTheEffortBadgeAndItsMacsSymbolAtTheSidebarWidth() }
 
@@ -830,8 +830,8 @@ extension AgentRowModelEffortTests {
                 let tag = "(\(scale), \(Int(px))x)"
                 let f = hosted1345(r, number: 4, width: (AgentWindowModel.fullSidebarWidth - sz(16)), backing: px).frames
                 print("ROW1365-A \(tag) \(f.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" })")
-                XCTAssertTrue(f["badges"] == nil, "the model's name gave way: \(tag)")
-                assertRemoteLineOne(f, "effort", tag)
+                XCTAssertTrue(f["effort"] == nil && f["hostSymbol"] == nil, "the symbol gave way: \(tag)")
+                assertRemoteLineOne(f, "badges", tag, two: true)
                 let w = hosted1345(r, number: 4, width: sz(314), backing: px).frames
                 XCTAssertTrue(w["effort"] == nil && w["hostName"] == nil, "wide: both badges and the symbol: \(w.keys.sorted()) \(tag)")
                 assertRemoteLineOne(w, "badges", "wide " + tag)
@@ -841,12 +841,26 @@ extension AgentRowModelEffortTests {
 
     /// #3172: a remote row's line one: the title (at its floor or over), the `kind` badges, the Mac's symbol.
     @MainActor
-    func assertRemoteLineOne(_ f: [String: CGRect], _ kind: String, _ tag: String) {
+    func assertRemoteLineOne(_ f: [String: CGRect], _ kind: String, _ tag: String, two: Bool = false) {
         guard let b = f[kind], let t = f["title"] else { return XCTFail("\(kind) and title probed: \(f.keys.sorted()) \(tag)") }
         XCTAssertTrue(b.midY >= t.minY && b.midY <= t.maxY, "\(kind) on line one: \(b) in title \(t) \(tag)")
         XCTAssertGreaterThanOrEqual(titleRoom1345(f, kind) + 1, AgentSidebarRowView.badgeTitleFloor, "the floor kept: \(tag)")
         XCTAssertLessThanOrEqual(t.maxX, b.minX, "the title ends before \(kind): \(tag)")
-        assertSymbolEndsLineOne(f, after: kind, pixel: AXTreeSupport.devicePixel, tag)
+        if two { assertSymbolEndsLineTwo(f, under: kind, pixel: AXTreeSupport.devicePixel, tag) } else {
+            assertSymbolEndsLineOne(f, after: kind, pixel: AXTreeSupport.devicePixel, tag)
+        }
+    }
+
+    /// #3192: the Mac's symbol is on line two, after the age, and ends where the `kind` badges end over it.
+    @MainActor
+    func assertSymbolEndsLineTwo(_ f: [String: CGRect], under kind: String, pixel: CGFloat, _ tag: String) {
+        guard let s = f["hostSymbolTwo"], let b = f[kind], let t = f["title"], let block = f["block"] else {
+            return XCTFail("\(kind) and the symbol probed: \(f.keys.sorted()) \(tag)")
+        }
+        XCTAssertGreaterThan(s.midY, t.maxY, "the symbol on line two: \(s) under title \(t) \(tag)")
+        if let age = f["age"] { XCTAssertLessThanOrEqual(age.maxX, s.minX + pixel, "the age ends before the symbol: \(tag)") }
+        XCTAssertEqual(s.maxX, block.maxX, accuracy: pixel, "the symbol ends the line: \(tag)")
+        XCTAssertEqual(b.maxX, block.maxX, accuracy: pixel, "\(kind) end line one: \(tag)")
     }
 
     /// #3172: the Mac's symbol is on line one, right of the `kind` badges, and ends at the text block's right edge.
@@ -876,7 +890,7 @@ extension AgentRowModelEffortTests {
             for r in rows {
                 for px: CGFloat in [1, 2] {
                     let tag = "\(r.title.count) chars, \(r.remote == nil ? "local" : "remote") (\(scale), \(Int(px))x)"
-                    let (kind, other) = r.remote == nil ? ("badges", "effort") : ("effort", "badges")   // #3172
+                    let (kind, other) = ("badges", "effort")   // #3192: a remote row's too
                     AgentPaneLayout.splitsEnabled = false
                     let off = hosted1345(r, number: 4, width: (AgentWindowModel.fullSidebarWidth - sz(16)), backing: px).frames
                     AgentPaneLayout.splitsEnabled = true
@@ -892,8 +906,8 @@ extension AgentRowModelEffortTests {
                     XCTAssertGreaterThanOrEqual(s.minX + pixel, t.maxX, "the slot is right of the title: \(tag)")
                     XCTAssertLessThanOrEqual(s.maxX, b.minX + pixel, "the slot is left of the badges: \(tag)")
                     if r.remote != nil {   // #3172
-                        assertSymbolEndsLineOne(on, after: kind, pixel: pixel, "on " + tag)
-                        assertSymbolEndsLineOne(off, after: kind, pixel: pixel, "off " + tag)
+                        assertSymbolEndsLineTwo(on, under: kind, pixel: pixel, "on " + tag)
+                        assertSymbolEndsLineTwo(off, under: kind, pixel: pixel, "off " + tag)
                     }
                 }
             }
@@ -921,7 +935,7 @@ extension AgentRowModelEffortTests {
                     let tag = "\(r.title.count) chars, \(r.remote == nil ? "local" : "remote") (\(scale), \(Int(px))x)"
                     let h = hosted1345(r, number: 4, width: width, backing: px, inView: true)
                     let f = h.frames
-                    let kind = r.remote == nil ? "badges" : "effort"   // #3172
+                    let kind = "badges"   // #3192: a remote row's too
                     guard let g = f["glyph"], let t = f["title"], let b = f[kind] else {
                         XCTFail("glyph, title and badges probed: \(f.keys.sorted()) \(tag)"); continue
                     }
@@ -932,8 +946,8 @@ extension AgentRowModelEffortTests {
                     XCTAssertTrue(!g.insetBy(dx: pixel, dy: 0).intersects(t) && !g.insetBy(dx: pixel, dy: 0).intersects(b),
                                   "no overlap with the title or the badges: \(tag)")
                     if r.remote != nil {   // #3172
-                        XCTAssertTrue(f["badges"] == nil, "the effort's badge alone: \(tag)")
-                        assertSymbolEndsLineOne(f, after: kind, pixel: pixel, tag)
+                        XCTAssertTrue(f["effort"] == nil, "both badges: \(tag)")
+                        assertSymbolEndsLineTwo(f, under: kind, pixel: pixel, tag)
                     }
                     if px == 2, let rep = h.rep {
                         let k = CGFloat(rep.pixelsWide) / width.rounded(.up)

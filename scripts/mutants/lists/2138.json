@@ -117,16 +117,16 @@
   {
    "name": "q-counts-drop",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "(Count.shells, shells.count), (Count.questions, questions), (Count.merged, merged)",
-   "new": "(Count.shells, shells.count), (Count.merged, merged)",
+   "old": "(Count.shells, remote == nil ? shells.count : shellCount), (Count.questions, questions), (Count.merged, merged)",
+   "new": "(Count.shells, remote == nil ? shells.count : shellCount), (Count.merged, merged)",
    "expect": "killed",
    "note": "SessionQuestionsCountTests/testRowDrawsTheGroupAfterShells: no questions group"
   },
   {
    "name": "q-counts-order",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "(Count.shells, shells.count), (Count.questions, questions), (Count.merged, merged)",
-   "new": "(Count.questions, questions), (Count.shells, shells.count), (Count.merged, merged)",
+   "old": "(Count.shells, remote == nil ? shells.count : shellCount), (Count.questions, questions), (Count.merged, merged)",
+   "new": "(Count.questions, questions), (Count.shells, remote == nil ? shells.count : shellCount), (Count.merged, merged)",
    "expect": "killed",
    "note": "SessionQuestionsCountTests/testRowDrawsTheGroupAfterShells: order shells/questions swapped"
   },

@@ -39,6 +39,18 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: Tools > "Whois Address…" shows what public whois servers say about an address or a name, as plain
   text that you can search and copy. The right-click menus that have Ping and Traceroute now have Whois too. It is
   off, with the reason, for addresses and names that only your own network knows. (#3184)
+- Agents window: a session of another Mac now looks like one of this Mac. It shows whether it works, waits for you or
+  is done, its agents, shells and questions, its pull requests, model and effort, and how long ago it last did
+  something. A small badge at the right edge of the row names its Mac. (#3189, #3192)
+- Agents window: sessions of your other Macs now stand where they would on this Mac: in Needs you, in Sessions, in
+  their group and, for a block, under its agent. A group that only another Mac has gets its own section in that Mac's
+  colour. Command-1 to Command-9 count these rows too; just after the window opens they can still move, as the other
+  Mac's sessions come in a moment later. (#3191)
+- Agents window: another Mac's sessions no longer leave the list and come back each time the window opens. They stay
+  for up to seven seconds, marked stale, until that Mac has answered. A very long list from other Macs no longer stops
+  the list from updating. (#3190)
+- `ProsperApp ctl remote.list`: the title of a session can now be the title its agent gave it, as in the window.
+  (#3189)
 
 ## v2.214.0
 

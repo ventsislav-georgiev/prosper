@@ -1,0 +1,30 @@
+{
+  "entry": 3192,
+  "filter": "AgentSidebarRemoteLookTests",
+  "mutants": [
+    {"name": "m1_this_macs_default_hides_a_remote_model", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "(d.defaultModel, d.defaultEffort) = (\"\", \"\")", "new": "_ = d",
+     "expect": "killed", "filter": "AgentSidebarRemoteLookTests/testThisMacsDefaultHidesNoModelOfAnotherMacAndAbsentDrawsNoSlot", "note": "the host already left out its own Default"},
+    {"name": "m2_the_symbol_on_both_lines", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "remoteLines(titleLine(badges: true, hostName: false), mac: false)", "new": "remoteLines(titleLine(badges: true, hostName: false), mac: true)",
+     "expect": "killed", "filter": "AgentSidebarRemoteLookTests/testTheMacIsDrawnExactlyOnceAtEveryWidth", "note": "the Mac twice"},
+    {"name": "m3_the_symbol_on_no_line", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "if mac, let host = row.remote?.host {", "new": "if mac, let host = row.host {",
+     "expect": "killed", "filter": "AgentSidebarRemoteLookTests/testTheMacIsDrawnExactlyOnceAtEveryWidth", "note": "a short row would not say its Mac"},
+    {"name": "m4_a_stale_row_keeps_its_counts", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "{ on && !r.stale ? n ?? 0 : 0 }", "new": "{ on ? n ?? 0 : 0 }",
+     "expect": "killed", "filter": "AgentSidebarRemoteLookTests/testAStaleRowKeepsWhatItSaidLastAndNoCountOfNow", "note": "they were of then"},
+    {"name": "m5_an_age_while_it_works", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "r.state == .working ? \"\" : r.activity.map", "new": "r.activity.map",
+     "expect": "killed", "filter": "AgentSidebarRemoteLookTests/testARemoteRowHasTheValuesTheWordsAndTheActionsOfALocalOneThenItsMac", "note": "a local working row has none"},
+    {"name": "m6_line_two_picks_the_step", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "AgentWidthFloor(floor: 0) { remoteDetail(mac: mac) }", "new": "remoteDetail(mac: mac)",
+     "expect": "killed", "filter": "AgentSidebarRemoteLookTests/testAFullLineTwoMovesNothingOnLineOne", "note": "two chips would send the Mac's name away"},
+    {"name": "m7_the_counts_never_give_way", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "detailLine([], mac: mac, counts: false)", "new": "detailLine([], mac: mac)",
+     "expect": "killed", "filter": "AgentSidebarRemoteLookTests/testTheMacIsDrawnExactlyOnceAtEveryWidth", "note": "large counts would push the symbol out of the row"},
+    {"name": "m8_age_off_keeps_a_stale_rows_age", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "show.age || (row.state == nil && row.remote == nil)", "new": "show.age || row.state == nil",
+     "expect": "killed", "filter": "AgentSidebarRemoteLookTests/testAStaleRowKeepsWhatItSaidLastAndNoCountOfNow", "note": "Row details hold for remote rows too"}
+  ]
+}
