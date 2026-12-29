@@ -26,6 +26,9 @@
      "expect": "killed", "filter": "AgentWebUnloadTests/testTheCardOfAPageOfClaudeThatIsGoneHasReload"},
     {"name": "m8_reload_does_nothing_on_claudes_page", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
      "old": "        guard let engine, let was = tab(of: id) else { return }", "new": "        guard let engine, let was = tab(of: id), was.field != nil else { return }",
-     "expect": "killed", "filter": "AgentWebUnloadTests/testAReloadOfClaudesPageThatFailsSaysSo"}
+     "expect": "killed", "filter": "AgentWebUnloadTests/testAReloadOfClaudesPageThatFailsSaysSo"},
+    {"name": "m9_a_frame_without_a_host_is_called_the_page", "file": "app/Sources/ProsperWebBlock/WebFilePanel.swift",
+     "old": "frame.isMainFrame || page.isEmpty ? page : ", "new": "!page.isEmpty ? page : ",
+     "expect": "killed", "filter": "WebFilePanelTests/testAFrameWithoutAHostInAFrameOfAnotherSiteIsNotCalledThePage"}
   ]
 }

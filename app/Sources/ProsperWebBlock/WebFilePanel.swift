@@ -11,14 +11,16 @@ struct WebFileQuestion: Equatable {
     var message: String { "Choose a file for \(host)" }
 
     @MainActor init(_ parameters: WKOpenPanelParameters, from frame: WKFrameInfo, on page: String) {
-        // A sandboxed frame has no host of its own.
-        let hosts = [frame.securityOrigin.host, frame.request.url.flatMap(WebAddress.host(of:)) ?? "", page]
+        // A sandboxed frame has no host of its own. A frame written into another one has none in its address either, and may
+        // stand in a frame of another site: the page's name alone would name the wrong one.
+        let hosts = [frame.securityOrigin.host, frame.request.url.flatMap(WebAddress.host(of:)) ?? "",
+                     frame.isMainFrame || page.isEmpty ? page : "an unnamed frame in \(page)"]
         self.init(host: hosts.first { !$0.isEmpty } ?? "this page", several: parameters.allowsMultipleSelection, folders: parameters.allowsDirectories)
     }
 
     /// The host is whole: a cut one could hide whose it is.
     init(host: String, several: Bool, folders: Bool) {
-        (self.host, self.several, self.folders) = (OutsideText.shown(host, max: 255), several, folders)
+        (self.host, self.several, self.folders) = (OutsideText.shown(host, max: 300), several, folders)
     }
 
     @MainActor func sets(_ panel: some WebOpenPanel) {

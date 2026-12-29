@@ -66,9 +66,9 @@ tag from the now-released section and put it on the new top draft.
 - Browser pane: a page that crashed or failed has a Reload button, also when Claude opened it (#3223)
 - Remote Terminal also answers on port 8772 of your Tailscale address, encrypted with a key that belongs to this Mac
   only, so that a later version of the iPhone app can tell it is talking to the right Mac. Port 8771 works as before.
+  (#3274)
 
 ## v2.214.0
-
 - Process Inspector: the window of one program has a new page, Threads. It lists each thread with its number, CPU, name,
   state and priority, the busiest first. Sort, move, hide and widen its columns, filter it with words (Command-F), and
   copy rows, a column or the whole list. (#3129)

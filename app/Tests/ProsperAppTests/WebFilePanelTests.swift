@@ -162,6 +162,21 @@ import ProsperBlockCore
         XCTAssertEqual(WebFileQuestion(host: long, several: false, folders: false).host, long, "never cut")
     }
 
+    /// QA q2490: a frame that another site's frame wrote itself has no host at all. The page's name alone would be a lie.
+    func testAFrameWithoutAHostInAFrameOfAnotherSiteIsNotCalledThePage() async throws {
+        let field = "<input type=file style='position:fixed;inset:0;width:100%;height:100%'><script>fetch('http://other.example.test/there')</script>"
+        for (kind, source) in [("srcdoc", "srcdoc=\"\(field)\""), ("data", "src=\"data:text/html,\(field)\"")] {
+            let (r, _) = try await fileRig("<iframe id=l style='width:400px;height:200px' src='http://other.example.test/frame'></iframe>") { q in
+                q.path != "/frame" ? nil : .init(type: "text/html", body: "<!doctype html><iframe sandbox='allow-scripts' style='position:fixed;inset:0;width:100%;height:100%;border:0' \(source)></iframe>")
+            }
+            let there = await until { r.server.saw("/there") == 1 }
+            XCTAssertTrue(there, kind)
+            await settle()
+            try await opens(r, kind)
+            XCTAssertEqual(panels.shown.last?.question.message, "Choose a file for an unnamed frame in page.example.test", kind)
+        }
+    }
+
     // MARK: it does not
 
     func testNobodyElseOpensIt() async throws {
