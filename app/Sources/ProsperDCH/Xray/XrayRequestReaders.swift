@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 import ProsperEngineKernel
 
 // #1561 (Phase H, X-R b): the warm `dch --xray host:name --requests --json` connection (dch README v1.99.0:1278-1323,
@@ -26,6 +27,11 @@ package enum XrayReads {
     /// #2870: bound true around a read that fills a tab the person is looking at: its ask is the first of those waiting
     /// for the local reader (XrayLocalReader.rank).
     package static let shown = TaskLocal<Bool>(wrappedValue: false)
+    /// #2870: this read is the first fill of a tab on screen: a person waits for it.
+    package static var urgent: Bool { firstFill.get() && shown.get() }
+    /// #2870: what a person waits for reads at .userInitiated (a busy Mac keeps .utility threads back, and on its slow
+    /// cores); everything else, every poll, at .utility.
+    package static func qos(_ urgent: Bool) -> DispatchQoS.QoSClass { urgent ? .userInitiated : .utility }
 }
 
 /// The window's spawn of a `--requests` child (XrayRequestSpawn); nil: it did not start.
@@ -41,6 +47,12 @@ package protocol XrayRequestChild: AnyObject, Sendable {
     func closeInput()
     /// A dial that never answered: the child is ended.
     func terminate()
+    /// #2870: a person waits for its next lines (XrayReads.urgent), or no longer: their reading is raised, or not.
+    func raise(_ on: Bool)
+}
+
+extension XrayRequestChild {
+    package func raise(_ on: Bool) {}
 }
 
 /// The request forms: what a warm line or the local reader takes (XrayRequests forwards each).
@@ -144,6 +156,8 @@ package actor XrayRequestLine {
         guard let req = Self.line(["req": Int(id), "argv": argv]) else { return nil }
         let op = XrayRequestForms.askOp(argv.first)   // #2519: written to its end line, a first fill's only
         let sp = XrayReads.firstFill.get() ? Perf.begin(op) : nil
+        child.raise(XrayReads.urgent)   // #2870: up to its end line
+        defer { child.raise(false) }
         child.write(req)
         let ns = UInt64(max(0, timeout) * 1e9)
         let watchdog = Task { try? await Task.sleep(nanoseconds: ns); if !Task.isCancelled { child.write(Self.cancel(id)) } }
@@ -164,6 +178,7 @@ package actor XrayRequestLine {
             startFailures.append(-1)
             return nil
         }
+        if XrayReads.urgent { c.raise(true) }   // #2870
         let ns = UInt64(max(0, timeout) * 1e9)   // a dial that hangs is ended, as a cold read's timeout
         let watchdog = Task { try? await Task.sleep(nanoseconds: ns); if !Task.isCancelled { c.terminate() } }
         let first = await withTaskCancellationHandler { await c.nextLine() } onCancel: { c.terminate() }
@@ -273,6 +288,8 @@ package actor XrayLocalReader {
         /// timeout, cancel or loss: none.
         let name: StaticString
         var op: PerfOp?
+        /// #2870: a shown tab's first fill (XrayReads.urgent): the reader reads raised until it ends or is given up.
+        let urgent: Bool
         /// #2870: ends the ask, and frees its slot, at `timeout`; it outlives a cancel.
         let watchdog: Task<Void, Never>
     }
@@ -315,10 +332,11 @@ package actor XrayLocalReader {
             if !Task.isCancelled { await self?.finish(id, (-1, Data(), false)) }
         }
         sent = true
-        let name = XrayRequestForms.askOp(flag)
+        let name = XrayRequestForms.askOp(flag), urgent = XrayReads.urgent
         return await withTaskCancellationHandler {
             await withCheckedContinuation { k in
-                asks[id] = Ask(child: ObjectIdentifier(c), done: k, name: name, op: timed ? Perf.begin(name) : nil, watchdog: watchdog)
+                asks[id] = Ask(child: ObjectIdentifier(c), done: k, name: name, op: timed ? Perf.begin(name) : nil, urgent: urgent, watchdog: watchdog)
+                raise()
                 c.write(line)
             }
         } onCancel: { Task { [weak self] in await self?.giveUp(id) } }
@@ -332,7 +350,15 @@ package actor XrayLocalReader {
         asks[id]?.done = nil
         asks[id]?.op = nil   // a cancelled ask records nothing
         asks[id]?.out = Data()
+        raise()
         done.resume(returning: (-1, Data(), false))
+    }
+
+    /// #2870: the reader's lines are read raised while a shown tab's first fill waits for one (one pump reads for all asks).
+    private func raise() {
+        guard let child else { return }
+        let mine = ObjectIdentifier(child)
+        child.raise(asks.values.contains { $0.urgent && $0.done != nil && $0.child == mine })
     }
 
     /// #2870: who goes first when a slot frees: a shown tab's ask, then every other first fill and whatever a person
@@ -358,8 +384,10 @@ package actor XrayLocalReader {
         let g = generation
         let t: Task<(any XrayRequestChild)?, Never>
         if let dialing { t = dialing; joined += 1 } else {
-            let spawn = spawn, timeout = timeout
-            t = Task { await Self.open(spawn, path, env, timeout) }
+            let spawn = spawn, timeout = timeout, urgent = XrayReads.urgent
+            // #2870: a shown tab's first fill waits for this start: its ready line is read raised (raise() below ends it)
+            let start: XrayRequestSpawn = { let c = spawn($0, $1, $2); if urgent { c?.raise(true) }; return c }
+            t = Task { await Self.open(start, path, env, timeout) }
             dialing = t
         }
         let c = await t.value
@@ -373,6 +401,7 @@ package actor XrayLocalReader {
         dials += 1
         guard let c else { failed = true; return nil }
         child = c
+        raise()
         Task { [weak self] in
             while let raw = await c.nextLine() { await self?.route(raw) }
             await self?.lost(c)
@@ -438,6 +467,7 @@ package actor XrayLocalReader {
     private func finish(_ id: Int32, _ r: Answer?) {
         guard let a = asks.removeValue(forKey: id) else { return }
         a.watchdog.cancel()
+        raise()
         a.done?.resume(returning: r)
         release()   // #2870: a sent ask's slot, once: here
     }
@@ -526,7 +556,49 @@ package final class XrayRequestProcess: XrayRequestChild, @unchecked Sendable {
 
     package func nextLine() async -> Data? {
         await withCheckedContinuation { c in
-            DispatchQueue.global(qos: .utility).async { c.resume(returning: self.readLine()) }
+            let up = priority.withLockUnchecked { $0.on }
+            DispatchQueue.global(qos: XrayReads.qos(up)).async {
+                self.priority.withLockUnchecked { $0.enter(raised: up) }
+                let l = self.readLine()
+                self.priority.withLockUnchecked { $0.leave() }
+                c.resume(returning: l)
+            }
+        }
+    }
+
+    /// #2870: the reads' priority. A poll's read may stand in the pipe at .utility when a person's ask is written: that
+    /// thread is raised where it stands (a QoS override), so its wake-up does not wait behind the Mac's other work.
+    /// Its own lock: `lock` is held through a write that dch may leave standing.
+    /// shortcut: a thread that began raised stays so until its line; only an ask given up leaves one waiting.
+    package func raise(_ on: Bool) { priority.withLockUnchecked { $0.set(on) } }
+
+    private let priority = OSAllocatedUnfairLock(uncheckedState: Priority())
+    /// The thread in nextLine now (rows read its priority).
+    var reader: pthread_t? { priority.withLockUnchecked { $0.thread } }
+
+    private struct Priority {
+        private(set) var on = false
+        private(set) var thread: pthread_t?
+        private var held: pthread_override_t?
+
+        mutating func set(_ on: Bool) {
+            self.on = on
+            if on { lift() } else { drop() }
+        }
+        /// The reading thread: `raised`: its queue's QoS is .userInitiated already.
+        mutating func enter(raised: Bool) {
+            thread = pthread_self()
+            if on, !raised { lift() }
+        }
+        /// Before the thread goes back to its pool: an override never outlives its line.
+        mutating func leave() { drop(); thread = nil }
+        private mutating func lift() {
+            guard let thread, held == nil else { return }
+            held = pthread_override_qos_class_start_np(thread, QOS_CLASS_USER_INITIATED, 0)
+        }
+        private mutating func drop() {
+            if let held { pthread_override_qos_class_end_np(held) }
+            held = nil
         }
     }
 

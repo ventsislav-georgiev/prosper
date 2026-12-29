@@ -53,8 +53,8 @@
   {
    "name": "local-ask-kind-from-session",
    "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
-   "old": "        let name = XrayRequestForms.askOp(flag)\n",
-   "new": "        let name = XrayRequestForms.askOp(argv.first)\n",
+   "old": "        let name = XrayRequestForms.askOp(flag), urgent",
+   "new": "        let name = XrayRequestForms.askOp(argv.first), urgent",
    "expect": "killed",
    "filter": "XrayReaderPerfTests"
   },
@@ -249,6 +249,14 @@
    "new": "        if held, !fresh, holdFrom[t] == nil { holdFrom[t] = now() }\n",
    "expect": "killed",
    "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "a-shown-tabs-poll-is-raised",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
+   "old": "{ firstFill.get() && shown.get() }",
+   "new": "{ firstFill.get() || shown.get() }",
+   "expect": "killed",
+   "filter": "XrayUrgentTests"
   }
  ]
 }

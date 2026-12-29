@@ -27,6 +27,8 @@ tag from the now-released section and put it on the new top draft.
 - Menu bar network stats: another program's ping can no longer give a wrong latency. (#3182)
 - Process Inspector: Tools > "Ping Address…" asks for an address or a name and opens a window that pings it every
   second, with a graph of the times, the lost pings, and the numbers to copy. (#3180)
+- X-ray: on a busy Mac, a tab you open fills sooner. What you wait for no longer stands behind the other work of the
+  Mac; later updates still use little power. (#2870)
 
 ## v2.214.0
 

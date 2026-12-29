@@ -105,7 +105,8 @@ final class XrayFollow: ObservableObject {
     private var stopProcess: (() -> Void)?
     var running: Bool { stopProcess != nil }
     /// Panels showing this target now; the LRU evicts only a follow no panel shows.
-    var users = 0
+    /// #2870: a follow with none is never raised (nobody waits for it).
+    var users = 0 { didSet { builder.first.watch(users > 0) } }
     var onEnd: (XrayFollow) -> Void = { _ in }
 
     init(target: XrayTarget) { self.target = target }
@@ -119,8 +120,12 @@ final class XrayFollow: ObservableObject {
         offMain = Self.buildOffMain()
         startedAt = PerfRecorder.now()   // #2519
         builder.heardAt.withLock { $0 = 0 }   // #2870
-        stopProcess = XrayPanels.follow(dch, target.followArgs(tasks: withTasks, schedules: withSchedules), target.env,
-                                        Self.sink(builder, offMain, self), { [weak self] in self?.ended($0) })
+        let first = builder.first
+        _ = first.ask()   // #2870: each run's first state is waited for
+        stopProcess = XrayPanels.followWaits.withValue({ first.waits }) {
+            XrayPanels.follow(dch, target.followArgs(tasks: withTasks, schedules: withSchedules), target.env,
+                              Self.sink(builder, offMain, self), { [weak self] in self?.ended($0) })
+        }
     }
 
     /// #2519: this run's start (uptime ns) until its first state lands: "xray.ask.follow" (wall time, XrayPanelModel.recordWall).
@@ -132,19 +137,25 @@ final class XrayFollow: ObservableObject {
     private nonisolated static func sink(_ b: XrayStateBuilder, _ offMain: Bool, _ f: XrayFollow) -> @Sendable ([Data]) -> Void {
         { [weak f] ls in
             b.heardAt.withLock { if $0 == 0 { $0 = PerfRecorder.now() } }   // #2870: the run's first line
-            guard offMain else { return MainActor.assumeIsolated { f?.land(b.take(ls, b.next())) } }
-            guard b.pending.add(ls) else { return }
+            let reset = XrayFirstAnswer.reset(ls), asked = reset ? b.first.ask() : b.first.asked   // #2870: seen here, before its snapshot is read
+            guard offMain else { return MainActor.assumeIsolated { f?.land(b.take(ls, b.next(), asked: asked)) } }
+            let up = b.first.waits
+            guard let turn = b.pending.add(ls, asked: asked, raise: reset && up) else { return }
             let g = f   // a weak var cannot be captured by the queue's closure; this holds the follow for one wait at most
             // #2373: at once after a quiet `wait` (the snapshot, each block), else at the last drain + `wait`
-            b.queue.asyncAfter(deadline: .now() + b.pending.delay()) { XrayFollow.onQueue(b, b.pending.drain(), nil, g) }
+            // #2870: enforced, for the queue's own .utility would win over a plain QoS
+            b.queue.asyncAfter(deadline: .now() + b.pending.delay(), qos: up ? .userInitiated : .unspecified, flags: up ? .enforceQoS : []) {
+                guard let d = b.pending.take(turn: turn) else { return }   // a raised drain took its place
+                XrayFollow.onQueue(b, d.lines, nil, g, asked: d.asked)
+            }
         }
     }
 
     /// #1638: on the queue: take `lines` as take `n` (nil: numbered now; no lines: only the hop), then land the result
     /// and run `then` on main, in order.
-    private nonisolated static func onQueue(_ b: XrayStateBuilder, _ lines: [Data], _ n: Int?, _ f: XrayFollow?,
+    private nonisolated static func onQueue(_ b: XrayStateBuilder, _ lines: [Data], _ n: Int?, _ f: XrayFollow?, asked: Int = 0,
                                             _ then: (@MainActor @Sendable () -> Void)? = nil) {
-        let t = lines.isEmpty ? nil : b.take(lines, n ?? b.next())
+        let t = lines.isEmpty ? nil : b.take(lines, n ?? b.next(), asked: asked)
         guard t != nil || then != nil else { return }
         DispatchQueue.main.async { MainActor.assumeIsolated { if let t { f?.land(t) }; then?() } }
     }
@@ -209,6 +220,8 @@ final class XrayFollow: ObservableObject {
     private func land(_ t: XrayStateBuilder.Taken) {
         decoded += t.decoded
         if t.onMain { decodedOnMain += t.decoded }
+        takeQoS.append(t.qos)
+        if takeQoS.count > 16 { takeQoS.removeFirst() }
         for o in t.followed { XrayRefResults.followed(target, o) }   // #1567: a ref, evict or reset drops cached --ref answers
         hasSnapshot = t.snapshot
         if let b = t.built {
@@ -237,6 +250,7 @@ final class XrayFollow: ObservableObject {
             }
         }
         state = s
+        if t.whole { builder.first.land(t.asked) }   // #2870: on screen: what follows runs at .utility
     }
 
     /// #2870: `s` holds a part (the snapshot, its rows after a reset, or a block) the state on screen has none of yet.
@@ -267,6 +281,8 @@ final class XrayFollow: ObservableObject {
     /// #1638: lines decoded (JSONSerialization) so far, and those decoded on main (0 with the hop on). Counters only.
     private(set) var decoded = 0
     private(set) var decodedOnMain = 0
+    /// #2870: the QoS class each landed take read inside its own work, the newest 16 (rows).
+    private(set) var takeQoS: [qos_class_t] = []
 }
 
 /// #1631, #1638: a follow's object model and state builds, run in order on its queue (or on main where
@@ -276,6 +292,8 @@ final class XrayStateBuilder: @unchecked Sendable {   // its vars are read and w
     let queue = DispatchQueue(label: "eu.illegible.prosper.xray-follow", qos: .utility)
     /// #1629, #1638: the lines read and not yet taken (the reader adds, a drain on `queue` takes them).
     let pending = XrayPendingLines()
+    /// #2870: whether a person waits for this follow's next state: its reading, decode and build then run at .userInitiated.
+    let first = XrayFirstAnswer()
     /// #2870: when this run's first line came (uptime ns; 0: none yet), set on the reader's thread.
     let heardAt = OSAllocatedUnfairLock(initialState: UInt64(0))
     /// #1631, #1638: the takes numbered so far (main's take numbers its own as it sends it; a drain on `queue`, as it
@@ -314,6 +332,11 @@ final class XrayStateBuilder: @unchecked Sendable {   // its vars are read and w
         var pastCap = false
         var decoded = 0
         var onMain: Bool
+        /// #2870: the answers asked for when its lines were read (XrayFirstAnswer), a snapshot held with no reset after
+        /// it, and the QoS class it ran at.
+        var asked = 0
+        var whole = false
+        var qos = qos_class_self()
     }
 
     /// The snapshot with every delta since applied: dch's `--json` object of this moment (README "X-ray queries").
@@ -347,8 +370,8 @@ final class XrayStateBuilder: @unchecked Sendable {   // its vars are read and w
     private static let whole: Set<String> = ["snapshot", "chapters", "refs"]
 
     /// One batch of lines, in order: decoded, applied, then built once.
-    func take(_ lines: [Data], _ n: Int) -> Taken {
-        var t = Taken(take: n, onMain: Thread.isMainThread)
+    func take(_ lines: [Data], _ n: Int, asked: Int = 0) -> Taken {
+        var t = Taken(take: n, onMain: Thread.isMainThread, asked: asked)
         guard !capped else { return t }
         for d in lines {
             t.decoded += 1   // a counter only: at most the lines in hand
@@ -430,6 +453,7 @@ final class XrayStateBuilder: @unchecked Sendable {   // its vars are read and w
             if pastCap() { return ended(t) }
         }
         t.snapshot = object != nil
+        t.whole = object != nil && !inReset   // #2870
         guard !dirty.isEmpty, let object else { return t }
         let job = Job(object: object, dirty: dirty, refKeys: refKeys,
                       task: dirty.contains("task") ? blocks["task"] : nil,
@@ -628,15 +652,27 @@ extension XrayPanels {
     /// #1475 c: streamLines' answer for exit 2 with "bad usage: --tasks and --follow" on stderr (an older host).
     nonisolated static let followTasksRefused = Int32.min + 1
 
+    /// #2870: bound around `follow`'s call: whether a person waits for that follow's next state (XrayFirstAnswer.waits),
+    /// asked again at each read.
+    nonisolated static let followWaits = TaskLocal<@Sendable () -> Bool>(wrappedValue: { false })
+
+    /// #2870: this thread at .userInitiated while a person waits (`up`), else at .utility. A follow's reader is one block
+    /// for the follow's whole life, so its queue's QoS cannot change with it; a worker thread's next block starts at its
+    /// own QoS whatever this left (measured: the entry's probe).
+    nonisolated static func readAt(_ up: Bool) {
+        let q = XrayReads.qos(up).rawValue
+        if qos_class_self() != q { pthread_set_qos_class_self_np(q, 0) }
+    }
+
     /// The product's: a dch child whose stdout is read line by line. Never under XCTest (rows put a fake here).
     static var follow: Follow = { path, args, env, lines, ended in
         guard NSClassFromString("XCTestCase") == nil else { return {} }
-        let child = XrayChild()
-        inTurn(.global(qos: .utility)) {
+        let child = XrayChild(), waits = followWaits.get()
+        inTurn(.global(qos: XrayReads.qos(waits()))) {   // #2870
             // #2496: a dch shim's `xray NAME --follow ...`; dch's argv unchanged. No form: ended as a refusal (exit 2).
             guard let args = routed(path, args) else { return DispatchQueue.main.async { MainActor.assumeIsolated { ended(2) } } }
             // #1638: each batch straight to the follow's sink, off main (it coalesces them on its queue, #1629)
-            let status = streamLines(child, path, args, env) { lines($0) }
+            let status = streamLines(child, path, args, env, waits: waits) { lines($0) }
             DispatchQueue.main.async { MainActor.assumeIsolated { ended(status) } }   // the follow drains what waits first
         }
         return { child.cancel() }
@@ -654,8 +690,10 @@ extension XrayPanels {
 
     /// The follow's blocking body: spawn, split stdout into lines (each at most XrayChapters.maxBytes: a longer one ends
     /// the stream), wait. The exit is marked on the child before it can be signalled again (as runBounded). `cap`: rows'.
+    /// #2870: `waits`: a person waits for the next state, so this thread reads and splits at .userInitiated (readAt); nil:
+    /// the thread's QoS is left as it is.
     nonisolated static func streamLines(_ child: XrayChild, _ path: String, _ args: [String], _ env: [String: String],
-                                        cap: Int = XrayChapters.maxBytes,
+                                        cap: Int = XrayChapters.maxBytes, waits: (@Sendable () -> Bool)? = nil,
                                         _ batch: @escaping @Sendable ([Data]) -> Void) -> Int32 {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: path)
@@ -680,8 +718,10 @@ extension XrayPanels {
         var split = XrayLineSplit()
         split.cap = cap
         while case let chunk = out.fileHandleForReading.availableData, !chunk.isEmpty {
+            if let waits { readAt(waits()) }   // #2870: the state landed while this waited: down before the split
             guard let ls = split.take(chunk) else { child.cancel(); break }
             if !ls.isEmpty { batch(ls) }
+            if let waits { readAt(waits()) }   // #2870: a reset in `ls`: its snapshot is waited for at .userInitiated
         }
         exited.wait()
         if p.terminationStatus == 2, drained.wait(timeout: .now() + 2) == .success,
@@ -722,7 +762,8 @@ struct XrayLineSplit {
 final class XrayPendingLines: Sendable {
     /// At most one take per follow per 100 ms (dch batches its deltas every 250 ms).
     static let wait = 0.1
-    private let lines = OSAllocatedUnfairLock(initialState: [Data]())
+    /// #2870: the lines, the number of the drain scheduled for them last, the answers asked for when they were read.
+    private let lines = OSAllocatedUnfairLock(initialState: (lines: [Data](), turn: 0, asked: 0))
     /// #2373: the uptime (ns) of the last drain; 0: none yet.
     private let drainedAt = OSAllocatedUnfairLock(initialState: UInt64(0))
 
@@ -734,16 +775,58 @@ final class XrayPendingLines: Sendable {
         return since >= Self.wait ? 0 : Self.wait - since
     }
 
-    func add(_ ls: [Data]) -> Bool {
+    func add(_ ls: [Data]) -> Bool { add(ls, asked: 0, raise: false) != nil }
+
+    /// #2870: as `add`; the number of the drain to schedule for them (nil: they join the one scheduled). `raise`: a raised
+    /// drain takes the place of a scheduled one (at the same time: `delay`), whose `take` is nil then, so one drain still
+    /// runs per wait. `asked`: the answers asked for when they were read, handed out with them.
+    func add(_ ls: [Data], asked: Int, raise: Bool) -> Int? {
         lines.withLock { held in
-            let first = held.isEmpty
-            held += ls
-            return first && !ls.isEmpty
+            let first = held.lines.isEmpty
+            held.lines += ls
+            held.asked = max(held.asked, asked)
+            guard !ls.isEmpty, first || raise else { return nil }
+            held.turn &+= 1   // a number only: wrapping is harmless
+            return held.turn
+        }
+    }
+
+    /// #2870: drain number `turn`: the lines waiting; nil (and no drain) when a later one took its place.
+    func take(turn: Int, now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> (lines: [Data], asked: Int)? {
+        lines.withLock { held in
+            guard held.turn == turn else { return nil }
+            drainedAt.withLock { $0 = now }
+            defer { held.lines = [] }
+            return (held.lines, held.asked)
         }
     }
 
     func drain(now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> [Data] {
         drainedAt.withLock { $0 = now }
-        return lines.withLock { held in defer { held = [] }; return held }
+        return lines.withLock { held in defer { held.lines = [] }; return held.lines }
+    }
+}
+
+/// #2870: whether a person waits for a follow's next state: from each start of its process, and from each reset (which
+/// empties the lists), until a state with that run's or reset's snapshot is on screen, and only while a panel or the
+/// focused pane holds the follow (XrayFollow.users). What runs meanwhile runs at .userInitiated; every delta after it at
+/// .utility, the cost of an open window.
+final class XrayFirstAnswer: Sendable {
+    private let state = OSAllocatedUnfairLock(initialState: (asked: 0, landed: 0, watched: false))
+    var waits: Bool { state.withLock { $0.watched && $0.landed < $0.asked } }
+    var asked: Int { state.withLock { $0.asked } }
+    /// One more answer is waited for; its number.
+    func ask() -> Int { state.withLock { $0.asked &+= 1; return $0.asked } }   // starts and resets: never near Int.max
+    /// A whole state built from lines read when `n` answers had been asked for is on screen (a newer reset still waits).
+    func land(_ n: Int) { state.withLock { $0.landed = max($0.landed, n) } }
+    func watch(_ on: Bool) { state.withLock { $0.watched = on } }
+
+    /// A batch holds dch's reset line. Read as XrayStateBuilder.take does; only a short line that names it is decoded.
+    static func reset(_ ls: [Data]) -> Bool {
+        ls.contains { d in
+            guard d.count <= 512, d.range(of: Data("\"reset\"".utf8)) != nil,
+                  let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return false }
+            return o["schema"] as? Int == 1 && o["reset"] != nil
+        }
     }
 }

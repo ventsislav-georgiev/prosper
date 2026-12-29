@@ -19,8 +19,8 @@
   {
    "name": "pending-per-batch",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayFollow.swift",
-   "old": "return first && !ls.isEmpty",
-   "new": "return !ls.isEmpty",
+   "old": "guard !ls.isEmpty, first || raise else { return nil }",
+   "new": "guard !ls.isEmpty else { return nil }",
    "expect": "killed"
   },
   {

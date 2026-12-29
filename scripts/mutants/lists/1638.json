@@ -12,8 +12,8 @@
   {
    "name": "no-pending-wait",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayFollow.swift",
-   "old": "{ XrayFollow.onQueue(b, b.pending.drain(), nil, g) }",
-   "new": "{ XrayFollow.onQueue(b, ls, nil, g) }",
+   "old": "XrayFollow.onQueue(b, d.lines, nil, g, asked: d.asked)",
+   "new": "XrayFollow.onQueue(b, ls, nil, g, asked: d.asked)",
    "expect": "killed"
   },
   {
@@ -78,6 +78,22 @@
    "old": "        for o in t.followed { XrayRefResults.followed(target, o) }",
    "new": "        _ = t.followed",
    "expect": "killed"
+  },
+  {
+   "name": "later-takes-stay-raised",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayFollow.swift",
+   "old": "        if t.whole { builder.first.land(t.asked) }",
+   "new": "        _ = t.whole",
+   "expect": "killed",
+   "filter": "XrayUrgentTests"
+  },
+  {
+   "name": "a-resets-snapshot-is-not-raised",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayFollow.swift",
+   "old": "let reset = XrayFirstAnswer.reset(ls), asked",
+   "new": "let reset = false, asked",
+   "expect": "killed",
+   "filter": "XrayUrgentTests"
   }
  ]
 }

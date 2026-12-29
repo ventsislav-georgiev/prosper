@@ -859,12 +859,15 @@ final class XrayPanels: ObservableObject {
         guard let args = routed(path, args) else { return (2, Data()) }   // #2496: a form the shim has none of is refused
         let child = XrayChild(), input = XrayPanels.stdin.get()   // #1368: a cancelled read (panel closed, session switched) SIGTERMs its dch
         return await withTaskCancellationHandler {
-            await withCheckedContinuation { c in
-                DispatchQueue.global(qos: .utility).async {
-                    c.resume(returning: runBounded(child, path, args, env, outputLimit: maxReadBytes, stdin: input))
-                }
-            }
+            await offMain { runBounded(child, path, args, env, outputLimit: maxReadBytes, stdin: input) }
         } onCancel: { child.cancel() }
+    }
+
+    /// `run`'s hop to a thread that may block. #2870: at .userInitiated for a shown tab's first fill (XrayReads.urgent),
+    /// else at .utility.
+    nonisolated static func offMain(_ body: @escaping @Sendable () -> (status: Int32, out: Data)) async -> (status: Int32, out: Data) {
+        let qos = XrayReads.qos(XrayReads.urgent)
+        return await withCheckedContinuation { c in DispatchQueue.global(qos: qos).async { c.resume(returning: body()) } }
     }
 
     /// #1405: the most stdout one X-ray read keeps: the largest parser cap (XrayChapters' 16 MiB; Tasks and Memory cap
