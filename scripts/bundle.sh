@@ -504,15 +504,17 @@ PLIST
     APP_ENT="$(mktemp -t prosper-app-ent).plist"
     sed "s/__TEAM_ID__/$TEAM_ID/g" "$ROOT/scripts/Prosper.entitlements" > "$APP_ENT"
     if ! codesign "${SIGN_FLAGS[@]}" --entitlements "$APP_ENT" "$APP" >/tmp/prosper-cs-kc.log 2>&1; then
-      echo "warn: codesign (keychain entitlement) failed — iCloud-Keychain sync disabled. codesign output:" >&2
+      echo "error: codesign with the keychain entitlement failed. codesign output:" >&2
       sed 's/^/  codesign(keychain): /' /tmp/prosper-cs-kc.log >&2
+      exit 1   # #3051: such a build would go out without iCloud-Keychain sync
     fi
     rm -f "$APP_ENT"
     echo "Entitlements: hardened runtime + keychain-access-groups ($TEAM_ID.eu.illegible.prosper) on the app executable — iCloud-Keychain sync enabled; nested helpers profile-free."
   else
     echo "Entitlements: hardened runtime only (no scripts/embedded.provisionprofile — iCloud-Keychain sync stays on the device key)."
   fi
-  # Fails the bundle when a nested program carries other entitlements than its row, or has no row.
+  # Fails the bundle when a nested program carries other entitlements than its row or has no row, or the app itself others
+  # than its own.
   bash "$ROOT/scripts/nested-entitlements.sh" check "$APP"
   echo "Signed for notarization. Next: scripts/notarize.sh   (submits + staples)."
 else
