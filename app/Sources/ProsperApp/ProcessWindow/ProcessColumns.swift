@@ -22,6 +22,26 @@ enum ProcessColumn: String, CaseIterable, Sendable {
     private static let specs = Dictionary(uniqueKeysWithValues: allCases.map { ($0, $0.made) })
     var spec: ProcessColumnSpec { Self.specs[self] ?? made }
 
+    /// #3196: the values of several programs may be added: a closed branch then shows the sum of what it hides. Not: an average, a
+    /// highest value or a time, a share of something else, the number of a whole app, which each of its programs has, and a graph.
+    var addsUp: Bool {
+        switch self {
+        case .cpuOfMac, .cpu, .cpuSystem, .cpuProgram, .gpu, .memory, .memoryChange, .residentMemory, .virtualSize,
+             .disk, .diskRead, .diskWrite, .diskReadTotal, .diskWrittenTotal,
+             .threads, .switches, .faults, .wakeups, .openFiles, .power, .energy: true
+        case .name, .pid, .parentPID, .children, .cpuHistory, .cpuAverage, .cpuTime, .gpuTime, .gpuHistory, .memoryHistory, .peakMemory,
+             .diskHistory, .user, .root, .nice, .state, .fastCores, .appCPU, .appMemory, .appPower, .started, .age, .path, .comment,
+             .signer, .team, .sandboxed, .hardened, .architecture, .appName, .version, .bundleID, .responsible: false
+        }
+    }
+
+    /// #3196: of a row and what its closed branch hides. A value that is not known counts as nothing; nil: none is known, or
+    /// this column does not add up.
+    func sum(_ row: ProcessRow, _ below: [ProcessRow]) -> Double? {
+        guard addsUp, let number = spec.number else { return nil }
+        return below.reduce(number.value(row)) { all, row in number.value(row).map { (all ?? 0) + $0 } ?? all }
+    }
+
     /// Shown until the person chooses.
     static let usual = allCases.filter(\.spec.isUsual)
 
@@ -248,6 +268,26 @@ struct ProcessColumnSpec: Sendable {
     /// #3116: more about the numbers, for the tooltip of the header.
     var about: String?
 
+    /// #3196: the value of a row and the text of any such value; nil: a text.
+    var number: Number?
+    struct Number: Sendable {
+        let value: @Sendable (ProcessRow) -> Double?, text: @Sendable (Double) -> String?
+    }
+
+    /// #3196: for the tree. `sums`: the numbers that rows show in place of their own. Two that look the same are equal, so that
+    /// a level does not move with every reading for a difference that nobody sees.
+    func ordered(_ rows: [ProcessRow], _ ascending: Bool, _ sums: [ProcessIdentity: Double]) -> [ProcessRow] {
+        guard let number else { return sorted(rows, ascending) }
+        return Self.sort(rows, ascending) { row in
+            (sums[row.id] ?? number.value(row)).flatMap { value in number.text(value).map { Shown(value: value, text: $0) } }
+        }
+    }
+    private struct Shown: Comparable {
+        let value: Double, text: String
+        static func == (a: Self, b: Self) -> Bool { a.text == b.text }
+        static func < (a: Self, b: Self) -> Bool { a.text != b.text && a.value < b.value }
+    }
+
     /// #3124: what 100 % is.
     static let aboutCore = "100% is one core. A program that keeps several busy has more."
     static let aboutMac = "100% is all cores of this Mac."
@@ -287,7 +327,7 @@ struct ProcessColumnSpec: Sendable {
     /// #3092: the past of this value. Its order, its text and why there is none are those of the value of now.
     func graph(_ title: String, width: CGFloat, isUsual: Bool = false, reads: ProcessReads) -> Self {
         Self(title: title, name: title, width: width, isText: false, isUsual: isUsual, isRate: isRate, reads: reads, lacking: lacking, note: note,
-             total: nil, text: text, sorted: sorted, about: about)
+             total: nil, text: text, sorted: sorted, about: about, number: number)
     }
 
     /// A value that is not finite is none.
@@ -299,7 +339,7 @@ struct ProcessColumnSpec: Sendable {
         let known: @Sendable (ProcessRow) -> Double? = { value($0).flatMap { $0.isFinite ? $0 : nil } }
         return Self(title: title, name: name ?? title, width: width, isText: false, isUsual: isUsual, isRate: isRate,
                     reads: reads.union(total?.reads ?? []), lacking: lacking, note: note, total: total?.shown(text),
-                    text: { known($0).flatMap(text) }, sorted: { sort($0, $1, by: known) })
+                    text: { known($0).flatMap(text) }, sorted: { sort($0, $1, by: known) }, number: Number(value: known, text: text))
     }
 
     /// #3116: told of every program, whoever it belongs to.

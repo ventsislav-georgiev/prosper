@@ -1,0 +1,30 @@
+{
+  "entry": 3196,
+  "filter": "ProcessTreeSortTests",
+  "mutants": [
+    {"name": "m1_roots_are_sorted_although_that_is_off", "file": "app/Sources/ProsperApp/ProcessWindow/FlatTree.swift",
+     "old": "            if !sortsRoots { tree = Self.rootsByAge(tree) }\n", "new": "",
+     "expect": "killed", "filter": "ProcessTreeSortTests/testTheFiveCases"},
+    {"name": "m2_children_are_left_by_pid", "file": "app/Sources/ProsperApp/ProcessWindow/FlatTree.swift",
+     "old": "ProcessTable.treeOrder(sort.column.spec.ordered(rows, sort.ascending, sums))", "new": "ProcessTable.treeOrder(rows.sorted(by: Self.older))",
+     "expect": "killed", "filter": "ProcessTreeSortTests/testTheFiveCases"},
+    {"name": "m3_the_tree_is_dropped_when_sorted", "file": "app/Sources/ProsperApp/ProcessWindow/FlatTree.swift",
+     "old": "var isTree: Bool { sort == nil || sortsChildren }", "new": "var isTree: Bool { sort == nil }",
+     "expect": "killed", "filter": "ProcessTreeSortTests/testTheFiveCases"},
+    {"name": "m4_sort_root_is_not_kept", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessCommands.swift",
+     "old": "case .roots: \\.sortsRoots", "new": "case .roots: \\.sortsChildren",
+     "expect": "killed", "filter": "ProcessTreeSortTests/testTheOptionsAreInTheMenuOnceAndAreKept"},
+    {"name": "m5_collapse_all_is_off_in_the_sorted_tree", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessCommands.swift",
+     "old": "isTree = model.tree.isTree", "new": "isTree = model.tree.sort == nil",
+     "expect": "killed", "filter": "ProcessTreeSortTests/testAnOptionActsAtOnceAlsoPausedAndTheChoiceStays"},
+    {"name": "m6_an_open_branch_shows_the_sum", "file": "app/Sources/ProsperApp/ProcessWindow/FlatTree.swift",
+     "old": "where next.depth > item.depth && closed.contains(item.row.id) { shut.insert(item.row.id) }", "new": "where next.depth > item.depth { shut.insert(item.row.id) }",
+     "expect": "killed", "filter": "ProcessTreeSortTests/testAClosedBranchShowsTheSumOfAllLevels"},
+    {"name": "m7_the_sum_leaves_out_the_second_level", "file": "app/Sources/ProsperApp/ProcessWindow/FlatTree.swift",
+     "old": "if !ended.contains(item.row.id) { result", "new": "if !ended.contains(item.row.id), item.depth == top.depth + 1 { result",
+     "expect": "killed", "filter": "ProcessTreeSortTests/testAClosedBranchShowsTheSumOfAllLevels"},
+    {"name": "m8_the_next_reading_closes_all_again", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+     "old": "                isToFold = false\n", "new": "",
+     "expect": "killed", "filter": "ProcessTreeSortTests/testAllIsClosedWhenTheWindowOpensAndNotLater"}
+  ]
+}

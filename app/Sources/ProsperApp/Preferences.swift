@@ -250,6 +250,10 @@ enum Preferences {
         static let processInspectorGraphsOff = "processInspectorGraphsOff"
         static let processInspectorHides = "processInspectorHides"
         static let processInspectorScrollsToNew = "processInspectorScrollsToNew"
+        static let processInspectorSortsChildren = "processInspectorSortsChildren"
+        static let processInspectorSortsRoots = "processInspectorSortsRoots"
+        static let processInspectorFoldsAtStart = "processInspectorFoldsAtStart"
+        static let processInspectorSumsClosed = "processInspectorSumsClosed"
         static let processInspectorStatusFields = "processInspectorStatusFields"
         static let processInspectorTools = "processInspectorTools"
         static let processInspectorToolLabels = "processInspectorToolLabels"
@@ -1994,7 +1998,11 @@ enum Preferences {
                                   fields: ProcessStatusField.on(stored: defaults.object(forKey: Keys.processInspectorStatusFields)),
                                   tools: ProcessToolList.names(stored: defaults.object(forKey: Keys.processInspectorTools)),
                                   toolLabels: (defaults.object(forKey: Keys.processInspectorToolLabels) as? String).flatMap(ProcessToolLabels.init) ?? .selected,
-                                  opacity: ProcessFrame.Settings.opacity(stored: defaults.object(forKey: Keys.processInspectorOpacity)))
+                                  opacity: ProcessFrame.Settings.opacity(stored: defaults.object(forKey: Keys.processInspectorOpacity)),
+                                  sortsChildren: defaults.object(forKey: Keys.processInspectorSortsChildren) as? Bool ?? false,
+                                  sortsRoots: defaults.object(forKey: Keys.processInspectorSortsRoots) as? Bool ?? false,
+                                  foldsAtStart: defaults.object(forKey: Keys.processInspectorFoldsAtStart) as? Bool ?? false,
+                                  sumsClosed: defaults.object(forKey: Keys.processInspectorSumsClosed) as? Bool ?? true)
         }
         set {
             defaults.set(newValue.showsToolbar, forKey: Keys.processInspectorToolbar)
@@ -2012,6 +2020,10 @@ enum Preferences {
             }
             defaults.set(newValue.toolLabels.rawValue, forKey: Keys.processInspectorToolLabels)
             defaults.set(newValue.opacity, forKey: Keys.processInspectorOpacity)
+            defaults.set(newValue.sortsChildren, forKey: Keys.processInspectorSortsChildren)
+            defaults.set(newValue.sortsRoots, forKey: Keys.processInspectorSortsRoots)
+            defaults.set(newValue.foldsAtStart, forKey: Keys.processInspectorFoldsAtStart)
+            defaults.set(newValue.sumsClosed, forKey: Keys.processInspectorSumsClosed)
         }
     }
 

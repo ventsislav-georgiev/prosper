@@ -80,7 +80,7 @@ actor ProcessReader {
         let marks = past.marks(for: rows), listed = rows + marks.endedRows
         let found = finder.find(search, in: listed)
         var tree = tree
-        let flat = tree.rows(of: listed, fitting: found.fitting, hidden: found.hidden)
+        let flat = tree.rows(of: listed, fitting: found.fitting, hidden: found.hidden, ended: Set(marks.endedRows.lazy.map(\.id)))
         return Reading(reads: reads, rows: rows, found: found, flat: flat, tree: tree, totals: all,
                        traits: ProcessRowTraits.of(rows), marks: marks, leaders: leaders, noted: noted, edition: notes.edition)
     }
@@ -125,7 +125,7 @@ final class ProcessInspectorModel: ObservableObject {
     private(set) var rows: [FlatRow] = [] { didSet { tellTools() } }
     private(set) var tree = FlatTree() { didSet { tellTools() } }
     /// #3170: for Save, Collapse All and Expand All in the toolbar.
-    private func tellTools() { frame.toolState.take(.init(hasRows: !rows.isEmpty, isTree: tree.sort == nil)) }
+    private func tellTools() { frame.toolState.take(.init(hasRows: !rows.isEmpty, isTree: tree.isTree)) }
     /// #3117: of the reading that gave the rows.
     private(set) var totals = ProcessTotals()
     /// #3087: the shown columns, left to right in the person's order (#3090); the name is always the first.
@@ -220,6 +220,8 @@ final class ProcessInspectorModel: ObservableObject {
     var backgroundRefusal: (ProcessRow) -> String? = { _ in "the Process Inspector is off" }
     /// Those that were there once with a known entry: a branch is closed when its program appears, and not again.
     private var folded = Set<ProcessIdentity>()
+    /// #3196: "Collapse All at Start" was on when the window opened, and the first list has not come yet.
+    private var isToFold = false
     private let reader: ProcessReader
     private let pause: Pause, resting: Pause, highlighting: Pause
     private let keepColours: (Set<ProcessRowKind>) -> Void
@@ -283,6 +285,8 @@ final class ProcessInspectorModel: ObservableObject {
     func start() {
         guard !isStarted else { return }
         isStarted = true
+        isToFold = frame.settings.foldsAtStart      // #3196
+        _ = takeTreeOptions()
         frame.services.start()          // #3148
         if let problem = notes?.problem { actions.tell(ProcessIdentity(pid: -1, startSeconds: 0, startMicroseconds: 0), problem) }      // #3095
         run()
@@ -404,6 +408,10 @@ final class ProcessInspectorModel: ObservableObject {
             // #3095: written during the reading: these rows, the new entries.
             let isNoted = reading.edition == noteLook.edition
             noted = isNoted ? reading.noted : noteLook.fill(&last)
+            if isToFold {                                   // #3196: before the entries, which can also close launchd
+                isToFold = false
+                tree.setAllOpen(false, in: last)
+            }
             foldNew()
             lastReads = reading.reads
             totals = reading.totals
@@ -517,7 +525,7 @@ final class ProcessInspectorModel: ObservableObject {
               actions.isThere(EndTarget(id: row.id, name: row.shownName)) else { return gone }
         if isRuledOut(row.id) { return "a rule of the View menu hides its program in the tab Processes" }
         if let fitting = found.fitting, !fitting.contains(row.id) { return "the search in the tab Processes hides its program" }
-        if tree.sort == nil {
+        if tree.isTree {
             var once = Set<ProcessIdentity>()
             let all = ProcessTable.treeOrder(last.filter { once.insert($0.id).inserted }.sorted(by: FlatTree.older))
             if let place = all.firstIndex(where: { $0.row.id == row.id }) {
@@ -551,6 +559,21 @@ final class ProcessInspectorModel: ObservableObject {
     func setAllOpen(_ open: Bool) {
         guard !isStopped else { return }
         tree.setAllOpen(open, in: last + marks.endedRows, inSearch: isSearching)
+        reorder()
+    }
+
+    /// #3196: true: the tree is another one now.
+    private func takeTreeOptions() -> Bool {
+        let old = tree, now = frame.settings
+        var new = old
+        (new.sortsChildren, new.sortsRoots, new.sumsClosed) = (now.sortsChildren, now.sortsRoots, now.sumsClosed)
+        if new != old { tree = new }
+        return new != old
+    }
+
+    /// #3196: at once, also while paused, with the rows of the last reading; one that runs now puts its rows in the new order.
+    func treeOptionsChanged() {
+        guard !isStopped, takeTreeOptions(), hasRead else { return }
         reorder()
     }
 
@@ -847,7 +870,9 @@ final class ProcessInspectorModel: ObservableObject {
         }
     }
 
-    private func reorder() { show(tree.rows(of: last + marks.endedRows, fitting: found.fitting, hidden: found.hidden)) }
+    private func reorder() {
+        show(tree.rows(of: last + marks.endedRows, fitting: found.fitting, hidden: found.hidden, ended: Set(marks.endedRows.lazy.map(\.id))))
+    }
 
     private func show(_ new: [FlatRow]) {
         rows = new

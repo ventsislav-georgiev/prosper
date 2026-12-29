@@ -73,9 +73,9 @@ struct ProcessCellContent: Equatable {
     init(_ item: FlatRow, _ column: ProcessColumn, ownUser: uid_t = Self.ownUser) {
         let row = item.row, spec = column.spec
         isDim = !item.fits
-        if let value = spec.text(row) {
+        if let value = item.text(column) {
             text = value
-            note = spec.note?(row)
+            note = item.note(column)
         } else {
             text = Self.dash
             hint = spec.missing(row, isOwn: row.userID == ownUser)
@@ -89,7 +89,7 @@ struct ProcessCellContent: Equatable {
     /// What VoiceOver says for the whole row.
     static func spoken(_ item: FlatRow, _ kind: ProcessRowKind? = nil) -> String {
         let row = item.row
-        return "\(row.shownName), PID \(row.id.pid), CPU \(ProcessColumn.cpuOfMac.spec.text(row) ?? "not known")"
+        return "\(row.shownName), PID \(row.id.pid), CPU \(item.text(.cpuOfMac) ?? "not known")" + (item.withHidden.map { ", \($0)" } ?? "")
             + (kind.map { ", \($0.word)" } ?? "") + (item.isRuled ? ", hidden by the View menu, shown for a program below it" : item.fits ? "" : ", does not fit the search")
     }
 }
@@ -756,23 +756,30 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         model.setOpen(shown[place].id, !shown[place].isOpen)
     }
 
-    /// Right opens the branch. Left closes it, or goes to the parent when there is nothing to close. false: neither
-    /// applies, and the key is the system's.
+    /// Right opens the branch or, #3196, goes to the first child of an open one. Left closes it, or goes to the parent when
+    /// there is nothing to close. false: neither applies, and the key is the system's.
     private func branchKey(open: Bool) -> Bool {
         let place = table.selectedRow
         guard shown.indices.contains(place) else { return false }
         let item = shown[place]
         guard !isEnded(place) else { return false }
         if open {
-            guard item.hasChildren, !item.isOpen else { return false }
+            guard item.hasChildren else { return false }
+            if item.isOpen { return go(to: place + 1) }
             model.setOpen(item.id, true)
         } else if item.isOpen {
             model.setOpen(item.id, false)
         } else {
-            guard let parent = shown[..<place].lastIndex(where: { $0.depth < item.depth }), !isEnded(parent) else { return false }
-            table.selectRowIndexes([parent], byExtendingSelection: false)
-            table.scrollRowToVisible(parent)
+            guard let parent = shown[..<place].lastIndex(where: { $0.depth < item.depth }) else { return false }
+            return go(to: parent)
         }
+        return true
+    }
+
+    private func go(to place: Int) -> Bool {
+        guard shown.indices.contains(place), !isEnded(place) else { return false }
+        table.selectRowIndexes([place], byExtendingSelection: false)
+        table.scrollRowToVisible(place)
         return true
     }
 }

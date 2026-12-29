@@ -299,7 +299,7 @@ final class ProcessServicesTabTests: XCTestCase {
         s.table?.selectRowIndexes([0], byExtendingSelection: false)
         for flags in [NSEvent.ModifierFlags.command, [.command, .option], []] { try s.press(51, "\u{7F}", flags) }
         try s.press(36, "\r")
-        for command in [ProcessCommand.end, .forceEnd, .details, .columns, .colours, .mode(.regex), .hide(.macOS), .collapse, .expand, .scrollToNew] {
+        for command in [ProcessCommand.end, .forceEnd, .details, .columns, .colours, .mode(.regex), .hide(.macOS), .collapse, .expand, .tree(.children), .tree(.sums), .scrollToNew] {
             let look = command.look(in: s.model)
             XCTAssertFalse(look.isEnabled, "\(command)")
             XCTAssertFalse(look.tip.isEmpty)

@@ -31,6 +31,8 @@ final class ProcessFrame: ObservableObject {
         var tools = ProcessToolList.usual, toolLabels = ProcessToolLabels.selected
         /// #3170: of the whole window, in percent.
         var opacity = Settings.opaque
+        /// #3196: of the tree: see `ProcessTreeOption`.
+        var sortsChildren = false, sortsRoots = false, foldsAtStart = false, sumsClosed = true
 
         static let opaque = 100, opacities = [100, 90, 80, 70, 60, 50, 40, 30, 20, 10]
         /// To the nearest one of the menu. What is not from 10 to 100 is opaque.

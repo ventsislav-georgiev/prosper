@@ -46,12 +46,15 @@ tag from the now-released section and put it on the new top draft.
   their group and, for a block, under its agent. A group that only another Mac has gets its own section in that Mac's
   colour. Command-1 to Command-9 count these rows too; just after the window opens they can still move, as the other
   Mac's sessions come in a moment later. With a Prosper older than 2.214.0 on the other Mac, only its sessions that
-  wait for you move; the rest stay under Other machines. Its blocks stand under their agent from 2.215.0 on. (#3191)
+  wait for you move; the rest stay under Other machines. Its blocks stand under their agent from 2.215.0 on. When you
+  fold a group that only another Mac has, this Mac keeps the group's name in its settings to remember it. (#3191)
 - Agents window: another Mac's sessions no longer leave the list and come back each time the window opens. They stay
   for up to seven seconds, marked stale, until that Mac has answered. A very long list from other Macs no longer stops
   the list from updating. (#3190)
 - `ProsperApp ctl remote.list`: the title of a session can now be the title its agent gave it, as in the window.
   (#3189)
+- Process Inspector: View > Sort Child Processes and Sort Root Processes keep the tree when you sort by a column, a
+  closed branch shows the sum of what it hides, and Collapse All at Start opens the list folded (#3196)
 
 ## v2.214.0
 

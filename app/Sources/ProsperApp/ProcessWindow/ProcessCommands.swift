@@ -15,7 +15,7 @@ enum ProcessCommand: Hashable {
     /// #3133: this small graph in the toolbar.
     case graph(String)
     /// #3124
-    case hide(ProcessHideRule), collapse, expand, scrollToNew, field(ProcessStatusField)
+    case hide(ProcessHideRule), collapse, expand, tree(ProcessTreeOption), scrollToNew, field(ProcessStatusField)
     /// #3148: an option of the tab Services, by its name.
     case services(ServiceOption)
     /// #3150: from a window on the screen to its program.
@@ -28,7 +28,7 @@ enum ProcessCommand: Hashable {
     /// #3148: these are about the programs, columns, colours, rules and search of the tab Processes.
     private var isOfProcesses: Bool {
         switch self {
-        case .columns, .colours, .mode, .hide, .collapse, .expand, .scrollToNew, .end, .forceEnd, .details, .stuck: true
+        case .columns, .colours, .mode, .hide, .collapse, .expand, .tree, .scrollToNew, .end, .forceEnd, .details, .stuck: true
         default: false
         }
     }
@@ -96,10 +96,11 @@ enum ProcessCommand: Hashable {
             return Look(title: one?.title ?? "", tip: one?.hint ?? "", isOn: model.frame.services.list.isOn(option.rawValue))
         case .hide(let rule): return Look(title: rule.title, tip: rule.tip, isOn: frame.hides.contains(rule))
         case .collapse, .expand:
-            let title = self == .collapse ? "Collapse All" : "Expand All", isTree = model.tree.sort == nil
+            let title = self == .collapse ? "Collapse All" : "Expand All", isTree = model.tree.isTree
             let tip = self == .collapse ? "Close every branch of the tree" : "Open every branch of the tree"
-            return Look(title: title, tip: isTree ? tip : "\(title): the list is sorted by a column. Click its title until the arrow is gone",
+            return Look(title: title, tip: isTree ? tip : "\(title): the list is sorted by a column. Click its title until the arrow is gone, or switch on \(ProcessTreeOption.children.title) in the View menu",
                         symbol: self == .collapse ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", isEnabled: isTree)
+        case .tree(let option): return Look(title: option.title, tip: option.tip, isOn: frame[keyPath: option.path])
         case .scrollToNew:
             return Look(title: "Scroll to New Processes", tip: "Show the row of a program that has just started, while you do nothing in the list", isOn: frame.scrollsToNew)
         case .field(let field): return Look(title: field.title, tip: field.tip, isOn: frame.fields.contains(field))
@@ -154,6 +155,10 @@ enum ProcessCommand: Hashable {
             model.announce("\(rule.title), \(frame.settings.hides.contains(rule) ? "on" : "off")")
         case .collapse: model.setAllOpen(false)
         case .expand: model.setAllOpen(true)
+        case .tree(let option):
+            frame.change { $0[keyPath: option.path].toggle() }
+            model.treeOptionsChanged()
+            model.announce("\(option.title), \(frame.settings[keyPath: option.path] ? "on" : "off")")
         case .scrollToNew: frame.change { $0.scrollsToNew.toggle() }
         case .field(let field):
             frame.change { $0.fields.formSymmetricDifference([field]) }
@@ -177,6 +182,36 @@ enum ProcessCommand: Hashable {
     }
 }
 
+/// #3196: the options of the tree in the View menu, in their order there.
+enum ProcessTreeOption: CaseIterable {
+    case children, roots, atStart, sums
+
+    var title: String {
+        switch self {
+        case .children: "Sort Child Processes"
+        case .roots: "Sort Root Processes"
+        case .atStart: "Collapse All at Start"
+        case .sums: "Include Hidden Programs in a Closed Branch"
+        }
+    }
+    var tip: String {
+        switch self {
+        case .children: "The list stays a tree when you sort by a column: the programs below each program are put in that order"
+        case .roots: "The first level of the tree is sorted too. It counts together with \(Self.children.title); without that the sorted list is flat"
+        case .atStart: "Every branch is closed when this window opens. A window that is open stays as it is"
+        case .sums: "CPU, memory, disk and other numbers of a closed branch are the sum of the program and all below it"
+        }
+    }
+    var path: WritableKeyPath<ProcessFrame.Settings, Bool> {
+        switch self {
+        case .children: \.sortsChildren
+        case .roots: \.sortsRoots
+        case .atStart: \.foldsAtStart
+        case .sums: \.sumsClosed
+        }
+    }
+}
+
 /// The row of menus, as data.
 struct ProcessMenu {
     indirect enum Entry {
@@ -196,7 +231,8 @@ struct ProcessMenu {
     static let ofToolbar = graphs + [.line, .command(.customize)]
 
     /// #3124: of the list; and the right-click menu of the status bar.
-    static let list = ProcessHideRule.allCases.map { Entry.command(.hide($0)) } + [.command(.collapse), .command(.expand), .command(.scrollToNew)]
+    static let list = ProcessHideRule.allCases.map { Entry.command(.hide($0)) } + [.command(.collapse), .command(.expand)]
+        + ProcessTreeOption.allCases.map { .command(.tree($0)) } + [.command(.scrollToNew)]
     static let fields = ProcessStatusField.allCases.map { Entry.command(.field($0)) }
 
     static let all = [
