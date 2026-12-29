@@ -508,6 +508,7 @@ enum NetText {
                 switch u.properties.generalCategory {
                 case .control: break
                 case .nonspacingMark, .enclosingMark, .spacingMark: marks += 1; if marks <= Self.mostMarks { add(u) }
+                case .format: add(u)   // a joiner begins no new letter
                 default: marks = 0; add(u)
                 }
             }
