@@ -10,8 +10,8 @@ import SwiftUI
 
 extension XrayTarget {
     /// dch 1.189.0: `--answer <qid> -` reads the ruling from stdin, local and host:name alike; `--notify` tells `notify`.
-    func answerArgs(_ qid: String, notify: String) -> [String] {
-        ["--xray", name, "--answer", qid, "-", "--json", "--notify", notify]
+    func answerArgs(_ qid: String, notify: String, dch version: [Int]?) -> [String] {
+        head(dch: version) + ["--answer", qid, "-", "--json", "--notify", notify]
     }
 }
 
@@ -72,18 +72,15 @@ extension XrayPanelModel {
 
     static func isOpen(_ t: XrayTasks.Task) -> Bool { t.status == .active || t.status == .pending }
 
-    /// "host" of a remote drawer's "host:name"; nil for a local one.
-    static func host(of t: XrayTarget) -> String? {
-        guard t.dir == nil, let i = t.name.firstIndex(of: ":"), i != t.name.startIndex else { return nil }
-        return String(t.name[..<i])
-    }
+    /// Another Mac's drawer's host (#3281: the target's own value); nil for a local one.
+    static func host(of t: XrayTarget) -> String? { t.host }
 
     /// Design 3 "Who": the asker when it is exactly a live session's name next to the drawer, else the drawer's own session.
     /// Always a PLAIN session name: dch --notify refuses "host:name" (exit 2), the host's own dch tells its session.
     /// The asker is ledger data: compared only, never a path or a flag.
     static func notifyTarget(asker: String?, drawer: XrayTarget, live: Set<String>) -> String {
         if let a = asker, !a.isEmpty, !a.hasPrefix("-"), live.contains(a) { return a }
-        return host(of: drawer).map { String(drawer.name.dropFirst($0.count + 1)) } ?? drawer.name
+        return drawer.session
     }
 
     /// Design 4: a qid dch takes (#2709: XrayAnswerRules.qidOK, ProsperDCH's, which a host's answer checks too).
@@ -160,8 +157,10 @@ extension XrayPanelModel {
     /// One dch process, off main (XrayPanels.run); its own task, so a poll's cancel never SIGTERMs a write.
     func sendAnswer() {
         guard canSend, let q = answerQuestion, let dch, let run else { return }
+        // #3281: judged now, at the press; the editor keeps its text
+        if let why = XrayPanels.namesakeRefusal(target) { (answerLine, answerLineUntil) = (why, nil); return }
         let notify = Self.notifyTarget(asker: answerRow?.asker ?? q.asker, drawer: target, live: liveNames())
-        let a = target.answerArgs(q.id, notify: notify), env = target.env
+        let a = target.answerArgs(q.id, notify: notify, dch: XrayPanels.hostVersion), env = target.env
         let input = Data(answerText.trimmingCharacters(in: .whitespacesAndNewlines).utf8)
         sending = true
         (answerLine, answerLineUntil) = ("Sending\u{2026}", nil)
@@ -233,7 +232,7 @@ final class XrayAnswerRoutes {
 
     /// A live session's read (never an ended History record): its Open questions replace the last read's.
     func record(_ target: XrayTarget, _ q: XrayTasks) {
-        guard !target.record else { return }
+        guard !target.record, target.host == nil else { return }   // #3281: this Mac's only, the routes go by the bare name
         var open: [String: String] = [:]
         for t in q.tasks where XrayPanelModel.isOpen(t) { open[t.id] = t.asker ?? "" }
         routes[target.name] = Route(target: target, answerable: q.answerable, open: open)
@@ -250,7 +249,7 @@ final class XrayAnswerRoutes {
         guard XrayPanelModel.qidOK(qid) else { return .failed("dch does not take this qid") }
         if let c = XrayPanelModel.answerCheck(text) { return .failed(c.isEmpty ? "the answer is empty" : c) }
         let notify = XrayPanelModel.notifyTarget(asker: asker.isEmpty ? nil : asker, drawer: r.target, live: live)
-        let args = r.target.answerArgs(qid, notify: notify), env = r.target.env, run = XrayPanels.run
+        let args = r.target.answerArgs(qid, notify: notify, dch: XrayPanels.hostVersion), env = r.target.env, run = XrayPanels.run
         let input = Data(text.trimmingCharacters(in: .whitespacesAndNewlines).utf8)
         let out = await XrayPanels.stdin.withValue(input) { await run(dch, args, env) }
         let res = XrayAnswerResult.parse(out.out)

@@ -47,8 +47,8 @@
   {
    "name": "no-remote-branch",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "        if let h = remoteHost {\n",
-   "new": "        if let h = remoteHost, false {\n",
+   "old": "        if remoteHost != nil {\n",
+   "new": "        if remoteHost != nil, false {\n",
    "expect": "killed"
   },
   {

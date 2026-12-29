@@ -90,7 +90,7 @@ extension XrayPanelModel {
         mark(.search, false, final: false)
         let env = target.env, (text, input) = target.viaStdin(query, version: XrayPanels.probed?.version)
         let scoped = searchScoped
-        let a = target.searchArgs(text, scope: scoped ? "project" : nil), plain = target.searchArgs(text), remote = target.dir == nil
+        let a = target.searchArgs(text, scope: scoped ? "project" : nil, dch: XrayPanels.hostVersion), plain = target.searchArgs(text, dch: XrayPanels.hostVersion), remote = target.dir == nil
         reading = Task { [weak self] in
             var r = await XrayPanels.stdin.withValue(input) { await run(dch, a, env) }
             if scoped, remote, r.status == 1, !Task.isCancelled {

@@ -96,7 +96,7 @@ enum ControlXray {
         let wait = try timeout(args)
         let scoped = args["scope"] != .string("session") && XraySearch.scoped(XrayPanels.probed?.version)
         let env = t.env, (text, input) = t.viaStdin(query, version: XrayPanels.probed?.version)
-        let a = t.searchArgs(text, scope: scoped ? "project" : nil), plain = t.searchArgs(text)
+        let a = t.searchArgs(text, scope: scoped ? "project" : nil, dch: XrayPanels.hostVersion), plain = t.searchArgs(text, dch: XrayPanels.hostVersion)
         let remote = t.dir == nil, scope = scoped ? "project" : "session"
         return try await within(wait, "xray.search", settles: false) {
             var r = await XrayPanels.stdin.withValue(input) { await run(dch, a, env) }
@@ -141,8 +141,8 @@ enum ControlXray {
         let hit = cache?.get(key) ?? (fast ? cache?.get(lightKey) : nil)
         let lookups = EngineSettings.current.xrayGithubLookups, remote = t.dir == nil
         let light = fast && hit == nil && !remote && XrayPanels.lightFirst()
-            ? t.refCall(t.lightArgs(arg, budget: XrayPanels.budget()), version: version, lookups: lookups) : nil
-        let plain = t.refArgs(arg)
+            ? t.refCall(t.lightArgs(arg, budget: XrayPanels.budget(), dch: XrayPanels.hostVersion), version: version, lookups: lookups) : nil
+        let plain = t.refArgs(arg, dch: XrayPanels.hostVersion)
         let (a, env, flagged) = t.refCall(plain, version: version, lookups: lookups)
         return try await within(wait, "xray.ref", settles: false) {
             func parse(_ out: Data) async -> XrayRefStream {

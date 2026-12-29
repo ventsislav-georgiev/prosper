@@ -27,7 +27,7 @@ final class XrayRequests: NSObject {
     nonisolated static let process: Spawn = { path, args, env in XrayRequestProcess.start(path, args, env) }
     /// #2496: a dch shim is set (XrayPanels.shimmed); rows set it.
     var shimmed: @MainActor () -> Bool = { XrayPanels.shimmed() }
-    private(set) var lines: [String: XrayRequestLine] = [:]
+    private(set) var lines: [XrayTarget: XrayRequestLine] = [:]   // #3281: by host and name, never the one word
     /// #2388: the window's local readers, by socket dir (the dial's env names it; one dir in practice, so one reader).
     private(set) var locals: [String: XrayLocalReader] = [:]
     /// #2388: the local dch that takes `--xray --requests --json` with no session (dch #847). #2695: XrayRequestForms'.
@@ -61,13 +61,13 @@ final class XrayRequests: NSObject {
                 return (r.status, r.out)
             }
         }
-        let line = lines[target.name] ?? XrayRequestLine(name: target.name, spawn: spawn)
-        lines[target.name] = line
+        let line = lines[target] ?? XrayRequestLine(name: target.name, spawn: spawn)
+        lines[target] = line
         let name = target.name, search = XraySearch.scoped(XrayPanels.probed?.version)   // #1611: dch 1.110.0 takes --search
         let since = XrayRecap.supported(XrayPanels.probed?.version)   // #1625: dch 1.113.0 takes --since
         return { path, args, env in
             guard XrayPanels.stdin.get() == nil, let argv = XrayRequests.form(args, name: name, search: search, since: since),
-                  let r = await line.request(path, argv, env) else { return await cold(path, args, env) }
+                  let r = await line.request(path, argv, env, head: XrayTarget.split(args)?.head) else { return await cold(path, args, env) }
             return r
         }
     }

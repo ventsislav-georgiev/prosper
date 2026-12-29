@@ -78,6 +78,9 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions: when dch or a dch shim answers again after a time without an answer, Prosper sends the settings it
   could not pass on and refreshes the session menus and the history. Before, that waited for the next change or a
   restart. (#3279)
+- X-ray, Answer and Command-K on a session of another Mac always mean that session, also when this Mac has one named
+  the same way (for example "mini:api"). With a dch older than 1.306.0, Answer and Command-K are refused in that case
+  and nothing is changed. (#3281)
 
 ## v2.214.0
 

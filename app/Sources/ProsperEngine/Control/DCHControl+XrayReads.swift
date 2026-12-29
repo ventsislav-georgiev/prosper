@@ -33,12 +33,12 @@ extension DCHControl {
     /// #2756: the engine port's form of read `command` (one of xrayReads) on `t`: its argv (the app's ControlXrayReads
     /// argv), its no-answer text and its parse. Nil for any other command. `since`: recap's.
     package typealias XrayForm = (argv: [String], failed: String, parse: @Sendable (Data) -> ControlJSON?)
-    package static func xrayForm(_ command: String, _ t: XrayTarget, since: Date) -> XrayForm? {
+    package static func xrayForm(_ command: String, _ t: XrayTarget, since: Date, dch version: [Int]?) -> XrayForm? {
         switch command {
-        case "xray.chapters": (t.chaptersArgs, noChapters, { chaptersParse($0) })
-        case "xray.tasks": (t.args("tasks"), noTasks, { tasksParse($0) })
-        case "xray.memory": (t.args("memory"), noMemory, { memoryParse($0) })
-        case "xray.recap": (t.sinceArgs(since), noRecap, { recapParse($0) })
+        case "xray.chapters": (t.chaptersArgs(dch: version), noChapters, { chaptersParse($0) })
+        case "xray.tasks": (t.args("tasks", dch: version), noTasks, { tasksParse($0) })
+        case "xray.memory": (t.args("memory", dch: version), noMemory, { memoryParse($0) })
+        case "xray.recap": (t.sinceArgs(since, dch: version), noRecap, { recapParse($0) })
         default: nil
         }
     }

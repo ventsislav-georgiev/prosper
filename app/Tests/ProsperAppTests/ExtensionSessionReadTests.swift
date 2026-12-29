@@ -327,6 +327,6 @@ final class ExtensionSessionReadTests: XCTestCase {
         let mine = try String(contentsOf: src.appendingPathComponent("Extensions/ExtensionSessionRead.swift"), encoding: .utf8)
         XCTAssertTrue(mine.contains(#"ControlSessionsRead.boundedRead(key, extra: ["--recent", String(recent)]"#))
         let panel = try String(contentsOf: src.appendingPathComponent("AgentWindow/XrayPanel.swift"), encoding: .utf8)
-        XCTAssertTrue(panel.contains("if refs != oldValue, let r = refs, !target.record { ExtensionFeedXrayRefs.shared.record(target.name, r) }"))
+        XCTAssertTrue(panel.contains("if refs != oldValue, let r = refs, !target.record, target.host == nil { ExtensionFeedXrayRefs.shared.record(target.name, r) }"))
     }
 }

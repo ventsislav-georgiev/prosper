@@ -173,10 +173,11 @@ final class AgentNewSessionStartFolderTests: XCTestCase {
 /// the recorder, folders exist by the newSessionModel rule (under /Users/example, not ending "missing").
 extension AgentWindowD1Tests {
     /// A live session with a start folder (dch's cwd) and, with `live`, a transcript that says it is in `live` now.
-    func startFolderSession(_ name: String, start: String, live: String? = nil) throws -> AgentSession {
+    /// `dir`: a caller that is not the running test gives its own tempDir(); a teardown block of this instance never runs then.
+    func startFolderSession(_ name: String, start: String, live: String? = nil, dir: URL? = nil) throws -> AgentSession {
         var path: String?
         if let live {
-            let url = tempDir().appendingPathComponent("0b7c2f3e-1111-2222-3333-444455556666.jsonl")
+            let url = (dir ?? tempDir()).appendingPathComponent("0b7c2f3e-1111-2222-3333-444455556666.jsonl")
             try write(url, [entry("user", ["cwd": live, "message": ["role": "user", "content": "hi"]])])
             path = url.path
         }

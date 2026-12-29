@@ -47,11 +47,12 @@ extension DchShimBackend {
     /// after a valued flag is kept as it is, so a search text "--json" stays. A record target (`NAME.json`) is addressed
     /// by its NAME (3b's history rule). nil: no `--xray`, no NAME (dch's all-session `--xray --requests`), or a path as
     /// the target: nothing runs then.
-    static func xrayArgs(_ a: [String]) -> [String]? {
-        guard a.count >= 2, a[0] == "--xray", !a[1].hasPrefix("-"), !a[1].contains("/") else { return nil }
-        let name = a[1].hasSuffix(".json") ? String(a[1].dropLast(5)) : a[1]
+    static func xrayArgs(_ argv: [String]) -> [String]? {
+        // #3281: a shim has no --host: another Mac's session stays "host:name" to it
+        guard let s = XrayTarget.split(argv), !s.name.hasPrefix("-"), !s.name.contains("/") else { return nil }
+        let a = s.rest, name = s.name.hasSuffix(".json") ? String(s.name.dropLast(5)) : s.name
         guard !name.isEmpty else { return nil }
-        var out = ["xray", name], i = 2
+        var out = ["xray", name], i = 0
         while i < a.count {
             let t = a[i], n = xrayValued[t] ?? 0
             guard i + n < a.count else { return nil }

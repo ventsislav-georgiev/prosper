@@ -27,7 +27,7 @@
   {
    "name": "dock-gate-open-not-applied",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "        if closed, dch() != nil { NotificationCenter.default.post(name: gateOpened, object: nil) }\n",
+   "old": "        if closed || turned, dch() != nil { NotificationCenter.default.post(name: gateOpened, object: nil) }\n",
    "new": "\n",
    "expect": "killed"
   },

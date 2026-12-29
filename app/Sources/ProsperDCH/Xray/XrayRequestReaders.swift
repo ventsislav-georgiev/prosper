@@ -68,8 +68,9 @@ package enum XrayRequestForms {
     /// #1611 (README v1.110.0:1299-1302): with `search` (the local dch is 1.110.0+), `--search <text> [--scope <s>] --json` too.
     /// #1625 (README v1.113.0:1304): with `since` (the local dch is 1.113.0+), `--since <time> --json` too.
     package static func form(_ args: [String], name: String, search: Bool = false, since: Bool = false) -> [String]? {
-        guard args.count >= 3, args.first == "--xray", args.dropFirst().first == name else { return nil }
-        let rest = Array(args.dropFirst(2))
+        // #3281: either beginning of the argv (XrayTarget.head)
+        guard let s = XrayTarget.split(args), s.name == name else { return nil }
+        let rest = s.rest
         switch rest.first {
         case "--json": return rest == ["--json"] ? rest : nil
         case "--ref", "--chapter", "--clear": return rest
@@ -131,6 +132,7 @@ package actor XrayRequestLine {
     let name: String
     private let spawn: XrayRequestSpawn
     private var child: (any XrayRequestChild)?
+    private var dialled: [String]?   // #3281: `child`'s head
     private var n: Int32 = 0
     private var busy = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
@@ -144,13 +146,14 @@ package actor XrayRequestLine {
     }
 
     /// One request (`argv`: the flags after `--xray <name>`). nil: run it cold (the dial failed, or dch said busy).
-    package func request(_ path: String, _ argv: [String], _ env: [String: String]) async -> (status: Int32, out: Data)? {
+    /// #3281: `head`: the beginning of that argv (XrayTarget.head; nil: `--xray <name>`), which the dial is made with.
+    package func request(_ path: String, _ argv: [String], _ env: [String: String], head: [String]? = nil) async -> (status: Int32, out: Data)? {
         let turn = busy && XrayReads.firstFill.get() ? Perf.begin("xray.ask.turn") : nil   // #2870: as XrayLocalReader's
         await acquire()
         defer { release() }
         guard !Task.isCancelled else { return (-1, Data()) }
         if let turn { Perf.end("xray.ask.turn", turn) }
-        guard let child = await dial(path, env) else { return Task.isCancelled ? (-1, Data()) : nil }
+        guard let child = await dial(path, env, head ?? ["--xray", name]) else { return Task.isCancelled ? (-1, Data()) : nil }
         n = n == Int32.max ? 1 : n + 1   // dch takes 1...2147483647
         let id = n
         guard let req = Self.line(["req": Int(id), "argv": argv]) else { return nil }
@@ -171,10 +174,13 @@ package actor XrayRequestLine {
         child = nil
     }
 
-    private func dial(_ path: String, _ env: [String: String]) async -> (any XrayRequestChild)? {
+    /// #3281: a child dialled with another head (this Mac's dch became newer) may hold this Mac's namesake: it is closed,
+    /// never asked again.
+    private func dial(_ path: String, _ env: [String: String], _ head: [String]) async -> (any XrayRequestChild)? {
+        if dialled != head { close() }
         if let child { return child }
         let sp = Perf.begin("xray.reader.start")   // #2519
-        guard let c = spawn(path, ["--xray", name, "--requests", "--json"], env) else {
+        guard let c = spawn(path, head + ["--requests", "--json"], env) else {
             startFailures.append(-1)
             return nil
         }
@@ -191,7 +197,7 @@ package actor XrayRequestLine {
             c.terminate()
             return nil
         }
-        child = c
+        (child, dialled) = (c, head)
         return c
     }
 

@@ -598,10 +598,9 @@ struct XrayRefPopover: View {
 
     /// #1568 (4.5): a remote card's other-session group names its host ("example-host:api-qa"): those sessions are the
     /// host's, not this Mac's. A local card's, and the card's own session's, as dch sent it.
-    /// shortcut: the host is the target name before its first ":"; a host holding ":" (IPv6) shows cut, key it by row if seen.
     static func groupTitle(_ session: String, own: String?, target: XrayTarget) -> String {
-        guard target.dir == nil, session != own, let i = target.name.firstIndex(of: ":") else { return session }
-        return OutsideText.shown(String(target.name[..<i])) + ":" + session
+        guard let host = target.host, session != own else { return session }
+        return OutsideText.shown(host) + ":" + session
     }
 
     /// A labelled field: the label faint, the value plain text.

@@ -40,15 +40,15 @@
     {
       "name": "xray-record-keeps-suffix",
       "file": "app/Sources/ProsperApp/SessionBackend/SessionBackendApp.swift",
-      "old": "let name = a[1].hasSuffix(\".json\") ? String(a[1].dropLast(5)) : a[1]",
-      "new": "let name = a[1]",
+      "old": "name = s.name.hasSuffix(\".json\") ? String(s.name.dropLast(5)) : s.name",
+      "new": "name = s.name",
       "expect": "killed"
     },
     {
       "name": "xray-nameless-allowed",
       "file": "app/Sources/ProsperApp/SessionBackend/SessionBackendApp.swift",
-      "old": "guard a.count >= 2, a[0] == \"--xray\", !a[1].hasPrefix(\"-\"),",
-      "new": "guard a.count >= 2, a[0] == \"--xray\",",
+      "old": "guard let s = XrayTarget.split(argv), !s.name.hasPrefix(\"-\"),",
+      "new": "guard let s = XrayTarget.split(argv),",
       "expect": "killed"
     },
     {

@@ -62,7 +62,7 @@ final class XrayRecaps: ObservableObject {
         let since = clock.focus(target, now: now())
         dismiss()
         guard let since, XrayRecap.supported(self.version()), let dch = self.dch() else { return }
-        let run = self.run(target), args = target.sinceArgs(since), env = target.env
+        let run = self.run(target), args = target.sinceArgs(since, dch: XrayPanels.hostVersion), env = target.env
         reads += 1
         reading = Task { [weak self] in
             let r = await run(dch, args, env)

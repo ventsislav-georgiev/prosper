@@ -205,11 +205,11 @@ final class RemoteSessionThisMacTests: XCTestCase {
         XrayBottomOpener(panel: near)(link)
         XCTAssertEqual(opened, ["http://localhost:3000/x"])
         XCTAssertEqual(said, [])
-        let unknown = panel(XrayTarget(name: "fd7a::1:api", dir: nil))   // no row lists it: the host cannot be told
+        let unknown = panel(XrayTarget(name: "fd7a::1:api", dir: nil))   // no row lists it: the host is the target's own (#3281)
         opened = []
         unknown.openSessionLink(link)
-        XCTAssertEqual(opened, [])
-        XCTAssertEqual(said.count, 1)
+        XCTAssertEqual(opened, ["http://[fd7a::1]:3000/x"])
+        XCTAssertEqual(said, ["Opened http://[fd7a::1]:3000/x"])
     }
 
     func testTheReferenceCardsOpenGoesToTheOtherMac() {
@@ -253,7 +253,7 @@ final class RemoteSessionThisMacTests: XCTestCase {
     /// The panel's folder and Mac through the window model: the focused transcript's folder is a local session's only.
     func testThePanelOfAnotherMacsSessionTakesNoFolderOfThisMac() throws {
         try base.withNewSessionPrefs {
-            let api = try base.startFolderSession("api", start: "", live: "/Users/example/api-now")
+            let api = try base.startFolderSession("api", start: "", live: "/Users/example/api-now", dir: tempDir())
             let m = base.newSessionModel(base.store([api]), AgentWindowD1Tests.SpawnCalls())
             defer { m.close() }
             let model = XrayPanels.model
@@ -264,8 +264,8 @@ final class RemoteSessionThisMacTests: XCTestCase {
             let pane = m.layout.focused
             XCTAssertEqual(XrayPanels.cwd(pane, XrayTarget(name: "api", dir: api.key.dir)), "/Users/example/api-now")
             XCTAssertTrue(XrayPanels.cwd(pane, XrayTarget(name: "studio:api", dir: nil)) == nil)
-            XCTAssertEqual(XrayPanels.otherMac(pane, XrayTarget(name: "fd7a::1:api", dir: nil)), "fd7a::1", "from the row, whole")
-            XCTAssertTrue(XrayPanels.otherMac(pane, XrayTarget(name: "studio:api", dir: api.key.dir)) == nil)
+            XCTAssertEqual(XrayPanels.otherMac(XrayTarget(name: "fd7a::1:api", dir: nil)), "fd7a::1", "whole")
+            XCTAssertTrue(XrayPanels.otherMac(XrayTarget(name: "studio:api", dir: api.key.dir)) == nil)
             // Wired: the address goes to the window's opener, the line to the pane's terminal.
             var opened: [String] = []
             m.openURL = { opened.append($0.absoluteString) }

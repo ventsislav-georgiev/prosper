@@ -54,8 +54,8 @@
   {
    "name": "m8-dial-per-request",
    "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
-   "old": "        if let child { return child }\n        let sp = Perf.begin(\"xray.reader.start\")   // #2519\n        guard let c = spawn(path, [\"--xray\", name,",
-   "new": "\n        let sp = Perf.begin(\"xray.reader.start\")   // #2519\n        guard let c = spawn(path, [\"--xray\", name,",
+   "old": "        if let child { return child }\n        let sp = Perf.begin(\"xray.reader.start\")   // #2519\n        guard let c = spawn(path, head +",
+   "new": "\n        let sp = Perf.begin(\"xray.reader.start\")   // #2519\n        guard let c = spawn(path, head +",
    "expect": "killed"
   },
   {

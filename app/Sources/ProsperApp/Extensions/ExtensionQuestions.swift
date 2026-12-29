@@ -129,7 +129,7 @@ final class ExtensionQuestionsWatch: @unchecked Sendable {
             return (dch, XrayPanels.run)
         }
         guard let gate else { return nil }
-        let r = await gate.run(gate.dch, t.args("questions"), t.env)
+        let r = await gate.run(gate.dch, t.args("questions", dch: nil), t.env)
         guard r.status == 0, XrayPanelModel.parse(.questions, r).outcome == .answer else { return nil }
         return XrayTasks.parse(r.out)
     }

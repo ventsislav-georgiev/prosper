@@ -28,11 +28,11 @@ enum ControlXrayReads {
 
     /// One read: `args` (built from the target) runs through the drawer's runner under the deadline; exit 0's bytes are
     /// parsed off main by `parse` (nil: the answer did not read, `failed`). Other exits are takeChapters' and takeSearch's.
-    static func read(_ cmd: String, _ args: [String: ControlJSON], failed: String, argv: (XrayTarget) -> [String],
+    static func read(_ cmd: String, _ args: [String: ControlJSON], failed: String, argv: (XrayTarget, [Int]?) -> [String],
                      parse: @escaping @Sendable (Data) -> ControlJSON?) async throws -> ControlJSON {
         let (t, dch, run) = try ControlXray.reader(args)
         let wait = try ControlXray.timeout(args)
-        let a = argv(t), env = t.env, remote = t.dir == nil
+        let a = argv(t, XrayPanels.hostVersion), env = t.env, remote = t.dir == nil
         let work: @MainActor @Sendable () async -> Result<ControlJSON, ControlError> = {
             let r = await run(dch, a, env)
             let out = r.out
@@ -49,7 +49,7 @@ enum ControlXrayReads {
     // MARK: xray.chapters
 
     static func chapters(_ args: [String: ControlJSON]) async throws -> ControlJSON {
-        try await read("xray.chapters", args, failed: noChapters, argv: { $0.chaptersArgs }) { DCHControl.chaptersParse($0) }
+        try await read("xray.chapters", args, failed: noChapters, argv: { $0.chaptersArgs(dch: $1) }) { DCHControl.chaptersParse($0) }
     }
 
     nonisolated static func chaptersJSON(_ list: [TranscriptOutline.Chapter]) -> ControlJSON { DCHControl.chaptersJSON(list) }
@@ -57,7 +57,7 @@ enum ControlXrayReads {
     // MARK: xray.tasks
 
     static func tasks(_ args: [String: ControlJSON]) async throws -> ControlJSON {
-        try await read("xray.tasks", args, failed: noTasks, argv: { $0.args("tasks") }) { DCHControl.tasksParse($0) }
+        try await read("xray.tasks", args, failed: noTasks, argv: { $0.args("tasks", dch: $1) }) { DCHControl.tasksParse($0) }
     }
 
     nonisolated static func tasksJSON(_ t: XrayTasks) -> ControlJSON { DCHControl.tasksJSON(t) }
@@ -65,7 +65,7 @@ enum ControlXrayReads {
     // MARK: xray.memory
 
     static func memory(_ args: [String: ControlJSON]) async throws -> ControlJSON {
-        try await read("xray.memory", args, failed: noMemory, argv: { $0.args("memory") }) { DCHControl.memoryParse($0) }
+        try await read("xray.memory", args, failed: noMemory, argv: { $0.args("memory", dch: $1) }) { DCHControl.memoryParse($0) }
     }
 
     nonisolated static func memoryJSON(_ m: XrayMemory) -> ControlJSON { DCHControl.memoryJSON(m) }
@@ -78,7 +78,7 @@ enum ControlXrayReads {
     static func recap(_ args: [String: ControlJSON]) async throws -> ControlJSON {
         guard XrayRecap.supported(XrayPanels.probed?.version) else { throw ControlError(recapNeeds) }
         let since = try sinceDate(args)
-        return try await read("xray.recap", args, failed: noRecap, argv: { $0.sinceArgs(since) }) { DCHControl.recapParse($0) }
+        return try await read("xray.recap", args, failed: noRecap, argv: { $0.sinceArgs(since, dch: $1) }) { DCHControl.recapParse($0) }
     }
 
     nonisolated static func recapJSON(_ r: XrayRecap) -> ControlJSON { DCHControl.recapJSON(r) }

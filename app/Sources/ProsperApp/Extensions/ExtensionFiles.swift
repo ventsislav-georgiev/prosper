@@ -37,7 +37,7 @@ struct LiveExtensionRefsSource: ExtensionRefsSource {
               let i = ExtensionFiles.onlyIndex(of: session, in: all.map(\.name)),
               let target = XrayRefLink.target(all[i].key) else { return nil }
         let run = XrayPanels.shared.requests.run(for: target, cold: XrayPanels.run)
-        let result = await run(dch, target.chaptersArgs, target.env)
+        let result = await run(dch, target.chaptersArgs(dch: XrayPanels.hostVersion), target.env)
         return result.status == 0 ? result.out : nil
     }
 }

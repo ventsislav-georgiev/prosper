@@ -514,7 +514,7 @@ extension XrayPanelModel {
                 closed: @escaping @MainActor () -> Void = {}) {
         (refContext, refNote) = (nil, nil)
         // #3280: never an empty host for another Mac's session: a handler would read that as this Mac.
-        let host = target.dir == nil ? otherMac() ?? target.name : nil
+        let host = target.host == nil ? nil : otherMac() ?? target.host
         let card = XrayExtensionCard(m, calls: calls, dir: cwd(), session: target.name, host: host)
         presentRef(AnyView(XrayRefPopover(panel: self, entry: e, complete: true, ext: card)), XrayRefPopover.size, closed)
     }

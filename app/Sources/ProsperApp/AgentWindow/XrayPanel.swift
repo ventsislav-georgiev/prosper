@@ -48,10 +48,10 @@ extension XrayTarget {
 
     static func of(_ row: AgentSidebar.Row?, version: [Int]?) -> XrayTarget? {
         guard !shell(row) else { return nil }   // #2196: a shell pane has no X-ray
+        if let r = row?.remote { return XrayTarget(host: r.host, name: r.name) }   // #3281
         let t = row?.session.map { XrayTarget(name: $0.key.name, dir: $0.key.dir) }
-            ?? row?.remote.map { XrayTarget(name: "\($0.host):\($0.name)", dir: nil) }
             ?? row.flatMap { recordTarget($0, version: version) }
-        guard let t, !t.name.isEmpty, !t.name.hasPrefix("-") else { return nil }
+        guard let t, !t.session.isEmpty, !t.session.hasPrefix("-") else { return nil }
         return t
     }
 
@@ -790,7 +790,7 @@ final class XrayPanels: ObservableObject {
         m.dismiss = { Self.window(pane)?.cards.close() }
         m.fromDch = { Self.chaptersRead(pane, target) }
         m.openURL = { Self.model(pane)?.openURL($0) }
-        m.otherMac = { Self.otherMac(pane, target) }   // #3280
+        m.otherMac = { Self.otherMac(target) }   // #3280
         m.say = { line in   // the pane has no terminal of its own while the split gate is off
             guard let w = Self.model(pane) else { return }
             (pane == w.layout.focused ? w.terminal : w.runtimes[pane]?.terminal)?.say(line)
@@ -844,14 +844,8 @@ final class XrayPanels: ObservableObject {
         return target.dir == nil ? nil : m.focusedRuntime?.transcript.cwd
     }
 
-    /// #3280: the host of a session of another Mac as dch gave it, from the rows; for one no row lists any more, from
-    /// the target's own "host:name" while that can be read in one way only. nil: this Mac's session, or not known.
-    static func otherMac(_ pane: UUID?, _ target: XrayTarget) -> String? {
-        guard target.dir == nil else { return nil }
-        if let r = pane.flatMap(model)?.remoteSessions.first(where: { "\($0.host):\($0.name)" == target.name }) { return r.host }
-        let parts = target.name.split(separator: ":", omittingEmptySubsequences: false)
-        return parts.count == 2 ? parts.first.map(String.init) : nil
-    }
+    /// #3280: the host of a session of another Mac as dch gave it (#3281: the target's own value); nil: this Mac's session.
+    static func otherMac(_ target: XrayTarget) -> String? { target.host }
 
     /// One dch run: (path, argv, env) -> (exit status, stdout); -1 when it never ran or timed out.
     typealias Run = @Sendable (_ path: String, _ args: [String], _ env: [String: String]) async -> (status: Int32, out: Data)
@@ -921,14 +915,44 @@ final class XrayPanels: ObservableObject {
     /// The bundled (else installed) dch's version, probed off main by `warm`; nil until then and under XCTest.
     static var probed: DchCommand.Binary?   // internal: rows set it (#1443)
 
+    /// #3281: the version every X-ray argv is built for: `probed`'s, nil with a dch shim (it has no --host, so another
+    /// Mac's session stays "host:name" to it).
+    static var hostVersion: [Int]? { shimmed() ? nil : probed?.version }
+
+    /// #3281: the names this Mac's dch could take "host:name" for: its live sessions and its History records, as the
+    /// island's store has them now. Rows put theirs here.
+    static var namesHere: @MainActor () -> Set<String> = { names(AgentIslandController.shared.store) }
+    static func names(_ store: AgentIslandStore?) -> Set<String> {
+        guard let store else { return [] }
+        return Set(store.sessions.map(\.name)).union(store.history.filter { !AgentWindowModel.isRemote($0) }.map(\.name))
+    }
+
+    /// #3281: why nothing is written to `target` (an answer, Command-K), judged at the press: another Mac's session, a dch
+    /// that takes no host of its own, and a session or History record of this Mac named exactly "host:name". Nil: go on.
+    static func namesakeRefusal(_ target: XrayTarget) -> String? {
+        guard let host = target.host, !XrayTarget.takesHost(hostVersion), namesHere().contains(target.name) else { return nil }
+        return "\(OutsideText.shown(target.session, max: 64)) on \(OutsideText.shown(host, max: 64)) cannot be told apart from a session of this Mac with the same name. Nothing was changed."
+    }
+
+    /// #3281: what was read of other Macs' sessions as "host:name" goes when dch becomes one that takes the host (or stops
+    /// being one): it may be a namesake's of this Mac. The windows' drawers open again at the gate note.
+    func forgetFar() {
+        for (pane, p) in open where p.target.host != nil { open[pane] = nil }
+        kept = kept.filter { $0.key.host == nil }
+        keptOrder.removeAll { $0.host != nil }
+        for f in follows.follows where f.target.host != nil { follows.drop(f) }
+    }
+
     /// #1476 b: sets `probed` and tells the views that read the gate (the header X-ray buttons drew off before it).
     /// #2068: the gate went from closed to open: each Agents window applies its focused session's drawer state, refused
     /// until now (a session shown before warm's probe landed). Only on that change: a later publish leaves the drawers.
     @MainActor static func publish(_ b: DchCommand.Binary?) {
-        let closed = dch() == nil
+        let closed = dch() == nil, took = XrayTarget.takesHost(hostVersion)
         probed = b
+        let turned = !closed && XrayTarget.takesHost(hostVersion) != took   // #3281
+        if turned { shared.forgetFar() }
         shared.objectWillChange.send()
-        if closed, dch() != nil { NotificationCenter.default.post(name: gateOpened, object: nil) }
+        if closed || turned, dch() != nil { NotificationCenter.default.post(name: gateOpened, object: nil) }
     }
 
     /// #2068: posted on main by publish when the gate opens; each AgentsNSWindow (makeWindow) observes it.
@@ -1007,7 +1031,8 @@ final class XrayPanelModel: ObservableObject {
         didSet {
             if questions != oldValue { questionColsMemo = nil }
             // #2626: the extension feeds' questions (a live session's read; a History record is not a session)
-            if questions != oldValue, let q = questions, !target.record {
+            // #3281: this Mac's only: they go by the bare name, where another Mac's "host:name" could stand for a namesake
+            if questions != oldValue, let q = questions, !target.record, target.host == nil {
                 ExtensionFeedXrayQuestions.shared.record(target.name, q.feedQuestions)
                 XrayAnswerRoutes.shared.record(target, q)   // #2629: where an extension's questions.answer goes
             }
@@ -1045,7 +1070,7 @@ final class XrayPanelModel: ObservableObject {
         didSet {
             if refs != oldValue { refCountMemo = nil }
             // #2671: refs.changed (a live session's read; a History record is not a session). The hub compares off main.
-            if refs != oldValue, let r = refs, !target.record { ExtensionFeedXrayRefs.shared.record(target.name, r) }
+            if refs != oldValue, let r = refs, !target.record, target.host == nil { ExtensionFeedXrayRefs.shared.record(target.name, r) }
         }
     }
     @Published var showAllRefs = false { didSet { if showAllRefs != oldValue { listChanged() } } }
@@ -1246,7 +1271,7 @@ final class XrayPanelModel: ObservableObject {
     var dismiss: () -> Void = {}
     var openURL: (URL) -> Void = { _ in }
     /// #3280: the session's host when it is another Mac's (XrayPanels.otherMac), and the line of its pane's terminal.
-    lazy var otherMac: () -> String? = { [target] in XrayPanels.otherMac(nil, target) }
+    lazy var otherMac: () -> String? = { [target] in XrayPanels.otherMac(target) }
     var say: (String) -> Void = { _ in }
     /// #3280: a link from the session's own text: localhost there is that Mac's (RemoteWebLink).
     func openSessionLink(_ url: URL) {
@@ -1303,20 +1328,20 @@ final class XrayPanelModel: ObservableObject {
         guard let dch, let run else { return }
         lastRead = now()
         lastQuestions = lastRead   // #2145: the open's --questions read
-        let env = target.env, a = target.args("tasks"), b = target.args("memory")
-        let q = XrayPanels.questionsTab() ? target.args("questions") : nil   // #1974
+        let env = target.env, a = target.args("tasks", dch: XrayPanels.hostVersion), b = target.args("memory", dch: XrayPanels.hostVersion)
+        let q = XrayPanels.questionsTab() ? target.args("questions", dch: XrayPanels.hostVersion) : nil   // #1974
         // #1389: the third read only for a dch-chapters pane; #1415: or, gate A on, for a Transcript pane's refs alone
         // #1475: a follow carries the chapters and refs: no chapters read beside it
-        let refsOnly = !fromDch(), c = follow == nil && (!refsOnly || XrayPanels.refsTab()) ? target.chaptersArgs : nil
+        let refsOnly = !fromDch(), c = follow == nil && (!refsOnly || XrayPanels.refsTab()) ? target.chaptersArgs(dch: XrayPanels.hostVersion) : nil
         let refsRead = XrayPanels.refsTab()   // #2091: takeChapters' gate, read here: the parse runs off main
         // #2388: beside a follow with no state yet, the snapshot is asked of the window's local reader too (warm only: no
         // cold fallback, the follow is coming); its answer lands only while the follow still has none (the loop below)
         let early = c == nil && follow != nil && follow?.state == nil ? panels?.requests.warmOnly(for: target) : nil
-        let snapshot = target.chaptersArgs
+        let snapshot = target.chaptersArgs(dch: XrayPanels.hostVersion)
         // #2389: Schedules too, beside a follow that carries --schedules with no schedules block yet: asked of the local
         // reader warm only (it answers --schedules as of the ask, not from a kept answer); earlySchedules decides
         let sc = follow?.withSchedules == true && follow?.state?.schedules == nil ? panels?.requests.warmOnly(for: target) : nil
-        let s = target.args("schedules")
+        let s = target.args("schedules", dch: XrayPanels.hostVersion)
         let chapters: @Sendable () async -> (status: Int32, out: Data)? = {
             if let c { return await run(dch, c, env) }
             guard let early else { return nil }
@@ -2397,7 +2422,7 @@ final class XrayPanelModel: ObservableObject {
         chapterRead = read
         if let anchor = chapterAnchors.filter({ $0.value == c.ordinal }).keys.min(), DchCtl.anchorOK(anchor),
            !anchor.hasPrefix("-"), let dch, let run {
-            let a = target.chapterArgs(anchor), env = target.env
+            let a = target.chapterArgs(anchor, dch: XrayPanels.hostVersion), env = target.env
             read.reading = Task { [weak read] in
                 let r = await run(dch, a, env)
                 guard !Task.isCancelled, let read else { return }   // cancelled: the SIGTERMed answer is not news

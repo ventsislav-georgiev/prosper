@@ -590,17 +590,22 @@ final class AgentTerminalController: ObservableObject {
     /// it is this session's, else the name (dch matches a live ring's session_id first, then a name). Remote: the
     /// clear is a request on the warm host:name connection (XrayRequests; busy or a failed dial runs it cold). An
     /// ended, detached, failed or History pane, or no X-ray gate: the local clear alone.
+    /// #3281: refused whole (nothing cleared, one line said) while an older dch could take a session of this Mac for it.
     func commandK() {
+        let far = remoteHost.flatMap { h in key.flatMap { XrayTarget(host: h, name: $0.name) } }
+        let sends = phase == .live && core.child != nil && XrayPanels.dch() != nil
+        if sends, let far, let why = XrayPanels.namesakeRefusal(far) { return say(why) }
         clearAction(view)
         guard phase == .live, core.child != nil, let key, !key.name.isEmpty, !key.name.hasPrefix("-"), let dch = XrayPanels.dch() else { return }
         let target: XrayTarget
-        if let h = remoteHost {
-            target = XrayTarget(name: "\(h):\(key.name)", dir: nil)
+        if remoteHost != nil {
+            guard let far else { return }
+            target = far
         } else {
             let own = XrayTarget(name: key.name, dir: key.dir), f = view?.marks.follow
             target = XrayTarget(name: (f?.target == own ? f?.state?.corpus?.sessionID : nil) ?? key.name, dir: key.dir)
         }
-        let run = XrayPanels.shared.requests.run(for: target, cold: XrayPanels.run), args = target.args("clear"), env = target.env
+        let run = XrayPanels.shared.requests.run(for: target, cold: XrayPanels.run), args = target.args("clear", dch: XrayPanels.hostVersion), env = target.env
         Task { _ = await run(dch, args, env) }
     }
 

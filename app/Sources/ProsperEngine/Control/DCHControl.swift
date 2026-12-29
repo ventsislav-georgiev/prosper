@@ -635,7 +635,7 @@ package struct EngineDCHControlPort: DCHControlPort {
     /// #2756: the clock xray.recap's default `since` reads (24 h before it); rows fix it.
     package let now: @Sendable () -> Date
     /// #2756: an X-ray read's argv, no-answer text and parse (DCHControl.xrayForm); rows wrap the parse.
-    package let form: @Sendable (_ command: String, _ t: XrayTarget, _ since: Date) -> DCHControl.XrayForm?
+    package let form: @Sendable (_ command: String, _ t: XrayTarget, _ since: Date, _ version: [Int]?) -> DCHControl.XrayForm?
     /// #2757: xray.ref's runs (they carry refCall's env) and the GitHub lookups setting it reads (D6: the kernel's
     /// EngineSettings, the host's store); rows put fakes.
     package let refRun: DCHControl.RefRun
@@ -644,7 +644,7 @@ package struct EngineDCHControlPort: DCHControlPort {
     package init(state: EngineControlState, run: @escaping DCHControl.Run = DCHControl.coldRun,
                  version: @escaping @Sendable (_ path: String) -> [Int]? = DCHControl.probedVersion,
                  now: @escaping @Sendable () -> Date = { Date() },
-                 form: @escaping @Sendable (_ command: String, _ t: XrayTarget, _ since: Date) -> DCHControl.XrayForm? = { DCHControl.xrayForm($0, $1, since: $2) },
+                 form: @escaping @Sendable (_ command: String, _ t: XrayTarget, _ since: Date, _ version: [Int]?) -> DCHControl.XrayForm? = { DCHControl.xrayForm($0, $1, since: $2, dch: $3) },
                  refRun: @escaping DCHControl.RefRun = DCHControl.coldRefRun,
                  lookups: @escaping @MainActor @Sendable () -> Bool = { EngineSettings.current.xrayGithubLookups }) {
         (self.state, self.run, self.version, self.now, self.form) = (state, run, version, now, form)
@@ -683,14 +683,16 @@ package struct EngineDCHControlPort: DCHControlPort {
         let recap = command == "xray.recap"
         let since = try recap ? DCHControl.sinceDate(args, now: now) : Date(timeIntervalSince1970: 0)
         let wait = try DCHControl.seconds(args, fallback: DCHControl.xrayTimeout)
-        guard let form = self.form(command, t, since) else { throw ControlError("unknown X-ray read \(command)") }
-        let run = self.run, probe = self.version, path = state.dchPath
+        guard DCHControl.xrayReads.contains(command) else { throw ControlError("unknown X-ray read \(command)") }
+        let run = self.run, probe = self.version, path = state.dchPath, shape = self.form
         let dir = t.dir ?? DchCommand.defaultSocketDir, remote = t.dir == nil
         return try await DCHControl.deadline(wait, DCHControl.timedOut(command, wait)) {
             let version = await Task.detached(priority: .userInitiated) { probe(path) }.value
             // the app's order: recap's own minimum first (ControlXrayReads.recap), then the X-ray gate (ControlXray.reader)
             if recap, !XrayRecap.supported(version) { return .failure(ControlError(DCHControl.recapNeeds)) }
             if let why = XrayTabs.gate(version.map { DchCommand.Binary(path: path, version: $0) }).refusal { return .failure(ControlError(why)) }
+            // #3281: the argv is built with the version the probe gave
+            guard let form = shape(command, t, since, version) else { return .failure(ControlError("unknown X-ray read \(command)")) }
             let r = await run(path, form.argv, dir, nil)
             let out = r.out, parse = form.parse
             let json = r.status == 0 ? await Task.detached(priority: .userInitiated) { parse(out) }.value : nil
@@ -788,14 +790,14 @@ package struct EngineDCHControlPort: DCHControlPort {
                 await Task.detached(priority: .userInitiated) { XrayRefStream.parse(out) }.value
             }
             if fast, !remote {   // D4: the light read first, local only (as the pin's)
-                let light = t.refCall(t.lightArgs(arg, budget: DCHControl.lightBudget), version: version, lookups: lookups)
+                let light = t.refCall(t.lightArgs(arg, budget: DCHControl.lightBudget, dch: version), version: version, lookups: lookups)
                 let l = await run(dch, light.args, light.env, input)
                 if l.status == 0, !Task.isCancelled {
                     let ls = await parse(l.out)
                     return .success(DCHControl.refJSON(ls, light: true, more: true))
                 }
             }
-            let plain = t.refArgs(arg)
+            let plain = t.refArgs(arg, dch: version)
             let (a, env, flagged) = t.refCall(plain, version: version, lookups: lookups)
             var r = await run(dch, a, env, input)
             if flagged, r.status == 1, !Task.isCancelled { r = await run(dch, plain, env, input) }   // #1623, as runRef

@@ -5,8 +5,8 @@
   {
    "name": "M-argv",
    "file": "app/Sources/ProsperApp/Control/ControlXrayReads.swift",
-   "old": "argv: { $0.chaptersArgs }",
-   "new": "argv: { $0.args(\"tasks\") }",
+   "old": "argv: { $0.chaptersArgs(dch: $1) }",
+   "new": "argv: { $0.args(\"tasks\", dch: $1) }",
    "expect": "killed"
   },
   {

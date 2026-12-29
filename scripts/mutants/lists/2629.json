@@ -49,7 +49,7 @@
   {"name": "X2-route-ignores-the-header", "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
    "old": "        guard r.answerable, XrayPanels.probed", "new": "        guard XrayPanels.probed", "expect": "killed"},
   {"name": "X3-history-record-is-a-route", "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
-   "old": "        guard !target.record else { return }\n        var open: [String: String] = [:]", "new": "        var open: [String: String] = [:]", "expect": "killed"},
+   "old": "        guard !target.record, target.host == nil else { return }   // #3281: this Mac's only, the routes go by the bare name\n        var open: [String: String] = [:]", "new": "        var open: [String: String] = [:]", "expect": "killed"},
   {"name": "X4-stdin-untrimmed", "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
    "old": "        let input = Data(text.trimmingCharacters(in: .whitespacesAndNewlines).utf8)\n        let out = await", "new": "        let input = Data(text.utf8)\n        let out = await", "expect": "killed"},
   {"name": "X5-panel-read-not-routed", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",

@@ -123,7 +123,7 @@ final class XrayFollow: ObservableObject {
         let first = builder.first
         _ = first.ask()   // #2870: each run's first state is waited for
         stopProcess = XrayPanels.followWaits.withValue({ first.waits }) {
-            XrayPanels.follow(dch, target.followArgs(tasks: withTasks, schedules: withSchedules), target.env,
+            XrayPanels.follow(dch, target.followArgs(tasks: withTasks, schedules: withSchedules, dch: XrayPanels.hostVersion), target.env,
                               Self.sink(builder, offMain, self), { [weak self] in self?.ended($0) })
         }
     }
@@ -614,8 +614,8 @@ final class XrayFollows {
 extension XrayTarget {
     /// #1475: dch README "dch --xray <n> --follow --json  # the same object, then its deltas as NDJSON"; #1475 c: with
     /// `tasks`, dch 1.91.0's `--xray <n> --follow --tasks --memory --json`; #2014: `schedules`, 1.188.0's `--schedules`.
-    func followArgs(tasks: Bool, schedules: Bool = false) -> [String] {
-        ["--xray", name, "--follow"] + (tasks ? ["--tasks", "--memory"] : []) + (schedules ? ["--schedules"] : []) + ["--json"]
+    func followArgs(tasks: Bool, schedules: Bool = false, dch version: [Int]?) -> [String] {
+        head(dch: version) + ["--follow"] + (tasks ? ["--tasks", "--memory"] : []) + (schedules ? ["--schedules"] : []) + ["--json"]
     }
 }
 

@@ -33,15 +33,15 @@
   {
    "name": "target_flag_host",
    "file": "app/Sources/ProsperDCH/Xray/XrayTarget.swift",
-   "old": "return host.isEmpty || host.hasPrefix(\"-\") ? nil :",
-   "new": "return host.isEmpty ? nil :",
+   "old": "guard !host.isEmpty, !host.hasPrefix(\"-\"), !name.isEmpty",
+   "new": "guard !host.isEmpty, !name.isEmpty",
    "expect": "killed"
   },
   {
    "name": "target_bare_name",
    "file": "app/Sources/ProsperDCH/Xray/XrayTarget.swift",
-   "old": "XrayTarget(name: \"\\(host):\\(key.name)\", dir: nil)",
-   "new": "XrayTarget(name: key.name, dir: nil)",
+   "old": "return XrayTarget(host: host, name: key.name)",
+   "new": "return XrayTarget(name: key.name, dir: key.dir)",
    "expect": "killed"
   },
   {
@@ -68,22 +68,22 @@
   {
    "name": "group_host_all",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
-   "old": "guard target.dir == nil, session != own, let i",
-   "new": "guard target.dir == nil, let i",
+   "old": "guard let host = target.host, session != own else",
+   "new": "guard let host = target.host else",
    "expect": "killed"
   },
   {
    "name": "group_host_local",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
-   "old": "guard target.dir == nil, session != own, let i",
-   "new": "guard session != own, let i",
+   "old": "guard let host = target.host, session != own else",
+   "new": "guard let host = target.host ?? target.name.split(separator: \":\").first.map(String.init), session != own else",
    "expect": "killed"
   },
   {
    "name": "group_host_raw",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
-   "old": "return OutsideText.shown(String(target.name[..<i])) + \":\" + session",
-   "new": "return String(target.name[..<i]) + \":\" + session",
+   "old": "return OutsideText.shown(host) + \":\" + session",
+   "new": "return host + \":\" + session",
    "expect": "killed"
   },
   {

@@ -128,8 +128,8 @@ package struct XrayRecap: Equatable {
 extension XrayTarget {
     /// #1625: dch README v1.113.0:2132 "dch --xray <n> --since <time> --json"; the time as epoch seconds (the Mac's
     /// clock, so a remote host's own clock never moves it), floored: dch keeps what began at or after it.
-    package func sinceArgs(_ since: Date) -> [String] {
+    package func sinceArgs(_ since: Date, dch version: [Int]?) -> [String] {
         let s = since.timeIntervalSince1970
-        return ["--xray", name, "--since", String(Int(s.isFinite ? min(max(s, 0), 1e10) : 0)), "--json"]
+        return head(dch: version) + ["--since", String(Int(s.isFinite ? min(max(s, 0), 1e10) : 0)), "--json"]
     }
 }

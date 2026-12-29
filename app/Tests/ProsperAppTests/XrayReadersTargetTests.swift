@@ -67,7 +67,7 @@ final class XrayReadersTargetTests: XCTestCase {
                                                       "package struct Chapter: Identifiable, Equatable, Sendable {"]),
                               ("XrayMemory.swift", ["package struct XrayMemory: Equatable {"]),
                               ("XrayRecapParse.swift", ["package struct XrayRecap: Equatable {",
-                                                        "package func sinceArgs(_ since: Date) -> [String] {"])] {
+                                                        "package func sinceArgs(_ since: Date, dch version: [Int]?) -> [String] {"])] {
             let text = Self.code(try Self.source("Sources/ProsperDCH/Xray/\(file)"))
             for d in decls { XCTAssertTrue(text.contains(d), "\(file): \(d)") }
         }

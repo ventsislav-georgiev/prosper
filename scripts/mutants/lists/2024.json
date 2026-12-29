@@ -33,7 +33,7 @@
   {
    "name": "target-remote-host-prefixed",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
-   "old": "return host(of: drawer).map { String(drawer.name.dropFirst($0.count + 1)) } ?? drawer.name",
+   "old": "return drawer.session",
    "new": "return drawer.name",
    "expect": "killed"
   },
@@ -54,8 +54,8 @@
   {
    "name": "argv-no-notify",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
-   "old": "[\"--xray\", name, \"--answer\", qid, \"-\", \"--json\", \"--notify\", notify]",
-   "new": "[\"--xray\", name, \"--answer\", qid, \"-\", \"--json\"]",
+   "old": "[\"--answer\", qid, \"-\", \"--json\", \"--notify\", notify]",
+   "new": "[\"--answer\", qid, \"-\", \"--json\"]",
    "expect": "killed"
   },
   {

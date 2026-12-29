@@ -113,8 +113,8 @@ final class EngineControlXrayReadsTests: XCTestCase {
         try await e.start()
         engines.append(e)
         var r = ControlRegistry()
-        let form: @Sendable (String, XrayTarget, Date) -> DCHControl.XrayForm? = { c, t, since in
-            guard let f = DCHControl.xrayForm(c, t, since: since) else { return nil }
+        let form: @Sendable (String, XrayTarget, Date, [Int]?) -> DCHControl.XrayForm? = { c, t, since, version in
+            guard let f = DCHControl.xrayForm(c, t, since: since, dch: version) else { return nil }
             guard let w else { return f }
             let parse = f.parse
             return (f.argv, f.failed, { data in w.add(Thread.isMainThread); return parse(data) })

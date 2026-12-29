@@ -1,0 +1,22 @@
+{
+ "entry": 3281,
+ "filter": "XrayFarTargetTests",
+ "mutants": [
+  {"name": "host-left-out", "file": "app/Sources/ProsperDCH/Xray/XrayTarget.swift",
+   "old": "return [\"--host\", host, \"--xray\", session]", "new": "return [\"--xray\", \"\\(host):\\(session)\"]", "expect": "killed"},
+  {"name": "version-one-lower", "file": "app/Sources/ProsperDCH/Xray/XrayTarget.swift",
+   "old": "hostMinimum = [1, 306, 0]", "new": "hostMinimum = [1, 305, 0]", "expect": "killed"},
+  {"name": "follow-only-old-form", "file": "app/Sources/ProsperApp/AgentWindow/XrayFollow.swift",
+   "old": "schedules: withSchedules, dch: XrayPanels.hostVersion)", "new": "schedules: withSchedules, dch: nil)", "expect": "killed"},
+  {"name": "answer-only-old-form", "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "let a = target.answerArgs(q.id, notify: notify, dch: XrayPanels.hostVersion)", "new": "let a = target.answerArgs(q.id, notify: notify, dch: nil)", "expect": "killed"},
+  {"name": "refusal-without-history", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "return Set(store.sessions.map(\\.name)).union(store.history.filter { !AgentWindowModel.isRemote($0) }.map(\\.name))", "new": "return Set(store.sessions.map(\\.name))", "expect": "killed"},
+  {"name": "refusal-from-the-drawing", "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "        if let why = XrayPanels.namesakeRefusal(target) { (answerLine, answerLineUntil) = (why, nil); return }\n", "new": "        if let why = answerLine { (answerLine, answerLineUntil) = (why, nil); return }\n", "expect": "killed"},
+  {"name": "key-without-host", "file": "app/Sources/ProsperDCH/Xray/XrayTarget.swift",
+   "old": "    package func args(_ form: String, dch version: [Int]?)", "new": "    package static func == (a: XrayTarget, b: XrayTarget) -> Bool { a.name == b.name && a.record == b.record }\n    package func hash(into h: inout Hasher) { h.combine(name) }\n    package func args(_ form: String, dch version: [Int]?)", "expect": "killed"},
+  {"name": "warm-line-kept", "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
+   "old": "        if dialled != head { close() }\n", "new": "", "expect": "killed"}
+ ]
+}

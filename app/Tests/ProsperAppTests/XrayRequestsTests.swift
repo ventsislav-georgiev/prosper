@@ -252,7 +252,7 @@ final class XrayRequestsTests: XCTestCase {
         let a = await run(Self.path, ["--xray", "box:api", "--json"], [:])
         XCTAssertEqual(a.out, Data("cold\n".utf8))
         XCTAssertEqual(cold.calls, [["--xray", "box:api", "--json"]])
-        let failures = await r.lines["box:api"]?.startFailures
+        let failures = await r.lines[XrayTarget(name: "box:api", dir: nil)]?.startFailures
         XCTAssertEqual(failures, [7])
         XCTAssertEqual(spawns.children.last?.writes.count, 0, "no request on a child that never was ready")
         XCTAssertEqual(spawns.children.last?.inputClosed, true)
