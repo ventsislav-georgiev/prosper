@@ -796,6 +796,50 @@
     {
       "args" : {
         "properties" : {
+          "limit" : {
+            "description" : "at most this many rows, after sorting; 1 to 500, default 50",
+            "type" : "number"
+          },
+          "name" : {
+            "description" : "only programs with this in their name, any case",
+            "type" : "string"
+          },
+          "pid" : {
+            "description" : "only this process",
+            "type" : "number"
+          },
+          "session" : {
+            "description" : "only programs in the agent session of this name (sessions.list)",
+            "type" : "string"
+          },
+          "sort" : {
+            "description" : "default memory; memory and cpu largest first, age oldest first; cpu takes half a second longer",
+            "enum" : [
+              "memory",
+              "cpu",
+              "name",
+              "pid",
+              "age"
+            ],
+            "type" : "string"
+          },
+          "startedBySays" : {
+            "description" : "true: only programs with startedBySays",
+            "type" : "boolean"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "procs.list",
+      "summary" : "The person's own running programs with memory, CPU and the agent session each runs in, while Process Inspector is on: {rows: [{pid, parent, started, name, path, cpuPercent (100 is one core; only with sort cpu), memoryBytes, session, startedBySays}], total, truncated, memoryBytes and sessions [{name, processes, memoryBytes}] of all that matched, mastersWithoutAnswer}. null: macOS does not tell, or no session is known. startedBySays: the session that a program whose parent has ended says it was started in; a hint, no proof. mastersWithoutAnswer: sessions that did not answer, so their programs have session null. Two sessions in different folders can have one name."
+    },
+    {
+      "args" : {
+        "properties" : {
 
         },
         "required" : [

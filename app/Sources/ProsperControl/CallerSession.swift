@@ -137,7 +137,8 @@ package struct CallerSession: Sendable {
         return path.hasPrefix("/") && file.hasSuffix(".sock") && file != ".sock" ? path : nil
     }
 
-    private func confirmed(_ pid: pid_t, _ entry: Entry, _ path: String, _ folders: [String]) -> Result<Session, Refusal> {
+    /// Its socket is in one of `folders` and answered by that very process, which is still the one of `entry`.
+    package func confirmed(_ pid: pid_t, _ entry: Entry, _ path: String, _ folders: [String]) -> Result<Session, Refusal> {
         let own = plain((path as NSString).deletingLastPathComponent)
         guard let folder = folders.first(where: { plain($0) == own }) else { return .failure(.otherFolder) }
         guard owner(path) == pid, self.entry(pid)?.isSame(as: entry) == true, let master = Master(pid: pid, entry: entry) else { return .failure(.noAnswer) }

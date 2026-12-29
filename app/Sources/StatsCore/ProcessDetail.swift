@@ -314,7 +314,7 @@ public struct ProcessDetailSource: Sendable {
     static func liveArguments(_ pid: Int32) -> ProcessArguments? { liveStart(pid, ProcessArguments.parse) }
     static func liveEnvironment(_ pid: Int32) -> ProcessEnvironmentReading? { liveStart(pid, ProcessEnvironmentReading.parse(whole:)) }
 
-    private static func liveStart<Value>(_ pid: Int32, _ parse: (UnsafeRawBufferPointer) -> Value?) -> Value? {
+    static func liveStart<Value>(_ pid: Int32, _ parse: (UnsafeRawBufferPointer) -> Value?) -> Value? {
         var most: Int32 = 0, size = MemoryLayout<Int32>.size
         guard sysctlbyname("kern.argmax", &most, &size, nil, 0) == 0, most > 0, most <= 1 << 24 else { return nil }
         let room = Int(most), buffer = UnsafeMutableRawPointer.allocate(byteCount: room, alignment: 8)

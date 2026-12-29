@@ -5,7 +5,7 @@
 id          = "com.prosper.processinspector"
 name        = "processinspector"
 title       = "Process Inspector"
-description = "See every program running on your Mac in one window."
+description = "See every program running on your Mac in one window. While it is on, agents can read the names, paths, memory and sessions of your own programs."
 version     = "1.0.0"
 author      = "Prosper"
 license     = "MIT"

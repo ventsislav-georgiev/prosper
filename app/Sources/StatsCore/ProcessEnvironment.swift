@@ -66,3 +66,44 @@ public struct ProcessEnvironmentReading: Sendable, Equatable, CustomStringConver
         return ProcessInfo.processInfo.environment.filter { !["XPC_SERVICE_NAME", "__CFBundleIdentifier"].contains($0.key) }     // its own
     }
 }
+
+// MARK: - The one value that names a session
+
+/// #3197: what a program says about the dch session it was started in: its variable DCH_SESSION and no other. A program can
+/// say anything there, so this is a label and never a proof. No other variable is copied, kept or given out.
+public enum ProcessSessionLabel {
+    static let key = Array("DCH_SESSION=".utf8), longest = 64
+
+    /// nil: none, one that is no session's name, or macOS does not tell. The kernel's answer is wiped.
+    @Sendable public static func read(_ pid: Int32) -> String? { ProcessDetailSource.liveStart(pid, parse) }
+
+    /// Looks through the answer of KERN_PROCARGS2 where it lies. Exactly as many texts as it has arguments are passed over
+    /// first: an argument may look like the variable.
+    static func parse(_ bytes: UnsafeRawBufferPointer) -> String? {
+        let head = MemoryLayout<Int32>.size
+        guard bytes.count > head else { return nil }
+        let count = bytes.loadUnaligned(as: Int32.self)
+        guard count >= 0, let pathEnd = bytes[head...].firstIndex(of: 0) else { return nil }
+        // Zeros up to a multiple of 8 from the path's start, as in ProcessArguments.split.
+        var at = head + (pathEnd - head + 8) / 8 * 8, left = count
+        while at < bytes.count {
+            guard let end = bytes[at...].firstIndex(of: 0) else { return nil }   // cut short
+            let text = bytes[at..<end]
+            at = end + 1
+            if left > 0 { left -= 1; continue }
+            guard text.starts(with: key) else { continue }
+            let value = text.dropFirst(key.count)
+            guard (1...longest).contains(value.count), value.allSatisfy(isAllowed) else { return nil }
+            return String(decoding: value, as: UTF8.self)
+        }
+        return nil
+    }
+
+    private static func isAllowed(_ byte: UInt8) -> Bool {
+        switch byte {
+        case UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "A")...UInt8(ascii: "Z"), UInt8(ascii: "a")...UInt8(ascii: "z"),
+             UInt8(ascii: "."), UInt8(ascii: "_"), UInt8(ascii: "-"): true
+        default: false
+        }
+    }
+}

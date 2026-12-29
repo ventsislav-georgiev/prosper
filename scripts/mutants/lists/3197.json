@@ -1,0 +1,30 @@
+{
+  "entry": 3197,
+  "filter": "ControlProcessesTests|ControlProcessesSessionTests",
+  "mutants": [
+    {"name": "m1_the_farthest_master_takes_the_program", "file": "app/Sources/ProsperApp/Control/ControlProcesses.swift",
+     "old": "let nearest = places[each.row.id] ?? above.last.flatMap(\\.master)", "new": "let nearest = above.last.flatMap(\\.master) ?? places[each.row.id]",
+     "expect": "killed", "filter": "ControlProcessesSessionTests/testEachProgramBelongsToTheNearestMaster"},
+    {"name": "m2_the_label_is_given_as_the_session", "file": "app/Sources/ProsperApp/Control/ControlProcesses.swift",
+     "old": "Self.text(master(row)?.name)", "new": "Self.text(master(row)?.name ?? found.startedBySays[row.id])",
+     "expect": "killed", "filter": "ControlProcessesTests/testOneRow"},
+    {"name": "m3_the_arguments_are_not_passed_over", "file": "app/Sources/StatsCore/ProcessEnvironment.swift",
+     "old": "            if left > 0 { left -= 1; continue }\n", "new": "            left -= 1\n",
+     "expect": "killed", "filter": "ControlProcessesSessionTests/testTheLabelFromBytes", "note": "the row's bytes are made up"},
+    {"name": "m4_a_name_nobody_knows_is_given_out", "file": "app/Sources/ProsperApp/Control/ControlProcesses.swift",
+     "old": "isStill(row, parent: 1), names.contains(says) else", "new": "isStill(row, parent: 1) else",
+     "expect": "killed", "filter": "ControlProcessesSessionTests/testANameNobodyKnowsIsNotGivenOut", "note": "the row's process and its name are made up"},
+    {"name": "m5_cut_before_the_sort", "file": "app/Sources/ProsperApp/Control/ControlProcesses.swift",
+     "old": "sorted(matching).prefix(limit)", "new": "sorted(Array(matching.prefix(limit)))[...]",
+     "expect": "killed", "filter": "ControlProcessesTests/testSortedBeforeTheCut"},
+    {"name": "m6_the_extension_does_not_matter", "file": "app/Sources/ProsperApp/Control/ControlProcesses.swift",
+     "old": "= { ProcessInspectorWindow.shared.extLive }", "new": "= { true }",
+     "expect": "killed", "filter": "ControlProcessesTests/testTheRealGateIsTheExtension", "note": "the row only asks the gate and reads no process"},
+    {"name": "m7_unknown_memory_is_nothing", "file": "app/Sources/ProsperApp/Control/ControlProcesses.swift",
+     "old": "        guard !known.isEmpty || rows.isEmpty else { return nil }\n", "new": "",
+     "expect": "killed", "filter": "ControlProcessesTests/testUnknownIsNullAndNotNothing"},
+    {"name": "m8_two_readings_at_once", "file": "app/Sources/ProsperApp/Control/ControlProcesses.swift",
+     "old": "        isRunning = true\n", "new": "",
+     "expect": "killed", "filter": "ControlProcessesTests/testTwoCallsAtOnce"}
+  ]
+}
