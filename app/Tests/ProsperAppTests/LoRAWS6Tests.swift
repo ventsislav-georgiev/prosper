@@ -352,4 +352,16 @@ final class LoRAWS6Tests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         XCTAssertFalse(LoRATrainer.isSchedulerRunning, "off again: invalidated")
     }
+
+    /// The listener once made every write off main wait for main: MacKeyStoreTests hung on CI while main waited for them.
+    @MainActor
+    func testAWriteOffMainDoesNotWaitForMain() {
+        LoRATrainer.startScheduler()
+        let defaults = scratchDefaults("loraWrite"), written = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            defaults.set(1, forKey: "a")
+            written.signal()
+        }
+        XCTAssertEqual(written.wait(timeout: .now() + 10), .success)   // main is held here
+    }
 }

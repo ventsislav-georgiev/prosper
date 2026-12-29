@@ -145,9 +145,14 @@ actor LoRATrainer {
         syncScheduler(intervalSeconds: intervalSeconds)
         guard prefsObserver == nil else { return }
         prefsObserver = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+            // No `queue: .main`: whoever writes a setting off main would wait until main is free.
+            forName: UserDefaults.didChangeNotification, object: nil, queue: nil
         ) { _ in
-            MainActor.assumeIsolated { syncScheduler(intervalSeconds: intervalSeconds) }
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { syncScheduler(intervalSeconds: intervalSeconds) }
+            } else {
+                Task { @MainActor in syncScheduler(intervalSeconds: intervalSeconds) }
+            }
         }
     }
 

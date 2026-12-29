@@ -1,6 +1,6 @@
 {
  "entry": 3271,
- "filter": "MacKeyStoreTests|MacKeyCertificateTests",
+ "filter": "MacKeyStoreTests|MacKeyCertificateTests|LoRAWS6Tests/testAWriteOffMainDoesNotWaitForMain",
  "mutants": [
   {
    "name": "key_made_when_locked",
@@ -88,6 +88,14 @@
    "old": "kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly",
    "new": "kSecAttrAccessibleAfterFirstUnlock",
    "filter": "MacKeyStoreTests/testTheRealQueries",
+   "expect": "killed"
+  },
+  {
+   "name": "a_write_off_main_waits_for_main",
+   "file": "app/Sources/ProsperApp/LoRATrainer.swift",
+   "old": "object: nil, queue: nil",
+   "new": "object: nil, queue: .main",
+   "filter": "LoRAWS6Tests/testAWriteOffMainDoesNotWaitForMain",
    "expect": "killed"
   }
  ]
