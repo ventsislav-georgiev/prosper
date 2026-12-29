@@ -174,7 +174,7 @@ final class DchPhoneAnswerTextTests: XCTestCase {
         let queue = DispatchQueue(label: "test.dchconn.phoneanswer")
         let key = DispatchSpecificKey<Bool>()
         queue.setSpecific(key: key, value: true)
-        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), queue: queue,
+        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), listener: .plain, queue: queue,
                                  log: Logger(subsystem: "test", category: "dch"), onClose: { @Sendable _ in })
         let seen = Box<[(UInt8, Bool)]>([])
         let finished = expectation(description: "chatDone")

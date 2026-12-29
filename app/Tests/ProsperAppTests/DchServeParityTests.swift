@@ -101,7 +101,7 @@ final class DchServeParityTests: XCTestCase {
         let s = Signals()
         let queue = DispatchQueue(label: "test.dchconn.rearm")
         queue.setSpecific(key: s.key, value: true)
-        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), queue: queue,
+        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), listener: .plain, queue: queue,
                                  log: Logger(subsystem: "test", category: "dch"), onClose: { @Sendable _ in })
         conn.sendOverride = { _ in }
         conn.clipboard.enabled = { false }
@@ -147,7 +147,7 @@ final class DchServeParityTests: XCTestCase {
     private func ingest(_ bytes: Data) -> Calls {
         let queue = DispatchQueue(label: "test.dchconn.parity")
         let calls = Calls()
-        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), queue: queue,
+        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), listener: .plain, queue: queue,
                                  log: Logger(subsystem: "test", category: "dch"),
                                  onClose: { @Sendable _ in calls.lock.withLock { calls.closes += 1 } })
         conn.sendOverride = { f in calls.lock.withLock { calls.frames.append(f) } }

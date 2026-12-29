@@ -5,8 +5,8 @@
     {
       "name": "m1_no_rebind_on_address_change",
       "file": "app/Sources/ProsperApp/Server/DchSessionServer.swift",
-      "old": "        guard host != boundHost else { return }\n",
-      "new": "        guard host != boundHost, listener == nil else { return }\n",
+      "old": "        guard host != slot.host else { return }\n",
+      "new": "        guard host != slot.host, slot.listener == nil else { return }\n",
       "expect": "killed",
       "filter": "DchSessionServerBindTests/testAddressChangeRebindsToTheNewHostAndCancelsTheOldListener",
       "note": "a moved address never rebinds: the listener stays on 127.0.0.1 and boundAddress never becomes ::1"
@@ -14,7 +14,7 @@
     {
       "name": "m2_rebind_when_address_unchanged",
       "file": "app/Sources/ProsperApp/Server/DchSessionServer.swift",
-      "old": "        guard host != boundHost else { return }\n",
+      "old": "        guard host != slot.host else { return }\n",
       "new": "",
       "expect": "killed",
       "filter": "DchSessionServerBindTests/testUnchangedAddressDoesNotRebind",

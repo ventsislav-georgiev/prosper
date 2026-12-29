@@ -120,7 +120,7 @@ final class DchWatchCapTests: XCTestCase {
 
     private func connection(_ h: DchWatchHub, _ frames: Frames, device: String) -> (DchConnection, DispatchQueue) {
         let queue = DispatchQueue(label: "test.dchconn.cap")
-        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), queue: queue,
+        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), listener: .plain, queue: queue,
                                  log: Logger(subsystem: "test", category: "dch"), onClose: { _ in })
         conn.watch = h
         conn.sendOverride = { f in frames.lock.withLock { frames.all.append(f) } }

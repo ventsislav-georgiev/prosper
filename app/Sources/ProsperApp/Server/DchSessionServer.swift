@@ -22,7 +22,9 @@ import os.log
 ///   3. #777: Tailscale whois must say the peer belongs to this Mac's own Tailscale user
 ///      (`DchOwnerCheck`), decided before the connection starts, so a refused peer is
 ///      closed with no byte read.
-/// No auth tokens, no TLS — Tailscale is the trust boundary.
+/// No auth tokens on 8771, and no TLS: Tailscale is the trust boundary there.
+///   4. #3274: a second listener on 8772 speaks the same frames inside TLS 1.3 with the Mac's own key
+///      (`MacKey`), so that a phone can tell this Mac from another one. The checks above hold for it too.
 /// Pure keep-awake decision, extracted from `DchSessionServer` so the grace /
 /// activity branching is unit-testable without an `NWListener` or live XPC. The
 /// server feeds it the current world (client attached? session active?) plus the
@@ -93,8 +95,46 @@ enum KeepAwakePolicy {
     }
 }
 
+/// Which of the two listeners took a connection (sec-1, C1).
+enum DchListenerKind: Sendable { case plain, tls }
+
+/// #3274: what the TLS listener needs. `key` may block for long (keychain, Secure Enclave).
+struct DchTLSSetup: Sendable {
+    let port: UInt16
+    let key: @Sendable () -> MacKeyAnswer
+}
+
+/// #3274: one of the server's two listeners with its own retry. Touched only on the server's `lifecycle`.
+private final class DchListenerSlot: @unchecked Sendable {
+    let kind: DchListenerKind
+    let port: UInt16
+    /// In the log lines.
+    let name: String
+    /// start() was asked and stop() was not. TLS only: false too once the key's answer was final.
+    var wanted = false
+    var listener: NWListener?
+    /// #2764: the host the current listener is pinned to (nil with no listener).
+    var host: String?
+    /// The current listener is `.ready` now.
+    var ready = false
+    var retry: DispatchWorkItem?
+    var attempt = 0
+
+    init(_ kind: DchListenerKind, port: UInt16, name: String) { (self.kind, self.port, self.name) = (kind, port, name) }
+
+    func cancelRetry() { retry?.cancel(); retry = nil }
+
+    func drop() {
+        listener?.cancel()
+        listener = nil
+        host = nil
+        ready = false
+    }
+}
+
 final class DchSessionServer: ObservableObject, @unchecked Sendable {
-    static let shared = DchSessionServer()
+    /// The only one with a TLS listener: every other user of the class stays away from the keychain.
+    static let shared = DchSessionServer(tls: DchTLSSetup(port: DchSessionServer.tlsPort, key: { MacKey.shared.answer() }))
 
     /// QA #633 INFO 2: why the listener is not up while it retries (the port taken, say by
     /// `dch serve`, or no Tailscale address); nil while it listens or is off. Main thread only;
@@ -104,17 +144,23 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
     /// Fixed port so the app connects deterministically (no discovery step).
     /// ponytail: hard-coded; advertise via Bonjour/MagicDNS SRV if it ever clashes.
     static let port: UInt16 = 8771
+    /// #3274: the same frames inside TLS.
+    static let tlsPort: UInt16 = 8772
 
     private let log = EngineHost.current.log.logger(category: "DchServer")
     /// Connections, keep-awake and everything they touch. It runs Remote Terminal's list,
     /// rename and kill dch calls in line, each request bounded by DchCommand.remoteTimeout
     /// (#988), so it can be busy for seconds: main must never wait on it.
     let queue = DispatchQueue(label: "com.prosper.dchserver")
-    /// Owns `listener`, `wanted`, `retry` and `retryAttempt`, and runs the listener's
-    /// handlers. Only short work runs here, so start()/stop()/isRunning may sync on it
+    /// Owns both listeners' slots and `keyTry`, and runs the listeners' handlers. Only short work runs here, so start()/stop()/isRunning may sync on it
     /// from main (QA #532 F1: syncing on `queue` froze main behind a hung dch call).
     let lifecycle = DispatchQueue(label: "com.prosper.dchserver.listener")
-    private var listener: NWListener?
+    /// #3274: the Mac's key is fetched here and its certificate made: that may block for long, so never on
+    /// `lifecycle` (main syncs on it), `queue` or main.
+    private let keyQueue = DispatchQueue(label: "com.prosper.dchserver.key", qos: .userInitiated)
+    private let plain: DchListenerSlot
+    /// nil: this server has no TLS listener.
+    private let tls: DchListenerSlot?
     private var connections: [ObjectIdentifier: DchConnection] = [:]
     /// #765: the island's list for the phone and the watch streams. On `queue`.
     private(set) lazy var watch = DchWatchHub(schedule: DchWatchHub.schedule(on: queue))
@@ -124,11 +170,14 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
     // `retryDelay`. All touched only on `lifecycle`.
     // #2764: a path update (an interface came or went) re-reads the address, debounced, and
     // rebinds when it moved or went away, or binds at once when one appeared during a backoff.
-    private var wanted = false
-    private(set) var retry: DispatchWorkItem?
-    private var retryAttempt = 0
-    /// #2764: the host the current listener is pinned to (nil with no listener). On `lifecycle`.
-    private var boundHost: String?
+    // #3274: the two listeners share this code and nothing else: each has its own slot, so one failing never stops,
+    // delays or rebinds the other.
+    /// The plain listener's pending retry.
+    var retry: DispatchWorkItem? { plain.retry }
+    /// #3274: the fetch of the key that is running; an answer for any other one is dropped. On `lifecycle`.
+    private var keyTry: UUID?
+    /// #3274: the hash of the key the TLS listener was made with. In no log line and no error text. On `lifecycle`.
+    private var tlsKeyHash: String?
     /// #2764: cancels the running path watch; nil while stopped. On `lifecycle`.
     private var pathWatchCancel: (@Sendable () -> Void)?
     /// #2764: the debounced address check a burst of path updates collapses into. On `lifecycle`.
@@ -136,7 +185,7 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
 
     // Seams (tests bind loopback on their own port and never sweep real dch clients).
     private let bindHost: @Sendable () -> String?
-    private let bindPort: UInt16
+    private let tlsKey: (@Sendable () -> MacKeyAnswer)?
     private let retryBase: Double
     private let onReady: @Sendable () -> Void
     /// #776: the golden-frame test's loopback peer and its fakes on every accepted connection.
@@ -180,9 +229,12 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
          configure: @escaping @Sendable (DchConnection) -> Void = { _ in },
          pathWatch: @escaping @Sendable (DispatchQueue, @escaping @Sendable () -> Void) -> @Sendable () -> Void
             = { DchSessionServer.watchPaths(on: $0, $1) },
-         addressDebounce: Double = 1) {
+         addressDebounce: Double = 1,
+         tls: DchTLSSetup? = nil) {
         self.bindHost = bindHost
-        self.bindPort = port
+        self.plain = DchListenerSlot(.plain, port: port, name: "dch server")
+        self.tls = tls.map { DchListenerSlot(.tls, port: $0.port, name: "dch server (TLS)") }
+        self.tlsKey = tls?.key
         self.retryBase = retryBase
         self.onReady = onReady
         self.allowPeer = allowPeer
@@ -201,17 +253,32 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
         return { monitor.cancel() }
     }
 
+    // These four are the plain listener's.
     /// #2764: the host the listener is pinned to, nil without one. Never call from `lifecycle`.
-    var boundAddress: String? { lifecycle.sync { listener == nil ? nil : boundHost } }
+    var boundAddress: String? { lifecycle.sync { plain.host } }
 
     /// #2764: the current listener (a test checks the old one is cancelled). Never call from `lifecycle`.
-    var currentListener: NWListener? { lifecycle.sync { listener } }
+    var currentListener: NWListener? { lifecycle.sync { plain.listener } }
 
     /// Never call from `lifecycle`.
-    var isRunning: Bool { lifecycle.sync { listener != nil } }
+    var isRunning: Bool { isListening(.plain) }
 
     /// #776: the port the listener holds once ready (a test binds port 0). Never call from `lifecycle`.
-    var boundPort: UInt16? { lifecycle.sync { listener?.port?.rawValue } }
+    var boundPort: UInt16? { lifecycle.sync { plain.listener?.port?.rawValue } }
+
+    /// #3274: the TLS listener, nil without one. Never call from `lifecycle`.
+    var currentTLSListener: NWListener? { lifecycle.sync { tls?.listener } }
+
+    /// #3274: the TLS listener's pending retry. On `lifecycle`.
+    var tlsRetry: DispatchWorkItem? { tls?.retry }
+
+    /// #3274: the hash of the Mac's key for the 0x18 reply, only while the TLS listener is ready. Never call from
+    /// `lifecycle`.
+    var tlsHash: String? { lifecycle.sync { tls?.ready == true ? tlsKeyHash : nil } }
+
+    private func isListening(_ kind: DchListenerKind) -> Bool {
+        lifecycle.sync { (kind == .tls ? tls : plain)?.listener != nil }
+    }
 
     /// 2, 4, 8 … seconds (for base 2), capped at 60.
     static func retryDelay(attempt: Int, base: Double = 2) -> Double {
@@ -223,57 +290,136 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
     /// Bind to the Tailscale interface and accept connections. Idempotent. Throws
     /// `ServerError.noTailscale` when no Tailscale address exists — we never fall
     /// back to a wider bind. Either failure (no address, failed bind) retries with
-    /// backoff until `stop()`. Waits up to 5 s for the first bind result.
+    /// backoff until `stop()`. Waits up to 5 s for the first bind result, the plain listener's only.
     func start() throws {
         let sem = DispatchSemaphore(value: 0)
         let bound: Bool = try lifecycle.sync {
-            wanted = true
+            plain.wanted = true
             // #2764: watch before the bind; a second start() keeps the one watch.
             if pathWatchCancel == nil {
                 pathWatchCancel = pathWatch(lifecycle) { [weak self] in self?.pathChanged() }
             }
-            if listener != nil { return false }
-            retry?.cancel(); retry = nil
-            retryAttempt = 0
-            try bind(signal: sem)
+            startTLS()   // first: the plain bind below may throw
+            if plain.listener != nil { return false }
+            plain.cancelRetry()
+            plain.attempt = 0
+            try bind(plain, signal: sem)
             return true
         }
         if bound { _ = sem.wait(timeout: .now() + 5) }
     }
 
-    /// On `lifecycle`. Creates and starts a listener, or schedules a retry and rethrows.
-    private func bind(signal sem: DispatchSemaphore?) throws {
+    /// On `lifecycle`. start()'s half for the TLS listener: waits for nothing and never throws. One that listens and a
+    /// key on its way are left alone.
+    private func startTLS() {
+        guard let tls else { return }
+        tls.wanted = true
+        guard tls.listener == nil, keyTry == nil else { return }
+        tls.cancelRetry()
+        tls.attempt = 0
+        fetchKey(for: tls)
+    }
+
+    /// What the key queue made of the key.
+    private enum KeyOutcome: @unchecked Sendable {   // the options are handed over, never shared
+        case listen(NWProtocolTLS.Options, hash: String)
+        case again
+        case never
+    }
+
+    /// On `lifecycle`. The key and its certificate anew for each start of the listener. Its answer counts only if neither
+    /// stop() nor a newer fetch came meanwhile.
+    private func fetchKey(for slot: DchListenerSlot) {
+        guard let tlsKey, keyTry == nil else { return }
+        // No key is asked for while there is nothing to listen on; the plain listener reports it.
+        guard bindHost() != nil else { return scheduleRetry(slot) }
+        let mine = UUID()
+        keyTry = mine
+        keyQueue.async { [weak self] in
+            let outcome = Self.outcome(of: tlsKey())
+            guard let self else { return }
+            self.lifecycle.async { self.keyCame(outcome, for: mine) }
+        }
+    }
+
+    private static func outcome(of answer: MacKeyAnswer) -> KeyOutcome {
+        switch answer {
+        case .ready(let key, let hash), .new(let key, let hash):
+            MacKey.identity(of: key).flatMap(tlsOptions).map { .listen($0, hash: hash.text) } ?? .again
+        case .failed: .again
+        case .unavailable, .replacedNeedsAPerson: .never
+        }
+    }
+
+    private func keyCame(_ outcome: KeyOutcome, for mine: UUID) {
+        dispatchPrecondition(condition: .onQueue(lifecycle))
+        guard let tls, keyTry == mine else { return }
+        keyTry = nil
+        switch outcome {
+        case .listen(let options, let hash):
+            tlsKeyHash = hash
+            try? bind(tls, signal: nil, options: options)
+        case .again:
+            logFailure(tls, "\(tls.name): no key now")
+            scheduleRetry(tls)
+        case .never:
+            tls.wanted = false   // until the next start(); MacKey logged why
+        }
+    }
+
+    /// TLS 1.3 only. No resumption and no tickets: a resumed connection shows no certificate, so the phone could not
+    /// check the key. Early data needs `NWParameters.allowFastOpen`, which is off. The client is asked for no certificate.
+    static func tlsOptions(_ identity: SecIdentity) -> NWProtocolTLS.Options? {
+        guard let identity = sec_identity_create(identity) else { return nil }
+        let tls = NWProtocolTLS.Options(), options = tls.securityProtocolOptions
+        sec_protocol_options_set_local_identity(options, identity)
+        sec_protocol_options_set_min_tls_protocol_version(options, .TLSv13)
+        sec_protocol_options_set_max_tls_protocol_version(options, .TLSv13)
+        sec_protocol_options_set_tls_resumption_enabled(options, false)
+        sec_protocol_options_set_tls_tickets_enabled(options, false)
+        sec_protocol_options_set_peer_authentication_required(options, false)
+        return tls
+    }
+
+    /// On `lifecycle`. A bind nobody waits for: the retry's and the address change's. TLS gets its key first.
+    private func rebind(_ slot: DchListenerSlot) {
+        switch slot.kind {
+        case .plain: try? bind(slot, signal: nil)
+        case .tls: fetchKey(for: slot)
+        }
+    }
+
+    /// On `lifecycle`. Creates and starts a listener, or schedules a retry and rethrows. `options`: TLS only.
+    private func bind(_ slot: DchListenerSlot, signal sem: DispatchSemaphore?, options: NWProtocolTLS.Options? = nil) throws {
         do {
             guard let host = bindHost() else {
-                logFailure("dch server: no Tailscale address — refusing to bind")
-                setBindStatus(Self.bindStatusText(nil, port: bindPort))
+                logFailure(slot, "\(slot.name): no Tailscale address — refusing to bind")
+                setBindStatus(slot, Self.bindStatusText(nil, port: slot.port))
                 throw ServerError.noTailscale
             }
-            let listener = try makeListener(host: host)
-            self.listener = listener
-            boundHost = host
-            listener.stateUpdateHandler = { [weak self, weak listener] state in
-                guard let self, let listener else { return }
-                self.listenerStateChanged(state, of: listener, signal: sem)
+            let listener = try NWListener(using: Self.listenerParameters(host: host, tls: options),
+                                          on: NWEndpoint.Port(rawValue: slot.port)!)
+            slot.listener = listener
+            slot.host = host
+            listener.stateUpdateHandler = { [weak self, weak listener, weak slot] state in
+                guard let self, let listener, let slot else { return }
+                self.listenerStateChanged(state, of: listener, signal: sem, in: slot)
             }
-            listener.newConnectionHandler = { [weak self, weak listener] conn in
-                guard let self, let listener, self.listener === listener else { conn.cancel(); return }
-                self.queue.async { self.accept(conn) }
+            listener.newConnectionHandler = { [weak self, weak listener, weak slot] conn in
+                guard let self, let listener, let slot, slot.listener === listener else { conn.cancel(); return }
+                let kind = slot.kind
+                self.queue.async { self.accept(conn, from: kind) }
             }
             listener.start(queue: lifecycle)
         } catch {
-            scheduleRetry()
+            scheduleRetry(slot)
             throw error
         }
     }
 
-    private func makeListener(host: String) throws -> NWListener {
-        try NWListener(using: Self.listenerParameters(host: host), on: NWEndpoint.Port(rawValue: bindPort)!)
-    }
-
     /// The listener's parameters; accepted connections inherit them, TCP options included.
-    static func listenerParameters(host: String) -> NWParameters {
-        let params = NWParameters.tcp
+    static func listenerParameters(host: String, tls: NWProtocolTLS.Options? = nil) -> NWParameters {
+        let params = tls.map { NWParameters(tls: $0, tcp: NWProtocolTCP.Options()) } ?? NWParameters.tcp
         params.allowLocalEndpointReuse = true
         // A phone that leaves the network (sleep, tunnel switch, no signal) never sends
         // FIN. Without keepalive the connection sits in `.ready` forever, so `close()`
@@ -308,32 +454,47 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
     }
 
     /// On `lifecycle`. A `.failed` clears the listener — only if it is still the current one,
-    /// so a stale handler never clears a newer listener — and schedules a retry.
+    /// so a stale handler never clears a newer listener — and schedules a retry. This one is for the plain listener (a test's call).
     func listenerStateChanged(_ state: NWListener.State, of l: NWListener, signal sem: DispatchSemaphore?) {
+        listenerStateChanged(state, of: l, signal: sem, in: plain)
+    }
+
+    /// #3274: the same for the TLS listener (a test's call).
+    func tlsListenerStateChanged(_ state: NWListener.State, of l: NWListener) {
+        if let tls { listenerStateChanged(state, of: l, signal: nil, in: tls) }
+    }
+
+    private func listenerStateChanged(_ state: NWListener.State, of l: NWListener, signal sem: DispatchSemaphore?,
+                                      in slot: DchListenerSlot) {
         dispatchPrecondition(condition: .onQueue(lifecycle))
         switch state {
         case .ready:
             sem?.signal()
-            guard listener === l else { return }
-            log.info("dch server ready on port \(self.bindPort)")
-            retryAttempt = 0
-            setBindStatus(nil)
-            queue.async(execute: onReady)   // the sweep runs ps + a 0.3 s sleep: not here
+            guard slot.listener === l else { return }
+            log.info("\(slot.name, privacy: .public) ready on port \(slot.port)")
+            slot.attempt = 0
+            slot.ready = true
+            setBindStatus(slot, nil)
+            // The sweep runs ps + a 0.3 s sleep: not here. Once, with the plain listener.
+            if slot.kind == .plain { queue.async(execute: onReady) }
         case .failed(let e):
-            logFailure("dch server failed on port \(bindPort): \(String(describing: e))")
+            logFailure(slot, "\(slot.name) failed on port \(slot.port): \(String(describing: e))")
             l.cancel()
-            if listener === l {
-                listener = nil
-                boundHost = nil
-                setBindStatus(Self.bindStatusText(e, port: bindPort))
-                scheduleRetry()
+            if slot.listener === l {
+                slot.drop()
+                setBindStatus(slot, Self.bindStatusText(e, port: slot.port))
+                scheduleRetry(slot)
             }
             sem?.signal()
-        default: break
+        default:
+            // `.waiting`: it takes no connection until it is ready again.
+            if slot.listener === l { slot.ready = false }
         }
     }
 
-    private func setBindStatus(_ text: String?) {
+    /// The settings' line is about the plain listener only.
+    private func setBindStatus(_ slot: DchListenerSlot, _ text: String?) {
+        guard slot.kind == .plain else { return }
         DispatchQueue.main.async { if self.bindStatus != text { self.bindStatus = text } }
     }
 
@@ -354,31 +515,31 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
 
     /// First failure of a streak at error, repeats at debug: a Tailscale that never comes
     /// up would otherwise log twice a minute forever (QA #532 F3). On `lifecycle`.
-    private func logFailure(_ message: String) {
-        if retryAttempt == 0 {
+    private func logFailure(_ slot: DchListenerSlot, _ message: String) {
+        if slot.attempt == 0 {
             log.error("\(message, privacy: .public)")
         } else {
             log.debug("\(message, privacy: .public)")
         }
     }
 
-    /// On `lifecycle`. One pending retry at most; none once stop() cleared `wanted`.
-    private func scheduleRetry() {
-        guard wanted, retry == nil else { return }
-        let delay = Self.retryDelay(attempt: retryAttempt, base: retryBase)
-        if retryAttempt == 0 {
-            log.info("dch server: retrying bind in \(delay, privacy: .public) s")
+    /// On `lifecycle`. One pending retry per listener at most; none once stop() cleared `wanted`.
+    private func scheduleRetry(_ slot: DchListenerSlot) {
+        guard slot.wanted, slot.retry == nil else { return }
+        let delay = Self.retryDelay(attempt: slot.attempt, base: retryBase)
+        if slot.attempt == 0 {
+            log.info("\(slot.name, privacy: .public): retrying bind in \(delay, privacy: .public) s")
         } else {
-            log.debug("dch server: retrying bind in \(delay, privacy: .public) s")
+            log.debug("\(slot.name, privacy: .public): retrying bind in \(delay, privacy: .public) s")
         }
-        retryAttempt += 1
-        let item = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.retry = nil
-            guard self.wanted, self.listener == nil else { return }
-            try? self.bind(signal: nil)
+        slot.attempt += 1
+        let item = DispatchWorkItem { [weak self, weak slot] in
+            guard let self, let slot else { return }
+            slot.retry = nil
+            guard slot.wanted, slot.listener == nil else { return }
+            self.rebind(slot)
         }
-        retry = item
+        slot.retry = item
         lifecycle.asyncAfter(deadline: .now() + delay, execute: item)
     }
 
@@ -386,7 +547,7 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
     /// (one Tailscale profile switch sends several) collapses into one check `addressDebounce` later.
     func pathChanged() {
         lifecycle.async { [weak self] in
-            guard let self, self.wanted else { return }
+            guard let self, self.plain.wanted else { return }
             self.addressCheck?.cancel()
             let item = DispatchWorkItem { [weak self] in
                 guard let self else { return }
@@ -404,47 +565,56 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
     /// No listener (a backoff pending) and an address now: bind at once instead of waiting.
     private func checkAddress() {
         dispatchPrecondition(condition: .onQueue(lifecycle))
-        guard wanted else { return }
+        guard plain.wanted else { return }
         let host = bindHost()
-        if listener == nil {
+        checkAddress(host, of: plain)
+        if let tls { checkAddress(host, of: tls) }
+    }
+
+    private func checkAddress(_ host: String?, of slot: DchListenerSlot) {
+        guard slot.wanted else { return }
+        if slot.listener == nil {
             guard host != nil else { return }   // the pending retry keeps the noTailscale status
-            retry?.cancel(); retry = nil
-            try? bind(signal: nil)
+            slot.cancelRetry()
+            rebind(slot)
             return
         }
-        guard host != boundHost else { return }
-        log.info("dch server: Tailscale address changed, rebinding")
-        listener?.cancel()
-        listener = nil
-        boundHost = nil
-        retry?.cancel(); retry = nil
-        retryAttempt = 0
-        dropConnections()
-        try? bind(signal: nil)
+        guard host != slot.host else { return }
+        log.info("\(slot.name, privacy: .public): Tailscale address changed, rebinding")
+        slot.drop()
+        slot.cancelRetry()
+        slot.attempt = 0
+        dropConnections(of: slot.kind)
+        rebind(slot)
     }
 
-    /// Closes every accepted connection (their dch clients detach; the sessions live on).
-    private func dropConnections() {
+    /// Closes the listener's accepted connections (their dch clients detach; the sessions live on).
+    private func dropConnections(of kind: DchListenerKind) {
         queue.async { [weak self] in
             guard let self else { return }
-            self.connections.values.forEach { $0.serverStop() }
-            self.connections.removeAll()
+            for (id, c) in self.connections where c.listener == kind {
+                c.serverStop()
+                self.connections.removeValue(forKey: id)
+            }
         }
     }
 
-    /// Frees the port before returning, even while `queue` is stuck in a dch call.
+    /// Frees both ports before returning, even while `queue` is stuck in a dch call.
     func stop() {
         lifecycle.sync {
-            wanted = false
-            retry?.cancel(); retry = nil
+            for slot in [plain, tls].compactMap({ $0 }) {
+                slot.wanted = false
+                slot.cancelRetry()
+                slot.drop()
+            }
+            keyTry = nil   // a key still on its way is dropped when it comes
+            tlsKeyHash = nil
             addressCheck?.cancel(); addressCheck = nil
             pathWatchCancel?(); pathWatchCancel = nil
-            listener?.cancel()
-            listener = nil
-            boundHost = nil
         }
-        setBindStatus(nil)
-        dropConnections()
+        setBindStatus(plain, nil)
+        dropConnections(of: .plain)
+        dropConnections(of: .tls)
         queue.async { [weak self] in self?.stopKeepAwake() }
     }
 
@@ -494,7 +664,7 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
         queue.async { self.watch.sidekickChanged() }
     }
 
-    private func accept(_ conn: NWConnection) {
+    private func accept(_ conn: NWConnection, from kind: DchListenerKind) {
         // Belt-and-suspenders source-IP gate (the bind already restricts us).
         guard allowPeer(conn), let ip = Self.peerAddress(conn) else {
             log.error("dch server: rejecting non-Tailscale peer")
@@ -502,21 +672,21 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
             return
         }
         // #777: the owner check. The connection is not started until it allows, so a refused
-        // peer is cancelled with no byte read and no frame sent. It logs and reports its refusals.
+        // peer is cancelled with no byte read, no frame sent and no TLS handshake. It logs and reports its refusals.
         owner.check(ip) { [weak self] verdict in
             guard let self else { conn.cancel(); return }
             self.queue.async {
                 // A check that finishes after stop() must not add a connection stop() never closes.
-                guard verdict.allowed, self.isRunning else { conn.cancel(); return }
-                self.admit(conn)
+                guard verdict.allowed, self.isListening(kind) else { conn.cancel(); return }
+                self.admit(conn, from: kind)
             }
         }
     }
 
     /// On `queue`, once the owner check allowed the peer.
-    private func admit(_ conn: NWConnection) {
+    private func admit(_ conn: NWConnection, from kind: DchListenerKind) {
         let handler = DchConnection(
-            conn: conn, queue: queue, log: log,
+            conn: conn, listener: kind, queue: queue, log: log,
             onClose: { [weak self] id in
                 self?.connections.removeValue(forKey: id)
                 // No immediate release: the tick re-evaluates and the grace covers a
@@ -524,6 +694,7 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
             },
             onAttach: { [weak self] id, name in self?.retireOlderClients(of: name, keep: id) })
         handler.watch = watch
+        handler.tlsHash = { [weak self] in self?.tlsHash }
         configure(handler)
         connections[ObjectIdentifier(handler)] = handler
         handler.start()

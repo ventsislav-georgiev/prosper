@@ -21,7 +21,7 @@ final class DchCreateNameTests: XCTestCase {
     private func rig(listed names: [String] = []) -> (DchConnection, DispatchQueue, Calls) {
         let queue = DispatchQueue(label: "test.dchconn.createname")
         let calls = Calls()
-        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), queue: queue,
+        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), listener: .plain, queue: queue,
                                  log: Logger(subsystem: "test", category: "dch"), onClose: { @Sendable _ in })
         conn.sendOverride = { f in calls.lock.withLock { calls.frames.append(f) } }
         conn.clipboard.enabled = { false }

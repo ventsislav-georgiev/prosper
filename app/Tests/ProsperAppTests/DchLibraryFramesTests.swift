@@ -215,7 +215,7 @@ final class DchLibraryFramesTests: XCTestCase {
     /// encoder. The NWConnection is never started.
     func testConnectionRepliesWithLibraryResp() {
         let queue = DispatchQueue(label: "test.dchconn.library")
-        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), queue: queue,
+        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), listener: .plain, queue: queue,
                                  log: Logger(subsystem: "test", category: "dch"), onClose: { _ in })
         let (o, _) = lib()
         conn.library = o

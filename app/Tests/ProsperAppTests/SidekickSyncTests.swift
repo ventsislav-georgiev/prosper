@@ -217,7 +217,7 @@ final class SidekickSyncTests: XCTestCase {
     func testConnectionReplies() {
         Preferences.adoptSidekickPattern("-mac", updated: 10)
         let queue = DispatchQueue(label: "test.dchconn.sidekick")
-        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), queue: queue,
+        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), listener: .plain, queue: queue,
                                  log: Logger(subsystem: "test", category: "dch"), onClose: { _ in })
         let box = Box(), replied = expectation(description: "reply")
         conn.sidekick.adopted = { box.lock.withLock { box.adopts += 1 } }

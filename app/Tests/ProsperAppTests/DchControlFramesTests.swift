@@ -657,7 +657,7 @@ final class DchControlFramesTests: XCTestCase {
     /// kill and rename run /usr/bin/true, never dch.
     func testConnectionKeepsEmptyOkForKillAndRenameAndRepliesToNewFrames() {
         let queue = DispatchQueue(label: "test.dchconn")
-        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), queue: queue,
+        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), listener: .plain, queue: queue,
                                  log: Logger(subsystem: "test", category: "dch"), onClose: { _ in })
         let frames = Frames(), replied = expectation(description: "error reply")
         conn.sendOverride = { frame in
@@ -683,7 +683,7 @@ final class DchControlFramesTests: XCTestCase {
     /// flag): error 0x13 and no kill; a normal name is killed and acked. Kill is a recorder.
     func testKillRefusesADashLedName() {
         let queue = DispatchQueue(label: "test.dchconn")
-        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), queue: queue,
+        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), listener: .plain, queue: queue,
                                  log: Logger(subsystem: "test", category: "dch"), onClose: { _ in })
         let frames = Frames(), killed = Frames()
         conn.kill = { n in killed.lock.withLock { killed.all.append(Data(n.utf8)) } }
@@ -707,7 +707,7 @@ final class DchControlFramesTests: XCTestCase {
     /// start. A malformed request still answers 0x14 and runs nothing (spec, M5). Stand-in dchs only.
     func testRenameAnswersErrorWhenDchRefusesIt() throws {
         let queue = DispatchQueue(label: "test.dchconn")
-        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), queue: queue,
+        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), listener: .plain, queue: queue,
                                  log: Logger(subsystem: "test", category: "dch"), onClose: { _ in })
         let frames = Frames()
         conn.sendOverride = { frame in frames.lock.withLock { frames.all.append(frame) } }
@@ -1277,7 +1277,7 @@ final class DchControlFramesTests: XCTestCase {
 
     private func connection(_ o: DchControlOps) -> (DchConnection, DispatchQueue, Frames) {
         let queue = DispatchQueue(label: "test.dchconn")
-        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), queue: queue,
+        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), listener: .plain, queue: queue,
                                  log: Logger(subsystem: "test", category: "dch"), onClose: { _ in })
         let frames = Frames()
         conn.sendOverride = { frame in frames.lock.withLock { frames.all.append(frame) } }

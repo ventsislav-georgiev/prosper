@@ -64,7 +64,7 @@ final class DchClipboardFramesTests: XCTestCase {
     private func wire(_ o: DchClipboardOps, store: ClipboardStore, received: URL, lines: Lines) -> Rig {
         let queue = DispatchQueue(label: "test.dchconn.clipboard")
         let frames = Frames()
-        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), queue: queue,
+        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), listener: .plain, queue: queue,
                                  log: Logger(subsystem: "test", category: "dch"),
                                  onClose: { @Sendable _ in frames.lock.withLock { frames.closed += 1 } })
         conn.sendOverride = { f in frames.lock.withLock { frames.all.append(f) } }

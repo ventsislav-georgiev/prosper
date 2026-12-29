@@ -74,7 +74,7 @@ enum DchFrame {
     static let exit: UInt8     = 0x12 // {code, why?} (#1119: why "detach" when the session lives on)
     static let error: UInt8    = 0x13 // {message}
     static let ok: UInt8       = 0x14 // (empty) ack for kill, rename, putClipboard; {names} for #591's verbs
-    static let machineInfoResp: UInt8 = 0x18 // {device_id, hostname, wakeId?, ops, server, os, name, proto}
+    static let machineInfoResp: UInt8 = 0x18 // {device_id, hostname, wakeId?, ops, server, os, name, proto, tls?}
     static let snapshotResp: UInt8 = 0x19 // raw ANSI screen from dch's VT mirror (empty = unavailable)
     static let historyResp: UInt8 = 0x1b // [{name, alias?, end, last_seen, started, runtime, cwd?, command?, takes, pinned?}]
     static let libraryResp: UInt8 = 0x1c // {etag, unchanged: true} | {etag, snippets, quicklinks, errors?}
@@ -108,6 +108,11 @@ enum DchFrame {
         (0x01...0x09).contains(type) || type == watch || type == ctl || type == ctlCancel || type == 0x35   // 0x35: dch's RF_VIEW
     }
 
+    /// #3274 (sec-1, C1): the frames answered on the TLS listener only; on the plain one each is a type nobody knows.
+    /// 0x36 carries a sign-in question (#2946); nothing answers it yet.
+    static let tlsOnly: Set<UInt8> = [0x36]
+    static func answered(_ type: UInt8, on listener: DchListenerKind) -> Bool { listener == .tls || !tlsOnly.contains(type) }
+
     /// #591: the requests beyond the original set this Mac answers, in machineInfoResp's
     /// "ops" (an older phone ignores the key; a newer one hides what an older Mac lacks).
     /// #800: "create" (0x02) and "paste_image" (0x0a) too, always: this Mac serves both
@@ -128,7 +133,7 @@ enum DchFrame {
     static func machineInfo(deviceID: String, hostname: String, wakeId: String?, clipboard: Bool = false,
                             chat: Bool = false, commands: Bool = false, reviveNoMessage: Bool = false,
                             watch: Bool = false, create: Bool = true, xray: Bool = false, ctl: Bool = true,
-                            shim: DchShimBackend? = nil) -> [String: Any] {
+                            shim: DchShimBackend? = nil, tls: String? = nil) -> [String: Any] {
         // #838: `create` is DchConnection.createAllowed, a seam (this Mac always allows create);
         // "xray" only while the dch ctl runs has --xray (DchCtlOps.xray).
         // #2494 (Q4): "ctl"/"ctl-cancel" only while the raw dch argv has a binary (dch, or a shim with compat_dch).
@@ -143,6 +148,7 @@ enum DchFrame {
         var info: [String: Any] = ["device_id": deviceID, "hostname": hostname, "ops": all,
                                    "server": "prosper", "os": osName, "name": hostname, "proto": proto]
         if let wakeId { info["wakeId"] = wakeId }
+        if let tls { info["tls"] = tls }   // #3274: the hash of the Mac's key, only while the TLS listener is ready
         return info
     }
 
@@ -404,10 +410,16 @@ final class DchConnection: @unchecked Sendable {
     /// client took it, or never (untaken).
     var streamSendOverride: (@Sendable (Data, @escaping @Sendable (Bool) -> Void) -> Void)?
 
-    init(conn: NWConnection, queue: DispatchQueue, log: Logger,
+    /// #3274 (sec-1, C1): the listener that took this connection. No default: whoever makes one says it.
+    let listener: DchListenerKind
+    /// #3274: the hash of the Mac's key for the 0x18 reply; nil: the TLS listener is not ready, or there is none.
+    var tlsHash: () -> String? = { nil }
+
+    init(conn: NWConnection, listener: DchListenerKind, queue: DispatchQueue, log: Logger,
          onClose: @escaping (ObjectIdentifier) -> Void,
          onAttach: @escaping (ObjectIdentifier, String) -> Void = { _, _ in }) {
         self.conn = conn
+        self.listener = listener
         self.queue = queue
         self.log = log
         self.onClose = onClose
@@ -566,6 +578,8 @@ final class DchConnection: @unchecked Sendable {
     }
 
     func handle(type: UInt8, payload: Data) {
+        // #3274: before anything else looks at the type. An unknown type gets no frame and no close (`default` below).
+        guard DchFrame.answered(type, on: listener) else { return }
         // #841, dch 1.42 serve.c on_frame: a ctl connection (running or warm) stays one. Its frames are
         // read while the ctl runs, so an attach, watch or request there would mix into the ctl's stream.
         if ctlConnection, ![DchFrame.machineInfo, DchFrame.list, DchFrame.ctl, DchFrame.ctlCancel].contains(type) {
@@ -676,6 +690,7 @@ final class DchConnection: @unchecked Sendable {
             clipboard.log(.default, "machineInfo: clipboard \(clip ? "advertised" : "not advertised")")   // #701
             let chat = chat.available, commands = commands.enabled(), ops = ops, watch = watch?.available() ?? false
             let create = createAllowed(), ctl = ctl, shim = ops.shim()   // #2506
+            let tls = tlsHash()   // #3274
             // #704: the phone gives up after 2 s and a cold probe can take 4 s per hung
             // candidate, so the reply waits at most 0.25 s for it (a cached probe is a stat
             // per candidate). Past that it goes without the bit; the probe runs on and fills
@@ -686,7 +701,7 @@ final class DchConnection: @unchecked Sendable {
                 let frame = DchFrame.encode(DchFrame.machineInfoResp, json: DchFrame.machineInfo(
                     deviceID: deviceID, hostname: hostname, wakeId: wakeId, clipboard: clip, chat: chat,
                     commands: commands, reviveNoMessage: revive, watch: watch, create: create, xray: xray, ctl: ctl.offered(),
-                    shim: shim))
+                    shim: shim, tls: tls))
                 self.queue.async { if !self.closed { self.send(frame) } }
             }
             DispatchQueue.global(qos: .userInitiated).async {

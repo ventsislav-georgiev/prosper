@@ -86,7 +86,7 @@ final class DchCtlTests: XCTestCase {
                      host: String = "127.0.0.1", sock: String? = nil, follows: DchFollows? = nil) -> Rig {
         let queue = DispatchQueue(label: "test.dchconn.ctl")
         let frames = Frames(), closes = Recorder()
-        let conn = DchConnection(conn: NWConnection(host: .init(host), port: 9, using: .tcp), queue: queue,
+        let conn = DchConnection(conn: NWConnection(host: .init(host), port: 9, using: .tcp), listener: .plain, queue: queue,
                                  log: Logger(subsystem: "test", category: "dch"), onClose: { @Sendable _ in closes.add() })
         conn.sendOverride = { f in frames.lock.withLock { frames.all.append(f) } }
         let sock = sock ?? tempDir("ctl-sock").path

@@ -34,7 +34,7 @@ final class DchWatchParityTests: XCTestCase {
 
     private func connection(_ h: DchWatchHub, _ r: Rec) -> (DchConnection, DispatchQueue) {
         let queue = DispatchQueue(label: "test.dchconn.1178")
-        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), queue: queue,
+        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), listener: .plain, queue: queue,
                                  log: Logger(subsystem: "test", category: "dch"),
                                  onClose: { _ in r.lock.withLock { r.closes += 1 } })
         conn.watch = h

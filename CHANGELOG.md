@@ -64,6 +64,8 @@ tag from the now-released section and put it on the new top draft.
 - Browser pane: you can choose a file for an upload field. Only your own click opens the file window, never Claude's.
   (#3223)
 - Browser pane: a page that crashed or failed has a Reload button, also when Claude opened it (#3223)
+- Remote Terminal also answers on port 8772 of your Tailscale address, encrypted with a key that belongs to this Mac
+  only, so that a later version of the iPhone app can tell it is talking to the right Mac. Port 8771 works as before.
 
 ## v2.214.0
 

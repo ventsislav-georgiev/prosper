@@ -453,7 +453,7 @@ final class DchWatchStreamTests: XCTestCase {
 
     private func connection(_ h: DchWatchHub?, _ frames: Frames) -> (DchConnection, DispatchQueue) {
         let queue = DispatchQueue(label: "test.dchconn.watch")
-        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), queue: queue,
+        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), listener: .plain, queue: queue,
                                  log: Logger(subsystem: "test", category: "dch"), onClose: { _ in })
         conn.watch = h
         conn.listSessions = { frames.lock.withLock { frames.forks += 1 }; return [DchListRow(name: "forked", alias: "", activityEpoch: 1, state: "idle", agents: 0)] }

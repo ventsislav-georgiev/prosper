@@ -55,6 +55,9 @@ enum MacKeyAnswer: @unchecked Sendable, CustomStringConvertible, CustomDebugStri
 /// there wins: any program of the user can write the settings. Its hash lies in the settings too, for two things only: it
 /// picks one of several keys, and where no key is found it says that there was one, so that none is made in silence.
 final class MacKey: @unchecked Sendable {   // UserDefaults may be used from any thread; the rest never changes
+    /// The one of the running app: `lock` holds only within one object.
+    static let shared = MacKey(keychain: MacKeyRealKeychain(), settings: EngineHost.current.defaults)
+
     /// Of this Mac only: not one of SyncedKeys.
     static let hashSetting = "macKey.hash"
 

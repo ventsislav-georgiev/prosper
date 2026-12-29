@@ -1,0 +1,71 @@
+{
+ "entry": 3274,
+ "filter": "DchTLSListenerTests",
+ "mutants": [
+  {
+   "name": "tls12_allowed",
+   "file": "app/Sources/ProsperApp/Server/DchSessionServer.swift",
+   "old": "sec_protocol_options_set_min_tls_protocol_version(options, .TLSv13)",
+   "new": "sec_protocol_options_set_min_tls_protocol_version(options, .TLSv12)",
+   "filter": "DchTLSListenerTests/testAClientWithTLS12IsRefused",
+   "expect": "killed"
+  },
+  {
+   "name": "hash_given_before_ready",
+   "file": "app/Sources/ProsperApp/Server/DchSessionServer.swift",
+   "old": "tls?.ready == true ? tlsKeyHash : nil",
+   "new": "tls?.listener != nil ? tlsKeyHash : nil",
+   "filter": "DchTLSListenerTests/testTheReplyNamesTheKeyOnlyWhileTheTLSListenerIsReady",
+   "expect": "killed"
+  },
+  {
+   "name": "tls_failure_drops_plain",
+   "file": "app/Sources/ProsperApp/Server/DchSessionServer.swift",
+   "old": "                slot.drop()\n                setBindStatus(slot, Self.bindStatusText(e,",
+   "new": "                slot.drop(); plain.drop()\n                setBindStatus(slot, Self.bindStatusText(e,",
+   "filter": "DchTLSListenerTests/testAFailedTLSListenerLeavesThePlainOneAndItsConnections",
+   "expect": "killed"
+  },
+  {
+   "name": "started_before_the_owner_check",
+   "file": "app/Sources/ProsperApp/Server/DchSessionServer.swift",
+   "old": "        owner.check(ip) { [weak self] verdict in\n",
+   "new": "        conn.start(queue: queue)\n        owner.check(ip) { [weak self] verdict in\n",
+   "filter": "DchTLSListenerTests/testARefusedPeerGetsNotOneByte",
+   "expect": "killed"
+  },
+  {
+   "name": "late_key_taken_after_stop",
+   "file": "app/Sources/ProsperApp/Server/DchSessionServer.swift",
+   "old": "        guard let tls, keyTry == mine else { return }\n",
+   "new": "        guard let tls else { return }\n",
+   "filter": "DchTLSListenerTests/testAKeyThatComesAfterStopIsDropped",
+   "expect": "killed"
+  },
+  {
+   "name": "key_fetched_on_lifecycle",
+   "file": "app/Sources/ProsperApp/Server/DchSessionServer.swift",
+   "old": "        keyQueue.async { [weak self] in\n",
+   "new": "        lifecycle.async { [weak self] in\n",
+   "filter": "DchTLSListenerTests/testStartOnMainDoesNotWaitForASlowKey",
+   "expect": "killed",
+   "note": "the row's gate opens by itself after 4 s: slow, not a hang"
+  },
+  {
+   "name": "sign_in_frame_answered_on_plain",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "{ listener == .tls || !tlsOnly.contains(type) }",
+   "new": "{ true }",
+   "filter": "DchTLSListenerTests/testAFrameForTLSOnlyIsAnUnknownOneOnPlain",
+   "expect": "killed"
+  },
+  {
+   "name": "final_answer_tried_again",
+   "file": "app/Sources/ProsperApp/Server/DchSessionServer.swift",
+   "old": "            tls.wanted = false   // until the next start(); MacKey logged why\n",
+   "new": "            break\n",
+   "filter": "DchTLSListenerTests/testAKeyThatNeedsAPersonOrAGroupIsNotTriedAgain",
+   "expect": "killed"
+  }
+ ]
+}

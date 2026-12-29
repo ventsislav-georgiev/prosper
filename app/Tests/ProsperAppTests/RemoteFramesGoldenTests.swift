@@ -982,7 +982,7 @@ final class RemoteFramesGoldenTests: XCTestCase {
     /// is neither handled nor answered.
     func testNothingIsReadAfterClose() {
         let queue = DispatchQueue(label: "test.dchconn.golden")
-        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), queue: queue,
+        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), listener: .plain, queue: queue,
                                  log: Logger(subsystem: "test", category: "dch"), onClose: { _ in })
         let sent = Recorder(), lists = Recorder()
         conn.sendOverride = { f in sent.add([f.map { String(format: "%02x", $0) }.joined()]) }

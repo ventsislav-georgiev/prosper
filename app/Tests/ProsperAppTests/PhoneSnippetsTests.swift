@@ -285,7 +285,7 @@ final class PhoneSnippetsTests: XCTestCase {
 
     func testConnectionRepliesOK() {
         let queue = DispatchQueue(label: "test.dchconn.phoneSnippets")
-        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), queue: queue,
+        let conn = DchConnection(conn: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), listener: .plain, queue: queue,
                                  log: Logger(subsystem: "test", category: "dch"), onClose: { _ in })
         let (o, url) = ops()
         conn.library = o
