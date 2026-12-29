@@ -4,9 +4,9 @@ import XCTest
 @testable import ProsperApp
 @testable import StatsCore
 
-@MainActor private func note(_ path: String, _ arguments: [String]? = nil, _ comment: String = "", _ color: ProcessHighlight? = nil, collapsed: Bool = false) -> ProcessNote {
+@MainActor private func note(_ path: String, _ arguments: [String]? = nil, _ comment: String = "", _ color: ProcessHighlight? = nil, collapsed: Bool = false, always: Bool = false) -> ProcessNote {
     var note = ProcessNote(.init(path: path, arguments: arguments))
-    (note.comment, note.highlight, note.isCollapsed) = (comment, color?.rawValue, collapsed)
+    (note.comment, note.highlight, note.isCollapsed, note.isAlwaysInBackground) = (comment, color?.rawValue, collapsed, always)
     return note
 }
 @MainActor private func put(_ store: ProcessNoteStore, _ notes: ProcessNote..., file: StaticString = #filePath, line: UInt = #line) {
@@ -60,9 +60,9 @@ final class ProcessNoteListTests: XCTestCase {
         let store = ProcessNoteStore(file: nil)
         put(store, note("/opt/tool", secret, "Answers\nthe \u{202E}shop\u{7}", .orange, collapsed: true), note("/opt/x/api\u{200F}s", nil, "<b>https://example.com</b>"))
         let r = Rig(store), one = try r.row("tool"), other = try XCTUnwrap(r.list.visible.first)
-        XCTAssertEqual(one.cells.map(\.text), ["tool", "Orange", "Answers the  shop", "Yes", "Only these", "/opt/tool"])
+        XCTAssertEqual(one.cells.map(\.text), ["tool", "Orange", "Answers the  shop", "Yes", "", "Only these", "/opt/tool"])
         XCTAssertEqual(one.cells[2].hint, "Answers\nthe  shop", "the tooltip has its lines and no other sign")
-        XCTAssertEqual(other.cells.map(\.text), ["api s", "", "<b>https://example.com</b>", "", "Any", "/opt/x/api s"])
+        XCTAssertEqual(other.cells.map(\.text), ["api s", "", "<b>https://example.com</b>", "", "", "Any", "/opt/x/api s"])
         XCTAssertEqual(other.path, "/opt/x/api\u{200F}s", "to copy as it is")
         let all = r.list.rows.flatMap { row in [row.id, row.spoken, row.words, row.path ?? "", row.program ?? ""] + row.cells.flatMap { [$0.text, $0.hint ?? "", $0.whole ?? ""] } }
         let menu = r.list.items?([one]) ?? [], hint = try r.hint("tool")
@@ -257,11 +257,11 @@ final class ProcessNoteListTests: XCTestCase {
         XCTAssertEqual(r.model.said, "Go to Program: too late")
 
         r.model.take([fakeProcess(21, path: "/opt/tool")])
-        let any = try XCTUnwrap(r.list.visible.first { $0.cells.first?.text == "tool" && $0.cells[4].text == "Any" })
+        let any = try XCTUnwrap(r.list.visible.first { $0.cells.first?.text == "tool" && $0.cells[5].text == "Any" })
         XCTAssertEqual(r.list.openingHint?([any])?.hasSuffix("each one that runs has an entry of its own, for its arguments"), true)
         XCTAssertFalse(any.canOpen)
         r.model.take([fakeProcess(20, path: "/opt/tool")])
-        let exact = try XCTUnwrap(r.list.visible.first { $0.cells[4].text == "Only these" })
+        let exact = try XCTUnwrap(r.list.visible.first { $0.cells[5].text == "Only these" })
         await eventually("asked again") { r.list.openingHint?([exact])?.contains("but not with these arguments") == true }
     }
 
@@ -399,7 +399,7 @@ final class ProcessNoteWindowTests: XCTestCase {
         let r = rig(three(), [fakeProcess(4, path: "/opt/a")]), (model, window, table, controller) = try await opened(r)
         await eventually("its own reading") { model.status == "3 entries, 1 running" }
         await settle(window)
-        XCTAssertEqual(table.tableColumns.map(\.title), ["Program \u{2191}", "Highlight", "Comment", "Collapsed", "Arguments", "Path"])
+        XCTAssertEqual(table.tableColumns.map(\.title), ["Program \u{2191}", "Highlight", "Comment", "Collapsed", "Background", "Arguments", "Path"])
         XCTAssertEqual(table.rowHeight, sz(18))
         func cell(_ row: Int, _ column: Int) -> PlainListCellView? { table.view(atColumn: column, row: row, makeIfNecessary: true) as? PlainListCellView }
         let red = cell(0, 1)?.icon?.image, none = cell(1, 1)?.icon?.image, blue = cell(2, 1)?.icon?.image
@@ -411,7 +411,7 @@ final class ProcessNoteWindowTests: XCTestCase {
         XCTAssertEqual(cell(0, 1)?.icon?.image?.size, .zero, "a cell that is used again loses its mark")
 
         let menu = controller.menu(row: 0, column: 0)
-        XCTAssertEqual(menu.items.map(\.title), ["Go to Program", "Copy Path", "Show in Finder", "", "Highlight", "Collapse by Default", "", "Remove", "", "Copy", "Copy \"Program\"", "Copy All", "", "Sort By", "Columns", "", "Save\u{2026}"])
+        XCTAssertEqual(menu.items.map(\.title), ["Go to Program", "Copy Path", "Show in Finder", "", "Always in Background", "Highlight", "Collapse by Default", "", "Remove", "", "Copy", "Copy \"Program\"", "Copy All", "", "Sort By", "Columns", "", "Save\u{2026}"])
         XCTAssertEqual(menu.items.first?.isEnabled, true)
         let other = controller.menu(row: 1, column: 0)
         XCTAssertEqual(other.items.first?.isEnabled, false)
@@ -447,7 +447,7 @@ final class ProcessNoteWindowTests: XCTestCase {
         let (_, _, table, _) = try await opened(rig(store))
         table.selectRowIndexes([0], byExtendingSelection: false)
         table.onCopy?()
-        XCTAssertEqual(Pasteboard.general.string(forType: .string), "tool\tGreen\tone two\t\tOnly these\t/opt/tool")
+        XCTAssertEqual(Pasteboard.general.string(forType: .string), "tool\tGreen\tone two\t\t\tOnly these\t/opt/tool")
     }
 
     func testReturnGoesToTheProgramInTheMainWindowAlsoWhenThatIsClosed() async throws {
@@ -498,18 +498,18 @@ final class ProcessNoteWindowTests: XCTestCase {
         _ = ThemeStore.shared
         let (_, window, table, _) = try await opened(rig(three())), clip = try XCTUnwrap(table.enclosingScrollView)
         let bar = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
-        XCTAssertLessThanOrEqual(ProcessNoteList.columns.reduce(0) { $0 + sz($1.width) } + bar, sz(760))
+        XCTAssertLessThanOrEqual(ProcessNoteList.columns.reduce(0) { $0 + sz($1.width) } + bar, sz(860))
         window.setContentSize(ProcessNoteWindow.contentMinSize(scale: ThemeRuntime.scale))
         await settle(window)
         XCTAssertGreaterThan(table.frame.width, clip.contentView.bounds.width)
         // #3171: beside the panel, with a permanent bar below.
         XCTAssertGreaterThanOrEqual(clip.frame.height - (table.headerView?.frame.height ?? 0) - bar, 3 * table.rowHeight)
-        for (place, column) in table.tableColumns.enumerated() where place != 2 && place != 5 {
+        for (place, column) in table.tableColumns.enumerated() where place != 2 && place != 6 {
             let needs = column.headerCell.cellSize.width.rounded(.up) + 1
             XCTAssertLessThanOrEqual(needs, column.width, column.title)
         }
         let text = PlainListLook(generation: 0, isMain: true).digits
-        for (word, column) in [("Orange", 1), ("Yellow", 1), ("Purple", 1), ("Only these", 4)] {
+        for (word, column) in [("Orange", 1), ("Yellow", 1), ("Purple", 1), ("Always", 4), ("Only these", 5)] {
             let width = (word as NSString).size(withAttributes: [.font: text]).width.rounded(.up) + 1 + (column == 1 ? sz(16) + sz(6) : 0) + 2 * sz(6)
             XCTAssertLessThanOrEqual(width, table.tableColumns[column].width, word)
         }
@@ -527,7 +527,7 @@ final class ProcessNoteWindowTests: XCTestCase {
             let store = ProcessNoteStore(file: nil)
             let words = ["Answers the shop. Restart it after midnight only, and ask the night shift before you do.", "", "Backup, may use the disk", "Belongs to the old printer", "", "Build server"]
             if !isEmpty {
-                for (n, color) in ProcessHighlight.allCases.enumerated() { put(store, note("/opt/tools/bin/api-\(color.rawValue)", n == 2 ? secret : nil, words[n], color, collapsed: n % 3 == 0)) }
+                for (n, color) in ProcessHighlight.allCases.enumerated() { put(store, note("/opt/tools/bin/api-\(color.rawValue)", n == 2 ? secret : nil, words[n], color, collapsed: n % 3 == 0, always: n % 2 == 0)) }
                 put(store, note("/Users/example/Projects/a folder with a long name/build/release/worker", nil, "No colour, only a comment"))
             }
             let r = rig(store, [fakeProcess(3, path: "/opt/tools/bin/api-red"), fakeProcess(4, path: "/opt/tools/bin/api-blue")])
@@ -550,6 +550,7 @@ final class ProcessNoteWindowTests: XCTestCase {
         try await picture("look-dark-notes", isDark: true)
         try await picture("look-light-notes", isDark: false)
         try await picture("look-dark-notes-small", isDark: true, isSmall: true)
+        try await picture("look-light-notes-small", isDark: false, isSmall: true)
         try await picture("look-light-notes-empty", isDark: false, isEmpty: true)
     }
 }

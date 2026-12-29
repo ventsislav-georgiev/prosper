@@ -184,7 +184,7 @@ struct ProcessNotes: Equatable, Sendable {
 @MainActor
 final class ProcessNoteStore: ObservableObject {
     static let most = 1_000, mostCharacters = 2_000, mostArgumentBytes = 16_384, mostBytes = 8 << 20
-    static let full = "\(most.formatted(.number.locale(Locale(identifier: "en_US")))) programs have a comment or a highlight already. Take one away first."
+    static let full = "\(most.formatted(.number.locale(Locale(identifier: "en_US")))) programs have a comment, a highlight or a rule already. Take one away first."
     static let tooMuch = "The comments and highlights take up too much room in their file. Shorten or take away some first."
 
     static func number(_ n: Int) -> String { n.formatted(.number.locale(Locale(identifier: "en_US"))) }

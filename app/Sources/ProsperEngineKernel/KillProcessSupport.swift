@@ -251,13 +251,20 @@ package enum KillProcessSupport {
         if let why = suspendRefusal(pid: pid, responsible: responsible, parent: parent, name: name, owner: owner, own: own) {
             return goneReasons.contains(why) ? "it has ended" : whyNotSlowed(why)
         }
-        guard let path, !path.isEmpty else { return "macOS does not tell the program's file" }
-        func isSession(_ name: String?) -> Bool { name?.split(separator: "/").last == "dch" }
-        if isSession(path) || isSession(name(pid)) { return "Prosper's sessions run in it" }
-        if isOfMacOS(path) { return "it is part of macOS" }
-        if isOfProsper(path) { return "it is a part of Prosper" }
+        if path?.isEmpty == false, isSession(name(pid)) { return isOfSessions }
+        if let why = ruleRefusal(path: path, isOfMacOS: isOfMacOS, isOfProsper: isOfProsper) { return why }
         return isAbove(pid, parent) { isSession(name($0)) } ? "it runs in one of Prosper's sessions" : nil
     }
+
+    /// #3183: what the path alone refuses, for a program that need not run.
+    package static func ruleRefusal(path: String?, isOfMacOS: (String) -> Bool, isOfProsper: (String) -> Bool) -> String? {
+        guard let path, !path.isEmpty else { return "macOS does not tell the program's file" }
+        if isSession(path) { return isOfSessions }
+        if isOfMacOS(path) { return "it is part of macOS" }
+        return isOfProsper(path) ? "it is a part of Prosper" : nil
+    }
+    private static let isOfSessions = "Prosper's sessions run in it"
+    private static func isSession(_ name: String?) -> Bool { name?.split(separator: "/").last == "dch" }
 
     /// macOS's background state on or off. On is behind the rules of a suspend; off, as a resume, only behind `refusal`.
     package static func setBackground(_ on: Bool, pid: pid_t, expectedStart: UInt64,

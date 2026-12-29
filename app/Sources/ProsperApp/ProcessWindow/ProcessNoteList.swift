@@ -11,15 +11,19 @@ final class ProcessNoteList: ObservableObject {
         PlainListColumn(id: "highlight", title: "Highlight", hint: "The colour of the program's rows in the list of the processes.", width: 86),
         PlainListColumn(id: "comment", title: "Comment", hint: "What you wrote about the program.", width: 180, isWide: true),
         PlainListColumn(id: "collapsed", title: "Collapsed", hint: "Whether the programs it started are folded away when it appears.", width: 80),
+        PlainListColumn(id: "background", title: "Background", hint: "Whether it is put in the background each time it starts, as long as Prosper runs.", width: 92),
         PlainListColumn(id: "arguments", title: "Arguments", hint: "Whether the entry is for the program with any arguments, or only with these.", width: 90),
         PlainListColumn(id: "path", title: "Path", hint: "Where the program's file is.", width: 165, isWide: true, isCutInMiddle: true),
     ]
-    static let none = "No program has a comment or a highlight yet. To give it one, open the menu of its row in the Process Inspector and choose Highlight, "
+    static let none = "No program has a comment, a highlight or a rule yet. To give it one, open the menu of its row in the Process Inspector and choose Highlight or Always in Background, "
         + "or open its own window and write a comment on the page General."
 
     let store: ProcessNoteStore, list: PlainList
     /// How the last thing went, when it is worth a line.
     @Published private(set) var said: String?
+    /// #3183: why Always in Background does not work now.
+    @Published private(set) var trouble: String?
+    private var troubleWatch: AnyCancellable?
     /// What was taken away, the newest last, as it was. Only while the window is open.
     @Published private(set) var removed: [[ProcessNote]] = []
     @Published private(set) var status = ""
@@ -74,7 +78,7 @@ final class ProcessNoteList: ObservableObject {
             height.value = $0
             if let list { keep(height.put(in: list.layout)) }
         }
-        list.searched = "in the program, the path and the comment"
+        list.searched = "in the program, the path, the comment and the column Background"
         list.pictures = .init(icons: icons) { [weak self] row, column in
             switch column {
             case "program": icons.image(for: row.program)
@@ -96,9 +100,14 @@ final class ProcessNoteList: ObservableObject {
     func stop() {
         editor?.stop()          // saves what fits
         (editor, editing, messageWatch, rowsWatch, showsArguments) = (nil, nil, nil, nil, false)
-        isStopped = true
+        (isStopped, troubleWatch) = (true, nil)
         (watch, programs, running, made, removed, said) = (nil, nil, [:], [:], [], nil)
         look = ProcessNoteLook()
+    }
+
+    /// #3183: the keeper's line, as long as the window is open.
+    func follow(trouble new: AnyPublisher<String?, Never>) {
+        troubleWatch = new.removeDuplicates().sink { [weak self] text in MainActor.assumeIsolated { self?.trouble = text } }
     }
 
     // MARK: what is there
@@ -151,13 +160,14 @@ final class ProcessNoteList: ObservableObject {
             PlainListCell(name, hint: path), color,
             comment.isEmpty ? PlainListCell(none: "No comment") : PlainListCell(comment, hint: lines),
             note.isCollapsed ? PlainListCell("Yes") : PlainListCell(none: "Not collapsed"),
+            note.isAlwaysInBackground ? PlainListCell(Self.always, hint: "Each time the program starts, as long as Prosper runs") : PlainListCell(none: "Not always in the background"),
             isExact ? PlainListCell("Only these", hint: "Only for the program with the arguments that it had when the entry was made")
                 : PlainListCell("Any", hint: "For the program, whatever its arguments are"),
             PlainListCell(path, hint: path),
         ]
         let spoken = [name, note.highlight == nil ? nil : "Highlight \(color.text)", comment.isEmpty ? nil : comment, note.isCollapsed ? "collapsed" : nil,
-                      isExact ? "only with these arguments" : nil, isRunning ? "running" : nil].compactMap { $0 }.joined(separator: ", ")
-        var row = PlainListRow(id: id, cells: cells, spoken: spoken, words: [name, path, comment].joined(separator: "\n"))
+                      note.isAlwaysInBackground ? "always in background" : nil, isExact ? "only with these arguments" : nil, isRunning ? "running" : nil].compactMap { $0 }.joined(separator: ", ")
+        var row = PlainListRow(id: id, cells: cells, spoken: spoken, words: ([name, path, comment] + (note.isAlwaysInBackground ? [Self.always] : [])).joined(separator: "\n"))
         (row.path, row.program, row.canOpen) = (note.key.path, note.key.path, isRunning)
         made[id] = (note, isRunning, row)
         return row
@@ -173,7 +183,7 @@ final class ProcessNoteList: ObservableObject {
         // A cell that is used again would keep the mark it had.
         return stored.flatMap(ProcessHighlight.init(rawValue:)).flatMap { marks?.all[$0] } ?? Self.noMark
     }
-    private static let noMark = NSImage()
+    private static let noMark = NSImage(), always = "Always"
 
     // MARK: which of them run
 
@@ -291,10 +301,20 @@ final class ProcessNoteList: ObservableObject {
         change(rows, "Collapse by Default, \(isOn ? "on" : "off")") { $0.isCollapsed = isOn }
     }
 
+    /// #3183: on for all that may have it, or off where all of these have it. Those that may not are named.
+    func toggleBackground(_ rows: [PlainListRow]) {
+        func why(_ note: ProcessNote) -> String? { note.isAlwaysInBackground ? nil : ProcessBackgroundKeeper.refusal(path: note.key.path) }
+        let found = notes(rows), free = found.filter { why($0) == nil }, isOn = !free.allSatisfy(\.isAlwaysInBackground)
+        guard !free.isEmpty else { return }
+        let refused = isOn ? found.compactMap { note in why(note).map { "\(Self.name(note.key.path)) was left alone: \($0)" } } : []
+        let left = refused.isEmpty ? nil : refused.count <= 3 ? refused.joined(separator: ". ") : "\(Self.entries(refused.count)) were left alone"
+        change(rows, ProcessAlwaysWords.done(isOn), left: left) { if why($0) == nil { $0.isAlwaysInBackground = isOn } }
+    }
+
     func remove(_ rows: [PlainListRow]) { change(rows, nil) { $0 = ProcessNote($0.key) } }
 
     /// With one write. An entry in which nothing is left goes, and can be taken back.
-    private func change(_ rows: [PlainListRow], _ done: String?, _ body: (inout ProcessNote) -> Void) {
+    private func change(_ rows: [PlainListRow], _ done: String?, left: String? = nil, _ body: (inout ProcessNote) -> Void) {
         let old = notes(rows)
         guard !old.isEmpty, !isStopped else { return }
         let new = old.map { note in
@@ -304,9 +324,9 @@ final class ProcessNoteList: ObservableObject {
         }
         let place = list.visible.firstIndex { list.selection.contains($0.id) }
         if let why = store.change({ $0.set(new); return nil }) { return say(why) }
-        said = nil
+        said = left
         let gone = zip(old, new).filter { $1.isEmpty }.map(\.0)
-        guard !gone.isEmpty else { return announce(done ?? "") }
+        guard !gone.isEmpty else { return announce([done, left].compactMap { $0 }.joined(separator: ". ")) }
         removed.append(gone)
         // The keys go on at the row that has moved up.
         // #3171: but not while a text of an entry that has just gone is not saved.
@@ -399,6 +419,12 @@ final class ProcessNoteList: ObservableObject {
     }
     func collapseEntry(_ isOn: Bool) { write("Collapse by Default, \(isOn ? "on" : "off")") { $0.isCollapsed = isOn } }
 
+    /// #3183
+    func backgroundEntry(_ isOn: Bool) {
+        if isOn, let path = editing?.path, let why = ProcessBackgroundKeeper.refusal(path: path) { return say(ProcessAlwaysWords.not(why)) }
+        write(ProcessAlwaysWords.done(isOn)) { $0.isAlwaysInBackground = isOn }
+    }
+
     /// At once, and what is typed goes along: else an entry whose text is not saved yet could go for having no colour.
     private func write(_ done: String, _ body: (inout ProcessNote) -> Void) {
         guard let editor, let editing, !isStopped else { return }
@@ -467,8 +493,13 @@ final class ProcessNoteList: ObservableObject {
         if found.isEmpty { highlight.isEnabled = false } else { highlight.submenu = ProcessHighlightMenu.menu(found.map(\.highlight)) { [weak self] in self?.highlight($0, rows) } }
         let collapse = item("Collapse by Default", "The programs that it started are folded away when it appears. What you open stays open.", isOn: !found.isEmpty) { [weak self] in self?.toggleCollapsed(rows) }
         collapse.state = ProcessHighlightMenu.state(found.count(where: \.isCollapsed), of: found.count)
-        let remove = item(found.count > 1 ? "Remove \(Self.entries(found.count))" : "Remove", "Takes the comment and the highlight away (Delete). Command-Z brings them back while this window is open.",
+        // #3183
+        let free = found.filter { $0.isAlwaysInBackground || ProcessBackgroundKeeper.refusal(path: $0.key.path) == nil }
+        let always = item(ProcessAlwaysWords.title, free.isEmpty ? ProcessAlwaysWords.not(found.first.flatMap { ProcessBackgroundKeeper.refusal(path: $0.key.path) } ?? "the entry is gone")
+            : ProcessAlwaysWords.tip, isOn: !free.isEmpty) { [weak self] in self?.toggleBackground(rows) }
+        always.state = ProcessHighlightMenu.state(free.count(where: \.isAlwaysInBackground), of: free.count)
+        let remove = item(found.count > 1 ? "Remove \(Self.entries(found.count))" : "Remove", "Takes the comment, the highlight and Always in Background away (Delete). Command-Z brings them back while this window is open.",
                           isOn: !found.isEmpty) { [weak self] in self?.remove(rows) }
-        return [finder, .separator(), highlight, collapse, .separator(), remove]
+        return [finder, .separator(), always, highlight, collapse, .separator(), remove]
     }
 }

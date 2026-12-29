@@ -35,6 +35,8 @@ struct ProcessNoteSplit: View {
     @ObservedObject var model: ProcessNoteList
     /// The height when the drag began.
     @State private var from: Double?
+    /// #3183: from this width on, the colour's name has room beside the two ticks and Revert.
+    private static let roomy = 600.0
 
     var body: some View {
         GeometryReader { space in
@@ -46,7 +48,7 @@ struct ProcessNoteSplit: View {
                 Rectangle().fill(Neon.stroke).frame(height: 1)
                     .overlay { handle(high, scale) }
                     .zIndex(1)
-                ProcessNotePanel(model: model).frame(height: (high * scale).rounded())
+                ProcessNotePanel(model: model, isNarrow: Double(space.size.width) / scale < Self.roomy).frame(height: (high * scale).rounded())
             }
         }
     }
@@ -77,6 +79,7 @@ struct ProcessNoteSplit: View {
 struct ProcessNotePanel: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var model: ProcessNoteList
+    var isNarrow = false
 
     static func instead(_ count: Int) -> String { count > 1 ? "\(count.formatted()) entries chosen" : "Choose one entry to change it" }
 
@@ -84,7 +87,7 @@ struct ProcessNotePanel: View {
         Group {
             if let editor = model.editor, let key = model.editing {
                 // A field of its own for each entry: what can be undone in one is never the text of another.
-                ProcessNoteEntryView(model: model, editor: editor, key: key).id(ObjectIdentifier(editor))
+                ProcessNoteEntryView(model: model, editor: editor, isNarrow: isNarrow, key: key).id(ObjectIdentifier(editor))
             } else {
                 // Over an empty list stands how an entry is made.
                 Text(model.status.isEmpty ? "" : Self.instead(model.chosenCount)).font(Neon.font(11)).foregroundStyle(Neon.textSecondary)
@@ -98,7 +101,7 @@ private struct ProcessNoteEntryView: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var model: ProcessNoteList
     @ObservedObject var editor: ProcessNoteEditor
-    let key: ProcessNote.Key
+    let isNarrow: Bool, key: ProcessNote.Key
     @State private var keys = ProcessNoteKeys()
 
     var body: some View {
@@ -127,13 +130,23 @@ private struct ProcessNoteEntryView: View {
             HStack(spacing: sz(8)) {
                 ProcessNoteColours(stored: entry?.highlight, generation: liveTheme.generation, keys: keys, onOn: { [weak model] in model?.list.focusTable?() }) { [weak model] in model?.highlightEntry($0) }
                     .fixedSize()
-                Text(verbatim: Self.colour(entry?.highlight)).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(1)
-                    .frame(width: sz(56), alignment: .leading).accessibilityHidden(true)
+                // The ring says it too, and a mark's tooltip.
+                if !isNarrow {
+                    Text(verbatim: Self.colour(entry?.highlight)).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(1)
+                        .frame(width: sz(56), alignment: .leading).accessibilityHidden(true)
+                }
                 Toggle(isOn: Binding(get: { entry?.isCollapsed == true }, set: { [weak model] in model?.collapseEntry($0) })) {
                     Text("Collapse by default").font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(1).fixedSize()
                 }
                 .toggleStyle(.checkbox)
                 .help("The programs that it started are folded away when it appears. What you open stays open.")
+                // #3183
+                let isAlways = entry?.isAlwaysInBackground == true, why = isAlways ? nil : ProcessBackgroundKeeper.refusal(path: key.path)
+                Toggle(isOn: Binding(get: { isAlways }, set: { [weak model] in model?.backgroundEntry($0) })) {
+                    Text("Always in background").font(Neon.font(11)).foregroundStyle(why == nil ? Neon.textPrimary : Neon.textSecondary).lineLimit(1).fixedSize()
+                }
+                .toggleStyle(.checkbox).disabled(why != nil)
+                .help(Text(verbatim: why.map(ProcessAlwaysWords.not) ?? ProcessAlwaysWords.tip))
                 Spacer(minLength: 0)
                 if editor.isDirty {
                     ProcessSmallButton(title: "Revert", hint: "Back to the comment as it was saved", isOn: true) { [weak model] in model?.revertText() }

@@ -216,6 +216,8 @@ final class ProcessInspectorModel: ObservableObject {
     private let readArguments: @Sendable (ProcessIdentity) -> ProcessDetailAnswer<ProcessArguments>
     private var noteLook = ProcessNoteLook(), noted: [ProcessIdentity: ProcessNote] = [:]
     private var noteWatch: AnyCancellable?
+    /// #3183: why this program cannot always be in the background, or nil. The window sets it.
+    var backgroundRefusal: (ProcessRow) -> String? = { _ in "the Process Inspector is off" }
     /// Those that were there once with a known entry: a branch is closed when its program appears, and not again.
     private var folded = Set<ProcessIdentity>()
     private let reader: ProcessReader
@@ -643,6 +645,12 @@ final class ProcessInspectorModel: ObservableObject {
             guard wanted.contains(row.id), let path = row.path, !noteLook.isLate(row), once.insert(row.id).inserted else { return nil }
             return NoteTarget(id: row.id, key: noted[row.id]?.key ?? .init(path: path), note: noted[row.id])
         }
+    }
+    /// #3183: also those that `noteTargets` passes over, so that it can be said why.
+    func backgroundTargets(_ ids: [ProcessIdentity]) -> [BackgroundTarget] {
+        let wanted = Set(ids), keys = Dictionary(noteTargets(ids).map { ($0.id, $0.key) }, uniquingKeysWith: { a, _ in a })
+        var once = Set<ProcessIdentity>()
+        return last.filter { wanted.contains($0.id) && once.insert($0.id).inserted }.map { BackgroundTarget(row: $0, key: keys[$0.id]) }
     }
     func hasChildren(_ id: ProcessIdentity) -> Bool { last.contains { $0.parentPID == id.pid && $0.id != id } }
 

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import ProsperEngineKernel
 import ProsperShortcuts
 import StatsCore
@@ -64,6 +65,7 @@ final class ProcessInspectorWindow {
         details.services.book.tab = { [weak self] in self?.model?.frame.services }
         details.services.book.goToProgram = { [weak self] in self?.goToProgram($0, $1) }
         notes.goToProgram = { [weak self] in self?.goToProgram($0, $1) }
+        notes.trouble = background.$trouble.eraseToAnyPublisher()
         details.startMainGPU = { [weak self] in self?.model?.startGPU() }
         details.isFed = { [weak self] in self?.model.map { !$0.refresh.isPaused && !$0.isCovered } ?? false }
     }
@@ -162,6 +164,7 @@ final class ProcessInspectorWindow {
             self?.goToAwaited()
         }
         model.actions.service = { [weak self] in self?.serviceItem($0) }
+        model.backgroundRefusal = { [weak self] row in self.flatMap { $0.background.refusal(row) } }        // #3183
         model.frame.services.onAnswer = { [weak self] in self?.details.services.book.take($0, began: $1, at: $2) }
         model.frame.services.openProperties = { [weak self] in self?.details.services.open($0) }
         model.frame.services.onUnseen = { [weak self] in self?.details.services.book.changed() }

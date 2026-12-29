@@ -72,7 +72,7 @@ enum ProcessCommand: Hashable {
         case .stuck:
             let isOne = selection.count == 1 && actions.stuck != nil
             return Look(title: ProcessStuckWindows.menuTitle, tip: isOne ? "Look at the selected program for a second and say what it waits for" : "Why Is It Stuck: select one program first", symbol: "hourglass", isEnabled: isOne)
-        case .notes: return Look(title: ProcessNoteWindow.title + "\u{2026}", tip: "Every program that you gave a comment or a highlight, also those that do not run", symbol: "text.bubble")
+        case .notes: return Look(title: ProcessNoteWindow.title + "\u{2026}", tip: "Every program that you gave a comment, a highlight or a rule, also those that do not run", symbol: "text.bubble")
         case .findWindow: return Look(title: "Find Window", tip: ProcessWindowFinder.tip, symbol: "scope")
         case .columns: return Look(title: "Columns\u{2026}", tip: "Choose the columns and their order", symbol: "rectangle.split.3x1")
         case .colours: return Look(title: "Row Colours\u{2026}", tip: "What the colours of the rows mean, and which are on", symbol: "paintpalette")

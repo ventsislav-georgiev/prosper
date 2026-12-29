@@ -111,7 +111,7 @@ final class ProcessNotesTests: XCTestCase {
     func testTheLimitAndTheEntryThatGoesAway() {
         let store = ProcessNoteStore(file: nil)
         XCTAssertEqual(store.change { all in for n in 0..<ProcessNoteStore.most { all.set(note("/opt/\(n)", nil, "c")) }; return nil }, nil)
-        XCTAssertEqual(store.change { $0.set(note("/opt/more", nil, "c")); return nil }, "1,000 programs have a comment or a highlight already. Take one away first.")
+        XCTAssertEqual(store.change { $0.set(note("/opt/more", nil, "c")); return nil }, "1,000 programs have a comment, a highlight or a rule already. Take one away first.")
         XCTAssertEqual(store.notes.all.count, 1_000)
         put(store, note("/opt/5", nil, "changed"))
         XCTAssertEqual(store.notes.match("/opt/5", nil)?.comment, "changed")

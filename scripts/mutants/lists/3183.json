@@ -1,0 +1,54 @@
+{
+ "entry": 3183,
+ "filter": "ProcessAlwaysBackgroundTests",
+ "mutants": [
+  {
+   "name": "the-general-rule-stays-for-the-others",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteEditor.swift",
+   "old": "(new.isAlwaysInBackground, general.isAlwaysInBackground) = (true, false)",
+   "new": "(new.isAlwaysInBackground, general.isAlwaysInBackground) = (true, true)",
+   "filter": "ProcessAlwaysBackgroundTests/testOnlyWithTheseArgumentsMovesTheRuleAndBack",
+   "expect": "killed"
+  },
+  {
+   "name": "the-rule-is-lost-on-the-way-back",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteEditor.swift",
+   "old": "new.isAlwaysInBackground = new.isAlwaysInBackground || from.isAlwaysInBackground ",
+   "new": "new.isAlwaysInBackground = new.isAlwaysInBackground ",
+   "filter": "ProcessAlwaysBackgroundTests/testOnlyWithTheseArgumentsMovesTheRuleAndBack",
+   "expect": "killed"
+  },
+  {
+   "name": "the-general-rule-cannot-be-taken-away",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteMenu.swift",
+   "old": "return Set([key, .init(path: key.path)]).filter",
+   "new": "return Set([key]).filter",
+   "filter": "ProcessAlwaysBackgroundTests/testItGoesToTheEntryOfTheRow",
+   "expect": "killed"
+  },
+  {
+   "name": "the-filter-does-not-know-the-column",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteList.swift",
+   "old": "(note.isAlwaysInBackground ? [Self.always] : [])",
+   "new": "[]",
+   "filter": "ProcessAlwaysBackgroundTests/testTheWindowHasTheColumnTheMenuAndTheWayBack",
+   "expect": "killed"
+  },
+  {
+   "name": "one-that-has-ended-gets-a-rule",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteMenu.swift",
+   "old": "if actions.signals.start(one.row.id.pid) != one.row.id.startedMicroseconds { return \"it has ended\" }",
+   "new": "",
+   "filter": "ProcessAlwaysBackgroundTests/testAProgramThatEndsWhileTheMenuIsOpen",
+   "expect": "killed"
+  },
+  {
+   "name": "one-that-may-not-gets-a-rule-in-the-window",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteList.swift",
+   "old": "{ if why($0) == nil { $0.isAlwaysInBackground = isOn } }",
+   "new": "{ $0.isAlwaysInBackground = isOn }",
+   "filter": "ProcessAlwaysBackgroundTests/testMoreThanThreeThatMayNotAreCounted",
+   "expect": "killed"
+  }
+ ]
+}

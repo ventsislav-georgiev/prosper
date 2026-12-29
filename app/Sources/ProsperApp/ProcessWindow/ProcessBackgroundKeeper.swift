@@ -237,6 +237,11 @@ final class ProcessBackgroundKeeper: ObservableObject {
         return work.calls.refusal(row.id.pid, row.path)
     }
 
+    /// #3183: the same for an entry whose program need not run: only what its path says.
+    static func refusal(path: String) -> String? {
+        KillProcessSupport.ruleRefusal(path: path, isOfMacOS: ProcessRowTraits.isOfMacOS, isOfProsper: ProcessBackgroundCalls.isOfProsper)
+    }
+
     private func begin() {
         guard let (store, calls) = make?() else { return }
         let work = work ?? ProcessBackgroundWork(calls)

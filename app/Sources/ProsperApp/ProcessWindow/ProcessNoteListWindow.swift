@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import ProsperEngineKernel
 import StatsCore
 import SwiftUI
@@ -9,7 +10,7 @@ import SwiftUI
 final class ProcessNoteWindow {
     static let title = "Comments and Highlights"
     static let themedIdentifier = NSUserInterfaceItemIdentifier("prosper.commentsAndHighlightsWindow")
-    static func usualSize(scale: CGFloat) -> NSSize { NSSize(width: 760 * scale, height: 460 * scale) }
+    static func usualSize(scale: CGFloat) -> NSSize { NSSize(width: 860 * scale, height: 460 * scale) }
     static func contentMinSize(scale: CGFloat) -> NSSize { NSSize(width: 520 * scale, height: 300 * scale) }
     private static let frameName = "ProsperCommentsAndHighlightsWindow"
 
@@ -18,6 +19,8 @@ final class ProcessNoteWindow {
     private(set) var model: ProcessNoteList?
     /// Selects a program in the main window, opened if need be. The answer: why not, or nil; what comes later goes to the closure.
     var goToProgram: (Int32, @escaping (String) -> Void) -> String? = { _, _ in "the main window is not there" }
+    /// #3183: why Always in Background does not work now, or nil.
+    var trouble = Just<String?>(nil).eraseToAnyPublisher()
     private var observers: [NSObjectProtocol] = []
 
     // Seams: a row orders no window front and touches no saved frame. Until `goLive` nothing of this Mac is read.
@@ -58,6 +61,7 @@ final class ProcessNoteWindow {
         }
         let model = makeModel()
         model.goToProgram = { [weak self] in self?.goToProgram($0, $1) }
+        model.follow(trouble: trouble)
         let window = Self.build(model)
         rememberFrame(window)
         window.clampToContentMinSize()
@@ -135,6 +139,7 @@ struct ProcessNoteListView: View {
         VStack(spacing: 0) {
             ProcessNoteSplit(model: model)
             if let problem = store.problem { line(problem) }
+            if let trouble = model.trouble { line(trouble) }
             if let said = model.said { line(said) }
             if let undo = model.undoLine {
                 line(undo, canUndo: true)

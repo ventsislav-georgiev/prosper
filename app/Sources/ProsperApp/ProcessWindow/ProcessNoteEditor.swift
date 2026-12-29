@@ -118,6 +118,7 @@ final class ProcessNoteEditor: ObservableObject {
                     if !new.comment.isEmpty { return Self.taken }
                     new.highlight = new.highlight ?? from.highlight
                     new.isCollapsed = new.isCollapsed || from.isCollapsed
+                    new.isAlwaysInBackground = new.isAlwaysInBackground || from.isAlwaysInBackground        // #3183
                     notes.remove(from.key)
                 } else {
                     // The comment moves; the colour stays for the others too, and this one looks as before.
@@ -125,6 +126,11 @@ final class ProcessNoteEditor: ObservableObject {
                     from.comment = ""
                     notes.set(from)
                 }
+            }
+            // #3183: the rule moves, or it would still hold for the others. Also one that came after the tick.
+            if !isFixed, key.arguments != nil, old?.key != key, var general = notes.note(.init(path: path)), general.isAlwaysInBackground {
+                (new.isAlwaysInBackground, general.isAlwaysInBackground) = (true, false)
+                notes.set(general)
             }
             new.comment = comment
             notes.set(new)
@@ -258,7 +264,7 @@ struct ProcessNoteGroup: View {
                         Text("Only with these arguments").font(Neon.font(11)).foregroundStyle(Neon.textPrimary)
                     }
                     .toggleStyle(.checkbox).disabled(editor.isAsking)
-                    .help("Off: the comment is for this program's file, whatever its arguments are")
+                    .help("Off: the comment and Always in Background are for this program's file, whatever its arguments are")
                     Spacer(minLength: 0)
                     if editor.isDirty {
                         ProcessSmallButton(title: "Revert", hint: "Back to the comment as it was saved", isOn: true) { editor.revert() }

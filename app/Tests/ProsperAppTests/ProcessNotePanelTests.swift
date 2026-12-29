@@ -1,12 +1,13 @@
 import AppKit
+import Combine
 import SwiftUI
 import XCTest
 @testable import ProsperApp
 @testable import StatsCore
 
-@MainActor private func note(_ path: String, _ arguments: [String]? = nil, _ comment: String = "", _ color: ProcessHighlight? = nil, collapsed: Bool = false) -> ProcessNote {
+@MainActor private func note(_ path: String, _ arguments: [String]? = nil, _ comment: String = "", _ color: ProcessHighlight? = nil, collapsed: Bool = false, always: Bool = false) -> ProcessNote {
     var note = ProcessNote(.init(path: path, arguments: arguments))
-    (note.comment, note.highlight, note.isCollapsed) = (comment, color?.rawValue, collapsed)
+    (note.comment, note.highlight, note.isCollapsed, note.isAlwaysInBackground) = (comment, color?.rawValue, collapsed, always)
     return note
 }
 @MainActor private func put(_ store: ProcessNoteStore, _ notes: ProcessNote..., file: StaticString = #filePath, line: UInt = #line) {
@@ -324,7 +325,7 @@ final class ProcessNotePanelTests: XCTestCase {
         put(store, note("/opt/tool", secret, "exact"), note("/opt/tool", nil, "any"))
         let r = Rig(store)
         for row in r.list.visible {
-            let isExact = row.cells[4].text == "Only these"
+            let isExact = row.cells[5].text == "Only these"
             r.list.selection = [row.id]
             await r.turn()
             XCTAssertEqual(r.model.editor?.text, isExact ? "exact" : "any")
@@ -644,22 +645,108 @@ final class ProcessNotePanelWindowTests: XCTestCase {
         XCTAssertLessThan(times.sorted()[times.count / 2], 500)
     }
 
+    // MARK: Always in background (#3183). Not async, as the row above about the arguments.
+
+    private func turn(_ window: NSWindow) { for _ in 0..<5 { window.contentView?.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) } }
+    private func choose(_ row: Int, _ window: NSWindow) throws {
+        try XCTUnwrap(views(PlainListTable.self, in: window.contentView).first).selectRowIndexes([row], byExtendingSelection: false)
+        turn(window)
+    }
+    /// What an assistive client reads as the state of a tick.
+    private func tick(_ element: Any, _ name: String, _ depth: Int = 0) -> Bool? {
+        guard depth < 60, let one = element as? NSObject else { return nil }
+        func read(_ key: String) -> Any? { one.responds(to: Selector(key)) ? one.value(forKey: key) : nil }
+        if read("accessibilityRole") as? String == NSAccessibility.Role.checkBox.rawValue,
+           [read("accessibilityLabel"), read("accessibilityTitle")].contains(where: { $0 as? String == name || ($0 as? NSAttributedString)?.string == name }),
+           let value = read("accessibilityValue") as? NSNumber { return value.boolValue }
+        for child in read("accessibilityChildren") as? [Any] ?? [] { if let found = tick(child, name, depth + 1) { return found } }
+        return nil
+    }
+
+    func testTheTickOfThePanel() throws {
+        let restore = AXTreeSupport.axOn()
+        defer { restore() }
+        let store = ProcessNoteStore(file: nil), name = "Always in background"
+        put(store, note("/bin/zsh", nil, "shell"), note("/opt/a", nil, "first"))
+        let (notes, window) = try open(store), model = try XCTUnwrap(notes.model), content = try XCTUnwrap(window.contentView)
+        turn(window)
+        try choose(0, window)
+        XCTAssertEqual(tick(content, name), false)
+        model.editor?.type("typed")
+        model.backgroundEntry(true)
+        turn(window)
+        XCTAssertEqual(tick(content, name), true)
+        XCTAssertEqual(store.notes.note(.init(path: "/opt/a"))?.isAlwaysInBackground, true)
+        XCTAssertEqual(comment(store, "/opt/a"), "typed", "what is typed goes along")
+        try choose(1, window)
+        let grey = try XCTUnwrap(AXTreeSupport.poll(content) { $0.contains { $0.named(name) && !$0.enabled } }.first { $0.named(name) && !$0.enabled })
+        XCTAssertEqual(grey.help, "Always in Background is not possible: it is part of macOS")
+        model.backgroundEntry(true)
+        XCTAssertEqual(store.notes.note(.init(path: "/bin/zsh"))?.isAlwaysInBackground, false)
+        XCTAssertEqual(model.said, "Always in Background is not possible: it is part of macOS")
+    }
+
+    /// At the smallest window: both ticks and Revert beside each other, and the lines of the store and of the keeper whole.
+    func testNothingIsCutInTheSmallestWindow() throws {
+        _ = ThemeStore.shared
+        let restore = AXTreeSupport.axOn(), scale = ThemeRuntime.scale
+        defer { restore(); ThemeRuntime.scale = scale }
+        let trouble = "New programs cannot be noticed now, so Always in Background does not work: Too many open files."
+        for size in [0.85, 1, 1.5] as [CGFloat] {
+            ThemeRuntime.scale = size
+            let file = tempDir().appendingPathComponent("notes.json")
+            try Data("{".utf8).write(to: file)
+            let store = ProcessNoteStore(file: file), problem = try XCTUnwrap(store.problem)
+            put(store, note("/opt/a", nil, "first"), note("/opt/b", nil, "second"))
+            let (notes, window) = try open(store), model = try XCTUnwrap(notes.model), content = try XCTUnwrap(window.contentView)
+            model.follow(trouble: Just(trouble).eraseToAnyPublisher())
+            window.setContentSize(ProcessNoteWindow.contentMinSize(scale: size))
+            turn(window)
+            try choose(0, window)
+            model.editor?.type("typed")
+            let names = ["Collapse by default", "Always in background", "Revert"]
+            let tree = AXTreeSupport.poll(content) { tree in names.allSatisfy { name in tree.contains { $0.named(name) } } }
+            let all = window.convertToScreen(content.convert(content.bounds, to: nil))
+            let row = try names.map { name in try XCTUnwrap(tree.first { $0.named(name) && $0.frame.width > 0 }, name).frame }
+            let marks = try XCTUnwrap(views(ProcessNoteColourView.self, in: content).first)
+            var end = window.convertToScreen(marks.convert(marks.bounds, to: nil)).maxX
+            for (name, place) in zip(names, row) {
+                XCTAssertTrue(all.contains(place), "\(size) \(name): \(place) in \(all)")
+                XCTAssertGreaterThanOrEqual(place.minX, end, "\(size) \(name)")
+                end = place.maxX
+            }
+            let lines = try [problem, trouble].map { text in try XCTUnwrap(tree.first { $0.named(text) && $0.frame.height > 0 }, text).frame }
+            for (text, place) in zip([problem, trouble], lines) {
+                let needs = (text as NSString).boundingRect(with: NSSize(width: all.width - 2 * sz(8), height: 1_000), options: .usesLineFragmentOrigin,
+                                                            attributes: [.font: NSFont.systemFont(ofSize: sz(11))]).height
+                XCTAssertTrue(all.contains(place), "\(size): \(place) in \(all)")
+                XCTAssertGreaterThanOrEqual(place.height, needs - 2, "\(size): \(text)")
+            }
+            XCTAssertFalse(lines.first?.intersects(lines.last ?? .zero) ?? true, "\(size)")
+            XCTAssertLessThanOrEqual(lines.map(\.maxY).max() ?? 0, row.map(\.minY).min() ?? 0, "\(size): under the panel")
+            notes.extLive = false
+        }
+    }
+
     /// For the eye.
     func testLooks() async throws {
         guard let dir = ProcessInfo.processInfo.environment["PROSPER_RENDER_DIR"] else { throw XCTSkip("no folder") }
         _ = ThemeStore.shared
         let saved = (ThemeRuntime.palette, NSApp?.appearance)
         defer { ThemeRuntime.palette = saved.0; NSApp?.appearance = saved.1 }
-        func picture(_ name: String, isDark: Bool, row: String, isSmall: Bool = false, shows: Bool = false) async throws {
+        func picture(_ name: String, isDark: Bool, row: String, isSmall: Bool = false, shows: Bool = false, hasTrouble: Bool = false) async throws {
             NSApplication.shared.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
             ThemeRuntime.palette = try isDark ? saved.0 : ProcessThreadsPageTests.theme("daylight")
-            let store = ProcessNoteStore(file: nil)
+            let file = hasTrouble ? tempDir().appendingPathComponent("notes.json") : nil
+            try file.map { try Data("{".utf8).write(to: $0) }
+            let store = ProcessNoteStore(file: file)
             let words = ["Answers the shop. Restart it after midnight only, and ask the night shift before you do.\nIts port is 8080.", "", "Backup, may use the disk", "Belongs to the old printer", "", "Build server"]
             for (n, color) in ProcessHighlight.allCases.enumerated() {
-                put(store, note("/opt/tools/bin/api-\(color.rawValue)", n == 2 ? ["api-yellow", "--port=8080", "--name=the shop", ""] : nil, words[n], color, collapsed: n % 3 == 0))
+                put(store, note("/opt/tools/bin/api-\(color.rawValue)", n == 2 ? ["api-yellow", "--port=8080", "--name=the shop", ""] : nil, words[n], color, collapsed: n % 3 == 0, always: n % 2 == 0))
             }
             put(store, note("/Users/example/Projects/a folder with a long name/build/release/worker", nil, "No colour, only a comment"))
             let (notes, model, window, table) = try await opened(store)
+            if hasTrouble { model.follow(trouble: Just("New programs cannot be noticed now, so Always in Background does not work: Too many open files.").eraseToAnyPublisher()) }
             window.contentView?.appearance = NSApp?.appearance
             if isSmall { window.setContentSize(ProcessNoteWindow.contentMinSize(scale: ThemeRuntime.scale)) }
             await pick(table, try XCTUnwrap(model.list.visible.firstIndex { $0.cells.first?.text == row }))
@@ -675,6 +762,14 @@ final class ProcessNotePanelWindowTests: XCTestCase {
         try await picture("look-dark-panel", isDark: true, row: "api-red")
         try await picture("look-light-panel", isDark: false, row: "api-red")
         try await picture("look-dark-panel-small", isDark: true, row: "worker", isSmall: true)
+        try await picture("look-light-panel-small", isDark: false, row: "api-red", isSmall: true)
         try await picture("look-light-panel-arguments", isDark: false, row: "api-yellow", shows: true)
+        let scale = ThemeRuntime.scale
+        defer { ThemeRuntime.scale = scale }
+        for size in [1, 1.5] as [CGFloat] {
+            ThemeRuntime.scale = size
+            try await picture("look-dark-both-lines-\(size)", isDark: true, row: "api-red", isSmall: true, hasTrouble: true)
+            try await picture("look-light-both-lines-\(size)", isDark: false, row: "api-red", isSmall: true, hasTrouble: true)
+        }
     }
 }

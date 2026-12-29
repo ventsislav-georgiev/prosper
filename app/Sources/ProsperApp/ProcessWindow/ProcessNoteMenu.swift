@@ -31,6 +31,67 @@ enum ProcessHighlightMenu {
     }
 }
 
+/// #3183: the words of "Always in Background", for the two menus and the panel.
+enum ProcessAlwaysWords {
+    static let title = "Always in Background"
+    static let tip = "Each time this program starts, as long as Prosper runs. What it starts is slower too."
+    static func not(_ why: String) -> String { "\(title) is not possible: \(why)" }
+    static func done(_ isOn: Bool) -> String { "Always in the background, \(isOn ? "on" : "off")" }
+}
+
+/// #3183: Always in Background in the list of the processes.
+extension ProcessInspectorModel {
+    /// `key`: the entry that a new rule goes to; nil: no path, or the arguments are still being read.
+    struct BackgroundTarget { let row: ProcessRow, key: ProcessNote.Key? }
+
+    /// The entries whose rule holds for it. A comment on the exact one does not switch the general rule off, so that can be the other one.
+    private func holding(_ one: BackgroundTarget) -> Set<ProcessNote.Key> {
+        guard let key = one.key else { return [] }
+        return Set([key, .init(path: key.path)]).filter { notes?.notes.note($0)?.isAlwaysInBackground == true }
+    }
+
+    private func whyNotAlways(_ one: BackgroundTarget) -> String? {
+        if actions.signals.start(one.row.id.pid) != one.row.id.startedMicroseconds { return "it has ended" }
+        return backgroundRefusal(one.row) ?? (one.key == nil ? "its arguments are still being read" : nil)
+    }
+
+    /// About those that can be changed, as Background is. A rule that is there can always be taken away.
+    func alwaysItem(_ ids: [ProcessIdentity]) -> NSMenuItem {
+        let found = backgroundTargets(ids), on = found.count { !holding($0).isEmpty }
+        let free = on + found.count { holding($0).isEmpty && whyNotAlways($0) == nil }
+        let item = ProcessMenuItem(title: ProcessAlwaysWords.title) { [weak self] in self?.toggleAlways(found) }
+        item.isEnabled = free > 0
+        item.state = ProcessHighlightMenu.state(on, of: free)
+        item.toolTip = free > 0 ? ProcessAlwaysWords.tip : ProcessAlwaysWords.not(found.first.flatMap(whyNotAlways) ?? "it has ended")
+        return item
+    }
+
+    /// On for all, unless all have it. `asked`: as they were when the menu opened: one can have ended since, or run another program.
+    private func toggleAlways(_ asked: [BackgroundTarget]) {
+        guard actions.noteItems != nil else { return }          // the window is closed
+        func file(_ one: BackgroundTarget) -> ProcessNote.Key? { one.row.path.map { .init(path: $0) } }
+        let now = backgroundTargets(asked.map(\.row.id))
+        let all = asked.map { one in now.first { $0.row.id == one.row.id && file($0) == file(one) } ?? one }
+        let off = all.filter { holding($0).isEmpty }, new = off.filter { whyNotAlways($0) == nil }
+        let isOn = !new.isEmpty || off.count == all.count
+        let keys = isOn ? Set(new.compactMap(\.key)) : all.reduce(into: Set()) { $0.formUnion(holding($1)) }
+        let why = notes?.change { notes in
+            for key in keys {
+                var note = notes.note(key) ?? ProcessNote(key)
+                note.isAlwaysInBackground = isOn
+                notes.set(note)
+            }
+            return nil
+        }
+        for one in all { actions.untell(one.row.id) }
+        if let why, let first = all.first { return actions.tell(first.row.id, why) }
+        let refused = !isOn ? [] : off.compactMap { one in
+            whyNotAlways(one).map { EndNote.refused(EndTarget(id: one.row.id, name: one.row.shownName), $0) }
+        }
+        actions.say(refused, .background(true), first: keys.isEmpty ? nil : ProcessAlwaysWords.done(isOn))
+    }
+}
+
 /// #3095: the comments and highlights in the list of the processes.
 extension ProcessInspectorModel {
     /// The entry that a new colour of this row goes to.
@@ -38,7 +99,10 @@ extension ProcessInspectorModel {
         let id: ProcessIdentity, key: ProcessNote.Key, note: ProcessNote?
     }
 
-    func noteItems(_ ids: [ProcessIdentity]) -> [NSMenuItem] {
+    /// They stand under Background.
+    func noteItems(_ ids: [ProcessIdentity]) -> [NSMenuItem] { [alwaysItem(ids)] + colourItems(ids) }
+
+    private func colourItems(_ ids: [ProcessIdentity]) -> [NSMenuItem] {
         let found = noteTargets(ids)
         let highlight = NSMenuItem(title: "Highlight", action: nil, keyEquivalent: "")
         let collapse = ProcessMenuItem(title: "Collapse by Default") { [weak self] in self?.toggleCollapsed(ids) }

@@ -725,7 +725,7 @@ final class ProcessBackgroundKeeperTests: XCTestCase {
         for file in files { texts[file.lastPathComponent, default: ""] += try String(contentsOf: file, encoding: .utf8) }
         func users(_ word: String) -> Set<String> { Set(texts.filter { $0.value.contains(word) }.keys) }
         XCTAssertEqual(users("ProcessBackgroundKeeper("), ["ProcessInspectorWindow.swift"])
-        XCTAssertEqual(users("isAlwaysInBackground"), ["ProcessNotes.swift", "ProcessBackgroundKeeper.swift"])
+        XCTAssertEqual(users("isAlwaysInBackground"), ["ProcessNotes.swift", "ProcessBackgroundKeeper.swift", "ProcessNoteEditor.swift", "ProcessNoteList.swift", "ProcessNoteMenu.swift", "ProcessNotePanel.swift"])
         XCTAssertEqual(users("ruleRefusal"), ["KillProcessSupport.swift", "ProcessBackgroundKeeper.swift"])
         XCTAssertEqual(users("ProcessStartWatch("), ["ProcessBackgroundKeeper.swift"])
         let described = String(describing: ControlRegistry.standard().describe).lowercased()
@@ -733,7 +733,7 @@ final class ProcessBackgroundKeeperTests: XCTestCase {
         for word in ["always in background", "alwaysinbackground", "process-notes"] { XCTAssertFalse(described.contains(word), word) }
         XCTAssertFalse(nativeSettingsIndex.contains { String(describing: $0).lowercased().contains("always in background") })
         // No path, name or argument in a log.
-        for name in ["ProcessBackgroundKeeper.swift", "ProcessStartWatch.swift"] {
+        for name in ["ProcessBackgroundKeeper.swift", "ProcessStartWatch.swift", "ProcessNoteEditor.swift", "ProcessNoteList.swift", "ProcessNoteMenu.swift", "ProcessNotePanel.swift"] {
             let text = try XCTUnwrap(texts[name])
             for word in ["print(", "NSLog", "os_log", "Logger", "Log.", ".log("] { XCTAssertFalse(text.contains(word), "\(name): \(word)") }
         }
@@ -772,6 +772,42 @@ final class ProcessBackgroundKeeperTests: XCTestCase {
         XCTAssertTrue(r.keeper?.trouble != nil)
         r.keeper?.extLive = false
         XCTAssertTrue(r.keeper?.trouble == nil)
+    }
+
+    // MARK: from the window and from the page General (#3183)
+
+    func testRemoveAndUndoInTheWindowTakeTheProcessesAlong() throws {
+        let r = rig(tool), model = ProcessNoteList(store: r.store)
+        defer { model.stop() }
+        r.mac.run(10, tool)
+        r.launch()
+        model.remove(model.list.visible)
+        r.settle()
+        XCTAssertEqual(r.mac.sent, ["10 on", "10 off"])
+        XCTAssertTrue(model.undo())
+        r.settle()
+        XCTAssertEqual(r.mac.sent, ["10 on", "10 off", "10 on"])
+        model.toggleBackground(model.list.visible)
+        r.settle()
+        XCTAssertFalse(r.mac.isInBackground(10))
+    }
+    func testOnlyWithTheseArgumentsLeavesTheOneWithThemInTheBackground() async {
+        let r = rig(tool), editor = ProcessNoteEditor(store: r.store, path: tool, quitting: NotificationCenter()) { .given(ProcessArguments(["tool", "-a"])) }
+        defer { editor.stop() }
+        r.mac.run(10, tool, ["tool", "-a"])
+        r.mac.run(11, tool, ["tool", "-b"])
+        r.launch()
+        XCTAssertEqual(r.mac.sent, ["10 on", "11 on"], "control")
+        editor.tick(true)
+        await eventually("read") { editor.isOnly }
+        XCTAssertTrue(editor.save())
+        r.settle()
+        XCTAssertEqual(r.mac.sent, ["10 on", "11 on", "11 off"], "the one with them is not touched")
+        editor.tick(false)
+        XCTAssertTrue(editor.save())
+        r.settle()
+        XCTAssertTrue(r.mac.isInBackground(10) && r.mac.isInBackground(11))
+        XCTAssertFalse(r.mac.sent.contains("10 off"))
     }
 
     // MARK: real
