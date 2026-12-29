@@ -1,7 +1,7 @@
 # xref-example: an X-ray ref rule with a Lua card handler (#1569, spec v2.1 2.6 and 7.3). Fake data only.
 #
 # A Terminal pane that shows "ACME-12" twice underlines both; hovering one (or pinning its card) calls
-# `xref_card` on this extension's lane with ONE argument, a table {text, parts, dir, session}: the match, its
+# `xref_card` on this extension's lane with ONE argument, a table {text, parts, dir, session, host}: the match, its
 # placeholders, the pane's directory and the session name, never any other screen or transcript text. The handler
 # returns nil (no card), {error = "..."} or {title, subtitle, body, actions}; anything else, or a throw, fails the card.
 # The host caps title 120, subtitle 200, body 8 KB and keeps 4 actions, each {label, url} (http or https) or {label, copy}.

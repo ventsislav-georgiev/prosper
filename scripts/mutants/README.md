@@ -57,7 +57,8 @@ One file per ledger entry, `lists/<entry>.json`:
 Per list: builds, runs the filter unmutated (it must pass and run at least one
 test, or every mutant would read as killed). Per mutant: applies it, `swift build
 --build-tests`, `swift test --skip-build --filter <filter>` with
-`PROSPER_HEAVY_TESTS=1` (the mutant's own `filter` first; red there is KILLED and the rest does not run), then restores the file byte for byte (also on Ctrl-C or
+`PROSPER_HEAVY_TESTS=1` (the mutant's own `filter` first; red there is KILLED and the rest does not run). An own `filter` that is red or empty
+when it runs alone on the unmutated tree is not used that way. After the test it restores the file byte for byte (also on Ctrl-C or
 SIGTERM). Results: KILLED, SURVIVED, BROKEN (anchor missing or repeated, build
 error, red baseline), HANG (`--timeout`), NOT RUN (`--budget` spent: no list baseline or
 mutant starts after it). The exit code

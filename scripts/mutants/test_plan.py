@@ -320,15 +320,19 @@ class Budget(unittest.TestCase):
 class OwnFilterFirst(unittest.TestCase):
     """A row's own test runs before the whole filter, and red there ends the row."""
 
-    def result(self, own, answers):
-        """The row's result and the filters its test runs used, the baseline's left out."""
+    def result(self, own, answers, alone=(0, "Executed 1 test")):
+        """The row's result and the filters its test runs used, those of the unmutated tree left out."""
         used = []
 
-        def swift(args, *_):
+        def swift(args, app, *_):
             if args[0] == "build":
                 return 0, ""
-            used.append(args[args.index("--filter") + 1])
-            return (0, "Executed 9 tests") if len(used) == 1 else answers[used[-1]]
+            flt = args[args.index("--filter") + 1]
+            with open(os.path.join(app, "A.swift")) as fh:
+                if fh.read() == "x":
+                    return (0, "Executed 9 tests") if flt == "ATests" else alone
+            used.append(flt)
+            return answers[flt]
         with tempfile.TemporaryDirectory() as d, unittest.mock.patch.object(run, "swift", swift), contextlib.redirect_stdout(io.StringIO()):
             os.makedirs(os.path.join(d, "app"))
             with open(os.path.join(d, "app", "A.swift"), "w") as fh:
@@ -337,7 +341,7 @@ class OwnFilterFirst(unittest.TestCase):
             with open(os.path.join(d, "1.json"), "w") as fh:
                 json.dump({"entry": 1, "filter": "ATests", "mutants": [dict(m, filter=own) if own else m]}, fh)
             rows = run.run_list(os.path.join(d, "1.json"), d, d, 900, False, time.time() + 900)
-        return rows[0][3], used[1:]
+        return rows[0][3], used
 
     def test_it(self):
         red, green, none = (1, "Executed 1 test"), (0, "Executed 1 test"), (1, "Executed 0 tests")
@@ -348,6 +352,8 @@ class OwnFilterFirst(unittest.TestCase):
         self.assertEqual(self.result(own, {own: none, "ATests": green}), ("SURVIVED", [own, "ATests"]))
         self.assertEqual(self.result(own, {own: (None, "")}), ("HANG", [own]))
         self.assertEqual(self.result(None, {"ATests": red}), ("KILLED", ["ATests"]))
+        for bad in (red, none, (None, "")):  # not green alone without the fault: it proves nothing about the fault
+            self.assertEqual(self.result(own, {own: red, "ATests": green}, alone=bad), ("SURVIVED", ["ATests"]))
 
 
 class WholeFilter(unittest.TestCase):

@@ -220,7 +220,7 @@ enum ControlSessions {
     }
 
     private static func sayNotListed(_ what: String) {
-        say("\(OutsideText.shown(what, max: 80)) is not listed any more. Nothing was opened.")
+        say("\(OutsideText.shown(what, max: 80)) is not listed right now. Nothing was opened.")
     }
     /// #3280: one plain line, a notice of its own (none under XCTest: ControlChanges.present); rows record it.
     static var say: @MainActor (String) -> Void = { ControlChanges.shared.present(ControlNoticeContent(symbol: "terminal", title: $0), nil, nil) }

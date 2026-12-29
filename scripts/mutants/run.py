@@ -11,7 +11,7 @@ day's rotation slice (entry % ROTATION == D % ROTATION, default today's UTC day 
 Each list is {"entry", "filter", "mutants": [{"name", "file", "old", "new", "expect"}]}
 (see README.md). Per list the filter runs once unmutated (it must pass and run tests,
 or every mutant would read as killed); then per mutant: apply, build, test
-(its own `filter` first, the whole one unless that is red), restore.
+(its own `filter` first where that is green alone, the whole one unless that is red), restore.
 Results: KILLED (tests red), SURVIVED (tests green), BROKEN (apply failed, build error
 or red baseline), HANG (timeout). Exit 1 if a "killed" mutant SURVIVED or any is
 BROKEN, HANG or NOT RUN (--budget spent). --dry-run applies and restores the text only and runs no swift.
@@ -247,6 +247,15 @@ def run_list(path, root, logs, timeout, dry, stop_at):
         if rc != 0 or not re.search(r"Executed [1-9][0-9]* tests?", out):
             base = "baseline red or ran no test, see " + os.path.basename(log)
             print("::group::" + name + " baseline log tail\n" + tail(out) + "\n::endgroup::")
+    # A row's own filter may end it only when it is green alone on the unmutated tree: a test can need another one before it.
+    alone = set()
+    for i, own in enumerate(dict.fromkeys(str(m.get("filter") or "") for m in lst["mutants"]) if not (dry or base) else []):
+        if own and time.time() <= stop_at:
+            rc, out = swift(test[:-1] + [own], app, f"{stem}.alone{i}.log", timeout)
+            if rc == 0 and re.search(r"Executed [1-9][0-9]* tests?", out):
+                alone.add(own)
+            else:
+                print(f"{name}: {own} is red or empty when run alone, its rows take the whole filter", flush=True)
     for m in lst["mutants"]:
         row = [name, m["name"], m["expect"]]
         if base:
@@ -268,7 +277,7 @@ def run_list(path, root, logs, timeout, dry, stop_at):
                         # The row's own test first: red ends it. The whole filter only where that is green or ran nothing
                         # (2026-12-29: 3068 m4 let every start of three classes wait for its limit and hit --timeout).
                         rc, own = 0, str(m.get("filter") or "")
-                        if own:
+                        if own in alone:
                             rc, out = swift(test[:-1] + [own], app, log, timeout)
                             if rc and not re.search(r"Executed [1-9][0-9]* tests?", out):
                                 rc = 0

@@ -177,6 +177,7 @@ final class RemoteSessionThisMacTests: XCTestCase {
         }
         rows { r in
             r.rig.c.open("http://localhost:99999/")
+            XCTAssertEqual(r.rig.c.notice, "This link has no valid port. Nothing was opened.")
             r.rig.c.open("http:localhost:3000")
             XCTAssertEqual(r.rig.opened, [])
             XCTAssertEqual(r.rig.c.notice, "This link names no host. Nothing was opened.")
@@ -304,7 +305,7 @@ final class RemoteSessionThisMacTests: XCTestCase {
     func testANoticeOpensItsOwnMacsSessionOnly() {
         let namesakes = [base.session("api", .idle), base.session("studio:api", .idle), base.session("x", .idle, alias: "api on studio")]
         let far = AgentSidebar.RowID.remote(host: "studio", name: "api")
-        let other = ControlNoticeSession(name: "api", mac: .other("studio")), gone = "api on studio is not listed any more. Nothing was opened."
+        let other = ControlNoticeSession(name: "api", mac: .other("studio")), gone = "api on studio is not listed right now. Nothing was opened."
         var r = click(other, local: namesakes, far: Self.studioAPI)
         XCTAssertEqual(r.opened, far)
         XCTAssertEqual(r.said, [])
@@ -329,7 +330,7 @@ final class RemoteSessionThisMacTests: XCTestCase {
         XCTAssertEqual(click(old, local: titled, far: Self.studioAPI).opened, .remote(host: "studio", name: "api"), "a title is not the name")
         let r = click(old, local: titled, far: "[]")
         XCTAssertTrue(r.opened == nil)
-        XCTAssertEqual(r.said, ["studio:api is not listed any more. Nothing was opened."])
+        XCTAssertEqual(r.said, ["studio:api is not listed right now. Nothing was opened."])
         XCTAssertEqual(click(ControlNoticeSession(name: "Docs"), local: [base.session("x", .idle, alias: "Docs")], far: "[]").opened, .live(base.paneKey("x")))
     }
 

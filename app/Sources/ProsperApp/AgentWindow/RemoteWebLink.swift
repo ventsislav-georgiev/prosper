@@ -17,6 +17,7 @@ enum RemoteWebLink: Equatable {
         // A browser may read a host into "http:localhost:3000" where Foundation reads none.
         guard let named = WebAddress.host(of: url) else { return .refused("This link names no host. Nothing was opened.") }
         guard isLoopback(named) else { return .asItIs }
+        if let port = url.port, !(1...65535).contains(port) { return .refused("This link has no valid port. Nothing was opened.") }
         guard let host else { return .refused("This link is for the other Mac, and its name is not known. Nothing was opened.") }
         guard let there = address(url, at: host) else {
             return .refused("This link is for \(OutsideText.shown(host)), and no web address can be made with that name. Nothing was opened.")
@@ -38,7 +39,6 @@ enum RemoteWebLink: Equatable {
 
     /// `url` with `host` for its own: scheme, port, path, query and fragment stay, a name and password go.
     private static func address(_ url: URL, at host: String) -> URL? {
-        if let port = url.port, !(1...65535).contains(port) { return nil }
         guard let name = inAddress(host), var parts = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return nil }
         parts.password = nil
         parts.user = nil

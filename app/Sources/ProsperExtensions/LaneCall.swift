@@ -43,7 +43,7 @@ package final class LaneCall: @unchecked Sendable {
     private static let key = "eu.illegible.prosper.laneCall"
 
     /// #1569 (v2.1 7.3): the host's fixed shim around an xref handler, defined again before each call (so an extension
-    /// that replaced it gets it back). The handler gets the decoded table {text, parts, dir, session}; nil or an empty
+    /// that replaced it gets it back). The handler gets the decoded table {text, parts, dir, session, host}; nil or an empty
     /// table is no card; any other non-table, or a throw, fails the card; a table goes back as JSON.
     package static let shimName = "__prosper_xref"
     package static let shim = """

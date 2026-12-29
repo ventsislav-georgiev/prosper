@@ -10,8 +10,6 @@ package enum RemoteFiles {
         NSPasteboard.PasteboardType.fileURL.rawValue, "NSFilenamesPboardType", "Apple files promise pasteboard type",
         "com.apple.pasteboard.promised-file-url", "com.apple.pasteboard.promised-file-content-type",
     ] + NSFilePromiseReceiver.readableDraggedTypes)
-    /// The types of any address, a file's too.
-    static let addressTypes: [NSPasteboard.PasteboardType] = [.URL, .init("NSURLPboardType"), .init("Apple URL pasteboard type")]
 
     /// `pb` holds a file or a folder in any of its items. A web link or a text is none.
     @MainActor
@@ -21,7 +19,7 @@ package enum RemoteFiles {
         if held.contains(where: { types.contains($0.rawValue) }) { return true }
         let read = pb.readObjects(forClasses: [NSURL.self]) as? [URL] ?? []
         return read.contains(where: \.isFileURL) || items.contains { item in
-            addressTypes.contains { item.string(forType: $0)?.lowercased().hasPrefix("file:") == true }
+            item.string(forType: .URL)?.lowercased().hasPrefix("file:") == true
         }
     }
 
