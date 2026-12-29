@@ -1,0 +1,54 @@
+{
+ "entry": 3187,
+ "filter": "ProcessMemoryPointerSearchTests",
+ "mutants": [
+  {
+   "name": "a-place-with-two-values-counts-with-both",
+   "file": "app/Sources/ProcessMemoryCore/PointerSearch.swift",
+   "old": "guard map.value(at: holder.place) == holder.value else { continue }",
+   "new": "guard map.value(at: holder.place) != nil else { continue }",
+   "filter": "ProcessMemoryPointerSearchTests/testBuiltMaps",
+   "expect": "killed"
+  },
+  {
+   "name": "a-loop-is-entered-again",
+   "file": "app/Sources/ProcessMemoryCore/PointerSearch.swift",
+   "old": "guard !open.contains(where: { $0.address == holder.place }), !behind",
+   "new": "guard !behind",
+   "filter": "ProcessMemoryPointerSearchTests/testBuiltMaps",
+   "expect": "killed"
+  },
+  {
+   "name": "the-brake-holds-the-first-step-too",
+   "file": "app/Sources/ProcessMemoryCore/PointerSearch.swift",
+   "old": "let isFull = depth > 0 && settings",
+   "new": "let isFull = settings",
+   "filter": "ProcessMemoryPointerSearchTests/testBuiltMaps",
+   "expect": "killed"
+  },
+  {
+   "name": "an-offset-that-is-no-multiple-of-the-step-counts",
+   "file": "app/Sources/ProcessMemoryCore/PointerSearch.swift",
+   "old": "guard offset % Int64(settings.step) == 0 else { continue }",
+   "new": "",
+   "filter": "ProcessMemoryPointerSearchTests/testEachSettingAndMixturesGiveWhatASlowSearchGives",
+   "expect": "killed"
+  },
+  {
+   "name": "a-start-ends-a-path-before-the-known-offsets-are-used",
+   "file": "app/Sources/ProcessMemoryCore/PointerSearch.swift",
+   "old": "if let start, depth + 1 >= settings.lastOffsets.count {",
+   "new": "if let start {",
+   "filter": "ProcessMemoryPointerSearchTests/testBuiltMaps",
+   "expect": "killed"
+  },
+  {
+   "name": "a-cancel-is-seen-only-at-the-start",
+   "file": "app/Sources/ProcessMemoryCore/PointerSearch.swift",
+   "old": "nextLook = now.questions + Self.patience\n                if isCancelled() { return ended(.cancelled) }",
+   "new": "nextLook = now.questions + Self.patience",
+   "filter": "ProcessMemoryPointerSearchTests/testCancelStopAndLimitAtEachPointGiveTheFirstPathsAndTheirReason",
+   "expect": "killed"
+  }
+ ]
+}

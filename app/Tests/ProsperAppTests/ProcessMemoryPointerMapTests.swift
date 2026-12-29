@@ -265,8 +265,8 @@ final class ProcessMemoryPointerMapTests: XCTestCase {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/ProcessMemoryCore")
         let sources = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
-            .filter { $0.lastPathComponent.hasPrefix("PointerMap") }
-        XCTAssertGreaterThanOrEqual(sources.count, 4)
+            .filter { $0.lastPathComponent.hasPrefix("PointerMap") || $0.lastPathComponent.hasPrefix("PointerSearch") }
+        XCTAssertGreaterThanOrEqual(sources.count, 6)
         for source in sources {
             let text = try String(contentsOf: source, encoding: .utf8)
             for word in ["print(", "NSLog", "Logger", "os_log", "dump(", "fatalError(", "syslog", "stderr"] {
@@ -276,7 +276,9 @@ final class ProcessMemoryPointerMapTests: XCTestCase {
         let file = file()
         try PointerMapRig.write(PointerMapRig.pairs(20, seed: 9), to: file)
         let map = try PointerMap(opening: file)
-        let things: [Any] = [map, map.libraries, map.regions, map.names, map.libraries[0].segments, map.pairs(pointingInto: 0 ... .max),
+        let search = try PointerSearch(map, from: .init(address: 0x1_1010))
+        let things: [Any] = [search, search.settings, search.branch, PointerPath(start: .init(library: 1, segment: 2, offset: 3), offsets: [4]),
+                             map, map.libraries, map.regions, map.names, map.libraries[0].segments, map.pairs(pointingInto: 0 ... .max),
                              Array(map.pairs(pointingInto: 0 ... .max)), map.spot(of: 0x1_1010) as Any, try PointerMapRig.writer(file)]
         for thing in things {
             for text in ["\(thing)", String(reflecting: thing)] {
