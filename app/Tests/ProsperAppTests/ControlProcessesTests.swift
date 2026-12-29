@@ -10,7 +10,7 @@ import os
 private final class MadeUpMac: @unchecked Sendable {
     static let folder = "/Users/example/.dch", other = "/Users/example/.dch-other", user: UInt32 = 501
     struct Program {
-        var record: ProcessRecord, path: String?, memory: UInt64?, arguments: [String]?, owner: Int32?, said: [UInt8]?
+        var record: ProcessRecord, path: String?, memory: UInt64?, arguments: [String]?, owner: Int32?, said: [UInt8]?, leader: Int32
     }
     private let lock = NSLock()
     private var programs: [Program] = []
@@ -23,11 +23,11 @@ private final class MadeUpMac: @unchecked Sendable {
     var time = 100.0, busyTicks: UInt64 = 0
 
     func add(_ pid: Int32, parent: Int32 = 1, start: Int = 10, _ name: String = "tool", path: String? = nil, memory: UInt64? = 100, user: UInt32 = MadeUpMac.user,
-             state: ProcessState = .running, arguments: [String]? = ["tool"], owner: Int32? = nil, said: [UInt8]? = nil) {
+             state: ProcessState = .running, arguments: [String]? = ["tool"], owner: Int32? = nil, said: [UInt8]? = nil, leader: Int32 = 500) {
         lock.withLock {
             programs.append(Program(
                 record: ProcessRecord(id: ProcessIdentity(pid: pid, startSeconds: start, startMicroseconds: 0), parentPID: parent, userID: user, state: state, nice: 0, shortName: name),
-                path: path ?? "/opt/example/\(name)", memory: memory, arguments: arguments, owner: owner, said: said))
+                path: path ?? "/opt/example/\(name)", memory: memory, arguments: arguments, owner: owner, said: said, leader: leader))
         }
     }
     /// `owner`: who answers on its socket; by default it does.
@@ -75,7 +75,8 @@ private final class MadeUpMac: @unchecked Sendable {
                 }
             },
             plain: { $0 }),
-            label: { pid in self.program("label", pid)?.said.flatMap { bytes in bytes.withUnsafeBytes(ProcessSessionLabel.parse) } }, user: Self.user)
+            label: { pid in self.program("label", pid)?.said.flatMap { bytes in bytes.withUnsafeBytes(ProcessSessionLabel.parse) } },
+            leader: { self.program("leader", $0)?.leader ?? -1 }, user: Self.user)
     }
 
     var rows: [ProcessRow] {
@@ -234,6 +235,18 @@ final class ControlProcessesSessionTests: XCTestCase {
         XCTAssertEqual(found.says, [20: "api", 24: "api", 27: "web"], "a listed one, a browser left running, and one whose master runs")
         XCTAssertEqual(mac.calls("label"), [20, 24, 27, 28])
         XCTAssertEqual(found.list, ["10:web", "11:web"], "a label is no session")
+    }
+
+    /// `open` in a session gives an app the session's variables, but launchd starts it: it is the person's.
+    func testWhatLaunchdStartedIsNotAsked() {
+        let mac = MadeUpMac(), said = started("tool\0DCH_SESSION=api\0"), app = "/Applications/Example.app/Contents/MacOS/Example"
+        mac.add(20, path: app, said: said, leader: 1)
+        mac.add(21, path: app, said: said, leader: 700)
+        mac.add(22, said: said, leader: 1)
+        mac.add(23, said: said, leader: 23)
+        mac.add(24, said: said, leader: -1)
+        XCTAssertEqual(mac.find(known: ["api"]).says, [21: "api", 23: "api"])
+        XCTAssertEqual(mac.calls("label"), [21, 23], "the variables of the others are not read")
     }
 
     func testANameNobodyKnowsIsNotGivenOut() {

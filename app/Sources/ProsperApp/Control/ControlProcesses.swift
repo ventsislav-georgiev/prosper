@@ -31,6 +31,8 @@ struct ProcessSessions: Sendable {
     /// How a master is proven: as for the caller of a command.
     var calls = CallerSession.live
     var label: @Sendable (Int32) -> String? = ProcessSessionLabel.read
+    /// The leader of its login session (getsid): 1 for what launchd started; -1: not told.
+    var leader: @Sendable (Int32) -> Int32 = { getsid($0) }
     var user = getuid()
     /// For all masters together.
     var patience: TimeInterval = 1
@@ -69,7 +71,8 @@ struct ProcessSessions: Sendable {
 
         let names = known.union(found.masters.compactMap(\.name))
         for row in rows where row.userID == user && found.masterOf[row.id] == nil && Self.mayBeLeftOver(row) {
-            guard isStill(row, parent: 1), let says = label(row.id.pid), isStill(row, parent: 1), names.contains(says) else { continue }
+            guard isStill(row, parent: 1), leader(row.id.pid) > 1, let says = label(row.id.pid),
+                  isStill(row, parent: 1), names.contains(says) else { continue }
             found.startedBySays[row.id] = says
         }
         return found
@@ -78,8 +81,8 @@ struct ProcessSessions: Sendable {
     static func isDch(_ row: ProcessRow) -> Bool { row.name == "dch" || row.path?.split(separator: "/").last == "dch" }
 
     /// Its parent is gone, or launchd started it: both have the parent 1. One of macOS itself is launchd's; about all others the
-    /// row does not tell. An app is asked too: a browser that a session started and left running is one, and one that
-    /// launchd started has no such name to say.
+    /// row does not tell, `leader` does. An app that a session started itself and left running is asked too. One opened with
+    /// `open` has the session's variables as well, but launchd started it: it is the person's, not a leftover (sec-1).
     static func mayBeLeftOver(_ row: ProcessRow) -> Bool {
         guard row.parentPID == 1, row.state != .zombie else { return false }
         guard let path = row.path else { return true }
