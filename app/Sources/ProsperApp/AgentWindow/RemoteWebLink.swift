@@ -77,6 +77,8 @@ enum RemoteWebLink: Equatable {
             if b.dropLast().allSatisfy({ $0 == 0 }), let last = b.last { return last <= 1 }   // :: and ::1
             return b.prefix(10).allSatisfy { $0 == 0 } && b.dropFirst(10).prefix(2).allSatisfy { $0 == 0xff } && isHere(b.suffix(4))
         }
+        // WebKit reads a bare "0x" as 0; inet_aton refuses it.
+        h = h.split(separator: ".", omittingEmptySubsequences: false).map { $0 == "0x" ? "0x0" : $0 }.joined(separator: ".")
         var v4 = in_addr()
         guard inet_aton(h, &v4) != 0 else { return false }
         return isHere(withUnsafeBytes(of: &v4) { Array($0) }[...])

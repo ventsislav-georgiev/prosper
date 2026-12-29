@@ -108,10 +108,11 @@ final class RemoteSessionThisMacTests: XCTestCase {
     func testEverySpellingOfThisMacIsLoopback() {
         for h in ["localhost", "LOCALHOST", "localhost.", "app.localhost", "app.localhost.", "127.0.0.1", "127.1", "127.255.0.9",
                   "2130706433", "0x7f.1", "0x7f000001", "017700000001", "0177.0.0.1", "0", "0.0.0.0", "127.0.0.1.", "::1", "::",
+                  "0x", "0X", "0x.", "0x.0x.0x.0x", "0x7f.0x.1",
                   "0:0:0:0:0:0:0:1", "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:0.0.0.0", "%6cocalhost", "127%2e0.0.1"] {
             XCTAssertTrue(RemoteWebLink.isLoopback(h), h)
         }
-        for h in ["notlocalhost.example", "localhost.example.com", "notlocalhost", "128.0.0.1", "10.0.0.1", "0.0.0.1", "2130706432.example",
+        for h in ["notlocalhost.example", "localhost.example.com", "notlocalhost", "128.0.0.1", "10.0.0.1", "0.0.0.1", "2130706432.example", "0x.example", "a.0x", "0x0a.0x.1",
                   "::2", "fd7a::1", "::ffff:10.0.0.1", "::fffe:127.0.0.1", "studio", "127.example.com", ""] {
             XCTAssertFalse(RemoteWebLink.isLoopback(h), h)
         }
@@ -125,6 +126,8 @@ final class RemoteSessionThisMacTests: XCTestCase {
             ("http://[::1]:5173/x", "http://studio:5173/x"),
             ("http://[::ffff:127.0.0.1]:5173/x", "http://studio:5173/x"),
             ("http://0.0.0.0:8000/", "http://studio:8000/"),
+            ("http://0x:8/", "http://studio:8/"),
+            ("http://0x.0x.0x.0x:8/", "http://studio:8/"),
             ("HTTP://app.localhost.:3000/x", "HTTP://studio:3000/x"),
             ("http://user:password@localhost:3000/x", "http://studio:3000/x"),
             ("http://user@localhost/x", "http://studio/x"),
@@ -165,7 +168,7 @@ final class RemoteSessionThisMacTests: XCTestCase {
     /// Such a host opens nothing, never this Mac's port; so does one that names this Mac itself.
     func testAHostThatCannotStandInAnAddressOpensNothingAndSaysWhy() {
         for host in ["my mac", "sam@studio", "studio:8771", "studio/x", "studio?x", "studio#x", "st%75dio", "stüdio", "fe80::1%en0",
-                     "localhost", "127.0.0.1", "0", "::1", "app.localhost"] {
+                     "localhost", "127.0.0.1", "0", "0x", "::1", "app.localhost"] {
             rows(AgentSessionKey(dir: "@" + host, name: "api")) { r in
                 r.rig.c.open("http://localhost:3000/x")
                 XCTAssertEqual(r.rig.opened, [], host)
