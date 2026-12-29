@@ -290,7 +290,7 @@ enum ControlProcesses {
     static var log: @MainActor (_ rows: Int, _ milliseconds: Int) -> Void = { rows, milliseconds in
         logger.info("procs.list: \(rows, privacy: .public) rows in \(milliseconds, privacy: .public) ms")
     }
-    private static let logger = Logger(subsystem: "eu.illegible.prosper", category: "control")
+    private static let logger = EngineHost.current.log.logger(category: "control")
     private static var isRunning = false
 
     static func list(_ args: [String: ControlJSON], folders: @escaping @Sendable () -> [String]) async throws -> ControlJSON {
