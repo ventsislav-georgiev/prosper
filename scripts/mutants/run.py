@@ -10,7 +10,8 @@ day's rotation slice (entry % ROTATION == D % ROTATION, default today's UTC day 
 
 Each list is {"entry", "filter", "mutants": [{"name", "file", "old", "new", "expect"}]}
 (see README.md). Per list the filter runs once unmutated (it must pass and run tests,
-or every mutant would read as killed); then per mutant: apply, build, test, restore.
+or every mutant would read as killed); then per mutant: apply, build, test
+(its own `filter` first, the whole one unless that is red), restore.
 Results: KILLED (tests red), SURVIVED (tests green), BROKEN (apply failed, build error
 or red baseline), HANG (timeout). Exit 1 if a "killed" mutant SURVIVED or any is
 BROKEN, HANG or NOT RUN (--budget spent). --dry-run applies and restores the text only and runs no swift.
@@ -264,7 +265,15 @@ def run_list(path, root, logs, timeout, dry, stop_at):
                     if rc != 0:
                         res, note = ("HANG", "build timed out") if rc is None else ("BROKEN", "build error")
                     else:
-                        rc, _ = swift(test, app, log, timeout)
+                        # The row's own test first: red ends it. The whole filter only where that is green or ran nothing
+                        # (2026-12-29: 3068 m4 let every start of three classes wait for its limit and hit --timeout).
+                        rc, own = 0, str(m.get("filter") or "")
+                        if own:
+                            rc, out = swift(test[:-1] + [own], app, log, timeout)
+                            if rc and not re.search(r"Executed [1-9][0-9]* tests?", out):
+                                rc = 0
+                        if rc == 0:
+                            rc, _ = swift(test, app, log, timeout)
                         res = "HANG" if rc is None else "SURVIVED" if rc == 0 else "KILLED"
                         note = os.path.basename(log)
         except (OSError, ValueError, UnicodeDecodeError) as e:

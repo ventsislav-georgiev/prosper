@@ -221,6 +221,14 @@ extension AgentRowSelectedTextTests {
             _ = try XCTUnwrap(r.cgImage)
             return got
         }
+        // On a dark theme both choose the same inks, and the row would prove nothing.
+        let saved = ThemeRuntime.palette
+        defer { ThemeRuntime.palette = saved }
+        var differs: ThemePalette?
+        try onEveryTheme { _, p in
+            if differs == nil, rgba(AgentSidebarRowView.shellsInk) != rgba(.white), rgba(AgentSidebarRowView.agentsInk) != rgba(AgentSidebarRowView.purpleLight) { differs = p }
+        }
+        ThemeRuntime.palette = try XCTUnwrap(differs, "a theme whose sidebar draws other inks than the card")
         let card = try chosen(inks), side = try chosen(nil)
         XCTAssertEqual(card["shells"], "\(rgba(.white))", "card shells ink is white")
         XCTAssertEqual(card["agents"], "\(rgba(AgentSidebarRowView.purpleLight))", "card agents ink is #9D7BEA")

@@ -246,6 +246,8 @@ private final class TotalsStage {
         window.contentView = controller.scroll
         model.start()
         await eventually("first") { feed.waits.count == 1 }
+        // Again: on CI's Mac it stood at the system's style here (nightly of 29 December).
+        if let style { controller.scroll.scrollerStyle = style }
         lay()
     }
 

@@ -317,6 +317,39 @@ class Budget(unittest.TestCase):
         self.assertEqual(out.count("warning"), 40)
 
 
+class OwnFilterFirst(unittest.TestCase):
+    """A row's own test runs before the whole filter, and red there ends the row."""
+
+    def result(self, own, answers):
+        """The row's result and the filters its test runs used, the baseline's left out."""
+        used = []
+
+        def swift(args, *_):
+            if args[0] == "build":
+                return 0, ""
+            used.append(args[args.index("--filter") + 1])
+            return (0, "Executed 9 tests") if len(used) == 1 else answers[used[-1]]
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.object(run, "swift", swift), contextlib.redirect_stdout(io.StringIO()):
+            os.makedirs(os.path.join(d, "app"))
+            with open(os.path.join(d, "app", "A.swift"), "w") as fh:
+                fh.write("x")
+            m = {"name": "m", "file": "app/A.swift", "old": "x", "new": "y", "expect": "killed"}
+            with open(os.path.join(d, "1.json"), "w") as fh:
+                json.dump({"entry": 1, "filter": "ATests", "mutants": [dict(m, filter=own) if own else m]}, fh)
+            rows = run.run_list(os.path.join(d, "1.json"), d, d, 900, False, time.time() + 900)
+        return rows[0][3], used[1:]
+
+    def test_it(self):
+        red, green, none = (1, "Executed 1 test"), (0, "Executed 1 test"), (1, "Executed 0 tests")
+        own = "ATests/testY"
+        self.assertEqual(self.result(own, {own: red}), ("KILLED", [own]))
+        self.assertEqual(self.result(own, {own: green, "ATests": red}), ("KILLED", [own, "ATests"]))
+        self.assertEqual(self.result(own, {own: green, "ATests": green}), ("SURVIVED", [own, "ATests"]))
+        self.assertEqual(self.result(own, {own: none, "ATests": green}), ("SURVIVED", [own, "ATests"]))
+        self.assertEqual(self.result(own, {own: (None, "")}), ("HANG", [own]))
+        self.assertEqual(self.result(None, {"ATests": red}), ("KILLED", ["ATests"]))
+
+
 class WholeFilter(unittest.TestCase):
     def test_a_rows_own_test_runs(self):
         def whole(flt, *rows):
