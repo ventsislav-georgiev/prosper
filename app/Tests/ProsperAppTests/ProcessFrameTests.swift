@@ -99,15 +99,15 @@ final class ProcessFrameTests: XCTestCase {
 
     func testTheMenusOpenAndEachItemDoesItsWorkOnce() async throws {
         let s = try await stage()
-        XCTAssertEqual(s.strip("Menus")?.buttons.map(\.title), ["System", "View"])
+        XCTAssertEqual(s.strip("Menus")?.buttons.map(\.title), ["System", "View", "Tools"])
         s.button("System")?.performClick(nil)
         s.button("View")?.performClick(nil)
         XCTAssertEqual(s.menus.count, 2)
         let system = s.menus.first, view = s.menus.last
         XCTAssertEqual(system?.items.map(\.title), ["Save\u{2026}", "", "Settings\u{2026}", "", "Close Window"])
-        XCTAssertEqual(view?.items.map(\.title), ["System Information", "Why Is It Stuck\u{2026}", "Find Window", "Comments and Highlights\u{2026}", "", "Columns\u{2026}", "Row Colours\u{2026}", "Search Options", "",
+        XCTAssertEqual(view?.items.map(\.title), ["System Information", "", "Columns\u{2026}", "Row Colours\u{2026}", "Search Options", "",
                                                   "Hide Other Users' Processes", "Hide Apple's System Processes", "Collapse All", "Expand All", "Scroll to New Processes", "", "Refresh Now", "Refresh Interval",
-                                                  "Refresh Automatically", "", "Show Toolbar", "Toolbar Graphs", "Show Status Bar", "Status Bar Fields", "Keep on Top"])
+                                                  "Refresh Automatically", "", "Show Toolbar", "Customize Toolbar\u{2026}", "Toolbar Graphs", "Show Status Bar", "Status Bar Fields", "Keep on Top", "Opacity"])
         XCTAssertEqual(item("Refresh Interval", view)?.submenu?.items.filter { $0.state == .on }.map(\.title), ["Every 2 seconds"])
         XCTAssertEqual(view?.items.filter { $0.state == .on }.map(\.title), ["Refresh Automatically", "Show Toolbar", "Show Status Bar"])
 
@@ -388,7 +388,7 @@ final class ProcessFrameTests: XCTestCase {
 
     func testTheSettingsAreKeptAndRubbishIsTheUsual() {
         let keys = ["processInspectorToolbar", "processInspectorStatusBar", "processInspectorOnTop", "processInspectorTab", "processInspectorGraphsOff",
-                    "processInspectorHides", "processInspectorScrollsToNew", "processInspectorStatusFields"]
+                    "processInspectorHides", "processInspectorScrollsToNew", "processInspectorStatusFields", "processInspectorToolLabels", "processInspectorOpacity"]
         let before = keys.map { Preferences.defaults.object(forKey: $0) }
         defer { for (key, value) in zip(keys, before) { Preferences.defaults.set(value, forKey: key) } }
         for key in keys { Preferences.defaults.removeObject(forKey: key) }
@@ -396,7 +396,7 @@ final class ProcessFrameTests: XCTestCase {
         for key in keys { Preferences.defaults.set(["x"], forKey: key) }
         XCTAssertEqual(Preferences.processInspectorFrame, .init())
         let other = ProcessFrame.Settings(showsToolbar: false, showsStatusBar: false, isOnTop: true, tab: "Second", graphsOff: ["Disk"],
-                                          hides: [.others], scrollsToNew: true, fields: [])
+                                          hides: [.others], scrollsToNew: true, fields: [], toolLabels: .all, opacity: 40)
         Preferences.processInspectorFrame = other
         let model = ProcessInspectorWindow().makeModel()            // the app's own; never started
         XCTAssertEqual(model.frame.settings, other)

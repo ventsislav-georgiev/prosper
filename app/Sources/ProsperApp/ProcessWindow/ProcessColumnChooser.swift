@@ -11,6 +11,7 @@ struct ProcessColumnLayer: View {
         case .chooser: ProcessColumnChooser(choice: choice)
         case .naming: ProcessSetNameCard(choice: choice)
         case .colours: ProcessColourLegend(choice: choice)
+        case .toolbar: if let model = choice.model { ProcessToolbarEditorView(editor: choice.toolbar, frame: model.frame, close: { choice.close() }) }
         case nil: EmptyView()
         }
     }
@@ -108,7 +109,7 @@ struct ProcessColumnChooser: View {
                                     })
                         .processField()
                     ProcessPickList(label: "All columns", rows: ProcessPickRow.all(choice.columns, filter: choice.filter),
-                                    generation: liveTheme.generation, onToggle: { choice.tick($0) }, onCancel: { choice.close() },
+                                    generation: liveTheme.generation, onToggle: { ProcessColumn(rawValue: $0).map(choice.tick) }, onCancel: { choice.close() },
                                     onMake: { [keys] in
                                         keys.all = $0
                                         keys.add($0, at: 1)
@@ -117,8 +118,9 @@ struct ProcessColumnChooser: View {
                 VStack(alignment: .leading, spacing: sz(8)) {
                     Text("Shown, in this order").font(Neon.font(12, weight: .semibold)).foregroundStyle(Neon.textPrimary)
                         .padding(.vertical, sz(4))
-                    ProcessPickList(label: "Shown columns in their order", rows: ProcessPickRow.order(choice), picked: choice.picked,
-                                    generation: liveTheme.generation, onPick: { choice.pick($0) }, onMove: { choice.move($0, to: $1) },
+                    ProcessPickList(label: "Shown columns in their order", rows: ProcessPickRow.order(choice), picked: choice.picked?.rawValue,
+                                    generation: liveTheme.generation, onPick: { choice.pick($0.flatMap(ProcessColumn.init)) },
+                                    onMove: { if let column = ProcessColumn(rawValue: $0) { choice.move(column, to: $1) } },
                                     onStep: { choice.move(by: $0) }, onCancel: { choice.close() },
                                     onMake: { [keys] in keys.add($0, at: 2) }, onTab: { [keys] in keys.turn(from: $0, back: $1) })
                     HStack(spacing: sz(8)) {
@@ -175,11 +177,13 @@ final class ProcessChooserKeys {
 // MARK: - The two lists
 
 struct ProcessPickRow: Equatable {
-    /// nil: a heading.
-    var column: ProcessColumn?
+    /// nil: a heading. #3170: of a column its name.
+    var id: String?
     var text: String
     /// nil: no tick.
     var isShown: Bool?
+    /// It has no choice and stays the first one.
+    var isFixed = false
     var spoken: String
 
     /// By group; the filter looks at the full name, the header's title and the group. A group without a hit has no heading.
@@ -192,7 +196,7 @@ struct ProcessPickRow: Equatable {
             guard !fitting.isEmpty else { return [] }
             return [ProcessPickRow(text: group.rawValue, spoken: group.rawValue)] + fitting.map {
                 let isShown = shown.contains($0)
-                return ProcessPickRow(column: $0, text: $0.spec.name, isShown: isShown,
+                return ProcessPickRow(id: $0.rawValue, text: $0.spec.name, isShown: isShown, isFixed: $0 == .name,
                                       spoken: "\($0.spec.name), \(isShown ? "shown" : "hidden")")
             }
         }
@@ -200,19 +204,21 @@ struct ProcessPickRow: Equatable {
     }
 
     @MainActor static func order(_ choice: ProcessColumnChoice) -> [ProcessPickRow] {
-        choice.columns.map { ProcessPickRow(column: $0, text: $0.spec.name, spoken: choice.spoken($0)) }
+        choice.columns.map { ProcessPickRow(id: $0.rawValue, text: $0.spec.name, isFixed: $0 == .name, spoken: choice.spoken($0)) }
     }
 }
 
 struct ProcessPickList: NSViewRepresentable {
     let label: String
     let rows: [ProcessPickRow]
-    var picked: ProcessColumn?
+    var picked: String?
     let generation: Int
-    var onPick: ((ProcessColumn?) -> Void)?
-    var onToggle: ((ProcessColumn) -> Void)?
+    /// #3170: it takes the keys when the panel opens.
+    var focusOnAppear = false
+    var onPick: ((_ id: String?) -> Void)?
+    var onToggle: ((_ id: String) -> Void)?
     /// With it rows can be dragged; the place is the one after the move.
-    var onMove: ((ProcessColumn, _ place: Int) -> Void)?
+    var onMove: ((_ id: String, _ place: Int) -> Void)?
     var onStep: ((Int) -> Void)?
     var onCancel: () -> Void = {}
     var onMake: (NSView) -> Void = { _ in }
@@ -248,6 +254,7 @@ final class ProcessPickController: NSObject, NSTableViewDataSource, NSTableViewD
         table.usesAutomaticRowHeights = false
         table.allowsMultipleSelection = false
         table.setAccessibilityLabel(list.label)
+        table.takesKeys = list.focusOnAppear
         table.dataSource = self
         table.delegate = self
         if list.onMove != nil {
@@ -276,7 +283,7 @@ final class ProcessPickController: NSObject, NSTableViewDataSource, NSTableViewD
             table.backgroundColor = look.background
             scroll.backgroundColor = look.background
         }
-        let chosen = new.onPick == nil ? column(at: table.selectedRow, in: old) : new.picked
+        let chosen = new.onPick == nil ? id(at: table.selectedRow, in: old) : new.picked
         if restyled || old.map(\.text) != rows.map(\.text) {
             table.reloadData()
         } else {
@@ -285,14 +292,14 @@ final class ProcessPickController: NSObject, NSTableViewDataSource, NSTableViewD
                 (table.rowView(atRow: n, makeIfNecessary: false) as? ProcessRowView)?.show(row.spoken, look)
             }
         }
-        let place = chosen.flatMap { chosen in rows.firstIndex { $0.column == chosen } }
+        let place = chosen.flatMap { chosen in rows.firstIndex { $0.id == chosen } }
         guard table.selectedRow != place ?? -1 else { return }
         table.selectRowIndexes(place.map { [$0] } ?? [], byExtendingSelection: false)
         if let place { table.scrollRowToVisible(place) }
     }
 
-    private func column(at place: Int, in rows: [ProcessPickRow]) -> ProcessColumn? {
-        rows.indices.contains(place) ? rows[place].column : nil
+    private func id(at place: Int, in rows: [ProcessPickRow]) -> String? {
+        rows.indices.contains(place) ? rows[place].id : nil
     }
 
     /// Up and Down pass over the headings. false: the key is the system's.
@@ -300,12 +307,12 @@ final class ProcessPickController: NSObject, NSTableViewDataSource, NSTableViewD
         switch code {
         case 53: list.onCancel()
         case 49:
-            guard let column = column(at: table.selectedRow, in: rows) else { return false }
-            list.onToggle?(column)
+            guard let id = id(at: table.selectedRow, in: rows) else { return false }
+            list.onToggle?(id)
         case 125, 126:
             let now = table.selectedRow
-            let next = code == 125 ? rows.indices.first { $0 > now && rows[$0].column != nil }
-                : rows.indices.last { $0 < now && rows[$0].column != nil }
+            let next = code == 125 ? rows.indices.first { $0 > now && rows[$0].id != nil }
+                : rows.indices.last { $0 < now && rows[$0].id != nil }
             guard let next else { return true }
             table.selectRowIndexes([next], byExtendingSelection: false)
             table.scrollRowToVisible(next)
@@ -332,37 +339,47 @@ final class ProcessPickController: NSObject, NSTableViewDataSource, NSTableViewD
         return view
     }
 
-    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { column(at: row, in: rows) != nil }
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { id(at: row, in: rows) != nil }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        if !isShowing { list.onPick?(column(at: table.selectedRow, in: rows)) }
+        if !isShowing { list.onPick?(id(at: table.selectedRow, in: rows)) }
     }
 
     // MARK: dragging
 
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
-        guard list.onMove != nil, let column = column(at: row, in: rows), column != .name else { return nil }
+        guard list.onMove != nil, let id = id(at: row, in: rows), !rows[row].isFixed else { return nil }
         let item = NSPasteboardItem()
-        item.setString(column.rawValue, forType: Self.dragged)
+        item.setString(id, forType: Self.dragged)
         return item
     }
 
-    /// Between two rows, below the name.
+    /// Between two rows, below one that stays the first.
     func tableView(_ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int,
                    proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
-        info.draggingSource as? NSTableView === table && operation == .above && row > 0 ? .move : []
+        info.draggingSource as? NSTableView === table && operation == .above && row > (rows.first?.isFixed == true ? 0 : -1) ? .move : []
     }
 
     func tableView(_ tableView: NSTableView, acceptDrop info: any NSDraggingInfo, row: Int,
                    dropOperation: NSTableView.DropOperation) -> Bool {
-        guard let column = info.draggingPasteboard.string(forType: Self.dragged).flatMap(ProcessColumn.init(rawValue:)),
-              let from = rows.firstIndex(where: { $0.column == column }) else { return false }
-        list.onMove?(column, row > from ? row - 1 : row)
+        guard let id = info.draggingPasteboard.string(forType: Self.dragged),
+              let from = rows.firstIndex(where: { $0.id == id }) else { return false }
+        list.onMove?(id, row > from ? row - 1 : row)
         return true
     }
 }
 
 final class ProcessPickTable: NSTableView {
+    var takesKeys = false
+    /// After the shade has taken the keys.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard takesKeys, window != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            if let self { window?.makeFirstResponder(self) }
+        }
+    }
+
     var onKey: ((_ code: UInt16) -> Bool)?
     var onTab: ((_ back: Bool) -> Bool)?
     /// Command-Up and Command-Down from anywhere in the panel.
@@ -391,11 +408,11 @@ final class ProcessPickTable: NSTableView {
 final class ProcessPickCell: NSView {
     let tick = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     let label = NSTextField(labelWithString: "")
-    private let onToggle: (ProcessColumn) -> Void
+    private let onToggle: (String) -> Void
     private var row: ProcessPickRow?
     private var gap: CGFloat = 0
 
-    init(onToggle: @escaping (ProcessColumn) -> Void) {
+    init(onToggle: @escaping (String) -> Void) {
         self.onToggle = onToggle
         super.init(frame: .zero)
         tick.target = self
@@ -415,10 +432,10 @@ final class ProcessPickCell: NSView {
         tick.isHidden = new.isShown == nil
         label.isHidden = new.isShown != nil
         tick.state = new.isShown == true ? .on : .off
-        tick.isEnabled = new.column != .name
+        tick.isEnabled = !new.isFixed
         tick.attributedTitle = NSAttributedString(string: new.text, attributes: [.font: look.font, .foregroundColor: look.text])
         label.stringValue = new.text
-        label.font = new.column == nil ? .systemFont(ofSize: look.font.pointSize, weight: .semibold) : look.font
+        label.font = new.id == nil ? .systemFont(ofSize: look.font.pointSize, weight: .semibold) : look.font
         label.textColor = look.text
         toolTip = new.text
         needsLayout = true
@@ -435,6 +452,6 @@ final class ProcessPickCell: NSView {
     /// The tick is the model's: refused, it stands as it was.
     @objc private func press() {
         tick.state = row?.isShown == true ? .on : .off
-        if let column = row?.column { onToggle(column) }
+        if let id = row?.id { onToggle(id) }
     }
 }

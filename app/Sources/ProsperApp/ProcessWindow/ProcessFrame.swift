@@ -26,6 +26,17 @@ final class ProcessFrame: ObservableObject {
         /// #3124: the rules of the View menu for the list, and what the status bar shows.
         var hides: Set<ProcessHideRule> = [], scrollsToNew = false
         var fields = ProcessStatusField.usual
+        /// #3170: the buttons of the toolbar by name, with separators, and which of them have a text.
+        var tools = ProcessToolList.usual, toolLabels = ProcessToolLabels.selected
+        /// #3170: of the whole window, in percent.
+        var opacity = Settings.opaque
+
+        static let opaque = 100, opacities = [100, 90, 80, 70, 60, 50, 40, 30, 20, 10]
+        /// To the nearest one of the menu. What is not from 10 to 100 is opaque.
+        static func opacity(stored: Any?) -> Int {
+            guard let stored = stored as? Int, (10...opaque).contains(stored) else { return opaque }
+            return (stored + 5) / 10 * 10
+        }
     }
     /// Where Tab stops: the toolbar, or the menu row while the toolbar is hidden; the search field; the table.
     enum Stop: CaseIterable { case bar, search, table }
@@ -44,6 +55,10 @@ final class ProcessFrame: ObservableObject {
     var openSystem: (String?) -> Void = { _ in }
     /// #3169: Comments and Highlights. The window sets it.
     var openNotes: () -> Void = {}
+    /// #3170: opens it, and says why it could not, or nil. `goLive` sets it.
+    var openActivityMonitor: (@escaping @MainActor @Sendable (String?) -> Void) -> Void = { _ in }
+    /// #3170
+    let toolState = ProcessToolState()
     /// #3133: the history for the toolbar's graphs, asked for when one of them is on screen. The window sets it.
     var system: () -> SystemReading? = { nil }
     /// #3133: the history has a new sample; the toolbar sets it.
@@ -64,8 +79,12 @@ final class ProcessFrame: ObservableObject {
     /// The window sets both. `setOnTop` hears the kept value at once.
     var close: () -> Void = {}
     var setOnTop: ((Bool) -> Void)? { didSet { setOnTop?(settings.isOnTop) } }
+    /// #3170: likewise, for the main window alone.
+    var setOpacity: ((Int) -> Void)? { didSet { setOpacity?(settings.opacity) } }
     /// Give the keys to the row of menus, or to the toolbar; the rows set them.
     var focusMenus: (() -> Void)?, focusTools: (() -> Void)?
+    /// #3170: the toolbar has nothing for the arrows to stand on: it may be empty, or all of it grey.
+    var toolsAreIdle: () -> Bool = { false }
 
     /// The app's window: the kept settings, the Settings pane, menus on screen.
     func goLive() {
@@ -76,6 +95,7 @@ final class ProcessFrame: ObservableObject {
         }
         popUp = { menu, view in menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY : 0), in: view) }
         systemHasTab = { NSApp?.isFullKeyboardAccessEnabled ?? false }
+        openActivityMonitor = { ProcessActivityMonitor.open($0) }
         services.goLive()
         finder.seams = .live()
         isPressed = { NSEvent.pressedMouseButtons != 0 }
@@ -90,6 +110,7 @@ final class ProcessFrame: ObservableObject {
         popUp = { _, _ in }
         close = {}
         (setOnTop, focusMenus, focusTools) = (nil, nil, nil)
+        (setOpacity, openActivityMonitor, toolsAreIdle) = (nil, { _ in }, { false })
         (system, onSample, graphsShown) = ({ nil }, nil, [])
         hover.clear()
         numbers.take(ProcessTotals())
@@ -101,11 +122,12 @@ final class ProcessFrame: ObservableObject {
         var new = settings
         edit(&new)
         guard new != settings else { return }
-        let wasOnTop = settings.isOnTop, old = tab.name
+        let wasOnTop = settings.isOnTop, wasOpaque = settings.opacity, old = tab.name
         settings = new
         keep(new)
         if tab.name != old { services.look() }
         if new.isOnTop != wasOnTop { setOnTop?(new.isOnTop) }
+        if new.opacity != wasOpaque { setOpacity?(new.opacity) }
     }
 
     /// Control-Tab and Shift-Control-Tab, round and round.
@@ -123,7 +145,7 @@ extension ProcessInspectorModel {
         switch (stop, back) {
         case (.bar, false), (.table, true): focusField?()
         case (.search, false), (.bar, true): focusTable?(false)
-        case (.table, false), (.search, true): if frame.settings.showsToolbar { frame.focusTools?() } else { frame.focusMenus?() }
+        case (.table, false), (.search, true): if frame.settings.showsToolbar, !frame.toolsAreIdle() { frame.focusTools?() } else { frame.focusMenus?() }
         }
         return true
     }

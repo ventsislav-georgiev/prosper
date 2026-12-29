@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// #3094: System and View. While the toolbar is hidden the search field stands at the right end of this row.
+/// #3094: System, View and Tools. While the toolbar is hidden the search field stands at the right end of this row.
 struct ProcessMenuRow: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     let model: ProcessInspectorModel
@@ -28,12 +28,24 @@ struct ProcessToolbar: View {
     @ObservedObject var model: ProcessInspectorModel
     @ObservedObject var actions: ProcessActions
     @ObservedObject var frame: ProcessFrame
+    /// #3170: for Save, Collapse All and Expand All: on this tab and on the tab Services.
+    @ObservedObject private var state: ProcessToolState
+    @ObservedObject private var services: PlainList
+
+    init(model: ProcessInspectorModel, actions: ProcessActions, frame: ProcessFrame) {
+        self.model = model
+        self.actions = actions
+        self.frame = frame
+        state = frame.toolState
+        services = frame.services.list
+    }
 
     var body: some View {
         let graphs = Self.graphs(frame.settings)
-        ProcessBarLayout(graphs: graphs.count) {
+        ProcessBarLayout(graphs: graphs.count, isNamed: !frame.isOnServices && !model.search.modes.isEmpty,
+                         isEmpty: ProcessToolList.shown(frame.settings.tools).isEmpty) {
             ProcessStrip(kind: .tools, items: Self.items(model), graphs: graphs, generation: liveTheme.generation, model: model) { [weak model] id, _ in
-                let all = ProcessCommand.tools.map(\.command) + ProcessToolGraph.names.map { .systemInfo($0) }
+                let all = ProcessTool.allCases.map(\.command) + ProcessToolGraph.names.map { .systemInfo($0) }
                 if let model, let command = all.first(where: { Self.id($0) == id }) { command.run(in: model) }
             }
             if frame.isOnServices { ServiceSearchStatus(list: frame.services.list) } else { ProcessSearchStatus(model: model) }
@@ -53,10 +65,12 @@ struct ProcessToolbar: View {
     }
 
     static func items(_ model: ProcessInspectorModel) -> [ProcessStripItem] {
-        ProcessCommand.tools.map { tool in
+        let frame = model.frame.settings
+        return ProcessToolList.shown(frame.tools).map { tool, line in
             let look = tool.command.look(in: model)
-            return ProcessStripItem(id: id(tool.command), title: look.title, tip: look.tip, symbol: look.symbol, showsText: tool.showsText,
-                                    isEnabled: look.isEnabled, isOn: look.isOn, isDragged: tool.command == .findWindow, line: tool.line)
+            return ProcessStripItem(id: id(tool.command), title: look.title, tip: look.tip, symbol: look.symbol,
+                                    showsText: frame.toolLabels == .all || frame.toolLabels == .selected && tool.isNamed,
+                                    isEnabled: look.isEnabled, isOn: look.isOn, isDragged: tool == .findWindow, line: line)
         }
     }
 }
@@ -82,20 +96,31 @@ struct ProcessTabRow: View {
 struct ProcessBarLayout: Layout {
     /// #3133: how many graphs the strip would show at its right end.
     var graphs = 0
+    /// #3170: a mode of the search is on, and its name stands in the field.
+    var isNamed = false
+    /// #3170: a toolbar without a button has the room beside the field all the same: a right click there opens its menu.
+    var isEmpty = false
     static var field: CGFloat { sz(295) }
     static var leastField: CGFloat { sz(150) }
     private static var gap: CGFloat { sz(6) }
+    /// "1234 of 1234 shown", with the gaps beside it.
+    static var count: CGFloat { sz(130) + 2 * gap }
     private var gap: CGFloat { Self.gap }
 
     /// #3133: a graph stands there only where all buttons do and the field keeps `ProcessToolGraph.field`. Beyond that the
     /// field grows first, and the strip has the rest.
     /// #3151: by the room without a count beside the field: that one comes and changes while the person types, and takes its
     /// width from the field, not from a graph.
-    static func widths(room: CGFloat, strip: CGFloat, status: CGFloat, graphs: Int = 0) -> (strip: CGFloat, field: CGFloat) {
-        let seen = ProcessToolGraph.fitting(graphs, room: room - strip - min(status, gap) - ProcessToolGraph.field - 0.5)   // `fitting` forgives 0.5
+    /// #3170: while a mode is on a graph gives way to its name in the field, beside a count of usual length: whether there
+    /// is a count or not, so that this too moves when the person chooses a mode and never while they type.
+    static func widths(room: CGFloat, strip: CGFloat, status: CGFloat, graphs: Int = 0, isNamed: Bool = false) -> (strip: CGFloat, field: CGFloat) {
+        var seen = ProcessToolGraph.fitting(graphs, room: room - strip - min(status, gap) - ProcessToolGraph.field - 0.5)   // `fitting` forgives 0.5
+        if isNamed { seen = min(seen, ProcessToolGraph.fitting(graphs, room: room - strip - count - ProcessSearchField.named - 0.5)) }
         if seen > 0 {
             let field = min(Self.field, max(leastField, room - strip - status - CGFloat(seen) * (ProcessToolGraph.least + ProcessToolGraph.gap)))
-            return (room - field - status, field)
+            // The strip shows what fits in it: the room that would bring the next graph back is the field's.
+            let over = isNamed && seen < graphs ? room - strip - status - CGFloat(seen + 1) * (ProcessToolGraph.least + ProcessToolGraph.gap) + 1 : 0
+            return (room - max(field, over) - status, max(field, over))
         }
         let field = min(Self.field, max(leastField, room - strip - status))
         return (max(min(strip, room - field - status), 0), field)
@@ -119,8 +144,9 @@ struct ProcessBarLayout: Layout {
             return strip.place(at: bounds.origin, proposal: .init(width: bounds.width, height: bounds.height))
         }
         let status = status(subviews)
-        let widths = Self.widths(room: bounds.width, strip: strip.sizeThatFits(.unspecified).width, status: status, graphs: graphs)
-        strip.place(at: bounds.origin, proposal: .init(width: widths.strip, height: bounds.height))
+        let widths = Self.widths(room: bounds.width, strip: strip.sizeThatFits(.unspecified).width, status: status, graphs: graphs, isNamed: isNamed)
+        let whole = isEmpty ? max(bounds.width - widths.field - status, 0) : widths.strip
+        strip.place(at: bounds.origin, proposal: .init(width: whole, height: bounds.height))
         subviews[1].place(at: CGPoint(x: bounds.maxX - widths.field - gap, y: bounds.midY), anchor: .trailing, proposal: .unspecified)
         field.place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: .init(width: widths.field, height: bounds.height))
     }

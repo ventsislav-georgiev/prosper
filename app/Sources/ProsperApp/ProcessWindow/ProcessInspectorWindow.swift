@@ -177,6 +177,7 @@ final class ProcessInspectorWindow {
             self?.notes.follow(onTop: $0)
             win?.keep(onTop: $0)   // last: whatever macOS does with the order at a new level, this window is in use
         }
+        model.frame.setOpacity = { [weak win] in win?.alphaValue = CGFloat($0) / 100 }
         model.frame.openSystem = { [weak self] in self?.system.open($0) }
         model.frame.openNotes = { [weak self] in self?.notes.open() }
         win.onSystem = { [weak model] in if let model { ProcessCommand.systemInfo(nil).run(in: model) } }

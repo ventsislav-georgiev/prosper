@@ -9,7 +9,7 @@ struct ProcessSearchField: View {
     static let placeholder = "Search name, path, user or pid:"
     static let menuID = "process.search"
     /// From this width on the names of the modes stand in the field and there is still room to type.
-    static var named: CGFloat { sz(230) }        // #3151: 280 left the names out as soon as a count stood beside the field
+    nonisolated static var named: CGFloat { sz(230) }        // #3151: 280 left the names out as soon as a count stood beside the field
 
     /// Room for the names of the modes. Without it the menu's filled symbol says that one is on.
     @State private var isWide = true

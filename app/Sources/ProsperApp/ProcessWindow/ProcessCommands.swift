@@ -1,7 +1,7 @@
 import AppKit
 
 /// #3094: everything the Process Inspector's menus and buttons do. Each one says how it looks now, and does its work, in
-/// one place; `ProcessMenu` and `tools` say where it stands.
+/// one place; `ProcessMenu` and `ProcessToolList` say where it stands.
 enum ProcessCommand: Hashable {
     case settings, close
     /// #3167: the list of the open tab.
@@ -20,6 +20,8 @@ enum ProcessCommand: Hashable {
     case services(ServiceOption)
     /// #3150: from a window on the screen to its program.
     case findWindow
+    /// #3170: the panel for the toolbar; this many percent; the Mac's own program.
+    case customize, opacity(Int), activityMonitor
 
     /// #3148: these are about the programs, columns, colours, rules and search of the tab Processes.
     private var isOfProcesses: Bool {
@@ -60,18 +62,18 @@ enum ProcessCommand: Hashable {
         case .settings: return Look(title: "Settings\u{2026}", tip: "Open the settings of the Process Inspector")
         case .save:
             let isEmpty = model.frame.isOnServices ? model.frame.services.list.visible.isEmpty : model.rows.isEmpty
-            return Look(title: "Save\u{2026}", tip: isEmpty ? ProcessListSaver.none : "Write the list of this tab to a file, as it is shown (\u{2318}S)", isEnabled: !isEmpty, key: "s")
+            return Look(title: "Save\u{2026}", tip: isEmpty ? ProcessListSaver.none : "Write the list of this tab to a file, as it is shown (\u{2318}S)", symbol: "square.and.arrow.down", isEnabled: !isEmpty, key: "s")
         case .options: return Look(title: "Options", tip: "Open the settings of the Process Inspector", symbol: "gearshape")
         case .close: return Look(title: "Close Window", tip: "Close this window", key: "w")
         case .systemInfo:
             return Look(title: "System Information", tip: "Graphs of the processor, the memory and the disks (\u{2318}I)", symbol: "chart.xyaxis.line", key: "i")
         case .stuck:
             let isOne = selection.count == 1 && actions.stuck != nil
-            return Look(title: ProcessStuckWindows.menuTitle, tip: isOne ? "Look at the selected program for a second and say what it waits for" : "Why Is It Stuck: select one program first", isEnabled: isOne)
-        case .notes: return Look(title: ProcessNoteWindow.title + "\u{2026}", tip: "Every program that you gave a comment or a highlight, also those that do not run")
+            return Look(title: ProcessStuckWindows.menuTitle, tip: isOne ? "Look at the selected program for a second and say what it waits for" : "Why Is It Stuck: select one program first", symbol: "hourglass", isEnabled: isOne)
+        case .notes: return Look(title: ProcessNoteWindow.title + "\u{2026}", tip: "Every program that you gave a comment or a highlight, also those that do not run", symbol: "text.bubble")
         case .findWindow: return Look(title: "Find Window", tip: ProcessWindowFinder.tip, symbol: "scope")
-        case .columns: return Look(title: "Columns\u{2026}", tip: "Choose the columns and their order")
-        case .colours: return Look(title: "Row Colours\u{2026}", tip: "What the colours of the rows mean, and which are on")
+        case .columns: return Look(title: "Columns\u{2026}", tip: "Choose the columns and their order", symbol: "rectangle.split.3x1")
+        case .colours: return Look(title: "Row Colours\u{2026}", tip: "What the colours of the rows mean, and which are on", symbol: "paintpalette")
         case .refresh:
             return Look(title: "Refresh", tip: "Read the list now (\u{2318}R)", symbol: "arrow.clockwise", key: "r")
         case .every(let interval):
@@ -94,12 +96,19 @@ enum ProcessCommand: Hashable {
         case .collapse, .expand:
             let title = self == .collapse ? "Collapse All" : "Expand All", isTree = model.tree.sort == nil
             let tip = self == .collapse ? "Close every branch of the tree" : "Open every branch of the tree"
-            return Look(title: title, tip: isTree ? tip : "\(title): the list is sorted by a column. Click its title until the arrow is gone", isEnabled: isTree)
+            return Look(title: title, tip: isTree ? tip : "\(title): the list is sorted by a column. Click its title until the arrow is gone",
+                        symbol: self == .collapse ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", isEnabled: isTree)
         case .scrollToNew:
             return Look(title: "Scroll to New Processes", tip: "Show the row of a program that has just started, while you do nothing in the list", isOn: frame.scrollsToNew)
         case .field(let field): return Look(title: field.title, tip: field.tip, isOn: frame.fields.contains(field))
         case .statusBar: return Look(title: "Show Status Bar", tip: "The Mac's own numbers at the bottom", isOn: frame.showsStatusBar)
-        case .onTop: return Look(title: "Keep on Top", tip: "Keep this window above the windows of other apps", isOn: frame.isOnTop)
+        case .onTop: return Look(title: "Keep on Top", tip: "Keep this window above the windows of other apps", symbol: "pin", isOn: frame.isOnTop)
+        case .customize:
+            return Look(title: "Customize Toolbar\u{2026}", tip: frame.showsToolbar ? "Choose the buttons, their order and their texts" : "The toolbar is hidden. Switch on Show Toolbar first",
+                        isEnabled: frame.showsToolbar)
+        case .opacity(let percent):
+            return Look(title: percent == ProcessFrame.Settings.opaque ? "Opaque" : "\(percent)%", tip: "How much of what is behind this window shows through it", isOn: frame.opacity == percent)
+        case .activityMonitor: return Look(title: "Open Activity Monitor", tip: "The program of macOS that shows what runs")
         case .end: return ending("End", "ask the selected programs to quit (\u{2318}\u{232B})", "xmark.circle")
         case .forceEnd: return ending("Force End", "end the selected programs at once (\u{2325}\u{2318}\u{232B})", "exclamationmark.octagon")
         case .details:
@@ -146,18 +155,18 @@ enum ProcessCommand: Hashable {
             model.fieldsChanged()
         case .statusBar: frame.change { $0.showsStatusBar.toggle() }
         case .onTop: frame.change { $0.isOnTop.toggle() }
+        case .customize: model.choice.openToolbar()
+        case .opacity(let percent): frame.change { $0.opacity = percent }
+        case .activityMonitor:
+            frame.services.actions.forget(ProcessActivityMonitor.noteID)
+            frame.openActivityMonitor { [weak model] in
+                if let why = $0 { model?.frame.services.actions.tell(ProcessActivityMonitor.noteID, "Activity Monitor was not opened: \(why)") }
+            }
         case .end: actions.ask(force: false, actions.selected)
         case .forceEnd: actions.ask(force: true, actions.selected)
         case .details: actions.toggleCard()
         }
     }
-
-    /// The toolbar, left to right. `line`: a separator stands before it.
-    static let tools: [(command: ProcessCommand, showsText: Bool, line: Bool)] = [
-        (.refresh, true, false), (.options, true, false), (.systemInfo(nil), true, false), (.findWindow, false, false),
-        (.end, false, true), (.forceEnd, false, false), (.details, false, false),
-        (.pause, false, true),
-    ]
 }
 
 /// The row of menus, as data.
@@ -174,8 +183,9 @@ struct ProcessMenu {
         name == "View" && model.frame.isOnServices ? ServiceOption.allCases.map { .command(.services($0)) } + [.line] + entries : entries
     }
 
-    /// #3133: also the right-click menu of the toolbar.
+    /// #3133: also in the right-click menu of the toolbar.
     static let graphs = ProcessToolGraph.names.map { Entry.command(.graph($0)) }
+    static let ofToolbar = graphs + [.line, .command(.customize)]
 
     /// #3124: of the list; and the right-click menu of the status bar.
     static let list = ProcessHideRule.allCases.map { Entry.command(.hide($0)) } + [.command(.collapse), .command(.expand), .command(.scrollToNew)]
@@ -184,12 +194,15 @@ struct ProcessMenu {
     static let all = [
         ProcessMenu(name: "System", entries: [.command(.save), .line, .command(.settings), .line, .command(.close)]),
         ProcessMenu(name: "View", entries: [
-            .command(.systemInfo(nil)), .command(.stuck), .command(.findWindow), .command(.notes), .line,
+            .command(.systemInfo(nil)), .line,
             .command(.columns), .command(.colours), .below("Search Options", RowSearch.Mode.allCases.map { .command(.mode($0)) }), .line,
         ] + list + [.line,
             .command(.refresh), .below("Refresh Interval", ProcessInterval.allCases.map { .command(.every($0)) }), .command(.automatic), .line,
-            .command(.toolbar), .below("Toolbar Graphs", graphs), .command(.statusBar), .below("Status Bar Fields", fields), .command(.onTop),
+            .command(.toolbar), .command(.customize), .below("Toolbar Graphs", graphs), .command(.statusBar), .below("Status Bar Fields", fields), .command(.onTop),
+            .below("Opacity", ProcessFrame.Settings.opacities.map { .command(.opacity($0)) }),
         ]),
+        // #3170
+        ProcessMenu(name: "Tools", entries: [.command(.stuck), .command(.findWindow), .command(.notes), .line, .command(.activityMonitor)]),
     ]
 
     /// Made anew each time it opens, so it shows what is true then.

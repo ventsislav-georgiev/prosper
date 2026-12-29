@@ -157,6 +157,68 @@ final class ProcessToolGraphsTests: XCTestCase {
         }
     }
 
+    /// #3170: at the usual width, in the window: the names of the modes stay in the field beside a long count, for one graph.
+    func testTheNamesOfTheModesStayBesideALongCount() async throws {
+        _ = ThemeStore.shared
+        let r = Rig((1...1_234).map { fakeProcess($0, name: "program \($0)") }, width: 980)
+        addTeardownBlock { @MainActor in r.main.extLive = false }
+        await r.show()
+        let model = try XCTUnwrap(r.model), page = try XCTUnwrap(r.window?.contentView)
+        func field() throws -> NSRect {
+            let field = try XCTUnwrap(r.views(NSTextField.self, in: page).first { $0.isEditable })
+            return field.convert(field.bounds, to: nil)
+        }
+        /// Right of the text there are the names, the cross and the menu; without the names less than 60 points.
+        func hasNames() throws -> Bool { page.bounds.maxX - (try field().maxX) > 90 }
+        func say(_ what: String) throws { print("3170 \(what): graphs \(r.names.count), text field \(try field().width), right of it \(page.bounds.maxX - (try field().maxX)), strip \(r.strip?.fullWidth ?? 0) of \(r.strip?.bounds.width ?? 0)") }
+        try say("no mode")
+        let before = (r.strip?.bounds.width, try field())
+        model.type("program")
+        await eventually("counted") { model.status.count == "1234 of 1234 shown" }
+        await r.settle()
+        try say("no mode, a count")
+        XCTAssertEqual(r.names, ProcessToolGraph.names, "no mode is on: as it was")
+        model.type("")
+        await r.settle()
+        XCTAssertEqual(before.0, r.strip?.bounds.width)
+        XCTAssertEqual(before.1, try field())
+        model.toggle(.exclude)
+        model.toggle(.regex)
+        await r.settle()
+        try say("Regex, Exclude")
+        let graphs = ["CPU", "Memory"]
+        XCTAssertEqual(r.names, graphs, "the last one gives way when the mode is chosen")
+        XCTAssertTrue(try hasNames())
+        for text in ["z", "zz", "zz9", "[", "program 1", ""] {
+            model.type(text)
+            await eventually(text) { model.status.isOn == !text.isEmpty && (text != "zz9" || model.status.count == "1234 of 1234 shown") }
+            await r.settle()
+            XCTAssertEqual(r.names, graphs, "typing moves no graph: \(text)")
+            XCTAssertTrue(try hasNames(), text)
+            if text == "zz9" {
+                try say("Regex, Exclude, a count")
+                if let dir = ProcessInfo.processInfo.environment["PROSPER_RENDER_DIR"] {
+                    for _ in 0..<60 { r.mac.tick() }
+                    await r.settle()
+                    try ProcessToolbarTests.picture(page, height: 200, to: URL(fileURLWithPath: dir).appendingPathComponent("look-dark-search-980.png"))
+                }
+            }
+        }
+        for room in stride(from: sz(700), through: sz(1_400), by: 10) {
+            func seen(_ status: CGFloat) -> Int {
+                let widths = ProcessBarLayout.widths(room: room, strip: sz(430), status: status, graphs: 3, isNamed: true)
+                return ProcessToolGraph.fitting(3, room: widths.strip - sz(430))
+            }
+            XCTAssertEqual(seen(sz(6)), seen(ProcessBarLayout.count), "\(room)")
+        }
+        model.toggle(.exclude)
+        model.toggle(.regex)
+        await r.settle()
+        XCTAssertEqual(r.names, ProcessToolGraph.names, "and comes back")
+        XCTAssertEqual(before.0, r.strip?.bounds.width)
+        XCTAssertEqual(before.1, try field())
+    }
+
     func testWholeGraphsOnlyAtEachWidth() async throws {
         let r = await rig()
         let strip = try XCTUnwrap(r.strip), field = try XCTUnwrap(r.views(NSTextField.self, in: r.window?.contentView).first { $0.isEditable })
@@ -262,7 +324,7 @@ final class ProcessToolGraphsTests: XCTestCase {
             r.menus = []
             r.views(ProcessStripView.self, in: r.window?.contentView).flatMap(\.buttons).first { $0.title == "View" }?.performClick(nil)
             let right = strip.menu(for: try mouse(.rightMouseDown, strip, x: 5))
-            return [below(r.menus.first), right?.items ?? []].map { $0.map { "\($0.title) \($0.state == .on)" } }
+            return [below(r.menus.first), Array(right?.items.prefix { !$0.isSeparatorItem } ?? [])].map { $0.map { "\($0.title) \($0.state == .on)" } }
         }
         for name in ProcessToolGraph.names {
             let others = ProcessToolGraph.names.filter { $0 != name }, stays = try r.graph(try XCTUnwrap(others.first))

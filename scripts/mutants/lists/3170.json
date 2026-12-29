@@ -1,0 +1,70 @@
+{
+ "entry": 3170,
+ "filter": "ProcessToolbarTests",
+ "mutants": [
+  {
+   "name": "a-separator-at-the-beginning-is-drawn",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessToolbarChoice.swift",
+   "old": "if name == line { isAfterLine = !shown.isEmpty; continue }",
+   "new": "if name == line { isAfterLine = true; continue }",
+   "filter": "ProcessToolbarTests/testSeparatorsAndUnknownNames",
+   "expect": "killed"
+  },
+  {
+   "name": "an-emptied-toolbar-comes-back-full",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessToolbarChoice.swift",
+   "old": "hasButton(names) ? names : [emptied] + names",
+   "new": "names",
+   "filter": "ProcessToolbarTests/testWhatIsKeptComesBackAndADamagedValueIsTheUsualList",
+   "expect": "killed"
+  },
+  {
+   "name": "a-moved-button-lands-one-too-early",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessToolbarChoice.swift",
+   "old": "$0.tools.insert(name, at: places[to])",
+   "new": "$0.tools.insert(name, at: max(places[to] - 1, 0))",
+   "filter": "ProcessToolbarTests/testANameOfAnotherVersionStaysInItsPlace",
+   "expect": "killed"
+  },
+  {
+   "name": "the-names-of-the-modes-leave-the-field",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFrameViews.swift",
+   "old": "if isNamed { seen = min(",
+   "new": "if isNamed, seen > 3 { seen = min(",
+   "filter": "ProcessToolGraphsTests/testTheNamesOfTheModesStayBesideALongCount",
+   "expect": "killed"
+  },
+  {
+   "name": "the-opacity-waits-for-the-next-window",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFrame.swift",
+   "old": "        if new.opacity != wasOpaque { setOpacity?(new.opacity) }\n",
+   "new": "        _ = wasOpaque\n",
+   "filter": "ProcessToolbarTests/testTheOpacityIsTheMainWindowsAloneAndIsKept",
+   "expect": "killed"
+  },
+  {
+   "name": "an-empty-toolbar-has-no-room-for-a-right-click",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessStrip.swift",
+   "old": "if !graphs.isEmpty || items.isEmpty, let width",
+   "new": "if !graphs.isEmpty, let width",
+   "filter": "ProcessToolbarTests/testAnEmptyToolbarStillHasItsMenuAndIsNoStop",
+   "expect": "killed"
+  },
+  {
+   "name": "tab-stops-at-an-empty-toolbar",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFrame.swift",
+   "old": "if frame.settings.showsToolbar, !frame.toolsAreIdle() {",
+   "new": "if frame.settings.showsToolbar {",
+   "filter": "ProcessToolbarTests/testAnEmptyToolbarStillHasItsMenuAndIsNoStop",
+   "expect": "killed"
+  },
+  {
+   "name": "nobody-says-that-activity-monitor-did-not-open",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessCommands.swift",
+   "old": "if let why = $0 { model?.frame",
+   "new": "if let why = $0, why.isEmpty { model?.frame",
+   "filter": "ProcessToolbarTests/testActivityMonitorGoesThroughTheFrameAndAFailureIsTold",
+   "expect": "killed"
+  }
+ ]
+}

@@ -37,14 +37,14 @@ struct ProcessStrip: NSViewRepresentable {
         view.onDrag = { [weak model] in if let model { model.frame.finder.begin(in: model, isHeld: true, ends: $0) } }
         if kind == .tools {
             view.system = { [weak model] in model?.frame.system() }
-            view.menuOf = { [weak model] in model.map { ProcessMenu.menu(ProcessMenu.graphs, in: $0) } }
+            view.menuOf = { [weak model] in model.map { ProcessMenu.menu(ProcessMenu.ofToolbar, in: $0) } }
             view.hover = model.frame.hover
             view.onGraphs = { [weak model] in model?.graphsChanged($0) }
             model.frame.onSample = { [weak view] in view?.renewGraphs() }
         }
         view.onTab = { [weak model] back in
             guard let model else { return false }
-            guard kind == .menus, !back, model.frame.settings.showsToolbar, !model.frame.systemHasTab() else {
+            guard kind == .menus, !back, model.frame.settings.showsToolbar, !model.frame.systemHasTab(), !model.frame.toolsAreIdle() else {
                 return model.tab(from: .bar, back: back)
             }
             model.frame.focusTools?()
@@ -61,7 +61,9 @@ struct ProcessStrip: NSViewRepresentable {
         let take: () -> Void = { [weak view] in view.map { _ = $0.window?.makeFirstResponder($0) } }
         switch kind {
         case .menus: model.frame.focusMenus = take
-        case .tools: model.frame.focusTools = take
+        case .tools:
+            model.frame.focusTools = take
+            model.frame.toolsAreIdle = { [weak view] in view?.isIdle ?? true }
         case .tabs: break
         }
         return view
@@ -76,7 +78,7 @@ struct ProcessStrip: NSViewRepresentable {
     /// All of it where there is room; else what there is, and the rest goes under >>.
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: ProcessStripView, context: Context) -> CGSize? {
         nsView.show(items, generation, graphs: graphs)
-        if !graphs.isEmpty, let width = proposal.width, width.isFinite { return CGSize(width: width, height: nsView.look.height(kind)) }
+        if !graphs.isEmpty || items.isEmpty, let width = proposal.width, width.isFinite { return CGSize(width: width, height: nsView.look.height(kind)) }
         return CGSize(width: min(proposal.width ?? nsView.fullWidth, nsView.fullWidth), height: nsView.look.height(kind))
     }
 }
@@ -306,6 +308,11 @@ final class ProcessStripView: NSView {
     // MARK: keys
 
     private var stops: [any ProcessStripStop] { all.filter { !$0.isHidden && $0.item.isEnabled } }
+    /// #3170
+    var isIdle: Bool {
+        layoutSubtreeIfNeeded()
+        return stops.isEmpty
+    }
     private var all: [any ProcessStripStop] { buttons as [any ProcessStripStop] + [more] + (graphs as [any ProcessStripStop]) }
     override var acceptsFirstResponder: Bool { !isQuiet && !isAsking() && kind != .tabs }
     override var canBecomeKeyView: Bool { acceptsFirstResponder && super.canBecomeKeyView }

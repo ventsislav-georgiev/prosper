@@ -128,7 +128,7 @@ final class ProcessColumnSetTests: XCTestCase {
 }
 
 /// A drag of a row, over a pasteboard of its own.
-@MainActor private final class RowDrag: NSObject, @preconcurrency NSDraggingInfo {
+@MainActor final class RowDrag: NSObject, @preconcurrency NSDraggingInfo {
     let draggingPasteboard: NSPasteboard, draggingSource: Any?
     init(_ board: NSPasteboard, from source: Any?) { (draggingPasteboard, draggingSource) = (board, source) }
     var draggingLocation: NSPoint { .zero }
@@ -146,6 +146,10 @@ final class ProcessColumnSetTests: XCTestCase {
                                 using block: @escaping (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
     var springLoadingHighlight: NSSpringLoadingHighlight { .none }
     func resetSpringLoading() {}
+}
+
+private extension ProcessPickRow {
+    var column: ProcessColumn? { id.flatMap(ProcessColumn.init) }
 }
 
 /// #3090: the panels in the window's whole view, which is never ordered in.

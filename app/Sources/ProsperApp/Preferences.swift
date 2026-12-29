@@ -251,6 +251,9 @@ enum Preferences {
         static let processInspectorHides = "processInspectorHides"
         static let processInspectorScrollsToNew = "processInspectorScrollsToNew"
         static let processInspectorStatusFields = "processInspectorStatusFields"
+        static let processInspectorTools = "processInspectorTools"
+        static let processInspectorToolLabels = "processInspectorToolLabels"
+        static let processInspectorOpacity = "processInspectorOpacity"
         static let processInspectorColoursOff = "processInspectorColoursOff"
         static let processInspectorSaveKind = "processInspectorSaveKind"
         static let processInspectorSystemPage = "processInspectorSystemPage"
@@ -1988,7 +1991,10 @@ enum Preferences {
                                   graphsOff: ProcessToolGraph.off(stored: defaults.object(forKey: Keys.processInspectorGraphsOff)),
                                   hides: ProcessHideRule.on(stored: defaults.object(forKey: Keys.processInspectorHides)),
                                   scrollsToNew: defaults.object(forKey: Keys.processInspectorScrollsToNew) as? Bool ?? false,
-                                  fields: ProcessStatusField.on(stored: defaults.object(forKey: Keys.processInspectorStatusFields)))
+                                  fields: ProcessStatusField.on(stored: defaults.object(forKey: Keys.processInspectorStatusFields)),
+                                  tools: ProcessToolList.names(stored: defaults.object(forKey: Keys.processInspectorTools)),
+                                  toolLabels: (defaults.object(forKey: Keys.processInspectorToolLabels) as? String).flatMap(ProcessToolLabels.init) ?? .selected,
+                                  opacity: ProcessFrame.Settings.opacity(stored: defaults.object(forKey: Keys.processInspectorOpacity)))
         }
         set {
             defaults.set(newValue.showsToolbar, forKey: Keys.processInspectorToolbar)
@@ -1999,6 +2005,13 @@ enum Preferences {
             defaults.set(newValue.hides.map(\.rawValue).sorted(), forKey: Keys.processInspectorHides)
             defaults.set(newValue.scrollsToNew, forKey: Keys.processInspectorScrollsToNew)
             defaults.set(newValue.fields.map(\.rawValue).sorted(), forKey: Keys.processInspectorStatusFields)
+            if let tools = ProcessToolList.kept(newValue.tools) {
+                defaults.set(tools, forKey: Keys.processInspectorTools)
+            } else {
+                defaults.removeObject(forKey: Keys.processInspectorTools)
+            }
+            defaults.set(newValue.toolLabels.rawValue, forKey: Keys.processInspectorToolLabels)
+            defaults.set(newValue.opacity, forKey: Keys.processInspectorOpacity)
         }
     }
 

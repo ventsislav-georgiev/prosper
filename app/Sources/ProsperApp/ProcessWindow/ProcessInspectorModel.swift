@@ -122,8 +122,10 @@ final class ProcessInspectorModel: ObservableObject {
     @Published private(set) var search = RowSearch()
     @Published private(set) var status = RowSearchStatus()
     @Published private(set) var refresh: ProcessRefreshState
-    private(set) var rows: [FlatRow] = []
-    private(set) var tree = FlatTree()
+    private(set) var rows: [FlatRow] = [] { didSet { tellTools() } }
+    private(set) var tree = FlatTree() { didSet { tellTools() } }
+    /// #3170: for Save, Collapse All and Expand All in the toolbar.
+    private func tellTools() { frame.toolState.take(.init(hasRows: !rows.isEmpty, isTree: tree.sort == nil)) }
     /// #3117: of the reading that gave the rows.
     private(set) var totals = ProcessTotals()
     /// #3087: the shown columns, left to right in the person's order (#3090); the name is always the first.

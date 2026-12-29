@@ -139,6 +139,8 @@ tag from the now-released section and put it on the new top draft.
 - Paste or drop an image into a session that runs on another Mac: it goes onto that Mac's clipboard and into the
   session, as in a local one. Escape stops a large one on its way. Needs dch 1.304.0 on
   this Mac, which comes with this version.
+- Process Inspector: choose the toolbar's buttons, their order and their labels with View, Customize Toolbar. The View
+  menu also has the window's opacity, and a new Tools menu can open Activity Monitor. (#3170)
 
 ## v2.213.0
 

@@ -9,12 +9,14 @@ struct ProcessPanelButton: View {
     let title: String
     var isOn = true
     var hint = ""
+    /// #3170: one of several, of which one is on. nil: a button that does something.
+    var isMarked: Bool?
     let cancel: () -> Void
     let action: () -> Void
 
     var body: some View {
         // Over the button and not around it: the look, the mouse and the dimming stay those of ProcessButton.
-        ProcessButton(title: title, isOn: isOn, action: action).accessibilityHidden(true)
+        ProcessButton(title: (isMarked.map { $0 ? "\u{25CF} " : "\u{25CB} " } ?? "") + title, isOn: isOn, action: action).accessibilityHidden(true)
             .overlay { Host(button: self, generation: ThemeStore.shared.generation).allowsHitTesting(false) }
             .help(hint)
     }
@@ -37,7 +39,8 @@ final class ProcessPanelButtonView: NSView {
     func show(_ new: ProcessPanelButton) {
         button = new
         setAccessibilityElement(true)
-        setAccessibilityRole(.button)
+        setAccessibilityRole(new.isMarked == nil ? .button : .radioButton)
+        setAccessibilityValue(new.isMarked.map { NSNumber(value: $0) })
         setAccessibilityLabel(new.title)
         setAccessibilityEnabled(new.isOn)
         setAccessibilityHelp(new.hint.isEmpty ? nil : new.hint)
