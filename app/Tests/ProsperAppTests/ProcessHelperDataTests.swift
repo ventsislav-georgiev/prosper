@@ -129,7 +129,7 @@ final class ProcessHelperDataTests: XCTestCase {
             XCTAssertEqual(result, .protectedProgram, why)
             XCTAssertTrue(texts == nil && asked == 0, why)
         }
-        refused("unreadable") { $0.signature = .unreadable }
+        refused("a password program whose signature cannot be read") { $0.bundleID = "com.bitwarden.desktop"; $0.signature = .unreadable }
         refused("a password program") { $0.bundleID = "com.bitwarden.desktop" }
         refused("Apple's") { $0.isPlatform = true; $0.identifier = "com.apple.Passwords" }
         refused("an authenticator") { $0.team = "LQA3CS5MM7" }
@@ -141,7 +141,7 @@ final class ProcessHelperDataTests: XCTestCase {
             refused("whatever its session") { $0.bundleID = "com.bitwarden.desktop"; $0.session = session }
         }
         for (why, change) in [("another user's", { _ in }), ("macOS' own", { $0.isPlatform = true; $0.identifier = "com.apple.syslogd" }),
-                              ("unsigned", { $0.signature = .unsigned })] as [(String, (inout ProgramFacts) -> Void)] {
+                              ("unsigned", { $0.signature = .unsigned }), ("updated while it runs", { $0.signature = .unreadable })] as [(String, (inout ProgramFacts) -> Void)] {
             asked = 0
             let (result, texts) = answer(change)
             XCTAssertEqual(result, .done, why)

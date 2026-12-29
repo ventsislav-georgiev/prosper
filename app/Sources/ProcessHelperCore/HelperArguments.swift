@@ -2,7 +2,8 @@ import Darwin
 import Foundation
 import ProtectedPrograms
 
-/// #3199: the arguments of one program, without its environment. They can hold passwords: nothing here keeps or logs them.
+/// #3199: the arguments of one program, never more than `ps` shows of it (see `frame`). They can hold passwords: nothing here
+/// keeps or logs them.
 package enum HelperArguments {
     /// `facts`: of this very start of the program, so read by the audit token with the ref's pid version. `block` hands over
     /// what the kernel gave for a pid; it is not asked for a protected program.
@@ -12,10 +13,9 @@ package enum HelperArguments {
         return ref.read(ours: ours, look) { block(ref.pid) { frame(of: $0) } }
     }
 
-    /// Not for the lists of password, authenticator, wallet, security and management programs, nor for a program whose
-    /// signature cannot be read: it could be on them.
+    /// Not for the lists of password, authenticator, wallet, security and management programs. A signature that cannot be read
+    /// is no reason alone (sec-1): it is that of every program updated while it runs, and `ps` shows its arguments anyway.
     static func mayShow(_ facts: ProgramFacts) -> Bool {
-        guard facts.signature != .unreadable else { return false }
         var facts = facts
         facts.session = .none   // a session is judged before the lists and would hide them
         guard case .never(.listed(let group)) = ProgramVerdict.of(facts) else { return true }
@@ -30,7 +30,7 @@ package enum HelperArguments {
     /// behind them is looked at. A first argument may be empty, so the zeros are not simply skipped, or one variable would be
     /// taken for the last argument.
     /// shortcut: a program that wrote one long title over its arguments leaves fewer than `count`, and variables follow in
-    /// their place, as in `ps`; the kernel does not say where the arguments end.
+    /// their place, as in `ps`, which counts the same way (sec-1, tried); the kernel does not say where the arguments end.
     /// nil: this is not such a block.
     static func frame(of block: UnsafeRawBufferPointer, _ limits: HelperLimits = HelperCall.Name.processArguments.limits) -> Data? {
         let head = 4
