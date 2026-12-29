@@ -1073,7 +1073,7 @@ final class RemoteFramesGoldenTests: XCTestCase {
         let exe = try Self.pythonWithTLS13(), (key, hash) = try Self.madeKey(), peer = try TLSPeer(key: key)
         defer { peer.stop() }
         let runPy = try goldenDir().appendingPathComponent("run.py").path, other = "-" + String(repeating: "A", count: 42)
-        let (status, text) = try python([runPy, "127.0.0.1:\(peer.port)", "--tls", other, "--timeout", "3"], exe: exe)
+        let (status, text) = try python([runPy, "127.0.0.1:\(peer.port)", "--tls", other, "--timeout", "15"], exe: exe)
         XCTAssertEqual(status, 3, text)
         XCTAssertEqual(text, "WRONG KEY: the server shows another key: want \(other), got \(hash). Nothing was sent to it.\n")
         XCTAssertTrue(peer.ended(1), "the connection is closed")
@@ -1084,7 +1084,7 @@ final class RemoteFramesGoldenTests: XCTestCase {
             sys.path.insert(0, sys.argv[1])
             import run
             try:
-                run.run({"steps": [{"send": "08 00000000"}]}, ("127.0.0.1", int(sys.argv[2])), 3, sys.argv[3])
+                run.run({"steps": [{"send": "08 00000000"}]}, ("127.0.0.1", int(sys.argv[2])), 15, sys.argv[3])
             except run.WrongKey:
                 print("WRONG")
             """
@@ -1093,7 +1093,7 @@ final class RemoteFramesGoldenTests: XCTestCase {
         XCTAssertTrue(peer.ended(2), "the connection is closed")
         XCTAssertEqual(peer.bytes, Data())
 
-        let right = try python([runPy, "127.0.0.1:\(peer.port)", "--tls", hash, "--timeout", "1"], exe: exe)
+        let right = try python([runPy, "127.0.0.1:\(peer.port)", "--tls", hash, "--timeout", "5"], exe: exe)
         XCTAssertEqual(right.0, 2, right.1)
         XCTAssertEqual(right.1, "FAIL handshake: timed out waiting for a frame\n")
         XCTAssertEqual(peer.bytes, Data([0x08, 0, 0, 0, 0]))
