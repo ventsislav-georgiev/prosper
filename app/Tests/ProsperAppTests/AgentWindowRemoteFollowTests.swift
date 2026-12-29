@@ -65,7 +65,7 @@ final class AgentWindowRemoteFollowTests: XCTestCase {
             let (m, _, rig) = model(version, lister: lister)
             defer { m.close() }
             XCTAssertEqual(rig.follows.count, 1, "one child on show, client \(version)")
-            XCTAssertEqual(rig.follows.last?.args, ["--ls-json", "--remote", "--follow"])
+            XCTAssertEqual(rig.follows.last?.args, ["--ls-json", "--remote", "--follow"] + (version == [2, 0] ? ["--with-hosts"] : []))
             m.refresh()
             m.pollRemote()
             XCTAssertEqual(m.remoteFollowStarts, 1, "a refresh never starts a second child")
@@ -111,7 +111,7 @@ final class AgentWindowRemoteFollowTests: XCTestCase {
         XCTAssertEqual(lines.append(Data()), [])
     }
 
-    /// #3189: a line whose only news is `activity` builds and publishes nothing (as before, when it was not read); a title does.
+    /// #3189: a line whose only news is `activity` builds nothing (#3190: the ages are read again); a title does.
     @MainActor
     func testALineWithOnlyNewTimesChangesNothingAndTheHarnessTitleShows() throws {
         let (m, _, rig) = model([1, 62, 0])
@@ -124,7 +124,7 @@ final class AgentWindowRemoteFollowTests: XCTestCase {
         XCTAssertEqual(m.sections.last?.rows.map(\.title), ["Fix it"])
         let builds = m.sectionBuilds, refreshes = m.refreshes
         f.send(line(1_767_000_060, "Fix it"))
-        XCTAssertTrue(m.sectionBuilds == builds && m.refreshes == refreshes, "only a new time")
+        XCTAssertTrue(m.sectionBuilds == builds && m.refreshes == refreshes + 1, "only a new time")
         f.send(line(1_767_000_060, "Ship it"))
         XCTAssertEqual(m.sections.last?.rows.map(\.title), ["Ship it"])
     }

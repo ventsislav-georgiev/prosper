@@ -3,7 +3,7 @@
   "filter": "AgentRemoteListTests",
   "mutants": [
     {"name": "m1_activity_counts_as_a_new_list", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteList.swift",
-     "old": "var r = r; r.activity = nil; return r }", "new": "return r }",
+     "old": "var r = r; r.activity = nil; r.meta?.checked = nil; return r }", "new": "var r = r; r.meta?.checked = nil; return r }",
      "expect": "killed", "filter": "AgentRemoteListTests/testOnlyNewTimesAreNotANewList", "note": "each minute's line would build the sidebar"},
     {"name": "m2_any_group_name_is_taken", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteList.swift",
      "old": "guard DchGroupName.validName(s), text(s, maxBytes: .max) != nil else", "new": "guard text(s, maxBytes: .max) != nil else",

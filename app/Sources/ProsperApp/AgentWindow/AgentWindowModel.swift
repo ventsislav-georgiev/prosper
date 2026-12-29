@@ -74,7 +74,10 @@ enum AgentSidebar {
         /// #3189: its host's word on its group; a host that says nothing is not one that says "none".
         enum InGroup: Equatable, Sendable { case notSaid, ungrouped, named(String) }
         /// #3189: a local row's steps: the alias, else the harness title, else the name.
-        var title: String { alias.isEmpty ? harness ?? name : alias }
+        /// #3190: an alias with nothing to see is none.
+        var title: String {
+            OutsideText.shown(alias).trimmingCharacters(in: .whitespaces).isEmpty ? harness ?? name : alias
+        }
         /// #3190 (P2): this row once its host stopped answering: the state goes, the rest is what it said last.
         var asStale: Remote { var r = self; (r.stale, r.state) = (true, nil); return r }
         /// #3172: it waits for the person: blocked only (a done one stays in Other machines).
@@ -1997,8 +2000,12 @@ final class AgentWindowModel: ObservableObject {
     private(set) var remoteGap: TimeInterval = remoteEvery
     /// #836: the last good `--ls-json --remote` rows; a call that failed or timed out keeps them.
     private(set) var remoteSessions: [AgentSidebar.Remote] = []
-    /// #3189: the hosts and the groups they said last, for #3191 (P3); #3190 (P2) fills it: empty until then.
+    /// #3189: the hosts and the groups they said last, for #3191 (P3).
     private(set) var remoteHosts: [AgentRemoteList.Host] = []
+    /// #3190: what stays of a host between two lists; `takeRemote` and `endHold` alone change it, the rows and the hosts.
+    private var remoteFlow = AgentRemoteFlow()
+    /// #3190: counts the changes of `remoteSessions` other than of its times: what a refresh compares.
+    private var remoteContent = 0
     private var remoteInFlight = false
     private var remoteAt: TimeInterval?
     /// Counts remote list calls started (tests).
@@ -2018,16 +2025,24 @@ final class AgentWindowModel: ObservableObject {
     /// #1555: the client dch whose follow stream replaces the per-refresh list (README "Following the list"; dch 1.62.0).
     static let remoteFollowDch = [1, 62, 0]
     static let remoteFollowArgs = ["--ls-json", "--remote", "--follow"]
+    /// #3190: the client dch that also tells the hosts and their groups when asked to.
+    static let remoteHostsDch = [1, 305, 0]
+    static let remoteHostsArg = "--with-hosts"
+    /// #3190: how long the rows of a host stay that the first list has nothing of yet: dch gives a host 2 s, waits 2 s and
+    /// tries for 2 s more, so its second answer can come at about 6 s.
+    static let remoteHoldFor: TimeInterval = 7
     /// #1555: the client's version (AgentTerminal's probe, the binary runIsland runs); nil under XCTest: the per-refresh call.
     var remoteFollowVersion: @Sendable () -> [Int]? = {
         NSClassFromString("XCTestCase") == nil ? DchCommand.probedVersion(DchCommand.dchPath) : nil
     }
     /// #1555: starts the follow child (nil: it did not start, retried after the backoff); none under XCTest.
     var remoteFollowStart: (_ args: [String], _ env: [String: String],
-                            _ onData: @escaping @MainActor @Sendable (Data) -> Void,
-                            _ onExit: @escaping @MainActor @Sendable (Int32) -> Void) -> AgentRemoteFollowHandle? = {
+                            _ onData: @escaping @Sendable (Data) -> Void,
+                            _ onExit: @escaping @Sendable (Int32) -> Void) -> AgentRemoteFollowHandle? = {
+        // #3190: it delivers on the reader's queue, off main.
         NSClassFromString("XCTestCase") == nil
-            ? AgentRemoteFollowChild.start(path: DchCommand.dchPath, args: $0, env: $1, onData: $2, onExit: $3) : nil
+            ? AgentRemoteFollowChild.start(path: DchCommand.dchPath, args: $0, env: $1, queue: AgentRemoteFollowReader.queue,
+                                           onData: $2, onExit: $3) : nil
     }
     /// #1555: the follow child's restart delay, AgentTerminal's own `after` form.
     var remoteAfter: (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, work in
@@ -2038,7 +2053,12 @@ final class AgentWindowModel: ObservableObject {
     private var followProbing = false
     private var follower: AgentRemoteFollowHandle?
     private var followWaiting = false
-    private var followLines = AgentRemoteFollowLines()
+    /// #3190: this showing's client version; the one that refused `--with-hosts`, not asked for it again; whether the child
+    /// now running was asked for it; whether that child has given no list yet.
+    private var followVersion: [Int]?
+    private var hostsRefusedBy: [Int]?
+    private var followAsksHosts = false
+    private var followFirst = false
     /// Bumped by each start and by a stop, so a late line, exit, probe or restart of an earlier child is dropped.
     private var followGen = 0
     private var followRestarts = 0
@@ -2108,7 +2128,7 @@ final class AgentWindowModel: ObservableObject {
     private struct SidebarInputs: Equatable {
         let blocks: Bool   // #2790: the switch: a flip rebuilds
         let history: [DchHistoryRecord], sort: AgentIslandSort, groups: [SessionGroup], details: AgentIslandRowDetails
-        let actions: [AgentSessionKey: String], remote: [AgentSidebar.Remote]
+        let actions: [AgentSessionKey: String], remote: Int   // #3190: `remoteContent`, which new times leave as it is
         let remoteHosts: [AgentRemoteList.Host], remoteHistory: [AgentSidebar.RemoteRecord]   // #3189
         let hideEmptyGroups: Bool   // #2106: a Settings flip rebuilds
         let historyQuery: String   // #2422: a filter's edit rebuilds
@@ -2748,14 +2768,14 @@ final class AgentWindowModel: ObservableObject {
     /// host's records stay, "stale", for dch's two minutes, then go with the next good answer.
     /// #1634: `listed` (a list call ran on its spacing): a change starts the spacing over, none doubles it up to
     /// remoteIdleMax, except while a remote Start waits for its row (the person is waiting for it).
+    /// #3190: once a follow child lists, a call begun before it is the older answer and says less: its rows are not taken.
     func remoteListed(_ data: Data?, history: Data? = nil, listed: Bool = false) {
         remoteInFlight = false
         guard !closed else { return }
-        var changed = false
-        // #3189: only new times change nothing drawn (#3190 renews the ages).
-        if let data, let rows = AgentRemoteList.parse(data)?.rows, !AgentRemoteList.sameButTimes(rows, remoteSessions) {
-            remoteSessions = rows
-            changed = true
+        var changed = false, times = false
+        if remoteFollows != true, let data, let list = AgentRemoteList.parse(data) {
+            let change = takeRemote(list)
+            (changed, times) = (change == .content, change == .times)   // #3190: new times do not start the spacing over
         }
         if let history, let recs = AgentSidebar.parseRemoteHistory(history), recs != remoteHistory {
             remoteHistory = recs
@@ -2766,7 +2786,7 @@ final class AgentWindowModel: ObservableObject {
         if changed || awaited { remoteGap = Self.remoteEvery } else if listed {
             remoteGap = min(remoteGap * 2, Self.remoteIdleMax)
         }
-        guard changed, let s = store else { return }
+        guard changed || times, let s = store else { return }
         refresh(sessions: s.sessions, history: s.history, sort: s.sort, groups: s.sessionGroups, details: s.details,
                 actions: s.actions)
     }
@@ -2787,6 +2807,7 @@ final class AgentWindowModel: ObservableObject {
     private func followProbed(_ v: [Int]?, gen: Int) {
         guard gen == followGen else { return }
         followProbing = false
+        followVersion = v
         remoteFollows = v.map { DchCommand.isAtLeast($0, Self.remoteFollowDch) } ?? false
         if remoteFollows == true { startFollow() }
     }
@@ -2796,37 +2817,68 @@ final class AgentWindowModel: ObservableObject {
         guard remoteFollows == true, follower == nil, !followWaiting, visible, !closed, store != nil else { return }
         followGen += 1
         let gen = followGen
-        followLines = AgentRemoteFollowLines()
+        followAsksHosts = followVersion.map { DchCommand.isAtLeast($0, Self.remoteHostsDch) && $0 != hostsRefusedBy } ?? false
+        followFirst = true
         followStartedAt = remoteClock()
         remoteFollowStarts += 1
-        follower = remoteFollowStart(Self.remoteFollowArgs, AgentIsland.listEnv(dir: DchCommand.defaultSocketDir),
-                                     { [weak self] in self?.followRead($0, gen: gen) },
-                                     { [weak self] in self?.followExited($0, gen: gen) })
+        let reader = AgentRemoteFollowReader(offMain: remoteOffMain, onList: { [weak self] in self?.followTook($0, gen: gen) },
+                                             onExit: { [weak self] in self?.followExited($0, gen: gen) })
+        follower = remoteFollowStart(Self.remoteFollowArgs + (followAsksHosts ? [Self.remoteHostsArg] : []),
+                                     AgentIsland.listEnv(dir: DchCommand.defaultSocketDir),
+                                     { reader.read($0) }, { reader.exited($0) })
         if follower == nil { followExited(-1, gen: gen) }   // it did not start: retried like an exit
     }
 
     /// Each complete line is the whole remote list, replaced as one call's answer is; a bad line keeps the last good rows.
-    private func followRead(_ chunk: Data, gen: Int) {
+    /// #3190: read off main; `gen` drops the list of an earlier child, and one that comes after a hide or a close.
+    private func followTook(_ list: AgentRemoteList, gen: Int) {
         guard gen == followGen, !closed else { return }
-        var changed = false
-        for line in followLines.append(chunk) {
-            if let rows = AgentRemoteList.parse(line)?.rows, !AgentRemoteList.sameButTimes(rows, remoteSessions) {   // #3189
-                remoteSessions = rows
-                changed = true
-            }
+        let first = followFirst
+        followFirst = false
+        let change = takeRemote(list, first: first)
+        if first, !remoteFlow.held.isEmpty {
+            remoteAfter(Self.remoteHoldFor) { [weak self] in self?.endHold(gen: gen) }
         }
-        guard changed, let s = store else { return }
+        if change != .none { relist() }
+    }
+
+    /// #3190: a list becomes the rows and hosts shown; what that asks of the window.
+    private func takeRemote(_ list: AgentRemoteList, first: Bool = false) -> AgentRemoteList.Change {
+        let shown = AgentRemoteList(rows: remoteSessions, hosts: remoteHosts)
+        let next = remoteFlow.take(list, first: first, shown: shown), change = next.change(from: shown)
+        guard change != .none else { return change }
+        (remoteSessions, remoteHosts) = (next.rows, next.hosts ?? [])
+        if change == .content { remoteContent += 1 }
+        return change
+    }
+
+    /// #3190: a host that has not answered by now: its rows go. The wait is of one child: after a hide, a close or a new
+    /// child it does nothing.
+    private func endHold(gen: Int) {
+        guard gen == followGen, !closed, !remoteFlow.held.isEmpty else { return }
+        remoteSessions = remoteFlow.release(remoteSessions)
+        remoteContent += 1
+        relist()
+    }
+
+    private func relist() {
+        guard let s = store else { return }
         refresh(sessions: s.sessions, history: s.history, sort: s.sort, groups: s.sessionGroups, details: s.details,
                 actions: s.actions)
     }
 
     /// The child ended on its own: restarted after AgentTerminal's backoff (a child that lived `reconnectSettled`
     /// starts it over; past its last step every restart waits that last step). Exit 2 is dch's bad usage: this
-    /// client cannot follow, so the per-refresh call takes over for this showing.
+    /// client cannot follow, so the per-refresh call takes over for this showing. #3190: a child asked for the hosts too is
+    /// first started once more without them, at once, and this version is not asked for them again.
     private func followExited(_ status: Int32, gen: Int) {
         guard gen == followGen else { return }
         follower = nil
         guard visible, !closed else { return }
+        if status == 2, followAsksHosts {
+            hostsRefusedBy = followVersion
+            return startFollow()
+        }
         if status == 2 { remoteFollows = false; return pollRemote() }
         if remoteClock() - followStartedAt >= AgentTerminalController.reconnectSettled { followRestarts = 0 }
         let steps = AgentTerminalController.reconnectBackoff
@@ -2883,7 +2935,7 @@ final class AgentWindowModel: ObservableObject {
         if w != working { working = w }
         // #1324: a remote Resume's text by its record id ("@" + host: never a local key).
         let inputs = SidebarInputs(blocks: store?.agentBlocks ?? false, history: history, sort: sort, groups: groups, details: details,
-                                   actions: actions.merging(remoteResumeText) { a, _ in a }, remote: remoteSessions,
+                                   actions: actions.merging(remoteResumeText) { a, _ in a }, remote: remoteContent,
                                    remoteHosts: remoteHosts, remoteHistory: remoteHistory, hideEmptyGroups: store?.hideEmptyGroups ?? false,
                                    historyQuery: historyQuery)
         let t = now()

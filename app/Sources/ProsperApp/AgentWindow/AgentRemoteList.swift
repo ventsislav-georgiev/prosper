@@ -48,9 +48,10 @@ struct AgentRemoteList: Equatable, Sendable {
 
     // MARK: Compared
 
-    /// The rows are the same but for `activity`, which moves each minute and is drawn as an age only.
+    /// The rows are the same but for `activity`, which moves each minute and is drawn as an age only, and for the time the
+    /// host last read its pull requests, which nothing draws (#3190).
     static func sameButTimes(_ a: [Remote], _ b: [Remote]) -> Bool {
-        func flat(_ r: Remote) -> Remote { var r = r; r.activity = nil; return r }
+        func flat(_ r: Remote) -> Remote { var r = r; r.activity = nil; r.meta?.checked = nil; return r }
         return a.count == b.count && zip(a, b).allSatisfy { flat($0) == flat($1) }
     }
 

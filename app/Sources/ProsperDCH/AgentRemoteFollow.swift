@@ -14,8 +14,9 @@ package protocol AgentRemoteFollowHandle: AnyObject {
 /// Splits the follow stream into complete lines: a line cut across reads waits for its newline.
 /// A line longer than `maxPending` bytes is dropped up to and including its newline (the remote list is outside data).
 package struct AgentRemoteFollowLines {
-    /// 1 MiB, the cap the other bounded readers use (TOMLGuard.maxBytes); no shared dch-reader constant exists.
-    package static let maxPending = 1 << 20
+    /// 8 MiB, what the phone's transport allows one answer (DchCtl): the remote list holds every row of up to 64 hosts, and
+    /// one host alone may send 1 MiB. The island's poller reads its own list with this too, so the limit is the same there.
+    package static let maxPending = 8 << 20
     package private(set) var pending = Data()
     private var dropping = false
 
@@ -53,15 +54,8 @@ package final class AgentRemoteFollowChild: AgentRemoteFollowHandle, @unchecked 
     private var reaped = false
     private let process = Process()
 
-    /// nil when it could not start. `onData` gets each stdout chunk and then `onExit` its status, both on main, in order.
-    package static func start(path: String, args: [String], env: [String: String],
-                      onData: @escaping @MainActor @Sendable (Data) -> Void,
-                      onExit: @escaping @MainActor @Sendable (Int32) -> Void) -> AgentRemoteFollowChild? {
-        start(path: path, args: args, env: env, queue: .main,
-              onData: { c in MainActor.assumeIsolated { onData(c) } }, onExit: { s in MainActor.assumeIsolated { onExit(s) } })
-    }
-
-    /// #2163: the same, with each chunk and the exit on `queue` (serial: in order), so the reader parses off main.
+    /// nil when it could not start. `onData` gets each stdout chunk and then `onExit` its status, on `queue` (serial: in
+    /// order), so the reader parses off main (#2163; #3190: the window's too).
     package static func start(path: String, args: [String], env: [String: String], queue: DispatchQueue,
                       onData: @escaping @Sendable (Data) -> Void,
                       onExit: @escaping @Sendable (Int32) -> Void) -> AgentRemoteFollowChild? {

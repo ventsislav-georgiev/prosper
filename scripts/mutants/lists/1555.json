@@ -25,16 +25,16 @@
   },
   {
    "name": "no-line-split",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "for line in followLines.append(chunk) {",
-   "new": "for line in [chunk] {",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteFlow.swift",
+   "old": "guard let line = lines.append(chunk).last else { return false }",
+   "new": "guard let line = [chunk].last else { return false }",
    "expect": "killed"
   },
   {
    "name": "bad-line-empties",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "if let rows = AgentRemoteList.parse(line)?.rows, !AgentRemoteList.sameButTimes(rows, remoteSessions) {",
-   "new": "if case let rows = AgentRemoteList.parse(line)?.rows ?? [], !AgentRemoteList.sameButTimes(rows, remoteSessions) {",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteFlow.swift",
+   "old": "guard let line, let list = AgentRemoteList.parse(line) else { return }",
+   "new": "guard let line, case let list = AgentRemoteList.parse(line) ?? AgentRemoteList(rows: [], hosts: nil) else { return }",
    "expect": "killed"
   },
   {
@@ -61,8 +61,8 @@
   {
    "name": "late-line-taken",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "guard gen == followGen, !closed else { return }\n        var changed = false",
-   "new": "guard !closed else { return }\n        var changed = false",
+   "old": "guard gen == followGen, !closed else { return }\n        let first = followFirst",
+   "new": "guard !closed else { return }\n        let first = followFirst",
    "expect": "killed"
   },
   {

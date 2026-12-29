@@ -210,15 +210,28 @@ final class AgentRemoteListTests: XCTestCase {
         for i in times.rows.indices { times.rows[i].activity = times.rows[i].activity.map { $0 + 60 } ?? 5 }
         content.rows[1].questions = 2
         (hosts.hosts, bare.hosts) = (Array(old.hosts?.dropLast() ?? []), nil)
-        var fewer = times, both = times
+        var fewer = times, both = times, read = old
+        read.rows[1].meta?.checked = 1_767_000_030   // the samples have none
         fewer.rows.removeLast()
         both.rows[1].shells = 9
-        for (name, new, want) in [("the same", old, .none), ("times", times, .times), ("a count", content, .content), ("a host less", hosts, .content),
+        for (name, new, want) in [("the same", old, .none), ("times", times, .times), ("its pull requests read", read, .times), ("a count", content, .content), ("a host less", hosts, .content),
                                   ("the other form", bare, .content), ("a row less", fewer, .content), ("a count and times", both, .content)]
             as [(String, AgentRemoteList, AgentRemoteList.Change)] {
             XCTAssertEqual(new.change(from: old), want, name)
         }
         XCTAssertTrue(AgentRemoteList.sameButTimes(old.rows, times.rows) && !AgentRemoteList.sameButTimes(old.rows, content.rows))
+    }
+
+    /// #3190: an alias of invisible characters or blanks would be an empty title.
+    func testAnAliasWithNothingToSeeGivesTheNextName() {
+        func title(_ alias: String, _ harness: String?) -> String {
+            AgentSidebar.Remote(host: "studio", name: "api", alias: alias, stale: false, cwd: nil, harness: harness).title
+        }
+        for alias in ["", "\u{200B}", " \u{200B}\u{2060} "] {
+            XCTAssertEqual(title(alias, "Fix it"), "Fix it", alias.debugDescription)
+            XCTAssertEqual(title(alias, nil), "api", alias.debugDescription)
+        }
+        XCTAssertEqual(title("Mine", "Fix it"), "Mine")
     }
 
     // MARK: 5. Bytes that are no list
