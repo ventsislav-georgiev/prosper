@@ -457,6 +457,8 @@ final class AgentTerminalController: ObservableObject {
     }
     /// #3280: another Mac's name as its rows show it (the window model answers).
     var macName: (String) -> String = { AgentSidebar.shortHost($0) }
+    /// #3295: another Mac's newest entry in the list of hosts (the window model answers).
+    var remoteEntry: @MainActor (String) -> AgentRemoteList.Host? = { _ in nil }
 
     /// #3280: a line with something to read: it stays as long as an image's last word, and VoiceOver hears it.
     func say(_ text: String) {
@@ -502,7 +504,10 @@ final class AgentTerminalController: ObservableObject {
     func open(_ link: String) {
         if let url = URL(string: link), let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) {
             // #3280: localhost in a session of another Mac is that Mac's.
-            if let remoteHost { RemoteWebLink.open(url, on: remoteHost, openURL: openURL, say: { self.say($0) }) } else { openURL(url) }
+            guard let remoteHost else { return openURL(url) }
+            // #3295: a lookup may come between: another session here by then, or none, opens nothing.
+            let place = RemoteWebLink.Place(mac: macName, entry: remoteEntry, isOpen: { [weak self, was = key] in was != nil && self?.key == was })
+            RemoteWebLink.open(url, on: remoteHost, at: place, openURL: openURL, say: { [weak self] in self?.say($0) })
             return
         }
         if let url = URL(string: link), url.scheme?.lowercased() == XrayRefLink.scheme {

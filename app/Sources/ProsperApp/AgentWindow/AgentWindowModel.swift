@@ -2393,6 +2393,7 @@ final class AgentWindowModel: ObservableObject {
             interaction.run(command, session: liveSession(key), tell: tell)
         }
         terminal.transcriptPath = { [weak self] key in self?.liveSession(key)?.transcriptPath }   // #2393
+        terminal.remoteEntry = { [weak self] in self?.remoteHostNow($0) }   // #3295
         terminal.macName = { [weak self] host in   // #3280: as `build` names the rows' Macs
             guard let self else { return AgentSidebar.shortHost(host) }
             return AgentSidebar.hostNames(Set(remoteSessions.map(\.host)).union(remoteHistory.map(\.host)))[host] ?? AgentSidebar.shortHost(host)
@@ -2999,12 +3000,20 @@ final class AgentWindowModel: ObservableObject {
         if change != .none { relist() }
     }
 
+    /// #3295: `host` as the running follow child says it now; nil when it does not list it, and while no child runs or a new
+    /// one has not spoken yet (hidden, the wait after an exit): the entry kept from before may name an address of old.
+    func remoteHostNow(_ host: String) -> AgentRemoteList.Host? {
+        guard !closed, follower != nil, !followFirst else { return nil }
+        return remoteHosts.first { $0.host == host }
+    }
+
     /// #3190: a list becomes the rows and hosts shown; what that asks of the window.
     private func takeRemote(_ list: AgentRemoteList, first: Bool = false) -> AgentRemoteList.Change {
         let shown = AgentRemoteList(rows: remoteSessions, hosts: remoteHosts)
         let next = remoteFlow.take(list, first: first, shown: shown), change = next.change(from: shown)
+        remoteHosts = next.hosts ?? []   // #3295: always: a new `addr` alone is no change
         guard change != .none else { return change }
-        (remoteSessions, remoteHosts) = (next.rows, next.hosts ?? [])
+        remoteSessions = next.rows
         if change == .content { remoteContent += 1 }
         return change
     }

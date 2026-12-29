@@ -83,6 +83,9 @@ tag from the now-released section and put it on the new top draft.
   and nothing is changed. (#3281)
 - A click on the notice of a session just started or resumed on another Mac now waits up to 8 seconds for that Mac to
   list it, then opens it, instead of saying at once that it is not listed (#3296).
+- A `localhost` link in a session of another Mac now opens at the address your Mac really uses to reach that Mac,
+  never at its short name, which another machine could answer to. When that address is not known, or the Mac is not
+  connected, nothing opens and a line says why. (#3295)
 
 ## v2.214.0
 

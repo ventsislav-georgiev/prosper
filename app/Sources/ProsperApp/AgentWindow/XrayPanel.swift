@@ -791,6 +791,7 @@ final class XrayPanels: ObservableObject {
         m.fromDch = { Self.chaptersRead(pane, target) }
         m.openURL = { Self.model(pane)?.openURL($0) }
         m.otherMac = { Self.otherMac(target) }   // #3280
+        m.remotePlace = .pane(pane)   // #3295
         m.say = { line in   // the pane has no terminal of its own while the split gate is off
             guard let w = Self.model(pane) else { return }
             (pane == w.layout.focused ? w.terminal : w.runtimes[pane]?.terminal)?.say(line)
@@ -1273,10 +1274,12 @@ final class XrayPanelModel: ObservableObject {
     /// #3280: the session's host when it is another Mac's (XrayPanels.otherMac), and the line of its pane's terminal.
     lazy var otherMac: () -> String? = { [target] in XrayPanels.otherMac(target) }
     var say: (String) -> Void = { _ in }
+    /// #3295: where that Mac is now, by the pane's window model.
+    var remotePlace = RemoteWebLink.Place()
     /// #3280: a link from the session's own text: localhost there is that Mac's (RemoteWebLink).
     func openSessionLink(_ url: URL) {
         guard target.dir == nil else { return openURL(url) }
-        RemoteWebLink.open(url, on: otherMac(), openURL: openURL, say: say)
+        RemoteWebLink.open(url, on: otherMac(), at: remotePlace, openURL: openURL, say: say)
     }
     /// #2052: the Shells tab's Stop (the window model's stopShell): nil once stopped, else the reason.
     var stopShell: @MainActor (AgentSessionKey, String) async -> String? = { _, _ in "not available here" }

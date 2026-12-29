@@ -16,7 +16,8 @@ struct AgentRemoteFlow {
         guard let listed = list.hosts else {   // the bare array: only its rows name hosts, and none says its groups
             held = []
             if !kept.isEmpty { kept = kept.filter { withRows.contains($0.key) } }
-            return AgentRemoteList(rows: list.rows.map(renamed), hosts: (shown.hosts ?? []).filter { withRows.contains($0.host) })
+            let hosts = (shown.hosts ?? []).filter { withRows.contains($0.host) }   // #3295: nor an address: an old one is none
+            return AgentRemoteList(rows: list.rows.map(renamed), hosts: hosts.map { .init(host: $0.host, stale: $0.stale, groups: $0.groups) })
         }
         let names = Set(listed.map(\.host))
         kept = kept.filter { names.contains($0.key) }
@@ -30,7 +31,7 @@ struct AgentRemoteFlow {
         held = first ? silent.intersection(shown.rows.map(\.host)) : held.intersection(silent)
         let waiting = held.isEmpty ? [] : shown.rows.filter { held.contains($0.host) }.map(\.asStale)
         return AgentRemoteList(rows: (list.rows + waiting).map(renamed),
-                               hosts: listed.map { .init(host: $0.host, stale: $0.stale, groups: kept[$0.host]?.groups) })
+                               hosts: listed.map { .init(host: $0.host, stale: $0.stale, groups: kept[$0.host]?.groups, addr: $0.addr) })
     }
 
     /// The wait is over: `rows` without those of the hosts that never answered.

@@ -14,8 +14,18 @@ final class RemoteSessionThisMacTests: XCTestCase {
     typealias Card = XrayExtensionCardTests
     private let base = AgentWindowD1Tests()
 
+    /// #3295: dch connects to that Mac at 100.64.0.7; nothing is looked up here (RemoteWebLinkTests).
+    override func setUp() async throws {
+        RemoteWebLink.net = .init(lookup: { name, _ in XCTFail("looked up \(name)") }, after: { _, _ in }, own: { [] })
+    }
+    override func tearDown() async throws { RemoteWebLink.net = .system }
+    private static func entry(_ host: String) -> AgentRemoteList.Host? {
+        ["studio", "fd7a:115c::1"].contains(host) ? .init(host: host, stale: false, groups: nil, addr: "100.64.0.7") : nil
+    }
+
     private func rows(_ key: AgentSessionKey = RemoteImagePasteTests.remote, _ body: (Rows) throws -> Void) rethrows {
         let r = Rows(key)
+        r.rig.c.remoteEntry = Self.entry
         defer { r.tearDown() }
         try body(r)
     }
@@ -120,23 +130,23 @@ final class RemoteSessionThisMacTests: XCTestCase {
 
     func testALocalhostLinkOpensTheSamePlaceAtTheOtherMac() {
         let links = [
-            ("http://localhost:3000", "http://studio:3000"),
-            ("https://localhost:8443/a%20b/c?q=1&r=%2F#part", "https://studio:8443/a%20b/c?q=1&r=%2F#part"),
-            ("http://127.1/", "http://studio/"),
-            ("http://[::1]:5173/x", "http://studio:5173/x"),
-            ("http://[::ffff:127.0.0.1]:5173/x", "http://studio:5173/x"),
-            ("http://0.0.0.0:8000/", "http://studio:8000/"),
-            ("http://0x:8/", "http://studio:8/"),
-            ("http://0x.0x.0x.0x:8/", "http://studio:8/"),
-            ("HTTP://app.localhost.:3000/x", "HTTP://studio:3000/x"),
-            ("http://user:password@localhost:3000/x", "http://studio:3000/x"),
-            ("http://user@localhost/x", "http://studio/x"),
+            ("http://localhost:3000", "http://100.64.0.7:3000"),
+            ("https://localhost:8443/a%20b/c?q=1&r=%2F#part", "https://100.64.0.7:8443/a%20b/c?q=1&r=%2F#part"),
+            ("http://127.1/", "http://100.64.0.7/"),
+            ("http://[::1]:5173/x", "http://100.64.0.7:5173/x"),
+            ("http://[::ffff:127.0.0.1]:5173/x", "http://100.64.0.7:5173/x"),
+            ("http://0.0.0.0:8000/", "http://100.64.0.7:8000/"),
+            ("http://0x:8/", "http://100.64.0.7:8/"),
+            ("http://0x.0x.0x.0x:8/", "http://100.64.0.7:8/"),
+            ("HTTP://app.localhost.:3000/x", "HTTP://100.64.0.7:3000/x"),
+            ("http://user:password@localhost:3000/x", "http://100.64.0.7:3000/x"),
+            ("http://user@localhost/x", "http://100.64.0.7/x"),
         ]
         for (link, want) in links {
             rows { r in
                 r.host.terminalDidRequestOpenURL(link, kind: .unknown)   // a Command-click and an OSC 8 link come this way
                 XCTAssertEqual(r.rig.opened.map { $0.absoluteString.lowercased() }, [want.lowercased()], link)
-                XCTAssertEqual(r.rig.c.notice?.lowercased(), "opened " + want.lowercased(), "the whole address is shown")
+                XCTAssertEqual(r.rig.c.notice?.lowercased(), "opened " + want.lowercased() + " on studio", "the whole address is shown")
                 XCTAssertFalse(r.rig.c.notice?.contains("password") == true)
             }
         }
@@ -158,23 +168,14 @@ final class RemoteSessionThisMacTests: XCTestCase {
         }
     }
 
-    func testAnIPv6HostStandsInBrackets() {
+    func testAMacNamedByAnIPv6AddressOpensAtItsIPv4One() {
         rows(AgentSessionKey(dir: "@fd7a:115c::1", name: "api")) { r in
             r.rig.c.open("http://localhost:3000/x")
-            XCTAssertEqual(r.rig.opened.map(\.absoluteString), ["http://[fd7a:115c::1]:3000/x"])
+            XCTAssertEqual(r.rig.opened.map(\.absoluteString), ["http://100.64.0.7:3000/x"])
         }
     }
 
-    /// Such a host opens nothing, never this Mac's port; so does one that names this Mac itself.
-    func testAHostThatCannotStandInAnAddressOpensNothingAndSaysWhy() {
-        for host in ["my mac", "sam@studio", "studio:8771", "studio/x", "studio?x", "studio#x", "st%75dio", "stüdio", "fe80::1%en0",
-                     "localhost", "127.0.0.1", "0", "0x", "::1", "app.localhost"] {
-            rows(AgentSessionKey(dir: "@" + host, name: "api")) { r in
-                r.rig.c.open("http://localhost:3000/x")
-                XCTAssertEqual(r.rig.opened, [], host)
-                XCTAssertEqual(r.rig.c.notice?.hasSuffix("no web address can be made with that name. Nothing was opened."), true, host)
-            }
-        }
+    func testALinkThatNamesNoPlaceOpensNothingAndSaysWhy() {
         rows { r in
             r.rig.c.open("http://localhost:99999/")
             XCTAssertEqual(r.rig.c.notice, "This link has no valid port. Nothing was opened.")
@@ -192,14 +193,15 @@ final class RemoteSessionThisMacTests: XCTestCase {
             let p = XrayPanelModel(target: t, tab: .tasks)
             p.openURL = { opened.append($0.absoluteString) }
             p.say = { said.append($0) }
+            p.remotePlace.entry = Self.entry
             return p
         }
         let far = panel(XrayTarget(name: "studio:api", dir: nil)), near = panel(XrayTarget(name: "studio:api", dir: "/tmp/dch-test"))
         XCTAssertEqual(far.openLink(link), .handled, "the chapter card's link")
         XrayBottomOpener(panel: far)(link)
         XCTAssertEqual(far.openLink(web), .handled)
-        XCTAssertEqual(opened, ["http://studio:3000/x", "http://studio:3000/x", "https://example.com/a"])
-        XCTAssertEqual(said, ["Opened http://studio:3000/x", "Opened http://studio:3000/x"])
+        XCTAssertEqual(opened, ["http://100.64.0.7:3000/x", "http://100.64.0.7:3000/x", "https://example.com/a"])
+        XCTAssertEqual(said, ["Opened http://100.64.0.7:3000/x on studio", "Opened http://100.64.0.7:3000/x on studio"])
         (opened, said) = ([], [])
         XCTAssertEqual(near.openLink(link), .system, "a local session of that very name: as before")
         XrayBottomOpener(panel: near)(link)
@@ -216,10 +218,11 @@ final class RemoteSessionThisMacTests: XCTestCase {
         let p = XrayPanelModel(target: XrayTarget(name: "studio:api", dir: nil), tab: .refs)
         var opened: [String] = []
         p.openURL = { opened.append($0.absoluteString) }
+        p.remotePlace.entry = Self.entry
         let e = XrayRefs.Entry(key: "url:x", shape: .url, text: "http://localhost:3000/x", full: nil, count: 1, lastOffset: nil,
                                defined: false, definitions: 0, title: "", underline: true, index: 0)
         XrayRefPopover(panel: p, entry: e, complete: true).openLink()
-        XCTAssertEqual(opened, ["http://studio:3000/x"])
+        XCTAssertEqual(opened, ["http://100.64.0.7:3000/x"])
     }
 
     // MARK: R3, an extension's card
@@ -273,8 +276,9 @@ final class RemoteSessionThisMacTests: XCTestCase {
             let p = XrayPanelModel(target: XrayTarget(name: "fd7a::1:api", dir: nil), tab: .tasks)
             XrayPanels().wire(p, pane)
             p.openSessionLink(try XCTUnwrap(URL(string: "http://localhost:3000/x")))
-            XCTAssertEqual(opened, ["http://[fd7a::1]:3000/x"])
-            XCTAssertEqual(m.terminal.notice, "Opened http://[fd7a::1]:3000/x")
+            // #3295: this list says no address (RemoteWebLinkTests has the ones that do).
+            XCTAssertEqual(opened, [])
+            XCTAssertEqual(m.terminal.notice?.hasPrefix("The address of fd7a::1 is not known: "), true)
             XCTAssertEqual(m.terminal.macName("studio.example.com"), "studio")
         }
     }

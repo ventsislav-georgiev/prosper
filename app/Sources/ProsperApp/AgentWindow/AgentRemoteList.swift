@@ -28,6 +28,13 @@ struct AgentRemoteList: Equatable, Sendable {
         let stale: Bool
         /// nil: it has not said its groups (an older Prosper or dch there, or not yet); []: it has none.
         let groups: [Group]?
+        /// #3295: where dch connects to (dch 1.307.0), a name or an address as written; nil: not known. For RemoteWebLink
+        /// only, drawn nowhere.
+        var addr: String? = nil
+
+        /// Without `addr`: a new one alone changes nothing that is drawn, so it asks for no build (`change(from:)`, the
+        /// window model's SidebarInputs). `takeRemote` takes the newest hosts whatever this says; compare `addr` by name.
+        static func == (a: Host, b: Host) -> Bool { a.host == b.host && a.stale == b.stale && a.groups == b.groups }
     }
 
     /// #3190 (P2) fills and reads it: what stays of a host from one line to the next.
@@ -68,6 +75,8 @@ struct AgentRemoteList: Equatable, Sendable {
     /// dch leaves out a longer title itself.
     static let maxHarnessBytes = 255
     static let maxGroups = 16
+    /// The longest name DNS has.
+    static let maxAddrBytes = 253
 
     /// Both forms, the bare array and {"sessions","hosts"}; rows with no "host" are this Mac's and the island's. nil for
     /// anything else (a call that failed or timed out, half a line): the caller keeps what it had. A row or host whose
@@ -88,7 +97,7 @@ struct AgentRemoteList: Equatable, Sendable {
                 guard known.count < maxHosts, let o = v as? [String: Any], let h = o["host"] as? String,
                       AgentSidebar.remoteOK(h), known[h] == nil else { return nil }
                 known[h] = 0
-                return Host(host: h, stale: DchSessionMeta.PR.isTrue(o["stale"]), groups: groups(o["groups"]))
+                return Host(host: h, stale: DchSessionMeta.PR.isTrue(o["stale"]), groups: groups(o["groups"]), addr: addr(o["addr"]))
             }
         }
         var seen = Set<[String]>(), rows: [Remote] = []
@@ -117,6 +126,19 @@ struct AgentRemoteList: Equatable, Sendable {
                       model: text(o["model"], maxBytes: DchModelLimits.maxModelLength).map(AgentModelEffort.shortName),
                       effort: (o["effort"] as? String).flatMap { AgentModelEffort.levels.contains($0) ? $0 : nil },
                       block: DchListRow.Block(json: o["block"]), group: group(o["group"], of: name))
+    }
+
+    /// #3295: a host name, an IPv4 or an IPv6 address and nothing else; nil for any other value.
+    private static func addr(_ v: Any?) -> String? {
+        guard let s = v as? String, (1...maxAddrBytes).contains(s.utf8.count) else { return nil }
+        let plain = s.utf8.allSatisfy { byte in
+            switch byte {
+            case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"), UInt8(ascii: "0")...UInt8(ascii: "9"),
+                 UInt8(ascii: "-"), UInt8(ascii: "."), UInt8(ascii: "_"), UInt8(ascii: ":"): true
+            default: false
+            }
+        }
+        return plain ? s : nil
     }
 
     /// Outside text as it is drawn; nil for another JSON type, a longer one, or one with nothing to see.
