@@ -101,12 +101,12 @@ extension ProcessStatusBar {
     static func going(_ on: Set<ProcessStatusField>) -> [ProcessStatusField] { ProcessStatusField.going.filter(on.contains) }
 
     private static func text(_ field: ProcessStatusField, _ numbers: ProcessStatusNumbers, _ selected: Int) -> String {
-        let mac = numbers.mac, list = numbers.list, dash = ProcessCellContent.dash
-        func rate(_ value: Double?) -> String { value.flatMap { $0.isFinite ? StatsFormat.rateMenu($0) : nil } ?? dash }
+        let mac = numbers.mac, list = numbers.list, dash = ProcessCellContent.dash, dress = numbers.style.dress     // #3230: only what this app writes
+        func rate(_ value: Double?) -> String { value.flatMap { $0.isFinite ? dress(StatsFormat.rateMenu($0)) : nil } ?? dash }
         switch field {
-        case .cpu: return "CPU usage: \(mac.cpuText)"
-        case .used: return "Physical memory: \(mac.usedText)"
-        case .free: return "Free memory: \(mac.freeText)"
+        case .cpu: return "CPU usage: \(dress(mac.cpuText))"
+        case .used: return "Physical memory: \(dress(mac.usedText))"
+        case .free: return "Free memory: \(dress(mac.freeText))"
         case .count:
             let hidden = list.hidden > 0 && numbers.processes != nil ? " (\(list.hidden.formatted()) hidden)" : ""
             return "Processes: \(numbers.processes.map { $0.formatted() } ?? dash)\(hidden)"
@@ -115,11 +115,11 @@ extension ProcessStatusBar {
         case .selected: return "Selected: \(selected.formatted())"
         case .diskRead: return "Disk read: \(rate(mac.diskRead))"
         case .diskWritten: return "Disk written: \(rate(mac.diskWritten))"
-        case .topCPU: return "Highest CPU: \(leader(list.topCPU) { ProcessFormat.share($0) ?? dash })"
+        case .topCPU: return "Highest CPU: \(leader(list.topCPU) { ProcessFormat.share($0).map(dress) ?? dash })"
         case .topDisk: return "Highest disk: \(leader(list.topDisk) { rate($0) })"
         case .selectedMemory:
-            let session = list.selectedSession.flatMap { one in one.memoryText.map { " (all of \(cut(one.shownName)): \($0))" } } ?? ""
-            return "Selected memory: \(list.selectedMemory.map { StatsFormat.bytes($0) } ?? dash)\(session)"
+            let session = list.selectedSession.flatMap { one in one.memoryText.map { " (all of \(cut(one.shownName)): \(dress($0)))" } } ?? ""
+            return "Selected memory: \(list.selectedMemory.map { dress(StatsFormat.bytes($0)) } ?? dash)\(session)"
         }
     }
 

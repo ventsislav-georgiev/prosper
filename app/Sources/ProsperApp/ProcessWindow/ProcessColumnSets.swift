@@ -42,9 +42,11 @@ struct ProcessColumnSet: Equatable, Sendable {
     static let most = 50, longestName = 60
     let name: String
     let stored: [String]
+    /// #3230
+    var look: ProcessColumnSetLook?
 
     var columns: [ProcessColumn] { ProcessColumn.arranged(ProcessColumn.known(stored)) }
-    var kept: [String: Any] { ["name": name, "columns": stored] }
+    var kept: [String: Any] { ["name": name, "columns": stored].merging(look?.kept ?? [:]) { mine, _ in mine } }
 
     /// One line, with nothing around it.
     static func clean(_ name: String) -> String { ProcessText.shown(name).trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -57,7 +59,7 @@ struct ProcessColumnSet: Equatable, Sendable {
             guard let text = one["name"] as? String, let columns = one["columns"] as? [Any] else { continue }
             let name = clean(String(clean(text).prefix(longestName)))
             guard !name.isEmpty, !sets.contains(where: { $0.isNamed(name) }) else { continue }
-            sets.append(ProcessColumnSet(name: name, stored: columns.compactMap { $0 as? String }))
+            sets.append(ProcessColumnSet(name: name, stored: columns.compactMap { $0 as? String }, look: ProcessColumnSetLook(stored: one)))
         }
         return sets
     }

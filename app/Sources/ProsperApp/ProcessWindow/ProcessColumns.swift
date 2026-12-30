@@ -62,30 +62,30 @@ enum ProcessColumn: String, CaseIterable, Sendable {
         typealias F = ProcessFormat
         switch self {
         case .name: return .words("Name", width: 300, isUsual: true, text: { $0.shownName }, key: { F.folded($0.name) })
-        case .pid: return .number("PID", width: 70, isUsual: true, text: F.whole) { Double($0.id.pid) }
-        case .parentPID: return .number("Parent", "Parent PID", width: 70, text: F.whole) { Double($0.parentPID) }
+        case .pid: return .number("PID", width: 70, isUsual: true, text: F.whole) { Double($0.id.pid) }.asCode
+        case .parentPID: return .number("Parent", "Parent PID", width: 70, text: F.whole) { Double($0.parentPID) }.asCode
         case .children:
             return .number("Children", "Number of children", width: 80, reads: .children, text: F.whole) { $0.children.map { Double($0) } }
 
         case .cpu:
             return .counted("CPU per Core", width: 108, isRate: true, total: .cpu, text: StatsFormat.percent, together: F.percent,
-                            own: { $0.rates?.cpu }, group: { $0.rates.cpu }).saying(ProcessColumnSpec.aboutCore)
+                            own: { $0.rates?.cpu }, group: { $0.rates.cpu }).saying(ProcessColumnSpec.aboutCore).from(0.01)
         case .cpuHistory: return Self.cpuOfMac.made.graph("CPU History", width: 100, isUsual: true, reads: .coalitions)
         case .cpuOfMac:
             return .counted("CPU", width: 70, isUsual: true, isRate: true, total: .cpuOfMac, text: F.share,
                             own: { ($0.rates?.cpu).map { $0 / F.cores } }, group: { $0.rates.cpu.map { $0 / F.cores } })
-                .saying(ProcessColumnSpec.aboutMac)
+                .saying(ProcessColumnSpec.aboutMac).from(0.000_1)
         case .cpuAverage:
             return .counted("CPU avg", "CPU, average since the start", width: 80, ownLacks: ProcessColumnSpec.noStart, text: F.percent, own: { row in
                 row.age.flatMap { age in age > 0 ? row.numbers.map { $0.cpuSeconds / age } : nil }
-            }, group: { $0.cpuAverage }).saying(ProcessColumnSpec.aboutCore)
+            }, group: { $0.cpuAverage }).saying(ProcessColumnSpec.aboutCore).from(0.001)
         case .cpuSystem:
             return .number("CPU sys", "CPU used by the system for the program", width: 80, isRate: true, text: F.percent) { $0.rates?.cpuSystem }
-                .saying(ProcessColumnSpec.aboutCore)
+                .saying(ProcessColumnSpec.aboutCore).from(0.001)
         case .cpuProgram:
             return .number("CPU own", "CPU used by the program itself", width: 80, isRate: true, text: F.percent) {
                 $0.rates.flatMap { rates in rates.cpuSystem.map { max(rates.cpu - $0, 0) } }
-            }.saying(ProcessColumnSpec.aboutCore)
+            }.saying(ProcessColumnSpec.aboutCore).from(0.001)
         case .cpuTime:
             return .counted("CPU time", "CPU time in all", width: 100, text: F.cpuTime, own: { $0.numbers?.cpuSeconds }, group: { $0.cpuSeconds })
 
@@ -160,7 +160,7 @@ enum ProcessColumn: String, CaseIterable, Sendable {
             }
         case .appCPU:
             return .app("App CPU", "CPU of the app with its helpers", width: 80, isRate: true, reads: .appUse, text: StatsFormat.percent) { $0.rates.cpu }
-                .saying(ProcessColumnSpec.aboutCore)
+                .saying(ProcessColumnSpec.aboutCore).from(0.01)
         case .appMemory:
             return .app("App memory", "Memory of the app with its helpers", width: 100, reads: .appMembers, text: StatsFormat.bytes) {
                 $0.members > $0.membersWithoutMemory ? $0.memory : nil
@@ -171,8 +171,8 @@ enum ProcessColumn: String, CaseIterable, Sendable {
 
         case .started:
             return .number("Started", "Start time", width: 170, lacking: { _ in ProcessColumnSpec.noStart }, text: F.date) {
-                $0.id.startSeconds > 0 ? $0.id.started.timeIntervalSince1970 : nil
-            }
+                $0.id.startSeconds > 0 ? $0.id.started.timeIntervalSince1970 : nil      // in the Mac's language already
+            }.asCode
         case .age:
             return .number("Running", "Running for", width: 100, lacking: { _ in ProcessColumnSpec.noStart }, text: F.span) { row in
                 row.id.startSeconds > 0 ? row.age : nil
@@ -279,6 +279,9 @@ struct ProcessColumnSpec: Sendable {
     /// #3198: what stands where there is no value. Empty: and nothing says why.
     var none = ProcessCellContent.dash
 
+    /// #3230: the smallest number it can write, where a smaller one is not to look like none; a number that is a name, a date.
+    var least: Double?, isCode = false
+
     /// #3196: the value of a row and the text of any such value; nil: a text.
     var number: Number?
     struct Number: Sendable {
@@ -290,7 +293,7 @@ struct ProcessColumnSpec: Sendable {
     func ordered(_ rows: [ProcessRow], _ ascending: Bool, _ sums: [ProcessIdentity: Double]) -> [ProcessRow] {
         guard let number else { return sorted(rows, ascending) }
         return Self.sort(rows, ascending) { row in
-            (sums[row.id] ?? number.value(row)).flatMap { value in number.text(value).map { Shown(value: value, text: $0) } }
+            (sums[row.id] ?? number.value(row)).flatMap { value in (tiny(value) ?? number.text(value)).map { Shown(value: value, text: $0) } }
         }
     }
     private struct Shown: Comparable {
@@ -348,7 +351,7 @@ struct ProcessColumnSpec: Sendable {
     /// #3092: the past of this value. Its order, its text and why there is none are those of the value of now.
     func graph(_ title: String, width: CGFloat, isUsual: Bool = false, reads: ProcessReads) -> Self {
         Self(title: title, name: title, width: width, isText: false, isUsual: isUsual, isRate: isRate, reads: reads, lacking: lacking, note: note,
-             total: nil, text: text, sorted: sorted, about: about, number: number)
+             total: nil, text: text, sorted: sorted, about: about, least: least, number: number)
     }
 
     /// A value that is not finite is none.

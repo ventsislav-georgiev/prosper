@@ -77,7 +77,7 @@ final class ProcessColumnSetTests: XCTestCase {
         choice.type("CAFE")
         choice.save()
         choice.save()
-        let new = ProcessColumnSet(name: "CAFE", stored: ["name", "path", "pid"])
+        let new = ProcessColumnSet(name: "CAFE", stored: ["name", "path", "pid"], look: ProcessColumnSetLook())
         XCTAssertEqual(kept, [[new, old[1]]], "in its place")
         choice.askName()
         XCTAssertFalse(choice.isReplacing)

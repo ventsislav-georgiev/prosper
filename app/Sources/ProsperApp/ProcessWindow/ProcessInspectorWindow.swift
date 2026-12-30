@@ -176,6 +176,7 @@ final class ProcessInspectorWindow {
                               notes: .live, readArguments: ProcessDetailSource.live { try? BoundedFileRead.data(URL(fileURLWithPath: $0), maxBytes: $1) }.arguments,
                               coloursOff: Preferences.processInspectorColoursOff, keepColours: { Preferences.processInspectorColoursOff = $0 })
         model.frame.goLive()
+        model.takeKeptLook()
         model.actions.windows = .live()
         model.actions.engine = { Preferences.processInspectorSearchEngine }
         return model

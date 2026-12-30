@@ -62,10 +62,11 @@ extension ProcessRowSession {
     var text: String { master == nil ? "says \(shownName)" : shownName }
     /// "at least": of some of them macOS does not tell the memory. nil: of all.
     var memoryText: String? { memory.map { (untold > 0 ? "at least " : "") + StatsFormat.bytes($0) } }
-    var tip: String {
+    var tip: String { tip(in: .plain) }
+    func tip(in numbers: ProcessDigits) -> String {
         guard master != nil else { return "Its parent has ended. It says it was started by \(shownName)." }
         let count = "\(shownName): \(programs.formatted()) program\(programs == 1 ? "" : "s")"
-        return "\(count), " + (memoryText.map { programs == 1 ? $0 : "\($0) together" } ?? "memory not known")
+        return "\(count), " + (memoryText.map(numbers.dress).map { programs == 1 ? $0 : "\($0) together" } ?? "memory not known")
     }
 }
 

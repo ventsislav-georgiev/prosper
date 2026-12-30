@@ -104,6 +104,11 @@ tag from the now-released section and put it on the new top draft.
   Session the program belongs to, and has an End button on its General page. (#3237)
 - The Libraries page can hide verified libraries, highlight Apple's, those for another architecture and mapped files,
   and open the Finder's Get Info window for a file. (#3237)
+- Process Inspector: drag the edge of any column of the main list, the name too, to change its width, or double-click
+  the edge to fit the text. Widths are kept, and "Reset Widths" in the column chooser puts them back. (#3230)
+- Process Inspector: a saved set of columns also keeps the widths and the sorting. (#3230)
+- Process Inspector: a cut text shows whole when you point at it, numbers are written as in your Mac's language, and a
+  very small CPU use shows as "<0.01%" and not as zero. (#3230)
 
 ## v2.215.0
 

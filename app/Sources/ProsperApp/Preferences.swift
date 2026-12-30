@@ -240,6 +240,7 @@ enum Preferences {
         static let processInspectorInterval = "processInspectorInterval"
         static let processInspectorColumns = "processInspectorColumns"
         static let processInspectorColumnSets = "processInspectorColumnSets"
+        static let processInspectorColumnWidths = "processInspectorColumnWidths"
         static let processInspectorPage = "processInspectorPage"
         static let processInspectorStatistics = "processInspectorStatistics"
         static let processInspectorLists = "processInspectorLists"
@@ -1995,6 +1996,12 @@ enum Preferences {
     static var processInspectorColumns: [ProcessColumn] {
         get { ProcessColumn.shown(stored: defaults.object(forKey: Keys.processInspectorColumns)) }
         set { defaults.set(newValue.map(\.rawValue), forKey: Keys.processInspectorColumns) }
+    }
+
+    /// #3230: the widths of its columns that the person changed, by the names of the columns. No Settings pane has it.
+    static var processInspectorColumnWidths: [String: Double] {
+        get { ProcessColumnWidths.known(defaults.object(forKey: Keys.processInspectorColumnWidths)) }
+        set { defaults.set(newValue, forKey: Keys.processInspectorColumnWidths) }
     }
 
     /// #3090: the sets of columns the person has kept under a name, in the order they were made. No Settings pane has it.

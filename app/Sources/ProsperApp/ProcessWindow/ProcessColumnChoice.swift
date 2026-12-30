@@ -24,7 +24,7 @@ final class ProcessColumnChoice: ObservableObject {
     /// The search field takes no keys while a panel is open; its view sets this.
     var quietField: ((Bool) -> Void)?
     /// What was shown when the chooser was opened.
-    private var before: [ProcessColumn] = []
+    private var before: [ProcessColumn] = [], widthsBefore: [String: Double] = [:]
     private var isStopped = false
     private let keep: ([ProcessColumnSet]) -> Void
 
@@ -46,7 +46,7 @@ final class ProcessColumnChoice: ObservableObject {
     private func open(_ new: Panel) {
         guard let model, !isStopped, !model.isAsking else { return }
         (filter, picked, name, note, isReplacing) = ("", nil, "", nil, false)
-        before = model.columns
+        (before, widthsBefore) = (model.columns, model.widths)
         panel = new
         quietField?(true)
     }
@@ -116,8 +116,13 @@ final class ProcessColumnChoice: ObservableObject {
         columns.firstIndex(of: column).map { "\(column.spec.name), \($0 + 1) of \(columns.count)" } ?? column.spec.name
     }
 
-    var canUndo: Bool { columns != before }
-    func undo() { model?.show(before) }
+    var canUndo: Bool { columns != before || model.map { $0.widths != widthsBefore } ?? false }
+    func undo() {
+        model?.change(widths: widthsBefore)
+        model?.show(before)
+    }
+    /// #3230
+    var canResetWidths: Bool { model.map { !$0.widths.isEmpty } ?? false }
 
     // MARK: sets
 
@@ -142,7 +147,7 @@ final class ProcessColumnChoice: ObservableObject {
         guard same != nil || sets.count < ProcessColumnSet.most else {
             return say("There are \(ProcessColumnSet.most) sets already. Remove one first.")
         }
-        let new = ProcessColumnSet(name: clean, stored: columns.map(\.rawValue))
+        let new = ProcessColumnSet(name: clean, stored: columns.map(\.rawValue), look: model.map { ProcessColumnSetLook($0) })
         if let same { sets[same] = new } else { sets.append(new) }
         keep(sets)
         close()

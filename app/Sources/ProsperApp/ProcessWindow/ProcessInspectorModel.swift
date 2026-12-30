@@ -143,6 +143,12 @@ final class ProcessInspectorModel: ObservableObject {
     private(set) var columns: [ProcessColumn]
     /// The table's refresh, called after each change of `rows`; and after each change of `columns`.
     var onChange: (() -> Void)?, onColumns: (() -> Void)?
+    /// #3230: the widths that differ from the usual ones, by the stored names; the table hears of a change that it did not make.
+    private(set) var widths: [String: Double] = [:]
+    var onWidths: (() -> Void)?, keepWidths: ([String: Double]) -> Void = { _ in }
+    private var areWidthsKept = true
+    /// How the numbers are shown.
+    var numbers = ProcessDigits.plain
     /// #3124: this one has started since the last reading, and has a row; the table sets it.
     var onNew: ((ProcessIdentity) -> Void)?
     /// #3122: all processes, after each reading; for the windows of single programs.
@@ -313,6 +319,8 @@ final class ProcessInspectorModel: ObservableObject {
         (noteWatch, noteLook, noted, folded) = (nil, ProcessNoteLook(), [:], [])
         actions.noteItems = nil
         reader.close()
+        saveWidths()
+        (onWidths, keepWidths) = (nil, { _ in })
         (onChange, onColumns, onNew, onScreen, focusField, focusTable) = (nil, nil, nil, nil, nil, nil)
         (onReading, history, leaders, alsoReads, sessions) = (nil, nil, nil, { [] }, nil)
         actions.stop()
@@ -844,6 +852,28 @@ final class ProcessInspectorModel: ObservableObject {
         new.insert(column, at: place)
         show(new)
         return true
+    }
+
+    // MARK: widths (#3230)
+
+    func change(widths new: [String: Double], isSaved: Bool = true) {
+        guard new != widths, !isStopped else { return }
+        (widths, areWidthsKept) = (new, false)
+        guard isSaved else { return }
+        saveWidths()
+        onWidths?()
+        choice.columnsChanged()
+    }
+    func saveWidths() {
+        guard !areWidthsKept else { return }
+        areWidthsKept = true
+        keepWidths(widths)
+    }
+
+    func sort(by new: ProcessSort?) {
+        guard new != tree.sort, !isStopped else { return }
+        tree.sort = new
+        reorder()
     }
 
     // MARK: the person's clicks and keys

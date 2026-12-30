@@ -201,6 +201,8 @@ final class ProcessStatusNumbers: ObservableObject {
     @Published private(set) var processes: Int?
     /// #3124
     @Published private(set) var list = ProcessListNumbers()
+    /// #3230: how they are written; set before the window is there.
+    var style = ProcessDigits.plain
 
     /// The GPU is not in the status bar; the disks are while one of their fields is on.
     func take(_ all: ProcessTotals, disk: Bool = false) {

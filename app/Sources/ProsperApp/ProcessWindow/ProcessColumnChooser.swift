@@ -138,8 +138,10 @@ struct ProcessColumnChooser: View {
                                    hint: "Show the columns that were there when this was opened", cancel: { choice.close() }) { choice.undo() }
                 ProcessPanelButton(keys: keys, place: 6, title: "Usual Columns", isOn: choice.columns != ProcessColumn.usual,
                                    cancel: { choice.close() }) { choice.model?.show(ProcessColumn.usual) }
+                ProcessPanelButton(keys: keys, place: 7, title: "Reset Widths", isOn: choice.canResetWidths,
+                                   hint: "Give every column its usual width", cancel: { choice.close() }) { choice.model?.resetWidths() }
                 Spacer(minLength: 0)
-                ProcessPanelButton(keys: keys, place: 7, title: "Done", cancel: { choice.close() }) { choice.close() }
+                ProcessPanelButton(keys: keys, place: 8, title: "Done", cancel: { choice.close() }) { choice.close() }
             }
         }
     }

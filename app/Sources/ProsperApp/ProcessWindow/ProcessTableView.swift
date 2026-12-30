@@ -70,16 +70,19 @@ struct ProcessCellContent: Equatable {
     static let dash = "\u{2013}"
     static let ownUser = geteuid()
 
-    init(_ item: FlatRow, _ column: ProcessColumn, ownUser: uid_t = Self.ownUser) {
+    init(_ item: FlatRow, _ column: ProcessColumn, ownUser: uid_t = Self.ownUser, _ numbers: ProcessDigits = .plain) {
         let row = item.row, spec = column.spec
         isDim = !item.fits
-        if let value = item.text(column) {
+        if let value = item.shown(column, numbers) {
             text = value
             hint = spec.unsure?(row)
             if hint == nil { note = item.note(column) }
         } else {
             text = spec.none
-            if !text.isEmpty { hint = spec.missing(row, isOwn: row.userID == ownUser) }
+            if !text.isEmpty {
+                hint = spec.missing(row, isOwn: row.userID == ownUser)
+                if spec.number != nil { hint = hint.map(numbers.dress) }
+            }
         }
         if column == .name {
             depth = item.depth
@@ -88,9 +91,9 @@ struct ProcessCellContent: Equatable {
     }
 
     /// What VoiceOver says for the whole row.
-    static func spoken(_ item: FlatRow, _ kind: ProcessRowKind? = nil) -> String {
+    static func spoken(_ item: FlatRow, _ kind: ProcessRowKind? = nil, _ numbers: ProcessDigits = .plain) -> String {
         let row = item.row
-        return "\(row.shownName), PID \(row.id.pid), CPU \(item.text(.cpuOfMac) ?? "not known")" + (item.withHidden.map { ", \($0)" } ?? "")
+        return "\(row.shownName), PID \(row.id.pid), CPU \(item.shown(.cpuOfMac, numbers) ?? "not known")" + (item.withHidden.map { ", \($0)" } ?? "")
             + (kind.map { ", \($0.word)" } ?? "") + (item.isRuled ? ", hidden by the View menu, shown for a program below it" : item.fits ? "" : ", does not fit the search")
     }
 }
@@ -132,9 +135,12 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         header.onHeldName = { [weak model] in model?.click(.name) }
         table.headerView = header
         arrangeColumns()
-        table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+        table.columnAutoresizingStyle = .noColumnAutoresizing      // #3230: `shareName` gives the name what is left
         table.allowsColumnReordering = true
-        table.allowsColumnResizing = false
+        table.allowsColumnResizing = true
+        header.onHeldWidth = { [weak self] in self?.table.tableColumn(withIdentifier: .init(ProcessColumn.name.rawValue))?.width = $0 }
+        header.onHeldEnd = { [weak self] in self?.edgeLetGo() }
+        header.onHeldFit = { [weak self] in self?.fitName() }
         table.allowsMultipleSelection = true
         table.allowsEmptySelection = true
         table.usesAutomaticRowHeights = false
@@ -173,6 +179,8 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         scroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(holdName), name: NSView.boundsDidChangeNotification,
                                                object: scroll.contentView)
+        scroll.contentView.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(shareName), name: NSView.frameDidChangeNotification, object: scroll.contentView)
         applyLook()
         icons.onCome = { [weak self] in self?.fillIcons() }
         model.onScreen = { [weak self] in self?.onScreen() ?? [] }
@@ -189,6 +197,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         model.onColumns = { [weak self] in
             if self?.arrangeColumns() == true { self?.sizeColumns() }
         }
+        model.onWidths = { [weak self] in self?.sizeColumns() }
         away = Set(model.actions.selected)          // #3149: this table is made anew at each change of tab
         coming = model.listPlace
         refresh()
@@ -226,7 +235,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
             let c = NSTableColumn(identifier: id)
             c.headerCell = ProcessHeaderCell(textCell: spec.title)
             c.headerCell.alignment = spec.isText ? .left : .right
-            c.resizingMask = column == .name ? .autoresizingMask : []
+            c.resizingMask = .userResizingMask
             table.addTableColumn(c)
             if table.numberOfColumns - 1 != place { table.moveColumn(table.numberOfColumns - 1, toColumn: place) }
         }
@@ -281,7 +290,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         menu.addItem(.separator())
         add("Choose Columns\u{2026}", to: menu) { $0.choice.openChooser() }
         let sets = model.choice.sets, below = addMenu("Column Sets", to: menu)
-        for set in sets { add(set.name, to: below, isOn: set.columns == shown) { $0.show(set.columns) } }
+        for set in sets { add(set.name, to: below, isOn: set.columns == shown) { $0.show(set) } }
         if !sets.isEmpty { below.addItem(.separator()) }
         add("Save as Set\u{2026}", to: below) { $0.choice.askName() }
         if !sets.isEmpty {
@@ -321,15 +330,19 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
 
     /// The header is one line higher while a column with a total is shown; the rows under it stay where they were.
     private func sizeColumns() {
+        let was = isArranging
+        isArranging = true
+        defer { isArranging = was }
         let clip = scroll.contentView, top = clip.bounds.minY + clip.contentInsets.top
         let height = look.headerHeight + (columns.contains { $0.spec.total != nil } ? look.totalHeight : 0)
         let isOther = table.headerView.map { $0.frame.height != height } ?? false
         if isOther { table.headerView?.frame.size.height = height }
         for (c, column) in zip(table.tableColumns, columns) {
-            c.minWidth = sz(column == .name ? 160 : column.spec.width)
-            c.width = sz(column.spec.width)
+            c.minWidth = sz(column.leastWidth)
+            c.maxWidth = sz(PlainListLayout.widest)
+            if let kept = model.widths[column.rawValue] { c.width = sz(kept).rounded() } else if column != .name { c.width = sz(column.spec.width) }
         }
-        table.sizeToFit()
+        shareName()
         scroll.tile()
         if isOther {
             var bounds = clip.bounds
@@ -349,7 +362,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
             let spec = column.spec, cell = c.headerCell
             let sort = model.tree.sort.flatMap { $0.column == column ? $0 : nil }
             let title = spec.title + (sort.map { $0.ascending ? " \u{2191}" : " \u{2193}" } ?? "")
-            let total = spec.total.map { $0(model.totals) ?? ProcessCellContent.dash }
+            let total = spec.total.map { $0(model.totals).map(model.numbers.dress) ?? ProcessCellContent.dash }
             if cell.stringValue != title || cell.representedObject as? String != total {
                 cell.state = sort == nil ? .off : .on
                 cell.stringValue = title
@@ -357,7 +370,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
                 isChanged = true
             }
             let state = sort.map { $0.ascending ? "sorted ascending" : "sorted descending" } ?? "not sorted"
-            let all = spec.total.map { ", all programs together \($0(model.totals) ?? "not known")" } ?? "", said = "\(spec.name)\(all), \(state)"
+            let all = spec.total.map { ", all programs together \($0(model.totals).map(model.numbers.dress) ?? "not known")" } ?? "", said = "\(spec.name)\(all), \(state)"
             if cell.accessibilityLabel() != said { cell.setAccessibilityLabel(said) }
             let named = all.isEmpty && spec.name == spec.title ? nil : spec.name + all
             let tip = spec.about.map { [named, $0].compactMap { $0 }.joined(separator: "\n") } ?? named
@@ -393,7 +406,68 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         table.enumerateAvailableRowViews { view, _ in (view.view(atColumn: n) as? ProcessCell)?.held = now }
     }
 
-    func tableViewColumnDidResize(_ notification: Notification) { holdName() }
+    // MARK: widths (#3230)
+
+    /// The person has the edge of a column. AppKit posts this for each step of the mouse; the cells follow by their frames.
+    func tableViewColumnDidResize(_ notification: Notification) {
+        holdName()
+        guard !isArranging, let c = notification.userInfo?["NSTableColumn"] as? NSTableColumn, let column = ProcessColumn(rawValue: c.identifier.rawValue) else { return }
+        model.widen(column, to: Double(c.width / ThemeRuntime.scale))
+        guard isDragged() else { return edgeLetGo() }
+        guard !isWaiting else { return }
+        isWaiting = true
+        // The default mode of the run loop comes back when the edge is let go.
+        RunLoop.main.perform(inModes: [.default]) { [weak self, model] in
+            MainActor.assumeIsolated {
+                model.saveWidths()
+                self?.isWaiting = false
+                self?.shareName()
+            }
+        }
+    }
+    private var isWaiting = false
+    lazy var isDragged: () -> Bool = { [weak table] in
+        guard let header = table?.headerView as? ProcessHeaderView else { return false }
+        return header.resizedColumn >= 0 || header.name.isGripped
+    }
+
+    private func edgeLetGo() {
+        model.saveWidths()
+        shareName()
+    }
+
+    /// The name has what the others leave, until the person gives it a width. Not under the mouse: an edge would run away from it.
+    @objc private func shareName() {
+        guard model.widths[ProcessColumn.name.rawValue] == nil, !isDragged(),
+              let name = table.tableColumn(withIdentifier: .init(ProcessColumn.name.rawValue)) else { return }
+        let was = isArranging
+        isArranging = true
+        defer { isArranging = was }
+        let others = table.tableColumns.reduce(0) { $1 === name ? $0 : $0 + $1.width }
+        let width = max(scroll.contentView.bounds.width.rounded(.down) - others, sz(ProcessColumn.leastNameLeft))
+        if name.width != width { name.width = width }
+    }
+
+    /// A double click on an edge: the widest text of the header and of the rows in view, which have their cells.
+    func tableView(_ tableView: NSTableView, sizeToFitWidthOfColumn n: Int) -> CGFloat {
+        guard let column = columns.indices.contains(n) ? columns[n] : nil else { return sz(ProcessColumn.name.spec.width) }
+        // With the arrow of a sorted column, which a click can bring at any time.
+        var widest = ProcessHeaderCell.text(column.spec.title + " \u{2193}", isOn: true).size().width
+        if let total = table.tableColumns[n].headerCell.representedObject as? String { widest = max(widest, ProcessHeaderCell.text(total, isOn: true, isTotal: true).size().width) }
+        widest = widest.rounded(.up) + 2 * look.gap + 1
+        if column.graph != nil { widest = max(widest, sz(column.spec.width)) }
+        let rows = table.rows(in: table.visibleRect)
+        for row in rows.location..<rows.location + rows.length {
+            if let cell = table.view(atColumn: n, row: row, makeIfNecessary: false) as? ProcessCell { widest = max(widest, cell.fitting) }
+        }
+        return min(max(widest, sz(column.leastWidth)), sz(ProcessColumnWidths.widestFit)).rounded(.up)
+    }
+
+    private func fitName() {
+        guard let n = columns.firstIndex(of: .name) else { return }
+        table.tableColumns[n].width = tableView(table, sizeToFitWidthOfColumn: n)
+        edgeLetGo()
+    }
 
     // MARK: refresh
 
@@ -724,26 +798,28 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     func words(_ graph: ProcessGraphCell) -> String {
         let place = table.row(for: graph)
         guard shown.indices.contains(place), shown[place].id == graph.id else { return "" }
-        let row = shown[place].row, spec = graph.column.spec, now = spec.text(row)
+        let row = shown[place].row, spec = graph.column.spec, now = shown[place].shown(graph.column, .plain)
         let said = graph.kind.words(now: now, samples(shown[place].id, graph.most))
         let more = now == nil ? spec.missing(row, isOwn: row.userID == ProcessCellContent.ownUser) : spec.note?(row)
-        return said + (more.map { "\n" + $0 } ?? "")
+        return model.numbers.dress(said + (more.map { "\n" + $0 } ?? ""))
     }
 
     private func content(_ item: FlatRow, _ column: ProcessColumn) -> ProcessCellContent {
-        var content = ProcessCellContent(item, column)
+        var content = ProcessCellContent(item, column, model.numbers)
         let kind = model.kind(of: item.id)
         if item.fits { content.kind = kind }            // a parent that does not fit the search stays grey
         if column == .name {
             content.icon = icons.image(for: item.row.path)
             content.note = ProcessNameTip.text(item.row, kind)
+        } else if column == .session, let tip = item.row.session?.tip(in: model.numbers) {
+            if content.hint != nil { content.hint = tip } else { content.note = tip }
         }
         return content
     }
 
     private func fill(_ view: ProcessRowView?, _ item: FlatRow) {
         let kind = model.kind(of: item.id)
-        view?.show(ProcessCellContent.spoken(item, kind), look, item.fits ? kind : nil)
+        view?.show(ProcessCellContent.spoken(item, kind, model.numbers), look, item.fits ? kind : nil)
     }
 
     /// #3088: an icon has come: only the name cells are looked at, and only those with another icon are touched.
@@ -945,6 +1021,8 @@ final class ProcessMenuItem: NSMenuItem {
 final class ProcessHeaderView: NSTableHeaderView {
     var onMenu: ((_ column: Int) -> NSMenu?)?
 
+    /// #3230: the edge of the held name: each step of the mouse, its end, and a double click.
+    var onHeldWidth: ((CGFloat) -> Void)?, onHeldEnd: (() -> Void)?, onHeldFit: (() -> Void)?
     /// A click on the name while it is held.
     var onHeldName: (() -> Void)?
     /// #3117: the header of the name, over the others while the table is scrolled sideways.
@@ -974,9 +1052,30 @@ final class ProcessHeldHeader: NSView {
         NSRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height).fill()
     }
 
-    /// The name is never dragged, so a press can only be a click.
-    override func mouseDown(with event: NSEvent) {}
+    /// #3230: the edge at the right, held by the mouse: where it was taken, and how wide the name was.
+    private var grip: (x: CGFloat, width: CGFloat)?
+    var isGripped: Bool { grip != nil }
+    private var isOnEdge = false
+    private var edge: NSRect { NSRect(x: bounds.maxX - sz(5), y: 0, width: sz(5), height: bounds.height) }
+
+    override func resetCursorRects() { addCursorRect(edge, cursor: .resizeLeftRight) }
+
+    /// The name is never moved, so a press beside the edge can only be a click.
+    override func mouseDown(with event: NSEvent) {
+        isOnEdge = edge.contains(convert(event.locationInWindow, from: nil))
+        guard isOnEdge else { return }
+        if event.clickCount == 2 { header?.onHeldFit?() } else { grip = (event.locationInWindow.x, bounds.width) }
+    }
+    override func mouseDragged(with event: NSEvent) {
+        if let grip { header?.onHeldWidth?(grip.width + event.locationInWindow.x - grip.x) }
+    }
     override func mouseUp(with event: NSEvent) {
+        guard !isOnEdge else {
+            guard grip != nil else { return }
+            grip = nil
+            header?.onHeldEnd?()
+            return
+        }
         if bounds.contains(convert(event.locationInWindow, from: nil)) { header?.onHeldName?() }
     }
     override func menu(for event: NSEvent) -> NSMenu? { header?.onMenu?(0) }
@@ -1117,6 +1216,43 @@ final class ProcessNameGround: NSView {
     }
 }
 
+/// #3230: the text of a cell. Where the cell has more to say, the tip begins with the text if that is cut. It is put together, and
+/// the text measured, when somebody points at it.
+final class ProcessCellLabel: NSTextField, NSViewToolTipOwner {
+    private var tip: NSView.ToolTipTag?
+    private var said: String?
+
+    override var toolTip: String? {
+        get { said }
+        set {
+            let had = said != nil
+            said = newValue
+            guard had != (newValue != nil) else { return }
+            allowsExpansionToolTips = newValue == nil       // one tip, not two
+            place()
+        }
+    }
+
+    override func setFrameSize(_ size: NSSize) {
+        let old = frame.size
+        super.setFrameSize(size)
+        if size != old, said != nil { place() }
+    }
+
+    private func place() {
+        if let tip { removeToolTip(tip) }
+        tip = said == nil ? nil : addToolTip(bounds, owner: self, userData: nil)
+    }
+
+    var isCut: Bool { intrinsicContentSize.width > bounds.width }
+
+    func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData: UnsafeMutableRawPointer?) -> String {
+        guard let said else { return "" }
+        let whole = String(stringValue.prefix(1_024))
+        return isCut && !said.hasPrefix(whole) ? whole + "\n" + said : said
+    }
+}
+
 final class ProcessCell: NSView {
     private(set) var ground: ProcessNameGround?
     /// #3117: the name cell only: how far it stands to the right of its own place, which is the left edge of the row.
@@ -1131,7 +1267,7 @@ final class ProcessCell: NSView {
     /// After AppKit has laid out the row.
     func keepPlace() { if held > 0, frame.minX != held { super.setFrameOrigin(NSPoint(x: held, y: frame.minY)) } }
 
-    let label = NSTextField(labelWithString: "")
+    let label = ProcessCellLabel(labelWithString: "")
     private(set) var triangle: NSButton?
     private(set) var icon: NSImageView?
     private(set) var content: ProcessCellContent?
@@ -1146,7 +1282,7 @@ final class ProcessCell: NSView {
         identifier = .init(column.rawValue)
         label.alignment = column.spec.isText ? .left : .right
         label.lineBreakMode = column == .path ? .byTruncatingMiddle : .byTruncatingTail
-        label.allowsExpansionToolTips = column == .path || column == .comment     // the whole path when it does not fit
+        label.allowsExpansionToolTips = true        // #3230: AppKit shows the whole text of a cell where it does not fit
         if column == .name {
             let ground = ProcessNameGround()
             ground.isHidden = true
@@ -1214,6 +1350,17 @@ final class ProcessCell: NSView {
         return true
     }
 
+    /// #3230: as wide as its text needs.
+    var fitting: CGFloat {
+        guard let look else { return 0 }
+        return lead(look) + label.intrinsicContentSize.width.rounded(.up) + 1 + look.gap
+    }
+    /// Where the text begins.
+    private func lead(_ look: ProcessTableLook) -> CGFloat {
+        guard triangle != nil else { return look.gap }
+        return look.gap + CGFloat(content?.depth ?? 0) * look.indent + look.indent + look.gap / 2 + look.icon + look.gap
+    }
+
     /// Another icon and nothing else: its place is kept from the start, so no text moves.
     func show(_ new: NSImage) {
         guard let icon, content != nil, icon.image !== new else { return }
@@ -1233,9 +1380,9 @@ final class ProcessCell: NSView {
         }
         if let icon {
             icon.frame = NSRect(x: left, y: ((bounds.height - look.icon) / 2).rounded(), width: look.icon, height: look.icon)
-            left += look.icon + look.gap
         }
         let height = label.intrinsicContentSize.height
+        left = lead(look)
         label.frame = NSRect(x: left, y: ((bounds.height - height) / 2).rounded(), width: max(bounds.width - left - look.gap, 0), height: height)
     }
 
