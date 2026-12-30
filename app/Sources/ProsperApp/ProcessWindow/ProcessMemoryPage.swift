@@ -218,7 +218,10 @@ struct ProcessMemoryRows: Equatable, Sendable {
 /// Reads for the Memory page: once when the page is opened or seen again, and then only when it is asked to.
 @MainActor
 final class ProcessMemoryReader {
-    private let id: ProcessIdentity, read: @Sendable (ProcessIdentity, () -> Bool) -> ProcessDetailAnswer<MemoryMapReading>
+    typealias Answer = ProcessDetailAnswer<MemoryMapReading>
+    /// #3303: what the root helper tells when macOS refused. `isShown`: there is a list on the page. nil: nobody wants it any more.
+    typealias Further = @Sendable (_ own: Answer, _ isShown: Bool, _ isWanted: @Sendable () -> Bool) async -> Answer?
+    private let id: ProcessIdentity, read: @Sendable (ProcessIdentity, () -> Bool) -> Answer, further: Further
     private let list: PlainList, live: ProcessDetailLive
     /// The page is on screen, also after the program ended; the program is still read.
     var isOnPage: () -> Bool = { false }, isLive: () -> Bool = { false }
@@ -230,8 +233,9 @@ final class ProcessMemoryReader {
     /// For tests: nothing is on its way.
     var isIdle: Bool { !isAsking && !isShowing && !list.isArranging }
 
-    init(id: ProcessIdentity, read: @escaping @Sendable (ProcessIdentity, () -> Bool) -> ProcessDetailAnswer<MemoryMapReading>, list: PlainList, live: ProcessDetailLive) {
-        (self.id, self.read, self.list, self.live) = (id, read, list, live)
+    init(id: ProcessIdentity, read: @escaping @Sendable (ProcessIdentity, () -> Bool) -> Answer, further: @escaping Further,
+         list: PlainList, live: ProcessDetailLive) {
+        (self.id, self.read, self.further, self.list, self.live) = (id, read, further, list, live)
         nameHidden()
         list.onOption = { [weak self] in
             self?.nameHidden()
@@ -265,9 +269,10 @@ final class ProcessMemoryReader {
         guard isDue, !isAsking, isLive(), isOnPage() else { return }
         (isDue, isAsking) = (false, true)
         live.isReadingMemory = true
-        let id = id, read = read, visit = visit
+        let id = id, read = read, visit = visit, further = further, isShown = reading != nil
         Task { [weak self] in
-            let found = await ProcessDetailWork.openFiles(of: id, for: .memory, visit) { read(id) { visit.isOn } }
+            var found = await ProcessDetailWork.openFiles(of: id, for: .memory, visit) { read(id) { visit.isOn } }
+            if let own = found { found = await further(own, isShown) { visit.isOn } }
             guard let self else { return }
             isAsking = false
             // With new regions the button says so until their rows are there.
@@ -278,7 +283,7 @@ final class ProcessMemoryReader {
             case .given(let new):
                 reading = new
                 show()
-            // The next look at the program says that it ended; nil: the call of an earlier window is still out.
+            // The next look at the program says that it ended; late: the root helper's answer was missed; nil: the call of an earlier window is still out.
             case .not(.ended), .late, nil: isDue = true
             case .not(let why):
                 reading = nil

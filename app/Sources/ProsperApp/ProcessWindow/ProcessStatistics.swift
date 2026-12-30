@@ -172,8 +172,11 @@ struct ProcessStatistics {
     private var recent: [ProcessStatistic: Recent] = [:]
     private var switches = Counter(), faults = Counter()
     private var row: ProcessRow?, counts = ProcessCounts()
+    /// #3303: the open files, from the root helper. nil: it has not told them.
+    private(set) var toldFiles: ProcessFileCount?
 
     var isEmpty: Bool { row == nil }
+    var lacksFiles: Bool { counts.files == .refused }
 
     mutating func take(_ row: ProcessRow) {
         self.row = row
@@ -193,7 +196,16 @@ struct ProcessStatistics {
         put(.faults, task?.faults.map { Double($0) })
         put(.faultRate, faults.rate)
         put(.threads, task.map { Double($0.threads) })
-        put(.openFiles, counts.files.value.map { Double($0) })
+        // The told one is counted when it comes, not once more with each reading.
+        if counts.files.value != nil { toldFiles = nil }
+        if toldFiles == nil { put(.openFiles, counts.files.value.map { Double($0) }) }
+    }
+
+    /// #3303: nil: not told, or no longer true. Of a list that was cut only a least number is known, and that is no value.
+    mutating func take(told files: ProcessFileCount?) {
+        guard lacksFiles else { return toldFiles = nil }
+        toldFiles = files
+        put(.openFiles, files.flatMap { $0.isCut ? nil : Double($0.count) })
     }
 
     private mutating func put(_ id: ProcessStatistic, _ value: Double?) {
@@ -262,6 +274,8 @@ struct ProcessStatistics {
             }
         }
         switch id {
+        case .openFiles where toldFiles?.isCut == true && counts.files == .refused:
+            return "It has more than \(toldFiles?.count.formatted() ?? "") files open. Prosper does not count further."
         case .openFiles: return asked(counts.files, refused)
         case .switches, .faults: return asked(counts.task, Spec.full)
         case .switchRate: return asked(counts.task, counts.task.value?.switches == nil ? Spec.full : Spec.tooEarly)

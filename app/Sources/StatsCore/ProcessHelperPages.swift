@@ -5,6 +5,7 @@
 
 import Darwin
 import Foundation
+import os
 
 /// One start of one program in the helper's words (ProcessRef, which this module does not know).
 struct ProcessHelperProgram: Sendable, Equatable {
@@ -28,14 +29,25 @@ struct ProcessHelperProgram: Sendable, Equatable {
 /// also when its window was closed and opened again: the second one gets the answer to the first.
 package final class ProcessHelperPages: @unchecked Sendable {      // everything mutable only under the lock
     enum Page: Hashable, Sendable {
-        case folder, arguments, files, sockets
-        /// HelperCall.Name: processDetails, processArguments, openFiles, sockets.
+        /// #3303: `count`: how many files are open, for the Statistics page. `memory` and `libraries` are two shapes of one call.
+        case folder, arguments, files, sockets, threads, memory, libraries, count
+        /// HelperCall.Name: processDetails, processArguments, openFiles, sockets, threads, memoryMap.
         var call: UInt32 {
             switch self {
             case .folder: 2
             case .arguments: 3
-            case .files: 4
+            case .files, .count: 4
             case .sockets: 5
+            case .threads: 6
+            case .memory, .libraries: 7
+            }
+        }
+        /// What HelperCall takes after the program: of a memory map, whether only the files are wanted.
+        var more: [UInt64] {
+            switch self {
+            case .memory: [0]
+            case .libraries: [1]
+            case .folder, .arguments, .files, .sockets, .threads, .count: []
             }
         }
     }
@@ -43,52 +55,86 @@ package final class ProcessHelperPages: @unchecked Sendable {      // everything
     static let done: Int32 = 0, gone: Int32 = 9, protected: Int32 = 12
     /// Seconds between two questions of one page that reads again and again. The arguments are asked by a press alone.
     static let pace = 2.0
+    /// #3303: so many seconds after the first missed answer a list that is shown gives way to the page's own words.
+    static let longestMiss = 10.0
 
-    private enum Told: Sendable { case done([ProcessHelperAnswer]), ended, protected, nothing }
+    private enum Told: Sendable { case done([ProcessHelperAnswer], ProcessHelperProgram), ended, protected, nothing }
     private enum Turn { case out(Task<Told, Never>), wait(Double) }
     private struct Asked: Hashable { let program: ProcessIdentity, page: Page }
+    /// Whose the last good answer was, and when one was first missed after it.
+    private struct Last { let program: ProcessHelperProgram; var missedAt: Double? }
 
     package let source: ProcessHelperSource
-    private let record: ProcessDetailSource.Record, program: @Sendable (Int32) -> ProcessHelperProgram?
+    private let record: ProcessDetailSource.Record, program: @Sendable (Int32) -> ProcessHelperProgram?, path: @Sendable (Int32) -> String?
     private let pause: @Sendable (_ seconds: Double) async -> Void
     private let lock = NSLock()
-    private var out: [Asked: Task<Told, Never>] = [:], askedAt: [Asked: Double] = [:]
+    private var out: [Asked: Task<Told, Never>] = [:], askedAt: [Asked: Double] = [:], last: [Asked: Last] = [:]
 
     package convenience init(_ source: ProcessHelperSource) {
         self.init(source, record: ProcessDetailSource.record, program: ProcessHelperProgram.live) { try? await Task.sleep(for: .seconds($0)) }
     }
     init(_ source: ProcessHelperSource, record: @escaping ProcessDetailSource.Record, program: @escaping @Sendable (Int32) -> ProcessHelperProgram?,
-         pause: @escaping @Sendable (_ seconds: Double) async -> Void) {
-        (self.source, self.record, self.program, self.pause) = (source, record, program, pause)
+         path: @escaping @Sendable (Int32) -> String? = { ProcessSource.livePath($0) }, pause: @escaping @Sendable (_ seconds: Double) async -> Void) {
+        (self.source, self.record, self.program, self.path, self.pause) = (source, record, program, path, pause)
     }
 
-    // MARK: one for each page. `own`: what the page read itself. nil: nobody wants it any more.
+    // MARK: one for each page. `own`: what the page read itself. `isShown`: it has something of an earlier answer on it. nil: nobody
+    // wants it any more; `late`: this answer was missed, and what is shown stays.
 
-    package func folder(_ id: ProcessIdentity, _ own: ProcessDetailAnswer<String>, isWanted: @Sendable () -> Bool) async -> ProcessDetailAnswer<String>? {
-        await ask(.folder, id, own, isWanted) { $0.first.flatMap { ProcessHelperRecords.folder($0, of: id.pid) } }
+    package func folder(_ id: ProcessIdentity, _ own: ProcessDetailAnswer<String>, isShown: Bool = false, isWanted: @Sendable () -> Bool) async -> ProcessDetailAnswer<String>? {
+        await ask(.folder, id, own, isShown, isWanted) { $0.first.flatMap { ProcessHelperRecords.folder($0, of: id.pid) } }
     }
     package func arguments(_ id: ProcessIdentity, _ own: ProcessDetailAnswer<ProcessArguments>, isWanted: @Sendable () -> Bool) async -> ProcessDetailAnswer<ProcessArguments>? {
-        await ask(.arguments, id, own, isWanted) { $0.first.map(ProcessHelperRecords.arguments) }
+        await ask(.arguments, id, own, false, isWanted) { $0.first.map(ProcessHelperRecords.arguments) }
     }
-    package func files(_ id: ProcessIdentity, _ own: ProcessDetailAnswer<ProcessFileReading>, isWanted: @Sendable () -> Bool) async -> ProcessDetailAnswer<ProcessFileReading>? {
-        await ask(.files, id, own, isWanted) { all in all.first.flatMap { ProcessHelperRecords.files($0, sockets: all.dropFirst().first) } }
+    package func files(_ id: ProcessIdentity, _ own: ProcessDetailAnswer<ProcessFileReading>, isShown: Bool = false, isWanted: @Sendable () -> Bool) async -> ProcessDetailAnswer<ProcessFileReading>? {
+        await ask(.files, id, own, isShown, isWanted) { all in all.first.flatMap { ProcessHelperRecords.files($0, sockets: all.dropFirst().first) } }
     }
-    package func sockets(_ id: ProcessIdentity, _ own: ProcessDetailAnswer<ProcessFileReading>, isWanted: @Sendable () -> Bool) async -> ProcessDetailAnswer<ProcessFileReading>? {
-        await ask(.sockets, id, own, isWanted) { $0.first.flatMap(ProcessHelperRecords.sockets) }
+    package func sockets(_ id: ProcessIdentity, _ own: ProcessDetailAnswer<ProcessFileReading>, isShown: Bool = false, isWanted: @Sendable () -> Bool) async -> ProcessDetailAnswer<ProcessFileReading>? {
+        await ask(.sockets, id, own, isShown, isWanted) { $0.first.flatMap(ProcessHelperRecords.sockets) }
+    }
+    package func threads(_ id: ProcessIdentity, _ own: ProcessDetailAnswer<ProcessThreadReading>, isShown: Bool = false, isWanted: @Sendable () -> Bool) async -> ProcessDetailAnswer<ProcessThreadReading>? {
+        await ask(.threads, id, own, isShown, isWanted) { $0.first.flatMap(ProcessHelperRecords.threads) }
+    }
+    package func memory(_ id: ProcessIdentity, _ own: ProcessDetailAnswer<MemoryMapReading>, isShown: Bool = false, isWanted: @Sendable () -> Bool) async -> ProcessDetailAnswer<MemoryMapReading>? {
+        await ask(.memory, id, own, isShown, isWanted) { $0.first.flatMap { ProcessHelperRecords.memory($0, isWanted: isWanted) } }
+    }
+    package func libraries(_ id: ProcessIdentity, _ own: ProcessDetailAnswer<ProcessLibraryReading>, isShown: Bool = false, isWanted: @Sendable () -> Bool) async -> ProcessDetailAnswer<ProcessLibraryReading>? {
+        await ask(.libraries, id, own, isShown, isWanted) { $0.first.flatMap { ProcessHelperRecords.libraries($0, program: path(id.pid), isWanted: isWanted) } }
+    }
+    package func fileCount(_ id: ProcessIdentity, _ own: ProcessDetailAnswer<ProcessFileCount>, isShown: Bool = false, isWanted: @Sendable () -> Bool) async -> ProcessDetailAnswer<ProcessFileCount>? {
+        await ask(.count, id, own, isShown, isWanted) { $0.first.flatMap(ProcessHelperRecords.fileCount) }
     }
 
     // MARK: the way of asking
 
-    private func ask<Value>(_ page: Page, _ id: ProcessIdentity, _ own: ProcessDetailAnswer<Value>, _ isWanted: @Sendable () -> Bool,
+    private func ask<Value>(_ page: Page, _ id: ProcessIdentity, _ own: ProcessDetailAnswer<Value>, _ isShown: Bool, _ isWanted: @Sendable () -> Bool,
                             _ decode: ([ProcessHelperAnswer]) -> Value?) async -> ProcessDetailAnswer<Value>? {
         guard case .not(.belongsTo) = own, source.isOn() else { return own }
         guard let told = await turn(page, id, isWanted), isWanted() else { return nil }
         guard source.isOn() else { return own }     // turned off meanwhile
         switch told {
-        case .done(let answers): return decode(answers).map { .given($0) } ?? own
+        case .done(let answers, let program):
+            guard let value = decode(answers) else { return isWanted() ? own : nil }
+            lock.withLock {
+                if last.count >= 1_000 { last = [:] }       // of windows closed long ago
+                last[Asked(program: id, page: page)] = Last(program: program)
+            }
+            return .given(value)
         case .ended: return .not(.ended)
         case .protected: return .not(.protected)
-        case .nothing: return own
+        case .nothing: return isShown && isStillGood(Asked(program: id, page: page)) ? .late : own
+        }
+    }
+
+    /// A missed answer, for whatever reason: what the last one told is still shown for a while, if no exec was in between.
+    private func isStillGood(_ asked: Asked) -> Bool {
+        let now = source.now(), program = program(asked.program.pid)
+        return lock.withLock {
+            guard let old = last[asked], old.program == program else { return false }
+            let since = old.missedAt ?? now
+            last[asked]?.missedAt = since
+            return (0...Self.longestMiss).contains(now - since)
         }
     }
 
@@ -124,21 +170,26 @@ package final class ProcessHelperPages: @unchecked Sendable {      // everything
         return isThere(id) ? told : .ended
     }
 
-    /// The numbers first, then whose they are. After an exec the helper says `gone` for a program that is still there: once
-    /// more with the new numbers, and not a third time.
+    /// The numbers first, then whose they are. After an exec the helper says `gone` for a program that is still there, or #3303 its
+    /// answer was on its way during it: once more with the new numbers, and not a third time.
     private func answer(_ page: Page, _ id: ProcessIdentity) async -> Told {
         for _ in 0..<2 {
-            guard let program = program(id.pid), isThere(id), let first = await source.page(page.call, program.values) else { return .nothing }
+            guard let program = program(id.pid), isThere(id) else { return .nothing }
+            let start = source.now()
+            guard var first = await source.page(page.call, program.values + page.more) else { return .nothing }
+            (first.time, first.cost) = (source.now(), max(source.now() - start, 0))
             switch first.result {
             case Self.done:
+                var all = [first]
                 // The call for files tells of a socket only that it is one.
-                guard page == .files, ProcessHelperRecords.hasSocket(first), isThere(id),
-                      let second = await source.page(Page.sockets.call, program.values), second.result == Self.done else { return .done([first]) }
-                return .done([first, second])
-            case Self.gone: guard isThere(id) else { return .ended }
+                if page == .files, ProcessHelperRecords.hasSocket(first), isThere(id),
+                   let second = await source.page(Page.sockets.call, program.values), second.result == Self.done { all.append(second) }
+                if self.program(id.pid) == program { return .done(all, program) }
+            case Self.gone: break
             case Self.protected: return .protected
             default: return .nothing
             }
+            guard isThere(id) else { return .ended }
         }
         return .nothing
     }
@@ -164,6 +215,57 @@ enum ProcessHelperRecords {
     private static func hasEnd<Field>(_ field: Field) -> Bool { withUnsafeBytes(of: field) { $0.contains(0) } }
     /// And it is a whole path, or nothing.
     private static func isPath<Field>(_ field: Field) -> Bool { withUnsafeBytes(of: field) { ($0.first == 0 || $0.first == UInt8(ascii: "/")) && $0.contains(0) } }
+
+    /// #3303: the app's own reading, with these entries in the place of the kernel. A number that is there twice is believed in neither.
+    static func threads(_ answer: ProcessHelperAnswer) -> ProcessThreadReading? {
+        let size = MemoryLayout<UInt64>.size
+        let all = answer.entries.compactMap { entry -> (UInt64, proc_threadinfo)? in
+            guard entry.count > size, let info = filled(Data(entry.dropFirst(size)), proc_threadinfo()) else { return nil }
+            let number = entry.withUnsafeBytes { $0.loadUnaligned(as: UInt64.self) }
+            return number == 0 ? nil : (number, info)
+        }
+        let counts = Dictionary(all.map { ($0.0, 1) }, uniquingKeysWith: +), once = all.filter { counts[$0.0] == 1 }
+        let numbers = once.map(\.0), records = Dictionary(once, uniquingKeysWith: { first, _ in first })
+        let calls = ProcessThreadCalls(now: { answer.time }, list: { _, _ in numbers }, count: { _ in nil }, thread: { records[$1] })
+        guard var reading = ProcessThreadReading.read(0, calls), !reading.threads.isEmpty || answer.entries.isEmpty else { return nil }
+        reading.isCut = answer.isCut
+        return reading
+    }
+
+    /// #3303: the same for the memory. Its walk ends, and says so, at an entry that is no record and at an address that does not
+    /// grow. An answer without any region is none: each program has some.
+    static func memory(_ answer: ProcessHelperAnswer, isWanted: () -> Bool) -> MemoryMapReading? {
+        let entries = answer.entries, next = OSAllocatedUnfairLock(initialState: 0)
+        let calls = MemoryMapCalls(now: { answer.time }, next: { _, from in
+            let at = next.withLock { at in
+                defer { at += 1 }
+                return at
+            }
+            guard at < entries.count else { return .end }
+            guard let info = filled(entries[at], proc_regionwithpathinfo()), info.prp_prinfo.pri_address >= from else { return .failed }
+            var region = MemoryRegion(info)
+            // The region is there all the same; nothing is opened by such a path.
+            if !isPath(info.prp_vip.vip_path) { region.file?.isPath = false }
+            return .region(region)
+        }, nextFile: { _, _ in .failed })
+        guard var reading = MemoryMapReading.read(0, onlyFiles: false, calls, isWanted: isWanted), !reading.regions.isEmpty else { return nil }
+        reading.isWhole = reading.isWhole && !answer.isCut
+        reading.cost = answer.cost
+        return reading
+    }
+
+    /// Of a map of files alone.
+    static func libraries(_ answer: ProcessHelperAnswer, program: String?, isWanted: () -> Bool) -> ProcessLibraryReading? {
+        guard var map = memory(answer, isWanted: isWanted) else { return nil }
+        map.regions.removeAll { $0.file == nil }
+        return map.regions.isEmpty ? nil : ProcessLibraryReading(map, program: program)
+    }
+
+    /// By what each entry begins with; what it says of the file is not looked at.
+    static func fileCount(_ answer: ProcessHelperAnswer) -> ProcessFileCount? {
+        let count = heads(answer).count
+        return count > 0 || answer.entries.isEmpty ? ProcessFileCount(count: count, isCut: answer.isCut) : nil
+    }
 
     static func folder(_ answer: ProcessHelperAnswer, of pid: Int32) -> String? {
         let head = MemoryLayout<kinfo_proc>.size

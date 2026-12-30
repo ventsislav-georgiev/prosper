@@ -101,6 +101,7 @@ final class ProcessDetailModel: ObservableObject {
     private func restFiles() {
         filesVisit.stop()
         filesVisit = ProcessWanted()
+        if ended == nil { statistics.take(told: nil) }      // on the way back it is asked for anew
     }
     /// #3135: the list of the Connections page.
     let connections: PlainList
@@ -196,11 +197,14 @@ final class ProcessDetailModel: ObservableObject {
                                 isMarking: true, layout: list(third), keep: { keepList(third, $0) }, highlighting: highlighting)
         libraries = PlainList(name: fourth, columns: ProcessLibraryColumn.all, usual: ProcessLibraryColumn.usual, then: ProcessLibraryColumn.then, isMarking: true,
                               options: ProcessLibraryOption.all, layout: list(fourth), keep: { keepList(fourth, $0) }, highlighting: highlighting)
-        libraryReader = ProcessLibraryReader(id: row.id, source: source, list: libraries, live: live, off: coloursOff,
+        let program = row.id
+        libraryReader = ProcessLibraryReader(id: row.id, source: source, further: { await helper.libraries(program, $0, isShown: $1, isWanted: $2) },
+                                             list: libraries, live: live, off: coloursOff,
                                              longest: { ProcessHistory.longest(interval: interval()) })
         memory = PlainList(name: fifth, columns: ProcessMemoryColumn.all, usual: ProcessMemoryColumn.usual, options: ProcessMemoryOption.all, layout: list(fifth),
                            keep: { keepList(fifth, $0) }, highlighting: highlighting)
-        memoryReader = ProcessMemoryReader(id: row.id, read: source.memory, list: memory, live: live)
+        memoryReader = ProcessMemoryReader(id: row.id, read: source.memory, further: { await helper.memory(program, $0, isShown: $1, isWanted: $2) },
+                                           list: memory, live: live)
         let sixth = ProcessPage.environment.rawValue, login = source.login()
         environment = PlainList(name: sixth, columns: ProcessEnvironmentColumn.all(hasGroups: login != nil), usual: ProcessEnvironmentColumn.usual,
                                 options: ProcessEnvironmentOption.all(hasGroups: login != nil), layout: list(sixth), keep: { keepList(sixth, $0) }, highlighting: highlighting)
@@ -393,7 +397,39 @@ final class ProcessDetailModel: ObservableObject {
         statistics.take(row)
         // The list asks for the two apart: the open files only when their column is shown.
         guard row.task != .notAsked, row.openFiles != .notAsked else { return askCounts() }
-        statistics.take(ProcessCounts(task: row.task, files: row.openFiles), at: now(), longest: longest)
+        count(ProcessCounts(task: row.task, files: row.openFiles))
+    }
+
+    /// #3303: what macOS refuses comes from the list's own answer of the root helper, with that answer's time: the list can use
+    /// one answer for two readings, and nothing has changed between those.
+    private func count(_ found: ProcessCounts) {
+        var counts = found, time = now()
+        if let told = state.row.told, (counts.task.value ?? told.task) == told.task {
+            (counts.task, time) = (.given(told.task), Date(timeIntervalSinceReferenceDate: told.time))
+        }
+        statistics.take(counts, at: time, longest: longest)
+        askFileCount()
+    }
+
+    private(set) var isAskingFileCount = false
+    /// #3303: the number of open files, with each reading while the Statistics page is on screen.
+    private func askFileCount() {
+        guard page == .statistics, isLive, !isCovered, !isAskingFileCount, statistics.lacksFiles, state.row.userID != ProcessCellContent.ownUser else { return }
+        isAskingFileCount = true
+        let id = id, owner = state.row.user ?? "", visit = filesVisit, helper = helper, isShown = statistics.toldFiles != nil
+        Task { [weak self] in
+            let told = await helper.fileCount(id, .not(.belongsTo(owner)), isShown: isShown) { visit.isOn }
+            guard let self else { return }
+            isAskingFileCount = false
+            guard isLive, !isCovered, page == .statistics else { return }
+            guard let told else { return askFileCount() }       // left during the question, and back already
+            switch told {
+            case .given(let files): statistics.take(told: files)
+            case .not(.ended), .late: return
+            case .not: statistics.take(told: nil)
+            }
+            refreshNumbers()
+        }
     }
 
     private func askCounts() {
@@ -402,7 +438,7 @@ final class ProcessDetailModel: ObservableObject {
             let counts = await ProcessDetailWork.kernel { read(id) }
             // Ended, closed or covered meanwhile: nothing more is counted.
             guard let self, isLive, !isCovered, let counts else { return }
-            statistics.take(counts, at: now(), longest: longest)
+            count(counts)
             refreshNumbers()
         }
     }
@@ -492,6 +528,7 @@ final class ProcessDetailModel: ObservableObject {
         }
         if showsGPU, !hadGPU { startGPU() }
         refreshPage()
+        askFileCount()
     }
 
     /// What only the page on screen needs.
@@ -519,22 +556,30 @@ final class ProcessDetailModel: ObservableObject {
         guard !isAskingThreads else { return }
         isAskingThreads = true
         let id = id, read = source.threads, longest = longest, off = coloursOff(), before = threadRates, past = threads.past()
+        let visit = filesVisit, helper = helper, isShown = live.threads.isGiven
+        let make: @Sendable (ProcessDetailAnswer<ProcessThreadReading>) -> (ProcessDetailAnswer<ProcessThreadsState>, PlainListMade?, ProcessThreadRates) = { answer in
+            var rates = before
+            switch answer {
+            case .given(let reading):
+                rates.take(reading, longest: longest)
+                let new = ProcessThreadRows(reading, rates, isColoured: !off.contains(.suspended))
+                return (.given(new.state), past.made(new.rows, at: reading.time, longest: longest, off: off), rates)
+            case .not(let why): return (.not(why), nil, rates)
+            case .late: return (.late, nil, rates)
+            }
+        }
         Task { [weak self] in
-            let (answer, made, rates) = await ProcessDetailWork.kernel { () -> (ProcessDetailAnswer<ProcessThreadsState>, PlainListMade?, ProcessThreadRates) in
-                var rates = before
-                switch read(id) {
-                case .given(let reading):
-                    rates.take(reading, longest: longest)
-                    let new = ProcessThreadRows(reading, rates, isColoured: !off.contains(.suspended))
-                    return (.given(new.state), past.made(new.rows, at: reading.time, longest: longest, off: off), rates)
-                case .not(let why): return (.not(why), nil, rates)
-                case .late: return (.late, nil, rates)
-                }
+            var (answer, made, rates) = await ProcessDetailWork.kernel { make(read(id)) }, isDropped = false
+            if case .not(let why) = answer {
+                let told = await helper.threads(id, .not(why), isShown: isShown) { visit.isOn }
+                if let told, told != .not(why) { (answer, made, rates) = await ProcessDetailWork.kernel { make(told) } }
+                isDropped = told == nil
             }
             guard let self else { return }
             isAskingThreads = false
             // Ended meanwhile: the last list stays. Covered, or another page: nobody sees it.
             guard isLive, !isCovered, page == .threads else { return }
+            if isDropped { return askThreads() }        // left during the question, and back already
             threadRates = rates
             switch answer {
             case .given(let new):
@@ -553,6 +598,7 @@ final class ProcessDetailModel: ObservableObject {
         guard !isAskingFiles else { return }
         isAskingFiles = true
         let id = id, read = source.files, longest = longest, off = coloursOff(), past = files.past(), visit = filesVisit, helper = helper
+        let isShown = live.files.isGiven
         let make: @Sendable (ProcessDetailAnswer<ProcessFileReading>) -> (answer: ProcessDetailAnswer<ProcessFilesState>, made: PlainListMade?) = { answer in
             switch answer {
             case .given(let reading):
@@ -565,7 +611,7 @@ final class ProcessDetailModel: ObservableObject {
         Task { [weak self] in
             var found = await ProcessDetailWork.openFiles(of: id, visit) { make(read(id)) }
             if case .not(let why) = found?.answer {
-                let told = await helper.files(id, .not(why)) { visit.isOn }
+                let told = await helper.files(id, .not(why), isShown: isShown) { visit.isOn }
                 if told != .not(why) { found = if let told { await ProcessDetailWork.kernel { make(told) } } else { nil } }
             }
             guard let self else { return }
@@ -590,7 +636,7 @@ final class ProcessDetailModel: ObservableObject {
         guard !isAskingConnections else { return }
         (isAskingConnections, hasServices) = (true, showsServices)
         let id = id, read = source.sockets, services = hasServices ? source.services : nil, longest = longest, off = coloursOff(), before = socketTimes, past = connections.past(), now = now()
-        let visit = filesVisit, helper = helper
+        let visit = filesVisit, helper = helper, isShown = live.connections.isGiven
         let make: @Sendable (ProcessDetailAnswer<ProcessFileReading>) -> (ProcessDetailAnswer<ProcessConnectionsState>, PlainListMade?, ProcessSocketTimes) = { answer in
             switch answer {
             case .given(let reading):
@@ -604,7 +650,7 @@ final class ProcessDetailModel: ObservableObject {
         Task { [weak self] in
             var (answer, made, times) = await ProcessDetailWork.kernel { make(read(id)) }, isDropped = false
             if case .not(let why) = answer {
-                let told = await helper.sockets(id, .not(why)) { visit.isOn }
+                let told = await helper.sockets(id, .not(why), isShown: isShown) { visit.isOn }
                 if let told, told != .not(why) { (answer, made, times) = await ProcessDetailWork.kernel { make(told) } }
                 isDropped = told == nil
             }
@@ -650,14 +696,14 @@ final class ProcessDetailModel: ObservableObject {
     private func askFolder() {
         guard !isAskingFolder else { return }
         isAskingFolder = true
-        let id = id, folder = source.folder, visit = filesVisit, helper = helper
+        let id = id, folder = source.folder, visit = filesVisit, helper = helper, isShown = state.folder.value != nil
         Task { [weak self] in
-            let own = await ProcessDetailWork.files { folder(id) }, answer = await helper.folder(id, own) { visit.isOn }
+            let own = await ProcessDetailWork.files { folder(id) }, answer = await helper.folder(id, own, isShown: isShown) { visit.isOn }
             guard let self else { return }
             isAskingFolder = false
             guard let answer else { return isLive && !isCovered && page == .general ? askFolder() : () }
             // The last one stays when the program ended meanwhile.
-            guard !isStopped, answer != .not(.ended) || state.folder == .late else { return }
+            guard !isStopped, answer != .late, answer != .not(.ended) || state.folder == .late else { return }
             state.folder = answer
             draw()
         }

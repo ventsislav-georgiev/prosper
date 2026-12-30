@@ -49,6 +49,8 @@ public struct ProcessThreadReading: Sendable, Equatable {
     public var total: Int
     /// Seconds of a clock that nobody sets.
     public var time: Double
+    /// #3303: the root helper's answer was full: there are more than `total`.
+    public var isCut = false
     public init(_ threads: [ProcessThread] = [], total: Int? = nil, time: Double = 0) {
         (self.threads, self.total, self.time) = (threads, total ?? threads.count, time)
     }

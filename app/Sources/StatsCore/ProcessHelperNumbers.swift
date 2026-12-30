@@ -55,7 +55,14 @@ package struct ProcessHelperNumbers: Sendable {
 /// #3302: one answer about one program. `result`: HelperResult's number; `entries` only with done.
 package struct ProcessHelperAnswer: Sendable {
     let result: Int32, entries: [Data], isCut: Bool
+    /// #3303: when it came, on the clock of the readings, and how many seconds that took. The asker sets both.
+    var time = 0.0, cost = 0.0
     package init(result: Int32, entries: [Data] = [], isCut: Bool = false) { (self.result, self.entries, self.isCut) = (result, entries, isCut) }
+}
+
+/// #3303: how many files a program has open, or that there are more than so many.
+package struct ProcessFileCount: Sendable, Equatable {
+    package let count: Int, isCut: Bool
 }
 
 /// Where the answers come from. #3202 fills it with the one ProcessHelperClient of the app.

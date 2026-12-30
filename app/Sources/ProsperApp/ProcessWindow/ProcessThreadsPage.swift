@@ -69,11 +69,14 @@ enum ProcessThreadsState: Equatable, Sendable {
 
     init(_ reading: ProcessThreadReading) {
         let count = reading.threads.count, running = reading.threads.count { $0.state == .running }
-        let all = count < reading.total ? "Showing \(count.formatted()) of \(reading.total.formatted()) threads" : count == 1 ? "1 thread" : "\(count.formatted()) threads"
+        let all = count < reading.total || reading.isCut ? "Showing \(count.formatted()) of \(reading.isCut ? "more than " : "")\(reading.total.formatted()) threads"
+            : count == 1 ? "1 thread" : "\(count.formatted()) threads"
         self = .given(status: "\(all), \(running.formatted()) running", isEmpty: count == 0)
     }
 
     var status: String { if case .given(let status, false) = self { status } else { "" } }
+    /// #3303: a reading is on the page.
+    var isGiven: Bool { if case .given = self { true } else { false } }
     /// In place of the rows.
     var instead: String? {
         switch self {

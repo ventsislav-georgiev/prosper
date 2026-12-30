@@ -167,6 +167,11 @@ extension ProcessTaskNumbers {
     }
 }
 
+/// #3303: what the root helper told of a program whose numbers macOS refuses, and when, on the clock of the readings.
+package struct ProcessToldTask: Sendable, Equatable {
+    package let task: ProcessTaskNumbers, time: Double
+}
+
 public struct ProcessRow: Sendable, Equatable, Identifiable {
     public let id: ProcessIdentity
     public let parentPID: Int32
@@ -197,6 +202,8 @@ public struct ProcessRow: Sendable, Equatable, Identifiable {
     public internal(set) var gpu = ProcessAnswer<ProcessGPU>.notAsked   // #3116
     public var comment: String?                                     // #3095: what the person wrote about the program; nil: nothing
     public var session: ProcessRowSession?                          // #3198: nil: none is known, or not asked for
+    /// #3303: also when the list does not ask for `task`, for the program's own window. nil: macOS tells it, or nobody did.
+    package internal(set) var told: ProcessToldTask?
 }
 
 /// #3198: the Agent Session of a program, or the one that a program without a parent says it was started by.
@@ -534,7 +541,8 @@ public struct ProcessTable: Sendable {
                 children: children.map { $0[record.id.pid] ?? 0 }, task: task, switchRate: now.switches?.rate,
                 openFiles: Self.answer(reads.contains(.files), record.id.pid, source.files), program: now.programs,
                 architecture: source.isAppleSilicon ? (record.isTranslated ? .rosetta : .apple) : .intel,
-                isTraced: record.isTraced, isBackground: source.isBackground(record.id.pid)))
+                isTraced: record.isTraced, isBackground: source.isBackground(record.id.pid),
+                told: helped.map { ProcessToldTask(task: $0.task, time: taken) }))
         }
         known = next
         return rows

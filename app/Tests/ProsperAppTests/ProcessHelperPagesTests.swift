@@ -47,6 +47,25 @@ private func details(_ pid: Int32, _ folder: String, fills: Bool = false) -> Dat
     return withUnsafeBytes(of: info) { Data($0) } + short(folders)
 }
 private func told(_ entries: [Data], isCut: Bool = false) -> ProcessHelperAnswer { ProcessHelperAnswer(result: 0, entries: entries, isCut: isCut) }
+private func thread(_ number: UInt64, _ name: String = "", seconds: Double = 1, state: Int32 = TH_STATE_WAITING) -> Data {
+    var info = proc_threadinfo()
+    (info.pth_user_time, info.pth_run_state, info.pth_curpri, info.pth_priority) = (UInt64(seconds * 1e9), state, 31, 20)
+    put(name, in: &info.pth_name)
+    return withUnsafeBytes(of: number) { Data($0) } + short(info)
+}
+private func region(_ address: UInt64, _ size: UInt64 = 0x4000, _ path: String? = nil, runs: Bool = false, fills: Bool = false) -> Data {
+    var info = proc_regionwithpathinfo()
+    (info.prp_prinfo.pri_address, info.prp_prinfo.pri_size, info.prp_prinfo.pri_protection) = (address, size, runs ? 5 : 1)
+    (info.prp_prinfo.pri_pages_resident, info.prp_prinfo.pri_share_mode) = (1, UInt32(SM_PRIVATE))
+    if let path {
+        info.prp_vip.vip_vi.vi_stat.vst_ino = 77
+        put(path, in: &info.prp_vip.vip_path, fills: fills)
+    }
+    return short(info)
+}
+/// The files alone, and everything.
+private let maps: [UInt64: ProcessHelperAnswer] = [1: told([region(0x10000, 0x4000, "/opt/example/tool", runs: true)]),
+                                                   0: told([region(0x10000, 0x4000, "/opt/example/tool", runs: true), region(0x20000), region(0x30000)])]
 
 /// The helper and the programs it is asked about, all made up.
 private final class Helper: @unchecked Sendable {
@@ -54,6 +73,10 @@ private final class Helper: @unchecked Sendable {
     private var _isOn = true, _isHeld = false, _time = 100.0, _waited: [Double] = [], _asked: [(call: UInt32, values: [UInt64])] = [], _given = 0
     private var _record: ProcessRecord?, _version: Int32 = 1, _held: Set<UInt64> = [], _onAsk: (@Sendable (Int) -> Void)?
     private var _answers: [UInt32: ProcessHelperAnswer] = [:]
+    private var _maps: [UInt64: ProcessHelperAnswer] = [:]
+    /// Of the call for a memory map: by its fourth value.
+    var maps: [UInt64: ProcessHelperAnswer] { get { lock.withLock { _maps } } set { lock.withLock { _maps = newValue } } }
+    var shapes: [UInt64] { lock.withLock { _asked.filter { $0.call == 7 }.compactMap { $0.values.count == 4 ? $0.values.last : nil } } }
     var isOn: Bool { get { lock.withLock { _isOn } } set { lock.withLock { _isOn = newValue } } }
     var isHeld: Bool { get { lock.withLock { _isHeld } } set { lock.withLock { _isHeld = newValue } } }
     /// These programs get no answer while they are in it.
@@ -75,7 +98,7 @@ private final class Helper: @unchecked Sendable {
             let count = self.lock.withLock { self._asked.append((call, values)); return self._asked.count }
             self.onAsk?(count)
             for _ in 0..<5_000 where self.isHeld || self.held.contains(values.first ?? 0) { try? await Task.sleep(for: .milliseconds(2)) }
-            return self.lock.withLock { self._given += 1; return self._answers[call] }
+            return self.lock.withLock { self._given += 1; return call == 7 ? self._maps[values.last ?? 9] : self._answers[call] }
         }, end: { XCTFail("no window ends the connection") }, now: { self.time })
     }
     func pages() -> ProcessHelperPages {
@@ -83,7 +106,7 @@ private final class Helper: @unchecked Sendable {
             if let now = self.record { return .success(now) }
             return .success(ProcessRecord(id: ProcessIdentity(pid: pid, startSeconds: 10, startMicroseconds: 0), parentPID: 1, userID: 0, state: .running, nice: 0, shortName: "tool"))
         }, program: { ProcessHelperProgram(pid: $0, uniqueID: 700, pidVersion: self.version) },
-        pause: { seconds in self.lock.withLock { self._waited.append(seconds); self._time += seconds } })
+        path: { _ in "/opt/example/tool" }, pause: { seconds in self.lock.withLock { self._waited.append(seconds); self._time += seconds } })
     }
     func become(_ pid: Int32, start: Int = 10, state: ProcessState = .running) {
         record = ProcessRecord(id: ProcessIdentity(pid: pid, startSeconds: start, startMicroseconds: 0), parentPID: 1, userID: 0, state: state, nice: 0, shortName: "tool")
@@ -211,6 +234,122 @@ final class ProcessHelperRecordsTests: XCTestCase {
         try compare(id, source, ours: 1, only: [queue, listener, shared, number])
     }
 
+    // MARK: #3303
+
+    func testThreads() throws {
+        func numbers(_ entries: Data..., isCut: Bool = false) -> [UInt64]? { ProcessHelperRecords.threads(told(entries, isCut: isCut))?.threads.map(\.id) }
+        let one = thread(5, "work\u{1B}er", seconds: 2.5)
+        XCTAssertLessThan(one.count, 8 + MemoryLayout<proc_threadinfo>.size, "it comes without the zeros at its end")
+        let read = try XCTUnwrap(ProcessHelperRecords.threads(told([one]))?.threads.first)
+        XCTAssertEqual(read, ProcessThread(id: 5, name: "work\u{1B}er", state: .waiting, priority: 31, basePriority: 20, userSeconds: 2.5))
+        XCTAssertEqual(ProcessThreadRows(ProcessThreadReading([read]), ProcessThreadRates(), isColoured: false).rows.first?.cells.contains { $0.text.contains("\u{1B}") }, false)
+        XCTAssertEqual(numbers(one, thread(6)), [5, 6], "control")
+        XCTAssertEqual(numbers(one, Data(), Data([1, 2, 3]), thread(6).prefix(8)), [5], "too short")
+        XCTAssertEqual(numbers(one, thread(6) + Data(repeating: 1, count: MemoryLayout<proc_threadinfo>.size)), [5], "too long")
+        XCTAssertEqual(numbers(one, thread(6), thread(7), thread(6, seconds: 9)), [5, 7], "twice: believed in neither")
+        XCTAssertEqual(numbers(one, thread(0)), [5])
+        XCTAssertTrue(numbers(Data([1])) == nil, "nothing to use")
+        XCTAssertEqual(numbers(), [], "it has none")
+        func status(_ isCut: Bool) -> String { ProcessThreadsState(ProcessHelperRecords.threads(told([one, thread(6)], isCut: isCut)) ?? ProcessThreadReading()).status }
+        XCTAssertEqual([status(false), status(true)], ["2 threads, 0 running", "Showing 2 of more than 2 threads, 0 running"])
+    }
+
+    private func map(_ entries: [Data], isCut: Bool = false) -> MemoryMapReading? { ProcessHelperRecords.memory(told(entries, isCut: isCut)) { true } }
+
+    func testTheMemoryMap() throws {
+        let good = [region(0x10000, 0x4000, "/opt/example/tool", runs: true), region(0x20000), region(0x24000)]
+        let read = try XCTUnwrap(map(good))
+        XCTAssertEqual(read.regions.map(\.address), [0x10000, 0x20000, 0x24000])
+        XCTAssertTrue(read.isWhole)
+        XCTAssertTrue(read.regions.first?.file?.path == "/opt/example/tool" && read.regions.first?.file?.isPath == true && read.regions.first?.canRun == true)
+        XCTAssertTrue(read.regions.last?.file == nil && read.regions.last?.share == .own)
+        XCTAssertEqual(map(good, isCut: true)?.isWhole, false)
+        XCTAssertTrue(ProcessMemoryState(try XCTUnwrap(map(good, isCut: true)), page: 16_384).status.hasSuffix("The reading broke off: there may be more."))
+        // As the app's own walk: a guard of no size behind the region before it is passed over, and nothing is cut.
+        let guarded = map([region(0x10000), region(0x18000, 0), region(0x18000)])
+        XCTAssertEqual(guarded?.regions.map(\.address), [0x10000, 0x18000])
+        XCTAssertEqual(guarded?.isWhole, true)
+    }
+
+    func testAMapThatIsWrongEndsThereAndSaysSo() {
+        let whole = MemoryLayout<proc_regionwithpathinfo>.size
+        for (wrong, why) in [(region(0x10000), "twice"), (region(0x8000), "an address that goes back"), (region(0x8000, 0x20000), "back, and over the one before"),
+                             (region(0x14000, 0), "no size, and no step"), (region(0x20000, .max), "a size that runs over"), (Data(), "nothing"), (Data([1, 2, 3]), "too short"),
+                             (region(0x20000) + Data(repeating: 1, count: whole), "too long")] {
+            let read = map([region(0x10000), wrong, region(0x90000)])
+            XCTAssertEqual(read?.regions.map(\.address), [0x10000], why)
+            XCTAssertEqual(read?.isWhole, false, why)
+            XCTAssertTrue(map([wrong.isEmpty ? wrong : region(0, 0)]) == nil, "no region is no answer")
+        }
+        XCTAssertTrue(map([]) == nil)
+        for (path, fills) in [("/opt/example", true), ("tool", false)] {
+            let read = map([region(0x10000, 0x4000, path, fills: fills), region(0x20000)])
+            XCTAssertEqual(read?.regions.count, 2, "the region is there all the same")
+            XCTAssertEqual(read?.regions.first?.file?.isPath, false, "but nothing is opened by it")
+        }
+        let odd = ProcessMemoryRows(map([region(0x10000, 0x4000, "/opt/a\u{202E}\nb")]) ?? MemoryMapReading(), []).rows.first
+        XCTAssertEqual(odd?.cells.contains { $0.text.contains("\n") || $0.text.contains("\u{202E}") }, false)
+        var asked = 0
+        let left = ProcessHelperRecords.memory(told((1...100).map { region($0 * 0x10000) })) { asked += 1; return asked < 5 }
+        XCTAssertTrue(left == nil && asked == 5, "the page was left on the way")
+    }
+
+    func testLibraries() throws {
+        let entries = [region(0x10000, 0x4000, "/opt/example/tool", runs: true), region(0x20000, 0x4000, "/opt/example/tool"), region(0x30000)]
+        let read = try XCTUnwrap(ProcessHelperRecords.libraries(told(entries, isCut: true), program: "/opt/example/tool") { true })
+        XCTAssertEqual(read.libraries.map(\.regions), [2])
+        XCTAssertTrue(read.libraries.first?.isProgram == true && read.libraries.first?.canRun == true && read.libraries.first?.size == 0x8000)
+        let status = ProcessLibrariesState(read.libraries.map { ProcessLibraryLine(library: $0, facts: .init()) }, of: read).status
+        XCTAssertEqual(status, "1 file. The reading broke off: there may be more. Apple's own libraries are in one shared cache and not listed.")
+        XCTAssertTrue(ProcessHelperRecords.libraries(told([region(0x30000)]), program: nil) { true } == nil, "not one file is no answer")
+    }
+
+    func testTheNumberOfOpenFiles() {
+        func count(_ entries: Data..., isCut: Bool = false) -> ProcessFileCount? { ProcessHelperRecords.fileCount(told(entries, isCut: isCut)) }
+        XCTAssertEqual(count(file(3), head(4, PROX_FDTYPE_SOCKET), Data([1])), ProcessFileCount(count: 2, isCut: false))
+        XCTAssertEqual(count(file(3), isCut: true), ProcessFileCount(count: 1, isCut: true))
+        XCTAssertEqual(count(), ProcessFileCount(count: 0, isCut: false))
+        XCTAssertTrue(count(Data([1])) == nil)
+    }
+
+    /// As many regions as the helper gives at most. The time is for the report.
+    func testABigMap() throws {
+        let entries = (1...50_000).map { region(UInt64($0) * 0x10000, 0x4000, $0 % 5 == 0 ? "/opt/example/\($0)" : nil) }, clock = ContinuousClock()
+        var read: MemoryMapReading?
+        let time = clock.measure { read = map(entries, isCut: true) }
+        XCTAssertEqual(read?.regions.count, 50_000)
+        XCTAssertTrue(ProcessMemoryState(try XCTUnwrap(read), page: 16_384).status.hasPrefix("The first \(50_000.formatted()) regions"))
+        print("3303: a map of 50,000 regions decodes in \(time)")
+        XCTAssertLessThan(time, .seconds(30))
+    }
+
+    /// A child of the test that waits: the helper's own code and the app's own reading say the same.
+    func testTheHelpersThreadsAndMapOfAChildAreTheAppsOwnRows() throws {
+        let child = try ProcessHelperChild("/bin/sh", ["-c", "echo a; read x"])
+        defer { child.end() }
+        XCTAssertEqual(child.line(), "a")
+        let id = try ProcessDetailSource.record(child.pid).get().id, source = ProcessDetailSource.live { _, _ in nil }
+        guard case .found(let ref) = ProcessRef.live(child.pid) else { return XCTFail("it is there") }
+        // It may still be on its way into `read`, and macOS may take a page from it meanwhile.
+        func same(_ look: () throws -> Bool) rethrows -> Bool {
+            for _ in 0..<100 { if try look() { return true }; usleep(20_000) }
+            return false
+        }
+        XCTAssertTrue(try same {
+            let own = source.threads(id).value, told = ProcessHelperRecords.threads(try answer(.threads(ref), ours: getpid()))
+            return own != nil && own?.threads.isEmpty == false && own?.threads == told?.threads && told?.isCut == false
+        }, "the threads differ")
+        XCTAssertTrue(try same {
+            let own = source.memory(id) { true }.value, told = ProcessHelperRecords.memory(try answer(.memoryMap(ref, filesOnly: false), ours: getpid())) { true }
+            return own != nil && own?.regions == told?.regions && own?.isWhole == told?.isWhole
+        }, "the maps differ")
+        XCTAssertTrue(try same {
+            let own = source.libraries(id) { true }.value
+            let told = ProcessHelperRecords.libraries(try answer(.memoryMap(ref, filesOnly: true), ours: getpid()), program: ProcessSource.livePath(child.pid)) { true }
+            return own != nil && own?.libraries == told?.libraries && told?.libraries.contains { $0.isProgram } == true
+        }, "the libraries differ")
+    }
+
     private func answer(_ call: HelperCall, ours: Int32) throws -> ProcessHelperAnswer {
         let reading = ProcessHelperReads.read(call, ours: ours, person: getuid())
         let frame = try XCTUnwrap(HelperFrame.read(try XCTUnwrap(reading.data), call.name.limits))
@@ -239,8 +378,10 @@ final class ProcessHelperAskingTests: XCTestCase {
 
     func testTheNumbersAreTheHelpersOwn() {
         let ref = ProcessRef(pid: 7, uniqueID: 700, pidVersion: -3), values = ProcessHelperProgram(pid: 7, uniqueID: 700, pidVersion: -3).values
-        func call(_ page: ProcessHelperPages.Page) -> HelperCall? { HelperCall(groups: HelperCall.reads, number: page.call, values: values) }
+        func call(_ page: ProcessHelperPages.Page) -> HelperCall? { HelperCall(groups: HelperCall.reads, number: page.call, values: values + page.more) }
         XCTAssertEqual([call(.folder), call(.arguments), call(.files), call(.sockets)], [.processDetails(ref), .processArguments(ref), .openFiles(ref), .sockets(ref)])
+        XCTAssertEqual([call(.threads), call(.memory), call(.libraries), call(.count)],
+                       [.threads(ref), .memoryMap(ref, filesOnly: false), .memoryMap(ref, filesOnly: true), .openFiles(ref)])
         XCTAssertEqual([ProcessHelperPages.done, ProcessHelperPages.gone, ProcessHelperPages.protected],
                        [HelperResult.done, .gone, .protectedProgram].map(\.rawValue))
         XCTAssertTrue(ProcessHelperProgram.live(.max) == nil)
@@ -302,8 +443,7 @@ final class ProcessHelperAskingTests: XCTestCase {
         let helper = Helper()
         helper.answers = [2: ProcessHelperAnswer(result: 9)]
         helper.onAsk = { count in
-            helper.version += 1
-            if count == 2 { helper.answers = [2: told([details(7, "/opt/new")])] }
+            if count == 1 { helper.version += 1 } else { helper.answers = [2: told([details(7, "/opt/new")])] }
         }
         let answer = await folder(helper)
         XCTAssertEqual(answer, .given("/opt/new"))
@@ -377,6 +517,110 @@ final class ProcessHelperAskingTests: XCTestCase {
         XCTAssertEqual(sockets?.value?.files.map(\.number), [4])
     }
 
+    // MARK: #3303
+
+    /// An exec while a finished answer is on its way: it is the older program's.
+    func testAnAnswerFromBeforeAnExecIsNotUsed() async {
+        let helper = Helper()
+        helper.onAsk = { count in
+            helper.answers = [3: told([Data((count == 1 ? "older" : "newer").utf8)])]
+            if count == 1 { helper.version += 1 }
+        }
+        let answer = await helper.pages().arguments(id, .not(root)) { true }
+        XCTAssertEqual(answer, .given(ProcessArguments(["newer"])))
+        XCTAssertEqual(helper.versions, [1, 2])
+        helper.onAsk = { _ in helper.version += 1 }
+        let again = await helper.pages().arguments(id, .not(root)) { true }
+        XCTAssertEqual(again, .not(root))
+        XCTAssertEqual(helper.asked.count, 4, "not a third time")
+    }
+
+    func testAMissedAnswerKeepsWhatIsShownForTenSeconds() async {
+        let helper = Helper(), pages = helper.pages(), id = id
+        func ask(isShown: Bool = true) async -> ProcessDetailAnswer<String>? { await pages.folder(id, .not(root), isShown: isShown) { true } }
+        let good = [UInt32(2): told([details(7, "/opt/told")])]
+        let first = await ask()
+        XCTAssertEqual(first, .not(root), "nothing was told yet")
+        for result in [nil, HelperResult.busy, .tooEarly, .notConnected] {
+            helper.answers = good
+            _ = await ask()
+            helper.answers = result.map { [2: ProcessHelperAnswer(result: $0.rawValue)] } ?? [:]
+            let missed = await ask()
+            XCTAssertEqual(missed, .late, "\(String(describing: result))")
+        }
+        let empty = await ask(isShown: false)
+        XCTAssertEqual(empty, .not(root), "no list is shown")
+        helper.time += 5
+        let later = await ask()
+        XCTAssertEqual(later, .late)
+        helper.time += 10
+        let over = await ask()
+        XCTAssertEqual(over, .not(root), "ten seconds are over")
+        helper.answers = good
+        _ = await ask()
+        helper.answers = [:]
+        helper.version += 1
+        let other = await ask()
+        XCTAssertEqual(other, .not(root), "an exec: nothing old stays")
+        helper.answers = good
+        _ = await ask()
+        helper.answers = [:]
+        helper.onAsk = { _ in helper.isOn = false }
+        let off = await ask()
+        XCTAssertEqual(off, .not(root), "turned off")
+        (helper.isOn, helper.onAsk) = (true, { _ in helper.become(7, start: 11) })
+        let ended = await ask()
+        XCTAssertEqual(ended, .not(.ended), "its number is another program's")
+    }
+
+    func testTheTwoShapesOfAMapDoNotMix() async {
+        let helper = Helper(), pages = helper.pages(), id = id
+        (helper.maps, helper.isHeld) = (maps, true)
+        let whole = Task { await pages.memory(id, .not(root)) { true } }, files = Task { await pages.libraries(id, .not(root)) { true } }
+        await eventually("both are out") { Set(helper.shapes) == [0, 1] }
+        helper.isHeld = false
+        let regions = await whole.value?.value?.regions.count, libraries = await files.value?.value
+        XCTAssertEqual(regions, 3)
+        XCTAssertEqual(libraries?.libraries.map(\.isProgram), [true])
+        XCTAssertEqual(helper.asked, [7, 7])
+    }
+
+    func testTwoAnswersGiveAThreadsRate() async throws {
+        let helper = Helper(), pages = helper.pages()
+        var rates = ProcessThreadRates()
+        for seconds in [1.0, 2.0] {
+            helper.answers = [6: told([thread(5, seconds: seconds)])]
+            let answer = await pages.threads(id, .not(root)) { true }
+            rates.take(try XCTUnwrap(answer?.value), longest: 5)
+        }
+        XCTAssertEqual(helper.waited, [2])
+        XCTAssertEqual(rates.shares[5] ?? 0, 0.5, accuracy: 0.001, "one second of two")
+    }
+
+    @MainActor func testTheAnswerIsDecodedBesideTheMainThread() async {
+        final class Seen: @unchecked Sendable { let lock = NSLock(); var onMain = 0, all = 0 }
+        let helper = Helper(), seen = Seen()
+        helper.maps = maps
+        _ = await helper.pages().memory(id, .not(root)) { seen.lock.withLock { seen.all += 1; seen.onMain += pthread_main_np() == 0 ? 0 : 1 }; return true }
+        XCTAssertGreaterThan(seen.all, 3)
+        XCTAssertEqual(seen.onMain, 0)
+    }
+
+    /// A question about one program is asked in one file alone; the list and its model cannot get one unseen.
+    func testOnlyOneFileAsksAboutAProgram() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
+        var asking: Set<String> = [], count = 0
+        for case let file as URL in try XCTUnwrap(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)) where file.pathExtension == "swift" {
+            count += 1
+            let text = try String(contentsOf: file, encoding: .utf8), name = file.lastPathComponent
+            // A page of System Information is a view with this name.
+            let isNear = text.contains(#/ProcessHelper(Source|Book|Pages)\b/#) || file.path.contains("/StatsCore/") || name.hasPrefix("ProcessInspector") || name.hasPrefix("ProcessDetail")
+            if text.contains(#/[sS]ource\)?[?!]?\.page\b/#) || isNear && text.contains(#/\.page\(/#) { asking.insert(name) }
+        }
+        XCTAssertGreaterThan(count, 500)
+        XCTAssertEqual(asking, ["ProcessHelperPages.swift"])
+    }
+
     /// With the app's client as #3202 joins them: an answer after its limit is none, and does not become the next one's.
     func testAnAnswerAfterTheLimit() async {
         final class Wire: @unchecked Sendable {
@@ -418,6 +662,8 @@ final class ProcessHelperPagesTests: XCTestCase {
         r.page = page
         if let helper { r.helper = helper.pages() }
         (r.files.answer, r.sockets.answer, r.fake.folder, r.fake.arguments) = (.not(root), .not(root), .not(root), .not(root))
+        r.threads.answer = .not(root)
+        r.answers = { ($0.memory, $0.libraries, $0.counts) = ({ _, _ in .not(root) }, { _, _ in .not(root) }, { _ in ProcessCounts(task: .refused, files: .refused) }) }
         addTeardownBlock { @MainActor in helper?.isHeld = false; helper?.held = []; r.done() }
         return r
     }
@@ -427,8 +673,166 @@ final class ProcessHelperPagesTests: XCTestCase {
     }
     private func answering(_ pid: Int32) -> Helper {
         let helper = Helper()
-        helper.answers = [2: told([details(pid, "/opt/told")]), 3: told([Data("tool".utf8), Data("--key\n".utf8)], isCut: true), 4: told([file(3)]), 5: told([socket(4)])]
+        helper.answers = [2: told([details(pid, "/opt/told")]), 3: told([Data("tool".utf8), Data("--key\n".utf8)], isCut: true), 4: told([file(3)]), 5: told([socket(4)]),
+                          6: told([thread(5, "worker")])]
+        helper.maps = maps
         return helper
+    }
+    private static let words = "Not told: it belongs to root"
+    /// The pages that read again, with what `answering` tells them.
+    private static let pages: [(page: ProcessPage, call: UInt32, begins: String)] = [
+        (.files, 4, "1 open"), (.connections, 5, "1 connection"), (.general, 2, "/opt/told"), (.threads, 6, "1 thread, 0 running"), (.memory, 7, "3 regions"), (.libraries, 7, "1 file")]
+    private func shown(_ model: ProcessDetailModel) -> String {
+        func either(_ status: String, _ instead: String?) -> String { status.isEmpty ? instead ?? "" : status }
+        return switch model.page {
+        case .files: either(model.live.files.status, model.live.files.instead)
+        case .connections: either(model.live.connections.status, model.live.connections.instead)
+        case .threads: either(model.live.threads.status, model.live.threads.instead)
+        case .memory: either(model.live.memory.status, model.live.memory.instead)
+        case .libraries: either(model.live.libraries.status, model.live.libraries.instead)
+        default: model.general.folder
+        }
+    }
+
+    // MARK: #3303
+
+    func testTheOtherPagesShowWhatTheHelperTells() async throws {
+        let helper = Helper(), r = rig(helper, .threads)
+        (helper.answers, helper.maps) = (answering(r.row.id.pid).answers, maps)
+        let model = try open(r)
+        await eventually("threads") { self.shown(model) == "1 thread, 0 running" }
+        XCTAssertTrue(model.threads.visible.first?.cells.contains { $0.text == "worker" } == true)
+        model.turn(to: .memory)
+        await eventually("memory") { self.shown(model).hasPrefix("3 regions, ") }
+        XCTAssertEqual(helper.shapes, [0])
+        model.turn(to: .libraries)
+        await eventually("libraries") { self.shown(model).hasPrefix("1 file") && self.shown(model).hasSuffix(ProcessLibrariesState.shared) }
+        XCTAssertEqual(helper.shapes.last, 1)
+        XCTAssertEqual(model.libraries.visible.map(\.path), ["/opt/example/tool"])
+    }
+
+    func testTheOtherPagesWithoutAHelperAndOfThePersonsOwnProgram() async throws {
+        let off = answering(1)
+        off.isOn = false
+        for helper in [off, nil] {
+            let r = rig(helper, .threads), model = try open(r)
+            for page in [ProcessPage.threads, .memory, .libraries] {
+                model.turn(to: page)
+                await eventually(page.rawValue) { self.shown(model) == Self.words }
+            }
+        }
+        XCTAssertEqual(off.asked, [])
+        let helper = answering(1), r = rig(helper, .threads)
+        r.threads.answer = .given(ProcessThreadReading([ProcessThread(id: 1), ProcessThread(id: 2)]))
+        r.answers = {
+            $0.memory = { _, _ in .given(MemoryMapReading([MemoryRegion(address: 1, size: 1)])) }
+            $0.libraries = { _, _ in .given(ProcessLibraryReading([ProcessLibrary(MemoryRegion.File(path: "/a"), base: 1, size: 1), ProcessLibrary(MemoryRegion.File(path: "/b"), base: 2, size: 1)])) }
+            $0.counts = { _ in ProcessCounts(task: .refused, files: .refused) }
+        }
+        let model = try open(r)
+        await eventually("threads") { self.shown(model).hasPrefix("2 threads") }
+        model.turn(to: .memory)
+        await eventually("memory") { self.shown(model).hasPrefix("1 region, ") }
+        model.turn(to: .libraries)
+        await eventually("libraries") { self.shown(model).hasPrefix("2 files") }
+        model.turn(to: .statistics)
+        await ProcessFilesPageTests.next(r, model)
+        XCTAssertEqual(helper.asked, [], "nor for the files of a program of the person that macOS refuses")
+    }
+
+    func testAMissedAnswerLeavesEachListAsItIs() async throws {
+        for (page, call, begins) in Self.pages {
+            let helper = Helper(), r = rig(helper, page), good = answering(r.row.id.pid)
+            (helper.answers, helper.maps) = (good.answers, good.maps)
+            let model = try open(r)
+            await eventually("\(page) shown") { self.shown(model).hasPrefix(begins) }
+            try await Task.sleep(for: .milliseconds(30))
+            (helper.answers, helper.maps) = ([:], [:])
+            let asked = helper.given
+            model.refreshNow()
+            await eventually("\(page) missed") { helper.given > asked }
+            try await Task.sleep(for: .milliseconds(60))
+            XCTAssertTrue(shown(model).hasPrefix(begins), "\(page): \(shown(model))")
+            XCTAssertTrue(helper.asked.contains(call))
+            helper.time += 20
+            model.refreshNow()
+            await eventually("\(page) not for ever") { self.shown(model) == Self.words }
+            XCTAssertTrue([model.files, model.connections, model.threads, model.memory, model.libraries].allSatisfy { $0.visible.isEmpty })
+        }
+    }
+
+    func testTheProgramEndsDuringAQuestion() async throws {
+        for page in [ProcessPage.threads, .memory, .libraries] {
+            let helper = answering(1), r = rig(helper, page), model = try open(r)
+            helper.isHeld = true
+            await eventually("asked") { helper.asked.count >= 1 }
+            await eventually("it waits") { r.fake.waits >= 1 }
+            r.fake.look = .ended
+            r.fake.go()
+            await eventually("ended") { model.ended != nil }
+            let last = shown(model)
+            helper.isHeld = false
+            try await Task.sleep(for: .milliseconds(60))
+            XCTAssertEqual(shown(model), last, "\(page): what comes after the end is dropped")
+        }
+    }
+
+    /// Another user's program in the list of the main window, which has the helper's numbers.
+    private func row(_ r: Rig, switches: UInt64 = 100, at time: Double? = 50, user: UInt32 = 0) -> ProcessRow {
+        var row = ProcessRow(id: r.row.id, parentPID: 1, userID: user, user: "root", state: .running, nice: 0, name: "tool", path: "/opt/example/tool", numbers: nil, rates: nil, age: 100)
+        row.told = time.map { ProcessToldTask(task: ProcessTaskNumbers(threads: 5, running: 0, switches: switches, faults: 20, virtualSize: 1 << 30, priority: 31), time: $0) }
+        return row
+    }
+    private func value(_ id: ProcessStatistic, _ model: ProcessDetailModel) -> Double? { model.statistics.lines([]).first { $0.id == id }?.value }
+    private func why(_ id: ProcessStatistic, _ model: ProcessDetailModel) -> String? { model.statistics.lines([]).first { $0.id == id }?.why }
+
+    func testTheStatisticsHaveWhatTheListWasTold() async throws {
+        let r = rig(nil, .statistics)
+        r.fake.look = .failed
+        XCTAssertTrue(r.windows.open(row(r)) == nil)
+        let model = try XCTUnwrap(r.windows.model(r.row.id))
+        await eventually("threads") { self.value(.threads, model) == 5 }
+        XCTAssertEqual([value(.switches, model), value(.faults, model), value(.virtualSize, model), value(.priority, model)], [100, 20, Double(1 << 30), 31])
+        XCTAssertTrue(value(.switchRate, model) == nil && value(.openFiles, model) == nil)
+        model.take([row(r, switches: 110, at: 52)])
+        await eventually("a rate") { self.value(.switchRate, model) == 5 }
+        model.take([row(r, switches: 110, at: 52)])
+        try await Task.sleep(for: .milliseconds(60))
+        XCTAssertEqual(value(.switchRate, model), 5, "the same answer once more is no standstill")
+        model.take([row(r, at: nil)])
+        await eventually("the list knows it no longer") { self.value(.threads, model) == nil }
+        XCTAssertEqual(why(.threads, model), ProcessColumnSpec.refusedOther)
+    }
+
+    func testOpenFilesAreCountedOnlyForTheStatisticsPage() async throws {
+        let helper = answering(1), r = rig(helper, .threads)
+        r.fake.look = .failed
+        helper.answers[4] = told([file(3), head(4, PROX_FDTYPE_SOCKET)])
+        XCTAssertTrue(r.windows.open(row(r)) == nil)
+        let model = try XCTUnwrap(r.windows.model(r.row.id))
+        await eventually("threads") { self.shown(model).hasPrefix("1 thread") && self.value(.threads, model) == 5 }
+        XCTAssertFalse(helper.asked.contains(4), "another page")
+        model.turn(to: .statistics)
+        await eventually("counted") { self.value(.openFiles, model) == 2 && model.live.lines.contains { $0.id == .openFiles && $0.value == 2 } }
+        XCTAssertFalse(helper.asked.contains(5), "what the sockets are is not asked")
+        let waited = helper.waited.count
+        helper.answers[4] = nil
+        model.take([row(r)])
+        await eventually("missed") { helper.waited.count == waited + 1 && !model.isAskingFileCount }
+        XCTAssertEqual(value(.openFiles, model), 2)
+        helper.answers[4] = told([file(3)], isCut: true)
+        model.take([row(r)])
+        await eventually("cut") { self.why(.openFiles, model) == "It has more than 1 files open. Prosper does not count further." }
+        XCTAssertTrue(value(.openFiles, model) == nil)
+        model.isCovered = true
+        let asked = helper.asked.count
+        model.take([row(r)])
+        model.isCovered = false
+        model.turn(to: .performance)
+        try await Task.sleep(for: .milliseconds(40))
+        model.take([row(r)])
+        try await Task.sleep(for: .milliseconds(40))
+        XCTAssertEqual(helper.asked.count, asked)
     }
 
     func testEachPageShowsWhatTheHelperTells() async throws {
@@ -488,7 +892,7 @@ final class ProcessHelperPagesTests: XCTestCase {
     }
 
     func testClosedWithAQuestionOut() async throws {
-        for page in [ProcessPage.files, .connections, .general] {
+        for page in [ProcessPage.files, .connections, .general, .threads, .memory, .libraries] {
             let helper = Helper(), r = rig(helper, page)
             helper.isHeld = true
             weak var model = try open(r)
@@ -523,9 +927,9 @@ final class ProcessHelperPagesTests: XCTestCase {
     }
 
     func testThePageLeftAndBackDuringAQuestion() async throws {
-        for (page, call) in [(ProcessPage.files, UInt32(4)), (.connections, 5), (.general, 2)] {
-            let helper = Helper(), r = rig(helper, page)
-            helper.answers = answering(r.row.id.pid).answers
+        for (page, call, begins) in Self.pages {
+            let helper = Helper(), r = rig(helper, page), good = answering(r.row.id.pid)
+            (helper.answers, helper.maps) = (good.answers, good.maps)
             helper.isHeld = true
             let model = try open(r)
             await eventually("asked") { helper.asked == [call] }
@@ -534,13 +938,7 @@ final class ProcessHelperPagesTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(40))
             XCTAssertEqual(helper.asked, [call], "one is out")
             helper.isHeld = false
-            await eventually("the page has its answer") {
-                switch page {
-                case .files: model.live.files.status == "1 open: 1 file"
-                case .connections: model.live.connections.status == "1 connection: 1 listening"
-                default: model.general.folder == "/opt/told"
-                }
-            }
+            await eventually("the page has its answer") { self.shown(model).hasPrefix(begins) }
             XCTAssertEqual(helper.asked.filter { $0 == call }.count, 2, "asked for the new visit")
             XCTAssertEqual(helper.waited.count, 1, "and not sooner than after two seconds")
         }

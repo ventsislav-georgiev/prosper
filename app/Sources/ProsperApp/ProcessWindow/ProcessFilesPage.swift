@@ -123,6 +123,8 @@ extension ProcessSocket.Address {
 /// What the page shows beside the rows.
 enum ProcessFilesState: Equatable, Sendable {
     case late, given(status: String, hint: String, isEmpty: Bool), not(String)
+    /// #3303: a reading is on the page.
+    var isGiven: Bool { if case .given = self { true } else { false } }
 
     init(_ reading: ProcessFileReading) {
         var counts: [ProcessOpenFile.Kind: Int] = [:]

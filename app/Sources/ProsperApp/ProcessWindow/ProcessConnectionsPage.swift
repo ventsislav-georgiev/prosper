@@ -194,6 +194,13 @@ struct ProcessSocketTimes: Equatable, Sendable {
 enum ProcessConnectionsState: Equatable, Sendable {
     /// `left`: what the list lacks, if anything.
     case late, given(status: String, hint: String, left: String), none(left: String), not(String)
+    /// #3303: a reading is on the page.
+    var isGiven: Bool {
+        switch self {
+        case .given, .none: true
+        case .late, .not: false
+        }
+    }
 
     init(_ all: [ProcessConnection], of reading: ProcessFileReading) {
         let untold = reading.files.count { $0.kind == .socket && $0.socket == nil }

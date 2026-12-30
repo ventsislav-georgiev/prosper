@@ -1,0 +1,30 @@
+{
+  "entry": 3303,
+  "filter": "ProcessHelperPagesTests|ProcessHelperRecordsTests|ProcessHelperAskingTests",
+  "mutants": [
+    {"name": "m1_a_missed_answer_empties_the_list", "file": "app/Sources/StatsCore/ProcessHelperPages.swift",
+     "old": "case .nothing: return isShown && isStillGood(Asked(program: id, page: page)) ? .late : own", "new": "case .nothing: return own",
+     "expect": "killed", "filter": "ProcessHelperPagesTests/testAMissedAnswerLeavesEachListAsItIs", "note": "one slow answer and the page says that it is not told"},
+    {"name": "m2_the_list_of_before_an_exec_stays", "file": "app/Sources/StatsCore/ProcessHelperPages.swift",
+     "old": "guard let old = last[asked], old.program == program else { return false }", "new": "guard let old = last[asked] else { return false }",
+     "expect": "killed", "filter": "ProcessHelperAskingTests/testAMissedAnswerKeepsWhatIsShownForTenSeconds", "note": "an older program's folder under the new one"},
+    {"name": "m3_an_answer_from_before_an_exec", "file": "app/Sources/StatsCore/ProcessHelperPages.swift",
+     "old": "if self.program(id.pid) == program { return .done(all, program) }", "new": "return .done(all, program)",
+     "expect": "killed", "filter": "ProcessHelperAskingTests/testAnAnswerFromBeforeAnExecIsNotUsed", "note": "the older program's arguments, perhaps with a password"},
+    {"name": "m4_the_libraries_ask_for_the_whole_map", "file": "app/Sources/StatsCore/ProcessHelperPages.swift",
+     "old": "case .libraries: [1]", "new": "case .libraries: [0]",
+     "expect": "killed", "filter": "ProcessHelperAskingTests/testTheNumbersAreTheHelpersOwn", "note": "two shapes of one call"},
+    {"name": "m5_an_address_that_goes_back", "file": "app/Sources/StatsCore/ProcessHelperPages.swift",
+     "old": ", info.prp_prinfo.pri_address >= from else { return .failed }", "new": " else { return .failed }",
+     "expect": "killed", "filter": "ProcessHelperRecordsTests/testAMapThatIsWrongEndsThereAndSaysSo", "note": "a region over the one before it"},
+    {"name": "m6_a_cut_map_is_called_whole", "file": "app/Sources/StatsCore/ProcessHelperPages.swift",
+     "old": "reading.isWhole = reading.isWhole && !answer.isCut", "new": "reading.isWhole = reading.isWhole && !answer.entries.isEmpty",
+     "expect": "killed", "filter": "ProcessHelperRecordsTests/testTheMemoryMap", "note": "the page must say that there is more"},
+    {"name": "m7_a_thread_that_is_there_twice", "file": "app/Sources/StatsCore/ProcessHelperPages.swift",
+     "old": "once = all.filter { counts[$0.0] == 1 }", "new": "once = all.filter { counts[$0.0] != nil }",
+     "expect": "killed", "filter": "ProcessHelperRecordsTests/testThreads", "note": "two rows for one thread"},
+    {"name": "m8_files_are_counted_for_a_page_nobody_sees", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+     "old": "guard page == .statistics, isLive, !isCovered, !isAskingFileCount, statistics.lacksFiles", "new": "guard isLive, !isCovered, !isAskingFileCount, statistics.lacksFiles",
+     "expect": "killed", "filter": "ProcessHelperPagesTests/testOpenFilesAreCountedOnlyForTheStatisticsPage", "note": "root is asked with every reading of every window"}
+  ]
+}

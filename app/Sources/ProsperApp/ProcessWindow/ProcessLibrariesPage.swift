@@ -248,7 +248,10 @@ final class ProcessWanted: Sendable {
 @MainActor
 final class ProcessLibraryReader {
     static let everyTenth = 10
-    private let id: ProcessIdentity, source: ProcessDetailSource
+    typealias Answer = ProcessDetailAnswer<ProcessLibraryReading>
+    /// #3303: as ProcessMemoryReader's.
+    typealias Further = @Sendable (_ own: Answer, _ isShown: Bool, _ isWanted: @Sendable () -> Bool) async -> Answer?
+    private let id: ProcessIdentity, source: ProcessDetailSource, further: Further
     private let list: PlainList, live: ProcessDetailLive
     private let off: () -> Set<ProcessRowKind>, longest: () -> Double
     /// The page is on screen, also after the program ended; the program is still read.
@@ -264,8 +267,9 @@ final class ProcessLibraryReader {
     /// For tests: nothing is on its way.
     var isIdle: Bool { !isAsking && !isLooking && !isChecking && !isShowing }
 
-    init(id: ProcessIdentity, source: ProcessDetailSource, list: PlainList, live: ProcessDetailLive, off: @escaping () -> Set<ProcessRowKind>, longest: @escaping () -> Double) {
-        (self.id, self.source, self.list, self.live, self.off, self.longest) = (id, source, list, live, off, longest)
+    init(id: ProcessIdentity, source: ProcessDetailSource, further: @escaping Further, list: PlainList, live: ProcessDetailLive,
+         off: @escaping () -> Set<ProcessRowKind>, longest: @escaping () -> Double) {
+        (self.id, self.source, self.further, self.list, self.live, self.off, self.longest) = (id, source, further, list, live, off, longest)
         list.hiddenWords = "of Apple's"
         list.onOption = { [weak self] in
             self?.show()
@@ -289,9 +293,10 @@ final class ProcessLibraryReader {
         passed += 1
         guard isDue || passed >= Self.everyTenth || (reading?.cost ?? 0) < ProcessLibrariesState.dear else { return check() }
         (isDue, passed, isAsking) = (false, 0, true)
-        let id = id, read = source.libraries, visit = visit
+        let id = id, read = source.libraries, visit = visit, further = further, isShown = reading != nil
         Task { [weak self] in
-            let found = await ProcessDetailWork.openFiles(of: id, for: .regions, visit) { read(id) { visit.isOn } }
+            var found = await ProcessDetailWork.openFiles(of: id, for: .regions, visit) { read(id) { visit.isOn } }
+            if let own = found { found = await further(own, isShown) { visit.isOn } }
             guard let self else { return }
             isAsking = false
             // Left meanwhile, and perhaps back already: then at once.
