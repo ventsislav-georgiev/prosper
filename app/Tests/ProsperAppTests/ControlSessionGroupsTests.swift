@@ -217,6 +217,19 @@ final class ControlSessionGroupsTests: XCTestCase {
         base.store([base.session("api-qa", .idle), base.session("api", .idle)], history: [base.record("old")], pattern: "qa")
     }
 
+    /// #3300: a group whose sessions all run on another Mac has its tab in the island: it is shown like any other.
+    func testShowGroupPicksATabOfAnotherMacsSessionsAlone() throws {
+        let st = base.store([base.session("api", .idle)], history: [], pattern: "qa")
+        try withSeams(store: st) { _ in
+            XCTAssertThrowsError(try ControlSessionGroups.show(["group": .string("sidekicks")]))
+            var far = AgentSidebar.Remote(host: "studio", name: "web", alias: "", stale: false, cwd: nil)
+            far.group = .named("Sidekicks")
+            st.far = AgentIslandFar(rows: [far], counted: true)
+            _ = try ControlSessionGroups.show(["group": .string("sidekicks")])
+            XCTAssertEqual(shown, ["sidekicks"])
+        }
+    }
+
     /// A tab by id or by name (case folded) or "sessions"; undo shows the tab before, History included; a tab already
     /// shown, an unknown one, and a group with no session are refused.
     func testShowGroupPicksTheTabAndUndoShowsTheOneBefore() throws {

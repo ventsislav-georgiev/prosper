@@ -1,0 +1,49 @@
+{
+ "entry": 3300,
+ "filter": "AgentIslandFarTests",
+ "mutants": [
+  {"name": "kept-rows-count", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandFar.swift",
+   "old": "now.counted = remotes.speaks", "new": "now.counted = true",
+   "expect": "killed", "filter": "AgentIslandFarTests/testAfterALockTheKeptRowsAreDrawnAndCountedOnceTheNewChildSpoke"},
+  {"name": "a-quiet-hosts-rows-count", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandFar.swift",
+   "old": "counted ? rows.filter { !$0.stale } : []", "new": "counted ? rows : []",
+   "expect": "killed", "filter": "AgentIslandFarTests/testAStaleHostIsDrawnAndNotCounted"},
+  {"name": "collapsed-publishes-every-list", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandFar.swift",
+   "old": "guard now != store.far, store.expanded || !now.looksLike(store.far) else { return }", "new": "guard now != store.far else { return }",
+   "expect": "killed", "filter": "AgentIslandFarTests/testAgesWhileCollapsedPublishNothing"},
+  {"name": "switched-off-it-lists-on", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandFar.swift",
+   "old": "farWanted = farOn && !screen.hidden", "new": "farWanted = !screen.hidden",
+   "expect": "killed", "filter": "AgentIslandFarTests/testSwitchedOffWhileTheChildStartsNothingComes"},
+  {"name": "a-dark-screen-lists-on", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandFar.swift",
+   "old": "farWanted = farOn && !screen.hidden && ", "new": "farWanted = farOn && ",
+   "expect": "killed", "filter": "AgentIslandFarTests/testAfterALockTheKeptRowsAreDrawnAndCountedOnceTheNewChildSpoke"},
+  {"name": "one-mac-runs-a-child", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandFar.swift",
+   "old": "!screen.hidden && EngineSettings.current.agentIslandOtherMacListed", "new": "!screen.hidden",
+   "expect": "killed", "filter": "AgentIslandFarTests/testAPersonWithOneMacRunsNoChildUntilAListNamesAnother"},
+  {"name": "a-waiting-row-is-not-drawn", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandFar.swift",
+   "old": "groupTabs: groupTabs, needsFirst: false)", "new": "groupTabs: groupTabs)",
+   "expect": "killed", "filter": "AgentIslandFarTests/testAStaleHostIsDrawnAndNotCounted"},
+  {"name": "a-far-chip-is-a-link", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandFar.swift",
+   "old": "title: $0.title, url: nil, fullName", "new": "title: $0.title, url: $0.url, fullName",
+   "expect": "killed", "filter": "AgentIslandFarTests/testPRChipsAreReadAndNeverALink"},
+  {"name": "ctl-refuses-a-tab-of-far-rows", "file": "app/Sources/ProsperApp/Control/ControlSessionGroups.swift",
+   "old": "st.split.shown(st.farPlaces).map", "new": "st.split.shown(.init()).map",
+   "expect": "killed", "filter": "ControlSessionGroupsTests/testShowGroupPicksATabOfAnotherMacsSessionsAlone"},
+  {
+   "name": "a-prs-title-as-it-came",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "        let title = OutsideText.shown(pr.title, max: maxTitleChars)\n",
+   "new": "        let title = String(pr.title.prefix(maxTitleChars))\n",
+   "expect": "killed",
+   "filter": "AgentIslandFarTests/testAPRsWordsAreCleanedAndItsNumberStays"
+  },
+  {
+   "name": "a-prs-repo-as-it-came",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "        let repo = OutsideText.shown(String(raw[..<hash])), ",
+   "new": "        let repo = String(raw[..<hash]), ",
+   "expect": "killed",
+   "filter": "AgentIslandFarTests/testAPRsWordsAreCleanedAndItsNumberStays"
+  }
+ ]
+}

@@ -65,7 +65,12 @@ final class AgentSeedScan: @unchecked Sendable {
 
 @MainActor
 final class AgentIslandController {
-    static let shared = AgentIslandController()
+    static let shared = AgentIslandController(remotes: .shared)
+    /// #3300: the list of the other Macs' sessions, the one the Agents window reads; a test's is its own.
+    let remotes: AgentRemoteSessions
+    /// #3300 (AgentIslandFar.swift): the switch is on; the island wants the list; the poller's tick asks again.
+    var farOn = false, farWanted = false
+    let farTick = AgentIslandFarTick()
 
     /// Whether the extension is enabled + trusted. Set by AppDelegate.
     var extLive = false
@@ -329,7 +334,7 @@ final class AgentIslandController {
     /// opens a real menu.
     var popUpMenu: @MainActor (NSMenu) -> Void = { $0.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) }
 
-    init() {}
+    init(remotes: AgentRemoteSessions? = nil) { self.remotes = remotes ?? AgentRemoteSessions() }
 
     /// Idempotent — launch, every extension toggle and every screen change.
     func reload() {
@@ -363,13 +368,15 @@ final class AgentIslandController {
         store?.storedGroupCount = EngineSettings.current.agentIslandSessionGroups.filter { !$0.isOff }.count   // #2062, #2070 n8
         store?.groupTabs = EngineSettings.current.agentIslandSidekickTabs
         onStoreChanged?()
+        remotes.join(self, as: .island)   // #3300: after the window took the new store
+        followFar()
         // #2642: each list the feed lands (a tick's, a follow line's, a forced refresh's) comes here once, in order.
         feed.onList = { [weak self] sessions, _ in self?.apply(sessions) }
         // #3279: before the first read below, whose own failure may be the one answered later.
         DchCommand.onLateAnswer { [weak self] in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.answeredLate() } }
         }
-        feed.start(makePoller(), hidden: screen.hidden, every: pollEvery, onTick: seedTick())
+        feed.start(makePoller(), hidden: screen.hidden, every: pollEvery, onTick: ticks())
         // #581: once per build, so the island can show with history and no live
         // session (after a reboot). A read only, never --revive.
         refreshHistory()
@@ -386,6 +393,7 @@ final class AgentIslandController {
 
     private func pushHidden() {
         feed.setHidden(screen.hidden)
+        followFar()   // #3300
     }
 
     private func flushDeferred() {
@@ -1162,7 +1170,8 @@ final class AgentIslandController {
         let t = store.stopTargets(global: global, in: group?.rows)
         guard !t.stop.isEmpty else { return }
         store.dropQuestions()
-        store.ask(t.stop, skipped: t.skipped, dashed: t.dashed, global: global, group: group?.name, onThisMac: onThisMac)
+        store.ask(t.stop, skipped: t.skipped, dashed: t.dashed, global: global, group: group?.name,
+                  onThisMac: onThisMac || group == nil && store.hasFar(global: global))   // #3300
         store.confirmingStopAll = true
         layout()
     }
@@ -1312,7 +1321,8 @@ final class AgentIslandController {
         let t = store.killTargets(global: global, in: group?.rows)
         guard !t.kill.isEmpty else { return }
         store.dropQuestions()
-        store.ask(t.kill, skipped: t.skipped, global: global, group: group?.name, onThisMac: onThisMac)
+        store.ask(t.kill, skipped: t.skipped, global: global, group: group?.name,
+                  onThisMac: onThisMac || group == nil && store.hasFar(global: global))   // #3300
         store.confirmingKillAll = true
         layout()
     }
@@ -1651,7 +1661,7 @@ final class AgentIslandController {
     /// open island never closes itself (a Resume's re-read can land before the
     /// tick shows the revived session); a collapsed one hides with nothing to
     /// show: no session and no history.
-    private func layout() {
+    func layout() {
         guard let store else { return }
         shown = store.expanded || store.showsIsland
         guard showsPanel else { return }
@@ -1686,6 +1696,7 @@ final class AgentIslandController {
             store: store,
             onToggle: { [weak self] in self?.setExpanded(!(self?.store?.expanded ?? true)) },
             onRow: { [weak self] in self?.jump($0) },
+            onFar: { [weak self] in self?.jump(far: $0) },
             onAnswer: { [weak self] in self?.answer($0, $1, $2) },
             onTab: { [weak self] in self?.showGroup($0) },
             onHistory: { [weak self] in self?.showHistory() },
@@ -1795,9 +1806,10 @@ final class AgentIslandController {
         // QA #607 INFO-1: only a lit, unlocked screen takes a click: a missed wake or
         // unlock clears here (Stats does the same on popover open).
         if on, screen.hidden { screen.apply(.popoverShown); pushHidden() }
+        if on { takeFar(laysOut: false) }   // #3300: what the collapsed island passed over; laid out below
         if on, let d = deferred { deferred = nil; store.sessions = d }   // #768
         // #581: nothing live: open on History.
-        if on, store.sessions.isEmpty, !store.history.isEmpty { store.historyTab = true }
+        if on, store.sessions.isEmpty, store.far.rows.isEmpty, !store.history.isEmpty { store.historyTab = true }
         if on { readPlanUsage() }   // #1537: before layout(), the line's row counts in the size
         if !on {
             if !store.planLimitsInSidebar { closePlanLimits() }   // #1898: the popover goes with the island (#2202: not the sidebar's)
@@ -1840,12 +1852,11 @@ final class AgentIslandController {
     func openFocused() -> Bool {
         guard let store else { return false }
         setExpanded(true)
-        let s = store.split
-        let all = s.primary.map { ($0, String?.none) } + s.groups.flatMap { g in g.sessions.map { ($0, Optional(g.group.id)) } }
-        guard store.expanded, let hit = all.first(where: { $0.0.state == .blocked }) ?? all.first else { return true }
+        let all = store.everyRow   // #3300: the other Macs' too, as drawn
+        guard store.expanded, let hit = all.first(where: { store.isBlocked($0.row) }) ?? all.first else { return true }
         store.historyTab = false
-        store.groupTab = hit.1
-        store.focusKey = hit.0.key
+        store.groupTab = hit.group
+        store.focusKey = hit.row.liveKey
         readPlanUsage()   // #2011: the line follows the focused row's harness
         refreshCards()   // the tab may have changed: read the shown tab's blocked screens
         return true
@@ -2924,6 +2935,8 @@ final class AgentIslandController {
         let had = store != nil
         store = nil
         if had { onStoreChanged?() }
+        (farOn, farWanted, farTick.due) = (false, false, false)   // #3300
+        remotes.leave(self, as: .island)
         autoAllow = [:]
         dchSeen = [:]
         shown = false

@@ -433,13 +433,15 @@ enum AgentSidebar {
     /// #3191: a waiting row: Needs you. Else by its host's word on its group: this Mac's group of that name, whatever the
     /// case (as AgentIsland.split); a group only other Macs have; none: Sessions, and every named one too with `groupTabs`
     /// off here; no word: Other machines. This Mac's patterns are never tried on it.
-    static func placed(_ remote: [Remote], groups: [SessionGroup], hosts: [AgentRemoteList.Host], groupTabs: Bool) -> FarPlaces {
+    /// #3300: `needsFirst` false: the island's, which has no Needs you: a waiting row stands where it would else.
+    static func placed(_ remote: [Remote], groups: [SessionGroup], hosts: [AgentRemoteList.Host], groupTabs: Bool,
+                       needsFirst: Bool = true) -> FarPlaces {
         var out = FarPlaces()
         guard !remote.isEmpty else { return out }
         var index: [String: Int] = [:], far: [String: [Remote]] = [:]
         for (i, g) in groups.enumerated() where index[SessionGroup.nameKey(g.name)] == nil { index[SessionGroup.nameKey(g.name)] = i }
         for r in remote.sorted(by: { ($0.host, $0.name) < ($1.host, $1.name) }) {
-            if r.needsYou { out.needs.append(r); continue }
+            if needsFirst, r.needsYou { out.needs.append(r); continue }
             switch r.group {
             case .notSaid: out.other.append(r)
             case .ungrouped: out.sessions.append(r)

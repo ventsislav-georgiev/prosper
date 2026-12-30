@@ -16,8 +16,8 @@
    "old": "if let host { (o[\"host\"], o[\"dir\"]) = (host, \"\") }", "new": "if host != nil { o[\"dir\"] = \"\" }", "expect": "killed"},
   {"name": "folder-of-the-local-transcript", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
    "old": "return target.dir == nil ? nil : m.focusedRuntime?.transcript.cwd", "new": "return m.focusedRuntime?.transcript.cwd", "expect": "killed"},
-  {"name": "gone-takes-the-local-one", "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
-   "old": "m.clickWhenListed(host: host, name: name) { sayNotListed(\"\\(name) on \\(host)\") }", "new": "m.clickWhenListed(host: host, name: name) { openHere(name) }", "expect": "killed"},
+  {"name": "gone-takes-the-local-one", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteOpen.swift",
+   "old": "m.clickWhenListed(host: host, name: name) { sayNotListed(\"\\(name) on \\(host)\") }", "new": "m.clickWhenListed(host: host, name: name) { if let s = ControlSessions.islandStore()?.sessions.first(where: { $0.name == name }) { m.click(.live(s.key)) } }", "expect": "killed"},
   {"name": "notice-forgets-the-mac", "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
    "old": "        case let h?: .other(h)\n", "new": "        case _?: .this\n", "expect": "killed"}
  ],

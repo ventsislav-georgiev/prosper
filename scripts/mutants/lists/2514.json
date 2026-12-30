@@ -117,7 +117,7 @@
   {
    "name": "cap-75",
    "file": "app/Sources/ProsperApp/PerfRecorder.swift",
-   "old": "    nonisolated static let flooredOpsPerHour = 69\n",
+   "old": "    nonisolated static let flooredOpsPerHour = 67\n",
    "new": "    nonisolated static let flooredOpsPerHour = 75\n",
    "expect": "killed",
    "filter": "PerfRecorderTests"

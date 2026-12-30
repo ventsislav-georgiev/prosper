@@ -398,6 +398,8 @@ enum Preferences {
         static let agentIslandAutoAllow = EngineSettings.Key.agentIslandAutoAllow   // #751, per Mac
         static let agentIslandFollowsTheme = EngineSettings.Key.agentIslandFollowsTheme   // #1452, per Mac
         static let agentIslandShowPlanUsage = EngineSettings.Key.agentIslandShowPlanUsage   // #1552, per Mac
+        static let agentIslandOtherMacs = EngineSettings.Key.agentIslandOtherMacs   // #3300, per Mac
+        static let agentIslandOtherMacListed = EngineSettings.Key.agentIslandOtherMacListed   // #3300, per Mac
         static let xrayFollowsTheme = EngineSettings.Key.xrayFollowsTheme   // #2041, per Mac
         // #828: the Agent Sessions window's collapsed sidebar sections (titles); per Mac, not in SyncedKeys.
         static let agentWindowCollapsedSections = EngineSettings.Key.agentWindowCollapsedSections
@@ -1703,6 +1705,18 @@ enum Preferences {
     static var xrayFollowsTheme: Bool {
         get { EngineSettings(store: defaults).xrayFollowsTheme }
         set { defaults.set(newValue, forKey: Keys.xrayFollowsTheme) }
+    }
+
+    /// #3300: the island shows the sessions of other Macs; on when unset.
+    static var agentIslandOtherMacs: Bool {
+        get { EngineSettings(store: defaults).agentIslandOtherMacs }
+        set { defaults.set(newValue, forKey: Keys.agentIslandOtherMacs) }
+    }
+
+    /// #3300: set when a list first names another Mac, never cleared by itself: without it the island starts no list of its own.
+    static var agentIslandOtherMacListed: Bool {
+        get { EngineSettings(store: defaults).agentIslandOtherMacListed }
+        set { defaults.set(newValue, forKey: Keys.agentIslandOtherMacListed) }
     }
 
     /// #1552: the island's plan usage line (#1537); on when unset.

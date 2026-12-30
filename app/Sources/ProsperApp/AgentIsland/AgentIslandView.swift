@@ -283,6 +283,13 @@ final class AgentIslandStore: ObservableObject {
     /// #2183: the poller's first `--ls-json` listing came (the X-ray bottom pane's PRs, Agents and Shells say "Reading…"
     /// before it, never "not known here"). Not published: set inside the sessions publish.
     private(set) var listed = false
+    /// #3300: the other Macs' sessions, beside `sessions` and never in it; AgentIslandController.takeFar sets it.
+    @Published var far = AgentIslandFar() { didSet { placeFar(); resetTab(); dropStaleQuestions() } }
+    /// Where they stand; made anew with `far` and the groups, whose publish comes after `groupTabs` and `agentBlocks`.
+    private(set) var farPlaces = AgentIslandFarPlaces()
+    private func placeFar() {
+        farPlaces = AgentIslandFarPlaces(far.rows, groups: sessionGroups, groupTabs: groupTabs, blocks: agentBlocks)
+    }
     @Published var expanded = false
     @Published var geometry: AgentIslandGeometry
     /// Inline row notes: "Attach command copied", "Attached in tmux/ssh …".
@@ -296,7 +303,7 @@ final class AgentIslandStore: ObservableObject {
     /// `details`; the chosen tab, in memory only.
     @Published var sort: AgentIslandSort
     /// #1757: the groups the list splits by ([] = tabs off); the controller gives only groups with a pattern.
-    @Published var sessionGroups: [SessionGroup] { didSet { resetTab(); dropStaleQuestions() } }
+    @Published var sessionGroups: [SessionGroup] { didSet { placeFar(); resetTab(); dropStaleQuestions() } }
     /// #2062: how many groups the list stores (with or without a pattern): New group… is off at SessionGroup.maxCount.
     /// Set with sessionGroups by the controller, so no menu decodes Preferences per draw.
     var storedGroupCount = 0
@@ -411,7 +418,7 @@ final class AgentIslandStore: ObservableObject {
     /// The chosen group's last session gone, or the group removed (or the tabs off): back to Sessions, so the
     /// next session of that group to appear does not switch the list.
     private func resetTab() {
-        if let id = groupTab, !AgentIsland.split(sessions, groups: sessionGroups).shownGroups.contains(where: { $0.group.id == id }) {
+        if let id = groupTab, !AgentIsland.split(sessions, groups: sessionGroups).shown(farPlaces).contains(where: { $0.group.id == id }) {
             groupTab = nil
         }
         if historyTab, history.isEmpty { historyTab = false }
@@ -419,12 +426,17 @@ final class AgentIslandStore: ObservableObject {
 
     /// The collapsed island and the header: every session, whichever tab shows,
     /// so a blocked sidekick still lights the ear.
-    var summary: AgentIsland.Summary { AgentIsland.summary(sessions) }
+    /// #3300: and those of other Macs that say how they are now.
+    var summary: AgentIsland.Summary {
+        var s = AgentIsland.summary(sessions)
+        s.add(far)
+        return s
+    }
 
     /// Sorted, then split. No sidekicks = no tabs and the whole list.
     var split: AgentIsland.Split { AgentIsland.split(AgentIsland.sorted(sessions, by: sort), groups: sessionGroups) }
     /// #578: a group with sessions (#1759: any) or history.
-    var showsTabs: Bool { !split.shownGroups.isEmpty || !history.isEmpty }
+    var showsTabs: Bool { !split.shown(farPlaces).isEmpty || !history.isEmpty }
     /// #1537 (OQ-95): the Claude plan usage line (session and weekly limit); nil: none drawn.
     @Published var planUsage: AgentPlanUsage?
     /// #1898: the line's popover: every pool account's limits while it is open; nil: closed.
@@ -437,16 +449,16 @@ final class AgentIslandStore: ObservableObject {
     /// history (the History tab). #579's New session lives in the open island's
     /// "⋯" menu, so with nothing live and no history it is not offered: the
     /// island stays hidden.
-    var showsIsland: Bool { !sessions.isEmpty || !history.isEmpty }
+    var showsIsland: Bool { !sessions.isEmpty || !history.isEmpty || !far.rows.isEmpty }
 
-    /// The session rows the list draws: the shown tab's half; none under History.
+    /// The session rows of this Mac the list draws: the shown tab's half; none under History. #3300: `drawnRows` has the others too.
     var visible: [AgentSession] { historyTab ? [] : sessionTab.sessions }
 
     /// #580: the Sessions or group tab, the one shown (under History, the
     /// one the list goes back to): its name and rows.
     var sessionTab: (label: String, sessions: [AgentSession]) {
         let s = split
-        return AgentIsland.shownGroup(s, tab: groupTab).map { ($0.group.name, $0.sessions) } ?? ("Sessions", s.primary)
+        return AgentIsland.shownGroup(s, tab: groupTab, far: farPlaces).map { ($0.group.name, $0.sessions) } ?? ("Sessions", s.primary)
     }
 
     /// #580: Stop all's rows, the session tab's (#744: or every tab's) whose master can
@@ -677,7 +689,7 @@ final class AgentIslandStore: ObservableObject {
         (showsControlLine ? [AgentIslandGeometry.historyHeaderHeight] : [])
             + (showsHistoryHeader ? [AgentIslandGeometry.historyHeaderHeight] : [])
             + (historyTab ? shownHistory.map { _ in AgentIslandGeometry.rowHeight }
-                : visible.map { AgentIslandGeometry.height(of: $0, show: details) })
+                : drawnRows.map { AgentIslandGeometry.height(of: $0, show: details) })
     }
 
     var size: CGSize {
@@ -689,6 +701,8 @@ struct AgentIslandView: View {
     @ObservedObject var store: AgentIslandStore
     var onToggle: () -> Void = {}
     var onRow: (AgentSession) -> Void = { _ in }
+    /// #3300: a row of another Mac.
+    var onFar: (AgentSidebar.Remote) -> Void = { _ in }
     var onAnswer: (AgentSession, AgentPrompt, AgentPromptOption) -> Void = { _, _, _ in }
     /// #571: a tab click, true = Sidekicks.
     var onTab: (String?) -> Void = { _ in }
@@ -810,7 +824,10 @@ struct AgentIslandView: View {
                                        run: { (i: Int) in let m = r.menu; if m.indices.contains(i) { m[i].action() } },
                                        items: { Self.menuLines($0, $1) })
                 }
-                ForEach(drawn) { r in
+                ForEach(lines) { line in
+                  switch line {   // #3300
+                  case .far(let r): farRow(r, now: ctx.date.timeIntervalSince1970)
+                  case .here(let r):
                     AgentIslandRow(session: r.session, now: ctx.date.timeIntervalSince1970,
                                    notice: store.notices[r.session.key] ?? store.actions[r.session.key],
                                    show: store.details, focused: store.focusKey == r.session.key, action: r.open)
@@ -822,6 +839,7 @@ struct AgentIslandView: View {
                     if let card = r.card {
                         AgentPromptCardView(card: card, onOption: r.answer, onJump: r.open)
                     }
+                  }
                 }
             }
         }
@@ -1162,14 +1180,14 @@ struct AgentIslandView: View {
     /// Many groups (8 names of up to 32 bytes) scroll sideways: every tab one line at its full width, none wraps or spills.
     var tabRow: some View {
         let split = store.split, history = store.historyTab
-        let shown = AgentIsland.shownGroup(split, tab: store.groupTab)?.group.id, groups = split.shownGroups
+        let far = store.farPlaces, shown = store.shownAt(split), groups = split.shown(far)
         return HStack(spacing: 14) {
             if store.showsTabs {   // #1537: the row may be up for the plan usage alone
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 14) {
-                        tab("Sessions (\(split.primary.count))", on: !history && shown == nil) { onTab(nil) }
+                        tab("Sessions (\(split.primary.count + far.count(nil)))", on: !history && shown == nil) { onTab(nil) }
                         ForEach(groups, id: \.group.id) { g in
-                            tab("\(g.group.name) (\(g.sessions.count))", on: !history && shown == g.group.id) { onTab(g.group.id) }
+                            tab("\(g.group.name) (\(g.sessions.count + far.count(g.at)))", on: !history && shown == g.at) { onTab(g.group.id) }
                         }
                         if !store.history.isEmpty {
                             tab("History (\(store.cappedHistory.count))", on: history) { onHistory() }
@@ -1491,7 +1509,10 @@ struct AgentIslandRow: View {
     /// "+N pending PRs" (#1371: the merged count is on line two now, in the sidebar's inks). `AgentIsland.prChips`
     /// measured it all to fit `rowTextWidth`. Static, no animation. `selected`: the row's hover, passed in, so a row
     /// can build the line with no view installed (no State read).
-    func prLineView(_ prs: (chips: [AgentIsland.PRChip], more: Int), selected: Bool) -> some View {
+    func prLineView(_ prs: (chips: [AgentIsland.PRChip], more: Int), selected: Bool) -> some View { Self.prLine(prs, selected: selected) }
+
+    /// #3300: `quiet`: a stale row of another Mac, in the look the sidebar gives its chips.
+    static func prLine(_ prs: (chips: [AgentIsland.PRChip], more: Int), selected: Bool, quiet: Bool = false) -> some View {
         HStack(spacing: 0) {
             HStack(spacing: AgentIsland.chipSpacing) {
                 ForEach(Array(prs.chips.enumerated()), id: \.offset) { _, chip in
@@ -1500,7 +1521,8 @@ struct AgentIslandRow: View {
                             .buttonStyle(.plain)
                             .help(Text(verbatim: chip.help))
                     } else {
-                        chipText(chip.label, Self.chipInk(selected: selected), AgentSidebarRowView.prChipFill)
+                        chipText(chip.label, quiet ? Self.inks?.quiet ?? AgentSidebarRowView.ink(.quiet, selected: selected) : Self.chipInk(selected: selected),
+                                 quiet ? Neon.textSecondary.opacity(AgentSidebarRowView.neutralLook.opacity) : AgentSidebarRowView.prChipFill)
                             .help(Text(verbatim: chip.help))
                     }
                 }
@@ -1516,7 +1538,7 @@ struct AgentIslandRow: View {
     /// bright #FFB300 (AgentIslandFollowThemeTests).
     static func chipInk(selected: Bool) -> Color { inks?.blocked ?? AgentSidebarRowView.prChipInk(selected: selected) }
 
-    private func chipText(_ s: String, _ color: Color, _ fill: Color? = nil) -> some View {
+    private static func chipText(_ s: String, _ color: Color, _ fill: Color? = nil) -> some View {
         Text(verbatim: s)
             .font(Font(AgentIslandGeometry.chipFont))
             .foregroundStyle(color)

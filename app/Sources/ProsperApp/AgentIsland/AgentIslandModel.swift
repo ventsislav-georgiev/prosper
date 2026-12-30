@@ -456,10 +456,12 @@ enum AgentIsland {
 
     /// #1759: the group tab shown: never without a group with sessions; the chosen one (by id) while it has sessions;
     /// else, when the groups are all there is, the first with sessions; else none (Sessions).
-    static func shownGroup(_ split: Split, tab: String?) -> (group: SessionGroup, sessions: [AgentSession])? {
-        let live = split.shownGroups
+    /// #3300: a session of another Mac is one of its group too (`far`); `at`: the group's place.
+    static func shownGroup(_ split: Split, tab: String?, far: AgentIslandFarPlaces = .init())
+        -> (at: Int, group: SessionGroup, sessions: [AgentSession])? {
+        let live = split.shown(far)
         if let tab, let g = live.first(where: { $0.group.id == tab }) { return g }
-        return split.primary.isEmpty ? live.first : nil
+        return split.primary.isEmpty && far.primary.isEmpty ? live.first : nil
     }
 
     /// now, 4m, 2h, 3d, 1y — whole units, rounded down; #1114: no seconds, "now" under a minute.
@@ -517,7 +519,8 @@ enum AgentIsland {
             guard let n = s.counts[st], n > 0 else { return nil }
             return "\(n) \(st.label.lowercased())"
         }
-        let none = ["no sessions"] + (history > 0 ? ["\(history) in History"] : [])
+        // #3300: another Mac's session can count with no state said.
+        let none = [s.total > 0 ? "\(s.total) session\(s.total == 1 ? "" : "s")" : "no sessions"] + (history > 0 ? ["\(history) in History"] : [])
         return (["Agent Island"] + (parts.isEmpty ? none : parts)).joined(separator: ", ")
     }
 
@@ -657,14 +660,16 @@ enum AgentIsland {
     }
 
     /// One open PR's chip with its full label and with its repo cut to `maxRepoChars`; nil for a PR with no label.
+    /// #3300 (sec-1): its words come from outside, another Mac's too: cleaned as every such text, the number apart so that a
+    /// cut never takes it.
     static func prChip(_ pr: DchSessionMeta.PR) -> (full: PRChip, cut: PRChip)? {
-        guard let label = pr.label, let hash = label.lastIndex(of: "#") else { return nil }
-        let repo = label[..<hash], num = label[hash...]
-        let owner = pr.pullURL.map { String($0.path.split(separator: "/")[0]) }
-            ?? pr.repo.split(separator: "/").dropLast().joined(separator: "/")
+        guard let raw = pr.label, let hash = raw.lastIndex(of: "#") else { return nil }
+        let repo = OutsideText.shown(String(raw[..<hash])), num = String(raw[hash...]), label = repo + num
+        let owner = OutsideText.shown(pr.pullURL.map { String($0.path.split(separator: "/")[0]) }
+            ?? pr.repo.split(separator: "/").dropLast().joined(separator: "/"))
         let fullName = owner.isEmpty ? label : "\(owner)/\(label)"
-        let title = String(pr.title.prefix(maxTitleChars))
-        let short = repo.count > maxRepoChars ? String(repo.prefix(maxRepoChars - 1)) + "…" : String(repo)
+        let title = OutsideText.shown(pr.title, max: maxTitleChars)
+        let short = repo.count > maxRepoChars ? String(repo.prefix(maxRepoChars - 1)) + "…" : repo
         return (PRChip(label: label, title: title, url: pr.pullURL, fullName: fullName),
                 PRChip(label: short + num, title: title, url: pr.pullURL, fullName: fullName))
     }

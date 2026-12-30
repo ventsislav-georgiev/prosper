@@ -70,6 +70,8 @@ package struct EngineSettings {
         package static let agentIslandAutoAllow = "agentIslandAutoAllow"   // #751
         package static let agentIslandFollowsTheme = "agentIslandFollowsTheme"   // #1452
         package static let agentIslandShowPlanUsage = "agentIslandShowPlanUsage"   // #1552
+        package static let agentIslandOtherMacs = "agentIslandOtherMacs"   // #3300
+        package static let agentIslandOtherMacListed = "agentIslandOtherMacListed"   // #3300
         // #2652 slice 4: the AgentWindow folder's settings (its Xray files are slice 5's).
         package static let agentWindowCollapsedSections = "agentWindowCollapsedSections"   // #828
         package static let agentWindowClipboardWrites = "agentWindowClipboardWrites"   // OQ-66

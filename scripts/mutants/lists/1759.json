@@ -47,7 +47,7 @@
   {
    "name": "no_reset_on_removal",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandView.swift",
-   "old": "!AgentIsland.split(sessions, groups: sessionGroups).shownGroups.contains(where: { $0.group.id == id })",
+   "old": "!AgentIsland.split(sessions, groups: sessionGroups).shown(farPlaces).contains(where: { $0.group.id == id })",
    "new": "false",
    "expect": "killed"
   },

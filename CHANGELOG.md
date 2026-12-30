@@ -33,6 +33,9 @@ tag from the now-released section and put it on the new top draft.
   session (up to 20 files at once, 32 MB each). Both Macs need this version of Prosper; a computer without Prosper
   needs dch 1.310.0 or later. Such a Mac takes files from every Mac it accepts, also without --allow-create, up to 256
   MB in one private folder, and removes them after 7 days. (#3309)
+- Agent Island shows the sessions of your other Macs beside the local ones, each with a small symbol, and lights up
+  when one of them needs input. A click opens the session in the Agents window. Turn it off with Sessions of other
+  Macs in Settings > Agent Island. (#3300)
 
 ## v2.215.0
 

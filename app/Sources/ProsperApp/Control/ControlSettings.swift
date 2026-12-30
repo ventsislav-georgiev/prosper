@@ -307,6 +307,8 @@ enum ControlSettings {
                            kind: .choice([""] + AgentIsland.effortLevels), defaultValue: .string(""),
                            get: { .string(EngineSettings.current.agentIslandDefaultEffort) },
                            set: { if case .string(let e) = $0 { setDefaultEffort(e) } }),
+            .bool("agentIslandOtherMacs", "Sessions of other Macs", "Agent Island", true,
+                  get: { EngineSettings.current.agentIslandOtherMacs }, set: { AgentIslandPane.otherMacsToggled($0) }),   // #3300
             // #2790: a preview, so no control in Settings.
             .bool("agentBlocks", "Blocks under their agent", "Agent Sessions", false,
                   summary: "Preview: draw blocks under their agent in Agent Sessions.",

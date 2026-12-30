@@ -325,6 +325,38 @@ final class AgentRemoteSessionsTests: XCTestCase {
         l.leave(second, as: .window)
     }
 
+    /// #3300: a call begun before everybody stopped wanting the list gives its rows, and they are not of now.
+    func testACallFromBeforeAStopDoesNotSpeak() {
+        final class Gate: @unchecked Sendable {
+            let open = DispatchSemaphore(value: 0)
+            private let lock = NSLock()
+            private var count = 0
+            var calls: Int { lock.withLock { count } }
+            func call() -> Int { lock.withLock { count += 1; return count } }
+        }
+        let gate = Gate(), data = Data(Self.line(["api"]).utf8)
+        let (l, rig) = list(nil)
+        l.remoteOffMain = true
+        l.remoteRun = { _, _ in
+            if gate.call() == 1 { _ = gate.open.wait(timeout: .now() + 5) }
+            return data
+        }
+        l.want(.island)
+        rows.spin { gate.calls == 1 }
+        l.unwant(.island)
+        l.want(.island)
+        gate.open.signal()
+        rows.spin { !l.remoteSessions.isEmpty }
+        XCTAssertEqual(names(l), ["api"])
+        XCTAssertFalse(l.speaks)
+        rig.clock += AgentRemoteSessions.remoteEvery
+        l.want(.island)
+        rows.spin { l.speaks }
+        XCTAssertTrue(l.speaks, "its own call does")
+        l.unwant(.island)
+        XCTAssertFalse(l.speaks)
+    }
+
     /// OSC 52 (#3282) and the link's address (#3295) ask of this window, whoever else keeps the list alive.
     func testAnotherOneWhoWantsTheListOpensNothingForAHiddenOrClosedWindow() throws {
         let (l, rig) = list([1, 305, 0])

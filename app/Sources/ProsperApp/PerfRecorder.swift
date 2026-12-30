@@ -467,7 +467,7 @@ final class PerfRecorder {
     nonisolated(unsafe) static var floorForTests: UInt64?
     nonisolated static let flooredOps: Set<String> = [
         "island.apply", "island.layout", "sidebar.refresh", "tap.key", "ax.caret", "term.drain", "transcript.publish",
-        "clip.capture", "extmenu.set", "stats.render",
+        "clip.capture", "extmenu.set", "stats.render", "island.far",   // #3300: the other Macs' rows into the store
         // #2451: the steps of island.apply (the layout step is island.layout).
         "island.apply.overlay", "island.apply.deferred", "island.apply.planUsage", "island.apply.storeSessions",
         "island.apply.reprobe", "island.apply.follow", "island.apply.autoAllow", "island.apply.publish",
@@ -489,12 +489,12 @@ final class PerfRecorder {
     ]
 
     /// #2359: a floored op also writes at most this many op lines per clock hour; past it, its lines are dropped until
-    /// the next hour. Bound: 40 ops x 69 x 24 x ~75 B = ~4.97 MB/day if every one ran at the cap all day, under the 5 MB day
-    /// file (`dayMaxBytes`), which stops it as it does any day of stalls; the 41st, term.drain.reveal, writes at most once per
+    /// the next hour. Bound: 41 ops x 67 x 24 x ~75 B = ~4.94 MB/day if every one ran at the cap all day, under the 5 MB day
+    /// file (`dayMaxBytes`), which stops it as it does any day of stalls; the 42nd, term.drain.reveal, writes at most once per
     /// attach (a pane's first drain). #2500: lowered from 100 when agents.switch's 4 steps joined (33 x 100 would be ~5.9 MB);
     /// #2509: from 80 when island.sessions' 2 steps joined (35 x 80 would be ~5.04 MB); sidebar.refresh.reage made it 36 at 75.
-    /// #2514: from 75 when tap.key's 4 steps joined (40 x 75 would be ~5.4 MB).
-    nonisolated static let flooredOpsPerHour = 69
+    /// #2514: from 75 when tap.key's 4 steps joined (40 x 75 would be ~5.4 MB). #3300: from 69 when island.far joined.
+    nonisolated static let flooredOpsPerHour = 67
     /// Floored names only: name -> (clock hour, lines written in it). recordOp also runs off main, hence the lock.
     private nonisolated static let flooredLines = OSAllocatedUnfairLock(initialState: [String: (hour: Double, count: Int)]())
 

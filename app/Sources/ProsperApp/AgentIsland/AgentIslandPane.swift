@@ -25,6 +25,8 @@ struct AgentIslandPane: View {
     @State private var codexCommand = EngineSettings.current.agentIslandCodexCommand
     /// #751: Always allow permission prompts.
     @State private var autoAllow = EngineSettings.current.agentIslandAutoAllow
+    /// #3300: Sessions of other Macs.
+    @State private var otherMacs = EngineSettings.current.agentIslandOtherMacs
     /// #1228: the Default model field, and why its last commit was refused (nil: saved).
     @State private var model = EngineSettings.current.agentIslandDefaultModel
     /// What the field last read or saved: leaving the pane commits only an edit (a pane torn down later never
@@ -76,6 +78,12 @@ struct AgentIslandPane: View {
         guard v.isEmpty || AgentIsland.effortLevels.contains(v) else { return }
         Preferences.agentIslandDefaultEffort = v
         c.rowDetailsChanged()   // #1455
+    }
+
+    /// #3300: the switch's hook, and ctl's: it takes effect at once.
+    static func otherMacsToggled(_ on: Bool, _ c: AgentIslandController = .shared) {
+        Preferences.agentIslandOtherMacs = on
+        c.followFar()
     }
 
     /// #751: the Always allow toggle's hook (#754 INFO-R3: a function so a test drives it).
@@ -150,6 +158,11 @@ struct AgentIslandPane: View {
                 }
                 .labelsHidden().pickerStyle(.menu).fixedSize()
                 .disabled(click != .open)
+            }
+            NeonDivider()
+            NeonRow("Sessions of other Macs", subtitle: "Shows the sessions that run on your other Macs in the island too") {
+                Toggle("", isOn: $otherMacs).labelsHidden().accessibilityLabel("Sessions of other Macs")
+                    .onChange(of: otherMacs) { _, v in Self.otherMacsToggled(v) }
             }
         }
         NeonSection("Permission prompts", footer: Self.promptsFooterText()) {

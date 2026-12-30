@@ -198,12 +198,12 @@ enum ControlSessions {
     static func open(_ s: ControlNoticeSession) {
         switch s.mac {
         case .this: openHere(s.name)
-        case .other(let host): openThere(host, s.name)
+        case .other(let host): AgentRemoteOpen.open(host: host, name: s.name)
         case .unsaid:
             guard let st = try? store() else { return }
             if st.sessions.contains(where: { $0.name == s.name }) { return openHere(s.name) }
-            if let r = model()?.remoteSessions.first(where: { "\($0.host):\($0.name)" == s.name }) { return openThere(r.host, r.name) }
-            if s.name.contains(":") { sayNotListed(s.name) } else { openHere(s.name) }
+            if let r = model()?.remoteSessions.first(where: { "\($0.host):\($0.name)" == s.name }) { return AgentRemoteOpen.open(host: r.host, name: r.name) }
+            if s.name.contains(":") { AgentRemoteOpen.sayNotListed(s.name) } else { openHere(s.name) }
         }
     }
 
@@ -212,16 +212,6 @@ enum ControlSessions {
         showForPerson()?.click(.live(s.key))
     }
 
-    private static func openThere(_ host: String, _ name: String) {
-        // #3296: shown before the row is there: only a window that shows asks the other Macs for their lists.
-        let listed = model()?.remoteLists(.remote(host: host, name: name)) == true
-        guard let m = showForPerson() else { return listed ? () : sayNotListed("\(name) on \(host)") }   // the island is off
-        m.clickWhenListed(host: host, name: name) { sayNotListed("\(name) on \(host)") }
-    }
-
-    private static func sayNotListed(_ what: String) {
-        say("\(OutsideText.shown(what, max: 80)) is not listed right now. Nothing was opened.")
-    }
     /// #3280: one plain line, a notice of its own (none under XCTest: ControlChanges.present); rows record it.
     static var say: @MainActor (String) -> Void = { ControlChanges.shared.present(ControlNoticeContent(symbol: "terminal", title: $0), nil, nil) }
 

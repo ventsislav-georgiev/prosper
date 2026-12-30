@@ -243,6 +243,7 @@ final class EngineHostTests: XCTestCase {
             (K.agentIslandDchGroupsAdoptChecked, "agentIslandDchGroupsAdoptChecked"),
             (K.agentIslandNewSessionCommand, "agentIslandNewSessionCommand"), (K.agentIslandAutoAllow, "agentIslandAutoAllow"),
             (K.agentIslandFollowsTheme, "agentIslandFollowsTheme"), (K.agentIslandShowPlanUsage, "agentIslandShowPlanUsage"),
+            (K.agentIslandOtherMacs, "agentIslandOtherMacs"), (K.agentIslandOtherMacListed, "agentIslandOtherMacListed"),   // #3300
             // #2652 slice 4: the AgentWindow folder's (not its Xray files).
             (K.agentWindowCollapsedSections, "agentWindowCollapsedSections"), (K.agentWindowClipboardWrites, "agentWindowClipboardWrites"),
             (K.agentWindowTerminalFontSize, "agentWindowTerminalFontSize"), (K.agentWindowNewSessionFolder, "agentWindowNewSessionFolder"),
@@ -312,6 +313,8 @@ final class EngineHostTests: XCTestCase {
         XCTAssertFalse(e.agentIslandAutoAllow)
         XCTAssertFalse(e.agentIslandFollowsTheme)
         XCTAssertTrue(e.agentIslandShowPlanUsage, "#1552: on when unset")
+        XCTAssertTrue(e.agentIslandOtherMacs, "#3300: on when unset")
+        XCTAssertFalse(e.agentIslandOtherMacListed)
         // #2652 slice 4, unset.
         XCTAssertEqual(e.agentWindowCollapsedSections, [])
         XCTAssertTrue(e.agentWindowClipboardWrites, "OQ-66: on when unset")
@@ -429,6 +432,8 @@ final class EngineHostTests: XCTestCase {
         for k in ["agentIslandSidekickTabs", "agentIslandHideEmptyGroups", "agentIslandDchGroupsAdoptChecked",
                   "agentIslandAutoAllow", "agentIslandFollowsTheme", "agentBlocks"] { s.set(true, forKey: k) }
         s.set(false, forKey: "agentIslandShowPlanUsage")
+        s.set(false, forKey: "agentIslandOtherMacs")
+        s.set(true, forKey: "agentIslandOtherMacListed")
         s.set("headroom wrap claude", forKey: "agentIslandNewSessionCommand")
         XCTAssertEqual(e.agentIslandSessions, "remote")
         XCTAssertEqual(e.agentIslandClick, "terminal")
@@ -442,6 +447,8 @@ final class EngineHostTests: XCTestCase {
         XCTAssertTrue(e.agentIslandAutoAllow)
         XCTAssertTrue(e.agentIslandFollowsTheme)
         XCTAssertFalse(e.agentIslandShowPlanUsage)
+        XCTAssertFalse(e.agentIslandOtherMacs)
+        XCTAssertTrue(e.agentIslandOtherMacListed)
         XCTAssertEqual(e.agentIslandNewSessionCommand, "headroom wrap claude")
 
         // #2652 slice 4, written: each value stored away from its default, so a key read from the wrong name fails.
@@ -1099,8 +1106,9 @@ final class EngineHostTests: XCTestCase {
                                 "\(island) editSessionGroups", "\(island) removeRetiredRowDetailKeys"]
         listed += Array(repeating: "\(island) sessionGroupColors", count: 4)
         listed += ["agentIslandAutoAllow", "agentIslandClick", "agentIslandCodexCommand", "agentIslandDefaultEffort",
-                   "agentIslandDefaultModel", "agentIslandNewSessionCommand", "agentIslandSessions",
+                   "agentIslandDefaultModel", "agentIslandNewSessionCommand", "agentIslandOtherMacs", "agentIslandSessions",
                    "agentIslandTerminal"].map { "\(pane) \($0)" }
+        listed += ["AgentIsland/AgentIslandFar.swift agentIslandOtherMacListed"]   // #3300: set once, when a list names another Mac
         listed += ["AgentWindow/AgentsWindow.swift agentSidebarMode", "\(controls) agentIslandRowDetails", "\(controls) agentIslandSort"]
         listed += ["agentSidebarMode", "agentSidebarWidth", "agentWindowCollapsedSections", "agentWindowNewSessionFolder",
                    "agentWindowSidebarHidden", "editSessionGroups", "setAgentWindowLayouts"].map { "\(model) \($0)" }

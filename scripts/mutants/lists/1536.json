@@ -5,7 +5,7 @@
   {
    "name": "blocked-first",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-   "old": "let hit = all.first(where: { $0.0.state == .blocked }) ?? all.first",
+   "old": "let hit = all.first(where: { store.isBlocked($0.row) }) ?? all.first",
    "new": "let hit = all.first",
    "expect": "killed"
   },
@@ -19,7 +19,7 @@
   {
    "name": "sidekick-tab",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-   "old": "        store.groupTab = hit.1\n",
+   "old": "        store.groupTab = hit.group\n",
    "new": "        store.groupTab = nil\n",
    "expect": "killed"
   },

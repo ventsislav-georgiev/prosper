@@ -177,6 +177,11 @@ extension EngineSettings {
     /// #1552: the island's plan usage line; on when unset.
     var agentIslandShowPlanUsage: Bool { store.object(forKey: Key.agentIslandShowPlanUsage) as? Bool ?? true }
 
+    /// #3300: the island shows the sessions of other Macs; on when unset.
+    var agentIslandOtherMacs: Bool { store.object(forKey: Key.agentIslandOtherMacs) as? Bool ?? true }
+    /// #3300: another Mac was listed on this one at least once.
+    var agentIslandOtherMacListed: Bool { store.bool(forKey: Key.agentIslandOtherMacListed) }
+
     // MARK: Agent Sessions window (#2652 slice 4)
 
     /// #828: the sidebar sections collapsed in the Agent Sessions window; unset reads as none. #1759: a stored "Sidekicks"

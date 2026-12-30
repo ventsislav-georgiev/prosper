@@ -109,10 +109,10 @@ enum ControlSessionGroups {
     // MARK: - island.showGroup
 
     /// A group tab by id or name (case folded), or "sessions": the island's list tabs, as a click picks it. Only a group
-    /// with a session has a tab. Undo shows the tab shown before (History included).
+    /// with a session has a tab (#3300: another Mac's too). Undo shows the tab shown before (History included).
     static func show(_ args: [String: ControlJSON]) throws -> ControlChange {
         let st = try ControlSessions.store(), want = try ControlSessions.required(args, "group")
-        let shown = st.split.shownGroups.map(\.group)
+        let shown = st.split.shown(st.farPlaces).map(\.group)
         guard !shown.isEmpty else { throw ControlError("the island has no group tabs (sessions.groups.list; the tabs may be off in Settings)") }
         let target: String?
         if want.lowercased() == sessionsTab { target = nil }

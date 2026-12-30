@@ -8,6 +8,12 @@ protocol AgentRemoteSessionsReader: AnyObject {
     func remoteSessionsChanged(_ change: AgentRemoteList.Change)
     /// A person waits here for a session of another Mac to be listed: the calls keep their shortest spacing.
     var awaitsRemoteRow: Bool { get }
+    /// #3300: `speaks` or `remoteFollows` changed; the rows may be the same.
+    func remoteSessionsRunChanged()
+}
+
+extension AgentRemoteSessionsReader {
+    func remoteSessionsRunChanged() {}
 }
 
 /// #3284: the list of the other Macs' sessions, their hosts and groups, and their History: one for the app (`shared`), so
@@ -22,7 +28,7 @@ final class AgentRemoteSessions {
     /// All who may want the list; its order is the order they are told in.
     enum Who: CaseIterable {
         case window
-        /// #3300 is the first to use it.
+        /// #3300: AgentIslandController (AgentIslandFar.swift), also while no window is open.
         case island
 
         /// Each History call runs a dch on every host: only for who draws the records.
@@ -68,6 +74,10 @@ final class AgentRemoteSessions {
             unwant(who)
         }
         return !wants.isEmpty
+    }
+
+    private func tellRun() {
+        for who in Who.allCases { readers[who]?.reader?.remoteSessionsRunChanged() }
     }
 
     private func tell(_ change: AgentRemoteList.Change) {
@@ -149,7 +159,10 @@ final class AgentRemoteSessions {
     /// tries for 2 s more, so its second answer can come at about 6 s.
     static let remoteHoldFor: TimeInterval = 7
     /// #1555: nil until the probe answered, since somebody wants the list; true: the follow child lists, false: the call.
-    private(set) var remoteFollows: Bool?
+    private(set) var remoteFollows: Bool? { didSet { if remoteFollows != oldValue { tellRun() } } }
+    /// #3300: the child running now, or a call since somebody wants the list, has said the rows: they are of now. False after
+    /// the last `unwant` and after a child's end, until the next one has given its first list: what is kept can be hours old.
+    private(set) var speaks = false { didSet { if speaks != oldValue { tellRun() } } }
     private var followProbing = false
     private var follower: AgentRemoteFollowHandle?
     private var followWaiting = false
@@ -214,17 +227,17 @@ final class AgentRemoteSessions {
         remoteInFlight = true
         if list { remoteCalls += 1 }
         let run = remoteRun, runHistory = remoteHistoryRun, env = AgentIsland.listEnv(dir: DchCommand.defaultSocketDir)
-        let historyArgs = Self.remoteHistoryArgs, gen = callGen
+        let historyArgs = Self.remoteHistoryArgs, gen = callGen, began = followGen
         let job: @Sendable () -> (Data?, Data?) = {
             (list ? run(["--ls-json", "--remote"], env) : nil, history ? runHistory(historyArgs, env) : nil)
         }
-        guard remoteOffMain else { let r = job(); return remoteListed(r.0, history: r.1, listed: counts) }
+        guard remoteOffMain else { let r = job(); return remoteListed(r.0, history: r.1, listed: counts, began: began) }
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let r = job()
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, gen == self.callGen else { return }
-                    self.remoteListed(r.0, history: r.1, listed: counts)
+                    self.remoteListed(r.0, history: r.1, listed: counts, began: began)
                 }
             }
         }
@@ -239,10 +252,14 @@ final class AgentRemoteSessions {
     /// #1634: `listed` (a list call ran on its spacing): a change starts the spacing over, none doubles it up to
     /// remoteIdleMax, except while a reader waits for a row (the person is waiting for it).
     /// #3190: once a follow child lists, a call begun before it is the older answer and says less: its rows are not taken.
-    func remoteListed(_ data: Data?, history: Data? = nil, listed: Bool = false) {
+    /// #3300: `began`: the `followGen` the call began in; one from before a stop says nothing of now.
+    func remoteListed(_ data: Data?, history: Data? = nil, listed: Bool = false, began: Int? = nil) {
         remoteInFlight = false
         var change = AgentRemoteList.Change.none
-        if remoteFollows != true, let data, let list = AgentRemoteList.parse(data) { change = takeRemote(list) }
+        if remoteFollows != true, let data, let list = AgentRemoteList.parse(data) {
+            change = takeRemote(list)
+            if !wants.isEmpty, (began ?? followGen) == followGen { speaks = true }   // before `tell`: one change for a reader, not two
+        }
         if let history, let recs = AgentSidebar.parseRemoteHistory(history), recs != remoteHistory {
             remoteHistory = recs
             change = .content
@@ -302,6 +319,7 @@ final class AgentRemoteSessions {
         let first = followFirst
         followFirst = false
         let change = takeRemote(list, first: first)
+        speaks = true   // #3300: before `tell`, as above
         if first, !remoteFlow.held.isEmpty {
             remoteAfter(Self.remoteHoldFor) { [weak self] in self?.endHold(gen: gen) }
         }
@@ -335,6 +353,7 @@ final class AgentRemoteSessions {
     private func followExited(_ status: Int32, gen: Int) {
         guard gen == followGen else { return }
         follower = nil
+        speaks = false   // #3300
         guard wanted() else { return }
         if status == 2, followAsksHosts {
             hostsRefusedBy = followVersion
@@ -363,6 +382,7 @@ final class AgentRemoteSessions {
         followProbing = false
         followRestarts = 0
         remoteFollows = nil
+        speaks = false
     }
 
     // MARK: Read
