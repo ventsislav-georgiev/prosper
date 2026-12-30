@@ -8,7 +8,7 @@ import SwiftUI
 
 /// The raw value is what is stored.
 enum ServiceColumn: String, CaseIterable, Sendable {
-    case name, pid, display, type, status, start, program, command, exit, user, date, plist, wakes
+    case name, pid, display, type, status, start, program, command, exit, user, date, plist, wakes, signer
 
     static let all: [PlainListColumn] = allCases.map(\.column)
     static let usual = PlainListLayout.Sort(column: name.rawValue, ascending: true)
@@ -28,6 +28,7 @@ enum ServiceColumn: String, CaseIterable, Sendable {
         case .date: PlainListColumn(id: rawValue, title: "Plist date", hint: "When its property list was last changed.", width: 150, isUsual: false)
         case .plist: PlainListColumn(id: rawValue, title: "Plist", hint: "The property list that describes it.", width: 260, isUsual: false, isCutInMiddle: true)
         case .wakes: PlainListColumn(id: rawValue, title: "Wakes on", hint: "What makes macOS start it.", width: 150, isUsual: false)
+        case .signer: PlainListColumn(id: rawValue, title: "Signed by", hint: "Whose signature is on the file of its program. A red row: the program is not there, not signed, or its signature is not valid.", width: 170)
         }
     }
 }
@@ -159,7 +160,7 @@ extension LaunchJob {
 }
 
 extension ServiceColumn {
-    func cell(_ job: LaunchJob, _ command: ServiceCommand) -> PlainListCell {
+    func cell(_ job: LaunchJob, _ command: ServiceCommand, _ signer: LaunchSigner? = nil) -> PlainListCell {
         func long(_ text: String, hint: String? = nil) -> PlainListCell {
             let text = ProcessText.shown(text), short = ProcessEnvironmentLine.cut(text, ProcessEnvironmentLine.mostInCell)
             var cell = PlainListCell(short, hint: hint ?? ProcessEnvironmentLine.cut(text, ProcessEnvironmentLine.mostInHint))
@@ -170,7 +171,10 @@ extension ServiceColumn {
         // An unreadable list says nothing of these.
         let unread = job.plist?.problem != nil && job.plist?.problem != .noLabel
         switch self {
-        case .name: return long(job.label, hint: ([ProcessEnvironmentLine.cut(ProcessText.shown(job.label), ProcessEnvironmentLine.mostInHint)] + job.notes).joined(separator: "\n"))
+        case .name:
+            // #3236: why the row is red; of a program that is not there the notes can say it already, with its path.
+            let fault = job.plist?.isProgramMissing == true ? nil : signer?.fault?.line
+            return long(job.label, hint: ([ProcessEnvironmentLine.cut(ProcessText.shown(job.label), ProcessEnvironmentLine.mostInHint)] + job.notes + [fault].compactMap { $0 }).joined(separator: "\n"))
         case .pid:
             guard case .running(let pid) = job.state else { return job.state == .notTold ? job.status : PlainListCell(none: "It does not run.") }
             return PlainListCell(String(pid), Double(pid))
@@ -198,6 +202,7 @@ extension ServiceColumn {
             guard job.plist != nil, !unread else { return PlainListCell(unknown: job.plist == nil ? noPlist : "Its property list was not read.") }
             let words = job.wakeWords
             return words.isEmpty ? PlainListCell(none: "Its property list names nothing.") : PlainListCell(words.map(\.word).joined(separator: ", "), hint: words.map(\.detail).joined(separator: "\n"))
+        case .signer: return job.signerCell(signer)
         }
     }
 }
@@ -225,11 +230,12 @@ struct ServiceRows: Sendable {
     /// #3149: what the menu is about.
     var jobs: [String: LaunchJob] = [:]
 
-    /// `work`: the job that an action is at work on, and the word for it.
-    init(_ reading: LaunchReading, hidesSecrets: Bool, work: (id: String, word: String)? = nil) {
+    /// `work`: the job that an action is at work on, and the word for it. `signers`: what is known by now, by the file.
+    init(_ reading: LaunchReading, hidesSecrets: Bool, work: (id: String, word: String)? = nil, signers: [String: LaunchSigner] = [:]) {
         for job in reading.jobs {
             let command = ServiceCommand(job.arguments, hides: hidesSecrets)
-            var cells = ServiceColumn.allCases.map { $0.cell(job, command) }
+            let signer = job.signer(in: signers), fault = signer?.fault
+            var cells = ServiceColumn.allCases.map { $0.cell(job, command, signer) }
             let isRunning = if case .running = job.state { true } else { false }
             // As in the original: grey is what is disabled or does not run.
             let isGrey = job.state == .stopped || job.state == .notLoaded || job.isDisabled == true
@@ -239,14 +245,14 @@ struct ServiceRows: Sendable {
                 status = PlainListCell(work.word, -1, hint: "Prosper waits for what macOS says of it.")
                 cells[place] = status
             }
-            let start = job.startCell, isMissing = job.plist?.isProgramMissing == true
+            let start = job.startCell, isMissing = signer == .missing
             let spoken = [job.shownLabel, status.order == .unknown ? "status not told" : status.text, start.order == .unknown ? "start type not told" : start.text]
-                + (isMissing ? ["its program is not there"] : [])
+                + (fault.map { [$0.spoken] } ?? [])
             // "running" finds what runs, and not what is "Always kept running".
             let words = zip(ServiceColumn.allCases, cells).compactMap { column, cell in
                 cell.order == .unknown ? nil : column == .start && job.start == .always ? "always kept" : cell.whole ?? cell.text
             }.joined(separator: "\n")
-            var row = PlainListRow(id: job.id, cells: cells, spoken: spoken.joined(separator: ", "), kind: isMissing ? .unsigned : nil, words: words)
+            var row = PlainListRow(id: job.id, cells: cells, spoken: spoken.joined(separator: ", "), kind: signer?.isBad == true ? .unsigned : nil, words: words)
             if job.isApple { row.option = ServiceOption.hideApple.rawValue }
             row.canOpen = true          // #3155: its Properties
             (row.program, row.holdsSecret) = (job.program, command.maySecret)
@@ -296,6 +302,11 @@ final class ProcessServicesLive: ObservableObject {
     var onUnseen: () -> Void = {}
     /// #3155: a service by its id as it was read last, also when this tab has read nothing.
     var known: (String) -> LaunchJob? = { _ in nil }
+    /// #3236: without `goLive` it checks nothing.
+    let signers = ServiceSigners()
+    private var inSight: AnyCancellable?, wasSeen = false
+    /// The last answer of the reader, for the rows that are made again when signers come; and some came while rows were made.
+    private var answered: LaunchReading?, isNewOwed = false
     /// #3155: the row to choose when the next reading is there.
     private var wanted: LaunchJob?
 
@@ -327,6 +338,7 @@ final class ProcessServicesLive: ObservableObject {
         let (reader, doer) = Self.live()
         self.reader = reader
         actions.doer = doer
+        signers.store = .live
     }
 
     private static weak var liveReader: LaunchJobReader?
@@ -382,6 +394,13 @@ final class ProcessServicesLive: ObservableObject {
 
     func start() {
         isStarted = true
+        signers.isSeen = { [weak self] in self?.isSeen == true }
+        signers.paths = { [weak self] in
+            guard let self else { return [] }
+            return list.visible.compactMap { self.jobs[$0.id] }.filter { $0.plist?.isProgramMissing != true }.compactMap(\.signedPath)
+        }
+        signers.onNew = { [weak self] in self?.remake() }
+        inSight = list.$visible.sink { [weak self] _ in self?.signers.check() }
         watch = model?.$refresh.sink { [weak self] in
             self?.refresh = $0          // the model has it only after this
             self?.look()
@@ -426,6 +445,8 @@ final class ProcessServicesLive: ObservableObject {
 
     func stop() {
         actions.stop()
+        signers.stop()
+        (inSight, answered, wasSeen, isNewOwed) = (nil, nil, false, false)
         for running in [reading, waiting] { running?.cancel() }
         (reading, waiting, watch, model, reader) = (nil, nil, nil, nil, nil)
         (list.main, list.focusField, list.focusTable, list.onOption, list.opening) = (nil, nil, nil, nil, nil)
@@ -442,6 +463,10 @@ final class ProcessServicesLive: ObservableObject {
     func look() {
         let isOn = isSeen && !refresh.isPaused, isChosen = model?.frame.isOnServices ?? false, isOpened = isChosen && !wasChosen
         defer { (wasOn, wasChosen) = (isOn, isChosen) }
+        if isSeen != wasSeen {
+            wasSeen.toggle()
+            if wasSeen { signers.check() } else { signers.rest() }
+        }
         guard isOn else {
             waiting?.cancel()
             waiting = nil
@@ -468,32 +493,56 @@ final class ProcessServicesLive: ObservableObject {
             let began = Date(), at = ContinuousClock.now, answer = await reader.read(isFull: isFull)
             if Task.isCancelled { return }
             self?.onAnswer?(answer.reading, began, at)
-            if let (made, past) = self?.begin(answer) {
-                let work = self?.actions.work.map { (id: $0.job.id, word: $0.action.now) }
-                let (rows, new) = await ProcessDetailWork.kernel { () -> (ServiceRows, PlainListMade) in
-                    let rows = ServiceRows(answer.reading, hidesSecrets: made.hides, work: work)
-                    return (rows, past.made(rows.rows, at: 0, longest: .infinity, off: made.off))
-                }
-                if Task.isCancelled { return }
-                self?.take(rows, new, isRefused: answer.reading.isRefused, owes)
+            if self?.begin(answer) == true { await self?.make(answer.reading, owes) }
+            if Task.isCancelled { return }
+            if isFull {                 // the files are looked at again, also when nothing else is new
+                self?.signers.renew()
+                self?.signers.check()
             }
             self?.end()
         }
     }
 
-    /// nil: the tab is not seen any more, and the answer is dropped; or there is nothing new in it.
-    private func begin(_ answer: (reading: LaunchReading, isSame: Bool)) -> ((hides: Bool, off: Set<ProcessRowKind>), PlainListPast)? {
-        guard isSeen, isOwed || !answer.isSame else {
-            isOwed = isOwed || !answer.isSame
-            return nil
+    /// The rows of this reading with all that is known now, beside the main thread.
+    private func make(_ reading: LaunchReading, _ owes: Int?) async {
+        isNewOwed = false
+        let hides = list.isOn(ServiceOption.hideSecrets.rawValue), off = model?.coloursOff ?? [], past = list.past()
+        let work = actions.work.map { (id: $0.job.id, word: $0.action.now) }, known = signers.known
+        let (rows, new) = await ProcessDetailWork.kernel { () -> (ServiceRows, PlainListMade) in
+            let rows = ServiceRows(reading, hidesSecrets: hides, work: work, signers: known)
+            return (rows, past.made(rows.rows, at: 0, longest: .infinity, off: off))
         }
-        isOwed = false                  // an action or an option that is turned from here on owes the next reading
-        return ((list.isOn(ServiceOption.hideSecrets.rawValue), model?.coloursOff ?? []), list.past())
+        guard isStarted, !Task.isCancelled else { return }
+        take(rows, new, isRefused: reading.isRefused, owes)
     }
 
-    private func take(_ rows: ServiceRows, _ made: PlainListMade, isRefused: Bool, _ owes: Int) {
+    /// #3236: signers came: the same reading once more, without a word to launchd. In the line of the readings, so that older
+    /// rows never come last; the time of the next reading stays.
+    private func remake() {
+        guard isSeen, let answered else { return }
+        guard reading == nil else { return isNewOwed = true }
+        reading = Task { [weak self] in
+            await self?.make(answered, nil)
+            if !Task.isCancelled { self?.end() }
+        }
+    }
+
+    /// false: the tab is not seen any more, and the answer is dropped; or there is nothing new in it.
+    private func begin(_ answer: (reading: LaunchReading, isSame: Bool)) -> Bool {
+        guard isSeen, isOwed || !answer.isSame else {
+            isOwed = isOwed || !answer.isSame
+            return false
+        }
+        isOwed = false                  // an action or an option that is turned from here on owes the next reading
+        answered = answer.reading
+        return true
+    }
+
+    /// `owes` nil: no new reading.
+    private func take(_ rows: ServiceRows, _ made: PlainListMade, isRefused: Bool, _ owes: Int?) {
         guard isSeen else { return isOwed = true }
         if owes == owed { owed = 0 }
+        signers.keep(Set(rows.jobs.values.compactMap(\.signedPath)))
         jobs = rows.jobs
         files = rows.files
         list.take(made)
@@ -510,7 +559,8 @@ final class ProcessServicesLive: ObservableObject {
         let again = (isAsked, isFullAsked)
         (isAsked, isFullAsked) = (false, false)
         if again.0 { ask(isFull: again.1) }
-        if reading == nil, isSeen, !refresh.isPaused { wait() }
+        if reading == nil, isSeen, !refresh.isPaused, waiting == nil { wait() }
+        if reading == nil, isNewOwed { remake() }
     }
 
     private func wait() {

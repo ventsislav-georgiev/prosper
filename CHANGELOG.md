@@ -84,6 +84,8 @@ tag from the now-released section and put it on the new top draft.
   it. Showing it never attaches it. (#3341)
 - Voice messages from Prosper Remote: talk to a session on your iPhone and hear its answer. Needs a version of the
   iPhone app that has the voice button. (#3334)
+- Process Inspector, Services: a new column "Signed by" says whose signature is on the program of a service. A service
+  whose program is missing, not signed, or has a broken signature is red, and its tooltip says why. (#3236)
 
 ## v2.215.0
 

@@ -137,7 +137,7 @@ final class ProcessServicesTabTests: XCTestCase {
         let s = try await stage()
         XCTAssertEqual(s.labels, ["com.example.backup", "com.example.old", "com.example.sync"], "Apple's are hidden")
         XCTAssertEqual(s.table?.numberOfRows, 3)
-        XCTAssertEqual(s.table?.tableColumns.map(\.headerCell.stringValue), ["Name \u{2191}", "PID", "Display name", "Type", "Status", "Start type"])
+        XCTAssertEqual(s.table?.tableColumns.map(\.headerCell.stringValue), ["Name \u{2191}", "PID", "Display name", "Type", "Status", "Start type", "Signed by"])
         func texts(_ label: String) -> [String?] { [.pid, .display, .type, .status, .start].map { cell(s, label, $0)?.text } }
         XCTAssertEqual(texts("com.example.backup"), ["", "ls", "Agent (user)", "Stopped", "On a schedule"])
         XCTAssertEqual(texts("com.example.sync"), ["412", "ls", "Agent (all)", "Running", "Always kept running"])
@@ -332,7 +332,7 @@ final class ProcessServicesTabTests: XCTestCase {
         XCTAssertEqual(table.selectedRowIndexes.count, 3)
         table.selectRowIndexes([2], byExtendingSelection: false)
         try s.press(8, "c", .command)
-        XCTAssertEqual(Pasteboard.general.string(forType: .string), "com.example.sync\t412\tls\tAgent (all)\tRunning\tAlways kept running")
+        XCTAssertEqual(Pasteboard.general.string(forType: .string), "com.example.sync\t412\tls\tAgent (all)\tRunning\tAlways kept running\t\u{2013}")
         try s.press(35, "p", .command)
         XCTAssertTrue(s.model.refresh.isPaused)
 
@@ -516,6 +516,9 @@ final class ProcessServicesTabTests: XCTestCase {
             NSApplication.shared.appearance = NSAppearance(named: theme == "dark" ? .darkAqua : .aqua)
             for size in [NSSize(width: 980, height: 480), NSSize(width: 560, height: 360)] where theme == "dark" || size.width > 600 {
                 let s = try await stage(size, fill: fill), page = try XCTUnwrap(s.window.contentView)
+                s.live.signers.store = LaunchSignerStore { $0.hasSuffix("/ls") ? .notSigned : .developer(name: "Example Ltd (EXAMPLE123)", team: "EXAMPLE123") }     // #3236
+                s.live.ask(isFull: true)
+                await eventually("signers") { s.list.visible.contains { $0.cells.last?.text == "Not signed" } }
                 page.appearance = NSApp?.appearance
                 func save(_ kind: String) async throws {
                     await s.settle()
