@@ -10,6 +10,8 @@ enum ProcessCommand: Hashable {
     case options, end, forceEnd, details, pause
     /// #3103, #3169
     case stuck, notes
+    /// #3234: the list of every window of the Mac.
+    case windows
     /// #3100: at this page; nil: where it was left.
     case systemInfo(String?)
     /// #3133: this small graph in the toolbar.
@@ -76,6 +78,7 @@ enum ProcessCommand: Hashable {
             return Look(title: ProcessStuckWindows.menuTitle, tip: isOne ? "Look at the selected program for a second and say what it waits for" : "Why Is It Stuck: select one program first", symbol: "hourglass", isEnabled: isOne)
         case .notes: return Look(title: ProcessNoteWindow.title + "\u{2026}", tip: "Every program that you gave a comment, a highlight or a rule, also those that do not run", symbol: "text.bubble")
         case .findWindow: return Look(title: "Find Window", tip: ProcessWindowFinder.tip, symbol: "scope")
+        case .windows: return Look(title: ProcessWindowListWindow.title + "\u{2026}", tip: "Every window of this Mac, with its app, its size and its screen", symbol: "macwindow.on.rectangle")
         case .columns: return Look(title: "Columns\u{2026}", tip: "Choose the columns and their order", symbol: "rectangle.split.3x1")
         case .colours: return Look(title: "Row Colours\u{2026}", tip: "What the colours of the rows mean, and which are on", symbol: "paintpalette")
         case .refresh:
@@ -142,6 +145,7 @@ enum ProcessCommand: Hashable {
         case .systemInfo(let page): frame.openSystem(page)
         case .stuck: actions.openStuck(actions.selected)
         case .notes: frame.openNotes()
+        case .windows: frame.openWindows()
         case .findWindow: frame.finder.begin(in: model, isHeld: false)
         case .columns: model.choice.openChooser()
         case .colours: model.choice.openColours()
@@ -253,7 +257,7 @@ struct ProcessMenu {
             .below("Opacity", ProcessFrame.Settings.opacities.map { .command(.opacity($0)) }),
         ]),
         // #3170
-        ProcessMenu(name: "Tools", entries: [.command(.stuck), .command(.findWindow), .command(.notes), .line, .command(.ping), .command(.trace), .command(.whois), .line, .command(.activityMonitor)]),
+        ProcessMenu(name: "Tools", entries: [.command(.stuck), .command(.findWindow), .command(.windows), .command(.notes), .line, .command(.ping), .command(.trace), .command(.whois), .line, .command(.activityMonitor)]),
     ]
 
     /// Made anew each time it opens, so it shows what is true then.

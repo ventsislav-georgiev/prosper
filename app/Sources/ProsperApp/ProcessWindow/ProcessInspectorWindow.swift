@@ -17,6 +17,7 @@ final class ProcessInspectorWindow {
         shared.details.services.book.reveal = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
         shared.details.sessions.tools = .live()
         shared.notes.goLive()
+        shared.windowList.goLive()
         shared.background.goLive()
         shared.pings.tools = .live()
         shared.traces.tools = .live()
@@ -34,6 +35,7 @@ final class ProcessInspectorWindow {
             details.extLive = extLive
             system.extLive = extLive
             notes.extLive = extLive
+            windowList.extLive = extLive
             background.extLive = extLive
             pings.extLive = extLive
             traces.extLive = extLive
@@ -50,6 +52,8 @@ final class ProcessInspectorWindow {
     let system = SystemInfoWindow()
     /// #3169: the window Comments and Highlights. It stays when this one closes.
     let notes = ProcessNoteWindow()
+    /// #3234: the window Windows, with every window of the Mac. It stays when this one closes.
+    let windowList = ProcessWindowListWindow()
     /// #3168: the programs that are always in the background, also while no window is open.
     let background = ProcessBackgroundKeeper()
     /// #3180: the Ping windows. They stay when this one closes.
@@ -86,6 +90,7 @@ final class ProcessInspectorWindow {
         details.services.book.tab = { [weak self] in self?.model?.frame.services }
         details.services.book.goToProgram = { [weak self] in self?.goToProgram($0, $1) }
         notes.goToProgram = { [weak self] in self?.goToProgram($0, $1) }
+        windowList.goToProcess = { [weak self] in self?.goToProgram($0, $1) }
         notes.trouble = background.$trouble.eraseToAnyPublisher()
         details.openNet = { [weak self] in self?.openNet($0, $1) }
         traces.openNet = { [weak self] in self?.openNet($0, $1) }
@@ -222,6 +227,7 @@ final class ProcessInspectorWindow {
             self?.system.follow(onTop: $0)
             self?.details.follow(onTop: $0)
             self?.notes.follow(onTop: $0)
+            self?.windowList.follow(onTop: $0)
             self?.pings.follow(onTop: $0)
             self?.traces.follow(onTop: $0)
             self?.whois.follow(onTop: $0)
@@ -230,6 +236,7 @@ final class ProcessInspectorWindow {
         model.frame.setOpacity = { [weak win] in win?.alphaValue = CGFloat($0) / 100 }
         model.frame.openSystem = { [weak self] in self?.system.open($0) }
         model.frame.openNotes = { [weak self] in self?.notes.open() }
+        model.frame.openWindows = { [weak self] in self?.windowList.open() }
         model.frame.openNet = { [weak self] in self?.openNet($0, $1) }
         model.frame.openWhois = { [weak self] in self?.whois.open($0) }
         model.choice.address.lookUp = { [weak self] in self?.pings.tools.lookUp($0, $1) ?? {} }

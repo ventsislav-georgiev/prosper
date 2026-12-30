@@ -82,6 +82,10 @@ final class TitleBarDoubleClickTests: XCTestCase {
         (notes.present, notes.rememberFrame, notes.isOnTop) = ({ _ in }, { _ in }, { false })
         XCTAssertTrue(notes.open())
         try check(notes.window, "Comments and Highlights")
+        let windows = r.main.windowList
+        (windows.present, windows.rememberFrame, windows.isOnTop) = ({ _ in }, { _ in }, { false })
+        XCTAssertTrue(windows.open())
+        try check(windows.window, "Windows")
         let pings = r.main.pings, found = ProcessPingStage.found("192.0.2.10")
         (pings.present, pings.rememberFrame, pings.keepFrame, pings.isOnTop) = ({ _ in }, { _, _ in }, { _ in }, { false })
         XCTAssertTrue(pings.open(found) == nil)

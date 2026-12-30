@@ -1,0 +1,70 @@
+{
+ "entry": 3234,
+ "filter": "ProcessWindowListTests",
+ "mutants": [
+  {
+   "name": "a-title-is-in-what-is-printed",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowReader.swift",
+   "old": "    var description: String { \"window \\(id) of \\(pid)\" }",
+   "new": "    var description: String { \"window \\(id) of \\(pid) \\(title ?? \"\")\" }",
+   "filter": "ProcessWindowListTests/testATitleIsNotInWhatIsPrinted",
+   "expect": "killed"
+  },
+  {
+   "name": "a-window-with-no-number-for-its-size-is-measured",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowReader.swift",
+   "old": "allSatisfy(\\.isFinite) ? $0 : nil }",
+   "new": "allSatisfy(\\.isFinite) ? $0 : $0 }",
+   "filter": "ProcessWindowListTests/testAWindowIsReadFromWhatMacOSTells",
+   "expect": "killed"
+  },
+  {
+   "name": "the-last-screen-it-touches-is-its-screen",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowReader.swift",
+   "old": "if area > best?.area ?? 0 { best = (screen, area) }",
+   "new": "if area > 0 { best = (screen, area) }",
+   "filter": "ProcessWindowListTests/testTheScreenIsTheOneWithMostOfTheWindow",
+   "expect": "killed"
+  },
+  {
+   "name": "the-missing-permission-is-not-told",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowList.swift",
+   "old": "if lacksTitles == reading.mayHaveTitles { lacksTitles = !reading.mayHaveTitles }",
+   "new": "if lacksTitles == reading.mayHaveTitles { lacksTitles = false }",
+   "filter": "ProcessWindowListTests/testWithoutThePermissionThereAreRowsWithoutTitlesAndTheReason",
+   "expect": "killed"
+  },
+  {
+   "name": "a-hidden-window-goes-on-waiting-for-its-next-reading",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowList.swift",
+   "old": "            loop?.cancel()\n",
+   "new": "",
+   "filter": "ProcessWindowListTests/testItReadsOnlyWhileItIsSeenAndOneAtATime",
+   "expect": "killed"
+  },
+  {
+   "name": "a-second-reading-beside-one-that-hangs",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowList.swift",
+   "old": "        isReading = true\n        let read = reader.read",
+   "new": "        let read = reader.read",
+   "filter": "ProcessWindowListTests/testItReadsOnlyWhileItIsSeenAndOneAtATime",
+   "expect": "killed"
+  },
+  {
+   "name": "a-covered-window-reads-on",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowListWindow.swift",
+   "old": "self.model?.isSeen = !isCovered($0)",
+   "new": "self.model?.isSeen = true",
+   "filter": "ProcessWindowListWindowTests/testACoveredWindowReadsNothing",
+   "expect": "killed"
+  },
+  {
+   "name": "bring-to-front-without-the-permission",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowList.swift",
+   "old": "return access.isTrusted() ? nil : ProcessActions.whyNoAccess",
+   "new": "return nil",
+   "filter": "ProcessWindowListTests/testBringToFrontIsTheActOfTheWindowMenu",
+   "expect": "killed"
+  }
+ ]
+}

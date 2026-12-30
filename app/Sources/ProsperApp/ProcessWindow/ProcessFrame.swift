@@ -58,6 +58,8 @@ final class ProcessFrame: ObservableObject {
     var openSystem: (String?) -> Void = { _ in }
     /// #3169: Comments and Highlights. The window sets it.
     var openNotes: () -> Void = {}
+    /// #3234: Windows. The window sets it.
+    var openWindows: () -> Void = {}
     /// #3180, #3181: the window of this tool for this address. The answer: why not, or nil.
     var openNet: ProcessNetTool.Open = { _, _ in nil }
     /// #3184: the Whois window of an address or a name; likewise.
@@ -115,7 +117,7 @@ final class ProcessFrame: ObservableObject {
         services.stop()
         keep = { _ in }
         openSettings = {}
-        (openSystem, openNotes, openNet, openWhois) = ({ _ in }, {}, { _, _ in nil }, { _ in nil })
+        (openSystem, openNotes, openWindows, openNet, openWhois) = ({ _ in }, {}, {}, { _, _ in nil }, { _ in nil })
         popUp = { _, _ in }
         close = {}
         (setOnTop, focusMenus, focusTools) = (nil, nil, nil)
