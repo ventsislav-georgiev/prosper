@@ -1,0 +1,30 @@
+{
+  "entry": 3361,
+  "filter": "ProcessThreadStartTests|ProcessSecondStatisticsTests|ProcessGraphStyleTests",
+  "mutants": [
+    {"name": "m1_the_first_function_is_the_frame_of_macos", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessThreadsPage.swift",
+     "old": "path.last(where: { !common.contains(calls[$0].function) }) ?? path.last", "new": "path.last",
+     "expect": "killed", "filter": "ProcessThreadStartTests/testTheOwnFunctionFirstThenTheOneThatSaysSomething", "note": "start_wqthread in every row"},
+    {"name": "m2_the_starts_of_before_an_exec_stay", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessThreadsPage.swift",
+     "old": "guard let now = source(), now !== model else { return }", "new": "guard let now = source() else { return }",
+     "expect": "killed", "filter": "ProcessStuckWindowTests/testThePageOfTheThreadsTakesTheStartsOfALook", "note": "each reading takes the old look again"},
+    {"name": "m3_an_option_turned_during_a_reading_is_lost", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+     "old": "if isAskingThreads { isThreadsOld = true } else { askThreads() }", "new": "askThreads()",
+     "expect": "killed", "filter": "ProcessThreadsPageTests/testAnOptionColoursTheRowsAnew", "note": "in a pause the rows never follow"},
+    {"name": "m4_waiting_inside_macos_has_no_colour", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessThreadsPage.swift",
+     "old": "case .waiting, .undisturbed: on.contains(highlightWaiting.rawValue) ? .waiting : nil", "new": "case .waiting: on.contains(highlightWaiting.rawValue) ? .waiting : nil\n        case .undisturbed: nil",
+     "expect": "killed", "filter": "ProcessThreadStartTests/testStatesAreColoursAndAlsoWords", "note": "a thread that waits for a disk looks as an unknown one"},
+    {"name": "m5_instructions_that_went_back", "file": "app/Sources/StatsCore/ProcessTable.swift",
+     "old": "both(\\.instructions) { $1 < $0 ? nil : Double($1 - $0) }", "new": "both(\\.instructions) { Double($1 &- $0) }",
+     "expect": "killed", "filter": "ProcessSecondStatisticsTests/testInstructionsPerCycleOfTwoReadings", "note": "a number of 10^16"},
+    {"name": "m6_no_core_is_called_too_early", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessStatistics.swift",
+     "old": "row.rates == nil ? Spec.tooEarly : Self.noCore", "new": "Spec.tooEarly",
+     "expect": "killed", "filter": "ProcessSecondStatisticsTests/testNotKnownAndNoneAreTwoThings", "note": "none and not known are one"},
+    {"name": "m7_the_choice_draws_nothing_anew", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGraphStyle.swift",
+     "old": "        ThemeStore.shared.redraw()\n", "new": "",
+     "expect": "killed", "filter": "ProcessGraphStyleTests/testItIsTheChoiceOfTheMenuAndDrawsAnew", "note": "the graphs keep the old colours until the theme changes"},
+    {"name": "m8_a_classic_colour_that_nobody_sees", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGraphView.swift",
+     "old": "if [Neon.card, Neon.cardHi, ground].allSatisfy(", "new": "if [ground].allSatisfy(",
+     "expect": "killed", "filter": "ProcessGraphStyleTests/testEveryClassicColourReadsOnEveryTheme", "note": "a legend stands on the card, not on the ground of the graph"}
+  ]
+}

@@ -259,6 +259,9 @@ final class ThemeStore: ObservableObject {
         onChange?()
     }
 
+    /// #3361: colours that are not of the theme have changed. Whatever goes by the generation draws anew.
+    func redraw() { generation &+= 1 }
+
     /// User changed the window opacity. Only the backdrop views care, so bump the
     /// light `backdropTick` (re-render in place) instead of `generation` (full
     /// teardown). `onChange` re-applies the AppKit window `isOpaque`/background.

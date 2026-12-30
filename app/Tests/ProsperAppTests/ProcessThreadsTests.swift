@@ -151,7 +151,7 @@ final class ProcessPlainListTests: XCTestCase {
         list.show(ProcessThreadRows(reading([thread(1, "b", .waiting, cpu: 1, system: 3, priority: 5), thread(2, "a", .running, cpu: 2, system: 1, priority: 9),
                                              thread(4, "", .unknown(8), priority: 7)], at: 2), rates, isColoured: true).rows)
         XCTAssertEqual(ids(list), ["2", "1", "4"], "the usual order: CPU")
-        let expected: [ProcessThreadColumn: [String]] = [.number: ["4", "2", "1"], .cpu: ["1", "2", "4"], .core: ["2", "1", "4"], .name: ["2", "1", "4"], .state: ["2", "1", "4"],
+        let expected: [ProcessThreadColumn: [String]] = [.number: ["4", "2", "1"], .cpu: ["1", "2", "4"], .core: ["2", "1", "4"], .name: ["2", "1", "4"], .start: ["2", "1", "4"], .state: ["2", "1", "4"],
                                                          .priority: ["2", "4", "1"], .basePriority: ["2", "1", "4"], .cpuTime: ["1", "2", "4"], .userTime: ["2", "1", "4"], .systemTime: ["1", "2", "4"]]
         for column in ProcessThreadColumn.allCases {
             list.set(sort: nil)
@@ -300,6 +300,28 @@ final class ProcessThreadsPageTests: XCTestCase {
     private func cover(_ r: Rig, _ window: NSWindow, _ isCovered: Bool) {
         r.covered = isCovered
         NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+    }
+
+    /// #3361: at once, also during a pause, and also while a reading is out.
+    func testAnOptionColoursTheRowsAnew() async throws {
+        let r = rig(), (model, _) = try await opened(r, [thread(1), thread(2, "", .running)])
+        func kinds() -> [ProcessRowKind?] { model.threads.rows.map(\.kind) }
+        XCTAssertEqual(kinds(), [.waiting, .running], "both are usual")
+        var reads = r.threads.reads
+        model.threads.turn(ProcessThreadOption.highlightWaiting.rawValue)
+        await eventually("one off") { kinds() == [nil, .running] && !model.isAskingThreads }
+        XCTAssertEqual(r.threads.reads, reads + 1)
+        r.threads.held = true
+        model.threads.turn(ProcessThreadOption.highlightWaiting.rawValue)
+        await eventually("asked") { r.threads.reads == reads + 2 }
+        model.threads.turn(ProcessThreadOption.highlightRunning.rawValue)
+        r.threads.held = false
+        await eventually("the one that was out is not the last") { kinds() == [.waiting, nil] && !model.isAskingThreads }
+        reads = r.threads.reads
+        model.turn(to: .general)
+        model.threads.turn(ProcessThreadOption.highlightRunning.rawValue)
+        try await Task.sleep(for: .milliseconds(20))
+        XCTAssertEqual(r.threads.reads, reads, "nobody sees it")
     }
 
     func testItReadsOnlyWhileItIsOnScreen() async throws {
@@ -498,11 +520,14 @@ final class ProcessThreadsPageTests: XCTestCase {
                 if smallest { window.setContentSize(ProcessDetailWindows.contentMinSize(scale: size)) }
                 await settle(window)
                 let table = try XCTUnwrap(views(PlainListTable.self, in: window.contentView).first), clip = try XCTUnwrap(table.enclosingScrollView?.contentView)
-                XCTAssertEqual(table.tableColumns.map(\.width).reduce(0, +), clip.bounds.width, accuracy: 1, "no horizontal scroller at \(size)")
+                let all = table.tableColumns.map(\.width).reduce(0, +)
+                // #3361: with Start function beside Priority the smallest window scrolls sideways; the usual one does not.
+                if smallest { XCTAssertGreaterThan(all, clip.bounds.width) } else { XCTAssertEqual(all, clip.bounds.width, accuracy: 1, "no horizontal scroller at \(size)") }
                 XCTAssertGreaterThan(clip.bounds.height, sz(200))
                 for column in 0..<table.numberOfColumns {
                     let cell = try XCTUnwrap(table.view(atColumn: column, row: 0, makeIfNecessary: true) as? PlainListCellView)
                     cell.layoutSubtreeIfNeeded()
+                    if smallest, table.tableColumns[column].identifier.rawValue == ProcessThreadColumn.name.rawValue { continue }   // its least width: a long name is cut there
                     // A label as wide as its text to the point is drawn with an ellipsis.
                     XCTAssertLessThanOrEqual(cell.label.intrinsicContentSize.width + 1, cell.label.frame.width, "\(cell.label.stringValue) at \(size)")
                     let c = table.tableColumns[column], title = ProcessHeaderCell.text(c.headerCell.stringValue, isOn: true).size().width

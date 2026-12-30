@@ -18,6 +18,8 @@ enum ProcessCommand: Hashable {
     case systemInfo(String?)
     /// #3133: this small graph in the toolbar.
     case graph(String)
+    /// #3361: of all graphs.
+    case classicGraphs
     /// #3124
     case hide(ProcessHideRule), collapse, expand, tree(ProcessTreeOption), scrollToNew, field(ProcessStatusField)
     /// #3148: an option of the tab Services, by its name.
@@ -99,6 +101,8 @@ enum ProcessCommand: Hashable {
         case .mode(let mode):
             return Look(title: mode.rawValue, tip: "How the search text is read", isOn: model.search.modes.contains(mode))
         case .toolbar: return Look(title: "Show Toolbar", tip: "Without it the search field stands beside the menus", isOn: frame.showsToolbar)
+        case .classicGraphs:
+            return Look(title: "Classic Graph Colours", tip: "All graphs in bright colours on a black ground, or on a light one in a light theme", isOn: frame.hasClassicGraphs)
         case .graph(let name):
             return Look(title: name, tip: "A small graph in the toolbar, where there is room for it", isOn: !frame.graphsOff.contains(name))
         case .services(let option):
@@ -163,6 +167,7 @@ enum ProcessCommand: Hashable {
         case .toolbar:
             model.focusTable?(false)            // the search field moves to another row, and would drop the keys
             frame.change { $0.showsToolbar.toggle() }
+        case .classicGraphs: frame.change { $0.hasClassicGraphs.toggle() }
         case .graph(let name): frame.change { $0.graphsOff.formSymmetricDifference([name]) }
         case .hide(let rule):
             frame.change { $0.hides.formSymmetricDifference([rule]) }
@@ -245,7 +250,7 @@ struct ProcessMenu {
 
     /// #3133: also in the right-click menu of the toolbar.
     static let graphs = ProcessToolGraph.names.map { Entry.command(.graph($0)) }
-    static let ofToolbar = graphs + [.line, .command(.customize)]
+    static let ofToolbar = graphs + [.line, .command(.classicGraphs), .command(.customize)]
 
     /// #3124: of the list; and the right-click menu of the status bar.
     static let list = ProcessHideRule.allCases.map { Entry.command(.hide($0)) } + [.command(.collapse), .command(.expand)]
@@ -259,7 +264,7 @@ struct ProcessMenu {
             .command(.columns), .command(.colours), .below("Search Options", RowSearch.Mode.allCases.map { .command(.mode($0)) }), .line,
         ] + list + [.line,
             .command(.refresh), .below("Refresh Interval", ProcessInterval.allCases.map { .command(.every($0)) }), .command(.automatic), .line,
-            .command(.toolbar), .command(.customize), .below("Toolbar Graphs", graphs), .command(.statusBar), .below("Status Bar Fields", fields), .command(.onTop),
+            .command(.toolbar), .command(.customize), .below("Toolbar Graphs", graphs), .command(.classicGraphs), .command(.statusBar), .below("Status Bar Fields", fields), .command(.onTop),
             .below("Opacity", ProcessFrame.Settings.opacities.map { .command(.opacity($0)) }),
         ]),
         // #3170

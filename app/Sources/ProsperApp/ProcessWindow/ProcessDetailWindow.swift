@@ -90,8 +90,10 @@ final class ProcessDetailModel: ObservableObject {
     private(set) var layout: ProcessStatisticsLayout
     /// #3129: the list of the Threads page.
     let threads: PlainList
+    let threadStarts = ProcessThreadStarts()        // #3361
     private var threadRates = ProcessThreadRates()
     private(set) var isAskingThreads = false
+    private var isThreadsOld = false                // #3361
     /// #3130: the list of the Open Files page.
     let files: PlainList
     private(set) var isAskingFiles = false
@@ -221,7 +223,7 @@ final class ProcessDetailModel: ObservableObject {
         self.page = page
         (self.history, self.layout, self.keepLayout, self.coloursOff) = (history, layout, keepLayout, coloursOff)
         let name = ProcessPage.threads.rawValue, other = ProcessPage.files.rawValue, third = ProcessPage.connections.rawValue, fourth = ProcessPage.libraries.rawValue, fifth = ProcessPage.memory.rawValue
-        threads = PlainList(name: name, columns: ProcessThreadColumn.all, usual: ProcessThreadColumn.usual, isMarking: true, layout: list(name),
+        threads = PlainList(name: name, columns: ProcessThreadColumn.all, usual: ProcessThreadColumn.usual, isMarking: true, options: ProcessThreadOption.all, layout: list(name),
                             keep: { keepList(name, $0) }, highlighting: highlighting)
         files = PlainList(name: "open files", columns: ProcessFileColumn.all, usual: ProcessFileColumn.usual, then: ProcessFileColumn.then, canHideUnnamed: true,
                           isMarking: true, layout: list(other), keep: { keepList(other, $0) }, highlighting: highlighting)
@@ -265,6 +267,8 @@ final class ProcessDetailModel: ObservableObject {
         libraries.copying = files.copying
         libraries.opening = ("Show in Finder", "Selects the file in the Finder (Return)", { [weak self] in self?.showInFinder($0) })
         libraries.entries = { [weak self] in self?.infoEntries($0) ?? [] }
+        threads.onOption = { [weak self] in self?.renewThreads() }
+        threadStarts.onChange = { [weak self] in self?.renewThreads() }
         libraryReader.isOnPage = { [weak self] in self.map { !$0.isStopped && !$0.isCovered && $0.page == .libraries } ?? false }
         libraryReader.isLive = { [weak self] in self?.isLive ?? false }
         memory.copying = [("Copy Address", "Copy Addresses", { $0.id })] + files.copying
@@ -329,6 +333,7 @@ final class ProcessDetailModel: ObservableObject {
         isStopped = true
         rest()
         for list in [threads, files, connections, libraries, memory] { list.rest() }
+        threadStarts.stop()
         restFiles()
         libraryReader.rest()
         memoryReader.rest()
@@ -508,6 +513,7 @@ final class ProcessDetailModel: ObservableObject {
         actions.take(reading, [])
         if isOther {
             arguments = .hidden         // the ones shown were the other program's
+            threadStarts.forget()
             note?.move(to: row.path)
             environmentReader.forget()
             environmentReader.ask()
@@ -610,18 +616,26 @@ final class ProcessDetailModel: ObservableObject {
         }
     }
 
+    /// #3361: an option was turned, or the starts are known. Not later than the next reading, which a pause would never bring.
+    private func renewThreads() {
+        guard isLive, !isCovered, page == .threads else { return }
+        if isAskingThreads { isThreadsOld = true } else { askThreads() }
+    }
+
     /// #3129: one at a time, and only while the page is on screen. The rows are made beside the main thread.
     private func askThreads() {
+        threadStarts.look()
         guard !isAskingThreads else { return }
         isAskingThreads = true
         let id = id, read = source.threads, longest = longest, off = coloursOff(), before = threadRates, past = threads.past()
+        let on = Set(ProcessThreadOption.allCases.map(\.rawValue).filter(threads.isOn)), starts = threadStarts.known
         let visit = filesVisit, helper = helper, isShown = live.threads.isGiven
         let make: @Sendable (ProcessDetailAnswer<ProcessThreadReading>) -> (ProcessDetailAnswer<ProcessThreadsState>, PlainListMade?, ProcessThreadRates) = { answer in
             var rates = before
             switch answer {
             case .given(let reading):
                 rates.take(reading, longest: longest)
-                let new = ProcessThreadRows(reading, rates, isColoured: !off.contains(.suspended))
+                let new = ProcessThreadRows(reading, rates, isColoured: !off.contains(.suspended), on: on, starts: starts)
                 return (.given(new.state), past.made(new.rows, at: reading.time, longest: longest, off: off), rates)
             case .not(let why): return (.not(why), nil, rates)
             case .late: return (.late, nil, rates)
@@ -636,6 +650,8 @@ final class ProcessDetailModel: ObservableObject {
             }
             guard let self else { return }
             isAskingThreads = false
+            let isOld = isThreadsOld
+            isThreadsOld = false
             // Ended meanwhile: the last list stays. Covered, or another page: nobody sees it.
             guard isLive, !isCovered, page == .threads else { return }
             if isDropped { return askThreads() }        // left during the question, and back already
@@ -650,6 +666,7 @@ final class ProcessDetailModel: ObservableObject {
                 threads.empty()
                 live.threads = .not(ProcessGeneralContent.text(why))
             }
+            if isOld { askThreads() }
         }
     }
 
@@ -1024,6 +1041,7 @@ final class ProcessDetailWindows {
         history.hold(id)
         model.actions.properties = { [weak self] in self?.open($0, $1) }
         stuck.serve(model)
+        model.threadStarts.join(model) { [weak self] in self?.stuck.model(id) }
         model.services.join(services.book) { [weak self] in self?.services.open($0) }
         model.startMainGPU = { [weak self] in self?.startMainGPU() }
         model.askSession = { [weak self] in self?.sessions.askAlone() }

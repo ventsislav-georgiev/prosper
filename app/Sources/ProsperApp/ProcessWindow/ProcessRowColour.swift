@@ -9,10 +9,12 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
     case unsigned
     /// #3140: of a region of memory, as `unsigned`; also in this order.
     case executable, changed, privatePages
+    /// #3361: of a thread.
+    case running, waiting
     /// #3095: the person gave it to the program. No switch; one line in the legend for all.
     case highlightRed, highlightOrange, highlightYellow, highlightGreen, highlightBlue, highlightPurple
     static let allCases: [ProcessRowKind] = [.new, .ended, .debugged, .suspended, .background, .root, .system, .job, .own]
-    static let ofPages: [ProcessRowKind] = [.unsigned, .executable, .changed, .privatePages]
+    static let ofPages: [ProcessRowKind] = [.unsigned, .executable, .changed, .privatePages, .running, .waiting]
     static let highlights = ProcessHighlight.allCases.map(\.kind)
     static let highlighted = "Highlighted by you"
 
@@ -31,6 +33,8 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
         case .executable: "Executable"
         case .changed: "Changed"
         case .privatePages: "Private"
+        case .running: "Running"
+        case .waiting: "Waiting"
         case .highlightRed: "Red"
         case .highlightOrange: "Orange"
         case .highlightYellow: "Yellow"
@@ -55,6 +59,8 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
         case .executable: "The program can run code from it"
         case .changed: "The program has changed its own copy of it"
         case .privatePages: "Has pages in memory that no other program uses"
+        case .running: "Runs on a core, or is ready to"
+        case .waiting: "Waits for work, an answer or a time"
         case .highlightRed, .highlightOrange, .highlightYellow, .highlightGreen, .highlightBlue, .highlightPurple: Self.highlighted
         }
     }
@@ -89,6 +95,8 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
         case .executable: 0xF587C2
         case .changed: 0x5CC6EB
         case .privatePages: 0xFFF0E0
+        case .running: 0xC6FF8C
+        case .waiting: 0xB8BFE6
         case .highlightRed: 0xF19899
         case .highlightOrange: 0xFE7E41
         case .highlightYellow: 0xDFD463
@@ -115,6 +123,8 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
         case .executable: (0.65, 0.5)
         case .changed: (0.78, 0.85)
         case .privatePages: (0.35, 0.95)
+        case .running: (0.8, 0.95)
+        case .waiting: (0.55, 0.2)
         case .highlightRed: (0.74, 0.46)
         case .highlightOrange: (0.82, 0.72)
         case .highlightYellow: (0.76, 0.76)

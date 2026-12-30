@@ -33,6 +33,8 @@ final class ProcessFrame: ObservableObject {
         var opacity = Settings.opaque
         /// #3196: of the tree: see `ProcessTreeOption`.
         var sortsChildren = false, sortsRoots = false, foldsAtStart = false, sumsClosed = true
+        /// #3361: see `ProcessGraphStyle`.
+        var hasClassicGraphs = false
 
         static let opaque = 100, opacities = [100, 90, 80, 70, 60, 50, 40, 30, 20, 10]
         /// To the nearest one of the menu. What is not from 10 to 100 is opaque.
@@ -100,6 +102,7 @@ final class ProcessFrame: ObservableObject {
     /// The app's window: the kept settings, the Settings pane, menus on screen.
     func goLive() {
         settings = Preferences.processInspectorFrame
+        ProcessGraphStyle.set(isClassic: settings.hasClassicGraphs)
         keep = { Preferences.processInspectorFrame = $0 }
         openSettings = {
             LiveExtensionHostServices.shared.openSettings(extensionID: "com.prosper.processinspector", sectionID: "processinspector", anchor: nil)
@@ -136,6 +139,7 @@ final class ProcessFrame: ObservableObject {
         let wasOnTop = settings.isOnTop, wasOpaque = settings.opacity, old = tab.name
         settings = new
         keep(new)
+        ProcessGraphStyle.set(isClassic: new.hasClassicGraphs)
         if tab.name != old { services.look() }
         if new.isOnTop != wasOnTop { setOnTop?(new.isOnTop) }
         if new.opacity != wasOpaque { setOpacity?(new.opacity) }

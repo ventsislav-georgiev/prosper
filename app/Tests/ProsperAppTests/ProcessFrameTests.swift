@@ -108,7 +108,7 @@ final class ProcessFrameTests: XCTestCase {
         XCTAssertEqual(view?.items.map(\.title), ["System Information", "", "Columns\u{2026}", "Row Colours\u{2026}", "Search Options", "",
                                                   "Hide Other Users' Processes", "Hide Apple's System Processes", "Collapse All", "Expand All",
                                                   "Sort Child Processes", "Sort Root Processes", "Collapse All at Start", "Include Hidden Programs in a Closed Branch", "Scroll to New Processes", "", "Refresh Now", "Refresh Interval",
-                                                  "Refresh Automatically", "", "Show Toolbar", "Customize Toolbar\u{2026}", "Toolbar Graphs", "Show Status Bar", "Status Bar Fields", "Keep on Top", "Opacity"])
+                                                  "Refresh Automatically", "", "Show Toolbar", "Customize Toolbar\u{2026}", "Toolbar Graphs", "Classic Graph Colours", "Show Status Bar", "Status Bar Fields", "Keep on Top", "Opacity"])
         XCTAssertEqual(item("Refresh Interval", view)?.submenu?.items.filter { $0.state == .on }.map(\.title), ["Every 2 seconds"])
         XCTAssertEqual(view?.items.filter { $0.state == .on }.map(\.title), ["Include Hidden Programs in a Closed Branch", "Refresh Automatically", "Show Toolbar", "Show Status Bar"])
 
@@ -390,7 +390,7 @@ final class ProcessFrameTests: XCTestCase {
     func testTheSettingsAreKeptAndRubbishIsTheUsual() {
         let keys = ["processInspectorToolbar", "processInspectorStatusBar", "processInspectorOnTop", "processInspectorTab", "processInspectorGraphsOff",
                     "processInspectorHides", "processInspectorScrollsToNew", "processInspectorStatusFields", "processInspectorToolLabels", "processInspectorOpacity",
-                    "processInspectorSortsChildren", "processInspectorSortsRoots", "processInspectorFoldsAtStart", "processInspectorSumsClosed"]
+                    "processInspectorSortsChildren", "processInspectorSortsRoots", "processInspectorFoldsAtStart", "processInspectorSumsClosed", "processInspectorClassicGraphs"]
         let before = keys.map { Preferences.defaults.object(forKey: $0) }
         defer { for (key, value) in zip(keys, before) { Preferences.defaults.set(value, forKey: key) } }
         for key in keys { Preferences.defaults.removeObject(forKey: key) }
@@ -399,10 +399,12 @@ final class ProcessFrameTests: XCTestCase {
         XCTAssertEqual(Preferences.processInspectorFrame, .init())
         let other = ProcessFrame.Settings(showsToolbar: false, showsStatusBar: false, isOnTop: true, tab: "Second", graphsOff: ["Disk"],
                                           hides: [.others], scrollsToNew: true, fields: [], toolLabels: .all, opacity: 40,
-                                          sortsChildren: true, sortsRoots: true, foldsAtStart: true, sumsClosed: false)
+                                          sortsChildren: true, sortsRoots: true, foldsAtStart: true, sumsClosed: false, hasClassicGraphs: true)
+        defer { ProcessGraphStyle.set(isClassic: false) }
         Preferences.processInspectorFrame = other
         let model = ProcessInspectorWindow().makeModel()            // the app's own; never started
         XCTAssertEqual(model.frame.settings, other)
+        XCTAssertTrue(ProcessGraphStyle.isClassic, "from the first graph on")
         model.frame.change { $0.showsToolbar = true }
         XCTAssertTrue(Preferences.processInspectorFrame.showsToolbar)
         model.stop()

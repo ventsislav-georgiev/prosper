@@ -255,6 +255,7 @@ enum Preferences {
         static let processInspectorSortsRoots = "processInspectorSortsRoots"
         static let processInspectorFoldsAtStart = "processInspectorFoldsAtStart"
         static let processInspectorSumsClosed = "processInspectorSumsClosed"
+        static let processInspectorClassicGraphs = "processInspectorClassicGraphs"
         static let processInspectorStatusFields = "processInspectorStatusFields"
         static let processInspectorTools = "processInspectorTools"
         static let processInspectorToolLabels = "processInspectorToolLabels"
@@ -2067,7 +2068,8 @@ enum Preferences {
                                   sortsChildren: defaults.object(forKey: Keys.processInspectorSortsChildren) as? Bool ?? false,
                                   sortsRoots: defaults.object(forKey: Keys.processInspectorSortsRoots) as? Bool ?? false,
                                   foldsAtStart: defaults.object(forKey: Keys.processInspectorFoldsAtStart) as? Bool ?? false,
-                                  sumsClosed: defaults.object(forKey: Keys.processInspectorSumsClosed) as? Bool ?? true)
+                                  sumsClosed: defaults.object(forKey: Keys.processInspectorSumsClosed) as? Bool ?? true,
+                                  hasClassicGraphs: defaults.object(forKey: Keys.processInspectorClassicGraphs) as? Bool ?? false)
         }
         set {
             defaults.set(newValue.showsToolbar, forKey: Keys.processInspectorToolbar)
@@ -2089,6 +2091,7 @@ enum Preferences {
             defaults.set(newValue.sortsRoots, forKey: Keys.processInspectorSortsRoots)
             defaults.set(newValue.foldsAtStart, forKey: Keys.processInspectorFoldsAtStart)
             defaults.set(newValue.sumsClosed, forKey: Keys.processInspectorSumsClosed)
+            defaults.set(newValue.hasClassicGraphs, forKey: Keys.processInspectorClassicGraphs)
         }
     }
 

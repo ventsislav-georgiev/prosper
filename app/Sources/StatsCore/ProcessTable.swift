@@ -133,6 +133,7 @@ public struct ProcessNumbers: Sendable, Equatable {
     // #3089; nil: this Mac or this macOS does not tell.
     public internal(set) var energy: Double?                // joules
     public internal(set) var fastSeconds: Double?           // the part of cpuSeconds spent on the fast cores
+    public internal(set) var countsCycles = false           // #3361: this Mac counts instructions and cycles
     /// #3201: from the root helper, which tells no peak memory, wakeups or fast cores.
     public var isPartial: Bool { peakMemory == nil }
 }
@@ -148,6 +149,7 @@ public struct ProcessRates: Sendable, Equatable {
     public internal(set) var wakeups: Double?       // nil: its counter went back, or not told
     public internal(set) var memoryChange: Double? = 0  // bytes, not per second
     public internal(set) var power: Double?         // #3089: watts; nil: not told, or its counter went back
+    public internal(set) var instructionsPerCycle: Double?      // #3361: nil: not told, or no cycle since the last reading
 }
 
 public struct ProcessTaskNumbers: Sendable, Equatable {
@@ -157,13 +159,14 @@ public struct ProcessTaskNumbers: Sendable, Equatable {
     public let faults: UInt64?          // page faults since the start; nil: the counter is at its end
     public let virtualSize: UInt64      // bytes
     public internal(set) var priority: Int? = nil   // #3128: the base priority
+    public internal(set) var pageIns: UInt64? = nil // #3361: pages read from a disk since the start; nil: the counter is at its end
 }
 
 extension ProcessTaskNumbers {
     init(_ info: proc_taskinfo) {
         self.init(threads: Int(info.pti_threadnum), running: Int(info.pti_numrunning),
                   switches: ProcessSource.counter(info.pti_csw), faults: ProcessSource.counter(info.pti_faults),
-                  virtualSize: info.pti_virtual_size, priority: Int(info.pti_priority))
+                  virtualSize: info.pti_virtual_size, priority: Int(info.pti_priority), pageIns: ProcessSource.counter(info.pti_pageins))
     }
 }
 
@@ -252,6 +255,8 @@ struct ProcessUsage: Sendable {
     var program: UUID?                  // of the program file, given to it when it was built
     var energy: UInt64?                 // nanojoules
     var fastTicks: UInt64?              // counted in cpuTicks too: on the fast cores
+    var instructions: UInt64?           // #3361: both are nil where the Mac does not count them, as a virtual one
+    var cycles: UInt64?
 }
 
 struct ProcessSource: Sendable {
@@ -356,7 +361,8 @@ struct ProcessSource: Sendable {
                                      residentMemory: info.ri_resident_size, wakeups: info.ri_interrupt_wkups,
                                      program: UUID(uuid: info.ri_uuid),
                                      energy: isNewest && liveCountsEnergy ? info.ri_energy_nj : nil,
-                                     fastTicks: isNewest && liveHasFastCores ? info.ri_user_ptime &+ info.ri_system_ptime : nil))
+                                     fastTicks: isNewest && liveHasFastCores ? info.ri_user_ptime &+ info.ri_system_ptime : nil,
+                                     instructions: info.ri_cycles > 0 ? info.ri_instructions : nil, cycles: info.ri_cycles > 0 ? info.ri_cycles : nil))
     }
 
     /// PRIO_DARWIN_ROLE, 6, and its value PRIO_DARWIN_ROLE_DARWIN_BG, also 6: xnu's bsd/sys/resource_private.h, not in the SDK.
@@ -614,7 +620,8 @@ public struct ProcessTable: Sendable {
                               memory: usage.memory, diskRead: usage.diskRead, diskWritten: usage.diskWritten,
                               systemSeconds: seconds(usage.systemTicks), peakMemory: usage.peakMemory,
                               residentMemory: usage.residentMemory,
-                              energy: usage.energy.map { Double($0) / 1_000_000_000 }, fastSeconds: usage.fastTicks.map(seconds))
+                              energy: usage.energy.map { Double($0) / 1_000_000_000 }, fastSeconds: usage.fastTicks.map(seconds),
+                              countsCycles: usage.cycles != nil)
     }
 
     private static func power(from before: UInt64?, to now: UInt64?, seconds: Double) -> Double? {
@@ -634,6 +641,9 @@ public struct ProcessTable: Sendable {
             both(number) { ProcSampler.byteRate(from: $0, to: $1, seconds: seconds) }
         }
         guard seconds > 0, now.cpuTicks >= before.cpuTicks, !wentBack(\.diskRead), !wentBack(\.diskWritten) else { return nil }
+        // #3361
+        let cycles: Double? = both(\.cycles) { $1 > $0 ? Double($1 - $0) : nil }
+        let instructions: Double? = both(\.instructions) { $1 < $0 ? nil : Double($1 - $0) }
         return ProcessRates(
             cpu: ProcSampler.cpuRate(from: before.cpuTicks, to: now.cpuTicks, seconds: seconds),
             diskRead: bytes(\.diskRead), diskWritten: bytes(\.diskWritten),
@@ -641,7 +651,8 @@ public struct ProcessTable: Sendable {
                 ? nil : ProcSampler.cpuRate(from: before.systemTicks, to: now.systemTicks, seconds: seconds),
             wakeups: both(\.wakeups) { $1 < $0 ? nil : Double($1 - $0) / seconds },
             memoryChange: both(\.memory) { Double($1) - Double($0) },
-            power: power(from: before.energy, to: now.energy, seconds: seconds))
+            power: power(from: before.energy, to: now.energy, seconds: seconds),
+            instructionsPerCycle: cycles.flatMap { all in instructions.map { $0 / all } })
     }
 
     /// Each row under its parent, every row exactly once. Roots and siblings keep the order they came in, so

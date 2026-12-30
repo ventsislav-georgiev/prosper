@@ -107,7 +107,7 @@ final class ProcessToolGraphView: ProcessGraphView, ProcessStripStop {
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 
     override func draw(_ dirtyRect: NSRect) {
-        look.plate.setFill()            // the search field's ground: the row itself has that of a large graph
+        (ProcessGraphStyle.isClassic ? look.background : look.plate).setFill()            // the search field's ground: the row itself has that of a large graph
         bounds.fill()
         super.draw(dirtyRect)
         look.line.setFill()

@@ -110,6 +110,11 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: a cut text shows whole when you point at it, numbers are written as in your Mac's language, and a
   very small CPU use shows as "<0.01%" and not as zero. (#3230)
 - VoiceOver now reads the text of a first message that was not sent, not only the notice's title. (#3348)
+- The Threads page of a program colours running and waiting threads, and shows the function and file where each thread
+  began once "Stack…" has looked at the program. (#3361)
+- The Statistics page shows a program's page-ins, its instructions per cycle and its share of CPU time on the fast
+  cores. (#3361)
+- The graphs of the Process Inspector can have classic bright colours: View menu, "Classic Graph Colours". (#3361)
 
 ## v2.215.0
 

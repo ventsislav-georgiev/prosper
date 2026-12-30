@@ -318,6 +318,42 @@ final class ProcessStuckWindowTests: XCTestCase {
         XCTAssertEqual(r.stuck.count, 1)
     }
 
+    /// #3361: the page Threads takes the starts from the look the person asked for, and never looks by itself.
+    func testThePageOfTheThreadsTakesTheStartsOfALook() async throws {
+        let r = try rig()
+        XCTAssertTrue(r.pages.windows.open(tool) == nil)
+        let detail = try XCTUnwrap(r.pages.windows.model(tool.id)), starts = detail.threadStarts
+        var changes = 0
+        let change = starts.onChange
+        starts.onChange = { changes += 1; change?() }
+        starts.look()
+        XCTAssertTrue(starts.known.isEmpty && r.fake.argv.isEmpty, "nobody pressed")
+        r.fake.held = true
+        detail.threads.opening?.run(PlainListRow(id: "894271070", cells: [], spoken: ""))
+        await eventually("it looks") { r.fake.argv.count == 1 }
+        XCTAssertTrue(starts.known.isEmpty)
+        r.fake.held = false
+        await eventually("taken") { starts.known.count > 10 }
+        XCTAssertEqual(starts.known[894271070]?.function, "main")
+        XCTAssertEqual(changes, 1)
+        starts.look()
+        XCTAssertEqual(changes, 1, "the same window is taken once")
+        starts.forget()
+        starts.look()
+        XCTAssertTrue(starts.known.isEmpty, "those of the program before an exec do not come back")
+        let model = try XCTUnwrap(r.stuck.model(tool.id))
+        model.look()
+        await eventually("again") { changes == 2 }
+        XCTAssertFalse(starts.known.isEmpty)
+        r.stuck.window(tool.id)?.close()
+        XCTAssertFalse(starts.known.isEmpty, "they stay when that window closes")
+        r.pages.fake.look = .there(fakeProcess(7, parent: 1, name: "other", path: "/opt/example/other"), parent: nil)
+        detail.refreshNow()
+        await eventually("an exec") { starts.known.isEmpty }
+        detail.stop()
+        XCTAssertTrue(starts.known.isEmpty && starts.onChange == nil)
+    }
+
     func testProsperItselfAndAClosedExtension() throws {
         let r = try rig()
         r.stuck.ownPID = 7

@@ -167,7 +167,7 @@ final class ProcessRowColourTests: XCTestCase {
         var seen = Set<Bool>(), least = (Double.infinity, "")
         try eachTheme { name, isDark, paints in
             seen.insert(isDark)
-            XCTAssertEqual(paints.count, 19, "the nine of a program, that of an unsigned library, the three of memory, and the six of the person")
+            XCTAssertEqual(paints.count, 21, "the nine of a program, that of an unsigned library, the three of memory, the two of a thread, and the six of the person")
             for (kind, paint) in paints {
                 XCTAssertGreaterThanOrEqual(ThemeRuntime.contrastRatio(Color(nsColor: paint.text), Color(nsColor: paint.fill)), 4.5, "\(name) \(kind)")
                 XCTAssertGreaterThanOrEqual(ThemeRuntime.contrastRatio(Color(nsColor: paint.dim), Color(nsColor: paint.fill)), 4.5, "\(name) \(kind)")

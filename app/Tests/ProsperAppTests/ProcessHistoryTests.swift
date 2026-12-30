@@ -14,8 +14,8 @@ private func made(_ pid: Int32 = 7, start: Int = 10, name: String = "tool", user
     ProcessRow(id: ProcessIdentity(pid: pid, startSeconds: start, startMicroseconds: 0), parentPID: 1, userID: user, user: "example", state: state, nice: 0,
                name: name, path: "/opt/example/\(name)",
                numbers: isRefused ? nil : ProcessNumbers(cpuSeconds: 50, memory: memory, diskRead: 3 << 20, diskWritten: 1 << 20, systemSeconds: 10, peakMemory: peak,
-                                                         residentMemory: 30 << 20, energy: 7_200, fastSeconds: 20),
-               rates: isRefused ? nil : cpu.map { ProcessRates(cpu: $0, diskRead: read, diskWritten: write, cpuSystem: system, wakeups: 3, memoryChange: 0, power: 0.2) },
+                                                         residentMemory: 30 << 20, energy: 7_200, fastSeconds: 20, countsCycles: true),
+               rates: isRefused ? nil : cpu.map { ProcessRates(cpu: $0, diskRead: read, diskWritten: write, cpuSystem: system, wakeups: 3, memoryChange: 0, power: 0.2, instructionsPerCycle: 0) },
                age: age, gpu: gpu)
 }
 private func at(_ seconds: Double) -> Date { Date(timeIntervalSince1970: 1_000_000 + seconds) }
@@ -163,7 +163,7 @@ final class ProcessHistoryTests: XCTestCase {
 
 final class ProcessStatisticsTests: XCTestCase {
     private func counts(_ switches: UInt64? = 100, threads: Int = 4, files: Int = 9) -> ProcessCounts {
-        var task = ProcessTaskNumbers(threads: threads, running: 0, switches: switches, faults: 0, virtualSize: 1 << 30)
+        var task = ProcessTaskNumbers(threads: threads, running: 0, switches: switches, faults: 0, virtualSize: 1 << 30, pageIns: 0)
         task.priority = 31
         return ProcessCounts(task: .given(task), files: .given(files))
     }

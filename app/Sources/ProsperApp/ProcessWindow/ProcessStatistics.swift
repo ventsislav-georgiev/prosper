@@ -3,9 +3,9 @@ import StatsCore
 
 /// #3128: the rows of the Statistics page, in their usual order. The raw value is a name, never shown.
 enum ProcessStatistic: String, CaseIterable, Sendable {
-    case cpu, cpuUser, cpuSystem, cpuAverage, cpuOfMac, switches, switchRate, systemTime, userTime, totalTime, fastTime, priority, nice
+    case cpu, cpuUser, cpuSystem, cpuAverage, cpuOfMac, switches, switchRate, systemTime, userTime, totalTime, fastTime, fastShare, instructionsPerCycle, priority, nice
     case gpu, gpuPeak, gpuTime
-    case memory, memoryChange, peakMemory, virtualSize, faults, faultRate, residentMemory
+    case memory, memoryChange, peakMemory, virtualSize, faults, faultRate, pageIns, residentMemory
     case diskRead, diskReadRate, diskWritten, diskWriteRate, diskTotal, diskTotalRate, diskAverageRate
     case openFiles, threads, runningTime, wakeups
     case energy, power
@@ -28,9 +28,9 @@ enum ProcessStatistic: String, CaseIterable, Sendable {
     var group: Group {
         switch self {
         case .cpu, .cpuUser, .cpuSystem, .cpuAverage, .cpuOfMac, .switches, .switchRate, .systemTime, .userTime, .totalTime, .fastTime,
-             .priority, .nice: .cpu
+             .fastShare, .instructionsPerCycle, .priority, .nice: .cpu
         case .gpu, .gpuPeak, .gpuTime: .gpu
-        case .memory, .memoryChange, .peakMemory, .virtualSize, .faults, .faultRate, .residentMemory: .memory
+        case .memory, .memoryChange, .peakMemory, .virtualSize, .faults, .faultRate, .pageIns, .residentMemory: .memory
         case .diskRead, .diskReadRate, .diskWritten, .diskWriteRate, .diskTotal, .diskTotalRate, .diskAverageRate: .disk
         case .openFiles, .threads, .runningTime, .wakeups: .other
         case .energy, .power: .energy
@@ -51,6 +51,8 @@ enum ProcessStatistic: String, CaseIterable, Sendable {
         case .userTime: ("User time", "CPU time the program itself used since its start.")
         case .totalTime: ("Total time", "CPU time since the start.")
         case .fastTime: ("Fast core time", "CPU time on the fast cores since the start.")
+        case .fastShare: ("Fast core share", "The part of its CPU time since the start that it spent on the fast cores.")
+        case .instructionsPerCycle: ("Instructions per cycle", "Of the cores, since the last reading. A low number: it mostly waits for memory.")
         case .priority: ("Priority", "Its base priority in macOS. A higher number goes first.")
         case .nice: ("Nice", "From \u{2212}20 to 20. A higher number gives way to others.")
         case .gpu: ("GPU", ProcessColumnSpec.aboutGPU)
@@ -62,6 +64,7 @@ enum ProcessStatistic: String, CaseIterable, Sendable {
         case .virtualSize: ("Virtual size", "Addresses it has reserved. Most of them take no memory.")
         case .faults: ("Page faults", "Since the start.")
         case .faultRate: ("Faults per second", "Page faults per second.")
+        case .pageIns: ("Page-ins", "Pages that macOS had to read from a disk for it since the start.")
         case .residentMemory: ("Resident memory", "What of it is in memory now, with parts that it shares.")
         case .diskRead: ("Bytes read", "From disk since the start.")
         case .diskReadRate: ("Read rate", "Read from disk now.")
@@ -83,8 +86,10 @@ enum ProcessStatistic: String, CaseIterable, Sendable {
         typealias F = ProcessFormat
         switch self {
         case .cpu, .cpuUser, .cpuSystem, .cpuAverage: return F.percent(value)
-        case .switches, .switchRate, .priority, .nice, .faults, .faultRate, .openFiles, .threads, .wakeups:
+        case .switches, .switchRate, .priority, .nice, .faults, .faultRate, .pageIns, .openFiles, .threads, .wakeups:
             return Int(exactly: value.rounded()).map { $0.formatted() }
+        case .fastShare: return F.percent(value)
+        case .instructionsPerCycle: return String(format: "%.2f", value)
         case .cpuOfMac, .gpu, .gpuPeak: return F.share(value)
         case .systemTime, .userTime, .totalTime, .fastTime, .gpuTime: return F.cpuTime(value)
         case .memory, .peakMemory, .virtualSize, .residentMemory, .diskRead, .diskWritten, .diskTotal: return StatsFormat.bytes(value)
@@ -113,7 +118,7 @@ enum ProcessStatistic: String, CaseIterable, Sendable {
     }
     static let ofHistory: Set<ProcessStatistic> = [.cpu, .cpuUser, .cpuSystem, .cpuOfMac, .gpu, .memory, .diskReadRate, .diskWriteRate, .diskTotalRate]
     /// By a call of its own for this program (`ProcessCounts`).
-    static let ofCounts: Set<ProcessStatistic> = [.switches, .switchRate, .priority, .virtualSize, .faults, .faultRate, .openFiles, .threads]
+    static let ofCounts: Set<ProcessStatistic> = [.switches, .switchRate, .priority, .virtualSize, .faults, .faultRate, .pageIns, .openFiles, .threads]
 }
 
 /// One row as it is shown.
@@ -195,6 +200,7 @@ struct ProcessStatistics {
         put(.virtualSize, task.map { Double($0.virtualSize) })
         put(.faults, task?.faults.map { Double($0) })
         put(.faultRate, faults.rate)
+        put(.pageIns, task?.pageIns.map { Double($0) })
         put(.threads, task.map { Double($0.threads) })
         // The told one is counted when it comes, not once more with each reading.
         if counts.files.value != nil { toldFiles = nil }
@@ -230,6 +236,8 @@ struct ProcessStatistics {
         case .userTime: return numbers.map { max($0.cpuSeconds - $0.systemSeconds, 0) }
         case .totalTime: return numbers?.cpuSeconds
         case .fastTime: return numbers?.fastSeconds
+        case .fastShare: return numbers.flatMap { all in all.cpuSeconds > 0 ? all.fastSeconds.map { min($0 / all.cpuSeconds, 1) } : nil }
+        case .instructionsPerCycle: return rates?.instructionsPerCycle
         case .nice: return Double(row.nice)
         case .gpu: return row.gpu.value?.share
         case .gpuTime: return row.gpu.value?.seconds
@@ -248,7 +256,7 @@ struct ProcessStatistics {
         case .wakeups: return rates?.wakeups
         case .energy: return numbers?.energy
         case .power: return rates?.power
-        case .switches, .switchRate, .priority, .virtualSize, .faults, .faultRate, .openFiles, .threads, .gpuPeak: return nil
+        case .switches, .switchRate, .priority, .virtualSize, .faults, .faultRate, .pageIns, .openFiles, .threads, .gpuPeak: return nil
         }
     }
 
@@ -261,6 +269,9 @@ struct ProcessStatistics {
                                         why: values[id] == nil ? why(id, ownUser) : nil)
         }
     }
+
+    static let noTime = "It has used no CPU time yet.", noCycles = "This Mac does not count them."
+    static let noCore = "It ran on no core since the last reading."
 
     private func why(_ id: ProcessStatistic, _ ownUser: uid_t) -> String {
         typealias Spec = ProcessColumnSpec
@@ -277,7 +288,7 @@ struct ProcessStatistics {
         case .openFiles where toldFiles?.isCut == true && counts.files == .refused:
             return "It has more than \(toldFiles?.count.formatted() ?? "") files open. Prosper does not count further."
         case .openFiles: return asked(counts.files, refused)
-        case .switches, .faults: return asked(counts.task, Spec.full)
+        case .switches, .faults, .pageIns: return asked(counts.task, Spec.full)
         case .switchRate: return asked(counts.task, counts.task.value?.switches == nil ? Spec.full : Spec.tooEarly)
         case .faultRate: return asked(counts.task, counts.task.value?.faults == nil ? Spec.full : Spec.tooEarly)
         case .priority, .virtualSize, .threads: return asked(counts.task, Spec.refused)
@@ -287,7 +298,7 @@ struct ProcessStatistics {
         }
         guard let numbers = row.numbers else { return refused }
         let isUntold = switch id {          // #3201: by the root helper
-        case .peakMemory, .wakeups, .fastTime: numbers.isPartial
+        case .peakMemory, .wakeups, .fastTime, .fastShare, .instructionsPerCycle: numbers.isPartial
         case .memory, .memoryChange, .diskRead, .diskReadRate, .diskWritten, .diskWriteRate, .diskTotal, .diskTotalRate, .diskAverageRate:
             numbers.memory == nil
         default: false
@@ -296,6 +307,8 @@ struct ProcessStatistics {
         switch id {
         case .cpuAverage, .diskAverageRate: return Spec.noStart
         case .fastTime: return Spec.oneKind
+        case .fastShare: return numbers.fastSeconds == nil ? Spec.oneKind : Self.noTime
+        case .instructionsPerCycle: return !numbers.countsCycles ? Self.noCycles : row.rates == nil ? Spec.tooEarly : Self.noCore
         case .energy: return Spec.refused
         case .power: return numbers.energy == nil ? Spec.refused : Spec.tooEarly
         default: return Spec.tooEarly

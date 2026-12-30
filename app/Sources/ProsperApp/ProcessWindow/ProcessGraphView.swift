@@ -22,11 +22,12 @@ enum ProcessGraphColor: CaseIterable, Sendable {
         case .whole: Neon.textSecondary
         case .lost: Color(red: 0.86, green: 0.2, blue: 0.18)
         }
-        let base = NSColor(wanted), text = NSColor(Neon.textPrimary)
+        let classic = ProcessGraphStyle.isClassic ? ProcessGraphStyle.classic(self).map { ProcessGraphStyle.color($0) } : nil
+        let base = classic ?? NSColor(wanted), text = NSColor(Neon.textPrimary), ground = Color(nsColor: ProcessGraphStyle.ground)
         for part in [0, 0.25, 0.5, 0.75] {
             guard let mixed = base.blended(withFraction: part, of: text) else { break }
             let color = Color(nsColor: mixed)
-            if [Neon.card, Neon.cardHi].allSatisfy({ ThemeRuntime.contrastRatio(color, $0) >= 3 }) { return mixed }
+            if [Neon.card, Neon.cardHi, ground].allSatisfy({ ThemeRuntime.contrastRatio(color, $0) >= 3 }) { return mixed }
         }
         return text
     }
@@ -183,7 +184,7 @@ struct ProcessGraphData: Equatable {
 /// The colours and fonts of one theme generation.
 @MainActor struct ProcessGraphLook {
     let generation: Int
-    let background = NSColor(Neon.card), plate = NSColor(Neon.cardHi), line = NSColor(Neon.stroke)
+    let background = ProcessGraphStyle.ground, plate = NSColor(Neon.cardHi), line = ProcessGraphStyle.line, fill = ProcessGraphStyle.fill
     let text = NSColor(Neon.textPrimary), dim = NSColor(Neon.textSecondary)
     let font = NSFont.monospacedDigitSystemFont(ofSize: sz(11), weight: .regular)
     let strong = NSFont.monospacedDigitSystemFont(ofSize: sz(11), weight: .semibold)
@@ -456,7 +457,7 @@ class ProcessGraphView: NSView, NSViewToolTipOwner {
 
     private func fill(_ runs: [[ProcessGraphPlot.Point]], _ color: NSColor, upper: KeyPath<ProcessGraphPlot.Point, CGFloat>,
                       lower: KeyPath<ProcessGraphPlot.Point, CGFloat>?, strength: CGFloat = 1, in context: CGContext) {
-        let ends = [0.6, 0.25].map { color.withAlphaComponent($0 * strength).cgColor }
+        let ends = look.fill.map { color.withAlphaComponent($0 * strength).cgColor }
         guard !runs.isEmpty, let fade = CGGradient(colorsSpace: nil, colors: ends as CFArray, locations: nil) else { return }
         let path = CGMutablePath()
         for run in runs {
