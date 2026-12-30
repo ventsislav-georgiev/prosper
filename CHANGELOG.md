@@ -39,8 +39,8 @@ tag from the now-released section and put it on the new top draft.
 - The browser pane tells you when a page showed a message, asked a question or wanted to download a file, and Claude
   can read what it was. The line over the page says what Claude did last ("Claude clicked “Save”"), and a page that
   does not load says why in plain words. (#3224)
-- Sessions of another Mac can be restarted from their row and header menus, and moved to a group of that Mac by the
-  menu or by dragging the row, as local ones can. (#3290)
+- Sessions of another Mac can be moved to a group of that Mac by the menu or by dragging the row, as local ones can.
+  Restart in their row and header menus starts an agent again that is older than the version installed there. (#3290)
 - When a session on another Mac ends, its pane keeps the last picture of its terminal, marked Ended, until its History
   card comes, as a session on this Mac does. (#3308)
 - Settings search also finds the settings on the pages of built-in extensions, such as Agent Island, Mouse, Calendar
@@ -81,6 +81,8 @@ tag from the now-released section and put it on the new top draft.
   (#3352)
 - `ProsperApp ctl` can now rename, stop, restart and show a session of another Mac: add `host`, as `remote.list` names
   it. Showing it never attaches it. (#3341)
+- Voice messages from Prosper Remote: talk to a session on your iPhone and hear its answer. Needs a version of the
+  iPhone app that has the voice button. (#3334)
 
 ## v2.215.0
 
