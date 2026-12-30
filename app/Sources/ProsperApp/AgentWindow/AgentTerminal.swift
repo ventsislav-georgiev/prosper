@@ -80,6 +80,10 @@ final class AgentTerminalController: ObservableObject {
             imageLine = text
             if let text { announce(text) }
         }
+        images.paste = { [weak self] text in   // #3309
+            guard let self else { return false }
+            return view?.pastePaths(text, on: core.screen) ?? false
+        }
     }
 
     @Published private(set) var phase = Phase.idle {
@@ -450,11 +454,8 @@ final class AgentTerminalController: ObservableObject {
     /// #3173: AgentTerminalHostOwner's.
     func sendImage(_ image: RemoteImage.Source) { images.start(image) }
     func stopImage() -> Bool { images.stop() }
-    /// #3280: AgentTerminalHostOwner's.
-    func refuseFiles(dropped: Bool) {
-        guard let remoteHost else { return }
-        say(RemoteFiles.refusal(dropped: dropped, mac: macName(remoteHost)))
-    }
+    /// #3309: AgentTerminalHostOwner's.
+    func sendFiles(_ files: RemoteFiles.Source) { images.start(files) }
     /// #3280: another Mac's name as its rows show it (the window model answers).
     var macName: (String) -> String = { AgentSidebar.shortHost($0) }
     /// #3295: another Mac's newest entry in the list of hosts (the window model answers).

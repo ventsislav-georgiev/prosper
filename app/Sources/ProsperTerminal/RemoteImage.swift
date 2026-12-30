@@ -118,7 +118,8 @@ package enum RemoteImage {
     }
 }
 
-/// #3173: one terminal's image on its way to another Mac: one at a time, ^V only to the client it was pasted for.
+/// #3173: what one terminal sends to another Mac, an image or files (#3309): one at a time, ^V or the paths only to the
+/// client they were meant for.
 @MainActor
 package final class RemoteImageSender {
     package struct Job: Sendable {
@@ -129,6 +130,23 @@ package final class RemoteImageSender {
         let version: @Sendable (String) -> [Int]?
     }
 
+    /// The transfer under way.
+    private struct Way {
+        let id: Int, mac: String, key: AgentSessionKey
+        /// How many files; nil: an image.
+        let files: Int?
+        /// The file it is at, from 1.
+        var at = 1
+
+        func sending(_ stops: Bool) -> String {
+            files.map { RemoteFiles.sending(at, of: $0, mac, stops: stops) } ?? RemoteImage.sending(mac, stops: stops)
+        }
+        func busy(_ stops: Bool) -> String {
+            files.map { RemoteFiles.busy($0, mac, stops: stops) } ?? RemoteImage.busy(mac, stops: stops)
+        }
+        var stopped: String { files.map { RemoteFiles.stopped($0, mac) } ?? RemoteImage.stopped(mac) }
+    }
+
     /// The line shows once a transfer takes this long.
     package static let quietFor: TimeInterval = 0.5
     /// How long the last word stays.
@@ -136,13 +154,19 @@ package final class RemoteImageSender {
 
     /// Reads, converts and sends off main, then answers from any thread; rows hand in their own.
     package var send: (Job, @escaping @Sendable (DchPutImage.Outcome) -> Void) -> Void = RemoteImageSender.offMain
+    /// #3309: as `send`, for files; the first closure hears the number of each file before it goes.
+    package var sendFiles: (RemoteFiles.Job, @escaping @Sendable (Int) -> Void, @escaping @Sendable (RemoteFiles.End) -> Void) -> Void
+        = RemoteImageSender.offMain
+    /// Types a text into the terminal as one paste; false: it has no surface for it. The host fills it.
+    package var paste: (String) -> Bool = { _ in false }
     /// The line of the terminal's own area; nil takes it away.
     package var line: (String?) -> Void = { _ in }
 
     private weak var core: AgentTerminalCore?
-    private var travelling: (id: Int, mac: String, key: AgentSessionKey)?
+    private var travelling: Way?
     private weak var client: AgentTerminalChild?
-    private var child: XrayChild?
+    /// Ends its dch.
+    private var cancel: (@Sendable () -> Void)?
     private var ids = 0, lines = 0
     /// This transfer has had a line (a second paste's), so the quiet one is not needed.
     private var told = false
@@ -152,25 +176,47 @@ package final class RemoteImageSender {
 
     package init(core: AgentTerminalCore) { self.core = core }
 
-    deinit { child?.cancel() }   // the terminal went: its dch ends
+    deinit { cancel?() }   // the terminal went: its dch ends
 
     /// No client, so nothing would take the ^V: nothing, as before.
     package func start(_ source: RemoteImage.Source) {
-        guard let core, let key = core.key, let host = core.remoteHost, let client = core.child else { return }
-        if let t = travelling { say(RemoteImage.busy(t.mac, stops: shown)); onWay = true; return }
+        let child = XrayChild()
+        guard let (id, host, version) = begin(files: nil, cancel: { child.cancel() }) else { return }
+        send(Job(host: host, source: source, child: child, version: version)) { [weak self] outcome in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.ended(id, outcome) } }
+        }
+    }
+
+    /// #3309: files, all or none typed; a promised one and a link are only answered with a line.
+    package func start(_ source: RemoteFiles.Source) {
+        guard case .files(let files) = source else {
+            if travelling == nil { say(source == .link ? RemoteFiles.link : RemoteFiles.promise, for: Self.wordsFor) } else { _ = begin(files: nil, cancel: {}) }
+            return
+        }
+        let stop = RemoteFiles.Stop()
+        guard let (id, host, version) = begin(files: files.count, cancel: { stop.stop() }) else { return }
+        sendFiles(RemoteFiles.Job(host: host, files: files, stop: stop, version: version), { [weak self] n in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.reached(id, n) } }
+        }, { [weak self] end in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.ended(id, end) } }
+        })
+    }
+
+    /// The new transfer's place; nil: no client, or one is on its way (then the line says so).
+    private func begin(files: Int?, cancel: @escaping @Sendable () -> Void) -> (Int, String, @Sendable (String) -> [Int]?)? {
+        guard let core, let key = core.key, let host = core.remoteHost, let client = core.child else { return nil }
+        if let t = travelling { say(t.busy(shown)); onWay = true; return nil }
         ids += 1
-        let id = ids, mac = OutsideText.shown(host), child = XrayChild()
-        travelling = (id, mac, key)
+        let id = ids
+        travelling = Way(id: id, mac: OutsideText.shown(host), key: key, files: files)
         self.client = client
-        self.child = child
+        self.cancel = cancel
         say(nil)   // the last one's words
         told = false
         core.after(Self.quietFor) { [weak self] in
-            if let self, self.travelling?.id == id, !self.told { self.say(RemoteImage.sending(mac, stops: self.shown)); self.onWay = true }
+            if let self, let t = self.travelling, t.id == id, !self.told { self.say(t.sending(self.shown)); self.onWay = true }
         }
-        send(Job(host: host, source: source, child: child, version: core.clientVersion)) { [weak self] outcome in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.ended(id, outcome) } }
-        }
+        return (id, host, core.clientVersion)
     }
 
     private func ended(_ id: Int, _ outcome: DchPutImage.Outcome) {
@@ -178,41 +224,63 @@ package final class RemoteImageSender {
         let client = client
         forget()
         if let why = RemoteImage.words(outcome, mac: t.mac) { return say(why, for: Self.wordsFor) }
-        guard let core, core.key == t.key, let client, core.child === client else {
-            return say(RemoteImage.waiting(t.mac), for: Self.wordsFor)
-        }
+        guard let core = still(t, client) else { return say(RemoteImage.waiting(t.mac), for: Self.wordsFor) }
         say(nil)
         core.input([0x16])
     }
 
-    /// The image's own session is the one shown: in another one Escape is that session's.
+    private func ended(_ id: Int, _ end: RemoteFiles.End) {
+        guard let t = travelling, t.id == id else { return }
+        let client = client
+        forget()
+        guard case .arrived(let paths) = end else { return say(RemoteFiles.words(end, mac: t.mac), for: Self.wordsFor) }
+        guard still(t, client) != nil, paste(RemoteFiles.typed(paths)) else {
+            return say(RemoteFiles.waiting(paths, t.mac), for: Self.wordsFor)
+        }
+        say(nil)
+    }
+
+    /// The next file goes; a line on show counts along.
+    private func reached(_ id: Int, _ n: Int) {
+        guard travelling?.id == id else { return }
+        travelling?.at = n
+        sessionChanged()
+    }
+
+    /// The core, while it still shows the session of `t` with the client it was meant for.
+    private func still(_ t: Way, _ client: AgentTerminalChild?) -> AgentTerminalCore? {
+        guard let core, core.key == t.key, let client, core.child === client else { return nil }
+        return core
+    }
+
+    /// The transfer's own session is the one shown: in another one Escape is that session's.
     private var shown: Bool { travelling.map { core?.key == $0.key } ?? false }
 
-    /// The terminal shows another session, or the image's again: the line says what Escape does now.
+    /// The terminal shows another session, or the transfer's again: the line says what Escape does now.
     package func sessionChanged() {
         guard let t = travelling, onWay else { return }
-        let now = RemoteImage.sending(t.mac, stops: shown)
+        let now = t.sending(shown)
         if now != text { say(now); onWay = true }
     }
 
-    /// Escape: true when this session's image was on its way (the key goes no further).
+    /// Escape: true when this session's transfer was on its way (the key goes no further).
     package func stop() -> Bool {
         guard let t = travelling, shown else { return false }
-        child?.cancel()
+        cancel?()
         forget()
-        say(RemoteImage.stopped(t.mac), for: Self.wordsFor)
+        say(t.stopped, for: Self.wordsFor)
         return true
     }
 
     /// The terminal goes: its dch ends, no word.
     package func drop() {
         guard travelling != nil else { return }
-        child?.cancel()
+        cancel?()
         forget()
         say(nil)
     }
 
-    private func forget() { travelling = nil; client = nil; child = nil }
+    private func forget() { travelling = nil; client = nil; cancel = nil }
 
     private func say(_ text: String?, for time: TimeInterval? = nil) {
         lines += 1
@@ -227,6 +295,11 @@ package final class RemoteImageSender {
 
     nonisolated static func offMain(_ job: Job, _ done: @escaping @Sendable (DchPutImage.Outcome) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async { done(run(job)) }
+    }
+
+    nonisolated static func offMain(_ job: RemoteFiles.Job, _ at: @escaping @Sendable (Int) -> Void,
+                                    _ done: @escaping @Sendable (RemoteFiles.End) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async { done(RemoteFiles.run(job, at: at)) }
     }
 
     /// The version first (the cached probe the attach made): below the gate nothing is read or converted.

@@ -21,8 +21,8 @@
   {
    "name": "H3-rows-not-registered",
    "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
-   "old": "registerForDraggedTypes(registeredDraggedTypes + [type])",
-   "new": "registerForDraggedTypes(registeredDraggedTypes)",
+   "old": "registerForDraggedTypes(registeredDraggedTypes + [type] +",
+   "new": "registerForDraggedTypes(registeredDraggedTypes +",
    "expect": "killed",
    "note": "testTheAppFillsTheViewsHooks: .agentRow not registered"
   },

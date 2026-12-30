@@ -113,6 +113,10 @@ the key `tls` ignores it, as any unknown key.
   `ctl-manage`, `ctl-files` and `ctl-tail`, each only while the dch its ctl runs has it (see
   [the served verbs](#0x30-ctl-gate-ctl)). Still `proto` `"1.1"`: new `ops` names, which an older client ignores.
   Prosper does not list `ctl-put` and `ctl-stdin` yet.
+- **1.1 amendment, 2026-12-30** (Prosper #3309, with dch 1.310.0): the `ctl-put` op, `stdin` on 0x30 and frame 0x38
+  (ctlStdin): a file's bytes to the ctl that takes them (see [a ctl with input](#a-ctl-with-input-gate-ctl-put)). Still
+  `proto` `"1.1"`: a client sends neither before it has read `ctl-put` in `ops`. `dch serve` 1.310.0 and later takes them;
+  Prosper's own server does not, lists no `ctl-put` and drops a 0x38 unread, as any type it does not serve.
 - A minor bump only adds: new optional keys, new frames, new `ops` names. A client ignores
   keys and `ops` it does not know.
 - A major bump breaks. A client that reads a newer major than its own refuses the host
@@ -310,6 +314,7 @@ Prosper's ops and their frames:
 | `paste_image` | 0x0a | always (dch serve: only once it supports 0x0a) |
 | `ctl` | 0x30 (replies 0x31, 0x32, 0x33) | always, since #838 (dch serve: 1.41.0+) |
 | `ctl-cancel` | 0x34 | always, since #838 (dch serve: the release after 1.41.0) |
+| `ctl-put` | 0x30 with `stdin`, 0x38 | never (dch serve: 1.310.0+) |
 | `xray` | 0x30 with `--xray` | dch serve 1.55.0+; Prosper while the dch its ctl runs is 1.91.0 or later (#1357, see [the xray gate](#0x30-ctl-gate-ctl)) |
 | `ctl-manage` | 0x30 with `--restart`, `--group-set`, `--stop-shell`, `--view-agent` | dch serve 1.307.0+; Prosper with dch 1.307.0 or later (#3319) |
 | `ctl-files` | 0x30 with `--read-file` | dch serve 1.309.0+; Prosper with dch 1.309.0 or later (#3319) |
@@ -343,6 +348,7 @@ A **dch server** serves the core subset; everything else is Mac-only and absent 
 | 0x32 | ctlStderr | S→C | yes (1.1) | |
 | 0x33 | ctlExit | S→C | yes (1.1) | |
 | 0x34 | ctlCancel | C→S | yes (1.1) | `ctl-cancel` |
+| 0x38 | ctlStdin | C→S | yes (1.1) | `ctl-put` |
 | 0x0a | putClipboard | C→S | no (Mac) | `paste_image` (or `server` `"prosper"`/absent) |
 | 0x0b-0x0f, 0x15-0x17, 0x1a-0x1f, 0x20-0x2d, 0x2f | see below | | no (Mac) | per `ops` |
 
@@ -600,6 +606,7 @@ Request: `0x30 {"argv": [string, ...], "cwd"?: string}`.
   attach runs, the bundled one first), in the same socket dir as list, kill and rename.
 - `cwd`, for `--spawn` only: the directory the new session starts in. An absolute path to an
   existing directory on the host. Without it the child runs in the host user's home directory.
+- `stdin`, only with `ctl-put` in `ops`: how many bytes follow in 0x38 frames ([below](#a-ctl-with-input-gate-ctl-put)).
 - Other keys are ignored (a minor version may add some).
 
 Cancel: `0x34` (empty payload, client to server; `ctl-cancel` in `ops`). As `dch serve` 1.42.0
@@ -611,6 +618,16 @@ frame. After the cut nothing is typed or sent into the session, except a late En
 reports as `withdrawn` (see [the grace](#the-sigkill-grace)). Prosper, like `dch serve`, reads
 dch's pipes until the reap and drops what it reads. (1.1 before the amendment: dch's own exit, and
 the output it wrote on its way out.)
+
+#### A ctl with input (gate: `ctl-put`)
+
+Since the amendment of 2026-12-30 (`dch serve` 1.310.0; Prosper's own server does not take it). The 0x30 carries
+`"stdin": N`, a whole number from 1 to 33554432 (32 MiB). After such a 0x30 the client sends exactly N raw bytes in 0x38
+frames of at most 64 KiB each, in order; no other bytes and no end frame. A 0x30 without `stdin` is followed by none. A
+client that does not see `ctl-put` in `ops` sends neither `stdin` nor a 0x38: it says that the host takes no files.
+
+Its one use today is `dch --put-file`, whose file lands in a new private folder of the host and is never opened, run or
+overwritten there; the host removes it after 7 days.
 
 Replies, all server to client:
 

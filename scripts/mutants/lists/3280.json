@@ -23,10 +23,10 @@
  ],
  "refused": [
   {"name": "drop-types-the-path", "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
-   "old": "if hostOwner?.remoteHost != nil, RemoteFiles.isIn(sender.draggingPasteboard) {", "new": "if false {", "expect": "killed",
-   "note": "a pasteboard guard: not mutated; covered by RemoteSessionThisMacTests/testAFileInAnyFormIsRefusedAndNothingIsTyped"},
+   "old": "if hostOwner?.remoteHost != nil, let files = RemoteFiles.source(sender.draggingPasteboard) {", "new": "if let files = RemoteFiles.source(sender.draggingPasteboard), false {", "expect": "killed",
+   "note": "a pasteboard guard: not mutated; covered by RemoteSessionThisMacTests/testAFileInAnyFormIsSentAndNoPathOfThisMacIsTyped"},
   {"name": "paste-types-the-name", "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
-   "old": "} else if hostOwner?.remoteHost != nil, RemoteFiles.isIn(pb) {", "new": "} else if false {", "expect": "killed",
-   "note": "a pasteboard guard: not mutated; covered by RemoteSessionThisMacTests/testAFileInAnyFormIsRefusedAndNothingIsTyped"}
+   "old": "} else if hostOwner?.remoteHost != nil, let files = RemoteFiles.source(pb) {", "new": "} else if let files = RemoteFiles.source(pb), false {", "expect": "killed",
+   "note": "a pasteboard guard: not mutated; covered by RemoteSessionThisMacTests/testAFileInAnyFormIsSentAndNoPathOfThisMacIsTyped"}
  ]
 }

@@ -708,6 +708,12 @@ An image pasted or dropped into a session of another Mac goes onto that Mac's cl
 It replaces what was on the other Mac's clipboard and stays there afterwards, as with a picture sent from the phone.
 Escape stops it on its way. Below 1.304.0 nothing is sent. Text pastes as in a local session.
 
+Any other file, or several (20 at most, 32 MiB each), go with `dch --put-file HOST NAME --json` (dch 1.310.0 on both
+Macs, the bytes on stdin, one after another), each into a new private folder there. All are checked before the first is
+sent. Once all arrived their paths there are typed as one paste, escaped as a local drop's; if one fails nothing is typed.
+The path comes from another machine: `DchPutFile.arrived` takes it only when it is absolute, holds no control or unseen
+character, and ends in the name sent. A folder and a file its app only promises are refused with a line.
+
 ### Environment variables
 
 | Variable | Use | file:line |

@@ -120,6 +120,10 @@ tag from the now-released section and put it on the new top draft.
   read its latest output, stop it, or click an agent to show it in the terminal. Both Macs need this version of
   Prosper; a computer without Prosper needs a current dch. Such a Mac lets every Mac it accepts read the output of its
   shells and agents, also without --allow-create. (#3291)
+- Files dropped or pasted into a session on another Mac now arrive there, and their paths are typed as in a local
+  session (up to 20 files at once, 32 MB each). Both Macs need this version of Prosper; a computer without Prosper
+  needs dch 1.310.0 or later. Such a Mac takes files from every Mac it accepts, also without --allow-create, up to 256
+  MB in one private folder, and removes them after 7 days. (#3309)
 
 ## v2.214.0
 

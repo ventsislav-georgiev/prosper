@@ -50,8 +50,8 @@
   {
    "name": "2275-terminal-always-copy",
    "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
-   "old": "return super.draggingEntered(sender) }\n        return m.dropOver(pane, at: p, in: bounds.size, token: rowToken(sender)) ? .copy : []",
-   "new": "return super.draggingEntered(sender) }\n        return m.dropOver(pane, at: p, in: bounds.size, token: rowToken(sender)) ? .copy : .copy",
+   "old": ": super.draggingEntered(sender) }\n        return m.dropOver(pane, at: p, in: bounds.size, token: rowToken(sender)) ? .copy : []",
+   "new": ": super.draggingEntered(sender) }\n        return m.dropOver(pane, at: p, in: bounds.size, token: rowToken(sender)) ? .copy : .copy",
    "expect": "killed",
    "note": "the terminal accepts a no-op zone on entry",
    "result": "killed"

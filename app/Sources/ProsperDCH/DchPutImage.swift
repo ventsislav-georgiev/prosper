@@ -37,20 +37,14 @@ package enum DchPutImage {
 
     package static func run(host: String, image: Data, dch: String, version: [Int]?, child: XrayChild,
                             env: [String: String] = DchCommand.listEnv(dir: DchCommand.defaultSocketDir)) -> Outcome {
-        guard DchCommand.gate(version.map { .init(path: dch, version: $0) }, masters: [], minimum: minimumDch).isOK else {
-            return .needsDch
+        switch DchPut.run(args(host), host: host, stdin: image, max: maxBytes, minimum: minimumDch, dch: dch,
+                          version: version, child: child, env: env) {
+        case .needsDch: return .needsDch
+        case .badHost: return .failed("")
+        case .tooLarge: return .tooLarge
+        case .stopped: return .interrupted
+        case .ended(let status, let signalled, let out): return outcome(status: status, signalled: signalled, out: out)
         }
-        guard !host.isEmpty, !host.hasPrefix("-") else { return .failed("") }   // never an option
-        guard image.count <= maxBytes else { return .tooLarge }
-        guard !child.isCancelled else { return .interrupted }
-        final class Signalled: @unchecked Sendable { let lock = NSLock(); var yes = false }
-        let signalled = Signalled()
-        let r = DchCommand.runCapturingBoth(args: args(host), env: env, path: dch, onPid: { child.started($0) },
-                                            onExit: { child.reaped() },
-                                            outputLimit: (answerMax, { _ = Darwin.kill($0, SIGTERM) }),
-                                            stdin: image, stdinLimit: maxBytes,
-                                            onSignal: { signalled.lock.withLock { signalled.yes = true } })
-        return outcome(status: r.status, signalled: signalled.lock.withLock { signalled.yes }, out: r.out)
     }
 
     /// By the exit code alone (a usage error has no line); the line gives only the message. A signal's number is not an
@@ -59,19 +53,50 @@ package enum DchPutImage {
         if signalled { return .interrupted }
         switch status {
         case 0: return .sent
-        case 4: return .refused(message(out))
+        case 4: return .refused(DchPut.message(out))
         case 6: return .unsupported
         case 7: return .lost
         case 8: return .tooLarge
-        default: return .failed(message(out))
+        default: return .failed(DchPut.message(out))
         }
+    }
+}
+
+/// What the two verbs that put something on another Mac share (#3309: DchPutFile too): the gate, the run, the message.
+enum DchPut {
+    enum End {
+        case needsDch, badHost, tooLarge
+        /// Cancelled before the start: nothing ran.
+        case stopped
+        case ended(status: Int32, signalled: Bool, out: Data)
+    }
+
+    /// `args` with `stdin` as the child's whole input; at most `max` bytes, else nothing runs.
+    static func run(_ args: [String], host: String, stdin: Data, max: Int, minimum: [Int], dch: String, version: [Int]?,
+                    child: XrayChild, env: [String: String]) -> End {
+        guard DchCommand.gate(version.map { .init(path: dch, version: $0) }, masters: [], minimum: minimum).isOK else {
+            return .needsDch
+        }
+        guard !host.isEmpty, !host.hasPrefix("-") else { return .badHost }   // never an option
+        guard stdin.count <= max else { return .tooLarge }
+        guard !child.isCancelled else { return .stopped }
+        final class Signalled: @unchecked Sendable { let lock = NSLock(); var yes = false }
+        let signalled = Signalled()
+        let r = DchCommand.runCapturingBoth(args: args, env: env, path: dch, onPid: { child.started($0) },
+                                            onExit: { child.reaped() },
+                                            outputLimit: (DchPutImage.answerMax, { _ = Darwin.kill($0, SIGTERM) }),
+                                            stdin: stdin, stdinLimit: max,
+                                            onSignal: { signalled.lock.withLock { signalled.yes = true } })
+        return .ended(status: r.status, signalled: signalled.lock.withLock { signalled.yes }, out: r.out)
     }
 
     /// `message` of the first line's object, cleaned as every outside text; "" for none or garbage.
-    static func message(_ out: Data) -> String {
+    static func message(_ out: Data) -> String { OutsideText.shown(word("message", out)) }
+
+    /// The text at `key` of the first line's object as it came; "" for none or garbage.
+    static func word(_ key: String, _ out: Data) -> String {
         guard let line = out.split(separator: 0x0a).first,
-              let o = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any],
-              let m = o["message"] as? String else { return "" }
-        return OutsideText.shown(m)
+              let o = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any] else { return "" }
+        return o[key] as? String ?? ""
     }
 }

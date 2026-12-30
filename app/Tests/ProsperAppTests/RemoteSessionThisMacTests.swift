@@ -54,18 +54,23 @@ final class RemoteSessionThisMacTests: XCTestCase {
 
     // MARK: R2, a drop and a paste
 
-    func testAFileInAnyFormIsRefusedAndNothingIsTyped() {
+    /// #3309: they are sent (RemoteFilesTests); no form of one reaches libghostty, which would type a path of this Mac.
+    func testAFileInAnyFormIsSentAndNoPathOfThisMacIsTyped() {
         for (what, fill) in Self.files {
             rows { r in
                 fill(r.pb)
-                XCTAssertFalse(r.host.performDragOperation(AgentWindowD1Tests.PaneDropRoutingDrag(r.pb, at: .zero)), what)
+                let link = what == "an address that is a file's", promised = what == "a promised file" || link   // neither is sent
+                XCTAssertEqual(r.host.performDragOperation(AgentWindowD1Tests.PaneDropRoutingDrag(r.pb, at: .zero)), !promised, what)
                 XCTAssertEqual(r.pasted, 0, "\(what): never handed to libghostty")
                 XCTAssertEqual(r.jobs.count, 0, what)
-                XCTAssertEqual(r.rig.c.notice, "Files cannot be dropped into a session on studio yet. Nothing was typed.", what)
-                XCTAssertEqual(r.spoken.count, 1, what)
+                XCTAssertEqual(r.files.count, promised ? 0 : 1, what)
+                XCTAssertEqual(r.files.last?.job.files.last?.path, promised ? nil : what == "a folder" ? "/Users/example/api"
+                    : what == "two images" ? "/Users/example/b.png" : "/Users/example/notes.txt", what)
+                XCTAssertEqual(r.rig.c.imageLine, link ? RemoteFiles.link : promised ? RemoteFiles.promise : nil, what)
                 r.host.paste(nil)
-                XCTAssertEqual(r.rig.c.notice, "Files cannot be pasted into a session on studio yet. Nothing was typed.", what)
+                XCTAssertEqual(r.files.count, promised ? 0 : 1, "\(what): one at a time")
                 XCTAssertEqual(r.jobs.count, 0, what)
+                XCTAssertEqual(r.typed, [], what)
                 XCTAssertEqual(r.bytes(), [], what)
             }
         }
@@ -73,12 +78,12 @@ final class RemoteSessionThisMacTests: XCTestCase {
 
     func testTheLineStaysLongEnoughToRead() {
         rows { r in
-            Self.files.first?.1(r.pb)
+            Self.files.last?.1(r.pb)
             r.host.paste(nil)
             r.rig.clock.advance(AgentTerminalController.noticeFor + 1)
-            XCTAssertTrue(r.rig.c.notice != nil)
+            XCTAssertTrue(r.rig.c.imageLine != nil)
             r.rig.clock.advance(RemoteImageSender.wordsFor)
-            XCTAssertTrue(r.rig.c.notice == nil)
+            XCTAssertTrue(r.rig.c.imageLine == nil)
         }
     }
 

@@ -58,14 +58,14 @@ package final class AgentGhosttyScreen: AgentTerminalScreen {
     func searchSelected(_ n: Int?)
     /// #3173: an image pasted or dropped into a session of another Mac (`remoteHost`).
     func sendImage(_ image: RemoteImage.Source)
-    /// #3280: any other file dropped or pasted there: nothing is typed, the owner says why.
-    func refuseFiles(dropped: Bool)
-    /// Escape: true when an image was on its way there and is stopped.
+    /// #3309: any other file, or several, dropped or pasted there.
+    func sendFiles(_ files: RemoteFiles.Source)
+    /// Escape: true when an image or files were on its way there and is stopped.
     func stopImage() -> Bool
 }
 extension AgentTerminalHostOwner {
     package func sendImage(_ image: RemoteImage.Source) {}
-    package func refuseFiles(dropped: Bool) {}
+    package func sendFiles(_ files: RemoteFiles.Source) {}
     package func stopImage() -> Bool { false }
 }
 
@@ -538,7 +538,8 @@ package final class AgentTerminalHostView: AppTerminalView, TerminalSurfaceLifec
     /// Takes the host's rows of `type` as drops besides libghostty's own types.
     package func acceptRows(_ type: NSPasteboard.PasteboardType) {
         rowType = type
-        registerForDraggedTypes(registeredDraggedTypes + [type])   // #1492: libghostty's own types and a row's
+        // #1492: libghostty's own types and a row's; #3309: and a promised file, which gets a line in a session of another Mac.
+        registerForDraggedTypes(registeredDraggedTypes + [type] + RemoteFiles.promised.map { .init($0) })
     }
 
     /// A row's drag over a terminal in a pane: the model, the pane and the point in the terminal's top-left space. Nil
@@ -557,14 +558,19 @@ package final class AgentTerminalHostView: AppTerminalView, TerminalSurfaceLifec
         return s.draggingPasteboard.data(forType: rowType).map { String(decoding: $0, as: UTF8.self) } ?? ""
     }
 
+    /// #3309: a file over a session of another Mac, a promised one too.
+    private func farFiles(_ s: any NSDraggingInfo) -> Bool {
+        hostOwner?.remoteHost != nil && RemoteFiles.isIn(s.draggingPasteboard)
+    }
+
     /// #2275: a zone whose drop changes nothing is refused ([]): no indicator, no drop cursor.
     package override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        guard case let (m, pane, p)? = rowDrop(sender) else { return super.draggingEntered(sender) }
+        guard case let (m, pane, p)? = rowDrop(sender) else { return farFiles(sender) ? .copy : super.draggingEntered(sender) }
         return m.dropOver(pane, at: p, in: bounds.size, token: rowToken(sender)) ? .copy : []
     }
 
     package override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        guard case let (m, pane, p)? = rowDrop(sender) else { return super.draggingUpdated(sender) }
+        guard case let (m, pane, p)? = rowDrop(sender) else { return farFiles(sender) ? .copy : super.draggingUpdated(sender) }
         return m.dropOver(pane, at: p, in: bounds.size, token: rowToken(sender)) ? .copy : []
     }
 
@@ -582,13 +588,23 @@ package final class AgentTerminalHostView: AppTerminalView, TerminalSurfaceLifec
             hostOwner?.sendImage(image)
             return true
         }
-        // #3280: before libghostty, which types the path of any other file.
-        if hostOwner?.remoteHost != nil, RemoteFiles.isIn(sender.draggingPasteboard) {
-            hostOwner?.refuseFiles(dropped: true)
-            return false
+        // #3309: before libghostty, which types the path of any other file. A promised one and a link slide back.
+        if hostOwner?.remoteHost != nil, let files = RemoteFiles.source(sender.draggingPasteboard) {
+            hostOwner?.sendFiles(files)
+            return files != .promised && files != .link
         }
+        // Nor may libghostty save several pictures here and type where: links and texts only.
+        acceptsFileDrops = hostOwner?.remoteHost == nil
+        defer { acceptsFileDrops = true }
         pastedDrop?(sender)
         return super.performDragOperation(sender)
+    }
+
+    /// #3309: the paths of sent files, as a local drop types them (libghostty's own call for it): one paste, bracketed when
+    /// the program asked. False: the surface does not draw `screen` (none yet, or a switch before the new one attached).
+    package func pastePaths(_ text: String, on screen: (any AgentTerminalScreen)?) -> Bool {
+        guard let installed, screen === installed, surfaceScreen === installed, let surface else { return false }
+        return surface.pasteWithProtection(text: text)
     }
 
     // MARK: Pasteboard (⌘C/⌘V/⌘A arrive through the Edit menu)
@@ -602,7 +618,7 @@ package final class AgentTerminalHostView: AppTerminalView, TerminalSurfaceLifec
 
     /// Text goes in sanitized (bracketed when the program asked); an image with no text sends ^V,
     /// so a local Claude Code reads the Mac clipboard itself, as it does under Ghostty. #3173: in a session of another Mac
-    /// an image (a copied file too) goes onto that Mac's clipboard first; the owner sends the ^V.
+    /// an image (a copied file too) goes onto that Mac's clipboard first; the owner sends the ^V. #3309: other files go there too.
     /// QA #681 INFO-6 (decided: left as is): no multi-line paste confirm. Ghostty asks before a paste with a
     /// new line into a program without bracketed paste; Prosper's terminal hosts Claude Code and login
     /// shells, which set 2004, so `surface.paste(text:)` sends without libghostty's paste protection.
@@ -610,8 +626,8 @@ package final class AgentTerminalHostView: AppTerminalView, TerminalSurfaceLifec
         let pb = pasteboard()
         if hostOwner?.remoteHost != nil, let image = RemoteImage.source(pb) {
             hostOwner?.sendImage(image)
-        } else if hostOwner?.remoteHost != nil, RemoteFiles.isIn(pb) {   // #3280
-            hostOwner?.refuseFiles(dropped: false)
+        } else if hostOwner?.remoteHost != nil, let files = RemoteFiles.source(pb) {   // #3309
+            hostOwner?.sendFiles(files)
         } else if let text = pb.string(forType: .string) {
             let clean = Self.pasteText(text)
             if !clean.isEmpty { surface?.paste(text: clean) }

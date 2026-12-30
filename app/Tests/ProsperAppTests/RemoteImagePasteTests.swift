@@ -19,12 +19,17 @@ final class RemoteImagePasteTests: XCTestCase {
         let host = AgentTerminalHostView.make(frame: NSRect(x: 0, y: 0, width: 720, height: 420))
         let pb = NSPasteboard(name: NSPasteboard.Name("eu.illegible.prosper.xctest.image.\(UUID().uuidString)"))
         var jobs: [(job: RemoteImageSender.Job, done: @Sendable (DchPutImage.Outcome) -> Void)] = []
+        /// #3309: the files handed to the sender, and what was typed as a paste.
+        var files: [(job: RemoteFiles.Job, at: @Sendable (Int) -> Void, done: @Sendable (RemoteFiles.End) -> Void)] = []
+        var typed: [String] = [], types = true
         var spoken: [String] = [], keys: [UInt16] = [], pasted = 0
 
         @MainActor init(_ key: AgentSessionKey = RemoteImagePasteTests.remote) {
             _ = NSApplication.shared
             rig = T.Rig()
             rig.c.images.send = { [unowned self] in jobs.append(($0, $1)) }
+            rig.c.images.sendFiles = { [unowned self] in files.append(($0, $1, $2)) }
+            rig.c.images.paste = { [unowned self] in if types { typed.append($0) }; return types }
             rig.c.announce = { [unowned self] in spoken.append($0) }
             host.owner = rig.c
             rig.c.view = host
@@ -360,7 +365,7 @@ final class RemoteImagePasteTests: XCTestCase {
         XCTAssertEqual(d.pasted, 0)
         d = drop(Self.remote) { $0.writeObjects([file as NSURL, URL(fileURLWithPath: "/Users/example/b.png") as NSURL]) }
         XCTAssertEqual(d.sent, [])
-        XCTAssertEqual(d.pasted, 0, "#3280: no path of this Mac either")
+        XCTAssertEqual(d.pasted, 0, "#3309: they go as files, no path of this Mac is pasted")
         d = drop(Self.remote) { $0.setString("hello", forType: .string) }
         XCTAssertEqual(d.sent, [])
         XCTAssertEqual(d.pasted, 1)
@@ -369,10 +374,11 @@ final class RemoteImagePasteTests: XCTestCase {
         XCTAssertEqual(d.pasted, 1)
     }
 
-    /// Nothing of the image in a log: the two files of the way write none.
-    func testTheTwoFilesLogNothing() throws {
+    /// Nothing of the image or the files (#3309) in a log: the sources of the way write none.
+    func testTheSourcesOfTheWayLogNothing() throws {
         let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        for f in ["Sources/ProsperDCH/DchPutImage.swift", "Sources/ProsperTerminal/RemoteImage.swift"] {
+        for f in ["Sources/ProsperDCH/DchPutImage.swift", "Sources/ProsperTerminal/RemoteImage.swift",
+                  "Sources/ProsperDCH/DchPutFile.swift", "Sources/ProsperTerminal/RemoteFiles.swift"] {
             let text = try String(contentsOf: app.appendingPathComponent(f), encoding: .utf8)
             for word in ["logger", "Logger", "print(", "NSLog", "os_log", "fatalError", "precondition"] {
                 XCTAssertFalse(text.contains(word), "\(f): \(word)")
