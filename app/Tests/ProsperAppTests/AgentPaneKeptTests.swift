@@ -98,8 +98,9 @@ extension AgentWindowD1Tests {
             XCTAssertEqual(bandCount(wide, "More"), 4, "tiled: each pane's More and the band's")
             keptResize(win, host, Self.keptNarrow)
             XCTAssertEqual(keptHosts(m, host).count, 3, "too small: the hidden panes are still mounted")
-            let small = tree { t in self.bandCount(t, "web") == 0 && self.bandCount(t, "db") == 0 && self.bandCount(t, "api") == 1 }
-            XCTAssertEqual(bandCount(small, "api"), 1, "too small: the focused pane's header is read")
+            let words = "api, 2 panes hidden, window too small"   // #3351: the title carries the words
+            let small = tree { t in self.bandCount(t, "web") == 0 && self.bandCount(t, "db") == 0 && self.bandCount(t, words) == 1 }
+            XCTAssertEqual(bandCount(small, words), 1, "too small: the focused pane's header is read")
             XCTAssertEqual(bandCount(small, "web"), 0, "too small: a hidden pane is no element")
             XCTAssertEqual(bandCount(small, "db"), 0, "too small: a hidden pane is no element")
             XCTAssertEqual(bandCount(small, "More"), 2, "too small: the focused pane's More and the band's")
