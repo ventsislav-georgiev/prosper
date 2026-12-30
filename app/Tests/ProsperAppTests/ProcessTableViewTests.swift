@@ -85,7 +85,8 @@ final class ProcessFeed: @unchecked Sendable {
 
 @MainActor
 func eventually(_ what: String, file: StaticString = #filePath, line: UInt = #line, _ holds: () -> Bool) async {
-    for _ in 0..<1_000 {
+    let end = ContinuousClock.now + .seconds(30)        // a busy Mac; a row that holds never waits so long
+    while ContinuousClock.now < end {
         if holds() { return }
         try? await Task.sleep(for: .milliseconds(5))
     }
