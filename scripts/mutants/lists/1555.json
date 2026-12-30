@@ -63,7 +63,8 @@
    "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSessions.swift",
    "old": "guard gen == followGen, wanted() else { return }\n        let first = followFirst",
    "new": "guard wanted() else { return }\n        let first = followFirst",
-   "expect": "killed"
+   "expect": "killed",
+   "filter": "AgentRemoteSessionsTests/testTheChildRunsUntilTheLastWhoWantsItLeaves"
   },
   {
    "name": "late-restart-runs",
