@@ -8,10 +8,10 @@ import XCTest
 /// addresses and dialling are fakes, so nothing is looked up and no address a name "has" is ever contacted.
 @MainActor
 final class WebProxyTests: XCTestCase {
-    private let queue = DispatchQueue(label: "web-proxy-tests")
+    let queue = DispatchQueue(label: "web-proxy-tests")
 
     /// One end of a connection. Every read ends by itself: after `patience` the connection is cancelled.
-    private final class Wire: @unchecked Sendable {
+    final class Wire: @unchecked Sendable {
         let c: NWConnection
         private let queue: DispatchQueue
         private var buffer = Data()
@@ -51,7 +51,7 @@ final class WebProxyTests: XCTestCase {
         }
     }
 
-    private final class Server: @unchecked Sendable {
+    final class Server: @unchecked Sendable {
         let listener: NWListener, arrivals: AsyncStream<Wire>
         private let into: AsyncStream<Wire>.Continuation
         init(_ queue: DispatchQueue) async throws {
@@ -80,7 +80,7 @@ final class WebProxyTests: XCTestCase {
     }
 
     /// What names mean, which addresses are ours, and where a dialled address really leads.
-    private final class World: @unchecked Sendable {
+    final class World: @unchecked Sendable {
         /// `turnsOurs`: refused, and from then on this address is one of ours.
         enum Road { case server, refused, silent, proxied(NWParameters), samePort(NWParameters), turnsOurs(String) }
         private let lock = NSLock()
@@ -129,9 +129,9 @@ final class WebProxyTests: XCTestCase {
         }
     }
 
-    private struct Rig { let proxy: WebProxy, at: WebProxy.Endpoint, world: World, server: Server }
+    struct Rig { let proxy: WebProxy, at: WebProxy.Endpoint, world: World, server: Server }
 
-    private func rig(_ change: (inout WebProxy.Limits) -> Void = { _ in }, onDeath: @escaping @Sendable () -> Void = {}) async throws -> Rig {
+    func rig(_ change: (inout WebProxy.Limits) -> Void = { _ in }, onDeath: @escaping @Sendable () -> Void = {}) async throws -> Rig {
         let server = try await Server(queue), world = World(server.port)
         world.name("page.test", ["198.51.100.1"])
         var limits = WebProxy.Limits()
@@ -142,14 +142,14 @@ final class WebProxyTests: XCTestCase {
         return Rig(proxy: proxy, at: at, world: world, server: server)
     }
 
-    private func client(_ at: WebProxy.Endpoint, host: NWEndpoint.Host = "127.0.0.1") -> Wire {
+    func client(_ at: WebProxy.Endpoint, host: NWEndpoint.Host = "127.0.0.1") -> Wire {
         Wire(NWConnection(host: host, port: NWEndpoint.Port(rawValue: at.port) ?? .any, using: .toTestServer), queue)
     }
-    private func head(_ target: String, _ at: WebProxy.Endpoint, extra: String = "") -> String {
+    func head(_ target: String, _ at: WebProxy.Endpoint, extra: String = "") -> String {
         let secret = Data("\(at.username):\(at.password)".utf8).base64EncodedString()
         return "CONNECT \(target) HTTP/1.1\r\nHost: \(target)\r\nProxy-Authorization: Basic \(secret)\r\n\(extra)\r\n"
     }
-    private func ask(_ target: String, _ r: Rig) async -> Int {
+    func ask(_ target: String, _ r: Rig) async -> Int {
         let c = client(r.at)
         c.send(head(target, r.at))
         let s = await c.status()
@@ -157,14 +157,14 @@ final class WebProxyTests: XCTestCase {
         return s
     }
     /// A tunnel to page.test: the page's end and the site's end.
-    private func tunnel(_ r: Rig) async throws -> (Wire, Wire) {
+    func tunnel(_ r: Rig) async throws -> (Wire, Wire) {
         let c = client(r.at)
         c.send(head("page.test:443", r.at))
         let status = await c.status()
         XCTAssertEqual(status, 200)
         return (c, try await r.server.next())
     }
-    private func until(_ what: @autoclosure () -> String, _ ok: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
+    func until(_ what: @autoclosure () -> String, _ ok: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
         for _ in 0..<500 where !ok() { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertTrue(ok(), what(), file: file, line: line)
     }
@@ -186,11 +186,11 @@ final class WebProxyTests: XCTestCase {
     }
     /// The proxy's two sockets of each tunnel: the accepted one and the dialled one.
     private func proxySockets(_ r: Rig) -> Int { sockets { $0 == r.at.port || $1 == r.server.port }.count }
-    private func gone(_ r: Rig, file: StaticString = #filePath, line: UInt = #line) async throws {
+    func gone(_ r: Rig, file: StaticString = #filePath, line: UInt = #line) async throws {
         try await until("\(r.proxy.openConnections) are still open", { r.proxy.openConnections == 0 }, file: file, line: line)
         try await until("\(proxySockets(r)) sockets are left", { proxySockets(r) == 0 }, file: file, line: line)
     }
-    private func pause(_ seconds: Double) async throws { try await Task.sleep(for: .seconds(seconds)) }
+    func pause(_ seconds: Double) async throws { try await Task.sleep(for: .seconds(seconds)) }
 
     // MARK: which address
 

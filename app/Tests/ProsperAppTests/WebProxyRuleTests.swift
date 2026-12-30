@@ -162,6 +162,27 @@ final class WebProxyRuleTests: XCTestCase {
         }
     }
 
+    func testAListTakesItsNamesLetterForLetterOnPort443() {
+        func parse(_ target: String, _ names: Set<String>?, _ header: String = "Proxy-Authorization: Basic good") -> Result<WebProxyRequest, WebProxyRequest.Refusal> {
+            WebProxyRequest.parse(Data("CONNECT \(target) HTTP/1.1\r\n\(header)".utf8), authorization: "Basic good", names: names)
+        }
+        let names: Set<String> = ["a.test", "b.a.test", "Upper.test", "c.test.", "*.d.test", "printer.local"]
+        for t in ["a.test:443", "A.TEST:443", "b.a.test:443"] {
+            XCTAssertEqual(parse(t, names), .success(.init(host: t.dropLast(4).lowercased(), port: 443)), t)
+        }
+        for t in ["a.test:80", "a.test:444", "a.test.:443", "c.test.:443", "c.test:443", "upper.test:443", "x.a.test:443", "a.test.x:443", "xa.test:443",
+                  "x.d.test:443", "*.d.test:443", "printer.local:443", "test:443"] {
+            XCTAssertEqual(parse(t, names), .failure(.forbidden), t)
+        }
+        XCTAssertEqual(parse("a.test:443", []), .failure(.forbidden))
+        XCTAssertEqual(parse("x.test:80", nil), .success(.init(host: "x.test", port: 80)))
+        // Without the password nothing tells whether a name is listed.
+        for t in ["a.test:443", "x.test:443"] {
+            XCTAssertEqual(parse(t, names, "Host: x"), .failure(.credential), t)
+            XCTAssertEqual(parse(t, names, "Proxy-Authorization: Basic bad"), .failure(.forbidden), t)
+        }
+    }
+
     /// The real parts, as far as they go without a lookup of a name or a connection: a numeric host never leaves getaddrinfo.
     func testTheRealPartsWithoutTheNetwork() async throws {
         let found = await withCheckedContinuation { c in WebProxyParts.lookUp("198.51.100.7") { c.resume(returning: $0) } }

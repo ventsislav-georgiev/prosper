@@ -10,7 +10,7 @@ struct WebProxyRequest: Equatable {
 
     /// The credential comes first: without it a caller learns nothing about the rest of its request. 407 only when none was
     /// sent, which WebKit always does first; a wrong one gets 403, because a second 407 makes macOS ask the person (#2832).
-    static func parse(_ head: Data, authorization: String) -> Result<WebProxyRequest, Refusal> {
+    static func parse(_ head: Data, authorization: String, names: Set<String>? = nil) -> Result<WebProxyRequest, Refusal> {
         let lines = String(decoding: head, as: UTF8.self).components(separatedBy: "\r\n")
         let given = lines.dropFirst().compactMap { line -> String? in
             guard let colon = line.firstIndex(of: ":"), line[..<colon].lowercased() == "proxy-authorization" else { return nil }
@@ -23,7 +23,13 @@ struct WebProxyRequest: Equatable {
               let port = UInt16(parts[1][parts[1].index(after: colon)...]), port != 0
         else { return .failure(.malformed) }
         let host = parts[1][..<colon].lowercased()
-        return isName(host) ? .success(WebProxyRequest(host: host, port: port)) : .failure(.forbidden)
+        return isName(host) && isListed(host, port, in: names) ? .success(WebProxyRequest(host: host, port: port)) : .failure(.forbidden)
+    }
+
+    /// #2922: with a list only its names, letter for letter, and only port 443. nil: any name, any port.
+    static func isListed(_ host: String, _ port: UInt16, in names: Set<String>?) -> Bool {
+        guard let names else { return true }
+        return port == 443 && names.contains(host)
     }
 
     /// A public-looking DNS name. A last label that is a number (decimal, octal or 0x) makes the whole host an IPv4

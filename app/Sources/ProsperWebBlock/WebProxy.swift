@@ -66,8 +66,11 @@ package final class WebProxy: Sendable {
 
     /// A port for one block. `onEnd` runs once, on the main queue, when the port ends without `close()` or `stop()`; the proxy
     /// goes on then, and so do the connections that came through it.
-    package func openPort(onEnd: @escaping @Sendable (WebProxyPort) -> Void) async throws -> WebProxyPort {
-        try await withCheckedThrowingContinuation { c in core.queue.async { self.core.openPort(onEnd, c) } }
+    /// #2922: with `names` only those hosts are looked up and dialled, on port 443; every other request gets the 403 of a private
+    /// address. The names are in lower case and without a dot at the end; any other spelling matches nothing. nil: every host.
+    package func openPort(names: Set<String>? = nil, onEnd: @escaping @Sendable (WebProxyPort) -> Void) async throws -> WebProxyPort {
+        let list = WebProxyNames(names)
+        return try await withCheckedThrowingContinuation { c in core.queue.async { self.core.openPort(list, onEnd, c) } }
     }
 
     /// Done when it returns: nothing is dialled after it. Not to be called from inside one of the `WebProxyParts`.
@@ -77,18 +80,31 @@ package final class WebProxy: Sendable {
     package var openConnections: Int { core.queue.sync { core.peers.count } }
     /// Those that have one of the `Limits.connections`.
     package var places: Int { core.queue.sync { core.placed.count } }
+    /// Those in line for one.
+    var inLine: Int { core.queue.sync { core.waiting.count } }
 
     deinit { core.queue.async { [core] in core.end() } }
+}
+
+/// #2922: the hosts one port takes, or nil for every host. Its connections hold it too, so the list also counts for one that
+/// arrives while the port closes. The names never go to a log, an error or a perf record.
+final class WebProxyNames: Sendable {
+    private let names: OSAllocatedUnfairLock<Set<String>?>
+    init(_ names: Set<String>?) { self.names = OSAllocatedUnfairLock(initialState: names) }
+    var now: Set<String>? { names.withLock { $0 } }
+    /// Never wider: a name that is not in the list now does not come in.
+    func narrow(to new: Set<String>) { names.withLock { $0 = $0?.intersection(new) ?? new } }
 }
 
 /// #2847: the listening port of one block. Its owner closes it.
 package final class WebProxyPort: Sendable {
     package let at: WebProxy.Endpoint
     private let core: WebProxyCore, listener: Int
+    let names: WebProxyNames
     private let state = OSAllocatedUnfairLock(initialState: (isOver: false, refused: 0))
 
-    init(at: WebProxy.Endpoint, core: WebProxyCore, listener: Int) {
-        (self.at, self.core, self.listener) = (at, core, listener)
+    init(at: WebProxy.Endpoint, core: WebProxyCore, listener: Int, names: WebProxyNames) {
+        (self.at, self.core, self.listener, self.names) = (at, core, listener, names)
     }
 
     /// Nothing listens there any more, or soon: another program may get it.
@@ -99,6 +115,16 @@ package final class WebProxyPort: Sendable {
     /// Connections that came through it go on until WebKit or their limits end them: to cut one in the middle of its question
     /// for the password could make macOS ask the person.
     package func close() { core.queue.async { [self] in core.closePort(listener) } }
+
+    /// #2922, a landing after a sign-in: from now on only those of its names that are in `names` too, and every connection to another host is cut, a tunnel as well
+    /// as one that waits, looks up or dials. One that did not show the password yet is left alone, or macOS could ask the person
+    /// for it; it meets the new list when it does. When this returns nothing more passes, either way, to or from a host that is
+    /// not listed: only then remove cookies and storage. Also works after `close()`; an empty list cuts everything.
+    /// Returns how many it cut.
+    @discardableResult
+    package func narrow(to names: Set<String>) async -> Int {
+        await withCheckedContinuation { c in core.queue.async { [self] in c.resume(returning: core.narrow(self.names, to: names)) } }
+    }
 
     func ends() { state.withLock { $0.isOver = true } }
     func refuses() { state.withLock { $0.refused += 1 } }
@@ -149,13 +175,14 @@ final class WebProxyCore: @unchecked Sendable {
     /// 407 and its password has no exception: with one, a stranger that keeps dialling kept most asks out (measured, #2873).
     /// `waiting`: in line for a place.
     private(set) var placed: Set<ObjectIdentifier> = []
-    private var spare: [WebProxyPeer] = [], waiting: [WebProxyPeer] = []
+    private var spare: [WebProxyPeer] = []
+    private(set) var waiting: [WebProxyPeer] = []
     private let onDeath: @Sendable () -> Void
     private var listener: NWListener?, starting: CheckedContinuation<WebProxy.Endpoint, any Error>?
     private var used = false, ended = false, looking = false
     /// The ports of the blocks. `port` is nil until it listens; until then `starting` waits.
     private struct Door {
-        let listener: NWListener, onEnd: @Sendable (WebProxyPort) -> Void
+        let listener: NWListener, names: WebProxyNames, onEnd: @Sendable (WebProxyPort) -> Void
         var starting: CheckedContinuation<WebProxyPort, any Error>?, port: WebProxyPort?
     }
     /// By a number, never by the listener's address: a new listener can get the address of one that is gone, and the late news
@@ -176,13 +203,14 @@ final class WebProxyCore: @unchecked Sendable {
         used = true
         guard let l = try? parts.listen() else { end(); return c.resume(throwing: WebProxy.Failure.noListener) }
         listener = l; starting = c
-        listen(l, 0) { $0.listenerChanged($1) }
+        listen(l, 0, WebProxyNames(nil)) { $0.listenerChanged($1) }
     }
 
-    private func listen(_ l: NWListener, _ id: Int, _ changed: @escaping @Sendable (WebProxyCore, NWListener.State) -> Void) {
+    private func listen(_ l: NWListener, _ id: Int, _ names: WebProxyNames,
+                        _ changed: @escaping @Sendable (WebProxyCore, NWListener.State) -> Void) {
         l.newConnectionHandler = { [weak self] c in
             guard let self else { return c.cancel() }
-            queue.async { self.accept(c, self.doors[id]?.port) }
+            queue.async { self.accept(c, self.doors[id]?.port, names) }
         }
         l.stateUpdateHandler = { [weak self] state in
             guard let self else { return }
@@ -191,13 +219,14 @@ final class WebProxyCore: @unchecked Sendable {
         l.start(queue: arrivals)   // `queue` can be behind
     }
 
-    func openPort(_ onEnd: @escaping @Sendable (WebProxyPort) -> Void, _ c: CheckedContinuation<WebProxyPort, any Error>) {
+    func openPort(_ names: WebProxyNames, _ onEnd: @escaping @Sendable (WebProxyPort) -> Void,
+                  _ c: CheckedContinuation<WebProxyPort, any Error>) {
         guard !ended else { return c.resume(throwing: WebProxy.Failure.stopped) }
         guard let l = try? parts.listen() else { return c.resume(throwing: WebProxy.Failure.noListener) }
         lastDoor += 1
         let id = lastDoor
-        doors[id] = Door(listener: l, onEnd: onEnd, starting: c)
-        listen(l, id) { $0.portChanged(id, $1) }
+        doors[id] = Door(listener: l, names: names, onEnd: onEnd, starting: c)
+        listen(l, id, names) { $0.portChanged(id, $1) }
     }
 
     private func portChanged(_ id: Int, _ state: NWListener.State) {
@@ -205,7 +234,7 @@ final class WebProxyCore: @unchecked Sendable {
         switch state {
         case .ready:
             guard let c = door.starting, let number = door.listener.port?.rawValue else { return }
-            let port = WebProxyPort(at: .init(port: number, username: username, password: password), core: self, listener: id)
+            let port = WebProxyPort(at: .init(port: number, username: username, password: password), core: self, listener: id, names: door.names)
             doors[id]?.port = port
             doors[id]?.starting = nil
             c.resume(returning: port)
@@ -221,6 +250,16 @@ final class WebProxyCore: @unchecked Sendable {
         door.port?.ends()
         door.listener.cancel()
         door.starting?.resume(throwing: why)
+    }
+
+    /// #2922: in one turn. Those in line go first: the place of a tunnel that is cut goes to the first in line, which would be
+    /// looked up at once.
+    func narrow(_ list: WebProxyNames, to names: Set<String>) -> Int {
+        list.narrow(to: names)
+        let gone = peers.values.filter(\.isUnlisted), line = Set(waiting.map(ObjectIdentifier.init))
+        for p in gone where line.contains(ObjectIdentifier(p)) { p.close() }
+        for p in gone { p.close() }
+        return gone.count
     }
 
     private func listenerChanged(_ state: NWListener.State) {
@@ -246,13 +285,13 @@ final class WebProxyCore: @unchecked Sendable {
         for p in Array(peers.values) { p.close() }
     }
 
-    private func accept(_ c: NWConnection, _ door: WebProxyPort?) {
+    private func accept(_ c: NWConnection, _ door: WebProxyPort?, _ names: WebProxyNames) {
         if peers.count >= limits.all { spare.first?.close() }
         guard !ended, peers.count < limits.all else {
             door?.refuses()
             return c.cancel()
         }
-        let peer = WebProxyPeer(core: self, client: c, door: door)
+        let peer = WebProxyPeer(core: self, client: c, door: door, names: names)
         peers[ObjectIdentifier(peer)] = peer
         spare.append(peer)
         c.start(queue: queue)
@@ -323,6 +362,7 @@ final class WebProxyPeer: @unchecked Sendable {
     private let client: NWConnection
     /// The block's port it came through.
     private let door: WebProxyPort?
+    let names: WebProxyNames
     private var server: NWConnection?
     private var head = Data(), left: ArraySlice<WebProxyAddress> = [], port: UInt16 = 0
     private var closed = false, dialled = false, finished = 0
@@ -342,7 +382,12 @@ final class WebProxyPeer: @unchecked Sendable {
     /// Goes up with every wait, so an answer to an earlier one (a late lookup, a second state) finds itself out of date.
     private var step = 0
 
-    init(core: WebProxyCore, client: NWConnection, door: WebProxyPort?) { self.core = core; self.client = client; self.door = door }
+    init(core: WebProxyCore, client: NWConnection, door: WebProxyPort?, names: WebProxyNames) {
+        self.core = core; self.client = client; self.door = door; self.names = names
+    }
+
+    /// #2922: past its password, and its host is not in the list of its port, or no longer.
+    var isUnlisted: Bool { !host.isEmpty && !WebProxyRequest.isListed(host, port, in: names.now) }
 
     func close() {
         guard !closed else { return }
@@ -383,11 +428,11 @@ final class WebProxyPeer: @unchecked Sendable {
         let end = self.head.range(of: Data("\r\n\r\n".utf8))
         if (end?.upperBound ?? self.head.count) > self.core.limits.headBytes { return self.refuse(400) }
         guard let end else { return over ? close() : readHead() }
-        let request = WebProxyRequest.parse(self.head[..<end.lowerBound], authorization: self.core.authorization)
+        let request = WebProxyRequest.parse(self.head[..<end.lowerBound], authorization: self.core.authorization, names: self.names.now)
         self.head = Data(self.head[end.upperBound...])   // what came right behind it belongs to the tunnel
         switch request {
         case .success(let r):
-            (self.request, self.host) = (r, r.host)
+            (self.request, self.host, self.port) = (r, r.host, r.port)
             core.admit(self)
         case .failure(.credential) where !asked: askForPassword()
         case .failure(let no): self.refuse(no == .credential ? 403 : no.rawValue)
@@ -423,7 +468,6 @@ final class WebProxyPeer: @unchecked Sendable {
     func lookUp() {
         guard let r = request else { return close() }
         request = nil
-        port = r.port
         let mine = wait(core.limits.lookup) { $0.refuse(504, .late) }
         core.parts.resolve(r.host) { [weak self, queue = core.queue] found in
             queue.async { [weak self] in
@@ -463,6 +507,7 @@ final class WebProxyPeer: @unchecked Sendable {
         s.requestEstablishmentReport(queue: core.queue) { [weak self] report in
             guard let self, self.step == mine else { return }
             guard let report, !report.usedProxy else { return self.dialNext() }
+            if self.isUnlisted { return self.refuse(403) }   // #2922: `narrow` cuts it already; asked again before a byte can pass
             self.step += 1
             // An end that breaks while nothing is read from it or written to it (the other one is slow) shows only here.
             // What it had sent may still be on its way, so this is one end over, not both.
