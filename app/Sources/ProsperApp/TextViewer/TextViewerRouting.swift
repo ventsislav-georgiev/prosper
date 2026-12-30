@@ -40,12 +40,28 @@ enum TextViewerRouting {
         return UTType(filenameExtension: url.pathExtension)?.conforms(to: md) ?? false
     }
 
-    /// The branch in application(_:open:): documents to the viewer, everything else to the link
+    /// #3325: true for a file a person handed to Prosper (`open -a Prosper init.lua`, Open With) that the viewer takes: every
+    /// file URL that is not HTML, whatever its type. Wider than isDocument on purpose: macOS has no type for .lua, .go or .conf,
+    /// and calls .json and .toml text but not plain text, so the narrow rule sent them to the browser, which cannot show them.
+    /// The person chose this file, and the viewer itself says why it cannot show one (a folder, binary, missing). isDocument
+    /// stays narrow for those who only guess: agents, links and file search.
+    /// HTML goes by the name's extension, by the file's type only where there is none. XHTML is asked by name: macOS declares
+    /// public.xhtml as XML, not as HTML.
+    nonisolated static func isHanded(_ url: URL, typeWithoutExtension: (URL) -> UTType? = {
+        (try? $0.resourceValues(forKeys: [.contentTypeKey]))?.contentType
+    }) -> Bool {
+        guard url.isFileURL else { return false }
+        let ext = url.pathExtension
+        guard let type = ext.isEmpty ? typeWithoutExtension(url) : UTType(filenameExtension: ext) else { return true }
+        return !type.conforms(to: .html) && UTType("public.xhtml").map { type.conforms(to: $0) } != true
+    }
+
+    /// The branch in application(_:open:): every file but HTML to the viewer, everything else to the link
     /// path exactly as before (as `absoluteString`).
     @MainActor
     static func route(_ urls: [URL], document: (URL) -> Void, link: (String) -> Void) {
         for url in urls {
-            if isDocument(url) { document(url) } else { link(url.absoluteString) }
+            if isHanded(url) { document(url) } else { link(url.absoluteString) }
         }
     }
 }

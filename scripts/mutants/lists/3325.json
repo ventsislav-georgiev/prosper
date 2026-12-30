@@ -1,0 +1,42 @@
+{
+ "entry": 3325,
+ "filter": "TextViewerRoutingTests",
+ "mutants": [
+  {
+   "name": "R1-html-to-the-viewer",
+   "file": "app/Sources/ProsperApp/TextViewer/TextViewerRouting.swift",
+   "old": "return !type.conforms(to: .html) && UTType(\"public.xhtml\")",
+   "new": "return UTType(\"public.xhtml\")",
+   "expect": "killed",
+   "filter": "TextViewerRoutingTests/testHTMLAndWebAddressesStayLinks",
+   "note": "page.html and PAGE.HTM reach the viewer"
+  },
+  {
+   "name": "R2-xhtml-to-the-viewer",
+   "file": "app/Sources/ProsperApp/TextViewer/TextViewerRouting.swift",
+   "old": "UTType(\"public.xhtml\").map { type.conforms(to: $0) } != true",
+   "new": "UTType(\"public.xhtml\").map { type.conforms(to: $0) } != nil",
+   "expect": "killed",
+   "filter": "TextViewerRoutingTests/testHTMLAndWebAddressesStayLinks",
+   "note": "macOS declares public.xhtml as XML, so the .html check alone lets page.xhtml through"
+  },
+  {
+   "name": "R3-no-macos-type-to-the-link",
+   "file": "app/Sources/ProsperApp/TextViewer/TextViewerRouting.swift",
+   "old": "if isHanded(url) { document(url) }",
+   "new": "if isDocument(url) { document(url) }",
+   "expect": "killed",
+   "filter": "TextViewerRoutingTests/testAnyFileButHTMLGoesToTheViewer",
+   "note": "the bug of #3325: init.lua goes to the browser"
+  },
+  {
+   "name": "R4-web-address-to-the-viewer",
+   "file": "app/Sources/ProsperApp/TextViewer/TextViewerRouting.swift",
+   "old": "guard url.isFileURL else { return false }\n        let ext = url.pathExtension\n",
+   "new": "let ext = url.pathExtension\n",
+   "expect": "killed",
+   "filter": "TextViewerRoutingTests/testHTMLAndWebAddressesStayLinks",
+   "note": "https://example.com/init.lua reaches the viewer"
+  }
+ ]
+}

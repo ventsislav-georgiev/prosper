@@ -49,6 +49,8 @@ tag from the now-released section and put it on the new top draft.
   that often hold secrets are refused there. It needs no --allow-create on that Mac. (#3292)
 - A question or permission of a Claude Code session on another Mac can be answered from its card in the Agent Island,
   and the row says why it waits. Always allow stays with the Mac that runs the session. (#3285)
+- Text Viewer: `open -a Prosper <file>` opens code and settings files such as .lua, .json and .toml in it; before,
+  they went to your browser. (#3325)
 
 ## v2.215.0
 

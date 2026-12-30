@@ -785,7 +785,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Opened documents (odoc): macOS hands public.html to the default browser, so a
     /// .html file opened from Finder, `open`, or another app lands here as a file://
     /// URL. Also every GURL/odoc that cold-launches Prosper, before the GURL handler
-    /// above is installed. #1106: a Markdown or plain-text file (Open With, `open`) goes to the
+    /// above is installed. #1106, #3325: every file but HTML (Open With, `open`) goes to the
     /// text viewer instead; .html, https and prosper:// take the link path exactly as before.
     func application(_ application: NSApplication, open urls: [URL]) {
         TextViewerRouting.route(urls, document: { TextViewerIntake.shared.receive($0) },

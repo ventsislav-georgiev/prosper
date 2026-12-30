@@ -1,4 +1,5 @@
 import XCTest
+import UniformTypeIdentifiers
 @testable import ProsperApp
 
 /// #1106 (design #1105 D3): application(_:open:)'s branch. Text documents go to the viewer, every
@@ -16,12 +17,58 @@ final class TextViewerRoutingTests: XCTestCase {
         let docs = ["notes.md", "README.MD", "guide.markdown", "a.mdown", "b.mkd", "todo.txt", "plain.text"]
             .map { URL(fileURLWithPath: "/Users/example/\($0)") }
         let links = [URL(fileURLWithPath: "/Users/example/page.html"), URL(fileURLWithPath: "/Users/example/old.htm"),
-                     try XCTUnwrap(URL(string: "https://example.com/x.md")), try XCTUnwrap(URL(string: "prosper://sleep")),
-                     URL(fileURLWithPath: "/Users/example/photo.png")]
+                     try XCTUnwrap(URL(string: "https://example.com/x.md")), try XCTUnwrap(URL(string: "prosper://sleep"))]
         let r = route(docs + links)
         XCTAssertEqual(r.documents, docs)
         XCTAssertEqual(r.links, ["file:///Users/example/page.html", "file:///Users/example/old.htm",
-                                 "https://example.com/x.md", "prosper://sleep", "file:///Users/example/photo.png"])
+                                 "https://example.com/x.md", "prosper://sleep"])
+    }
+
+    /// #3325: code and settings files, and a name with no extension, reach the viewer once each, whatever type macOS gives them.
+    func testAnyFileButHTMLGoesToTheViewer() {
+        let docs = ["init.lua", "main.go", "package.json", "Cargo.toml", "ci.yaml", "app.conf", "Makefile", "photo.png"]
+            .map { URL(fileURLWithPath: "/Users/example/\($0)") }
+        for doc in docs {
+            let r = route([doc])
+            XCTAssertEqual(r.documents, [doc])
+            XCTAssertEqual(r.links, [], doc.lastPathComponent)
+        }
+    }
+
+    /// #3325: HTML files and every URL that is no file keep the link path, with the same string.
+    func testHTMLAndWebAddressesStayLinks() throws {
+        let links = ["file:///Users/example/page.html", "file:///Users/example/PAGE.HTM", "file:///Users/example/page.xhtml",
+                     "https://example.com/init.lua", "https://example.com/", "mailto:someone@example.com"]
+        for link in links {
+            let r = route([try XCTUnwrap(URL(string: link))])
+            XCTAssertEqual(r.links, [link])
+            XCTAssertEqual(r.documents, [], link)
+        }
+    }
+
+    /// #3325: with no extension the type of the file decides; with one it is never asked.
+    func testATypeIsAskedOnlyWithoutAnExtension() {
+        let bare = URL(fileURLWithPath: "/Users/example/page")
+        XCTAssertFalse(TextViewerRouting.isHanded(bare, typeWithoutExtension: { _ in .html }))
+        XCTAssertTrue(TextViewerRouting.isHanded(bare, typeWithoutExtension: { _ in .data }))
+        XCTAssertTrue(TextViewerRouting.isHanded(bare, typeWithoutExtension: { _ in nil }))
+        XCTAssertTrue(TextViewerRouting.isHanded(URL(fileURLWithPath: "/Users/example/init.lua"), typeWithoutExtension: { _ in .html }))
+    }
+
+    func testAMixedBatchKeepsItsOrder() throws {
+        let web = try XCTUnwrap(URL(string: "https://example.com/a"))
+        let files = ["b.lua", "a.md", "z.html", "a.json", "c.html"].map { URL(fileURLWithPath: "/Users/example/\($0)") }
+        var seen: [String] = []
+        TextViewerRouting.route([web] + files, document: { seen.append("viewer " + $0.lastPathComponent) }, link: { seen.append("link " + $0) })
+        XCTAssertEqual(seen, ["link https://example.com/a", "viewer b.lua", "viewer a.md", "link file:///Users/example/z.html",
+                              "viewer a.json", "link file:///Users/example/c.html"])
+    }
+
+    /// #3325 widened only what a person hands over: agents, links and file search ask isDocument, which stays narrow.
+    func testTheNarrowRuleDidNotMove() {
+        for name in ["init.lua", "package.json"] {
+            XCTAssertFalse(TextViewerRouting.isDocument(URL(fileURLWithPath: "/Users/example/\(name)")), name)
+        }
     }
 
     /// The viewer refuses a bad file itself; the router never sees it (it would hand a text file to a browser).
