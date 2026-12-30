@@ -1,18 +1,20 @@
-// Top processes by CPU, memory and disk I/O via libproc — popup tables only, NOT a
-// menu-bar hot path. Enumerates pids, reads per-process rusage (phys footprint
-// + cpu time), and rates CPU as the time delta between samples (first sample
-// has no CPU rate). Sampling every pid is ~1-2ms, so the poller runs this on a
-// slow tier and only while a popup is open.
+// Top processes by memory and disk I/O via libproc — popup tables only, NOT a
+// menu-bar hot path. Enumerates pids, reads per-process rusage (phys footprint,
+// disk bytes, cpu time), and rates the disk as the delta between samples (the first
+// sample has no rate). TopProcessReader makes the CPU and energy lists of the same reading.
+// Measured with 1,486 processes (#3239, medians of 2 x 25): a sample 5.2 and 5.5 ms,
+// where naming each of them made it 6.8 and 7.9; the CPU and energy lists 2.1 ms more, on their own queue.
+// So the poller runs this only while a popup is open.
 
 import Foundation
 import Darwin
 
 public struct ProcInfo: Sendable, Equatable {
     public let pid: Int32
-    public let name: String
+    public internal(set) var name: String
     public let cpu: Double          // 0...1 of one core-second per wall-second
     public let memory: UInt64       // phys_footprint bytes
-    public var power: Double = 0     // top's relative energy-impact score (Activity Monitor "Energy")
+    public var power: Double = 0     // the relative energy-impact score (Activity Monitor "Energy")
     // Per-process disk I/O, delta'd out of rusage_info_v4's cumulative `ri_diskio_*`
     // counters exactly the way `cpu` is delta'd out of cumulative CPU time. Rates
     // rather than raw counters, so the popup column formats through the same
@@ -55,12 +57,27 @@ struct StartReader: Sendable {
     }
 }
 
+/// #3239: what one sample read of every process, for the CPU and energy lists.
+public struct ProcReading: Sendable {
+    struct Own: Sendable {
+        let started: UInt64         // mach ticks; with the pid it names one process
+        let cpuTicks: UInt64
+        let idleWakeups: UInt64
+    }
+    let time: Double
+    /// Mach ticks, the moment before the list was read.
+    let began: UInt64
+    var own: [Int32: Own] = [:]
+    /// Those whose numbers macOS refuses: the programs of other users, and the kernel (pid 0).
+    var silent: [Int32] = []
+}
+
 public struct ProcSampler {
-    // pid → (cumulative cpu nanoseconds, cumulative disk bytes read/written,
-    //        wall time of that reading)
-    private var prevCPU: [Int32: (ns: UInt64, read: UInt64, written: UInt64, t: Double)] = [:]
+    // pid → (its start, cumulative disk bytes read/written, wall time of that reading)
+    private var prevDisk: [Int32: (started: UInt64, read: UInt64, written: UInt64, t: Double)] = [:]
     private let now: () -> Double
     private let starts: StartReader
+    private let names: (Int32) -> String
     private let pids: () -> [Int32]
 
     // proc_pid_rusage reports ri_user_time/ri_system_time in MACH time units, not
@@ -102,55 +119,64 @@ public struct ProcSampler {
     }
 
     init(now: @escaping () -> Double = NetworkReader.monotonicSeconds, starts: StartReader,
-         pids: @escaping () -> [Int32] = ProcSampler.allPIDs) {
+         pids: @escaping () -> [Int32] = ProcSampler.allPIDs,
+         names: @escaping (Int32) -> String = ProcSampler.name) {
+        self.names = names
         self.now = now
         self.starts = starts
         self.pids = pids
     }
 
-    /// Top `limit` by memory, by CPU and by disk I/O. One enumeration feeds all three.
+    /// Top `limit` by memory and by disk I/O, and what TopProcessReader needs. One enumeration feeds all.
     public mutating func sample(limit: Int = 5)
-        -> (byCPU: [ProcInfo], byMemory: [ProcInfo], byDisk: [ProcInfo]) {
+        -> (byMemory: [ProcInfo], byDisk: [ProcInfo], reading: ProcReading) {
         let t = now()
         let began = starts.clock()
         let pids = self.pids()
         var infos = [ProcInfo]()
         infos.reserveCapacity(pids.count)
-        var live = Set<Int32>()
+        var reading = ProcReading(time: t, began: began)
+        reading.own.reserveCapacity(pids.count)
 
-        for pid in pids where pid > 0 {
-            guard let ru = Self.rusage(pid) else { continue }
-            live.insert(pid)
-            let cpuNS = ru.ri_user_time &+ ru.ri_system_time
-            var cpu = 0.0, dRead = 0.0, dWrite = 0.0
-            if let prev = prevCPU[pid], t > prev.t {
+        for pid in pids where pid >= 0 {
+            guard pid > 0, let ru = Self.rusage(pid) else {
+                reading.silent.append(pid)
+                continue
+            }
+            let started = ru.ri_proc_start_abstime
+            reading.own[pid] = ProcReading.Own(started: started, cpuTicks: ru.ri_user_time &+ ru.ri_system_time,
+                                               idleWakeups: ru.ri_pkg_idle_wkups)
+            var dRead = 0.0, dWrite = 0.0
+            if let prev = prevDisk[pid], prev.started == started, t > prev.t {
                 let dt = t - prev.t
-                cpu = Self.cpuRate(from: prev.ns, to: cpuNS, seconds: dt)
                 dRead = Self.byteRate(from: prev.read, to: ru.ri_diskio_bytesread, seconds: dt)
                 dWrite = Self.byteRate(from: prev.written, to: ru.ri_diskio_byteswritten, seconds: dt)
             }
-            prevCPU[pid] = (cpuNS, ru.ri_diskio_bytesread, ru.ri_diskio_byteswritten, t)
-            infos.append(ProcInfo(pid: pid, name: Self.name(pid),
-                                  cpu: max(0, cpu), memory: ru.ri_phys_footprint,
+            prevDisk[pid] = (started, ru.ri_diskio_bytesread, ru.ri_diskio_byteswritten, t)
+            infos.append(ProcInfo(pid: pid, name: "", cpu: 0, memory: ru.ri_phys_footprint,
                                   diskRead: dRead, diskWrite: dWrite))
         }
         // Drop dead pids so the map doesn't grow unbounded.
-        prevCPU = prevCPU.filter { live.contains($0.key) }
+        prevDisk = prevDisk.filter { reading.own[$0.key] != nil }
 
         let byMem = Array(infos.sorted { $0.memory > $1.memory }.prefix(limit))
-        let byCPU = Array(infos.sorted { $0.cpu > $1.cpu }.prefix(limit))
         let byDisk = Self.topByDisk(infos, limit: limit)
-        // One process is often in more than one list: each is asked once.
-        var identities: [Int32: ProcessIdentity] = [:]
-        for pid in Set((byCPU + byMem + byDisk).map(\.pid)) { identities[pid] = starts.identity(pid, began: began) }
+        // Only the rows shown are named. One process is often in both lists: each is asked once. The name comes first:
+        // when the process that has the pid after it is older than the sample, it was the one sampled and named.
+        var known: [Int32: (name: String, identity: ProcessIdentity?)] = [:]
+        for pid in Set((byMem + byDisk).map(\.pid)) {
+            let name = names(pid), identity = starts.identity(pid, began: began)
+            known[pid] = (identity == nil ? "pid \(pid)" : name, identity)
+        }
         func identified(_ rows: [ProcInfo]) -> [ProcInfo] {
             rows.map { row in
+                guard let known = known[row.pid] else { return row }
                 var row = row
-                row.identity = identities[row.pid]
+                (row.name, row.identity) = known
                 return row
             }
         }
-        return (identified(byCPU), identified(byMem), identified(byDisk))
+        return (identified(byMem), identified(byDisk), reading)
     }
 
     // MARK: libproc

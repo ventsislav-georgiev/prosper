@@ -1,6 +1,6 @@
 {
  "entry": 3029,
- "filter": "SampledStartTests|KillProcessSupportTests",
+ "filter": "SampledStartTests|KillProcessSupportTests|TopProcessReaderTests",
  "mutants": [
   {
    "name": "R1 a process younger than the sample is taken as the row's",
@@ -21,16 +21,16 @@
   {
    "name": "R3 the CPU list loses the process",
    "file": "app/Sources/StatsCore/TopProcessReader.swift",
-   "old": "identity: r.identity))",
-   "new": "identity: nil))",
-   "filter": "SampledStartTests/testTopRowsCarryTheirProcessIntoTheList",
+   "old": "power: row.energy, identity: identity)",
+   "new": "power: row.energy, identity: nil)",
+   "filter": "TopProcessReaderTests/testOwnNumbersAndThoseOfAGroupOfOne",
    "expect": "killed"
   },
   {
    "name": "R4 the disk list loses the process",
    "file": "app/Sources/StatsCore/ProcSampler.swift",
-   "old": "identified(byMem), identified(byDisk))",
-   "new": "identified(byMem), byDisk)",
+   "old": "identified(byMem), identified(byDisk), reading)",
+   "new": "identified(byMem), byDisk, reading)",
    "filter": "SampledStartTests/testDiskRowsCarryTheirProcess",
    "expect": "killed"
   },

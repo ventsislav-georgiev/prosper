@@ -5,7 +5,7 @@ import XCTest
 @testable import StatsCore
 
 /// #3029: each row of a Stats popup list carries the process it was sampled from. Fakes for the kernel's answers;
-/// nettop and top are not started.
+/// nettop is not started.
 final class SampledStartTests: XCTestCase {
     private func identity(_ pid: Int32) -> ProcessIdentity {
         ProcessIdentity(pid: pid, startSeconds: 1_700_000_000, startMicroseconds: pid)
@@ -51,31 +51,21 @@ final class SampledStartTests: XCTestCase {
         XCTAssertEqual(NetProcessReader.run(limit: 8, starts: reader([:]), read: { nil }), [])
     }
 
-    func testTopRowsCarryTheirProcessIntoTheList() {
-        let log = OSAllocatedUnfairLock<[String]>(initialState: [])
-        let text = "PID %CPU IDLEW COMMAND\n41 9.0 5 Old App\n42 8.0 5 Young\n"
-        let raw = TopProcessReader.run(limit: 5, starts: reader([41: 7, 42: 150], log: log),
-                                       read: { _ in log.withLock { $0.append("top") }; return text })
-        XCTAssertEqual(log.withLock { Array($0.prefix(3)) }, ["clock", "top", "start 41"])
-        let rows = TopProcessReader(now: { 1 }).computeEnergy(raw, limit: 5)
-        XCTAssertEqual(rows.map(\.name), ["Old App", "Young"])
-        XCTAssertEqual(rows.map(\.identity), [identity(41), nil])
-        XCTAssertTrue(TopProcessReader.run(limit: 5, starts: reader([:]), read: { _ in nil }).isEmpty)
-    }
-
-    /// The numbers of this process are real, its start time is not. It is in two lists and asked once.
-    func testMemoryAndCPURowsCarryTheirProcess() {
+    /// The numbers of this process are real, its start time and its name are not. #3239: the name comes before the start
+    /// time, and one that may be another process's is not shown.
+    func testMemoryRowsCarryTheirProcess() {
         let me = getpid()
         let cases: [(UInt64, ProcessIdentity?)] = [(7, identity(me)), (150, nil)]
         for (ticks, want) in cases {
             let log = OSAllocatedUnfairLock<[String]>(initialState: [])
             var sampler = ProcSampler(starts: reader([me: ticks], log: log),
-                                      pids: { log.withLock { $0.append("list") }; return [me] })
+                                      pids: { log.withLock { $0.append("list") }; return [me] },
+                                      names: { pid in log.withLock { $0.append("name \(pid)") }; return "example" })
             let out = sampler.sample()
             XCTAssertEqual(out.byMemory.map(\.pid), [me])
             XCTAssertEqual(out.byMemory.map(\.identity), [want])
-            XCTAssertEqual(out.byCPU.map(\.identity), [want])
-            XCTAssertEqual(log.withLock { $0 }, ["clock", "list", "start \(me)", "ticks \(me)"])
+            XCTAssertEqual(out.byMemory.map(\.name), [want == nil ? "pid \(me)" : "example"])
+            XCTAssertEqual(log.withLock { $0 }, ["clock", "list", "name \(me)", "start \(me)", "ticks \(me)"])
         }
     }
 

@@ -1336,7 +1336,7 @@ struct StatsPopupView: View {
     // MARK: - Top processes (CPU / RAM), with real app icons
 
     private var topProcesses: some View {
-        // Battery ranks by ENERGY using top's `power` column — the same relative
+        // Battery ranks by ENERGY using the reader's `power` score — the same relative
         // energy-impact score Activity Monitor shows in its "Energy" tab. CPU/RAM
         // popups keep their own axes.
         let byMem = module == .memory

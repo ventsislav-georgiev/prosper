@@ -218,12 +218,13 @@ public struct LiveProcessFacts: ProcessFactReader {
     /// PROC_PIDUNIQIDENTIFIERINFO, 17: 56 bytes, the unique id at 16. PROC_PIDCOALITIONINFO, 20: 40 bytes, the resource
     /// coalition first. Both are in xnu's bsd/sys/proc_info_private.h, not in the SDK; another size is not this struct.
     public func ids(_ pid: Int32) -> ProcessAnswer<ProcessIDs> {
-        guard let unique = Self.uniqueID(pid), let coalition = Self.number(pid, 20, size: 40, at: 0) else { return .refused }
+        guard let unique = Self.uniqueID(pid), let coalition = Self.coalition(pid) else { return .refused }
         return .given(ProcessIDs(unique: unique, coalition: coalition))
     }
 
     /// Told of the programs of all users.
     @Sendable static func uniqueID(_ pid: Int32) -> UInt64? { number(pid, 17, size: 56, at: 16) }
+    @Sendable static func coalition(_ pid: Int32) -> UInt64? { number(pid, 20, size: 40, at: 0) }
 
     private static func number(_ pid: Int32, _ flavor: Int32, size: Int, at place: Int) -> UInt64? {
         var info = [UInt8](repeating: 0, count: 128)

@@ -5,7 +5,7 @@
 // `slowDivider` ticks — derived from the user's sensors interval; battery
 // every 10) so cheap fast metrics stay responsive while expensive/slow-moving
 // ones don't burn cycles. Only ENABLED modules instantiate readers and run.
-// Popup-only readouts (ProcSampler's ~4 ms all-pid scan, the CPU clock, the
+// Popup-only readouts (ProcSampler's all-pid scan, the CPU clock, the
 // voltage/current rails, the ping thread) run only while a popup is open.
 //
 // The timer fires on `queue`; snapshots are delivered on `deliverQueue` (main
@@ -119,7 +119,7 @@ public final class StatsPoller {
             // Latency/connectivity are popup-only, and a background ping thread sent
             // ~29k ICMP packets a day to 1.1.1.1. start() sends its first echo now.
             if on { ping?.start() } else { ping?.stop() }
-            // Kick a sample at the instant of open so the ~1 s reader work (top/nettop)
+            // Kick a sample at the instant of open so the ~1 s reader work (nettop, the first CPU rates)
             // starts now, not at the next background tick — which may be seconds away
             // if the user picked a slow update interval. Readers deliver via onUpdate.
             if on { poll() }
@@ -352,9 +352,9 @@ public final class StatsPoller {
             latest.battery = b
         }
         // While a popup is open (and at the faster activeInterval), refresh the
-        // process lists every tick. CPU comes from `top` so root-owned daemons (mds,
-        // kernel_task, the security agent) are included — libproc can't read them
-        // unprivileged. Memory stays on the libproc ProcSampler: it's exact for the
+        // process lists every tick. CPU and energy come from TopProcessReader, which adds
+        // root-owned daemons (mds, WindowServer) by the numbers of their groups — libproc
+        // can't read them unprivileged. Memory stays on the libproc ProcSampler: it's exact for the
         // user apps that actually dominate RAM, and the root daemons it misses are
         // tiny on the memory axis. Disk I/O rides the same libproc sample (the
         // rusage_info_v4 record it already reads carries the ri_diskio_* counters),
@@ -368,10 +368,9 @@ public final class StatsPoller {
                 topProc = TopProcessReader()
                 topProc!.onUpdate = { [weak self] in self?.deliverProcUpdate() }
             }
-            // 12 = enough headroom that the cpu-ranked window also contains the energy
-            // leaders; both lists are trimmed to 5 below.
-            topProc!.refresh(limit: 12)
-            let rows = topProc!.latest()   // empty until the first top frame lands
+            // The first 5 by CPU and the first 5 by energy; each list is trimmed to its own below.
+            topProc!.refresh(sampled.reading, limit: 5)
+            let rows = topProc!.latest()   // empty until two samples can be compared
             if !rows.isEmpty {
                 latest.topByCPU = Array(rows.prefix(5))                              // already cpu-sorted
                 latest.topByPower = Array(rows.sorted { $0.power > $1.power }.prefix(5))

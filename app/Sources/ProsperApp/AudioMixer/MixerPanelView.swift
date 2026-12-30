@@ -432,7 +432,7 @@ private struct MixerAppRow: View {
 
     private var icon: some View {
         ZStack(alignment: .bottomTrailing) {
-            Image(nsImage: ResponsibleProcess.icon(for: app.ownerPid,
+            Image(nsImage: ResponsibleProcess.icon(for: app.ownerPid, path: app.ownerPath,
                                                    pointSize: sz(Self.iconPointSize)))
                 .resizable()
                 .frame(width: sz(Self.iconPointSize), height: sz(Self.iconPointSize))

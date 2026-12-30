@@ -51,6 +51,8 @@ struct MixerApp: Identifiable, Equatable {
     /// under a pid.
     let persistenceID: String?
     let ownerPid: pid_t
+    /// Where the owner's app lies. Its icon is kept under it, because a pid is given out again.
+    var ownerPath: String?
     let name: String
     let audioObjects: [AudioObjectID]
     let isPlaying: Bool
@@ -977,6 +979,7 @@ final class AppVolumeMixer: ObservableObject {
         var playing: Set<pid_t> = []
         var bypassed: Set<pid_t> = []
         var bundleHints: [pid_t: String] = [:]
+        var paths: [pid_t: String] = [:]
         let processObjects = audioProcessObjects()
         for object in processObjects {
             var pid: pid_t = -1
@@ -1001,6 +1004,7 @@ final class AppVolumeMixer: ObservableObject {
             if running != 0 { playing.insert(owner) }
 
             groups[owner, default: []].append(object)
+            paths[owner] = ResponsibleProcess.path(of: app)
             if bundleHints[owner] == nil {
                 // The audio object knows the bundle id of its own process,
                 // which is the app itself whenever it plays its own sound.
@@ -1031,6 +1035,7 @@ final class AppVolumeMixer: ObservableObject {
             next.append(MixerApp(id: identity.rowID,
                                  persistenceID: identity.persistenceID,
                                  ownerPid: owner,
+                                 ownerPath: paths[owner],
                                  name: name,
                                  audioObjects: objects.sorted(),
                                  isPlaying: playing.contains(owner),
@@ -1080,6 +1085,7 @@ final class AppVolumeMixer: ObservableObject {
             merged[index] = MixerApp(id: existing.id,
                                      persistenceID: existing.persistenceID,
                                      ownerPid: existing.ownerPid,
+                                     ownerPath: existing.ownerPath,
                                      name: existing.name,
                                      audioObjects: audioObjects,
                                      isPlaying: existing.isPlaying || app.isPlaying,

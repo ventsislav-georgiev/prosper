@@ -1,78 +1,89 @@
-// Top processes via the `top` CLI, with an Activity-Monitor-style Energy Impact.
+// The programs that use most CPU and energy, for the Stats popup.
 //
-// libproc (proc_pid_rusage / PROC_PIDTASKINFO) returns EPERM for processes owned
-// by another user, so a non-root app silently drops every root-owned daemon —
-// exactly the ones that spike CPU/wakeups (WindowServer, kernel_task, the security
-// agent). `top` is the only public source that reports per-process CPU AND idle
-// wakeups for ALL users without elevation (Activity Monitor / exelban-Stats use it
-// the same way).
+// macOS tells a program without root the numbers of its own user's processes only (proc_pid_rusage). It does tell what
+// each of its groups ("coalitions", CoalitionReader) has used, root's too, and to which group a process belongs. So
+//   - a process that tells its numbers has its own, as ProcSampler just read them;
+//   - of a group with processes that do not, the rest stands for them: the group's use less that of the others in it.
+//     Nearly each of root's programs is alone in its group; where several are, the one with the lowest pid stands for all.
+// #3239: until then /usr/bin/top was started once a second. launchd is not listed any more: it shares its group with the
+// kernel, whose use would be shown as launchd's. (The kernel itself, pid 0, never was.)
 //
-// Run in delta mode (`-l 2`): the FIRST frame's %CPU is the average since each
-// process launched; the SECOND frame is the real rate over the sample interval.
-// We parse the last frame only. top blocks for that interval (~1 s), so refresh()
-// runs it on a private queue and the poller reads the cached result — one tick of
-// lag, never a stall. Coalesced: a refresh while one is in flight is a no-op.
+// Each number is the use between two readings, about a second apart, so the first reading after an opening gives none. The
+// calls are made on a queue of their own: one that hangs keeps that queue, and the poller goes on.
 //
-// ENERGY IMPACT. Activity Monitor's "Energy" number is not %CPU — it's a weighted
-// score (weights live in /usr/share/pmenergy/Mac-<board>.plist). On Apple Silicon
-// the two terms that dominate and that we can read per-process unprivileged are:
+// ENERGY IMPACT. Activity Monitor's "Energy" number is not %CPU: it is a weighted score (the weights live in
+// /usr/share/pmenergy/Mac-<board>.plist). The two terms that dominate and can be read for each process are:
 //     energy = 100·(kcpu_time·cpu_fraction + kcpu_wakeups·idle_wakeups_per_sec)
-// with the standard weights kcpu_time = 1, kcpu_wakeups = 0.0002 (so the displayed
-// value is cpu% + 0.02·wakeups/s). That wakeups term is exactly what top's own
-// POWER column omits — which is why POWER ≈ %CPU and looked like CPU. We compute
-// it ourselves: top's IDLEW is a cumulative counter, so we diff it across refreshes
-// to get a per-second rate.
-// ponytail: GPU/disk/network weights from the plist are ~0 (or unavailable per
-// process via top), so we skip them; CPU + wakeups is what Activity Monitor's
-// number is dominated by in practice. Wire the plist + extra columns only if a
-// model needs the GPU term.
-//
-// COMMAND is the LAST -stats column so a process name with spaces ("Google
-// Chrome") parses cleanly — the leading tokens are fixed, the rest is the name.
-//
-// ponytail: top's text layout is stable in practice but not contractual. Parsing
-// is defensive — malformed rows are skipped and an empty parse leaves the previous
-// cache intact rather than blanking the UI.
+// with the standard weights kcpu_time = 1, kcpu_wakeups = 0.0002 (so the displayed value is cpu% + 0.02·wakeups/s).
+// ponytail: GPU/disk/network weights from the plist are ~0, so they are skipped. Wire the plist only if a model needs the
+// GPU term.
 
 import Foundation
 
+/// The kernel's answers about groups and names.
+struct TopProcessSource: Sendable {
+    var now: @Sendable () -> Double
+    /// The group of a process; told of the programs of all users.
+    var group: @Sendable (Int32) -> UInt64?
+    var usage: @Sendable (UInt64) -> CoalitionUsage?
+    /// Of a process that told its numbers, and of one that did not.
+    var ownName: @Sendable (Int32) -> String
+    var otherName: @Sendable (Int32) -> String?
+    var starts: StartReader
+
+    static let live = TopProcessSource(
+        now: NetworkReader.monotonicSeconds, group: LiveProcessFacts.coalition,
+        usage: { LiveCoalitions().usage($0).value }, ownName: ProcSampler.name,
+        otherName: { pid in
+            // proc_name says nothing of another user's process. The list call does, and the path completes a cut name.
+            (try? ProcessDetailSource.record(pid).get()).map {
+                ProcessTable.name(short: $0.shortName, path: ProcessSource.livePath(pid))
+            }
+        }, starts: .live)
+}
+
 public final class TopProcessReader {
-    private let queue = DispatchQueue(label: "com.prosper.stats.top", qos: .utility)
-    private let lock = NSLock()
-    private var cached: [ProcInfo] = []
-    private var running = false
-    // Energy Impact needs Δwakeups/Δt; IDLEW from top is cumulative, so remember
-    // the previous reading per pid and the wall time of that sample.
-    private var prevWake: [Int32: Double] = [:]
-    private var prevTime: Double = 0
-    private let now: () -> Double
-    /// Fired (on the reader's queue) the moment a fresh non-empty result is cached,
-    /// so the poller can deliver it immediately instead of waiting for its next tick.
-    public var onUpdate: (() -> Void)?
+    /// Readings closer to each other are not compared, the rows shown last stay. After a longer pause (the popup was
+    /// closed) the mean of that pause is not what a program uses now.
+    static let shortestSpan = 0.4, longestSpan = 5.0
 
     // Standard Activity Monitor energy weights (default.plist; identical across the
     // per-model plists for these two terms). Displayed value = 100 × rate.
     static let kCPU = 1.0
     static let kWakeups = 0.0002
 
-    public init(now: @escaping () -> Double = NetworkReader.monotonicSeconds) { self.now = now }
+    private struct Group { let usage: CoalitionUsage, time: Double }
+    private struct Used { var cpu = 0.0, wakeups = 0.0 }      // cores, and wakeups per second
+    private struct Row { let pid: Int32, group: UInt64?, cpu: Double, energy: Double }
+
+    private let queue = DispatchQueue(label: "com.prosper.stats.top", qos: .utility)
+    private let lock = NSLock()
+    private var cached: [ProcInfo] = []
+    private var running = false
+    private let source: TopProcessSource
+    /// Fired (on the reader's queue) the moment a fresh non-empty result is cached,
+    /// so the poller can deliver it immediately instead of waiting for its next tick.
+    public var onUpdate: (() -> Void)?
+
+    // Of the reading before; touched on `queue` only. Each holds no more than that reading had.
+    private var before: ProcReading?
+    private var groups: [UInt64: Group] = [:]
+    /// The groups of the processes that tell their numbers. A process never leaves its group.
+    private var homes: [Int32: (started: UInt64, group: UInt64)] = [:]
+
+    public convenience init() { self.init(source: .live) }
+
+    init(source: TopProcessSource) { self.source = source }
 
     public func latest() -> [ProcInfo] { lock.withLock { cached } }
 
-    /// One cumulative row straight from top, before the wakeup-rate is known.
-    struct Raw {
-        let pid: Int32; let name: String; let cpu: Double; let wakeups: Double
-        var identity: ProcessIdentity? = nil
-    }
-
     /// Kick a refresh unless one is already running. Returns immediately.
-    public func refresh(limit: Int = 5) {
+    public func refresh(_ reading: ProcReading, limit: Int = 5) {
         let go: Bool = lock.withLock { if running { return false }; running = true; return true }
         guard go else { return }
         queue.async { [weak self] in
             guard let self else { return }
-            let raw = Self.run(limit: limit)
-            let rows = self.computeEnergy(raw, limit: limit)
+            let rows = self.rows(reading, limit: limit)
             self.lock.withLock {
                 if !rows.isEmpty { self.cached = rows }
                 self.running = false
@@ -81,85 +92,94 @@ public final class TopProcessReader {
         }
     }
 
-    /// Convert cumulative top rows into ProcInfo with a per-second energy-impact
-    /// score. Pure aside from the monotonic clock — diffs IDLEW against the prior
-    /// sample. The first call has no baseline, so the wakeups term is 0 that tick
-    /// (energy == cpu%) and fills in from the next refresh on.
-    func computeEnergy(_ raw: [Raw], limit: Int) -> [ProcInfo] {
-        guard !raw.isEmpty else { return [] }
-        let t = now()
-        let dt = prevTime > 0 ? max(0.001, t - prevTime) : 0
-        var out: [ProcInfo] = []
-        for r in raw {
-            let wkRate = dt > 0 ? max(0, (r.wakeups - (prevWake[r.pid] ?? r.wakeups)) / dt) : 0
-            let energy = Self.kCPU * (r.cpu * 100) + Self.kWakeups * 100 * wkRate
-            out.append(ProcInfo(pid: r.pid, name: r.name, cpu: r.cpu, memory: 0, power: energy,
-                                identity: r.identity))
+    /// The first `limit` by CPU and the first `limit` by energy, sorted by CPU. Empty: nothing to compare with yet.
+    func rows(_ now: ProcReading, limit: Int) -> [ProcInfo] {
+        let span = before.map { now.time - $0.time }
+        if let span, (0..<Self.shortestSpan).contains(span) { return [] }
+
+        var silent: [UInt64: Int32] = [:]       // group: the lowest pid in it that does not tell its numbers
+        for pid in now.silent {
+            guard let group = source.group(pid) else { continue }
+            silent[group] = min(pid, silent[group] ?? pid)
         }
-        prevWake = Dictionary(raw.map { ($0.pid, $0.wakeups) }, uniquingKeysWith: { a, _ in a })
-        prevTime = t
-        // top already ranked the window by cpu; keep that order for the CPU list.
-        // The poller re-sorts by `power` for the battery (energy) list.
-        return Array(out.prefix(limit))
+        var homes: [Int32: (started: UInt64, group: UInt64)] = [:]
+        homes.reserveCapacity(now.own.count)
+        for (pid, own) in now.own {
+            if let known = self.homes[pid], known.started == own.started {
+                homes[pid] = known
+            } else if let group = source.group(pid) {
+                homes[pid] = (own.started, group)
+            }
+        }
+        var groups: [UInt64: Group] = [:]
+        for id in silent.keys { groups[id] = source.usage(id).map { Group(usage: $0, time: source.now()) } }
+
+        let old = (before, self.groups)
+        (before, self.groups, self.homes) = (now, groups, homes)
+        guard let last = old.0, let span, span > 0, span <= Self.longestSpan else { return [] }
+
+        var rows: [Row] = [], told: [UInt64: Used] = [:]
+        rows.reserveCapacity(now.own.count + silent.count)
+        func add(_ pid: Int32, _ group: UInt64?, _ used: Used) {
+            rows.append(Row(pid: pid, group: group, cpu: used.cpu,
+                            energy: 100 * (Self.kCPU * used.cpu + Self.kWakeups * used.wakeups)))
+        }
+        for (pid, own) in now.own {
+            var from = last.own[pid]
+            if from?.started != own.started {
+                // Started since: all it has used, it used in this time.
+                guard own.started >= last.began else { continue }
+                from = ProcReading.Own(started: own.started, cpuTicks: 0, idleWakeups: 0)
+            }
+            guard let from else { continue }
+            let used = Used(cpu: ProcSampler.cpuRate(from: from.cpuTicks, to: own.cpuTicks, seconds: span),
+                            wakeups: ProcSampler.byteRate(from: from.idleWakeups, to: own.idleWakeups, seconds: span))
+            add(pid, nil, used)
+            if let home = homes[pid]?.group, silent[home] != nil {
+                told[home, default: Used()].cpu += used.cpu
+                told[home, default: Used()].wakeups += used.wakeups
+            }
+        }
+        for (id, pid) in silent where pid > 0 {
+            guard let from = old.1[id], let to = groups[id],
+                  let cpuBefore = from.usage.cpuTicks, let cpu = to.usage.cpuTicks else { continue }
+            let seconds = to.time - from.time, others = told[id] ?? Used()
+            let wakeups = ProcSampler.byteRate(from: from.usage.idleWakeups ?? 0, to: to.usage.idleWakeups ?? 0, seconds: seconds)
+            add(pid, id, Used(cpu: max(0, ProcSampler.cpuRate(from: cpuBefore, to: cpu, seconds: seconds) - others.cpu),
+                              wakeups: max(0, wakeups - others.wakeups)))
+        }
+        return shown(rows, limit: limit, began: now.began)
     }
 
-    /// #3029: the pids come from `top`, so each row's process is looked up here, at once, against the moment before
-    /// it started.
-    static func run(limit: Int, starts: StartReader = .live, read: (Int) -> String? = output) -> [Raw] {
-        let began = starts.clock()
-        guard let text = read(limit) else { return [] }
-        return parse(text, limit: limit).map { row in
-            var row = row
-            row.identity = starts.identity(row.pid, began: began)
-            return row
+    /// Names are asked for these only. Of two that used the same the one with the lower pid is first.
+    private func shown(_ rows: [Row], limit: Int, began: UInt64) -> [ProcInfo] {
+        var asked: [Int32: ProcInfo?] = [:]
+        func first(_ value: (Row) -> Double) -> [ProcInfo] {
+            var found: [ProcInfo] = []
+            for row in rows.sorted(by: { (value($0), $1.pid) > (value($1), $0.pid) }) {
+                guard found.count < limit else { break }
+                let info = asked[row.pid] ?? self.info(row, began: began)
+                asked[row.pid] = .some(info)
+                if let info { found.append(info) }
+            }
+            return found
         }
+        let byCPU = first(\.cpu), listed = Set(byCPU.map(\.pid))
+        return byCPU + first(\.energy).filter { !listed.contains($0.pid) }.sorted { $0.cpu > $1.cpu }
     }
 
-    static func output(limit: Int) -> String? {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/top")
-        // -n caps rows top itself ranks (by cpu); headroom over `limit` so the
-        // sort below is stable. IDLEW = idle-wakeup counter (cumulative).
-        p.arguments = ["-l", "2", "-o", "cpu", "-n", "\(max(limit, 5) + 3)",
-                       "-stats", "pid,cpu,idlew,command"]
-        let pipe = Pipe()
-        p.standardOutput = pipe
-        p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { return nil }
-
-        // Watchdog: top blocks ~1 s by design (the -l 2 interval), but a wedged box
-        // could hang it. Kill after 5 s so a stuck process can't freeze refresh()
-        // forever (running would stay true and coalesce every future refresh away).
-        let watchdog = DispatchWorkItem { if p.isRunning { p.terminate() } }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: watchdog)
-
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        watchdog.cancel()
-        return String(data: data, encoding: .utf8)
-    }
-
-    /// Parse `top -l 2` output into cumulative per-process rows. Pure (no I/O).
-    static func parse(_ text: String, limit: Int) -> [Raw] {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
-        // The 2nd (delta) frame begins at the LAST "PID …" header line; rows follow it.
-        guard let header = lines.lastIndex(where: { $0.hasPrefix("PID") }) else { return [] }
-
-        var out: [Raw] = []
-        for line in lines[(header + 1)...] {
-            let cols = line.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
-            guard cols.count >= 4,
-                  let pid = Int32(cols[0]), pid > 0,
-                  let pct = Double(cols[1]) else { continue }
-            // IDLEW carries a trailing +/-/* delta marker ("94274+") — keep digits only.
-            let wakeups = Double(cols[2].filter(\.isNumber)) ?? 0
-            // COMMAND is everything after pid+cpu+idlew — rejoined so spaced names survive.
-            let name = cols[3...].joined(separator: " ")
-            guard !name.isEmpty else { continue }
-            // top reports %CPU as percent of ONE core (can exceed 100 for multi-thread);
-            // ProcInfo.cpu is core-seconds/sec, so /100.
-            out.append(Raw(pid: pid, name: name, cpu: max(0, pct / 100), wakeups: max(0, wakeups)))
+    /// nil: it has ended since, and its pid may be another's. The name is asked first, so what is checked after it still
+    /// was the same process then: older than the reading, or in the group whose use this is.
+    private func info(_ row: Row, began: UInt64) -> ProcInfo? {
+        let name: String, identity: ProcessIdentity?
+        if let group = row.group {
+            guard let other = source.otherName(row.pid), !other.isEmpty, source.group(row.pid) == group else { return nil }
+            (name, identity) = (other, source.starts.identity(row.pid, began: began))
+        } else {
+            name = source.ownName(row.pid)
+            identity = source.starts.identity(row.pid, began: began)
+            guard identity != nil else { return nil }
         }
-        return Array(out.prefix(limit))
+        return ProcInfo(pid: row.pid, name: name, cpu: row.cpu, memory: 0, power: row.energy, identity: identity)
     }
 }

@@ -89,6 +89,9 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: Tools, Windows shows every window of this Mac with its title, app, process, size and screen, and
   Return goes to its process; without the Screen Recording permission the list has no titles and says why. (#3234)
 - Sessions on another Mac now have the Model and Effort menus, as sessions on this Mac do. (#3345)
+- The Stats popup shows which programs use the most CPU and energy without starting another program every second, so
+  an open popup costs less. (#3239)
+- The volume mixer never shows the icon of a program that has ended beside another one. (#3239)
 
 ## v2.215.0
 

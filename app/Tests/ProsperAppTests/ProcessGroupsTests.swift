@@ -198,7 +198,7 @@ final class ProcessGroupBookTests: XCTestCase {
             for place in 0..<8 { record.storeBytes(of: UInt64(place * 10), toByteOffset: place * 8, as: UInt64.self) }
             return 0
         }
-        XCTAssertEqual(live.usage(1), .given(CoalitionUsage(cpuTicks: 30, diskRead: 60, diskWritten: 70, energy: nil, lived: 20)))
+        XCTAssertEqual(live.usage(1), .given(CoalitionUsage(cpuTicks: 30, diskRead: 60, diskWritten: 70, energy: nil, lived: 20, idleWakeups: 50)))
         live.call = { _, record, _ in
             for place in 0..<50 { record.storeBytes(of: UInt64(place * 10), toByteOffset: place * 8, as: UInt64.self) }
             return 0

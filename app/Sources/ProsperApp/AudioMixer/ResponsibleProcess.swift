@@ -76,22 +76,34 @@ enum ResponsibleProcess {
         return fallback.trimmingCharacters(in: .whitespaces)
     }
 
+    static func path(of app: NSRunningApplication) -> String? { (app.bundleURL ?? app.executableURL)?.path }
+
+    /// The app that has the pid now.
+    static func running(_ pid: pid_t) -> (path: String?, icon: NSImage?)? {
+        NSRunningApplication(processIdentifier: pid).map { (path(of: $0), $0.icon) }
+    }
+
     /// The icon is cached per requested point size, so callers that draw it
     /// larger (the mixer rows) must ask for that size or the upscale looks
     /// blurry.
-    static func icon(for pid: pid_t,
-                     pointSize: CGFloat = defaultIconPointSize) -> NSImage {
-        let key = "\(pid)@\(Int(pointSize))" as NSString
+    ///
+    /// #3239: it is kept under the path of the app, never under the pid. When the pid has gone to an app at another path
+    /// since, that one's icon is not taken either.
+    static func icon(for pid: pid_t, path: String?,
+                     pointSize: CGFloat = defaultIconPointSize,
+                     cache iconCache: NSCache<NSString, NSImage> = ResponsibleProcess.iconCache,
+                     running: (pid_t) -> (path: String?, icon: NSImage?)? = ResponsibleProcess.running) -> NSImage {
+        let key = path.map { "\(Int(pointSize))@\($0)" as NSString }
         let cost = estimatedBitmapCost(pointSize: pointSize)
-        if let cached = iconCache.object(forKey: key) { return cached }
-        guard let source = NSRunningApplication(processIdentifier: pid)?.icon else {
+        if let key, let cached = iconCache.object(forKey: key) { return cached }
+        guard let app = running(pid), app.path == path, let source = app.icon else {
             // A process the workspace cannot resolve yet (a row that just
             // appeared) gets the generic icon, but it is not cached: the real
             // one has to be able to replace it on the next redraw.
             return resized(NSWorkspace.shared.icon(for: .unixExecutable), pointSize: pointSize)
         }
         let image = resized(source, pointSize: pointSize)
-        iconCache.setObject(image, forKey: key, cost: cost)
+        if let key { iconCache.setObject(image, forKey: key, cost: cost) }
         return image
     }
 

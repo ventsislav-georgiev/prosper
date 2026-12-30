@@ -1,0 +1,70 @@
+{
+ "entry": 3239,
+ "filter": "TopProcessReaderTests|SampledStartTests",
+ "mutants": [
+  {
+   "name": "N1 every process is named again",
+   "file": "app/Sources/StatsCore/ProcSampler.swift",
+   "old": "for pid in Set((byMem + byDisk).map(\\.pid)) {",
+   "new": "for pid in Set(infos.map(\\.pid)) {",
+   "filter": "TopProcessReaderTests/testTheMemoryAndDiskListsNameTheirRowsOnly",
+   "expect": "killed"
+  },
+  {
+   "name": "N2 a name is shown that may be another process's",
+   "file": "app/Sources/StatsCore/ProcSampler.swift",
+   "old": "known[pid] = (identity == nil ? \"pid \\(pid)\" : name, identity)",
+   "new": "known[pid] = (name, identity)",
+   "filter": "SampledStartTests/testMemoryRowsCarryTheirProcess",
+   "expect": "killed"
+  },
+  {
+   "name": "T1 a pid used again is compared with the old process",
+   "file": "app/Sources/StatsCore/TopProcessReader.swift",
+   "old": "if from?.started != own.started {",
+   "new": "if from == nil {",
+   "filter": "TopProcessReaderTests/testAPidGivenToANewProcess",
+   "expect": "killed"
+  },
+  {
+   "name": "T2 the others of a shared group are counted twice",
+   "file": "app/Sources/StatsCore/TopProcessReader.swift",
+   "old": "to: cpu, seconds: seconds) - others.cpu),",
+   "new": "to: cpu, seconds: seconds)),",
+   "filter": "TopProcessReaderTests/testTheRestOfASharedGroup",
+   "expect": "killed"
+  },
+  {
+   "name": "T3 a root process is named without a second look at its group",
+   "file": "app/Sources/StatsCore/TopProcessReader.swift",
+   "old": "!other.isEmpty, source.group(row.pid) == group else",
+   "new": "!other.isEmpty, group > 0 else",
+   "filter": "TopProcessReaderTests/testARootPidThatWentToAnotherGroup",
+   "expect": "killed"
+  },
+  {
+   "name": "T4 the mean of a closed popup is shown",
+   "file": "app/Sources/StatsCore/TopProcessReader.swift",
+   "old": "span > 0, span <= Self.longestSpan else",
+   "new": "span > 0 else",
+   "filter": "TopProcessReaderTests/testReadingsTooCloseOrTooFarApartGiveNoRows",
+   "expect": "killed"
+  },
+  {
+   "name": "T5 the kernel's use is launchd's",
+   "file": "app/Sources/StatsCore/TopProcessReader.swift",
+   "old": "silent[group] = min(pid, silent[group] ?? pid)",
+   "new": "silent[group] = max(pid, silent[group] ?? pid)",
+   "filter": "TopProcessReaderTests/testTheGroupOfTheKernelIsNotListed",
+   "expect": "killed"
+  },
+  {
+   "name": "I1 the icon of whoever has the pid now",
+   "file": "app/Sources/ProsperApp/AudioMixer/ResponsibleProcess.swift",
+   "old": "guard let app = running(pid), app.path == path, let source = app.icon else {",
+   "new": "guard let app = running(pid), let source = app.icon else {",
+   "filter": "TopProcessReaderTests/testAnIconIsKeptUnderThePathNotThePid",
+   "expect": "killed"
+  }
+ ]
+}
