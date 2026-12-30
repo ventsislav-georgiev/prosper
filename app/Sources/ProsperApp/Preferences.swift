@@ -389,6 +389,7 @@ enum Preferences {
         static let agentBlocks = EngineSettings.Key.agentBlocks   // #2790: Bool, per Mac
         static let agentIslandSessionGroupsUpdated = EngineSettings.Key.agentIslandSessionGroupsUpdated   // #1756: ms, per Mac
         static let agentIslandDchGroupsAdoptChecked = EngineSettings.Key.agentIslandDchGroupsAdoptChecked   // #1788: Bool, per Mac
+        static let agentIslandDchGroupNames = EngineSettings.Key.agentIslandDchGroupNames   // #3312: [id: name], per Mac
         static let agentIslandSessionGroupAutoColors = EngineSettings.Key.agentIslandSessionGroupAutoColors   // #2061: [id: "#RRGGBB"], per Mac
         static let agentIslandNewSessionCommand = EngineSettings.Key.agentIslandNewSessionCommand   // #606
         static let agentIslandCodexCommand = EngineSettings.Key.agentIslandCodexCommand   // #1997; #2652: one name, the engine reader's
@@ -1348,6 +1349,13 @@ enum Preferences {
     static var agentIslandDchGroupsAdoptChecked: Bool {
         get { EngineSettings(store: defaults).agentIslandDchGroupsAdoptChecked }
         set { defaults.set(newValue, forKey: Keys.agentIslandDchGroupsAdoptChecked) }
+    }
+
+    /// #3312: each group's name by id in the dch config Prosper last wrote: an id with another name now is a rename dch has
+    /// yet to be told, also after a restart between the save and the write. Any thread (the config queue). Per Mac.
+    static var agentIslandDchGroupNames: [String: String] {
+        get { EngineSettings(store: defaults).agentIslandDchGroupNames }
+        set { defaults.set(newValue, forKey: Keys.agentIslandDchGroupNames) }
     }
 
     /// #2069: the group 0x2d and the one-pattern field stand for: the first that is not manual-only. A blank Sidekicks

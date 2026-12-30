@@ -486,7 +486,9 @@ final class AgentIslandController {
         store.hideEmptyGroups = EngineSettings.current.agentIslandHideEmptyGroups   // #2106: the same
         store.agentBlocks = EngineSettings.current.agentBlocks   // #2790: the same
         store.groupTabs = EngineSettings.current.agentIslandSidekickTabs   // #3191: the same
-        store.sessionGroups = Self.groups
+        let groups = Self.groups
+        placeRenamed(groups)   // #3312: before the groups, so no publish has the new names over rows that name the old ones
+        store.sessionGroups = groups
         store.storedGroupCount = EngineSettings.current.agentIslandSessionGroups.filter { !$0.isOff }.count   // #2062, #2070 n8
         refreshCards()
         layout()
@@ -1136,6 +1138,7 @@ final class AgentIslandController {
         if !started { refuseBusy(key, AgentIsland.groupSetBusyText) }
         else if let i = store.sessions.firstIndex(where: { $0.key == key }) {
             movedGroups[key] = to
+            renamedRows.remove(key)   // #3312: this move's own end drops it
             store.sessions[i] = AgentIsland.placed(store.sessions[i], to.to)   // one publish, not one per field
         }
         return started
@@ -1145,6 +1148,55 @@ final class AgentIslandController {
     private var movedGroups: [AgentSessionKey: AgentIsland.MovedGroup] {
         get { feed.movedGroups }
         set { feed.movedGroups = newValue }
+    }
+
+    /// #3312: the rows of a group renamed here, whose overlay lasts until dch's config has the new name.
+    private var renamedRows: Set<AgentSessionKey> = []
+
+    /// #3312: dch names each row's group, by hand or by pattern, so between a rename's save and dch's config having it those
+    /// rows would stand in the main list. They go along at once, through setGroup's overlay. Only the case: nothing jumps.
+    private func placeRenamed(_ groups: [SessionGroup]) {
+        guard let store else { return }
+        var names = [String: String]()
+        for g in groups {
+            guard let was = store.sessionGroups.first(where: { $0.id == g.id }) else { continue }
+            let key = SessionGroup.nameKey(was.name)
+            if key != SessionGroup.nameKey(g.name) { names[key] = g.name }
+        }
+        guard !names.isEmpty else { return }
+        func now(_ name: String?) -> String? { name.map { names[SessionGroup.nameKey($0)] ?? $0 } }
+        var moves = [AgentSessionKey: AgentIsland.MovedGroup]()
+        func along(_ list: [AgentSession]) -> [AgentSession] {
+            list.map { s in
+                let to = (group: now(s.group), manual: now(s.groupManual))
+                guard to != (s.group, s.groupManual) else { return s }
+                // A second rename before the write: dch still lists the first name.
+                moves[s.key] = AgentIsland.MovedGroup(to: to, was: movedGroups[s.key]?.was ?? (s.group, s.groupManual))
+                return AgentIsland.placed(s, to)
+            }
+        }
+        let rows = along(store.sessions), held = deferred.map(along)
+        guard !moves.isEmpty else { return }
+        movedGroups.merge(moves) { $1 }
+        renamedRows.formUnion(moves.keys)
+        if held != nil { deferred = held }   // #768: the list kept while nobody looks
+        store.sessions = rows   // one publish
+    }
+
+    /// #3312: dch's config has these names (id to name) now, and its answers are in: a renamed row's overlay goes, but for a
+    /// group renamed again meanwhile, which dch lists under the name just written until the next sync. Then a list now.
+    private func groupsRenamed(_ wrote: [String: String]) {
+        guard let store else { return }
+        func listed(_ name: String?) -> String? {
+            name.map { n in store.sessionGroups.first { SessionGroup.nameKey($0.name) == SessionGroup.nameKey(n) }.flatMap { wrote[$0.id] } ?? n }
+        }
+        renamedRows = renamedRows.filter { key in
+            guard let m = movedGroups[key] else { return false }
+            let was = (group: listed(m.to.group), manual: listed(m.to.manual)), again = was != m.to
+            movedGroups[key] = again ? AgentIsland.MovedGroup(to: m.to, was: was) : nil
+            return again
+        }
+        refreshList(force: true)
     }
 
     /// QA #693 INFO-3: the aliases renames set, until the poller lists them (the feed's overlay).
@@ -2339,14 +2391,26 @@ final class AgentIslandController {
         let probe = controlDch, run = runDch, builds = dchBuilds, t = now(), retry = Self.dchBuildRetry, dirs = seedDirs
         // #1788: adopt only on the first check; after it the file's lines are Prosper's last write, not the user's.
         let adopt = !EngineSettings.current.agentIslandSessionGroupsStored && !EngineSettings.current.agentIslandDchGroupsAdoptChecked
-        let replaced = groupsReplaced
+        let replaced = groupsReplaced, owner = engineOwner, logRenames = groupRenamesFailed
         queue.async { [weak self] in
+            // #3312: the groups renamed since the config was last written (read here: an earlier sync on this queue has
+            // stored its names). An adopting sync has no stored list, so it renames none.
+            let renames = adopt ? [] : DchGroupRename.plan(EngineSettings.current.agentIslandDchGroupNames, groups)
             // #1766: the lines this dch gets, after one read of the file's own group lines (only for a dch that reads
             // them). While the list is unstored, the file's valid lines are adopted on main and kept here (the next
             // sync writes them from the stored list); none valid: the migrated Sidekicks group as before. A stored
             // list replacing different lines logs one line.
             let owned: (DchCommand.Binary?) -> [String]? = { bin in
                 guard let g = DchConfigWriter.groupLines(lines, dch: bin) else { return nil }
+                // #3312: dch renames its own lines and the by-hand files before the write below, which would leave it no
+                // line of the old name. A dch before the verb: the write alone. The owner gone since: nothing here, the new
+                // owner's sync has the same names to compare. A failure changes nothing: the rest runs, the write follows.
+                if !renames.isEmpty, let bin, DchCommand.isAtLeast(bin.version, DchGroupRename.minimum) {
+                    guard owner(.dchConfig) else { return nil }
+                    let socketDirs = dirs()
+                    let answers = renames.map { DchGroupRename.run($0, dch: bin.path, config: path, dirs: socketDirs, call: run) }
+                    if let line = DchGroupRename.failureLine(answers) { logRenames(line) }
+                }
                 let had = DchConfigWriter.fileGroupValues(path: path)
                 if adopt {
                     // #1780: exactly Prosper's own lines (the migrated Sidekicks line): adopt and log nothing.
@@ -2362,6 +2426,15 @@ final class AgentIslandController {
                 }
                 return g
             }
+            // #3312: the names the config has now, stored once its group lines are written (whatever the renames came to).
+            let wrote: ([String]?) -> Void = { g in
+                guard g != nil else { return }
+                let names = DchGroupRename.names(groups)
+                guard !renames.isEmpty || names != EngineSettings.current.agentIslandDchGroupNames else { return }
+                Preferences.agentIslandDchGroupNames = names
+                guard !renames.isEmpty else { return }
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.groupsRenamed(names) } }
+            }
             // #781 r2: false needs neither version nor build, so turning the toggle off always reaches the file.
             // #1757: group lines only for a dch that reads them; with none found the file keeps its own.
             // #1765: the off value lands first, before the probe (which may fork dch --version); the group lines
@@ -2370,6 +2443,7 @@ final class AgentIslandController {
                 DchConfigWriter.write(path: path, autoAllow: false, pattern: pattern, groups: nil)
                 if let g = owned(probe()) {
                     DchConfigWriter.write(path: path, autoAllow: false, pattern: pattern, groups: g, colors: colors)
+                    wrote(g)
                 }
                 return
             }
@@ -2381,12 +2455,17 @@ final class AgentIslandController {
             if allow, DchConfigWriter.holdsTrue(DchConfigWriter.masters(dirs().map {
                 run(bin.path, ["--ls-json"], AgentIsland.listEnv(dir: $0))
             })) { allow = false }
-            DchConfigWriter.write(path: path, autoAllow: allow, pattern: pattern, groups: owned(bin), colors: colors)
+            let g = owned(bin)
+            DchConfigWriter.write(path: path, autoAllow: allow, pattern: pattern, groups: g, colors: colors)
+            wrote(g)
         }
     }
 
     /// #1766 seam: the one log line of a stored list replacing different group lines (had, written); called on `queue`.
     var groupsReplaced: @Sendable ([String], [String]) -> Void = { DchConfigWriter.logReplaced($0, $1) }
+
+    /// #3312 seam: the one log line of a sync whose group renames did not all work; called on `queue`.
+    var groupRenamesFailed: @Sendable (String) -> Void = { DchConfigWriter.logRenames($0) }
 
     /// #1766: the dch file's groups become the stored list as a Settings save would store it (the stamps move as an
     /// edit, so the phone adopts the Mac's), unless a list was stored meanwhile; then the regroup and the next write.

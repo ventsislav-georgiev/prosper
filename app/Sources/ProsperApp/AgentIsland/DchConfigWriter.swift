@@ -123,6 +123,9 @@ enum DchConfigWriter {
         log.notice("dch config: \(had.count, privacy: .public) group line(s) replaced by Prosper's \(lines.count, privacy: .public)")
     }
 
+    /// #3312: the one line of a sync whose group renames did not all work (DchGroupRename.failureLine: no names).
+    static func logRenames(_ line: String) { log.notice("dch config: \(line, privacy: .public)") }
+
     /// #1172: what may stand inside a bracket set, alone or as a range of one kind (digits, a-z, A-Z), low to high.
     static let setMembers = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_".unicodeScalars)
 

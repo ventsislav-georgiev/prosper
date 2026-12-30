@@ -1,0 +1,23 @@
+{
+ "entry": 3312,
+ "filter": "DchGroupRenameTests",
+ "note": "#3312: dch --group-rename runs for a renamed session group before Prosper writes dch's config. Every row works on a fake dch and its own config file: no dch runs, no real config is read.",
+ "mutants": [
+  {"name": "rename-never-told", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift", "filter": "DchGroupRenameTests/testTwoRenamesInsideTheSettleTimeAreOneCall",
+   "old": "if !renames.isEmpty, let bin, DchCommand.isAtLeast(bin.version, DchGroupRename.minimum) {", "new": "if renames.isEmpty, let bin, DchCommand.isAtLeast(bin.version, DchGroupRename.minimum) {", "expect": "killed"},
+  {"name": "older-dch-asked", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift", "filter": "DchGroupRenameTests/testAnOlderDchAndNoDch",
+   "old": "if !renames.isEmpty, let bin, DchCommand.isAtLeast(bin.version, DchGroupRename.minimum) {", "new": "if !renames.isEmpty, let bin {", "expect": "killed"},
+  {"name": "owner-gone-still-renames", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift", "filter": "DchGroupRenameTests/testOnlyTheOwnerRenames",
+   "old": "                    guard owner(.dchConfig) else { return nil }\n", "new": "", "expect": "killed"},
+  {"name": "adopting-sync-renames", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift", "filter": "DchGroupRenameTests/testAnAdoptedListRenamesNothing",
+   "old": "let renames = adopt ? [] : DchGroupRename.plan(", "new": "let renames = DchGroupRename.plan(", "expect": "killed"},
+  {"name": "chain-in-list-order", "file": "app/Sources/ProsperApp/AgentIsland/DchGroupRename.swift", "filter": "DchGroupRenameTests/testAChainRunsFromItsFreeEnd",
+   "old": "if let i = left.firstIndex(where: { inTheWay($0) == nil }) {", "new": "if let i = left.indices.first {", "expect": "killed"},
+  {"name": "second-dir-on-the-live-config", "file": "app/Sources/ProsperApp/AgentIsland/DchGroupRename.swift", "filter": "DchGroupRenameTests/testEverySocketDirsFilesMove",
+   "old": "let a = wrote ? one(dir, file.path) : .failed(\"io_error\")", "new": "let a = wrote ? one(dir, config) : .failed(\"io_error\")", "expect": "killed"},
+  {"name": "rows-jump-at-the-save", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift", "filter": "DchGroupRenameTests/testTheRowsStayInTheirGroupUntilDchHasTheNewName",
+   "old": "        placeRenamed(groups)   // #3312", "new": "        // #3312", "expect": "killed"},
+  {"name": "overlay-dropped-though-renamed-again", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift", "filter": "DchGroupRenameTests/testARenameDuringTheCallKeepsTheRowsPlaced",
+   "old": "again = was != m.to\n", "new": "again = false\n", "expect": "killed"}
+ ]
+}

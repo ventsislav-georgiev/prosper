@@ -122,6 +122,11 @@ extension EngineSettings {
     /// #1788: the dch file's group lines were checked for adoption once; unset reads false.
     var agentIslandDchGroupsAdoptChecked: Bool { store.bool(forKey: Key.agentIslandDchGroupsAdoptChecked) }
 
+    /// #3312: each group's name by id in the dch config Prosper last wrote (any thread); unset reads none.
+    var agentIslandDchGroupNames: [String: String] {
+        store.dictionary(forKey: Key.agentIslandDchGroupNames) as? [String: String] ?? [:]
+    }
+
     // MARK: Agent Island (#2652 slice 3)
 
     /// #474: "Show sessions" raw value (AgentIslandSource); unset reads nil (all sessions).

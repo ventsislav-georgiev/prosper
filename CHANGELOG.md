@@ -51,6 +51,7 @@ tag from the now-released section and put it on the new top draft.
   and the row says why it waits. Always allow stays with the Mac that runs the session. (#3285)
 - Text Viewer: `open -a Prosper <file>` opens code and settings files such as .lua, .json and .toml in it; before,
   they went to your browser. (#3325)
+- Renaming a session group now keeps the sessions you moved into it by hand, ended ones included. (#3312)
 
 ## v2.215.0
 

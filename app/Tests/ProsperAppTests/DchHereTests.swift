@@ -340,12 +340,13 @@ final class DchHereTests: XCTestCase {
             "AgentNewSession.swift": 1,      // --host --spawn (never)
             "AgentIslandModel.swift": 1,     // a reader of ps
             "DchCtl.swift": 9,               // the phone's raw verbs: a ":" is refused
+            "AgentRemoteMove.swift": 1,      // reads the answer of a --host --restart (never)
         ])
         XCTAssertEqual(asked, [
             "AgentIslandController.swift": 9, "AgentIslandActions.swift": 8, "DchConnection.swift": 5, "DchCommand.swift": 4,
             "AgentIslandModel.swift": 3, "AgentTerminalAttach.swift": 2, "SessionActions.swift": 2, "AgentWindowModel.swift": 2,
             "AgentTerminalCore.swift": 1, "DchBackends.swift": 1, "TerminalEditor.swift": 1, "ExtensionTerminalStreams.swift": 1,
-            "AgentNewSession.swift": 1,
+            "AgentNewSession.swift": 1, "AgentRemoteActions.swift": 1,   // --host --restart (never)
         ])
     }
 
