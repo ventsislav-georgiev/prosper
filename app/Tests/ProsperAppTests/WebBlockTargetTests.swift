@@ -87,6 +87,41 @@ final class WebBlockTargetTests: XCTestCase {
         }
     }
 
+    /// #2917: the place for the certificate of a test server is compiled for DEBUG alone, no product file fills it, and what is
+    /// shipped is built without DEBUG.
+    func testThePlaceForATestCertificateIsNotInTheApp() throws {
+        let words = ["testCertificate", "isTestServer"]
+        var said: [String] = []
+        let all = FileManager.default.enumerator(at: Self.appDir.appendingPathComponent("Sources"), includingPropertiesForKeys: nil)
+        for case let file as URL in try XCTUnwrap(all) where file.pathExtension == "swift" {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            guard words.contains(where: text.contains) else { continue }
+            var conditions: [String] = []
+            for line in text.split(separator: "\n").map({ $0.trimmingCharacters(in: .whitespaces) }) where !line.hasPrefix("//") {
+                if line.hasPrefix("#if") { conditions.append(line) }
+                if line.hasPrefix("#else") || line.hasPrefix("#elseif") { conditions[conditions.count - 1] = line }
+                if line.hasPrefix("#endif") { conditions.removeLast() }
+                guard words.contains(where: line.contains) else { continue }
+                XCTAssertTrue(conditions.contains("#if DEBUG"), "\(file.lastPathComponent): \(line)")
+                said.append("\(file.lastPathComponent): \(line)")
+            }
+        }
+        XCTAssertEqual(said, [
+            "WebBlock.swift: if isServer, let trust = challenge.protectionSpace.serverTrust, Self.isTestServer(challenge.protectionSpace.host, trust) {",
+            "WebBlock.swift: static var testCertificate: Data?",
+            "WebBlock.swift: static func isTestServer(_ host: String, _ trust: SecTrust) -> Bool {",
+            "WebBlock.swift: guard let testCertificate, [\"localhost\", \"127.0.0.1\"].contains(host),",
+            "WebBlock.swift: SecCertificateCopyData(shown) as Data == testCertificate else { return false }",
+        ])
+        let repo = Self.appDir.deletingLastPathComponent()
+        for manifest in ["app/Package.swift", "Package.swift"] {
+            let text = try String(contentsOf: repo.appendingPathComponent(manifest), encoding: .utf8)
+            XCTAssertFalse(text.contains("\"DEBUG\"") || text.contains("-DDEBUG"), manifest)
+        }
+        let build = try String(contentsOf: repo.appendingPathComponent("scripts/build.sh"), encoding: .utf8)
+        XCTAssertTrue(build.contains("if [[ \"$PROFILE\" == \"release\" ]]; then\n  swift build --build-system native --disable-keychain -c release\n"))
+    }
+
     func testBothManifestsDeclareItOutsideTheUmbrella() throws {
         let app = try String(contentsOf: Self.appDir.appendingPathComponent("Package.swift"), encoding: .utf8)
         let root = try String(contentsOf: Self.appDir.deletingLastPathComponent().appendingPathComponent("Package.swift"), encoding: .utf8)

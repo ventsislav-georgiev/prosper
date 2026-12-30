@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Network
 import ProsperEngineKernel
 import WebKit
@@ -36,6 +37,8 @@ final class WebTestServer: @unchecked Sendable {
     private let handler: Handler
     /// "user:password" the proxy asks for; nil asks nothing.
     private let login: String?
+    /// #2917: what it shows, then every connection is TLS; nil: http.
+    private let certificate: WebTestCertificate?
     private var _requests: [Request] = [], _connections = 0, live: [NWConnection] = []
     let port: UInt16
 
@@ -43,16 +46,17 @@ final class WebTestServer: @unchecked Sendable {
     /// Counted when accepted, so a connection without a byte counts too.
     var connections: Int { lock.withLock { _connections } }
     func saw(_ path: String) -> Int { requests.filter { $0.path == path }.count }
-    func url(_ path: String) -> String { "http://127.0.0.1:\(port)\(path)" }
+    func url(_ path: String) -> String { "\(certificate == nil ? "http" : "https")://127.0.0.1:\(port)\(path)" }
+    var isOver: Bool { listener.state == .cancelled }
     /// With the login the server asks for, so no row can load a page through a proxy that asks for another one.
     var proxy: WebBlockProxy {
         let words = (login ?? "nobody:asks").split(separator: ":", maxSplits: 1).map(String.init)
         return WebBlockProxy(endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!), user: words[0], password: words[1])
     }
 
-    init(login: String? = nil, _ handler: @escaping Handler = { _, done in done(Reply()) }) throws {
-        (self.login, self.handler) = (login, handler)
-        let parameters = NWParameters.tcp
+    init(login: String? = nil, https certificate: WebTestCertificate? = nil, _ handler: @escaping Handler = { _, done in done(Reply()) }) throws {
+        (self.login, self.certificate, self.handler) = (login, certificate, handler)
+        let parameters = try certificate.map { NWParameters(tls: try $0.options()) } ?? .tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
         let ready = DispatchSemaphore(value: 0)
@@ -114,9 +118,96 @@ final class WebTestServer: @unchecked Sendable {
     }
 
     private func send(_ c: NWConnection, _ r: Reply) {
+        if r.status.hasPrefix("101") {   // a web socket: it stays open until the server stops
+            return c.send(content: Data((["HTTP/1.1 \(r.status)"] + r.headers + ["", ""]).joined(separator: "\r\n").utf8), completion: .contentProcessed { _ in })
+        }
         let head = ["HTTP/1.1 \(r.status)", "Content-Type: \(r.type)", "Content-Length: \(r.body.utf8.count)", "Cache-Control: no-store",
                     "Access-Control-Allow-Origin: *", "Connection: close"] + r.headers
         c.send(content: Data((head.joined(separator: "\r\n") + "\r\n\r\n" + r.body).utf8), completion: .contentProcessed { _ in c.cancel() })
+    }
+}
+
+/// #2917: a certificate for `WebTestServer`, for loopback names only. All of them are made once in a run, by one openssl, in
+/// a folder that is gone before the first is used. Key and identity live in memory: no Keychain item, no trust setting.
+struct WebTestCertificate: Sendable {
+    struct Made: Sendable {
+        /// `named` and `other` differ in the serial number alone; `expired` ended years ago.
+        let named, other, expired: WebTestCertificate
+        let folder: URL, took: Duration
+    }
+    private static let made = Result { try make() }
+    static func all() throws -> Made { try made.get() }
+
+    let der: Data
+    /// X9.63.
+    private let key: Data
+
+    func options() throws -> NWProtocolTLS.Options {
+        let kind = [kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeyClass: kSecAttrKeyClassPrivate] as CFDictionary
+        guard let secret = SecKeyCreateWithData(key as CFData, kind, nil), let shown = SecCertificateCreateWithData(nil, der as CFData),
+              let both = SecIdentityCreate(nil, shown, secret), let identity = sec_identity_create(both) else { throw CocoaError(.coderInvalidValue) }
+        let tls = NWProtocolTLS.Options()
+        sec_protocol_options_set_local_identity(tls.securityProtocolOptions, identity)
+        sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
+        // Each connection shows the certificate anew.
+        sec_protocol_options_set_tls_resumption_enabled(tls.securityProtocolOptions, false)
+        sec_protocol_options_set_tls_tickets_enabled(tls.securityProtocolOptions, false)
+        return tls
+    }
+
+    private static let config = """
+    [req]
+    distinguished_name = name
+    prompt = no
+    x509_extensions = page
+    [name]
+    CN = Prosper test server
+    [page]
+    basicConstraints = critical,CA:FALSE
+    keyUsage = critical,digitalSignature
+    extendedKeyUsage = serverAuth
+    subjectAltName = DNS:localhost,IP:127.0.0.1
+    [ca]
+    default_ca = old
+    [old]
+    database = index
+    serial = serial
+    new_certs_dir = .
+    default_md = sha256
+    policy = any
+    [any]
+    commonName = supplied
+
+    """
+    private static let commands = """
+    ecparam -name prime256v1 -genkey -noout -out key
+    req -x509 -new -key key -sha256 -days 2 -config config -outform DER -out named
+    req -x509 -new -key key -sha256 -days 2 -config config -outform DER -out other
+    req -new -key key -config config -out ask
+    ca -batch -selfsign -notext -config config -extensions page -keyfile key -in ask -startdate 20200101000000Z -enddate 20200102000000Z -out ended
+    x509 -in ended -outform DER -out expired
+
+    """
+
+    private static func make() throws -> Made {
+        let start = ContinuousClock.now, files = FileManager.default
+        let folder = testTempRoot.appendingPathComponent("web-certificate-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? files.removeItem(at: folder) }
+        for (name, text) in [("config", config), ("commands", commands), ("index", ""), ("serial", "01\n")] {
+            try Data(text.utf8).write(to: folder.appendingPathComponent(name))
+        }
+        let openssl = Process()
+        openssl.executableURL = URL(fileURLWithPath: "/usr/bin/openssl")   // without a command it reads them from its input
+        openssl.currentDirectoryURL = folder
+        openssl.standardInput = try FileHandle(forReadingFrom: folder.appendingPathComponent("commands"))
+        (openssl.standardOutput, openssl.standardError) = (FileHandle.nullDevice, FileHandle.nullDevice)
+        try openssl.run()
+        openssl.waitUntilExit()
+        func read(_ name: String) throws -> Data { try Data(contentsOf: folder.appendingPathComponent(name)) }
+        let key = try P256.Signing.PrivateKey(pemRepresentation: String(decoding: read("key"), as: UTF8.self)).x963Representation
+        func one(_ name: String) throws -> WebTestCertificate { WebTestCertificate(der: try read(name), key: key) }
+        return Made(named: try one("named"), other: try one("other"), expired: try one("expired"), folder: folder, took: ContinuousClock.now - start)
     }
 }
 
@@ -297,10 +388,17 @@ final class WebTestSite: @unchecked Sendable {
     /// 1.5 s, because the control rows' requests all arrive well inside a second on the same servers.
     func settle() async { try? await Task.sleep(for: .milliseconds(1500)) }
 
-    func server(login: String? = nil, _ handler: @escaping WebTestServer.Handler = { _, done in done(.init()) }) throws -> WebTestServer {
-        let s = try WebTestServer(login: login, handler)
+    func server(login: String? = nil, https certificate: WebTestCertificate? = nil,
+                _ handler: @escaping WebTestServer.Handler = { _, done in done(.init()) }) throws -> WebTestServer {
+        let s = try WebTestServer(login: login, https: certificate, handler)
         addTeardownBlock { s.stop() }
         return s
+    }
+
+    /// #2917: the one certificate every block takes from a server on this Mac until the row is over; nil: none, as in the app.
+    func trusts(_ certificate: WebTestCertificate?) {
+        WebBlockGuard.testCertificate = certificate?.der
+        addTeardownBlock { @MainActor in WebBlockGuard.testCertificate = nil }
     }
 
     func servers(_ names: [String]) throws -> [String: WebTestServer] {

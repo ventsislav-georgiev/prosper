@@ -1,0 +1,24 @@
+{
+  "entry": 2917,
+  "filter": "WebHttpsTests|WebBlockTargetTests",
+  "mutants": [
+    {"name": "m1_any_certificate_is_taken", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "let trust = challenge.protectionSpace.serverTrust, Self.isTestServer(challenge.protectionSpace.host, trust) {", "new": "let trust = challenge.protectionSpace.serverTrust {",
+     "expect": "killed", "filter": "WebHttpsTests/testEveryOtherCertificateIsRefusedAsInTheApp", "note": "also with the place empty"},
+    {"name": "m2_any_name_is_taken", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "guard let testCertificate, [\"localhost\", \"127.0.0.1\"].contains(host),", "new": "guard let testCertificate,",
+     "expect": "killed", "filter": "WebHttpsTests/testTheNamedCertificateIsRefusedForANameThatIsNotLoopback"},
+    {"name": "m3_the_bytes_are_not_compared", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "SecCertificateCopyData(shown) as Data == testCertificate else { return false }", "new": "!testCertificate.isEmpty else { return false }",
+     "expect": "killed", "filter": "WebHttpsTests/testEveryOtherCertificateIsRefusedAsInTheApp", "note": "the other certificate has the same key, names and dates"},
+    {"name": "m4_an_expired_one_is_taken", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "return SecTrustEvaluateWithError(dates, nil)", "new": "return true",
+     "expect": "killed", "filter": "WebHttpsTests/testEveryOtherCertificateIsRefusedAsInTheApp"},
+    {"name": "m5_the_place_is_in_the_app", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "    #if DEBUG\n    /// #2917", "new": "    #if true\n    /// #2917",
+     "expect": "killed", "filter": "WebBlockTargetTests/testThePlaceForATestCertificateIsNotInTheApp"},
+    {"name": "m6_the_place_is_never_asked", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "if isServer, let trust = challenge", "new": "if !isServer, let trust = challenge",
+     "expect": "killed", "filter": "WebHttpsTests/testAPageWithTheNamedCertificateLoadsAndItsSecureCookiesComeBack"}
+  ]
+}

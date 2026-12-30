@@ -880,8 +880,31 @@ import WebKit
     package func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
                          completionHandler: @escaping @MainActor (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let isServer = challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust
+        #if DEBUG
+        if isServer, let trust = challenge.protectionSpace.serverTrust, Self.isTestServer(challenge.protectionSpace.host, trust) {
+            return completionHandler(.useCredential, URLCredential(trust: trust))
+        }
+        #endif
         completionHandler(isServer ? .performDefaultHandling : .rejectProtectionSpace, nil)
     }
+
+    #if DEBUG
+    /// #2917: the one certificate (DER) a row of the tests takes from its own https server. Not in a release build. Nothing in
+    /// the app sets it, and it is internal, so no other module can.
+    static var testCertificate: Data?
+
+    /// Only a server on this Mac, only with these very bytes, only while the certificate is valid.
+    static func isTestServer(_ host: String, _ trust: SecTrust) -> Bool {
+        guard let testCertificate, ["localhost", "127.0.0.1"].contains(host),
+              let shown = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first,
+              SecCertificateCopyData(shown) as Data == testCertificate else { return false }
+        var dates: SecTrust?
+        guard SecTrustCreateWithCertificates(shown, SecPolicyCreateBasicX509(), &dates) == errSecSuccess, let dates,
+              SecTrustSetAnchorCertificates(dates, [shown] as CFArray) == errSecSuccess,
+              SecTrustSetNetworkFetchAllowed(dates, false) == errSecSuccess else { return false }
+        return SecTrustEvaluateWithError(dates, nil)
+    }
+    #endif
 
     // MARK: windows, questions, files, devices
 
