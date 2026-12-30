@@ -4951,6 +4951,7 @@ final class AgentIslandControlsTests: XCTestCase {
         }
         settle(c) { store.actions[a.key] == "Ended" && store.actions[b.key] == "Ended" }
         XCTAssertEqual(Set(h.kills), [["-k", "a"], ["-k", "b"]], "beside the Stop and the Restart")
+        settle(c) { h.lock.withLock { h.args.count } >= 4 }   // on a busy Mac the Restart may still wait for its thread
         c.stop(a)
         XCTAssertEqual(h.lock.withLock { h.args.count }, 4, "the row's Stop still runs: no second one")
         h.open.signal(); h.open.signal()
