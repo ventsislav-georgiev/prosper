@@ -401,6 +401,16 @@ final class WebPasskeysTests: WebBlockTestCase {
         XCTAssertEqual([without, with], ["false,false,false", "true,true,true"])
     }
 
+    /// sec-1: with one of these the system would give a page of any block the person's own passkeys.
+    func testTheAppAsksForNoPasskeysOfItsOwn() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("scripts/Prosper.entitlements"))
+        let keys = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]).keys
+        XCTAssertTrue(keys.contains("com.apple.security.device.audio-input"), "the right file")
+        XCTAssertFalse(keys.contains("com.apple.developer.web-browser.public-key-credential"))
+        XCTAssertFalse(keys.contains("com.apple.developer.associated-domains"))
+    }
+
     func testNothingOfAQuestionIsWrittenOut() async throws {
         let r = try await room()
         try await load(r)
