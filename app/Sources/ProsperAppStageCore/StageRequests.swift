@@ -57,6 +57,13 @@ package enum StageRequest: Equatable, Sendable {
     /// #3110: ends the pause of a program that came to the front twice; `.done(0)`, also when it was not paused. Only a
     /// person's press may send it, never an agent: the pause is there because the person may be using the program.
     case resume(StageAppID)
+    /// #3243: the person takes the program. What an agent is sending ends at once (`.partly` or `.refused` with `.takenOver`): the
+    /// button or key that is down comes up where it is, the rest is thrown away. Then `.done(0)`, and until `.giveBack` only
+    /// `.personInput` goes in. Both only for a person's press, never for an agent.
+    case takeOver(StageAppID)
+    case giveBack(StageAppID)
+    /// #3243: `.input` of the person, only after `.takeOver`.
+    case personInput(StageHand, StageInput)
     /// #3109: a picture of one window as it is, these places of it painted over. Which places is for Prosper to know; here
     /// nothing is judged but their number and that each lies in the window.
     case picture(StageHand, StageCovers)
@@ -65,17 +72,17 @@ package enum StageRequest: Equatable, Sendable {
     package var refusal: StageRefusal? {
         switch self {
         case .open(let bundle, let file): StageWire.isPath(bundle) && file.map(StageWire.isPath) ?? true ? nil : .badPath
-        case .input(let hand, let input): input.refusal(in: hand.rect)
+        case .input(let hand, let input), .personInput(let hand, let input): input.refusal(in: hand.rect)
         case .picture(let hand, let covers): covers.refusal(in: hand.rect)
-        case .windows, .bringHome, .quit, .resume: nil
+        case .windows, .bringHome, .quit, .resume, .takeOver, .giveBack: nil
         }
     }
 
     /// #3108: it changes nothing on a display, so it is answered while the Mac is locked or its screen is off.
     var goesWhileAway: Bool {
         switch self {
-        case .windows, .resume: true
-        case .open, .bringHome, .quit, .input, .picture: false
+        case .windows, .resume, .takeOver, .giveBack: true
+        case .open, .bringHome, .quit, .input, .personInput, .picture: false
         }
     }
 
@@ -83,7 +90,8 @@ package enum StageRequest: Equatable, Sendable {
     package func accepts(_ answer: StageAnswer) -> Bool {
         switch (self, answer) {
         case (_, .refused), (.open, .opened), (.open, .alreadyOpen), (.windows, .windows), (.bringHome, .home), (.bringHome, .ended),
-             (.quit, .ended), (.quit, .stillOpen), (.input, .done), (.input, .partly), (.resume, .done), (.picture, .picture): true
+             (.quit, .ended), (.quit, .stillOpen), (.input, .done), (.input, .partly), (.resume, .done), (.picture, .picture),
+             (.takeOver, .done), (.giveBack, .done), (.personInput, .done), (.personInput, .partly): true
         default: false
         }
     }
@@ -125,6 +133,8 @@ package enum StageRefusal: UInt8, CaseIterable, Sendable {
     case notAnswering
     // #3109
     case cannotSee, badCovers, noPicture, wrongPicture, tooLarge
+    // #3243
+    case takenOver, notTaken
 
     package var words: String {
         switch self {
@@ -158,6 +168,8 @@ package enum StageRefusal: UInt8, CaseIterable, Sendable {
         case .noPicture: "macOS did not give a picture of the window."
         case .wrongPicture: "The picture is not as large as the window, so Prosper threw it away."
         case .tooLarge: "The picture of the window is too large."
+        case .takenOver: "Stopped by the person, who has taken over this app."
+        case .notTaken: "Take over the app first."
         }
     }
 }
@@ -176,8 +188,8 @@ package enum StageNews: Equatable, Sendable {
     /// still runs. `isPaused`: the second time in 10 s; the front stays, and nothing is sent until `.resume`.
     case tookFront(StageAppID, isPaused: Bool)
     /// #3108: the Mac is locked or its screen is off (true), or it is back and the display is right again (false). Once for
-    /// each change. Until false every request but `.windows` and `.resume` is refused with `.away`. Before `ready` only true
-    /// comes: the helper then makes no display and ends.
+    /// each change. Until false every request but `.windows`, `.resume`, `.takeOver` and `.giveBack` is refused with `.away`.
+    /// Before `ready` only true comes: the helper then makes no display and ends.
     case away(Bool)
 }
 
@@ -273,6 +285,9 @@ struct StageParts {
         case 5: return .input(StageHand(app: try app(), window: try number(), rect: try rect()), try input())
         case 6: return .resume(try app())
         case 7: return .picture(StageHand(app: try app(), window: try number(), rect: try rect()), try covers())
+        case 8: return .takeOver(try app())
+        case 9: return .giveBack(try app())
+        case 10: return .personInput(StageHand(app: try app(), window: try number(), rect: try rect()), try input())
         default: throw .payload
         }
     }

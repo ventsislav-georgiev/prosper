@@ -243,6 +243,8 @@ struct StageWait {
 /// One request that is being sent. On the server's queue only.
 final class StageWork: @unchecked Sendable {
     let number: UInt32, hand: StageHand, until: Double
+    /// #3243: a take over does not end it.
+    let isPersons: Bool
     var steps: ArraySlice<StageStep>
     /// The button or key that is down: the event that lets it go.
     var held: StageEvent?
@@ -256,5 +258,7 @@ final class StageWork: @unchecked Sendable {
     var turn = Turn.due
     /// #3121: the last key can have moved the cursor, or there was none; and the element it was pressed in.
     var isMoving = true, element: Int?
-    init(_ number: UInt32, _ hand: StageHand, _ steps: [StageStep], until: Double) { (self.number, self.hand, self.steps, self.until) = (number, hand, steps[...], until) }
+    init(_ number: UInt32, _ hand: StageHand, _ steps: [StageStep], until: Double, isPersons: Bool) {
+        (self.number, self.hand, self.steps, self.until, self.isPersons) = (number, hand, steps[...], until, isPersons)
+    }
 }

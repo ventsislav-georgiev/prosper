@@ -184,13 +184,29 @@ package final class StageClient: @unchecked Sendable {
     /// #3107: events for one window of an open app. `hand` is the window as the caller saw it; when it is not exactly
     /// there any more, or its app is in front, the answer says so. `.partly`: it ended in the middle. A drag of a title bar
     /// ends so, for the window moves.
-    package func click(_ hand: StageHand, at point: StagePoint, clicks: UInt8 = 1) async -> Reply { await send(.input(hand, .click(point, clicks: clicks))) }
-    package func drag(_ hand: StageHand, from: StagePoint, to: StagePoint) async -> Reply { await send(.input(hand, .drag(from: from, to: to))) }
-    package func scroll(_ hand: StageHand, at point: StagePoint, down: Int8, right: Int8 = 0) async -> Reply {
-        await send(.input(hand, .scroll(point, down: down, right: right)))
+    package func click(_ hand: StageHand, at point: StagePoint, clicks: UInt8 = 1, by asker: StageAsker = .agent) async -> Reply {
+        await send(hand, .click(point, clicks: clicks), asker)
     }
-    package func key(_ hand: StageHand, code: UInt8, _ modifiers: StageModifiers = []) async -> Reply { await send(.input(hand, .key(code, modifiers))) }
-    package func type(_ hand: StageHand, _ text: String) async -> Reply { await send(.input(hand, .text(StageText(text)))) }
+    package func drag(_ hand: StageHand, from: StagePoint, to: StagePoint, by asker: StageAsker = .agent) async -> Reply {
+        await send(hand, .drag(from: from, to: to), asker)
+    }
+    package func scroll(_ hand: StageHand, at point: StagePoint, down: Int8, right: Int8 = 0, by asker: StageAsker = .agent) async -> Reply {
+        await send(hand, .scroll(point, down: down, right: right), asker)
+    }
+    package func key(_ hand: StageHand, code: UInt8, _ modifiers: StageModifiers = [], by asker: StageAsker = .agent) async -> Reply {
+        await send(hand, .key(code, modifiers), asker)
+    }
+    package func type(_ hand: StageHand, _ text: String, by asker: StageAsker = .agent) async -> Reply { await send(hand, .text(StageText(text)), asker) }
+    private func send(_ hand: StageHand, _ input: StageInput, _ asker: StageAsker) async -> Reply {
+        await send(asker == .person ? .personInput(hand, input) : .input(hand, input))
+    }
+
+    /// #3243: the person takes the app, or gives it back. Only for a person's press, never for an agent, and so is `by: .person`
+    /// above. What an agent is sending ends where it is: its call answers `.partly` with so many whole ones, or `.refused`, both
+    /// with `.takenOver`. From then on an agent's input is refused and not kept for later, and the person's goes in; before,
+    /// the person's is refused with `.notTaken`. While the Mac is locked both work.
+    package func takeOver(_ app: StageAppID) async -> Reply { await send(.takeOver(app)) }
+    package func giveBack(_ app: StageAppID) async -> Reply { await send(.giveBack(app)) }
 
     /// #3110: Prosper may work in the app again after it came to the front twice (StageNews.tookFront). Only for a person's
     /// press, never for an agent.
@@ -221,7 +237,9 @@ package final class StageClient: @unchecked Sendable {
 
     private func ask(_ request: StageRequest, _ reply: @escaping @Sendable (Reply) -> Void) {
         guard case .ready = phase else { return reply(.failure(.notOpen)) }
-        guard requests.count < StageWire.mostOpen else { return reply(.failure(.tooManyRequests)) }
+        // #3243: eight waiting requests of an agent keep no person from the app. It is a short frame, and so is its answer.
+        let isTaking = if case .takeOver = request { true } else { false }
+        guard requests.count < StageWire.mostOpen || isTaking else { return reply(.failure(.tooManyRequests)) }
         lastNumber &+= 1
         let number = lastNumber
         requests[number] = (request, reply)

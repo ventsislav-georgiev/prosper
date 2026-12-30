@@ -17,10 +17,10 @@ final class StageAppsClientTests: XCTestCase {
 
     /// Helpers in this process. `serves` false: only its end of the pipe, which asks and says ready when it is told to.
     private final class Helper: @unchecked Sendable {
-        let runner: StageFakeRunner, serves: Bool
+        let runner: StageFakeRunner, serves: Bool, pace: Double
         private let lock = NSLock()
         private var servers: [StageServer] = [], pipes: [Int32] = [], onExit: (@Sendable (Int32) -> Void)?, hits = 0, decoder = StageDecoder(), all: [StageMessage] = []
-        init(serves: Bool = true, _ state: StageFakeRunner.State = .init()) { (self.serves, runner) = (serves, StageFakeRunner(state)) }
+        init(serves: Bool = true, pace: Double = 0.2, _ state: StageFakeRunner.State = .init()) { (self.serves, self.pace, runner) = (serves, pace, StageFakeRunner(state)) }
         var count: Int { lock.withLock { pipes.count } }
         var hardEnds: Int { lock.withLock { hits } }
 
@@ -31,7 +31,7 @@ final class StageAppsClientTests: XCTestCase {
                 lock.withLock { pipes.append(copy); self.onExit = onExit }
                 if serves {
                     let server = StageServer(pipe: copy, queue: DispatchQueue(label: "stage-test"), maker: StageFakeDisplay(), runner: runner,
-                                             limits: StageAppsRig.limits(), peer: StageAppsRig.me(), onEnd: { onExit($0.rawValue) })
+                                             limits: StageAppsRig.limits { [pace] in $0.apps.pace = pace }, peer: StageAppsRig.me(), onEnd: { onExit($0.rawValue) })
                     lock.withLock { servers.append(server) }
                     server.start()
                 } else {
@@ -135,6 +135,52 @@ final class StageAppsClientTests: XCTestCase {
     }
 
     /// #3110
+    /// #3243. One key event each second.
+    func testTheAgentHearsHowFarItCameAndThePersonGoesOn() async throws {
+        let helper = Helper(pace: 250), c = client(helper.spawner)
+        _ = await c.open(bundle, by: .agent)
+        let hand = StageHand(app: app, window: 1000, rect: StageAppsRig.inside)
+        let early = await c.key(hand, code: 0, by: .person)
+        XCTAssertEqual(early, .failure(.refused(.notTaken)))
+        let typing = Task { await c.type(hand, String(repeating: "a", count: 100)) }
+        await until("the first key") { !helper.runner.events.isEmpty }
+        let taken = await c.takeOver(app)
+        XCTAssertEqual(taken, .success(.done(0)))
+        guard case .success(.partly(let count, .takenOver)) = await typing.value else { return XCTFail("not stopped") }
+        XCTAssertTrue((1..<100).contains(count), "\(count)")
+        let agents = await c.click(hand, at: StagePoint(x: 1, y: 1)), persons = await c.key(hand, code: 0, by: .person), back = await c.giveBack(app)
+        XCTAssertEqual([agents, persons, back], [.failure(.refused(.takenOver)), .success(.done(1)), .success(.done(0))])
+        let key = StageKey(code: 0, modifiers: []), a = StageKey("a")
+        XCTAssertEqual(helper.runner.events, (0..<count).flatMap { _ in [StageEvent.press(a), .lift(a)] } + [.press(key), .lift(key)])
+        XCTAssertEqual(StageRefusal.takenOver.words, "Stopped by the person, who has taken over this app.")
+        await c.stop()
+    }
+
+    /// #3243: each kind of the person goes as the person's, and only a take over goes beside eight that wait.
+    func testATakeOverGoesBesideEightThatWait() async throws {
+        let helper = Helper(serves: false), c = try await ready(helper), p = StagePoint(x: 10, y: 20)
+        let hand = StageHand(app: app, window: 1000, rect: StageAppsRig.inside)
+        let eight = [Task { await c.click(hand, at: p, by: .person) }, Task { await c.drag(hand, from: p, to: p, by: .person) }, Task { await c.scroll(hand, at: p, down: 1, by: .person) },
+                     Task { await c.key(hand, code: 53, by: .person) }, Task { await c.type(hand, "a", by: .person) }] + (0..<3).map { _ in Task { await c.windows() } }
+        await until("eight") { self.requests(helper).count == 8 }
+        XCTAssertEqual(requests(helper).count { if case .personInput = $0.1 { true } else { false } }, 5)
+        let ninth = await c.giveBack(app), take = Task { [app] in await c.takeOver(app) }
+        XCTAssertEqual(ninth, .failure(.tooManyRequests))
+        await until("the take over") { self.requests(helper).count == 9 }
+        let last = try XCTUnwrap(requests(helper).last)
+        XCTAssertEqual(last.1, .takeOver(app))
+        helper.say(.answer(last.0, .done(0)))
+        let taken = await take.value
+        XCTAssertEqual(taken, .success(.done(0)))
+        async let stopped: Void = c.stop()
+        for task in eight {
+            let answer = await task.value
+            XCTAssertEqual(answer, .failure(.stopped))
+        }
+        helper.exit()
+        await stopped
+    }
+
     func testAnAppThatTakesTheFrontTwiceWaitsForResume() async throws {
         let helper = Helper(), c = client(helper.spawner), hand = StageHand(app: app, window: 1000, rect: StageAppsRig.inside)
         _ = await c.open(bundle, by: .agent)

@@ -36,8 +36,8 @@ package enum StageWire {
     /// 2: the helper asks first (#3068). 3: programs and their windows (#3062). 4: clicks and keys (#3107).
     /// 5: an app that opens late (#3112). 6: an app that takes the front (#3110).
     /// 7: the Mac is locked or its screen is off (#3108). 8: why a key is not typed (#3114). 9: an app that is silent (#3121).
-    /// 10: a picture of a window (#3109).
-    package static let version: UInt8 = 10
+    /// 10: a picture of a window (#3109). 11: the person takes over (#3243).
+    package static let version: UInt8 = 11
     /// The longest frame but one with a picture, without its 4 bytes of length. The longest text (4,041 bytes with all around it), two of the
     /// longest paths (2,057) or the longest list of windows (2,128) fit.
     package static let longest = 4096
@@ -51,7 +51,7 @@ package enum StageWire {
     package static let longestPath = 1023
     /// The most windows in one answer; StageAnswer.windows says how many more there are.
     package static let mostWindows = 64
-    /// The most requests that wait for an answer (StageClient).
+    /// The most requests that wait for an answer (StageClient); a take over goes beside them (#3243).
     package static let mostOpen = 8
     /// What each end of the pipe holds unread: more than eight of the longest frames. The 8 KB of macOS would be less.
     static let room: Int32 = 65_536
@@ -94,6 +94,9 @@ package enum StageWire {
         case .input(let hand, let input): [5] + bytes(hand.app) + bytes(hand.window) + bytes(hand.rect) + self.input(input)
         case .resume(let app): [6] + bytes(app)
         case .picture(let hand, let covers): [7] + bytes(hand.app) + bytes(hand.window) + bytes(hand.rect) + self.covers(covers)
+        case .takeOver(let app): [8] + bytes(app)
+        case .giveBack(let app): [9] + bytes(app)
+        case .personInput(let hand, let input): [10] + bytes(hand.app) + bytes(hand.window) + bytes(hand.rect) + self.input(input)
         }
     }
 

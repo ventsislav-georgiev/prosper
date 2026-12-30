@@ -125,6 +125,8 @@ final class StageApps: @unchecked Sendable {
         var isInFront = false
         /// When it last came to the front by itself, and whether nothing is sent to it until `.resume`.
         var tookAt: Double?, isPaused = false
+        /// #3243: the person has it, from `.takeOver` to `.giveBack`. It ends with the program.
+        var isTaken = false
         /// What Prosper heard last.
         var told: [UInt32: Bool] = [:], rects: [UInt32: StageRect] = [:], toldAt = -Double.infinity, isUntold = false
         init(bundle: String, number: UInt32, now: Double, calm: Double) { (self.bundle, since, job, self.calm) = (bundle, now, .opening(number), calm) }
@@ -177,18 +179,42 @@ final class StageApps: @unchecked Sendable {
             change(number, id) { discard(.notInside, of: id); $0.job = .homing(number, until: now() + limits.home, leaves: false); sendHome($0) }
         case .quit(let id):
             change(number, id) { discard(.notOurs, of: id); $0.job = .quitting(number, until: now() + limits.quit); runner.quit(id) }
-        case .input(let hand, let input):
-            guard runner.canSend(input.need) else { return say(.answer(number, .refused(.missingCall))) }
-            change(number, hand.app) {
-                if $0.isPaused { return say(.answer(number, .refused(.paused))) }
-                work(on: $0, StageWork(number, hand, input.steps, until: now() + limits.input), input.need)
-            }
+        case .input(let hand, let input): send(number, hand, input, isPersons: false)
+        case .personInput(let hand, let input): send(number, hand, input, isPersons: true)
         case .picture(let hand, let covers): shoot(number, hand, covers)
         case .resume(let id):   // beside a running request too, for it sends and moves nothing
             guard let app = ours(number, id) else { return }
             if app.isPaused { (app.isPaused, app.tookAt) = (false, nil) }
             say(.answer(number, .done(0)))
+        case .takeOver(let id): takeOver(number, id)
+        case .giveBack(let id):
+            guard let app = ours(number, id) else { return }
+            app.isTaken = false   // nothing of an agent has waited for this: it was all refused
+            say(.answer(number, .done(0)))
         }
+    }
+
+    private func send(_ number: UInt32, _ hand: StageHand, _ input: StageInput, isPersons: Bool) {
+        guard runner.canSend(input.need) else { return say(.answer(number, .refused(.missingCall))) }
+        guard let app = ours(number, hand.app) else { return }
+        guard app.isTaken == isPersons else { return say(.answer(number, .refused(isPersons ? .notTaken : .takenOver))) }
+        change(number, hand.app) {
+            if $0.isPaused { return say(.answer(number, .refused(.paused))) }
+            work(on: $0, StageWork(number, hand, input.steps, until: now() + limits.input, isPersons: isPersons), input.need)
+        }
+    }
+
+    /// #3243: beside a running request too. The agent hears first how far it came, and what is down has come up by then
+    /// (`stop`); the requests of one pipe are taken in their order, so an input of the person comes after both. When nothing
+    /// runs no event goes out and no window is looked at.
+    ///
+    /// A button that is down comes up where it is, which can be a drop. Going back to the start first would send more of the
+    /// drag after the person has taken the program, over places nobody has looked at.
+    private func takeOver(_ number: UInt32, _ id: StageAppID) {
+        guard let app = ours(number, id) else { return }
+        app.isTaken = true
+        if case .working(let work) = app.job, !work.isPersons { stop(app, .takenOver) }
+        say(.answer(number, .done(0)))
     }
 
     private func open(_ number: UInt32, _ bundle: String, _ file: String?) {

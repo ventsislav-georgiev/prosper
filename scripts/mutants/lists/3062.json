@@ -24,7 +24,7 @@
      "old": "if s.jumps > limits.jumps { s.stays = true }", "new": "",
      "expect": "killed", "filter": "StageWindowsTests/testAWindowThatJumpsBackIsBroughtBackAFewTimes", "note": "a fight with the program that never ends"},
     {"name": "m8_a_ninth_request_is_sent", "file": "app/Sources/ProsperAppBlock/StageClient.swift",
-     "old": "guard requests.count < StageWire.mostOpen else { return reply(.failure(.tooManyRequests)) }", "new": "",
+     "old": "guard requests.count < StageWire.mostOpen || isTaking else { return reply(.failure(.tooManyRequests)) }", "new": "",
      "expect": "killed", "filter": "StageAppsClientTests/testTheNinthRequestIsRefusedWithoutAWord", "note": "the row's stand-in never answers it; the client gives up after 30 s with another error"}
   ]
 }

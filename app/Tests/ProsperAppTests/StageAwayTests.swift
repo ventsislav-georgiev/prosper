@@ -105,11 +105,13 @@ final class StageAwayTests: XCTestCase {
         rig.lock()
         rig.runner.change(tell: 100) { $0.front = 100 }
         hears(rig, away: true)
-        for (n, request) in [StageRequest.open(bundle: bundle, file: nil), .bringHome(app), .quit(app), .input(hand, click)].enumerated() {
+        for (n, request) in [StageRequest.open(bundle: bundle, file: nil), .bringHome(app), .quit(app), .input(hand, click), .personInput(hand, click)].enumerated() {
             XCTAssertEqual(rig.ask(UInt32(10 + n), request), .refused(.away))
         }
         XCTAssertEqual(rig.ask(20, .windows), .windows([StageWindow(id: 1000, app: app, rect: Rig.inside, isInside: false, stays: false)], foreign: 0, more: 0))
         XCTAssertEqual(rig.ask(21, .resume(app)), .done(0))
+        XCTAssertEqual(rig.ask(22, .takeOver(app)), .done(0), "#3243: a person can take it, and give it back")
+        XCTAssertEqual(rig.ask(23, .giveBack(app)), .done(0))
         usleep(150_000)
         XCTAssertEqual(rig.runner.asked("move").count, moves, "no window was moved")
         XCTAssertEqual(rig.runner.asked("quit"), [])

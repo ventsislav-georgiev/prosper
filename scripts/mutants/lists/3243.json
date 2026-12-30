@@ -1,0 +1,30 @@
+{
+  "entry": 3243,
+  "filter": "StageTakeOverTests|StageAppsClientTests",
+  "mutants": [
+    {"name": "m1_the_agent_goes_on", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "        if case .working(let work) = app.job, !work.isPersons { stop(app, .takenOver) }\n", "new": "",
+     "expect": "killed", "filter": "StageTakeOverTests/testTheRestOfATextIsNotTyped", "note": "the made-up runner writes the events down, none is sent"},
+    {"name": "m2_the_persons_own_input_ends_too", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "if case .working(let work) = app.job, !work.isPersons { stop(app, .takenOver) }", "new": "if case .working = app.job { stop(app, .takenOver) }",
+     "expect": "killed", "filter": "StageTakeOverTests/testThePersonsOwnInputIsNotStopped", "note": "made-up runner"},
+    {"name": "m3_nobody_is_asked_who_has_it", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "        guard app.isTaken == isPersons else { return say(.answer(number, .refused(isPersons ? .notTaken : .takenOver))) }\n", "new": "",
+     "expect": "killed", "filter": "StageTakeOverTests/testWhoMaySendBeforeDuringAndAfter", "note": "made-up runner"},
+    {"name": "m4_the_take_over_is_not_kept", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "        app.isTaken = true\n", "new": "",
+     "expect": "killed", "filter": "StageTakeOverTests/testAnotherProgramGoesOn", "note": "made-up runner"},
+    {"name": "m5_never_given_back", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "app.isTaken = false   // nothing", "new": "_ = app   // nothing",
+     "expect": "killed", "filter": "StageTakeOverTests/testWhoMaySendBeforeDuringAndAfter", "note": "made-up runner"},
+    {"name": "m6_eight_requests_keep_the_person_out", "file": "app/Sources/ProsperAppBlock/StageClient.swift",
+     "old": "guard requests.count < StageWire.mostOpen || isTaking else", "new": "guard requests.count < StageWire.mostOpen || (isTaking && false) else",
+     "expect": "killed", "filter": "StageAppsClientTests/testATakeOverGoesBesideEightThatWait", "note": "a stand-in for the helper"},
+    {"name": "m7_the_persons_input_goes_as_an_agents", "file": "app/Sources/ProsperAppBlock/StageClient.swift",
+     "old": "asker == .person ? .personInput(hand, input) : .input(hand, input)", "new": "asker == .person ? .input(hand, input) : .input(hand, input)",
+     "expect": "killed", "filter": "StageAppsClientTests/testATakeOverGoesBesideEightThatWait", "note": "a stand-in for the helper"},
+    {"name": "m8_not_while_the_mac_is_locked", "file": "app/Sources/ProsperAppStageCore/StageRequests.swift",
+     "old": "        case .windows, .resume, .takeOver, .giveBack: true\n        case .open,", "new": "        case .windows, .resume: true\n        case .takeOver, .giveBack, .open,",
+     "expect": "killed", "filter": "StageAwayTests/testALockBetweenTwoRequests", "note": "a made-up display"}
+  ]
+}

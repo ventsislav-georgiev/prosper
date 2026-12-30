@@ -15,7 +15,7 @@
      "old": "        let was = app.isInFront\n", "new": "        let was = false\n",
      "expect": "killed", "filter": "StageGuardTests/testAStayInFrontDoesNotCountAgain", "note": "made-up runner"},
     {"name": "m5_the_pause_is_not_kept", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
-     "old": "                if $0.isPaused { return say(.answer(number, .refused(.paused))) }\n", "new": "",
+     "old": "            if $0.isPaused { return say(.answer(number, .refused(.paused))) }\n", "new": "",
      "expect": "killed", "filter": "StageGuardTests/testTwiceInTenSecondsPauses", "note": "made-up runner"},
     {"name": "m6_the_button_stays_down", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
      "old": "if release(app, work) == nil, let up, !up.isDrag { work.count += 1 }", "new": "if let up, !up.isDrag { work.count += 1 }",
