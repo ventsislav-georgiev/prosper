@@ -262,6 +262,13 @@ public struct WebBlockState: Equatable, Sendable {
         onClose(id)
     }
 
+    /// #3253: nothing of the page of block `id` gets out any more, whatever becomes of its close.
+    func cut(_ id: String) {
+        guard let block = blocks[id] else { return }
+        block.view.configuration.websiteDataStore.proxyConfigurations = [WebBlockProxy.nowhere]
+        block.port?.close()
+    }
+
     private func end(_ id: String) {
         opening[id] = nil
         blocks.removeValue(forKey: id)?.close()

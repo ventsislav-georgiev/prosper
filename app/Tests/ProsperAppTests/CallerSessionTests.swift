@@ -674,7 +674,7 @@ final class CallerMasterTests: XCTestCase {
         "web.open": ["url": .string("http://localhost:9/")], "web.reload": [:], "web.snapshot": [:], "web.screenshot": [:],
         "web.choose": ["ref": .string("s1:e1"), "options": .array([.string("a")])], "web.click": ["ref": .string("s1:e1")], "web.type": ["key": .string("enter")],
         "web.steps": ["steps": .array([.object(["click": .string("s1:e1")])])], "web.wait": ["timeout": .number(1)], "web.console": [:],
-        "web.point": ["ref": .string("s1:e1"), "note": .string("here")], "web.picked": ["pick": .string("p-000000")], "web.close": [:], "web.list": [:],
+        "web.point": ["ref": .string("s1:e1"), "note": .string("here")], "web.picked": ["pick": .string("p-000000")], "web.close": [:], "web.list": [:], "web.sign_in": ["id": .string("si-theirs")],
     ]
 
     func testEveryWebCommandGoesByTheFoundSession() async throws {
@@ -687,6 +687,10 @@ final class CallerMasterTests: XCTestCase {
         commands.register(into: &r)
         XCTAssertEqual(r.commands.keys.sorted(), Self.arguments.keys.sorted())
         commands.seat(WebOwner(id: "w-theirs", session: "api-qa"))
+        commands.signIns.isOn = { true }   // #3253
+        commands.signIns.newID = { $0 + "theirs" }
+        (commands.signIns.load, commands.signIns.save) = ({ nil }, { _ in })
+        _ = try commands.signIns.ask(for: "work-vault", session: "api-qa", folder: nil)
         var ends: [Int32] = [-1, -1]
         XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &ends), 0)
         defer { ends.forEach { close($0) } }
@@ -694,7 +698,7 @@ final class CallerMasterTests: XCTestCase {
 
         func send(_ name: String, from: String?) async throws -> ControlReply {
             var args = Self.arguments[name] ?? [:]
-            if name != "web.list" { args["block"] = .string("w-theirs") }
+            if name != "web.list", name != "web.sign_in" { args["block"] = .string("w-theirs") }
             return await r.reply(to: try JSONEncoder().encode(ControlRequest(cmd: name, args: args, from: from)), caller: fd)
         }
         let none: ControlJSON = .object(["blocks": .array([])])

@@ -775,6 +775,7 @@ final class EngineHostTests: XCTestCase {
         checkReader(s, K.perfDiagnosticsEnabled, "perfDiagnosticsEnabled", unset: false, store: true, reads: true) { e.perfDiagnosticsEnabled }
         checkReader(s, K.agentChangeCards, "agentChangeCards", unset: true, store: false, reads: false) { e.agentChangeCards }
         checkReader(s, K.agentBrowserPane, "agentBrowserPane", unset: false, store: true, reads: true) { e.agentBrowserPane }
+        checkReader(s, K.phoneSignIn, "phoneSignIn", unset: false, store: true, reads: true) { e.phoneSignIn }   // #3253
         checkReader(s, K.launchAtLogin, "launchAtLogin", unset: true, store: false, reads: false) { e.launchAtLogin }
         checkReader(s, K.showMenuBarIcon, "showMenuBarIcon", unset: true, store: false, reads: false) { e.showMenuBarIcon }
         checkReader(s, K.showDockIcon, "showDockIcon", unset: true, store: false, reads: false) { e.showDockIcon }

@@ -47,7 +47,7 @@ import XCTest
         var r = ControlRegistry()
         commands.register(into: &r)
         r.finds("api")   // #3046: the caller is this test, which runs in no session
-        XCTAssertEqual(r.commands.values.filter(\.endsWithCaller).map(\.name).sorted(), ["web.choose", "web.click", "web.close", "web.console", "web.list", "web.open", "web.picked", "web.point", "web.reload", "web.screenshot", "web.snapshot", "web.steps", "web.type", "web.wait"])
+        XCTAssertEqual(r.commands.values.filter(\.endsWithCaller).map(\.name).sorted(), ["web.choose", "web.click", "web.close", "web.console", "web.list", "web.open", "web.picked", "web.point", "web.reload", "web.screenshot", "web.sign_in", "web.snapshot", "web.steps", "web.type", "web.wait"])
         let server = ControlServer(path: tempDir("webcall").appendingPathComponent("c.sock").path, registry: r), path = server.path
         XCTAssertTrue(server.start())
         addTeardownBlock { @MainActor in

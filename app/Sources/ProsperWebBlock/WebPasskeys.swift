@@ -13,11 +13,13 @@ import WebKit
     let asks: @MainActor (WebPasskeyQuestion) -> Void
     /// Told once for each question it got, whatever ended it: the phone's card goes away.
     let ended: @MainActor (UUID, WebPasskeyEnd) -> Void
+    /// #3253: the page of the block crashed, or its way out ended.
+    let crashed: @MainActor () -> Void
     fileprivate(set) var asked = 0
 
     package init(hosts: Set<String>, ends: ContinuousClock.Instant, asks: @escaping @MainActor (WebPasskeyQuestion) -> Void,
-                 ended: @escaping @MainActor (UUID, WebPasskeyEnd) -> Void) {
-        (self.hosts, self.ends, self.asks, self.ended) = (hosts, ends, asks, ended)
+                 ended: @escaping @MainActor (UUID, WebPasskeyEnd) -> Void, crashed: @escaping @MainActor () -> Void = {}) {
+        (self.hosts, self.ends, self.asks, self.ended, self.crashed) = (hosts, ends, asks, ended, crashed)
     }
 
     package nonisolated var sizes: KeyValuePairs<String, Int> { ["hosts": hosts.count] }
@@ -47,6 +49,8 @@ package enum WebPasskeyEnd: Sendable {
     package nonisolated let id: UUID
     package nonisolated let ask: PasskeyAsk
     fileprivate weak var home: WebPasskeys?
+
+    init(id: UUID, ask: PasskeyAsk, home: WebPasskeys? = nil) { (self.id, self.ask, self.home) = (id, ask, home) }
 
     package func answer(_ raw: PasskeyAnswer.Raw) -> Taken { home?.answer(id, raw) ?? .gone }
     /// "No", or no key.
@@ -141,6 +145,8 @@ package enum WebPasskeyEnd: Sendable {
     fileprivate func refuse(_ id: UUID) {
         if open?.id == id { end(.refused) }
     }
+
+    func pageCrashed() { signIn.crashed() }
 
     /// The open question, if there is one, ends: the page has its answer, and who took the question is told. Both once.
     func end(_ why: WebPasskeyEnd, _ answer: PasskeyAnswer.Raw? = nil) {

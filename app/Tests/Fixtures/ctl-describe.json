@@ -1853,6 +1853,27 @@
     {
       "args" : {
         "properties" : {
+          "id" : {
+            "description" : "from the last reply, to wait on; give target or id, not both",
+            "type" : "string"
+          },
+          "target" : {
+            "description" : "the name of the target, such as work-vault: 1 to 64 letters, digits, _ . and -; asked for again it gives the sign-in your session has",
+            "type" : "string"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "web.sign_in",
+      "summary" : "Not usable yet: nothing in Settings turns it on, so every call answers unavailable. It is to ask the person for a sign-in to a target, by the name they gave it on their phone: {id, state, target, block}. The person allows it there; you never give an address and never get a password, a key or a code. It waits up to 60 seconds; while state is waiting, page, question or sent, call it again with id, which answers when the state changes. page: block is open, go on in it with the other commands until the page asks for a passkey, which goes to the phone. signed_in: the page is signed in as the person; close the block when you no longer need it. Over: refused (do not ask again), timed_out, no_passkey, not_a_site, failed, gone (the sign-in or its session ended). One sign-in is open at a time, the next ones wait."
+    },
+    {
+      "args" : {
+        "properties" : {
           "block" : {
             "description" : "the id web.open gave you, such as w-k3f9zq",
             "type" : "string"

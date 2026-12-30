@@ -1,0 +1,488 @@
+import Foundation
+import ProsperControl
+import ProsperEngineKernel
+
+/// #3253: how a sign-in stands. The words are those of the agent's reply and of the phone's frames.
+package enum WebSignInState: String, Sendable, CaseIterable {
+    /// For the phone's "Open", or in line behind another one.
+    case waiting
+    /// The block opens or is open, and the agent goes on in it.
+    case page
+    /// The page asks for a passkey, and the phone has the question.
+    case question
+    /// The page has the answer and has not landed on the target yet.
+    case sent
+    /// Landed: from now on a login.
+    case signedIn = "signed_in"
+    case refused
+    case timedOut = "timed_out"
+    /// The phone has no passkey for the site that asked.
+    case noPasskey = "no_passkey"
+    /// The site that asked is not one of the target the phone holds.
+    case notASite = "not_a_site"
+    case failed
+    /// The session ended, the login ended, or the switch was turned off.
+    case gone
+
+    /// Nothing comes after it.
+    package var isOver: Bool {
+        switch self {
+        case .waiting, .page, .question, .sent, .signedIn: false
+        case .refused, .timedOut, .noPasskey, .notASite, .failed, .gone: true
+        }
+    }
+}
+
+/// #3253: what the requests need of the world.
+@MainActor package struct WebSignInSeams {
+    /// The phone rings, once for each request, when its turn comes. The frames and the push are #3254: until then nobody hears it.
+    package var ring: @MainActor (_ id: String) -> Void = { _ in }
+    /// Makes the block of a sign-in and answers with its id; nil: there is none, and nothing is left of it. Until the host lists
+    /// are there (#2921, #2922) no block opens: one without them could go on from the sign-in to anywhere.
+    package var open: @MainActor (WebSignInStart) async -> String? = { _ in nil }
+    /// Cuts the block's way out, then closes it. False: it is still there.
+    package var close: @MainActor (_ block: String) -> Bool = { _ in true }
+    /// Holds the Mac awake until what it gives back is called. The setting "keep awake" is the person's and stays as it is.
+    package var awake: @MainActor () -> @MainActor () -> Void = {
+        let hold = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "a sign-in from the phone")
+        return { ProcessInfo.processInfo.endActivity(hold) }
+    }
+}
+
+/// What a block of a sign-in is made of.
+@MainActor package struct WebSignInStart: PasskeyPrivate {
+    package let session: String, target: WebSignInTarget
+    /// The passkey hook of the block (WebBlock.init).
+    package let signIn: WebSignIn
+    package nonisolated var sizes: KeyValuePairs<String, Int> { target.sizes }
+}
+
+/// #3253: one request for a sign-in, and the login it became. Only WebSignIns changes it.
+@MainActor package final class WebSignInRequest: PasskeyPrivate {
+    package let id: String, session: String, name: String, asked: Date
+    /// The folder of the session: another one can have the same name.
+    let folder: String?
+    package fileprivate(set) var state = WebSignInState.waiting
+    /// Goes up with every change.
+    package fileprivate(set) var changes = 1
+    package fileprivate(set) var block: String?
+    package fileprivate(set) var target: WebSignInTarget?
+    package fileprivate(set) var question: WebPasskeyQuestion?
+    /// Of a login: what the phone names it by, and since when.
+    package fileprivate(set) var login: String?, since: Date?
+    /// When the present state ends by itself. nil: in line, or a login.
+    package fileprivate(set) var until: ContinuousClock.Instant?
+    /// The last state a reply told the agent.
+    var told: WebSignInState?
+
+    fileprivate var hasRung = false
+    /// 5 minutes after "Open", and 3 more.
+    fileprivate var soft: ContinuousClock.Instant?, hard: ContinuousClock.Instant?
+    fileprivate var answered: UUID?
+    /// What a "no" to the open question means.
+    fileprivate var no = WebSignInState.refused, quiet = WebSignIns.Quiet.short
+    fileprivate var sleeps: (@MainActor () -> Void)?
+    fileprivate var used: ContinuousClock.Instant
+    fileprivate var missing: ContinuousClock.Instant?
+    fileprivate var over: ContinuousClock.Instant?
+
+    fileprivate init(id: String, session: String, folder: String?, name: String, asked: Date, now: ContinuousClock.Instant) {
+        (self.id, self.session, self.folder, self.name, self.asked, used) = (id, session, folder, name, asked, now)
+    }
+
+    package nonisolated var sizes: KeyValuePairs<String, Int> { ["requests": 1] }
+}
+
+/// #3253: the sign-ins agents asked for: one after the other, with their states and limits, and the logins they became.
+///
+/// The agent only names a target. Its hosts come from the phone, with `open`. #3254 (the phone) and #3255 (Settings) use
+/// the part marked for them; no command leads there. The log gets a state or the name of a limit, and nothing else.
+@MainActor package final class WebSignIns {
+    package enum Quiet: Sendable {
+        case short, day
+    }
+    package enum Opened: Equatable, Sendable {
+        case state(WebSignInState)
+        /// Over, unknown, or not its turn.
+        case gone
+        /// The request goes on waiting.
+        case bad(WebSignInTarget.Refusal)
+    }
+
+    static let mostLogins = 3
+    static let untilOpen: Duration = .seconds(30 * 60), untilQuestion: Duration = .seconds(5 * 60), forQuestion: Duration = .seconds(3 * 60)
+    /// From the answer to the landing (section 4 of the plan).
+    static let untilLanding: Duration = .seconds(2 * 60)
+    static let unused: Duration = .seconds(8 * 3600)
+    /// How long a session may be missing before its requests end. It is missing for a moment while it restarts.
+    static let missingFor: Duration = .seconds(60)
+    /// An ended request answers this long.
+    static let kept: Duration = .seconds(3600), mostKept = 32
+
+    package var seams = WebSignInSeams()
+    var isOn: @MainActor () -> Bool = { EngineSettings.current.phoneSignIn }
+    var hasEnded: @MainActor (_ session: String) -> Bool = { _ in false }
+    var isLive: @MainActor (_ session: String) -> Bool = { _ in true }
+    var note: @MainActor (String) -> Void = { _ in }
+    var load: @MainActor () -> Data? = { EngineHost.current.defaults.data(forKey: EngineSettings.Key.phoneSignInLimits) }
+    var save: @MainActor (Data) -> Void = { EngineHost.current.defaults.set($0, forKey: EngineSettings.Key.phoneSignInLimits) }
+    var clock: @MainActor () -> ContinuousClock.Instant = { .now }
+    var date: @MainActor () -> Date = { Date() }
+    var calendar = Calendar.current
+    var nap: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0, tolerance: .seconds(1), clock: .continuous) }
+    var newID: @MainActor (_ kind: String) -> String = { kind in
+        kind + String((0..<20).compactMap { _ in "abcdefghijklmnopqrstuvwxyz0123456789".randomElement() })
+    }
+
+    /// In the order they were asked for.
+    private var requests: [WebSignInRequest] = []
+    private var limits: WebSignInLimits?
+    private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+    private var timer: Task<Void, Never>?
+
+    init() {}
+    deinit { timer?.cancel() }
+
+    // MARK: the agent's side
+
+    static let off = "sign-ins from the phone are off: only a person can turn them on"
+
+    /// The request of this session for this target: the one it has, a login too, or a new one.
+    func ask(for name: String, session: String, folder: String?) throws(ControlError) -> WebSignInRequest {
+        guard isOn() else {
+            endAll()
+            throw ControlError(Self.off, code: "unavailable")
+        }
+        tick()   // what should be over by now takes no place
+        if let mine = requests.last(where: { !$0.state.isOver && $0.name == name && $0.session == session && $0.folder == folder }) { return mine }
+        guard logins.count < Self.mostLogins else {
+            note("limit: 3 logins")
+            throw ControlError("\(Self.mostLogins) pages are signed in from the phone, the most at once: try again when one was closed", code: "busy")
+        }
+        let now = date().timeIntervalSince1970
+        switch limited({ $0.hit(at: now) }) {
+        case .quiet?:
+            note("limit: \(WebSignInLimits.Hit.quiet.rawValue)")
+            throw ControlError("the person said no to a sign-in a while ago, so the phone stays quiet for now: go on without it", code: "refused")
+        case .hour?:
+            note("limit: \(WebSignInLimits.Hit.hour.rawValue)")
+            throw ControlError("\(WebSignInLimits.most) sign-ins were asked for within an hour, the most: try again later", code: "busy")
+        case nil: break
+        }
+        limited { $0.counts(at: now) }
+        let new = WebSignInRequest(id: newID("si-"), session: session, folder: folder, name: name, asked: date(), now: clock())
+        requests.append(new)
+        note(new.state.rawValue)
+        advance()
+        arm()
+        return new
+    }
+
+    /// nil for one of another session too.
+    func request(_ id: String, session: String, folder: String?) -> WebSignInRequest? {
+        tick()
+        return requests.first { $0.id == id && $0.session == session && $0.folder == folder }
+    }
+
+    /// Until `isNews`, `end`, or the end of the caller, which changes nothing about the request.
+    package func wait(until end: ContinuousClock.Instant, _ isNews: @MainActor () -> Bool) async {
+        while !isNews(), clock() < end, !Task.isCancelled {
+            let key = UUID(), left = end - clock()
+            let bell = Task { [nap] in
+                await nap(left)
+                if !Task.isCancelled { self.wake(key) }
+            }
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { if Task.isCancelled { $0.resume() } else { waiters[key] = $0 } }
+            } onCancel: {
+                Task { @MainActor in self.wake(key) }
+            }
+            bell.cancel()
+        }
+    }
+
+    // MARK: the block's side
+
+    /// A command names the block: its login is in use.
+    func uses(_ block: String) {
+        if let login = holder(of: block), login.state == .signedIn { login.used = clock() }
+    }
+
+    /// It could not be closed when its sign-in ended. It has no way out, and no command reads it any more.
+    func isStuck(_ block: String) -> Bool { requests.contains { $0.block == block && $0.state.isOver } }
+
+    /// Whether a command may load `url` in this block. For one of a sign-in: an address of the target's sites, and as strict as
+    /// it is; anything else would build a new page without the sign-in's hook and lists. A page of a sign-in host is only loaded
+    /// `again`, or the agent could choose what the person's signature completes there. Between the answer and the landing nothing
+    /// loads: the block may be signed in at that host already.
+    func allows(_ block: String, _ url: URL?, strict: Bool, again: Bool) -> Bool {
+        guard let request = holder(of: block), let target = request.target else { return true }
+        guard let url, WebSignInTarget.isHTTPS(url), let host = WebAddress.host(of: url), strict == target.strict else { return false }
+        if request.state == .signedIn { return target.sites.contains(host) }
+        return request.answered == nil && (again ? target.asking : target.sites).contains(host)
+    }
+
+    /// THE LANDING: the main page of `block` is on `host`. The one place where a sign-in becomes a login. #3355 calls it, and
+    /// before the state turns it shuts the sign-in hosts, removes their cookies and gives the agent its eyes back.
+    package func landed(_ block: String, on host: String) {
+        guard let request = holder(of: block), request.state == .sent, request.target?.sites.contains(host) == true else { return }
+        (request.login, request.since, request.used, request.until) = (newID("lo-"), date(), clock(), nil)
+        letSleep(request)
+        turn(request, .signedIn)
+        advance()
+        arm()
+    }
+
+    /// The block is closed already, by a command, the person or the app.
+    func closed(_ block: String) {
+        let request = holder(of: block)
+        for one in requests where one.block == block { one.block = nil }
+        guard let request else { return }
+        finish(request, request.state == .signedIn ? .gone : .failed)
+    }
+
+    /// Its page crashed or did not load, so its login is gone.
+    func lost(_ block: String) {
+        if let request = holder(of: block) { finish(request, request.state == .signedIn ? .gone : .failed) }
+    }
+
+    private func holder(of block: String) -> WebSignInRequest? { requests.first { $0.block == block && !$0.state.isOver } }
+
+    // MARK: the phone's side (#3254), and that of Settings (#3255)
+
+    /// The one the phone may open or answer.
+    package var current: WebSignInRequest? { requests.first { !$0.state.isOver && $0.state != .signedIn } }
+    package var logins: [WebSignInRequest] { requests.filter { $0.state == .signedIn } }
+
+    /// The person tapped "Open". Sent again it answers with the state and opens nothing more.
+    package func open(_ id: String, _ raw: WebSignInTarget.Raw) -> Opened {
+        guard isOn() else {
+            endAll()
+            return .gone
+        }
+        tick()
+        guard let request = requests.first(where: { $0.id == id }), !request.state.isOver else { return .gone }
+        guard request.state == .waiting else { return .state(request.state) }
+        guard request === current else { return .gone }
+        let target: WebSignInTarget
+        do throws(WebSignInTarget.Refusal) { target = try WebSignInTarget(raw, for: request.name) } catch { return .bad(error) }
+        let soft = clock() + Self.untilQuestion, hard = soft + Self.forQuestion
+        (request.target, request.soft, request.hard, request.until) = (target, soft, hard, soft)
+        request.sleeps = seams.awake()
+        let signIn = WebSignIn(hosts: target.asking, ends: hard, asks: { [weak self, weak request] question in
+            guard let self, let request else { return question.refuse() }
+            asks(request, question)
+        }, ended: { [weak self, weak request] id, why in
+            if let self, let request { ended(request, id, why) }
+        }, crashed: { [weak self, weak request] in
+            if let self, let request { finish(request, request.state == .signedIn ? .gone : .failed) }
+        })
+        turn(request, .page)
+        arm()
+        let start = WebSignInStart(session: request.session, target: target, signIn: signIn)
+        Task {
+            let block = await seams.open(start)
+            opened(request, block)
+        }
+        return .state(.page)
+    }
+
+    /// Sent again it gives the same answer, until the request itself ends.
+    package func answer(_ id: String, _ question: UUID, _ raw: PasskeyAnswer.Raw) -> WebPasskeyQuestion.Taken {
+        guard let request = requests.first(where: { $0.id == id }), !request.state.isOver else { return .gone }
+        if request.answered == question { return .taken }
+        guard let open = request.question, open.id == question else { return .gone }
+        return open.answer(raw)
+    }
+
+    /// "Refuse", on either card.
+    package func refuse(_ id: String, quiet: Quiet) {
+        guard let request = pending(id) else { return }
+        request.quiet = quiet
+        end(request, .refused)
+    }
+    /// No passkey for the site that asked.
+    package func hasNoPasskey(_ id: String, _ question: UUID) { says(.noPasskey, id, question) }
+    /// The site that asked is none of the target the phone holds.
+    package func isNoSite(_ id: String, _ question: UUID) { says(.notASite, id, question) }
+
+    private func says(_ no: WebSignInState, _ id: String, _ question: UUID) {
+        if let request = pending(id), request.question?.id == question { end(request, no) }
+    }
+
+    /// Of the one that is open, before its landing.
+    private func pending(_ id: String) -> WebSignInRequest? { current.flatMap { $0.id == id ? $0 : nil } }
+
+    private func end(_ request: WebSignInRequest, _ no: WebSignInState) {
+        request.no = no
+        request.question?.refuse()   // the page hears a "no", and `ended` comes back
+        finish(request, no)
+    }
+
+    /// "End". False: its block could not be closed; it has no way out, the state is `failed`, and End tries again.
+    package func end(login: String) -> Bool {
+        guard let request = requests.first(where: { $0.login == login }) else { return true }
+        if request.state.isOver { return closes(request) }
+        finish(request, .gone)
+        return request.block == nil
+    }
+
+    /// The switch goes off, or every page is closed: requests and logins.
+    package func endAll() {
+        // The line first, so that none of it has its turn.
+        for request in requests.reversed() where !request.state.isOver { finish(request, .gone) }
+    }
+
+    // MARK: from one state to the next
+
+    private func advance() {
+        while let next = current, !next.hasRung {
+            next.hasRung = true
+            if logins.count < Self.mostLogins {
+                next.until = clock() + Self.untilOpen
+                return seams.ring(next.id)
+            }
+            note("limit: 3 logins")
+            finish(next, .failed)
+        }
+    }
+
+    private func opened(_ request: WebSignInRequest, _ block: String?) {
+        guard let block else { return finish(request, .failed) }   // also when it is over: then nothing happens
+        request.block = block
+        if request.state.isOver {
+            if !closes(request) { turn(request, .failed) }
+            return
+        }
+        request.changes += 1
+        wakeAll()
+    }
+
+    private func asks(_ request: WebSignInRequest, _ question: WebPasskeyQuestion) {
+        // Not after the landing: the hook is still in the page then.
+        guard request.state == .page || request.state == .sent, let soft = request.soft, let hard = request.hard else { return question.refuse() }
+        request.question = question
+        request.until = min(hard, max(soft, clock() + Self.forQuestion))
+        turn(request, .question)
+        arm()
+    }
+
+    private func ended(_ request: WebSignInRequest, _ id: UUID, _ why: WebPasskeyEnd) {
+        guard request.question?.id == id else { return }
+        request.question = nil
+        guard !request.state.isOver else { return }
+        switch why {
+        case .answered:
+            (request.answered, request.until) = (id, clock() + Self.untilLanding)
+            turn(request, .sent)
+            arm()
+        case .refused: finish(request, request.no)
+        case .stopped, .left:   // the page may ask anew
+            if request.answered == nil { return turn(request, .page) }
+            // It has a signature already: for the agent this is not the page before the answer.
+            request.until = clock() + Self.untilLanding
+            turn(request, .sent)
+            arm()
+        case .timeOver: finish(request, .timedOut)
+        }
+    }
+
+    /// The only way out of a request. Its state turns first, so whatever comes back from the steps below finds it over.
+    private func finish(_ request: WebSignInRequest, _ state: WebSignInState) {
+        guard !request.state.isOver else { return }
+        if state == .refused { quiets(request) }
+        (request.over, request.until) = (clock(), nil)
+        turn(request, state)
+        letSleep(request)
+        if !closes(request) { turn(request, .failed) }   // never told as ended
+        request.question = nil
+        advance()
+        arm()
+    }
+
+    /// The person said no: the phone rings for nobody, so the line is refused too.
+    private func quiets(_ request: WebSignInRequest) {
+        let now = date()
+        let seconds = switch request.quiet {
+        case .short: WebSignInLimits.quiet
+        case .day: calendar.dateInterval(of: .day, for: now)?.end.timeIntervalSince(now) ?? WebSignInLimits.longest
+        }
+        limited { $0.refused(at: now.timeIntervalSince1970, for: seconds) }
+        for other in requests where other !== request && other.state == .waiting {
+            other.over = clock()
+            turn(other, .refused)
+        }
+    }
+
+    /// True when no block is left.
+    private func closes(_ request: WebSignInRequest) -> Bool {
+        guard let block = request.block else { return true }
+        guard seams.close(block) else { return false }
+        request.block = nil
+        return true
+    }
+
+    private func letSleep(_ request: WebSignInRequest) {
+        let sleeps = request.sleeps
+        request.sleeps = nil
+        sleeps?()
+    }
+
+    private func turn(_ request: WebSignInRequest, _ state: WebSignInState) {
+        request.state = state
+        request.changes += 1
+        note(state.rawValue)
+        wakeAll()
+    }
+
+    private func wake(_ key: UUID) { waiters.removeValue(forKey: key)?.resume() }
+    private func wakeAll() { for key in Array(waiters.keys) { wake(key) } }
+
+    /// Read once from the store, written after each change.
+    @discardableResult private func limited<T>(_ change: (inout WebSignInLimits) -> T) -> T {
+        let before = limits
+        var now = before ?? WebSignInLimits(stored: load(), now: date().timeIntervalSince1970)
+        let result = change(&now)
+        limits = now
+        if now != before, let data = try? JSONEncoder().encode(now) { save(data) }
+        return result
+    }
+
+    // MARK: the time
+
+    /// Ends what is over by now. The timer calls it, and so does every question about a request.
+    func tick() {
+        if !isOn() { return endAll() }
+        let now = clock()
+        for request in requests.reversed() where !request.state.isOver {   // the line first, as in endAll
+            request.missing = isLive(request.session) ? nil : request.missing ?? now
+            if hasEnded(request.session) || request.missing.map({ now - $0 >= Self.missingFor }) == true {
+                finish(request, .gone)
+            } else if request.state == .signedIn {
+                if now - request.used >= Self.unused { finish(request, .gone) }
+            } else if let until = request.until, now >= until {
+                finish(request, request.state == .sent ? .failed : .timedOut)
+            }
+        }
+        // One whose block is still there stays, for `isStuck` and for End.
+        let ended = requests.filter { $0.state.isOver && $0.block == nil }
+        let old = ended.filter { $0.over.map { now - $0 >= Self.kept } ?? true } + ended.dropLast(Self.mostKept)
+        requests.removeAll { request in old.contains { $0 === request } }
+        arm()
+    }
+
+    /// Nothing runs while there is no request and no login.
+    private func arm() {
+        timer?.cancel()
+        timer = nil
+        let now = clock(), open = requests.filter { !$0.state.isOver }
+        guard !open.isEmpty else { return }
+        // Nobody tells of a session that ended before it had a block.
+        var next: Duration = open.contains { $0.state != .signedIn } ? .seconds(10) : .seconds(60)
+        for case let until? in open.map({ $0.until }) { next = min(next, max(until - now, .zero)) }
+        timer = Task { [weak self, nap, next] in
+            await nap(next)
+            if !Task.isCancelled { self?.tick() }
+        }
+    }
+}

@@ -293,7 +293,10 @@ import WebKit
     package let kind: WebBlockKind
     package let isStrict: Bool
     package let view: WebBlockView
-    package private(set) var crashed = false
+    package private(set) var crashed = false {
+        // #3253: in a turn of its own, as the block may be closed then.
+        didSet { if crashed, let passkeys { Task { passkeys.pageCrashed() } } }
+    }
     /// #2847: what its requests go through; nil with a proxy of a test. `refusedBefore`: its count at the last start of a load.
     let port: WebProxyPort?
     private var refusedBefore = 0
