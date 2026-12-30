@@ -1,0 +1,70 @@
+{
+ "entry": 3372,
+ "filter": "ProcessLabProgramTests|ProcessLabPickerTests",
+ "mutants": [
+  {
+   "name": "a-hardened-build-that-lets-itself-be-debugged-is-refused",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabProgram.swift",
+   "old": "if signing.isHardened, !signing.allowsDebugging { return .hardened }",
+   "new": "if signing.isHardened { return .hardened }",
+   "filter": "ProcessLabProgramTests/testTheReasonComesFromTheRunningProgram",
+   "expect": "killed"
+  },
+  {
+   "name": "a-refused-program-stands-among-the-apps",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabProgram.swift",
+   "old": "refusal != .looking { return recents.count + 2 }",
+   "new": "refusal != .looking { return recents.count }",
+   "filter": "ProcessLabProgramTests/testTheOrder",
+   "expect": "killed"
+  },
+  {
+   "name": "a-refused-program-is-handed-over",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabProgram.swift",
+   "old": "guard refusal == nil, let path = found.seen.path else { return nil }",
+   "new": "guard let path = found.seen.path else { return nil }",
+   "filter": "ProcessLabPickerTests/testTheReasonIsThereBeforeAPress",
+   "expect": "killed"
+  },
+  {
+   "name": "the-flags-of-the-next-program-with-that-pid-count",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabReader.swift",
+   "old": "        let answer = calls.signing(id.pid)\n        guard calls.start(id.pid) == started else { return .ended }\n",
+   "new": "        let answer = calls.signing(id.pid)\n",
+   "filter": "ProcessLabPickerTests/testTheFlagsOfTheNextProgramWithThatPidDoNotCount",
+   "expect": "killed"
+  },
+  {
+   "name": "the-answer-about-the-program-before-counts",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabReader.swift",
+   "old": "if known[id]?.edition == edition { known[id]?.refusal",
+   "new": "if known[id] != nil { known[id]?.refusal",
+   "filter": "ProcessLabPickerTests/testAnotherProgramInItsPlaceIsLookedAtAnew",
+   "expect": "killed"
+  },
+  {
+   "name": "an-ended-program-that-is-still-listed-lives-on",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabReader.swift",
+   "old": "$0.id.pid > 0 && !gone.contains($0.id.pid) && (isAll",
+   "new": "$0.id.pid > 0 && (isAll",
+   "filter": "ProcessLabPickerTests/testAnEndedProgramThatMacOSStillListsIsEnded",
+   "expect": "killed"
+  },
+  {
+   "name": "a-hidden-picker-reads-on",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPicker.swift",
+   "old": "if isSeen { begin() } else { end() }",
+   "new": "if isSeen { begin() }",
+   "filter": "ProcessLabPickerTests/testHiddenOrClosedItReadsAndWatchesNothing",
+   "expect": "killed"
+  },
+  {
+   "name": "a-start-that-ended-at-once-says-nothing",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPicker.swift",
+   "old": "} else if turn >= awaited.turn {",
+   "new": "} else if turn > awaited.turn {",
+   "filter": "ProcessLabPickerTests/testAStartThatGoesWrongSaysSo",
+   "expect": "killed"
+  }
+ ]
+}
