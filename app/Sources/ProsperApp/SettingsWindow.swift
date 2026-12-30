@@ -1258,7 +1258,7 @@ struct AgentSessionsSection: View {
 
     var body: some View {
         NeonSection("Agent Sessions",
-                    footer: "A program in a session's terminal can set the clipboard only while that session is selected in the Agent Sessions window and the window is on screen. It can never read your clipboard.") {
+                    footer: "A program in a session's terminal, on this Mac or another, can set the clipboard only while that session is selected in the Agent Sessions window and the window is on screen. It can never read your clipboard.") {
             NeonRow(Self.clipboardLabel) { Toggle("", isOn: $clipboard).labelsHidden().accessibilityLabel(Self.clipboardLabel) }
             NeonDivider()
             // #1378: applied to an open window at once (AgentsWindow.restyle). Menu, not segmented: segmented ignores the UI scale.
