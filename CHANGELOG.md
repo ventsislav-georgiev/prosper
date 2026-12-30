@@ -76,6 +76,9 @@ tag from the now-released section and put it on the new top draft.
   Agent control, "Show a card for each change", turns off the cards for everything else agents change. (#3353)
 - Zooming a pane no longer pushes the window down: "Zoomed · 1 of 2" (and "2 panes hidden, window too small") now
   stand in the free space of the pane's title bar. (#3351)
+- Claude goes on with its web page while you do not see it: behind a zoomed pane, in another layout or tab, in a
+  covered window or with the screen locked. A dot on the globe tells you, and a click on it brings the page back.
+  (#3352)
 
 ## v2.215.0
 

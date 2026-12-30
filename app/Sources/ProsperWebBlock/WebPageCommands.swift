@@ -323,7 +323,7 @@ extension WebBlockCommands {
 extension WebPage {
     /// The person can see it, as far as macOS tells.
     var isOnScreen: Bool {
-        guard let window = view.realWindow else { return false }
+        guard let window = view.realWindow, !view.isHeld else { return false }   // #3352: the holder says it is visible
         return window.isVisible && window.occlusionState.contains(.visible) && !view.isHiddenOrHasHiddenAncestor && !view.visibleRect.isEmpty
     }
 }

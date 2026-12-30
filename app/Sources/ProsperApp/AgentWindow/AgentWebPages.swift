@@ -197,7 +197,7 @@ import ProsperWebBlock
         var asks = 0
     }
 
-    @Published private(set) var pages: [AgentSessionKey: Pages] = [:] { didSet { dropAsks(); dropPicks(); looksSoon() } }
+    @Published private(set) var pages: [AgentSessionKey: Pages] = [:] { didSet { dropAsks(); dropPicks(); looksSoon(); holder.soon() } }
     @Published private(set) var drafts: [AgentSessionKey: Draft] = [:] { didSet { dropPicks() } }
     /// What is typed in the drafts; not published, so a key draws nothing.
     private var draftTexts: [UUID: String] = [:]
@@ -215,6 +215,8 @@ import ProsperWebBlock
     private var late: Set<AgentSessionKey> = []
     private var formClosed: AnyCancellable?
     private(set) var engine: (any AgentWebEngine)?
+    /// #3352: where the pages are that a session uses and the person does not see.
+    private(set) lazy var holder = AgentWebHolder(self)
     /// #2849: inside the person's own close of a tab or a pane: only that hands the keyboard on to another pane.
     private(set) var personCloses = false
     /// #2796: since when each page is idle, by block; the timer for the first that is due, and when that is; a look is on its way;
@@ -264,7 +266,10 @@ import ProsperWebBlock
         // Another session's block, or one the person has not shared, is refused by the engine; nothing may show on it.
         if let id, engine.sharing(of: id) != .unshared, let key = key(of: id), key.name == registry.from?.trimmingCharacters(in: .whitespacesAndNewlines) { begin(call, on: id) }
         defer {
-            if let id = call.id { change(id) { $0.running -= 1 } }
+            if let id = call.id {
+                change(id) { $0.running -= 1 }
+                holder.uses(id)
+            }
             refresh()
         }
         return try await Self.$call.withValue(call) { try await engine.run(command, registry, args) }
@@ -281,6 +286,7 @@ import ProsperWebBlock
         call.id = id
         idle[id] = nil   // #2796: it can be over before the next look
         change(id) { $0.running += 1 }
+        holder.uses(id)   // #3352: before the command acts
     }
 
     // MARK: WebBlockHost
@@ -288,13 +294,18 @@ import ProsperWebBlock
     /// "Shown" is a pane on screen: openWebPane answers for the layout that is shown now, so a pane that is only in another
     /// layout, too small to be drawn or behind a zoom is refused or opened here too. A tab that is not in front counts as
     /// shown: the person sees the tab.
+    /// #3352: for a command, a session that has a browser pane somewhere keeps its pages in it, seen or not; nothing on screen
+    /// changes for that. One without any is refused as before.
     func place(_ id: String, beside session: String) -> WebPlacement {
         typealias Refusal = AgentWindowModel.BesideRefusal
         guard let key = key(of: id) ?? live(session)?.key else { return .notShown(reason: Refusal.besideNotShown.rawValue) }
         guard let m = ControlSessions.model(), ControlSessions.windowOpen() else { return .notShown(reason: Refusal.windowClosed.rawValue) }
         let before = Set(m.layout.order)
+        var isUnseen = false
         switch m.openWebPane(of: key, byAgent: Self.persons == nil) {
-        case .failure(let why): return .notShown(reason: why.rawValue)
+        case .failure(let why):
+            guard Self.persons == nil, holder.isOn, why != .splitsOff, why != .windowClosed, hasPane(key, m) else { return .notShown(reason: why.rawValue) }
+            isUnseen = true
         case .success(let made): if let made { opened[key] = (made, before) }
         }
         late.remove(key)
@@ -311,8 +322,16 @@ import ProsperWebBlock
             change(id) { $0.asked = call.asked }
             begin(call, on: id)
         }
-        return .shown
+        return isUnseen ? .outOfSight : .shown
     }
+
+    /// A browser pane of `key` in any layout.
+    private func hasPane(_ key: AgentSessionKey, _ m: AgentWindowModel) -> Bool {
+        m.layouts?.webOwners.contains(key) == true || m.layout.pane(showing: .web(dir: key.dir, name: key.name)) != nil
+    }
+
+    /// #3352: a page that nobody sees goes to the holder before it loads.
+    func made(_ id: String) { holder.look() }
 
     func remove(_ id: String) {
         guard let key = key(of: id), var mine = pages[key], let i = mine.tabs.firstIndex(where: { $0.id == id }) else { return }
@@ -450,6 +469,18 @@ import ProsperWebBlock
         drafts[key] = draft
         if let web = m.layout.pane(showing: .web(dir: key.dir, name: key.name)) { m.focusPane(web) }
         return askDraft(key)
+    }
+
+    /// #3352: the mark on the globe of `pane`: the browser pane of `key` is drawn again. Its zoom ends for that; a pane that is only
+    /// in another layout opens here.
+    func bringBack(_ key: AgentSessionKey, in m: AgentWindowModel, from pane: UUID) {
+        if m.layout.zoomed != nil { AgentWindowControls.runPane(.action(.zoom), pane: pane, in: m) }
+        let before = Set(m.layout.order)
+        switch m.openWebPane(of: key) {
+        case .failure(let why): m.refuseWebPane(why.words, at: pane)
+        case .success(let made): if let made { opened[key] = (made, before) }
+        }
+        holder.soon()
     }
 
     /// The person moved to the pane of a draft: the keyboard goes into its address. False: no draft is in front.
@@ -622,6 +653,7 @@ import ProsperWebBlock
     func share(_ on: Bool, for id: String) {
         if asks[id]?.didShare == true { asks[id]?.didShare = false }   // #2879: now it is the person's choice
         engine?.setShared(on, for: id)
+        holder.look()   // #3352: out of it at once
         refresh()
     }
 

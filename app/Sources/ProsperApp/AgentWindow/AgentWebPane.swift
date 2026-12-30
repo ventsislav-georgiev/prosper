@@ -402,11 +402,13 @@ struct AgentWebPageHost: NSViewRepresentable {
     func makeNSView(context: Context) -> AgentWebPageView {
         let view = AgentWebPageView()
         view.moved = { [weak pages] in pages?.looksSoon() }
+        view.holder = pages.holder
         return view
     }
 
     func updateNSView(_ view: AgentWebPageView, context: Context) {
         view.refresh = kept ? nil : { [weak pages] in pages?.refresh() }
+        view.ids = Set(tabs.map(\.id))
         view.show(tabs.compactMap { tab in pages.engine?.view(for: tab.id).map { (tab.id, $0) } }, front: kept ? nil : front)
         view.pick(kept ? nil : picks, of: pages)
         view.point(kept || front == nil || picks != nil ? nil : points, of: pages)
@@ -440,14 +442,59 @@ final class AgentWebPageView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    // MARK: the pages (#3352: some may be in the holder)
+
+    /// Where a page goes that a session uses while nobody sees it.
+    weak var holder: AgentWebHolder? { didSet { holder?.add(self) } }
+    /// The blocks of the pane, those without a view yet too.
+    var ids: Set<String> = []
+    private struct Page {
+        let id: String
+        weak var view: NSView?
+    }
+    private var wanted: [Page] = [], front: String?
+    /// The page that had the keyboard when the holder took it, and what had it right after.
+    private weak var lent: NSView?, after: NSResponder?
+
+    private var isPane: (NSView) -> Bool { { !($0 is AgentWebPickView || $0 is AgentWebPointView) } }
+    /// The person sees this pane, as far as macOS tells.
+    private var isOnScreen: Bool { window.map { !$0.isMiniaturized && Self.onScreen($0) } == true && !isHiddenOrHasHiddenAncestor }
+
+    func wants(_ view: NSView) -> Bool { wanted.contains { $0.view === view } }
+    /// In a window, with a place for the page of `id` once that has a view.
+    func awaits(_ id: String) -> Bool { window != nil && ids.contains(id) }
+
     func show(_ pages: [(id: String, view: NSView)], front: String?) {
-        for old in subviews where !(old is AgentWebPickView || old is AgentWebPointView) && !pages.contains(where: { $0.view === old }) { old.removeFromSuperview() }
-        for (id, view) in pages {
-            if view.isHidden != (id != front) { view.isHidden = id != front }
+        (wanted, self.front) = (pages.map { Page(id: $0.id, view: $0.view) }, front)
+        for old in subviews where isPane(old) && !wants(old) { old.removeFromSuperview() }
+        arrange()
+        holder?.soon()
+    }
+
+    /// Takes its pages, but for those in the holder that the person would not see here either. `back`: that one all the same.
+    func arrange(back: NSView? = nil) {
+        for page in wanted {
+            guard let view = page.view else { continue }
+            if holder?.has(view) == true, view !== back, page.id != front || !isOnScreen { continue }
+            if view.isHidden != (page.id != front) { view.isHidden = page.id != front }
             if view.superview === self { continue }
             if !bounds.isEmpty { view.frame = bounds }
             if let over = over ?? pointer { addSubview(view, positioned: .below, relativeTo: over) } else { addSubview(view) }
+            if view === lent {
+                if let window, let after, window.firstResponder === after, !view.isHidden { AgentWebKeys.back(to: view) }
+                (lent, after) = (nil, nil)
+            }
         }
+        if !bounds.isEmpty { subviews.first(where: isPane).map { holder?.sized($0, bounds.size) } }
+    }
+
+    /// `body` puts `view` in the holder. The keyboard it had here comes back with it, unless something else has it by then.
+    func lends(_ view: NSView, _ body: () -> Void) {
+        let window = window, had = AgentWebKeys.page(of: window?.firstResponder).map { $0 === view } == true
+        body()
+        guard had else { return }
+        (lent, after) = (view, window?.firstResponder)
+        (view as? WebBlockView)?.staysFocused()
     }
 
     /// #2880: the view over the page in front.
@@ -481,10 +528,11 @@ final class AgentWebPageView: NSView {
         addSubview(new)
     }
 
-    /// The pane is not drawn any more; the pages live on, in no window. Another pane may have them already.
+    /// The pane is not drawn any more; the pages live on, in the holder or in no window. Another pane may have them already.
     func end() {
         refresh = nil
-        subviews.forEach { $0.removeFromSuperview() }
+        (wanted, ids) = ([], [])
+        for view in subviews where !isPane(view) || holder?.takes(view) != true { view.removeFromSuperview() }
     }
 
     override func setFrameSize(_ size: NSSize) {
@@ -503,10 +551,12 @@ final class AgentWebPageView: NSView {
         poll()
     }
 
-    override func viewDidHide() { super.viewDidHide(); moved?() }
-    override func viewDidUnhide() { super.viewDidUnhide(); moved?() }
+    override func viewDidHide() { super.viewDidHide(); moved?(); holder?.soon() }
+    override func viewDidUnhide() { super.viewDidUnhide(); moved?(); holder?.soon() }
 
     private func poll() {
+        if holder != nil { arrange() }   // #3352: seen again, so the page in front is back at once
+        holder?.soon()
         pointer?.poll()
         moved?()
         guard refresh != nil, let window, Self.onScreen(window) else {

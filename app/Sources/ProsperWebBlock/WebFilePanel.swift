@@ -59,7 +59,7 @@ extension NSOpenPanel: WebOpenPanel {}
             end()
             return done(nil)
         }
-        guard isPersons, let window = view.realWindow, !view.isHiddenOrHasHiddenAncestor, Self.isOnScreen(window) else { return done(nil) }
+        guard isPersons, let window = view.realWindow, !view.isHeld, !view.isHiddenOrHasHiddenAncestor, Self.isOnScreen(window) else { return done(nil) }
         (answer, self.window) = (done, window)
         round += 1
         let mine = round

@@ -3,25 +3,40 @@ import ProsperDCH
 import SwiftUI
 
 /// #2853: the globe in the header of a session's pane; there with the menu's Open Browser Pane, and it runs the same.
+/// #3352: with a dot while Claude uses a page of the session that is in no pane on screen; the press then brings that pane back.
 struct AgentWebButton: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    @ObservedObject var holder = AgentWebPages.shared.holder
+    @Environment(\.agentPaneID) private var pane
+    @Environment(\.agentPaneModel) private var model
     let open: () -> Void
 
     static let help = "Open a browser pane"
+    static let awayHelp = "Claude is using a page you do not see"
     static var width: CGFloat { sz(22) }
 
     static func of(_ panes: [AgentWindowMenuEntry], _ run: @escaping (AgentPaneVerb) -> Void) -> AgentWebButton? {
         panes.contains { if case .pane(_, _, .web) = $0 { true } else { false } } ? AgentWebButton { run(.web) } : nil
     }
 
+    /// The session of the pane, while the mark is on.
+    private var away: (key: AgentSessionKey, pane: UUID, model: AgentWindowModel)? {
+        guard !holder.away.isEmpty, let pane, let model, case let .session(dir, name)? = model.layout.panes.first(where: { $0.id == pane })?.target else { return nil }
+        let key = AgentSessionKey(dir: dir, name: name)
+        return holder.away.contains(key) ? (key, pane, model) : nil
+    }
+
     var body: some View {
-        Button(action: open) {
-            Image(systemName: AgentMenuSymbol.web).font(Neon.font(11, weight: .medium)).foregroundStyle(Neon.textSecondary)
-                .frame(width: Self.width, height: sz(18)).contentShape(Rectangle())
+        let away = away, help = away == nil ? Self.help : Self.awayHelp
+        Button { if let away { AgentWebPages.shared.bringBack(away.key, in: away.model, from: away.pane) } else { open() } } label: {
+            Image(systemName: AgentMenuSymbol.web).font(Neon.font(11, weight: .medium)).foregroundStyle(away == nil ? Neon.textSecondary : Neon.blue)
+                .frame(width: Self.width, height: sz(18))
+                .overlay(alignment: .topTrailing) { if away != nil { Circle().fill(Neon.blue).frame(width: sz(5), height: sz(5)).padding(sz(2)) } }
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(Self.help)
-        .accessibilityLabel(Self.help)
+        .help(help)
+        .accessibilityLabel(help)
     }
 }
 

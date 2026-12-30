@@ -90,6 +90,8 @@ public struct WebBlockState: Equatable, Sendable {
     /// #2835: told of every `close`, also of an id that has no block (its load failed), and with nil of `closeAll`. For the
     /// one WebBlockCommands of these blocks, which then forgets the block. A block that ends in an open is not told.
     package var onClose: @MainActor (String?) -> Void = { _ in }
+    /// #3352: the block has a new view, right before its first load.
+    package var onView: @MainActor (String) -> Void = { _ in }
     /// #2836: whether an agent may not know of the block. Any program of this user can read the log, so it has no line of it.
     /// #2865: asked after the block's close too.
     package var isHidden: @MainActor (String) -> Bool = { _ in false }
@@ -219,6 +221,7 @@ public struct WebBlockState: Equatable, Sendable {
             // A page of the person that is not shared does not even hold a line.
             if console(id) != nil, !isHidden(id) { block.view.configuration.userContentController.addUserScript(WebConsoleScript.starts(true)) }
             blocks[id] = block
+            onView(id)
         }
         let state = reloads ? await block.reload(within: limit ?? loadLimit) : await block.load(target, within: limit ?? loadLimit)
         if case .refused = state { return state }   // only a reload; the page stays

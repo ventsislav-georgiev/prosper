@@ -92,6 +92,26 @@ import ProsperBlockCore
         XCTAssertTrue(there, "\(note): no panel", line: line)
     }
 
+    /// #3352: the person pressed, then the page went out of sight, and only then it asks. The holder says that it is visible.
+    func testALateQuestionOfAPageNobodySeesGetsNo() async throws {
+        let (r, spy) = try await fileRig("<button id=l onclick=\"setTimeout(()=>f.click(),400)\">Upload</button><input type=file id=f style='display:none'>")
+        let view = try XCTUnwrap(r.view), holder = WebHolderWindow()
+        try await opens(r, "the control: in the window")
+        holder.take(view, size: view.frame.size, from: r.window)
+        XCTAssertEqual(panels.away, 1, "an open panel ends when the page goes")
+        XCTAssertEqual(spy.answers, [nil])
+        r.box.addSubview(view)
+        try await press(r)
+        holder.take(view, size: view.frame.size, from: r.window)
+        let asked = await until(.seconds(5)) { spy.answers.count == 2 }
+        XCTAssertTrue(asked, "it asked")
+        XCTAssertEqual(spy.answers, [nil, nil])
+        XCTAssertEqual(panels.shown.count, 1, "no second panel")
+        r.box.addSubview(view)
+        try await opens(r, "seen again")
+        XCTAssertEqual(panels.shown.count, 2)
+    }
+
     // MARK: it opens
 
     func testAPressOfThePersonOpensItAndThePageGetsTheFile() async throws {

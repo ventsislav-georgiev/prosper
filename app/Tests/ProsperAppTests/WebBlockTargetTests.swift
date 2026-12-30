@@ -5,7 +5,7 @@ import XCTest
 final class WebBlockTargetTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
-    private static let files = ["PasskeyAnswer.swift", "PasskeyAsk.swift", "WebAddress.swift", "WebAgentEvent.swift", "WebBlock.swift", "WebBlocks.swift", "WebChoosing.swift", "WebCommands.swift", "WebConsole.swift", "WebConsoleScript.swift", "WebFailure.swift", "WebFilePanel.swift", "WebFocus.swift", "WebInput.swift", "WebInputGuards.swift",
+    private static let files = ["PasskeyAnswer.swift", "PasskeyAsk.swift", "WebAddress.swift", "WebAgentEvent.swift", "WebBlock.swift", "WebBlocks.swift", "WebChoosing.swift", "WebCommands.swift", "WebConsole.swift", "WebConsoleScript.swift", "WebFailure.swift", "WebFilePanel.swift", "WebFocus.swift", "WebHolderWindow.swift", "WebInput.swift", "WebInputGuards.swift",
                                 "WebNotice.swift", "WebPageCommands.swift", "WebPageScript.swift", "WebPasskeyScript.swift", "WebPasskeys.swift", "WebPerson.swift", "WebPick.swift", "WebPickerNet.swift", "WebPointing.swift", "WebProxy.swift", "WebProxyAddress.swift", "WebProxyRequest.swift",
                                 "WebReader.swift", "WebReaderScript.swift", "WebRules.swift", "WebScreenshot.swift", "WebSteps.swift", "WebStrictCheck.swift", "WebWaiting.swift"]
     private static let allowedImports: Set<String> = ["Foundation", "CryptoKit", "Darwin", "os", "AppKit", "WebKit", "Network", "ProsperEngineKernel", "ProsperControl", "ProsperBlockCore"]
@@ -16,7 +16,7 @@ final class WebBlockTargetTests: XCTestCase {
             "class WebBlocks", "init", "func open", "func view", "func state", "func close", "func closeAll",
         ],
         "WebCommands.swift": [   // #2821
-            "enum WebPlacement", "protocol WebBlockHost", "func hasEnded", "class WebBlockCommands", "init", "func setStrict", "func opensStrict", "func register",
+            "enum WebPlacement", "protocol WebBlockHost", "func hasEnded", "func made", "class WebBlockCommands", "init", "func setStrict", "func opensStrict", "func register",
         ],
         "WebPerson.swift": [   // #2836
             "enum WebPersonAnswer", "struct WebMoves", "let canGoBack", "let isLoading", "var wouldResend", "enum WebSharing", "enum WebSelectionAnswer", "enum WebPointAnswer", "enum WebStep", "enum WebPickAnswer",

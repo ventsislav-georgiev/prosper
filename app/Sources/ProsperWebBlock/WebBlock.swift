@@ -61,6 +61,7 @@ import WebKit
 
     package override func viewWillMove(toWindow new: NSWindow?) {
         if let new { net?.follow(new) }
+        if let new { standIn?.follow(new) }   // #3352
         guardian.block?.files.follow(new)
         super.viewWillMove(toWindow: new)
     }
@@ -77,6 +78,16 @@ import WebKit
     }
 
     func told() { standIn = nil }
+
+    /// #3352: the view went to another window in the middle of an action, and AppKit took the keyboard from it on the way: the
+    /// page gets the focus back, or the letters that are left would go nowhere.
+    package func staysFocused() {
+        guard input.running, tell() else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(80))
+            self?.told()
+        }
+    }
 
     /// #2846: the page's process ended and the view goes on with a new one, which knows nothing of the old one's focus.
     /// An action on the old page answers `gone`. WebKit may start its Screen Time observer again with the next page.

@@ -84,7 +84,8 @@ enum WebStroke {
     var buttons: () -> Int = { NSEvent.pressedMouseButtons }
 
     private weak var view: WebBlockView?
-    private var running = false, crashed = false, sent = 0
+    private(set) var running = false
+    private var crashed = false, sent = 0
     /// Closing a block, or dropping it, takes it from the guardian.
     private var ended: Bool { crashed || view?.guardian.block == nil }
     private(set) var pressed = false

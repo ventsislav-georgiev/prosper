@@ -6,6 +6,8 @@ import WebKit
 /// Whether the person sees the block: its pane is there, or a short code says why not, such as "no-room".
 public enum WebPlacement: Equatable, Sendable {
     case shown
+    /// #3352: it has a place, but the person does not see it now, and nothing was brought to the front.
+    case outOfSight
     case notShown(reason: String)
 }
 
@@ -23,11 +25,14 @@ public enum WebPlacement: Equatable, Sendable {
     /// #2850: `session` ended for sure, so a new block may take the place of one of its own. Not the opposite of `isLive`,
     /// which is false too for a name that two sessions have: false whenever the host does not know.
     func hasEnded(session: String) -> Bool
+    /// #3352: block `id` has a new view, and its page is about to load in it.
+    func made(_ id: String)
 }
 
 extension WebBlockHost {
     /// A host that does not say keeps every block.
     public func hasEnded(session: String) -> Bool { false }
+    public func made(_ id: String) {}
 }
 
 /// #2821: the web.* commands for the agent sessions of a host. #2835: a session has as many blocks as it opens, `most` in
@@ -66,6 +71,7 @@ extension WebBlockHost {
     public init(blocks: WebBlocks, host: any WebBlockHost) {
         (self.blocks, self.host) = (blocks, host)
         blocks.onClose = { [weak self] in self?.forget($0) }
+        blocks.onView = { [weak self] in self?.host?.made($0) }
         blocks.isHidden = { [weak self] id in
             guard let self else { return true }   // nobody knows any more
             return owners[id]?.isHidden ?? closedHidden.contains(id)
@@ -115,7 +121,7 @@ extension WebBlockHost {
             registry.register(command)
         }
         let block = ControlArg(type: "string", required: true, summary: "the id web.open gave you, such as w-k3f9zq")
-        add("web.open", "Open a web page in a new block, or in one you have, beside your session where the person sees it: {shown, block, state: loaded or failed, reason, address, title, strict}, or {shown: false, reason} when there is no place for it and nothing was loaded. The reason \"blocked a download\" means that the address is a file: nothing was downloaded. incomplete: true means that parts of the page are missing because too much loaded at once: open it again. Keep block: the other commands need it. A session can have several blocks, so workers can browse in parallel, each in its own and signed in apart; the app has \(Self.most) in all, so web.close each one you no longer need.", [
+        add("web.open", "Open a web page in a new block, or in one you have, beside your session where the person sees it: {shown, block, state: loaded or failed, reason, address, title, strict}, or {shown: false, reason} when there is no place for it and nothing was loaded. The reason \"blocked a download\" means that the address is a file: nothing was downloaded. incomplete: true means that parts of the page are missing because too much loaded at once: open it again. hidden: true means that the page loaded where the person does not see it now, such as behind a zoomed pane, and goes on there; the hidden of web.snapshot is the exact one. Keep block: the other commands need it. A session can have several blocks, so workers can browse in parallel, each in its own and signed in apart; the app has \(Self.most) in all, so web.close each one you no longer need.", [
             "block": ControlArg(type: "string", summary: "go on in this block of yours; absent: a new one"),
             "url": ControlArg(type: "string", required: true, summary: "http or https, at most 2 KB: localhost, 127.0.0.1, ::1 or a host name with a dot"),
             "strict": ControlArg(type: "boolean", summary: "true turns WebKit's lockdown on (no WebRTC, slower, fewer features); only the person turns it off again; absent: as the block was"),
@@ -182,7 +188,8 @@ extension WebBlockHost {
         }
         guard let host else { throw ControlError("the app shows no web blocks now", code: "unavailable") }
         let owner = known ?? WebOwner(id: freshID(), session: session)
-        if case .notShown(let reason) = host.place(owner.id, beside: session) {
+        let placement = host.place(owner.id, beside: session)
+        if case .notShown(let reason) = placement {
             var reply: [String: ControlJSON] = ["shown": .bool(false), "reason": .string(reason)]
             if known != nil { reply["block"] = .string(owner.id) }
             return .object(reply)
@@ -193,7 +200,9 @@ extension WebBlockHost {
         if !blocks.ids.contains(owner.id) { (owner.life, owner.isUnrecorded) = (owner.life + 1, true) }
         // No wait from the count to here, so no other open comes in between.
         let end = try await loads(text, in: owner, strict: strict)
-        let reply = ControlJSON.object(end.reply.merging(["shown": .bool(true), "strict": .bool(strict)]) { $1 })
+        var more: [String: ControlJSON] = ["shown": .bool(true), "strict": .bool(strict)]
+        if placement == .outOfSight { more["hidden"] = .bool(true) }   // #3352: as in web.snapshot
+        let reply = ControlJSON.object(end.reply.merging(more) { $1 })
         record(owner, address: end.address, loaded: end.isLoaded, result: reply, registry)
         return reply
     }

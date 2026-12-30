@@ -8,7 +8,7 @@ Settings > General > Agent control > **Browser pane for Claude**. It is off by d
 
 **Let agents control Prosper**, in the same place, must be on too. While it is off, every `web.*` command is refused, also those that only read.
 
-A page opens only when there is a place for it: Agent Sessions is open, the session is in the layout on screen, no pane is zoomed and there is room for one more pane. Otherwise the command says why, and nothing is loaded.
+A page opens only when there is a place for it: Agent Sessions is open, the session is in the layout on screen, no pane is zoomed and there is room for one more pane. Otherwise the command says why, and nothing is loaded. A session that has a browser pane already can also use it while you do not see it.
 
 No card comes up for the pages Claude opens or reloads, because you see them in the pane. `ProsperApp ctl log` lists each of them. The cards for other changes have a switch in the same place, **Show a card for each change**.
 
@@ -73,6 +73,10 @@ Claude can point at a part of a page, for example the button you should press. Y
 - The x closes a page. Closing the pane closes all of its pages.
 - When the session ends, its pages stay until you close them, until another session needs the place (see Limits), or until a session of the same name in another session folder uses the browser pane. A page you have taken over stays even then, and the new session has to wait until you give it back or close it.
 - A page that Claude opened is unloaded to save memory once its session has ended and nobody has looked at it for 30 minutes. Its tab stays, with a moon, and **Open Again** loads the address anew, signed out. This never happens to a page you opened, to one you have clicked or typed on, or to one with words or a pick for Claude under it.
+- Claude can go on with a page while you do not see it: when a pane is zoomed, another layout or tab is in front, the window is covered or minimized, or the screen is locked. Nothing comes to the front, and your keyboard stays where it is. While the browser pane is not drawn, the globe in the header of the session's pane has a blue dot ("Claude is using a page you do not see"): a click on it ends the zoom and brings the pane back.
+  - Only pages Claude may use go on like this: not one you opened and did not share, and not one you have taken over.
+  - 10 minutes after Claude's last command the page goes to rest until the next one, so it costs no power.
+  - It ends when you close the Agent Sessions window, and it does not keep the Mac awake.
 - After Prosper restarts, the pane is there but empty.
 
 ## What a page can and cannot do
@@ -122,7 +126,7 @@ ProsperApp ctl web.close --json '{"block":"w-k3f9zq"}'
 ```
 
 - When a page does not load, `state` is `failed` and `reason` says why in words, with the number of the error behind them; the address is never in it. `blocked a download` means that the address is a file: nothing was downloaded.
-- `web.open` answers with `block`, the id of the new page. Every other command but `web.list` needs it. Give `block` to `web.open` to go on in a page you have. `"strict": true` opens it as strict.
+- `web.open` answers with `block`, the id of the new page. Every other command but `web.list` needs it. Give `block` to `web.open` to go on in a page you have. `"strict": true` opens it as strict. `"hidden": true` in the answer means that the page loaded where the person does not see it now, such as behind a zoomed pane. Whether the person sees it at this moment, `web.snapshot` says.
 - `web.reload` loads the page of a block again and answers once it has loaded, as `web.open` does, with `loading` too. The way back and the sign-ins stay.
   - When the page did not load last time, crashed or hangs, its address is opened again, as strict as the block is. After a crash or a failed load the block starts empty: no way back, no sign-ins.
   - `timeout` is how many seconds the page has to load, 1 to 20 (the default). When it does not load, `state` is `failed` and the block has no page any more, as with `web.open`; `web.reload` tries again.

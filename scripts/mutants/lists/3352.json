@@ -1,0 +1,33 @@
+{
+  "entry": 3352,
+  "filter": "AgentWebHolderTests",
+  "mutants": [
+    {"name": "m1_the_snapshot_believes_the_holder", "file": "app/Sources/ProsperWebBlock/WebPageCommands.swift",
+     "old": "guard let window = view.realWindow, !view.isHeld else { return false }", "new": "guard let window = view.realWindow else { return false }",
+     "expect": "killed", "filter": "WebHolderTests/testEveryCommandWorksThereAndSaysThatNobodySeesIt"},
+    {"name": "m2_a_file_question_over_the_holder", "file": "app/Sources/ProsperWebBlock/WebFilePanel.swift",
+     "old": "let window = view.realWindow, !view.isHeld, !view.isHidden", "new": "let window = view.realWindow, !view.isHidden",
+     "expect": "killed", "filter": "WebFilePanelTests/testALateQuestionOfAPageNobodySeesGetsNo"},
+    {"name": "m3_webkit_hears_that_it_is_covered", "file": "app/Sources/ProsperWebBlock/WebHolderWindow.swift",
+     "old": "NSWindow.OcclusionState { .visible }", "new": "NSWindow.OcclusionState { [] }",
+     "expect": "killed", "filter": "WebHolderTests/testAPageThereRunsAsOneOnScreen"},
+    {"name": "m4_an_unshared_page_goes_in", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebHolder.swift",
+     "old": "guard let sharing = engine.sharing(of: tab.id), sharing != .unshared, engine", "new": "guard engine.sharing(of: tab.id) != nil, engine",
+     "expect": "killed", "filter": "AgentWebHolderTests/testATakenPageAndAnUnsharedOneNeverGoIn"},
+    {"name": "m5_it_never_leaves", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebHolder.swift",
+     "old": "used[tab.id].map { $0.duration(to: clock()) < Self.usedFor } == true", "new": "used[tab.id] != nil",
+     "expect": "killed", "filter": "AgentWebHolderTests/testAfterTenMinutesItLeavesAndTheNextCommandPutsItBack"},
+    {"name": "m6_a_covered_window_moves_it_at_once", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebHolder.swift",
+     "old": "if now < moves, view.superview", "new": "if now < since, view.superview",
+     "expect": "killed", "filter": "AgentWebHolderTests/testACoveredWindow"},
+    {"name": "m7_the_command_finds_it_asleep", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "        holder.uses(id)   // #3352: before the command acts\n", "new": "",
+     "expect": "killed", "filter": "AgentWebHolderTests/testAfterTenMinutesItLeavesAndTheNextCommandPutsItBack"},
+    {"name": "m8_stop_sharing_takes_it_out_later", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "        holder.look()   // #3352: out of it at once\n", "new": "",
+     "expect": "killed", "filter": "AgentWebHolderTests/testATakenPageAndAnUnsharedOneNeverGoIn"},
+    {"name": "m9_the_dock_counts_it", "file": "app/Sources/ProsperWebBlock/WebHolderWindow.swift",
+     "old": "package final class WebHolderWindow: NSPanel {", "new": "package final class WebHolderWindow: NSWindow {",
+     "expect": "killed", "filter": "WebHolderTests/testTheWindowIsInNoListAndDoesNothing"}
+  ]
+}
