@@ -93,8 +93,9 @@ tag from the now-released section and put it on the new top draft.
   at a name for the memory of the whole session; the window of a program and the status bar show it too. A program
   whose parent has ended shows the session it says it was started by. (#3198)
 - Sessions of another Mac work more like local ones: their rows and pane headers have a menu (Open to the Side, Copy
-  Working Directory, split, zoom, close, swap), the header shows state, counts, age and folder, layouts use their
-  titles, and a copy made by a program inside such a session reaches your clipboard while you look at it. (#3282)
+  Working Directory, split, zoom, close, swap), an Option-click opens them to the side, the header shows state, counts,
+  age and folder, layouts use their titles, and a copy made by a program inside such a session reaches your clipboard
+  while you look at it. (#3282)
 
 ## v2.214.0
 
