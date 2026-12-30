@@ -79,9 +79,9 @@ final class ProcessToolbarTests: XCTestCase {
 
     func testEachButtonHasASymbolThatFitsAndAnIDOfItsOwn() async throws {
         let s = try await stage()
-        XCTAssertEqual(ProcessTool.allCases.count, 16)
-        XCTAssertEqual(Set(ProcessTool.allCases.map(\.command)).count, 16)
-        XCTAssertEqual(Set(ProcessTool.allCases.map { ProcessToolbar.id($0.command) }).count, 16)
+        XCTAssertEqual(ProcessTool.allCases.count, 17)
+        XCTAssertEqual(Set(ProcessTool.allCases.map(\.command)).count, 17)
+        XCTAssertEqual(Set(ProcessTool.allCases.map { ProcessToolbar.id($0.command) }).count, 17)
         for tool in ProcessTool.allCases {
             let name = try XCTUnwrap(tool.command.look(in: s.model).symbol, tool.rawValue)
             let image = try XCTUnwrap(NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 12.5, weight: .regular)), name)
@@ -131,7 +131,7 @@ final class ProcessToolbarTests: XCTestCase {
         XCTAssertTrue(s.model.choice.panel == .toolbar && s.model.isAsking)
         await s.settle()
         XCTAssertEqual(editor.available.map(ProcessToolList.title), ["Separator", "Keep on Top", "Why Is It Stuck", "Comments and Highlights", "Columns", "Row Colours",
-                                                                    "Save", "Collapse All", "Expand All"])
+                                                                    "Save", "Collapse All", "Expand All", "Find Open Files"])
         XCTAssertEqual(editor.offered, "keep-on-top")
         XCTAssertTrue(editor.picked == nil && !editor.canRemove && editor.step(1) == nil && !editor.canReset)
         editor.add()
@@ -317,11 +317,11 @@ final class ProcessToolbarTests: XCTestCase {
         s.model.choice.openToolbar()
         for tool in ProcessTool.allCases { s.model.choice.toolbar.add(tool.rawValue) }
         await s.settle()
-        XCTAssertEqual(strip.items.count, 16)
+        XCTAssertEqual(strip.items.count, 17)
         XCTAssertFalse(strip.hiddenItems.isEmpty)
         XCTAssertFalse(strip.more.isHidden)
-        XCTAssertEqual(strip.buttons.filter { !$0.isHidden }.count + strip.hiddenItems.count, 16)
-        XCTAssertEqual(strip.moreMenu().items.last?.title, "Expand All")
+        XCTAssertEqual(strip.buttons.filter { !$0.isHidden }.count + strip.hiddenItems.count, 17)
+        XCTAssertEqual(strip.moreMenu().items.last?.title, "Find Open Files\u{2026}")
         s.model.choice.close()
         await s.settle()
         func grey() -> [String] { strip.items.filter { !$0.isEnabled }.map(\.id) }
@@ -402,7 +402,7 @@ final class ProcessToolbarTests: XCTestCase {
         }
         let all = ProcessMenu.all.flatMap { commands($0.entries) }
         XCTAssertEqual(Set(all).count, all.count)
-        XCTAssertEqual(try menu("Tools", s).items.map(\.title), ["Why Is It Stuck\u{2026}", "Search Stacks\u{2026}", "Find Window", "Windows\u{2026}", "Comments and Highlights\u{2026}", "", "Ping Address\u{2026}", "Traceroute Address\u{2026}", "Whois Address\u{2026}", "", "Open Activity Monitor"])
+        XCTAssertEqual(try menu("Tools", s).items.map(\.title), ["Why Is It Stuck\u{2026}", "Search Stacks\u{2026}", "Find Window", "Find Open Files\u{2026}", "Windows\u{2026}", "Comments and Highlights\u{2026}", "", "Ping Address\u{2026}", "Traceroute Address\u{2026}", "Whois Address\u{2026}", "", "Open Activity Monitor"])
         XCTAssertTrue(item("Customize Toolbar\u{2026}", try menu("View", s))?.isEnabled == true)
         ProcessCommand.toolbar.run(in: s.model)
         let hidden = try XCTUnwrap(item("Customize Toolbar\u{2026}", try menu("View", s)))

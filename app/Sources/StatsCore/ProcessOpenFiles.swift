@@ -263,7 +263,7 @@ public struct ProcessFileReading: Sendable, Equatable {
 
     /// `wanted`: the kinds of the header (PROX_FDTYPE_) to read; a page of sockets asks for those alone.
     /// nil: macOS refuses, or the program is gone; `ask` finds out which.
-    static func read(_ pid: Int32, only wanted: Set<Int32>? = nil, _ calls: ProcessFileCalls = .live) -> ProcessFileReading? {
+    static func read(_ pid: Int32, only wanted: Set<Int32>? = nil, most: Int = ProcessFileReading.most, _ calls: ProcessFileCalls = .live) -> ProcessFileReading? {
         guard var all = calls.list(pid) else { return nil }
         if let wanted { all.removeAll { !wanted.contains(Int32(truncatingIfNeeded: $0.proc_fdtype)) } }
         let files = all.prefix(most).compactMap { calls.look(pid, $0) }

@@ -62,6 +62,8 @@ final class ProcessFrame: ObservableObject {
     var openNotes: () -> Void = {}
     /// #3234: Windows. The window sets it.
     var openWindows: () -> Void = {}
+    /// #3375: Find Open Files. The window sets it.
+    var openFindFiles: () -> Void = {}
     /// #3180, #3181: the window of this tool for this address. The answer: why not, or nil.
     var openNet: ProcessNetTool.Open = { _, _ in nil }
     /// #3184: the Whois window of an address or a name; likewise.
@@ -120,7 +122,7 @@ final class ProcessFrame: ObservableObject {
         services.stop()
         keep = { _ in }
         openSettings = {}
-        (openSystem, openNotes, openWindows, openNet, openWhois) = ({ _ in }, {}, {}, { _, _ in nil }, { _ in nil })
+        (openSystem, openNotes, openWindows, openFindFiles, openNet, openWhois) = ({ _ in }, {}, {}, {}, { _, _ in nil }, { _ in nil })
         popUp = { _, _ in }
         close = {}
         (setOnTop, focusMenus, focusTools) = (nil, nil, nil)
@@ -173,11 +175,18 @@ final class ProcessNSWindow: MarketplaceClosableWindow {
     var onSystem: (() -> Void)?
     /// #3167: Command-S.
     var onSave: (() -> Void)?
+    /// #3375: Shift-Command-F.
+    var onFindFiles: (() -> Void)?
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.type == .keyDown, event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
            event.characters?.lowercased() == "i" || event.charactersIgnoringModifiers?.lowercased() == "i", let onSystem {
             if !event.isARepeat { onSystem() }
+            return true
+        }
+        if let onFindFiles, event.type == .keyDown, event.modifierFlags.intersection([.command, .option, .control, .shift]) == [.command, .shift],
+           event.characters?.lowercased() == "f" || event.charactersIgnoringModifiers?.lowercased() == "f" {
+            if !event.isARepeat { onFindFiles() }
             return true
         }
         if let onSave, ProcessNSTableView.isCommand("s", event) {

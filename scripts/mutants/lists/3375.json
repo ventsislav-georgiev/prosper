@@ -1,0 +1,33 @@
+{
+  "entry": 3375,
+  "filter": "ProcessFileFinderTests|ProcessFileFinderWindowTests",
+  "mutants": [
+    {"name": "m1_a_number_is_a_process_here_too", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFileSearch.swift",
+     "old": "RowMatcher(search, ofPrograms: false)", "new": "RowMatcher(search, ofPrograms: true)",
+     "expect": "killed", "filter": "ProcessFileFinderTests/testAPidRuleIsAText", "note": "pid:7 finds nothing"},
+    {"name": "m2_the_libraries_are_left_out", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFileSearch.swift",
+     "old": "for one in libraries.libraries where !one.file.path.isEmpty {", "new": "for one in libraries.libraries where one.file.path.isEmpty {",
+     "expect": "killed", "filter": "ProcessFileFinderTests/testFilesFoldersSocketsPipesAndLibraries", "note": "201a"},
+    {"name": "m3_a_refused_program_counts_as_searched", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFileSearch.swift",
+     "old": "case .refused: refused += 1", "new": "case .refused: searched += 1",
+     "expect": "killed", "filter": "ProcessFileFinderTests/testItSaysWhoWasNotSearched", "note": "a silent zero"},
+    {"name": "m4_other_users_are_not_counted", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFileFinder.swift",
+     "old": "(waiting.count, all.count - waiting.count)", "new": "(waiting.count, 0)",
+     "expect": "killed", "filter": "ProcessFileFinderTests/testItSaysWhoWasNotSearched", "note": "204a"},
+    {"name": "m5_escape_empties_the_words_and_the_search_goes_on", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFileFinder.swift",
+     "old": "        if isRunning { halt(); return true }\n", "new": "",
+     "expect": "killed", "filter": "ProcessFileFinderTests/testResultsComeInAndStopEndsItAtOnce", "note": "Escape is Stop while it runs"},
+    {"name": "m6_a_covered_window_goes_on", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFileFinder.swift",
+     "old": "while isRunning, isSeen, asked.count", "new": "while isRunning, asked.count",
+     "expect": "killed", "filter": "ProcessFileFinderTests/testACoveredWindowAsksNoFurtherProgram", "note": "reads while nobody sees it"},
+    {"name": "m7_a_dropped_path_is_words", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFileFinder.swift",
+     "old": "        (place, problem) = (search.text, nil)\n", "new": "        problem = nil\n",
+     "expect": "killed", "filter": "ProcessFileFinderTests/testADroppedFolderFindsWhatIsBelowItAndNothingBesideIt", "note": "finds the folder beside it, too"},
+    {"name": "m8_go_takes_the_next_owner_of_the_number", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFileFinder.swift",
+     "old": "if let all, !all.contains(where: { $0.id == program.id }) {", "new": "if let all, !all.contains(where: { $0.id.pid == program.id.pid }) {",
+     "expect": "killed", "filter": "ProcessFileFinderTests/testAProgramThatHasEndedSaysSo", "note": "another program with the same number"},
+    {"name": "m9_the_field_takes_the_dropped_file", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFileFinderWindow.swift",
+     "old": "override func updateDragTypeRegistration() { unregisterDraggedTypes() }", "new": "",
+     "expect": "killed", "filter": "ProcessFileFinderWindowTests/testTheFieldIsReadyAndLeavesADroppedFileToTheWindow", "note": "its name is put in as text"}
+  ]
+}

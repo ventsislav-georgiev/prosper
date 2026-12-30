@@ -129,6 +129,11 @@ tag from the now-released section and put it on the new top draft.
   same name. (#3360)
 - Web pages in the browser pane no longer offer a passkey, which could not work there; a site can go straight to its
   other ways to sign in. (#3350)
+- Process Inspector: Find Open Files (Tools menu, Shift-Command-F, or "Who Has This Open" in the runner) shows which
+  of your programs has a file, folder, socket, pipe or library open; type a part of its name or drop it on the window.
+  (#3375)
+- It also says how many programs could not be searched and why, and leads to the process, its properties and the
+  Finder. (#3375)
 
 ## v2.215.0
 

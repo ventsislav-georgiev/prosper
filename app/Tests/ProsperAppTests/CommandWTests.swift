@@ -86,6 +86,7 @@ final class CommandWTests: XCTestCase {
         try check("System Information") { r.main.system.open(); return r.main.system.window }
         try check("Comments and Highlights", any: false) { r.main.notes.open(); return r.main.notes.window }
         try check("Windows", any: false) { r.main.windowList.open(); return r.main.windowList.window }
+        try check("Find Open Files", any: false) { r.main.fileFinder.open(); return r.main.fileFinder.window }
         try check("one program's window", any: false) { r.main.details.open(r.row); return r.main.details.window(r.row.id) }
         try check("Ping", any: false) { r.main.pings.open(r.pinged); return r.main.pings.window(r.pinged.used) }
         try check("Traceroute", any: false) { r.main.traces.open(r.pinged); return r.main.traces.window(r.pinged.used) }

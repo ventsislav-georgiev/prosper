@@ -96,7 +96,8 @@ struct RowMatcher: Sendable {
     private let number: Int32?              // a plain number also fits a pid
     private let excludes: Bool
 
-    init(_ search: RowSearch) {
+    /// `ofPrograms` false: #3375: the texts are names of files, so a number is a text like any other and pid: is none.
+    init(_ search: RowSearch, ofPrograms: Bool = true) {
         self.search = search
         let exact = search.modes.contains(.matchCase), isRegex = search.modes.contains(.regex)
         let form: Form = exact ? .exact : isRegex ? .unaccented : .folded
@@ -106,7 +107,7 @@ struct RowMatcher: Sendable {
         let rule: Rule
         if plain.isEmpty || needle.isEmpty {
             rule = .all
-        } else if plain.hasPrefix("pid:") {
+        } else if ofPrograms, plain.hasPrefix("pid:") {
             let digits = plain.dropFirst(4).trimmingCharacters(in: .whitespaces)
             if digits.isEmpty || !digits.allSatisfy(\.isNumberDigit) {
                 (rule, problem) = (.all, .noNumber)
@@ -127,7 +128,7 @@ struct RowMatcher: Sendable {
         self.form = form
         self.rule = rule
         self.problem = problem
-        number = plain.allSatisfy(\.isNumberDigit) ? Int32(plain) : nil
+        number = ofPrograms && plain.allSatisfy(\.isNumberDigit) ? Int32(plain) : nil
         excludes = search.modes.contains(.exclude)
     }
 
@@ -152,6 +153,19 @@ struct RowMatcher: Sendable {
             found = Self.first(regex, in: [texts.name, texts.shown, texts.path, texts.user, texts.comment, texts.session], isLate)
         }
         return found.map { $0 != excludes }
+    }
+
+    /// #3375: one text that belongs to no program's row; it is brought into this search's form here.
+    func fits(_ text: String, isLate: () -> Bool = { false }) -> Bool? {
+        let text = form.of(text), found: Bool?
+        switch rule {
+        case .all: return true
+        case .pid: found = false
+        case .text(let needle): found = text.range(of: needle, options: .literal) != nil
+        case .fuzzy(let needle): found = text.split(separator: "/").contains { SearchScore.isSubsequence(needle, of: String($0)) }
+        case .regex(let regex): found = Self.first(regex, in: [text], isLate)
+        }
+        return found.map { isHit in isHit != excludes }
     }
 
     /// The system calls the block now and then while it is still looking, so that a pattern such as (a+)+$ can be ended.

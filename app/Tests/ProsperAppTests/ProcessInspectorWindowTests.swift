@@ -160,6 +160,25 @@ final class ProcessInspectorWindowTests: XCTestCase {
         XCTAssertEqual(MetaCommand.openSystemInformation.label, "Open System Information")
     }
 
+    /// #3375: likewise the search for who has a file open.
+    func testWhoHasThisOpenIsInTheRunnerOnlyWhileTheExtensionIsOn() async throws {
+        let previous = CommandRouter.registry
+        addTeardownBlock { @MainActor in CommandRouter.registry = previous }
+        func titles(_ words: String) async -> [String] {
+            guard case .search(let hits) = await CommandRouter.run(words) else { return [] }
+            return hits.filter { $0.metaCommand == .openFindFiles }.map(\.title)
+        }
+        for words in ["who has this open", "find open files"] {
+            CommandRouter.registry = try registry(enabled: [Self.id])
+            let on = await titles(words)
+            XCTAssertEqual(on, ["Who Has This Open"], words)
+            CommandRouter.registry = try registry(enabled: nil)
+            let off = await titles(words)
+            XCTAssertEqual(off, [], words)
+        }
+        XCTAssertEqual(MetaCommand.openFindFiles.label, "Find Open Files")
+    }
+
     // MARK: the window
 
     func testOffOpensNothing() {

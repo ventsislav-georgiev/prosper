@@ -5,7 +5,7 @@ enum ProcessTool: String, CaseIterable {
     case refresh, options, systemInformation = "system-information", findWindow = "find-window"
     case end, forceEnd = "force-end", details, pause
     case onTop = "keep-on-top", stuck = "why-is-it-stuck", notes = "comments-and-highlights", columns, colours = "row-colours"
-    case save, collapse = "collapse-all", expand = "expand-all"
+    case save, collapse = "collapse-all", expand = "expand-all", findFiles = "find-open-files"
 
     var command: ProcessCommand {
         switch self {
@@ -25,6 +25,7 @@ enum ProcessTool: String, CaseIterable {
         case .save: .save
         case .collapse: .collapse
         case .expand: .expand
+        case .findFiles: .findFiles
         }
     }
 
@@ -47,6 +48,7 @@ enum ProcessTool: String, CaseIterable {
         case .save: "Save"
         case .collapse: "Collapse All"
         case .expand: "Expand All"
+        case .findFiles: "Find Open Files"
         }
     }
 

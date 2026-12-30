@@ -54,9 +54,9 @@ public struct ProcessLibraryReading: Sendable, Equatable {
     public init(_ libraries: [ProcessLibrary] = [], total: Int? = nil, isWhole: Bool = true, time: Double = 0, cost: Double = 0) {
         (self.libraries, self.total, self.isWhole, self.time, self.cost) = (libraries, total ?? libraries.count, isWhole, time, cost)
     }
-    init(_ map: MemoryMapReading, program: String?) {
+    init(_ map: MemoryMapReading, program: String?, most: Int = ProcessLibraryReading.most) {
         let all = ProcessLibrary.of(map.regions, program: program)
-        self.init(Array(all.prefix(Self.most)), total: all.count, isWhole: map.isWhole, time: map.time, cost: map.cost)
+        self.init(Array(all.prefix(most)), total: all.count, isWhole: map.isWhole, time: map.time, cost: map.cost)
     }
 }
 

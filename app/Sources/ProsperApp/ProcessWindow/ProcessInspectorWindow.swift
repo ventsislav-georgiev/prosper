@@ -19,6 +19,7 @@ final class ProcessInspectorWindow {
         shared.details.sessions.tools = .live()
         shared.notes.goLive()
         shared.windowList.goLive()
+        shared.fileFinder.goLive()
         shared.background.goLive()
         shared.pings.tools = .live()
         shared.traces.tools = .live()
@@ -37,6 +38,7 @@ final class ProcessInspectorWindow {
             system.extLive = extLive
             notes.extLive = extLive
             windowList.extLive = extLive
+            fileFinder.extLive = extLive
             background.extLive = extLive
             pings.extLive = extLive
             traces.extLive = extLive
@@ -56,6 +58,8 @@ final class ProcessInspectorWindow {
     let notes = ProcessNoteWindow()
     /// #3234: the window Windows, with every window of the Mac. It stays when this one closes.
     let windowList = ProcessWindowListWindow()
+    /// #3375: the window Find Open Files. It stays when this one closes.
+    let fileFinder = ProcessFileFinderWindow()
     /// #3168: the programs that are always in the background, also while no window is open.
     let background = ProcessBackgroundKeeper()
     /// #3180: the Ping windows. They stay when this one closes.
@@ -98,6 +102,8 @@ final class ProcessInspectorWindow {
         notes.goToProgram = { [weak self] in self?.goToProgram($0, $1) }
         windowList.goToProcess = { [weak self] in self?.goToProgram($0, $1) }
         stacks.goToProgram = { [weak self] in self?.goToProgram($0, $1) }
+        fileFinder.goToProcess = { [weak self] in self?.goToProgram($0, $1) }
+        fileFinder.openProperties = { [weak self] in self?.open($0.id, named: $0.name) }
         notes.trouble = background.$trouble.eraseToAnyPublisher()
         details.openNet = { [weak self] in self?.openNet($0, $1) }
         traces.openNet = { [weak self] in self?.openNet($0, $1) }
@@ -150,9 +156,10 @@ final class ProcessInspectorWindow {
 
     /// #3133: opens the window of the program that led, also while this window is closed: that one program is read once.
     /// The answer: why not, or nil.
-    func open(_ leader: ProcessLeader) -> String? {
-        let name = ProcessText.shown(leader.name)
-        switch look(leader.id) {
+    func open(_ leader: ProcessLeader) -> String? { open(leader.id, named: leader.name) }
+    private func open(_ id: ProcessIdentity, named name: String) -> String? {
+        let name = ProcessText.shown(name)
+        switch look(id) {
         case .there(let row, _) where row.state == .zombie: return "\(name) has ended"
         case .there(let row, let parent): return details.open(row, [row] + [parent].compactMap { $0 })
         case .ended: return "\(name) has ended"
@@ -237,6 +244,7 @@ final class ProcessInspectorWindow {
             self?.details.follow(onTop: $0)
             self?.notes.follow(onTop: $0)
             self?.windowList.follow(onTop: $0)
+            self?.fileFinder.follow(onTop: $0)
             self?.pings.follow(onTop: $0)
             self?.traces.follow(onTop: $0)
             self?.whois.follow(onTop: $0)
@@ -247,11 +255,13 @@ final class ProcessInspectorWindow {
         model.frame.openSystem = { [weak self] in self?.system.open($0) }
         model.frame.openNotes = { [weak self] in self?.notes.open() }
         model.frame.openWindows = { [weak self] in self?.windowList.open() }
+        model.frame.openFindFiles = { [weak self] in self?.fileFinder.open() }
         model.frame.openNet = { [weak self] in self?.openNet($0, $1) }
         model.frame.openWhois = { [weak self] in self?.whois.open($0) }
         model.choice.address.lookUp = { [weak self] in self?.pings.tools.lookUp($0, $1) ?? {} }
         win.onSystem = { [weak model] in if let model { ProcessCommand.systemInfo(nil).run(in: model) } }
         win.onSave = { [weak model] in if let model { ProcessCommand.save.run(in: model) } }
+        win.onFindFiles = { [weak model] in if let model { ProcessCommand.findFiles.run(in: model) } }
         coverObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeOcclusionStateNotification, object: win, queue: .main
         ) { [weak self, weak win] _ in

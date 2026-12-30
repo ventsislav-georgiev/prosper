@@ -437,6 +437,10 @@ final class RunnerPanel {
             if !AgentIslandController.shared.openFocused() {
                 LiveExtensionHostServices.shared.settingsOpener?("extensions")
             }
+        case .openFindFiles:
+            if !ProcessInspectorWindow.shared.fileFinder.open() {
+                LiveExtensionHostServices.shared.settingsOpener?("extensions")
+            }
         case .openSystemInformation:
             if !ProcessInspectorWindow.shared.system.open() {
                 LiveExtensionHostServices.shared.settingsOpener?("extensions")

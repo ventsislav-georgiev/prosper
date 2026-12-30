@@ -531,6 +531,7 @@ enum CommandRouter {
         // just below it.
         for e in nativeEntries where e.meta != .openProcessInspector || snap.processInspector {
             if e.meta == .openSystemInformation, !snap.processInspector { continue }   // #3100: the same extension's
+            if e.meta == .openFindFiles, !snap.processInspector { continue }   // #3375: likewise
             if let s = SearchScore.score(q: q, tokens: tokens, matchText: e.haystack,
                                          tieLen: e.title.count) {
                 hits.append(SearchHit(kind: .command, title: e.title, subtitle: "Prosper",
@@ -603,6 +604,8 @@ enum CommandRouter {
         ("Process Inspector", "process inspector processes process hacker system informer task manager activity monitor",
          "waveform.path.ecg.rectangle", .openProcessInspector),
         ("System Information", "system information performance graphs cpu memory disk", "chart.xyaxis.line", .openSystemInformation),
+        // #3375: found by other words for it too; those are never shown.
+        ("Who Has This Open", "who has this open file find open files in use handles", "doc.text.magnifyingglass", .openFindFiles),
     ]
 
     /// #2886: what finds the Sessions mode; the scored text, lowercased. Only words for the mode itself: a word-start hit
