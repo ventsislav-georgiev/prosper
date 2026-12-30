@@ -72,6 +72,8 @@ tag from the now-released section and put it on the new top draft.
 - A new session on another Mac can start with a first prompt and, for Claude, pasted images. A prompt that did not arrive
   stays with that session until you send or dismiss it. (#3293)
 - Its group can be a new one on that Mac, when Prosper there is 2.216.0 or later. (#3293)
+- Pages an agent session opens in the browser pane no longer show a card each. A new switch in Settings > General >
+  Agent control, "Show a card for each change", turns off the cards for everything else agents change. (#3353)
 
 ## v2.215.0
 

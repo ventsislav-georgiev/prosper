@@ -1,0 +1,30 @@
+{
+  "entry": 3353,
+  "filter": "ControlNoticeTests|WebCommandsTests/testNoPageOfASessionShowsACard|EngineHostTests/testTheEngineReaderReturnsTheControlDefaultsThenTheWrittenValues",
+  "mutants": [
+    {"name": "m1_a_web_page_shows_a_card", "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+     "old": "!command.hasPrefix(\"web.\") && (isMessage", "new": "(isMessage",
+     "expect": "killed", "filter": "WebCommandsTests/testNoPageOfASessionShowsACard", "note": "as before the entry"},
+    {"name": "m2_the_switch_is_not_read", "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+     "old": "(isMessage(command) || EngineSettings.current.agentChangeCards)", "new": "true",
+     "expect": "killed", "filter": "ControlNoticeTests/testTheSwitchTurnsOffTheCardsOfChangesOnly", "note": "off shows cards still"},
+    {"name": "m3_the_switch_silences_a_message", "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+     "old": "(isMessage(command) || EngineSettings.current.agentChangeCards)", "new": "EngineSettings.current.agentChangeCards",
+     "expect": "killed", "filter": "ControlNoticeTests/testTheSwitchTurnsOffTheCardsOfChangesOnly", "note": "notify says it told the person and did not"},
+    {"name": "m4_off_leaves_the_cards_on_screen", "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+     "old": "        for n in gone { n.dismiss() }\n", "new": "        _ = gone\n",
+     "expect": "killed", "filter": "ControlNoticeTests/testTurningTheSwitchOffTakesTheCardsOfChangesAway", "note": "the panels stay in"},
+    {"name": "m5_off_takes_a_message_away", "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+     "old": "content.isChange = !Self.isMessage(command)", "new": "content.isChange = true",
+     "expect": "killed", "filter": "ControlNoticeTests/testTurningTheSwitchOffTakesTheCardsOfChangesAway", "note": "unread"},
+    {"name": "m6_on_takes_the_cards_away", "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+     "old": "        guard !on else { return }\n        let gone", "new": "        let gone",
+     "expect": "killed", "filter": "ControlNoticeTests/testTurningTheSwitchOffTakesTheCardsOfChangesAway", "note": "the wrong way round"},
+    {"name": "m7_the_cards_are_off_when_unset", "file": "app/Sources/ProsperApp/EngineSettings.swift",
+     "old": "Key.agentChangeCards) as? Bool ?? true", "new": "Key.agentChangeCards) as? Bool ?? false",
+     "expect": "killed", "filter": "EngineHostTests/testTheEngineReaderReturnsTheControlDefaultsThenTheWrittenValues", "note": "on by default"},
+    {"name": "m8_the_settings_row_only_stores", "file": "app/Sources/ProsperApp/SettingsWindow.swift",
+     "old": "changeCards = $0; ControlNotices.shared.switched(on: $0)", "new": "changeCards = $0",
+     "expect": "killed", "filter": "ControlNoticeTests/testOnlyThePersonChangesTheSwitch", "note": "cards on screen stay"}
+  ]
+}

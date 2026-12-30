@@ -13,6 +13,8 @@ struct ControlNoticeContent: Equatable {
     var title: String
     var detail = ""
     var body: String? = nil
+    /// #3353: the card of a change, which the switch turns off; false: a failure, a message (notify) or a line that nothing else tells.
+    var isChange = false
 
     /// The notice as one string, its lines in order (the rows and the reading time read it).
     var text: String { ([title, detail] + [body ?? ""]).filter { !$0.isEmpty }.joined(separator: "\n") }
@@ -80,6 +82,16 @@ final class ControlChanges {
                 session.map { ControlNoticeSession(name: $0, mac: .this) })
     }
 
+    /// #3353: whether a change of `command` shows a card. None of web.*: a session browses in a pane the person sees and goes
+    /// to another page every few seconds. Else the person's switch, except for a message (`isMessage`). The log has every change
+    /// either way.
+    static func showsCard(for command: String) -> Bool {
+        !command.hasPrefix("web.") && (isMessage(command) || EngineSettings.current.agentChangeCards)
+    }
+
+    /// #3353: `notify` changes nothing: its card is all it does, and its reply says that the person was told.
+    static func isMessage(_ command: String) -> Bool { command == "notify" }
+
     /// #2523: the kind's leading symbol, by the command's first word.
     static func symbol(for command: String) -> String {
         switch command.split(separator: ".").first.map(String.init) ?? "" {
@@ -146,6 +158,7 @@ final class ControlChanges {
             for old in entries.prefix(entries.count - Self.capacity) { undos[old.id] = nil }
             entries.removeFirst(entries.count - Self.capacity)
         }
+        guard Self.showsCard(for: command) else { return e }
         let id = e.id
         var click: (@MainActor () -> Void)?
         if undo != nil { click = { [weak self] in _ = self?.undo(id) } }
@@ -159,9 +172,10 @@ final class ControlChanges {
         case let h?: .other(h)
         }
         let session = (session ?? target ?? rawSender).map { ControlNoticeSession(name: $0, mac: mac) }
-        let content = Self.content(command: command, object: object.map { OutsideText.shown($0, max: Self.objectMax) },
+        var content = Self.content(command: command, object: object.map { OutsideText.shown($0, max: Self.objectMax) },
                                    summary: summary, verb: OutsideText.shown(verb, max: 64), sender: sender, target: target,
                                    body: body, note: note.map { OutsideText.shown($0, max: Self.noteMax) })
+        content.isChange = !Self.isMessage(command)
         present(content, click, session)
         return e
     }
@@ -553,6 +567,15 @@ final class ControlNotices {
         // Never more notices than the log keeps undos for; the oldest (under "+N more") go first.
         if notices.count > ControlChanges.capacity { notices.removeFirst(notices.count - ControlChanges.capacity) }
         restack()
+    }
+
+    /// #3353: "Show a card for each change" was switched. Off takes the cards of changes away, also those under "+N more",
+    /// without their Undo; the card of a failure or a message stays. On shows nothing: only a change from then on has a card.
+    func switched(on: Bool) {
+        guard !on else { return }
+        let gone = notices.filter(\.content.isChange)
+        notices.removeAll(where: \.content.isChange)   // first, or the next ones would come up in the place of each
+        for n in gone { n.dismiss() }
     }
 
     /// Seam: the visible frame the stack hangs in. Rows swap in their own.

@@ -1693,6 +1693,8 @@ private struct GeneralPane: View {
     @State private var hasAccessibility = PermissionsManager.isAccessibilityTrusted()
     /// #1808: on by default (operator ruling); Preferences.agentControlEnabled reads the same key.
     @AppStorage(Preferences.agentControlKey, store: Preferences.defaults) private var agentControl = true
+    /// #3353: on by default; EngineSettings.agentChangeCards reads the same key.
+    @AppStorage(Preferences.agentChangeCardsKey, store: Preferences.defaults) private var changeCards = true
     /// #2791: off by default; off closes every page and browser pane.
     @AppStorage(Preferences.agentBrowserPaneKey, store: Preferences.defaults) private var browserPane = false
     /// #3272: MacKey sets it, MacPairingSheet takes it away.
@@ -1799,10 +1801,17 @@ private struct GeneralPane: View {
             }
 
             NeonSection("Agent control",
-                        footer: "Coding agents can change Prosper's settings with the ProsperApp ctl command. Each change shows a short notice with Undo, and ProsperApp ctl log lists the recent ones. Off refuses every change; agents can still read.") {
+                        footer: "Coding agents can change Prosper's settings with the ProsperApp ctl command, and ProsperApp ctl log lists the recent changes. While cards are on, each change shows a short one, the only place with its Undo; pages a session opens in the browser pane show none. A message an agent sends you with notify and a change that fails later show a card either way. While agents may not control Prosper, every change is refused; they can still read.") {
                 NeonRow("Let agents control Prosper",
                         subtitle: "Allow agents on this Mac to change Prosper's state.") {
                     Toggle("", isOn: $agentControl).labelsHidden()
+                }
+                NeonRow("Show a card for each change",
+                        subtitle: "What agents change on this Mac, with Undo. ctl log lists it either way.") {
+                    Toggle("", isOn: Binding(
+                        get: { changeCards },
+                        set: { changeCards = $0; ControlNotices.shared.switched(on: $0) }))
+                        .labelsHidden()
                 }
                 NeonRow("Browser pane for Claude", subtitle: AgentWebPages.settingDetail) {
                     Toggle("", isOn: Binding(

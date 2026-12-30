@@ -275,6 +275,9 @@ extension EngineSettings {
     /// #2079: "Record performance diagnostics" (PerfRecorder). Off by default.
     var perfDiagnosticsEnabled: Bool { store.bool(forKey: Key.perfDiagnosticsEnabled) }
 
+    /// #3353: "Show a card for each change" (ControlChanges.record). On when unset; ctl cannot set it.
+    var agentChangeCards: Bool { store.object(forKey: Key.agentChangeCards) as? Bool ?? true }
+
     /// #2791: "Browser pane for Claude": web.* and its panes (AgentWebPages). Off by default; ctl cannot set it.
     var agentBrowserPane: Bool { store.bool(forKey: Key.agentBrowserPane) }
 

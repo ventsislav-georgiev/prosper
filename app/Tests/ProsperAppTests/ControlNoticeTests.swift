@@ -400,6 +400,91 @@ final class ControlNoticeTests: XCTestCase {
         XCTAssertEqual(ControlNotice.maxSeconds, 12)
     }
 
+    // MARK: - #3353: the switch "Show a card for each change"
+
+    private func cards(_ on: Bool?) {
+        Preferences.defaults.set(on, forKey: Preferences.agentChangeCardsKey)
+        addTeardownBlock { Preferences.defaults.removeObject(forKey: Preferences.agentChangeCardsKey) }
+    }
+
+    /// On (also unset): a card as before. Off: none of any change, but the log and each Undo as before, and the cards nothing
+    /// else tells: a failure and a message. On again: nothing of the time before.
+    func testTheSwitchTurnsOffTheCardsOfChangesOnly() async {
+        let reg = registry(), changes = reg.changes, commands = ["settings.set", "sessions.say", "kits.apply"]
+        for on in [nil, true] as [Bool?] {
+            cards(on)
+            shown = []
+            for c in commands { changes.record(command: c, summary: "x", object: c) }
+            XCTAssertEqual(shown.map(\.text), commands.map { "\($0) changed\nby an agent" }, "\(String(describing: on))")
+        }
+        cards(false)
+        shown = []
+        let before = changes.entries.count
+        for c in commands + ["web.open"] { changes.record(command: c, summary: "x", object: c) }
+        let r = await call(reg, #"{"cmd":"color","args":{"to":"blue"}}"#)
+        XCTAssertTrue(r.ok, "\(r)")
+        XCTAssertEqual(shown.map(\.text), [])
+        XCTAssertEqual(changes.entries.dropFirst(before).map(\.command), commands + ["web.open", "color"])
+        let log = await logChanges(reg)
+        XCTAssertEqual(log.last?["undoable"], .bool(true))
+        XCTAssertTrue(changes.entries.last.map { changes.undo($0.id) } == true)
+        XCTAssertEqual(box.color, "red", "undone without a card")
+
+        changes.presentFailure(command: "sessions.say", title: "Message to api failed", why: "busy", session: "api")
+        changes.record(command: "notify", summary: "Build done", verb: "", object: "Build done")
+        XCTAssertEqual(shown.map(\.text), ["Message to api failed\nbusy", "Build done\nby an agent"])
+
+        cards(true)
+        XCTAssertEqual(shown.count, 2, "nothing old comes up")
+        changes.record(command: "settings.set", summary: "x", object: "Theme")
+        XCTAssertEqual(shown.count, 3)
+        XCTAssertEqual(shown.last?.text, "Theme changed\nby an agent")
+    }
+
+    /// The cards on screen and those under "+N more" go, without their Undo; a failure and a message stay.
+    func testTurningTheSwitchOffTakesTheCardsOfChangesAway() {
+        let (st, on) = stack(), changes = ControlChanges()
+        cards(true)
+        changes.present = { st.show($0, undo: $1, session: $2) }
+        var ran = 0
+        changes.presentFailure(command: "sessions.say", title: "failed", why: "busy", session: nil)
+        for t in ["a", "b"] { changes.record(command: "settings.set", summary: t, undo: { ran += 1 }, object: t) }
+        changes.record(command: "notify", summary: "Build done", verb: "", object: "Build done")
+        changes.record(command: "settings.set", summary: "c", undo: { ran += 1 }, object: "c")
+        let gone = st.notices.filter(\.content.isChange)
+        XCTAssertEqual(gone.count, 3)
+        XCTAssertEqual(st.visible.last?.text, "+3 more")
+        st.switched(on: true)
+        XCTAssertEqual(st.notices.count, 5, "on takes nothing away")
+        st.switched(on: false)
+        XCTAssertEqual(st.visible.map(\.content.title), ["Build done", "failed"])
+        XCTAssertEqual(on().count, 2, "no panel of a change and no +N more")
+        XCTAssertTrue(st.visible.allSatisfy(\.timing))
+        XCTAssertFalse(gone.contains(where: \.timing))
+        XCTAssertEqual(ran, 0)
+        st.switched(on: false)
+        st.switched(on: true)
+        XCTAssertEqual(st.notices.count, 2, "nothing old comes up")
+        XCTAssertTrue(changes.entries.last.map { changes.undo($0.id) } == true, "Undo without the card")
+        XCTAssertEqual(ran, 1)
+    }
+
+    /// Only the person changes it: no ctl command, no other Mac; and its Settings row takes the cards away.
+    func testOnlyThePersonChangesTheSwitch() async throws {
+        let key = Preferences.agentChangeCardsKey
+        cards(true)
+        let r = await call(registry(), #"{"cmd":"settings.set","args":{"values":{"\#(key)":false}}}"#)
+        XCTAssertEqual(r.error, "unknown setting '\(key)' (settings.schema lists them)")
+        XCTAssertEqual(Preferences.defaults.object(forKey: key) as? Bool, true)
+        XCTAssertTrue(shown.isEmpty)
+        XCTAssertFalse(ControlSettings.all().contains { $0.key == key })
+        XCTAssertTrue(ControlSettings.notSettings["Show a card for each change"] != nil)
+        XCTAssertFalse(SyncedKeys.keys.contains(key))
+        let src = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/ProsperApp/SettingsWindow.swift"), encoding: .utf8)
+        XCTAssertTrue(src.contains("set: { changeCards = $0; ControlNotices.shared.switched(on: $0) }"))
+    }
+
     // MARK: - the stack, X and the body click
 
     /// A stack whose panels are never ordered in: `on` holds the panels it would show.

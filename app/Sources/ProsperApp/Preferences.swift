@@ -784,6 +784,9 @@ enum Preferences {
         set { defaults.set(newValue, forKey: agentControlKey) }
     }
 
+    /// #3353: "Show a card for each change", written by its switch in Settings alone; per Mac, not in SyncedKeys.
+    static let agentChangeCardsKey = EngineSettings.Key.agentChangeCards
+
     /// #2791: "Browser pane for Claude", written by its switch in Settings alone; per Mac, not in SyncedKeys.
     static let agentBrowserPaneKey = EngineSettings.Key.agentBrowserPane
 

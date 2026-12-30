@@ -178,7 +178,7 @@ Of these, the engine needs only the keychain group (the Account Pool) and the la
   public: `sender(for:)` and `record(command:change:sender:)`; `.change` hands every change to the registry's
   `changeLog` (public) after it ran. A log runs an undo through `ControlChange.runUndo(_:refused:)`; an undo that
   changed nothing calls `ControlChange.undoRefused`, during the run or later (#2876). Prosper's log, `ControlChanges`, keeps the notice, its Undo button and `ctl log`
-  in the app. A command reads `registry.sender` (public to read; only the reply path sets it) to name its caller. The
+  in the app; it shows no notice for `web.*`, nor for any change but `notify` while "Show a card for each change" is off (#3353). A command reads `registry.sender` (public to read; only the reply path sets it) to name its caller. The
   refusal while the switch is off is the registry's `offMessage`: "agent control is off" by default, and
   `standard()` sets "agent control is off in Settings", Prosper's text since #1808. `describe` is registered by
   ProsperControl's `registerDescribe`, and `Fixtures/ctl-describe.json` pins `standard().describe` for every later

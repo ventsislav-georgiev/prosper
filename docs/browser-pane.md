@@ -10,6 +10,8 @@ Settings > General > Agent control > **Browser pane for Claude**. It is off by d
 
 A page opens only when there is a place for it: Agent Sessions is open, the session is in the layout on screen, no pane is zoomed and there is room for one more pane. Otherwise the command says why, and nothing is loaded.
 
+No card comes up for the pages Claude opens or reloads, because you see them in the pane. `ProsperApp ctl log` lists each of them. The cards for other changes have a switch in the same place, **Show a card for each change**.
+
 ## Open a page yourself
 
 Press the globe in the header of a running session, choose **Open Browser Pane** in the "⋯" menu of its pane, or press Command-L. The session's browser pane opens beside it with an empty address field, and nothing is loaded yet. The plus after the last tab does the same in an open pane.

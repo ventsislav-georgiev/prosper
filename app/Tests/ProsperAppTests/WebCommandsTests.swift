@@ -3,6 +3,7 @@ import ProsperControl
 import ProsperEngineKernel
 import WebKit
 import XCTest
+@testable import ProsperApp
 @testable import ProsperWebBlock
 
 @MainActor private final class CommandHost: WebBlockHost {
@@ -31,7 +32,8 @@ import XCTest
 }
 
 @MainActor private final class CommandRig {
-    let blocks: WebBlocks, host = CommandHost(), log = CommandLog(), commands: WebBlockCommands, registry: ControlRegistry
+    let blocks: WebBlocks, host = CommandHost(), log = CommandLog(), commands: WebBlockCommands
+    var registry: ControlRegistry
     let site: WebTestSite, server: WebTestServer, window: InputWindow, recorder = InputRecorder(frame: NSRect(x: 800, y: 0, width: 100, height: 600))
     /// Added to the real clock of every page.
     var later: Duration = .seconds(60)
@@ -879,6 +881,35 @@ private extension ControlReply {
         r.log.undos.last??()
         XCTAssertEqual(r.blocks.ids, [two])
         XCTAssertEqual(r.host.removed, [one, three])
+    }
+
+    /// #3353: with the cards on, no page of a session shows one; each is a line in Prosper's log, with its Undo.
+    func testNoPageOfASessionShowsACard() async throws {
+        let r = try rig(), changes = ControlChanges(), cards = EngineSettings.Key.agentChangeCards
+        EngineHost.current.defaults.set(true, forKey: cards)
+        addTeardownBlock { EngineHost.current.defaults.removeObject(forKey: cards) }
+        var shown: [String] = []
+        changes.present = { c, _, _ in shown.append(c.title) }
+        r.registry.changeLog = changes
+        let first = try await r.open()
+        _ = try await r.open("/two", ["block": first])
+        let again = try await r.send("web.reload", ["block": first])
+        XCTAssertTrue(again.ok, "\(again)")
+        let second = try await r.open("/two")
+        r.blocks.close(second)   // the person closes the pane, and the session opens it again
+        let third = try await r.open("/two")
+        let other = try await r.open(from: "api-qa")
+        r.blocks.loadLimit = .milliseconds(500)
+        let failed = try await r.send("web.open", ["url": r.server.url("/never"), "block": third])
+        XCTAssertEqual(failed["state"], .string("failed"), "\(failed)")
+        XCTAssertEqual(shown, [])
+        XCTAssertEqual(changes.entries.map(\.command), ["web.open", "web.open", "web.reload"] + Array(repeating: "web.open", count: 4))
+        XCTAssertEqual(changes.entries.map(\.undoable), [true, false, false, true, true, true, false])
+        XCTAssertTrue(changes.entries.first.map { changes.undo($0.id) } == true)
+        XCTAssertFalse(r.blocks.ids.contains(first), "undone without a card")
+        XCTAssertTrue(r.blocks.ids.contains(other))
+        changes.record(command: "settings.set", summary: "x", object: "Theme")
+        XCTAssertEqual(shown, ["Theme changed"], "the cards are on")
     }
 
     func testAFailedOpenLeavesThePaneForTheNext() async throws {

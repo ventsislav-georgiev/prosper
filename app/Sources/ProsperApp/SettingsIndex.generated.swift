@@ -16,7 +16,7 @@ let nativeSettingsIndex: [SettingsIndexEntry] = [
     SettingsIndexEntry(paneID: "general", paneTitle: "General", section: "Quick-select",
                        keywords: ["Quick-select modifier"]),
     SettingsIndexEntry(paneID: "general", paneTitle: "General", section: "Agent control",
-                       keywords: ["Let agents control Prosper", "Browser pane for Claude"]),
+                       keywords: ["Let agents control Prosper", "Show a card for each change", "Browser pane for Claude"]),
     SettingsIndexEntry(paneID: "general", paneTitle: "General", section: "Diagnostics",
                        keywords: ["Record performance diagnostics"]),
     SettingsIndexEntry(paneID: "general", paneTitle: "General", section: "Remote Terminal",
