@@ -370,6 +370,7 @@ import WebKit
         let guardian = WebBlockGuard(kind: kind)
         view = WebBlockView(guardian: guardian, configuration: Self.configuration(rules: rules, proxy: proxy, strict: strict))
         passkeys = signIn.map { [view] in WebPasskeys($0, in: view) }
+        if signIn == nil { view.configuration.userContentController.addUserScript(WebNoPasskeyScript.userScript()) }   // #3350
         guardian.block = self
     }
 

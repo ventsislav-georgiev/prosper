@@ -1,0 +1,24 @@
+{
+  "entry": 3350,
+  "filter": "WebNoPasskeyTests",
+  "mutants": [
+    {"name": "m1_no_script_in_an_ordinary_block", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "if signIn == nil { view.configuration", "new": "if false { view.configuration",
+     "expect": "killed", "filter": "WebNoPasskeyTests/testAPageFindsNoPasskeysInAnOrdinaryBlock"},
+    {"name": "m2_also_in_a_block_of_a_sign_in", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "if signIn == nil { view.configuration", "new": "if true { view.configuration",
+     "expect": "killed", "filter": "WebPasskeysTests/testABlockWithoutASignInHasNothingOfThis"},
+    {"name": "m3_only_the_main_frame", "file": "app/Sources/ProsperWebBlock/WebNoPasskeyScript.swift",
+     "old": "forMainFrameOnly: false", "new": "forMainFrameOnly: true",
+     "expect": "killed", "filter": "WebNoPasskeyTests/testAFrameOfThePagesOwn", "note": "the row's stand-in is in every frame, so WebKit's own is never asked"},
+    {"name": "m4_a_question_for_a_passkey_goes_on", "file": "app/Sources/ProsperWebBlock/WebNoPasskeyScript.swift",
+     "old": "if (options.publicKey !== undefined) throw", "new": "if (false) throw",
+     "expect": "killed", "filter": "WebNoPasskeyTests/testAQuestionForAPasskeyIsRefusedAndNeverReachesWebKit", "note": "it reaches the row's stand-in"},
+    {"name": "m5_a_getter_gives_WebKit_a_key", "file": "app/Sources/ProsperWebBlock/WebNoPasskeyScript.swift",
+     "old": "return call(own, this, [without(options)]);", "new": "return call(own, this, [options]);",
+     "expect": "killed", "filter": "WebNoPasskeyTests/testEveryOtherQuestionGoesToWebKit", "note": "it reaches the row's stand-in"},
+    {"name": "m6_only_get", "file": "app/Sources/ProsperWebBlock/WebNoPasskeyScript.swift",
+     "old": "for (const name of ['get', 'create']) {", "new": "for (const name of ['get']) {",
+     "expect": "killed", "filter": "WebNoPasskeyTests/testAQuestionForAPasskeyIsRefusedAndNeverReachesWebKit", "note": "it reaches the row's stand-in"}
+  ]
+}

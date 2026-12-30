@@ -89,6 +89,7 @@ Claude can point at a part of a page, for example the button you should press. Y
 - **A sign-in window that talks back to the page it came from does not work.** Many "Sign in with …" buttons open such a window. Here the page gets no window it could talk to, and is gone once the sign-in page is loaded.
 - **An upload field opens the Mac's file window, for your own click or key only.** It says which site gets the file, and a click of Claude or a script of the page opens none.
 - **No downloads, no camera, no microphone.** The page's messages and questions are answered with "no" at once and not shown. The line over the page tells you that there was one, and Claude can read its text, but not on your own page that you did not share, nor what came while you had the page.
+- **No passkeys.** A page is told that this browser has none, so a site should offer its other ways to sign in: a password, your phone or a code.
 - **A site that asks for a password in a system dialog** (HTTP sign-in) or for a client certificate gets neither.
 
 ## Strict

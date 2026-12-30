@@ -392,13 +392,13 @@ final class WebPasskeysTests: WebBlockTestCase {
         let plain = try await room(isSignIn: false), signIn = try await room()
         func scripts(_ r: Room) -> [String] { r.view.configuration.userContentController.userScripts.map(\.source) }
         XCTAssertNil(plain.block.passkeys)
-        XCTAssertEqual(scripts(signIn).filter { $0 != WebPasskeyScript.source }, scripts(plain))
-        XCTAssertEqual(scripts(signIn).count, scripts(plain).count + 1)
+        XCTAssertEqual(scripts(signIn).filter { $0 != WebPasskeyScript.source }, scripts(plain).filter { $0 != WebNoPasskeyScript.source })
+        XCTAssertEqual([signIn, plain].map { r in [WebPasskeyScript.source, WebNoPasskeyScript.source].map { s in scripts(r).count { $0 == s } } }, [[1, 0], [0, 1]], "each has its own and not the other's")
         try await load(plain)
         try await load(signIn)
-        let look = "[isOurs(window, 'get'), isOurs(window, 'create'), !!window.webkit?.messageHandlers?.passkeys].join()"
+        let look = "[isOurs(window, 'get'), isOurs(window, 'create'), typeof PublicKeyCredential, !!window.webkit?.messageHandlers?.passkeys].join()"
         let without = await js(plain.view, look), with = await js(signIn.view, look)
-        XCTAssertEqual([without, with], ["false,false,false", "true,true,true"])
+        XCTAssertEqual([without, with], ["true,true,undefined,false", "true,true,function,true"])
     }
 
     /// sec-1: with one of these the system would give a page of any block the person's own passkeys.

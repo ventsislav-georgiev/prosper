@@ -127,6 +127,8 @@ tag from the now-released section and put it on the new top draft.
   groups, and the sessions of the two groups are never mixed. (#3360)
 - A first message that did not reach a session on another Mac is no longer shown again over a later session of the
   same name. (#3360)
+- Web pages in the browser pane no longer offer a passkey, which could not work there; a site can go straight to its
+  other ways to sign in. (#3350)
 
 ## v2.215.0
 
