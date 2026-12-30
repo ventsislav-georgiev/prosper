@@ -452,7 +452,6 @@ final class ControlSessionsReadTests: XCTestCase {
         DCHControl.registerSessionsRead(&r, port: AppDCHControlPort())   // #2737: wait and screen moved there too
         XCTAssertEqual(r.commands.keys.sorted(), ["sessions.get", "sessions.screen", "sessions.transcript", "sessions.wait"])
         XCTAssertTrue(r.commands.values.allSatisfy { !$0.mutates })
-        XCTAssertTrue(r.commands["sessions.get"]?.runAsync == nil)
-        for n in ["sessions.screen", "sessions.transcript", "sessions.wait"] { XCTAssertTrue(r.commands[n]?.runAsync != nil, n) }
+        for n in ["sessions.get", "sessions.screen", "sessions.transcript", "sessions.wait"] { XCTAssertTrue(r.commands[n]?.runAsync != nil, n) }
     }
 }

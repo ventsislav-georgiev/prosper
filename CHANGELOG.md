@@ -56,6 +56,10 @@ tag from the now-released section and put it on the new top draft.
   Before, both said "Not found". (#3340)
 - In a document opened from another Mac, a localhost link goes to that Mac, and a large file has 30 seconds to arrive.
   (#3340)
+- Prosper's command line reads the sessions of your other Macs: list them, get one, wait for it, and read its screen,
+  transcript and X-ray, by naming the Mac with `host`. (#3287)
+- `remote.list` also shows each session's state, agent, group and counts, and works with the Agents window closed.
+  (#3287)
 
 ## v2.215.0
 

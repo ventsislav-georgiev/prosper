@@ -72,14 +72,14 @@ final class ControlRemoteTests: XCTestCase {
     // MARK: - remote.list
 
     /// Every host the sidebar names (its "Other machines" rows and History's host rows), sorted, with its sessions and
-    /// records as sessions.history gives them; canStart is the form's host picker. No window: refused, never opened.
+    /// records as sessions.history gives them; canStart is the form's host picker. Without a window: ControlFarTests.
     @MainActor
     func testRemoteListGivesEachHostItsSessionsAndRecordsAsTheSidebarDoes() throws {
         let (m, _, _) = history.model(AgentWindowRemoteHistoryTests.Lister(AgentWindowRemoteHistoryTests.fixture))
         defer { m.close() }
         history.spin { m.rows.contains { $0.host != nil } && m.rows.contains { $0.remote != nil } }
         try withSeams(model: m) { _ in
-            let j = try ControlRemote.list(), h = hosts(j)
+            let j = try ControlRemote.json(try XCTUnwrap(ControlFar.kept(m.remotes))), h = hosts(j)
             guard case .object(let o) = j else { return XCTFail("not an object") }
             XCTAssertEqual(o["listing"], .bool(true), "the window is visible: its list is live")
             XCTAssertEqual(h.keys.sorted(), ["host-a", "host-b"], "-bad and the refused names are never listed")
@@ -95,9 +95,8 @@ final class ControlRemoteTests: XCTestCase {
             XCTAssertFalse(names(.array(h.values.flatMap { v -> [ControlJSON] in
                 if case .array(let a)? = v["history"] { a } else { [] } }), "id").contains("old"), "this Mac's record is not another Mac's")
             m.store?.controlDch = DchCommand.Binary(path: "/opt/example/bin/dch", version: [1, 40, 9])
-            XCTAssertEqual(hosts(try ControlRemote.list())["host-a"]?["canStart"], .bool(false), "dch 1.40: no remote start")
+            XCTAssertEqual(hosts(try ControlRemote.json(try XCTUnwrap(ControlFar.kept(m.remotes))))["host-a"]?["canStart"], .bool(false), "dch 1.40: no remote start")
         }
-        try withSeams(model: nil) { _ in refused(try ControlRemote.list(), ControlRemote.notOpen) }
     }
 
     // MARK: - remote.resume

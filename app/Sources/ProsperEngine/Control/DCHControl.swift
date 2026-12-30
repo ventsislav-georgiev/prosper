@@ -28,6 +28,8 @@ package protocol DCHControlPort: Sendable {
     @MainActor func search(_ args: [String: ControlJSON]) async throws -> ControlJSON
     /// #2737: xray.ref's answer for `args` (session or cwd, path, line, fast, timeout).
     @MainActor func ref(_ args: [String: ControlJSON]) async throws -> ControlJSON
+    /// #3287: the answer of `command`, one of these reads, for the Mac args["host"] names. Never a session of this Mac.
+    @MainActor func far(_ command: String, _ args: [String: ControlJSON]) async throws -> ControlJSON
     // #2738 (DCHControlSessions.swift): the session lifecycle and talk commands. `registry` is the calling registry
     // (Prosper's port reads its change log for a failure notice that lands after the reply).
     /// sessions.new's change for `args` (agent, name, cwd, prompt, host, images); awaited, so a port runs dch off main.
@@ -53,7 +55,25 @@ package protocol DCHControlPort: Sendable {
     @MainActor func pin(_ args: [String: ControlJSON], pinned: Bool) throws -> ControlChange
 }
 
+package extension DCHControlPort {
+    /// A host that keeps no list of other Macs reads none of their sessions.
+    @MainActor func far(_ command: String, _ args: [String: ControlJSON]) async throws -> ControlJSON {
+        throw ControlError("sessions of another Mac are not read here: leave out host")
+    }
+}
+
 package enum DCHControl {
+    /// #3287: "host" of every read here.
+    package static let host = ControlArg(type: "string", summary: "another Mac, exactly as remote.list names it; this Mac when absent")
+
+    /// A read of this Mac, or with a host the port's `far` and nothing of this Mac.
+    @MainActor
+    private static func ask(_ port: any DCHControlPort, _ name: String, _ args: [String: ControlJSON],
+                            _ here: @MainActor () async throws -> ControlJSON) async throws -> ControlJSON {
+        if args["host"] != nil { return try await port.far(name, args) }
+        return try await here()
+    }
+
     /// The four X-ray reads, in registration order.
     package static let xrayReads = ["xray.chapters", "xray.tasks", "xray.memory", "xray.recap"]
     /// Every name `register` owns (EngineControlTests and the PA:Control source guard read it).
@@ -66,8 +86,10 @@ package enum DCHControl {
     /// DCH's commands, each once, through `port`.
     package static func register(_ r: inout ControlRegistry, port: any DCHControlPort) {
         r.register(ControlCommand(name: "sessions.list",
-                                  summary: "List live agent sessions: name, title, state, agent, cwd, pane, action.",
-                                  args: [:], mutates: false) { _, _ in try port.list() })
+                                  summary: "List live agent sessions: name, title, state, agent, cwd, pane, action. With host, another Mac's: {host, stale, sessions}, each with group (\"\" is none), stale, and subagents and shells as counts, without pane and action; null is not known.",
+                                  args: ["host": host], mutates: false,
+                                  run: { _, _ in try port.list() },
+                                  runAsync: { _, a in try await ask(port, "sessions.list", a) { try port.list() } }))
         registerXrayReads(&r, port: port)
         registerSessionsRead(&r, port: port)
         registerXray(&r, port: port)
@@ -78,8 +100,9 @@ package enum DCHControl {
     package static func registerXrayReads(_ r: inout ControlRegistry, port: any DCHControlPort) {
         let target: [String: ControlArg] = [
             "session": ControlArg(type: "string", summary: "a live session's dch name or title (or give cwd)"),
-            "cwd": ControlArg(type: "string", summary: "a project folder a live session works in (or give session)"),
+            "cwd": ControlArg(type: "string", summary: "a project folder of this Mac a live session works in (or give session)"),
             "timeout": ControlArg(type: "number", summary: "seconds to wait for dch, 1 to 60, default 20"),
+            "host": host,
         ]
         // reply(to:) awaits runAsync; the synchronous run is never called for these (as registerXray's)
         let awaits: @MainActor @Sendable (ControlRegistry, [String: ControlJSON]) throws -> ControlJSON = { _, _ in
@@ -87,7 +110,7 @@ package enum DCHControl {
         }
         func add(_ name: String, _ summary: String, _ extra: [String: ControlArg] = [:]) {
             r.register(ControlCommand(name: name, summary: summary, args: target.merging(extra) { $1 },
-                                      mutates: false, run: awaits, runAsync: { _, args in try await port.xray(name, args) }))
+                                      mutates: false, run: awaits, runAsync: { _, args in try await ask(port, name, args) { try await port.xray(name, args) } }))
         }
         add("xray.chapters", "A session's X-ray chapters (its prompts, newest 20: title, response snippet, tools), as the drawer's Prompts tab.")
         add("xray.tasks", "A session's X-ray task list (in progress, pending, done: first 20), as the drawer's Tasks tab.")
@@ -106,39 +129,42 @@ package enum DCHControl {
         }
         func timeout(_ d: Double) -> ControlArg { ControlArg(type: "number", summary: "seconds, 1 to 60, default \(Int(d))") }
         r.register(ControlCommand(name: "sessions.get",
-                                  summary: "One session's full row: sessions.list's fields plus status, activity, model, pty, PRs (from the transcript, prs_source \"transcript\", when dch has none on record), shells (pid, command, monitor).",
-                                  args: ["name": name], mutates: false) { _, a in try port.get(a) })
+                                  summary: "One session's full row: sessions.list's fields plus status, activity, model, pty, PRs (from the transcript, prs_source \"transcript\", when dch has none on record), shells (pid, command, monitor). With host, what another Mac says of it: null is not known, shells is a count.",
+                                  args: ["name": name, "host": host], mutates: false,
+                                  run: { _, a in try port.get(a) },
+                                  runAsync: { _, a in try await ask(port, "sessions.get", a) { try port.get(a) } }))
         r.register(ControlCommand(
             name: "sessions.transcript",
-            summary: "A Claude Code session's transcript entries.",
-            args: ["name": name,
+            summary: "A Claude Code session's transcript entries. With host, from another Mac's X-ray: only the first line of each prompt or command and the last answer to it (kinds user, assistant, command, notice, compaction; no tool calls, results or thinking), and the newest prompt comes again after next, with its answer as it is then.",
+            args: ["name": name, "host": host,
                    "since": ControlArg(type: "number", summary: "byte offset: an earlier reply's next; the last entries when absent"),
                    "limit": ControlArg(type: "number", summary: "entries, 50 when absent (1-200)"),
                    "timeout": timeout(readTimeout)],
-            mutates: false, run: awaits, runAsync: { _, a in try await port.transcript(a) }))
+            mutates: false, run: awaits, runAsync: { _, a in try await ask(port, "sessions.transcript", a) { try await port.transcript(a) } }))
         // #2737: sessions.wait and sessions.screen, moved from ControlRegistry.registerSessionsRead (text unchanged).
         r.register(ControlCommand(
             name: "sessions.wait",
-            summary: "Wait until a session is idle, needs you, or ended: {reached, state}, {ended} when it ended first, an error on timeout. Pass changed:true right after sessions.say, or a still-idle session answers at once.",
-            args: ["name": name,
+            summary: "Wait until a session is idle, needs you, or ended: {reached, state}, {ended} when it ended first, an error on timeout. Pass changed:true right after sessions.say, or a still-idle session answers at once. With host, an error when that Mac stops answering, never ended.",
+            args: ["name": name, "host": host,
                    "state": ControlArg(type: "string", allowed: DCHControl.states, summary: "idle when absent"),
                    "changed": ControlArg(type: "boolean", summary: "true: ignore the current state, answer only after a later change"),
                    "timeout": timeout(DCHControl.waitTimeout)],
-            mutates: false, run: awaits, runAsync: { _, a in try await port.wait(a) }))
+            mutates: false, run: awaits, runAsync: { _, a in try await ask(port, "sessions.wait", a) { try await port.wait(a) } }))
         r.register(ControlCommand(
             name: "sessions.screen",
             summary: "A session's visible terminal screen as text.",
-            args: ["name": name, "lines": ControlArg(type: "number", summary: "last lines, 60 when absent (1-500)"),
+            args: ["name": name, "host": host, "lines": ControlArg(type: "number", summary: "last lines, 60 when absent (1-500)"),
                    "timeout": timeout(DCHControl.readTimeout)],
-            mutates: false, run: awaits, runAsync: { _, a in try await port.screen(a) }))
+            mutates: false, run: awaits, runAsync: { _, a in try await ask(port, "sessions.screen", a) { try await port.screen(a) } }))
     }
 
     /// #1834 (#2737): xray.search and xray.ref, were ControlRegistry.registerXray (PA:Control/ControlXray.swift).
     package static func registerXray(_ r: inout ControlRegistry, port: any DCHControlPort) {
         let target: [String: ControlArg] = [
             "session": ControlArg(type: "string", summary: "a live session's dch name or title (or give cwd)"),
-            "cwd": ControlArg(type: "string", summary: "a project folder a live session works in (or give session)"),
+            "cwd": ControlArg(type: "string", summary: "a project folder of this Mac a live session works in (or give session)"),
             "timeout": ControlArg(type: "number", summary: "seconds to wait for dch, 1 to 60, default 20"),
+            "host": host,
         ]
         // reply(to:) awaits runAsync; the synchronous run is never called for these
         let awaits: @MainActor @Sendable (ControlRegistry, [String: ControlJSON]) throws -> ControlJSON = { _, _ in
@@ -151,7 +177,7 @@ package enum DCHControl {
                 "query": ControlArg(type: "string", required: true, summary: "2 to 200 bytes, no control character"),
                 "scope": ControlArg(type: "string", allowed: ["project", "session"], summary: "default project"),
             ]) { $1 },
-            mutates: false, run: awaits, runAsync: { _, args in try await port.search(args) }))
+            mutates: false, run: awaits, runAsync: { _, args in try await ask(port, "xray.search", args) { try await port.search(args) } }))
         r.register(ControlCommand(
             name: "xray.ref",
             summary: "What a session and its project said about a ref (a file path, issue, term): definitions and mentions, as the X-ray ref card shows them.",
@@ -160,7 +186,7 @@ package enum DCHControl {
                 "line": ControlArg(type: "number", summary: "a line in that file, from 1"),
                 "fast": ControlArg(type: "boolean", summary: "true: the quick light answer when there is one (\"light\": true)"),
             ]) { $1 },
-            mutates: false, run: awaits, runAsync: { _, args in try await port.ref(args) }))
+            mutates: false, run: awaits, runAsync: { _, args in try await ask(port, "xray.ref", args) { try await port.ref(args) } }))
     }
 
     // MARK: - Shared by both ports (moved from PA:Control, text unchanged)

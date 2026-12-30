@@ -190,6 +190,11 @@ Of these, the engine needs only the keychain group (the Account Pool) and the la
   It reads with one cold `dch --xray` run per call, a remote session included; Prosper reads a remote one through the
   drawer's warm `--requests` runner. The replies are the same, only the latency differs; a warm runner for hosts is
   separate work.
+  With `host`, a name `remote.list` gives, these four and `sessions.list`, `get`, `wait`, `screen`, `transcript`,
+  `xray.search` and `xray.ref` read another Mac's session (#3287, PA:Control/ControlFar.swift). `host` is an argument
+  of its own: `mac:session` in `name` is never split, without `host` only this Mac is read, and with it never this
+  Mac. An engine refuses it, through `DCHControlPort.far`'s default: it keeps no list of other Macs. The transcript of
+  another Mac's session is made of its X-ray chapters: the first line of each prompt and the last answer to it.
 - **Open to hosts (#2740, step 13 done).** What moved: DCH's commands (`sessions.*`, `history.pin/unpin`, `xray.*`,
   ProsperEngine/Control/DCHControl*.swift, #2736-#2738, #2756, #2758) and the pool's (`pool.*`, `ccpool.*`,
   AgentPoolControl*.swift, #2739) are the engine's, and `Engine.registerControlCommands(into:)` is public: a host

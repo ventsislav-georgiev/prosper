@@ -93,6 +93,12 @@ enum ControlSessionsRead {
         }
     }
 
+    /// The session of this Mac that args["name"] names (#3287: ControlFar.here).
+    static func named(_ args: [String: ControlJSON], in st: AgentIslandStore) throws -> AgentSession {
+        let name = try ControlSessions.required(args, "name")
+        return try ControlFar.here(name, in: st) { try ControlSessions.session(name, in: st) }
+    }
+
     // MARK: - sessions.get
 
     /// dch's state as one word: "needs-you", "working", "done", "idle".
@@ -107,7 +113,7 @@ enum ControlSessionsRead {
 
     static func get(_ args: [String: ControlJSON]) throws -> ControlJSON {
         let st = try ControlSessions.store()
-        return try row(try ControlSessions.session(try ControlSessions.required(args, "name"), in: st), in: st)
+        return try row(try named(args, in: st), in: st)
     }
 
     // MARK: - sessions.wait
@@ -122,7 +128,7 @@ enum ControlSessionsRead {
     /// `timeout` (1-60 s, default 30) passes. `changed: true` judges only once the session's own state or activity moves. The subscription lives only as long as the call.
     static func wait(_ args: [String: ControlJSON]) async throws -> ControlJSON {
         let st = try ControlSessions.store()
-        let first = try ControlSessions.session(try ControlSessions.required(args, "name"), in: st)
+        let first = try named(args, in: st)
         let key = first.key
         let state = ControlSessions.string(args, "state") ?? "idle"
         let changed = args["changed"] == .bool(true)
@@ -150,7 +156,7 @@ enum ControlSessionsRead {
 
     /// The session's visible screen as plain text (dch's mirror): the last `lines` non-trailing-blank lines.
     static func screen(_ args: [String: ControlJSON]) async throws -> ControlJSON {
-        let st = try ControlSessions.store(), s = try ControlSessions.session(try ControlSessions.required(args, "name"), in: st)
+        let st = try ControlSessions.store(), s = try named(args, in: st)
         _ = try DCHControl.screenName(s)   // #2743: a flag-like name is refused before any read (the engine's check)
         let lines = try whole(args, "lines", 1...maxLines, fallback: defaultLines)
         let limit = try seconds(args, fallback: readTimeout)
@@ -170,7 +176,7 @@ enum ControlSessionsRead {
     /// The mapped Claude Code transcript's entries: with no `since` the last `limit` of its last page, else the first
     /// `limit` from byte offset `since` (a `next` from an earlier reply). {"entries": [{at, kind, text}], "next"}.
     static func transcript(_ args: [String: ControlJSON]) async throws -> ControlJSON {
-        let st = try ControlSessions.store(), s = try ControlSessions.session(try ControlSessions.required(args, "name"), in: st)
+        let st = try ControlSessions.store(), s = try named(args, in: st)
         // #2736: the read is DCHControl.transcript (shared with the engine's port), under this file's deadline.
         return try await DCHControl.transcript(s, args, within: { wait, late, work in
             try await within(wait, "sessions.transcript", late: late, settles: false, work)

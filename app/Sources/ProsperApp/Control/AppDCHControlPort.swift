@@ -37,6 +37,9 @@ struct AppDCHControlPort: DCHControlPort {
     /// #2737: the warm runner, the light read and the Agents window's ref cache (ControlXray.ref), unchanged.
     @MainActor func ref(_ args: [String: ControlJSON]) async throws -> ControlJSON { try await ControlXray.ref(args) }
 
+    /// #3287: the same reads for a session of another Mac (ControlFar).
+    @MainActor func far(_ command: String, _ args: [String: ControlJSON]) async throws -> ControlJSON { try await ControlFar.answer(command, args) }
+
     // #2738: the session lifecycle and talk commands (DCHControlSessions), each the app's path unchanged.
 
     /// The New session form filled and started (ControlSessions.new); a failure after the reply is a notice in the

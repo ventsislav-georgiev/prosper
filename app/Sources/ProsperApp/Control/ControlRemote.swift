@@ -7,9 +7,8 @@ import ProsperEngineKernel
 
 /// #1863: other machines over the control channel: remote.list (the hosts and their sessions and History records as
 /// the Agent Sessions sidebar lists them: "Other machines" and History's host rows) and remote.resume (a remote History
-/// row's Resume, through sessions.resume: the History menu's gate, then the window's resumeRemote). Both read the
-/// window model's last remote answer: nothing here calls dch or dials a host, and the window is never opened by a read
-/// (the remote list is refreshed only while the window is shown). On demand only: no observer, no poll.
+/// row's Resume, through sessions.resume: the History menu's gate, then the window's resumeRemote). The window is never
+/// opened by a read. On demand only: no observer, no poll.
 @MainActor
 enum ControlRemote {
     static let notOpen = "Agent Sessions is not open: other machines are listed only while it is (sessions.focus opens it)"
@@ -22,29 +21,33 @@ enum ControlRemote {
 
     // MARK: - remote.list
 
-    /// {"listing", "hosts": [{host, canStart, sessions: [{name, title, cwd, stale}], history: [sessions.history rows]}]}:
-    /// every host the sidebar names, sorted; `canStart` when sessions.new can start there (the form's host picker);
-    /// `listing` false while the window is hidden (its remote list is not refreshed then). Hosts and names are raw (dch
-    /// already passed AgentSidebar.remoteOK on them: they are argv); a title is outside text (the sidebar's).
-    static func list() throws -> ControlJSON {
-        let m = try model(), rows = m.rows
-        let sessions = rows.compactMap { r in r.remote.map { (r, $0) } }
+    /// #3287: needs no window: the list somebody reads now, else read once (ControlFar.known).
+    static func list() async throws -> ControlJSON {
+        _ = try ControlSessions.store()
+        return try await ControlFar.within(DCHControl.readTimeout, "remote.list") { try json(try await ControlFar.known()) }
+    }
+
+    /// {"listing", "hosts": [{host, stale, canStart, sessions: [ControlFar.item], history: [sessions.history rows]}]}: every
+    /// other Mac dch or the kept History names, sorted; `canStart` when sessions.new can start there (the form's host picker);
+    /// `listing` false when nobody keeps the list and it was read for this reply. `sessions` null: that Mac has not
+    /// answered; `history` null: no window has read the records. Hosts and names are raw (they passed AgentSidebar.remoteOK:
+    /// they are argv), everything else is cleaned.
+    static func json(_ k: ControlFar.Known) throws -> ControlJSON {
+        let m = ControlSessions.model(), st = try ControlSessions.store()
         var history: [String: [ControlJSON]] = [:]
-        if case .object(let o) = try ControlSessions.history(), case .array(let all)? = o["history"] {
+        if m != nil, case .object(let o) = try ControlSessions.history(), case .array(let all)? = o["history"] {
             for case .object(let h) in all { if case .string(let host)? = h["host"] { history[host, default: []].append(.object(h)) } }
         }
-        let hosts = Set(sessions.map { $0.1.host }).union(history.keys).sorted()
-        let canStart = Set(m.newSessionHosts)
-        return .object(["listing": .bool(m.visible), "hosts": .array(hosts.map { h -> ControlJSON in
-            .object([
-                "host": .string(h), "canStart": .bool(canStart.contains(h)),
-                "sessions": .array(sessions.filter { $0.1.host == h }.map { p -> ControlJSON in
-                    let (row, x) = p
-                    return .object(["name": .string(x.name), "title": .string(row.title),
-                             "cwd": x.cwd.flatMap { $0.isEmpty ? nil : ControlJSON.string(OutsideText.shown($0)) } ?? .null,
-                             "stale": .bool(x.stale)])
-                }),
-                "history": .array(history[h] ?? []),
+        let named = Set(k.list.rows.map(\.host)).union(history.keys)
+        let hosts = named.union((k.list.hosts ?? []).map(\.host)).sorted()
+        let starts = st.controlDch.map { DchCommand.isAtLeast($0.version, AgentNewSession.remoteMinimum) } ?? false
+        let canStart = starts ? named : []
+        return .object(["listing": .bool(k.live), "hosts": .array(hosts.map { h -> ControlJSON in
+            let mine = k.rows(h), stale = k.stale(h)
+            return .object([
+                "host": .string(h), "canStart": .bool(canStart.contains(h)), "stale": stale.map { .bool($0) } ?? .null,
+                "sessions": mine.isEmpty && stale != false ? .null : .array(mine.map { .object(ControlFar.item($0)) }),
+                "history": m == nil ? .null : .array(history[h] ?? []),
             ])
         })])
     }
@@ -215,8 +218,10 @@ extension ControlRegistry {
             return command
         }
         r.register(ControlCommand(name: "remote.list",
-                                  summary: "List other machines as Agent Sessions does: each host, its sessions and its History records, and whether sessions.new can start there.",
-                                  args: [:], mutates: false) { _, _ in try ControlRemote.list() })
+                                  summary: "List other machines as Agent Sessions does: each host, its sessions (state, agent, group, and subagents and shells as counts) and its History records, and whether sessions.new can start there. null is not known; stale: that Mac does not answer now, and this is what it said last. The sessions and xray reads take such a host.",
+                                  args: [:], mutates: false,
+                                  run: { _, _ in throw ControlError("remote.list may ask other machines: send it through the control channel") },
+                                  runAsync: { _, _ in try await ControlRemote.list() }))
         r.register(.change(name: "remote.resume", summary: "Resume another machine's History record on that machine, as its Resume does (no undo).", args: [
             "host": ControlArg(type: "string", required: true, summary: "the host, from remote.list"),
             "name": ControlArg(type: "string", required: true, summary: "the record's name on that host, from remote.list's history"),

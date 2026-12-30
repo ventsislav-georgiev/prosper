@@ -30,6 +30,8 @@ final class AgentRemoteSessions {
         case window
         /// #3300: AgentIslandController (AgentIslandFar.swift), also while no window is open.
         case island
+        /// #3287: the sessions.wait commands that run now (`follow`).
+        case control
 
         /// Each History call runs a dch on every host: only for who draws the records.
         var readsHistory: Bool { self == .window }
@@ -38,6 +40,7 @@ final class AgentRemoteSessions {
     private struct Seat { weak var reader: (any AgentRemoteSessionsReader)? }
     private var readers: [Who: Seat] = [:]
     private var wants: Set<Who> = []
+    private var followers: [UUID: @MainActor () -> Void] = [:]
 
     /// `reader` is told of changes from now on; it is not kept alive. While nobody wants the list, it begins from nothing:
     /// what an earlier window left can be hours old.
@@ -67,6 +70,22 @@ final class AgentRemoteSessions {
         if wants.isEmpty { stopFollow() }
     }
 
+    /// #3287: `tell` runs after each change of the list or of who says it, from now until what this returns is called; the list
+    /// is wanted that long. What was kept stays: a window that is hidden still shows it.
+    func follow(_ tell: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
+        let id = UUID()
+        followers[id] = tell
+        want(.control)
+        return { [weak self] in
+            guard let self, self.followers.removeValue(forKey: id) != nil, self.followers.isEmpty else { return }
+            self.unwant(.control)
+            if self.wants.isEmpty { self.dropCall() }
+        }
+    }
+
+    /// The followers now (tests).
+    var followCount: Int { followers.count }
+
     /// A reader that went away without a word wants nothing any more.
     private func wanted() -> Bool {
         for (who, seat) in readers where seat.reader == nil {
@@ -78,11 +97,13 @@ final class AgentRemoteSessions {
 
     private func tellRun() {
         for who in Who.allCases { readers[who]?.reader?.remoteSessionsRunChanged() }
+        for tell in followers.values { tell() }
     }
 
     private func tell(_ change: AgentRemoteList.Change) {
         guard change != .none else { return }
         for who in Who.allCases { readers[who]?.reader?.remoteSessionsChanged(change) }   // read anew: one may leave meanwhile
+        for tell in followers.values { tell() }
     }
 
     // MARK: Seams

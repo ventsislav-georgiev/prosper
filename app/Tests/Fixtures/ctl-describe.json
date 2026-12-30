@@ -849,7 +849,7 @@
       },
       "mutates" : false,
       "name" : "remote.list",
-      "summary" : "List other machines as Agent Sessions does: each host, its sessions and its History records, and whether sessions.new can start there."
+      "summary" : "List other machines as Agent Sessions does: each host, its sessions (state, agent, group, and subagents and shells as counts) and its History records, and whether sessions.new can start there. null is not known; stale: that Mac does not answer now, and this is what it said last. The sessions and xray reads take such a host."
     },
     {
       "args" : {
@@ -963,6 +963,10 @@
     {
       "args" : {
         "properties" : {
+          "host" : {
+            "description" : "another Mac, exactly as remote.list names it; this Mac when absent",
+            "type" : "string"
+          },
           "name" : {
             "description" : "the session's dch name or shown title",
             "type" : "string"
@@ -975,7 +979,7 @@
       },
       "mutates" : false,
       "name" : "sessions.get",
-      "summary" : "One session's full row: sessions.list's fields plus status, activity, model, pty, PRs (from the transcript, prs_source \"transcript\", when dch has none on record), shells (pid, command, monitor)."
+      "summary" : "One session's full row: sessions.list's fields plus status, activity, model, pty, PRs (from the transcript, prs_source \"transcript\", when dch has none on record), shells (pid, command, monitor). With host, what another Mac says of it: null is not known, shells is a count."
     },
     {
       "args" : {
@@ -1042,7 +1046,10 @@
     {
       "args" : {
         "properties" : {
-
+          "host" : {
+            "description" : "another Mac, exactly as remote.list names it; this Mac when absent",
+            "type" : "string"
+          }
         },
         "required" : [
 
@@ -1051,7 +1058,7 @@
       },
       "mutates" : false,
       "name" : "sessions.list",
-      "summary" : "List live agent sessions: name, title, state, agent, cwd, pane, action."
+      "summary" : "List live agent sessions: name, title, state, agent, cwd, pane, action. With host, another Mac's: {host, stale, sessions}, each with group (\"\" is none), stale, and subagents and shells as counts, without pane and action; null is not known."
     },
     {
       "args" : {
@@ -1259,6 +1266,10 @@
     {
       "args" : {
         "properties" : {
+          "host" : {
+            "description" : "another Mac, exactly as remote.list names it; this Mac when absent",
+            "type" : "string"
+          },
           "lines" : {
             "description" : "last lines, 60 when absent (1-500)",
             "type" : "number"
@@ -1301,6 +1312,10 @@
     {
       "args" : {
         "properties" : {
+          "host" : {
+            "description" : "another Mac, exactly as remote.list names it; this Mac when absent",
+            "type" : "string"
+          },
           "limit" : {
             "description" : "entries, 50 when absent (1-200)",
             "type" : "number"
@@ -1325,7 +1340,7 @@
       },
       "mutates" : false,
       "name" : "sessions.transcript",
-      "summary" : "A Claude Code session's transcript entries."
+      "summary" : "A Claude Code session's transcript entries. With host, from another Mac's X-ray: only the first line of each prompt or command and the last answer to it (kinds user, assistant, command, notice, compaction; no tool calls, results or thinking), and the newest prompt comes again after next, with its answer as it is then."
     },
     {
       "args" : {
@@ -1333,6 +1348,10 @@
           "changed" : {
             "description" : "true: ignore the current state, answer only after a later change",
             "type" : "boolean"
+          },
+          "host" : {
+            "description" : "another Mac, exactly as remote.list names it; this Mac when absent",
+            "type" : "string"
           },
           "name" : {
             "description" : "the session's dch name or shown title",
@@ -1359,7 +1378,7 @@
       },
       "mutates" : false,
       "name" : "sessions.wait",
-      "summary" : "Wait until a session is idle, needs you, or ended: {reached, state}, {ended} when it ended first, an error on timeout. Pass changed:true right after sessions.say, or a still-idle session answers at once."
+      "summary" : "Wait until a session is idle, needs you, or ended: {reached, state}, {ended} when it ended first, an error on timeout. Pass changed:true right after sessions.say, or a still-idle session answers at once. With host, an error when that Mac stops answering, never ended."
     },
     {
       "args" : {
@@ -1960,7 +1979,11 @@
       "args" : {
         "properties" : {
           "cwd" : {
-            "description" : "a project folder a live session works in (or give session)",
+            "description" : "a project folder of this Mac a live session works in (or give session)",
+            "type" : "string"
+          },
+          "host" : {
+            "description" : "another Mac, exactly as remote.list names it; this Mac when absent",
             "type" : "string"
           },
           "session" : {
@@ -1985,7 +2008,11 @@
       "args" : {
         "properties" : {
           "cwd" : {
-            "description" : "a project folder a live session works in (or give session)",
+            "description" : "a project folder of this Mac a live session works in (or give session)",
+            "type" : "string"
+          },
+          "host" : {
+            "description" : "another Mac, exactly as remote.list names it; this Mac when absent",
             "type" : "string"
           },
           "session" : {
@@ -2010,7 +2037,11 @@
       "args" : {
         "properties" : {
           "cwd" : {
-            "description" : "a project folder a live session works in (or give session)",
+            "description" : "a project folder of this Mac a live session works in (or give session)",
+            "type" : "string"
+          },
+          "host" : {
+            "description" : "another Mac, exactly as remote.list names it; this Mac when absent",
             "type" : "string"
           },
           "session" : {
@@ -2039,12 +2070,16 @@
       "args" : {
         "properties" : {
           "cwd" : {
-            "description" : "a project folder a live session works in (or give session)",
+            "description" : "a project folder of this Mac a live session works in (or give session)",
             "type" : "string"
           },
           "fast" : {
             "description" : "true: the quick light answer when there is one (\"light\": true)",
             "type" : "boolean"
+          },
+          "host" : {
+            "description" : "another Mac, exactly as remote.list names it; this Mac when absent",
+            "type" : "string"
           },
           "line" : {
             "description" : "a line in that file, from 1",
@@ -2076,7 +2111,11 @@
       "args" : {
         "properties" : {
           "cwd" : {
-            "description" : "a project folder a live session works in (or give session)",
+            "description" : "a project folder of this Mac a live session works in (or give session)",
+            "type" : "string"
+          },
+          "host" : {
+            "description" : "another Mac, exactly as remote.list names it; this Mac when absent",
             "type" : "string"
           },
           "query" : {
@@ -2113,7 +2152,11 @@
       "args" : {
         "properties" : {
           "cwd" : {
-            "description" : "a project folder a live session works in (or give session)",
+            "description" : "a project folder of this Mac a live session works in (or give session)",
+            "type" : "string"
+          },
+          "host" : {
+            "description" : "another Mac, exactly as remote.list names it; this Mac when absent",
             "type" : "string"
           },
           "session" : {

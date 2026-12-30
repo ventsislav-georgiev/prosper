@@ -36,13 +36,23 @@ enum ControlXray {
 
     // MARK: the target
 
-    /// The session's target, the gate's dch path and the drawer's runner, or the refusal the drawer would show.
-    static func reader(_ args: [String: ControlJSON]) throws -> (target: XrayTarget, dch: String, run: XrayPanels.Run) {
+    /// #3287: another Mac's session, bound around one read (ControlFar): `reader` then looks at none of this Mac's.
+    nonisolated static let far = TaskLocal<XrayTarget?>(wrappedValue: nil)
+
+    /// The gate's dch path, or the refusal the drawer would show.
+    static func gated() throws -> String {
         guard let dch = XrayPanels.dch() else {
             throw ControlError(XrayTabs.gate(XrayPanels.probed).refusal ?? "needs dch \(DchCommand.versionString(XrayTabs.minimumDch))")
         }
+        return dch
+    }
+
+    /// The session's target, the gate's dch path and the drawer's runner, or the refusal the drawer would show.
+    static func reader(_ args: [String: ControlJSON]) throws -> (target: XrayTarget, dch: String, run: XrayPanels.Run) {
+        let dch = try gated()
+        if let t = far.get() { return (t, dch, XrayPanels.shared.requests.run(for: t, cold: XrayPanels.run)) }
         let st = try ControlSessions.store()
-        let s = try DCHControl.xrayTarget(args, in: st.sessions)   // #2737: shared with the engine's port
+        let s = try ControlFar.here(ControlSessions.string(args, "session"), in: st) { try DCHControl.xrayTarget(args, in: st.sessions) }   // #2737: shared with the engine's port
         guard let t = XrayRefLink.target(s.key) else { throw ControlError("\(s.name) has no X-ray (dch reads its name as a flag)") }
         return (t, dch, XrayPanels.shared.requests.run(for: t, cold: XrayPanels.run))
     }
