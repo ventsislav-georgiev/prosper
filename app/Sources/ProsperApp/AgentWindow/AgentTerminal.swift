@@ -242,6 +242,14 @@ final class AgentTerminalController: ObservableObject {
     /// folder waits for the consent answer, an iCloud folder for its download) holds a utility thread, never the UI.
     /// Rows run it inline.
     var fileCheck: (@escaping @Sendable () -> Void) -> Void = { DispatchQueue.global(qos: .userInitiated).async(execute: $0) }
+    /// #3292: how a file of session `key`'s Mac is asked for (the window model answers), and its window.
+    var farFileCall: @MainActor (AgentSessionKey) -> Result<AgentWindowModel.FarCall, AgentWindowModel.FarRefusal> = { _ in
+        .failure(.init(words: AgentWindowText.notRunning))
+    }
+    var showFarFile: @MainActor (TextViewerFar) -> Void = { TextViewerWindows.shared.open($0) }
+    private let farReader = AgentFarFileReader()
+    /// The longest its line stays while the answer is out.
+    private static let farReadingFor: TimeInterval = 60
     /// #1730: bumped by every file-link open(); a check that finishes after a newer click shows nothing.
     private var fileLinkGeneration = 0
     /// #1357 (P9): a prosper-xray link (OSC 8) to the window's ref card, the key checked against this session's refs.
@@ -294,6 +302,7 @@ final class AgentTerminalController: ObservableObject {
             focusPending = false   // #845: a focus asked for on another session never lands on this one
             sessionPty = nil   // #896: the last session's size never shows on this one
             closeFind(refocus: false)   // QA #694 INFO-1: the find bar goes with the session, the keys stay put
+            farReader.cancel()   // #3292
         })
         images.sessionChanged()   // #3173
     }
@@ -474,7 +483,7 @@ final class AgentTerminalController: ObservableObject {
     }
 
     /// Hidden, deselected, switched to Transcript, closed: the client goes (SIGHUP, then SIGKILL).
-    func detach() { images.drop(); core.detach() }
+    func detach() { images.drop(); farReader.cancel(); core.detach() }
 
     /// #1615: `s` went into a second surface: a fresh attach has dch replay the screen (AgentTerminalCore.remount).
     func remount(_ s: AgentTerminalScreen) { core.remount(s) }
@@ -535,7 +544,7 @@ final class AgentTerminalController: ObservableObject {
             return
         }
         // A remote row's paths are another machine's: never open one here, not even an absolute one (same-named local file).
-        guard remoteHost == nil else { return }
+        if let remoteHost { return openFar(link, on: remoteHost) }
         // #2484: the session folder first, then the session's own file refs and its transcript's latest cwd; the first
         // viewable one opens. None: a visible "Not found" in the pane's notice, never a silent no-op.
         let files = AgentTerminalFileLink.candidates(link, cwd: key.flatMap(cwd), home: homeDirectory(),
@@ -553,6 +562,22 @@ final class AgentTerminalController: ObservableObject {
             } }
             if Thread.isMainThread { show() } else { DispatchQueue.main.async(execute: show) }   // inline: rows
         }
+    }
+
+    /// #3292: a file link in a session of another Mac: read there, shown read-only here. An answer for a session no longer
+    /// shown opens and says nothing.
+    private func openFar(_ link: String, on host: String) {
+        guard let was = key else { return }
+        let files = AgentFarFiles(host: host, mac: macName(host)) { [farFileCall] in farFileCall(was) }
+        var line: String?
+        farReader.open(AgentTerminalFileLink.farPath(link), clicked: AgentTerminalFileLink.cleaned(link) ?? link,
+                       refs: AgentTerminalFileLink.farRefs(link, refs: AgentTerminalFileLink.filePaths(xrayRefs(self))), in: files, tell: .init(
+            reading: { [weak self] text in
+                if let text { self?.show(text, for: Self.farReadingFor) } else if let line, self?.notice == line { self?.notice = nil }
+                line = text
+            },
+            failed: { [weak self] in self?.say($0) },
+            show: { [weak self] in if self?.key == was { self?.showFarFile($0) } }))
     }
 
     /// #2484: this session's X-ray refs: the view's follow (the focused pane's) when it is this session's, else none.

@@ -2368,6 +2368,9 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         }
         terminal.transcriptPath = { [weak self] key in self?.liveSession(key)?.transcriptPath }   // #2393
         terminal.remoteEntry = { [weak self] in self?.remoteHostNow($0) }   // #3295
+        terminal.farFileCall = { [weak self] key in   // #3292
+            self?.farCall(XrayTarget.of(key: key), minimum: AgentFarFile.minimum) ?? .failure(.init(words: AgentWindowText.notRunning))
+        }
         terminal.macName = { [weak self] host in   // #3280: as `build` names the rows' Macs
             guard let self else { return AgentSidebar.shortHost(host) }
             return AgentSidebar.hostNames(Set(remoteSessions.map(\.host)).union(remoteHistory.map(\.host)))[host] ?? AgentSidebar.shortHost(host)

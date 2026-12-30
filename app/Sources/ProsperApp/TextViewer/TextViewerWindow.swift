@@ -1,4 +1,5 @@
 import ProsperClipboard
+import ProsperEngineKernel
 import AppKit
 import SwiftUI
 
@@ -18,6 +19,13 @@ struct TextViewerActions {
     var openURL: (URL) -> Void
     /// D6: a linked text document, in its own viewer window in Read mode.
     var view: (URL) -> Void
+    /// #3292: a text document of another Mac that a document from there links to.
+    var viewFar: @MainActor (TextViewerFar) -> Void = { _ in }
+
+    /// #3292: a document of another Mac: nothing that takes a file of this one. Web links as in a local document.
+    var far: TextViewerActions {
+        TextViewerActions(defaultApp: { _ in nil }, openWith: { _, _ in }, reveal: { _ in }, openURL: openURL, view: { _ in }, viewFar: viewFar)
+    }
 
     /// The type's default app, never Prosper itself (it would open the same window again).
     static var live: TextViewerActions {
@@ -32,7 +40,8 @@ struct TextViewerActions {
             },
             reveal: { NSWorkspace.shared.activateFileViewerSelecting([$0]) },
             openURL: { NSWorkspace.shared.open($0) },
-            view: { TextViewerWindows.shared.open($0) })
+            view: { TextViewerWindows.shared.open($0) },
+            viewFar: { TextViewerWindows.shared.open($0) })
     }
 }
 
@@ -73,13 +82,19 @@ final class TextViewerModel: ObservableObject {
     private var generation = 0
     private var requested: MarkdownRenderer.Style?
     /// Reads the file, off the main thread. A seam: a row holds a read to order two loads.
-    private let read: @Sendable (URL) -> Result<TextViewerDocument, TextViewerDocument.Refusal>
+    private var read: @Sendable (URL) -> Result<TextViewerDocument, TextViewerDocument.Refusal>
+    /// #3292: the document is a file of another Mac: its text is in memory alone, `url` is no file URL, and `actions`,
+    /// `imageLoader` and `read` are ones that reach nothing here.
+    @Published private(set) var far: TextViewerFar?
+    /// The far document a click on a link in this one asks for.
+    let farReader = AgentFarFileReader()
     /// #1236: the plain render's paragraph cap. A seam: a row passes a small one, so a cut needs no large file.
     private let maxParagraphUnits: Int
 
     init(url: URL, resolved: URL, actions: TextViewerActions, imageLoader: @escaping TextViewerImageLoader = ImagePolicy.load,
          read: @escaping @Sendable (URL) -> Result<TextViewerDocument, TextViewerDocument.Refusal> = TextViewerDocument.load,
-         maxParagraphUnits: Int = MarkdownRenderer.maxParagraphUnits) {
+         maxParagraphUnits: Int = MarkdownRenderer.maxParagraphUnits, far: TextViewerFar? = nil) {
+        self.far = far
         self.url = url
         self.resolved = resolved
         self.actions = actions
@@ -90,10 +105,38 @@ final class TextViewerModel: ObservableObject {
         refresh(style: .current)
     }
 
+    /// #3292: a file of another Mac.
+    convenience init(far: TextViewerFar, actions: TextViewerActions) {
+        self.init(url: far.url, resolved: far.url, actions: actions.far, imageLoader: { _, _, _ in nil }, read: Self.reader(far), far: far)
+    }
+    private static func reader(_ far: TextViewerFar) -> @Sendable (URL) -> Result<TextViewerDocument, TextViewerDocument.Refusal> {
+        let document = far.document
+        return { _ in .success(document) }
+    }
+
+    /// #3292: the same file as read by a newer click.
+    func take(_ new: TextViewerFar) {
+        guard far?.same(new) == true else { return }
+        (far, read) = (new, Self.reader(new))
+        reload()
+    }
+
+    /// #3292: a link of a document of another Mac to a text document there: asked as the terminal asks.
+    private func openFar(_ path: String) {
+        guard let far else { return }
+        var line: String?
+        farReader.open(AgentTerminalFileLink.farArgument(path), clicked: path, in: far.files, tell: .init(
+            reading: { [weak self] text in
+                if let text { self?.say(text) } else if let line, self?.notice == line { self?.notice = nil }
+                line = text
+            },
+            failed: { [weak self] in self?.say($0) }, show: actions.viewFar))
+    }
+
     var name: String { url.lastPathComponent }
     /// R1162-1: the name as the title and header show it: each direction control (LinkPolicy.bidiControls)
     /// written as \u{XXXX}, since the file is already open and cannot be refused.
-    var shownName: String { Self.shown(name) }
+    var shownName: String { far == nil ? Self.shown(name) : OutsideText.shown(Self.shown(name)) }
     nonisolated static func shown(_ name: String) -> String {
         name.unicodeScalars.map { LinkPolicy.bidiControls.contains($0.value) ? "\\u{" + String($0.value, radix: 16, uppercase: true) + "}" : String($0) }.joined()
     }
@@ -198,7 +241,7 @@ final class TextViewerModel: ObservableObject {
     func follow(_ link: URL) {
         switch LinkPolicy.action(link, document: resolved) {
         case .open(let u): actions.openURL(u)
-        case .view(let u): actions.view(u)
+        case .view(let u): far == nil ? actions.view(u) : openFar(u.path)
         case .reveal(let u): actions.reveal(u)
         case .scroll(let slug):
             guard let at = output?.anchors[slug], let view = textView, at <= (view.textStorage?.length ?? 0) else { return }
@@ -220,7 +263,7 @@ final class TextViewerModel: ObservableObject {
         switch title {
         case "Copy Text": if let text = output?.text.string { put(TextViewerTextView.plainString(text)) }   // the rendered text
         case "Copy Markdown Source": if let text = document?.text { put(text) }
-        case "Copy Path": put(url.path)
+        case "Copy Path": put(far?.path ?? url.path)
         default: break
         }
     }
@@ -260,6 +303,7 @@ final class TextViewerModel: ObservableObject {
     /// Why Edit is off, or nil: a file shown as text that is not lossy (D1). A dirty buffer can always be edited again.
     var editOff: String? {
         if isDirty { return nil }
+        if let far { return far.reason }
         guard let doc = document else { return "Only a text file can be edited" }
         return doc.readOnlyReason
     }
@@ -573,17 +617,11 @@ final class TextViewerWindows {
         let resolved = url.resolvingSymlinksInPath()
         let fileID = (try? resolved.resourceValues(forKeys: [.fileResourceIdentifierKey]))?.fileResourceIdentifier as? NSObject
         if let open = entries.first(where: {
-            $0.model.resolved.path == resolved.path || (fileID != nil && $0.fileID?.isEqual(fileID) == true)
+            $0.model.far == nil && ($0.model.resolved.path == resolved.path || (fileID != nil && $0.fileID?.isEqual(fileID) == true))
         }) { return present(open.window) }
 
         let model = TextViewerModel(url: url, resolved: resolved, actions: actions(), imageLoader: imageLoader)
-        model.editor = editorSeams()
-        model.dirtyRegistry = dirty()
-        let win = build(model)
-        if let last = entries.last?.window {   // cascade from the newest window
-            win.setFrameTopLeftPoint(NSPoint(x: last.frame.minX + sz(24), y: last.frame.maxY - sz(24)))
-        }
-        let entry = Entry(model: model, window: win, fileID: fileID)
+        let entry = add(model, fileID: fileID)
         let remote = isRemote(resolved)
         // Watched once the first (off-main) load knows what the path is. Set before that load can land:
         // it publishes on the main actor, after this function returns. Called on the main actor (apply).
@@ -603,12 +641,34 @@ final class TextViewerWindows {
             entry.watcher?.stop()
             entry.watcher = nil
         }
+        present(entry.window)
+    }
+
+    /// #3292: a file of another Mac, read by a click: its own window, or the one that shows it with the new text. No path
+    /// of this Mac is asked about and nothing is watched.
+    func open(_ far: TextViewerFar) {
+        if let open = entries.first(where: { $0.model.far?.same(far) == true }) {
+            open.model.take(far)
+            return present(open.window)
+        }
+        present(add(TextViewerModel(far: far, actions: actions()), fileID: nil).window)
+    }
+
+    /// `model` in a new window, listed until that closes.
+    private func add(_ model: TextViewerModel, fileID: NSObject?) -> Entry {
+        model.editor = editorSeams()
+        model.dirtyRegistry = dirty()
+        let win = build(model)
+        if let last = entries.last?.window {   // cascade from the newest window
+            win.setFrameTopLeftPoint(NSPoint(x: last.frame.minX + sz(24), y: last.frame.maxY - sz(24)))
+        }
+        let entry = Entry(model: model, window: win, fileID: fileID)
         entry.observer = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification, object: win, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.teardown(win) }
             }
         entries.append(entry)
-        present(win)
+        return entry
     }
 
     /// The window, built but not shown (tests pass a nil `autosave`: no frame is read from or
@@ -661,6 +721,7 @@ final class TextViewerWindows {
         if let o = entry.observer { NotificationCenter.default.removeObserver(o) }
         entry.observer = nil
         entry.model.onFirstLoad = nil   // a load still on its way starts no watcher for a closed window
+        entry.model.farReader.cancel()   // #3292
         entry.model.closeTerminal()   // #1109
         entry.model.discard()   // #1544: reports clean before the window goes (a dirty close was asked first)
         dismissed(win)
@@ -765,6 +826,7 @@ struct TextViewerRootView: View {
         VStack(spacing: 0) {
             TextViewerHeader(model: model)
             Rectangle().fill(Neon.stroke).frame(height: 1)
+            if let far = model.far { banner(far.reason) }
             if let notice = model.notice { banner(notice) }
             if let error = model.saveError { banner(error) }
             if let change = model.diskChange { diskBanner(change) }
@@ -842,8 +904,9 @@ struct TextViewerHeader: View {
 
     var body: some View {
         HStack(spacing: sz(10)) {
-            TextViewerModeSwitch(model: model)
+            if model.far == nil { TextViewerModeSwitch(model: model) }
             Self.name(model.shownName)
+            if let far = model.far { AgentSidebarRowView.hostBadge(far.files.mac, host: far.files.host, selected: false).layoutPriority(1) }
             if model.isDirty {   // D11: the edited dot
                 Circle().fill(Neon.textSecondary).frame(width: sz(6), height: sz(6))
                     .help("Edited").accessibilityLabel("Edited")
@@ -888,15 +951,17 @@ struct TextViewerHeader: View {
                 label("Copy", "doc.on.doc", titles: titles)
             }
             .menuStyle(.borderlessButton).fixedSize()
-            Menu {
-                if let app = model.defaultApp {
-                    Button("Open in \(TextViewerMenu.appName(app))") { model.openInDefaultApp() }
+            if model.far == nil {
+                Menu {
+                    if let app = model.defaultApp {
+                        Button("Open in \(TextViewerMenu.appName(app))") { model.openInDefaultApp() }
+                    }
+                    Button("Reveal in Finder") { model.reveal() }
+                } label: {
+                    label("Open With", "arrow.up.forward.app", titles: titles)
                 }
-                Button("Reveal in Finder") { model.reveal() }
-            } label: {
-                label("Open With", "arrow.up.forward.app", titles: titles)
+                .menuStyle(.borderlessButton).fixedSize()
             }
-            .menuStyle(.borderlessButton).fixedSize()
             if Self.showsScreenshot(model.mode) { TextViewerScreenshotButton(model: model) }
         }
     }

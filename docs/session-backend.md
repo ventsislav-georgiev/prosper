@@ -714,6 +714,10 @@ sent. Once all arrived their paths there are typed as one paste, escaped as a lo
 The path comes from another machine: `DchPutFile.arrived` takes it only when it is absolute, holds no control or unseen
 character, and ends in the name sent. A folder and a file its app only promises are refused with a line.
 
+A file link clicked in a session of another Mac is read with `dch --host H --read-file NAME PATH --json` (dch 1.309.0 on
+both Macs, 1 MiB of text at most) and shown read-only in the Text Viewer, from memory alone:
+`ProsperApp/AgentWindow/AgentFarFile.swift`.
+
 ### Environment variables
 
 | Variable | Use | file:line |

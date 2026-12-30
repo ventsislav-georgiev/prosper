@@ -45,6 +45,8 @@ tag from the now-released section and put it on the new top draft.
   card comes, as a session on this Mac does. (#3308)
 - Settings search also finds the settings on the pages of built-in extensions, such as Agent Island, Mouse, Calendar
   and Menu Bar. (#3335)
+- Command-click on a file in a session of another Mac opens it here, read from that Mac, read-only, up to 1 MiB; files
+  that often hold secrets are refused there. It needs no --allow-create on that Mac. (#3292)
 
 ## v2.215.0
 

@@ -24,8 +24,16 @@ final class TextViewerMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
 
     /// The menu as values: nil is a separator. `openWith` is the default app's name (the header's Open With item), nil: none.
     /// `fullScreen`: the window is in full screen (the item says Exit).
-    static func entries(_ kind: Kind, openWith: String?, fullScreen: Bool = false) -> [Entry?] {
+    /// `far` (#3292): a document of another Mac, without the items that need a file here.
+    static func entries(_ kind: Kind, openWith: String?, fullScreen: Bool = false, far: Bool = false) -> [Entry?] {
         let c: NSEvent.ModifierFlags = .command
+        if far {
+            switch kind {
+            case .file: return Array(entries(.file, openWith: nil)[1...1])
+            case .view: return Array(entries(.view, openWith: nil, fullScreen: fullScreen).dropFirst(2))
+            case .find: break
+            }
+        }
         switch kind {
         case .file:
             var e: [Entry?] = [("Save", "s", c, .key(.save)), ("Close", "w", c, .key(.close)), nil,
@@ -76,7 +84,8 @@ final class TextViewerMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         let app = window?.model?.defaultApp.map(Self.appName)
-        let list = Self.entries(kind, openWith: app, fullScreen: window?.styleMask.contains(.fullScreen) ?? false)
+        let list = Self.entries(kind, openWith: app, fullScreen: window?.styleMask.contains(.fullScreen) ?? false,
+                                far: window?.model?.far != nil)
         shown = list.compactMap { $0 }
         var tag = 0
         menu.items = list.map { e in

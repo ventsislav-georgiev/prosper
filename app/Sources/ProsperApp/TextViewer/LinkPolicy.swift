@@ -44,10 +44,23 @@ enum LinkPolicy {
         // When "%FF" makes decoding the whole link fail, URL.path is "" (macOS 27, Round 2 fact): refused
         // as empty. The decoded path is checked for controls too, should another Foundation decode it.
         guard !path.isEmpty, !hasControl(path), raw.range(of: "%2f", options: .caseInsensitive) == nil else { return .none }
+        guard document.isFileURL else { return far(path, document: document) }
         let target = (path.hasPrefix("/") ? URL(fileURLWithPath: path)
                       : document.deletingLastPathComponent().appendingPathComponent(path)).standardizedFileURL
         if !target.pathExtension.isEmpty, TextViewerRouting.isDocument(target) { return .view(target) }
         return .reveal(target)
+    }
+
+    /// #3292: a path in a document of another Mac (TextViewerFar.url): a text document there is asked for there, any other
+    /// target is plain text. By text alone: a file URL would name, and look at, a file of this Mac.
+    private nonisolated static func far(_ path: String, document: URL) -> Action {
+        var names = path.hasPrefix("/") ? [] : Array(document.path.split(separator: "/").dropLast())
+        for n in path.split(separator: "/") where n != "." {
+            if n == ".." { _ = names.popLast() } else { names.append(n) }
+        }
+        guard !path.hasSuffix("/"), let last = names.last, let target = TextViewerFar.url("/" + names.joined(separator: "/")),
+              TextViewerRouting.isDocument(URL(fileURLWithPath: "/" + last, isDirectory: false), typesWithoutExtension: { [] }) else { return .none }
+        return .view(target)
     }
 
     /// C0, DEL and C1 controls: never part of a link a person meant (a tab or newline spoofs the

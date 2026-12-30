@@ -1,0 +1,70 @@
+{
+ "entry": "3292",
+ "filter": "AgentTerminalFarFileTests|TextViewerFarTests",
+ "mutants": [
+  {
+   "name": "far-guard-gone",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "        if let remoteHost { return openFar(link, on: remoteHost) }\n",
+   "new": "",
+   "filter": "AgentTerminalFarFileTests/testAFileOfThisMacWithTheSameNameIsNeverRead",
+   "expect": "killed"
+  },
+  {
+   "name": "home-of-this-mac",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentFarFile.swift",
+   "old": "let path = text.hasPrefix(\"-\") ? \"./\" + text : text",
+   "new": "let path = text.hasPrefix(\"-\") ? \"./\" + text : text.hasPrefix(\"~/\") ? NSHomeDirectory() + text.dropFirst() : text",
+   "filter": "AgentTerminalFarFileTests/testALinkIsAskedForAsItIsWritten",
+   "expect": "killed"
+  },
+  {
+   "name": "cut-not-said",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentFarFile.swift",
+   "old": "cut: DchSubagent.jsonBool(o[\"cut\"]) ?? false)",
+   "new": "cut: false)",
+   "filter": "AgentTerminalFarFileTests/testAFileIsShownAndACutOneSaysSo",
+   "expect": "killed"
+  },
+  {
+   "name": "older-click-shown",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentFarFile.swift",
+   "old": "        cancel()\n        let clicked",
+   "new": "        let clicked",
+   "filter": "AgentTerminalFarFileTests/testTheNewestClickWins",
+   "expect": "killed"
+  },
+  {
+   "name": "every-ref-tried",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentFarFile.swift",
+   "old": "Array(refs.prefix(Self.maxRefs))",
+   "new": "refs",
+   "filter": "AgentTerminalFarFileTests/testARelativeMissTriesTwoOfTheSessionsOwnRefs",
+   "expect": "killed"
+  },
+  {
+   "name": "image-loader-of-this-mac",
+   "file": "app/Sources/ProsperApp/TextViewer/TextViewerWindow.swift",
+   "old": "present(add(TextViewerModel(far: far, actions: actions()), fileID: nil).window)",
+   "new": "present(add(TextViewerModel(url: far.url, resolved: far.url, actions: actions().far, imageLoader: imageLoader, read: { [d = far.document] _ in .success(d) }, far: far), fileID: nil).window)",
+   "filter": "TextViewerFarTests/testAnImageThereIsNeverLoadedHere",
+   "expect": "killed"
+  },
+  {
+   "name": "far-window-for-a-local-file",
+   "file": "app/Sources/ProsperApp/TextViewer/TextViewerWindow.swift",
+   "old": "$0.model.far == nil && (",
+   "new": "(",
+   "filter": "TextViewerFarTests/testAFileOfThisMacAtTheSamePathHasItsOwnWindow",
+   "expect": "killed"
+  },
+  {
+   "name": "far-link-as-a-local-one",
+   "file": "app/Sources/ProsperApp/TextViewer/LinkPolicy.swift",
+   "old": "        guard document.isFileURL else { return far(path, document: document) }\n",
+   "new": "",
+   "filter": "TextViewerFarTests/testALinkIsWhatItSaysThere",
+   "expect": "killed"
+  }
+ ]
+}
