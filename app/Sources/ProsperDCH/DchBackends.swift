@@ -45,7 +45,8 @@ extension BackendInfo {
 /// Every backend: one bounded call in a session's namespace (DCH_SOCKET_DIR = the key's dir).
 extension SessionBackend {
     package func run(_ args: [String], dir: String, timeout: TimeInterval? = nil) -> (out: Data, err: String, status: Int32)? {
-        let path = path, env = DchCommand.listEnv(dir: dir)
+        let path = path, env = DchHere.env(DchCommand.listEnv(dir: dir), dir: dir, args: args)   // #3298
+        if let f = DchCommand.callStandIn { return f(path, args, env) }
         return DchCommand.bounded(timeout ?? DchCommand.islandTimeout) { onPid, onExit in
             DchCommand.runCapturingBoth(args: args, env: env, path: path, onPid: onPid, onExit: onExit)
         }

@@ -1980,7 +1980,7 @@ final class DchActionRunner: @unchecked Sendable {
                 job.lastOutput = .now()
                 return !job.cancelled
             }
-            let r = (go ? prepared.args : nil).map { argv in launch(path, argv, env(), cwd, { pid in
+            let r = (go ? prepared.args : nil).map { argv in launch(path, argv, DchHere.env(env(), dir: key.dir, args: argv), cwd, { pid in   // #3298
                 // Cancelled before the pid was known: its one SIGTERM goes now.
                 let late = self.lock.withLock { () -> pid_t? in
                     job.pid = pid

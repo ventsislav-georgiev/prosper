@@ -122,7 +122,7 @@ public struct XrayReader: Sendable {
     /// flag, a failed or over-cap read, or no refs object.
     public func refs(session: SessionRow) -> [XrayRef]? {
         guard let name = Self.target(session), atLeast(Self.minimumDch) else { return nil }
-        let r = Self.run(backend.path, ["--xray", name, "--json"], dir: session.dir)
+        let r = Self.run(backend.path, ["--xray", name, "--json"], dir: session.dir, here: name)
         guard r.status == 0, let refs = XrayRefs.parse(r.out) else { return nil }
         return refs.ordered.filter { $0.shape != .file }.map(XrayRef.init)
     }
@@ -135,7 +135,7 @@ public struct XrayReader: Sendable {
         guard Self.queryOK(text), let name = Self.target(session),
               atLeast(scope == .project ? XraySearch.scopeMinimum : Self.searchMinimumDch) else { return nil }
         let args = ["--xray", name, "--search", "-"] + (scope == .project ? ["--scope", "project"] : []) + ["--json"]
-        let r = Self.run(backend.path, args, dir: session.dir, stdin: Data((text + "\n").utf8))
+        let r = Self.run(backend.path, args, dir: session.dir, here: name, stdin: Data((text + "\n").utf8))
         guard r.status == 0, let s = XraySearch.parse(r.out) else { return nil }
         return XraySearchResult(s)
     }
@@ -148,7 +148,7 @@ public struct XrayReader: Sendable {
     /// returns the rows read so far, as a complete answer; a host cannot tell it from a whole one. (#2727)
     public func questions(session: SessionRow) -> [XrayQuestion]? {
         guard let name = Self.target(session), atLeast(Self.questionsMinimumDch) else { return nil }
-        let r = Self.run(backend.path, ["--xray", name, "--questions", "--json"], dir: session.dir)
+        let r = Self.run(backend.path, ["--xray", name, "--questions", "--json"], dir: session.dir, here: name)
         guard r.status == 0 else { return nil }
         let t = XrayTasks.parse(r.out)
         guard t.schema == 1 else { return nil }
@@ -187,9 +187,12 @@ public struct XrayReader: Sendable {
     /// One X-ray dch run in `dir` (DCH_SOCKET_DIR), as XrayPanels.runBounded runs one: bounded at remoteTimeout, stdout
     /// capped at XrayReads.maxBytes (past it: DchCommand.overCap), `stdin` its whole stdin. (-1, no data): it never ran
     /// or timed out. #2743: `child` gets the run's pid and exit, so a cancel (XrayChild.cancel) SIGTERMs its dch.
-    package static func run(_ path: String, _ args: [String], dir: String, stdin: Data? = nil,
+    /// #3298: `here`: the session of this Mac the call names (DchHere); nil: the caller does not say.
+    package static func run(_ path: String, _ args: [String], dir: String, here: String? = nil, stdin: Data? = nil,
                             child: XrayChild? = nil) -> (status: Int32, out: Data) {
-        runBounded(child, path, args, DchCommand.listEnv(dir: dir), outputLimit: XrayReads.maxBytes, stdin: stdin)
+        let env = DchHere.env(DchCommand.listEnv(dir: dir), names: here.map { [$0] } ?? [])
+        if let f = DchCommand.callStandIn { return f(path, args, env).map { ($0.status, $0.out) } ?? (-1, Data()) }
+        return runBounded(child, path, args, env, outputLimit: XrayReads.maxBytes, stdin: stdin)
     }
 
     /// One bounded dch run with env `env`: the exit is marked on `child` (#1380) and on `bounded`, so neither a cancel

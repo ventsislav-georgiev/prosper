@@ -1,0 +1,22 @@
+{
+ "entry": 3298,
+ "filter": "DchHereTests|XrayFarTargetTests",
+ "mutants": [
+  {"name": "colon-as-a-character", "file": "app/Sources/ProsperDCH/DchHere.swift", "filter": "DchHereTests/testOnlyANameWithAColonIsMarked",
+   "old": "names.contains { $0.utf8.contains(0x3a) }", "new": "names.contains { $0.contains(\":\") }", "expect": "killed"},
+  {"name": "another-macs-target-marked", "file": "app/Sources/ProsperDCH/Xray/XrayTarget.swift", "filter": "DchHereTests/testAnXrayTargetOfThisMacWithAColonStaysHere",
+   "old": "names: host == nil ? [session] : [])", "new": "names: [session])", "expect": "killed"},
+  {"name": "answer-does-not-say", "file": "app/Sources/ProsperDCH/SessionActions.swift", "filter": "DchHereTests/testEveryCallAboutASessionOfThisMacIsMarked",
+   "old": "dir: session.dir, here: name, stdin: input)", "new": "dir: session.dir, stdin: input)", "expect": "killed"},
+  {"name": "runner-does-not-say", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "filter": "DchHereTests/testAListIsMarkedForAnyOfItsNamesAndNoOtherWord",
+   "old": "DchHere.env(env(), dir: key.dir, args: argv)", "new": "env()", "expect": "killed"},
+  {"name": "restart-marked", "file": "app/Sources/ProsperDCH/DchHere.swift", "filter": "DchHereTests/testNoCallWhoseEnvASessionInheritsIsMarked",
+   "old": "[\"-k\", \"-m\", \"--group-set\",", "new": "[\"-k\", \"-m\", \"--restart\", \"--group-set\",", "expect": "killed"},
+  {"name": "one-local-reader", "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift", "filter": "DchHereTests/testTheLocalReaderOfNamesWithAColonIsItsOwn",
+   "old": "slot = DchHere.needs([name]) ? dir + Self.hereSlot : dir", "new": "slot = dir", "expect": "killed"},
+  {"name": "namesake-by-exact-case", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "filter": "XrayFarTargetTests/testANamesakeInAnotherCaseIsRefusedBelow1306Only",
+   "old": "$0.compare(target.name, options: .caseInsensitive) == .orderedSame", "new": "$0 == target.name", "expect": "killed"},
+  {"name": "shim-change-turns-nothing", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "filter": "XrayFarTargetTests/testAShimSetOrTakenAwayForgetsAnotherMacsDrawer",
+   "old": "{ turn(always: true, change) }", "new": "{ change() }", "expect": "killed"}
+ ]
+}

@@ -253,6 +253,19 @@ final class XrayFarTargetTests: XCTestCase {
         XCTAssertEqual(XrayPanels.namesakeRefusal(far), Self.line, "a shim gets host:name")
     }
 
+    /// #3298: an older dch looks for the socket file, and this Mac's disk ignores case.
+    func testANamesakeInAnotherCaseIsRefusedBelow1306Only() {
+        XrayPanels.namesHere = { ["web", "Mini:API"] }
+        probe([1, 305, 1])
+        XCTAssertEqual(XrayPanels.namesakeRefusal(far), Self.line)
+        probe(Self.takes)
+        XCTAssertTrue(XrayPanels.namesakeRefusal(far) == nil)
+        XrayPanels.shimmed = { true }
+        XCTAssertEqual(XrayPanels.namesakeRefusal(far), Self.line, "a shim gets host:name")
+        XrayPanels.namesHere = { ["Mini:API2", "mini:ap", "API"] }
+        XCTAssertTrue(XrayPanels.namesakeRefusal(far) == nil, "another name")
+    }
+
     /// The names: live sessions and this Mac's History records, not another Mac's record.
     func testTheNamesAreTheLiveSessionsAndTheHistoryOfThisMac() {
         let rows = AgentEndSymbolTests()
@@ -319,5 +332,56 @@ final class XrayFarTargetTests: XCTestCase {
             XrayPanels.publish(DchCommand.Binary(path: "/fake/dch", version: to))
             XCTAssertEqual(shared.kept[far] != nil, stays, "\(from) to \(to)")
         }
+    }
+
+    @MainActor private final class Turns { var n = 0 }
+
+    /// #3298 (QA q2504): a dch shim set or taken away with drawers open: the other Mac's goes, this Mac's stays, once.
+    func testAShimSetOrTakenAwayForgetsAnotherMacsDrawer() {
+        let wasDch = XrayPanels.dch, shared = XrayPanels.shared, here = UUID(), there = UUID()
+        var gate = true, on = false
+        let opened = Turns()
+        XrayPanels.dch = { gate ? "/fake/dch" : nil }
+        XrayPanels.shimmed = { on }
+        let seen = NotificationCenter.default.addObserver(forName: XrayPanels.gateOpened, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated { opened.n += 1 }
+        }
+        defer {
+            NotificationCenter.default.removeObserver(seen)
+            XrayPanels.dch = wasDch
+            (shared.open[here], shared.open[there]) = (nil, nil)
+            shared.forgetFar()
+        }
+        probe(Self.takes)
+        shared.open[here] = XrayPanelModel(target: local, tab: .tasks)
+        func step(_ to: Bool, gone: Bool, turns: Int, _ why: String) {
+            shared.open[there] = XrayPanelModel(target: far, tab: .tasks)
+            shared.keep(far, .init(anchors: [:]))
+            shared.keep(local, .init(anchors: [:]))
+            XrayPanels.shimChange { on = to }
+            XCTAssertEqual(shared.open[there] == nil, gone, why)
+            XCTAssertEqual(shared.kept[far] == nil, gone, why)
+            XCTAssertTrue(shared.open[here] != nil && shared.kept[local] != nil, "\(why): this Mac's stays")
+            XCTAssertEqual(opened.n, turns, why)
+        }
+        step(true, gone: true, turns: 1, "on")
+        step(true, gone: false, turns: 1, "on again")
+        step(false, gone: true, turns: 2, "off")
+        step(false, gone: false, turns: 2, "off again")
+        step(true, gone: true, turns: 3, "on once more")
+        gate = false
+        step(false, gone: true, turns: 3, "off, after the shim stopped offering xray")
+        gate = true
+        probe([1, 305, 1])
+        step(true, gone: false, turns: 3, "an older dch: host:name before and after")
+    }
+
+    /// The one place that writes the setting goes that way.
+    func testTheSettingGoesThroughShimChange() throws {
+        let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let text = try String(contentsOf: app.appendingPathComponent("Sources/ProsperApp/SettingsWindow.swift"), encoding: .utf8)
+        let writes = text.split(separator: "\n").filter { $0.contains("Preferences.sessionBackendPath = ") }
+        XCTAssertEqual(writes.count, 1)
+        XCTAssertTrue(writes.allSatisfy { $0.contains("XrayPanels.shimChange { Preferences.sessionBackendPath = ") })
     }
 }

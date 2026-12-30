@@ -22,8 +22,8 @@ enum ControlSessionsRead {
         guard NSClassFromString("XCTestCase") == nil else { return nil }
         // #2494: a dch shim's `read NAME` (its "screen" text); else dch's `--read`, unchanged.
         let shim = SessionBackends.shim
-        let path = shim?.path ?? DchCommand.dchPath, env = AgentIsland.listEnv(dir: key.dir), child = XrayChild()
-        let args = shim == nil ? ["--read", key.name] + extra : ["read", key.name]
+        let path = shim?.path ?? DchCommand.dchPath, child = XrayChild()
+        let (args, env) = readCall(key, extra: extra, shimmed: shim != nil)
         let r = await withTaskCancellationHandler {
             await withCheckedContinuation { c in
                 DispatchQueue.global(qos: .userInitiated).async {
@@ -35,6 +35,12 @@ enum ControlSessionsRead {
         guard r.status != -1, r.status != XrayPanels.overCap else { return nil }
         guard shim != nil else { return r.out }
         return ((try? JSONSerialization.jsonObject(with: r.out)) as? [String: Any])?["screen"].flatMap { $0 as? String }.map { Data($0.utf8) }
+    }
+
+    /// boundedRead's argv and env. #3298: a name with ":" stays on this Mac (DchHere).
+    nonisolated static func readCall(_ key: AgentSessionKey, extra: [String], shimmed: Bool) -> (args: [String], env: [String: String]) {
+        let args = shimmed ? ["read", key.name] : ["--read", key.name] + extra
+        return (args, DchHere.env(AgentIsland.listEnv(dir: key.dir), dir: key.dir, args: args))
     }
 
     /// #2699: sessions.get's PR links from a transcript when dch has none on record (PRLinks.inTranscript: one read of

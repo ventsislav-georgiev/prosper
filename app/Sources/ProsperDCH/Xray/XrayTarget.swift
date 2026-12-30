@@ -82,7 +82,10 @@ package struct XrayTarget: Hashable, Sendable {
     }
     package static let stdinMinimum = [1, 84, 0]
     /// #2755: DchCommand.listEnv, which ProsperApp's AgentIsland.listEnv forwards to.
-    package var env: [String: String] { DchCommand.listEnv(dir: dir ?? DchCommand.defaultSocketDir) }
+    /// #3298: this Mac's "mini:api" stays here (DchHere).
+    package var env: [String: String] {
+        DchHere.env(DchCommand.listEnv(dir: dir ?? DchCommand.defaultSocketDir), names: host == nil ? [session] : [])
+    }
 }
 
 extension XrayTarget {

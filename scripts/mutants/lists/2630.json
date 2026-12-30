@@ -19,8 +19,8 @@
   {
    "name": "dch-toggle-not-passive",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
-   "old": "args: [\"--passive\", key.name, \"--pid\", String(pid)]",
-   "new": "args: [\"--active\", key.name, \"--pid\", String(pid)]",
+   "old": "let args = [\"--passive\", key.name, \"--pid\", String(pid)]",
+   "new": "let args = [\"--active\", key.name, \"--pid\", String(pid)]",
    "expect": "killed"
   },
   {

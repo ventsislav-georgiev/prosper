@@ -177,7 +177,8 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
         guard let v = dchVersion(DchCommand.dchPath),
               DchCommand.gate(.init(path: DchCommand.dchPath, version: v), masters: [], minimum: DchCommand.passiveDch).isOK
         else { return nil }
-        return AgentTerminalSpawn(exe: r.exe, args: ["--passive", key.name, "--pid", String(pid)], env: r.env,
+        let args = ["--passive", key.name, "--pid", String(pid)]
+        return AgentTerminalSpawn(exe: r.exe, args: args, env: DchHere.env(r.env, dir: key.dir, args: args),   // #3298
                                   cols: r.cols, rows: r.rows)
     }
 

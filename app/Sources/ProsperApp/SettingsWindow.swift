@@ -1300,7 +1300,7 @@ struct AgentSessionsSection: View {
             NeonRow(Self.backendLabel, subtitle: Self.backendHint(backendPath)) {
                 TextField("Bundled dch", text: $backendPath)
                     .labelsHidden().frame(width: 220).accessibilityLabel(Self.backendLabel)
-                    .onSubmit { Preferences.sessionBackendPath = backendPath.trimmingCharacters(in: .whitespaces) }
+                    .onSubmit { XrayPanels.shimChange { Preferences.sessionBackendPath = backendPath.trimmingCharacters(in: .whitespaces) } }   // #3298
             }
             NeonDivider()
             // #2526: read at each new session or shell (AgentNewSession.startFolder), so a change applies at once.

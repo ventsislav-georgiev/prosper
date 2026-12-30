@@ -96,6 +96,10 @@ tag from the now-released section and put it on the new top draft.
   Working Directory, split, zoom, close, swap), an Option-click opens them to the side, the header shows state, counts,
   age and folder, layouts use their titles, and a copy made by a program inside such a session reaches your clipboard
   while you look at it. (#3282)
+- A session or History record of this Mac whose name has a colon (such as `mini:api`) is no longer taken by dch for a
+  session of another Mac: X-ray, answers, messages, stop, rename, pin and the other actions stay on this Mac. The
+  check for a session of this Mac with the same name ignores upper and lower case, and setting or removing a dch shim
+  in Settings closes X-ray drawers that were read from another Mac. (#3298)
 
 ## v2.214.0
 

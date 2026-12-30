@@ -30,6 +30,8 @@ final class XrayRequests: NSObject {
     private(set) var lines: [XrayTarget: XrayRequestLine] = [:]   // #3281: by host and name, never the one word
     /// #2388: the window's local readers, by socket dir (the dial's env names it; one dir in practice, so one reader).
     private(set) var locals: [String: XrayLocalReader] = [:]
+    /// #3298: behind the socket dir, the slot of the reader for names with ":" (no path has a NUL).
+    static let hereSlot = "\u{0}here"
     /// #2388: the local dch that takes `--xray --requests --json` with no session (dch #847). #2695: XrayRequestForms'.
     nonisolated static let localDch = XrayRequestForms.localDch
     /// #2391 (dch #886, 1.280.0): the local dch whose reader marks a kept answer "kept_ms". #2695: XrayRequestForms'.
@@ -49,9 +51,10 @@ final class XrayRequests: NSObject {
         guard let spawn, !shimmed() else { return cold }
         if let dir = target.dir {
             guard localOn(target) else { return cold }
-            let reader = locals[dir] ?? XrayLocalReader(spawn: spawn)
-            locals[dir] = reader
-            let name = target.name
+            // #3298: the reader keeps the env of its first ask, so names with ":" (DchHere) have one of their own
+            let name = target.name, slot = DchHere.needs([name]) ? dir + Self.hereSlot : dir
+            let reader = locals[slot] ?? XrayLocalReader(spawn: spawn)
+            locals[slot] = reader
             let marks = XrayPanels.probed.map { DchCommand.isAtLeast($0.version, Self.keptDch) } == true   // #2391
             return { path, args, env in
                 guard let argv = XrayRequests.localForm(args, name: name, stdin: XrayPanels.stdin.get()),

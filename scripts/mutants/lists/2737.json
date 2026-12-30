@@ -37,8 +37,8 @@
   {
    "name": "P5-search-wrong-dir",
    "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
-   "old": "let run = self.run, probe = self.version, path = state.dchPath, dir = s.key.dir",
-   "new": "let run = self.run, probe = self.version, path = state.dchPath, dir = s.cwd",
+   "old": "let run = reader(name, here: s.key.remoteHost == nil), probe = self.version, path = state.dchPath, dir = s.key.dir",
+   "new": "let run = reader(name, here: s.key.remoteHost == nil), probe = self.version, path = state.dchPath, dir = s.cwd",
    "expect": "killed",
    "note": "testSearchRunsOneScopedReadOverTheEnginesRun: dirs"
   },

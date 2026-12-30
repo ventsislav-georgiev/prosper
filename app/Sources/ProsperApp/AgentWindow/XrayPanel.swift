@@ -931,7 +931,9 @@ final class XrayPanels: ObservableObject {
     /// #3281: why nothing is written to `target` (an answer, Command-K), judged at the press: another Mac's session, a dch
     /// that takes no host of its own, and a session or History record of this Mac named exactly "host:name". Nil: go on.
     static func namesakeRefusal(_ target: XrayTarget) -> String? {
-        guard let host = target.host, !XrayTarget.takesHost(hostVersion), namesHere().contains(target.name) else { return nil }
+        guard let host = target.host, !XrayTarget.takesHost(hostVersion),
+              // #3298: an older dch looks for the socket file, and this Mac's disk ignores case
+              namesHere().contains(where: { $0.compare(target.name, options: .caseInsensitive) == .orderedSame }) else { return nil }
         return "\(OutsideText.shown(target.session, max: 64)) on \(OutsideText.shown(host, max: 64)) cannot be told apart from a session of this Mac with the same name. Nothing was changed."
     }
 
@@ -948,9 +950,18 @@ final class XrayPanels: ObservableObject {
     /// #2068: the gate went from closed to open: each Agents window applies its focused session's drawer state, refused
     /// until now (a session shown before warm's probe landed). Only on that change: a later publish leaves the drawers.
     @MainActor static func publish(_ b: DchCommand.Binary?) {
+        turn { probed = b }
+    }
+
+    /// #3298: the dch shim set or taken away (Settings): it changes hostVersion as a newer dch does, so it goes publish's way.
+    /// The same shim again turns nothing.
+    @MainActor static func shimChange(_ change: () -> Void) { turn(always: true, change) }
+
+    /// `always`: also what was read before the gate closed (a shim that stopped offering xray) is forgotten at the turn.
+    @MainActor private static func turn(always: Bool = false, _ change: () -> Void) {
         let closed = dch() == nil, took = XrayTarget.takesHost(hostVersion)
-        probed = b
-        let turned = !closed && XrayTarget.takesHost(hostVersion) != took   // #3281
+        change()
+        let turned = XrayTarget.takesHost(hostVersion) != took && (always || !closed)   // #3281
         if turned { shared.forgetFar() }
         shared.objectWillChange.send()
         if closed || turned, dch() != nil { NotificationCenter.default.post(name: gateOpened, object: nil) }

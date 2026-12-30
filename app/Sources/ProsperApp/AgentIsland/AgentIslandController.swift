@@ -3079,13 +3079,17 @@ extension AgentPromptIO {
                      noMirror: @escaping @Sendable ([String], [String: String]) -> Bool = liveNoMirror,
                      shim: @escaping @Sendable () -> DchShimBackend? = { SessionBackends.shim },
                      send: @escaping @Sendable ([String], [String: String]) -> (err: String, status: Int32)?) -> AgentPromptIO {
+        @Sendable func env(_ args: [String], _ key: AgentSessionKey) -> [String: String] {
+            DchHere.env(AgentIsland.listEnv(dir: key.dir), dir: key.dir, args: args)   // #3298
+        }
         @Sendable func dch(_ args: [String], _ key: AgentSessionKey) -> String {
-            String(decoding: run(args, AgentIsland.listEnv(dir: key.dir)), as: UTF8.self)
+            String(decoding: run(args, env(args, key)), as: UTF8.self)
         }
         // #1171: dch 1.64.0+ exits 1 with "input dropped" on stderr when the program is not reading; a timeout is delivered, as before.
         @Sendable func typed(_ key: AgentSessionKey, _ text: String) -> Bool {
             if let s = shim() { return s.send(key, text: text) }   // #2494: `send NAME -- TEXT`; not_reading is dropped
-            guard let r = send(["--send", key.name, "--", text], AgentIsland.listEnv(dir: key.dir)) else { return true }
+            let args = ["--send", key.name, "--", text]
+            guard let r = send(args, env(args, key)) else { return true }
             return !(r.status == 1 && r.err.contains("input dropped"))
         }
         return AgentPromptIO(
@@ -3096,11 +3100,11 @@ extension AgentPromptIO {
             keys: { key, k in if let s = shim() { _ = s.keys(key, k) } else { _ = dch(["--keys", key.name] + k, key) } },
             say: { key, text in
                 if let s = shim() { return String(decoding: s.say(key, text: text) ?? Data(), as: UTF8.self) }
-                return String(decoding: say(["--say", key.name, "--json", "--", text], AgentIsland.listEnv(dir: key.dir)),
-                              as: UTF8.self)
+                let args = ["--say", key.name, "--json", "--", text]
+                return String(decoding: say(args, env(args, key)), as: UTF8.self)
             },
             noMirror: { key in shim().map { $0.read(key, ansi: false, cursor: false)?.noMirror ?? false }
-                ?? noMirror(["--read", key.name], AgentIsland.listEnv(dir: key.dir)) },
+                ?? noMirror(["--read", key.name], env(["--read", key.name], key)) },
             checkedSend: typed)
     }
 

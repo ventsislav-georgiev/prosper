@@ -651,6 +651,14 @@ package struct EngineDCHControlPort: DCHControlPort {
         (self.refRun, self.lookups) = (refRun, lookups)
     }
 
+    /// #3298: the run of a read that names `name`: for a session of this Mac with ":" in its name the env says so (DchHere),
+    /// and refRun is the run that carries an env (the same bounds and cap); every other read is `run`.
+    private func reader(_ name: String, here: Bool) -> DCHControl.Run {
+        guard here, DchHere.needs([name]) else { return run }
+        let run = refRun
+        return { path, args, dir, stdin in await run(path, args, DchHere.env(DchCommand.listEnv(dir: dir), names: [name]), stdin) }
+    }
+
     @MainActor private func sessions() throws -> [AgentSession] {
         guard let feed = state.feed else { throw DCHControl.notStarted(.dch) }
         return feed.sessions
@@ -684,7 +692,7 @@ package struct EngineDCHControlPort: DCHControlPort {
         let since = try recap ? DCHControl.sinceDate(args, now: now) : Date(timeIntervalSince1970: 0)
         let wait = try DCHControl.seconds(args, fallback: DCHControl.xrayTimeout)
         guard DCHControl.xrayReads.contains(command) else { throw ControlError("unknown X-ray read \(command)") }
-        let run = self.run, probe = self.version, path = state.dchPath, shape = self.form
+        let run = reader(t.session, here: t.host == nil), probe = self.version, path = state.dchPath, shape = self.form
         let dir = t.dir ?? DchCommand.defaultSocketDir, remote = t.dir == nil
         return try await DCHControl.deadline(wait, DCHControl.timedOut(command, wait)) {
             let version = await Task.detached(priority: .userInitiated) { probe(path) }.value
@@ -728,7 +736,7 @@ package struct EngineDCHControlPort: DCHControlPort {
         let name = try DCHControl.screenName(s)   // #2743: a flag-like name is refused before any run
         let lines = try DCHControl.whole(args, "lines", 1...DCHControl.maxLines, fallback: DCHControl.defaultLines)
         let limit = try DCHControl.seconds(args, fallback: DCHControl.readTimeout)
-        let run = self.run, path = state.dchPath, key = s.key
+        let run = reader(name, here: s.key.remoteHost == nil), path = state.dchPath, key = s.key
         return try await DCHControl.deadline(limit, DCHControl.timedOut("sessions.screen", limit)) {
             let r = await run(path, ["--read", name], key.dir, nil)
             return DCHControl.screenText(r.status == -1 || r.status == DchCommand.overCap ? nil : r.out, name: key.name, lines: lines)
@@ -743,7 +751,7 @@ package struct EngineDCHControlPort: DCHControlPort {
         guard let name = XrayReader.target(SessionRow(s)) else { throw ControlError("\(s.name) has no X-ray (dch reads its name as a flag)") }
         guard case .string(let query)? = args["query"], XrayReader.queryOK(query) else { throw ControlError(XraySearch.badQuery) }
         let wait = try DCHControl.seconds(args, fallback: DCHControl.xrayTimeout)
-        let run = self.run, probe = self.version, path = state.dchPath, dir = s.key.dir
+        let run = reader(name, here: s.key.remoteHost == nil), probe = self.version, path = state.dchPath, dir = s.key.dir
         let sessionOnly = args["scope"] == .string("session")
         return try await DCHControl.deadline(wait, DCHControl.timedOut("xray.search", wait)) {
             let version = await Task.detached(priority: .userInitiated) { probe(path) }.value

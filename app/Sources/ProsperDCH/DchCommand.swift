@@ -625,7 +625,9 @@ package enum DchCommand {
         let left: TimeInterval? = if let end { remoteLeft(until: end) } else { remoteTimeout }
         guard let left else { return nil }   // nothing left: the fallback is not started; the request's failure answer
         let standIn = remoteStandIn, fallback = end == nil ? nil : remoteFallbackStandIn
-        let path = fallback?.path ?? standIn?.path ?? dchPath, argv = fallback?.args ?? standIn?.args ?? args, env = remoteEnv()
+        let path = fallback?.path ?? standIn?.path ?? dchPath, argv = fallback?.args ?? standIn?.args ?? args
+        let env = DchHere.env(remoteEnv(), dir: remoteSocketDir(), args: args)   // #3298: a phone names this Mac's sessions
+        if let f = callStandIn { return f(path, args, env) }
         return bounded(left, terminate: standIn?.terminate ?? sigkill) { onPid, onExit in
             runCapturingBoth(args: argv, env: env, path: path, onPid: onPid, onExit: onExit)
         }
@@ -644,6 +646,10 @@ package enum DchCommand {
     /// Test seam (R988e-b): a fallback call (list's -lj, read's plain --read) runs this instead of `remoteStandIn`'s
     /// program and arguments (the kill stays remoteStandIn's); nil is the call it is today.
     nonisolated(unsafe) package static var remoteFallbackStandIn: (path: String, args: [String])?
+
+    /// Test seam (#3298): stands in for the whole run (no process) of Remote Terminal's calls above, every backend's
+    /// (SessionBackend.run) and XrayReader.run: it gets the program, the argv and the env; nil runs them.
+    nonisolated(unsafe) package static var callStandIn: (@Sendable (_ path: String, _ args: [String], _ env: [String: String]) -> (out: Data, err: String, status: Int32)?)?
 
     /// R988e-b: the seconds left until `end` (systemUptime, monotonic); nil when none are left.
     package static func remoteLeft(until end: TimeInterval) -> TimeInterval? {

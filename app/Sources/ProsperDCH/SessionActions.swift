@@ -70,7 +70,7 @@ public struct SessionActions: Sendable {
         guard XrayAnswerRules.qidOK(qid), XrayAnswerRules.answerCheck(text) == nil, let name = XrayReader.target(session),
               version().map({ DchCommand.isAtLeast($0, XrayAnswerRules.minimumDch) }) == true else { return false }
         let input = Data(text.trimmingCharacters(in: .whitespacesAndNewlines).utf8)
-        return XrayReader.run(backend.path, ["--xray", name, "--answer", qid, "-", "--json"], dir: session.dir, stdin: input).status == 0
+        return XrayReader.run(backend.path, ["--xray", name, "--answer", qid, "-", "--json"], dir: session.dir, here: name, stdin: input).status == 0
     }
 
     /// What `attach` gives a host's own terminal.
