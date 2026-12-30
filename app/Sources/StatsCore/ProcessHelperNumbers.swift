@@ -52,22 +52,31 @@ package struct ProcessHelperNumbers: Sendable {
     }
 }
 
+/// #3302: one answer about one program. `result`: HelperResult's number; `entries` only with done.
+package struct ProcessHelperAnswer: Sendable {
+    let result: Int32, entries: [Data], isCut: Bool
+    package init(result: Int32, entries: [Data] = [], isCut: Bool = false) { (self.result, self.entries, self.isCut) = (result, entries, isCut) }
+}
+
 /// Where the answers come from. #3202 fills it with the one ProcessHelperClient of the app.
 package struct ProcessHelperSource: Sendable {
     /// Whether there is a helper to ask. Looked at with every reading.
     var isOn: @Sendable () -> Bool
     /// The entries of one answer. nil: none, for whatever reason, `tooEarly` too.
     var numbers: @Sendable () async -> [Data]?
-    /// Closes the connection.
+    /// #3302: one question about one program, with the number and the values of HelperCall. nil: no answer.
+    var page: @Sendable (_ call: UInt32, _ values: [UInt64]) async -> ProcessHelperAnswer?
+    /// Closes the connection, for the list and for every window: only when the helper is off.
     var end: @Sendable () -> Void
     var now: @Sendable () -> Double
 
-    package init(isOn: @escaping @Sendable () -> Bool, numbers: @escaping @Sendable () async -> [Data]?, end: @escaping @Sendable () -> Void,
+    package init(isOn: @escaping @Sendable () -> Bool, numbers: @escaping @Sendable () async -> [Data]?,
+                 page: @escaping @Sendable (_ call: UInt32, _ values: [UInt64]) async -> ProcessHelperAnswer? = { _, _ in nil }, end: @escaping @Sendable () -> Void,
                  now: @escaping @Sendable () -> Double = { NetworkReader.monotonicSeconds() }) {
-        (self.isOn, self.numbers, self.end, self.now) = (isOn, numbers, end, now)
+        (self.isOn, self.numbers, self.page, self.end, self.now) = (isOn, numbers, page, end, now)
     }
 
-    /// #3202: THE one place that says whether there is a helper: no. So the app makes no connection.
+    /// No helper: no connection is made. The app has this one, in ProcessDetailWindows.helper.
     package static let none = ProcessHelperSource(isOn: { false }, numbers: { nil }, end: {})
 }
 
@@ -107,6 +116,7 @@ package final class ProcessHelperBook: @unchecked Sendable {        // everythin
         return answer
     }
 
+    /// The connection stays: a window of a single program may have a question out.
     package func close() { forget(forGood: true) }
 
     /// A question is on its way (tests wait for its end).
@@ -128,7 +138,7 @@ package final class ProcessHelperBook: @unchecked Sendable {        // everythin
         }
     }
 
-    /// The connection is closed when there may be one.
+    /// Without a helper the connection is closed when there may be one.
     private func forget(forGood: Bool) {
         let hasAsked = lock.withLock { () -> Bool in
             defer { (answer, askedAt, isOut) = (nil, nil, false) }
@@ -137,6 +147,6 @@ package final class ProcessHelperBook: @unchecked Sendable {        // everythin
             round += 1
             return true
         }
-        if hasAsked { source.end() }
+        if hasAsked, !forGood { source.end() }
     }
 }

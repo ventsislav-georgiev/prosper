@@ -1,0 +1,30 @@
+{
+  "entry": 3302,
+  "filter": "ProcessHelperPagesTests|ProcessHelperRecordsTests|ProcessHelperAskingTests|ProcessHelperNumbersTests",
+  "mutants": [
+    {"name": "m1_asked_about_the_persons_own_program", "file": "app/Sources/StatsCore/ProcessHelperPages.swift",
+     "old": "guard case .not(.belongsTo) = own, source.isOn() else { return own }", "new": "guard source.isOn() else { return own }",
+     "expect": "killed", "filter": "ProcessHelperAskingTests/testThePagesOwnAnswerWinsAndIsNeverAskedFor", "note": "root is asked what macOS has already told"},
+    {"name": "m2_the_answer_of_another_program", "file": "app/Sources/StatsCore/ProcessHelperPages.swift",
+     "old": "return isThere(id) ? told : .ended", "new": "return told",
+     "expect": "killed", "filter": "ProcessHelperAskingTests/testItEndsBetweenQuestionAndAnswer", "note": "the pid is another program's after the answer"},
+    {"name": "m3_a_third_question_after_an_exec", "file": "app/Sources/StatsCore/ProcessHelperPages.swift",
+     "old": "for _ in 0..<2 {", "new": "for _ in 0..<3 {",
+     "expect": "killed", "filter": "ProcessHelperAskingTests/testAfterAnExecItIsAskedOnceMoreAndNotAThirdTime", "note": "a program that calls exec again and again"},
+    {"name": "m4_asked_as_fast_as_the_page_reads", "file": "app/Sources/StatsCore/ProcessHelperPages.swift",
+     "old": "static let pace = 2.0", "new": "static let pace = 0.0",
+     "expect": "killed", "filter": "ProcessHelperAskingTests/testOneQuestionIsOutAndTheNextOneComesTwoSecondsLater", "note": "two seconds between two questions"},
+    {"name": "m5_a_record_of_another_kind", "file": "app/Sources/StatsCore/ProcessHelperPages.swift",
+     "old": "file(info).fi_type == kind, isRight(info)", "new": "isRight(info)",
+     "expect": "killed", "filter": "ProcessHelperRecordsTests/testAWrongEntryIsLeftOutAndNeverTheWholePage", "note": "a pipe that is shown as a file"},
+    {"name": "m6_a_number_that_is_there_twice", "file": "app/Sources/StatsCore/ProcessHelperPages.swift",
+     "old": "return all.filter { counts[$0.0.proc_fd] == 1 }", "new": "return all.filter { counts[$0.0.proc_fd] != nil }",
+     "expect": "killed", "filter": "ProcessHelperRecordsTests/testAWrongEntryIsLeftOutAndNeverTheWholePage", "note": "two rows for one descriptor"},
+    {"name": "m7_the_arguments_for_a_page_that_was_left", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+     "old": "answer = await helper.arguments(id, own) { visit.isOn }", "new": "answer = await helper.arguments(id, own) { _ = visit; return true }",
+     "expect": "killed", "filter": "ProcessHelperPagesTests/testTheArgumentsOfAClosedOrLeftPage", "note": "passwords on a page nobody looks at"},
+    {"name": "m8_the_list_ends_the_connection_of_all", "file": "app/Sources/StatsCore/ProcessHelperNumbers.swift",
+     "old": "if hasAsked, !forGood { source.end() }", "new": "if hasAsked { source.end() }",
+     "expect": "killed", "filter": "ProcessHelperNumbersTests/testClosedWithAnAnswerOnItsWay", "note": "closing the list cuts the question of a detail window"}
+  ]
+}

@@ -95,6 +95,7 @@ final class ProcessDetailModel: ObservableObject {
     /// #3130: the list of the Open Files page.
     let files: PlainList
     private(set) var isAskingFiles = false
+    /// #3302: and of every other page that asks the root helper: what it tells for a visit that is over is dropped.
     private var filesVisit = ProcessWanted()
     /// The page is left, covered or closed, or the program ended.
     private func restFiles() {
@@ -158,6 +159,8 @@ final class ProcessDetailModel: ObservableObject {
     var openNet: ProcessNetTool.Open = { _, _ in nil }
     private(set) var state: ProcessDetailState
     private let source: ProcessDetailSource, fetchIcon: ProcessIcons.Fetch
+    /// #3302: asked after `source`, for the programs of others. The comment, the notes and the keeper have only `source`.
+    private let helper: ProcessHelperPages
     private let interval: () -> Duration, isFed: () -> Bool, now: () -> Date
     private let keepPage: (ProcessPage) -> Void
     private let pause: ProcessInspectorModel.Pause
@@ -166,7 +169,7 @@ final class ProcessDetailModel: ObservableObject {
     /// Goes up when the process runs another program (exec): an older answer is dropped.
     private var program = 0
 
-    init(row: ProcessRow, reading: [ProcessRow] = [], source: ProcessDetailSource,
+    init(row: ProcessRow, reading: [ProcessRow] = [], source: ProcessDetailSource, helper: ProcessHelperPages = ProcessHelperPages(.none),
          icon: @escaping ProcessIcons.Fetch = ProcessIcons.usual, signals: ProcessSignals = ProcessSignals(apps: .live),
          interval: @escaping () -> Duration = { ProcessInterval.usual.time }, isFed: @escaping () -> Bool = { false },
          page: ProcessPage = .general, keepPage: @escaping (ProcessPage) -> Void = { _ in },
@@ -212,7 +215,7 @@ final class ProcessDetailModel: ObservableObject {
         let read = source.arguments, id = row.id
         note = notes.map { ProcessNoteEditor(store: $0, path: row.path, quitting: quitting) { await ProcessDetailWork.files { read(id) } } }
         (self.source, fetchIcon, self.interval, self.isFed, self.now) = (source, icon, interval, isFed, now)
-        (self.keepPage, self.pause) = (keepPage, pause)
+        (self.keepPage, self.pause, self.helper) = (keepPage, pause, helper)
         files.copying = [("Copy Path", "Copy Paths", { $0.path })]
         connections.copying = [("Copy Remote Address", "Copy Remote Addresses", ProcessConnectionColumn.remoteAddress)]
         connections.entries = { [weak self] rows in
@@ -549,16 +552,21 @@ final class ProcessDetailModel: ObservableObject {
     private func askFiles() {
         guard !isAskingFiles else { return }
         isAskingFiles = true
-        let id = id, read = source.files, longest = longest, off = coloursOff(), past = files.past(), visit = filesVisit
+        let id = id, read = source.files, longest = longest, off = coloursOff(), past = files.past(), visit = filesVisit, helper = helper
+        let make: @Sendable (ProcessDetailAnswer<ProcessFileReading>) -> (answer: ProcessDetailAnswer<ProcessFilesState>, made: PlainListMade?) = { answer in
+            switch answer {
+            case .given(let reading):
+                let new = ProcessFileRows(reading)
+                return (.given(new.state), past.made(new.rows, at: reading.time, longest: longest, off: off))
+            case .not(let why): return (.not(why), nil)
+            case .late: return (.late, nil)
+            }
+        }
         Task { [weak self] in
-            let found = await ProcessDetailWork.openFiles(of: id, visit) { () -> (answer: ProcessDetailAnswer<ProcessFilesState>, made: PlainListMade?) in
-                switch read(id) {
-                case .given(let reading):
-                    let new = ProcessFileRows(reading)
-                    return (.given(new.state), past.made(new.rows, at: reading.time, longest: longest, off: off))
-                case .not(let why): return (.not(why), nil)
-                case .late: return (.late, nil)
-                }
+            var found = await ProcessDetailWork.openFiles(of: id, visit) { make(read(id)) }
+            if case .not(let why) = found?.answer {
+                let told = await helper.files(id, .not(why)) { visit.isOn }
+                if told != .not(why) { found = if let told { await ProcessDetailWork.kernel { make(told) } } else { nil } }
             }
             guard let self else { return }
             isAskingFiles = false
@@ -582,20 +590,28 @@ final class ProcessDetailModel: ObservableObject {
         guard !isAskingConnections else { return }
         (isAskingConnections, hasServices) = (true, showsServices)
         let id = id, read = source.sockets, services = hasServices ? source.services : nil, longest = longest, off = coloursOff(), before = socketTimes, past = connections.past(), now = now()
+        let visit = filesVisit, helper = helper
+        let make: @Sendable (ProcessDetailAnswer<ProcessFileReading>) -> (ProcessDetailAnswer<ProcessConnectionsState>, PlainListMade?, ProcessSocketTimes) = { answer in
+            switch answer {
+            case .given(let reading):
+                var times = before
+                let new = ProcessConnectionRows(reading, &times, now: now, services)
+                return (.given(new.state), past.made(new.rows, at: reading.time, longest: longest, off: off), times)
+            case .not(let why): return (.not(why), nil, before)
+            case .late: return (.late, nil, before)
+            }
+        }
         Task { [weak self] in
-            let (answer, made, times) = await ProcessDetailWork.kernel { () -> (ProcessDetailAnswer<ProcessConnectionsState>, PlainListMade?, ProcessSocketTimes) in
-                switch read(id) {
-                case .given(let reading):
-                    var times = before
-                    let new = ProcessConnectionRows(reading, &times, now: now, services)
-                    return (.given(new.state), past.made(new.rows, at: reading.time, longest: longest, off: off), times)
-                case .not(let why): return (.not(why), nil, before)
-                case .late: return (.late, nil, before)
-                }
+            var (answer, made, times) = await ProcessDetailWork.kernel { make(read(id)) }, isDropped = false
+            if case .not(let why) = answer {
+                let told = await helper.sockets(id, .not(why)) { visit.isOn }
+                if let told, told != .not(why) { (answer, made, times) = await ProcessDetailWork.kernel { make(told) } }
+                isDropped = told == nil
             }
             guard let self else { return }
             isAskingConnections = false
             guard isLive, !isCovered, page == .connections else { return }
+            if isDropped { return askConnections() }        // left during the question, and back already
             socketTimes = times
             switch answer {
             case .given(let new):
@@ -634,11 +650,12 @@ final class ProcessDetailModel: ObservableObject {
     private func askFolder() {
         guard !isAskingFolder else { return }
         isAskingFolder = true
-        let id = id, folder = source.folder
+        let id = id, folder = source.folder, visit = filesVisit, helper = helper
         Task { [weak self] in
-            let answer = await ProcessDetailWork.files { folder(id) }
+            let own = await ProcessDetailWork.files { folder(id) }, answer = await helper.folder(id, own) { visit.isOn }
             guard let self else { return }
             isAskingFolder = false
+            guard let answer else { return isLive && !isCovered && page == .general ? askFolder() : () }
             // The last one stays when the program ended meanwhile.
             guard !isStopped, answer != .not(.ended) || state.folder == .late else { return }
             state.folder = answer
@@ -690,14 +707,14 @@ final class ProcessDetailModel: ObservableObject {
     func showArguments() {
         guard isLive, arguments != .late else { return }
         arguments = .late
-        let id = id, read = source.arguments, program = program
+        let id = id, read = source.arguments, program = program, visit = filesVisit, helper = helper
         Task { [weak self] in
-            let answer = await ProcessDetailWork.files { read(id) }
+            let own = await ProcessDetailWork.files { read(id) }, answer = await helper.arguments(id, own) { visit.isOn }
             guard let self, !isStopped, program == self.program, arguments == .late else { return }
             switch answer {
             case .given(let found): arguments = .shown(found.list.map(ProcessGeneralContent.line), isCut: found.isCut)
             case .not(let why): arguments = .not(ProcessGeneralContent.text(why))
-            case .late: arguments = .hidden
+            case .late, nil: arguments = .hidden        // nil: the page was left before the helper told them
             }
         }
     }
@@ -804,12 +821,14 @@ final class ProcessDetailWindows {
     var hasMain: () -> Bool = { false }
     /// #3151: the main window reads the GPU now, not at its next turn.
     var startMainGPU: () -> Void = {}
+    /// #3302: #3202: THE one place where the app gets a root helper, for these windows and for the list of the main one.
+    let helper = ProcessHelperPages(.none)
     /// #3181: from the row menu of the Connections page.
     var openNet: ProcessNetTool.Open = { _, _ in nil }
     // Seams: a row orders no window front, touches no saved frame and reads no real process.
     lazy var makeModel: (ProcessRow, [ProcessRow]) -> ProcessDetailModel = { [unowned self] row, reading in
         ProcessDetailModel(row: row, reading: reading,
-                           source: .live { try? BoundedFileRead.data(URL(fileURLWithPath: $0), maxBytes: $1) },
+                           source: .live { try? BoundedFileRead.data(URL(fileURLWithPath: $0), maxBytes: $1) }, helper: helper,
                            interval: { Preferences.processInspectorInterval.time }, isFed: { [weak self] in self?.isFed() ?? false },
                            page: Preferences.processInspectorPage, keepPage: { Preferences.processInspectorPage = $0 },
                            history: history, layout: Preferences.processInspectorStatistics,

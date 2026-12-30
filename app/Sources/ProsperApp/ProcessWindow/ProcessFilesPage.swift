@@ -133,7 +133,7 @@ enum ProcessFilesState: Equatable, Sendable {
         }
         let parts = [count([.file, .folder], "file", "files"), count([.socket], "socket", "sockets"),
                      count([.pipe, .sharedMemory, .device, .queue, .other], "other", "other")].compactMap { $0 }
-        let shown = reading.files.count, all = shown < reading.total ? "Showing \(shown.formatted()) of \(reading.total.formatted()) open" : "\(shown.formatted()) open"
+        let shown = reading.files.count, all = reading.isCut ? "Showing \(shown.formatted()) of more than \(reading.total.formatted()) open" : shown < reading.total ? "Showing \(shown.formatted()) of \(reading.total.formatted()) open" : "\(shown.formatted()) open"
         self = .given(status: "\(all): \(parts.joined(separator: ", "))",
                       hint: ProcessOpenFile.Kind.allCases.compactMap { kind in counts[kind].map { "\(kind.title(nil)): \($0.formatted())" } }.joined(separator: "\n"), isEmpty: shown == 0)
     }

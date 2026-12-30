@@ -66,6 +66,7 @@ struct ProcessGeneralContent: Equatable {
         case .ended: "Not known: it ended before this was read"
         case .belongsTo(let user): "Not told: it belongs to \(ProcessText.shown(user))"
         case .refused: "Not told: macOS refuses"
+        case .protected: "Never shown: it is a password or security program"
         }
     }
 

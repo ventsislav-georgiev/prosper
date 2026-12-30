@@ -313,6 +313,8 @@ final class ProcessFilesPageTests: XCTestCase {
         var covered = false, page = ProcessPage.files, off: Set<ProcessRowKind> = [], kept: [String: PlainListLayout] = [:], revealed: [URL] = []
         /// #3135
         var clock: Date?, services = ProcessServices { nil }
+        /// #3302
+        var helper = ProcessHelperPages(.none)
         /// #3131: another page gives its own answers.
         var answers: ((inout ProcessDetailSource) -> Void)?, layouts: [String: PlainListLayout] = [:]
         init() {
@@ -332,7 +334,7 @@ final class ProcessFilesPageTests: XCTestCase {
                 source.sockets = { _ in sockets.read() }
                 source.services = services
                 answers?(&source)
-                let model = ProcessDetailModel(row: row, reading: reading, source: source, icon: { _, _ in nil },
+                let model = ProcessDetailModel(row: row, reading: reading, source: source, helper: helper, icon: { _, _ in nil },
                                                signals: ProcessSignals(refusal: { _ in nil }, kill: { _, _, _ in "a test" }, start: { _ in nil }), page: page,
                                                list: { layouts[$0] ?? PlainListLayout() }, keepList: { [weak self] in self?.kept[$0] = $1 }, coloursOff: { [weak self] in self?.off ?? [] }, now: { [weak self] in self?.clock ?? Date() },
                                                pause: { _ in try await fake.wait() }, ending: { _ in try await Task.sleep(for: .seconds(3_600)) }, highlighting: { _ in try await glow.wait() })

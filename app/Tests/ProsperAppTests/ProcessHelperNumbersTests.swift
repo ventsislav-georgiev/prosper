@@ -340,7 +340,7 @@ final class ProcessHelperNumbersTests: XCTestCase {
         _ = book.next(isSeen: true)
         await eventually("asked") { helper.asked == 1 }
         book.close()
-        XCTAssertEqual(helper.ended, 1, "the connection ends at once")
+        XCTAssertEqual(helper.ended, 0, "#3302: a window of a single program may use the connection")
         helper.isHeld = false
         await taken(helper, 1, by: book)
         helper.time += 2
@@ -423,10 +423,10 @@ final class ProcessHelperNumbersTests: XCTestCase {
         await eventually("read again") { feed.waits.count >= 2 }
         XCTAssertEqual(model.rows.count, 1, "the list does not wait")
         model.stop()
-        await eventually("closed") { helper.ended == 1 }
         helper.isHeld = false
         await taken(helper, 1)
         XCTAssertEqual(helper.asked, 1)
+        XCTAssertEqual(helper.ended, 0)
     }
 
     /// The window is dropped without a `stop`.
@@ -437,10 +437,12 @@ final class ProcessHelperNumbersTests: XCTestCase {
         model?.start()
         await eventually("asked") { helper.asked == 1 }
         await eventually("read") { feed.waits.count >= 1 }
+        weak var left = model
         model = nil
-        await eventually("closed") { helper.ended == 1 }
+        await eventually("no model is left") { left == nil }
         helper.isHeld = false
         await taken(helper, 1)
+        XCTAssertEqual([helper.asked, helper.ended], [1, 0])
     }
 
     // MARK: who gets them
@@ -454,10 +456,11 @@ final class ProcessHelperNumbersTests: XCTestCase {
         for case let file as URL in files where file.pathExtension == "swift" {
             let text = try String(contentsOf: file, encoding: .utf8)
             count += 1
-            if text.contains(#/ProcessHelper(Source|Book|Numbers|Client)\b|helped:/#) { named.insert(file.lastPathComponent) }
+            if text.contains(#/ProcessHelper(Source|Book|Numbers|Client|Pages)\b|helped:/#) { named.insert(file.lastPathComponent) }
         }
         XCTAssertGreaterThan(count, 500)
-        XCTAssertEqual(named, ["ProcessHelperClient.swift", "ProcessHelperNumbers.swift", "ProcessTable.swift", "ProcessInspectorModel.swift"])
+        XCTAssertEqual(named, ["ProcessHelperClient.swift", "ProcessHelperNumbers.swift", "ProcessTable.swift", "ProcessInspectorModel.swift",
+                               "ProcessHelperPages.swift", "ProcessDetailWindow.swift"])
     }
 
     // MARK: on this Mac

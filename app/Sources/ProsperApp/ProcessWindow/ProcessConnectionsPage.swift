@@ -198,7 +198,8 @@ enum ProcessConnectionsState: Equatable, Sendable {
     init(_ all: [ProcessConnection], of reading: ProcessFileReading) {
         let untold = reading.files.count { $0.kind == .socket && $0.socket == nil }
         let left = [untold == 0 ? nil : "macOS does not tell of \(untold.formatted()) more \(untold == 1 ? "socket" : "sockets")",
-                    reading.total > reading.files.count ? "Only the first \(reading.files.count.formatted()) of \(reading.total.formatted()) sockets are read" : nil]
+                    reading.isCut ? "Only the first \(reading.files.count.formatted()) of more than \(reading.total.formatted()) sockets are read"
+                        : reading.total > reading.files.count ? "Only the first \(reading.files.count.formatted()) of \(reading.total.formatted()) sockets are read" : nil]
             .compactMap { $0 }.joined(separator: ". ")
         guard !all.isEmpty else { self = .none(left: left); return }
         let established = all.count { $0.socket.tcp == .established }, listening = all.count { $0.socket.tcp == .listen }

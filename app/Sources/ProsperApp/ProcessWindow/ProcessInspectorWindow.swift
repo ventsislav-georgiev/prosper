@@ -152,8 +152,8 @@ final class ProcessInspectorWindow {
     // Seams: a row orders no window front, touches no saved frame and reads no real process.
     lazy var machine = SystemMachine(.current)
     var look: (ProcessIdentity) -> ProcessLook = ProcessDetailSource.live { try? BoundedFileRead.data(URL(fileURLWithPath: $0), maxBytes: $1) }.look
-    var makeModel: () -> ProcessInspectorModel = {
-        let model = ProcessInspectorModel(interval: Preferences.processInspectorInterval, keep: { Preferences.processInspectorInterval = $0 },
+    lazy var makeModel: () -> ProcessInspectorModel = { [helper = details.helper.source] in
+        let model = ProcessInspectorModel(helper: helper, interval: Preferences.processInspectorInterval, keep: { Preferences.processInspectorInterval = $0 },
                               columns: Preferences.processInspectorColumns, keepColumns: { Preferences.processInspectorColumns = $0 },
                               sets: Preferences.processInspectorColumnSets, keepSets: { Preferences.processInspectorColumnSets = $0 },
                               notes: .live, readArguments: ProcessDetailSource.live { try? BoundedFileRead.data(URL(fileURLWithPath: $0), maxBytes: $1) }.arguments,

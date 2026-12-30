@@ -12,6 +12,8 @@ public enum ProcessDetailFault: Sendable, Equatable {
     /// Another user's; macOS tells this only to the owner.
     case belongsTo(String)
     case refused
+    /// #3302: a password, wallet or security program: its arguments are never shown.
+    case protected
 }
 
 public enum ProcessDetailAnswer<Value: Sendable & Equatable>: Sendable, Equatable {

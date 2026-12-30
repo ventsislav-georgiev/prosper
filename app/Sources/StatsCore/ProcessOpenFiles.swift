@@ -253,6 +253,8 @@ public struct ProcessFileReading: Sendable, Equatable {
     public var files: [ProcessOpenFile]
     /// More than `files` when the program has more than `most`.
     public var total: Int
+    /// #3302: there are more than `total`: the answer ended before the last one.
+    public var isCut = false
     /// Seconds of a clock that nobody sets.
     public var time: Double
     public init(_ files: [ProcessOpenFile] = [], total: Int? = nil, time: Double = 0) {
