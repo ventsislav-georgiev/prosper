@@ -79,6 +79,8 @@ tag from the now-released section and put it on the new top draft.
 - Claude goes on with its web page while you do not see it: behind a zoomed pane, in another layout or tab, in a
   covered window or with the screen locked. A dot on the globe tells you, and a click on it brings the page back.
   (#3352)
+- `ProsperApp ctl` can now rename, stop, restart and show a session of another Mac: add `host`, as `remote.list` names
+  it. Showing it never attaches it. (#3341)
 
 ## v2.215.0
 

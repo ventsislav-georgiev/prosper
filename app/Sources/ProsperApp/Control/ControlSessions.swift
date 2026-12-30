@@ -167,12 +167,17 @@ enum ControlSessions {
         guard !retargetsKeys(m, .live(s.key)) else { throw ControlError(keysInPane) }
         guard away || !m.pickEndsTyping(.live(s.key)) else { throw ControlError(fieldOpen) }
         m.keepingKeys { m.select(.live(s.key)) }
-        return ControlChange(summary: "focus \(s.title)", result: .string(s.name), verb: "focused", object: s.title, undo: { [weak m] in
-            // A live row comes back only while its session is listed (the sidebar's rows may not be built yet).
-            guard let before, let m, !retargetsKeys(m, before) else { return ControlChange.undoRefused() }
-            if case .live(let k) = before, m.store?.sessions.contains(where: { $0.key == k }) != true { return ControlChange.undoRefused() }
-            m.keepingKeys { m.select(before) }
-        })
+        return ControlChange(summary: "focus \(s.title)", result: .string(s.name), verb: "focused", object: s.title, undo: { [weak m] in focusBack(before, m) })
+    }
+
+    /// Focus's undo, of a session of this Mac or another: `before` selected again, under keepingKeys, so a session of another
+    /// Mac is shown and never attached.
+    static func focusBack(_ before: AgentSidebar.RowID?, _ m: AgentWindowModel?) {
+        // A live row comes back only while its session is listed (the sidebar's rows may not be built yet).
+        guard let before, let m, !retargetsKeys(m, before) else { return ControlChange.undoRefused() }
+        if case .live(let k) = before, m.store?.sessions.contains(where: { $0.key == k }) != true { return ControlChange.undoRefused() }
+        if case .remote = before, !m.remoteLists(before) { return ControlChange.undoRefused() }   // #3341
+        m.keepingKeys { m.select(before) }
     }
 
     /// #1864: `select(id)` would put another target into the focused pane while its terminal has the keys or a focus
@@ -439,8 +444,8 @@ enum ControlSessions {
     }
 
     /// The History menu's answer for `verb` on `r` (AgentWindowControls.historyMenu + notRun, the confirm strip's check):
-    /// nil when it runs, else its reason ("Not run: Resume (needs dch 1.23.0)"). Another Mac's record has Resume only
-    /// (AgentWindowModel.act runs nothing else for it).
+    /// nil when it runs, else its reason ("Not run: Resume (needs dch 1.23.0)"). Another Mac's record has no
+    /// Resume (no message) here; its Pin and Remove are the window's (#3289), history.pin and unpin take this Mac's only.
     static func historyRefusal(_ r: DchHistoryRecord, _ verb: AgentWindowVerb, in st: AgentIslandStore) -> String? {
         if verb == .resumeNoMessage, AgentWindowModel.isRemote(r) {
             return "Not run: " + AgentIsland.label(AgentIsland.resumeNoMessageLabel, needs: "this Mac's records only")
@@ -538,8 +543,9 @@ extension ControlRegistry {
     /// restart and history are DCHControlSessions' (ProsperEngine), served through AppDCHControlPort.
     static func registerSessions(_ r: inout ControlRegistry) {
         let name = ControlArg(type: "string", required: true, summary: "the session's dch name or shown title")
-        r.register(.change(name: "sessions.focus", summary: "Show Agent Sessions with this session selected (the keys stay where they are). Refused when no pane shows it and the keys are in the focused pane (it never swaps that pane's terminal under the person's keys).",
-                           args: ["name": name]) { _, a in try ControlSessions.focus(a) })
+        // #3341: with host another Mac's session (ControlFar.change).
+        r.register(DCHControlSessions.hosted(.change(name: "sessions.focus", summary: "Show Agent Sessions with this session selected (the keys stay where they are). Refused when no pane shows it and the keys are in the focused pane (it never swaps that pane's terminal under the person's keys). With host, another Mac's session is shown and not attached (that takes the person's click or Return); an error while the window does not list it yet.",
+                           args: ["name": name]) { _, a in try ControlSessions.focus(a) }) { reg, a in try await ControlFar.change("sessions.focus", a, reg.changes) })
         r.register(.change(name: "layout.set", summary: "Arrange Agent Sessions: side-by-side puts two sessions in two panes.", args: [
             "layout": ControlArg(type: "string", required: true, allowed: ControlSessions.layouts),
             "left": name, "right": name,

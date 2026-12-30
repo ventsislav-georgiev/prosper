@@ -636,7 +636,7 @@ final class ControlSessionsTests: XCTestCase {
         XCTAssertEqual(reg.commands.values.filter(\.mutates).count, 14)
         XCTAssertEqual(reg.commands["sessions.list"]?.mutates, false)
         // #2001: not Claude only (a Codex session stops too).
-        XCTAssertEqual(reg.commands["sessions.stop"]?.summary, "Stop a session (its agent is paused, the session ends; no undo).")
+        XCTAssertEqual(reg.commands["sessions.stop"]?.summary, "Stop a session (its agent is paused, the session ends; no undo). With host, the answer comes when the stop has started: sessions.list with host tells when it is gone.")
         let st = base.store([base.session("api", .idle)])
         let saved = (ControlSessions.model, ControlSessions.islandStore, ControlSessions.showWindow)
         defer { (ControlSessions.model, ControlSessions.islandStore, ControlSessions.showWindow) = saved }

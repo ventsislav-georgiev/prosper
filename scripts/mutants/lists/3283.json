@@ -3,7 +3,7 @@
  "filter": "AgentRemoteActionsTests",
  "mutants": [
   {"name": "far-late-answer-counts", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteActions.swift",
-   "old": "        guard running[key]?[verb] == mine else { return }\n        running[key]?[verb] = nil", "new": "        running[key]?[verb] = nil", "expect": "killed",
+   "old": "        guard running[key]?[verb] == mine else { return false }\n        running[key]?[verb] = nil", "new": "        running[key]?[verb] = nil", "expect": "killed",
    "filter": "AgentRemoteActionsTests/testAnAnswerThatComesTwiceOrFromAnEarlierCallChangesNothing"},
   {"name": "far-end-waits-for-stop", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteActions.swift",
    "old": "guard verb == .end ? now.keys.allSatisfy(\\.pauses) : now.isEmpty else", "new": "guard now.isEmpty else", "expect": "killed",

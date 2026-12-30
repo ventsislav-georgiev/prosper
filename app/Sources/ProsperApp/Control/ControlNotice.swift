@@ -76,10 +76,10 @@ final class ControlChanges {
     }
 
     /// #2523: a change that failed after its reply (a new session that did not start, a message that did not land):
-    /// its kind symbol, `title`, the reason on the quiet line, no Undo; a click opens `session`, one of this Mac.
-    func presentFailure(command: String, title: String, why: String, session: String?) {
+    /// its kind symbol, `title`, the reason on the quiet line, no Undo; a click opens `session`, one of this Mac or (#3341) of `host`.
+    func presentFailure(command: String, title: String, why: String, session: String?, host: String? = nil) {
         present(ControlNoticeContent(symbol: Self.symbol(for: command), title: title, detail: OutsideText.shown(why, max: 200)), nil,
-                session.map { ControlNoticeSession(name: $0, mac: .this) })
+                session.map { ControlNoticeSession(name: $0, mac: host.map { .other($0) } ?? .this) })
     }
 
     /// #3353: a page a session opened or reloaded. The log keeps `capacity` of them and `capacity` of all other changes, or a

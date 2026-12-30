@@ -195,6 +195,9 @@ Of these, the engine needs only the keychain group (the Account Pool) and the la
   of its own: `mac:session` in `name` is never split, without `host` only this Mac is read, and with it never this
   Mac. An engine refuses it, through `DCHControlPort.far`'s default: it keeps no list of other Macs. The transcript of
   another Mac's session is made of its X-ray chapters: the first line of each prompt and the last answer to it.
+  `sessions.rename`, `stop`, `restart` and `focus` take the same `host` (#3341, PA:Control/ControlFarChange.swift): the
+  first three run as that session's row in the sidebar runs them (`AgentRemoteActions.begin`), and an engine refuses them
+  through `DCHControlPort.farChange`'s default; `focus` shows the session and never attaches it.
 - **Open to hosts (#2740, step 13 done).** What moved: DCH's commands (`sessions.*`, `history.pin/unpin`, `xray.*`,
   ProsperEngine/Control/DCHControl*.swift, #2736-#2738, #2756, #2758) and the pool's (`pool.*`, `ccpool.*`,
   AgentPoolControl*.swift, #2739) are the engine's, and `Engine.registerControlCommands(into:)` is public: a host

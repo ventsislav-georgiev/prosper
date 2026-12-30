@@ -1,0 +1,30 @@
+{
+ "entry": 3341,
+ "filter": "ControlFarChangeTests",
+ "mutants": [
+  {"name": "a-host-is-dropped-and-this-macs-session-is-stopped", "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "guard a[\"host\"] != nil else {", "new": "guard a[\"host\"] == .null else {",
+   "expect": "killed", "filter": "ControlFarChangeTests/testEachRunsOnThatMacAloneWithTheSidebarsArgv"},
+  {"name": "a-refusal-of-the-menu-is-not-read", "file": "app/Sources/ProsperApp/Control/ControlFarChange.swift",
+   "old": "        if case .failure(let why) = st.farCall(r) { throw ControlError(\"Not run: \" + why.words) }\n", "new": "",
+   "expect": "killed", "filter": "ControlFarChangeTests/testWhatTheMenuRefusesIsTheCommandsErrorInItsWords"},
+  {"name": "a-model-is-dropped-without-a-word", "file": "app/Sources/ProsperApp/Control/ControlFarChange.swift",
+   "old": "guard try ControlSessions.launch(args).args.isEmpty else {", "new": "guard try ControlSessions.launch(args).args.count < 99 else {",
+   "expect": "killed", "filter": "ControlFarChangeTests/testARestartTakesNoModelOrEffortAndARenameChecksItsTitle"},
+  {"name": "the-switch-is-not-read-after-the-wait", "file": "app/Sources/ProsperApp/Control/ControlFarChange.swift",
+   "old": "        guard EngineSettings.current.agentControlEnabled else { throw ControlError(ControlChanges.offError) }\n", "new": "",
+   "expect": "killed", "filter": "ControlFarChangeTests/testTheSwitchIsReadAgainAfterTheWait"},
+  {"name": "a-closed-window-takes-the-call", "file": "app/Sources/ProsperApp/Control/ControlFarChange.swift",
+   "old": "ControlSessions.model().flatMap { $0.closed ? nil : $0 }", "new": "ControlSessions.model()",
+   "expect": "killed", "filter": "ControlFarChangeTests/testAWindowClosedDuringTheCallLeavesItsEndToANotice"},
+  {"name": "a-failure-nobody-shows-is-silent", "file": "app/Sources/ProsperApp/Control/ControlFarChange.swift",
+   "old": "guard !open || !shown else { return }", "new": "guard !open, !shown else { return }",
+   "expect": "killed", "filter": "ControlFarChangeTests/testAWindowClosedDuringTheCallLeavesItsEndToANotice"},
+  {"name": "undo-takes-a-title-for-a-name", "file": "app/Sources/ProsperApp/Control/ControlFarChange.swift",
+   "old": "guard !exactly || r.name == name else", "new": "guard !exactly || !r.name.isEmpty else",
+   "expect": "killed", "filter": "ControlFarChangeTests/testUndoPutsTheTitleBeforeBackOnlyWhileThatMacListsTheSession"},
+  {"name": "focus-goes-back-to-a-far-session-that-is-gone", "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
+   "old": "        if case .remote = before, !m.remoteLists(before) { return ControlChange.undoRefused() }   // #3341\n", "new": "",
+   "expect": "killed", "filter": "ControlFarChangeTests/testFocusUndoDoesNotGoBackToAFarSessionThatIsGone"}
+ ]
+}

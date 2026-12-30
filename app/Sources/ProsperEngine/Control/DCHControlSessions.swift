@@ -45,10 +45,13 @@ package enum DCHControlSessions {
             "host": ControlArg(type: "string", summary: "another Mac from remote.list (canStart) to start it on; this Mac when absent"),
             "images": ControlArg(type: "array", summary: "image file paths (absolute) added to the prompt, as a paste adds them (claude on this Mac, with a prompt)"),
         ]) { reg, a in try await port.new(a, reg) })
-        r.register(awaited(name: "sessions.stop", summary: "Stop a session (its agent is paused, the session ends; no undo).",
-                           args: ["name": name]) { _, a in try await port.stop(a) })
-        r.register(.change(name: "sessions.restart", summary: "Restart a session's agent on the same conversation (no undo). \(launchNote)",
-                           args: ["name": name, "model": launchModel, "effort": launchEffort]) { _, a in try port.restart(a) })
+        // #3341: these two and rename take a host.
+        r.register(hosted(awaited(name: "sessions.stop", summary: "Stop a session (its agent is paused, the session ends; no undo). With host, the answer comes when the stop has started: sessions.list with host tells when it is gone.",
+                                  args: ["name": name]) { _, a in try await port.stop(a) }) { reg, a in try await port.farChange("sessions.stop", a, reg) })
+        r.register(hosted(.change(name: "sessions.restart", summary: "Restart a session's agent on the same conversation (no undo). \(launchNote)",
+                                  args: ["name": name, "model": launchModel, "effort": launchEffort]) { _, a in try port.restart(a) }) { reg, a in
+            try await port.farChange("sessions.restart", a, reg)
+        })
         // #1833: the History rows (sessions.resume, their Resume, stays the app's).
         r.register(ControlCommand(name: "sessions.history",
                                   summary: "List History records: id, name, cwd, ended, status, age, pinned, host, codex thread, and whether Resume runs.",
@@ -75,9 +78,9 @@ package enum DCHControlSessions {
     /// and registerSessionGroups' history rows (PA:Control/ControlSessionGroups.swift), text unchanged. Rename is awaited
     /// (the engine's port runs `dch -m` off main); `awaited` records it once with the sender and keeps its undo.
     package static func registerEdits(_ r: inout ControlRegistry, port: any DCHControlPort, name: ControlArg) {
-        r.register(awaited(name: "sessions.rename", summary: "Rename a session (its shown title; undo puts the old title back).", args: [
+        r.register(hosted(awaited(name: "sessions.rename", summary: "Rename a session (its shown title; undo puts the old title back).", args: [
             "name": name, "to": ControlArg(type: "string", required: true, summary: "the new title"),
-        ]) { _, a in try await port.rename(a) })
+        ]) { _, a in try await port.rename(a) }) { reg, a in try await port.farChange("sessions.rename", a, reg) })
         r.register(.change(name: "sessions.model", summary: "Switch a Claude session's model (only while idle or done; undo switches back). A refusal carries code: relaunching (its agent is restarting, resuming or queued for a restart, which can take many minutes: retry once it is up), busy (retry in a moment), working (retry when the turn ends), blocked (a question waits for the person) or not_in_front (Claude is suspended or not running there).", args: [
             "name": name, "model": ControlArg(type: "string", required: true, allowed: DCHControlSessions.modelAliases),
         ]) { _, a in try port.switchSession(a, model: true) })
@@ -104,6 +107,22 @@ package enum DCHControlSessions {
             let c = try await apply(reg, a)
             reg.changeLog?.record(command: name, change: c, sender: reg.sender)
             return c.result
+        })
+    }
+
+    /// #3341: `c` with an argument "host": without it `c` as it is, with it `far` and nothing of this Mac, recorded once.
+    package static func hosted(_ c: ControlCommand, far: @escaping @MainActor @Sendable (_ registry: ControlRegistry, _ args: [String: ControlJSON]) async throws -> ControlChange) -> ControlCommand {
+        ControlCommand(name: c.name, summary: c.summary, args: c.args.merging(["host": DCHControl.host]) { own, _ in own }, mutates: c.mutates, run: { reg, a in
+            guard a["host"] == nil else { throw ControlError("\(c.name) with host waits for dch: send it through the control channel") }
+            return try c.run(reg, a)
+        }, runAsync: { reg, a in
+            guard a["host"] != nil else {
+                if let here = c.runAsync { return try await here(reg, a) }
+                return try c.run(reg, a)
+            }
+            let change = try await far(reg, a)
+            reg.changeLog?.record(command: c.name, change: change, sender: reg.sender)
+            return change.result
         })
     }
 

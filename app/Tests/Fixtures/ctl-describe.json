@@ -946,6 +946,10 @@
     {
       "args" : {
         "properties" : {
+          "host" : {
+            "description" : "another Mac, exactly as remote.list names it; this Mac when absent",
+            "type" : "string"
+          },
           "name" : {
             "description" : "the session's dch name or shown title",
             "type" : "string"
@@ -958,7 +962,7 @@
       },
       "mutates" : true,
       "name" : "sessions.focus",
-      "summary" : "Show Agent Sessions with this session selected (the keys stay where they are). Refused when no pane shows it and the keys are in the focused pane (it never swaps that pane's terminal under the person's keys)."
+      "summary" : "Show Agent Sessions with this session selected (the keys stay where they are). Refused when no pane shows it and the keys are in the focused pane (it never swaps that pane's terminal under the person's keys). With host, another Mac's session is shown and not attached (that takes the person's click or Return); an error while the window does not list it yet."
     },
     {
       "args" : {
@@ -1150,6 +1154,10 @@
     {
       "args" : {
         "properties" : {
+          "host" : {
+            "description" : "another Mac, exactly as remote.list names it; this Mac when absent",
+            "type" : "string"
+          },
           "name" : {
             "description" : "the session's dch name or shown title",
             "type" : "string"
@@ -1181,6 +1189,10 @@
               "xhigh",
               "max"
             ],
+            "type" : "string"
+          },
+          "host" : {
+            "description" : "another Mac, exactly as remote.list names it; this Mac when absent",
             "type" : "string"
           },
           "model" : {
@@ -1295,6 +1307,10 @@
     {
       "args" : {
         "properties" : {
+          "host" : {
+            "description" : "another Mac, exactly as remote.list names it; this Mac when absent",
+            "type" : "string"
+          },
           "name" : {
             "description" : "the session's dch name or shown title",
             "type" : "string"
@@ -1307,7 +1323,7 @@
       },
       "mutates" : true,
       "name" : "sessions.stop",
-      "summary" : "Stop a session (its agent is paused, the session ends; no undo)."
+      "summary" : "Stop a session (its agent is paused, the session ends; no undo). With host, the answer comes when the stop has started: sessions.list with host tells when it is gone."
     },
     {
       "args" : {

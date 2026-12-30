@@ -54,8 +54,8 @@
   {
    "name": "stop-summary-claude",
    "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
-   "old": "\"Stop a session (its agent is paused, the session ends; no undo).\"",
-   "new": "\"Stop a session (Claude Code paused, the session ends; no undo).\"",
+   "old": "\"Stop a session (its agent is paused, the session ends; no undo). With host",
+   "new": "\"Stop a session (Claude Code paused, the session ends; no undo). With host",
    "expect": "killed"
   }
  ]

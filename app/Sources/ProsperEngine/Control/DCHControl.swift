@@ -30,6 +30,8 @@ package protocol DCHControlPort: Sendable {
     @MainActor func ref(_ args: [String: ControlJSON]) async throws -> ControlJSON
     /// #3287: the answer of `command`, one of these reads, for the Mac args["host"] names. Never a session of this Mac.
     @MainActor func far(_ command: String, _ args: [String: ControlJSON]) async throws -> ControlJSON
+    /// #3341: the change of `command` (sessions.rename, stop, restart) for the Mac args["host"] names. Never a session of this Mac.
+    @MainActor func farChange(_ command: String, _ args: [String: ControlJSON], _ registry: ControlRegistry) async throws -> ControlChange
     // #2738 (DCHControlSessions.swift): the session lifecycle and talk commands. `registry` is the calling registry
     // (Prosper's port reads its change log for a failure notice that lands after the reply).
     /// sessions.new's change for `args` (agent, name, cwd, prompt, host, images); awaited, so a port runs dch off main.
@@ -59,6 +61,11 @@ package extension DCHControlPort {
     /// A host that keeps no list of other Macs reads none of their sessions.
     @MainActor func far(_ command: String, _ args: [String: ControlJSON]) async throws -> ControlJSON {
         throw ControlError("sessions of another Mac are not read here: leave out host")
+    }
+
+    /// Nor does it change one.
+    @MainActor func farChange(_ command: String, _ args: [String: ControlJSON], _ registry: ControlRegistry) async throws -> ControlChange {
+        throw ControlError("sessions of another Mac are not changed here: leave out host")
     }
 }
 

@@ -60,9 +60,13 @@ final class AgentRemoteActions {
 
     // MARK: The calls
 
+    typealias Ended = @MainActor @Sendable (_ res: DchActionResult, _ shown: Bool) -> Void
+
     /// False: another action runs there and nothing ran. An End cuts through a Stop or a Restart, as locally.
     /// `to`: where a move puts it, shown at once.
-    func run(_ verb: Verb, _ r: Remote, dch: String, args: [String], says: String?, alias: String? = nil, to: Place? = nil) -> Bool {
+    /// #3341: `then`: its end, once; `shown` false: this set shows nothing of it, for its window is closed.
+    func run(_ verb: Verb, _ r: Remote, dch: String, args: [String], says: String?, alias: String? = nil, to: Place? = nil,
+             then: Ended? = nil) -> Bool {
         let key = AgentSidebar.key(r), now = running[key] ?? [:]
         guard verb == .end ? now.keys.allSatisfy(\.pauses) : now.isEmpty else { return false }
         turn += 1
@@ -70,7 +74,12 @@ final class AgentRemoteActions {
         let started = start(key, dch, ["--host", r.host] + args, verb, { [weak self] line in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.line(line, key, verb, mine) } }
         }, { [weak self] res in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.ended(res, key, verb, mine, name: name) } }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    let shown = self?.ended(res, key, verb, mine, name: name) ?? false
+                    then?(res, shown)
+                }
+            }
         })
         guard started else { return false }
         running[key, default: [:]][verb] = mine
@@ -97,8 +106,9 @@ final class AgentRemoteActions {
         changed(key, false)
     }
 
-    private func ended(_ res: DchActionResult, _ key: AgentSessionKey, _ verb: Verb, _ mine: Int, name: String) {
-        guard running[key]?[verb] == mine else { return }
+    /// False: a call of a closed window, nothing changed.
+    private func ended(_ res: DchActionResult, _ key: AgentSessionKey, _ verb: Verb, _ mine: Int, name: String) -> Bool {
+        guard running[key]?[verb] == mine else { return false }
         running[key]?[verb] = nil
         if running[key]?.isEmpty == true { running[key] = nil }
         switch verb {
@@ -136,6 +146,7 @@ final class AgentRemoteActions {
             }
         }
         changed(key, true)
+        return true
     }
 
     private func say(_ text: String, _ key: AgentSessionKey, _ verb: Verb) {
@@ -262,6 +273,28 @@ extension AgentWindowModel {
     func runFar(_ verb: AgentWindowVerb, _ r: AgentSidebar.Remote, alias: String? = nil) -> String? {
         let gone = AgentRemoteActions.goneText(AgentSidebar.key(r))
         guard let store, farNow(AgentSidebar.key(r)) != nil else { return gone }
+        return farActions.begin(verb, r, store: store, alias: alias, namesThere: namesThere)
+    }
+
+    /// A word of an action changed; `ended`: its call is over, so the list is asked at once and a busy refusal goes.
+    func farChanged(_ key: AgentSessionKey, ended: Bool) {
+        guard !closed else { return }
+        if ended {
+            if let r = refusal, r.id == Self.liveRow(key),
+               [AgentIsland.stopBusyText, AgentIsland.killBusyText, AgentIsland.renameBusyText, AgentRemoteActions.busyText(.pin),
+                AgentRemoteActions.busyText(.unpin), AgentIsland.restartBusyText, AgentIsland.groupSetBusyText].contains(r.text) { refusal = nil }
+            remotes.askAgain(history: true)
+        }
+        objectWillChange.send()   // the notice line, also when no row changes
+        refresh()
+    }
+}
+
+extension AgentRemoteActions {
+    /// `verb` on `r`, a row its Mac lists now, through the checks and the argv of the menu; nil: it started, else why not.
+    /// #3341: the sidebar's and sessions.rename, stop and restart alike.
+    func begin(_ verb: AgentWindowVerb, _ r: Remote, store: AgentIslandStore, alias: String? = nil,
+               namesThere: (String) -> Set<String>, then: Ended? = nil) -> String? {
         if let why = AgentWindowControls.notRun(AgentRemoteActions.menu(r, store: store), verb) { return why }
         guard AgentSidebar.remoteOK(r.host), AgentSidebar.remoteOK(r.name), AgentIsland.passable(r.name),
               let dch = store.controlDch?.path else { return "Not run: " + AgentWindowControls.unavailable }
@@ -281,20 +314,7 @@ extension AgentWindowModel {
         default: return "Not run: " + AgentWindowControls.unavailable
         }
         guard let args = call.args else { return "Not run: " + AgentWindowControls.unavailable }
-        return farActions.run(call.verb, r, dch: dch, args: args, says: call.says, alias: verb == .rename ? args.last : nil) ? nil : call.busy
-    }
-
-    /// A word of an action changed; `ended`: its call is over, so the list is asked at once and a busy refusal goes.
-    func farChanged(_ key: AgentSessionKey, ended: Bool) {
-        guard !closed else { return }
-        if ended {
-            if let r = refusal, r.id == Self.liveRow(key),
-               [AgentIsland.stopBusyText, AgentIsland.killBusyText, AgentIsland.renameBusyText, AgentRemoteActions.busyText(.pin),
-                AgentRemoteActions.busyText(.unpin), AgentIsland.restartBusyText, AgentIsland.groupSetBusyText].contains(r.text) { refusal = nil }
-            remotes.askAgain(history: true)
-        }
-        objectWillChange.send()   // the notice line, also when no row changes
-        refresh()
+        return run(call.verb, r, dch: dch, args: args, says: call.says, alias: verb == .rename ? args.last : nil, then: then) ? nil : call.busy
     }
 }
 

@@ -40,6 +40,11 @@ struct AppDCHControlPort: DCHControlPort {
     /// #3287: the same reads for a session of another Mac (ControlFar).
     @MainActor func far(_ command: String, _ args: [String: ControlJSON]) async throws -> ControlJSON { try await ControlFar.answer(command, args) }
 
+    /// #3341: rename, stop and restart of a session of another Mac, as its row in the window runs them (ControlFar.change).
+    @MainActor func farChange(_ command: String, _ args: [String: ControlJSON], _ registry: ControlRegistry) async throws -> ControlChange {
+        try await ControlFar.change(command, args, registry.changes)
+    }
+
     // #2738: the session lifecycle and talk commands (DCHControlSessions), each the app's path unchanged.
 
     /// The New session form filled and started (ControlSessions.new); a failure after the reply is a notice in the
