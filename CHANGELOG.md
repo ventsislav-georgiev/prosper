@@ -110,7 +110,7 @@ tag from the now-released section and put it on the new top draft.
   reference links from its terminal, shortens paths by that Mac's home folder, and its header shows the number of
   todos once X-ray has read them. (#3288)
 - A session whose name has a ":" (like "mini:api") now also stays on this Mac when you restart it, resume it or open
-  it, and no new session can be given such a name, from the iPhone or ctl either. (#3304)
+  it, and you can no longer give a new session such a name, from the iPhone or ctl either. (#3304)
 
 ## v2.214.0
 

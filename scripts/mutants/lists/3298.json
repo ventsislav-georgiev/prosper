@@ -9,7 +9,7 @@
   {"name": "answer-does-not-say", "file": "app/Sources/ProsperDCH/SessionActions.swift", "filter": "DchHereTests/testEveryCallAboutASessionOfThisMacIsMarked",
    "old": "dir: session.dir, here: name, stdin: input)", "new": "dir: session.dir, stdin: input)", "expect": "killed"},
   {"name": "runner-does-not-say", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "filter": "DchHereTests/testAListIsMarkedForAnyOfItsNamesAndNoOtherWord",
-   "old": "DchHere.call($0, env(), dir: key.dir, version: { version(path) })", "new": "($0, env())", "expect": "killed"},
+   "old": "DchHere.call($0, env(), dir: key.dir, version: { version(path) })", "new": "(args: $0, env: env())", "expect": "killed"},
   {"name": "spawn-marked", "file": "app/Sources/ProsperDCH/DchHere.swift", "filter": "DchHereTests/testNoCallWhoseEnvASessionInheritsIsMarked",
    "old": "[\"-k\", \"-m\", \"--group-set\",", "new": "[\"-k\", \"-m\", \"--spawn\", \"--group-set\",", "expect": "killed"},
   {"name": "one-local-reader", "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift", "filter": "DchHereTests/testTheLocalReaderOfNamesWithAColonIsItsOwn",
