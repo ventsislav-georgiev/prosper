@@ -32,7 +32,7 @@ tag from the now-released section and put it on the new top draft.
 - Files dropped or pasted into a session on another Mac now arrive there, and their paths are typed as in a local
   session (up to 20 files at once, 32 MB each). Both Macs need this version of Prosper; a computer without Prosper
   needs dch 1.310.0 or later. Such a Mac takes files from every Mac it accepts, also without --allow-create, up to 256
-  MB in one private folder, and removes them after 7 days. (#3309)
+  MB in one private folder; when a new file comes, those older than 7 days are removed. (#3309)
 - Agent Island shows the sessions of your other Macs beside the local ones, each with a small symbol, and lights up
   when one of them needs input. A click opens the session in the Agents window. Turn it off with Sessions of other
   Macs in Settings > Agent Island. (#3300)
@@ -76,7 +76,7 @@ tag from the now-released section and put it on the new top draft.
 - Pages an agent session opens in the browser pane no longer show a card each. A new switch in Settings > General >
   Agent control, "Show a card for each change", turns off the cards for everything else agents change. (#3353)
 - Zooming a pane no longer pushes the window down: "Zoomed · 1 of 2" (and "2 panes hidden, window too small") now
-  stand in the free space of the pane's title bar. (#3351)
+  stand in the free space of the pane's title bar, when there is room. (#3351)
 - Claude goes on with its web page while you do not see it: behind a zoomed pane, in another layout or tab, in a
   covered window or with the screen locked. A dot on the globe tells you, and a click on it brings the page back.
   (#3352)

@@ -50,7 +50,7 @@ final class IslandHistoryRowTests: XCTestCase {
         let attach = ".stableContextMenu(Self.historyMenuID, entries: r.menu.map { MenuLine(title: $0.title) },"
         let at = try XCTUnwrap(src.range(of: "ForEach(historyDrawn) { r in"), "the History rows loop")
         let tail = String(src[at.upperBound...])
-        let end = try XCTUnwrap(tail.range(of: "ForEach(drawn) { r in"), "the Sessions rows loop follows")
+        let end = try XCTUnwrap(tail.range(of: "ForEach(lines) { line in"), "the Sessions rows loop follows")
         XCTAssertTrue(tail[..<end.lowerBound].contains(attach), "each drawn History row carries its context menu")
         XCTAssertTrue(tail[..<end.lowerBound].contains("run: { (i: Int) in let m = r.menu; if m.indices.contains(i) { m[i].action() } },"),
                       "an item runs its own line's action")
