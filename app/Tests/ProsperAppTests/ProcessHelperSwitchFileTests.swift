@@ -80,12 +80,63 @@ final class ProcessHelperSwitchFileTests: XCTestCase {
     func testAFullDisk() throws {
         let folder = try folder()
         XCTAssertEqual(write(.on(user: 501), folder), 0)
-        let full: [(Int32, UnsafeRawPointer, Int) -> Int] = [{ _, _, _ in errno = ENOSPC; return -1 }, { Darwin.write($0, $1, $2 - 1) }]
-        for put in full {
+        for put in Self.full {
             XCTAssertEqual(HelperSwitchFile.write(.on(user: 502), folder: folder, owner: getuid(), put: put), ENOSPC)
             XCTAssertEqual(read(folder), .on(user: 501))
             XCTAssertEqual(try names(folder), [file])
         }
+    }
+
+    private static let full: [@Sendable (Int32, UnsafeRawPointer, Int) -> Int] = [{ _, _, _ in errno = ENOSPC; return -1 }, { Darwin.write($0, $1, $2 - 1) }]
+
+    /// #3322: a missing file is off. Only this one name goes, and of a link only the link.
+    func testOffThatCannotBeWrittenRemovesTheFile() throws {
+        let folder = try folder(), victim = folder + "-victim", other = "process-helper.json.old"
+        try Data("mine".utf8).write(to: URL(fileURLWithPath: victim))
+        for put in Self.full {
+            XCTAssertEqual(write(.on(user: 501), folder), 0)
+            try Data().write(to: URL(fileURLWithPath: folder + "/" + other))
+            func off() -> Int32 { HelperSwitchFile.write(.off, folder: folder, owner: getuid(), put: put) }
+            XCTAssertEqual(off(), 0)
+            XCTAssertEqual(try names(folder), [other])
+            XCTAssertEqual(read(folder), .off)
+            XCTAssertEqual(off(), 0, "there was none")
+            XCTAssertEqual(symlink(victim, folder + "/" + file), 0)
+            XCTAssertEqual(off(), 0)
+            XCTAssertEqual(try names(folder), [other])
+            XCTAssertEqual(try String(contentsOfFile: victim, encoding: .utf8), "mine")
+        }
+        // Something is in the way of the temporary file.
+        XCTAssertEqual(write(.on(user: 501), folder), 0)
+        XCTAssertEqual(mkdir(folder + "/" + file + ".new", 0o755), 0)
+        XCTAssertNotEqual(write(.on(user: 502), folder), 0)
+        XCTAssertEqual(read(folder), .on(user: 501), "\"on\" removes nothing")
+        XCTAssertEqual(write(.off, folder), 0)
+        XCTAssertEqual(try names(folder).sorted(), [file + ".new", other])
+    }
+
+    /// The file is locked (`chflags uchg`): neither written nor removed.
+    func testOffThatCanNeitherBeWrittenNorRemovesTheFile() throws {
+        let folder = try folder(), path = folder + "/" + file
+        XCTAssertEqual(write(.on(user: 501), folder), 0)
+        XCTAssertEqual(chflags(path, UInt32(UF_IMMUTABLE)), 0)
+        defer { chflags(path, 0) }
+        XCTAssertEqual(write(.off, folder), EPERM)
+        for put in Self.full {
+            XCTAssertEqual(HelperSwitchFile.write(.off, folder: folder, owner: getuid(), put: put), ENOSPC, "why it was not written")
+        }
+        XCTAssertEqual(read(folder), .on(user: 501), "the old state")
+        XCTAssertEqual(try names(folder), [file])
+    }
+
+    /// Nothing is removed in a folder that others can write to: what is in it counts for nothing anyway.
+    func testOffInAnUnsafeFolderRemovesNothing() throws {
+        let folder = try folder()
+        XCTAssertEqual(write(.on(user: 501), folder), 0)
+        XCTAssertEqual(chmod(folder, 0o777), 0)
+        XCTAssertEqual(write(.off, folder), EPERM)
+        XCTAssertEqual(try names(folder), [file])
+        XCTAssertEqual(read(folder), .off)
     }
 
     func testARenameThatFails() throws {

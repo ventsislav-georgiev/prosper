@@ -8,7 +8,8 @@ import XCTest
 /// The form whose bytes are 1...32.
 func countingHelperForm() throws -> HelperForm { try XCTUnwrap([UInt8](1...32).withUnsafeBytes { HelperForm($0) }) }
 
-/// #3310: the helper's half of the switch, with a made-up macOS: no rule is changed, no dialog appears, no file is written.
+/// #3310: the helper's half of the switch, with a made-up macOS: no rule is changed, no dialog appears, and a file is
+/// written only by the row that has a folder for it.
 final class ProcessHelperSwitchTests: XCTestCase {
     private static let ref = ProcessRef(pid: 70, uniqueID: 7, pidVersion: 3)
 
@@ -19,6 +20,7 @@ final class ProcessHelperSwitchTests: XCTestCase {
         private var events: [String] = [], lines: [String] = [], ends: [HelperLogLine.End] = [], forms: [HelperForm] = [], prompts: [String] = []
         private var dialog: DispatchSemaphore?, reading: DispatchSemaphore?, looking: DispatchSemaphore?
         private var answer = errAuthorizationSuccess, setAnswer = errAuthorizationSuccess, saveAnswer: Int32 = 0
+        private var file: (@Sendable (HelperSwitch) -> Int32)?
         private var readBack: [String: Any]?
 
         func set(user: uid_t?) { lock.withLock { self.user = user } }
@@ -26,6 +28,8 @@ final class ProcessHelperSwitchTests: XCTestCase {
         func set(answer: OSStatus) { lock.withLock { self.answer = answer } }
         func set(ruleAnswer: OSStatus) { lock.withLock { setAnswer = ruleAnswer } }
         func set(save: Int32) { lock.withLock { saveAnswer = save } }
+        /// #3322: a real file instead.
+        func set(file: @escaping @Sendable (HelperSwitch) -> Int32) { lock.withLock { self.file = file } }
         /// Before the helper came; and whatever it sets.
         func set(rule: [String: Any]) { lock.withLock { self.rule = rule } }
         func set(readBack: [String: Any]?) { lock.withLock { self.readBack = readBack } }
@@ -83,8 +87,9 @@ final class ProcessHelperSwitchTests: XCTestCase {
                 save: { setting in
                     self.lock.withLock {
                         self.events.append("save \(setting)")
-                        if self.saveAnswer == 0 { self.setting = setting }
-                        return self.saveAnswer
+                        let failure = self.file?(setting) ?? self.saveAnswer
+                        if failure == 0 { self.setting = setting }
+                        return failure
                     }
                 },
                 right: right, look: { $0 == 70 ? .found(ProcessHelperSwitchTests.ref) : .none },
@@ -399,6 +404,26 @@ final class ProcessHelperSwitchTests: XCTestCase {
 
     // MARK: failures and strangers
 
+    /// #3322: the disk is full: the file goes instead, and that is off at once, in the answer, for the reads and in the log.
+    func testOffOnAFullDisk() throws {
+        let real = try XCTUnwrap(realpath(tempDir("helper-switch-off").path, nil))
+        defer { free(real) }
+        let folder = String(cString: real) + "/Prosper"
+        let mac = Mac(), server = server(mac), id = server.connect(user: 501) ?? 0
+        mac.set(file: { HelperSwitchFile.write($0, folder: folder, owner: getuid()) })
+        XCTAssertEqual(turn(true, server, id), .done)
+        XCTAssertEqual(HelperSwitch.read(folder: folder, owner: getuid()), .on(user: 501))
+        mac.set(file: { HelperSwitchFile.write($0, folder: folder, owner: getuid(), put: { _, _, _ in errno = ENOSPC; return -1 }) })
+        XCTAssertEqual(turn(true, server, id), .notStored, "\"on\" needs the file")
+        XCTAssertEqual(read(server, id), .done)
+        XCTAssertEqual(turn(false, server, id), .done)
+        XCTAssertEqual(read(server, id), .switchedOff, "at once")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder), [])
+        wait("the rule goes too") { mac.times("remove") == 1 }
+        XCTAssertEqual(mac.log, ["reads on uid=501 done", "reads on uid=501 failed(28)", "reads off uid=501 done"])
+    }
+
+    /// Of "off" this is what the helper hears when the file could not be removed either (#3322).
     func testTheFileCannotBeMade() {
         let mac = Mac(), server = server(mac), id = server.connect(user: 501) ?? 0
         mac.set(save: ENOSPC)

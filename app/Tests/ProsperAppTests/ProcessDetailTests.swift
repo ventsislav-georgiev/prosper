@@ -426,7 +426,7 @@ final class ProcessDetailWindowTests: XCTestCase {
     func testArgumentsAsLines() {
         XCTAssertEqual(["", "a b", "one\ntwo\t", "x\u{202E}y"].map(ProcessGeneralContent.line), ["\"\"", "a b", "one\\ntwo\\t", "x\\u{202E}y"])
         XCTAssertEqual(ProcessGeneralPage.text(.shown([], isCut: false)), "None")
-        XCTAssertEqual(ProcessGeneralPage.text(.shown(["a"], isCut: true)), "1 argument, cut short by macOS")
+        XCTAssertEqual(ProcessGeneralPage.text(.shown(["a"], isCut: true)), "1 argument, cut short")
     }
 
     // MARK: texts

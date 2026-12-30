@@ -5,7 +5,8 @@ import ProcessHelperCore
 /// #3200: writes the file `HelperSwitch` reads. "On" only after an administrator's yes (#3310). One at a time:
 /// two would share the temporary name.
 package enum HelperSwitchFile {
-    /// 0, or the errno of what failed; then the old file, if there was one, is still whole.
+    /// 0, or the errno of what failed; then the old file, if there was one, is still whole. "Off" that cannot be written removes
+    /// the file (#3322), which is 0 too.
     /// - Parameters:
     ///   - owner: who has to own the folder and the file; the helper runs as that user.
     ///   - put: for tests.
@@ -22,6 +23,14 @@ package enum HelperSwitchFile {
         // mode on it (an ACL).
         guard HelperSwitch.isSafe(place, S_IFDIR, owner) else { return EPERM }
 
+        let failure = replace(place, setting, put)
+        // #3322: a missing file is off, and a full disk seldom refuses to remove one. Never for "on". unlinkat removes a link, not
+        // what it points to, and no folder.
+        guard failure != 0, setting == .off else { return failure }
+        return unlinkat(place, HelperSwitch.name, 0) == 0 || errno == ENOENT ? 0 : failure
+    }
+
+    private static func replace(_ place: Int32, _ setting: HelperSwitch, _ put: (Int32, UnsafeRawPointer, Int) -> Int) -> Int32 {
         let temporary = HelperSwitch.name + ".new"
         guard unlinkat(place, temporary, 0) == 0 || errno == ENOENT else { return errno }
         let file = openat(place, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)

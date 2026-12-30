@@ -68,7 +68,7 @@ package struct ProcessFileCount: Sendable, Equatable {
 /// Where the answers come from. #3202 fills it with the one ProcessHelperClient of the app.
 package struct ProcessHelperSource: Sendable {
     /// Whether there is a helper to ask. Looked at with every reading.
-    var isOn: @Sendable () -> Bool
+    package internal(set) var isOn: @Sendable () -> Bool
     /// The entries of one answer. nil: none, for whatever reason, `tooEarly` too.
     var numbers: @Sendable () async -> [Data]?
     /// #3302: one question about one program, with the number and the values of HelperCall. nil: no answer.

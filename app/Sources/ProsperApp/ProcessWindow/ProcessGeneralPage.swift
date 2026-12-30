@@ -230,7 +230,7 @@ struct ProcessGeneralPage: View {
         case .hidden: "Not shown: they can hold passwords"
         case .late: ProcessGeneralContent.reading
         case .shown(let list, let isCut):
-            (list.isEmpty ? "None" : list.count == 1 ? "1 argument" : "\(list.count) arguments") + (isCut ? ", cut short by macOS" : "")
+            (list.isEmpty ? "None" : list.count == 1 ? "1 argument" : "\(list.count) arguments") + (isCut ? ", cut short" : "")
         case .not(let why): why
         }
     }

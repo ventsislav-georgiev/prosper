@@ -412,9 +412,11 @@ final class ProcessDetailModel: ObservableObject {
     }
 
     private(set) var isAskingFileCount = false
-    /// #3303: the number of open files, with each reading while the Statistics page is on screen.
+    /// #3303: the number of open files, with each reading while the Statistics page is on screen. #3322: without a helper only once
+    /// more, to take away what it told before.
     private func askFileCount() {
-        guard page == .statistics, isLive, !isCovered, !isAskingFileCount, statistics.lacksFiles, state.row.userID != ProcessCellContent.ownUser else { return }
+        guard page == .statistics, isLive, !isCovered, !isAskingFileCount, statistics.lacksFiles, state.row.userID != ProcessCellContent.ownUser,
+              helper.source.isOn() || statistics.toldFiles != nil else { return }
         isAskingFileCount = true
         let id = id, owner = state.row.user ?? "", visit = filesVisit, helper = helper, isShown = statistics.toldFiles != nil
         Task { [weak self] in

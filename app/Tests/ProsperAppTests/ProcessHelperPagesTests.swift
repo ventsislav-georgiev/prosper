@@ -761,6 +761,29 @@ final class ProcessHelperPagesTests: XCTestCase {
         }
     }
 
+    /// #3322: a list that takes long is read every tenth time; one that was missed is read again at the next look, before what is
+    /// shown is too old.
+    func testAMissedDearListOfLibrariesIsReadAtTheNextLook() async throws {
+        let helper = Helper(), r = rig(helper, .libraries), good = answering(r.row.id.pid)
+        (helper.answers, helper.maps) = (good.answers, good.maps)
+        helper.onAsk = { _ in helper.time += 0.05 }
+        let model = try open(r)
+        await eventually("shown") { self.shown(model).hasPrefix("1 file") && r.fake.waits >= 1 && model.libraryReader.isIdle }
+        let first = helper.given
+        await ProcessFilesPageTests.next(r, model)
+        XCTAssertEqual(helper.given, first, "control: it is dear")
+        helper.maps = [:]
+        let waits = r.fake.waits
+        model.refreshNow()
+        await eventually("missed") { helper.given == first + 1 && r.fake.waits == waits + 1 && model.libraryReader.isIdle }
+        XCTAssertTrue(shown(model).hasPrefix("1 file"))
+        helper.maps = good.maps
+        await ProcessFilesPageTests.next(r, model)
+        XCTAssertEqual(helper.given, first + 2, "the very next look")
+        await ProcessFilesPageTests.next(r, model)
+        XCTAssertEqual(helper.given, first + 2, "and then every tenth again")
+    }
+
     func testTheProgramEndsDuringAQuestion() async throws {
         for page in [ProcessPage.threads, .memory, .libraries] {
             let helper = answering(1), r = rig(helper, page), model = try open(r)
@@ -833,6 +856,36 @@ final class ProcessHelperPagesTests: XCTestCase {
         model.take([row(r)])
         try await Task.sleep(for: .milliseconds(40))
         XCTAssertEqual(helper.asked.count, asked)
+    }
+
+    /// #3322: each question is a task and works the lines out twice.
+    func testWithoutAHelperNoOpenFilesAreAskedFor() async throws {
+        let helper = answering(1), r = rig(helper, .statistics)
+        r.fake.look = .failed
+        helper.isOn = false
+        var seen = row(r)
+        (seen.task, seen.openFiles) = (.refused, .refused)       // the list asked for both: no second reading is needed
+        XCTAssertTrue(r.windows.open(seen) == nil)
+        let model = try XCTUnwrap(r.windows.model(r.row.id))
+        func asks() async -> Int {
+            var count = 0
+            for _ in 0..<5 {
+                model.take([seen])
+                if model.isAskingFileCount { count += 1 }
+                await eventually("answered") { !model.isAskingFileCount }
+            }
+            return count
+        }
+        let without = await asks()
+        XCTAssertEqual(without, 0)
+        helper.isOn = true
+        let with = await asks()
+        XCTAssertEqual(with, 5, "control")
+        XCTAssertEqual(value(.openFiles, model), 1)
+        helper.isOn = false
+        let after = await asks()
+        XCTAssertEqual(after, 1, "only to take away what it told")
+        XCTAssertTrue(value(.openFiles, model) == nil)
     }
 
     func testEachPageShowsWhatTheHelperTells() async throws {

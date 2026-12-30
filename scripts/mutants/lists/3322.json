@@ -1,0 +1,30 @@
+{
+  "entry": 3322,
+  "filter": "ProcessHelperSwitchFileTests",
+  "mutants": [
+    {"name": "m1_off_that_cannot_be_written_leaves_the_file", "file": "app/Sources/ProcessHelperService/HelperSwitchFile.swift",
+     "old": "guard failure != 0, setting == .off else { return failure }", "new": "guard false else { return failure }",
+     "expect": "killed", "filter": "ProcessHelperSwitchFileTests/testOffThatCannotBeWrittenRemovesTheFile", "note": "a folder of the test; the reads stay on over a full disk"},
+    {"name": "m2_on_removes_the_file_too", "file": "app/Sources/ProcessHelperService/HelperSwitchFile.swift",
+     "old": "guard failure != 0, setting == .off else { return failure }", "new": "guard failure != 0 else { return failure }",
+     "expect": "killed", "filter": "ProcessHelperSwitchFileTests/testAFullDisk", "note": "a folder of the test; an \"on\" that fails is told as done"},
+    {"name": "m3_a_removal_that_fails_is_told_as_done", "file": "app/Sources/ProcessHelperService/HelperSwitchFile.swift",
+     "old": "|| errno == ENOENT ? 0 : failure", "new": "|| errno != 0 ? 0 : failure",
+     "expect": "killed", "filter": "ProcessHelperSwitchFileTests/testOffThatCanNeitherBeWrittenNorRemovesTheFile", "note": "a locked file in a folder of the test; the next start reads it as on"},
+    {"name": "m4_no_file_is_a_failure", "file": "app/Sources/ProcessHelperService/HelperSwitchFile.swift",
+     "old": " == 0 || errno == ENOENT ? 0 : failure", "new": " == 0 ? 0 : failure",
+     "expect": "killed", "filter": "ProcessHelperSwitchFileTests/testOffThatCannotBeWrittenRemovesTheFile", "note": "off already, and told as not stored"},
+    {"name": "m5_a_missed_dear_list_waits_ten_looks", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessLibrariesPage.swift",
+     "old": "            case .not(.ended), .late, nil: isDue = true\n", "new": "            case .not(.ended), .late, nil: break\n",
+     "expect": "killed", "filter": "ProcessHelperPagesTests/testAMissedDearListOfLibrariesIsReadAtTheNextLook", "note": "QA's r1: the second miss empties the page"},
+    {"name": "m6_files_are_asked_for_without_a_helper", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+     "old": "helper.source.isOn() || statistics.toldFiles != nil else", "new": "true else",
+     "expect": "killed", "filter": "ProcessHelperPagesTests/testWithoutAHelperNoOpenFilesAreAskedFor", "note": "QA's r2: a task and two drawings with each reading"},
+    {"name": "m7_what_was_told_stays_after_the_helper_went", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+     "old": "helper.source.isOn() || statistics.toldFiles != nil else", "new": "helper.source.isOn() else",
+     "expect": "killed", "filter": "ProcessHelperPagesTests/testWithoutAHelperNoOpenFilesAreAskedFor", "note": "an old number of open files for ever"},
+    {"name": "m8_the_helper_refuses_its_first_release", "file": "app/Sources/ProcessHelperService/ProcessHelperClientRule.swift",
+     "old": "lowestVersion = \"2.215.0\"", "new": "lowestVersion = \"99.0.0\"",
+     "expect": "killed", "filter": "ProcessHelperServerTests/testTheLowestVersionIsNotAboveTheNewestRelease", "note": "compares two texts"}
+  ]
+}

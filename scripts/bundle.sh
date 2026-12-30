@@ -314,12 +314,14 @@ else
   echo "warn: $LID_HELPER_BIN not found — lid-stay-awake (openlid) will be inert. Run scripts/build.sh $PROFILE first." >&2
 fi
 
-# #3200: the read-only root daemon of Process Inspector (ProsperProcessHelper). Nothing registers it yet, so a bundle carries
-# it only with PROSPER_PROCESS_HELPER=1: no release ships a root program nobody can use. #3202 turns it on. launchd starts it
-# when the app asks for its Mach service, and it ends by itself: no RunAtLoad, no KeepAlive.
+# #3200: the read-only root daemon of Process Inspector (ProsperProcessHelper). A bundle carries it only with
+# PROSPER_PROCESS_HELPER=1, which the release workflow sets (#3322). launchd starts it when the app asks for its Mach service,
+# and it ends by itself: no RunAtLoad, no KeepAlive.
 if [[ "${PROSPER_PROCESS_HELPER:-}" == 1 ]]; then
   PROCESS_HELPER_BIN="$ROOT/app/.build/$PROFILE/ProsperProcessHelper"
   PROCESS_HELPER_LABEL="eu.illegible.prosper.processhelper"
+  # Whom the app talks to: ProcessHelperSignature.helper, word for word (ProcessHelperServiceSourceTests compares them).
+  PROCESS_HELPER_RULE='identifier "eu.illegible.prosper.processhelper" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "V5XV3994L8"'
   [[ -x "$PROCESS_HELPER_BIN" ]] || { echo "error: $PROCESS_HELPER_BIN not found. Run scripts/build.sh $PROFILE first." >&2; exit 1; }
   cp "$PROCESS_HELPER_BIN" "$APP/Contents/MacOS/ProsperProcessHelper"
   mkdir -p "$APP/Contents/Library/LaunchDaemons"
@@ -345,8 +347,11 @@ if [[ "${PROSPER_PROCESS_HELPER:-}" == 1 ]]; then
 </plist>
 PLIST
   # #3305: the app talks only to a helper with this identifier (ProcessHelperSignature.swift); by itself codesign takes the file name.
-  codesign "${SIGN_FLAGS[@]}" --identifier "$PROCESS_HELPER_LABEL" "$APP/Contents/MacOS/ProsperProcessHelper" >/dev/null 2>&1 || \
-    echo "warn: codesign ProsperProcessHelper failed." >&2
+  codesign "${SIGN_FLAGS[@]}" --identifier "$PROCESS_HELPER_LABEL" "$APP/Contents/MacOS/ProsperProcessHelper" >/tmp/prosper-cs-helper.log 2>&1 || {
+    echo "error: codesign ProsperProcessHelper failed. codesign output:" >&2
+    sed 's/^/  codesign(helper): /' /tmp/prosper-cs-helper.log >&2
+    exit 1   # #3322: the app would refuse it, and a root program does not go out unsigned
+  }
 fi
 
 # #1676: the ccpool port keeper (Contents/MacOS/CCPoolKeeper), a user-level process the app spawns while the ccpool
@@ -551,6 +556,12 @@ PLIST
   # Fails the bundle when a nested program carries other entitlements than its row or has no row, or the app itself others
   # than its own.
   bash "$ROOT/scripts/nested-entitlements.sh" check "$APP"
+  # #3322: after the last signature: the root helper meets the rule by which the app decides whether to talk to it.
+  if [[ "${PROSPER_PROCESS_HELPER:-}" == 1 ]] &&
+     ! codesign --verify -R="$PROCESS_HELPER_RULE" "$APP/Contents/MacOS/ProsperProcessHelper"; then
+    echo "error: ProsperProcessHelper does not meet the rule the app asks of it (ProcessHelperSignature.swift)." >&2
+    exit 1
+  fi
   echo "Signed for notarization. Next: scripts/notarize.sh   (submits + staples)."
 else
   # --- Self-signed / ad-hoc path (unchanged) ----------------------------------

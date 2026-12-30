@@ -350,6 +350,8 @@ jobs:
       - name: Bundle Prosper.app
         env:
           PROSPER_VERSION: ${{ steps.ver.outputs.version }}
+          # #3322: only a release carries Process Inspector's root helper; the preflight below looks for it.
+          PROSPER_PROCESS_HELPER: "1"
         run: |
           ./scripts/bundle.sh release
           # The app aborts on the first model load without MLX's metallib; assert it
@@ -417,6 +419,24 @@ jobs:
           BROKERINFO=$(codesign -dv "$APP/Contents/MacOS/ProsperExtensionBroker" 2>&1 || true)
           if ! grep -qx "Identifier=eu.illegible.prosper.extensions" <<< "$BROKERINFO"; then
             echo "::error::ProsperExtensionBroker is missing or not signed as eu.illegible.prosper.extensions: $(grep '^Identifier=' <<< "$BROKERINFO")"; exit 1
+          fi
+          # #3322: the root helper of Process Inspector: there, under the name the app asks for, hardened, without any right,
+          # and with the job launchd starts it by.
+          HELPER="$APP/Contents/MacOS/ProsperProcessHelper"
+          HELPERLABEL=eu.illegible.prosper.processhelper
+          HELPERINFO=$(codesign -dv "$HELPER" 2>&1 || true)
+          if ! grep -qxF "Identifier=$HELPERLABEL" <<< "$HELPERINFO"; then
+            echo "::error::ProsperProcessHelper is missing or not signed as $HELPERLABEL: $(grep '^Identifier=' <<< "$HELPERINFO")"; exit 1
+          fi
+          if ! grep -q "flags=.*runtime" <<< "$HELPERINFO"; then
+            echo "::error::ProsperProcessHelper lacks the Hardened Runtime."; exit 1
+          fi
+          if ! HELPERRIGHTS=$(codesign -d --entitlements - --xml "$HELPER" 2>/dev/null) || [[ -n "$HELPERRIGHTS" ]]; then
+            echo "::error::ProsperProcessHelper carries entitlements, or they cannot be read: $HELPERRIGHTS"; exit 1
+          fi
+          HELPERJOB="$APP/Contents/Library/LaunchDaemons/$HELPERLABEL.plist"
+          if [[ "$(/usr/libexec/PlistBuddy -c 'Print :Label' "$HELPERJOB" 2>/dev/null || true)" != "$HELPERLABEL" ]]; then
+            echo "::error::$HELPERJOB is missing or its label is not $HELPERLABEL."; exit 1
           fi
           KEYFILE="$RUNNER_TEMP/notary_key.p8"
           echo "${KEY_P8}" | base64 --decode > "$KEYFILE"

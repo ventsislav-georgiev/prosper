@@ -27,6 +27,8 @@ PROCESS_HELPER = "Contents/MacOS/ProsperProcessHelper"
 BROKER = "Contents/MacOS/ProsperExtensionBroker"
 MAIN = "Contents/MacOS/ProsperApp"
 GROUP = "keychain-access-groups"
+LABEL = "eu.illegible.prosper.processhelper"
+JOB = f"Contents/Library/LaunchDaemons/{LABEL}.plist"
 AUTOUPDATE = SPARKLE + "/Versions/B/Autoupdate"
 UPDATER = SPARKLE + "/Versions/B/Updater.app"
 XPC = SPARKLE + "/Versions/B/XPCServices"
@@ -199,8 +201,9 @@ class NestedEntitlementsTests(unittest.TestCase):
         """Its own block of bundle.sh, run on an empty app: without the variable, with another value, with 1."""
         with open(os.path.join(SCRIPTS, "bundle.sh"), encoding="utf-8") as f:
             text = f.read()
-        self.assertEqual(text.count("ProsperProcessHelper"), text[text.index("# #3200:"):text.index("# #1676:")].count("ProsperProcessHelper"))
         block = text[text.index("# #3200:"):text.index("# #1676:")]
+        check = text[text.index("  # #3322: after the last"):text.index('  echo "Signed for notarization.')]
+        self.assertEqual(text.count("ProsperProcessHelper"), (block + check).count("ProsperProcessHelper"))
         root = os.path.dirname(self.app)
         app, built = os.path.join(root, "new", "Prosper.app"), os.path.join(root, "app/.build/release/ProsperProcessHelper")
         os.makedirs(app + "/Contents/MacOS")
@@ -220,11 +223,97 @@ class NestedEntitlementsTests(unittest.TestCase):
         r = bundle("1")
         self.assertEqual((r.returncode, r.stderr), (0, ""))
         self.assertIn("runtime", codesign("-dv", app + "/Contents/MacOS/ProsperProcessHelper").stderr)
-        label = "eu.illegible.prosper.processhelper"
-        with open(f"{app}/Contents/Library/LaunchDaemons/{label}.plist", "rb") as f:
+        with open(f"{app}/{JOB}", "rb") as f:
             self.assertEqual(plistlib.load(f), {
-                "Label": label, "BundleProgram": PROCESS_HELPER, "MachServices": {label: True},
+                "Label": LABEL, "BundleProgram": PROCESS_HELPER, "MachServices": {LABEL: True},
                 "AssociatedBundleIdentifiers": ["eu.illegible.prosper"]})
+        # #3322: a signature that fails (here: rights from a file that is not there) stops the build and says why.
+        head = head.replace("runtime)", "runtime --entitlements /nonexistent/e.plist)")
+        r = bundle("1")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("error: codesign ProsperProcessHelper failed.", r.stderr)
+        self.assertIn("  codesign(helper): ", r.stderr)
+        self.assertEqual(bundle(None).returncode, 0)
+
+    def test_bundle_sh_checks_the_process_helper_after_the_last_signature(self):
+        """#3322: only for a Developer ID. The part itself runs on the made-up helper, which has no certificate."""
+        with open(os.path.join(SCRIPTS, "bundle.sh"), encoding="utf-8") as f:
+            text = f.read()
+        notarized, plain = text[text.index('if [[ "$NOTARIZE" == 1 ]]; then\n  # --- Developer ID'):].split("\nelse\n  # --- Self-signed", 1)
+        self.assertEqual(text.count('-R="$PROCESS_HELPER_RULE"'), 1)
+        part = notarized[notarized.index("  # #3322: after the last"):notarized.index('  echo "Signed for notarization.')]
+        self.assertIn('-R="$PROCESS_HELPER_RULE"', part)
+        signs = [m.start() for m in re.finditer(r'(?:codesign|" sign "\$APP") "\$\{SIGN_FLAGS', notarized)]
+        self.assertEqual(len(signs), 4)
+        self.assertLess(max(signs), notarized.index(part))
+        self.assertNotIn("PROCESS_HELPER", plain)
+        rule = re.search(r"^  PROCESS_HELPER_RULE='(.*)'$", text, re.M).group(1)
+        self.assertTrue(rule.startswith(f'identifier "{LABEL}" and '))
+
+        def checked(rule, value="1"):
+            env = {"PATH": "/usr/bin:/bin", "PROSPER_PROCESS_HELPER": value}
+            return subprocess.run(["/bin/bash", "-c", "set -euo pipefail\nAPP=$1; PROCESS_HELPER_RULE=$2\n" + part, "-", self.app, rule],
+                                  env=env, capture_output=True, text=True)
+
+        self.name_helper()
+        r = checked(rule)
+        self.assertEqual(r.returncode, 1, "no certificate")
+        self.assertIn("failed to satisfy", r.stderr)
+        self.assertIn("error: ProsperProcessHelper does not meet the rule", r.stderr)
+        self.assertEqual(checked(rule, "").returncode, 0, "a build without the helper")
+        r = checked(f'identifier "{LABEL}"')
+        self.assertEqual((r.returncode, r.stderr), (0, ""), "a rule that it meets")
+        self.assertEqual(checked('identifier "eu.illegible.prosper"').returncode, 1)
+        os.remove(self.path(PROCESS_HELPER))
+        self.assertEqual(checked(f'identifier "{LABEL}"').returncode, 1, "it is not there")
+
+    def name_helper(self, identifier=None, *flags):
+        codesign("--force", "--sign", "-", "--identifier", identifier or LABEL, *(flags or ("--options", "runtime")), self.path(PROCESS_HELPER))
+
+    def test_the_preflight_of_a_release_looks_at_the_process_helper(self):
+        """#3322: the part of release.yml itself, as its shell runs it."""
+        with open(os.path.join(os.path.dirname(SCRIPTS), ".github/workflows/release.yml"), encoding="utf-8") as f:
+            text = f.read()
+        bundling = text[text.index("- name: Bundle Prosper.app\n"):text.index("- name: Notarize + staple\n")]
+        self.assertIn('\n          PROSPER_PROCESS_HELPER: "1"\n        run: |\n          ./scripts/bundle.sh release\n', bundling)
+        self.assertEqual(text.count("scripts/bundle.sh release"), 1)
+        part = text[text.index("          # #3322: the root helper of Process Inspector"):text.index('          KEYFILE="$RUNNER_TEMP')]
+        self.assertGreater(text.index(part), text.index("- name: Notarize + staple\n"))
+        job = self.path(JOB)
+
+        def put_job(label):
+            os.makedirs(os.path.dirname(job), exist_ok=True)
+            with open(job, "wb") as f:
+                plistlib.dump({"Label": label}, f)
+
+        def preflight(red=None):
+            r = subprocess.run(["/bin/bash", "-e", "-c", "APP=$1\n" + part + "echo passed\n", "-", self.app], capture_output=True, text=True)
+            if red is None:
+                self.assertEqual((r.returncode, r.stdout), (0, "passed\n"), r.stderr)
+            else:
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertTrue(r.stdout.startswith("::error::"), r.stdout)
+                self.assertIn(red, r.stdout)
+
+        put_job(LABEL)
+        self.name_helper()
+        preflight()
+        self.name_helper("ProsperProcessHelper")
+        preflight(f"not signed as {LABEL}: Identifier=ProsperProcessHelper")
+        self.name_helper(LABEL + ".other")
+        preflight("not signed as")
+        self.name_helper(LABEL, "--options", "library")
+        preflight("lacks the Hardened Runtime")
+        self.resign(PROCESS_HELPER, {JIT: True}, "--options", "runtime", "--identifier", LABEL)
+        preflight("carries entitlements")
+        self.name_helper()
+        put_job("eu.illegible.prosper.other")
+        preflight("its label is not")
+        os.remove(job)
+        preflight(f"{LABEL}.plist is missing")
+        put_job(LABEL)
+        os.remove(self.path(PROCESS_HELPER))
+        preflight("ProsperProcessHelper is missing")
 
     def test_a_signature_that_fails_stops_the_pass(self):
         r = run("/bin/bash", SCRIPT, "sign", self.app, "--force", "--sign", "No Such Identity 3047")

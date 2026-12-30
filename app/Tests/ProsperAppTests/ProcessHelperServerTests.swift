@@ -259,6 +259,18 @@ final class ProcessHelperServerTests: XCTestCase {
             + #" and certificate leaf[subject.OU] = "V5XV3994L8" and info[CFBundleShortVersionString] >= "2.215.0""#)
     }
 
+    /// #3322: the release that first carries the helper must be let in by it: its number is the newest heading, or an older one.
+    func testTheLowestVersionIsNotAboveTheNewestRelease() throws {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let log = try String(contentsOf: repo.appendingPathComponent("CHANGELOG.md"), encoding: .utf8)
+        let heading = try XCTUnwrap(log.split(separator: "\n").first { $0.hasPrefix("## v") })
+        let newest = String(heading.dropFirst(4).prefix { $0.isNumber || $0 == "." })
+        func parts(_ version: String) -> [Int] { version.split(separator: ".").compactMap { Int($0) } }
+        XCTAssertEqual([parts(newest).count, parts(ProcessHelperClientRule.lowestVersion).count], [3, 3])
+        XCTAssertFalse(parts(newest).lexicographicallyPrecedes(parts(ProcessHelperClientRule.lowestVersion)),
+                       "the helper would refuse \(newest): it asks for \(ProcessHelperClientRule.lowestVersion)")
+    }
+
     func testThisProgramDoesNotMeetTheRequirement() throws {
         var code: SecCode?, compiled: SecRequirement?
         XCTAssertEqual(SecCodeCopySelf([], &code), errSecSuccess)

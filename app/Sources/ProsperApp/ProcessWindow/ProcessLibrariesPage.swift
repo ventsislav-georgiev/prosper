@@ -306,7 +306,8 @@ final class ProcessLibraryReader {
                 reading = new
                 show()
                 look()
-            case .not(.ended), .late, nil: break        // the next look at the program says it
+            // #3322: as ProcessMemoryReader's: after a missed answer the next look reads again, also when a reading is dear.
+            case .not(.ended), .late, nil: isDue = true
             case .not(let why):
                 reading = nil
                 list.empty()
