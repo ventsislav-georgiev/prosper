@@ -329,6 +329,9 @@ let package = Package(
                 "ProtectedPrograms",
                 // #3305: the app's end of the wire to the root helper of Process Inspector.
                 "ProcessHelperAppSide",
+                // #3376, #3377: the values, places and kept list behind Process Lab's views. The reading of another program
+                // stays in the tool of its own (#3053).
+                "ProcessMemoryCore",
                 "CCPoolKeeperCore",
                 "StatsCore",
                 "SMCKit",
