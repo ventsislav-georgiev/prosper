@@ -1,0 +1,9 @@
+{
+  "entry": 3348,
+  "filter": "AgentWindowUnsentFirstTests",
+  "mutants": [
+    {"name": "m1_only_the_title_is_read", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
+     "old": ".accessibilityLabel(title + \": \" + line)", "new": ".accessibilityLabel(title).accessibilityValue(line)",
+     "expect": "killed", "filter": "AgentWindowUnsentFirstTests/testTheTitleTheTextAndEachButtonAreReadOnce", "note": "as before the entry: a value without a role is not served"}
+  ]
+}

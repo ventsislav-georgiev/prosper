@@ -34,6 +34,28 @@ final class AgentWindowUnsentFirstTests: XCTestCase {
         XCTAssertEqual(s.components(separatedBy: "\u{1B}[201~").count - 1, 1, "one paste end")
         XCTAssertTrue(s.hasSuffix("\u{1B}[201~"), "nothing after the paste: no Return")
     }
+
+    /// #3348: what an AX client is served of the strip: the title and the text (cut and cleaned as drawn), each once, and
+    /// each button by its name. Red when the text is a value of the element, which has no role: it is not served.
+    @MainActor
+    func testTheTitleTheTextAndEachButtonAreReadOnce() {
+        let raw = "fix the build\nthen \u{202E}" + String(repeating: "y", count: 100)
+        let line = "fix the build then " + String(repeating: "y", count: 59) + "\u{2026}"
+        for unknown in [false, true] {
+            let title = unknown ? AgentUnsentFirstLine.unknownTitle : AgentUnsentFirstLine.title
+            let view = AgentUnsentFirstLine(text: raw, copy: {}, send: {}, dismiss: {}, unknown: unknown)
+                .environment(\._accessibilityReduceMotion, true)
+            let buttons = ["Copy first message", "Send first message to the terminal", "Dismiss"]
+            let tree = AXTreeSupport.tree(view, CGSize(width: 900, height: 60)) { t in
+                ([title + ": " + line] + buttons).allSatisfy { n in t.contains { $0.reads(n) } }
+            }
+            let served = tree.filter { !$0.ignored }, all = "\(served.map { "\($0.role) \($0.names)" })"
+            let names = served.flatMap(\.names)
+            XCTAssertEqual(names.filter { $0.contains(title) }.count, 1, "the title is read once: \(all)")
+            XCTAssertEqual(names.filter { $0.contains(line) }.count, 1, "the text is read once: \(all)")
+            for b in buttons { XCTAssertEqual(names.filter { $0 == b }.count, 1, "\(b) is read once: \(all)") }
+        }
+    }
 }
 
 /// #1471 b (R3, R1471a-m1/s1): the notice on a window model. The island's io is dch-lite (an empty read with no mirror), so
@@ -77,7 +99,7 @@ extension AgentWindowD1Tests {
             XCTAssertEqual(m.unsentFirst, AgentWindowModel.UnsentFirst(key: a.key, text: Self.unsentRaw))
             XCTAssertEqual(island.unsentFirst[a.key], Self.unsentRaw, "the record is kept until Send or Dismiss")
             XCTAssertTrue(m.paneHasTerminal)
-            let names = [AgentUnsentFirstLine.title, "Copy first message", "Send first message to the terminal", "Dismiss"]
+            let names = [AgentUnsentFirstLine.title + ": " + AgentUnsentFirstLine.shown(Self.unsentRaw), "Copy first message", "Send first message to the terminal", "Dismiss"]
             let tree = bandTree(AgentWindowRootView(model: m, scrolls: false), CGSize(width: 1000, height: 680), until: names).tree
             for n in names { XCTAssertEqual(bandCount(tree, n), 1, "\"\(n)\" is read once") }
             let typed = String(decoding: written(), as: UTF8.self)

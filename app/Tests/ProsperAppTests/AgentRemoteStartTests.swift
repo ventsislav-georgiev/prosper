@@ -527,7 +527,7 @@ final class AgentRemoteStartTests: XCTestCase {
         func has(_ t: [AXTreeNode], _ s: String) -> Bool { t.contains { [$0.label, $0.title, $0.value].contains { $0.contains(s) } } }
         let tree = AXTreeSupport.tree(view, CGSize(width: 900, height: 200)) { has($0, AgentUnsentFirstLine.unknownTitle) }
         XCTAssertTrue(has(tree, AgentUnsentFirstLine.unknownTitle))
-        // The element has no role, so its value (the text) is not served to a reader (AgentPoolUsageStatsTests' probe); its buttons are.
+        XCTAssertTrue(has(tree, AgentUnsentFirstLine.unknownTitle + ": sent text"), "#3348: the text is read with the title")
         XCTAssertTrue(has(tree, "Copy first message"))
         XCTAssertTrue(has(tree, "No answer from studio: not known whether your first message arrived"))
         XCTAssertFalse(has(tree, AgentUnsentFirstLine.title))

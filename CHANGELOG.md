@@ -109,6 +109,7 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: a saved set of columns also keeps the widths and the sorting. (#3230)
 - Process Inspector: a cut text shows whole when you point at it, numbers are written as in your Mac's language, and a
   very small CPU use shows as "<0.01%" and not as zero. (#3230)
+- VoiceOver now reads the text of a first message that was not sent, not only the notice's title. (#3348)
 
 ## v2.215.0
 

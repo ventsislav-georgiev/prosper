@@ -1587,7 +1587,8 @@ struct AgentUnsentFirstLine: View {
                 Text(verbatim: title + ": ").foregroundStyle(Neon.textPrimary)
                 Text(verbatim: line).foregroundStyle(Neon.textSecondary).lineLimit(1).truncationMode(.tail)
             }
-            .accessibilityElement(children: .ignore).accessibilityLabel(title).accessibilityValue(line)
+            // #3348: both in the label: with no role a value is not served, so only the title was read.
+            .accessibilityElement(children: .ignore).accessibilityLabel(title + ": " + line)
             Spacer(minLength: 0)
             Button("Copy", action: copy).accessibilityLabel("Copy first message")
             Button("Send", action: send).disabled(!canSend).help(canSend ? "" : Self.notConnected)
