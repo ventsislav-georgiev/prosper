@@ -20,6 +20,9 @@ struct AgentWebPane: View {
     /// Several panes: the one-line header, as every pane among several has (9.2).
     let compact: Bool
     @Environment(\.agentPaneKept) private var kept
+    @Environment(\.agentPaneWords) private var words
+    /// #3351: zoomed or too small it keeps the header, with the words.
+    private var headed: Bool { compact || words != nil }
 
     static let emptyTitle = "No pages open"
     static let emptyDetail = "Pages Claude opens in this session show up here."
@@ -61,7 +64,7 @@ struct AgentWebPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if compact {
+            if headed {
                 AgentCompactHeader(title: ended ? "\(title), \(Self.endedText)" : title).modifier(AgentPaneProbe(kind: "header"))
                     .modifier(AgentRowDrag(token: model.paneDragToken(pane)))
                 Rectangle().fill(Neon.stroke).frame(height: 1)
@@ -107,7 +110,7 @@ struct AgentWebPane: View {
             .frame(height: sz(26))
             .modifier(AgentPaneProbe(kind: "webTabs"))
             Rectangle().fill(Neon.stroke).frame(height: 1)
-            AgentWebLine(pages: pages, tab: tab, draft: draft, ended: ended && !compact)
+            AgentWebLine(pages: pages, tab: tab, draft: draft, ended: ended && !headed)
             if let said = tab.map(\.sentence) ?? draft?.said {
                 Text(verbatim: said).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(4).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)

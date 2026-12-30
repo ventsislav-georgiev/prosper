@@ -143,11 +143,10 @@ extension AgentWindowD1Tests {
 
         // The column.
         typealias Column = AgentSidebarColumn.Drawn
-        let col = Column(model: m, width: m.sidebarWidth, mode: .full, band: false)
-        XCTAssertTrue(col == Column(model: m, width: m.sidebarWidth, mode: .full, band: false), "equal: the column skips")
-        for (name, v) in [("mode", Column(model: m, width: m.sidebarWidth, mode: .mini, band: false)),
-                          ("band", Column(model: m, width: m.sidebarWidth, mode: .full, band: true)),
-                          ("model", Column(model: other, width: other.sidebarWidth, mode: .full, band: false))] {
+        let col = Column(model: m, width: m.sidebarWidth, mode: .full)
+        XCTAssertTrue(col == Column(model: m, width: m.sidebarWidth, mode: .full), "equal: the column skips")
+        for (name, v) in [("mode", Column(model: m, width: m.sidebarWidth, mode: .mini)),
+                          ("model", Column(model: other, width: other.sidebarWidth, mode: .full))] {
             XCTAssertFalse(col == v, "a change to the column's \(name) redraws it")
         }
 

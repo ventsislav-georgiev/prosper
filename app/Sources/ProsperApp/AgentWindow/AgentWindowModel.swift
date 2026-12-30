@@ -867,8 +867,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// #900 B2 step 4b (7.2): the rows of the sessions shown in the active layout other than the focused pane's (the
     /// sidebar's "in view" glyph). From `shownPanes`, so a zoom or the too-small fallback (the focused pane alone) gives
     /// none. O(panes): one tiling walk and one resolved row per pane. Empty with the split gate off; the sidebar reads
-    /// it once per section. shortcut: `paneArea` is not published, so a resize across the too-small line alone shows
-    /// at the next model publish (as the band's chip, AgentWindowBand); publish it if that ever shows.
+    /// it once per section. `paneArea` is not published; a resize across the too-small line is (`paneTooSmall`).
     var inViewRows: Set<AgentSidebar.RowID> {
         guard AgentPaneLayout.splitsEnabled else { return [] }
         let shown = shownPanes
@@ -913,17 +912,14 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// onScrollTargetVisibilityChange, threshold 1); not published: only the scroll to the selection reads it.
     var sidebarFullyVisible: Set<AgentSidebarList.ItemID> = []
     /// #900 B2 step 6b2e (R900-4b-1, 3.4): the too-small tier of `paneArea` for the active layout, published so a resize
-    /// that only crosses the line redraws the sidebar's glyphs and the band's chip. Gate on only; written only on a
+    /// that only crosses the line redraws what reads the shown panes (glyphs, menus). Gate on only; written only on a
     /// change, from paneArea's didSet (the view's onAppear/onChange actions, after the body pass) and the layout's.
     @Published private(set) var paneTooSmall = false
     private func syncTier() {
         guard AgentPaneLayout.splitsEnabled else { return }   // gate off: nothing read, nothing written
-        // #1697: an unmeasured area (.zero, before the view's first pass) is not too small: no band flash on open.
-        // #1698 (QA R1697 n35): a band up for the tier alone is measured as the area it took, so the line is the same
-        // both ways (else the band's 30 pt kept the tier on until the window grew 30 pt past the line).
-        var area = paneArea
-        if paneTooSmall && !AgentWindowBand.showsBesidesTier(self) { area.size.height += AgentWindowBand.height }
-        let t = if paneArea.isEmpty { false } else if case .tooSmall = layout.frames(in: area, minimum: paneMinimum, splitsEnabled: true) { true } else { false }
+        // #1697: an unmeasured area (.zero, before the view's first pass) is not too small. #3351: nothing the tier shows
+        // takes height from the area, so the line is the same both ways.
+        let t = if paneArea.isEmpty { false } else if case .tooSmall = layout.frames(in: paneArea, minimum: paneMinimum, splitsEnabled: true) { true } else { false }
         if t != paneTooSmall { paneTooSmall = t }
     }
     /// Counts `paneArea` changes (tests: the same size twice is one change).

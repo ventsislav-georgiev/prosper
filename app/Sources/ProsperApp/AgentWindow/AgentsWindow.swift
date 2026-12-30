@@ -1519,8 +1519,7 @@ struct AgentWindowRootView: View {
     var split: some View {
         HStack(spacing: 0) {
             // #900 B2 step 4 (7.2): ⌃⌘S hides the sidebar and its line (gate on only, `sidebarShown`): the pane column takes
-            // the width and nothing else moves (the column keeps its place in the stack, so its identity). Rider 1197 (a):
-            // under the band's height while the band is shown, so the sidebar title sits on the session title's line.
+            // the width and nothing else moves (the column keeps its place in the stack, so its identity).
             // #1379: Full sz(290), Mini its rail; Slide has no column (its sidebar is the overlay below).
             // #1923: Full at the person's dragged width (AgentSidebarColumn).
             if model.sidebarShown && model.sidebarMode != .slide {
@@ -1531,20 +1530,13 @@ struct AgentWindowRootView: View {
             }
             // #831 9.1: the band over the pane area, one whatever the number of panes, only while the split gate is on
             // (AgentWindowBand.shown; AgentWindowModel.paneAreaFrame mirrors this column for the 7.2 click rule).
-            // #900 B2 step 3: the band's chip reads the pane area from this geometry (the model's paneArea is
-            // not published, so a resize to too small would not redraw the band).
-            // #1586: the pane area keeps one place in the tree whether the band shows or not (#1538 flips it at two
-            // panes), so a band coming or going never remakes the panes' terminals.
-            GeometryReader { proxy in
-                VStack(spacing: 0) {
-                    if AgentWindowBand.shows(model) {
-                        AgentWindowBand(model: model, area: CGRect(x: 0, y: 0, width: proxy.size.width,
-                                                                   height: max(0, proxy.size.height - AgentWindowBand.height)))
-                    }
-                    AgentPaneArea(model: model, scrolls: scrolls)
-                        // #2459: the main area's zones' site (the pane area, its drawer's room included)
-                        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { model.xrayDrag.site = $0 }
-                }
+            // #1586: the pane area keeps one place in the tree whether the band shows or not, so a band coming or going never
+            // remakes the panes' terminals.
+            VStack(spacing: 0) {
+                if AgentWindowBand.shows(model) { AgentWindowBand(model: model) }
+                AgentPaneArea(model: model, scrolls: scrolls)
+                    // #2459: the main area's zones' site (the pane area, its drawer's room included)
+                    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { model.xrayDrag.site = $0 }
             }
                 // #2457: the drawer's sidebar placement draws only while the Full sidebar shows (XrayPlacement.drawn)
                 .environment(\.xraySidebarFull, model.sidebarShown && model.sidebarMode == .full)
@@ -1552,7 +1544,7 @@ struct AgentWindowRootView: View {
                 .onChange(of: model.sidebarShown && model.sidebarMode == .full, initial: true) { _, on in
                     XrayPanels.shared.setSidebarFull(on)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                 .background(SettingsBackground())
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1573,7 +1565,7 @@ struct AgentWindowRootView: View {
             AgentSlideTracker(edge: true) { model.slideArea($0) }
                 .frame(width: AgentSlideTracker.areaWidth)
                 .frame(maxHeight: .infinity)
-                .padding(.top, AgentSlideTracker.areaTop(model))
+                .padding(.top, AgentSlideTracker.areaTop)
             if model.slideOpen {
                 AgentSidebarColumn(model: model, width: model.sidebarWidth)   // #1923: Full's width
                     .background(AgentSlideTracker(edge: false, onMenu: { model.slideMenu($0) }) { model.slide($0) })
@@ -1595,7 +1587,7 @@ struct AgentSidebarColumn: View {
     let width: AgentSidebarWidth
 
     var body: some View {
-        Drawn(model: model, width: width, mode: model.sidebarMode, band: AgentWindowBand.shows(model)).equatable()
+        Drawn(model: model, width: width, mode: model.sidebarMode).equatable()
     }
 
     struct Drawn: View, Equatable {
@@ -1605,11 +1597,10 @@ struct AgentSidebarColumn: View {
         @ObservedObject var width: AgentSidebarWidth
         /// Every model value the body reads. A new read in the body must be added here (else a stale column).
         let mode: AgentSidebarMode
-        let band: Bool
         /// #2457: the sidebar's height (the X-ray dock's share is a fraction of it); written on a change only.
         @State private var height: CGFloat = 0
 
-        nonisolated static func == (l: Self, r: Self) -> Bool { l.mode == r.mode && l.band == r.band && l.model === r.model }
+        nonisolated static func == (l: Self, r: Self) -> Bool { l.mode == r.mode && l.model === r.model }
 
         var body: some View {
             let _ = AgentSidebarContent.bodyProbe?("column")
@@ -1620,7 +1611,6 @@ struct AgentSidebarColumn: View {
                     if mode == .full { AgentSidebarXrayDock(model: model, total: height) }
                 }
                     .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { if height != $0 { height = $0 } }
-                    .padding(.top, band ? AgentWindowBand.height : 0)
                     .frame(width: mode == .mini ? AgentWindowModel.miniSidebarWidth : width.drawn)
                     .background(NeonSidebarSurface())
                 Rectangle().fill(Neon.stroke).frame(width: 1)
@@ -1828,11 +1818,10 @@ struct AgentSlideTracker: NSViewRepresentable {
     /// #1458 (operator 2026-11-17): half the open sidebar's width (was 4 pt, too narrow to land on). It takes no click,
     /// so the panes' controls under it work as before.
     static var areaWidth: CGFloat { AgentWindowModel.fullSidebarWidth / 2 }
-    /// The area starts below the row of the window's controls: the band's, or, band off under No title bar (the content
-    /// runs under the title bar), the title bar's own height as AppKit gives it for a titled window.
-    @MainActor static func areaTop(_ m: AgentWindowModel) -> CGFloat {
-        if AgentWindowBand.shows(m) { return AgentWindowBand.height }
-        return EngineSettings.current.agentWindowStyle == .noTitleBar ? NSWindow.frameRect(forContentRect: .zero, styleMask: [.titled]).height : 0
+    /// The area starts below the row of the window's controls: under No title bar (the content runs under the title bar),
+    /// the title bar's own height as AppKit gives it for a titled window. Slide never has the band (AgentWindowBand.shows).
+    @MainActor static var areaTop: CGFloat {
+        EngineSettings.current.agentWindowStyle == .noTitleBar ? NSWindow.frameRect(forContentRect: .zero, styleMask: [.titled]).height : 0
     }
     func makeNSView(context: Context) -> AgentSlideTrackerView { AgentSlideTrackerView(edge: edge) }
     func updateNSView(_ nsView: AgentSlideTrackerView, context: Context) { (nsView.action, nsView.onMenu) = (action, onMenu) }
@@ -4252,6 +4241,7 @@ struct AgentDetailView: View {
     var scrolls = true
     /// #831 B1 step 4 (9.2): more than one pane shown: the one-line header (one pane: the full header).
     var compact = false
+    @Environment(\.agentPaneWords) private var words
 
     var body: some View {
         if model.launchKey != nil {
@@ -4332,10 +4322,10 @@ struct AgentDetailView: View {
     }
 
     /// 9.2: with several panes, every content keeps the one-line header's height above it (table 4.2: only the body
-    /// swaps); one pane: the body alone, as before.
+    /// swaps); one pane: the body alone, as before. #3351: zoomed or too small it keeps the header, with the words.
     /// #1927: `drag`, an empty pane's drag token (its header drags the pane as a session pane's does).
     @ViewBuilder func titled<B: View>(_ title: String, drag: String? = nil, @ViewBuilder _ body: () -> B) -> some View {
-        if compact {
+        if compact || words != nil {
             VStack(spacing: 0) {
                 AgentCompactHeader(title: title).modifier(AgentPaneProbe(kind: "header")).modifier(AgentRowDrag(token: drag))
                 Rectangle().fill(Neon.stroke).frame(height: 1)
@@ -4468,73 +4458,42 @@ struct AgentDetailView: View {
 /// The band's coordinate space (AgentWindowBand.probe frames are in it).
 let agentBandSpace = "agentWindowBand"
 
-/// #831 9.1: the window-level band over the pane area, one row of 30·s whatever the number of panes, shown only while
-/// the split gate is on (`shown`; #1224: off, the window is the parent's and the header draws the picker). Slots, left to
-/// right: the layout slot (empty before the Layouts section) and the chip slot (zoom and too small: `chip`), the
-/// All slot (its room kept, empty until phase C: no control, no text, no accessibility element). #1471 b: the detail
-/// level picker is gone with the transcript. Fixed slots: each slot's size comes from the UI scale alone. A narrow band
-/// gives way in `Tier` order: the chip slot first, then the layout slot; the All slot never goes.
+/// #831 9.1: the window-level band over the pane area, one row of 30·s, shown only while the split gate is on and the
+/// sidebar is hidden (`shows`): it holds the button that shows the sidebar again. Slots, left to right: the layout slot
+/// (empty), the button, the All slot (its room kept, empty: no control, no text, no accessibility element). Fixed slots:
+/// each slot's size comes from the UI scale alone. A narrow band gives way in `Tier` order: the layout slot goes, the All
+/// slot never. #3351: the zoom's and the too-small words stand in the pane's header (AgentPaneWords): no band for them.
 struct AgentWindowBand: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var model: AgentWindowModel
-    /// #900 B2 step 3: the pane area under the band (the root's geometry); nil: the model's paneArea.
-    var area: CGRect?
-    /// Tests only: (slot, frame in the band) as "layout", "chip", "all", "picker" and "band" are laid out. Main actor
+    /// Tests only: (slot, frame in the band) as "layout", "sidebar", "all" and "band" are laid out. Main actor
     /// (SwiftUI calls it from layout).
     static var probe: ((String, CGRect) -> Void)? { didSet { probeOwner.renew() } }
     static let probeOwner = AgentProbeOwner()   // #2168
 
-    /// The one gate for the band (#1224): the window's content, AgentWindowModel.paneAreaFrame and the session header's
-    /// picker all read it. Off (the product, the split gate's default): no band, the parent's window. Read at layout
-    /// time, not observed: a flip shows at the next build of the view, as the split gate does.
+    /// The one gate for the band (#1224). Off: no band, the parent's window. Read at layout time, not observed: a flip
+    /// shows at the next build of the view, as the split gate does.
     @MainActor static var shown: Bool { AgentPaneLayout.splitsEnabled }
-    /// #1538 (operator 2026-11-18: "also a lot of empty space in the top?"): the band takes its height only when it has
-    /// something to show: two panes or more (the zoom and too-small chip; #1646: a saved layout alone no more, its
-    /// name and Edit left the band), or the hidden sidebar's show glyph (Full and Mini; Slide has its hover edge,
-    /// and its slide-in must not move the panes). Else no band at all, as with the gate off. One rule for the view, the
-    /// sidebar's top padding, the Slide hover area and AgentWindowModel.paneAreaFrame.
-    /// #1697 (operator 2026-11-20, "empty row on layouts"): two panes alone left the band empty above the pane headers;
-    /// it shows for the chip's words only (zoomed, or too small; #1698: the tier is measured without its own band). Both are
-    /// published, so the root redraws when either flips.
+    /// #1538 (operator 2026-11-18: "also a lot of empty space in the top?"), #3351: the hidden sidebar's show glyph alone
+    /// (Full and Mini; Slide has its hover edge, and its slide-in must not move the panes); else no band at all, as with the
+    /// gate off. One rule for the view and AgentWindowModel.paneAreaFrame. A drawn sidebar and the band never stand together.
     @MainActor static func shows(_ m: AgentWindowModel) -> Bool {
-        shown && (m.paneTooSmall || showsBesidesTier(m))
-    }
-    /// #1698: the band's reasons other than the too-small tier (the zoom's chip, the hidden sidebar's glyph).
-    @MainActor static func showsBesidesTier(_ m: AgentWindowModel) -> Bool {
-        (m.layout.zoomed != nil && m.layout.panes.count >= 2) || (m.sidebarMode != .slide && !m.sidebarShown)
+        shown && m.sidebarMode != .slide && !m.sidebarShown
     }
     static var height: CGFloat { sz(30) }
-    /// shortcut: fixed widths for slots that draw nothing before B2/B3/C; the phase that fills one sizes it to its widest.
+    /// Fixed widths for the slots that draw nothing.
     static var layoutWidth: CGFloat { sz(100) }
     static var allWidth: CGFloat { sz(140) }
     /// #900 B2 step 4: the show-sidebar glyph's square slot.
     static var sidebarWidth: CGFloat { sz(22) }
-    /// 3.4's chip at the 6-pane cap: the chip slot's widest variant.
-    static let chipWidest = "5 panes hidden, window too small"
 
     /// Widest first, so ViewThatFits takes the first that fits: the order in which the slots give way.
-    enum Tier: CaseIterable { case full, noChip, noLayout }
-
-    /// 7.4 / 3.4 (#900 B2 step 3): the chip slot's words for the pane area `area`. Zoomed (the view draws one pane over a
-    /// tiling of more): "Zoomed · i of n", i the zoomed pane's place in tree order. Else too small: "k panes hidden,
-    /// window too small". nil otherwise, and always with the split gate off (15.0: a decoded multi-pane layout shows its
-    /// focused pane with no chip). Both: the zoom's words (the zoomed pane is the focused one, drawn the same).
-    @MainActor static func chip(_ m: AgentWindowModel, in area: CGRect) -> String? {
-        let order = m.layout.order
-        guard shown, order.count > 1 else { return nil }
-        if let z = m.layout.zoomed, m.shownPanes == [z], let i = order.firstIndex(of: z) {
-            return "Zoomed · \(i + 1) of \(order.count)"
-        }
-        let hidden = order.count - m.paneFrames(in: area).count
-        return hidden > 0 ? "\(hidden) \(hidden == 1 ? "pane" : "panes") hidden, window too small" : nil
-    }
+    enum Tier: CaseIterable { case full, noLayout }
 
     var body: some View {
-        let chip = Self.chip(model, in: area ?? model.paneArea)
         ViewThatFits(in: .horizontal) {
-            line(.full, chip: chip)
-            line(.noChip, chip: chip)
-            line(.noLayout, chip: chip)
+            line(.full)
+            line(.noLayout)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: Self.height)
@@ -4542,37 +4501,27 @@ struct AgentWindowBand: View {
         .coordinateSpace(.named(agentBandSpace))
     }
 
-    /// The layout slot: its fixed empty room in the wide tiers. #1646 (operator 2026-11-19): the layout name and Edit layout
+    /// The layout slot: its fixed empty room in the wide tier. #1646 (operator 2026-11-19): the layout name and Edit layout
     /// / Done left the band (#1895: no edit mode at all), so a layout alone never shows the band.
     @ViewBuilder func layoutSlotView(_ t: Tier) -> some View {
-        if t == .full || t == .noChip {
+        if t == .full {
             Color.clear.frame(width: Self.layoutWidth).accessibilityHidden(true).modifier(AgentBandProbe(kind: "layout"))
         }
     }
 
-    func line(_ t: Tier, chip: String?) -> some View {
+    func line(_ t: Tier) -> some View {
         HStack(spacing: sz(8)) {
-            // Slots that give way are left out of the stack, never zero-width (a zero-width child still takes a spacing).
+            // A slot that gives way is left out of the stack, never zero-width (a zero-width child still takes a spacing).
             layoutSlotView(t)
-            if t == .full {
-                Text(Self.chipWidest).font(Neon.font(11)).lineLimit(1).fixedSize().hidden().accessibilityHidden(true)
-                    // #900 B2 step 3: the words over the widest variant's room: the slot never changes a frame.
-                    .overlay(alignment: .leading) {
-                        if let chip { Text(chip).font(Neon.font(11)).foregroundStyle(Neon.textSecondary).lineLimit(1) }
-                    }
-                    .modifier(AgentBandProbe(kind: "chip"))
-            }
             Spacer(minLength: 0)
-            // #900 B2 step 4 (7.2): shows the sidebar again. The slot is laid out in every tier and state; while the
-            // sidebar is shown the button is invisible, disabled and not read (hidden, never removed: no frame moves).
+            // #900 B2 step 4 (7.2): shows the sidebar again; in every tier.
             Button { model.toggleSidebar() } label: {   // the action runs on the main actor (a SwiftUI button's)
                 Image(systemName: "sidebar.left").font(Neon.font(12)).foregroundStyle(Neon.textSecondary)
                     .frame(width: Self.sidebarWidth, height: Self.sidebarWidth).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .frame(width: Self.sidebarWidth, height: Self.sidebarWidth)
-            .accessibilityLabel("Show sidebar").help(model.sidebarShown ? "" : "Show sidebar (⌃⌘S)")   // no tooltip over the empty slot
-            .opacity(model.sidebarShown ? 0 : 1).disabled(model.sidebarShown).accessibilityHidden(model.sidebarShown)
+            .accessibilityLabel("Show sidebar").help("Show sidebar (⌃⌘S)")
             .modifier(AgentBandProbe(kind: "sidebar"))
             Color.clear.frame(width: Self.allWidth).accessibilityHidden(true).modifier(AgentBandProbe(kind: "all"))
         }
@@ -4603,6 +4552,7 @@ let agentPaneAreaSpace = "agentPaneArea"
 private struct AgentPaneIDKey: EnvironmentKey { static let defaultValue: UUID? = nil }
 private struct AgentPaneModelKey: EnvironmentKey { static let defaultValue: AgentWindowModel? = nil }
 private struct AgentPaneKeptKey: EnvironmentKey { static let defaultValue = false }
+private struct AgentPaneWordsKey: EnvironmentKey { static let defaultValue: String? = nil }
 
 extension EnvironmentValues {
     /// The pane a view is drawn in (AgentPaneProbe).
@@ -4619,6 +4569,41 @@ extension EnvironmentValues {
     var agentPaneKept: Bool {
         get { self[AgentPaneKeptKey.self] }
         set { self[AgentPaneKeptKey.self] = newValue }
+    }
+    /// #3351: the words the header of the pane on screen shows (AgentPaneWords.of); nil: none. A change redraws only the
+    /// views that read it.
+    var agentPaneWords: String? {
+        get { self[AgentPaneWordsKey.self] }
+        set { self[AgentPaneWordsKey.self] = newValue }
+    }
+}
+
+/// #3351 (7.4, 3.4; the operator: "in the empty space on the title bar, not above it"): "Zoomed · i of n" or "k panes
+/// hidden, window too small", in the header of the pane on screen, before its buttons. The first part to give way, and whole:
+/// its caller offers it what the other parts leave. The title's tooltip and label carry the words too, also when there is no
+/// room, so this text is not read (`read`: a header without a title). No hits: a click on it is one on the empty header.
+struct AgentPaneWords: View {
+    let words: String
+    var read = false
+
+    var body: some View {
+        Text(words).font(Neon.font(11)).foregroundStyle(Neon.textSecondary).lineLimit(1).fixedSize()
+            .allowsHitTesting(false).accessibilityHidden(!read).modifier(AgentPaneProbe(kind: "words"))
+    }
+
+    /// The words for the panes AgentPaneArea draws (its own frames, so nothing is tiled again). Zoomed: i is the zoomed
+    /// pane's place in tree order; zoomed and too small: the zoom's words (it is the focused pane, drawn the same). nil: every
+    /// pane is drawn, and always with the split gate off (15.0).
+    @MainActor static func of(_ layout: PaneLayout, drawn: [UUID: CGRect]) -> String? {
+        let order = layout.order, hidden = order.count - drawn.count
+        guard AgentPaneLayout.splitsEnabled, hidden > 0 else { return nil }
+        if let z = layout.zoomed, drawn[z] != nil, let i = order.firstIndex(of: z) { return "Zoomed · \(i + 1) of \(order.count)" }
+        return "\(hidden) \(hidden == 1 ? "pane" : "panes") hidden, window too small"
+    }
+
+    /// The parts that are there and not empty: a title's tooltip (lines) and label with the words.
+    static func joined(_ parts: [String?], _ by: String) -> String {
+        parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: by)
     }
 }
 
@@ -4669,6 +4654,7 @@ struct AgentPaneArea: View {
             let compact = Self.compact(model, CGSize(width: proxy.size.width + room.width, height: proxy.size.height + room.height))
             let ids = model.layout.order.filter { frames[$0] != nil }
             let kept = keptSizes.hidden(model, drawn: frames, in: area)
+            let words = AgentPaneWords.of(model.layout, drawn: frames)   // #3351
             ZStack(alignment: .topLeading) {
                 ForEach(model.layout.order.filter { frames[$0] != nil || kept[$0] != nil }, id: \.self) { id in
                     // #2124: a kept pane sits at the area's origin at the size it last had (no layout below the minimum)
@@ -4699,6 +4685,7 @@ struct AgentPaneArea: View {
                         .allowsHitTesting(!hidden)
                         .accessibilityHidden(hidden)
                         .environment(\.agentPaneKept, hidden)
+                        .environment(\.agentPaneWords, words)
                         .environment(\.agentPaneID, id)
                         .environment(\.agentPaneModel, model)   // #1492 (QA m1): the terminal's own row drop
                         .position(x: f.midX, y: f.midY)
@@ -5902,6 +5889,7 @@ struct AgentCompactHeader: View {
     var switcher: AgentPaneSwitch?
     /// #3282: a session of another Mac: its badge after the title.
     var far: AgentFarHeader?
+    @Environment(\.agentPaneWords) private var words   // #3351
 
     static var height: CGFloat { sz(26) }
 
@@ -5949,7 +5937,20 @@ struct AgentCompactHeader: View {
                 titleView
                 if let chip { chip }
             }
-            Spacer(minLength: 0)
+            if let words {   // #3351: in the room the title and the chip leave, or not at all
+                AgentWidthFloor(floor: 0) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            AgentPaneWords(words: words, read: title.isEmpty)
+                        }
+                        Color.clear.frame(height: 0)
+                    }
+                }
+                .layoutPriority(-1)
+            } else {
+                Spacer(minLength: 0)
+            }
             if let web { web }
             if let xray { xray }   // #1476: narrower than the icon pair it replaces (sz(22) against about 60 points times the scale)
             if let menu { menu.background(XrayCardAnchor()) }   // #1319: the list's popover hangs from it
@@ -6002,6 +6003,7 @@ struct AgentPaneSwitcherButton<T: View>: View {
     let help: String?
     let switcher: AgentPaneSwitch
     @State private var list: AgentPaneSwitcherList?
+    @Environment(\.agentPaneWords) private var words   // #3351
 
     var body: some View {
         Button { list = AgentPaneSwitcherList.of(switcher, dismiss: { list = nil }) } label: {
@@ -6015,8 +6017,8 @@ struct AgentPaneSwitcherButton<T: View>: View {
         }
         .buttonStyle(.plain)
         // The hint rides in the tooltip (AXHelp): a separate accessibilityHint and a .help would both claim AXHelp.
-        .help((help ?? project).map { "\($0)\n\(AgentPaneSwitch.hint)" } ?? AgentPaneSwitch.hint)
-        .accessibilityLabel(title)
+        .help(AgentPaneWords.joined([help ?? project, words, AgentPaneSwitch.hint], "\n"))
+        .accessibilityLabel(AgentPaneWords.joined([title, words], ", "))
         .accessibilityValue(project ?? "")
         .popover(isPresented: Binding(get: { list != nil }, set: { if !$0 { list = nil } }), arrowEdge: .bottom) {
             if let list { AgentPaneSwitcherView(list: list) }
@@ -6217,9 +6219,11 @@ struct AgentProjectTitle<T: View>: View {
     let project: String?
     /// The tooltip when it says more than the folder (the compact header's whole title); nil: the folder.
     var help: String?
+    @Environment(\.agentPaneWords) private var words   // #3351
     var body: some View {
-        if let project {
-            text.help(help ?? project).accessibilityLabel(label).accessibilityValue(project)
+        if project != nil || words != nil {
+            text.help(AgentPaneWords.joined([help ?? project, words], "\n"))
+                .accessibilityLabel(AgentPaneWords.joined([label, words], ", ")).accessibilityValue(project ?? "")
         } else {
             text.accessibilityLabel(label)
         }
@@ -6275,6 +6279,7 @@ struct AgentSessionHeader: View {
     var switcher: AgentPaneSwitch?
     /// #3282: a session of another Mac: its badge after the title, its task list's button in the todo chip's place.
     var far: AgentFarHeader?
+    @Environment(\.agentPaneWords) private var words   // #3351
 
     /// #1191: the session's folder, no longer drawn in the header: the title's tooltip and accessibility value carry it
     /// (two sessions of one name stay apart for VoiceOver). Nil when there is no text at all.
@@ -6341,35 +6346,49 @@ struct AgentSessionHeader: View {
     /// The row's detail (whole or not at all): Transcript mode's second line, the title line's tail in Terminal mode
     /// (#1103). #1191: no folder glyph and no path (the title's tooltip and accessibility value carry it).
     /// #3282: `whole`: the line must hold it, so the form with the other Mac's name is taken only where the counts fit too.
-    func folder(whole: Bool) -> some View {
+    /// #3351: `words` stand after them, at the slot's end, and give way before them.
+    func folder(whole: Bool, words: String?) -> some View {
         HStack(spacing: sz(6)) {
             // #1115: the row's count groups from its fields (no split of the detail text), then the age in words.
-            let ago = AgentIsland.ago(row.age)
-            if !row.counts.isEmpty || ago != nil {
+            let ago = AgentIsland.ago(row.age), facts = !row.counts.isEmpty || ago != nil
+            if facts || words != nil {
                 // Whole or not at all: a squeezed low-priority Text overshot the line by a
                 // fraction of a point next to the #821 todo chip.
                 AgentWidthFloor(floor: whole ? .infinity : 0) {   // #1103 F1: an extra, never part of what the line must hold
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: sz(6)) {
-                            Text("\u{00B7}").accessibilityHidden(true)   // after the chip
-                            // #1239: under the Rename field.
-                            // #2138: the open questions group opens Questions (#2145: the bottom pane's) while X-ray can read this pane's session.
-                            // #2228: the agents and shells groups open their tabs the same way.
-                            AgentCountGroups(counts: row.counts, size: 11, help: row.countHelp, show: Self.countClick(row, pane: xrayPane),
-                                             questions: Self.questionsClick(row, pane: xrayPane))
-                                .modifier(AgentHeaderRenameHidden(renaming: renaming))
-                            if let ago {
-                                if !row.counts.isEmpty { Text("·").accessibilityHidden(true) }   // a count never runs into "4m ago"
-                                Text(ago).modifier(AgentHeaderRenameHidden(renaming: renaming))
+                        if let words {
+                            HStack(spacing: 0) {
+                                if facts { factsLine(ago) }
+                                Spacer(minLength: facts ? sz(12) : 0)
+                                AgentPaneWords(words: words)
                             }
                         }
-                        .font(Neon.font(11)).foregroundStyle(Neon.textSecondary).lineLimit(1)
+                        if facts { factsLine(ago) }
                         Color.clear.frame(width: 0, height: 0)
                     }
                 }
                 .layoutPriority(-1)
             }
         }
+    }
+
+    /// The counts, then the age.
+    func factsLine(_ ago: String?) -> some View {
+        HStack(spacing: sz(6)) {
+            Text("\u{00B7}").accessibilityHidden(true)   // after the chip
+            // #1239: under the Rename field.
+            // #2138: the open questions group opens Questions (#2145: the bottom pane's) while X-ray can read this pane's session.
+            // #2228: the agents and shells groups open their tabs the same way.
+            AgentCountGroups(counts: row.counts, size: 11, help: row.countHelp, show: Self.countClick(row, pane: xrayPane),
+                             questions: Self.questionsClick(row, pane: xrayPane))
+                .modifier(AgentHeaderRenameHidden(renaming: renaming))
+            if let ago {
+                if !row.counts.isEmpty { Text("·").accessibilityHidden(true) }   // a count never runs into "4m ago"
+                Text(ago).modifier(AgentHeaderRenameHidden(renaming: renaming))
+            }
+        }
+        .font(Neon.font(11)).foregroundStyle(Neon.textSecondary).lineLimit(1)
+        .modifier(AgentPaneProbe(kind: "facts"))
     }
 
     /// The title, the state chip, in Terminal mode the counts and age, and the room after them: one slot. G4: while
@@ -6395,13 +6414,14 @@ struct AgentSessionHeader: View {
     @ViewBuilder var slotParts: some View {
         if far != nil {   // #3282: its Mac's name only beside the whole title and counts, else the symbol; then a local header's own steps
             ViewThatFits(in: .horizontal) {
+                if words != nil { slotLine(folder: true, macName: true, words: words) }   // #3351: they go before the Mac's name
                 slotLine(folder: true, macName: true)
                 slotLine(folder: true)
                 slotLine(folder: false)
             }
         } else {
             ViewThatFits(in: .horizontal) {   // #1471 b: one layout (Terminal's)
-                slotLine(folder: true)
+                slotLine(folder: true, words: words)
                 slotLine(folder: false)
             }
         }
@@ -6412,7 +6432,7 @@ struct AgentSessionHeader: View {
 
     /// The title, the chip and, with `folder`, the counts and age: the title keeps its floor there, so ViewThatFits
     /// takes this line exactly when the floor, the chip and the extras fit (the extras are dropped first).
-    func slotLine(folder withFolder: Bool, macName: Bool = false) -> some View {
+    func slotLine(folder withFolder: Bool, macName: Bool = false, words: String? = nil) -> some View {
         HStack(alignment: .center, spacing: sz(8)) {
             let title = titleView.modifier(AgentHeaderRenameHidden(renaming: renaming))
             if withFolder {
@@ -6422,7 +6442,7 @@ struct AgentSessionHeader: View {
             }
             if let far { far.badge(name: macName) }
             if chipShown { stateChip }
-            if withFolder { folder(whole: macName) }
+            if withFolder { folder(whole: macName, words: words) }
             Spacer(minLength: sz(8))
         }
     }

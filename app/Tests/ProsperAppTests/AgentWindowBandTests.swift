@@ -12,17 +12,24 @@ extension AgentWindowD1Tests {
     /// The window's minimum before #1925 (640 x 420 at 1.0, plus #1470's chip growth): the band rows' narrowest layout.
     @MainActor static func oldMin(_ s: CGFloat) -> CGSize { CGSize(width: 640 * s + AgentWindowModel.digitColumnExtra(at: s), height: 420 * s) }
 
-    /// Every band part's frame by kind ("band", "layout", "chip", "all"; "picker" never since #1471), from a fresh never-shown window at
-    /// `size`, on the pixel grid of `backing` (nil: the screen's). The probe closure runs on the main actor (SwiftUI layout).
+    /// Every band part's frame by kind ("band", "layout", "sidebar", "all"; no "chip" since #3351, no "picker" since #1471),
+    /// from a fresh never-shown window at `size`, on the pixel grid of `backing` (nil: the screen's). The probe closure runs
+    /// on the main actor (SwiftUI layout).
     @MainActor
     func bandSnapshot(_ m: AgentWindowModel, _ size: CGSize, backing: CGFloat? = nil) -> [String: CGRect] {
+        bandSnapshot(of: AgentWindowRootView(model: m, scrolls: false), size, backing: backing)
+    }
+
+    /// The same for any view with the band in it.
+    @MainActor
+    func bandSnapshot<V: View>(of view: V, _ size: CGSize, backing: CGFloat? = nil) -> [String: CGRect] {
         let box = BandProbeBox()
         AgentWindowBand.probe = { kind, r in box.seen[kind] = r }
         defer { AgentWindowBand.probe = nil }
         let win = BandFixedBackingWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: true)
         win.fixedBacking = backing
         win.isReleasedWhenClosed = false
-        let host = NSHostingView(rootView: AgentWindowRootView(model: m, scrolls: false))
+        let host = NSHostingView(rootView: view)
         host.frame = CGRect(origin: .zero, size: size)
         win.contentView = host
         settle(host)
@@ -32,18 +39,11 @@ extension AgentWindowD1Tests {
         return box.seen
     }
 
-    /// The chip slot's widest text as NSHostingView measures it: fittingSize rounds up to a whole point, so a slot is
-    /// compared within one point below it, never to the point.
-    @MainActor
-    var bandChipMeasured: CGFloat {
-        NSHostingView(rootView: Text(AgentWindowBand.chipWidest).font(Neon.font(11)).lineLimit(1).fixedSize()).fittingSize.width
-    }
-
     /// Fixed slots (operator, 2026-11-09; 9.1; R1.4): at 0.7, 0.85 and 1.0, at the minimum window and a wide one, the band
     /// is one row of 30·s over the pane area (the area is the column less it), and every slot's frame is the same for each
-    /// session state and with no session at all. Sizes from the scale alone: the layout and All slots at their set widths,
-    /// the chip slot at its widest text, the All slot at the trailing edge (#1471: no detail-level picker after it).
-    /// Wide: every slot is there. A click on the band is in no pane: the keys stay where they were.
+    /// session state and with no session at all. Sizes from the scale alone: the layout, button and All slots at their set
+    /// widths, the All slot at the trailing edge (#1471: no detail-level picker after it). #3351: no chip slot, and the band
+    /// is there for the hidden sidebar's button only. Every slot is there at both sizes. A click on the band is in no pane.
     @MainActor
     func testAgentWindowBandHoldsEverySlotAtEveryScaleWidthAndState() throws {
         let saved = ThemeRuntime.scale, gate = AgentPaneLayout.splitsEnabled
@@ -53,17 +53,16 @@ extension AgentWindowD1Tests {
         print("#1253 band: this machine's backing scale \(screen); the row lays out at 1x and 2x whatever it is")
         for scale: CGFloat in [0.7, 0.85, 1.0] {
             ThemeRuntime.scale = scale
-            let chipText = bandChipMeasured
             let st = store([session("api", .idle)])
             let m = windowModel(st)
             m.setVisible(true)
             defer { m.close() }
             m.select(.live(paneKey("api")))
-            bandTwoPanes(m)   // #1538: the band shows only with something to show; two panes (the chip slot) keep it
+            bandSidebarHidden(m)   // #3351: the band's one reason
             let empty = windowModel(store([]))
             empty.setVisible(true)
             defer { empty.close() }
-            bandTwoPanes(empty)
+            bandSidebarHidden(empty)
             let sizes = [("min", Self.oldMin(scale)), ("wide", CGSize(width: 1600, height: 900))]
             // #1253: on the 1x pixel grid of CI's runner and the 2x of a Retina Mac, whatever this machine's screen.
             for (label, size, px) in sizes.flatMap({ s in [CGFloat(1), 2].map { (s.0, s.1, $0) } }) {
@@ -74,22 +73,18 @@ extension AgentWindowD1Tests {
                 let band = try XCTUnwrap(base["band"], tag)
                 let f = { (k: String) in base[k].map { "\($0.minX)...\($0.maxX) w \($0.width)" } ?? "none" }
                 print("#1253 band \(tag): band.width \(band.width) all \(f("all")) layout \(f("layout"))"
-                      + " chip \(f("chip")) chipText \(chipText) want all.maxX \(band.width - sz(16))")
+                      + " sidebar \(f("sidebar")) want all.maxX \(band.width - sz(16))")
                 XCTAssertEqual(band.height, AgentWindowBand.height, accuracy: 1 / px, "one row of 30·s (\(tag))")
-                XCTAssertEqual(band.width, size.width - AgentWindowModel.fullSidebarWidth - 1, accuracy: 1 / px, "over the whole pane column (\(tag))")
+                XCTAssertEqual(band.width, size.width, accuracy: 1 / px, "over the whole pane column (\(tag))")
                 XCTAssertEqual(m.paneArea.height, size.height - AgentWindowBand.height, accuracy: 1 / px, "the area under it (\(tag))")
                 let all = try XCTUnwrap(base["all"], tag)
                 XCTAssertEqual(all.width, AgentWindowBand.allWidth, accuracy: 1 / px, "the All slot keeps its room (\(tag))")
                 // #1253: one device pixel, the edge snaps to the grid. #1471: the All slot is last now (no picker).
                 XCTAssertEqual(all.maxX, band.width - sz(16), accuracy: 1 / px, "the All slot at the trailing edge (\(tag))")
                 XCTAssertTrue(base["picker"] == nil, "#1471: no detail-level picker slot (\(tag))")
-                if let l = base["layout"] { XCTAssertEqual(l.width, AgentWindowBand.layoutWidth, accuracy: 1 / px, "layout slot (\(tag))") }
-                if let c = base["chip"] {
-                    XCTAssertTrue(c.width <= chipText + 0.01 && c.width > chipText - 1, "the chip slot at its widest text (\(tag)): \(c.width) vs \(chipText)")
-                }
-                if label == "wide" {
-                    XCTAssertTrue(["layout", "chip", "all"].allSatisfy { base[$0] != nil }, "wide: every slot (\(tag)): \(base.keys)")
-                }
+                XCTAssertEqual(try XCTUnwrap(base["layout"], tag).width, AgentWindowBand.layoutWidth, accuracy: 1 / px, "layout slot (\(tag))")
+                XCTAssertEqual(try XCTUnwrap(base["sidebar"], tag).width, AgentWindowBand.sidebarWidth, accuracy: 1 / px, "button slot (\(tag))")
+                XCTAssertEqual(Set(base.keys), ["band", "layout", "sidebar", "all"], "#3351: every slot and no chip (\(tag))")
                 func same(_ s: [String: CGRect], _ why: String) {
                     XCTAssertEqual(Set(s.keys), Set(base.keys), "the same slots (\(why), \(tag))")
                     for k in base.keys { assertSame(s[k], base[k], "\(k) (\(why), \(tag))") }
@@ -102,7 +97,7 @@ extension AgentWindowD1Tests {
                 same(bandSnapshot(empty, size, backing: px), "no session")
             }
             // 7.2: the band is in no pane: a click there leaves the keys; a click under it is the pane's.
-            let size = CGSize(width: 1600, height: 900), x = AgentWindowModel.fullSidebarWidth + 1 + 50
+            let size = CGSize(width: 1600, height: 900), x: CGFloat = 50
             m.keyFocus = .sidebar
             XCTAssertFalse(m.mouseDown(at: CGPoint(x: x, y: AgentWindowBand.height / 2), in: size))
             XCTAssertEqual(m.keyFocus, .sidebar, "a band click changes no key focus (\(scale))")
@@ -111,12 +106,11 @@ extension AgentWindowD1Tests {
         }
     }
 
-    /// 9.1's narrow-window tiers, swept from a wide window down to the minimum at 0.7, 0.85 and 1.0: the chip slot gives
-    /// way first, then the layout slot; the All slot never goes (#1471: the picker and its narrower tiers are gone), and
-    /// nothing that went comes back at a narrower width. The sweep must cross the step where the layout slot
-    /// stands without the chip (so the order is seen, not assumed).
+    /// 9.1's narrow tiers, the band alone swept from wide to narrow at 0.7, 0.85 and 1.0: the layout slot gives way, once;
+    /// the button and the All slot never go (#1471: the picker and its narrower tiers are gone; #3351: the chip slot too).
+    /// Narrower than any window: the hidden sidebar's band has the whole window.
     @MainActor
-    func testAgentWindowBandGivesWayChipFirstThenLayoutNeverTheAllSlot() throws {
+    func testAgentWindowBandGivesWayTheLayoutSlotNeverTheButtonOrTheAllSlot() throws {
         let saved = ThemeRuntime.scale, gate = AgentPaneLayout.splitsEnabled
         defer { ThemeRuntime.scale = saved; AgentPaneLayout.splitsEnabled = gate }
         AgentPaneLayout.splitsEnabled = true
@@ -126,26 +120,17 @@ extension AgentWindowD1Tests {
             m.setVisible(true)
             defer { m.close() }
             m.select(.live(paneKey("api")))
-            bandTwoPanes(m)   // #1538: the band shows only with something to show; two panes (the chip slot) keep it
-            let least = Self.oldMin(scale)
-            var hadChip = true, hadLayout = true, layoutAlone = 0
-            var steps: [String] = []
-            for w in stride(from: CGFloat(1600), through: least.width, by: -24) {
-                let s = bandSnapshot(m, CGSize(width: w, height: least.height))
+            var steps: [Bool] = []
+            for w in stride(from: 480 * scale, through: 220 * scale, by: -10 * scale) {
+                let s = bandSnapshot(of: AgentWindowBand(model: m), CGSize(width: w, height: AgentWindowBand.height))
                 let tag = "\(w) at \(scale)"
                 XCTAssertEqual(ThemeRuntime.scale, scale, "#1512: the snapshot kept the scale (\(tag))")
-                let chip = s["chip"] != nil, layout = s["layout"] != nil
-                XCTAssertNotNil(s["all"], "the All slot never goes (\(tag))")
-                XCTAssertTrue(!chip || layout, "the chip slot gives way before the layout slot (\(tag)): \(s.keys)")
-                XCTAssertTrue(hadChip || !chip, "the chip slot does not come back narrower (\(tag))")
-                XCTAssertTrue(hadLayout || !layout, "the layout slot does not come back narrower (\(tag))")
-                if layout && !chip { layoutAlone += 1 }
-                let step = "\(chip ? "chip+" : "")\(layout ? "layout+" : "")all"
-                if steps.last?.hasSuffix(step) != true { steps.append("\(Int(w)): \(step)") }
-                hadChip = chip; hadLayout = layout
+                let band = CGRect(x: 0, y: 0, width: w, height: AgentWindowBand.height).insetBy(dx: -1, dy: -1)
+                for k in ["sidebar", "all"] { XCTAssertTrue(band.contains(try XCTUnwrap(s[k], "\(k) never goes (\(tag))")), "\(k) in the band (\(tag))") }
+                let layout = s["layout"] != nil
+                if steps.last != layout { steps.append(layout) }
             }
-            XCTAssertGreaterThan(layoutAlone, 0, "the sweep crossed the layout-without-chip step at \(scale)")
-            print("#1224 band tiers at \(scale) (window width: slots): \(steps.joined(separator: " | "))")
+            XCTAssertEqual(steps, [true, false], "the layout slot goes once and never comes back at \(scale)")
         }
     }
 
@@ -182,8 +167,8 @@ extension AgentWindowD1Tests {
     }
 
     /// 13 and 9.1 on the real accessibility tree of the root view in a never-shown window, the split gate on: nothing in
-    /// the band's row is read (the empty layout, chip and All slots add no element; the shown sidebar hides its button) and,
-    /// #1471, no detail-level button is read anywhere in the window.
+    /// the band's row is read but its button (the empty layout and All slots add no element; #3351: the band is there for
+    /// the hidden sidebar only) and, #1471, no detail-level button is read anywhere in the window.
     @MainActor
     func testAgentWindowBandReadsNothingAndNoPickerIsLeft() throws {
         let restoreAX = bandAXOn()
@@ -195,20 +180,17 @@ extension AgentWindowD1Tests {
         m.setVisible(true)
         defer { m.close() }
         m.select(.live(paneKey("api")))
-        bandTwoPanes(m)   // #1538: the band shows only with something to show
+        bandSidebarHidden(m)
         let size = CGSize(width: 1600, height: 900)
-        let (tree, screen) = bandTree(AgentWindowRootView(model: m, scrolls: false), size, until: ["Session actions"])
+        let (tree, screen) = bandTree(AgentWindowRootView(model: m, scrolls: false), size, until: ["Session actions", "Show sidebar"])
         XCTAssertTrue(tree.contains { $0.names.contains("Session actions") }, "the header was read")
         for n in ["Focused view", "Default view", "Verbose view"] {
             XCTAssertEqual(bandCount(tree, n), 0, "#1471: \"\(n)\" is never read")
         }
-        // The band's row in screen coordinates (bottom-left origin): the window's top 30·s, right of the sidebar.
-        let row = CGRect(x: screen.minX + AgentWindowModel.fullSidebarWidth + 1, y: screen.maxY - AgentWindowBand.height,
-                         width: size.width - AgentWindowModel.fullSidebarWidth - 1, height: AgentWindowBand.height)
+        // The band's row in screen coordinates (bottom-left origin): the window's top 30·s.
+        let row = CGRect(x: screen.minX, y: screen.maxY - AgentWindowBand.height, width: size.width, height: AgentWindowBand.height)
         let inBand = tree.filter { !$0.names.isEmpty && $0.frame.width > 0 && row.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }
-        // #1697: bandTwoPanes zooms, so the chip's own words are read there (testZoomViewChipIsReadByAccessibilityInTheBand)
-        let other = inBand.filter { !$0.names.allSatisfy { $0.hasPrefix("Zoomed · ") } }
-        XCTAssertTrue(other.isEmpty, "nothing but the chip is read in the band: \(other.map(\.names))")
+        XCTAssertEqual(Set(inBand.flatMap(\.names)), ["Show sidebar"], "nothing but the button is read in the band")
     }
 
     /// #1470 a2: the full sidebar's width at the current scale: TIP's sz(290), plus how much wider the full row's chip
@@ -274,24 +256,24 @@ extension AgentWindowD1Tests {
         m.setVisible(true)
         defer { m.close() }
         m.select(.live(paneKey("api")))
-        bandTwoPanes(m)   // #1538: the band shows only with something to show
+        bandSidebarHidden(m)
         let size = CGSize(width: 1600, height: 900)
         let seen = bandSnapshot(m, size)
         let band = try XCTUnwrap(seen["band"], "the band is laid out")
-        let lead = measuredSidebarWidth() + 1
-        XCTAssertEqual(band.width, 1600 - lead, accuracy: pixel)
+        XCTAssertEqual(band.width, 1600, accuracy: pixel)
         XCTAssertEqual(band.height, 30, accuracy: pixel)
         XCTAssertTrue(seen["picker"] == nil, "#1471: no picker slot in the band")
-        XCTAssertEqual(m.paneAreaFrame(in: size), CGRect(x: lead, y: 30, width: 1600 - lead, height: 870), "the pane area under the band")
+        XCTAssertEqual(m.paneAreaFrame(in: size), CGRect(x: 0, y: 30, width: 1600, height: 870), "the pane area under the band")
         XCTAssertEqual(m.paneArea.height, 870, accuracy: 0.5, "the view's pane area: the column less the band")
     }
 
-    /// #1538: a second, empty pane beside the first (its target kept), so the band has something to show (the chip slot).
-    /// #1697: two panes alone show no band; zoomed (the focused pane), the chip's words keep it.
+    /// #3351: the band's one reason: the sidebar hidden, on this model only (the preference is put back at once).
     @MainActor
-    func bandTwoPanes(_ m: AgentWindowModel) {
-        m.adopt(paneLayout([m.layout.panes.first?.target, nil]).toggleZoom())
-        XCTAssertTrue(m.layout.zoomed != nil && AgentWindowBand.shows(m), "#1697: zoomed, the band shows")
+    func bandSidebarHidden(_ m: AgentWindowModel) {
+        let d = Preferences.defaults, saved = d.object(forKey: Self.sidebarKey)
+        defer { if let saved { d.set(saved, forKey: Self.sidebarKey) } else { d.removeObject(forKey: Self.sidebarKey) } }
+        if m.sidebarShown { m.toggleSidebar() }
+        XCTAssertTrue(!m.sidebarShown && AgentWindowBand.shows(m), "the sidebar hidden, the band shows")
     }
 
     /// An AX client's walk: the names it is shown (AXDescription, AXTitle, AXValue; none for an ignored node) and the frame.

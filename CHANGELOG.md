@@ -74,6 +74,8 @@ tag from the now-released section and put it on the new top draft.
 - Its group can be a new one on that Mac, when Prosper there is 2.216.0 or later. (#3293)
 - Pages an agent session opens in the browser pane no longer show a card each. A new switch in Settings > General >
   Agent control, "Show a card for each change", turns off the cards for everything else agents change. (#3353)
+- Zooming a pane no longer pushes the window down: "Zoomed · 1 of 2" (and "2 panes hidden, window too small") now
+  stand in the free space of the pane's title bar. (#3351)
 
 ## v2.215.0
 

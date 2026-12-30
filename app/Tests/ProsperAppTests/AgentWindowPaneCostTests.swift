@@ -144,12 +144,12 @@ extension AgentWindowD1Tests {
         }
     }
 
-    /// #1698 (QA R1697 n35): the band the too-small tier raises takes 30 pt from the pane area; the tier is measured
-    /// without it, so a pane column that fits two rows without the band tiles every pane after growing from too small
-    /// (the window, hosted offscreen and never shown, settles with no band), and stepping the column down and back up
-    /// flips the tier at the same height both ways, each step settled after one re-measure (no loop).
+    /// #1698 (QA R1697 n35), #3351: too small raises no band, so it takes no height from the area it is measured in: stepping
+    /// the pane column down and back up a point at a time flips the tier at the same height both ways, the area the view
+    /// feeds (the column less a band that shows) is the whole column at every step, and the same height again changes
+    /// nothing. Drawn (hosted offscreen, never shown): grown just past the line every pane is tiled.
     @MainActor
-    func testPaneCostTooSmallTierIgnoresItsOwnBandNoHysteresis() {
+    func testPaneCostTooSmallFlipsAtOneHeightBothWaysWithNoBand() {
         let saved = ThemeRuntime.scale
         let restoreModes = transcriptMode(["api", "web"])
         defer { ThemeRuntime.scale = saved; restoreModes() }
@@ -167,26 +167,27 @@ extension AgentWindowD1Tests {
             @MainActor func feed(_ column: CGFloat) {
                 m.paneArea = CGRect(x: 0, y: 0, width: width, height: column - (AgentWindowBand.shows(m) ? band : 0))
             }
-            // Row 2: down then up across the line; the tier is the band-less fit at every height, both ways.
-            let down = Array(stride(from: minH + 40, through: minH - 40, by: -5)), up = Array(down.reversed())
+            // Row 2: down then up across the line; the tier is the fit at every height, both ways.
+            let down = Array(stride(from: minH + 40, through: minH - 40, by: -1)), up = Array(down.reversed())
             var flips: [CGFloat] = [], prev = false
             for h in down + up {
-                feed(h); feed(h)   // the measure, then the re-measure after the band came or went
-                let tier = m.paneTooSmall, changes = m.paneAreaChanges
                 feed(h)
-                XCTAssertEqual(m.paneAreaChanges, changes, "settled after one re-measure at \(h)")
+                let tier = m.paneTooSmall, changes = m.paneAreaChanges
+                XCTAssertEqual(m.paneArea.height, h, "the whole column at \(h)")
+                feed(h)
+                XCTAssertEqual(m.paneAreaChanges, changes, "settled at once at \(h)")
                 XCTAssertEqual(m.paneTooSmall, tier, "no loop at \(h)")
-                XCTAssertEqual(tier, !fits(h), "the tier is the band-less fit at \(h)")
-                XCTAssertEqual(AgentWindowBand.shows(m), tier, "the band follows the tier at \(h)")
+                XCTAssertEqual(tier, !fits(h), "the tier is the fit at \(h)")
+                XCTAssertFalse(AgentWindowBand.shows(m), "no band at \(h)")
                 if tier != prev { flips.append(h); prev = tier }
             }
             XCTAssertEqual(flips.count, 2, "one flip down, one flip up: \(flips)")
-            XCTAssertEqual(flips.first.map { $0 + 5 }, flips.last, "the same line both ways: \(flips)")
-            // Row 1, drawn: too small, then the window grows to a column inside the band's strip.
-            feed(minH - 40); feed(minH - 40)
-            XCTAssertTrue(m.paneTooSmall && AgentWindowBand.shows(m), "too small, the band is up")
+            XCTAssertEqual(flips.first.map { $0 + 1 }, flips.last, "the same line both ways: \(flips)")
+            // Row 1, drawn: too small, then the window grows to just past the line.
+            feed(minH - 40)
+            XCTAssertTrue(m.paneTooSmall && !AgentWindowBand.shows(m), "too small, no band")
             let column = minH + band / 2
-            XCTAssertTrue(fits(column) && !fits(column - band), "the column is inside the strip")
+            XCTAssertTrue(fits(column) && !fits(column - band), "just past the line")
             let size = CGSize(width: AgentWindowModel.fullSidebarWidth + 1 + width, height: column)
             let win = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: true)
             win.isReleasedWhenClosed = false
@@ -197,16 +198,16 @@ extension AgentWindowD1Tests {
             XCTAssertFalse(win.isVisible, "never on screen")
             win.contentView = nil
             win.close()
-            XCTAssertFalse(m.paneTooSmall, "grown into the strip: not too small")
+            XCTAssertFalse(m.paneTooSmall, "grown past the line: not too small")
             XCTAssertFalse(AgentWindowBand.shows(m), "no band")
             XCTAssertEqual(m.paneArea.height, column, "the panes have the whole column")
             XCTAssertEqual(m.paneFrames(in: m.paneArea).count, 2, "every pane tiled")
         }
     }
 
-    /// #1699 (QA R1698 n38): the tier's lift of its own band applies only when the band is up for no other reason. Full
-    /// mode with the sidebar hidden (the glyph's band is up whatever the tier says): a pane column inside the 30 pt
-    /// strip, which fits only without the band, is really 30 pt short, so the tier stays on and the band stays.
+    /// #1699 (QA R1698 n38), #3351: the tier is measured in the area as it is, nothing added. Full mode with the sidebar
+    /// hidden (the glyph's band is up whatever the tier says): a pane column inside the 30 pt strip, which fits only
+    /// without the band, is really 30 pt short, so the tier stays on and the band stays.
     @MainActor
     func testPaneCostTooSmallTierIsNotLiftedWhenTheGlyphBandIsUp() throws {
         let restoreModes = transcriptMode(["api", "web"])
@@ -218,15 +219,15 @@ extension AgentWindowD1Tests {
             defer { m.close() }
             m.adopt(paneLayout([paneTarget("api"), paneTarget("web")]))
             XCTAssertTrue(m.sidebarMode == .full && !m.sidebarShown, "Full mode, sidebar hidden")
-            XCTAssertTrue(AgentWindowBand.showsBesidesTier(m) && AgentWindowBand.shows(m), "the glyph's band is up")
+            XCTAssertTrue(AgentWindowBand.shows(m), "the glyph's band is up")
             let width: CGFloat = 1000, band = AgentWindowBand.height
             @MainActor func fits(_ h: CGFloat) -> Bool {
                 if case .tiled = m.layout.frames(in: CGRect(x: 0, y: 0, width: width, height: h), minimum: m.paneMinimum, splitsEnabled: true) { true } else { false }
             }
             let column = m.paneMinimum.height + band / 2
             XCTAssertTrue(fits(column) && !fits(column - band), "the column is inside the strip")
-            // The view feeds the column less the band. The tier is read before the lift, so the second feed (a new size,
-            // still inside the strip: paneArea syncs only on a change) is the one that would lift it to fit.
+            // The view feeds the column less the band; a second feed (a new size, still inside the strip: paneArea syncs only
+            // on a change) with the tier on reads the same.
             let changes = m.paneAreaChanges
             for (i, h) in [column - band, column - band + 1].enumerated() {
                 m.paneArea = CGRect(x: 0, y: 0, width: width, height: h)

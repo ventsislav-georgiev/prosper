@@ -33,7 +33,7 @@
   {
    "name": "band-always-shown",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "shown && (m.paneTooSmall || showsBesidesTier(m))",
+   "old": "shown && m.sidebarMode != .slide && !m.sidebarShown",
    "new": "shown",
    "expect": "killed"
   }

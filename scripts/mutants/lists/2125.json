@@ -37,18 +37,10 @@
   {
    "name": "column-eq-ignores-mode",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "{ l.mode == r.mode && l.band == r.band && l.model === r.model }",
-   "new": "{ l.band == r.band && l.model === r.model }",
+   "old": "@State private var height: CGFloat = 0\n\n        nonisolated static func == (l: Self, r: Self) -> Bool { l.mode == r.mode && l.model === r.model }",
+   "new": "@State private var height: CGFloat = 0\n\n        nonisolated static func == (l: Self, r: Self) -> Bool { l.model === r.model }",
    "expect": "killed",
    "note": "testEveryCutViewInputBreaksEquality (column mode) and testEveryDrawnValueStillRedrawsItsCutView (Mini does not redraw the column)"
-  },
-  {
-   "name": "column-eq-ignores-band",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "{ l.mode == r.mode && l.band == r.band && l.model === r.model }",
-   "new": "{ l.mode == r.mode && l.model === r.model }",
-   "expect": "killed",
-   "note": "testEveryCutViewInputBreaksEquality (column band)"
   },
   {
    "name": "title-eq-ignores-inputs",
@@ -69,8 +61,8 @@
   {
    "name": "mode-eq-ignores-mode",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "{ l.mode == r.mode && l.model === r.model }",
-   "new": "{ l.model === r.model }",
+   "old": "@State private var hover = false\n\n        nonisolated static func == (l: Self, r: Self) -> Bool { l.mode == r.mode && l.model === r.model }",
+   "new": "@State private var hover = false\n\n        nonisolated static func == (l: Self, r: Self) -> Bool { l.model === r.model }",
    "expect": "killed",
    "note": "testEveryCutViewInputBreaksEquality (the mode) and testEveryDrawnValueStillRedrawsItsCutView (Mini does not redraw the switch)"
   },

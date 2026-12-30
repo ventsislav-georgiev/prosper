@@ -152,16 +152,9 @@ extension AgentWindowD1Tests {
     final class SidebarProbeBox { var seen: [String: [CGRect]] = [:] }
 
     /// Fixed slots: at 0.7, 0.85 and 1.0 one hosted root view (never shown) is laid out with the sidebar shown, hidden by
-    /// the model and shown again, at the minimum window and a wide one. Per toggle (one pass): the pane area the view
-    /// writes changes exactly once; every band frame reported in that pass has the band's final width (no other width
-    /// between); the fixed slots (the glyph, All, the layout control) keep their sizes in every frame reported; at the
-    /// wide size every slot keeps its width and height. NOT pinned: the picker's tier width at the minimum window. There,
-    /// hiding the sidebar widens the band and step 3's tier rule may pick a wider tier: that is the tier rule at a new
-    /// width, exactly as on a window resize, not a flicker of this step (decided by the supervisor). A probe reports a
-    /// slot only when its frame changes, so the last frame per slot is kept across passes and the per-pass rule applies
-    /// only to the slots reported in that pass. A tier the band leaves keeps its views (ViewThatFits): at the minimum,
-    /// showing the sidebar again brings the narrow tier's slots back at their old frames, unreported; so "shown again" is
-    /// also read from a fresh view of the same state, which reports every slot.
+    /// the model and shown again, at the minimum window and a wide one, twice. #3351: shown, no band at all, two panes
+    /// zoomed as well. Hidden: the band is laid out in one pass with every slot at its fixed size (no other size between),
+    /// the pane area the view writes changes exactly once, and the second time gives the frames of the first.
     @MainActor
     func testSidebarHiddenBandSlotsKeepTheirSizesAtEveryScale() throws {
         let pixel = AXTreeSupport.devicePixel   // CI backs at 1x (a pixel is 1 pt there, 0.5 pt at 2x): never a literal 0.5
@@ -175,7 +168,7 @@ extension AgentWindowD1Tests {
                     m.setVisible(true)
                     defer { m.close() }
                     m.select(.live(paneKey("api")))
-                    bandTwoPanes(m)   // #1538: the band shows whether the sidebar is hidden or not
+                    if label == "wide" { m.adopt(paneLayout([m.layout.panes.first?.target, nil]).toggleZoom()) }
                     let box = SidebarProbeBox()
                     AgentWindowBand.probe = { kind, r in box.seen[kind, default: []].append(r) }   // main actor (layout)
                     let win = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless],
@@ -194,76 +187,39 @@ extension AgentWindowD1Tests {
                         for (k, rs) in seen { if let r = rs.last { latest[k] = r } }
                         return (seen, latest)
                     }
-                    let shown = pass().last   // the first build: not a toggle
+                    let first = pass()
+                    XCTAssertTrue(first.seen.isEmpty, "#3351: shown: no band, two panes zoomed or not (\(tag)): \(first.seen.keys)")
                     let fixed: [String: CGFloat] = ["sidebar": AgentWindowBand.sidebarWidth, "all": AgentWindowBand.allWidth,
                                                     "layout": AgentWindowBand.layoutWidth]
-                    /// The one-pass rule for the frames reported in one toggle's pass (see the row's comment).
-                    @MainActor func onePass(_ seen: [String: [CGRect]], _ last: [String: CGRect], _ step: String) {
-                        XCTAssertTrue(seen["band"] != nil, "the band moved (\(step) \(tag))")
-                        if step == "hide" || label == "wide" {   // at the minimum the shown tier's glyph comes back unreported
-                            XCTAssertTrue(seen["sidebar"] != nil, "the glyph's slot is laid out and moves with the band (\(step) \(tag))")
-                        }
-                        for (k, rs) in seen {
-                            for r in rs {
-                                if k == "band", let b = last["band"] {
-                                    XCTAssertEqual(r.width, b.width, accuracy: pixel, "band: no other width between (\(step) \(tag))")
-                                    XCTAssertEqual(r.height, b.height, accuracy: pixel, "band: its height (\(step) \(tag))")
-                                }
-                                if let w = fixed[k] {
-                                    XCTAssertEqual(r.width, w, accuracy: pixel, "\(k): a fixed width (\(step) \(tag))")
-                                    if let s = shown[k] { XCTAssertEqual(r.height, s.height, accuracy: pixel, "\(k): its height (\(step) \(tag))") }
-                                }
-                                if label == "wide", k != "band", let s = shown[k] {
-                                    XCTAssertEqual(r.width, s.width, accuracy: pixel, "\(k): the same width (\(step) \(tag))")
-                                    XCTAssertEqual(r.height, s.height, accuracy: pixel, "\(k): the same height (\(step) \(tag))")
-                                }
-                            }
-                        }
-                    }
                     let column = size.width - AgentWindowModel.fullSidebarWidth - 1
                     XCTAssertEqual(m.paneArea.width, column, accuracy: pixel, "shown: the column (\(tag))")
-                    let changes = m.paneAreaChanges
-                    m.toggleSidebar()
-                    let (hiddenSeen, hidden) = pass()
-                    onePass(hiddenSeen, hidden, "hide")
-                    XCTAssertEqual(m.paneAreaChanges, changes + 1, "one change, no size in between (\(tag))")
-                    XCTAssertEqual(m.paneArea.width, size.width, accuracy: pixel, "hidden: the whole width (\(tag))")
-                    XCTAssertEqual(m.paneArea.height, size.height - AgentWindowBand.height, accuracy: pixel, "(\(tag))")
-                    m.toggleSidebar()
-                    let (againSeen, again) = pass()
-                    onePass(againSeen, again, "show")
-                    XCTAssertEqual(m.paneAreaChanges, changes + 2, "one change again (\(tag))")
-                    XCTAssertEqual(m.paneArea.width, column, accuracy: pixel, "shown again (\(tag))")
-                    let sb = try XCTUnwrap(shown["band"], tag), hb = try XCTUnwrap(hidden["band"], tag)
-                    XCTAssertEqual(hb.width - sb.width, AgentWindowModel.fullSidebarWidth + 1, accuracy: pixel, "the band widens by the sidebar (\(tag))")
-                    XCTAssertEqual(hb.height, sb.height, accuracy: pixel, "(\(tag))")
-                    for s in [shown, hidden, again] {
-                        let g = try XCTUnwrap(s["sidebar"], "the glyph's slot is always laid out (\(tag))")
-                        XCTAssertEqual(g.width, AgentWindowBand.sidebarWidth, accuracy: pixel, "(\(tag))")
-                        XCTAssertEqual(g.height, AgentWindowBand.sidebarWidth, accuracy: pixel, "(\(tag))")
-                        XCTAssertEqual(try XCTUnwrap(s["all"], tag).width, AgentWindowBand.allWidth, accuracy: pixel, "(\(tag))")
-                        if let l = s["layout"] { XCTAssertEqual(l.width, AgentWindowBand.layoutWidth, accuracy: pixel, "(\(tag))") }
-                    }
-                    // A wider tier's slot (the layout control at the minimum) keeps its last frame here: a subset, not equal.
-                    XCTAssertTrue(Set(shown.keys).isSubset(of: Set(again.keys)), "shown again: every slot (\(tag))")
-                    // A slot of a tier the band left (not in `shown`) is checked by the fresh view's set below.
-                    for (k, rs) in againSeen where shown[k] != nil { assertSame(rs.last, shown[k], "\(k): shown again as before (\(tag))") }
-                    let redraw = NSHostingView(rootView: AgentWindowRootView(model: m, scrolls: false))
-                    redraw.frame = CGRect(origin: .zero, size: size)
-                    win.contentView = redraw
-                    settle(redraw)
-                    let fresh = box.seen.compactMapValues(\.last)
-                    box.seen = [:]
-                    XCTAssertEqual(Set(fresh.keys), Set(shown.keys), "a fresh view: the same slots (\(tag))")
-                    for k in shown.keys { assertSame(fresh[k], shown[k], "\(k): a fresh view of it shown again as before (\(tag))") }
-                    if label == "wide" {
-                        XCTAssertEqual(Set(hidden.keys), Set(shown.keys), "the same slots (\(tag))")
-                        for k in shown.keys where k != "band" {
-                            let a = try XCTUnwrap(shown[k]), b = try XCTUnwrap(hidden[k])
-                            XCTAssertEqual(a.width, b.width, accuracy: pixel, "\(k): the same width (\(tag))")
-                            XCTAssertEqual(a.height, b.height, accuracy: pixel, "\(k): the same height (\(tag))")
+                    XCTAssertEqual(m.paneArea.height, size.height, accuracy: pixel, "shown: the whole height (\(tag))")
+                    var hidden: [[String: CGRect]] = []
+                    for turn in 1...2 {
+                        let changes = m.paneAreaChanges
+                        m.toggleSidebar()
+                        latest = [:]
+                        let (seen, last) = pass()
+                        XCTAssertEqual(Set(seen.keys), ["band", "sidebar", "all", "layout"], "every slot (\(turn), \(tag))")
+                        for (k, rs) in seen {
+                            for r in rs {   // no other size between
+                                XCTAssertEqual(r.width, fixed[k] ?? size.width, accuracy: pixel, "\(k): its width (\(turn), \(tag))")
+                                if k == "band" { XCTAssertEqual(r.height, AgentWindowBand.height, accuracy: pixel, "(\(turn), \(tag))") }
+                                if k == "sidebar" { XCTAssertEqual(r.height, AgentWindowBand.sidebarWidth, accuracy: pixel, "(\(turn), \(tag))") }
+                            }
                         }
+                        hidden.append(last)
+                        XCTAssertEqual(m.paneAreaChanges, changes + 1, "one change, no size in between (\(turn), \(tag))")
+                        XCTAssertEqual(m.paneArea.width, size.width, accuracy: pixel, "hidden: the whole width (\(turn), \(tag))")
+                        XCTAssertEqual(m.paneArea.height, size.height - AgentWindowBand.height, accuracy: pixel, "(\(turn), \(tag))")
+                        m.toggleSidebar()
+                        XCTAssertTrue(pass().seen.isEmpty, "shown again: no band (\(turn), \(tag))")
+                        XCTAssertEqual(m.paneAreaChanges, changes + 2, "one change again (\(turn), \(tag))")
+                        XCTAssertEqual(m.paneArea.width, column, accuracy: pixel, "shown again (\(turn), \(tag))")
+                        XCTAssertEqual(m.paneArea.height, size.height, accuracy: pixel, "shown again (\(turn), \(tag))")
                     }
+                    let one = try XCTUnwrap(hidden.first), two = try XCTUnwrap(hidden.last)
+                    for k in one.keys { assertSame(two[k], one[k], "\(k): the second time as the first (\(tag))") }
                     XCTAssertFalse(win.isVisible, "never shown")
                 }
             }
@@ -279,10 +235,10 @@ extension AgentWindowD1Tests {
         return try XCTUnwrap(tree.first { $0.reads(AgentsWindow.title) }?.frame, "the sidebar's title is read")
     }
 
-    /// Rider 1197 (a): with the band shown (gate on) the sidebar starts one band height lower than with the gate off, so
-    /// its title sits on the session title's line; with the gate off it is where it was.
+    /// #3351 (was rider 1197 a, the band over the sidebar): the sidebar title is where it is with the gate off, whatever the
+    /// panes show: a zoomed pane has its words in its header and nothing moves down.
     @MainActor
-    func testSidebarHiddenSidebarTopInsetEqualsTheBand() throws {
+    func testSidebarHiddenSidebarTopStaysWhereItIsUnderAZoom() throws {
         let pixel = AXTreeSupport.devicePixel   // CI backs at 1x (a pixel is 1 pt there, 0.5 pt at 2x): never a literal 0.5
         try withSidebarRow(gate: false) {
             for scale: CGFloat in [0.7, 1.0] {
@@ -294,10 +250,10 @@ extension AgentWindowD1Tests {
                 AgentPaneLayout.splitsEnabled = false
                 let off = try sidebarTitleFrame(m, size)
                 AgentPaneLayout.splitsEnabled = true
-                bandTwoPanes(m)   // #1538: the band shows only with something in it (two panes here)
+                m.adopt(paneLayout([m.layout.panes.first?.target, nil]).toggleZoom())
+                XCTAssertTrue(m.layout.zoomed != nil, "zoomed")
                 let on = try sidebarTitleFrame(m, size)
-                // Screen coordinates, bottom-left origin: lower on screen is a smaller y.
-                XCTAssertEqual(off.minY - on.minY, AgentWindowBand.height, accuracy: pixel, "the band's height (\(scale))")
+                XCTAssertEqual(off.minY, on.minY, accuracy: pixel, "the title stays (\(scale))")
                 XCTAssertEqual(off.height, on.height, accuracy: pixel, "the row itself unchanged (\(scale))")
             }
         }

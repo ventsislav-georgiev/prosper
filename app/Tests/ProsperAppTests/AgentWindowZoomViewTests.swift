@@ -12,10 +12,17 @@ import XCTest
 /// closure here runs on the main actor (the rows are @MainActor; SwiftUI calls the probes from layout).
 /// Filter: 'AgentWindowD1Tests/testZoomView' (an extension of the class the pane area rows live in).
 extension AgentWindowD1Tests {
-    /// The wide window of these rows and its pane area under the band at the current scale (gate on).
+    /// The wide window of these rows and its pane area beside the shown sidebar at the current scale (gate on; #3351: the
+    /// whole height, zoomed or not).
     @MainActor
     func zoomViewArea(_ size: CGSize) -> CGRect {
-        CGRect(x: 0, y: 0, width: size.width - AgentWindowModel.fullSidebarWidth - 1, height: size.height - AgentWindowBand.height)
+        CGRect(x: 0, y: 0, width: size.width - AgentWindowModel.fullSidebarWidth - 1, height: size.height)
+    }
+
+    /// #3351: the words the header of the pane on screen has when the pane area is `area`.
+    @MainActor
+    func zoomWords(_ m: AgentWindowModel, in area: CGRect) -> String? {
+        AgentPaneWords.of(m.layout, drawn: AgentPaneArea.drawn(m, in: area))
     }
 
     /// The panes drawn in a snapshot: its "pane <i>" keys.
@@ -38,10 +45,9 @@ extension AgentWindowD1Tests {
             defer { m.close() }
             m.select(.live(paneKey("api")))
             let size = CGSize(width: 1600, height: 900), area = zoomViewArea(size)
-            // #1697: unzoomed, no band: the tiling is the whole column's; zoomed, the band's chip, the area under it.
-            let full = CGRect(origin: .zero, size: CGSize(width: area.width, height: size.height))
+            let full = area   // #3351: the whole column, zoomed or not (no band for the zoom's words)
             m.paneArea = full
-            // 2: A | B. 3: B over C. 6: C over D, then A over E, E over F (each at least 300 x 200 in 1309 x 870).
+            // 2: A | B. 3: B over C. 6: C over D, then A over E, E over F (each at least 300 x 200 in 1309 x 900).
             let steps: [(count: Int, actions: [PaneAction])] = [
                 (2, [.split(.columns)]),
                 (3, [.split(.rows)]),
@@ -78,12 +84,10 @@ extension AgentWindowD1Tests {
         }
     }
 
-    /// R2.1 (7.4, 3.4, 9.1): the chip's words, typed here, for 2 of 3, after a zoom move (⌘]) and for too small; at 0.7,
-    /// 0.85 and 1.0 the chip slot (and every other band slot) has the same frame with and without the chip, in the wide
-    /// window and in a narrower one where three columns are too small (the slot is the band's leading part, so the
-    /// band's width does not move it).
+    /// R2.1 (7.4, 3.4): the words, typed here, for 2 of 3, after a zoom move (⌘]) and for too small; at 0.7, 0.85 and 1.0
+    /// they stand in the drawn pane's header (#3351: not in a band, which is never laid out for them).
     @MainActor
-    func testZoomViewChipReadsZoomedIOfNAndTooSmallInItsFixedSlot() throws {
+    func testZoomViewWordsReadZoomedIOfNAndTooSmallInTheHeaderWithNoBand() throws {
         let saved = ThemeRuntime.scale
         let names = ["api", "web", "db"]
         let restoreModes = transcriptMode(names)
@@ -100,54 +104,54 @@ extension AgentWindowD1Tests {
                 m.adopt(paneLayout(names.map { paneTarget($0) }))
                 let wide = CGSize(width: 1600, height: 900), area = zoomViewArea(wide)
                 XCTAssertEqual(m.paneFrames(in: area).count, 3, "tiled in the wide window (\(scale))")
-                XCTAssertTrue(AgentWindowBand.chip(m, in: area) == nil, "no chip (\(scale))")
-                XCTAssertTrue(bandSnapshot(m, wide).isEmpty, "#1697: tiled, no chip: no band (\(scale))")
+                /// The panes whose header draws the words in the window `size`; no band is laid out.
+                @MainActor func drawnIn(_ size: CGSize, _ why: String) throws -> [String] {
+                    let s = paneSnapshot(m, size)
+                    XCTAssertEqual(ThemeRuntime.scale, scale, "#1510: the snapshot kept the scale")
+                    XCTAssertTrue(bandSnapshot(m, size).isEmpty, "no band: \(why) (\(scale))")
+                    let keys = s.keys.filter { $0.hasPrefix("words ") }.sorted()
+                    for k in keys {
+                        let w = try XCTUnwrap(s[k]), h = try XCTUnwrap(s["header" + k.dropFirst(5)], "\(k): \(why)")
+                        XCTAssertTrue(h.insetBy(dx: -0.5, dy: -0.5).contains(w), "in its header: \(why) (\(scale)): \(w) in \(h)")
+                    }
+                    return keys
+                }
+                XCTAssertTrue(zoomWords(m, in: area) == nil, "no words (\(scale))")
+                XCTAssertEqual(try drawnIn(wide, "tiled"), [])
                 m.adopt(try m.layout.focus(try XCTUnwrap(m.layout.order.dropFirst().first)).get())
                 XCTAssertTrue(m.perform(.zoom))
-                XCTAssertEqual(AgentWindowBand.chip(m, in: area), "Zoomed · 2 of 3")
-                let base = bandSnapshot(m, wide)   // #1697: the band shows for the chip's words, zoomed
-                XCTAssertNotNil(base["chip"], "the wide band has the chip slot (\(scale))")
-                // #1510: the band was drawn at this scale, and the chip slot is sized by it (after the layout slot, within a
-                // point of its widest text measured at this scale).
-                XCTAssertEqual(ThemeRuntime.scale, scale, "the snapshot kept the scale")
-                let chip = try XCTUnwrap(base["chip"]), widest = bandChipMeasured, pixel = AXTreeSupport.devicePixel
-                XCTAssertEqual(chip.minX, sz(16) + AgentWindowBand.layoutWidth + sz(8), accuracy: pixel,
-                               "the chip slot after the layout slot (\(scale)): \(chip)")
-                XCTAssertTrue(chip.width <= widest + 0.01 && chip.width > widest - 1,
-                              "the chip slot at its widest text (\(scale)): \(chip.width) vs \(widest)")
-                func same(_ s: [String: CGRect], _ keys: [String], _ why: String) {
-                    for k in keys { assertSame(s[k], base[k], "\(k): \(why) (\(scale))") }
-                }
-                let slots = ["band", "layout", "chip", "all"]   // #1471: the band's "picker" slot went with the detail level
+                XCTAssertEqual(zoomWords(m, in: area), "Zoomed · 2 of 3")
+                XCTAssertEqual(try drawnIn(wide, "zoomed"), ["words 1"])
 
                 XCTAssertTrue(m.perform(.cycle(1)))   // ⌘] while zoomed: the zoom moves (7.4)
                 XCTAssertEqual(m.layout.zoomed, m.layout.order.last)
-                XCTAssertEqual(AgentWindowBand.chip(m, in: area), "Zoomed · 3 of 3")
-                same(bandSnapshot(m, wide), slots, "the zoom moved")
+                XCTAssertEqual(zoomWords(m, in: area), "Zoomed · 3 of 3")
+                XCTAssertEqual(try drawnIn(wide, "the zoom moved"), ["words 2"])
 
                 XCTAssertTrue(m.perform(.zoom))
-                XCTAssertTrue(AgentWindowBand.chip(m, in: area) == nil, "unzoomed: no chip (\(scale))")
-                XCTAssertTrue(bandSnapshot(m, wide).isEmpty, "#1697: unzoomed, no band (\(scale))")
+                XCTAssertTrue(zoomWords(m, in: area) == nil, "unzoomed: no words (\(scale))")
+                XCTAssertEqual(try drawnIn(wide, "unzoomed"), [])
 
                 // Too small: three columns of a pane area 880·s wide are under 300·s each.
                 let narrow = CGSize(width: AgentWindowModel.fullSidebarWidth + 1 + sz(880), height: sz(700)), small = zoomViewArea(narrow)
                 XCTAssertEqual(m.paneFrames(in: small).count, 1, "too small (\(scale))")
-                XCTAssertEqual(AgentWindowBand.chip(m, in: small), "2 panes hidden, window too small")
-                same(bandSnapshot(m, narrow), ["layout", "chip"], "too small, a narrower band")
+                XCTAssertEqual(zoomWords(m, in: small), "2 panes hidden, window too small")
+                XCTAssertEqual(try drawnIn(narrow, "too small"), ["words 2"])
             }
             // One hidden pane: the singular.
             let m = windowModel(store([session("api", .idle), session("web", .idle)]))
             defer { m.close() }
             m.adopt(paneLayout([paneTarget("api"), paneTarget("web")]))
-            XCTAssertEqual(AgentWindowBand.chip(m, in: CGRect(x: 0, y: 0, width: 400, height: 400)),
+            XCTAssertEqual(zoomWords(m, in: CGRect(x: 0, y: 0, width: 400, height: 400)),
                            "1 pane hidden, window too small")
         }
     }
 
-    /// 9.1 / 13: the chip is words an accessibility client reads, once, in the band's row: zoomed and too small. The
-    /// tree is the real one of the root view in a never-shown window (bandTree), the flags on this process only.
+    /// 9.1 / 13: an accessibility client reads the words once, #3351: in the label of the title of the pane on screen, in its
+    /// header's row: zoomed and too small. The tree is the real one of the root view in a never-shown window (bandTree),
+    /// the flags on this process only.
     @MainActor
-    func testZoomViewChipIsReadByAccessibilityInTheBand() throws {
+    func testZoomViewWordsAreReadByAccessibilityInTheTitle() throws {
         let names = ["api", "web", "db"]
         let restoreModes = transcriptMode(names), restoreAX = bandAXOn()
         let saved = ThemeRuntime.scale
@@ -163,12 +167,13 @@ extension AgentWindowD1Tests {
             for (words, size) in [("Zoomed · 2 of 3", CGSize(width: 1600, height: 900)),
                                   ("2 panes hidden, window too small", CGSize(width: AgentWindowModel.fullSidebarWidth + 1 + 880, height: 700))] {
                 if words.hasPrefix("2 panes") { XCTAssertTrue(m.perform(.zoom), "unzoom for the too-small tree") }
-                let (tree, screen) = bandTree(AgentWindowRootView(model: m, scrolls: false), size, until: [words])
-                XCTAssertEqual(bandCount(tree, words), 1, "\"\(words)\" read once")
-                let row = CGRect(x: screen.minX + AgentWindowModel.fullSidebarWidth + 1, y: screen.maxY - AgentWindowBand.height,
-                                 width: size.width - AgentWindowModel.fullSidebarWidth - 1, height: AgentWindowBand.height)
-                XCTAssertTrue(tree.contains { $0.names.contains(words) && row.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) },
-                              "\"\(words)\" is in the band's row")
+                let title = "web, \(words)"
+                let (tree, screen) = bandTree(AgentWindowRootView(model: m, scrolls: false), size, until: [title])
+                XCTAssertEqual(tree.filter { $0.names.contains { $0.contains(words) } }.map(\.names.first), [title], "\"\(words)\" read once")
+                let row = CGRect(x: screen.minX + AgentWindowModel.fullSidebarWidth + 1, y: screen.maxY - sz(46),
+                                 width: size.width - AgentWindowModel.fullSidebarWidth - 1, height: sz(46))
+                XCTAssertTrue(tree.contains { $0.names.contains(title) && row.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) },
+                              "\"\(title)\" is in the header")
             }
         }
     }
@@ -187,7 +192,7 @@ extension AgentWindowD1Tests {
             let a = try XCTUnwrap(m.layout.order.first), b = try XCTUnwrap(m.layout.order.last)
             let size = CGSize(width: 1600, height: 900), area = zoomViewArea(size)
             let fb = try XCTUnwrap(m.paneFrames(in: area)[b])
-            let p = CGPoint(x: AgentWindowModel.fullSidebarWidth + 1 + fb.midX, y: AgentWindowBand.height + fb.midY)
+            let p = CGPoint(x: AgentWindowModel.fullSidebarWidth + 1 + fb.midX, y: fb.midY)
             XCTAssertEqual(AgentsNSWindow.firstClick(at: CGPoint(x: fb.midX, y: fb.midY), frames: m.paneFrames(in: area), focused: a), b,
                            "the point is in b's tile")
             XCTAssertTrue(m.perform(.zoom))
@@ -300,7 +305,7 @@ extension AgentWindowD1Tests {
             let tiling = m.paneFrames(in: wide)
             XCTAssertEqual(tiling.count, 3)
             XCTAssertEqual(AgentPaneArea.drawn(m, in: wide), tiling, "drawn as the tiling with one more pane")
-            XCTAssertTrue(AgentWindowBand.chip(m, in: wide) == nil, "no chip")
+            XCTAssertTrue(zoomWords(m, in: wide) == nil, "no words")
         }
     }
 
@@ -329,8 +334,8 @@ extension AgentWindowD1Tests {
             XCTAssertTrue(s.keys.allSatisfy { !$0.hasPrefix("mark") }, "no border, no dim")
             XCTAssertTrue(bandSnapshot(m, size).isEmpty, "no band")
             XCTAssertEqual(AgentPaneArea.drawn(m, in: area), m.paneFrames(in: area))
-            XCTAssertTrue(AgentWindowBand.chip(m, in: area) == nil, "no zoom chip")
-            XCTAssertTrue(AgentWindowBand.chip(m, in: CGRect(x: 0, y: 0, width: 300, height: 300)) == nil, "no too-small chip")
+            XCTAssertTrue(zoomWords(m, in: area) == nil, "no zoom words")
+            XCTAssertTrue(zoomWords(m, in: CGRect(x: 0, y: 0, width: 300, height: 300)) == nil, "no too-small words")
             let before = m.layout
             m.keyFocus = .sidebar
             XCTAssertFalse(AgentsNSWindow.mouseDown(m, at: CGPoint(x: size.width - 50, y: 450), in: size))

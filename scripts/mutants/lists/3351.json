@@ -1,0 +1,70 @@
+{
+ "entry": 3351,
+ "filter": "AgentPaneWordsTests",
+ "mutants": [
+  {
+   "name": "facts-go-with-the-words",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "                        if facts { factsLine(ago) }\n                        Color.clear.frame(width: 0, height: 0)",
+   "new": "                        if facts && words == nil { factsLine(ago) }\n                        Color.clear.frame(width: 0, height: 0)",
+   "filter": "AgentPaneWordsTests/testTheWordsGiveWayFirstAndMoveNothing",
+   "expect": "killed"
+  },
+  {
+   "name": "words-take-the-click",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": ".allowsHitTesting(false).accessibilityHidden(!read).modifier(AgentPaneProbe(kind: \"words\"))",
+   "new": ".contentShape(Rectangle()).onTapGesture {}.accessibilityHidden(!read).modifier(AgentPaneProbe(kind: \"words\"))",
+   "filter": "AgentPaneWordsTests/testAClickOnTheWordsReachesTheEmptyHeader",
+   "expect": "killed"
+  },
+  {
+   "name": "words-read-twice",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": ".accessibilityHidden(!read).modifier(AgentPaneProbe(kind: \"words\"))",
+   "new": ".modifier(AgentPaneProbe(kind: \"words\"))",
+   "filter": "AgentPaneWordsTests/testTheTitleSaysTheWordsAlsoWhenTheyHaveNoRoom",
+   "expect": "killed"
+  },
+  {
+   "name": "words-over-the-macs-name",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "if words != nil { slotLine(folder: true, macName: true, words: words) }",
+   "new": "if words != nil { slotLine(folder: true, words: words) }",
+   "filter": "AgentPaneWordsTests/testAnotherMacsHeaderDropsTheWordsBeforeTheMacsName",
+   "expect": "killed"
+  },
+  {
+   "name": "browser-pane-has-no-header",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPane.swift",
+   "old": "private var headed: Bool { compact || words != nil }",
+   "new": "private var headed: Bool { compact }",
+   "filter": "AgentPaneWordsTests/testAZoomedBrowserPaneHasTheWordsInItsOwnHeader",
+   "expect": "killed"
+  },
+  {
+   "name": "no-session-pane-has-no-header",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "if compact || words != nil {",
+   "new": "if compact {",
+   "filter": "AgentPaneWordsTests/testAPaneWithNoSessionHasTheWordsToo",
+   "expect": "killed"
+  },
+  {
+   "name": "band-for-a-zoom",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "shown && m.sidebarMode != .slide && !m.sidebarShown",
+   "new": "shown && (m.layout.zoomed != nil || m.sidebarMode != .slide && !m.sidebarShown)",
+   "filter": "AgentPaneWordsTests/testZoomAndUnzoomMoveNothing",
+   "expect": "killed"
+  },
+  {
+   "name": "title-label-without-the-words",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": ".accessibilityLabel(AgentPaneWords.joined([title, words], \", \"))",
+   "new": ".accessibilityLabel(title)",
+   "filter": "AgentPaneWordsTests/testTheTitleSaysTheWordsAlsoWhenTheyHaveNoRoom",
+   "expect": "killed"
+  }
+ ]
+}

@@ -763,8 +763,7 @@ final class AgentWindowLayoutEditTests: XCTestCase {
     }
 
     /// Supervisor rider (operator 2026-11-18, "a lot of empty space in the top?"): one layout of one pane, no band
-    /// height and the pane area from y 0; #1646: two layouts of one pane the same; two panes zoomed, the band and the area
-    /// under it.
+    /// height and the pane area from y 0; #1646: two layouts of one pane the same; #3351: two panes zoomed the same.
     @MainActor
     func testAgentWindowLayoutEditBandTakesNoHeightWithNothingToShow() throws {
         let size = CGSize(width: 1600, height: 900)
@@ -784,8 +783,8 @@ final class AgentWindowLayoutEditTests: XCTestCase {
             z.adopt(base.paneLayout([t("api"), t("web")]))
             XCTAssertTrue(z.perform(.zoom))
             XCTAssertTrue(z.layout.zoomed != nil)
-            XCTAssertTrue(AgentWindowBand.shows(z), "zoomed: the band (its chip)")
-            XCTAssertEqual(z.paneAreaFrame(in: size)?.minY, AgentWindowBand.height)
+            XCTAssertFalse(AgentWindowBand.shows(z), "#3351: zoomed: the words are in the header, no band")
+            XCTAssertEqual(z.paneAreaFrame(in: size)?.minY, 0)
         }
         try withGate(false) {
             let m = base.windowModel(base.store([base.session("api", .idle)]))
