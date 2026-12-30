@@ -1,0 +1,335 @@
+import Darwin
+import Foundation
+import ProcessMemoryCore
+import ProsperAppStageCore
+
+/// #3053: what Prosper and its memory tool say to each other, in the frames of StageFrame over one socket pair.
+package enum LabMessage: Equatable, Sendable {
+    /// The tool's first word, once it has proven Prosper (StagePeer). Whatever Prosper says before it is refused.
+    case ask
+    /// Prosper's first word, once it has proven the tool. Once only.
+    case open(LabOpen)
+    case opened(pageSize: UInt32)
+    /// Ends the opening, or the running scan. Without either it does nothing.
+    case cancel
+    case call(UInt32, LabCall)
+    case reply(UInt32, LabReply)
+    case news(LabNews)
+    case stop
+    case stopped
+    case failed(LabFailure)
+
+    /// #3068, G1: all that still counts from a tool that is gone.
+    var isLastWord: Bool {
+        switch self {
+        case .failed, .stopped: true
+        case .ask, .open, .opened, .cancel, .call, .reply, .news, .stop: false
+        }
+    }
+}
+
+package enum LabWire {
+    package static let version: UInt8 = 1
+    package static let mostPieces = 1000, mostBytes = 1 << 20, mostRows = 1000, mostRegions = 1000
+    /// Calls without an answer yet.
+    package static let mostOpen = 4
+    package static let longestTyped = 64, longestAsker = 512
+    /// The longest frame to the tool: 1,000 pieces of 12 bytes and what is around them.
+    package static let longestCall = 16_384
+    /// The longest from it: 1 MB in 1,000 pieces, each with 5 bytes before it, and what is around them.
+    package static let longestReply = mostBytes + 8192
+
+    package static func frame(_ message: LabMessage) -> [UInt8] {
+        let (kind, rest): (UInt8, [UInt8]) = switch message {
+        case .ask: (1, [])
+        case .open(let o): (2, self.open(o))
+        case .opened(let size): (3, bytes(size))
+        case .cancel: (4, [])
+        case .call(let number, let call): (5, bytes(number) + self.call(call))
+        case .reply(let number, let reply): (6, bytes(number) + self.reply(reply))
+        case .news(let news): (7, self.news(news))
+        case .stop: (8, [])
+        case .stopped: (9, [])
+        case .failed(let why): (10, [why.rawValue])
+        }
+        return StageFrame.wrap([version, kind] + rest)
+    }
+
+    private static func open(_ open: LabOpen) -> [UInt8] {
+        var out = bytes(UInt32(bitPattern: open.target.pid))
+        out += bytes(open.target.unique)
+        out += bytes(open.target.version)
+        out.append(open.session.rawValue)
+        out += text(open.target.path)
+        out += text(open.asker)
+        return out
+    }
+
+    private static func pieces(_ pieces: [LabPiece]) -> [UInt8] {
+        var out = bytes(UInt32(clamping: pieces.count))
+        for piece in pieces {
+            out += bytes(piece.address)
+            out += bytes(piece.count)
+        }
+        return out
+    }
+
+    private static func call(_ call: LabCall) -> [UInt8] {
+        switch call {
+        case .regions(let filter, let from): [1, flags(filter)] + bytes(from)
+        case .readMany(let pieces): [2] + self.pieces(pieces)
+        case .scanStart(let rule, let step, let filter): [3, flags(filter)] + bytes(UInt32(step)) + self.rule(rule)
+        case .scanNext(let rule): [4] + self.rule(rule)
+        case .scanUndo: [5]
+        case .results(let from, let count): [6] + bytes(from) + bytes(UInt32(count))
+        }
+    }
+
+    private static func reply(_ reply: LabReply) -> [UInt8] {
+        var out: [UInt8]
+        switch reply {
+        case .regions(let r):
+            out = [1] + bytes(r.count) + bytes(r.bytes)
+            out.append(r.isWhole ? 1 : 0)
+            out += bytes(UInt32(clamping: r.regions.count))
+            for region in r.regions {
+                out += bytes(region.memory.start)
+                out += bytes(region.memory.size)
+                out += bytes(UInt32(bitPattern: region.protection))
+                out += bytes(region.tag)
+            }
+        case .pieces(let pieces):
+            out = [2] + bytes(UInt32(clamping: pieces.count))
+            for piece in pieces { out += part(piece) }
+        case .started: out = [3]
+        case .undone(let hits): out = [4] + self.hits(hits)
+        case .results(let rows):
+            out = [5] + bytes(UInt32(clamping: rows.count))
+            for row in rows { out += bytes(row.address) + part(row.old) + part(row.now) }
+        case .refused(let why): out = [6, why.rawValue]
+        }
+        return out
+    }
+
+    private static func news(_ news: LabNews) -> [UInt8] {
+        switch news {
+        case .progress(let done, let all): [1] + bytes(done) + bytes(all)
+        case .scanDone(let hits): [2] + self.hits(hits)
+        case .scanStopped(let why, let limit): [3, why.rawValue] + bytes(limit)
+        }
+    }
+
+    private static func hits(_ h: LabHits) -> [UInt8] { bytes(h.count) + bytes(h.notReadBytes) + bytes(h.dropped) }
+    private static func rule(_ r: LabRule) -> [UInt8] { text(r.kind.rawValue) + text(r.type.rawValue) + text(r.first) + text(r.second) + text(r.locale) }
+    private static func flags(_ f: RegionFilter) -> UInt8 { (f.writableOnly ? 1 : 0) | (f.privateOnly ? 2 : 0) | (f.sharedCache ? 4 : 0) }
+    /// A mark, then with 1 the length and the bytes.
+    private static func part(_ part: [UInt8]?) -> [UInt8] { part.map { [1] + bytes(UInt32(clamping: $0.count)) + $0 } ?? [0] }
+    private static func text(_ text: String) -> [UInt8] { bytes(UInt32(clamping: text.utf8.count)) + Array(text.utf8) }
+    private static func bytes<N: FixedWidthInteger>(_ n: N) -> [UInt8] { withUnsafeBytes(of: n.bigEndian) { Array($0) } }
+}
+
+/// Takes any bytes in any pieces. After the first problem it stays broken, as StageDecoder.
+package struct LabDecoder: StageTaking, Sendable {
+    private var kept: [UInt8] = []
+    private var problem: StageDecoder.Problem?
+    private let longest: Int
+    package var onlyLastWords = false
+
+    /// `longest`: LabWire.longestCall in the tool, LabWire.longestReply in Prosper.
+    package init(longest: Int) { self.longest = longest }
+
+    package var isEmpty: Bool { kept.isEmpty }
+    package mutating func push(_ bytes: [UInt8]) { if problem == nil { kept += bytes } }
+
+    package mutating func next() throws(StageDecoder.Problem) -> LabMessage? {
+        if let problem { throw problem }
+        do throws(StageDecoder.Problem) {
+            while let message = try read() {
+                if !onlyLastWords || message.isLastWord { return message }
+            }
+            return nil
+        } catch {
+            (problem, kept) = (error, [])
+            throw error
+        }
+    }
+
+    private mutating func read() throws(StageDecoder.Problem) -> LabMessage? {
+        guard let length = try StageFrame.length(kept, longest: longest),
+              let body = try StageFrame.cut(&kept, length: length, version: LabWire.version) else { return nil }
+        var parts = LabParts(bytes: body, at: 2)
+        let message: LabMessage
+        switch body[1] {
+        case 1: message = .ask
+        case 2:
+            let pid = pid_t(bitPattern: try parts.number(UInt32.self)), unique = try parts.number(UInt64.self), version = try parts.number(UInt32.self)
+            guard let session = LabSession(rawValue: try parts.byte()) else { throw .payload }
+            let path = try parts.text(StageWire.longestPath)
+            guard StageWire.isPath(path) else { throw .payload }
+            message = .open(LabOpen(target: LabTarget(pid: pid, unique: unique, version: version, path: path), asker: try parts.text(LabWire.longestAsker), session: session))
+        case 3: message = .opened(pageSize: try parts.number(UInt32.self))
+        case 4: message = .cancel
+        case 5:
+            let number = try parts.number(UInt32.self), call = try parts.call()
+            guard call.fits else { throw .payload }
+            message = .call(number, call)
+        case 6: message = .reply(try parts.number(UInt32.self), try parts.reply())
+        case 7: message = .news(try parts.news())
+        case 8: message = .stop
+        case 9: message = .stopped
+        case 10: message = .failed(try parts.named(LabFailure.self))
+        default: throw .kind
+        }
+        guard parts.isEmpty else { throw .payload }
+        return message
+    }
+}
+
+/// The fields of one frame, from the front. Never reads past its end.
+private struct LabParts {
+    typealias Problem = StageDecoder.Problem
+    let bytes: [UInt8]
+    var at: Int
+    var isEmpty: Bool { at == bytes.count }
+
+    mutating func take(_ count: Int) throws(Problem) -> ArraySlice<UInt8> {
+        guard count >= 0, count <= bytes.count - at else { throw .payload }
+        defer { at += count }
+        return bytes[at..<at + count]
+    }
+    mutating func number<N: FixedWidthInteger & UnsignedInteger>(_: N.Type) throws(Problem) -> N {
+        try take(N.bitWidth / 8).reduce(N(0)) { $0 << 8 | N($1) }
+    }
+    mutating func byte() throws(Problem) -> UInt8 { try number(UInt8.self) }
+    mutating func flag() throws(Problem) -> Bool {
+        switch try byte() {
+        case 0: false
+        case 1: true
+        default: throw .payload
+        }
+    }
+    /// A number of things, or of bytes.
+    mutating func count(_ most: Int) throws(Problem) -> Int {
+        let said = try number(UInt32.self)
+        guard said <= UInt32(clamping: most) else { throw .payload }
+        return Int(said)
+    }
+    mutating func text(_ most: Int) throws(Problem) -> String {
+        guard let text = String(bytes: try take(try count(most)), encoding: .utf8) else { throw .payload }
+        return text
+    }
+    mutating func named<T: RawRepresentable>(_: T.Type) throws(Problem) -> T where T.RawValue == UInt8 {
+        guard let value = T(rawValue: try byte()) else { throw .payload }
+        return value
+    }
+    mutating func part(_ most: Int) throws(Problem) -> [UInt8]? { try flag() ? Array(try take(try count(most))) : nil }
+    mutating func filter() throws(Problem) -> RegionFilter {
+        let bits = try byte()
+        guard bits < 8 else { throw .payload }
+        var filter = RegionFilter()
+        (filter.writableOnly, filter.privateOnly, filter.sharedCache) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0)
+        return filter
+    }
+    mutating func rule() throws(Problem) -> LabRule {
+        let most = LabWire.longestTyped
+        guard let kind = RuleKind(rawValue: try text(most)), let type = ValueType(rawValue: try text(most)) else { throw .payload }
+        return LabRule(kind, type, first: try text(most), second: try text(most), locale: try text(most))
+    }
+    mutating func hits() throws(Problem) -> LabHits {
+        LabHits(count: try number(UInt64.self), notReadBytes: try number(UInt64.self), dropped: try number(UInt64.self))
+    }
+
+    mutating func call() throws(Problem) -> LabCall {
+        switch try byte() {
+        case 1: return .regions(try filter(), from: try number(UInt32.self))
+        case 2:
+            var pieces: [LabPiece] = []
+            for _ in 0..<(try count(LabWire.mostPieces)) { pieces.append(LabPiece(address: try number(UInt64.self), count: try number(UInt32.self))) }
+            return .readMany(pieces)
+        case 3:
+            let filter = try filter()
+            guard let step = UInt16(exactly: try number(UInt32.self)) else { throw .payload }
+            return .scanStart(try rule(), step: step, filter)
+        case 4: return .scanNext(try rule())
+        case 5: return .scanUndo
+        case 6:
+            let from = try number(UInt64.self)
+            guard let count = UInt16(exactly: try number(UInt32.self)) else { throw .payload }
+            return .results(from: from, count: count)
+        default: throw .payload
+        }
+    }
+
+    mutating func reply() throws(Problem) -> LabReply {
+        switch try byte() {
+        case 1:
+            let all = try number(UInt32.self), bytes = try number(UInt64.self), isWhole = try flag()
+            var regions: [MachRegion] = []
+            for _ in 0..<(try count(LabWire.mostRegions)) {
+                let memory = MemoryRegion(start: try number(UInt64.self), size: try number(UInt64.self))
+                regions.append(MachRegion(memory: memory, protection: vm_prot_t(bitPattern: try number(UInt32.self)), tag: try number(UInt32.self)))
+            }
+            return .regions(LabRegions(count: all, bytes: bytes, isWhole: isWhole, regions: regions))
+        case 2:
+            var pieces: [[UInt8]?] = []
+            for _ in 0..<(try count(LabWire.mostPieces)) { pieces.append(try part(LabWire.mostBytes)) }
+            return .pieces(pieces)
+        case 3: return .started
+        case 4: return .undone(try hits())
+        case 5:
+            var rows: [LabRow] = []
+            for _ in 0..<(try count(LabWire.mostRows)) {
+                let address = try number(UInt64.self)
+                guard let old = try part(8) else { throw .payload }
+                rows.append(LabRow(address: address, old: old, now: try part(8)))
+            }
+            return .results(rows)
+        case 6: return .refused(try named(LabNo.self))
+        default: throw .payload
+        }
+    }
+
+    mutating func news() throws(Problem) -> LabNews {
+        switch try byte() {
+        case 1: .progress(done: try number(UInt64.self), all: try number(UInt64.self))
+        case 2: .scanDone(try hits())
+        case 3: .scanStopped(try named(LabStop.self), limit: try number(UInt64.self))
+        default: throw .payload
+        }
+    }
+}
+
+/// What waits to go out, in order. Nobody waits in here: `push` sends what fits and comes back. On one queue only.
+package final class LabOutbox {
+    private var bytes: [UInt8] = []
+    private var sent = 0
+
+    package init() {}
+    package var isEmpty: Bool { bytes.isEmpty }
+
+    /// false: the pipe is broken.
+    package func send(_ message: LabMessage, to pipe: Int32) -> Bool {
+        bytes += LabWire.frame(message)
+        return push(to: pipe) != nil
+    }
+
+    /// How many bytes went out; nil: the pipe is broken. At most what the pipe holds at a time.
+    package func push(to pipe: Int32) -> Int? {
+        let from = sent
+        while sent < bytes.count, sent - from < Int(StageWire.room) {
+            let start = sent, end = min(bytes.count, start + Int(StageWire.room))
+            let (n, error) = bytes.withUnsafeBytes { all in
+                let n = Darwin.send(pipe, all.baseAddress.map { $0 + start }, end - start, 0)
+                return (n, errno)
+            }
+            guard n > 0 else {
+                guard n < 0, [EAGAIN, EINTR, ENOBUFS].contains(error) else { return nil }
+                break
+            }
+            sent += n
+        }
+        let out = sent - from
+        if sent == bytes.count { (bytes, sent) = ([], 0) }
+        return out
+    }
+}

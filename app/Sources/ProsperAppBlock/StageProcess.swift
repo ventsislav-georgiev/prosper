@@ -16,10 +16,11 @@ package typealias StageSpawner = @Sendable (_ pipe: Int32, _ onExit: @escaping @
 
 package enum StageProcess {
     /// A child in a session of its own with nothing but the pipe: no other file, no environment. Under XCTest it starts the
-    /// helper only with the made-up display, so no test makes a real one.
-    package static func spawner(executable: String, arguments: [String] = []) -> StageSpawner {
+    /// helper only with the made-up display, so no test makes a real one. `testWord`: the first word another program must have
+    /// there (#3053: the memory tool).
+    package static func spawner(executable: String, arguments: [String] = [], testWord: String = "--fake-display") -> StageSpawner {
         { pipe, onExit in
-            guard NSClassFromString("XCTestCase") == nil || arguments.first == "--fake-display" else { return nil }
+            guard NSClassFromString("XCTestCase") == nil || arguments.first == testWord else { return nil }
             var files: posix_spawn_file_actions_t?, how: posix_spawnattr_t?
             guard posix_spawn_file_actions_init(&files) == 0 else { return nil }
             defer { posix_spawn_file_actions_destroy(&files) }

@@ -1,0 +1,270 @@
+import Darwin
+import Foundation
+import ProcessMemoryCore
+import ProsperAppStageCore
+import ProtectedPrograms
+
+package struct LabServerLimits: Sendable {
+    /// From ask to open.
+    package var open = 5.0
+    /// Between two words on how far a scan is.
+    package var progress = 0.25
+    /// Nothing went out for so long: Prosper reads no more.
+    package var stuck = 10.0
+    /// The same for the last word.
+    package var leave = 1.0
+    package var piece = 0.002
+    package init() {}
+}
+
+/// #3053: the memory tool's side. It opens one program for one Prosper, once, and ends with it: after the other end is
+/// proven, was asked and has named a program (#3068: StagePeer says why in this order), the program passed every refusal,
+/// the person said yes and macOS gave the port. Everything runs on `queue` but the port call and the reads; `onEnd` comes
+/// once, on it, and then the process must end: that frees whatever still waits.
+package final class LabServer: @unchecked Sendable {
+    private enum State { case new, waiting, judging, asking, opening, open, leaving, ended }
+
+    private let pipe: Int32
+    private let queue: DispatchQueue
+    private let reads = DispatchQueue(label: "eu.illegible.prosper.memory-tool.reads", qos: .userInitiated)
+    private let peer: StagePeer
+    private let system: LabSystem
+    /// nil: nobody can be asked, which is a no.
+    private let asker: (any LabAsking)?
+    private let settings: ScanSettings
+    private let limits: LabServerLimits
+    private let onEnd: @Sendable (StageExit) -> Void
+
+    private var state = State.new
+    private var prosper: StageProven?
+    private var decoder = LabDecoder(longest: LabWire.longestCall)
+    private var source: DispatchSourceRead?
+    private var target: LabTarget?
+    private var watch: LabWatch?
+    private var work: LabWork?
+    /// Numbers of calls without an answer.
+    private var calls: Set<UInt32> = []
+    private var isScanning = false
+    /// The next word on how far a scan is stands already, perhaps since the scan before.
+    private var isTelling = false
+    private let out = LabOutbox()
+    private var isPushing = false
+    private var lastPush = 0.0
+
+    /// Takes ownership of `pipe`.
+    package init(pipe: Int32, queue: DispatchQueue, peer: StagePeer, system: LabSystem, asker: (any LabAsking)?, settings: ScanSettings,
+                 limits: LabServerLimits = LabServerLimits(), onEnd: @escaping @Sendable (StageExit) -> Void) {
+        (self.pipe, self.queue, self.peer, self.system, self.asker, self.settings, self.limits, self.onEnd) = (pipe, queue, peer, system, asker, settings, limits, onEnd)
+    }
+
+    package func start() { queue.async { self.begin() } }
+
+    /// Stands still while the Mac sleeps.
+    private func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
+    private func after(_ seconds: Double, _ body: @escaping @Sendable (LabServer) -> Void) {
+        queue.asyncAfter(deadline: .now() + seconds) { [weak self] in if let self { body(self) } }
+    }
+
+    /// From any other thread.
+    private func later(_ body: @escaping @Sendable (LabServer) -> Void) { queue.async { body(self) } }
+
+    private func begin() {
+        guard state == .new else { return }
+        switch peer.check(pipe) {
+        case .proven(let who): prosper = who
+        case .foreign: return finish(.foreign)
+        case .oldMacOS: return finish(.oldMacOS)
+        }
+        StagePipe.prepare(pipe)
+        state = .waiting
+        let source = DispatchSource.makeReadSource(fileDescriptor: pipe, queue: queue)
+        source.setEventHandler { [weak self] in self?.read() }
+        source.setCancelHandler { [pipe] in close(pipe) }
+        self.source = source
+        source.resume()
+        guard say(.ask) else { return }
+        after(limits.open) { if $0.state == .waiting { $0.finish(.broken) } }
+    }
+
+    private func read() {
+        switch StagePipe.receive(pipe) {
+        case .nothing: return
+        case .end: return finish(.done)
+        case .bytes(let bytes):
+            // Of a Prosper that is gone nothing is a last word to us, so nothing of it is taken.
+            guard let prosper, prosper.hand(bytes, from: pipe, to: &decoder) else { return finish(.foreign) }
+        }
+        do {
+            while state != .ended, let message = try decoder.next() { take(message) }
+        } catch { finish(.broken) }
+    }
+
+    private func take(_ message: LabMessage) {
+        if state == .leaving { return }   // sent before Prosper heard of it
+        switch message {
+        case .open(let open):
+            guard state == .waiting else { return finish(.broken) }
+            judge(open)
+        case .cancel:
+            switch state {
+            case .judging, .asking, .opening: leave(.failed(.cancelled))
+            case .open:
+                // Now for a scan that runs, and once more behind the calls before this one, which may just start one.
+                work?.cancel()
+                reads.async { [work] in work?.cancel() }
+            case .new, .waiting, .leaving, .ended: break
+            }
+        case .call(let number, let call):
+            guard state == .open, let work, calls.count < LabWire.mostOpen, calls.insert(number).inserted else { return finish(.broken) }
+            reads.async { [weak self] in
+                let reply = try? work.answer(call)   // nil: the target is gone
+                self?.later { $0.answered(number, reply) }
+            }
+        case .stop: leave(.stopped)
+        case .ask, .opened, .reply, .news, .stopped, .failed: finish(.broken)
+        }
+    }
+
+    // MARK: opening
+
+    private func judge(_ open: LabOpen) {
+        if let no = system.refusal(open.target) { return leave(.failed(no)) }
+        guard let facts = system.look(open.target.pid), facts.isStill(open.target) else { return leave(.failed(.anotherProgram)) }
+        state = .judging
+        target = open.target
+        // From here on an exec or an end is the end of all of it, also of a yes. One before this line shows in `again`.
+        watch = system.watch(open.target.pid) { [weak self] in self?.later { $0.targetEnded() } }
+        Task { [weak self, system] in
+            let verdict = await system.judge(facts, open.session)
+            self?.later { $0.judged(verdict, open) }
+        }
+    }
+
+    private func judged(_ verdict: LabVerdict, _ open: LabOpen) {
+        guard state == .judging else { return }
+        guard case .ask(let maker, let lines, let box) = verdict else {
+            if case .never(let why) = verdict { leave(.failed(why)) }
+            return
+        }
+        guard let asker else { return leave(.failed(.no)) }
+        state = .asking
+        let path = LabText.clean(open.target.path, most: StageWire.longestPath)
+        let name = LabText.clean((open.target.path as NSString).lastPathComponent, most: 64)
+        let question = LabQuestion(asker: LabText.clean(open.asker, most: 64), program: name, path: path, maker: maker, lines: lines, ownBuildBox: box)
+        asker.ask(question) { [weak self] answer in self?.later { $0.allowed(answer) } }
+    }
+
+    /// The person's answer. A second one, or one after the end, does not count.
+    private func allowed(_ answer: LabAnswer) {
+        guard state == .asking, let target else { return }
+        guard answer == .read else { return leave(.failed(.no)) }
+        if let no = system.refusal(target) { return leave(.failed(no)) }
+        state = .opening
+        // A thread of its own: macOS may ask the person now, and the call waits for that.
+        Thread.detachNewThread { [weak self, system] in
+            let (answer, port) = system.readPort(target.pid)
+            guard let self else { return LabPort.giveBack(port) }
+            later { $0.got(answer, port, target) }
+        }
+    }
+
+    private func got(_ answer: kern_return_t, _ port: mach_port_t, _ target: LabTarget) {
+        guard state == .opening else { return LabPort.giveBack(port) }
+        guard answer == KERN_SUCCESS, port != MACH_PORT_NULL else {
+            LabPort.giveBack(port)
+            return leave(.failed(system.look(target.pid)?.isStill(target) == true ? .notAllowed : .targetEnded))
+        }
+        let reader: MachReader
+        do {
+            // Asks the port in hand whose it is, and gives it back when it is another's.
+            reader = try MachReader(port: port, expecting: TargetIdentity(pid: target.pid, version: target.version))
+        } catch { return leave(.failed(error == .gone ? .targetEnded : .anotherProgram)) }
+        state = .open
+        work = LabWork(reader, settings: settings) { [weak self] news in
+            // Behind the call that started it, so that its answer goes first.
+            guard let self else { return }
+            reads.async { self.later { $0.scanEnded(news) } }
+        }
+        say(.opened(pageSize: UInt32(clamping: reader.pageSize)))
+    }
+
+    private func targetEnded() { if state != .leaving { leave(.failed(.targetEnded)) } }
+
+    // MARK: open
+
+    private func answered(_ number: UInt32, _ reply: LabReply?) {
+        guard state == .open, calls.remove(number) != nil else { return }
+        guard let reply else { return targetEnded() }
+        say(.reply(number, reply))
+        if reply == .started, !isScanning {
+            isScanning = true
+            tellProgress()
+        }
+    }
+
+    private func scanEnded(_ news: LabNews?) {
+        guard state == .open else { return }
+        isScanning = false
+        guard let news else { return targetEnded() }
+        say(.news(news))
+    }
+
+    /// One at a time, however many scans end and start in between.
+    private func tellProgress() {
+        guard !isTelling else { return }
+        isTelling = true
+        after(limits.progress) {
+            $0.isTelling = false
+            guard $0.state == .open, $0.isScanning else { return }
+            if let p = $0.work?.progress, $0.out.isEmpty { $0.say(.news(.progress(done: p.done, all: p.all))) }
+            $0.tellProgress()
+        }
+    }
+
+    // MARK: words and the end
+
+    /// false: Prosper is gone, and so is all of this.
+    @discardableResult
+    private func say(_ message: LabMessage) -> Bool {
+        if out.isEmpty { lastPush = now() }
+        guard out.send(message, to: pipe) else { finish(.done); return false }
+        pushLater()
+        return true
+    }
+
+    private func pushLater() {
+        guard !isPushing, !out.isEmpty else { return }
+        isPushing = true
+        after(limits.piece) {
+            $0.isPushing = false
+            guard $0.state != .ended else { return }
+            guard let count = $0.out.push(to: $0.pipe) else { return $0.finish(.done) }
+            if count > 0 { $0.lastPush = $0.now() }
+            if $0.out.isEmpty { if $0.state == .leaving { $0.finish(.done) } }
+            else if $0.now() - $0.lastPush > $0.limits.stuck { $0.finish(.done) }
+            else { $0.pushLater() }
+        }
+    }
+
+    /// The last word; the end comes when it is out.
+    private func leave(_ last: LabMessage) {
+        guard state != .leaving, state != .ended else { return }
+        state = .leaving
+        watch = nil
+        work?.clear()
+        guard say(last) else { return }
+        if out.isEmpty { return finish(.done) }
+        after(limits.leave) { $0.finish(.done) }
+    }
+
+    private func finish(_ exit: StageExit) {
+        guard state != .ended else { return }
+        state = .ended
+        watch = nil
+        work?.clear()
+        work = nil
+        if let source { source.cancel() } else { close(pipe) }
+        source = nil
+        onEnd(exit)
+    }
+}

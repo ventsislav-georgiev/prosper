@@ -125,7 +125,7 @@ package struct StageProven: Sendable {
 
     /// Hands bytes that were just read from `pipe` to the decoder. false: they are somebody else's, and none was handed on.
     /// Of a process that is gone the decoder gives only its last words from here on (StageMessage.isLastWord).
-    package func hand(_ bytes: [UInt8], from pipe: Int32, to decoder: inout StageDecoder) -> Bool {
+    package func hand(_ bytes: [UInt8], from pipe: Int32, to decoder: inout some StageTaking) -> Bool {
         switch look(pipe) {
         case .other: return false
         case .gone(let rest):

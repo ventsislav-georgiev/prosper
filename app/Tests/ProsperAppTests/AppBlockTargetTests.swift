@@ -109,7 +109,8 @@ final class AppBlockTargetTests: XCTestCase {
         let manifest = try String(contentsOf: Self.appDir.appendingPathComponent("Package.swift"), encoding: .utf8)
         let users = manifest.matches(of: /\.(?:target|executableTarget)\(\s*name: "(\w+)",\s*dependencies: \[([^\]]*)\]/)
             .filter { $0.2.contains(#""ProsperAppBlock""#) || $0.2.contains(#""ProsperAppStageCore""#) }.map { String($0.1) }
-        XCTAssertEqual(users, ["ProsperAppBlock", "ProsperAppStage"])
+        // #3053: the memory tool shares the proof and the frames, its client the start.
+        XCTAssertEqual(users, ["ProsperAppBlock", "ProsperAppStage", "ProcessMemoryToolCore", "ProsperMemoryTool", "ProcessMemoryToolAppSide"])
     }
 
     func testTheRootDeclaresThemWithoutAProduct() throws {

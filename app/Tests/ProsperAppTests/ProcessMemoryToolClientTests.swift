@@ -1,0 +1,376 @@
+import Darwin
+import Foundation
+import ProcessMemoryCore
+import ProcessMemoryToolAppSide
+@testable import ProcessMemoryToolCore
+import ProsperAppBlock
+@testable import ProsperAppStageCore
+import XCTest
+
+/// #3053: Prosper's side, with the real program ProsperMemoryTool on the practice program, and with a made-up tool.
+final class ProcessMemoryToolClientTests: XCTestCase {
+    private static let locale = "en_US"
+
+    private func files(_ folder: URL) throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: folder.path) }
+
+    private func exact(_ number: String) -> LabRule { LabRule(.exact, .int32, first: number, locale: Self.locale) }
+
+    // MARK: the real tool
+
+    func testAFullSearchOverTheRealPipe() throws {
+        let practice = try PracticeRig(), folder = tempDir(), tool = LabRealTool(), events = tool.events
+        defer { practice.end() }
+        let client = try tool.client("yes", on: practice, folder: folder, asker: "the test")
+        client.start()
+        try tool.opened()
+        XCTAssertEqual(tool.asked.value, 1, tool.story)
+        let place = try practice.address("i32"), hidden = try practice.made("region 4")
+        let page = UInt64(getpagesize()), closed = LabPiece(address: hidden + page, count: 8)
+        guard case .success(.pieces(let open))? = client.answer(.readMany([closed])) else { return XCTFail("no pieces: \(tool.story)") }
+        XCTAssertEqual(open.map { $0?.count }, [8], "it can be read before it is hidden")
+        XCTAssertEqual(try practice.child.ask("hide 1").hasPrefix("ok"), true)
+
+        guard case .success(.regions(let regions))? = client.answer(.regions(RegionFilter(), from: 0)) else { return XCTFail("no regions") }
+        XCTAssertTrue(regions.isWhole)
+        XCTAssertEqual(regions.regions.reduce(0) { $0 + $1.memory.size }, regions.bytes, "all of them fit into one answer")
+        XCTAssertEqual(regions.regions.count, Int(regions.count))
+        XCTAssertTrue(regions.regions.contains { $0.memory.start <= place && place - $0.memory.start < $0.memory.size })
+        guard regions.count > 1 else { return XCTFail("one region at most") }
+        guard case .success(.regions(let rest))? = client.answer(.regions(RegionFilter(), from: regions.count - 1)) else { return XCTFail("no rest") }
+        XCTAssertEqual(rest.regions, regions.regions.suffix(1), "goes on in the same list")
+
+        let pieces = client.answer(.readMany([LabPiece(address: place, count: 4), closed, LabPiece(address: 0, count: 1), LabPiece(address: .max, count: 9)]))
+        XCTAssertEqual(pieces, .success(.pieces([littleEndian(Int32(111111)), nil, nil, nil])))
+
+        // Refused, and the tool goes on.
+        XCTAssertEqual(client.answer(.scanNext(exact("1"))), .success(.refused(.needsEarlierScan)))
+        XCTAssertEqual(client.answer(.scanUndo), .success(.refused(.nothingToUndo)))
+        XCTAssertEqual(client.answer(.scanStart(exact("1.5"), step: 0, RegionFilter())), .success(.refused(.badRule)))
+        XCTAssertEqual(client.answer(.scanStart(exact("1"), step: 3, RegionFilter())), .success(.refused(.badStep)))
+        XCTAssertEqual(client.answer(.readMany([LabPiece(address: 0, count: UInt32(LabWire.mostBytes) + 1)])), .failure(.tooMuch))
+
+        func scan(_ call: LabCall) -> LabHits? {
+            let seen = events.all.value.count
+            XCTAssertEqual(client.answer(call), .success(.started))
+            let end = Date(timeIntervalSinceNow: 60)
+            while Date() < end {
+                for event in events.all.value.dropFirst(seen) {
+                    if case .news(.scanDone(let hits)) = event { return hits }
+                    if case .news(.progress) = event { continue }
+                    XCTFail("\(event)")
+                    return nil
+                }
+                usleep(1000)
+            }
+            return nil
+        }
+        func rows() -> [LabRow] {
+            guard case .success(.results(let rows))? = client.answer(.results(from: 0, count: 1000)) else { return [] }
+            return rows
+        }
+        func row(_ old: Int32, _ now: Int32) -> LabRow { LabRow(address: place, old: littleEndian(old), now: littleEndian(now)) }
+        let first = try XCTUnwrap(scan(.scanStart(exact("111111"), step: 0, RegionFilter())))
+        XCTAssertEqual(rows().count, Int(min(first.count, 1000)))
+        XCTAssertTrue(rows().contains(row(111_111, 111_111)))
+        XCTAssertEqual(try practice.child.ask("set i32 222222"), "ok i32 222222")
+        let wrong = try XCTUnwrap(scan(.scanNext(exact("222223"))))
+        XCTAssertEqual(wrong.count, 0, "a value that is nowhere")
+        XCTAssertEqual(rows(), [])
+        guard case .success(.undone(let again))? = client.answer(.scanUndo) else { return XCTFail("no undo") }
+        XCTAssertEqual(again.count, first.count)
+        let second = try XCTUnwrap(scan(.scanNext(exact("222222"))))
+        XCTAssertEqual(second.count, 1)
+        XCTAssertEqual(try practice.child.ask("set i32 333333"), "ok i32 333333")
+        XCTAssertEqual(client.answer(.results(from: 0, count: 1000)), .success(.results([row(222_222, 333_333)])))
+        XCTAssertEqual(client.answer(.results(from: 1, count: 1000)), .success(.results([])))
+        XCTAssertEqual(client.answer(.results(from: .max, count: 1)), .success(.results([])))
+        guard case .success(.undone(let back))? = client.answer(.scanUndo) else { return XCTFail("no undo") }
+        XCTAssertEqual(back.count, first.count)
+        XCTAssertTrue(rows().contains(row(111_111, 333_333)))
+
+        XCTAssertNotNil(scan(.scanStart(LabRule(.unknown, .int32, locale: Self.locale), step: 0, RegionFilter())), "this one keeps all values in a file")
+        XCTAssertEqual(try files(folder), [], "which has no name")
+        XCTAssertEqual(try practice.child.ask("set i32 444444"), "ok i32 444444")
+        XCTAssertNotNil(scan(.scanNext(LabRule(.upBy, .int32, first: "111111", locale: Self.locale))))
+        XCTAssertEqual(try practice.child.ask("set i32 555555"), "ok i32 555555")
+        XCTAssertTrue(rows().contains(row(444_444, 555_555)), "only 333333, out of the file, makes it one that rose by so much")
+
+        client.stop()
+        XCTAssertEqual(events.end, .ended(.stopped))
+        XCTAssertEqual(tool.ended(), StageExit.done.rawValue)
+        XCTAssertEqual(client.answer(.scanUndo), .failure(.ended(.stopped)))
+    }
+
+    func testTheTargetsEndIsTheEndOfTheTool() throws {
+        let practice = try PracticeRig(), tool = LabRealTool()
+        defer { practice.end() }
+        let client = try tool.client("yes", on: practice, folder: tempDir())
+        client.start()
+        try tool.opened()
+        practice.child.kill()
+        XCTAssertEqual(tool.events.end, .ended(.failed(.targetEnded)), tool.story)
+        XCTAssertEqual(tool.ended(), StageExit.done.rawValue)
+    }
+
+    /// The real program with a no, without an asker, and with a parent it cannot prove: none of them asks for the port.
+    func testTheRealToolOpensNothingWithoutAYesOrForAStranger() throws {
+        let practice = try PracticeRig()
+        defer { practice.end() }
+        let rows: [(String, Bool, MemoryToolEnd, Int32)] = [
+            ("no", true, .failed(.no), StageExit.done.rawValue), ("nobody", true, .failed(.no), StageExit.done.rawValue),
+            ("yes", false, .lost, StageExit.foreign.rawValue),
+        ]
+        for (answer, isAnyParent, want, code) in rows {
+            let tool = LabRealTool()
+            let client = try tool.client(answer, on: practice, folder: tempDir(), isAnyParent: isAnyParent)
+            client.start()
+            guard tool.events.end == .ended(want) else { return XCTFail("\(answer), \(isAnyParent): \(tool.story)") }
+            XCTAssertEqual(tool.events.all.value.count, 1, answer)
+            XCTAssertEqual(tool.ended(), code, answer)
+            XCTAssertEqual(tool.asked.value, 0, answer)
+        }
+    }
+
+    /// A yes without a port opens nothing, and a row that waits for the opening hears why.
+    func testARealToolThatGetsNoPortSaysSoAndOpensNothing() throws {
+        let practice = try PracticeRig(), tool = LabRealTool()
+        defer { practice.end() }
+        let client = try tool.client("yes", on: practice, folder: tempDir(), gives: false)
+        client.start()
+        XCTAssertThrowsError(try tool.opened()) { XCTAssertTrue("\($0)".contains("thrown away"), "\($0)") }
+        XCTAssertEqual(tool.events.all.value, [.ended(.failed(.notAllowed))], tool.story)
+        XCTAssertEqual(tool.ended(), StageExit.done.rawValue)
+        XCTAssertEqual(tool.asked.value, 1, "and it asks once")
+    }
+
+    /// Prosper goes in the middle of a scan over the shared libraries, some gigabytes, which are read and never written.
+    func testThePipesEndInTheMiddleOfAScanEndsTheToolAndLeavesNoFile() throws {
+        let practice = try PracticeRig(), folder = tempDir(), tool = LabRealTool(), events = tool.events
+        defer { practice.end() }
+        var client: MemoryToolClient? = try tool.client("yes", on: practice, folder: folder)
+        client?.start()
+        try tool.opened()
+        XCTAssertEqual(client?.answer(.scanStart(LabRule(.unknown, .int32, locale: Self.locale), step: 0, RegionFilter())), .success(.started))
+        XCTAssertTrue(events.first { if case .news(.scanDone) = $0 { true } else { false } } != nil, "a file of old values is open")
+        var all = RegionFilter()
+        (all.writableOnly, all.privateOnly, all.sharedCache) = (false, false, true)
+        let seen = events.all.value.count
+        XCTAssertEqual(client?.answer(.scanStart(LabRule(.exact, .int64, first: "81985529216486895", locale: Self.locale), step: 1, all)), .success(.started))
+        // Some of it is read and some is not.
+        let end = Date(timeIntervalSinceNow: 60)
+        var isRunning = false
+        while !isRunning, Date() < end {
+            for event in events.all.value.dropFirst(seen) {
+                guard case .news(.progress(let done, let whole)) = event else { return XCTFail("the scan was over too soon: \(event)") }
+                if done > 0, done < whole { isRunning = true }
+            }
+            usleep(1000)
+        }
+        XCTAssertTrue(isRunning, "no progress: \(tool.story)")
+        XCTAssertNil(tool.exit.value)
+        client = nil
+        XCTAssertEqual(tool.ended(), StageExit.done.rawValue, "by itself, not by its lifeline")
+        XCTAssertEqual(try files(folder), [])
+    }
+
+    // MARK: a made-up tool in this process
+
+    /// The tool's end of the pipe, held by the test.
+    private final class MadeUp: @unchecked Sendable {
+        let events = LabEvents(), isGone = Shared(false), pipe = Shared<Int32>(-1), ended = Shared(0)
+        /// The client asks for the token of a tool that is gone only after its end of the pipe is closed, however slow this Mac is.
+        private let closed = DispatchSemaphore(value: 0)
+        private(set) var client: MemoryToolClient!
+        private var decoder = LabDecoder(longest: LabWire.longestCall)
+
+        init(ask: Double = 60, spawns: Bool = true) {
+            let (pipe, isGone, ended, closed) = (pipe, isGone, ended, closed)
+            var limits = MemoryToolLimits()
+            (limits.ask, limits.leave) = (ask, 0.05)
+            client = MemoryToolClient(LabOpen(target: LabRig.target, asker: "", session: .none), spawner: { end, _ in
+                guard spawns else { return nil }
+                pipe.value = dup(end)
+                StagePipe.prepare(pipe.value)
+                return StageChild(pid: getpid()) { ended.change { $0 += 1 } }
+            }, limits: limits, proof: { _ in
+                var peer = StagePeer(identifier: "org.example.right") { getpid() }
+                peer.skipsSignature = true
+                let real = peer.token
+                peer.token = {
+                    guard isGone.value else { return real($0) }
+                    if closed.wait(timeout: .now() + 60) == .success { closed.signal() }
+                    return nil
+                }
+                return peer
+            }, onEvent: events.add)
+            client.start()
+        }
+
+        func say(raw: [UInt8]) { XCTAssertEqual(Darwin.send(pipe.value, raw, raw.count, 0), raw.count) }
+        func say(_ words: [LabMessage]) { say(raw: words.flatMap(LabWire.frame)) }
+        func close() {
+            if pipe.value >= 0 { Darwin.close(pipe.value) }
+            pipe.value = -1
+            closed.signal()
+        }
+        /// The next word of the client; nil: none in a minute.
+        func next() throws -> LabMessage? {
+            let end = Date(timeIntervalSinceNow: 60)
+            while Date() < end {
+                if let message = try decoder.next() { return message }
+                if case .bytes(let bytes) = StagePipe.receive(pipe.value) { decoder.push(bytes) } else { usleep(1000) }
+            }
+            return nil
+        }
+        func waitForThePipe() -> Bool {
+            let end = Date(timeIntervalSinceNow: 60)
+            while pipe.value < 0, Date() < end { usleep(1000) }
+            return pipe.value >= 0
+        }
+        /// Until it is open.
+        func open() throws {
+            XCTAssertTrue(waitForThePipe())
+            say([.ask])
+            XCTAssertEqual(try next(), .open(LabOpen(target: LabRig.target, asker: "", session: .none)))
+            say([.opened(pageSize: 16_384)])
+            XCTAssertEqual(events.first { _ in true }, .opened(pageSize: 16_384))
+        }
+    }
+
+    /// sec-1, G1: of a tool that is gone only failed or stopped count.
+    func testOfAToolThatIsGoneOnlyFailedAndStoppedCount() throws {
+        let hits = LabHits(count: 1, notReadBytes: 0, dropped: 0)
+        for (last, want) in [([LabMessage.failed(.targetEnded)], MemoryToolEnd.failed(.targetEnded)), ([.stopped], .stopped), ([], .lost)] {
+            let tool = MadeUp(), reply = Shared<MemoryToolClient.Reply?>(nil)
+            try tool.open()
+            tool.client.call(.scanUndo) { reply.value = $0 }
+            XCTAssertEqual(try tool.next(), .call(1, .scanUndo))
+            tool.isGone.value = true
+            tool.say([.reply(1, .undone(hits)), .news(.scanDone(hits))] + last)
+            tool.close()
+            XCTAssertEqual(tool.events.end, .ended(want))
+            XCTAssertEqual(tool.events.all.value.count, 2, "opened and ended, no news")
+            XCTAssertEqual(reply.value, .failure(.ended(want)))
+        }
+    }
+
+    func testWhatAProvenToolMayNotSay() throws {
+        let long = withUnsafeBytes(of: UInt32(LabWire.longestReply + 1).bigEndian) { Array($0) }
+        let rows: [(String, [UInt8])] = [
+            ("an answer over the limits", long), ("an answer nobody waits for", LabWire.frame(.reply(1, .started))),
+            ("opened twice", LabWire.frame(.opened(pageSize: 1))), ("asks again", LabWire.frame(.ask)), ("Prosper's own word", LabWire.frame(.stop)),
+        ]
+        for (what, bytes) in rows {
+            let tool = MadeUp()
+            try tool.open()
+            tool.say(raw: bytes)
+            XCTAssertEqual(tool.events.end, .ended(.broken), what)
+            let end = Date(timeIntervalSinceNow: 60)
+            while tool.ended.value == 0, Date() < end { usleep(1000) }
+            XCTAssertEqual(tool.ended.value, 1, "ended hard: \(what)")
+            tool.close()
+        }
+    }
+
+    func testNothingIsSaidToWhoIsNotProven() throws {
+        let early = MadeUp()
+        XCTAssertTrue(early.waitForThePipe())
+        early.say([.ask, .opened(pageSize: 1)])
+        XCTAssertEqual(early.events.end, .ended(.foreign), "more than the ask lay in the pipe")
+        let end = Date(timeIntervalSinceNow: 60)
+        while StagePipe.receive(early.pipe.value) == .nothing, Date() < end { usleep(1000) }
+        XCTAssertEqual(StagePipe.receive(early.pipe.value), .end, "not a word to it")
+        early.close()
+        XCTAssertEqual(MadeUp(spawns: false).events.end, .ended(.notStarted))
+        let silent = MadeUp(ask: 0.05)
+        XCTAssertEqual(silent.events.end, .ended(.notStarted))
+        silent.close()
+    }
+
+    func testCallsNeedAnOpenProgramAndHaveALimit() throws {
+        let tool = MadeUp()
+        XCTAssertEqual(tool.client.answer(.scanUndo), .failure(.notOpen))
+        try tool.open()
+        for _ in 0..<LabWire.mostOpen { tool.client.call(.scanUndo) { _ in } }
+        XCTAssertEqual(tool.client.answer(.scanUndo), .failure(.tooManyCalls))
+        tool.close()
+        XCTAssertEqual(tool.events.end, .ended(.lost))
+    }
+
+    // MARK: the wire
+
+    func testEveryMessageComesBackAsItWas() throws {
+        var filter = RegionFilter()
+        filter.sharedCache = true
+        let region = MachRegion(memory: MemoryRegion(start: 1 << 40, size: .max >> 1), protection: 3, tag: 7), hits = LabHits(count: .max, notReadBytes: 2, dropped: 3)
+        let calls: [LabCall] = [.regions(filter, from: 5), .readMany([LabPiece(address: .max, count: 1), LabPiece(address: 2, count: 3)]),
+                                .scanStart(LabRule(.between, .double, first: "1,5", second: "2,5", locale: "bg_BG"), step: 4, filter), .scanNext(exact("7")), .scanUndo,
+                                .results(from: .max, count: 1000)]
+        let replies: [LabReply] = [.regions(LabRegions(count: 9, bytes: .max, isWhole: false, regions: [region, region])), .pieces([[1, 2], nil, []]), .started, .undone(hits),
+                                   .results([LabRow(address: 1, old: [1], now: nil), LabRow(address: 2, old: [1, 2], now: [3, 4])])] + LabNo.allCases.map(LabReply.refused)
+        let news: [LabNews] = [.progress(done: 1, all: .max), .scanDone(hits)] + LabStop.allCases.map { .scanStopped($0, limit: .max) }
+        let open = LabSession.allCases.map { LabMessage.open(LabOpen(target: LabTarget(pid: -1, unique: .max, version: .max, path: "/ä"), asker: "ö", session: $0)) }
+        let all: [LabMessage] = open + [.ask, .opened(pageSize: 16_384), .cancel, .stop, .stopped] + calls.map { .call(.max, $0) } + replies.map { .reply(1, $0) }
+            + news.map(LabMessage.news) + LabFailure.allCases.map(LabMessage.failed)
+        var decoder = LabDecoder(longest: LabWire.longestReply), got: [LabMessage] = []
+        for byte in all.flatMap(LabWire.frame) {
+            decoder.push([byte])
+            while let message = try decoder.next() { got.append(message) }
+        }
+        XCTAssertEqual(got, all)
+        XCTAssertTrue(decoder.isEmpty)
+    }
+
+    func testALongNameOfWhoAsksIsCutAfterAWholeCharacter() throws {
+        for (asker, want) in [(String(repeating: "x", count: 512), 512), (String(repeating: "x", count: 513), 512), (String(repeating: "x", count: 511) + "é", 511),
+                              (String(repeating: "👩‍👩‍👧‍👧", count: 100), 500)] {
+            let open = LabOpen(target: LabRig.target, asker: asker, session: .none)
+            XCTAssertEqual(open.asker.utf8.count, want)
+            XCTAssertTrue(asker.hasPrefix(open.asker))
+            var decoder = LabDecoder(longest: LabWire.longestCall)
+            decoder.push(LabWire.frame(.open(open)))
+            XCTAssertEqual(try decoder.next(), .open(open))
+        }
+    }
+
+    func testFramesOverTheLimitsAreRefused() throws {
+        func problem(_ bytes: [UInt8], _ longest: Int = LabWire.longestCall) -> StageDecoder.Problem? {
+            var decoder = LabDecoder(longest: longest)
+            decoder.push(bytes)
+            do throws(StageDecoder.Problem) { _ = try decoder.next(); return nil } catch { return error }
+        }
+        let piece = LabPiece(address: 1, count: 1)
+        XCTAssertEqual(problem(LabWire.frame(.call(1, .readMany(Array(repeating: piece, count: 1000))))), nil)
+        XCTAssertEqual(problem(LabWire.frame(.call(1, .readMany(Array(repeating: piece, count: 1001))))), .payload)
+        XCTAssertEqual(problem(LabWire.frame(.call(1, .readMany([])))), .payload)
+        XCTAssertEqual(problem(LabWire.frame(.call(1, .readMany([LabPiece(address: 1, count: 1 << 20)])))), nil)
+        XCTAssertEqual(problem(LabWire.frame(.call(1, .readMany([LabPiece(address: 1, count: 1 << 20), piece])))), .payload)
+        XCTAssertEqual(problem(LabWire.frame(.call(1, .results(from: 0, count: 1001)))), .payload)
+        XCTAssertEqual(problem(LabWire.frame(.call(1, .results(from: 0, count: 0)))), .payload)
+        XCTAssertEqual(problem(LabWire.frame(.call(1, .scanNext(exact(String(repeating: "1", count: 65)))))), .payload)
+        XCTAssertEqual(problem(LabWire.frame(.open(LabOpen(target: LabTarget(pid: 1, unique: 1, version: 1, path: "relative"), asker: "", session: .none)))), .payload)
+        XCTAssertEqual(problem([0, 0, 0x40, 1]), .length)
+        XCTAssertEqual(problem([0, 0, 0, 2, 9, 1]), .version)
+        XCTAssertEqual(problem([0, 0, 0, 2, LabWire.version, 99]), .kind)
+        XCTAssertEqual(problem([0, 0, 0, 3, LabWire.version, 1, 0]), .payload, "bytes after the end")
+        let full = LabWire.frame(.reply(1, .pieces(Array(repeating: [UInt8](repeating: 7, count: 1048), count: 1000))))
+        XCTAssertEqual(problem(full, LabWire.longestReply), nil, "the longest answer fits")
+        XCTAssertLessThan(full.count, LabWire.longestReply)
+    }
+
+    func testALongAnswerGoesOutInPiecesAndWhole() throws {
+        let ends = try XCTUnwrap(StagePipe.pair()), out = LabOutbox()
+        defer { close(ends.prosper); close(ends.helper) }
+        let long = LabMessage.reply(1, .pieces([[UInt8](repeating: 7, count: 1 << 20)]))
+        XCTAssertTrue(out.send(long, to: ends.helper))
+        XCTAssertFalse(out.isEmpty, "more than the pipe holds")
+        XCTAssertTrue(out.send(.stopped, to: ends.helper))
+        var decoder = LabDecoder(longest: LabWire.longestReply), got: [LabMessage] = []
+        for _ in 0..<10_000 where got.count < 2 {
+            if case .bytes(let bytes) = StagePipe.receive(ends.prosper) { decoder.push(bytes) }
+            XCTAssertNotNil(out.push(to: ends.helper))
+            while let message = try decoder.next() { got.append(message) }
+        }
+        XCTAssertEqual(got, [long, .stopped])
+    }
+}

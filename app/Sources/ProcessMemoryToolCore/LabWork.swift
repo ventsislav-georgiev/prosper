@@ -1,0 +1,125 @@
+import Foundation
+import ProcessMemoryCore
+
+/// #3053: the opened program: its memory and one search in it. `answer` may wait for the target's memory, so it runs on a
+/// queue of its own, one call after the other; `cancel` and `clear` come from any thread.
+final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` in `answer` only
+    /// The regions of the filter that is set, for ScanSession.
+    private final class Memory: TargetMemory, @unchecked Sendable {
+        let reader: MachReader
+        private let lock = NSLock()
+        private var held = RegionFilter()
+        var filter: RegionFilter {
+            get { lock.withLock { held } }
+            set { lock.withLock { held = newValue } }
+        }
+        init(_ reader: MachReader) { self.reader = reader }
+        var pageSize: Int { reader.pageSize }
+        func regions() throws(ReadFault) -> [MemoryRegion] { try reader.map(filter).regions.map(\.memory) }
+        func read(_ address: UInt64, into buffer: UnsafeMutableRawBufferPointer) throws(ReadFault) -> Int { try reader.read(address, into: buffer) }
+    }
+
+    private let memory: Memory
+    private let session: ScanSession
+    private let onScanEnd: @Sendable (LabNews?) -> Void
+    /// Of the last `regions` from 0 on.
+    private var list = MachMap(regions: [], isWhole: false)
+
+    /// `onScanEnd`, on a thread of the scan: how it ended; nil: the target is gone.
+    init(_ reader: MachReader, settings: ScanSettings, onScanEnd: @escaping @Sendable (LabNews?) -> Void) {
+        memory = Memory(reader)
+        session = ScanSession(memory: memory, settings: settings)
+        self.onScanEnd = onScanEnd
+    }
+
+    var progress: ScanProgress? { session.progress }
+    func cancel() { session.cancel() }
+    func clear() { session.clear() }
+
+    /// Throws only `.targetGone`.
+    func answer(_ call: LabCall) throws(ReadFault) -> LabReply {
+        switch call {
+        case .regions(let filter, let from):
+            do throws(ReadFault) {
+                if from == 0 { list = try memory.reader.map(filter) }
+            } catch {
+                if error == .targetGone { throw error }
+                return .refused(.unreadable)
+            }
+            // The regions do not overlap, so the sum fits.
+            let part = list.regions.dropFirst(Int(from)).prefix(LabWire.mostRegions)
+            return .regions(LabRegions(count: UInt32(clamping: list.regions.count), bytes: list.regions.reduce(0) { $0 + $1.memory.size },
+                                       isWhole: list.isWhole, regions: Array(part)))
+        case .readMany(let pieces):
+            var found: [[UInt8]?] = []
+            for piece in pieces { found.append(try bytes(piece.address, Int(piece.count))) }
+            return .pieces(found)
+        case .scanStart(let rule, let step, let filter):
+            guard let rule = Self.rule(rule) else { return .refused(.badRule) }
+            if session.progress != nil { return .refused(.alreadyScanning) }   // before the filter: the running one may still ask for it
+            memory.filter = filter
+            return start { done throws(ScanRefusal) in try self.session.first(rule, step: step == 0 ? nil : Int(step), done: done) }
+        case .scanNext(let rule):
+            guard let rule = Self.rule(rule) else { return .refused(.badRule) }
+            return start { done throws(ScanRefusal) in try self.session.next(rule, done: done) }
+        case .scanUndo:
+            guard session.undo() else { return .refused(session.progress == nil ? .nothingToUndo : .alreadyScanning) }
+            return .undone(Self.hits(session.result))
+        case .results(let from, let count):
+            guard let result = session.result, let from = Int(exactly: from) else { return .results([]) }
+            let places: [ScanPlace]
+            do { places = try result.places(from: from, limit: Int(count)) } catch { return .refused(.file) }
+            var rows: [LabRow] = []
+            for place in places { rows.append(LabRow(address: place.address, old: place.bytes, now: try bytes(place.address, place.bytes.count))) }
+            return .results(rows)
+        }
+    }
+
+    /// nil: a part of it cannot be read.
+    private func bytes(_ address: UInt64, _ count: Int) throws(ReadFault) -> [UInt8]? {
+        var bytes = [UInt8](repeating: 0, count: count), fault: ReadFault?, got = 0
+        bytes.withUnsafeMutableBytes { room in
+            do throws(ReadFault) { got = try memory.read(address, into: room) } catch { fault = error }
+        }
+        if fault == .targetGone { throw .targetGone }
+        return fault == nil && got == count ? bytes : nil
+    }
+
+    private static func rule(_ rule: LabRule) -> ScanRule? {
+        try? ScanRule(rule.kind, type: rule.type, text: rule.first, secondText: rule.second, locale: Locale(identifier: rule.locale))
+    }
+
+    private func start(_ scan: (@escaping @Sendable (ScanEnd) -> Void) throws(ScanRefusal) -> Void) -> LabReply {
+        do throws(ScanRefusal) {
+            try scan { [weak self, onScanEnd] end in onScanEnd(Self.news(end, self?.session.result)) }
+            return .started
+        } catch {
+            let no: LabNo = switch error {
+            case .alreadyScanning: .alreadyScanning
+            case .badStep: .badStep
+            case .needsEarlierScan: .needsEarlierScan
+            case .firstScanOnly: .firstScanOnly
+            case .otherType: .otherType
+            }
+            return .refused(no)
+        }
+    }
+
+    private static func hits(_ result: ScanResult?) -> LabHits {
+        LabHits(count: UInt64(result?.count ?? 0), notReadBytes: result?.notReadBytes ?? 0, dropped: UInt64(result?.droppedCount ?? 0))
+    }
+
+    static func news(_ end: ScanEnd, _ result: ScanResult?) -> LabNews? {
+        switch end {
+        case .done: .scanDone(hits(result))
+        case .stopped(.targetGone): nil
+        case .stopped(.cancelled): .scanStopped(.cancelled, limit: 0)
+        case .stopped(.noRegions): .scanStopped(.noRegions, limit: 0)
+        case .stopped(.results(let limit)): .scanStopped(.results, limit: UInt64(clamping: limit))
+        case .stopped(.memory(let limit)): .scanStopped(.memory, limit: UInt64(clamping: limit))
+        case .stopped(.disk(let limit)): .scanStopped(.disk, limit: limit)
+        case .stopped(.freeSpace(let limit)): .scanStopped(.freeSpace, limit: limit)
+        case .stopped(.file): .scanStopped(.file, limit: 0)
+        }
+    }
+}

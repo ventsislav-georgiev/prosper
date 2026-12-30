@@ -91,6 +91,24 @@ final class ProcessMemoryMachAnswerTests: XCTestCase {
         XCTAssertEqual(entries.map(filter.takes), [true, true, true, true, true, true, false])
     }
 
+    /// #3053: MachWriter asks this while it holds the program, so it must end whatever the kernel says.
+    func testAnEntryThatIsAlwaysAMapInAMapEndsAtTheDeepest() throws {
+        for depth in [UInt32(0), 99] {
+            let asked = Shared<[UInt32]>([])
+            var calls = calls()
+            calls.region = { _, address, wanted in
+                asked.change { $0.append(wanted) }
+                return (KERN_SUCCESS, MapEntry(start: address, size: 0x4000, isSubmap: true, depth: depth))
+            }
+            let answer = try MachTask.take(0, expecting: Self.one, calls: calls).entry(at: 0x4000)
+            XCTAssertTrue(answer.1.isSubmap)
+            XCTAssertEqual(asked.value, Array(0...MachTask.deepest), "one answer for each depth, whatever depth it says")
+        }
+        var calls = calls()
+        calls.region = { _, address, wanted in (KERN_SUCCESS, MapEntry(start: address, size: 1, isSubmap: wanted < 2, depth: wanted)) }
+        XCTAssertEqual(try MachTask.take(0, expecting: Self.one, calls: calls).entry(at: 1).1.depth, 2, "no deeper than it must")
+    }
+
     // MARK: failures
 
     func testAFailedCallIsGoneOnlyWhenTheProgramIs() throws {

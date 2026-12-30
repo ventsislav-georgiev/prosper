@@ -59,8 +59,10 @@ final class MachTask: Sendable {
     /// The entry at the address, or the next one above it, inside the shared libraries too.
     func entry(at address: UInt64) -> (kern_return_t, MapEntry) {
         var answer = calls.region(port, address, 0)
-        while answer.0 == KERN_SUCCESS, answer.1.isSubmap, answer.1.depth < Self.deepest {
-            answer = calls.region(port, address, answer.1.depth + 1)
+        // Counted here, not by the depth the kernel gives back: MachWriter asks while it holds the program.
+        for depth in 1...Self.deepest {
+            guard answer.0 == KERN_SUCCESS, answer.1.isSubmap else { break }
+            answer = calls.region(port, address, depth)
         }
         return answer
     }
@@ -94,6 +96,10 @@ public struct MachRegion: Equatable, Sendable {
     public let protection: vm_prot_t
     /// What the memory is for: a VM_MEMORY_ number, or the program's own.
     public let tag: UInt32
+
+    public init(memory: MemoryRegion, protection: vm_prot_t, tag: UInt32) {
+        (self.memory, self.protection, self.tag) = (memory, protection, tag)
+    }
 }
 
 public struct MachMap: Equatable, Sendable {
@@ -101,6 +107,8 @@ public struct MachMap: Equatable, Sendable {
     public let regions: [MachRegion]
     /// False when the walk ended early, at its limit or at an answer that led nowhere.
     public let isWhole: Bool
+
+    public init(regions: [MachRegion], isWhole: Bool) { (self.regions, self.isWhole) = (regions, isWhole) }
 }
 
 /// #3052: a program that can only be read. It has no call that writes; a port that can only read is enough for it.
@@ -133,11 +141,15 @@ public final class MachReader: TargetMemory {
     public func regions() throws(ReadFault) -> [MemoryRegion] { try map().regions.map(\.memory) }
 
     /// The regions the filter takes.
-    public func map() throws(ReadFault) -> MachMap { try map(steps: 1_000_000) }
+    public func map() throws(ReadFault) -> MachMap { try map(filter) }
+
+    /// The regions another filter takes.
+    public func map(_ filter: RegionFilter) throws(ReadFault) -> MachMap { try map(steps: 1_000_000, filter) }
 
     /// Each step but those into an inner map goes on above the last one, so the walk ends and gives no address twice,
     /// also while the program changes its map.
-    func map(steps: Int) throws(ReadFault) -> MachMap {
+    func map(steps: Int, _ other: RegionFilter? = nil) throws(ReadFault) -> MachMap {
+        let filter = other ?? filter
         var found: [MachRegion] = []
         var at: UInt64 = 0, depth: UInt32 = 0
         for _ in 0..<steps {

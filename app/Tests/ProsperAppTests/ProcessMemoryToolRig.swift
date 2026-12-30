@@ -1,0 +1,264 @@
+import Darwin
+import Foundation
+import ProcessMemoryCore
+import ProcessMemoryToolAppSide
+@testable import ProcessMemoryToolCore
+import ProsperAppBlock
+import ProsperAppStageCore
+import XCTest
+
+/// #3053: the memory tool's server in this process, with the test at the other end of its pipe. Nothing here asks macOS for a
+/// port: the read port is always the test's own answer.
+final class LabRig: @unchecked Sendable {
+    static let target = LabTarget(pid: 4711, unique: 99, version: 7, path: "/Users/example/Games/Practice")
+    static let facts = LabFacts(pid: 4711, unique: 99, version: 7, users: [getuid(), getuid(), getuid()], path: target.path, flags: 0)
+
+    /// What the tool asks, and one answer for all; nil: the question stays open.
+    final class Asker: LabAsking {
+        let asked = Shared<[LabQuestion]>([])
+        let answer: LabAnswer?
+        /// Before the answer.
+        let before: @Sendable () -> Void
+        init(_ answer: LabAnswer?, before: @escaping @Sendable () -> Void = {}) { (self.answer, self.before) = (answer, before) }
+        func ask(_ question: LabQuestion, answer: @escaping @Sendable (LabAnswer) -> Void) {
+            asked.change { $0.append(question) }
+            guard let mine = self.answer else { return }
+            before()
+            answer(mine)
+            answer(mine)   // only the first counts
+        }
+    }
+
+    let prosper: Int32
+    let ports = Shared(0)
+    let exit = Shared<StageExit?>(nil)
+    private let server: LabServer
+    private var decoder = LabDecoder(longest: LabWire.longestReply)
+    private var isClosed = false
+
+    /// A system that knows one made-up program and gives no port.
+    static func system(_ port: @escaping @Sendable (pid_t) -> (kern_return_t, mach_port_t) = { _ in (KERN_FAILURE, 0) }) -> LabSystem {
+        var system = LabSystem(readPort: port)
+        system.home = nil
+        system.look = { $0 == LabRig.target.pid ? LabRig.facts : nil }
+        system.judge = { _, _ in .ask(maker: "TEAM123456", lines: [.runsCommands], ownBuildBox: false) }
+        system.watch = { _, _ in LabWatch(nil) }
+        return system
+    }
+
+    init(_ system: LabSystem, asker: (any LabAsking)?, folder: URL, open: Double = 60, progress: Double = 0.25, first: [UInt8] = [], peer change: (inout StagePeer) -> Void = { _ in }) throws {
+        let ends = try XCTUnwrap(StagePipe.pair())
+        prosper = ends.prosper
+        var peer = StagePeer(identifier: "org.example.right") { getpid() }
+        peer.skipsSignature = true
+        change(&peer)
+        var limits = LabServerLimits()
+        (limits.open, limits.progress) = (open, progress)
+        var system = system
+        let ports = ports, exit = exit, real = system.readPort
+        system.readPort = { pid in
+            ports.change { $0 += 1 }
+            return real(pid)
+        }
+        if !first.isEmpty { XCTAssertEqual(Darwin.send(prosper, first, first.count, 0), first.count) }
+        server = LabServer(pipe: ends.helper, queue: DispatchQueue(label: "lab-rig"), peer: peer, system: system, asker: asker,
+                           settings: ScanSettings(folder: folder, freeSpace: { 1 << 50 }), limits: limits, onEnd: { end in exit.value = end })
+        server.start()
+    }
+
+    deinit { close() }
+
+    func close() {
+        if !isClosed { Darwin.close(prosper) }
+        isClosed = true
+    }
+
+    func say(_ message: LabMessage) { say(raw: LabWire.frame(message)) }
+    func say(raw: [UInt8]) { XCTAssertEqual(Darwin.send(prosper, raw, raw.count, 0), raw.count) }
+
+    /// The next word of the tool; nil: it ended, or said nothing for a minute.
+    func next() throws -> LabMessage? {
+        let end = Date(timeIntervalSinceNow: 60)
+        while Date() < end {
+            if let message = try decoder.next() { return message }
+            switch StagePipe.receive(prosper) {
+            case .bytes(let bytes): decoder.push(bytes)
+            case .end: return nil
+            case .nothing: usleep(1000)
+            }
+        }
+        XCTFail("nothing for a minute")
+        return nil
+    }
+
+    /// Takes the ask and names the program.
+    func open(_ target: LabTarget = LabRig.target, asker: String = "Claude in session \"api\"", session: LabSession = .none) throws {
+        XCTAssertEqual(try next(), .ask)
+        say(.open(LabOpen(target: target, asker: asker, session: session)))
+    }
+
+    func ended() -> StageExit? {
+        waitFor { self.exit.value != nil }
+        return exit.value
+    }
+
+    @discardableResult
+    func waitFor(_ isTrue: () -> Bool) -> Bool {
+        let end = Date(timeIntervalSinceNow: 60)
+        while !isTrue(), Date() < end { usleep(1000) }
+        return isTrue()
+    }
+}
+
+/// One start of the real program ProsperMemoryTool, as the app would start it, with a made-up answer. Its port is the practice
+/// program's own: the tool asks for it by a service port of this test (LabPort.gift), never macOS.
+final class LabRealTool: Sendable {
+    static let word = "--made-up-memory-asker"
+
+    let events = LabEvents(), exit = Shared<Int32?>(nil)
+    /// How often the tool asked for the port.
+    let asked = Shared(0)
+    /// What the hand-over met, with the kernel's answers.
+    let notes = Shared<[String]>([])
+
+    /// `gives`: false throws the tool's question away.
+    func client(_ answer: String, on practice: PracticeRig, folder: URL, asker: String = "", isAnyParent: Bool = true, gives: Bool = true) throws -> MemoryToolClient {
+        let facts = try XCTUnwrap(LabSystem.systemLook(practice.child.pid))
+        let target = LabTarget(pid: facts.pid, unique: facts.unique, version: facts.version, path: try XCTUnwrap(facts.path))
+        let url = Bundle(for: LabRig.self).bundleURL.deletingLastPathComponent().appendingPathComponent("ProsperMemoryTool")
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: url.path), "no ProsperMemoryTool in the build folder")
+        let base = StageProcess.spawner(executable: url.path, arguments: [Self.word, answer, folder.path] + (isAnyParent ? ["--any-parent"] : []),
+                                        testWord: Self.word)
+        return MemoryToolClient(LabOpen(target: target, asker: asker, session: .none), spawner: { [self] pipe, onExit in
+            withService(of: practice, gives) {
+                base(pipe) { [exit] code in
+                    exit.value = code
+                    onExit(code)
+                }
+            }
+        }, proof: {
+            var peer = StagePeer.child($0, identifier: MemoryToolClient.identifier)
+            peer.skipsSignature = true
+            return peer
+        }, onEvent: events.add)
+    }
+
+    /// Everything known of this start, for the text of a red row.
+    var story: String { "events \(events.all.value), exit \(String(describing: exit.value)), asked \(asked.value), hand-over \(notes.value)" }
+
+    /// Throws at the first other word, with the reason.
+    func opened() throws {
+        guard events.first({ _ in true }) == .opened(pageSize: Int(getpagesize())) else { throw MemoryPracticeTests.Trouble(description: "not opened: \(story)") }
+    }
+
+    /// The exit code, awaited for a minute.
+    func ended() -> Int32? {
+        let end = Date(timeIntervalSinceNow: 60)
+        while exit.value == nil, Date() < end { usleep(1000) }
+        return exit.value
+    }
+
+    /// A child started in `body` finds a service port of this test in its third registered slot; the slots are put back.
+    private func withService(of practice: PracticeRig, _ gives: Bool, _ body: () -> StageChild?) -> StageChild? {
+        func failed(_ what: String, _ answer: kern_return_t) -> StageChild? {
+            notes.change { $0.append("\(what): \(answer)") }
+            return nil
+        }
+        var service = mach_port_t(MACH_PORT_NULL)
+        let made = mach_port_allocate(mach_task_self_, MACH_PORT_RIGHT_RECEIVE, &service)
+        guard made == KERN_SUCCESS else { return failed("no service port", made) }
+        let right = mach_port_insert_right(mach_task_self_, service, service, mach_msg_type_name_t(MACH_MSG_TYPE_MAKE_SEND))
+        guard right == KERN_SUCCESS else {
+            mach_port_mod_refs(mach_task_self_, service, MACH_PORT_RIGHT_RECEIVE, -1)
+            return failed("no right to the service port", right)
+        }
+        var child: StageChild?
+        // It answers, and then takes the port away, also when no child came.
+        defer {
+            let isStarted = child != nil, task = practice.controlPort(), port = service
+            Thread.detachNewThread { [self] in serve(port, task, isStarted, gives) }
+        }
+        var list: mach_port_array_t?
+        var count: mach_msg_type_number_t = 0
+        let looked = mach_ports_lookup(mach_task_self_, &list, &count)
+        guard looked == KERN_SUCCESS, let list, count == 3 else { return failed("no slots (\(count))", looked) }
+        var before = [list[0], list[1], list[2]], now = [list[0], list[1], service]
+        vm_deallocate(mach_task_self_, vm_address_t(bitPattern: list), vm_size_t(3 * MemoryLayout<mach_port_t>.stride))
+        let registered = mach_ports_register(mach_task_self_, &now, 3)
+        guard registered == KERN_SUCCESS else { return failed("the service port is not registered", registered) }
+        defer { mach_ports_register(mach_task_self_, &before, 3) }
+        child = body()
+        return child ?? failed("the program did not start", KERN_FAILURE)
+    }
+
+    /// Answers one question with the control port, waits for it 10 s at most, and gives all three rights back.
+    private func serve(_ service: mach_port_t, _ task: mach_port_t, _ isStarted: Bool, _ gives: Bool) {
+        let room = UnsafeMutableRawPointer.allocate(byteCount: 256, alignment: 8)
+        defer {
+            room.deallocate()
+            mach_port_deallocate(mach_task_self_, task)
+            mach_port_deallocate(mach_task_self_, service)
+            mach_port_mod_refs(mach_task_self_, service, MACH_PORT_RIGHT_RECEIVE, -1)
+        }
+        guard isStarted else { return }
+        let none = mach_port_name_t(MACH_PORT_NULL), head = room.assumingMemoryBound(to: mach_msg_header_t.self)
+        memset(room, 0, 256)
+        let end = Date(timeIntervalSinceNow: 10)
+        var got = MACH_RCV_TIMED_OUT
+        while got == MACH_RCV_TIMED_OUT, exit.value == nil, Date() < end { got = mach_msg(head, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, 256, service, 50, none) }
+        guard got == MACH_MSG_SUCCESS, head.pointee.msgh_id == LabPort.giftWord else {
+            notes.change { $0.append("the tool did not ask: \(got)") }
+            return
+        }
+        asked.change { $0 += 1 }
+        let reply = head.pointee.msgh_remote_port
+        guard gives else {
+            notes.change { $0.append("thrown away") }
+            mach_port_deallocate(mach_task_self_, reply)
+            return
+        }
+        memset(room, 0, 256)
+        head.pointee.msgh_bits = MACH_MSGH_BITS_COMPLEX | mach_msg_bits_t(MACH_MSG_TYPE_MOVE_SEND_ONCE)
+        head.pointee.msgh_size = 40
+        head.pointee.msgh_remote_port = reply
+        head.pointee.msgh_id = LabPort.giftWord
+        // As LabPort.gift reads it; the last word is the kind of right.
+        room.storeBytes(of: 1, toByteOffset: 24, as: UInt32.self)
+        room.storeBytes(of: task, toByteOffset: 28, as: mach_port_t.self)
+        room.storeBytes(of: UInt32(MACH_MSG_TYPE_COPY_SEND) << 16, toByteOffset: 36, as: UInt32.self)
+        let sent = mach_msg(head, MACH_SEND_MSG | MACH_SEND_TIMEOUT, 40, 0, none, 10_000, none)
+        notes.change { $0.append("answered: \(sent)") }
+        if sent != MACH_MSG_SUCCESS { mach_port_deallocate(mach_task_self_, reply) }   // so that the tool hears of it
+    }
+}
+
+/// What a client told, in order.
+final class LabEvents: Sendable {
+    let all = Shared<[MemoryToolEvent]>([])
+    var add: @Sendable (MemoryToolEvent) -> Void { { [all] event in all.change { $0.append(event) } } }
+    /// The first that fits, awaited for a minute; nil at once when the end came without one.
+    func first(_ fits: (MemoryToolEvent) -> Bool) -> MemoryToolEvent? {
+        let end = Date(timeIntervalSinceNow: 60)
+        while Date() < end {
+            let now = all.value
+            if let found = now.first(where: fits) { return found }
+            if case .ended? = now.last { return nil }
+            usleep(1000)
+        }
+        return nil
+    }
+    var end: MemoryToolEvent? { first { if case .ended = $0 { true } else { false } } }
+}
+
+extension MemoryToolClient {
+    /// The answer, awaited for a minute.
+    func answer(_ call: LabCall) -> Reply? {
+        let got = Shared<Reply?>(nil), done = DispatchSemaphore(value: 0)
+        self.call(call) {
+            got.value = $0
+            done.signal()
+        }
+        _ = done.wait(timeout: .now() + 60)
+        return got.value
+    }
+}

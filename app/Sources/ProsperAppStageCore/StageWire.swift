@@ -54,7 +54,7 @@ package enum StageWire {
     /// The most requests that wait for an answer (StageClient); a take over goes beside them (#3243).
     package static let mostOpen = 8
     /// What each end of the pipe holds unread: more than eight of the longest frames. The 8 KB of macOS would be less.
-    static let room: Int32 = 65_536
+    package static let room: Int32 = 65_536
     /// The longest reason, in bytes of UTF-8.
     package static let longestReason = 500
 
@@ -77,7 +77,7 @@ package enum StageWire {
         case .answer(let number, let answer): body.append(8); body += bytes(number) + self.answer(answer)
         case .news(let news): body.append(9); body += self.news(news)
         }
-        return bytes(UInt32(body.count)) + body
+        return StageFrame.wrap(body)
     }
 
     /// Absolute, no longer than macOS takes, and without the zero that would end it early.
@@ -187,13 +187,42 @@ package enum StageWire {
     }
 }
 
+/// The frame around a message, also around those of the memory tool (LabWire, #3053): its length, then its body, which begins
+/// with the version and the kind.
+package enum StageFrame {
+    package static func wrap(_ body: [UInt8]) -> [UInt8] { withUnsafeBytes(of: UInt32(body.count).bigEndian) { Array($0) } + body }
+
+    /// The length the next frame says, judged before the rest of it is awaited. nil: not there yet.
+    package static func length(_ kept: [UInt8], longest: Int) throws(StageDecoder.Problem) -> Int? {
+        guard kept.count >= 4 else { return nil }
+        let said = StageWire.number(kept[0..<4])
+        guard said >= 2, said <= UInt32(longest) else { throw .length }
+        return Int(said)
+    }
+
+    /// Takes the body of the next frame out of `kept`; at least two bytes. nil: not all of it is there yet.
+    package static func cut(_ kept: inout [UInt8], length: Int, version: UInt8) throws(StageDecoder.Problem) -> [UInt8]? {
+        guard kept.count - 4 >= length else { return nil }
+        let body = Array(kept[4..<(4 + length)])
+        kept.removeFirst(4 + length)
+        guard body[0] == version else { throw .version }
+        return body
+    }
+}
+
+/// What StageProven.hand gives proven bytes to.
+package protocol StageTaking {
+    /// Set by StageProven.hand: every message but a last word is left out.
+    var onlyLastWords: Bool { get set }
+    mutating func push(_ bytes: [UInt8])
+}
+
 /// Takes any bytes in any pieces. After the first problem it stays broken: there is no way to find the next frame.
-package struct StageDecoder: Sendable {
+package struct StageDecoder: StageTaking, Sendable {
     package enum Problem: Error, Equatable, Sendable { case length, version, kind, payload }
     private var kept: [UInt8] = []
     private var problem: Problem?
-    /// Set by StageProven.hand: every other message is left out.
-    var onlyLastWords = false
+    package var onlyLastWords = false
     /// #3109: the numbers of our questions for a picture without an answer yet.
     private var pictures: Set<UInt32> = []
 
@@ -225,19 +254,13 @@ package struct StageDecoder: Sendable {
     }
 
     private mutating func read() throws(Problem) -> StageMessage? {
-        guard kept.count >= 4 else { return nil }
-        let said = StageWire.number(kept[0..<4])
-        guard said >= 2, said <= UInt32(pictures.isEmpty ? StageWire.longest : StageWire.longestPicture) else { throw .length }
-        let length = Int(said)   // 2 to 16 MB by the line above
+        guard let length = try StageFrame.length(kept, longest: pictures.isEmpty ? StageWire.longest : StageWire.longestPicture) else { return nil }
         if length > StageWire.longest {   // judged before the rest of it is awaited
             guard kept.count >= 10 else { return nil }
             guard kept[4] == StageWire.version else { throw .version }
             guard kept[5] == 10, pictures.contains(StageWire.number(kept[6..<10])) else { throw .length }
         }
-        guard kept.count - 4 >= length else { return nil }
-        let body = Array(kept[4..<(4 + length)])
-        kept.removeFirst(4 + length)
-        guard body[0] == StageWire.version else { throw .version }
+        guard let body = try StageFrame.cut(&kept, length: length, version: StageWire.version) else { return nil }
         let rest = body[2...]
         func number(_ i: Int) -> UInt32 { StageWire.number(rest.dropFirst(i * 4).prefix(4)) }
         func size(_ n: Int) throws(Problem) { guard rest.count == n else { throw .payload } }

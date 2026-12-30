@@ -1,0 +1,50 @@
+import Darwin
+import Foundation
+import ProcessMemoryCore
+import ProsperAppStageCore
+
+/// #3053: what the program ProsperMemoryTool was asked to do. Prosper starts it without a word. No word names a target.
+package struct LabProgram: Sendable {
+    package let peer: StagePeer
+    package let system: LabSystem
+    package let asker: (any LabAsking)?
+    package let settings: ScanSettings
+
+    /// nil: refused.
+    package static func from(_ arguments: [String]) -> LabProgram? {
+        // Without an asker, so it opens nothing. The window that asks is part B's (#3363).
+        if arguments.isEmpty { return LabProgram(peer: .parent(), system: LabSystem(), asker: nil, settings: ScanSettings(folder: folder)) }
+        #if DEBUG
+        // For the tests: a made-up answer and a port the test hands over (LabPort.gift), never macOS's. The folder is the test's own.
+        // `--any-parent`: without the parent's signature, which a test cannot give. A long first word, so that a check can find
+        // a debug build by it (as StageProgram's).
+        var arguments = arguments
+        let isAnyParent = arguments.last == "--any-parent"
+        if isAnyParent { arguments.removeLast() }
+        if arguments.count == 3, arguments[0] == "--made-up-memory-asker", ["yes", "no", "nobody"].contains(arguments[1]), StageWire.isPath(arguments[2]) {
+            var parent = StagePeer.parent()
+            parent.skipsSignature = isAnyParent
+            let asker = arguments[1] == "nobody" ? nil : LabMadeUpAsker(answer: arguments[1] == "yes" ? .read : .no)
+            let settings = ScanSettings(folder: URL(fileURLWithPath: arguments[2], isDirectory: true), freeSpace: { 1 << 50 })
+            return LabProgram(peer: parent, system: LabSystem(readPort: LabPort.gift), asker: asker, settings: settings)
+        }
+        #endif
+        return nil
+    }
+
+    /// The tool's own, in this person's folder for what is short-lived. Asked of macOS: the tool has no environment.
+    static var folder: URL {
+        var path = [CChar](repeating: 0, count: Int(PATH_MAX))
+        let isTold = confstr(_CS_DARWIN_USER_TEMP_DIR, &path, path.count) > 0
+        let above = isTold ? String(decoding: path.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self) : NSTemporaryDirectory()
+        return URL(fileURLWithPath: above, isDirectory: true).appendingPathComponent("eu.illegible.prosper.memory-tool", isDirectory: true)
+    }
+}
+
+#if DEBUG
+/// Asks nobody. Only in a debug build, and only with a port a test handed over (LabProgram).
+package struct LabMadeUpAsker: LabAsking {
+    let answer: LabAnswer
+    package func ask(_ question: LabQuestion, answer: @escaping @Sendable (LabAnswer) -> Void) { answer(self.answer) }
+}
+#endif
