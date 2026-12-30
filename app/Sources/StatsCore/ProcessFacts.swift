@@ -87,6 +87,7 @@ public struct ProcessBundle: Sendable, Equatable {
     public static func isGuarded(_ path: String) -> Bool {
         var parts = path.split(separator: "/")
         if parts.starts(with: ["System", "Volumes", "Data"]) { parts.removeFirst(3) }   // #3306: the same folders by their other path
+        if parts.first?.hasPrefix(".") == true { return true }     // "/.nofollow/Users/…" is /Users/… too
         if parts.first == "Volumes" { return true }
         guard parts.count > 2, parts[0] == "Users" else { return false }
         if ["Desktop", "Documents", "Downloads"].contains(parts[2]) { return true }

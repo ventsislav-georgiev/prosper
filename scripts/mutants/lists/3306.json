@@ -19,6 +19,14 @@
    "filter": "ProcessFactBookTests/testNoFileIsOpenedInAGuardedFolderOrWithoutABundle"
   },
   {
+   "name": "a-hidden-name-of-a-guarded-folder",
+   "file": "app/Sources/StatsCore/ProcessFacts.swift",
+   "old": "        if parts.first?.hasPrefix(\".\") == true { return true }",
+   "new": "",
+   "expect": "killed",
+   "filter": "ProcessFactBookTests/testNoFileIsOpenedInAGuardedFolderOrWithoutABundle"
+  },
+  {
    "name": "a-library-behind-a-link",
    "file": "app/Sources/StatsCore/ProcessLibraries.swift",
    "old": " | O_NOFOLLOW_ANY)",
