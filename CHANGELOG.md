@@ -98,6 +98,8 @@ tag from the now-released section and put it on the new top draft.
   at once, and goes from there to the program or the thread. (#3235)
 - Why Is It Stuck can hide the program's own functions, highlight those of macOS, and show the library of a function
   in the Finder. (#3235)
+- Browser pane: an address you type now loads, and Stop works at once, also when the page on screen moves within
+  itself at that very moment, which on macOS 27.3 could leave the pane hanging. (#3356)
 
 ## v2.215.0
 

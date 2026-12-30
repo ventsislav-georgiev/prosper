@@ -16,7 +16,7 @@
      "expect": "killed", "filter": "WebFragmentTests/testAFragmentOfAPageThatLoadsOnKeepsThePage", "note": "the page moved and would be closed"},
     {"name": "m5_the_load_after_the_move_is_not_known", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
      "old": "let isPart = isAsking && partMayStart", "new": "let isPart = false",
-     "expect": "killed", "filter": "WebFragmentTests/testAPageThatTakesTheAppsLoadWithAFragmentHasItsAddress", "note": "as before #2854: a page without its address"},
+     "expect": "killed", "filter": "WebFragmentTests/testAFragmentOfAnInternetPageAnswersAfterItsLoad", "note": "as before #2854: a page without its address"},
     {"name": "m6_the_move_is_taken_for_the_end", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
      "old": "kind != .local && view.url?.scheme == \"http\"", "new": "false",
      "expect": "killed", "filter": "WebFragmentTests/testAFragmentOfAnInternetPageAnswersAfterItsLoad", "note": "the load comes after the move"},

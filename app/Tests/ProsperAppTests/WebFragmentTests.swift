@@ -28,8 +28,48 @@ private final class FragmentGate: @unchecked Sendable {
     }
 }
 
-/// #2854: on an http page that is not on this Mac WebKit loads the page again for another fragment; elsewhere it is a move
-/// within the page. A made-up host behind the test's proxy is that page; nothing leaves this Mac.
+/// #3356: hands everything on to the guard of the block, and lets the page move at a moment of the app's load.
+@MainActor private final class FragmentMover: NSObject, WKNavigationDelegate {
+    /// Before the app asks, between its asking and the answer of the guard, after that answer.
+    enum Moment: CaseIterable { case before, asking, after }
+    private nonisolated(unsafe) let guardian: WebBlockGuard
+    private let moment: Moment, script: String
+    private var times: Int
+    /// The moves of the page and the loads of the app the guard was asked about.
+    private(set) var moves = 0, loads: [String] = []
+
+    init(_ block: WebBlock, _ moment: Moment, _ script: String = "location.hash='moved';1", times: Int = 1) {
+        (guardian, self.moment, self.script, self.times) = (block.view.guardian, moment, script, times)
+        super.init()
+        block.view.navigationDelegate = self
+    }
+    nonisolated override func responds(to selector: Selector!) -> Bool { super.responds(to: selector) || guardian.responds(to: selector) }
+    nonisolated override func forwardingTarget(for selector: Selector!) -> Any? { guardian }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        let url = action.request.url, isApps = action.navigationType == .other && action.request.timeoutInterval == WebBlockGuard.appsTimeout
+        if isApps { loads.append(url?.absoluteString ?? "none") } else if url?.fragment != nil { moves += 1 }
+        guard isApps, moment != .before, times > 0 else { return guardian.webView(webView, decidePolicyFor: action, decisionHandler: decisionHandler) }
+        times -= 1
+        if moment == .asking { webView.evaluateJavaScript(script) { _, _ in } }
+        guardian.webView(webView, decidePolicyFor: action) { [moment] answer in
+            guard moment == .asking else { return decisionHandler(answer) }
+            Task { try? await Task.sleep(for: .milliseconds(100)); decisionHandler(answer) }
+        }
+        if moment == .after { webView.evaluateJavaScript(script) { _, _ in } }
+    }
+
+    /// The app asks for `url`; the page moves at the moment.
+    func load(_ block: WebBlock, _ url: String, within limit: Duration = .seconds(15)) throws -> Task<WebOpenState, Never> {
+        let url = try XCTUnwrap(URL(string: url))
+        if moment == .before { block.view.evaluateJavaScript(script) { _, _ in } }
+        return Task { await block.load(url, within: limit) }
+    }
+}
+
+/// #2854: on an http page that is not on this Mac WebKit loads the page again when the app asks for another fragment, until macOS
+/// 27.2 also when the page does (#3356); elsewhere it is a move within the page. A made-up host behind the test's proxy is that page; nothing leaves this Mac.
 @MainActor final class WebFragmentTests: WebBlockTestCase {
     private struct Rig {
         let blocks: WebBlocks, gate: FragmentGate, far: WebTestServer, near: WebTestServer
@@ -372,8 +412,10 @@ private final class FragmentGate: @unchecked Sendable {
 
     // MARK: the page moves to a fragment itself
 
-    /// A link, a script, Back and Forward: the page has an address at every moment, whether it loads anew or not.
+    /// A link, a script, Back and Forward: the page has an address at every moment, whether it loads anew or not. Far from this
+    /// Mac it does until macOS 27.2 and stays on 27.3.1; the first far page tells which of the two this is.
     func testThePagesOwnFragmentKeepsTheAddress() async throws {
+        var loadsAnew: Bool?
         for far in [true, false] { for (go, part) in [("l.click()", "#link"), ("location.hash='x'", "#x")] {
             let r = try rig(), one = far ? Self.internet + "/one" : r.near.url("/one"), id = try await r.opens(one, "person")
             let block = try XCTUnwrap(r.block(id)), base = far ? Self.internet : r.near.url(""), what = "\(one) \(go)"
@@ -386,12 +428,13 @@ private final class FragmentGate: @unchecked Sendable {
             _ = await js(block.view, "(\(go),1)")
             let there = await comes(one + part)
             XCTAssertTrue(there, "\(what) \(r.shown(id))")
-            if far {   // the address is there before the load that follows the move has started
-                let anew = await until { r.far.saw("/one") == 2 && !block.view.isLoading }
-                XCTAssertTrue(anew, what)
+            if far {   // the address is there before the load that may follow the move has started
+                let anew = await until(.seconds(loadsAnew == false ? 1 : 5)) { r.far.saw("/one") == 2 && !block.view.isLoading }
+                XCTAssertEqual(anew, loadsAnew ?? anew, what)
+                loadsAnew = anew
             }
             XCTAssertTrue(r.commands.back(id), what)
-            if far {   // the move and the load have an entry each, and a step to the move loads the page anew
+            if far, loadsAnew == true {   // the move and the load have an entry each, and a step to the move loads the page anew
                 let again = await until { r.far.saw("/one") == 3 }, same = await comes(one + part)
                 XCTAssertTrue(again && same, "\(what) back \(r.shown(id))")
                 XCTAssertFalse(block.isAsking || block.isStopping, what)
@@ -402,31 +445,149 @@ private final class FragmentGate: @unchecked Sendable {
             XCTAssertTrue(r.commands.forward(id), what)
             let forward = await comes(one + part)
             XCTAssertTrue(forward, "\(what) forward \(r.shown(id))")
+            XCTAssertEqual((far ? r.far : r.near).saw("/one"), 1, "\(what): the page stayed")
             XCTAssertFalse(block.isAsking || block.isStopping, what)
         } }
     }
 
-    /// The page asks for a fragment of itself while the app's load is asked for. On an internet page that is a load, it commits,
-    /// and the page has an address then.
+    /// The page asks for a fragment of itself while the app's load is asked for. Until macOS 27.2 that is a load on an internet page,
+    /// it commits, and the page has an address then; on 27.3.1 the page stays and the app asks again.
     func testAPageThatTakesTheAppsLoadWithAFragmentHasItsAddress() async throws {
         var won = 0
-        for stops in [false, true] { for round in 0..<8 {
+        for stops in [false, true] { for round in 0..<2 {
             let r = try rig(), id = try await r.opens(Self.internet + "/one", "person"), block = try XCTUnwrap(r.block(id)), what = "\(stops) \(round)"
             let never = try XCTUnwrap(URL(string: "http://other.example.test/never"))
             let going = await loading(block, never)
             block.view.evaluateJavaScript("location.hash='x';1") { _, _ in }
             if stops { block.stop() }
-            let came = await until(.seconds(stops ? 1 : 3)) { r.far.saw("/one") > 1 && !block.view.isLoading || r.far.saw("/never") > 0 }
+            let came = await until(.seconds(stops ? 1 : 10)) { r.far.saw("/one") > 1 && !block.view.isLoading || r.far.saw("/never") > 0 }
             await settle()
-            if r.far.saw("/one") > 1 { won += 1 }
+            if r.far.saw("/one") > 1 || block.isRepeat { won += 1 }
             XCTAssertTrue(came || stops, what)
             XCTAssertFalse(block.hasPage && block.address.isEmpty, "\(what): a page without its address")
             if stops {
-                XCTAssertFalse(block.isAsking || block.isStopping || block.view.isLoading, "\(what): asking \(block.isAsking), stopping \(block.isStopping)")
+                let over = await until(.seconds(5)) { !block.isAsking && !block.isStopping && !block.view.isLoading }
+                XCTAssertTrue(over, "\(what): asking \(block.isAsking), stopping \(block.isStopping)")
             }
             block.stop()
             _ = await going.value
         } }
         XCTAssertGreaterThan(won, 0, "the page never came first, so this shows nothing")
+    }
+
+    // MARK: #3356: the page moves within itself while the app asks for another address
+
+    private enum Place: CaseIterable { case far, near, secure }
+
+    /// A block with /one on screen at the place, and an address of its kind that loads.
+    private func shows(_ place: Place) async throws -> (rig: Rig, id: String, block: WebBlock, one: String, two: String) {
+        let r = try rig(), id = try await r.opens(place == .near ? r.near.url("/one") : Self.internet + "/one", "person")
+        let base = place == .secure ? try await turnsSecure(r, id) : place == .near ? r.near.url("") : Self.internet
+        return (r, id, try XCTUnwrap(r.block(id)), base + "/one", (place == .near ? base : Self.internet) + "/two")
+    }
+
+    /// Whichever comes first, what was typed is there at the end.
+    func testTheTypedAddressArrivesAlthoughThePageMoves() async throws {
+        var again = 0
+        for place in Place.allCases { for moment in FragmentMover.Moment.allCases {
+            let (r, id, block, _, two) = try await shows(place), mover = FragmentMover(block, moment), what = "\(place) \(moment)"
+            let answer = await (try mover.load(block, two)).value
+            XCTAssertEqual(answer, .loaded, what)
+            XCTAssertEqual(r.shown(id), two, what)
+            XCTAssertEqual(mover.moves, 1, what)
+            XCTAssertLessThanOrEqual(mover.loads.count, 2, what)
+            XCTAssertFalse(block.isAsking || block.isStopping, what)
+            if mover.loads.count == 2 { again += 1 }
+        } }
+        XCTAssertGreaterThan(again, 0, "no load was lost, so this shows nothing")
+    }
+
+    /// Nothing is left that asks, stops or loads, long before the limit of the load.
+    func testAStopEndsTheLoadWheneverThePageMoves() async throws {
+        for place in Place.allCases { for moment in FragmentMover.Moment.allCases { for late in [false, true] {
+            let (r, id, block, one, two) = try await shows(place), mover = FragmentMover(block, moment), what = "\(place) \(moment) \(late)"
+            let going = try mover.load(block, two)
+            await asks(block)
+            if late {
+                let moved = await until(.seconds(5)) { mover.moves == 1 }
+                XCTAssertTrue(moved, what)
+            }
+            let isLost = late && moment != .before && !block.isRepeat, asked = mover.loads.count
+            block.stop()
+            let answer = await going.value
+            if answer != .loaded { XCTAssertEqual(answer, WebBlock.stopped, what) }
+            let over = await until(.seconds(5)) { !block.isAsking && !block.isStopping && !block.view.isLoading }
+            XCTAssertTrue(over, "\(what): asking \(block.isAsking), stopping \(block.isStopping), loading \(block.view.isLoading)")
+            if isLost { XCTAssertEqual(mover.loads.count, asked, "\(what): asked again after the stop") }
+            XCTAssertTrue(r.shown(id).hasPrefix(one) || answer == .loaded, "\(what) \(r.shown(id))")
+        } } }
+    }
+
+    /// The page moves on each load of the app: the second one ends in words, and there is no third.
+    func testAPageThatTakesEveryLoadEndsTheOpenInWords() async throws {
+        for place in Place.allCases {
+            let (r, id, block, _, two) = try await shows(place), mover = FragmentMover(block, .after, "location.hash='m'+Math.random();1", times: 9)
+            let answer = await (try mover.load(block, two)).value
+            if answer == .loaded { XCTAssertEqual(r.shown(id), two, "\(place)") } else { XCTAssertEqual(answer, WebBlock.keptMoving, "\(place)") }
+            if place == .far { await settle() }   // the longest wait for a repeat
+            XCTAssertLessThanOrEqual(mover.loads.count, 2, "\(place)")
+            XCTAssertFalse(block.isAsking || block.isStopping || block.view.isLoading, "\(place)")
+        }
+    }
+
+    /// A script that moves the page every 20 ms.
+    func testAPageThatMovesAllTheTimeDoesNotKeepTheOpen() async throws {
+        for place in Place.allCases {
+            let (r, id, block, _, two) = try await shows(place), mover = FragmentMover(block, .before, "1")
+            _ = await js(block.view, "setInterval(()=>{location.hash='m'+Math.random()},20)")
+            let moves = await until(.seconds(5)) { mover.moves > 2 }
+            XCTAssertTrue(moves, "\(place): the page does not move, so this shows nothing")
+            let answer = await (try mover.load(block, two)).value
+            if answer == .loaded { XCTAssertEqual(r.shown(id), two, "\(place)") } else { XCTAssertEqual(answer, WebBlock.keptMoving, "\(place)") }
+            XCTAssertLessThanOrEqual(mover.loads.count, 2, "\(place)")
+        }
+    }
+
+    /// Nothing asks again for what was asked for before.
+    func testANewerAddressWinsOverTheRepeat() async throws {
+        for place in Place.allCases {
+            let (r, id, block, one, two) = try await shows(place), mover = FragmentMover(block, .after), server = place == .near ? r.near : r.far
+            let first = Task { try await r.goes(id, two, "person") }
+            let moved = await until(.seconds(5)) { mover.moves == 1 }
+            XCTAssertTrue(moved, "\(place)")
+            let newer = two.replacingOccurrences(of: "/two", with: "/")
+            let next = try await r.goes(id, newer, "person")
+            _ = try await first.value
+            XCTAssertEqual(next, "loaded", "\(place)")
+            if place == .far { await settle() }   // the longest wait for a repeat
+            XCTAssertEqual(r.shown(id), newer, "\(place) \(one)")
+            XCTAssertEqual(mover.loads.filter { $0 == two }.count, 1, "\(place)")
+            XCTAssertLessThanOrEqual(server.saw("/two"), 1, "\(place)")
+        }
+    }
+
+    /// Until macOS 27.2 the page is loaded anew after its move: that load runs to its end, and then the app asks again.
+    func testTheLoadAfterThePagesMoveIsFollowedByTheRepeat() async throws {
+        let (r, id, block, _, two) = try await shows(.near), mover = FragmentMover(block, .after), going = try mover.load(block, two)
+        let moved = await until(.seconds(5)) { mover.moves == 1 }
+        XCTAssertTrue(moved && block.isAsking && !block.isRepeat, "no load was lost, so this shows nothing")
+        let other = WKWebView(), anew = try XCTUnwrap(other.loadHTMLString("", baseURL: nil))
+        block.started(anew)
+        XCTAssertFalse(block.isAsking)
+        block.finished(anew)
+        let answer = await going.value
+        XCTAssertEqual(answer, .loaded)
+        XCTAssertEqual(r.shown(id), two)
+        XCTAssertEqual(mover.loads, [two, two])
+    }
+
+    /// A link to another host, which the app loads for the page: nobody waits for an answer, and the page arrives.
+    func testALinkToAnotherHostArrivesAlthoughThePageMoves() async throws {
+        let (r, id, block, _, _) = try await shows(.far), mover = FragmentMover(block, .after), other = "http://other.example.test/two"
+        _ = await js(block.view, "(location.href='\(other)',1)")
+        let there = await until { r.shown(id) == other && !block.view.isLoading }
+        XCTAssertTrue(there, r.shown(id))
+        XCTAssertEqual(mover.moves, 1)
+        XCTAssertFalse(block.isAsking || block.isStopping)
     }
 }
