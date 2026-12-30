@@ -25,6 +25,7 @@ struct ExtensionSettingsPane: View {
     enum RenderMiss: Equatable { case nothing, failed(String) }
     static let nothingToShow = "Nothing to show"
 
+    @Environment(\.settingsPaneID) private var paneID
     @State private var ui: SettingsUI?
     @State private var miss: RenderMiss?
     @State private var busy = false
@@ -61,6 +62,10 @@ struct ExtensionSettingsPane: View {
                     }
                     if let pageFooter { pageFooter }
                 }
+                // #3335: this column goes when the page is drawn, so until then it is no pane to the router: it took a
+                // waiting request with it, and the page stayed at its top. A miss is the page: a new column, which asks.
+                .environment(\.settingsPaneID, miss == nil ? "" : paneID)
+                .id(miss == nil)
             }
         }
         .onAppear(perform: reload)

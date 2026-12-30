@@ -43,6 +43,8 @@ tag from the now-released section and put it on the new top draft.
   menu or by dragging the row, as local ones can. (#3290)
 - When a session on another Mac ends, its pane keeps the last picture of its terminal, marked Ended, until its History
   card comes, as a session on this Mac does. (#3308)
+- Settings search also finds the settings on the pages of built-in extensions, such as Agent Island, Mouse, Calendar
+  and Menu Bar. (#3335)
 
 ## v2.215.0
 

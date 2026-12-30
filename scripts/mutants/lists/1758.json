@@ -131,7 +131,7 @@
   {
    "name": "search-no-terms",
    "file": "app/Sources/ProsperApp/SettingsSearch.swift",
-   "old": "\"ext:com.prosper.agentisland|agentisland\": [\"session groups\", \"group pattern\", \"group tabs\", \"sidekick\"],",
+   "old": "\"ext:com.prosper.agentisland|agentisland\": [\"group pattern\", \"sidekick\", \"x-ray\"],",
    "new": "",
    "expect": "killed"
   }

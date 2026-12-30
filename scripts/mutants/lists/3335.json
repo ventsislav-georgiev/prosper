@@ -1,0 +1,27 @@
+{
+ "entry": 3335,
+ "filter": "SettingsSearchTests",
+ "mutants": [
+  {"name": "a-disabled-extensions-rows-stay", "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
+   "old": "for record in records where record.isLive {\n            for section in record.manifest.contributes?.allSettingsSections ?? []\n            where (section.placement ?? \"sidebar\") == placement {", "new": "for record in records {\n            for section in record.manifest.contributes?.allSettingsSections ?? []\n            where (section.placement ?? \"sidebar\") == placement {",
+   "expect": "killed", "filter": "SettingsSearchTests/testNativeRowsOfExtensionPagesAreFoundWhileTheExtensionIsOn"},
+  {"name": "a-manifest-group-is-doubled", "file": "app/Sources/ProsperApp/SettingsSearch.swift",
+   "old": "firstIndex(where: { $0.section == row.section })", "new": "firstIndex(where: { $0.section == row.section && row.section.isEmpty })",
+   "expect": "killed", "filter": "SettingsSearchTests/testNativeRowsJoinTheManifestsOwn"},
+  {"name": "a-native-row-names-the-wrong-pane", "file": "app/Sources/ProsperApp/SettingsSearch.swift",
+   "old": "out.append(SettingsIndexEntry(paneID: paneID, paneTitle: section.title,\n", "new": "out.append(SettingsIndexEntry(paneID: \"ext:\\(record.id)\", paneTitle: section.title,\n",
+   "expect": "killed", "filter": "SettingsSearchTests/testNativeRowsJoinTheManifestsOwn"},
+  {"name": "a-dynamic-page-gets-no-native-rows", "file": "app/Sources/ProsperApp/SettingsSearch.swift",
+   "old": "for row in native[record.id] ?? [] {", "new": "for row in section.isDynamic ? [] : native[record.id] ?? [] {",
+   "expect": "killed", "filter": "SettingsSearchTests/testNativeRowsJoinTheManifestsOwn"},
+  {"name": "one-footer-view-is-skipped", "file": "app/scripts/gen-settings-index.py",
+   "old": "        for view in views:\n", "new": "        for view in views[:5]:\n",
+   "expect": "killed", "filter": "SettingsSearchTests/testGeneratedIndexIsCurrent"},
+  {"name": "the-loading-column-takes-the-request", "file": "app/Sources/ProsperApp/Extensions/ExtensionSettingsPane.swift",
+   "old": "                .environment(\\.settingsPaneID, miss == nil ? \"\" : paneID)\n", "new": "",
+   "expect": "killed", "filter": "SettingsSearchTests/testARequestReachesASectionOfANativeFooter"},
+  {"name": "a-missed-page-never-asks", "file": "app/Sources/ProsperApp/Extensions/ExtensionSettingsPane.swift",
+   "old": "                .id(miss == nil)\n", "new": "",
+   "expect": "killed", "filter": "SettingsSearchTests/testARequestReachesASectionOfANativeFooter"}
+ ]
+}

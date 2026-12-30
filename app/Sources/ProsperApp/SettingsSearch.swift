@@ -7,7 +7,9 @@ import Foundation
 /// `SettingsIndex.generated.swift`, scraped out of the pane sources by
 /// `app/scripts/gen-settings-index.py` so nobody hand-maintains a keyword table.
 /// Extension panes come from `extensionSettingsIndex(registry:)`, read straight off
-/// the manifests at runtime so they appear and vanish with the extension.
+/// the manifests at runtime so they appear and vanish with the extension. The native
+/// header and footer views on a built-in extension's page are scraped by the same script
+/// into `extensionNativeSettings` and joined there (#3335).
 ///
 /// Idea (folded substring matching, section-level anchors) from vorssaint-utils
 /// `UI/Settings/`; reimplemented, no lines copied.
@@ -33,6 +35,13 @@ struct SettingsIndexEntry: Hashable {
     var anchor: SettingsAnchor { SettingsAnchor(pane: paneID, section: section) }
 }
 
+/// One native section on the page of a built-in extension, or `""` for the rows outside a
+/// titled section. It carries no pane id: `extensionSettingsIndex(registry:)` knows the page.
+struct ExtensionNativeRow {
+    let section: String
+    var keywords: [String] = []
+}
+
 /// Escape hatch for panes whose visible text does not contain what people type.
 /// Keyed by pane id, matched against the pane row only. Keep it short — a growing
 /// list here means the section titles themselves are the thing to fix.
@@ -41,8 +50,10 @@ let extraSettingsKeywords: [String: [String]] = [
     "agent-permissions": ["fda", "full disk access"],
     "audio-mixer": ["volume", "sound", "audio"],
     "general": ["clipboard history", "launch at login"],
-    // #1758: the groups editor is a native footer section, which the extension index does not reach.
-    "ext:com.prosper.agentisland|agentisland": ["session groups", "group pattern", "group tabs", "sidekick"],
+    // #1758: words of the groups editor that are no row title. Its titles ("Session groups", "Group tabs") are indexed (#3335).
+    // "x-ray" and the account pool's two: titles the generator cannot read (computed, or a view in another file).
+    "ext:com.prosper.agentisland|agentisland": ["group pattern", "sidekick", "x-ray"],
+    "ext:com.prosper.agentpool|agentpool": ["add claude account", "usage history"],
 ]
 
 enum SettingsSearch {
@@ -91,12 +102,28 @@ func settingsSearchIndex(registry: ExtensionRegistry?,
 /// group ride along as its keywords: free recall, zero work for extension authors.
 /// Dynamic sections are indexed at pane granularity only; rendering them means
 /// running the extension's Lua, and typing in a search field must not do that.
+/// The page's native header and footer sections (`extensionNativeSettings`) come last,
+/// on a dynamic page too.
 @MainActor
-func extensionSettingsIndex(registry: ExtensionRegistry) -> [SettingsIndexEntry] {
+func extensionSettingsIndex(registry: ExtensionRegistry,
+                            native: [String: [ExtensionNativeRow]] = extensionNativeSettings) -> [SettingsIndexEntry] {
     var out: [SettingsIndexEntry] = []
     for (record, section) in registry.settingsSections(placement: "sidebar") {
         let paneID = "ext:\(record.id)|\(section.id)"
+        let start = out.count
         out.append(SettingsIndexEntry(paneID: paneID, paneTitle: section.title, section: ""))
+        defer {
+            // A title the page has already ("", or a manifest group) takes the keywords: one anchor, one entry.
+            for row in native[record.id] ?? [] {
+                if let i = out[start...].firstIndex(where: { $0.section == row.section }) {
+                    let known = out[i].keywords
+                    out[i].keywords += row.keywords.filter { !known.contains($0) }
+                } else {
+                    out.append(SettingsIndexEntry(paneID: paneID, paneTitle: section.title,
+                                                  section: row.section, keywords: row.keywords))
+                }
+            }
+        }
         guard !section.isDynamic else { continue }
 
         var group: SettingsIndexEntry?
