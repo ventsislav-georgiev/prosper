@@ -1223,11 +1223,14 @@ final class CleanupRemoverTests: XCTestCase {
         let s = try Scene(tempDir()), starts = [s.path("repo")]
         for n in ["new", "less", "forgot", "mute", "repo/inside"] { try s.copy(n, branch: (n as NSString).lastPathComponent) }
         let tool = try s.script("case \"$*\" in status*) [ -e \"$ROOT/quiet\" ] && exit 1;; esac\nexec \"$REAL\" \"$@\"")
+        let ahead = timeval(tv_sec: 2_000_000_000, tv_usec: 0)
         func remove(_ p: String, tool: String? = nil, _ before: @escaping @Sendable () throws -> Void) async throws -> CleanupEnd {
             let v = try await shown(s, p), failed = Acts()
             XCTAssertTrue(v.offered, "\(p): \(v.why)")
             let outcome = await CleanupRemover(proof: s.proof(tool: tool), record: s.log, trash: { _ in nil }, gitRemove: { write, git in
                 do { try before(); try s.put(p + "/plain") } catch { failed.add() }
+                // The measure counts whole seconds: all of this in one second would look like no change.
+                if utimes(s.path(p + "/plain"), [ahead, ahead]) != 0 { failed.add() }
                 return await s.realGit(write, git)
             }).remove(shown: v, starts: starts)
             XCTAssertEqual(failed.count, 0, p)
