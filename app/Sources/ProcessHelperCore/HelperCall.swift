@@ -15,10 +15,16 @@ package enum HelperResult: Int32, Sendable, CaseIterable {
     /// The program ended, or it is another one by now.
     case gone = 9
     case unreadable = 10
-    /// The helper itself, or a pid below 2.
+    /// The helper itself, or a pid below 2. #3310: a form that was here before, or no room to remember another one.
     case notAllowed = 11
     /// Its arguments are never shown.
     case protectedProgram = 12
+    /// #3310: macOS asked for an administrator and got none.
+    case declined = 13
+    /// Nobody answered macOS in time.
+    case timeout = 14
+    /// The switch file could not be made; the old state stays.
+    case notStored = 15
 }
 
 /// How much one call may answer, and how soon it may be asked again.

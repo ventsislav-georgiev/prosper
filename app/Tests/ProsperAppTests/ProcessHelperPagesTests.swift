@@ -633,7 +633,7 @@ final class ProcessHelperAskingTests: XCTestCase {
         }
         let wire = Wire(), helper = Helper()
         let client = ProcessHelperClient(await raisedHelperFlag(), limit: 0.05, pause: 0) { _ in
-            HelperLine(send: { _, reply in wire.add(reply) }, info: { _ in }, close: {})
+            HelperLine(send: { _, reply in wire.add(reply) }, info: { _ in }, setReads: { _, _, _ in }, close: {})
         }
         let source = ProcessHelperSource.of(client, now: { helper.time })
         helper.become(7)

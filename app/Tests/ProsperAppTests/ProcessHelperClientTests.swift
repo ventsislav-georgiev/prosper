@@ -68,7 +68,7 @@ final class ProcessHelperClientTests: XCTestCase {
                 return HelperLine(send: { call, reply in
                     self.lock.withLock { self._sent.append((call, reply)) }
                     if let always = self.always { reply(HelperResult.done.rawValue, always) }
-                }, info: { reply in self.lock.withLock { self._infos.append(reply) } }, close: { self.lock.withLock { self._closed += 1 } })
+                }, info: { reply in self.lock.withLock { self._infos.append(reply) } }, setReads: { _, _, _ in }, close: { self.lock.withLock { self._closed += 1 } })
             }
         }
     }
@@ -461,6 +461,7 @@ final class ProcessHelperClientTests: XCTestCase {
             return true
         }
         func helperInfo(reply: @escaping @Sendable (Int32, UInt32) -> Void) { reply(1, 1) }
+        func setReads(on: Bool, first: UInt64, second: UInt64, third: UInt64, fourth: UInt64, reply: @escaping @Sendable (Int32) -> Void) {}
         /// Without an answer left it keeps silent.
         func ask(groups: UInt32, number: UInt32, count: UInt32, first: UInt64, second: UInt64, third: UInt64, fourth: UInt64,
                  reply: @escaping @Sendable (Int32, Data?) -> Void) {

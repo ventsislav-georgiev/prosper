@@ -17,6 +17,9 @@ struct ProcessHelperOutside: Sendable {
     /// nil: nobody, or not known.
     var userAtScreen: @Sendable () -> uid_t?
     var reads: @Sendable () -> HelperSwitch
+    /// 0, or the errno; then the old switch is still there.
+    var save: @Sendable (HelperSwitch) -> Int32
+    var right: ReadsRightOutside
     var look: @Sendable (_ pid: Int32) -> ProcessRef.Look
     /// May take long, or never come back.
     var read: @Sendable (_ call: HelperCall, _ person: uid_t) -> HelperReading
@@ -29,6 +32,7 @@ struct ProcessHelperOutside: Sendable {
 /// of its connection, so one that hangs holds neither the gate nor another connection.
 final class ProcessHelperServer: @unchecked Sendable {
     typealias Reply = @Sendable (Int32, Data?) -> Void
+    typealias SwitchReply = @Sendable (Int32) -> Void
 
     static let idleTime: DispatchTimeInterval = .seconds(30), endTime: DispatchTimeInterval = .seconds(2)
     /// How old the switch may be, in nanoseconds.
@@ -50,12 +54,26 @@ final class ProcessHelperServer: @unchecked Sendable {
     /// Calls that work now, those of callers who left too.
     private var running = 0
     private var switchReadAt: UInt64
+
+    /// #3310: "on" that waits for the person. Only the yes to this one counts; without it the dialog may still be there.
+    private struct Question {
+        let number: UInt64, id: UInt64, user: uid_t, since: UInt64
+        let reply: SwitchReply
+    }
+    /// Everything with our right, one after the other: no rule is removed between being set and being asked for. Waits for the
+    /// person; `queue` never waits for it.
+    private let rights = DispatchQueue(label: "eu.illegible.prosper.processhelper.right")
+    private let patience: UInt64
+    private var questions = HelperQuestions()
+    private var question: Question?
+    private var lastQuestion: UInt64 = 0
+
     private var idle: DispatchWorkItem?
     private var isEnding = false
 
     init(_ outside: ProcessHelperOutside, ours: Int32 = getpid(), idleTime: DispatchTimeInterval = ProcessHelperServer.idleTime,
-         endTime: DispatchTimeInterval = ProcessHelperServer.endTime) {
-        (self.outside, self.idleTime, self.endTime) = (outside, idleTime, endTime)
+         endTime: DispatchTimeInterval = ProcessHelperServer.endTime, patience: UInt64 = HelperQuestions.patience) {
+        (self.outside, self.idleTime, self.endTime, self.patience) = (outside, idleTime, endTime, patience)
         gate = HelperGate(ours: ours)
         gate.reads = outside.reads()
         switchReadAt = outside.now()
@@ -89,6 +107,7 @@ final class ProcessHelperServer: @unchecked Sendable {
 
     /// Its running call goes on, and the gate keeps the place until it has ended.
     private func drop(_ id: UInt64) {
+        if question?.id == id { giveUp(.notConnected) }
         gate.disconnect(id)
         callers.removeValue(forKey: id)?.waiting?(HelperResult.notConnected.rawValue, nil)
     }
@@ -129,7 +148,8 @@ final class ProcessHelperServer: @unchecked Sendable {
             let reading = outside.read(call, caller.user)
             queue.async { [self] in
                 ended(id)
-                answer(call, reading, reply)
+                // The switch or the person may be another one since it began.
+                answer(call, gate.refusal(of: caller.user).map { HelperReading(result: $0) } ?? reading, reply)
                 settle()
             }
         }
@@ -151,6 +171,81 @@ final class ProcessHelperServer: @unchecked Sendable {
         }
         if let line = HelperLogLine.line(for: call, reading.result) { outside.log(line) }
         reply(reading.result.rawValue, reading.result == .done ? reading.data : nil)
+    }
+
+    // MARK: the switch
+
+    func setReads(_ on: Bool, _ form: HelperForm, from id: UInt64, _ reply: @escaping SwitchReply) {
+        queue.async { [self] in
+            guard let user = callers[id]?.user else { return reply(HelperResult.notConnected.rawValue) }
+            if on { turnOn(form, id, user, reply) } else { turnOff(user, reply) }
+        }
+    }
+
+    private func turnOn(_ form: HelperForm, _ id: UInt64, _ user: uid_t, _ reply: @escaping SwitchReply) {
+        guard ProcessHelperClientRule.isAtScreen(user, outside.userAtScreen()) else { return reply(HelperResult.wrongUser.rawValue) }
+        let now = outside.now()
+        if let why = questions.begin(form, now: now) { return reply(why.rawValue) }
+        lastQuestion += 1
+        let number = lastQuestion
+        question = Question(number: number, id: id, user: user, since: now, reply: reply)
+        queue.asyncAfter(deadline: .now() + .nanoseconds(Int(clamping: patience))) { [weak self] in
+            if let self, question?.number == number { giveUp(.timeout) }
+        }
+        rights.async { [self] in
+            let said = ReadsRight.ask(form, outside.right) { queue.sync { question?.number == number } }
+            queue.async { [self] in heard(said, number) }
+        }
+    }
+
+    private func heard(_ said: HelperSaid?, _ number: UInt64) {
+        let now = outside.now()
+        questions.ended(said, now: now)
+        guard let said, let asked = question, asked.number == number else { return }
+        question = nil
+        let (result, outcome) = turnedOn(said, asked, now)
+        outside.log(.reads(.on, user: asked.user, outcome))
+        asked.reply(result.rawValue)
+    }
+
+    /// The caller is there and the helper is not ending: else there were no question any more. Time and person are looked at anew.
+    private func turnedOn(_ said: HelperSaid, _ asked: Question, _ now: UInt64) -> (HelperResult, HelperLogLine.Outcome) {
+        switch said {
+        case .no: return (.declined, .declined)
+        case .notOurRule: return (.unreadable, .declined)
+        case .failed(let status): return (.unreadable, .failed(status))
+        case .yes:
+            guard HelperQuestions.isInTime(since: asked.since, now: now, patience: patience) else { return (.timeout, .declined) }
+            guard ProcessHelperClientRule.isAtScreen(asked.user, outside.userAtScreen()) else { return (.wrongUser, .declined) }
+            let failure = store(.on(user: asked.user))
+            return failure == 0 ? (.done, .done) : (.notStored, .failed(failure))
+        }
+    }
+
+    /// For everyone who got in, also when it is on for another user: off is the safe side. An open question is given up first,
+    /// even if the file then cannot be made.
+    private func turnOff(_ user: uid_t, _ reply: SwitchReply) {
+        giveUp(.switchedOff)
+        let failure = store(.off)
+        outside.log(.reads(.off, user: user, failure == 0 ? .done : .failed(failure)))
+        guard failure == 0 else { return reply(HelperResult.notStored.rawValue) }
+        rights.async { [self] in _ = outside.right.remove() }       // left behind it opens nothing
+        reply(HelperResult.done.rawValue)
+    }
+
+    /// The gate knows it at once, not after `switchAge`.
+    private func store(_ setting: HelperSwitch) -> Int32 {
+        let failure = outside.save(setting)
+        if failure == 0 { (gate.reads, switchReadAt) = (setting, outside.now()) }
+        return failure
+    }
+
+    /// macOS may still show its dialog; what is answered there counts for nothing now.
+    private func giveUp(_ why: HelperResult) {
+        guard let asked = question else { return }
+        question = nil
+        outside.log(.reads(.on, user: asked.user, .declined))
+        asked.reply(why.rawValue)
     }
 
     // MARK: the end

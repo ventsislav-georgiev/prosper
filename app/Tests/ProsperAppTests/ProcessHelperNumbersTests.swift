@@ -493,6 +493,7 @@ final class ProcessHelperNumbersTests: XCTestCase {
             return true
         }
         func helperInfo(reply: @escaping @Sendable (Int32, UInt32) -> Void) { reply(1, 1) }
+        func setReads(on: Bool, first: UInt64, second: UInt64, third: UInt64, fourth: UInt64, reply: @escaping @Sendable (Int32) -> Void) {}
         func ask(groups: UInt32, number: UInt32, count: UInt32, first: UInt64, second: UInt64, third: UInt64, fourth: UInt64,
                  reply: @escaping @Sendable (Int32, Data?) -> Void) {
             var frame = HelperFrame.Writer(HelperCall.Name.processNumbers.limits)

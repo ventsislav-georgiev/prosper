@@ -5,7 +5,8 @@ import Darwin
 package enum HelperLogLine: Sendable, Equatable {
     package enum End: Sendable { case idle, term }
     package enum Setting: Sendable { case on, off }
-    package enum Outcome: Sendable { case done, declined }
+    /// `declined`: no yes that counts. `failed`: the errno, or macOS' number, of what went wrong.
+    package enum Outcome: Sendable, Equatable { case done, declined, failed(Int32) }
 
     case start(version: Int)
     case end(End)

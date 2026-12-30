@@ -151,6 +151,7 @@ final class ProcessHelperGateTests: XCTestCase {
             (.start(version: 3), "start v=3"), (.end(.idle), "end idle"), (.end(.term), "end term"),
             (.clientRefused(user: 502), "client refused uid=502"),
             (.reads(.on, user: 501, .done), "reads on uid=501 done"), (.reads(.off, user: 501, .declined), "reads off uid=501 declined"),
+            (.reads(.on, user: 501, .failed(28)), "reads on uid=501 failed(28)"),
             (.failed(.openFiles, pid: 70, errno: 1), "read call=openFiles pid=70 errno=1"),
             (.line(for: .processArguments(ref), .protectedProgram), "arguments pid=70 protectedProgram"),
             (.line(for: .openFiles(ref), .done), "openFiles pid=70 done"), (.line(for: .sockets(ref), .gone), "sockets pid=70 gone"),

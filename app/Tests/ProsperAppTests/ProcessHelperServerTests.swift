@@ -37,6 +37,7 @@ final class ProcessHelperServerTests: XCTestCase {
             ProcessHelperOutside(
                 now: { self.lock.withLock { self.clock } }, userAtScreen: { self.lock.withLock { self.user } },
                 reads: { self.lock.withLock { self.switchReads += 1; return self.setting } },
+                save: { _ in EPERM }, right: ReadsRightOutside(set: { _ in -1 }, get: { nil }, ask: { _, _ in -1 }, remove: { -1 }),
                 look: { $0 == 70 ? .found(ProcessHelperServerTests.ref) : .none },
                 read: { call, _ in
                     let (gate, result) = self.lock.withLock { self.started.append(call); return (self.held[call.name], self.result) }
@@ -134,7 +135,7 @@ final class ProcessHelperServerTests: XCTestCase {
         XCTAssertEqual(ask(server, .threads(Self.ref), id), .done)
     }
 
-    /// Turned off while a call runs: the one that waits is asked for anew.
+    /// Turned off while a call runs: the one that waits is asked for anew, and #3310: the answer of the other stays here.
     func testTheOneThatWaitsMeetsTheNewSwitch() {
         let mac = Mac(), server = server(mac), id = server.connect(user: 501) ?? 0, held = mac.hold(.openFiles), answers = Answers()
         server.ask(.openFiles(Self.ref), from: id, answers.take)
@@ -144,7 +145,8 @@ final class ProcessHelperServerTests: XCTestCase {
         mac.pass(1_000)
         held.signal()
         wait("both answers") { answers.results.count == 2 }
-        XCTAssertEqual(answers.results, [.switchedOff, .done])
+        XCTAssertEqual(answers.results, [.switchedOff, .switchedOff])
+        XCTAssertEqual(answers.data, [nil, nil])
         XCTAssertEqual(mac.calls, [.openFiles(Self.ref)])
     }
 
@@ -311,7 +313,7 @@ final class ProcessHelperServerTests: XCTestCase {
 
         let info = expectation(description: "info"), off = expectation(description: "off"), many = expectation(description: "too many values")
         proxy.helperInfo { version, groups in
-            XCTAssertEqual(version, 1)
+            XCTAssertEqual(version, 2)
             XCTAssertEqual(groups, 1)
             info.fulfill()
         }

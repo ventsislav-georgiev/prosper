@@ -34,8 +34,7 @@ package struct HelperGate: Sendable {
 
     package func decide(_ call: HelperCall, from id: UInt64, now: UInt64, look: (_ pid: Int32) -> ProcessRef.Look) -> Decision {
         guard let connection = connections[id], !connection.isClosed else { return .refuse(.notConnected) }
-        guard case .on(let user) = reads else { return .refuse(.switchedOff) }
-        guard connection.user == user, userAtScreen == user else { return .refuse(.wrongUser) }
+        if let why = refusal(of: connection.user) { return .refuse(why) }
         guard connection.waiting == nil else { return .refuse(.busy) }
         if call.name == .memoryMap, connections.values.contains(where: { $0.running?.name == .memoryMap }) { return .refuse(.mapRunning) }
         if let last = lastStart[call.name], now < last || now - last < call.name.limits.gap { return .refuse(.tooEarly) }
@@ -44,6 +43,12 @@ package struct HelperGate: Sendable {
             guard answer == .done else { return .refuse(answer) }
         }
         return connection.running == nil ? .run : .wait
+    }
+
+    /// nil: this user may ask, and may have the answer. #3310: looked at again before an answer leaves.
+    package func refusal(of asking: uid_t) -> HelperResult? {
+        guard case .on(let user) = reads else { return .switchedOff }
+        return asking == user && userAtScreen == user ? nil : .wrongUser
     }
 
     /// `.done`, or why not. A closed connection counts until its call has ended: a kernel call cannot be stopped, and closing

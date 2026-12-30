@@ -10,11 +10,15 @@ package protocol ProcessHelperProtocol {
     /// `count`: how many of the four values belong to the call. `data` only with the result 0.
     func ask(groups: UInt32, number: UInt32, count: UInt32, first: UInt64, second: UInt64, third: UInt64, fourth: UInt64,
              reply: @escaping @Sendable (_ result: Int32, _ data: Data?) -> Void)
+
+    /// #3310: turns the reads on, after macOS asked for an administrator (up to two minutes), or off, at once. The four numbers are
+    /// a HelperForm; for off they are 0 and not looked at.
+    func setReads(on: Bool, first: UInt64, second: UInt64, third: UInt64, fourth: UInt64, reply: @escaping @Sendable (_ result: Int32) -> Void)
 }
 
 package enum ProcessHelper {
     /// The launchd job and its Mach service. bundle.sh writes the same name.
     package static let label = "eu.illegible.prosper.processhelper"
     /// Raised with each change of what the helper answers.
-    package static let version: Int32 = 1
+    package static let version: Int32 = 2
 }

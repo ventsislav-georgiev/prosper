@@ -89,12 +89,14 @@ final class ProcessHelperServiceSourceTests: XCTestCase {
         XCTAssertEqual(try sources("ProsperProcessHelper").mapValues(ImportScan.modules), ["main.swift": ["ProcessHelperService"]])
         let service = try sources("ProcessHelperService")
         XCTAssertEqual(Set(service.keys), ["HelperSwitchFile.swift", "ProcessHelperClientRule.swift", "ProcessHelperDaemon.swift",
-                                           "ProcessHelperReads.swift", "ProcessHelperServer.swift"])
+                                           "ProcessHelperReads.swift", "ProcessHelperServer.swift", "ReadsRight.swift", "ReadsRightLive.swift"])
         XCTAssertEqual(Set(service.values.flatMap(ImportScan.modules)),
-                       ["Darwin", "Dispatch", "Foundation", "os", "SystemConfiguration", "ProcessHelperCore", "ProtectedPrograms"])
+                       ["Darwin", "Dispatch", "Foundation", "os", "Security", "SystemConfiguration", "ProcessHelperCore", "ProtectedPrograms"])
+        XCTAssertEqual(service.filter { ImportScan.modules(in: $0.value).contains("Security") }.keys.sorted(), ["ReadsRight.swift", "ReadsRightLive.swift"])
         let client = try sources("ProcessHelperAppSide")
-        XCTAssertEqual(Set(client.keys), ["ProcessHelperClient.swift", "ProcessHelperFlag.swift"])
-        XCTAssertEqual(Set(client.values.flatMap(ImportScan.modules)), ["Dispatch", "Foundation", "ProcessHelperCore"])
+        XCTAssertEqual(Set(client.keys), ["HelperPermit.swift", "ProcessHelperClient.swift", "ProcessHelperFlag.swift"])
+        XCTAssertEqual(Set(client.values.flatMap(ImportScan.modules)), ["Dispatch", "Foundation", "ProcessHelperCore", "Security"])
+        XCTAssertEqual(client.filter { ImportScan.modules(in: $0.value).contains("Security") }.keys.sorted(), ["HelperPermit.swift"])
         XCTAssertEqual(client["ProcessHelperFlag.swift"].map(ImportScan.modules), ["Foundation"], "it asks macOS nothing")
     }
 
@@ -106,7 +108,7 @@ final class ProcessHelperServiceSourceTests: XCTestCase {
                      "syslog", "print", "debugPrint", "dump", "SMAppService", "launchctl", "chown", "fchown", "fchownat", "FileManager",
                      "rename\\w*", "unlink\\w*", "mkdir\\w*", "chmod", "fchmod", "write", "O_WRONLY", "O_RDWR", "O_CREAT"].joined(separator: "|")
         let allowed: [String: Set<String>] = [
-            "ProcessHelperServer.swift": ["SIGTERM"], "ProcessHelperDaemon.swift": ["SIGTERM", "SIG_IGN", "Logger"],
+            "ProcessHelperServer.swift": ["SIGTERM"], "ProcessHelperDaemon.swift": ["SIGTERM", "SIG_IGN", "Logger", "write"],
             "ProcessHelperReads.swift": ["task_name_for_pid"],
             "HelperSwitchFile.swift": ["mkdir", "fchmod", "unlinkat", "renameat", "write", "O_WRONLY", "O_CREAT"]]
         XCTAssertEqual(try words(never, "x = kill(pid, SIGSTOP); task_for_pid(a)"), ["kill", "SIGSTOP", "task_for_pid"], "control")
@@ -120,6 +122,36 @@ final class ProcessHelperServiceSourceTests: XCTestCase {
         XCTAssertEqual(client.values.joined().components(separatedBy: "NSXPCConnection(").count, 2)
         XCTAssertTrue(line.contains("        over(NSXPCConnection(machServiceName: ProcessHelper.label, options: .privileged), ProcessHelperSignature.helper, lost)\n"))
         XCTAssertTrue(line.contains("        connection.setCodeSigningRequirement(requirement)\n        connection.resume()\n"), "before the first message")
+    }
+
+    /// #3310: macOS' dialog and its rules are asked for in one file of the helper; the app only makes an empty reference.
+    func testWhoAsksMacOSForAnAdministrator() throws {
+        func calls(_ target: String) throws -> [String: Set<String>] {
+            try sources(target).mapValues { try words("Authorization[A-Z]\\w*(?=\\()", $0) }.filter { !$0.value.isEmpty }
+        }
+        XCTAssertEqual(try calls("ProcessHelperService"), ["ReadsRightLive.swift": [
+            "AuthorizationCreate", "AuthorizationFree", "AuthorizationRightSet", "AuthorizationRightGet", "AuthorizationRightRemove",
+            "AuthorizationCreateFromExternalForm", "AuthorizationCopyRights", "AuthorizationExternalForm", "AuthorizationItem", "AuthorizationRights",
+            "AuthorizationEnvironment"]])
+        XCTAssertEqual(try calls("ProcessHelperAppSide"), ["HelperPermit.swift": [
+            "AuthorizationCreate", "AuthorizationFree", "AuthorizationMakeExternalForm", "AuthorizationExternalForm"]])
+        XCTAssertEqual(try calls("ProcessHelperCore"), [:])
+        let live = try XCTUnwrap(try sources("ProcessHelperService")["ReadsRightLive.swift"])
+        XCTAssertTrue(live.contains("defer { AuthorizationFree(made, [.destroyRights]) }"))
+        XCTAssertTrue(live.contains("AuthorizationCopyRights(made, &rights, &environment, [.interactionAllowed, .extendRights], nil)"))
+    }
+
+    /// #3310: no command, no extension, no notification and no window turns the reads on or off. #3202 adds the one file of its switch.
+    func testNobodyInTheAppTurnsTheReadsOn() throws {
+        let dir = Self.appDir.appendingPathComponent("Sources")
+        var found: Set<String> = []
+        for file in try FileManager.default.subpathsOfDirectory(atPath: dir.path) where !file.hasPrefix("ProcessHelper") {
+            guard file.hasSuffix(".swift") || file.hasSuffix(".lua") || file.hasSuffix(".js") else { continue }
+            if try String(contentsOf: dir.appendingPathComponent(file), encoding: .utf8).contains("setReads") { found.insert(file) }
+        }
+        XCTAssertEqual(found, [])
+        let ends = try sources("ProcessHelperAppSide").filter { $0.value.contains("setReads") }
+        XCTAssertEqual(ends.keys.sorted(), ["ProcessHelperClient.swift"], "control: the word is right")
     }
 
     /// Every function of the kernel the calls use, and the empty records they hand over.

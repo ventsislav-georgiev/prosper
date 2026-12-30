@@ -2,8 +2,8 @@ import Darwin
 import Foundation
 import ProcessHelperCore
 
-/// #3200: writes the file `HelperSwitch` reads. No call reaches it yet: that needs an administrator's yes (#3202). One at a
-/// time: two would share the temporary name.
+/// #3200: writes the file `HelperSwitch` reads. "On" only after an administrator's yes (#3310). One at a time:
+/// two would share the temporary name.
 package enum HelperSwitchFile {
     /// 0, or the errno of what failed; then the old file, if there was one, is still whole.
     /// - Parameters:
