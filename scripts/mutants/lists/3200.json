@@ -6,7 +6,7 @@
      "old": "guard !isEnding, ProcessHelperClientRule.isAtScreen(user, outside.userAtScreen()),\n                  gate.connect(lastID + 1, user: user) == .done else {",
      "new": "lastID += 1\n            guard !isEnding, gate.connect(lastID + 1, user: user) == .done,\n                  ProcessHelperClientRule.isAtScreen(user, outside.userAtScreen()) else {",
      "expect": "killed", "filter": "ProcessHelperServerTests/testTheUserIsCheckedBeforeAPlaceIsGiven", "note": "refused callers fill the four places"},
-    {"name": "m2_a_requirement_without_the_team", "file": "app/Sources/ProcessHelperService/ProcessHelperClientRule.swift",
+    {"name": "m2_a_requirement_without_the_team", "file": "app/Sources/ProcessHelperCore/ProcessHelperSignature.swift",
      "old": "        + \" and certificate leaf[subject.OU] = \\\"V5XV3994L8\\\"\"\n", "new": "",
      "expect": "killed", "filter": "ProcessHelperServerTests/testTheRequirementCompiles", "note": "a text; no listener outside the test"},
     {"name": "m3_a_requirement_without_the_version", "file": "app/Sources/ProcessHelperService/ProcessHelperClientRule.swift",

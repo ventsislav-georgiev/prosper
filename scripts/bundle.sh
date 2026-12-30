@@ -344,7 +344,8 @@ if [[ "${PROSPER_PROCESS_HELPER:-}" == 1 ]]; then
 </dict>
 </plist>
 PLIST
-  codesign "${SIGN_FLAGS[@]}" "$APP/Contents/MacOS/ProsperProcessHelper" >/dev/null 2>&1 || \
+  # #3305: the app talks only to a helper with this identifier (ProcessHelperSignature.swift); by itself codesign takes the file name.
+  codesign "${SIGN_FLAGS[@]}" --identifier "$PROCESS_HELPER_LABEL" "$APP/Contents/MacOS/ProsperProcessHelper" >/dev/null 2>&1 || \
     echo "warn: codesign ProsperProcessHelper failed." >&2
 fi
 

@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import ProcessHelperCore
+@testable import ProcessHelperAppSide
 @testable import ProcessHelperService
 @testable import ProsperApp
 @testable import StatsCore
@@ -631,11 +632,10 @@ final class ProcessHelperAskingTests: XCTestCase {
             func answer(_ data: Data) { lock.withLock { replies.first }?(0, data) }
         }
         let wire = Wire(), helper = Helper()
-        let client = ProcessHelperClient(isOn: { true }, limit: 0.05, pause: 0) { _ in HelperLine(send: { _, reply in wire.add(reply) }, close: {}) }
-        let source = ProcessHelperSource(isOn: { true }, numbers: { nil }, page: { number, values in
-            guard let call = HelperCall(groups: HelperCall.reads, number: number, values: values), let reply = await client.ask(call) else { return nil }
-            return ProcessHelperAnswer(result: reply.result.rawValue, entries: reply.answer?.entries ?? [], isCut: reply.answer?.isCut ?? false)
-        }, end: {}, now: { helper.time })
+        let client = ProcessHelperClient(await raisedHelperFlag(), limit: 0.05, pause: 0) { _ in
+            HelperLine(send: { _, reply in wire.add(reply) }, info: { _ in }, close: {})
+        }
+        let source = ProcessHelperSource.of(client, now: { helper.time })
         helper.become(7)
         let pages = ProcessHelperPages(source, record: { _ in helper.record.map { .success($0) } ?? .failure(POSIXError(.ESRCH)) },
                                        program: { ProcessHelperProgram(pid: $0, uniqueID: 700, pidVersion: 1) }, pause: { helper.time += $0 })

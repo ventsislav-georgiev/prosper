@@ -291,16 +291,6 @@ final class ProcessHelperServerTests: XCTestCase {
 
     // MARK: through XPC, in this process
 
-    /// What this test program is signed as.
-    private func ownRequirement() throws -> String {
-        var code: SecCode?, still: SecStaticCode?, requirement: SecRequirement?, text: CFString?
-        XCTAssertEqual(SecCodeCopySelf([], &code), errSecSuccess)
-        XCTAssertEqual(SecCodeCopyStaticCode(try XCTUnwrap(code), [], &still), errSecSuccess)
-        XCTAssertEqual(SecCodeCopyDesignatedRequirement(try XCTUnwrap(still), [], &requirement), errSecSuccess)
-        XCTAssertEqual(SecRequirementCopyString(try XCTUnwrap(requirement), [], &text), errSecSuccess)
-        return try XCTUnwrap(text) as String
-    }
-
     private func connection(to listener: NSXPCListener) -> NSXPCConnection {
         let connection = NSXPCConnection(listenerEndpoint: listener.endpoint)
         connection.remoteObjectInterface = NSXPCInterface(with: ProcessHelperProtocol.self)
@@ -313,7 +303,7 @@ final class ProcessHelperServerTests: XCTestCase {
         mac.set(user: getuid())
         mac.set(.off)
         let server = server(mac), listener = NSXPCListener.anonymous()
-        let door = ProcessHelperListener(server, requirement: try ownRequirement())
+        let door = ProcessHelperListener(server, requirement: try ownCodeRequirement())
         door.serve(listener)
         let connection = connection(to: listener)
         defer { listener.invalidate() }
@@ -374,7 +364,7 @@ final class ProcessHelperServerTests: XCTestCase {
     func testAnotherUsersProsperIsTurnedAway() throws {
         let mac = Mac(), server = server(mac), listener = NSXPCListener.anonymous()
         mac.set(user: getuid() + 1)
-        let door = ProcessHelperListener(server, requirement: try ownRequirement())
+        let door = ProcessHelperListener(server, requirement: try ownCodeRequirement())
         door.serve(listener)
         let connection = connection(to: listener), refused = expectation(description: "refused")
         defer { connection.invalidate(); listener.invalidate() }

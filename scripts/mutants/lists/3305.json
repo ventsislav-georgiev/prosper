@@ -1,0 +1,32 @@
+{
+  "entry": 3305,
+  "filter": "ProcessHelperClientTests",
+  "mutants": [
+    {"name": "m1_the_requirement_is_not_set", "file": "app/Sources/ProcessHelperAppSide/ProcessHelperClient.swift",
+     "old": "        connection.setCodeSigningRequirement(requirement)\n", "new": "",
+     "expect": "killed", "filter": "ProcessHelperClientTests/testAStrangersAnswerIsNotTaken", "note": "an anonymous listener in the test's own process"},
+    {"name": "m2_no_idle_close", "file": "app/Sources/ProcessHelperAppSide/ProcessHelperClient.swift",
+     "old": "guard running == nil, line != nil else { return }", "new": "guard running != nil, line != nil else { return }",
+     "expect": "killed", "filter": "ProcessHelperClientTests/testAnUnusedConnectionIsClosedAndTheNextCallsAreAnswered", "note": "the helper stays for ever"},
+    {"name": "m3_the_idle_close_answers_a_running_call_with_nil", "file": "app/Sources/ProcessHelperAppSide/ProcessHelperClient.swift",
+     "old": "guard number == callNumber, let line else { return }\n        line.close()\n        (self.line, connectedAt) = (nil, nil)",
+     "new": "guard number <= callNumber, line != nil else { return }\n        stop()\n        connectedAt = nil",
+     "expect": "killed", "filter": "ProcessHelperClientTests/testAnOldIdleTimeLeavesARunningCallAlone", "note": "a window that asks again gets nothing"},
+    {"name": "m4_an_old_time_closes_a_busy_connection", "file": "app/Sources/ProcessHelperAppSide/ProcessHelperClient.swift",
+     "old": "guard number == callNumber, let line else { return }", "new": "guard number <= callNumber, let line else { return }",
+     "expect": "killed", "filter": "ProcessHelperClientTests/testAnOldIdleTimeLeavesARunningCallAlone", "note": "the time of an earlier call"},
+    {"name": "m5_the_pause_counts_after_an_idle_close", "file": "app/Sources/ProcessHelperAppSide/ProcessHelperClient.swift",
+     "old": "(self.line, connectedAt) = (nil, nil)", "new": "self.line = nil",
+     "expect": "killed", "filter": "ProcessHelperClientTests/testAnUnusedConnectionIsClosedAndTheNextCallsAreAnswered", "note": "the next call gets nil"},
+    {"name": "m6_off_leaves_the_connection", "file": "app/Sources/ProcessHelperAppSide/ProcessHelperFlag.swift",
+     "old": "return isOn ? [] : self.ends", "new": "return isOn ? self.ends : []",
+     "expect": "killed", "filter": "ProcessHelperClientTests/testOffEndsTheConnectionAndAnswersThoseWhoWait", "note": "whoever waits goes on waiting"},
+    {"name": "m7_no_answer_is_told_as_a_version", "file": "app/Sources/ProcessHelperAppSide/ProcessHelperClient.swift",
+     "old": "guard case .info(let info)? = await told(.info) else { return nil }\n        return info",
+     "new": "guard case .info(let info)? = await told(.info) else { return HelperInfo(version: 0, groups: 0) }\n        return info",
+     "expect": "killed", "filter": "ProcessHelperClientTests/testAVersionThatIsNeverTold", "note": "no answer is taken for an old helper"},
+    {"name": "m8_the_helper_by_its_file_name", "file": "app/Sources/ProcessHelperCore/ProcessHelperSignature.swift",
+     "old": "helper = of(ProcessHelper.label)", "new": "helper = of(\"ProsperProcessHelper\")",
+     "expect": "killed", "filter": "ProcessHelperClientTests/testTheHelpersSignature", "note": "a text only"}
+  ]
+}

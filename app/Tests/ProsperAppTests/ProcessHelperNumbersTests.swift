@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import ProcessHelperCore
+@testable import ProcessHelperAppSide
 @testable import ProcessHelperService
 @testable import ProsperApp
 @testable import StatsCore
@@ -460,7 +461,7 @@ final class ProcessHelperNumbersTests: XCTestCase {
         }
         XCTAssertGreaterThan(count, 500)
         XCTAssertEqual(named, ["ProcessHelperClient.swift", "ProcessHelperNumbers.swift", "ProcessTable.swift", "ProcessInspectorModel.swift",
-                               "ProcessHelperPages.swift", "ProcessDetailWindow.swift"])
+                               "ProcessHelperPages.swift", "ProcessDetailWindow.swift", "ProcessHelperSourceOfClient.swift"])
     }
 
     // MARK: on this Mac
@@ -513,7 +514,8 @@ final class ProcessHelperNumbersTests: XCTestCase {
         listener.resume()
         defer { listener.invalidate() }
         let door = listener.endpoint
-        let client = ProcessHelperClient(isOn: { true }, limit: 20, pause: 0) { HelperLine.over(NSXPCConnection(listenerEndpoint: door), $0) }
+        let requirement = try ownCodeRequirement()
+        let client = ProcessHelperClient(raisedHelperFlag(), limit: 20, pause: 0) { HelperLine.over(NSXPCConnection(listenerEndpoint: door), requirement, $0) }
         defer { client.end() }
         let clock = ContinuousClock()
         for round in 1...4 {

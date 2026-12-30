@@ -327,6 +327,8 @@ let package = Package(
                 "ProsperHelperProtocol",
                 // #3072: AppProfile reads its password managers there.
                 "ProtectedPrograms",
+                // #3305: the app's end of the wire to the root helper of Process Inspector.
+                "ProcessHelperAppSide",
                 "CCPoolKeeperCore",
                 "StatsCore",
                 "SMCKit",
@@ -451,11 +453,18 @@ let package = Package(
             name: "ProtectedPrograms",
             linkerSettings: [.linkedFramework("Security")]
         ),
-        // #3199: the rules of the read-only root helper for Process Inspector: its calls, limits, frame, switch and log. No
-        // program and no XPC. App-only, as the next two: the root Package.swift offers none of them.
+        // #3199: the rules of the read-only root helper for Process Inspector: its calls, limits, frame, switch and log, and what
+        // both sides of its wire share: the protocol, the label and the signature each asks the other for. No program and no
+        // connection. App-only, as the next three: the root Package.swift offers none of them.
         .target(
             name: "ProcessHelperCore",
             dependencies: ["ProtectedPrograms"]
+        ),
+        // #3305: the app's end of that wire. ProsperApp links it, the helper never; the next two are the helper, and the app
+        // links neither.
+        .target(
+            name: "ProcessHelperAppSide",
+            dependencies: ["ProcessHelperCore"]
         ),
         // #3200: that helper: its listener, client check, calls and end. The program is main.swift alone, so tests reach the rest.
         // Nothing registers it, and bundle.sh takes it along only with PROSPER_PROCESS_HELPER=1.
@@ -472,7 +481,7 @@ let package = Package(
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
             name: "ProsperAppTests",
-            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "ProsperExtensions", "ProsperExtensionsMac", "ProsperBlockCore", "ProsperWebBlock", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore", "ProcessMemoryCore", "ProcessHelperCore", "ProcessHelperService", "ProtectedPrograms", "ProsperAppStageCore", "ProsperAppBlock",
+            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "ProsperExtensions", "ProsperExtensionsMac", "ProsperBlockCore", "ProsperWebBlock", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore", "ProcessMemoryCore", "ProcessHelperCore", "ProcessHelperAppSide", "ProcessHelperService", "ProtectedPrograms", "ProsperAppStageCore", "ProsperAppBlock",
                            .product(name: "ProsperExtensionKit", package: "ExtensionKit"),
                            .product(name: "ProsperCore", package: "Core")]
         ),

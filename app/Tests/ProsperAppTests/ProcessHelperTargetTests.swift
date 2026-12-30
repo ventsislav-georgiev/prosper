@@ -1,8 +1,8 @@
 import Foundation
-import ProcessHelperService
+import ProcessHelperCore
 import XCTest
 
-/// #3199, #3200: the root helper is reads and rules only, and nobody registers it yet.
+/// #3199, #3200, #3305: the root helper is reads and rules only, the app has its own end of the wire, and nobody registers the helper yet.
 final class ProcessHelperTargetTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
@@ -10,14 +10,20 @@ final class ProcessHelperTargetTests: XCTestCase {
     private func sources() throws -> [(name: String, text: String)] {
         let dir = Self.appDir.appendingPathComponent("Sources/ProcessHelperCore", isDirectory: true)
         let files = try FileManager.default.subpathsOfDirectory(atPath: dir.path).filter { $0.contains(".") }
-        XCTAssertGreaterThanOrEqual(files.count, 7)
+        XCTAssertGreaterThanOrEqual(files.count, 9)
         return try files.map { ($0, try String(contentsOf: dir.appendingPathComponent($0), encoding: .utf8)) }
     }
 
-    func testOnlyTheHelperLinksIt() throws {
+    /// The app's program holds nothing of the helper, and the helper nothing of the app's end.
+    func testWhoLinksWhat() throws {
         let app = try String(contentsOf: Self.appDir.appendingPathComponent("Package.swift"), encoding: .utf8)
         XCTAssertNotNil(app.firstMatch(of: #/\.target\(\s*name:\s*"ProcessHelperCore",\s*dependencies:\s*\["ProtectedPrograms"\]\s*\)/#))
-        XCTAssertEqual(app.matches(of: #/"ProcessHelperCore"/#).count, 3, "its own declaration, the service and the tests")
+        XCTAssertEqual(app.matches(of: #/"ProcessHelperCore"/#).count, 4, "its own declaration, the two sides and the tests")
+        XCTAssertNotNil(app.firstMatch(of: #/\.target\(\s*name:\s*"ProcessHelperAppSide",\s*dependencies:\s*\["ProcessHelperCore"\]\s*\)/#))
+        XCTAssertEqual(app.matches(of: #/"ProcessHelperAppSide"/#).count, 3, "its own declaration, ProsperApp and the tests")
+        let program = try XCTUnwrap(app.firstMatch(of: #/\.executableTarget\(\s*name:\s*"ProsperApp",\s*dependencies:\s*\[(?s:.*?)\n            \]/#)).output
+        XCTAssertTrue(program.contains(#""CCPoolKeeperCore""#), "control: the whole list")
+        XCTAssertEqual(program.matches(of: #/"ProcessHelper\w*"/#).map { String($0.output) }, [#""ProcessHelperAppSide""#])
         XCTAssertNotNil(app.firstMatch(of: #/\.target\(\s*name:\s*"ProcessHelperService",\s*dependencies:\s*\["ProcessHelperCore", "ProtectedPrograms"\],/#))
         XCTAssertNotNil(app.firstMatch(of: #/\.executableTarget\(\s*name:\s*"ProsperProcessHelper",\s*dependencies:\s*\["ProcessHelperService"\]\s*\)/#))
         XCTAssertEqual(app.matches(of: #/"ProcessHelperService"/#).count, 3, "its own declaration, the program and the tests")
@@ -82,9 +88,14 @@ final class ProcessHelperServiceSourceTests: XCTestCase {
     func testImports() throws {
         XCTAssertEqual(try sources("ProsperProcessHelper").mapValues(ImportScan.modules), ["main.swift": ["ProcessHelperService"]])
         let service = try sources("ProcessHelperService")
-        XCTAssertGreaterThanOrEqual(service.count, 6)
+        XCTAssertEqual(Set(service.keys), ["HelperSwitchFile.swift", "ProcessHelperClientRule.swift", "ProcessHelperDaemon.swift",
+                                           "ProcessHelperReads.swift", "ProcessHelperServer.swift"])
         XCTAssertEqual(Set(service.values.flatMap(ImportScan.modules)),
                        ["Darwin", "Dispatch", "Foundation", "os", "SystemConfiguration", "ProcessHelperCore", "ProtectedPrograms"])
+        let client = try sources("ProcessHelperAppSide")
+        XCTAssertEqual(Set(client.keys), ["ProcessHelperClient.swift", "ProcessHelperFlag.swift"])
+        XCTAssertEqual(Set(client.values.flatMap(ImportScan.modules)), ["Dispatch", "Foundation", "ProcessHelperCore"])
+        XCTAssertEqual(client["ProcessHelperFlag.swift"].map(ImportScan.modules), ["Foundation"], "it asks macOS nothing")
     }
 
     /// In comments too. What a file needs is named with it.
@@ -102,6 +113,13 @@ final class ProcessHelperServiceSourceTests: XCTestCase {
         for (name, text) in try sources("ProcessHelperService").merging(sources("ProsperProcessHelper"), uniquingKeysWith: { a, _ in a }) {
             XCTAssertEqual(try words(never, text), allowed[name] ?? [], name)
         }
+        // #3305: the app's end: no log, no file, no other program; one connection, to the helper, which always names whom it wants.
+        let client = try sources("ProcessHelperAppSide")
+        for (name, text) in client { XCTAssertEqual(try words(never + "|os|FileHandle|URL\\w*|UserDefaults|contentsOf", text), [], name) }
+        let line = try XCTUnwrap(client["ProcessHelperClient.swift"])
+        XCTAssertEqual(client.values.joined().components(separatedBy: "NSXPCConnection(").count, 2)
+        XCTAssertTrue(line.contains("        over(NSXPCConnection(machServiceName: ProcessHelper.label, options: .privileged), ProcessHelperSignature.helper, lost)\n"))
+        XCTAssertTrue(line.contains("        connection.setCodeSigningRequirement(requirement)\n        connection.resume()\n"), "before the first message")
     }
 
     /// Every function of the kernel the calls use, and the empty records they hand over.
@@ -119,18 +137,26 @@ final class ProcessHelperServiceSourceTests: XCTestCase {
         XCTAssertTrue(all.contains(#"func log(_ line: HelperLogLine) { logger.notice("\(line.text, privacy: .public)") }"#))
     }
 
-    /// The bundle's job has the program's name, and neither the app nor its engine knows it.
+    /// The bundle's job has the program's name, and so has its signature. Neither the app nor its engine knows it.
     func testNobodyRegistersIt() throws {
         let repo = Self.appDir.deletingLastPathComponent()
         let bundle = try String(contentsOf: repo.appendingPathComponent("scripts/bundle.sh"), encoding: .utf8)
         XCTAssertTrue(bundle.contains("PROCESS_HELPER_LABEL=\"\(ProcessHelper.label)\"\n"))
+        XCTAssertTrue(bundle.contains(#"  codesign "${SIGN_FLAGS[@]}" --identifier "$PROCESS_HELPER_LABEL" "$APP/Contents/MacOS/ProsperProcessHelper" "#))
+        XCTAssertTrue(ProcessHelperSignature.helper.hasPrefix("identifier \"\(ProcessHelper.label)\" and "))
+        XCTAssertEqual(bundle.components(separatedBy: "\n").filter { $0.contains("--deep") && $0.contains("codesign ") && $0.contains(#""$APP" "#) && !$0.contains("--preserve-metadata=identifier") }, [],
+                       "a later pass over the whole app keeps it")
         let dir = Self.appDir.appendingPathComponent("Sources")
         var seen = 0
         for file in try FileManager.default.subpathsOfDirectory(atPath: dir.path) where file.hasSuffix(".swift") && !file.hasPrefix("ProcessHelper") {
             seen += 1
             let text = try String(contentsOf: dir.appendingPathComponent(file), encoding: .utf8)
-            XCTAssertFalse(text.contains(ProcessHelper.label), file)
+            XCTAssertFalse(text.contains(ProcessHelper.label) || text.contains("ProcessHelper.label"), file)
+            // #3305: the app could make a client and gives none to its windows.
+            XCTAssertFalse(text.contains(#/ProcessHelper(?:Client|Flag)\(|ProcessHelperSource\.of\(|\.of\(client/#), file)
         }
         XCTAssertGreaterThan(seen, 500)
+        let windows = try String(contentsOf: dir.appendingPathComponent("ProsperApp/ProcessWindow/ProcessDetailWindow.swift"), encoding: .utf8)
+        XCTAssertTrue(windows.contains("    let helper = ProcessHelperPages(.none)\n"))
     }
 }

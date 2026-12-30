@@ -11,7 +11,7 @@
     {"name": "m3_not_told_is_zero", "file": "app/Sources/StatsCore/ProcessHelperNumbers.swift",
      "old": "memory: isRead ? number(20) : nil", "new": "memory: isRead ? number(20) : 0",
      "expect": "killed", "filter": "ProcessHelperNumbersTests/testWhatWasNotReadIsNotZero", "note": "a program that seems to use no memory"},
-    {"name": "m4_a_late_reply_counts", "file": "app/Sources/ProcessHelperService/ProcessHelperClient.swift",
+    {"name": "m4_a_late_reply_counts", "file": "app/Sources/ProcessHelperAppSide/ProcessHelperClient.swift",
      "old": "guard number == callNumber, let waiting = running else { return }", "new": "guard let waiting = running else { return }",
      "expect": "killed", "filter": "ProcessHelperClientTests/testALateReplyIsDroppedAndTheNextCallWorks", "note": "the answer to another call"},
     {"name": "m5_an_old_answer_for_ever", "file": "app/Sources/StatsCore/ProcessHelperNumbers.swift",
