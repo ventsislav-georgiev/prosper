@@ -31,7 +31,7 @@ final class StatsPopupGateTests: XCTestCase {
         got.assertForOverFulfill = false
         p.onSnapshot = { s in lock.withLock { last = s }; got.fulfill() }
         p.start()
-        wait(for: [got], timeout: 3)
+        wait(for: [got], timeout: Self.ceiling)
         return (p, { lock.withLock { last } })
     }
 

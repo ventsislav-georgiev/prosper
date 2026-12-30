@@ -406,9 +406,9 @@ final class ProcessThreadsPageTests: XCTestCase {
         let table = try XCTUnwrap(views(PlainListTable.self, in: window.contentView).first), controller = try XCTUnwrap(table.delegate as? PlainListController), list = model.threads
         func chosen() -> [String] { table.selectedRowIndexes.compactMap { list.visible.indices.contains($0) ? list.visible[$0].id : nil } }
         func text(_ row: Int, _ column: Int) -> String? { (table.view(atColumn: column, row: row, makeIfNecessary: true) as? PlainListCellView)?.label.stringValue }
-        XCTAssertEqual(table.tableColumns.map(\.headerCell.stringValue), ["TID", "CPU \u{2193}", "CPU (one core)", "Name", "State", "Priority"])
+        XCTAssertEqual(table.tableColumns.map(\.headerCell.stringValue), ["TID", "CPU \u{2193}", "CPU (one core)", "Name", "Start function", "State", "Priority"])
         XCTAssertEqual((0..<3).map { text($0, 0) }, ["1", "2", "3"])
-        XCTAssertEqual((0..<3).map { (table.rowView(atRow: $0, makeIfNecessary: true) as? ProcessRowView)?.kind }, [nil, .suspended, nil])
+        XCTAssertEqual((0..<3).map { (table.rowView(atRow: $0, makeIfNecessary: true) as? ProcessRowView)?.kind }, [.waiting, .suspended, .running])
         table.selectRowIndexes([1], byExtendingSelection: false)
         XCTAssertEqual(list.selection, ["2"])
         await next(r, model, .given(reading([thread(1, "main", cpu: 1), thread(2, "net", .stopped, cpu: 1), thread(3, "", .running)], at: 2)))
@@ -418,7 +418,7 @@ final class ProcessThreadsPageTests: XCTestCase {
         let changed = controller.changedCells
         await next(r, model, .given(reading([thread(1, "main", cpu: 1), thread(2, "net", .stopped, cpu: 2), thread(3, "", .waiting)], at: 4)))
         await settle(window)
-        XCTAssertEqual(controller.changedCells, changed + 1, "only the state of 3")
+        XCTAssertEqual(controller.changedCells, changed + table.numberOfColumns, "only the row of 3, whose colour goes with its state")
 
         let header = try XCTUnwrap(table.tableColumns.first)
         controller.tableView(table, didClick: header)
@@ -441,11 +441,11 @@ final class ProcessThreadsPageTests: XCTestCase {
         for plain in ["c", "\u{0446}"] {
             Pasteboard.general.clearContents()
             XCTAssertTrue(table.performKeyEquivalent(with: try key("c", plain, code: 8)))
-            XCTAssertEqual(copied(), "2\t\(ProcessFormat.percent(0.5 / ProcessFormat.cores) ?? "")\t50.0%\tnet\tStopped\t31", plain)
+            XCTAssertEqual(copied(), "2\t\(ProcessFormat.percent(0.5 / ProcessFormat.cores) ?? "")\t50.0%\tnet\t–\tStopped\t31", plain)
         }
         XCTAssertTrue(table.performKeyEquivalent(with: try key("a", code: 0)))
         XCTAssertEqual(list.selection, ["1", "2", "3"])
-        let menu = controller.menu(row: 0, column: 4)
+        let menu = controller.menu(row: 0, column: 5)
         XCTAssertEqual(menu.items.map(\.title), ["Stack\u{2026}", "", "Copy", "Copy \"State\"", "Copy All", "", "Sort By", "Columns", "", "Save\u{2026}"])
         (menu.items.dropFirst(3).first as? ProcessMenuItem)?.press()
         XCTAssertEqual(copied(), "Waiting\nStopped\nWaiting")

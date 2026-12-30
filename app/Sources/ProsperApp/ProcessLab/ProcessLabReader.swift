@@ -102,7 +102,7 @@ final class ProcessLabReader: @unchecked Sendable {        // all but `watch` an
     /// By the watch: another program since the last list; ended, although the list may still have it.
     private var changed = Set<Int32>(), gone = Set<Int32>()
     private var waiting: [ProcessIdentity] = [], running = 0, editions = 0
-    private var isPlanned = false, turn = 0, given: UInt64 = 0
+    private var isPlanned = false, isLate = false, turn = 0, given: UInt64 = 0
 
     /// `give` is called on the reader's queue.
     init(_ calls: ProcessLabCalls, all: Bool, give: @escaping @Sendable (ProcessLabReading) -> Void) {
@@ -223,6 +223,14 @@ final class ProcessLabReader: @unchecked Sendable {        // all but `watch` an
         guard !isOver else { return }
         if known[id]?.edition == edition { known[id]?.refusal = ProcessLabRefusal.of(verdict) }
         next()
-        if running == 0 || DispatchTime.now().uptimeNanoseconds - given >= Self.span { tell() }
+        if running == 0 || DispatchTime.now().uptimeNanoseconds - given >= Self.span { return tell() }
+        // Another signature may take its 3 seconds: this answer does not wait for it.
+        guard !isLate else { return }
+        isLate = true
+        queue.asyncAfter(deadline: .now() + .nanoseconds(Int(Self.span))) { [weak self] in
+            guard let self else { return }
+            isLate = false
+            if !isOver { tell() }
+        }
     }
 }

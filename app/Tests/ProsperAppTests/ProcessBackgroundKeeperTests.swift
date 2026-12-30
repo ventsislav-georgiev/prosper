@@ -727,7 +727,7 @@ final class ProcessBackgroundKeeperTests: XCTestCase {
         XCTAssertEqual(users("ProcessBackgroundKeeper("), ["ProcessInspectorWindow.swift"])
         XCTAssertEqual(users("isAlwaysInBackground"), ["ProcessNotes.swift", "ProcessBackgroundKeeper.swift", "ProcessNoteEditor.swift", "ProcessNoteList.swift", "ProcessNoteMenu.swift", "ProcessNotePanel.swift"])
         XCTAssertEqual(users("ruleRefusal"), ["KillProcessSupport.swift", "ProcessBackgroundKeeper.swift"])
-        XCTAssertEqual(users("ProcessStartWatch("), ["ProcessBackgroundKeeper.swift"])
+        XCTAssertEqual(users("ProcessStartWatch("), ["ProcessBackgroundKeeper.swift", "ProcessLabReader.swift"])
         let described = String(describing: ControlRegistry.standard().describe).lowercased()
         XCTAssertGreaterThan(described.count, 1_000)
         for word in ["always in background", "alwaysinbackground", "process-notes"] { XCTAssertFalse(described.contains(word), word) }

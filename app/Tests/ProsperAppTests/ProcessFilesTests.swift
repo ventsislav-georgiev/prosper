@@ -589,7 +589,7 @@ final class ProcessFilesPageTests: XCTestCase {
         await Self.settle(window)
         table = try XCTUnwrap(Self.views(PlainListTable.self, in: window.contentView).first)
         controller = try XCTUnwrap(table.delegate as? PlainListController)
-        XCTAssertEqual(kinds(), [nil, .new, .ended])
+        XCTAssertEqual(kinds(), [.waiting, .new, .ended])
         XCTAssertEqual(controller.menu(row: 0, column: -1).items.prefix(3).map(\.title), ["Stack\u{2026}", "", "Copy"], "threads have no file")
     }
 

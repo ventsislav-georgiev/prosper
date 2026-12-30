@@ -65,6 +65,14 @@
    "new": "} else if turn > awaited.turn {",
    "filter": "ProcessLabPickerTests/testAStartThatGoesWrongSaysSo",
    "expect": "killed"
+  },
+  {
+   "name": "an-answer-waits-for-the-slowest-signature",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabReader.swift",
+   "old": "guard !isLate else { return }",
+   "new": "guard isLate else { return }",
+   "filter": "ProcessLabPickerTests/testAnotherProgramInItsPlaceIsLookedAtAnew",
+   "expect": "killed"
   }
  ]
 }
