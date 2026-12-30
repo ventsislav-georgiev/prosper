@@ -1,0 +1,70 @@
+{
+ "entry": "3340",
+ "filter": "AgentTerminalFileLinkTests|AgentTerminalFarFileTests|TextViewerFarTests",
+ "mutants": [
+  {
+   "name": "package-as-a-folder",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminalFileLink.swift",
+   "old": "return .inFinder(package ? .selected(url) : .folder(real))",
+   "new": "return .inFinder(.folder(real))",
+   "filter": "AgentTerminalFileLinkTests/testAPackageAndAnyOtherFileAreOnlySelected",
+   "expect": "killed"
+  },
+  {
+   "name": "odd-one-hides-a-folder",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminalFileLink.swift",
+   "old": "return found.first { $0 != .odd } ?? found.first",
+   "new": "return found.first",
+   "filter": "AgentTerminalFileLinkTests/testAViewableFileOfAnyCandidateWinsThenTheFirstThere",
+   "expect": "killed"
+  },
+  {
+   "name": "folder-with-a-slash-no-link",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminalFileLink.swift",
+   "old": "contains { name.hasPrefix($0) }   // #3340",
+   "new": "contains { name.hasPrefix($0) } && !name.hasSuffix(\"/\")   // #3340",
+   "filter": "AgentTerminalFileLinkTests/testBothClicksOnAFolderDoTheSame",
+   "expect": "killed"
+  },
+  {
+   "name": "read-file-with-the-lists-limit",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayFarLists.swift",
+   "old": "let r = run(child, dch, args, limit, max)",
+   "new": "let r = run(child, dch, args, DchCommand.remoteTimeout, max)",
+   "filter": "AgentTerminalFarFileTests/testOnlyAFilesReadHasTheLongerLimit",
+   "expect": "killed"
+  },
+  {
+   "name": "far-localhost-as-written",
+   "file": "app/Sources/ProsperApp/TextViewer/TextViewerWindow.swift",
+   "old": "        case .open(let u): openWeb(u)",
+   "new": "        case .open(let u): actions.openURL(u)",
+   "filter": "TextViewerFarTests/testLocalhostInAFarDocumentWithNoEntryOpensNothing",
+   "expect": "killed"
+  },
+  {
+   "name": "closed-window-still-open",
+   "file": "app/Sources/ProsperApp/TextViewer/TextViewerWindow.swift",
+   "old": "        entry.model.windowClosed = true\n",
+   "new": "",
+   "filter": "TextViewerFarTests/testAWindowClosedDuringTheLookupOpensNothing",
+   "expect": "killed"
+  },
+  {
+   "name": "far-file-without-its-entry",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "mac: macName(host), entry: remoteEntry)",
+   "new": "mac: macName(host))",
+   "filter": "AgentTerminalFarFileTests/testAFileKnowsItsMacsEntry",
+   "expect": "killed"
+  },
+  {
+   "name": "reading-line-for-5-s",
+   "file": "app/Sources/ProsperApp/TextViewer/TextViewerWindow.swift",
+   "old": "if let text { self?.hold(text) }",
+   "new": "if let text { self?.say(text) }",
+   "filter": "TextViewerFarTests/testTheReadingLineStaysUntilTheAnswer",
+   "expect": "killed"
+  }
+ ]
+}

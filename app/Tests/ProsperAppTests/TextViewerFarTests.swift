@@ -183,6 +183,128 @@ final class TextViewerFarTests: XCTestCase {
         until("the model is gone") { autoreleasepool { model == nil } }
     }
 
+    // MARK: #3340, a web link in a document of another Mac
+
+    private typealias Host = AgentRemoteList.Host
+    private static func host(_ addr: String?, stale: Bool = false) -> Host { Host(host: "studio.local", stale: stale, groups: nil, addr: addr) }
+    private static let unknown = "The address of studio is not known: it is not connected right now, or dch here or on that Mac is too old. Nothing was opened."
+
+    private final class Entry { var now: Host?; var asked: [String] = []; init(_ h: Host?) { now = h } }
+    /// A far document's window, shown, with its Mac's entry and the lookups as the row answers them.
+    private func page(_ log: Log, _ w: TextViewerWindows, _ entry: Entry) throws -> TextViewerModel {
+        let files = AgentFarFiles(host: "studio.local", mac: "studio", entry: { entry.asked.append($0); return entry.now }) {
+            XCTFail("a web link reads no file")
+            return .failure(.init(words: ""))
+        }
+        w.open(try XCTUnwrap(TextViewerFar(files: files, path: "/Users/other/api/a.md", text: "# There\n", cut: false)))
+        let m = try XCTUnwrap(w.entries.last?.model)
+        until("shown") { m.output != nil }
+        return m
+    }
+    private func net() -> RemoteWebLinkTests.FakeNet {
+        let net = RemoteWebLinkTests.FakeNet()
+        net.install()
+        addTeardownBlock { @MainActor in RemoteWebLink.net = .system }
+        return net
+    }
+    /// Each form of this Mac's own address that a document can write as a link.
+    private static let loopbacks = ["localhost", "LOCALHOST", "localhost.", "app.localhost", "127.0.0.1", "127.1", "2130706433", "0x7f.1",
+                                    "0177.0.0.1", "0", "0.0.0.0", "[::1]", "[::]", "[::ffff:127.0.0.1]", "[::ffff:7f00:1]", "%6cocalhost"]
+
+    func testLocalhostInAFarDocumentOpensAtThatMac() throws {
+        let log = Log(), w = windows(log), net = net(), entry = Entry(Self.host("100.64.0.7"))
+        defer { closeAll(w) }
+        let m = try page(log, w, entry)
+        for h in Self.loopbacks {
+            log.web = []
+            m.follow(try XCTUnwrap(URL(string: "http://\(h):3000/x?q=1"), h))
+            XCTAssertEqual(log.web.map(\.absoluteString), ["http://100.64.0.7:3000/x?q=1"], h)
+            XCTAssertEqual(m.notice, "Opened http://100.64.0.7:3000/x?q=1 on studio", h)
+        }
+        XCTAssertEqual(Set(entry.asked), ["studio.local"])
+        XCTAssertTrue(net.asked.isEmpty)
+    }
+
+    func testLocalhostInAFarDocumentWithNoEntryOpensNothing() throws {
+        let log = Log(), w = windows(log), net = net(), entry = Entry(nil)
+        defer { closeAll(w) }
+        let m = try page(log, w, entry)
+        for h in Self.loopbacks {
+            m.say("")
+            m.follow(try XCTUnwrap(URL(string: "http://\(h):3000/x"), h))
+            XCTAssertEqual(m.notice, Self.unknown, h)
+        }
+        entry.now = Self.host("100.64.0.7", stale: true)
+        m.follow(try XCTUnwrap(URL(string: "http://localhost:3000/")))
+        XCTAssertEqual(m.notice, "studio is not connected right now. Nothing was opened.")
+        entry.now = Self.host("127.0.0.1")
+        m.follow(try XCTUnwrap(URL(string: "http://localhost:3000/")))
+        XCTAssertEqual(m.notice, "The address of studio belongs to this Mac. Nothing was opened.")
+        XCTAssertTrue(log.web.isEmpty && net.asked.isEmpty)
+    }
+
+    /// The address is looked up: with the window still there it opens; closed meanwhile nothing does, though the model lives on.
+    func testAWindowClosedDuringTheLookupOpensNothing() throws {
+        for close in [false, true] {
+            let log = Log(), w = windows(log), net = net(), entry = Entry(Self.host("studio.example"))
+            defer { closeAll(w) }
+            let m = try page(log, w, entry)
+            m.follow(try XCTUnwrap(URL(string: "http://localhost:3000/x")))
+            XCTAssertEqual(net.asked.map(\.name), ["studio.example"])
+            if close { closeAll(w) }
+            net.answer(0, "100.64.0.7")
+            XCTAssertEqual(log.web.map(\.absoluteString), close ? [] : ["http://100.64.0.7:3000/x"])
+            XCTAssertEqual(m.notice == nil, close)
+        }
+    }
+
+    /// The Agents window closed during the lookup: its entry is gone.
+    func testAnEntryGoneDuringTheLookupOpensNothing() throws {
+        let log = Log(), w = windows(log), net = net(), entry = Entry(Self.host("studio.example"))
+        defer { closeAll(w) }
+        let m = try page(log, w, entry)
+        m.follow(try XCTUnwrap(URL(string: "http://localhost:3000/x")))
+        entry.now = nil
+        net.answer(0, "100.64.0.7")
+        XCTAssertTrue(log.web.isEmpty)
+        XCTAssertEqual(m.notice, Self.unknown)
+    }
+
+    func testEveryOtherWebLinkOpensAsWritten() throws {
+        let log = Log(), w = windows(log), net = net(), entry = Entry(nil), dir = tempDir()
+        defer { closeAll(w) }
+        let links = ["https://example.com/x?q=1#a", "http://studio:3000/", "http://10.0.0.7/", "mailto:someone@example.com"]
+        let m = try page(log, w, entry)
+        for l in links { m.follow(try XCTUnwrap(URL(string: l))) }
+        XCTAssertEqual(log.web.map(\.absoluteString), links)
+        XCTAssertTrue(m.notice == nil && entry.asked.isEmpty && net.asked.isEmpty)
+        // localhost in a document of this Mac is this Mac's.
+        let here = dir.appendingPathComponent("a.md")
+        try Data("x".utf8).write(to: here)
+        w.open(here)
+        let own = try XCTUnwrap(w.entries.last?.model)
+        own.follow(try XCTUnwrap(URL(string: "http://localhost:3000/x")))
+        XCTAssertEqual(log.web.last?.absoluteString, "http://localhost:3000/x")
+        XCTAssertTrue(own.notice == nil)
+    }
+
+    /// #3340: a read may take 30 s: its line has no 5 s timer, and an older line's does not end it.
+    func testTheReadingLineStaysUntilTheAnswer() async throws {
+        let log = Log(), w = windows(log), mac = Mac()
+        XrayFarMacs.shared = mac.macs
+        defer { closeAll(w) }
+        w.open(try far())
+        let m = try XCTUnwrap(w.entries.first?.model)
+        m.noticeWait = {}
+        m.say("an older line")
+        m.follow(try XCTUnwrap(URL(string: "b.md")))
+        mac.pass()
+        await m.noticeTimer?.value
+        XCTAssertEqual(m.notice, "Reading b.md on studio…")
+        mac.answer(1, Mac.no("not_regular"))
+        XCTAssertEqual(m.notice, "A folder on studio, or not a plain file: /Users/other/api/b.md")
+    }
+
     func testAPathNoWindowCanNameIsRefused() {
         for p in ["", "a.md", "//net/a.md", "/a/", "/a\u{0}.md", "/a\u{202E}.md", "/" + String(repeating: "x", count: 4096)] {
             XCTAssertTrue(TextViewerFar(files: Mac.files(), path: p, text: "", cut: false) == nil, p)

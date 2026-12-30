@@ -130,17 +130,21 @@ final class XrayFarMacs {
 
     /// Touched on the main thread alone; `child` locks for itself.
     fileprivate final class Job: @unchecked Sendable {
-        let dch: String, args: [String], max: Int, child = XrayChild()
+        let dch: String, args: [String], max: Int, limit: TimeInterval, child = XrayChild()
         var readers: [ObjectIdentifier: Reader] = [:]
-        init(_ dch: String, _ args: [String], _ max: Int) { (self.dch, self.args, self.max) = (dch, args, max) }
+        init(_ dch: String, _ args: [String], _ max: Int, _ limit: TimeInterval) {
+            (self.dch, self.args, self.max, self.limit) = (dch, args, max, limit)
+        }
     }
     private var waiting: [String: [Job]] = [:]
     private var running: [String: Job] = [:]
 
-    func ask(_ host: String, dch: String, _ verb: [String], max: Int, _ read: @escaping Reader) -> Ticket {
+    /// `limit`: how long the call may take once it runs (#3340: a file's read has its own).
+    func ask(_ host: String, dch: String, _ verb: [String], max: Int, limit: TimeInterval = DchCommand.remoteTimeout,
+             _ read: @escaping Reader) -> Ticket {
         let args = ["--host", host] + verb
         let job = waiting[host]?.first { $0.dch == dch && $0.args == args } ?? {
-            let j = Job(dch, args, max)
+            let j = Job(dch, args, max, limit)
             waiting[host, default: []].append(j)
             return j
         }()
@@ -160,9 +164,10 @@ final class XrayFarMacs {
         waiting[host]?.removeFirst()
         if waiting[host]?.isEmpty == true { waiting[host] = nil }
         running[host] = job
-        let readers = job.readers, run = run, (dch, args, max, child) = (job.dch, job.args, job.max, job.child)
+        let readers = job.readers, run = run
+        let (dch, args, max, limit, child) = (job.dch, job.args, job.max, job.limit, job.child)
         offMain { [weak self] in
-            let r = run(child, dch, args, DchCommand.remoteTimeout, max)
+            let r = run(child, dch, args, limit, max)
             let said = child.isCancelled ? [:] : readers.mapValues { $0(r.status, r.out) }
             return {
                 self?.running[host] = nil

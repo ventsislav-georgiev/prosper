@@ -88,6 +88,8 @@ final class AgentTerminalTests: XCTestCase {
         var opened: [URL] = []
         /// #1480: a file link handed to the Text Viewer (never the real intake).
         var shown: [URL] = []
+        /// #3340: what Finder would show (never the real one).
+        var inFinder: [AgentTerminalFileLink.InFinder] = []
         var refuse: Error?
         /// A new screen reports the view's grid as its own at once, as libghostty's surface does from
         /// its IO thread once it runs at that grid. Off for the tests of that hand-off.
@@ -128,6 +130,7 @@ final class AgentTerminalTests: XCTestCase {
             c.isLive = { [unowned self] _ in live }
             c.openURL = { [unowned self] in opened.append($0) }
             c.showFile = { [unowned self] in shown.append($0) }
+            c.showInFinder = { [unowned self] in inFinder.append($0) }
             c.fileCheck = { $0() }   // #1719: the link's disk check inline (the product runs it off main)
             c.homeDirectory = { "/Users/example" }
             c.clientVersion = { _ in version }

@@ -47,8 +47,8 @@
   {
    "name": "2484-no-notice",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "if let file { self.showFile(file) } else { self.show(missing) }",
-   "new": "if let file { self.showFile(file) }",
+   "old": "case nil: self.show(\"Not found: \" + name)",
+   "new": "case nil: break",
    "expect": "killed"
   },
   {

@@ -22,7 +22,8 @@ struct TextViewerActions {
     /// #3292: a text document of another Mac that a document from there links to.
     var viewFar: @MainActor (TextViewerFar) -> Void = { _ in }
 
-    /// #3292: a document of another Mac: nothing that takes a file of this one. Web links as in a local document.
+    /// #3292: a document of another Mac: nothing that takes a file of this one. Web links as in a local document, but for
+    /// one to localhost (TextViewerModel.openWeb).
     var far: TextViewerActions {
         TextViewerActions(defaultApp: { _ in nil }, openWith: { _, _ in }, reveal: { _ in }, openURL: openURL, view: { _ in }, viewFar: viewFar)
     }
@@ -88,6 +89,8 @@ final class TextViewerModel: ObservableObject {
     @Published private(set) var far: TextViewerFar?
     /// The far document a click on a link in this one asks for.
     let farReader = AgentFarFileReader()
+    /// #3340: its window closed: an address looked up for a link in it opens nothing.
+    var windowClosed = false
     /// #1236: the plain render's paragraph cap. A seam: a row passes a small one, so a cut needs no large file.
     private let maxParagraphUnits: Int
 
@@ -127,10 +130,19 @@ final class TextViewerModel: ObservableObject {
         var line: String?
         farReader.open(AgentTerminalFileLink.farArgument(path), clicked: path, in: far.files, tell: .init(
             reading: { [weak self] text in
-                if let text { self?.say(text) } else if let line, self?.notice == line { self?.notice = nil }
+                if let text { self?.hold(text) } else if let line, self?.notice == line { self?.notice = nil }
                 line = text
             },
             failed: { [weak self] in self?.say($0) }, show: actions.viewFar))
+    }
+
+    /// #3340: a web link of a document of another Mac: localhost there is that Mac's, by the terminal's rule.
+    private func openWeb(_ url: URL) {
+        guard let far else { return actions.openURL(url) }
+        let files = far.files
+        let place = RemoteWebLink.Place(mac: { _ in files.mac }, entry: files.entry,
+                                        isOpen: { [weak self] in self.map { !$0.windowClosed } ?? false })
+        RemoteWebLink.open(url, on: files.host, at: place, openURL: actions.openURL, say: { [weak self] in self?.say($0) })
     }
 
     var name: String { url.lastPathComponent }
@@ -240,7 +252,7 @@ final class TextViewerModel: ObservableObject {
     /// D6: a clicked link. The policy is asked again at the click; only its action runs.
     func follow(_ link: URL) {
         switch LinkPolicy.action(link, document: resolved) {
-        case .open(let u): actions.openURL(u)
+        case .open(let u): openWeb(u)
         case .view(let u): far == nil ? actions.view(u) : openFar(u.path)
         case .reveal(let u): actions.reveal(u)
         case .scroll(let slug):
@@ -566,6 +578,12 @@ final class TextViewerModel: ObservableObject {
             if let self, self.noticeGeneration == generation { self.notice = nil }
         }
     }
+
+    /// #3340: `text` for as long as what it is about takes: no timer ends it.
+    private func hold(_ text: String) {
+        notice = text
+        noticeGeneration += 1
+    }
 }
 
 @MainActor
@@ -722,6 +740,7 @@ final class TextViewerWindows {
         entry.observer = nil
         entry.model.onFirstLoad = nil   // a load still on its way starts no watcher for a closed window
         entry.model.farReader.cancel()   // #3292
+        entry.model.windowClosed = true
         entry.model.closeTerminal()   // #1109
         entry.model.discard()   // #1544: reports clean before the window goes (a dirty close was asked first)
         dismissed(win)

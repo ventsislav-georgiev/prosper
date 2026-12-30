@@ -52,6 +52,10 @@ tag from the now-released section and put it on the new top draft.
 - Text Viewer: `open -a Prosper <file>` opens code and settings files such as .lua, .json and .toml in it; before,
   they went to your browser. (#3325)
 - Renaming a session group now keeps the sessions you moved into it by hand, ended ones included. (#3312)
+- Command-click on a folder in a session opens it in Finder; an app, a picture or another file is selected there.
+  Before, both said "Not found". (#3340)
+- In a document opened from another Mac, a localhost link goes to that Mac, and a large file has 30 seconds to arrive.
+  (#3340)
 
 ## v2.215.0
 

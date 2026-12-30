@@ -122,7 +122,7 @@ enum AgentTerminalFileLink {
         let name = t.replacingOccurrences(of: #"(:\d+){1,2}$"#, with: "", options: .regularExpression)
         let last = (name as NSString).lastPathComponent, ext = (last as NSString).pathExtension.lowercased()
         guard !ext.isEmpty, last.count > ext.count + 1 else {   // no extension: only a rooted path ("and/or" is prose)
-            return ["/", "~/", "./", "../"].contains { name.hasPrefix($0) } && !name.hasSuffix("/")
+            return ["/", "~/", "./", "../"].contains { name.hasPrefix($0) }   // #3340: "~/x/build/" too, a folder
         }
         return name.contains("/") || textExtensions.contains(ext)
     }
@@ -132,5 +132,38 @@ enum AgentTerminalFileLink {
         guard let v = try? real.resourceValues(forKeys: [.isRegularFileKey]), v.isRegularFile == true,
               !FileManager.default.isExecutableFile(atPath: real.path) else { return false }
         return TextViewerRouting.isDocument(real)   // the target decides, never the link name (QA s1)
+    }
+
+    /// #3340: what Finder does with a path that is no viewable file.
+    enum InFinder: Equatable, Sendable {
+        /// A plain folder: its window.
+        case folder(URL)
+        /// A package (.app, .prefPane) or any other file: selected where it lies, never opened or started.
+        case selected(URL)
+    }
+    enum Other: Equatable, Sendable {
+        case inFinder(InFinder)
+        /// A device, a socket, a pipe.
+        case odd
+    }
+
+    /// #3340: the first of `files` that Finder can show, else that one is something odd; nil: none is there. Disk: off main.
+    static func other(_ files: [URL]) -> Other? {
+        let found = files.compactMap(look)
+        return found.first { $0 != .odd } ?? found.first
+    }
+
+    /// A symbolic link is judged by its target; one that leads nowhere is not there.
+    private static func look(_ url: URL) -> Other? {
+        let real = url.resolvingSymlinksInPath()
+        var s = stat()
+        guard stat(real.path, &s) == 0 else { return nil }
+        switch s.st_mode & S_IFMT {
+        case S_IFREG: return .inFinder(.selected(url))
+        case S_IFDIR:   // not known: as a package
+            let package = (try? real.resourceValues(forKeys: [.isPackageKey]))?.isPackage ?? true
+            return .inFinder(package ? .selected(url) : .folder(real))
+        default: return .odd
+        }
     }
 }

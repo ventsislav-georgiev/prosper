@@ -12,11 +12,15 @@ final class AgentTerminalFarFileTests: XCTestCase {
     @MainActor final class Mac {
         final class Runs: @unchecked Sendable {
             private let lock = NSLock()
-            private var _args: [[String]] = [], _max: Set<Int> = [], _reply: (Int32, Data) = (0, Data())
+            private var _args: [[String]] = [], _max: Set<Int> = [], _limits: [TimeInterval] = [], _reply: (Int32, Data) = (0, Data())
             var args: [[String]] { lock.withLock { _args } }
             var max: Set<Int> { lock.withLock { _max } }
+            /// #3340: each call's time.
+            var limits: [TimeInterval] { lock.withLock { _limits } }
             func reply(_ s: Int32, _ d: Data) { lock.withLock { _reply = (s, d) } }
-            func run(_ a: [String], _ m: Int) -> (status: Int32, out: Data) { lock.withLock { _args.append(a); _max.insert(m); return _reply } }
+            func run(_ a: [String], _ t: TimeInterval, _ m: Int) -> (status: Int32, out: Data) {
+                lock.withLock { _args.append(a); _limits.append(t); _max.insert(m); return _reply }
+            }
         }
         final class Wait { let seconds: TimeInterval, go: @MainActor () -> Void; var off = false; init(_ s: TimeInterval, _ g: @escaping @MainActor () -> Void) { (seconds, go) = (s, g) } }
         let macs = XrayFarMacs(), runs = Runs()
@@ -25,7 +29,7 @@ final class AgentTerminalFarFileTests: XCTestCase {
 
         init() {
             let runs = runs
-            macs.run = { _, _, args, _, max in runs.run(args, max) }
+            macs.run = { _, _, args, limit, max in runs.run(args, limit, max) }
             macs.offMain = { [unowned self] in held.append($0) }
             macs.after = { [unowned self] s, go in
                 let w = Wait(s, go)
@@ -105,7 +109,8 @@ final class AgentTerminalFarFileTests: XCTestCase {
     func testEachFailureHasItsLine() {
         let (r, mac, shown) = rig()
         for (status, out, line) in [
-            (1, Mac.no("not_found"), "Not found on studio: a.md"), (1, Mac.no("not_regular"), "Not a file on studio: a.md"),
+            (1, Mac.no("not_found"), "Not found on studio: a.md"),
+            (1, Mac.no("not_regular"), "A folder on studio, or not a plain file: a.md"),
             (1, Mac.no("not_text"), "Not a text file on studio: a.md"),
             (1, Mac.no("secret_name"), "Not opened from studio: a file named like a.md often holds secrets"),
             (1, Mac.no("no_permission"), "No permission on studio to read a.md"), (1, Mac.no("no_session"), "studio no longer has this session"),
@@ -252,6 +257,55 @@ final class AgentTerminalFarFileTests: XCTestCase {
         while m.state == nil, Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
         XCTAssertEqual(m.document?.text, "of that Mac")
         XCTAssertEqual(m.output?.text.string.contains("of that Mac"), true)
+    }
+
+    /// #3340: a folder there says so; the folder of the same path here is not looked at, and Finder shows nothing.
+    func testAFolderThereIsNeverTheFolderHere() throws {
+        let here = tempDir()
+        let (r, mac, shown) = rig()
+        r.c.fileCheck = { _ in XCTFail("a look at this Mac's disk") }
+        r.c.open(here.path + "/")
+        mac.answer(1, Mac.no("not_regular"))
+        XCTAssertEqual(r.c.notice?.hasPrefix("A folder on studio, or not a plain file: "), true, r.c.notice ?? "no line")
+        XCTAssertTrue(r.inFinder.isEmpty && r.shown.isEmpty && r.opened.isEmpty && shown.files.isEmpty)
+    }
+
+    /// #3340: 30 s for a file's text, whichever path is tried; every other read of that Mac keeps its 10.
+    func testOnlyAFilesReadHasTheLongerLimit() {
+        let (r, mac, _) = rig(refs: ["/Users/other/x/docs/a.md"])
+        r.c.open("docs/a.md")
+        mac.answer(1, Mac.no("not_found"))
+        mac.answer(1, Mac.no("not_found"))
+        for verb in [["--tail", "api", "--json"], ["--ls-json"]] {
+            _ = mac.macs.ask("studio.local", dch: "/opt/example/bin/dch", verb, max: 100) { _, _ in {} }
+            mac.answer()
+        }
+        XCTAssertEqual(mac.runs.limits, [30, 30, DchCommand.remoteTimeout, DchCommand.remoteTimeout])
+        XCTAssertLessThan(DchCommand.remoteTimeout, 30)
+    }
+
+    /// #3340: another read of 30 s first, then the path and both refs.
+    func testItsLineStaysAsLongAsTheReadsMayTake() {
+        let (r, mac, _) = rig()
+        r.c.open("a.md")
+        mac.pass()
+        r.clock.advance(119)
+        XCTAssertEqual(r.c.notice, "Reading a.md on studio…")
+        r.c.open("b.md")
+        XCTAssertTrue(r.c.notice == nil, "a new click ends it")
+    }
+
+    /// #3340: the file carries how its Mac's entry is asked for, read anew at each click in its window.
+    func testAFileKnowsItsMacsEntry() throws {
+        let (r, mac, shown) = rig()
+        var addr = "100.64.0.7"
+        r.c.remoteEntry = { AgentRemoteList.Host(host: $0, stale: false, groups: nil, addr: addr) }
+        r.c.open("a.md")
+        mac.answer(0, Mac.file("/Users/other/a.md", "x"))
+        let files = try XCTUnwrap(shown.files.first?.files)
+        XCTAssertEqual(files.entry(files.host)?.addr, "100.64.0.7")
+        addr = "100.64.0.8"
+        XCTAssertEqual(files.entry(files.host)?.addr, "100.64.0.8")
     }
 
     /// Through the window model: the session listed now, by the dch that can.

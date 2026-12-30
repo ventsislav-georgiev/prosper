@@ -238,6 +238,16 @@ final class AgentTerminalController: ObservableObject {
     var xrayRefs: @MainActor (AgentTerminalController) -> XrayRefs? = { $0.ownRefs() }
     var transcriptCwd: (AgentSessionKey) -> String? = { _ in nil }
     var showFile: @MainActor (URL) -> Void = { TextViewerIntake.shared.receive($0) }
+    /// #3340: a path the viewer does not take, shown in Finder; nothing here opens a document or starts a program. None
+    /// under XCTest.
+    var showInFinder: @MainActor (AgentTerminalFileLink.InFinder) -> Void = {
+        guard NSClassFromString("XCTestCase") == nil else { return }
+        switch $0 {
+        // Rooted at a folder: its own window, nothing selected.
+        case .folder(let url): NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: url.path)
+        case .selected(let url): NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+    }
     /// #1719: where a file link's disk check runs: off main, so a stat that blocks (a first look into a TCC-guarded
     /// folder waits for the consent answer, an iCloud folder for its download) holds a utility thread, never the UI.
     /// Rows run it inline.
@@ -248,8 +258,8 @@ final class AgentTerminalController: ObservableObject {
     }
     var showFarFile: @MainActor (TextViewerFar) -> Void = { TextViewerWindows.shared.open($0) }
     private let farReader = AgentFarFileReader()
-    /// The longest its line stays while the answer is out.
-    private static let farReadingFor: TimeInterval = 60
+    /// The longest its line stays while the answer is out: another call to that Mac first, the path, then each ref.
+    static let farReadingFor = AgentFarFile.limit * TimeInterval(AgentFarFileReader.maxRefs + 2)
     /// #1730: bumped by every file-link open(); a check that finishes after a newer click shows nothing.
     private var fileLinkGeneration = 0
     /// #1357 (P9): a prosper-xray link (OSC 8) to the window's ref card, the key checked against this session's refs.
@@ -528,8 +538,9 @@ final class AgentTerminalController: ObservableObject {
     // MARK: Links and find
 
     /// ⌘-click on a URL or an OSC 8 link: web and mail links to openURL; a text file to the Text Viewer
-    /// (#1719: its disk check off main, fileCheck);
-    /// #1357: a prosper-xray link to the ref card (#3288: another Mac's session's too, by its own refs); never any other file or an app.
+    /// (#1719: its disk check off main, fileCheck); #3340: a folder's window in Finder, any other file or an app only
+    /// selected there;
+    /// #1357: a prosper-xray link to the ref card (#3288: another Mac's session's too, by its own refs).
     func open(_ link: String) {
         if let url = URL(string: link), let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) {
             // #3280: localhost in a session of another Mac is that Mac's.
@@ -550,15 +561,21 @@ final class AgentTerminalController: ObservableObject {
         let files = AgentTerminalFileLink.candidates(link, cwd: key.flatMap(cwd), home: homeDirectory(),
                                                      refs: AgentTerminalFileLink.filePaths(xrayRefs(self)),
                                                      transcriptCwd: key.flatMap(transcriptCwd))
-        let missing = "Not found: " + OutsideText.shown(AgentTerminalFileLink.cleaned(link) ?? link, max: 80)
+        let name = OutsideText.shown(AgentTerminalFileLink.cleaned(link) ?? link, max: 80)
         fileLinkGeneration &+= 1
         let gen = fileLinkGeneration
         fileCheck { [weak self] in
             let file = files.first(where: AgentTerminalFileLink.isViewable)
+            let other = file == nil ? AgentTerminalFileLink.other(files) : nil   // #3340
             // #1730: checks finish in any order; only the newest click's file (or notice) shows (read on main, in the hop).
             let show: @Sendable () -> Void = { MainActor.assumeIsolated {
                 guard let self, self.fileLinkGeneration == gen else { return }
-                if let file { self.showFile(file) } else { self.show(missing) }
+                if let file { return self.showFile(file) }
+                switch other {
+                case .inFinder(let it)?: self.showInFinder(it)
+                case .odd?: self.show("Not a file or folder: " + name)
+                case nil: self.show("Not found: " + name)
+                }
             } }
             if Thread.isMainThread { show() } else { DispatchQueue.main.async(execute: show) }   // inline: rows
         }
@@ -568,7 +585,7 @@ final class AgentTerminalController: ObservableObject {
     /// shown opens and says nothing.
     private func openFar(_ link: String, on host: String) {
         guard let was = key else { return }
-        let files = AgentFarFiles(host: host, mac: macName(host)) { [farFileCall] in farFileCall(was) }
+        let files = AgentFarFiles(host: host, mac: macName(host), entry: remoteEntry) { [farFileCall] in farFileCall(was) }
         var line: String?
         farReader.open(AgentTerminalFileLink.farPath(link), clicked: AgentTerminalFileLink.cleaned(link) ?? link,
                        refs: AgentTerminalFileLink.farRefs(link, refs: AgentTerminalFileLink.filePaths(xrayRefs(self))), in: files, tell: .init(

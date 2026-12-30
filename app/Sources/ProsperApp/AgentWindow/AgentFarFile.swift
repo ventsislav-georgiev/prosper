@@ -47,10 +47,14 @@ struct AgentFarFiles {
     /// Its name as the rows show it, safe to draw.
     let mac: String
     let call: @MainActor () -> Result<AgentWindowModel.FarCall, AgentWindowModel.FarRefusal>
+    /// #3340: that Mac's newest entry, for a localhost link in one of its documents (RemoteWebLink); none: refused there.
+    let entry: @MainActor (String) -> AgentRemoteList.Host?
 
-    init(host: String, mac: String, call: @escaping @MainActor () -> Result<AgentWindowModel.FarCall, AgentWindowModel.FarRefusal>) {
+    init(host: String, mac: String, entry: @escaping @MainActor (String) -> AgentRemoteList.Host? = { _ in nil },
+         call: @escaping @MainActor () -> Result<AgentWindowModel.FarCall, AgentWindowModel.FarRefusal>) {
         let shown = OutsideText.shown(mac, max: 60)
         (self.host, self.mac, self.call) = (host, shown.isEmpty ? "that Mac" : shown, call)
+        self.entry = entry
     }
 }
 
@@ -60,6 +64,8 @@ enum AgentFarFile {
     static let maxPath = 4096
     /// dch reads 1 MiB; as JSON one byte is six at most, and its envelope.
     static let maxBytes = 6 * (1 << 20) + 4096
+    /// #3340: 1 MiB over a slow link takes longer than a list does (DchCommand.remoteTimeout).
+    static let limit: TimeInterval = 30
 
     enum Problem: Equatable, Sendable { case notFound, notRegular, notText, secret, noPermission, noSession, silent, old, unreadable }
     enum Answer: Equatable, Sendable { case file(path: String, text: String, cut: Bool), problem(Problem) }
@@ -86,7 +92,8 @@ enum AgentFarFile {
     static func words(_ p: Problem, _ name: String, on mac: String) -> String {
         switch p {
         case .notFound: "Not found on \(mac): \(name)"
-        case .notRegular: "Not a file on \(mac): \(name)"
+        // #3340: dch says so of a folder, a pipe, a device, and a file with a second hard link.
+        case .notRegular: "A folder on \(mac), or not a plain file: \(name)"
         case .notText: "Not a text file on \(mac): \(name)"
         case .secret: "Not opened from \(mac): a file named like \(name) often holds secrets"
         case .noPermission: "No permission on \(mac) to read \(name)"
@@ -142,7 +149,8 @@ final class AgentFarFileReader {
         switch files.call() {
         case .failure(let why): fail("\(clicked) on \(files.mac) not opened: \(why.words)")
         case .success(let c):
-            ticket = macs.ask(c.host, dch: c.dch, ["--read-file", c.name, path, "--json"], max: AgentFarFile.maxBytes) { [weak self] status, out in
+            ticket = macs.ask(c.host, dch: c.dch, ["--read-file", c.name, path, "--json"], max: AgentFarFile.maxBytes,
+                              limit: AgentFarFile.limit) { [weak self] status, out in
                 let a = AgentFarFile.answer(status, out)
                 return { self?.took(a, clicked, refs, files, macs) }
             }

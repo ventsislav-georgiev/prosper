@@ -111,6 +111,144 @@ final class AgentTerminalFileLinkTests: XCTestCase {
         XCTAssertTrue(f.rig.opened.isEmpty, "a file never reaches openURL")
     }
 
+    // MARK: #3340: what is no viewable file is shown in Finder
+
+    private func paths(_ f: Fixture) -> [String] {
+        f.rig.inFinder.map {
+            switch $0 {
+            case .folder(let u): "folder " + u.path
+            case .selected(let u): "selected " + u.path
+            }
+        }
+    }
+    private func real(_ f: Fixture, _ name: String) -> String { "folder " + f.dir.resolvingSymlinksInPath().path + "/" + name }
+
+    func testAFolderOpensInFinderHoweverItIsWritten() throws {
+        let f = try fixture()
+        try FileManager.default.createDirectory(at: f.dir.appendingPathComponent("home/my build"), withIntermediateDirectories: true)
+        for t in ["docs", "docs/", "docs:12", f.dir.path + "/docs/", "file://" + f.dir.path + "/docs"] { f.rig.c.open(t) }
+        XCTAssertEqual(paths(f), Array(repeating: real(f, "docs"), count: 5))
+        f.rig.inFinder = []
+        for t in ["~", "~/", "~/my build", "~/my build/"] { f.rig.c.open(t) }
+        XCTAssertEqual(paths(f), [real(f, "home"), real(f, "home"), real(f, "home/my build"), real(f, "home/my build")])
+        XCTAssertTrue(shown(f).isEmpty && f.rig.opened.isEmpty && f.rig.c.notice == nil)
+    }
+
+    /// By what it is, a link by what it leads to; never rooted at a package, never opened.
+    func testAPackageAndAnyOtherFileAreOnlySelected() throws {
+        let f = try fixture(), fm = FileManager.default
+        for d in ["Pane.prefPane", "Kit.bundle"] { try fm.createDirectory(at: f.dir.appendingPathComponent(d), withIntermediateDirectories: true) }
+        try Data([0x89, 0x50, 0x4e, 0x47]).write(to: f.dir.appendingPathComponent("shot.png"))
+        for (link, target) in [("toapp", "Example.app"), ("topng.txt", "shot.png"), ("torun", "run.sh")] {
+            try fm.createSymbolicLink(at: f.dir.appendingPathComponent(link), withDestinationURL: f.dir.appendingPathComponent(target))
+        }
+        let names = ["Example.app", "Pane.prefPane", "Kit.bundle", "shot.png", "page.html", "run.sh", "toapp", "topng.txt", "torun"]
+        for n in names { f.rig.c.open(n) }
+        f.rig.c.open("Example.app/")
+        XCTAssertEqual(paths(f), (names + ["Example.app"]).map { "selected " + f.dir.path + "/" + $0 })
+        f.rig.inFinder = []
+        try fm.createSymbolicLink(at: f.dir.appendingPathComponent("Looks.app"), withDestinationURL: f.dir.appendingPathComponent("docs"))
+        f.rig.c.open("Looks.app")
+        f.rig.c.open("Example.app/Contents")
+        XCTAssertEqual(paths(f), [real(f, "docs"), real(f, "Example.app/Contents")])
+        XCTAssertTrue(shown(f).isEmpty && f.rig.opened.isEmpty && f.rig.c.notice == nil)
+    }
+
+    func testAPipeAndALinkToNothingShowNothing() throws {
+        let f = try fixture(), fm = FileManager.default
+        XCTAssertEqual(mkfifo(f.dir.appendingPathComponent("pipe").path, 0o600), 0)
+        for (link, target) in [("topipe", "pipe"), ("dangling", "gone"), ("loop", "loop")] {
+            try fm.createSymbolicLink(at: f.dir.appendingPathComponent(link), withDestinationURL: f.dir.appendingPathComponent(target))
+        }
+        for (t, line) in [("pipe", "Not a file or folder: pipe"), ("topipe", "Not a file or folder: topipe"),
+                          ("dangling", "Not found: dangling"), ("loop", "Not found: loop"), ("gone/", "Not found: gone/")] {
+            f.rig.c.open(t)
+            XCTAssertEqual(f.rig.c.notice, line)
+        }
+        XCTAssertTrue(f.rig.inFinder.isEmpty && shown(f).isEmpty && f.rig.opened.isEmpty)
+    }
+
+    /// The session folder has a folder of that name, a ref the text file: the file. Else the first that Finder can show.
+    func testAViewableFileOfAnyCandidateWinsThenTheFirstThere() throws {
+        let f = try fixture(), fm = FileManager.default
+        for d in ["a/out", "b", "c/out", "d"] { try fm.createDirectory(at: f.dir.appendingPathComponent(d), withIntermediateDirectories: true) }
+        try "fake\n".write(to: f.dir.appendingPathComponent("b/out"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(mkfifo(f.dir.appendingPathComponent("d/out").path, 0o600), 0)
+        func open(_ cwd: String, _ refs: [String]) {
+            f.rig.inFinder = []
+            f.rig.c.cwd = { _ in f.dir.path + "/" + cwd }
+            f.rig.c.xrayRefs = { _ in Self.refs(refs.map { f.dir.path + "/" + $0 + "/out" }) }
+            f.rig.c.open("out")
+        }
+        open("a", ["c", "b"])
+        XCTAssertEqual(paths(f), [real(f, "a/out")], "the folder is first; no file is a text one by its name")
+        open("b", ["c"])
+        XCTAssertEqual(paths(f), ["selected " + f.dir.path + "/b/out"])
+        open("d", ["c"])
+        XCTAssertEqual(paths(f), [real(f, "c/out")], "a pipe gives way")
+        XCTAssertTrue(shown(f).isEmpty && f.rig.c.notice == nil)
+        try fm.createDirectory(at: f.dir.appendingPathComponent("a/n.txt"), withIntermediateDirectories: true)
+        try "fake\n".write(to: f.dir.appendingPathComponent("b/n.txt"), atomically: true, encoding: .utf8)
+        f.rig.inFinder = []
+        f.rig.c.cwd = { _ in f.dir.path + "/a" }
+        f.rig.c.xrayRefs = { _ in Self.refs([f.dir.path + "/b/n.txt"]) }
+        f.rig.c.open("n.txt")
+        XCTAssertEqual(shown(f), [f.dir.path + "/b/n.txt"])
+        XCTAssertTrue(f.rig.inFinder.isEmpty)
+    }
+
+    /// Two checks out: the newest click's alone acts, in both orders. A session changed meanwhile: as for a file.
+    func testOnlyTheNewestClickReachesFinder() throws {
+        let f = try fixture()
+        for reversed in [false, true] {
+            var held: [@Sendable () -> Void] = []
+            f.rig.inFinder = []
+            f.rig.c.fileCheck = { held.append($0) }
+            f.rig.c.open("home")
+            f.rig.c.open("docs")
+            XCTAssertTrue(f.rig.inFinder.isEmpty, "nothing on the click itself")
+            for go in reversed ? held.reversed() : held { go() }
+            XCTAssertEqual(paths(f), [real(f, "docs")])
+        }
+        var held: [@Sendable () -> Void] = []
+        f.rig.c.fileCheck = { held.append($0) }
+        for t in ["docs", "docs/draft.txt"] {
+            f.rig.inFinder = []
+            f.rig.c.open(t)
+            f.rig.c.attach(AgentSessionKey(dir: "/Users/example/dch", name: "web"))
+            held.last?()
+            f.rig.c.attach(AgentSessionKey(dir: "/Users/example/dch", name: "api"))
+        }
+        XCTAssertEqual(shown(f), [f.dir.path + "/docs/draft.txt"], "a file")
+        f.rig.c.open("docs")
+        f.rig.c.attach(AgentSessionKey(dir: "/Users/example/dch", name: "web"))
+        held.last?()
+        XCTAssertEqual(paths(f), [real(f, "docs")], "and a folder")
+    }
+
+    /// Command alone over a program that takes the mouse, and Command-Shift, which libghostty answers.
+    func testBothClicksOnAFolderDoTheSame() throws {
+        let f = try fixture()
+        let (v, passed) = try captureView(f, captured: true)
+        let text = "  " + f.dir.path + "/docs\n  " + f.dir.path + "/docs/\n"
+        v.viewportText = { text }
+        try click(v, col: 10, row: 0, .command)
+        try click(v, col: 10, row: 1, .command)
+        XCTAssertTrue(passed().isEmpty)
+        v.terminalDidRequestOpenURL(f.dir.path + "/docs/", kind: .text)
+        XCTAssertEqual(paths(f), Array(repeating: real(f, "docs"), count: 3))
+    }
+
+    /// The real closure never runs under XCTest: its two calls by their text (selectFile(nil, …) opens the folder and
+    /// selects nothing; NSWorkspace.h).
+    func testTheRealFinderClosureOnlyShows() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/ProsperApp/AgentWindow/AgentTerminal.swift")
+        let src = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertTrue(src.contains("case .folder(let url): NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: url.path)\n"))
+        XCTAssertTrue(src.contains("case .selected(let url): NSWorkspace.shared.activateFileViewerSelecting([url])\n"))
+    }
+
     func testARelativePathIsNeverResolvedAgainstTheProcessFolder() throws {
         let f = try fixture()
         let here = FileManager.default.currentDirectoryPath
@@ -493,6 +631,7 @@ final class AgentTerminalFileLinkTests: XCTestCase {
         XCTAssertEqual(t("(docs/x.md:12).", 3), "docs/x.md:12")
         XCTAssertEqual(t("at ~/notes, then", 5), "~/notes")
         XCTAssertEqual(t("open https://example.org/a).", 8), "https://example.org/a")
+        XCTAssertEqual(t("cd ~/x/build/ && ls", 5), "~/x/build/", "#3340: a folder as a shell writes it")
         XCTAssertEqual(AgentTerminalFileLink.token(atColumn: 5, in: "日本 a/b.md")?.col, 5, "a wide character takes two cells")
         for (line, col) in [("the plain words", 5), ("and/or", 1), ("e.g.", 1), ("Node", 1), ("v1.2", 1), ("1/2", 0), ("a  b", 1),
                             ("docs/", 1), ("x.md", 9), ("src/app", 2), ("http://", 2), ("~/", 0)] {

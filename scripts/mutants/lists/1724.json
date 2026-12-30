@@ -27,7 +27,7 @@
   {
    "name": "any-slash",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminalFileLink.swift",
-   "old": "return [\"/\", \"~/\", \"./\", \"../\"].contains { name.hasPrefix($0) } && !name.hasSuffix(\"/\")",
+   "old": "return [\"/\", \"~/\", \"./\", \"../\"].contains { name.hasPrefix($0) }",
    "new": "return name.contains(\"/\") && !name.hasSuffix(\"/\")",
    "expect": "killed"
   },
