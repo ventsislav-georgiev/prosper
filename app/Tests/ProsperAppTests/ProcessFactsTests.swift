@@ -314,14 +314,15 @@ final class ProcessFactBookTests: XCTestCase {
                        "/Users/example/Library/Containers/x", "/Users/example/Library/Mobile Documents"] {
             XCTAssertEqual(read(folder + "/A.app/Contents/MacOS/a"), ProcessBundle(problem: .guarded), folder)
         }
-        for place in ["/Users/example/Documents/A.app", "/Volumes/Disk/A.app"] {     // #3306
+        for place in ["/Users/example/Documents/A.app", "/Volumes/Disk/A.app", "/System/Volumes/Data/Users/example/Documents/A.app"] {     // #3306
             let led = ProcessBundle.read(around: "/opt/example/A.app/Contents/MacOS/a", real: { place + $0.dropFirst("/opt/example/A.app".count) }) { path, _ in
                 XCTFail("opened \(path)")
                 return nil
             }
             XCTAssertEqual(led, ProcessBundle(problem: .guarded), "a link to \(place)")
         }
-        for free in ["/Applications/A.app", "/Users/example/Applications/A.app", "/Users/example/Library/Services/A.app", "/opt/Downloads/A.app"] {
+        for free in ["/Applications/A.app", "/Users/example/Applications/A.app", "/Users/example/Library/Services/A.app", "/opt/Downloads/A.app",
+                     "/System/Volumes/Data/Applications/A.app"] {
             XCTAssertFalse(ProcessBundle.isGuarded(free), free)
         }
         XCTAssertEqual(ProcessBundle.app(around: "/Applications/A.app/Contents/Helpers/B.app/Contents/MacOS/b"), "/Applications/A.app/Contents/Helpers/B.app")
