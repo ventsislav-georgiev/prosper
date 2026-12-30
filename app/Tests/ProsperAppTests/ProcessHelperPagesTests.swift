@@ -924,7 +924,7 @@ final class ProcessHelperPagesTests: XCTestCase {
             await eventually("arguments") { model.arguments == .not(words) }
         }
         XCTAssertEqual(off.asked, [])
-        XCTAssertFalse(ProcessDetailWindows().helper.source.isOn(), "the app has none")
+        XCTAssertFalse(ProcessDetailWindows().helper.source.isOn(), "off until a person turned it on")
     }
 
     func testAProgramOfThePersonIsNotAskedAbout() async throws {

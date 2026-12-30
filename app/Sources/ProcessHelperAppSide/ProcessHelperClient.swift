@@ -80,6 +80,10 @@ package final class ProcessHelperClient: @unchecked Sendable {
     package static let usualIdle = 60.0
     /// #3310: seconds a person has for "on": the helper's own 120 and a little more.
     package static let usualPersonLimit = 130.0
+    /// #3202: for the switch in the app: the name of the job, and the version of the helper that came with this app.
+    package static let label = ProcessHelper.label, helperVersion = ProcessHelper.version
+    /// What the helper must be signed as; the switch looks at its file before it registers it.
+    package static let signature = ProcessHelperSignature.helper
 
     private enum Question { case call(HelperCall), info }
     private enum Told { case reply(HelperReply), info(HelperInfo) }

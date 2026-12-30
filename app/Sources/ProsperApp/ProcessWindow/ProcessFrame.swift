@@ -73,6 +73,8 @@ final class ProcessFrame: ObservableObject {
     /// #3160: the small graphs that have a place on screen, by name; the toolbar sets it.
     var graphsShown: Set<String> = []
     let hover = ProcessHover()
+    /// #3202: the facts of all programs. The window sets the one of the app before its views are made; without it there is none.
+    var helper = ProcessHelperSwitch()
     /// #3150
     let finder = ProcessWindowFinder()
     /// #3167

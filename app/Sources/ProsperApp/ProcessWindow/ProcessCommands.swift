@@ -24,6 +24,8 @@ enum ProcessCommand: Hashable {
     case customize, opacity(Int), activityMonitor
     /// #3180, #3181, #3184: asks for an address or a name.
     case ping, trace, whois
+    /// #3202: only in a build that has the helper.
+    case allFacts
 
     /// #3148: these are about the programs, columns, colours, rules and search of the tab Processes.
     private var isOfProcesses: Bool {
@@ -115,6 +117,9 @@ enum ProcessCommand: Hashable {
         case .trace: return Look(title: "Traceroute Address\u{2026}", tip: "Show the routers between this Mac and a computer, and how long each takes to answer")
         case .whois: return Look(title: "Whois Address\u{2026}", tip: "Ask public whois servers who holds an address or a name")
         case .activityMonitor: return Look(title: "Open Activity Monitor", tip: "The program of macOS that shows what runs")
+        case .allFacts:
+            let state = model.frame.helper.state
+            return Look(title: ProcessHelperSwitch.title + (state.canTurnOff ? "" : "\u{2026}"), tip: state.tip, isEnabled: !state.isBusy, isOn: state.isOn)
         case .end: return ending("End", "ask the selected programs to quit (\u{2318}\u{232B})", "xmark.circle")
         case .forceEnd: return ending("Force End", "end the selected programs at once (\u{2325}\u{2318}\u{232B})", "exclamationmark.octagon")
         case .details:
@@ -170,6 +175,7 @@ enum ProcessCommand: Hashable {
         case .trace: model.choice.openAddress(.trace)
         case .whois: model.choice.openAddress(.whois)
         case .opacity(let percent): frame.change { $0.opacity = percent }
+        case .allFacts: if frame.helper.state.canTurnOff { frame.helper.turnOff() } else { model.choice.openHelper() }
         case .activityMonitor:
             frame.services.actions.forget(ProcessActivityMonitor.noteID)
             frame.openActivityMonitor { [weak model] in
@@ -223,7 +229,8 @@ struct ProcessMenu {
     /// #3148: the View menu has the options of the tab Services while that is shown.
     @MainActor
     func entries(in model: ProcessInspectorModel) -> [Entry] {
-        name == "View" && model.frame.isOnServices ? ServiceOption.allCases.map { .command(.services($0)) } + [.line] + entries : entries
+        if name == "Tools", model.frame.helper.state != .absent { return entries + [.line, .command(.allFacts)] }     // #3202
+        return name == "View" && model.frame.isOnServices ? ServiceOption.allCases.map { .command(.services($0)) } + [.line] + entries : entries
     }
 
     /// #3133: also in the right-click menu of the toolbar.

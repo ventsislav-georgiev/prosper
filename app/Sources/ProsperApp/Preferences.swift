@@ -263,6 +263,7 @@ enum Preferences {
         static let processInspectorSystemPage = "processInspectorSystemPage"
         static let processInspectorSystemCores = "processInspectorSystemCores"
         static let processInspectorSystemOrder = "processInspectorSystemOrder"
+        static let processInspectorHelper = "processInspectorHelper"
         static let processInspectorSearchEngine = EngineSettings.Key.processInspectorSearchEngine
         static let statsRefreshInterval = EngineSettings.Key.statsRefreshInterval
         static let statsSensorsInterval = EngineSettings.Key.statsSensorsInterval
@@ -1954,6 +1955,15 @@ enum Preferences {
     static var processInspectorInterval: ProcessInterval {
         get { ProcessInterval(stored: defaults.object(forKey: Keys.processInspectorInterval)) }
         set { defaults.set(newValue.rawValue, forKey: Keys.processInspectorInterval) }
+    }
+
+    /// #3202: that the person turned on the facts of all programs, and which version registered the helper. It turns nothing on: macOS
+    /// and the helper say what is on. No Settings pane, no control channel and no sync has it.
+    static var processInspectorHelper: ProcessHelperSwitch.Kept? {
+        get { ProcessHelperSwitch.Kept(stored: defaults.object(forKey: Keys.processInspectorHelper)) }
+        set {
+            if let newValue { defaults.set(newValue.stored, forKey: Keys.processInspectorHelper) } else { defaults.removeObject(forKey: Keys.processInspectorHelper) }
+        }
     }
 
     /// #3229: where Search Online of the Process Inspector sends a program's name.

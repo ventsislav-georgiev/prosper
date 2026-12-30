@@ -2,7 +2,7 @@ import Foundation
 import ProcessHelperCore
 import XCTest
 
-/// #3199, #3200, #3305: the root helper is reads and rules only, the app has its own end of the wire, and nobody registers the helper yet.
+/// #3199, #3200, #3305: the root helper is reads and rules only, the app has its own end of the wire, and one file registers the helper.
 final class ProcessHelperTargetTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
@@ -141,7 +141,7 @@ final class ProcessHelperServiceSourceTests: XCTestCase {
         XCTAssertTrue(live.contains("AuthorizationCopyRights(made, &rights, &environment, [.interactionAllowed, .extendRights], nil)"))
     }
 
-    /// #3310: no command, no extension, no notification and no window turns the reads on or off. #3202 adds the one file of its switch.
+    /// #3310: no command, no extension, no notification and no window turns the reads on or off. #3202: but the one file of its switch.
     func testNobodyInTheAppTurnsTheReadsOn() throws {
         let dir = Self.appDir.appendingPathComponent("Sources")
         var found: Set<String> = []
@@ -149,9 +149,25 @@ final class ProcessHelperServiceSourceTests: XCTestCase {
             guard file.hasSuffix(".swift") || file.hasSuffix(".lua") || file.hasSuffix(".js") else { continue }
             if try String(contentsOf: dir.appendingPathComponent(file), encoding: .utf8).contains("setReads") { found.insert(file) }
         }
-        XCTAssertEqual(found, [])
+        XCTAssertEqual(found, ["ProsperApp/ProcessWindow/ProcessHelperSwitch.swift"])
         let ends = try sources("ProcessHelperAppSide").filter { $0.value.contains("setReads") }
         XCTAssertEqual(ends.keys.sorted(), ["ProcessHelperClient.swift"], "control: the word is right")
+    }
+
+    /// #3202: only the window of the Process Inspector knows the switch, and only its panel turns it on: no control channel, no agent tool
+    /// and no extension call does.
+    func testWhoReachesTheSwitch() throws {
+        let dir = Self.appDir.appendingPathComponent("Sources"), window = "ProsperApp/ProcessWindow/"
+        var knows: Set<String> = [], turnsOn: Set<String> = []
+        for file in try FileManager.default.subpathsOfDirectory(atPath: dir.path) {
+            guard file.hasSuffix(".swift") || file.hasSuffix(".lua") || file.hasSuffix(".js") else { continue }
+            let text = try String(contentsOf: dir.appendingPathComponent(file), encoding: .utf8)
+            if text.contains(#/ProcessHelperSwitch|allFacts|openHelper\(|processInspectorHelper/#) { knows.insert(file) }
+            if text.contains("helper.turnOn()") || text.contains("allFacts.turnOn") { turnsOn.insert(file) }
+        }
+        XCTAssertEqual(knows, Set(["ProcessHelperSwitch", "ProcessHelperPanel", "ProcessColumnChoice", "ProcessCommands", "ProcessFrame", "ProcessFrameViews",
+                                   "ProcessDetailWindow", "ProcessInspectorWindow"].map { window + $0 + ".swift" }).union(["ProsperApp/Preferences.swift"]))
+        XCTAssertEqual(turnsOn, [window + "ProcessHelperPanel.swift"])
     }
 
     /// Every function of the kernel the calls use, and the empty records they hand over.
@@ -169,8 +185,8 @@ final class ProcessHelperServiceSourceTests: XCTestCase {
         XCTAssertTrue(all.contains(#"func log(_ line: HelperLogLine) { logger.notice("\(line.text, privacy: .public)") }"#))
     }
 
-    /// The bundle's job has the program's name, and so has its signature. Neither the app nor its engine knows it.
-    func testNobodyRegistersIt() throws {
+    /// The bundle's job has the program's name, and so has its signature. #3202: one file of the app registers it, by the client's constant.
+    func testOneFileRegistersIt() throws {
         let repo = Self.appDir.deletingLastPathComponent()
         let bundle = try String(contentsOf: repo.appendingPathComponent("scripts/bundle.sh"), encoding: .utf8)
         XCTAssertTrue(bundle.contains("PROCESS_HELPER_LABEL=\"\(ProcessHelper.label)\"\n"))
@@ -182,16 +198,24 @@ final class ProcessHelperServiceSourceTests: XCTestCase {
         XCTAssertEqual(bundle.components(separatedBy: "\n").filter { $0.contains("--deep") && $0.contains("codesign ") && $0.contains(#""$APP" "#) && !$0.contains("--preserve-metadata=identifier") }, [],
                        "a later pass over the whole app keeps it")
         let dir = Self.appDir.appendingPathComponent("Sources")
-        var seen = 0
+        let own = "ProsperApp/ProcessWindow/ProcessHelperSwitch.swift"
+        var seen = 0, makers: Set<String> = [], names: Set<String> = [], sources: Set<String> = []
         for file in try FileManager.default.subpathsOfDirectory(atPath: dir.path) where file.hasSuffix(".swift") && !file.hasPrefix("ProcessHelper") {
             seen += 1
             let text = try String(contentsOf: dir.appendingPathComponent(file), encoding: .utf8)
             XCTAssertFalse(text.contains(ProcessHelper.label) || text.contains("ProcessHelper.label"), file)
-            // #3305: the app could make a client and gives none to its windows.
-            XCTAssertFalse(text.contains(#/ProcessHelper(?:Client|Flag)\(|ProcessHelperSource\.of\(|\.of\(client/#), file)
+            if text.contains(#/ProcessHelper(?:Client|Flag)\(/#) { makers.insert(file) }
+            if text.contains("ProcessHelperClient.label") { names.insert(file) }
+            if text.contains(#/ProcessHelperSource\.of\(|\.of\([\w.]*client\)/#) { sources.insert(file) }
         }
+        XCTAssertEqual(makers, [own], "one flag and one client")
+        XCTAssertEqual(names, [own])
+        XCTAssertEqual(sources, ["ProsperApp/ProcessWindow/ProcessDetailWindow.swift"])
+        let text = try String(contentsOf: dir.appendingPathComponent(own), encoding: .utf8)
+        XCTAssertEqual(text.components(separatedBy: "SMAppService.daemon(").count, 2)
+        XCTAssertEqual(text.components(separatedBy: "SMAppServiceProcessHelper()").count, 2, "made in goLive, which does nothing under XCTest")
         XCTAssertGreaterThan(seen, 500)
         let windows = try String(contentsOf: dir.appendingPathComponent("ProsperApp/ProcessWindow/ProcessDetailWindow.swift"), encoding: .utf8)
-        XCTAssertTrue(windows.contains("    let helper = ProcessHelperPages(.none)\n"))
+        XCTAssertTrue(windows.contains("        helper = ProcessHelperPages(.of(allFacts.client))\n"))
     }
 }

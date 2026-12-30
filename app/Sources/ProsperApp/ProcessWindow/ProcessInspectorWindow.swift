@@ -21,6 +21,7 @@ final class ProcessInspectorWindow {
         shared.pings.tools = .live()
         shared.traces.tools = .live()
         shared.whois.tools = .live()
+        shared.details.allFacts.goLive()
         return shared
     }()
     /// AppDelegate.applyThemedWindowSizing finds the open window by this.
@@ -38,12 +39,13 @@ final class ProcessInspectorWindow {
             traces.extLive = extLive
             whois.extLive = extLive
             if !extLive { window?.close() }
+            details.allFacts.setLive(extLive)
             if !extLive { leaders.removeAll() }
             if !extLive { awaited = nil }
         }
     }
     /// #3122: the windows of single programs. They stay when this one closes, and read for themselves then.
-    let details = ProcessDetailWindows()
+    let details: ProcessDetailWindows
     /// #3100: the window System Information. It stays when this one closes.
     let system = SystemInfoWindow()
     /// #3169: the window Comments and Highlights. It stays when this one closes.
@@ -74,7 +76,10 @@ final class ProcessInspectorWindow {
         if !isSeen { model?.frame.hover.clear() }
     }
 
-    init() {
+    init(details: ProcessDetailWindows = ProcessDetailWindows()) {
+        self.details = details
+        details.allFacts.tell = { [weak self] in self?.model?.announce($0) }
+        details.allFacts.isWanted = { [weak self] in self.map { $0.window != nil || $0.details.count > 0 } ?? false }
         details.hasMain = { [weak self] in self?.model != nil }
         system.leaders = leaders
         system.openLeader = { [weak self] in self?.open($0) }
@@ -175,11 +180,13 @@ final class ProcessInspectorWindow {
     @discardableResult
     func show() -> Bool {
         guard extLive else { return false }
+        defer { details.allFacts.look() }
         if let window {
             present(window)
             return true
         }
         let model = makeModel()
+        model.frame.helper = details.allFacts
         model.history = details.history
         model.onReading = { [weak self, weak model] in
             if let model { self?.details.take($0, isCovered: model.isCovered, interval: model.refresh.interval.time) }

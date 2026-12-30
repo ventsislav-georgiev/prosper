@@ -162,9 +162,12 @@ struct ProcessStatusBar: View {
     @ObservedObject var services: ProcessServicesLive
     /// For its option that hides those of Apple.
     @ObservedObject var list: PlainList
+    /// #3202
+    @ObservedObject var helper: ProcessHelperSwitch
 
     init(model: ProcessInspectorModel) {
         self.model = model
+        helper = model.frame.helper
         actions = model.actions
         numbers = model.frame.numbers
         frame = model.frame
@@ -187,11 +190,16 @@ struct ProcessStatusBar: View {
     var body: some View {
         HStack(spacing: 0) {
             let on = frame.settings.fields
+            let own = frame.isOnServices ? Self.going(on.subtracting(ProcessStatusField.ofTheList)).count + 2 : Self.going(on).count
             ViewThatFits(in: .horizontal) {
-                ForEach(0...(frame.isOnServices ? Self.going(on.subtracting(ProcessStatusField.ofTheList)).count + 2 : Self.going(on).count), id: \.self) { less in
+                ForEach(0...(own + Self.helperSteps(helper.state)), id: \.self) { less in
                     HStack(spacing: 0) {
-                        ForEach(frame.isOnServices ? Self.fields(numbers, services, on: on, less: less) : Self.fields(numbers, selected: actions.selection.count, on: on, less: less)) { field in
+                        ForEach(frame.isOnServices ? Self.fields(numbers, services, on: on, less: min(less, own)) : Self.fields(numbers, selected: actions.selection.count, on: on, less: min(less, own))) { field in
                             SystemField(field: field, model: model) { text(field.text) }
+                            line
+                        }
+                        if let words = Self.helperText(helper.state, less: less - own) {
+                            ProcessHelperField(state: helper.state, choice: model.choice) { text(words) }
                             line
                         }
                     }
@@ -210,6 +218,13 @@ struct ProcessStatusBar: View {
         .overlay {
             ProcessRightClick { [weak model] in model.flatMap { $0.isAsking ? nil : ProcessMenu.menu(ProcessMenu.fields, in: $0) } }
         }
+    }
+
+    /// #3202: at the end, after all others have given way: first its words, then the field.
+    static func helperSteps(_ state: ProcessHelperSwitch.State) -> Int { state.field == nil ? 0 : state.field == ProcessHelperSwitch.State.shortField ? 1 : 2 }
+    static func helperText(_ state: ProcessHelperSwitch.State, less: Int) -> String? {
+        guard let whole = state.field, less < helperSteps(state) else { return nil }
+        return less <= 0 ? whole : ProcessHelperSwitch.State.shortField
     }
 
     private func text(_ text: String) -> some View {

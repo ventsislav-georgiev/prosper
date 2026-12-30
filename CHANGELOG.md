@@ -62,6 +62,10 @@ tag from the now-released section and put it on the new top draft.
   (#3287)
 - The agents map now also shows how much of today's use Codex sessions, and Claude sessions outside the Account Pool,
   took, and it does so with the Account Pool off too. (#3227)
+- Process Inspector can show exact CPU, memory, disk and energy numbers, the working folder, open files, connections,
+  threads, the memory map and libraries of programs of other users and of macOS, once you turn on "Show Facts of All
+  Programs" in its Tools menu. Arguments are shown only when you press for them. macOS asks for an administrator each
+  time you turn it on; turning it off needs no password. (#3202)
 
 ## v2.215.0
 

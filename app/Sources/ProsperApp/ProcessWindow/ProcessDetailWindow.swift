@@ -869,8 +869,14 @@ final class ProcessDetailWindows {
     var hasMain: () -> Bool = { false }
     /// #3151: the main window reads the GPU now, not at its next turn.
     var startMainGPU: () -> Void = {}
-    /// #3302: #3202: THE one place where the app gets a root helper, for these windows and for the list of the main one.
-    let helper = ProcessHelperPages(.none)
+    /// #3302, #3202: THE one place where the app gets a root helper, for these windows and for the list of the main one.
+    let helper: ProcessHelperPages
+    /// #3202: whether it is asked at all. Off, and in a build without the helper, nothing reaches it.
+    let allFacts: ProcessHelperSwitch
+    init(allFacts: ProcessHelperSwitch = ProcessHelperSwitch()) {
+        self.allFacts = allFacts
+        helper = ProcessHelperPages(.of(allFacts.client))
+    }
     /// #3181: from the row menu of the Connections page.
     var openNet: ProcessNetTool.Open = { _, _ in nil }
     // Seams: a row orders no window front, touches no saved frame and reads no real process.

@@ -13,6 +13,7 @@ struct ProcessColumnLayer: View {
         case .colours: ProcessColourLegend(choice: choice)
         case .toolbar: if let model = choice.model { ProcessToolbarEditorView(editor: choice.toolbar, frame: model.frame, close: { choice.close() }) }
         case .address: ProcessAddressCard(question: choice.address)
+        case .helper: if let model = choice.model { ProcessHelperCard(helper: model.frame.helper, choice: choice) }
         case nil: EmptyView()
         }
     }
@@ -155,6 +156,8 @@ final class ProcessChooserKeys {
     }
     private var stops: [Int: Stop] = [:]
     func add(_ view: NSView, at place: Int) { stops[place] = Stop(view) }
+
+    func stop(at place: Int) -> NSView? { stops[place]?.view }
 
     /// false: the view is no stop, or there is no other one.
     func turn(from view: NSView?, back: Bool) -> Bool {
