@@ -1819,6 +1819,8 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// #2062: New group…'s name field in the sidebar; `session`, the row whose menu asked (moved into the group once added).
     struct NewGroupAsk: Equatable {
         var session: AgentSession? = nil
+        /// #3344: the session of another Mac whose menu asked: the group is made there.
+        var far: AgentSidebar.Remote? = nil
         var name = ""
         var refused: String? = nil
     }
@@ -1848,6 +1850,10 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     func answerNewGroup(_ create: Bool) {
         guard let ask = newGroup else { return }
         guard create else { return endNewGroup() }
+        if let far = ask.far {   // #3344
+            if let why = addFarGroup(ask.name, for: far) { newGroup?.refused = why } else { endNewGroup() }
+            return
+        }
         switch AgentWindowControls.addingGroup(ask.name, to: storedGroups()) {
         case .failure(let f): newGroup?.refused = f.reason
         case .success(let list):
@@ -1868,8 +1874,14 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         let name: String
         let text: String
         var refused: String? = nil
+        /// #3344: the group of another Mac this is about (AgentRemoteGroups.swift); its `id` is the section's.
+        var far: FarGroup? = nil
+        /// The section whose header holds it.
+        var section: String { far == nil ? AgentSidebar.groupFold(id) : id }
+        /// The group as a label names it.
+        var place: String { far.map { "\(name) on \($0.mac)" } ?? name }
     }
-    @Published private(set) var groupEdit: GroupEdit?
+    @Published var groupEdit: GroupEdit?
 
     /// #2166: opens the edit for the stored group `name` (the header's title); a name no stored group has: nothing.
     func beginGroupEdit(_ kind: GroupEdit.Kind, name: String) {
@@ -1883,7 +1895,8 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// through saveGroups (Settings' save) and Settings' open editor re-reads it. `asked`: the ask answered; another
     /// ask's late answer (another group's, or this group's other field going away) changes nothing.
     func answerGroupEdit(_ asked: GroupEdit, _ text: String?) {
-        guard let ask = groupEdit, ask.id == asked.id, ask.kind == asked.kind else { return }
+        guard let ask = groupEdit, ask.id == asked.id, ask.kind == asked.kind, ask.far?.host == asked.far?.host else { return }
+        if let far = ask.far { return answerFarEdit(ask, far, text) }   // #3344
         let id = ask.id
         guard let text else { groupEdit = nil; return }
         let stored = storedGroups()
@@ -2157,10 +2170,12 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     let remotes: AgentRemoteSessions
     static let remoteEvery = AgentRemoteSessions.remoteEvery, remoteIdleMax = AgentRemoteSessions.remoteIdleMax
     static let remoteHistoryEvery = AgentRemoteSessions.remoteHistoryEvery, remoteHistoryArgs = AgentRemoteSessions.remoteHistoryArgs
-    var remoteSessions: [AgentSidebar.Remote] { farActions.shown(remotes.remoteSessions) }
+    var remoteSessions: [AgentSidebar.Remote] { farGroupEdits.shown(farActions.shown(remotes.remoteSessions)) }
     /// #3283: Rename, Stop and End of a session of another Mac.
     let farActions = AgentRemoteActions()
-    var remoteHosts: [AgentRemoteList.Host] { remotes.remoteHosts }
+    /// #3344: the changes of groups of other Macs.
+    let farGroupEdits = AgentRemoteGroups()
+    var remoteHosts: [AgentRemoteList.Host] { farGroupEdits.shown(remotes.remoteHosts) }
     var remoteHistory: [AgentSidebar.RemoteRecord] { remotes.remoteHistory }
     var remoteGap: TimeInterval { remotes.remoteGap }
     var remoteCalls: Int { remotes.remoteCalls }
@@ -2260,6 +2275,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         let historyQuery: String   // #2422: a filter's edit rebuilds
         let groupTabs: Bool   // #3191: a Settings flip rebuilds
         let farActions: Int   // #3283: AgentRemoteActions.version
+        let farGroups: Int   // #3344: AgentRemoteGroups.version
     }
     private var built: (sessions: [AgentSession], inputs: SidebarInputs)?
 
@@ -2988,6 +3004,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         step("sidebar.refresh.build")
         refreshes += 1
         farActions.took(remotes.remoteSessions)   // #3283: before anything below reads them
+        farGroupEdits.took(remotes.remoteHosts, remotes.remoteSessions)   // #3344
         // #1469: an effort switch's next answer; one that kept another level says so on its row.
         for (key, text) in interaction.effortLanded(sessions, far: remoteSessions) { refusal = AgentWindowRefusal(id: Self.liveRow(key), text: text) }
         // #901 B3 step 5 (section 10): the attention source, on this visible refresh only; gate off: stays nil.
@@ -3001,7 +3018,8 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         let inputs = SidebarInputs(blocks: store?.agentBlocks ?? false, history: history, sort: sort, groups: groups, details: details,
                                    actions: actions.merging(remoteResumeText) { a, _ in a }, remote: remotes.remoteContent,
                                    remoteHosts: remoteHosts, remoteHistory: remoteHistory, hideEmptyGroups: store?.hideEmptyGroups ?? false,
-                                   historyQuery: historyQuery, groupTabs: store?.groupTabs ?? true, farActions: farActions.version)
+                                   historyQuery: historyQuery, groupTabs: store?.groupTabs ?? true, farActions: farActions.version,
+                                   farGroups: farGroupEdits.version)
         let t = now()
         let new: [AgentSidebar.Section]
         // #1634: the same sessions and titles, only activity or the clock moved (#2509: a reorder it made included): the
@@ -3028,6 +3046,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         publishing = (sessions, history)
         defer { publishing = nil }
         if new != sections { sections = new }
+        dropGoneFarEdit()   // #3344
         if let c = store?.groupColors, c != groupColors { groupColors = c }   // #2061: a ≤8-entry compare
         // #831 B1 (4.3): the focused pane re-resolved on every publish. A session that ended stays Ended (4.4) and
         // swaps once to its own record (4.5: G2 subsumed). #1929: a removed record's panes close (the only pane goes
@@ -3193,6 +3212,17 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         collapsed = folds
     }
     static let maxFarFolds = 64
+
+    /// #3344: the fold of section `from` goes along to `to`; `keep`: `from` stays too, another Mac has it. False: nothing to do.
+    func carryFold(_ from: String, to: String, keep: Bool) -> Bool {
+        guard collapsed.contains(from), !collapsed.contains(to) else { return false }
+        var folds = collapsed
+        if !keep { folds.remove(from) }
+        guard folds.filter(AgentSidebar.isFarGroup).count < Self.maxFarFolds else { return false }
+        folds.insert(to)
+        collapsed = folds
+        return true
+    }
 
     func toggleCollapsed(_ title: String) { setCollapsed(title, !isCollapsed(title)) }
 
@@ -4311,6 +4341,14 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         if let g = f.group, case let there = newSessionGroups, !there.isEmpty, !there.contains(where: { $0.name == g }) { newSession?.group = nil }
     }
 
+    /// #3344: a group of `host` got another name: the open form's choice of it follows. False: it had not chosen it.
+    func carryChoice(_ old: String, to new: String, host: String) -> Bool {
+        guard newSession?.host == host, newSession?.starting == nil, let g = newSession?.group,
+              SessionGroup.nameKey(g) == SessionGroup.nameKey(old) else { return false }
+        newSession?.group = new
+        return true
+    }
+
     /// The names taken on `host`: its listed sessions' and its History records'.
     private func remoteTaken(_ host: String) -> Set<String> {
         Set(remoteSessions.filter { $0.host == host }.map(\.name) + remoteHistory.filter { $0.host == host }.map(\.record.name))
@@ -4553,7 +4591,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// #948 F2: the window's own dir-wide line, while it is still the one up.
     private(set) var dirLine: (key: AgentSessionKey, text: String, cause: DirLineCause?)?
 
-    private func clearDirLine() {
+    func clearDirLine() {
         guard let l = dirLine else { return }
         dirLine = nil
         if store?.actions[l.key] == l.text { store?.actions[l.key] = nil }
@@ -5230,6 +5268,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         remotes.leave(self, as: .window)   // #3284: nothing more is told to this one
         dropAwaitedRow()   // #3296: and its line
         farActions.close()   // #3283: dch goes on; its answer is nobody's
+        farGroupEdits.close()   // #3344: the same
         remoteStarts.values.forEach { $0.stop() }   // #3293: images on their way stop; a start goes on, its draft is kept
         unseenStarts = []
         subscription = nil

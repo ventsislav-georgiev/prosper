@@ -92,6 +92,8 @@ tag from the now-released section and put it on the new top draft.
 - The Stats popup shows which programs use the most CPU and energy without starting another program every second, so
   an open popup costs less. (#3239)
 - The volume mixer never shows the icon of a program that has ended beside another one. (#3239)
+- Agents window: rename, colour, delete and set the pattern of a group on another Mac from its header, and make a new
+  one there from Move to group. (#3344)
 
 ## v2.215.0
 

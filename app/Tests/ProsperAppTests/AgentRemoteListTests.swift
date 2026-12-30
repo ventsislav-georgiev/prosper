@@ -48,7 +48,7 @@ final class AgentRemoteListTests: XCTestCase {
 
     func testTheSamplesOfDchAreReadWholeEachLine() throws {
         func groups(_ first: String) -> [Group] {
-            [Group(id: "g-backend", name: first, color: "#3B82F6"), Group(id: "g-docs", name: "Docs", color: nil)]
+            [Group(id: "g-backend", name: first, color: "#3B82F6", pattern: "^api-"), Group(id: "g-docs", name: "Docs", color: nil, pattern: "^docs")]
         }
         func host(_ h: String, _ stale: Bool = false, _ g: [Group]? = nil) -> Host { Host(host: h, stale: stale, groups: g) }
         let laptop = host("laptop"), two = [Self.oldBox, Self.api], three = two + [Self.docs]

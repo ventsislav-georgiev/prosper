@@ -86,9 +86,10 @@ extension AgentRemoteActions {
     }
 
     /// "Move to group" with the groups of its own Mac, the one it stands in checked. Automatic only while a group is set by
-    /// hand; chosen again, that group is Automatic too, as here. No New group…: it is that Mac's config. Empty: its Mac says
+    /// hand; chosen again, that group is Automatic too, as here. `newGroup`: #3344: New group…, made there. Empty: its Mac says
     /// no groups, or a dch shim.
-    static func moveMenu(_ r: Remote, groups: [AgentRemoteList.Group]?, store: AgentIslandStore) -> [AgentSidebarMenuEntry] {
+    static func moveMenu(_ r: Remote, groups: [AgentRemoteList.Group]?, store: AgentIslandStore,
+                         newGroup: AgentSidebarMenuEntry? = nil) -> [AgentSidebarMenuEntry] {
         guard store.shim == nil, r.group != .notSaid, let groups, AgentIsland.passable(r.name) else { return [] }
         if let why = moveOff(r, store: store) {
             return [.item(AgentIsland.label(AgentIsland.moveToGroupLabel, needs: why), enabled: false, checked: nil, verb: .moveToGroup(nil))]
@@ -102,6 +103,10 @@ extension AgentRemoteActions {
         if byHand {
             if !items.isEmpty { items.append(.divider) }
             items.append(.item(AgentIsland.automaticGroupLabel, enabled: true, checked: false, verb: .moveToGroup(nil)))
+        }
+        if let newGroup {
+            if !items.isEmpty, !byHand { items.append(.divider) }
+            items.append(newGroup)
         }
         return items.isEmpty ? [] : [.submenu(AgentIsland.moveToGroupLabel, enabled: true, items)]
     }
@@ -123,11 +128,22 @@ extension AgentWindowModel {
 
     func farMoveMenu(_ row: AgentSidebar.Row) -> [AgentSidebarMenuEntry] {
         guard let store, let r = row.remote, row.block == nil else { return [] }   // #2811: a block's place comes from its agent
-        return AgentRemoteActions.moveMenu(r, groups: groupsThere(r.host), store: store)
+        return AgentRemoteActions.moveMenu(r, groups: groupsThere(r.host), store: store, newGroup: farNewGroupItem(r.host, store))
+    }
+
+    /// #3344: New group… for another Mac: the local item, off with its reason; none while dch here is too old for it.
+    private func farNewGroupItem(_ host: String, _ store: AgentIslandStore) -> AgentSidebarMenuEntry? {
+        guard DchCommand.gate(store.controlDch, masters: [], minimum: AgentRemoteStart.groupMinimum).isOK else { return nil }
+        if (groupsThere(host)?.count ?? 0) >= SessionGroup.maxCount {
+            return .item(AgentIsland.groupsFullText, enabled: false, checked: nil, verb: .newGroup)
+        }
+        let off = farGroupOff(host, macName(host))
+        return .item(off == nil ? AgentIsland.newGroupLabel : AgentIsland.label("New group", needs: off), enabled: off == nil, checked: nil, verb: .newGroup)
     }
 
     /// Its Move to group item. A refusal is its row's, or the line under the list once the row is gone.
     func runMove(_ v: AgentSidebarVerb, far r: AgentSidebar.Remote) {
+        if v == .newGroup { newGroup = NewGroupAsk(far: r); return }   // #3344
         guard case let .moveToGroup(group) = v, let why = moveFar(group, r) else { return }
         let id = Self.liveRow(AgentSidebar.key(r))
         if row(id) == nil { sayOnDirLine(why) } else { refusal = AgentWindowRefusal(id: id, text: why) }

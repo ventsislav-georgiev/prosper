@@ -18,7 +18,7 @@
    "old": "there.count == job.images.count else", "new": "!there.isEmpty else", "expect": "killed",
    "filter": "AgentRemoteStartTests/testImagesGoFirstAndTheirPathsThereGoIntoTheText"},
   {"name": "far-group-made-before-refused", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteStart.swift",
-   "old": "r.status == 0 || reason == \"exists\"", "new": "r.status == 0", "expect": "killed",
+   "old": "case .done, .refused(\"exists\", _): nil", "new": "case .done: nil", "expect": "killed",
    "filter": "AgentRemoteStartTests/testANewGroupIsMadeBeforeTheStartAndOnlyOnce"},
   {"name": "far-draft-not-shown-on-select", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
    "old": "            showFarDraft(k)\n", "new": "", "expect": "killed",

@@ -105,12 +105,14 @@ enum AgentMenuSymbol {
     static let colour = "paintpalette", swatch = "circle.fill"
     /// #2166: a group's Pattern….
     static let pattern = "text.magnifyingglass"
+    /// #3344: one Mac's submenu in the menu of a group two Macs have.
+    static let mac = "desktopcomputer"
 
     /// Every name above, for the test that resolves each one (a typo draws no image).
     static let all: Set<String> = [open, rename, restart, stop, exit, resume, resumeNoMessage, pin, unpin, remove, duplicate, side,
                                    chapters, splitRight, splitDown, zoom, equalize, closePane, swap, newSession, folder, chooseFolder,
                                    sort, sortActivity, sortName, rowDetails, rowDetail, autoAllow, settings, diagnostics, model, effort, xray,
-                                   group, autoGroup, colour, swatch, pattern, copy, web, unshared]
+                                   group, autoGroup, colour, swatch, pattern, mac, copy, web, unshared]
 }
 
 extension AgentWindowVerb {
@@ -182,9 +184,15 @@ extension AgentSidebarVerb {
         case .deleteGroup: AgentMenuSymbol.remove
         case .stats: AgentMenuSymbol.stats
         case .map: AgentMenuSymbol.map
+        case .far(_, let v): v.symbol
         case .cleanup: AgentMenuSymbol.cleanup
         }
     }
+}
+
+extension AgentSidebarVerb {
+    /// #3344: the item itself, whichever Mac it is about.
+    var here: AgentSidebarVerb { if case .far(_, let v) = self { v } else { self } }
 }
 
 extension AgentSidebarMenuEntry {
@@ -194,14 +202,15 @@ extension AgentSidebarMenuEntry {
         // #2104 QA n1: the checked group runs Automatic (its re-click unchecks) but keeps its group symbol.
         case .item(let t, _, _, .moveToGroup(nil)) where t != AgentIsland.automaticGroupLabel: AgentMenuSymbol.group
         case .item(_, _, _, let verb): verb.symbol
-        case .submenu(let title, _, _):
+        case .submenu(let title, _, let items):
             // shortcut: submenus are told apart by title (no kind field); an unknown title has no symbol, a test row
             // catches it. Upgrade: a submenu kind enum.
             title == AgentIsland.newSessionLabel ? AgentMenuSymbol.newSession
                 : title == AgentWindowControls.sortLabel ? AgentMenuSymbol.sort
                 : title == AgentWindowControls.rowDetailsLabel ? AgentMenuSymbol.rowDetails
                 : title == AgentIsland.moveToGroupLabel ? AgentMenuSymbol.group
-                : title == AgentWindowControls.colourLabel ? AgentMenuSymbol.colour : nil
+                : title == AgentWindowControls.colourLabel ? AgentMenuSymbol.colour
+                : items.contains { if case .item(_, _, _, .far) = $0 { true } else { false } } ? AgentMenuSymbol.mac : nil
         case .divider, .note: nil
         }
     }
@@ -642,6 +651,8 @@ enum AgentSidebarVerb: Equatable {
     case cleanup
     /// #2303: the full-window Stats view: the overview from the list's "...", a group's level from its header.
     case stats
+    /// #3344: the same item of a group of another Mac: its host.
+    indirect case far(String, AgentSidebarVerb)
 }
 
 /// One sidebar "..." entry, a value (rows read the list; no menu is popped).
@@ -815,26 +826,32 @@ extension AgentWindowControls {
             .item(AgentIsland.killAllGlobalLabel, enabled: kill, checked: nil, verb: .killAll),
         ]
         guard let group = store.sessionGroups.first(where: { $0.name == name }) else { return actions }
-        let shown = store.groupColors[group.id]
-        // #2063: gated as the form's Group picker is (a group it offers), so the form opens with it chosen.
-        let here: [AgentSidebarMenuEntry] = AgentNewSession.groupChoices(store).contains { $0.id == group.id }
-            ? [.item(newSessionHereLabel, enabled: true, checked: nil, verb: .newSessionInGroup(group.name))] : []
+        // #2063: New session here is gated as the form's Group picker is (a group it offers), so the form opens with it chosen.
         // #2166: a stored group only (past the guard above): never Sessions, Needs you, History or Other machines.
+        let edits = groupEdits(name: group.name, newHere: AgentNewSession.groupChoices(store).contains { $0.id == group.id },
+                               shown: store.groupColors[group.id], automatic: group.color == nil)
+        // #2303: a stored group with sessions opens its Stats level first (an empty one has nothing to show).
+        let stats: [AgentSidebarMenuEntry] = rows.isEmpty ? [] : [.item(statsLabel, enabled: true, checked: nil, verb: .stats), .divider]
+        return stats + actions + (actions.isEmpty ? [] : [.divider]) + edits
+    }
+
+    /// The entries that change a group or start a session in it; #3344: those of another Mac's group too. `automatic` nil: not
+    /// known whether its colour was picked.
+    static func groupEdits(name: String, newHere: Bool, shown: String?, automatic: Bool?) -> [AgentSidebarMenuEntry] {
+        let here: [AgentSidebarMenuEntry] = newHere
+            ? [.item(newSessionHereLabel, enabled: true, checked: nil, verb: .newSessionInGroup(name))] : []
         let edits: [AgentSidebarMenuEntry] = [
             .item(renameGroupLabel, enabled: true, checked: nil, verb: .renameGroup),
             .item(groupPatternLabel, enabled: true, checked: nil, verb: .groupPattern),
             .divider,
             .item(deleteGroupLabel, enabled: true, checked: nil, verb: .deleteGroup),
         ]
-        // #2303: a stored group with sessions opens its Stats level first (an empty one has nothing to show).
-        let stats: [AgentSidebarMenuEntry] = rows.isEmpty ? [] : [.item(statsLabel, enabled: true, checked: nil, verb: .stats), .divider]
-        return stats + actions + (actions.isEmpty ? [] : [.divider]) + here
-            + [.submenu(colourLabel, enabled: true, colourItems(shown: shown, automatic: group.color == nil))] + edits
+        return here + [.submenu(colourLabel, enabled: true, colourItems(shown: shown, automatic: automatic))] + edits
     }
 
     /// #2061: Colour ▸'s items: the palette (`shown`, the colour drawn now, checked) and Automatic (checked while
     /// `automatic`, no pick). #2107: Settings' group row swatch offers the same items.
-    static func colourItems(shown: String?, automatic: Bool) -> [AgentSidebarMenuEntry] {
+    static func colourItems(shown: String?, automatic: Bool?) -> [AgentSidebarMenuEntry] {
         SessionGroup.palette.map { .item($0.name, enabled: true, checked: shown == $0.hex, verb: .groupColor($0.hex)) }
             + [.divider, .item(automaticColourLabel, enabled: true, checked: automatic, verb: .groupColor(nil))]
     }
@@ -891,7 +908,7 @@ extension AgentWindowControls {
         case .settings: openSettings()
         case .diagnostics: break   // the window's own pane (AgentSidebarTitleRow)
         case .moveToGroup, .newGroup: break   // #2062: a row's (AgentWindowModel.runMove) and the window's name field
-        case .groupColor, .newSessionInGroup, .renameGroup, .groupPattern, .deleteGroup, .stats, .map, .cleanup:
+        case .groupColor, .newSessionInGroup, .renameGroup, .groupPattern, .deleteGroup, .stats, .map, .cleanup, .far:
             break   // #2061, #2063, #2166: a group header's (AgentWindowModel.runGroup)
         }
     }
@@ -1358,7 +1375,7 @@ struct AgentNewGroupStrip: View {
             let _ = AgentSidebarContent.bodyProbe?("new group")
             if let ask {
                 VStack(alignment: .leading, spacing: sz(6)) {
-                    ScaledTextField(placeholder: "Group name",
+                    ScaledTextField(placeholder: ask.far.map { "Group name on \(model.macName($0.host))" } ?? "Group name",
                                     text: Binding(get: { model.newGroup?.name ?? "" },
                                                   set: { model.newGroup?.name = $0; model.newGroup?.refused = nil }),
                                     onSubmit: { model.answerNewGroup(true) }, fontSize: 11.5, focusOnAppear: true,
@@ -1376,7 +1393,8 @@ struct AgentNewGroupStrip: View {
                 }
                 .padding(.horizontal, sz(10)).padding(.vertical, sz(6))
                 .accessibilityElement(children: .contain)
-                .accessibilityLabel(ask.session.map { "New group for \($0.title)" } ?? "New group")
+                .accessibilityLabel(ask.session.map { "New group for \($0.title)" }
+                                    ?? ask.far.map { "New group on \(model.macName($0.host)) for \(OutsideText.shown($0.title))" } ?? "New group")
             }
         }
     }
@@ -1441,7 +1459,7 @@ struct AgentSidebarMenuEntries: View {
     /// #2061: a Colour item shows its colour: a menu draws an SF Symbol as a template (one tint), so the swatch is a
     /// non-template image. Every other item: its symbol.
     @ViewBuilder func label(_ title: String, _ verb: AgentSidebarVerb, _ symbol: String?) -> some View {
-        if case .groupColor(let hex?) = verb, let c = NSColor(Color(hex: hex) ?? .clear).usingColorSpace(.sRGB) {
+        if case .groupColor(let hex?) = verb.here, let c = NSColor(Color(hex: hex) ?? .clear).usingColorSpace(.sRGB) {
             Label { Text(title) } icon: { Image(nsImage: Self.swatch(c)) }
         } else {
             Label(title, systemImage: symbol ?? verb.symbol)   // #2104 QA n1: the entry's (a checked group keeps its)

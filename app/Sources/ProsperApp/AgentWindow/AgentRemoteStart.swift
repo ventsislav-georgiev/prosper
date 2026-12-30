@@ -135,7 +135,7 @@ enum AgentRemoteStart {
         }
         if let group = job.newGroup {
             guard !stop.isStopped else { return event(.refused("")) }
-            if let why = groupFailure(io.call(job.dch, groupArgs(job.host, group), nil, { _ in }), host: job.host) {
+            if let why = groupFailure(io.call(job.dch, groupArgs(job.host, .add(group)), nil, { _ in }), group, host: job.host) {
                 return event(.refused(why))
             }
         }
@@ -215,23 +215,16 @@ enum AgentRemoteStart {
 
     // MARK: Group and images
 
-    static func groupArgs(_ host: String, _ name: String) -> [String] { ["--host", host, "--group-edit", name, "--add", "--json"] }
+    static func groupArgs(_ host: String, _ edit: DchGroupEdit) -> [String] { ["--host", host] + edit.argv }
 
     /// nil: that Mac has the group now, made by this call or before it.
-    static func groupFailure(_ r: Ran, host: String) -> String? {
-        let o = r.out.split(separator: 0x0a).compactMap { (try? JSONSerialization.jsonObject(with: Data($0))) as? [String: Any] }
-            .last { $0["edit"] as? String == "add" }
-        let reason = o?["reason"] as? String
-        if !r.signalled, r.status == 0 || reason == "exists" { return nil }
-        let mac = AgentSidebar.shortHost(host), failed = "The group was not made: "
-        if !r.signalled, r.status == 6 { return failed + "update Prosper on \(mac)" }
-        switch reason {
-        case "full": return failed + "\(mac) has all \(SessionGroup.maxCount) groups in use"
-        case "bad_name": return failed + "\(mac) does not take this name"
-        default: break
+    static func groupFailure(_ r: Ran, _ name: String, host: String) -> String? {
+        let mac = AgentSidebar.shortHost(host)
+        return switch AgentRemoteGroupEnd(r, .add(name), mac: mac) {   // #3344: one reader of these answers
+        case .done, .refused("exists", _): nil
+        case .refused(_, let why): "The group was not made: \(why)"
+        case .unknown: "No answer from \(mac) about the group. Nothing was started"
         }
-        if r.signalled || r.status == 7 { return "No answer from \(mac) about the group. Nothing was started" }
-        return failed + (r.status == 4 ? "\(mac) refused it" : "\(mac) could not save it")
     }
 
     /// Which image did not arrive, by its place: its file name says nothing to the person.
@@ -310,7 +303,7 @@ extension AgentWindowModel {
     var newSessionGroupError: String? {
         guard let name = newSessionNewGroup, let host = newSession?.host else { return nil }
         if name.isEmpty { return "Type a name for the group" }
-        return AgentWindowControls.newGroupRefusal(name, stored: sessionGroupsThere(host) ?? [])
+        return AgentRemoteGroups.nameRefusal(name, taken: sessionGroupsThere(host) ?? [])
     }
 
     /// The dch here that a start with a prompt or a new group needs, and what is under way for a session of another Mac.

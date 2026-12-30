@@ -747,7 +747,8 @@ The rules behind it:
   `io_error` is in the contract, Prosper has no case of it. Names are compared ignoring case. A pattern may be `""` (a group
   filled by hand only) and may start with `-`; one that does not compile is stored and matches nothing. `--add` puts the
   group last with an empty pattern; `--delete` leaves the sessions' own by-hand places alone. A 0x34 or a close before the
-  edit stops it; after it the edit stays.
+  edit stops it; after it the edit stays. The client in Prosper is the menu of a group that only other Macs have, in the
+  Agents window (#3344): it shows the edit at once, takes it back when `result` is `failed`, and lets the next `hosts` list win.
 - **A cut `--restart` runs on** (dch's `CTL_FINISH`): killed between `/exit` and the relaunch it would leave a session
   without its agent. On a 0x34, a close, the cap or the timeout Prosper sends its dch one SIGTERM and never a SIGKILL
   (`dch serve`: a SIGKILL 660 s later). When the server stops, or Prosper quits, it gets no signal at all and ends on its own.

@@ -16,6 +16,8 @@ struct AgentRemoteList: Equatable, Sendable {
         let name: String
         /// "#RRGGBB" (SessionGroup.validColor); nil for none.
         let color: String?
+        /// #3344: its pattern, for the field that changes it: never run here. nil: not sent, or over its limits; "": by hand only.
+        var pattern: String? = nil
         /// #3191 (P3) draws it.
         var title: String { OutsideText.shown(name).trimmingCharacters(in: .whitespaces) }
         /// #3190 and #3191 (P2, P3): how names are compared, whatever the case.
@@ -165,8 +167,8 @@ struct AgentRemoteList: Equatable, Sendable {
         return .named(group)
     }
 
-    /// nil when `v` is not an array. The first `maxGroups` that can be used, each id and each name once; `pattern` and
-    /// `groups_updated` are not read.
+    /// nil when `v` is not an array. The first `maxGroups` that can be used, each id and each name once; `groups_updated`
+    /// is not read.
     private static func groups(_ v: Any?) -> [Group]? {
         guard let list = v as? [Any] else { return nil }
         var ids = Set<String>(), names = Set<String>(), out: [Group] = []
@@ -177,7 +179,8 @@ struct AgentRemoteList: Equatable, Sendable {
             guard !names.contains(DchGroupName.nameKey(name)), !(id.map(ids.contains) ?? false) else { continue }
             names.insert(DchGroupName.nameKey(name))
             if let id { ids.insert(id) }
-            out.append(Group(id: id, name: name, color: (o["color"] as? String).flatMap(SessionGroup.validColor)))
+            out.append(Group(id: id, name: name, color: (o["color"] as? String).flatMap(SessionGroup.validColor),
+                             pattern: (o["pattern"] as? String).flatMap { DchGroupEdit.patternOK($0) ? $0 : nil }))
         }
         return out
     }

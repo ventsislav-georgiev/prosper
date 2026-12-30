@@ -2010,6 +2010,7 @@ struct AgentSidebarList: View, Equatable {
         let layoutRows: [AgentWindowModel.LayoutRow]?
         let groupColors: [String: String]
         let groupEdit: AgentWindowModel.GroupEdit?   // #2166
+        let farMenus: [String: AgentRemoteGroups.Menu]   // #3344
         let store: ObjectIdentifier?
         let show: AgentIslandRowDetails
         let historyQuery: String   // #2422: the History filter's field and its text
@@ -2017,7 +2018,7 @@ struct AgentSidebarList: View, Equatable {
         @MainActor init(_ m: AgentWindowModel, show: AgentIslandRowDetails) {
             sections = m.sections; collapsed = m.collapsed; mini = m.sidebarMode == .mini; numbers = m.numbers
             layoutRows = mini ? nil : m.layoutRows; groupColors = m.groupColors; store = m.store.map(ObjectIdentifier.init)
-            groupEdit = m.groupEdit
+            groupEdit = m.groupEdit; farMenus = mini ? [:] : m.farGroupMenus
             historyQuery = m.historyQuery; historyFilterOpen = m.historyFilterOpen
             self.show = show
         }
@@ -2058,17 +2059,18 @@ struct AgentSidebarList: View, Equatable {
                                                ? { model.toggleCollapsed(section.id) } : nil,
                                            group: AgentSidebar.groupSessions(section).flatMap { rows in
                                                model.store.map { (store: $0, rows: rows) } },
-                                           runGroup: { model.runGroup($0, name: section.title, rows: $1) },
+                                           runGroup: { if !model.runFarGroup($0, section: section.id) { model.runGroup($0, name: section.title, rows: $1) } },
                                            color: AgentSidebar.groupColor(section, list.groupColors),
                                            dropHints: AgentSidebar.groupSessions(section) == nil && !AgentSidebar.isFarGroup(section.id)
                                                ? nil : model.dragHints,   // #2148, #3290
                                            section: section.id,
-                                           edit: list.groupEdit.flatMap { AgentSidebar.groupFold($0.id) == section.id ? $0 : nil },
+                                           edit: list.groupEdit.flatMap { $0.section == section.id ? $0 : nil },
                                            answerEdit: { model.answerGroupEdit($0, $1) },   // #2166
                                            history: Self.historyHeader(section, model: model),   // #2421
                                            filter: history && !folded ? { model.toggleHistoryFilter() } : nil,
                                            blockWaits: section.blockWaits,   // #2811
-                                           onThisMac: !model.remoteSessions.isEmpty && AgentSidebar.holdsFar(section))   // #3191
+                                           onThisMac: !model.remoteSessions.isEmpty && AgentSidebar.holdsFar(section),   // #3191
+                                           far: list.farMenus[section.id])   // #3344
                         .modifier(AgentGroupDropTarget(model: model, section: target,   // #2149
                                                        top: true, bottom: folded || items.isEmpty))   // #2295
                     }
@@ -2601,10 +2603,10 @@ struct AgentGroupEditField: View {
 
     var body: some View {
         let (asked, rename) = (edit, edit.kind == .rename)
-        ScaledTextField(placeholder: rename ? "Name" : "Manual only", text: $text, onSubmit: { answer(asked, text) }, fontSize: 11,
+        ScaledTextField(placeholder: rename ? "Name" : edit.far.map { $0.listed?.pattern == nil } == true ? AgentRemoteGroups.unknownPattern : "Manual only", text: $text, onSubmit: { answer(asked, text) }, fontSize: 11,
                         weight: .medium, plain: true, focusOnAppear: true,
                         onCancel: { answer(asked, nil) }, onEndEditing: { answer(asked, nil) })
-            .accessibilityLabel(rename ? "Name of group \(edit.name)" : "Pattern of group \(edit.name)")
+            .accessibilityLabel(rename ? "Name of group \(edit.place)" : "Pattern of group \(edit.place)")
             .onDisappear { answer(asked, nil) }
     }
 }
@@ -2773,7 +2775,9 @@ struct AgentSectionHeader: View {
     /// #3191: sessions of other Macs stand in this group too (AgentSidebar.holdsFar): its menu's help and Delete's question say
     /// that they mean this Mac's.
     var onThisMac = false
-    var menuHelp: String { "Restart, stop or end the sessions\(onThisMac ? " on this Mac" : "") in \(title)" }
+    /// #3344: the menu of a group that only other Macs have; nil for every other section.
+    var far: AgentRemoteGroups.Menu? = nil
+    var menuHelp: String { far?.help(title) ?? "Restart, stop or end the sessions\(onThisMac ? " on this Mac" : "") in \(title)" }
     var hiddenBlockWaits: Bool { collapsed && blockWaits }
     /// The header's one accessibility label.
     var words: String { "\(title), \(countText)" + (hiddenBlockWaits ? ", a block needs you" : "") }
@@ -2801,7 +2805,8 @@ struct AgentSectionHeader: View {
     @ViewBuilder private func editLine(_ e: AgentWindowModel.GroupEdit) -> some View {
         if e.kind == .delete {
             VStack(alignment: .leading, spacing: sz(6)) {
-                Text(verbatim: AgentWindowControls.deleteGroupQuestion(e.name, onThisMac: onThisMac)).font(Neon.font(11)).foregroundStyle(Neon.textPrimary)
+                Text(verbatim: e.far.map { AgentRemoteGroups.deleteQuestion(e.name, mac: $0.mac) }
+                        ?? AgentWindowControls.deleteGroupQuestion(e.name, onThisMac: onThisMac)).font(Neon.font(11)).foregroundStyle(Neon.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: sz(8)) {
                     AgentPillButton(title: "Cancel", icon: "xmark", tint: Neon.textSecondary) { answerEdit(e, nil) }
@@ -2811,7 +2816,7 @@ struct AgentSectionHeader: View {
             }
             .padding(.horizontal, sz(8)).padding(.bottom, sz(6))
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("Delete group \(e.name)")
+            .accessibilityLabel("Delete group \(e.place)")
         } else if let why = e.refused {
             Text(verbatim: why).font(Neon.font(11)).foregroundStyle(Neon.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -2822,7 +2827,7 @@ struct AgentSectionHeader: View {
     @ViewBuilder var header: some View {
         let isHistory = group == nil && history != nil   // #2421
         let entries = group.map { AgentWindowControls.groupMenu(store: $0.store, rows: $0.rows, name: title) }
-            ?? history.map { AgentWindowControls.historyMenu(store: $0.store) } ?? []
+            ?? history.map { AgentWindowControls.historyMenu(store: $0.store) } ?? far?.entries ?? []
         let rows = group?.rows ?? [], ownHistory = isHistory ? history : nil
         let run = { (v: AgentSidebarVerb) in if let ownHistory { ownHistory.run(v) } else { runGroup(v, rows) } }
         let _ = isHistory ? Self.historyRunProbe?(run) : nil   // tests only: the header's own run, the menus' click path (QA r1254)
@@ -2840,7 +2845,7 @@ struct AgentSectionHeader: View {
         .overlay(alignment: .leading) {   // #2166: past the chevron, so a click there still folds
             if let edit, typing {
                 AgentGroupEditField(edit: edit, answer: answerEdit)
-                    .id(edit.kind)   // Rename then Pattern: a new field with the pattern (the old one's late nil is ignored)
+                    .id("\(edit.kind) \(edit.far?.host ?? "")")   // #3344: the Mac too; Rename then Pattern: a new field with the pattern (the old one's late nil is ignored)
                     .padding(.leading, sz(toggle == nil ? 8 : 22)).padding(.top, sz(8))
             }
         }
@@ -2871,7 +2876,7 @@ struct AgentSectionHeader: View {
                 .frame(width: sz(18), height: sz(18))
                 .padding(.top, sz(8))   // the title's line: the header's top padding is sz(8) more than its bottom
                 .help(isHistory ? "Resume or clear History" : menuHelp)
-                .accessibilityLabel(isHistory ? "History actions" : "\(title) actions")
+                .accessibilityLabel(isHistory ? "History actions" : far?.label(title) ?? "\(title) actions")
             }
         }
         // #2104: the right-click menu on the same snapshot rules as the "\u{22EF}".

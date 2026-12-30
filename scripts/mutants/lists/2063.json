@@ -82,8 +82,8 @@
   {
    "name": "here-always",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
-   "old": "AgentNewSession.groupChoices(store).contains { $0.id == group.id }\n            ?",
-   "new": "true\n            ?",
+   "old": "newHere: AgentNewSession.groupChoices(store).contains { $0.id == group.id }",
+   "new": "newHere: true",
    "expect": "killed"
   },
   {

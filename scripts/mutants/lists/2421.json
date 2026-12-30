@@ -5,8 +5,8 @@
   {
    "name": "header-items-empty",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "history.map { AgentWindowControls.historyMenu(store: $0.store) } ?? []",
-   "new": "history.map { _ in [AgentSidebarMenuEntry]() } ?? []",
+   "old": "history.map { AgentWindowControls.historyMenu(store: $0.store) } ?? far?.entries ?? []",
+   "new": "history.map { _ in [AgentSidebarMenuEntry]() } ?? far?.entries ?? []",
    "expect": "killed",
    "note": "testHistoryHeaderHasItsOwnMenuOnlyWhenItHasAnItem: no History \u22ef body"
   },

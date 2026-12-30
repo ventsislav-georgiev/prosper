@@ -53,8 +53,8 @@
   {
    "name": "2166-late-answer",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "guard let ask = groupEdit, ask.id == asked.id, ask.kind == asked.kind else { return }",
-   "new": "guard let ask = groupEdit, ask.id == asked.id else { return }",
+   "old": "guard let ask = groupEdit, ask.id == asked.id, ask.kind == asked.kind, ask.far?.host == asked.far?.host else { return }",
+   "new": "guard let ask = groupEdit, ask.id == asked.id, ask.far?.host == asked.far?.host else { return }",
    "expect": "killed",
    "note": "AgentSidebarGroupEditTests/testOnlyTheOpenAskIsAnswered"
   },
