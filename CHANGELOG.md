@@ -111,6 +111,9 @@ tag from the now-released section and put it on the new top draft.
   todos once X-ray has read them. (#3288)
 - A session whose name has a ":" (like "mini:api") now also stays on this Mac when you restart it, resume it or open
   it, and you can no longer give a new session such a name, from the iPhone or ctl either. (#3304)
+- History of another Mac now has the same menu as this Mac's: Resume (no message), Pin, Unpin and Remove, plus Pin in
+  History on a running session there. A pane whose session on another Mac ended shows its History card with Resume,
+  and after Resume the pane goes on with the session. (#3289)
 
 ## v2.214.0
 

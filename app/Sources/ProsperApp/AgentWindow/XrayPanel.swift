@@ -68,8 +68,16 @@ extension XrayTarget {
     /// bare name would read a live session of that name first, so a record with no `file` (dch before 1.28.1) gets none.
     static func recordTarget(_ row: AgentSidebar.Row, version: [Int]?) -> XrayTarget? {
         // #2196: an ended shell's record (no Claude or Codex in it) has no X-ray either
-        guard let r = row.record, row.host == nil, !AgentWindowModel.isRemote(r), !r.file.isEmpty, r.agent != nil || r.codex != nil,
-              version.map({ DchCommand.isAtLeast($0, recordMinimum) }) == true else { return nil }
+        guard let r = row.record, !r.file.isEmpty, r.agent != nil || r.codex != nil else { return nil }
+        // #3289: another Mac's record by the same name there (README "X-ray queries": `dch --host <h> --xray <n>` in every
+        // form; `<n>` takes no ":"). Its own dch says so when it is too old.
+        if AgentWindowModel.isRemote(r) {
+            guard XrayTarget.takesHost(version), !r.file.contains(":"),
+                  var far = XrayTarget(host: String(r.key.dir.dropFirst()), name: r.file + ".json") else { return nil }
+            far.record = true
+            return far
+        }
+        guard row.host == nil, version.map({ DchCommand.isAtLeast($0, recordMinimum) }) == true else { return nil }
         return XrayTarget(name: r.file + ".json", dir: r.key.dir, record: true)
     }
     static let recordMinimum = [1, 174, 0]

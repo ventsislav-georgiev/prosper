@@ -8,7 +8,7 @@ import ProsperEngineKernel
 @MainActor
 final class AgentRemoteActions {
     typealias Remote = AgentSidebar.Remote
-    enum Verb: Hashable, Sendable { case stop, end, rename }
+    enum Verb: Hashable, Sendable { case stop, end, rename, pin, unpin }
 
     /// The first dch that takes these verbs with --host (README "Control verbs"; the other Mac's dch says no itself).
     nonisolated static let minimum = [1, 41, 0]
@@ -31,6 +31,9 @@ final class AgentRemoteActions {
     }
     /// A word changed; `ended`: with it a call of `key` ended.
     var changed: (_ key: AgentSessionKey, _ ended: Bool) -> Void = { _, _ in }
+
+    /// #3289: a pin (true) or unpin of a live session went through: its list does not say it.
+    var pinned: (_ key: AgentSessionKey, _ on: Bool) -> Void = { _, _ in }
 
     /// Counts every change of what a row shows (the sidebar's build reads it).
     private(set) var version = 0
@@ -100,6 +103,14 @@ final class AgentRemoteActions {
             } else if words[key]?.hasPrefix("Couldn't rename ") == true {
                 words[key] = nil
             }
+        case .pin, .unpin:   // #3289: only a failure has a word, as here
+            let local: AgentIsland.Verb = verb == .pin ? .pin : .unpin
+            if let why = AgentIsland.editFailure(res, name: name, local) {
+                words[key] = OutsideText.shown(why)
+            } else {
+                pinned(key, verb == .pin)
+                if ["Pin ", "Unpin "].contains(where: { words[key]?.hasPrefix($0) == true }) { words[key] = nil }
+            }
         }
         changed(key, true)
     }
@@ -145,7 +156,7 @@ final class AgentRemoteActions {
                      agent: r.agent == .codex ? "codex" : "")
     }
 
-    /// The local header's items that work there: Open in terminal, Rename, Stop, End. The rest is left out, not shown off.
+    /// The local header's items that work there: Open in terminal, Rename, Stop, End and Pin in History (#3289). The rest is left out, not shown off.
     static func menu(_ r: Remote, store: AgentIslandStore?) -> [AgentWindowMenuEntry] {
         guard let store else { return [.open(enabled: true)] }
         let why = r.name.contains(":") ? colonReason : store.shim != nil ? AgentIsland.shimRefusal
@@ -153,7 +164,7 @@ final class AgentRemoteActions {
         var out: [AgentWindowMenuEntry] = []
         for e in AgentWindowControls.sessionMenu(standIn(r), store: store, ended: false) {
             switch e {
-            case let .item(title, on, verb) where [.rename, .stop, .kill].contains(verb):
+            case let .item(title, on, verb) where [.rename, .stop, .kill, .pin].contains(verb):
                 let plain = title.hasSuffix("\u{2026}") ? String(title.dropLast()) : title
                 out.append(on && why != nil ? .item(AgentIsland.label(plain, needs: why), enabled: false, verb: verb) : e)
             case .item: break
@@ -222,6 +233,10 @@ extension AgentWindowModel {
         case .rename:
             call = (.rename, alias.flatMap { AgentIsland.renameArgs(r.name, $0, current: OutsideText.shown(r.alias)) }, nil,
                     AgentIsland.renameBusyText)
+        case .pin:   // #3289: the record of the running session alone, never each one of its name
+            let on = !store.livePinned(AgentSidebar.key(r))
+            guard !namesThere(r.host).contains(r.name + ".json") else { return "Not run: " + AgentIsland.ambiguousText }
+            call = (on ? .pin : .unpin, AgentIsland.pinArgs([r.name + ".json"], pin: on), nil, AgentRemoteActions.busyText(on ? .pin : .unpin))
         default: return "Not run: " + AgentWindowControls.unavailable
         }
         guard let args = call.args else { return "Not run: " + AgentWindowControls.unavailable }
@@ -233,10 +248,107 @@ extension AgentWindowModel {
         guard !closed else { return }
         if ended {
             if let r = refusal, r.id == Self.liveRow(key),
-               [AgentIsland.stopBusyText, AgentIsland.killBusyText, AgentIsland.renameBusyText].contains(r.text) { refusal = nil }
+               [AgentIsland.stopBusyText, AgentIsland.killBusyText, AgentIsland.renameBusyText, AgentRemoteActions.busyText(.pin),
+                AgentRemoteActions.busyText(.unpin)].contains(r.text) { refusal = nil }
             remotes.askAgain(history: true)
         }
         objectWillChange.send()   // the notice line, also when no row changes
         refresh()
+    }
+}
+
+// MARK: - #3289: a History record of another Mac
+
+extension AgentRemoteActions {
+    /// Pin, Unpin and Remove as the runner gets them.
+    struct RecordCall: Equatable {
+        let dch: String
+        let args: [String]
+        let verb: AgentIsland.Verb
+    }
+
+    struct Refused: Error, Equatable { let text: String }
+
+    nonisolated static func busyText(_ v: AgentIsland.Verb) -> String { "\(v.rawValue) not run: another job is running" }
+
+    nonisolated static func staleText(_ r: DchHistoryRecord) -> String {
+        "Not run: \(AgentSidebar.shortHost(String(r.key.dir.dropFirst()))) does not answer now, so its History is an earlier one"
+    }
+
+    /// The limit of a call on a record (`remoteVerb`): a pin or a removal waits for no agent.
+    nonisolated static func recordBound(_ args: [String]) -> TimeInterval {
+        args.count > 2 && ["--pin", "--unpin", "--forget"].contains(args[2]) ? DchActionRunner.bound + linkSlack
+            : AgentWindowModel.remoteReviveBound
+    }
+
+    /// `<file>.json`, this one record: a bare name is each record of it, and the session that runs by it. nil: dch has no
+    /// such word for it (no file said, or `taken`, the names there, has it as a session's name too).
+    nonisolated static func recordFile(_ r: DchHistoryRecord, taken: Set<String>) -> String? {
+        let file = r.file + ".json"
+        return r.file.isEmpty || !AgentIsland.passable(file) || taken.contains(file) ? nil : file
+    }
+
+    /// The name dch says the session came back under, also when only its message was not sent (a failed line). nil: it says
+    /// none; the record's own name is no guess, another session may run by it.
+    nonisolated static func resumedName(_ res: DchActionResult) -> String? {
+        res.json.last(where: { $0.isFinal })?.revivedAs.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// The local items (`entries`), Pin and Remove off with the reason where dch cannot run them there.
+    static func historyMenu(_ entries: [AgentWindowMenuEntry], _ r: DchHistoryRecord, store: AgentIslandStore) -> [AgentWindowMenuEntry] {
+        let why = r.file.contains(":") ? colonReason : store.shim != nil ? AgentIsland.shimRefusal
+            : DchCommand.gate(store.controlDch, masters: [], minimum: minimum).refusal
+        guard let why else { return entries }
+        return entries.map { e in
+            guard case let .item(title, true, verb) = e, verb == .pin || verb == .remove else { return e }
+            let plain = title.hasSuffix("\u{2026}") ? String(title.dropLast()) : title
+            return .item(AgentIsland.label(plain, needs: why), enabled: false, verb: verb)
+        }
+    }
+
+    /// The local question for this one record, the Mac named after the title.
+    static func removeQuestion(_ r: DchHistoryRecord, mac: String) -> String {
+        var r = r
+        r.alias = "\(OutsideText.shown(r.title)) on \(mac)"
+        if let id = r.agent?.sessionID { r.agent?.sessionID = OutsideText.shown(id) }
+        if let id = r.codex?.threadID { r.codex?.threadID = OutsideText.shown(id) }
+        return AgentWindowControls.removeQuestion(r)
+    }
+}
+
+extension AgentWindowModel {
+    /// The names of the sessions and records of `host`.
+    func namesThere(_ host: String) -> Set<String> {
+        Set(remoteSessions.filter { $0.host == host }.map(\.name) + remoteHistory.filter { $0.host == host }.map(\.record.name))
+    }
+
+    /// `r` as its Mac's History has it now; nil: it went, or another one took its file.
+    func farRecordNow(_ r: DchHistoryRecord) -> AgentSidebar.RemoteRecord? {
+        guard !closed, Self.isRemote(r) else { return nil }
+        return remoteHistory.first { $0.record.id == r.id && $0.record.lastSeen == r.lastSeen && $0.record.started == r.started }
+    }
+
+    /// The dch call for Pin, Unpin or Remove of `r`, everything checked anew.
+    func recordCall(_ verb: AgentWindowVerb, _ r: DchHistoryRecord) -> Result<AgentRemoteActions.RecordCall, AgentRemoteActions.Refused> {
+        func no(_ why: String) -> Result<AgentRemoteActions.RecordCall, AgentRemoteActions.Refused> { .failure(.init(text: why)) }
+        let host = String(r.key.dir.dropFirst())
+        // The file of the name itself is the running session's once one runs by that name.
+        guard let now = farRecordNow(r), now.record.isAside || !remoteLists(.remote(host: host, name: r.name)) else {
+            return no(AgentRemoteActions.goneText(r.key))
+        }
+        guard !now.stale else { return no(AgentRemoteActions.staleText(r)) }
+        guard let store else { return no("Not run: " + AgentWindowControls.unavailable) }
+        if let why = AgentWindowControls.notRun(AgentWindowControls.historyMenu(now.record, store: store), verb,
+                                                absent: AgentWindowControls.historyOff(verb, now.record, store: store)) { return no(why) }
+        guard let file = AgentRemoteActions.recordFile(now.record, taken: namesThere(host)) else {
+            return no("Not run: " + (r.file.isEmpty ? AgentWindowControls.unavailable : AgentIsland.ambiguousText))
+        }
+        // By what the menu said: a pin made meanwhile is not taken back by a click on Pin.
+        let local: AgentIsland.Verb = verb == .remove ? .remove : r.pinned ? .unpin : .pin
+        guard AgentSidebar.remoteOK(host), let dch = store.controlDch?.path,
+              let args = verb == .remove ? AgentIsland.forgetArgs([file]) : AgentIsland.pinArgs([file], pin: local == .pin) else {
+            return no("Not run: " + AgentWindowControls.unavailable)
+        }
+        return .success(.init(dch: dch, args: ["--host", host] + args, verb: local))
     }
 }

@@ -13,8 +13,8 @@
   {
    "name": "2196-record-kept",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "!r.file.isEmpty, r.agent != nil || r.codex != nil,",
-   "new": "!r.file.isEmpty,",
+   "old": "!r.file.isEmpty, r.agent != nil || r.codex != nil else",
+   "new": "!r.file.isEmpty else",
    "expect": "killed",
    "note": "#2196: the row that must fail is testShellPaneHasNoXrayTargetAndClaudeAndCodexDo (\"an ended shell's record\")"
   },

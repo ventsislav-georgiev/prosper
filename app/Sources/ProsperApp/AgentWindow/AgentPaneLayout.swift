@@ -36,7 +36,9 @@ enum PaneTarget: Hashable {
 
     var identity: Identity {
         switch self {
-        case let .session(d, n), let .history(d, n, _): .local(dir: d, name: n)
+        case let .session(d, n): .local(dir: d, name: n)
+        // #3289: as here, a session of another Mac and its own record are one thing to a layout.
+        case let .history(d, n, _): d.hasPrefix("@") ? .remote(host: String(d.dropFirst()), name: n) : .local(dir: d, name: n)
         case let .remote(h, n): .remote(host: h, name: n)
         case let .web(d, n): .web(dir: d, name: n)
         }
@@ -678,7 +680,8 @@ enum AgentPaneLayout {
 
     /// 4.1. Pure: reads no file, runs nothing. `lastLive` is this pane's entry in the map, nil when none.
     static func resolve(_ target: PaneTarget, sessions: [AgentSession], history: [DchHistoryRecord],
-                        lastLive: LastLive?, slack: TimeInterval = AgentPaneLayout.recordSlack) -> PaneContent {
+                        lastLive: LastLive?, slack: TimeInterval = AgentPaneLayout.recordSlack,
+                        farListed: Bool = false) -> PaneContent {
         switch target {
         case let .session(dir, name):
             let key = AgentSessionKey(dir: dir, name: name)
@@ -698,8 +701,14 @@ enum AgentPaneLayout {
             }
             return .removed(target)
         case let .remote(host, name):
-            // shortcut: no remote list exists before #822 P3, so a remote pane is never live; P3 adds the list.
-            return .notRunning(AgentSessionKey(dir: "@" + host, name: name))
+            // #3289: a listed one is drawn by its row (AgentWindowModel.focusedRemote, paneRemote); one that left the list
+            // shows its own record, found by the rule of a session here.
+            let key = AgentSessionKey(dir: "@" + host, name: name)
+            if !farListed, let l = lastLive,
+               let r = history.filter({ $0.key == key && matches($0, l, slack: slack) }).max(by: { $0.lastSeen < $1.lastSeen }) {
+                return .history(r)
+            }
+            return .notRunning(key)
         case let .web(dir, name):
             return .web(AgentSessionKey(dir: dir, name: name))   // whatever became of the session: its pages stay
         }
@@ -724,6 +733,20 @@ enum AgentPaneLayout {
             guard case let .session(dir, name)? = p.target,
                   let s = sessions.first(where: { $0.key == AgentSessionKey(dir: dir, name: name) }) else { continue }
             out[PaneSlot(layout: layout, pane: p.id)] = LastLive(at: at, claudeSessionID: s.claudeSessionID ?? "")
+        }
+        return out
+    }
+
+    /// #3289: `stamp` for the panes on a session of another Mac, by a list that came. A stale row is no sight of it; the
+    /// list says no Claude session id, so the time alone tells its record. `fresh`: only panes with no sight yet.
+    static func stampFar(_ map: LastLiveMap, layout: UUID, panes: [Pane], visible: Set<UUID>, sessions: [AgentSidebar.Remote],
+                         at: TimeInterval, fresh: Bool = false) -> LastLiveMap {
+        var out = map
+        for p in panes where visible.contains(p.id) {
+            let slot = PaneSlot(layout: layout, pane: p.id)
+            guard case let .remote(host, name)? = p.target, !(fresh && out[slot] != nil),
+                  sessions.contains(where: { $0.host == host && $0.name == name && !$0.stale }) else { continue }
+            out[slot] = LastLive(at: at, claudeSessionID: "")
         }
         return out
     }

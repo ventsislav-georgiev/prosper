@@ -45,13 +45,6 @@
    "expect": "killed"
   },
   {
-   "name": "no-remote-check",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "verb == .resumeNoMessage, !Self.isRemote(r), let store",
-   "new": "verb == .resumeNoMessage, let store",
-   "expect": "killed"
-  },
-  {
    "name": "no-key-drop",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
    "old": "        if event.type == .keyDown { model?.typed() }   // #1924: typed before the resumed session listed\n",

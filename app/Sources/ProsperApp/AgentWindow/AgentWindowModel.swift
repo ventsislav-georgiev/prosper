@@ -2182,7 +2182,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     var remoteVerb: (_ key: AgentSessionKey, _ dch: String, _ args: [String],
                      _ done: @escaping @Sendable (DchActionResult) -> Void) -> Bool = { key, dch, args, done in
         NSClassFromString("XCTestCase") == nil
-            && DchActionRunner.shared.start(key, path: dch, args: args, bound: AgentWindowModel.remoteReviveBound,
+            && DchActionRunner.shared.start(key, path: dch, args: args, bound: AgentRemoteActions.recordBound(args),
                                             env: { AgentIsland.listEnv(dir: DchCommand.defaultSocketDir) }, done: done)
     }
     /// #1324 (c): a remote Resume's row text (the island's words), by record id: the island keeps only its own records'.
@@ -2280,6 +2280,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         rebind()
         self.remotes.join(self, as: .window)
         farActions.changed = { [weak self] in self?.farChanged($0, ended: $1) }   // #3283
+        farActions.pinned = { [weak self] in self?.store?.livePins[$0] = $1 }   // #3289
     }
 
     /// 5.2 (R6.2): the ask and plan sinks follow the focused pane's transcript model: re-subscribed on a change of
@@ -2821,6 +2822,28 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         let stamped = AgentPaneLayout.splitsEnabled ? Set(layout.order) : shownPanes
         lastLive = AgentPaneLayout.stamp(lastLive, layout: layout.id, panes: layout.panes, visible: stamped,
                                          sessions: sessions, at: now())
+        stampFar(fresh: true)   // #3289: a pane that took a listed session of another Mac since that list came
+    }
+
+    /// #3289: a shown pane's session of another Mac, seen in its list now.
+    private func stampFar(fresh: Bool) {
+        guard visible, !closed else { return }
+        let next = AgentPaneLayout.stampFar(lastLive, layout: layout.id, panes: layout.panes,
+                                            visible: AgentPaneLayout.splitsEnabled ? Set(layout.order) : shownPanes,
+                                            sessions: remoteSessions, at: now(), fresh: fresh)
+        if next != lastLive { lastLive = next }
+    }
+
+    /// #3289: a list or History of the other Macs came. What a Resume, Pin or Remove said goes with its record; so does
+    /// what a pin of the live session left, once History says it itself.
+    private func farListCame() {
+        stampFar(fresh: false)
+        let ids = Set(remoteHistory.map(\.record.id))
+        let kept = remoteResumeText.filter { ids.contains($0.key) || $0.value == AgentIsland.resumingText }
+        if kept.count != remoteResumeText.count { remoteResumeText = kept }
+        if let store, store.livePins.keys.contains(where: { Self.isFar($0) && ids.contains($0) }) {
+            store.livePins = store.livePins.filter { !(Self.isFar($0.key) && ids.contains($0.key)) }
+        }
     }
 
     /// 3.5, phase A: the RAW mapping of a pane target to its sidebar row, never through resolve. A remote pane has none.
@@ -2869,6 +2892,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// #1634: a remote Start waits for its row, or #3296 a notice does.
     var awaitsRemoteRow: Bool {
         pendingSpawn.map { AgentTerminalSpawn.remoteHost($0.key) != nil } ?? false
+            || pendingResume.map { $0.answered && Self.isFar($0.key) } ?? false   // #3289
             || unseenStarts.contains { AgentTerminalSpawn.remoteHost($0.key) != nil } || awaitedRow != nil
     }
 
@@ -2876,6 +2900,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     func remoteSessionsChanged(_ change: AgentRemoteList.Change) {
         if change == .content { XrayFarTodos.shared.listed(remotes.remoteSessions, hosts: remotes.remoteHosts) }   // #3288
         guard let s = store else { return }
+        farListCame()   // #3289: before the refresh, which reads the sights and the words
         refresh(sessions: s.sessions, history: s.history, sort: s.sort, groups: s.sessionGroups, details: s.details,
                 actions: s.actions)
         landAwaitedRow()   // after the refresh: the row is in the sidebar
@@ -3039,8 +3064,11 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         guard let t = target,
               let v = publishing ?? store.map({ (sessions: $0.sessions, history: $0.history) }) else { return nil }
         // #1324: a remote History pane resolves to its record while dch lists it.
-        return AgentPaneLayout.resolve(t, sessions: v.sessions, history: v.history + remoteHistory.map(\.record),
-                                       lastLive: lastLive[AgentPaneLayout.PaneSlot(layout: layout.id, pane: pane)])
+        // #3289: a session's pane takes its record from an answer of now only.
+        var far = remoteHistory, listed = false
+        if case let .remote(h, n) = t { far = far.filter { !$0.stale }; listed = remoteLists(.remote(host: h, name: n)) }
+        return AgentPaneLayout.resolve(t, sessions: v.sessions, history: v.history + far.map(\.record),
+                                       lastLive: lastLive[AgentPaneLayout.PaneSlot(layout: layout.id, pane: pane)], farListed: listed)
     }
 
     /// 4.3: the focused pane resolved now; its session only when `.live` (an ended, removed or empty pane: nil).
@@ -4755,7 +4783,8 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
             renameEdit = AgentRenameEdit(key: key, text: OutsideText.shown(now.alias))
             dropPendingFocus()   // the field has the keys
         case .stop, .kill: confirming = AgentWindowConfirm(verb: verb, key: key)
-        case .restart, .resume, .resumeNoMessage, .pin, .remove, .switchTo: break
+        case .pin: refusal = runFar(.pin, now).map { AgentWindowRefusal(id: id, text: $0) }   // #3289: at once, as here
+        case .restart, .resume, .resumeNoMessage, .remove, .switchTo: break
         }
     }
 
@@ -4772,13 +4801,11 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// #829 G6-G8: a History row's context menu or detail button: selects the row first (R6).
     /// Resume, Resume (no message) and Pin/Unpin act at once (the island does not ask); Remove asks.
     func act(_ verb: AgentWindowVerb, _ r: DchHistoryRecord) {
+        if Self.isRemote(r) { return actFar(verb, r) }   // #3289
         select(.history(r.id))
         refusal = nil
         resumeStarted = true
         switch verb {
-        // #1324 (b): a remote record has Resume only (no pin, remove or no-message there: they would run here).
-        case .resume where Self.isRemote(r): resumeRemote(r)
-        case _ where Self.isRemote(r): break
         case .resume: resume(r)
         case .resumeNoMessage: resumeNoMessage(r)
         case .pin: pinRecord(r)
@@ -4789,26 +4816,46 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
 
     /// #1924: the pane History card's verbs. Its Resume and Resume (no message) also follow the session they start: once
     /// it lists, this pane shows it with the keys in its terminal (landResume). The sidebar's menu calls act() alone.
-    /// Not armed: another machine's record (#1324: it lists in Other machines, never attached), a closed gate (nothing runs).
+    /// Not armed: a closed gate (nothing runs). #3289: another Mac's record too: this click attaches the session it starts.
     func actInPane(_ verb: AgentWindowVerb, _ r: DchHistoryRecord) {
         act(verb, r)
-        guard verb == .resume || verb == .resumeNoMessage, !Self.isRemote(r), let store,
+        guard verb == .resume || verb == .resumeNoMessage, let store,
               (verb == .resume ? store.resumeGate : store.reviveNoMessageGate).isOK else { return }
         guard resumeStarted, refusalText(.history(r.id)) == nil else { return }   // #1935: refused or busy: nothing to follow
+        resumeTurn += 1
+        if Self.isRemote(r) {   // #3289: its name is the one dch answers with (farResumed)
+            pendingResume = (r.key, layout.focused, focusedTarget, r.id, false, resumeTurn)
+            return
+        }
         // The island's name for it: a live name revives under the first free <name>-N.
         let live = Set(store.sessions.filter { $0.key.dir == r.key.dir }.map(\.name))
         let records = Set(store.history.filter { $0.key.dir == r.key.dir && $0.key != r.key }.map(\.name))
         let name = AgentIsland.reviveAs(r, live: live, records: records) ?? r.name
-        pendingResume = (AgentSessionKey(dir: r.key.dir, name: name), layout.focused, focusedTarget, r.id)
+        pendingResume = (AgentSessionKey(dir: r.key.dir, name: name), layout.focused, focusedTarget, r.id, true, resumeTurn)
     }
 
     /// #1924: the card's resume waiting for its session to list; the pane and the target (the record) it was asked from.
     /// Dropped when the person moves on: a manual pick, a sidebar mouse-down (dropPendingFocus), a key typed, the window
     /// no longer key (dropPendingResume), a hidden or closed window; at the landing, another target in the focused pane
     /// (another pane focused, another layout, any pick: a layout never shows one target in two panes).
-    private(set) var pendingResume: (key: AgentSessionKey, pane: UUID, target: PaneTarget?, record: AgentSessionKey)?
+    private(set) var pendingResume: (key: AgentSessionKey, pane: UUID, target: PaneTarget?, record: AgentSessionKey,
+                                     answered: Bool, turn: Int)?
+    private var resumeTurn = 0
 
     func dropPendingResume() { pendingResume = nil }
+
+    /// #3289: the other Mac's dch said how the Resume of record `id` ended. Resumed: the follow waits for `name` to list,
+    /// as long as a notice waits for its row. Not resumed: nothing to follow.
+    func farResumed(_ id: AgentSessionKey, as name: String?) {
+        guard var p = pendingResume, p.record == id, !p.answered else { return }
+        guard let name else { pendingResume = nil; return }
+        p.key = AgentSessionKey(dir: id.dir, name: name)
+        p.answered = true
+        pendingResume = p
+        remoteAfter(Self.awaitRowFor) { [weak self] in
+            if self?.pendingResume?.turn == p.turn { self?.pendingResume = nil }
+        }
+    }
 
     /// A key typed in the window: neither a resumed session (#1924) nor a row that lists later (#3296) takes the keyboard.
     func typed() {
@@ -4820,11 +4867,18 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// .session pane that resolves to it already only takes the keys), once, and only if that pane still holds the target
     /// it was asked on.
     private func landResume() {
-        guard let p = pendingResume, row(.live(p.key))?.session != nil else { return }
+        guard let p = pendingResume, p.answered else { return }
+        let id = Self.liveRow(p.key)
+        guard let listed = row(id), listed.session != nil || listed.remote?.stale == false else { return }
         pendingResume = nil
         guard p.target == focusedTarget else { return }   // moved on
         // The exact target: a pane holding the record has the session's identity too (PaneTarget.identity: the name).
-        if focusedTarget == target(.live(p.key)) { focusSelection() } else { choose(.live(p.key), into: p.pane) }
+        guard focusedTarget == target(id) else { return choose(id, into: p.pane) }
+        if listed.remote != nil {   // #3289: the click on Resume is the pick that arms this one attach
+            terminal.arm(AgentTerminalSpawn.remoteKey(host: String(p.key.dir.dropFirst()), name: p.key.name))
+            follow()
+        }
+        focusSelection()
     }
 
     /// #1324: a record from another machine (its dir is "@" + host; a socket dir is an absolute path).
@@ -4834,25 +4888,32 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// unambiguous form: `--revive host:name` would revive a local record of that exact name (README.md:3346-3360 at
     /// v1.74.0). Never `--all`. Its text is the island's: resumingText, then rowText; the resumed session shows in
     /// "Other machines" on the next list, never attached or selected by this.
-    func resumeRemote(_ r: DchHistoryRecord) {
-        guard Self.isRemote(r), let store, case .ok(let dch) = store.resumeGate else { return }
+    /// #3289: `noMessage`: Resume (no message), on its local gate. False: nothing ran.
+    @discardableResult
+    func resumeRemote(_ r: DchHistoryRecord, noMessage: Bool = false) -> Bool {
+        guard Self.isRemote(r), let store, case .ok(let dch) = noMessage ? store.reviveNoMessageGate : store.resumeGate
+        else { return false }
         let host = String(r.key.dir.dropFirst()), key = r.id, name = r.name
         let live = Set(remoteSessions.filter { $0.host == host }.map(\.name))
         let records = Set(remoteHistory.filter { $0.host == host && $0.record.key != r.key }.map(\.record.name))
         let arg = r.recordArg(exact: true, taken: live.union(records))   // #1340: the argument reviveArgs passes
-        guard AgentSidebar.remoteOK(host), let args = AgentIsland.reviveArgs(r, live: live, records: records, exact: true)
-        else { return }
+        guard AgentSidebar.remoteOK(host), let args = AgentIsland.reviveArgs(r, live: live, records: records, noMessage: noMessage, exact: true)
+        else { return false }
         let started = remoteVerb(key, dch, ["--host", host] + args) { [weak self] res in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.remoteResumed(key, name: name, arg: arg, res) } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.remoteResumed(key, name: name, arg: arg, res, noMessage: noMessage) } }
         }
-        guard started else { return }   // busy: nothing ran, nothing shown (the island's rule)
+        guard started else { return false }   // busy: nothing ran, nothing shown (the island's rule)
         remoteResumeText[key] = AgentIsland.resumingText
         refresh()
+        return true
     }
 
     /// #1324 (c): the result in the island's words; then the list and History are read again at once.
-    func remoteResumed(_ key: AgentSessionKey, name: String, arg: String, _ res: DchActionResult) {
-        remoteResumeText[key] = OutsideText.shown(AgentIsland.rowText(DchControlOps.renamed(res, arg, to: name), name: name, .resume))   // R1330-s1: the other machine's text
+    func remoteResumed(_ key: AgentSessionKey, name: String, arg: String, _ res: DchActionResult, noMessage: Bool = false) {
+        let named = DchControlOps.renamed(res, arg, to: name)
+        let text = AgentIsland.rowText(named, name: name, noMessage ? .resumeNoMessage : .resume)
+        remoteResumeText[key] = OutsideText.shown(text)   // R1330-s1: the other machine's text
+        farResumed(key, as: text.hasPrefix("Resumed") ? AgentRemoteActions.resumedName(named) : nil)   // #3289
         remotes.askAgain(history: true)
         refresh()
     }
@@ -4865,14 +4926,21 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
 
     /// The asked History record as it is now (nil: it went).
     var confirmingRecord: DchHistoryRecord? {
-        confirming.flatMap { c in c.verb == .remove ? store?.history.first { $0.id == c.key } : nil }
+        confirming.flatMap { c in
+            if let far = c.far { return farRecordNow(far)?.record }   // #3289
+            return c.verb == .remove ? store?.history.first { $0.id == c.key } : nil
+        }
     }
 
     /// R5: the open question's text, re-read from the store each draw (a gone session or record: none, no card).
     var confirmQuestion: String? {
         guard let c = confirming else { return nil }
         return confirmingSession.map { AgentWindowControls.question(c.verb, $0) }
-            ?? confirmingRecord.map { AgentWindowControls.removeQuestion($0, in: store?.history ?? []) }
+            ?? confirmingRecord.map { r in
+                guard Self.isRemote(r) else { return AgentWindowControls.removeQuestion(r, in: store?.history ?? []) }
+                let mac = row(.history(r.id))?.hostName ?? AgentSidebar.shortHost(String(r.key.dir.dropFirst()))
+                return AgentRemoteActions.removeQuestion(r, mac: mac)   // #3289
+            }
             ?? confirmingFar.map { r in   // #3283
                 AgentRemoteActions.question(c.verb, r, mac: row(Self.liveRow(c.key))?.hostName ?? AgentSidebar.shortHost(r.host))
             }
@@ -4897,7 +4965,8 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         let s = confirmingSession, r = confirmingRecord, far = confirmingFar
         confirming = nil
         guard yes else { return }
-        if Self.isFar(c.key), c.verb != .remove {   // #3283
+        if let asked = c.far { return removeFar(r ?? asked) }   // #3289: checks anew and says why not
+        if Self.isFar(c.key) {   // #3283
             guard let far else { return sayOnDirLine(AgentRemoteActions.goneText(c.key)) }
             if let why = runFar(c.verb, far) { refusal = AgentWindowRefusal(id: Self.liveRow(c.key), text: why) }
             return
@@ -4908,8 +4977,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
                 refusal = AgentWindowRefusal(id: .history(r.id), text: why)
                 return
             }
-            removing = r.id
-            removingPanes = layout.panes.filter { Self.resolvedRow(resolvedContent(of: $0.id, $0.target)) == .history(r.id) }
+            willRemove(r)
             removeRecord(r)
             return
         }
@@ -4924,6 +4992,66 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         case .kill: _ = killSession(s)
         case .resume, .resumeNoMessage, .pin, .remove, .rename, .switchTo: break
         }
+    }
+
+    /// #1929: the panes on record `r` close once it left the list.
+    private func willRemove(_ r: DchHistoryRecord) {
+        removing = r.id
+        removingPanes = layout.panes.filter { Self.resolvedRow(resolvedContent(of: $0.id, $0.target)) == .history(r.id) }
+    }
+
+    /// #3289: the History verbs of a record of another Mac, checked anew: `r` is what the menu was opened on.
+    private func actFar(_ verb: AgentWindowVerb, _ r: DchHistoryRecord) {
+        resumeStarted = false
+        guard farRecordNow(r) != nil, row(.history(r.id)) != nil else {
+            return sayOnDirLine(AgentRemoteActions.goneText(r.key))
+        }
+        select(.history(r.id))
+        refusal = nil
+        switch verb {
+        case .resume, .resumeNoMessage: resumeStarted = resumeRemote(r, noMessage: verb == .resumeNoMessage)
+        case .pin: editFar(.pin, r)
+        case .remove: confirming = AgentWindowConfirm(verb: .remove, key: r.id, far: r)
+        case .restart, .stop, .kill, .rename, .switchTo: break
+        }
+    }
+
+    private func removeFar(_ r: DchHistoryRecord) {
+        if editFar(.remove, r) { willRemove(r) }
+    }
+
+    /// #3289: Pin, Unpin or Remove of `r` on its own Mac, this one record file. False: nothing ran, and its row says why.
+    @discardableResult
+    private func editFar(_ verb: AgentWindowVerb, _ r: DchHistoryRecord) -> Bool {
+        let id = r.id, call: AgentRemoteActions.RecordCall
+        switch recordCall(verb, r) {
+        case .success(let c): call = c
+        case .failure(let why):
+            if row(.history(id)) == nil { sayOnDirLine(why.text) } else { refusal = AgentWindowRefusal(id: .history(id), text: why.text) }
+            return false
+        }
+        let started = remoteVerb(id, call.dch, call.args) { [weak self] res in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.farEdited(id, name: r.name, call.verb, res) } }
+        }
+        guard started else {
+            refusal = AgentWindowRefusal(id: .history(id), text: AgentRemoteActions.busyText(call.verb))
+            return false
+        }
+        if remoteResumeText[id] != nil { remoteResumeText[id] = nil }   // what an earlier one said
+        refresh()
+        return true
+    }
+
+    /// The end of an `editFar`: only a failure has a word, as here; then the list and History are asked anew.
+    private func farEdited(_ id: AgentSessionKey, name: String, _ verb: AgentIsland.Verb, _ res: DchActionResult) {
+        guard !closed else { return }
+        if let why = AgentIsland.editFailure(res, name: name, verb) {
+            remoteResumeText[id] = OutsideText.shown(why)
+            if removing == id { (removing, removingPanes) = (nil, []) }
+        }
+        if let r = refusal, r.id == .history(id), r.text == AgentRemoteActions.busyText(verb) { refusal = nil }
+        remotes.askAgain(history: true)
+        refresh()
     }
 
     /// The refusal for the row `id`, if any.

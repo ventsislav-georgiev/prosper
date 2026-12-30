@@ -24,6 +24,8 @@ enum AgentWindowVerb: Equatable {
 struct AgentWindowConfirm: Equatable {
     let verb: AgentWindowVerb
     let key: AgentSessionKey
+    /// #3289: the asked record of another Mac: its key alone can be another record by the time of the answer.
+    var far: DchHistoryRecord?
 }
 
 /// QA #665 INFO-6: an answer that ran nothing because a gate closed since the question: why, on that row.
@@ -317,7 +319,7 @@ enum AgentWindowControls {
     }
 
     /// #3282: the menu of a row of another Mac: a local row's items that work there, in its order. The rest
-    /// (Restart, model, group, pin, Stats) is left out, not shown off (#3283: AgentRemoteActions.menu). `cwd` as its Mac says it.
+    /// (Restart, model, group, Stats) is left out, not shown off (#3283: AgentRemoteActions.menu). `cwd` as its Mac says it.
     @MainActor
     static func remoteRowMenu(_ r: AgentSidebar.Remote, in m: AgentWindowModel) -> [AgentWindowMenuEntry] {
         let menu = AgentRemoteActions.menu(r, store: m.store)
@@ -480,6 +482,12 @@ enum AgentWindowControls {
     /// off, saying why (the island hides its X).
     @MainActor
     static func historyMenu(_ r: DchHistoryRecord, store: AgentIslandStore) -> [AgentWindowMenuEntry] {
+        let entries = localHistoryMenu(r, store: store)
+        return AgentWindowModel.isRemote(r) ? AgentRemoteActions.historyMenu(entries, r, store: store) : entries   // #3289
+    }
+
+    @MainActor
+    private static func localHistoryMenu(_ r: DchHistoryRecord, store: AgentIslandStore) -> [AgentWindowMenuEntry] {
         var out: [AgentWindowMenuEntry] = []
         let ok = AgentIsland.passable(r.name)
         if ok, store.resumeGate.isOK {
@@ -921,7 +929,7 @@ extension AgentWindowControls {
 /// for a publish) and read the store when SwiftUI builds the menu, on the right-click; a body pass of the sidebar
 /// builds nothing per row (AgentWindowPaneCostTests). A change shows on the next right-click. A live row: rowMenu
 /// (#1103, #900), Model and Effort (#1469, #627: none for a name dch would read as a flag), Move to group (#2062).
-/// A local History row: its historyMenu (#829). A row of another Mac: remoteRowMenu (#3282). A remote record, or no store: nothing.
+/// A History row, of another Mac too (#3289): its historyMenu (#829). A row of another Mac: remoteRowMenu (#3282). No store: nothing.
 struct AgentRowMenu: View {
     let id: AgentSidebar.RowID
     let model: AgentWindowModel
@@ -952,7 +960,7 @@ struct AgentRowMenu: View {
                             // #2811: a block under its agent has none, its place comes from the agent
                             move: row.block == nil ? AgentWindowControls.moveToGroupMenu(s, store: store) : [])
         }
-        if let r = row.record, row.host == nil {   // #1324: a remote record has none
+        if let r = row.record {   // #3289: another Mac's too
             return Snapshot(entries: AgentWindowControls.historyMenu(r, store: store))
         }
         if let r = row.remote { return Snapshot(entries: AgentWindowControls.remoteRowMenu(r, in: model)) }   // #3282

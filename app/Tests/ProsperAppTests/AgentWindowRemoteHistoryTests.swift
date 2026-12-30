@@ -180,11 +180,6 @@ final class AgentWindowRemoteHistoryTests: XCTestCase {
         XCTAssertEqual(m.row(.history(api.id))?.detail, AgentIsland.resumingText)
         XCTAssertEqual(m.remoteResumeText[api.id], AgentIsland.resumingText)
         XCTAssertEqual(log.pins, 0, "never the island's local Resume")
-        // Pin, Remove and Resume (no message) do nothing on a remote record.
-        for v in [AgentWindowVerb.pin, .remove, .resumeNoMessage] { m.act(v, api) }
-        XCTAssertEqual(log.pins, 0)
-        XCTAssertTrue(m.confirming == nil)
-        XCTAssertEqual(verbs.calls.count, 1)
         // The result: the island's words; the list and History read again at once; nothing selected or attached.
         let listed = lister.calls.count, read = history.calls.count
         let ok = #"{"name":"api","as":"api-2","result":"ok","reason":"","detail":"","session_id":"","running":true}"#
