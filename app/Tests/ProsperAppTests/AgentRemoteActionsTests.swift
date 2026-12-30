@@ -303,6 +303,17 @@ final class AgentRemoteActionsTests: XCTestCase {
         XCTAssertFalse(q.unicodeScalars.contains { $0 == "\u{1B}" || $0 == "\u{202E}" }, q)
     }
 
+    func testAMacsNameThatTurnsTheTextRoundIsCleanInTheQuestion() throws {
+        let host = "stu\u{202E}dio.local", (m, _, _, _) = model("[\(Self.json(host))]")
+        defer { m.close() }
+        for v in [AgentWindowVerb.stop, .kill] {
+            m.ask(v, far: try remote(m, .remote(host: host, name: "api")))
+            let q = try XCTUnwrap(m.confirmQuestion)
+            XCTAssertTrue(q.contains("api on stu"), q)
+            XCTAssertFalse(q.unicodeScalars.contains("\u{202E}"), q)
+        }
+    }
+
     func testTheQuestionGoesWithItsSessionAndNothingRuns() throws {
         let (m, run, lister, log) = model()
         defer { m.close() }
@@ -360,8 +371,13 @@ final class AgentRemoteActionsTests: XCTestCase {
     func testCommandBackspaceAsksForTheFarOneAndTakesNoTerminal() throws {
         let (m, run, _, log) = model()
         defer { m.close() }
+        m.click(Self.here)
         let spawns = log.spawns.count
-        m.select(Self.far, arms: false)
+        m.ask(.kill, far: try remote(m))
+        XCTAssertEqual(m.selection, Self.far)
+        XCTAssertEqual(log.spawns.count, spawns, "asked from another row: not attached")
+        XCTAssertTrue(m.terminal.armed != Self.farKey)
+        m.confirm(false)
         m.askStopOrRemove()
         XCTAssertEqual(m.selection, Self.far)
         XCTAssertEqual(m.confirming?.verb, .stop)

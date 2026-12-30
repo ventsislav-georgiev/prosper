@@ -146,7 +146,7 @@ final class AgentRemoteListTests: XCTestCase {
     }
 
     func testARowWithoutAUsableHostOrNameIsLeftOutAndTheTitleGoesAliasHarnessName() throws {
-        for (key, v) in [("host", nil), ("host", "null"), ("host", "\"\""), ("host", #""-x""#), ("name", nil), ("name", "3"), ("name", #""a\u001b""#)] as [(String, String?)] {
+        for (key, v) in [("host", nil), ("host", "null"), ("host", "\"\""), ("host", #""-x""#), ("name", nil), ("name", "3"), ("name", #""-x""#), ("name", #""a\u001b""#)] as [(String, String?)] {
             XCTAssertEqual(Self.parse("[\(Self.rowJSON([key: v])),\(Self.rowJSON(["name": #""web""#]))]")?.rows.map(\.name), ["web"], "\(key) \(v ?? "no key")")
         }
         let titles: [([String: String?], String)] = [
