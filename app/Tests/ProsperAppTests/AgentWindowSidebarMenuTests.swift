@@ -712,7 +712,8 @@ final class AgentWindowSidebarMenuTests: XCTestCase {
             return nil
         }
         XCTAssertEqual(verbs, [.rename, .restart, .stop, .kill, .pin], "#3283, #3289, #3290")
-        XCTAssertTrue(far.switches.isEmpty && far.move.isEmpty, "no more")
+        XCTAssertEqual(far.switches.first?.map(\.title), [AgentModelSwitch.modelLabel, AgentModelSwitch.effortLabel], "#3345")
+        XCTAssertTrue(far.move.isEmpty, "no more")
         for id in [AgentSidebar.RowID.live(AgentSessionKey(dir: Self.dir, name: "gone"))] {
             let q = parts(id)
             XCTAssertTrue(q.entries.isEmpty && q.switches.isEmpty && q.move.isEmpty && q.dividers == 0, "nothing for \(id)")

@@ -2989,7 +2989,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         refreshes += 1
         farActions.took(remotes.remoteSessions)   // #3283: before anything below reads them
         // #1469: an effort switch's next answer; one that kept another level says so on its row.
-        for (key, text) in interaction.effortLanded(sessions) { refusal = AgentWindowRefusal(id: .live(key), text: text) }
+        for (key, text) in interaction.effortLanded(sessions, far: remoteSessions) { refusal = AgentWindowRefusal(id: Self.liveRow(key), text: text) }
         // #901 B3 step 5 (section 10): the attention source, on this visible refresh only; gate off: stays nil.
         let n = AgentPaneLayout.splitsEnabled ? Self.needing(sessions, remote: remoteSessions) : nil
         if n != needs { needs = n }
@@ -4911,7 +4911,8 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
             dropPendingFocus()   // the field has the keys
         case .restart, .stop, .kill: confirming = AgentWindowConfirm(verb: verb, key: key)
         case .pin: refusal = runFar(.pin, now).map { AgentWindowRefusal(id: id, text: $0) }   // #3289: at once, as here
-        case .resume, .resumeNoMessage, .remove, .switchTo: break
+        case .switchTo(let c): switchFar(c, now)   // #3345
+        case .resume, .resumeNoMessage, .remove: break
         }
     }
 

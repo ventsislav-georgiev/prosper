@@ -388,6 +388,9 @@ enum AgentModelSwitch {
         let items: [Item]
         /// Disabled lines under the items.
         let notes: [String]
+        /// #3345: why the whole menu is off (a session of another Mac); nil: it is on.
+        var off: String? = nil
+        var label: String { AgentIsland.label(title, needs: off) }
     }
 
     static let modelLabel = "Model", effortLabel = "Effort"
@@ -397,16 +400,25 @@ enum AgentModelSwitch {
 
     /// The Model and Effort menus for `s`: every item of the one list; the current value checked when the row knows it
     /// (an alias by the model id's family; default and opusplan never); `requested`: an effort sent, not yet seen.
-    static func menus(_ s: AgentSession, requested: String? = nil) -> [Submenu] {
-        let family = s.model.map { $0.split(separator: "-").map(String.init) } ?? []
+    /// #3345: `mac`: the other Mac it runs on, whose default the switch sets; `off`: Submenu.off.
+    static func menus(_ s: AgentSession, requested: String? = nil, mac: String? = nil, off: String? = nil) -> [Submenu] {
+        let family = Self.family(s.model), line = mac.map { "\(defaultLine) on \($0)" } ?? defaultLine
         let models = AgentModelEffort.aliases.compactMap { a in
-            Command.model(a).map { Item(title: a, checked: family.count > 1 && family[1] == a, command: $0) }
+            Command.model(a).map { Item(title: a, checked: family == a, command: $0) }
         }
         let efforts = AgentModelEffort.levelOrder.compactMap { l in
             Command.effort(l).map { Item(title: l, checked: s.effort == l, command: $0) }
         }
-        return [Submenu(title: modelLabel, items: models, notes: [defaultLine]),
-                Submenu(title: effortLabel, items: efforts, notes: [defaultLine, maxLine] + (requested.map { [requestedText($0)] } ?? []))]
+        return [Submenu(title: modelLabel, items: models, notes: [line], off: off),
+                Submenu(title: effortLabel, items: efforts, notes: [line, maxLine] + (requested.map { [requestedText($0)] } ?? []),
+                        off: off)]
+    }
+
+    /// "opus" of a model id ("claude-opus-4-8") or of its short name ("Opus 4.8", all a list of another Mac keeps).
+    static func family(_ model: String?) -> String? {
+        guard let model else { return nil }
+        let id = model.split(separator: "-")
+        return id.count > 1 ? String(id[1]) : model.split(separator: " ").first?.lowercased()
     }
 
     static let working = "Claude is working. Switch when it's done"
@@ -1390,12 +1402,24 @@ final class AgentWindowInteraction: ObservableObject {
         })
     }
 
+    /// #3345: an effort sent to a session of another Mac and taken there.
+    func requestedThere(_ c: AgentModelSwitch.Command, _ key: AgentSessionKey) {
+        requested[key] = AgentModelSwitch.Pending(level: c.value)
+    }
+
     /// The list's rows now: each pending effort meets its row (AgentModelSwitch.landed); the notices to show, by session.
-    func effortLanded(_ sessions: [AgentSession]) -> [AgentSessionKey: String] {
+    /// #3345: `far`: the other Macs' rows; one with no state said (its Mac is quiet) tells nothing.
+    func effortLanded(_ sessions: [AgentSession], far: [AgentSidebar.Remote] = []) -> [AgentSessionKey: String] {
         guard !requested.isEmpty else { return [:] }
         var out: [AgentSessionKey: String] = [:], next: [AgentSessionKey: AgentModelSwitch.Pending] = [:]
         for (key, p) in requested {
-            let r = AgentModelSwitch.landed(p, sessions.first { $0.key == key })
+            var row = sessions.first { $0.key == key }
+            if AgentWindowModel.isFar(key), let there = far.first(where: { AgentSidebar.key($0) == key }) {
+                guard there.state != nil else { next[key] = p; continue }
+                row = AgentRemoteActions.standIn(there)
+                row?.effort = there.effort
+            }
+            let r = AgentModelSwitch.landed(p, row)
             next[key] = r.pending
             out[key] = r.notice
         }

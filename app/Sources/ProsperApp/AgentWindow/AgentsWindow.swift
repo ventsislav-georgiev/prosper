@@ -3889,6 +3889,8 @@ struct AgentFarHeader {
     let row: AgentSidebar.Row
     let remote: AgentSidebar.Remote
     var list: AnyView?
+    /// #3345: the "⋯" menu's Model and Effort.
+    var switches: [AgentModelSwitch.Submenu] = []
 
     @MainActor func badge(name: Bool) -> some View {
         AgentSidebarRowView.hostBadge(name ? row.hostName ?? AgentSidebar.shortHost(remote.host) : nil, host: remote.host,
@@ -3922,7 +3924,9 @@ struct AgentRemoteHeader: View {
     init(row: AgentSidebar.Row, remote: AgentSidebar.Remote, pane: UUID, switcher: AgentPaneSwitch? = nil,
          compact: Bool = false, panes: [AgentWindowMenuEntry] = [], run: @escaping (AgentPaneVerb) -> Void = { _ in },
          keyPanes: Int? = nil, ask: @escaping (AgentWindowVerb) -> Void = { _ in }, open: @escaping () -> Void = {},
-         rename: AgentRenameEdit? = nil, endRename: @escaping (AgentRenameEdit, String?) -> Bool = { _, _ in false }) {
+         rename: AgentRenameEdit? = nil, endRename: @escaping (AgentRenameEdit, String?) -> Bool = { _, _ in false },
+         switches: [AgentModelSwitch.Submenu] = []) {
+        self.switches = switches
         (self.ask, self.open, self.rename, self.endRename) = (ask, open, rename, endRename)
         self.row = row
         self.remote = remote
@@ -3944,7 +3948,8 @@ struct AgentRemoteHeader: View {
                           run: { AgentWindowControls.runPane($0, pane: pane, in: m) },
                           keyPanes: focused ? m.layout.panes.count : nil,
                           ask: { m.ask($0, far: remote) }, open: { m.openFar(remote) },   // #3283
-                          rename: rename, endRename: { m.endRename($0, $1) })
+                          rename: rename, endRename: { m.endRename($0, $1) },
+                          switches: AgentRemoteActions.switches(remote, store: m.store, mac: row.hostName ?? AgentSidebar.shortHost(remote.host)))
     }
 
     /// The "⋯" as a local header's: the session's items (#3283), then the pane's.
@@ -3969,6 +3974,7 @@ struct AgentRemoteHeader: View {
     let open: () -> Void
     let rename: AgentRenameEdit?
     let endRename: (AgentRenameEdit, String?) -> Bool
+    let switches: [AgentModelSwitch.Submenu]   // #3345
 
     static func todosHelp(noList: Bool) -> String { noList ? todosReason : todosOpens }
 
@@ -3982,12 +3988,12 @@ struct AgentRemoteHeader: View {
 
     var body: some View {
         if compact {
-            AgentCompactHeader.of(far: AgentFarHeader(row: row, remote: remote), panes: panes, pane: run, keyPanes: keyPanes,
+            AgentCompactHeader.of(far: AgentFarHeader(row: row, remote: remote, switches: switches), panes: panes, pane: run, keyPanes: keyPanes,
                                   xrayPane: pane, switcher: switcher, ask: ask, open: open)
         } else {
             AgentSessionHeader(row: row, session: nil, cwd: nil, open: open, ask: ask, ended: remote.ended, rename: rename,
                                endRename: endRename, panes: panes, pane: run, keyPanes: keyPanes, xrayPane: pane, switcher: switcher,
-                               far: AgentFarHeader(row: row, remote: remote, list: remote.ended ? nil : AnyView(todosButton)))
+                               far: AgentFarHeader(row: row, remote: remote, list: remote.ended ? nil : AnyView(todosButton), switches: switches))
                 .contentShape(Rectangle())   // #1914: a layout pane drags from the header's gap too
         }
     }
@@ -5902,7 +5908,7 @@ struct AgentCompactHeader: View {
                            chip: (far.row.state ?? (ended ? .idle : nil)).map { AgentStateChip(state: $0, kind: far.row.agentKind, ended: ended) },
                            ended: ended,
                            menu: AgentSessionMenuButton(store: nil, session: nil, ask: ask, open: open, ended: ended, panes: panes, pane: pane,
-                                                        keyPanes: keyPanes),
+                                                        keyPanes: keyPanes, far: far.switches),
                            xray: AgentXrayButton(pane: xrayPane, target: XrayTarget.of(far.row)), switcher: switcher, far: far)
     }
 
@@ -6505,7 +6511,7 @@ struct AgentSessionHeader: View {
     /// #1103: Open in terminal is its first item, with the header's `open` and `ended`.
     var menuButton: AgentSessionMenuButton {
         AgentSessionMenuButton(store: menuStore, session: session, ask: ask, open: open, ended: ended, panes: panes,
-                               pane: pane, keyPanes: keyPanes)
+                               pane: pane, keyPanes: keyPanes, far: far?.switches ?? [])
     }
 }
 

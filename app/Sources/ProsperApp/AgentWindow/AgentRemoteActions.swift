@@ -9,7 +9,7 @@ import ProsperEngineKernel
 final class AgentRemoteActions {
     typealias Remote = AgentSidebar.Remote
     enum Verb: Hashable, Sendable {
-        case stop, end, rename, pin, unpin, restart, move
+        case stop, end, rename, pin, unpin, restart, move, switchTo
         /// It waits for the agent to pause: the long limit, and an End cuts through it.
         var pauses: Bool { self == .stop || self == .restart }
     }
@@ -33,6 +33,12 @@ final class AgentRemoteActions {
                                             yields: verb.pauses, kill: verb == .end,
                                             env: { AgentIsland.listEnv(dir: DchCommand.defaultSocketDir) }, onLine: line, done: done)
     }
+    /// #3345: a switch asks dch several times (AgentRemoteSwitch) under one hold on the session. Seams.
+    var macs = XrayFarMacs.shared
+    var runner = DchActionRunner.shared
+    var offMain: (@escaping @Sendable () -> Void) -> Void = { DispatchQueue.global(qos: .userInitiated).async(execute: $0) }
+    var switchClock: @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    var switchSleep: @Sendable (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
     /// A word changed; `ended`: with it a call of `key` ended.
     var changed: (_ key: AgentSessionKey, _ ended: Bool) -> Void = { _, _ in }
 
@@ -98,6 +104,25 @@ final class AgentRemoteActions {
         return true
     }
 
+    /// #3345: an action of more than one call takes the session, alone; its number, nil when another one has it.
+    func began(_ verb: Verb, _ key: AgentSessionKey, says: String) -> Int? {
+        guard running[key]?.isEmpty != false, !runner.isBusy(key) else { return nil }
+        turn += 1
+        running[key] = [verb: turn]
+        words[key] = says
+        changed(key, false)
+        return turn
+    }
+
+    /// It ended; false: nobody waits for it any more.
+    func finished(_ verb: Verb, _ key: AgentSessionKey, _ mine: Int) -> Bool {
+        guard running[key]?[verb] == mine else { return false }
+        running[key] = nil
+        words[key] = nil
+        changed(key, true)
+        return true
+    }
+
     /// A phase of the running call ("Pausing…"); dch writes the other Mac's lines as they come.
     private func line(_ line: String, _ key: AgentSessionKey, _ verb: Verb, _ mine: Int) {
         guard running[key]?[verb] == mine, let o = AgentIsland.jsonLine(line), o.name == key.name,
@@ -112,6 +137,7 @@ final class AgentRemoteActions {
         running[key]?[verb] = nil
         if running[key]?.isEmpty == true { running[key] = nil }
         switch verb {
+        case .switchTo: break   // #3345: `finished`
         case .stop: say(OutsideText.shown(AgentIsland.rowText(res, name: name, .stop)), key, verb)
         case .restart: say(OutsideText.shown(Self.restartText(res, name: name, host: String(key.dir.dropFirst()))), key, verb)
         case .move:
@@ -228,7 +254,7 @@ final class AgentRemoteActions {
 
     /// What its row says while a call runs; nil: its state. Ended words are the notice line's.
     nonisolated static func rowWords(_ words: String?) -> String? {
-        words == AgentIsland.killingText ? words : AgentWindowControls.lock(words)
+        words == AgentIsland.killingText || words == switchingText ? words : AgentWindowControls.lock(words)
     }
 
     nonisolated static func goneText(_ key: AgentSessionKey) -> String {
@@ -282,7 +308,7 @@ extension AgentWindowModel {
         if ended {
             if let r = refusal, r.id == Self.liveRow(key),
                [AgentIsland.stopBusyText, AgentIsland.killBusyText, AgentIsland.renameBusyText, AgentRemoteActions.busyText(.pin),
-                AgentRemoteActions.busyText(.unpin), AgentIsland.restartBusyText, AgentIsland.groupSetBusyText].contains(r.text) { refusal = nil }
+                AgentRemoteActions.busyText(.unpin), AgentIsland.restartBusyText, AgentIsland.groupSetBusyText, AgentWindowText.busy].contains(r.text) { refusal = nil }
             remotes.askAgain(history: true)
         }
         objectWillChange.send()   // the notice line, also when no row changes

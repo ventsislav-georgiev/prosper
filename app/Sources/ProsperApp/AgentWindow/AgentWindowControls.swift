@@ -319,7 +319,7 @@ enum AgentWindowControls {
     }
 
     /// #3282: the menu of a row of another Mac: a local row's items that work there, in its order. The rest
-    /// (model, effort, Stats) is left out, not shown off (#3283: AgentRemoteActions.menu). `cwd` as its Mac says it.
+    /// (Stats) is left out, not shown off (#3283: AgentRemoteActions.menu). `cwd` as its Mac says it.
     @MainActor
     static func remoteRowMenu(_ r: AgentSidebar.Remote, in m: AgentWindowModel) -> [AgentWindowMenuEntry] {
         let menu = AgentRemoteActions.menu(r, store: m.store)
@@ -964,7 +964,10 @@ struct AgentRowMenu: View {
             return Snapshot(entries: AgentWindowControls.historyMenu(r, store: store))
         }
         if let r = row.remote {   // #3282, #3290
-            return Snapshot(entries: AgentWindowControls.remoteRowMenu(r, in: model), move: model.farMoveMenu(row))
+            return Snapshot(entries: AgentWindowControls.remoteRowMenu(r, in: model),
+                            switches: AgentRemoteActions.switches(r, store: store, mac: model.macName(r),   // #3345
+                                                                  requested: model.interaction.requested[AgentSidebar.key(r)]?.level),
+                            move: model.farMoveMenu(row))
         }
         return Snapshot()
     }
@@ -992,6 +995,10 @@ struct AgentRowMenu: View {
             } else if let r = row.remote {   // #3282
                 AgentMenuEntries(entries: snap.entries, act: { m.ask($0, far: r) }, open: { m.openFar(r) }, side: { m.openToTheSide(row.id) },
                                  copy: { AgentWindowControls.copyCwd(r.cwd ?? "") })
+                if !snap.switches.isEmpty {   // #3345
+                    Divider()
+                    AgentSwitchMenus(menus: snap.switches, act: { m.ask($0, far: r) })
+                }
                 if !snap.move.isEmpty {   // #3290
                     Divider()
                     AgentSidebarMenuEntries(entries: snap.move) { m.runMove($0, far: r) }
@@ -1010,16 +1017,22 @@ struct AgentSwitchMenus: View {
 
     var body: some View {
         ForEach(menus, id: \.title) { m in
-            SwiftUI.Menu {
-                ForEach(m.items, id: \.title) { i in
-                    Toggle(i.title, isOn: Binding(get: { i.checked }, set: { _ in act(.switchTo(i.command)) }))
-                }
-                Divider()
-                ForEach(m.notes, id: \.self) { Text(verbatim: $0) }
-            } label: {
-                Label(m.title, systemImage: m.title == AgentModelSwitch.modelLabel ? AgentMenuSymbol.model : AgentMenuSymbol.effort)
+            if m.off != nil {   // #3345: as an item that is off
+                Button {} label: { label(m) }.disabled(true)
+            } else {
+                SwiftUI.Menu {
+                    ForEach(m.items, id: \.title) { i in
+                        Toggle(i.title, isOn: Binding(get: { i.checked }, set: { _ in act(.switchTo(i.command)) }))
+                    }
+                    Divider()
+                    ForEach(m.notes, id: \.self) { Text(verbatim: $0) }
+                } label: { label(m) }
             }
         }
+    }
+
+    private func label(_ m: AgentModelSwitch.Submenu) -> some View {
+        Label(m.label, systemImage: m.title == AgentModelSwitch.modelLabel ? AgentMenuSymbol.model : AgentMenuSymbol.effort)
     }
 }
 
@@ -1078,6 +1091,9 @@ struct AgentSessionMenuButton: View {
     /// #1916: AgentMenuEntries.keyPanes (this is the focused pane's header: the layout's pane count).
     var keyPanes: Int? = nil
 
+    /// #3345: the Model and Effort menus of a session of another Mac (`session` nil).
+    var far: [AgentModelSwitch.Submenu] = []
+
     /// StableMenuProbe.bodies key.
     static let menuID = "agent.paneHeader"
 
@@ -1096,8 +1112,8 @@ struct AgentSessionMenuButton: View {
 
     @MainActor
     static func snapshot(_ s: AgentSession?, store: AgentIslandStore?, ended: Bool,
-                         panes: [AgentWindowMenuEntry], keyPanes: Int? = nil) -> Snapshot {
-        var switches: [AgentModelSwitch.Submenu] = []
+                         panes: [AgentWindowMenuEntry], keyPanes: Int? = nil, far: [AgentModelSwitch.Submenu] = []) -> Snapshot {
+        var switches = s == nil ? far : []
         if let s, store != nil, !ended, AgentIsland.passable(s.name) { switches = AgentModelSwitch.menus(s) }
         return Snapshot(entries: entries(s, store: store, ended: ended, panes: panes), switches: switches, keyPanes: keyPanes)
     }
@@ -1117,7 +1133,7 @@ struct AgentSessionMenuButton: View {
             if let store {
                 AgentSessionMenuReader(store: store) { menu(Self.snapshot(session, store: store, ended: ended, panes: panes, keyPanes: keyPanes)) }
             } else {
-                menu(Self.snapshot(session, store: nil, ended: ended, panes: panes, keyPanes: keyPanes))
+                menu(Self.snapshot(session, store: nil, ended: ended, panes: panes, keyPanes: keyPanes, far: far))
             }
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden)

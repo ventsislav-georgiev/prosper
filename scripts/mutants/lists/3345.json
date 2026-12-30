@@ -1,0 +1,30 @@
+{
+ "entry": 3345,
+ "filter": "AgentRemoteSwitchTests",
+ "mutants": [
+  {"name": "the-command-goes-to-this-mac", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSwitch.swift",
+   "old": "[\"--host\", call.host] + args", "new": "args",
+   "expect": "killed", "filter": "AgentRemoteSwitchTests/testTheCallsInTheirOrderOffTheMainThreadAndWhatTheRowSays"},
+  {"name": "no-whole-limit", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSwitch.swift",
+   "old": "        guard left > 0 else { return nil }\n", "new": "",
+   "expect": "killed", "filter": "AgentRemoteSwitchTests/testTheWholeSwitchHasOneLimit"},
+  {"name": "why-it-was-not-typed-is-lost", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSwitch.swift",
+   "old": "switch said == nil ? failed : said.flatMap({ [4, 6].contains($0) ? $0 : nil }) {", "new": "switch Int32?.none {",
+   "expect": "killed", "filter": "AgentRemoteSwitchTests/testWhatIsSeenThereRightBeforeTypesNothing"},
+  {"name": "the-sessions-hold-stays", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSwitch.swift",
+   "old": "                    runner.release(key)\n", "new": "",
+   "expect": "killed", "filter": "AgentRemoteSwitchTests/testAWindowClosedMeanwhileHearsNothingAndTheSessionIsFree"},
+  {"name": "two-at-once", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteActions.swift",
+   "old": "guard running[key]?.isEmpty != false, !runner.isBusy(key) else { return nil }", "new": "guard !runner.isBusy(key) else { return nil }",
+   "expect": "killed", "filter": "AgentRemoteSwitchTests/testOneActionAtATimeOnASession"},
+  {"name": "a-quiet-mac-ends-the-request", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowActions.swift",
+   "old": "                guard there.state != nil else { next[key] = p; continue }\n", "new": "",
+   "expect": "killed", "filter": "AgentRemoteSwitchTests/testAnEffortIsRequestedUntilThatMacsNextAnswer"},
+  {"name": "the-default-of-which-mac", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowActions.swift",
+   "old": "line = mac.map { \"\\(defaultLine) on \\($0)\" } ?? defaultLine", "new": "line = defaultLine",
+   "expect": "killed", "filter": "AgentRemoteSwitchTests/testTheMenusAreTheLocalOnesButForTheMacInTheDefaultLine"},
+  {"name": "not-said-is-in-front", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSwitch.swift",
+   "old": "guard let front = r.claudeForeground else { return say(\"Not switched: that Mac does not say that Claude is in front\") }", "new": "let front = r.claudeForeground ?? true",
+   "expect": "killed", "filter": "AgentRemoteSwitchTests/testTheListsWordRefusesBeforeAnythingIsAsked"}
+ ]
+}
