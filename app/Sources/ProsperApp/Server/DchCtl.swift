@@ -60,6 +60,18 @@ struct DchCtlOps: Sendable {
     var xrayDch: @Sendable () -> [Int]? = {
         NSClassFromString("XCTestCase") == nil ? DchCommand.probedVersion(DchCommand.dchPath) : nil
     }
+    /// #3319: the version of the binary at `path` (`path()`'s answer to a 0x30; nil, for the hello: the one it would be
+    /// now), for DchCtl.served: dch's by the cached probe `xray` uses (bounded at 4 s, so never on the connection's queue),
+    /// a dch shim's `compat_dch`. nil: not known, none is served. Under XCTest nil: no test probes a dch.
+    var dch: @Sendable (_ path: String?) -> [Int]? = { path in
+        guard NSClassFromString("XCTestCase") == nil else { return nil }
+        let shim = SessionBackends.shim
+        return (path ?? SessionBackends.ctlPath(dch: DchCommand.dchPath, shim: shim)).flatMap {
+            DchCtl.version(of: $0, shim: shim, probe: { DchCommand.probedVersion($0) })
+        }
+    }
+    /// #3319: the ops of DchCtl.served's verbs for the hello.
+    func servedOps() -> [String] { DchCtl.servedOps(dch(nil)) }
 }
 
 enum DchCtl {
@@ -83,7 +95,7 @@ enum DchCtl {
     /// types its resume message; a SIGKILL at 2 s cuts that short. dch serve's CTL_LONG_MS.
     static let agentGrace: TimeInterval = 660
     /// dch serve's CTL_LONG verbs (rframe.c:470-485@v1.45.1): the 660 s timeout and grace.
-    static let longVerbs: Set<String> = ["--say", "--stop", "--revive", "--run"]
+    static let longVerbs: Set<String> = ["--say", "--stop", "--revive", "--run", "--restart", "--view-agent"]   // #3319: the last two, rframe.c:606-615@v1.310.0
     /// dch's CTL_ARGV_MAX.
     static let argvMax = 1024
     /// #1680: serve's CTL_RETRY_MS (serve.c:101@v1.99.0) and the stderr of a follow the master had no subscriber slot for.
@@ -188,6 +200,107 @@ enum DchCtl {
         return (argv, nil)
     }
 
+
+    // MARK: - #3319: dch serve 1.310.0's verbs behind an op of their own (rframe.c:606-619, ctl_argv :1028-1233)
+
+    /// What a served verb takes after its session name, beside --json.
+    enum Tail: Equatable {
+        case agents   // --include-agents (--restart)
+        case group    // <group> or --auto
+        case id       // <id>, "main" too: which verb knows it is dch's to say, as with serve
+        case path     // <path>
+        case tail     // --shell <id> or --agent <id>
+    }
+
+    struct Served { let op: String, minDch: [Int], tail: Tail }
+
+    /// Each runs, and its op is in the hello, only while the dch that ctl runs is `minDch` or later.
+    static let served: [String: Served] = [
+        "--restart": Served(op: "ctl-manage", minDch: [1, 307, 0], tail: .agents),
+        "--group-set": Served(op: "ctl-manage", minDch: [1, 307, 0], tail: .group),
+        "--stop-shell": Served(op: "ctl-manage", minDch: [1, 307, 0], tail: .id),
+        "--view-agent": Served(op: "ctl-manage", minDch: [1, 307, 0], tail: .id),
+        "--read-file": Served(op: "ctl-files", minDch: [1, 309, 0], tail: .path),
+        "--tail": Served(op: "ctl-tail", minDch: [1, 310, 0], tail: .tail),
+    ]
+
+    /// serve's CTL_FINISH: told to /exit an agent, it must reach the relaunch, so no SIGKILL ever follows a cut
+    /// (DchCtlJob), and a server stop sends it nothing at all (ctl_cut, ctl_wait: serve.c:1787-1806, :2184-2237@v1.310.0).
+    static let finishing: Set<String> = ["--restart"]
+
+    static let restartOff = "--restart is off on this host (needs dch serve --allow-create)"   // serve.c:1923-1925
+
+    static func servedOps(_ dch: [Int]?) -> [String] {
+        guard let dch else { return [] }
+        return Set(served.values.filter { DchCommand.isAtLeast(dch, $0.minDch) }.map(\.op)).sorted()
+    }
+
+    /// DchCtlOps.dch's body. With a dch shim only its own `compat_dch`, and only for its own path: never dch's version.
+    static func version(of path: String, shim: DchShimBackend?, probe: (String) -> [Int]?) -> [Int]? {
+        guard let shim else { return probe(path) }
+        return shim.path == path ? shim.handshake?.compatDch : nil
+    }
+
+    /// dch's text_ok (rframe.c:547-558): at most `max` code points, none a cp_ctl (nameOK's, but "/" is fine).
+    static func textOK(_ s: String, max: Int) -> Bool {
+        s.unicodeScalars.count <= max && !s.unicodeScalars.contains { c in
+            let v = c.value
+            return v < 0x20 || (0x7f..<0xa0).contains(v) || (0x202a...0x202e).contains(v) || (0x2066...0x2069).contains(v)
+                || [0x200e, 0x200f, 0x061c, 0x2028, 0x2029].contains(v)
+        }
+    }
+
+    /// dch's ctl_path_ok (rframe.c:719-723): 1 to 4096 bytes, no control character, no leading "-".
+    static func pathOK(_ s: String) -> Bool { (1...4096).contains(s.utf8.count) && s.utf8.first != 0x2d && textOK(s, max: 4096) }
+
+    /// ctl_check for a served verb, in serve's order and words: the count, the op (an old serve's words for a verb it
+    /// lacks), the name, each word as it comes, then what is missing or too many, a ":" in the name, the create gate.
+    private static func servedRefusal(_ argv: [String], _ rule: Served, create: Bool, dch: [Int]?) -> String? {
+        let verb = argv[0]
+        guard argv.count >= 2 else { return "a ctl request takes a verb and a session name" }
+        guard argv.count <= argvMax else { return "too many arguments" }
+        guard let dch, DchCommand.isAtLeast(dch, rule.minDch) else { return "\(verb) is not allowed" }
+        let nameWhy = nameRefusal(argv[1])
+        if let nameWhy, nameWhy != localOnly {
+            return ["--config", "-h", "--help", "-f", "--all"].contains(argv[1]) ? "\(argv[1]) is not allowed" : nameWhy
+        }
+        var words = 0, json = false, agents = false, i = 2
+        while i < argv.count {
+            let w = argv[i], dash = w.utf8.first == 0x2d
+            i += 1
+            if w == "--json" { json = true; continue }
+            switch rule.tail {
+            case .agents where w == "--include-agents": agents = true
+            case .group where !dash:
+                guard !w.isEmpty, textOK(w, max: nameCap) else { return "\(verb) wants a group name" }
+                words += 1
+            case .group where w == "--auto": words += 1
+            case .id where !dash:
+                guard idOK(w, max: 63) else { return "\(verb) wants an id as --ls-json lists it" }
+                words += 1
+            case .path where !dash:
+                guard pathOK(w) else { return "\(verb) wants a path of 1 to 4096 bytes, no control characters" }
+                words += 1
+            case .tail where w == "--shell" || w == "--agent":
+                guard i < argv.count, idOK(argv[i], max: 63) else { return "\(w) wants an id as --ls-json lists it" }
+                i += 1
+                words += 1
+            default: return xrayUnlisted(w, verb)
+            }
+        }
+        switch rule.tail {
+        case .agents: if !agents { return "\(verb) needs --include-agents" }
+        case .group: if words != 1 { return "\(verb) takes a session name and one group, or --auto" }
+        case .id: if words != 1 { return "\(verb) takes a session name and one id" }
+        case .path: if words != 1 { return "\(verb) takes a session name and one path" }
+        case .tail: if words != 1 { return "\(verb) takes a session name and one of --shell <id> and --agent <id>" }
+        }
+        if !json { return "\(verb) needs --json" }
+        if argv.count > (rule.tail == .tail ? 5 : 4) { return "\(verb) has a word too many" }   // a flag twice
+        if let nameWhy { return nameWhy }
+        return rule.tail == .agents && !create ? restartOff : nil
+    }
+
     /// dch's flag test (dch.c main): "-" alone is a word, not a flag.
     static func isFlag(_ w: String) -> Bool { w.utf8.first == 0x2d && w.utf8.count > 1 }   // #877: the byte, as dch
 
@@ -219,8 +332,10 @@ enum DchCtl {
     private static func shown(_ w: String) -> String { w.count > 64 ? String(w.prefix(64)) + "…" : w }
     private static func unlisted(_ w: String, _ verb: String) -> String { "ctl does not allow \(shown(w)) with \(verb)" }
 
-    /// nil when `argv` may run, else 0x13's reason. `create`: the create gate.
-    static func refusal(_ argv: [String], create: Bool, xrayDch: [Int]? = nil) -> String? {
+    /// nil when `argv` may run, else 0x13's reason. `create`: the create gate. `dch`: the version of the dch it would run
+    /// on, for `served` (nil: not known, refused).
+    static func refusal(_ argv: [String], create: Bool, xrayDch: [Int]? = nil, dch: [Int]? = nil) -> String? {
+        if let verb = argv.first, let rule = served[verb] { return servedRefusal(argv, rule, create: create, dch: dch) }   // #3319
         guard argv.count >= 2 || argv.first.flatMap({ rules[$0] }) == .bare else { return "ctl needs a verb and its arguments" }
         guard argv.count <= argvMax else { return "too many arguments" }
         let verb = argv[0], rest = Array(argv.dropFirst())
@@ -558,6 +673,9 @@ final class DchCtlJob: @unchecked Sendable {
     private var sent = 0
     /// The SIGKILL grace after a SIGTERM (DchCtlOps.grace of the verb). Set in run(), before the pid.
     private var grace = DchCtl.cancelGrace
+    /// #3319 (under lock): a DchCtl.finishing verb: a cut sends dch one SIGTERM and never a SIGKILL, a server stop nothing.
+    /// Set in run(), in the lock hold that sets the pid.
+    private var finish = false
     /// The timeout's 0x33 goes here, so the timer holds nothing but a weak job (QA #688 F1). Set in run(), before the
     /// spawn: #1556's cut (cutTimeout) may come from another connection as soon as the pid is set.
     private var timeoutReply: (@Sendable (Data) -> Void)?
@@ -575,14 +693,15 @@ final class DchCtlJob: @unchecked Sendable {
     /// (serve's ctl_tick: one why per request).
     /// A 0x34 already SIGTERMed it, so nothing is signalled here then (QA #729 F1): its grace timer stands.
     private func end(_ stop: Stop, running: Bool = false) -> Bool {
-        let pid: pid_t? = lock.withLock {
-            guard !ended, !(running && (self.pid == 0 || cancelled)) else { return nil }
+        let (pid, finish): (pid_t?, Bool) = lock.withLock {
+            guard !ended, !(running && (self.pid == 0 || cancelled)) else { return (nil, false) }
             ended = true
-            return cancelled ? 0 : self.pid
+            return (cancelled ? 0 : self.pid, self.finish)
         }
         guard let pid else { return false }
         guard pid > 0 else { return true }
         switch stop {
+        case .killGroup where finish: term(pid)   // #3319: dch alone, no SIGKILL: its group holds what it starts again
         case .none: break
         case .term: term(pid)
         case .killGroup: CodexHarness.killGroup(pid, grace: DchCtl.cancelGrace)   // #852: serve's cap/timeout cut, CTL_GRACE_MS
@@ -615,6 +734,9 @@ final class DchCtlJob: @unchecked Sendable {
     func serverStop() {
         let cut: pid_t? = lock.withLock {
             (grace, stopping) = (DchCtl.cancelGrace, true)
+            // #3319, serve's ctl_cut and ctl_wait under g_stop: left to finish, unsignalled (a second SIGTERM makes it
+            // give up on an agent it told to /exit). `ended`: nothing is forwarded, and the close's cancel() signals nothing.
+            if finish { ended = true; return 0 }
             return cancelled || ended ? pid : nil
         }
         guard let cut else { return cancel() }
@@ -625,7 +747,8 @@ final class DchCtlJob: @unchecked Sendable {
     private func term(_ pid: pid_t) {
         // #1024: through the seam, on the caller's queue (a close's, 0x34's and stop's: the connection queue); only -pid sends stay off it.
         _ = CodexHarness.sendSignal(pid, SIGTERM)
-        killGroup(pid, after: lock.withLock { grace })
+        guard let grace = lock.withLock({ finish ? nil : grace }) else { return }   // #3319: never a SIGKILL
+        killGroup(pid, after: grace)
     }
 
     /// SIGKILL to dch's group `delay` from now while it is still unreaped. A reaped dch left pid 0, so
@@ -657,7 +780,7 @@ final class DchCtlJob: @unchecked Sendable {
     /// #2172: `stdin` (DchCtl.secret's, an --answer's text) is written whole into a pipe before the spawn, else /dev/null.
     @discardableResult
     func run(path: String, argv: [String], env: [String: String], cwd: String?, follow: Bool, cap: Int, stdin: Data? = nil,
-             holdBusy: Bool = false, afterReap: @Sendable () -> Void = {}, timeout: TimeInterval, grace: TimeInterval, after: @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void = DchCtl.after,
+             holdBusy: Bool = false, afterReap: @Sendable () -> Void = {}, timeout: TimeInterval, grace: TimeInterval, finish: Bool = false, after: @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void = DchCtl.after,
              send: @escaping @Sendable (Data) -> Bool, reply: @escaping @Sendable (Data) -> Void) -> Bool {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: path)
@@ -714,6 +837,7 @@ final class DchCtlJob: @unchecked Sendable {
         lock.lock()   // a cancel either sees the pid or stops the spawn
         if !stopping { self.grace = grace }   // QA #729 INFO-1: a stop that came first keeps its 2 s
         waiting = false; reapedRun = false; cutAfterReap = false
+        self.finish = finish
         guard !ended else { lock.unlock(); return false }
         if cancelled {   // a 0x34 that came before the spawn: nothing runs
             ended = true

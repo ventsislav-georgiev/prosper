@@ -75,8 +75,8 @@
     {
       "name": "ctl-handshake-uses-dch-gate",
       "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
-      "old": "minimum: AgentIsland.reviveNoMessageMinimum).isOK, ctl.xrayOffered())",
-      "new": "minimum: AgentIsland.reviveNoMessageMinimum).isOK, ctl.xray())",
+      "old": "minimum: AgentIsland.reviveNoMessageMinimum).isOK, ctl.xrayOffered(), ctl.servedOps())",
+      "new": "minimum: AgentIsland.reviveNoMessageMinimum).isOK, ctl.xray(), ctl.servedOps())",
       "expect": "killed"
     },
     {

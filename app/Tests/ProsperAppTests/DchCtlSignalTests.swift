@@ -53,6 +53,7 @@ final class DchCtlSignalTests: XCTestCase {
         conn.ctl.path = { script }
         conn.ctl.env = { ["DCH_SOCKET_DIR": sock, "PATH": "/usr/bin:/bin"] }
         conn.ctl.after = { _, _ in }   // no timeout fires on its own
+        conn.ctl.dch = { _ in [1, 310, 0] }   // #3319: --restart runs
         if let agentGrace { conn.ctl.agentGrace = agentGrace }
         conn.clipboard.enabled = { false }
         conn.commands.enabled = { false }
@@ -74,7 +75,7 @@ final class DchCtlSignalTests: XCTestCase {
             D='\(dir.path)'
             echo $$ > "$D/pid"; /bin/sleep 30 & echo $! > "$D/kid"
             trap 'echo term >> "$D/sig"; \(onTerm)' TERM
-            printf 'working\\n'; while :; do /bin/sleep 0.05; done
+            printf 'working\\n'; while [ ! -e "$D/go" ]; do /bin/sleep 0.05; done
 
             """.write(toFile: path, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
@@ -224,5 +225,107 @@ final class DchCtlSignalTests: XCTestCase {
                 XCTAssertEqual(terms(f.dir), 1, "\(first)")
             }
         }
+    }
+
+    // MARK: - #3319: --restart, serve's CTL_FINISH
+
+    private static let restart = ["--restart", "alpha", "--include-agents", "--json"]
+
+    /// Lets the fake exit by itself, as a dch that reached its relaunch; true once it is gone.
+    private func finish(_ dir: URL, _ dch: pid_t) -> Bool {
+        FileManager.default.createFile(atPath: dir.appendingPathComponent("go").path, contents: nil)
+        return wait(20) { Darwin.kill(dch, 0) != 0 }
+    }
+
+    /// SEC-1 1: a 0x34 or a close sends a running --restart one SIGTERM, to dch alone, and no SIGKILL: not at the grace
+    /// (0.5 s here, where --say would be killed), nor at any later edge's. It ends by itself.
+    func testACutRestartIsNeverSIGKILLed() throws {
+        for edges: [Edge] in [[.cancel], [.close], [.cancel, .close]] {
+            let s = try run(Self.restart, edges, agentGrace: 0.5)
+            usleep(1_200_000)   // past the grace it rules out
+            XCTAssertEqual(s.sent.of(s.dch).map { $0.sig }, [SIGTERM], "\(edges)")
+            XCTAssertEqual(s.sent.of(s.dch).map { $0.pid }, [s.dch], "dch, not its group: \(edges)")
+            XCTAssertEqual(Darwin.kill(s.dch, 0), 0, "it runs on: \(edges)")
+            XCTAssertEqual(Darwin.kill(s.kid, 0), 0, "what it started too: \(edges)")
+            XCTAssertTrue(finish(s.dir, s.dch), "it ends by itself: \(edges)")
+        }
+    }
+
+    /// The timeout (660 s) and the cap cut it the same way: their 0x33, one SIGTERM to dch alone, no SIGKILL 2 s later; a
+    /// stop after that signals nothing.
+    func testATimedOutOrCappedRestartIsNeverSIGKILLed() throws {
+        final class Timer: @unchecked Sendable {
+            let lock = NSLock()
+            var armed: [(TimeInterval, @Sendable () -> Void)] = []
+        }
+        for why in ["timeout", "cap"] {
+            let f = try fake(), r = rig(f.path), timer = Timer(), sent = record()
+            r.conn.ctl.after = { d, fire in timer.lock.withLock { timer.armed.append((d, fire)) } }
+            if why == "cap" { r.conn.ctl.cap = 3 }
+            r.queue.sync { r.conn.ingest(DchFrame.encode(DchFrame.ctl, json: ["argv": Self.restart])) }
+            let dch = try XCTUnwrap(pid(f.dir, "pid"))
+            XCTAssertTrue(wait(20) { output(r) })
+            if why == "timeout" {
+                let (delay, fire) = try XCTUnwrap(timer.lock.withLock { timer.armed.first })
+                XCTAssertEqual(delay, 660)
+                fire()
+            }
+            let last = DchCtl.exitFrame(2, why: why)
+            XCTAssertTrue(wait(20) { r.frames.lock.withLock { r.frames.all.last } == last }, why)
+            r.queue.sync { r.conn.serverStop() }
+            usleep(useconds_t((DchCtl.cancelGrace + 0.5) * 1_000_000))
+            XCTAssertEqual(sent.of(dch).map { $0.sig }, [SIGTERM], why)
+            XCTAssertEqual(sent.of(dch).map { $0.pid }, [dch], "dch, not its group: \(why)")
+            XCTAssertEqual(Darwin.kill(dch, 0), 0, "it runs on: \(why)")
+            XCTAssertTrue(finish(f.dir, dch), why)
+        }
+    }
+
+    /// A server stop (Remote Terminal off) leaves it running with no signal at all, one a 0x34 already cut with no second;
+    /// the late timeout then finds nothing to do, and no frame follows the stop.
+    func testAServerStopLeavesARestartRunningUnsignalled() throws {
+        for cancelFirst in [false, true] {
+            let f = try fake(), r = rig(f.path), sent = record()
+            r.queue.sync { r.conn.ingest(DchFrame.encode(DchFrame.ctl, json: ["argv": Self.restart])) }
+            let dch = try XCTUnwrap(pid(f.dir, "pid")), kid = try XCTUnwrap(pid(f.dir, "kid"))
+            XCTAssertTrue(wait(20) { output(r) })
+            let job = try XCTUnwrap(r.queue.sync { r.conn.ctlJob })
+            if cancelFirst { apply(.cancel, r) }
+            let frames = r.frames.lock.withLock { r.frames.all.count }
+            apply(.stop, r)
+            job.cutTimeout()
+            usleep(useconds_t((DchCtl.cancelGrace + 0.5) * 1_000_000))
+            XCTAssertEqual(sent.of(dch).map { $0.sig }, cancelFirst ? [SIGTERM] : [], "cancelFirst \(cancelFirst)")
+            XCTAssertEqual(Darwin.kill(dch, 0), 0, "still there: cancelFirst \(cancelFirst)")
+            XCTAssertEqual(Darwin.kill(kid, 0), 0, "its group too: cancelFirst \(cancelFirst)")
+            XCTAssertTrue(finish(f.dir, dch), "cancelFirst \(cancelFirst)")
+            XCTAssertEqual(r.frames.lock.withLock { r.frames.all.count }, frames, "nothing after the stop")
+        }
+    }
+
+    /// A stop, a close or a 0x34 while the version probe still runs: nothing is started. An early exit: its own code, and a
+    /// stop after it signals nothing.
+    func testARestartCutBeforeItsStartRunsNothingAndAnEarlyExitIsItsOwn() throws {
+        for edge: Edge in [.stop, .close, .cancel] {
+            let f = try fake(), r = rig(f.path)
+            let probing = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+            r.conn.ctl.dch = { _ in probing.signal(); release.wait(); return [1, 310, 0] }
+            r.queue.sync { r.conn.ingest(DchFrame.encode(DchFrame.ctl, json: ["argv": Self.restart])) }
+            XCTAssertEqual(probing.wait(timeout: .now() + 20), .success)
+            apply(edge, r)
+            release.signal()
+            if edge == .cancel {
+                XCTAssertTrue(wait(20) { r.frames.lock.withLock { r.frames.all } == [DchCtl.exitFrame(2, why: "cancel")] })
+            }
+            usleep(300_000)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: f.dir.appendingPathComponent("pid").path), "nothing ran: \(edge)")
+        }
+        let f = try fake(), r = rig(f.path), sent = record()
+        FileManager.default.createFile(atPath: f.dir.appendingPathComponent("go").path, contents: nil)
+        r.queue.sync { r.conn.ingest(DchFrame.encode(DchFrame.ctl, json: ["argv": Self.restart])) }
+        XCTAssertTrue(wait(20) { r.frames.lock.withLock { r.frames.all.last } == DchCtl.exitFrame(0) })
+        let dch = try XCTUnwrap(pid(f.dir, "pid"))
+        apply(.stop, r)
+        XCTAssertTrue(sent.of(dch).isEmpty, "nothing to signal")
     }
 }

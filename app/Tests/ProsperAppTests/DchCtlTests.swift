@@ -207,7 +207,7 @@ final class DchCtlTests: XCTestCase {
             ([], "ctl needs a verb and its arguments"), (["--status"], "ctl needs a verb and its arguments"),
             (["--config", "x"], "ctl does not run --config"), (["serve", "--bind"], "ctl does not run serve"),
             (["-h", "x"], "ctl does not run -h"), (["--help", "x"], "ctl does not run --help"),
-            (["--restart", "alpha"], "ctl does not run --restart"), (["--meta", "alpha", "{}"], "ctl does not run --meta"),
+            (["--restart", "alpha"], "--restart is not allowed"), (["--meta", "alpha", "{}"], "ctl does not run --meta"),
             (["-kl", "x"], "ctl does not run -kl"), (["--wait", "alpha"], "ctl does not run --wait"),
             (["--read", "alpha", "--config"], "ctl does not allow --config with --read"),
             (["--read", "alpha", "x"], "ctl does not allow x with --read"),

@@ -109,6 +109,10 @@ the key `tls` ignores it, as any unknown key.
   `--ls-json`. Still `proto` `"1.1"`: an optional key an older client ignores.
 - **1.1 amendment, 2026-12-29** (Prosper #3274): 0x18 may carry `tls`, and the same frames are served inside TLS on
   [port 8772](#port-8772-the-same-frames-inside-tls). Still `proto` `"1.1"`: an optional key an older client ignores.
+- **1.1 amendment, 2026-12-30** (Prosper #3319, with dch #960, #963, #969): Prosper too serves `dch serve` 1.310.0's ops
+  `ctl-manage`, `ctl-files` and `ctl-tail`, each only while the dch its ctl runs has it (see
+  [the served verbs](#0x30-ctl-gate-ctl)). Still `proto` `"1.1"`: new `ops` names, which an older client ignores.
+  Prosper does not list `ctl-put` and `ctl-stdin` yet.
 - A minor bump only adds: new optional keys, new frames, new `ops` names. A client ignores
   keys and `ops` it does not know.
 - A major bump breaks. A client that reads a newer major than its own refuses the host
@@ -307,6 +311,9 @@ Prosper's ops and their frames:
 | `ctl` | 0x30 (replies 0x31, 0x32, 0x33) | always, since #838 (dch serve: 1.41.0+) |
 | `ctl-cancel` | 0x34 | always, since #838 (dch serve: the release after 1.41.0) |
 | `xray` | 0x30 with `--xray` | dch serve 1.55.0+; Prosper while the dch its ctl runs is 1.91.0 or later (#1357, see [the xray gate](#0x30-ctl-gate-ctl)) |
+| `ctl-manage` | 0x30 with `--restart`, `--group-set`, `--stop-shell`, `--view-agent` | dch serve 1.307.0+; Prosper with dch 1.307.0 or later (#3319) |
+| `ctl-files` | 0x30 with `--read-file` | dch serve 1.309.0+; Prosper with dch 1.309.0 or later (#3319) |
+| `ctl-tail` | 0x30 with `--tail` | dch serve 1.310.0+; Prosper with dch 1.310.0 or later (#3319) |
 
 ## Core subset and Mac-only frames
 
@@ -646,6 +653,12 @@ appear in any order after the name.
 | `--xray` | `<name> --chapter <anchor> --json` | `<anchor>` as `--xray --json` gives it |
 | `--xray` | `<name> --clear --json` | empties the session's xray ring; `<name>` may be its session_id (#1562) |
 | `--xray` | `<name> --search <text> --json`, `<name> --tasks --json`, `<name> --memory --json` | `--follow` may take `--tasks` and `--memory` |
+| `--restart` | `<name> --include-agents --json` | `ctl-manage`; create gate; 660 s; never killed once it runs (below) |
+| `--group-set` | `<name> <group> --json` or `<name> --auto --json` | `ctl-manage` |
+| `--stop-shell` | `<name> <id> --json` | `ctl-manage` |
+| `--view-agent` | `<name> <id\|main> --json` | `ctl-manage`; 660 s |
+| `--read-file` | `<name> <path> --json` | `ctl-files` |
+| `--tail` | `<name> --shell <id> --json` or `<name> --agent <id> --json` | `ctl-tail` |
 
 The rules behind it:
 - `argv` has 2 to 1024 elements (dch's `CTL_ARGV_MAX`), every one a string; `["--ls-json"]` alone is the one argv of 1 element (dch serve from 1.227.0, #778; the Mac allows it for older serve too, #2176).
@@ -675,7 +688,7 @@ The rules behind it:
   from 50 to 300 (ASCII digits). The value after one of these flags is always its value, even
   when it starts with `-`. No `--xray` flag takes a path. dch caps `--xray`'s own output (4 MiB
   for `--ref`, 1 MiB for `--chapter`); the 8 MiB ctl cap below stays the outer bound.
-- **The create gate.** `--spawn` and `--revive` start a process, so they need `create` in `ops`,
+- **The create gate.** `--spawn`, `--revive` and `--restart` start a process, so they need `create` in `ops`,
   the same gate as 0x02 create. Prosper always allows create; `dch serve` only with
   `--allow-create`. `--xray` is read-only and not behind it.
 - **The xray gate.** `--xray` runs only where the server lists `xray` in `ops`. `dch serve` lists it
@@ -685,6 +698,18 @@ The rules behind it:
   `--ref`'s grammar to the dch child (only a blank text or one starting with `-` is refused here).
   Without it (an older dch, or no version answer), a well-formed `--xray` gets `0x13 xray not
   supported by this host` and nothing runs.
+- **The served verbs** (#3319): `--restart`, `--group-set`, `--stop-shell`, `--view-agent`, `--read-file` and `--tail` run
+  only where their op is in `ops`, and Prosper checks them as `dch serve` 1.310.0 does, in its order and its words
+  (ctl_argv, rframe.c:1028-1233@v1.310.0). After the name the words come in any order, each once, and no other flag gets
+  through. An `<id>` is 1 to 63 of `A-Z a-z 0-9 . _ -` with no leading `-`, as `--ls-json` lists it; a `<path>` is 1 to
+  4096 bytes with no control character and no leading `-`; a `<group>` is 1 to 255 code points with no control character
+  and no leading `-` (control: the code points `name_ok` refuses). Prosper lists an op, and runs its verbs, by the
+  `--version` of the dch ctl runs, asked again before each run; with a dch shim, by the shim's `compat_dch`. Unknown:
+  not listed. A verb whose op is not listed gets `<verb> is not allowed`, an older serve's words for a verb it does not know.
+  `--restart` with create off gets `--restart is off on this host (needs dch serve --allow-create)`.
+- **A cut `--restart` runs on** (dch's `CTL_FINISH`): killed between `/exit` and the relaunch it would leave a session
+  without its agent. On a 0x34, a close, the cap or the timeout Prosper sends its dch one SIGTERM and never a SIGKILL
+  (`dch serve`: a SIGKILL 660 s later). When the server stops, or Prosper quits, it gets no signal at all and ends on its own.
 
 Refusals, each a single 0x13 and nothing runs. Since the amendment of 2026-11-10 (`dch serve`
 1.42.0) every one but the first two (busy, and `ctl needs its own connection`) is followed by the
@@ -701,6 +726,8 @@ Prosper's messages:
 | more than 1024 elements | `too many arguments` |
 | a verb not in the table | `ctl does not run <verb>` |
 | `--spawn` or `--revive` with create off | `creating sessions is off on this host` |
+| `--restart` with create off | `--restart is off on this host (needs dch serve --allow-create)` (both servers) |
+| a served verb whose op is not in `ops` | `<verb> is not allowed` |
 | a name starting with `-` | `a session name starting with - can't be passed to dch` (0x04's) |
 | any other name `name_ok` refuses, or `serve` | `invalid session name` |
 | a name with `:` | `a session name with ':' is local only` (both servers) |
@@ -729,7 +756,7 @@ for an agent, and a client shows it as it comes.
 
 **Limits.**
 - Every ctl but `--follow` and `--xray --follow`: at most **8 MiB** of stdout and stderr together, and a timeout:
-  **660 s** for `--say`, `--stop`, `--revive` and `--run` (dch's own 600 s wait for an idle agent,
+  **660 s** for `--say`, `--stop`, `--revive`, `--run`, `--restart` and `--view-agent` (dch's own 600 s wait for an idle agent,
   `DCH_AGENT_TIMEOUT_MS`, plus a margin; typing into an agent with `--run` can take ~60 s: `dch serve`
   1.45.0's `CTL_LONG`, rframe.c:470, Prosper #852), **60 s** for every other verb. On either, the
   server kills its child and sends `0x33 {"exit": 2, "why": "cap"}` or `0x33 {"exit": 2, "why":
@@ -760,7 +787,7 @@ for an agent, and a client shows it as it comes.
   that still holds a pipe holds neither the 0x33 nor the connection's ctl slot.
 - **The client closes** while a ctl runs (any verb, `--follow` and `--xray --follow` included): the server sends its dch
   child SIGTERM and, if that dch has not exited by the end of the verb's grace (660 s for `--say`,
-  `--stop`, `--revive` and `--run`, 2 s for the rest; see [the grace](#the-sigkill-grace)), SIGKILL
+  `--stop`, `--revive`, `--run` and `--view-agent`, 2 s for the rest, none for `--restart`; see [the grace](#the-sigkill-grace)), SIGKILL
   (Prosper: to its whole process group), as for a 0x34, and sends no frame (amendment 2026-11-10,
   `dch serve`'s ctl_end). dch 1.46.0+ answers the SIGTERM as described in
   [the grace](#the-sigkill-grace). (1.1 before the amendment: SIGTERM only.)
@@ -809,7 +836,8 @@ a flag that is not allowlisted before it connects.
 #### The SIGKILL grace
 
 After a 0x34's SIGTERM, or a close's, the server waits for dch to exit before it sends SIGKILL:
-**660 s** for `--say`, `--stop`, `--revive` and `--run`, **2 s** for every other verb. A dch reaped
+**660 s** for `--say`, `--stop`, `--revive`, `--run` and `--view-agent` (it first puts Claude's view back), **2 s** for
+every other verb but `--restart`, which gets no SIGKILL from Prosper (#3319, see above). A dch reaped
 inside the grace gets no SIGKILL. The long grace is there because these verbs clean up after the
 SIGTERM, and a SIGKILL partway through would leave the session half-typed or paused:
 - dch 1.46.0+ stops `--say`, `--run` and `--revive` at a safe point on a first SIGINT, SIGTERM or
@@ -822,11 +850,11 @@ SIGTERM, and a SIGKILL partway through would leave the session half-typed or pau
   Enter, so with a busy Claude it can take tens of seconds.
 
 660 s bounds that clean-up. It is `dch serve`'s `CTL_LONG_MS`, the timeout of `--say`, `--stop`,
-`--revive` and `--run` (see Limits).
+`--revive`, `--run`, `--restart` and `--view-agent` (see Limits).
 
-`dch serve` 1.45.1+ has the same rule: 660 s for these four verbs on a 0x34 or a close, 2 s
+`dch serve` 1.45.1+ has the same rule: 660 s for these verbs on a 0x34 or a close, 2 s
 (`CTL_GRACE_MS`) for every other verb. A cap or timeout gets 2 s on both servers (see Limits).
-While the server stops, every cut gets 2 s whatever the verb, and a SIGKILL already pending after a
+While the server stops, every cut gets 2 s whatever the verb (but `--restart`: no signal, both servers), and a SIGKILL already pending after a
 0x34 comes no later than 2 s from the stop (serve.c:1261-1267, :1502-1503@v1.54.0). Prosper does the
 same for the connections open when Remote Terminal is turned off (#852). A dch is never signalled
 twice on either server: a ctl already cut (by a 0x34, a timeout or a cap) gets no second SIGTERM from

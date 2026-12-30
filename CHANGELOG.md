@@ -114,6 +114,8 @@ tag from the now-released section and put it on the new top draft.
 - History of another Mac now has the same menu as this Mac's: Resume (no message), Pin, Unpin and Remove, plus Pin in
   History on a running session there. A pane whose session on another Mac ended shows its History card with Resume,
   and after Resume the pane goes on with the session. (#3289)
+- When this Mac shares its sessions, every Mac you let in can now also restart them, move them to another group, stop
+  their shells, show a subagent, and read the output of their shells and the files they can reach. (#3319)
 
 ## v2.214.0
 

@@ -12,8 +12,8 @@
   {
    "name": "xray-long-grace",
    "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
-   "old": "static let longVerbs: Set<String> = [\"--say\", \"--stop\", \"--revive\", \"--run\"]",
-   "new": "static let longVerbs: Set<String> = [\"--say\", \"--stop\", \"--revive\", \"--run\", \"--xray\"]",
+   "old": "static let longVerbs: Set<String> = [\"--say\", \"--stop\", \"--revive\", \"--run\", \"--restart\", \"--view-agent\"]",
+   "new": "static let longVerbs: Set<String> = [\"--say\", \"--stop\", \"--revive\", \"--run\", \"--restart\", \"--view-agent\", \"--xray\"]",
    "expect": "killed"
   },
   {

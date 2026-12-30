@@ -132,7 +132,7 @@ enum DchFrame {
     /// #765: "watch" only while Agent Island lists Remote Terminal's dir (DchWatchHub.available).
     static func machineInfo(deviceID: String, hostname: String, wakeId: String?, clipboard: Bool = false,
                             chat: Bool = false, commands: Bool = false, reviveNoMessage: Bool = false,
-                            watch: Bool = false, create: Bool = true, xray: Bool = false, ctl: Bool = true,
+                            watch: Bool = false, create: Bool = true, xray: Bool = false, ctl: Bool = true, served: [String] = [],
                             shim: DchShimBackend? = nil, tls: String? = nil) -> [String: Any] {
         // #838: `create` is DchConnection.createAllowed, a seam (this Mac always allows create);
         // "xray" only while the dch ctl runs has --xray (DchCtlOps.xray).
@@ -143,6 +143,7 @@ enum DchFrame {
         var all = ops.filter { (create || $0 != "create") && (ctl || !$0.hasPrefix("ctl")) && shimOn($0) }
             + ((shim == nil ? reviveNoMessage : shimOn("revive_no_message")) ? ["revive_no_message"] : []) + (clipboard ? ["clipboard", "clipboard_max_side"] : [])
         all += (chat ? ["chat"] : []) + (commands ? ["commands"] : []) + (watch ? ["watch"] : []) + (xray ? ["xray"] : [])
+        all += ctl ? served : []   // #3319: DchCtlOps.servedOps, by the version of the dch ctl runs
         // #776: server, os, name and proto (docs/protocol/remote-frames.md). Added keys only, so an
         // older phone reads the same. `hostname` already carries the computer name, so `name` is it.
         var info: [String: Any] = ["device_id": deviceID, "hostname": hostname, "ops": all,
@@ -696,18 +697,18 @@ final class DchConnection: @unchecked Sendable {
             // per candidate). Past that it goes without the bit; the probe runs on and fills
             // probedVersion's cache, timeouts included, for the next handshake.
             let answered = OSAllocatedUnfairLock(initialState: false)
-            let answer: @Sendable (Bool, Bool) -> Void = { revive, xray in
+            let answer: @Sendable (Bool, Bool, [String]) -> Void = { revive, xray, served in
                 guard answered.withLock({ done in defer { done = true }; return !done }) else { return }
                 let frame = DchFrame.encode(DchFrame.machineInfoResp, json: DchFrame.machineInfo(
                     deviceID: deviceID, hostname: hostname, wakeId: wakeId, clipboard: clip, chat: chat,
-                    commands: commands, reviveNoMessage: revive, watch: watch, create: create, xray: xray, ctl: ctl.offered(),
+                    commands: commands, reviveNoMessage: revive, watch: watch, create: create, xray: xray, ctl: ctl.offered(), served: served,
                     shim: shim, tls: tls))
                 self.queue.async { if !self.closed { self.send(frame) } }
             }
             DispatchQueue.global(qos: .userInitiated).async {
-                answer(DchCommand.gate(ops.binary(), masters: [], minimum: AgentIsland.reviveNoMessageMinimum).isOK, ctl.xrayOffered())
+                answer(DchCommand.gate(ops.binary(), masters: [], minimum: AgentIsland.reviveNoMessageMinimum).isOK, ctl.xrayOffered(), ctl.servedOps())
             }
-            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.25) { answer(false, false) }
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.25) { answer(false, false, []) }
         case DchFrame.models, DchFrame.chat:
             // #618: one request per connection, as clipboardUpload; a chat's deltas come
             // back in order on `queue`, then the one final reply.
@@ -798,14 +799,21 @@ final class DchConnection: @unchecked Sendable {
         let cwdWhy = DchCtl.cwdRefusal(o?["cwd"], verb: argv.first ?? "")
         // (dch path, refusal). With xray off --xray is refused before any shape, as dch serve before 1.55.0
         // did (rframe.c:574-576@v1.54.0; 1.55.0+ runs it, ctl_xray, v1.57.0 rframe.c:682-683). The xray probe
-        // may take seconds, so an --xray is vetted off this queue, every other 0x30 here.
+        // may take seconds, so an --xray is vetted off this queue, and so is a verb of DchCtl.served (#3319: the same
+        // probe, of the very path it then runs); every other 0x30 here.
+        let probes = argv.first.map { $0 == "--xray" || DchCtl.served[$0] != nil } ?? false
         let vet: @Sendable () -> (String?, String?) = {
+            if let verb = argv.first, DchCtl.served[verb] != nil {
+                let path = ctl.path()
+                if let why = DchCtl.refusal(argv, create: create, dch: path.flatMap { ctl.dch($0) }) ?? cwdWhy { return (nil, why) }
+                return (path, nil)   // never nil here: with no path there is no version, and refusal() refuses that
+            }
             if argv.first == "--xray", !ctl.xrayOffered() { return (nil, DchCtl.xrayOff) }
             if let why = DchCtl.refusal(argv, create: create, xrayDch: argv.first == "--xray" ? ctl.xrayDch() : nil) ?? cwdWhy { return (nil, why) }
             if argv.first == "--xray", let shim = ctl.shim() { return (shim.path, nil) }   // #2496: the shim's xray verb
             return ctl.path().map { ($0, nil) } ?? (nil, "dch is not available on this Mac")
         }
-        let vetted = argv.first == "--xray" ? nil : vet()
+        let vetted = probes ? nil : vet()
         if let why = vetted?.1 { return close(after: DchControlOps.error(why)) }
         ctlConnection = true
         inFlight = true
@@ -842,6 +850,7 @@ final class DchConnection: @unchecked Sendable {
             for attempt in 1...2 {
                 let busy = job.run(path: path, argv: runArgv, env: env, cwd: cwd, follow: follow, cap: ctl.cap, stdin: run.stdin,
                                    holdBusy: counted && attempt == 1, afterReap: ctl.afterReap, timeout: timeout, grace: ctl.grace(of: argv[0]),
+                                   finish: DchCtl.finishing.contains(argv[0]),
                                    after: ctl.after, send: { self.sendStreamed($0, stall: ctl.stall, end: end) },
                                    reply: { self.ctlFinal($0) })
                 guard busy else { break }

@@ -339,7 +339,7 @@ final class DchHereTests: XCTestCase {
             "DchCommand.swift": 2,           // -E -n (may create: never), a reader of ps
             "AgentNewSession.swift": 1,      // --host --spawn (never)
             "AgentIslandModel.swift": 1,     // a reader of ps
-            "DchCtl.swift": 4,               // the phone's raw verbs: a ":" is refused
+            "DchCtl.swift": 6,               // the phone's raw verbs: a ":" is refused
         ])
         XCTAssertEqual(asked, [
             "AgentIslandController.swift": 9, "AgentIslandActions.swift": 8, "DchConnection.swift": 5, "DchCommand.swift": 4,
