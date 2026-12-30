@@ -29,6 +29,28 @@ struct AgentWebPane: View {
     static let newHelp = "New page"
     static let usingText = "Claude is using this page"
     static let unsharedText = "Claude cannot see this page"
+    static let noticeSymbol = "exclamationmark.bubble"
+
+    /// #3224: in our words; what the page itself said is never in the line.
+    static func text(of notice: WebNotice) -> String {
+        switch notice {
+        case .message: "This page showed a message. It was closed."
+        case .question: "This page asked a question. The answer was no."
+        case .download: "This page has a file to download. Prosper did not download it."
+        }
+    }
+
+    /// #3224: what Claude did last; the name is the page's, already cleaned and cut, and in quotation marks: it is not our word.
+    static func text(of act: WebAct) -> String {
+        let isNamed = !act.name.isEmpty
+        let did = switch act.verb {
+        case .clicked: "Claude clicked"
+        case .typed: isNamed ? "Claude typed in" : "Claude typed"
+        case .pressed: "Claude pressed a key"
+        case .set: isNamed ? "Claude set" : "Claude set a field"
+        }
+        return isNamed && act.verb != .pressed ? "\(did) \u{201C}\(act.name)\u{201D}" : did
+    }
     static let takenText = "You have this page", takenSymbol = "hand.raised.fill"
     static let takenSpoken = "You have this page. Claude waits until you give it back."
     static let pointsText = "Claude points at something", pointsSymbol = "cursorarrow.rays"
@@ -243,7 +265,7 @@ struct AgentWebLine: View {
     private var least: CGFloat { tab?.isStrict == true ? Self.least - sz(24) : Self.least }
 
     /// Each has less than the one before.
-    private enum Room: Int { case all, noNote, noBlocked, noShare, strictOnly }
+    private enum Room: Int { case both, one, all, noNote, noBlocked, noShare, strictOnly }
 
     var body: some View {
         let field = tab == nil ? draft?.id : tab?.field
@@ -263,6 +285,10 @@ struct AgentWebLine: View {
             }
             if let tab {
                 ViewThatFits(in: .horizontal) {
+                    if tab.notice != nil || tab.isUsed && tab.act != nil {   // #3224: both sentences, else the newer one
+                        rest(tab, .both)
+                        rest(tab, .one)
+                    }
                     rest(tab, .all)
                     rest(tab, .noNote)
                     rest(tab, .noBlocked)
@@ -293,7 +319,20 @@ struct AgentWebLine: View {
                 Text(verbatim: blocked).foregroundStyle(Neon.magenta).lineLimit(1).truncationMode(.middle).frame(maxWidth: sz(180)).help(blocked)
             }
             if room != .strictOnly, ended { Text(AgentWebPane.endedText).lineLimit(1) }
-            if room != .strictOnly, tab.isUsed { Text(AgentWebPane.usingText).foregroundStyle(Neon.blue).lineLimit(1) }
+            if let notice = tab.notice {   // #3224
+                let text = AgentWebPane.text(of: notice)
+                HStack(spacing: sz(4)) {
+                    Image(systemName: AgentWebPane.noticeSymbol).accessibilityHidden(room != .strictOnly).accessibilityLabel(text)
+                    if room != .strictOnly { Text(text).lineLimit(1) }
+                }
+                .foregroundStyle(Neon.textPrimary).help(text)
+                .modifier(AgentPaneProbe(kind: "webNotice"))
+            }
+            if tab.isUsed, room != .strictOnly {
+                let act = room.rawValue < Room.all.rawValue ? tab.act : nil
+                if room == .both || act == nil && tab.notice == nil { Text(AgentWebPane.usingText).foregroundStyle(Neon.blue).lineLimit(1) }
+                if let act { Text(verbatim: AgentWebPane.text(of: act)).foregroundStyle(Neon.blue).lineLimit(1).modifier(AgentPaneProbe(kind: "webAct")) }
+            }
             if tab.isTaken {
                 if room != .strictOnly { Text(AgentWebPane.takenText).foregroundStyle(Neon.blue).lineLimit(1) }
                 back(tab, words: room.rawValue < Room.noShare.rawValue)
@@ -302,7 +341,7 @@ struct AgentWebLine: View {
                 Button(item.title) { pages.choose(item, for: tab.id) }.buttonStyle(.plain).foregroundStyle(Neon.textPrimary).lineLimit(1)
                     .help(item.on ? AgentWebTabItem.stopHelp : AgentWebTabItem.shareHelp)
             }
-            if room == .all, let note = tab.strictNote { Text(note).lineLimit(1) }
+            if room.rawValue <= Room.all.rawValue, let note = tab.strictNote { Text(note).lineLimit(1) }
             if let strict = AgentWebPane.strict(tab, pages) {
                 Toggle("Strict", isOn: strict).toggleStyle(.switch).controlSize(.mini).fixedSize().help(tab.isUnshared ? AgentWebPane.strictHereHelp : AgentWebPane.strictHelp)
             }

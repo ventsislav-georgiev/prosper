@@ -36,6 +36,9 @@ tag from the now-released section and put it on the new top draft.
 - Agent Island shows the sessions of your other Macs beside the local ones, each with a small symbol, and lights up
   when one of them needs input. A click opens the session in the Agents window. Turn it off with Sessions of other
   Macs in Settings > Agent Island. (#3300)
+- The browser pane tells you when a page showed a message, asked a question or wanted to download a file, and Claude
+  can read what it was. The line over the page says what Claude did last ("Claude clicked “Save”"), and a page that
+  does not load says why in plain words. (#3224)
 
 ## v2.215.0
 

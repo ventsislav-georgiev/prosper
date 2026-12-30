@@ -140,7 +140,29 @@ package struct WebTaken: Equatable, Sendable {
         recent = Array((recent + [number]).sorted().suffix(2))
         later.removeAll { $0 < recent[0] }
         if number > last?.number ?? 0 { (last, toldPage) = ((number, shown.nodes.count), number) }
+        keepNames(shown.nodes, number)
         return .success(shown)
+    }
+
+    /// #3224: the labels the agent was told, by snapshot and ref, as long as the refs are good.
+    private var names: [Int: [String: String]] = [:]
+
+    /// None of a field that is never read out, nor one that holds what is in the field.
+    private func keepNames(_ nodes: [WebNode], _ number: Int) {
+        names = names.filter { recent.contains($0.key) || later.contains($0.key) }
+        var new: [String: String] = [:]
+        for node in nodes where node.filled == nil {
+            guard let label = node.label, !label.isEmpty else { continue }
+            if let value = node.value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty, label.contains(value) { continue }
+            new[node.ref] = label
+        }
+        names[number] = new
+    }
+
+    /// What the page called the element when the agent was told of it; nil: nothing to say.
+    func name(of ref: String?) -> String? {
+        guard let ref, target(ref) != nil else { return nil }
+        return names.filter { $0.value[ref] != nil }.max { $0.key < $1.key }?.value[ref]   // the newest it was told by
     }
 
     /// #2839: the agent was told something of this page.
@@ -156,7 +178,10 @@ package struct WebTaken: Equatable, Sendable {
     func tells(_ changes: WebChanges) {
         guard let number = changes.snapshot else { return }
         (last, toldPage) = ((number, nil), number)
-        if changes.added?.isEmpty == false || changes.changed?.isEmpty == false { later = (later + [number]).suffix(20) }
+        if changes.added?.isEmpty == false || changes.changed?.isEmpty == false {
+            later = (later + [number]).suffix(20)
+            keepNames((changes.added ?? []) + (changes.changed ?? []), number)
+        }
     }
 
     /// The agent was told that another page came: there is nothing to compare with before its next snapshot.
@@ -365,7 +390,7 @@ package struct WebTaken: Equatable, Sendable {
 
     /// #2950: the refs of the snapshots and changes so far are over, as when another page came; those of `offered` stay.
     func forget() {
-        (recent, later, last, toldPage) = ([], [], nil, nil)
+        (recent, later, last, toldPage, names) = ([], [], nil, nil, [:])
         life += 1
     }
 

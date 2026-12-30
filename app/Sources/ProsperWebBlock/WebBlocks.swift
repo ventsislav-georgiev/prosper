@@ -97,6 +97,8 @@ public struct WebBlockState: Equatable, Sendable {
     var taking: @MainActor (String) -> BlockTaking? = { _ in nil }
     /// #2968: from the same: where the lines of the block's page go; nil: nowhere, and the page is not listened to.
     var console: @MainActor (String) -> WebConsole? = { _ in nil }
+    /// #3224: to the same: what the block's page asked for and did not get; nil: a page of another site is there.
+    var noted: @MainActor (String, WebNotice?) -> Void = { _, _ in }
     /// A test's own proxy in the place of ours.
     private let given: WebBlockProxy?
     private let parts: WebProxyParts
@@ -213,6 +215,7 @@ public struct WebBlockState: Equatable, Sendable {
             block = WebBlock(kind: kind, rules: list, proxy: proxy, port: port, strict: strict)
             block.taking = { [weak self] in self?.taking(id) }
             block.console = { [weak self] in self?.console(id) }
+            block.noted = { [weak self] in self?.noted(id, $0) }
             // A page of the person that is not shared does not even hold a line.
             if console(id) != nil, !isHidden(id) { block.view.configuration.userContentController.addUserScript(WebConsoleScript.starts(true)) }
             blocks[id] = block
@@ -229,7 +232,7 @@ public struct WebBlockState: Equatable, Sendable {
     /// #2845: why, for the log. WebBlock's reasons hold no address but for the host a page was blocked from.
     private static func failure(_ state: WebOpenState) -> String {
         guard case .failed(let why) = state else { return "failed" }
-        return "failed: \(why.hasPrefix("blocked ") ? "blocked" : why)"
+        return "failed: \(why.hasPrefix("blocked ") ? "blocked" : WebFailure.forLog(why))"
     }
 
     /// #2821: the blocks and the opens that run.

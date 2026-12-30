@@ -104,6 +104,8 @@ import XCTest
     func pointing(of id: String) -> WebPointing? { nil }
     func pointingPlace(of id: String) async -> CGRect? { nil }
     func endPointing(_ id: String, _ number: Int?) {}
+    func notice(of id: String) -> WebNotice? { nil }
+    func acting(of id: String) -> WebAct? { nil }
 }
 
 /// #2879: the bar under a page. The app rows run on a stub engine in the real panes and field, the send on a recorded dch, one

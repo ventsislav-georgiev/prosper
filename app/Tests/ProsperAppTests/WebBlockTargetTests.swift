@@ -5,8 +5,8 @@ import XCTest
 final class WebBlockTargetTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
-    private static let files = ["PasskeyAnswer.swift", "PasskeyAsk.swift", "WebAddress.swift", "WebAgentEvent.swift", "WebBlock.swift", "WebBlocks.swift", "WebChoosing.swift", "WebCommands.swift", "WebConsole.swift", "WebConsoleScript.swift", "WebFilePanel.swift", "WebFocus.swift", "WebInput.swift", "WebInputGuards.swift",
-                                "WebPageCommands.swift", "WebPageScript.swift", "WebPerson.swift", "WebPick.swift", "WebPickerNet.swift", "WebPointing.swift", "WebProxy.swift", "WebProxyAddress.swift", "WebProxyRequest.swift",
+    private static let files = ["PasskeyAnswer.swift", "PasskeyAsk.swift", "WebAddress.swift", "WebAgentEvent.swift", "WebBlock.swift", "WebBlocks.swift", "WebChoosing.swift", "WebCommands.swift", "WebConsole.swift", "WebConsoleScript.swift", "WebFailure.swift", "WebFilePanel.swift", "WebFocus.swift", "WebInput.swift", "WebInputGuards.swift",
+                                "WebNotice.swift", "WebPageCommands.swift", "WebPageScript.swift", "WebPerson.swift", "WebPick.swift", "WebPickerNet.swift", "WebPointing.swift", "WebProxy.swift", "WebProxyAddress.swift", "WebProxyRequest.swift",
                                 "WebReader.swift", "WebReaderScript.swift", "WebRules.swift", "WebScreenshot.swift", "WebSteps.swift", "WebStrictCheck.swift", "WebWaiting.swift"]
     private static let allowedImports: Set<String> = ["Foundation", "CryptoKit", "Darwin", "os", "AppKit", "WebKit", "Network", "ProsperEngineKernel", "ProsperControl", "ProsperBlockCore"]
     private static let publicNames: [String: [String]] = [
@@ -24,6 +24,9 @@ final class WebBlockTargetTests: XCTestCase {
         ],
         "WebPointing.swift": [   // #2840
             "struct WebPointing", "let note", "let number", "func pointing", "func pointingPlace", "func endPointing",
+        ],
+        "WebNotice.swift": [   // #3224
+            "enum WebNotice", "struct WebAct", "enum Verb", "let verb", "let name", "func notice", "func acting",
         ],
         "WebPick.swift": [   // #2878
             "struct WebPick", "enum Kind", "let id", "let block", "let kind", "let address", "let title", "let role", "let label", "let text", "let isLeftOut", "let isCut", "let link",

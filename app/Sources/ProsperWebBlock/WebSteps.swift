@@ -12,6 +12,22 @@ enum WebAction: Sendable {
     var time: Duration {
         if case .type(let typing) = self, typing.asKeys { .milliseconds(10 * (typing.text?.count ?? 0)) } else { .zero }
     }
+
+    /// #3224: for the pane's line. A key alone goes to what has the focus, whatever ref came with it.
+    var verb: WebAct.Verb {
+        switch self {
+        case .click: .clicked
+        case .type(let typing): typing.text == nil ? .pressed : .typed
+        case .choose: .set
+        }
+    }
+    var ref: String? {
+        switch self {
+        case .click(let ref): ref
+        case .type(let typing): typing.text == nil ? nil : typing.ref
+        case .choose(let choice): choice.ref
+        }
+    }
 }
 
 /// Why an action that is no error is not done.

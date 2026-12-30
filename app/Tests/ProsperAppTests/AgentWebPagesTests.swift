@@ -92,6 +92,10 @@ import XCTest
     /// #2954 (AgentWebPointViewTests): what is pointed at and where it is, the questions for the place, which wait in `held` while
     /// `holds`, and the numbers that were ended.
     var points: [String: WebPointing] = [:], places: [String: CGRect] = [:], asked = 0, holds = false, ended: [Int?] = []
+    /// #3224.
+    var notices: [String: WebNotice] = [:], acts: [String: WebAct] = [:]
+    func notice(of id: String) -> WebNotice? { notices[id] }
+    func acting(of id: String) -> WebAct? { acts[id] }
     var held: [CheckedContinuation<CGRect?, Never>] = []
     func pointing(of id: String) -> WebPointing? { states[id] == nil ? nil : points[id] }
     func pointingPlace(of id: String) async -> CGRect? {
@@ -801,6 +805,78 @@ import XCTest
             XCTAssertEqual(worded, widths.filter { $0 >= worded.first ?? 0 }, "no gap")
             XCTAssertTrue(worded.contains(540) && !worded.contains(300), "\(worded)")
         }
+    }
+
+    /// #3224: at every width the line keeps its height and the address its place; a wide one has all three sentences.
+    func testTheLineWithANoticeAndAnActAtEveryWidth() {
+        let off = AXTreeSupport.axOn()
+        defer { off() }
+        let act = WebAct(.clicked, on: "Save"), did = "Claude clicked \u{201C}Save\u{201D}"
+        XCTAssertEqual(AgentWebPane.text(of: act), did)
+        for (notice, strict) in [(WebNotice.message, false), (.question, false), (.download, true)] {
+            let words = AgentWebPane.text(of: notice)
+            for width in [300, 340, 380, 460, 540, 640, 760, 900, 1500] as [CGFloat] {
+                for on in [false, true] {
+                    let what = "\(width) \(notice) taken \(on)"
+                    var frames: [String: CGRect] = [:], tab = taken(false, on, strict: strict)
+                    (tab.notice, tab.act) = (notice, act)
+                    AgentPaneArea.probe = { frames[$0] = $2 }
+                    defer { AgentPaneArea.probe = nil }
+                    let (win, host) = AXTreeSupport.hosted(VStack(spacing: 0) {
+                        AgentWebLine(pages: pages, tab: tab, draft: nil, ended: false)
+                        Color.clear.modifier(AgentPaneProbe(kind: "page"))
+                    }.environment(\.agentPaneID, UUID()), CGSize(width: width, height: 200))
+                    defer { win.contentView = nil }
+                    let tree = AXTreeSupport.poll(host) { $0.contains { $0.named(AgentWebAsk.help) } }
+                    XCTAssertEqual(frames["webLine"]?.height, 24, what)
+                    XCTAssertEqual(frames["webLine"]?.width, width, what)
+                    XCTAssertGreaterThanOrEqual(frames["webAddress"]?.width ?? 0, strict ? 136 : 160, what)
+                    if width >= 380 { XCTAssertTrue(tree.contains { $0.named(words) }, what) }
+                    if on { XCTAssertFalse(tree.contains { $0.named(did) || $0.named(AgentWebPane.usingText) }, what) }
+                    if width == 1500 { XCTAssertEqual([tree.contains { $0.named(did) }, tree.contains { $0.named(AgentWebPane.usingText) }], [!on, !on], what) }
+                }
+            }
+        }
+    }
+
+    func testTheWordsOfAnAct() {
+        let rows: [(WebAct.Verb, String, String)] = [(.clicked, "Claude clicked", "Claude clicked \u{201C}Save\u{201D}"), (.typed, "Claude typed", "Claude typed in \u{201C}Save\u{201D}"),
+                                                     (.pressed, "Claude pressed a key", "Claude pressed a key"), (.set, "Claude set a field", "Claude set \u{201C}Save\u{201D}")]
+        for (verb, plain, named) in rows {
+            XCTAssertEqual(AgentWebPane.text(of: WebAct(verb, on: nil)), plain)
+            XCTAssertEqual(AgentWebPane.text(of: WebAct(verb, on: "Save")), named)
+        }
+    }
+
+    func testANoticeIsSpokenOnceAndAnActGoesWithItsCommand() async throws {
+        let said = recorded()
+        window([base.paneTarget("api")])
+        let id = try await open(), engine = try XCTUnwrap(stub), act = WebAct(.clicked, on: "Save")
+        func tab() -> AgentWebPages.Tab? { tabs()?.tabs.first { $0.id == id } }
+        engine.notices[id] = .message
+        for _ in 0..<20 { pages.refresh() }
+        XCTAssertEqual(tab()?.notice, .message)
+        XCTAssertEqual(said(), ["This page showed a message. It was closed."])
+        engine.notices[id] = .download
+        pages.refresh()
+        XCTAssertEqual(said().last, "This page has a file to download. Prosper did not download it.")
+        engine.notices[id] = nil
+        pages.refresh()
+        XCTAssertTrue(tab()?.notice == nil)
+        XCTAssertEqual(said().count, 2)
+
+        engine.acts[id] = act
+        pages.refresh()
+        XCTAssertTrue(tab()?.act == nil, "no command runs")
+        var during: [WebAct?] = []
+        engine.during = { [unowned self] in
+            self.pages.refresh()
+            during.append(tab()?.act)
+        }
+        try await send("web.click", ["block": .string(id)])
+        XCTAssertEqual(during, [act])
+        pages.refresh()
+        XCTAssertTrue(tab()?.act == nil)
     }
 
     /// PROSPER_RENDER_DIR: a sheet per look: the line free and taken, wide and narrow, the pane with a taken page behind another one,

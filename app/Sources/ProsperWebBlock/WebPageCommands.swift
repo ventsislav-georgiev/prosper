@@ -50,11 +50,19 @@ extension WebBlockCommands {
     /// What web.click, web.type, web.choose and each step of web.steps do (#2953). nil: all of it was sent.
     func act(_ action: WebAction, _ page: WebPage) async throws -> WebStop? {
         try checkFree(page)
-        switch action {
-        case .click(let ref): return try await click(ref, page).map(WebStop.person)
-        case .type(let typing): return try await type(typing, page).map(WebStop.person)
-        case .choose(let choice): return try await choose(choice, page)
+        let input = page.input, documents = input.documents
+        page.run.isOnPassword = false
+        // The name as it was told, from before: the page can give the element another one for what was typed.
+        let name = page.reader.name(of: action.ref)
+        let stop: WebStop? = switch action {
+        case .click(let ref): try await click(ref, page).map(WebStop.person)
+        case .type(let typing): try await type(typing, page).map(WebStop.person)
+        case .choose(let choice): try await choose(choice, page)
         }
+        if stop == nil {   // #3224
+            page.run.acted = WebActed(act: WebAct(action.verb, on: page.run.isOnPassword ? nil : name), input: input, documents: documents, given: page.given)
+        }
+        return stop
     }
 
     private func click(_ ref: String, _ page: WebPage) async throws -> ControlJSON? {
@@ -123,7 +131,9 @@ extension WebBlockCommands {
         try check(page)
         func conflict(_ why: String) -> ControlError { ControlError("\(why); nothing was sent, take a new snapshot", code: "conflict") }
         switch place {
-        case .found(_, let point, let kind): return (point, kind)
+        case .found(_, let point, let kind):
+            page.run.isOnPassword = kind == .password
+            return (point, kind)
         case .replaced: throw conflict("the page replaced this element")
         case .covered(let role, let label):
             let name = label.isEmpty ? "" : ", which the page calls \"\(label.prefix(80))\""

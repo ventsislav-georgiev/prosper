@@ -102,6 +102,12 @@ package final class WebProxyPort: Sendable {
 
     func ends() { state.withLock { $0.isOver = true } }
     func refuses() { state.withLock { $0.refused += 1 } }
+
+    /// #3224: the hosts that could not be reached since `forgets`, the newest of at most 100: a page can ask for any number.
+    private let troubles = OSAllocatedUnfairLock(initialState: [(host: String, why: WebTrouble)]())
+    func trouble(with host: String?) -> WebTrouble? { troubles.withLock { $0.last { $0.host == host }?.why } }
+    func forgets() { troubles.withLock { $0 = [] } }
+    func fails(_ host: String, _ why: WebTrouble) { troubles.withLock { $0 = ($0.filter { $0.host != host } + [(host, why)]).suffix(100) } }
 }
 
 /// #2832: how many files this process may have open. An app gets 256, and a tunnel takes two: near 120 tunnels nothing in the
@@ -321,6 +327,8 @@ final class WebProxyPeer: @unchecked Sendable {
     private var head = Data(), left: ArraySlice<WebProxyAddress> = [], port: UInt16 = 0
     private var closed = false, dialled = false, finished = 0
     private var request: WebProxyRequest?
+    /// Of the request, also after it was looked up.
+    private var host = ""
     /// `asked`: it got its 407. `watching`: a read of the page's end is out since `waitForPlace()`. `open`: it is a tunnel.
     private var asked = false, watching = false
     private(set) var open = false
@@ -379,7 +387,7 @@ final class WebProxyPeer: @unchecked Sendable {
         self.head = Data(self.head[end.upperBound...])   // what came right behind it belongs to the tunnel
         switch request {
         case .success(let r):
-            self.request = r
+            (self.request, self.host) = (r, r.host)
             core.admit(self)
         case .failure(.credential) where !asked: askForPassword()
         case .failure(let no): self.refuse(no == .credential ? 403 : no.rawValue)
@@ -416,11 +424,11 @@ final class WebProxyPeer: @unchecked Sendable {
         guard let r = request else { return close() }
         request = nil
         port = r.port
-        let mine = wait(core.limits.lookup) { $0.refuse(504) }
+        let mine = wait(core.limits.lookup) { $0.refuse(504, .late) }
         core.parts.resolve(r.host) { [weak self, queue = core.queue] found in
             queue.async { [weak self] in
                 guard let self, self.step == mine else { return }
-                if found.isEmpty { return self.refuse(502) }
+                if found.isEmpty { return self.refuse(502, .noSite) }
                 self.left = found[...]
                 self.dialNext()
             }
@@ -447,7 +455,7 @@ final class WebProxyPeer: @unchecked Sendable {
             }
             return s.start(queue: core.queue)
         }
-        if dialled { refuse(502) } else { refuse(403) }
+        if dialled { refuse(502, .unreached) } else { refuse(403) }
     }
 
     /// `preferNoProxies` is only a preference: a connection that went through a system proxy is dropped before any page byte.
@@ -544,7 +552,9 @@ final class WebProxyPeer: @unchecked Sendable {
     }
 
     /// Answers and closes. It reads on for a moment first: closing with unread bytes would reset the answer away.
-    func refuse(_ status: Int) {
+    /// `why` is known before the page can hear of it.
+    func refuse(_ status: Int, _ why: WebTrouble = .other) {
+        if !host.isEmpty { door?.fails(host, why) }
         server?.cancel(); server = nil
         request = nil
         _ = wait(core.limits.linger) { $0.close() }

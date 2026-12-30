@@ -18,7 +18,7 @@ Press the globe in the header of a running session, choose **Open Browser Pane**
 - **Give up:** press Escape. The address goes back to what it was; a new page without an address is dropped.
 - **Back, forward, reload:** the buttons before the address. While a page loads, reload is stop.
 - **The whole address** is shown only while you are in the field. Otherwise you see it without the path.
-- **When something goes wrong,** a line under the address says why. If a page did not load, the page before it is closed, with its history and its sign-ins.
+- **When something goes wrong,** a line under the address says why: there is no such site, it took too long, it refused the connection, its certificate is not valid. macOS checks the certificate, and Prosper offers no way around that. If a page did not load, the page before it is closed, with its history and its sign-ins.
 - **A page that crashed or did not load** says so and has Reload and Close Page, also when Claude opened it. Reload opens the address again; the page stays Claude's, and no command of Claude starts again.
 - **A page that answers a form** is not loaded again by back, forward or reload, because that would send the form again.
 
@@ -33,7 +33,7 @@ Claude does not see a page you open: it is not in `web.list`, and no command rea
 - **Share with Claude**, in the line over the page or in the menu of its tab (right-click), lets Claude read this page and act on it like one it opened, also after you go to another address in it. You keep the address field and the buttons.
 - **Stop Sharing**, in the same places, hides it again, also when you have the page. A command that runs on it ends.
 - Only that page is shared. A new page is not, and nothing is remembered.
-- While a page is shared, Claude can also read what the page writes to its console, from that moment on. If a page itself writes a password there, Claude reads it like any other line, so share a page with real sign-ins only when you want that.
+- While a page is shared, Claude can also read what the page writes to its console, the text of its messages and questions, and the address of a file it wanted to download, from that moment on. If a page itself writes a password there, Claude reads it like any other line, so share a page with real sign-ins only when you want that.
 
 ### Ask about something on a page
 
@@ -62,7 +62,8 @@ Claude can point at a part of a page, for example the button you should press. Y
 ## What you see
 
 - Each session has one browser pane. Each page in it is a tab. A new page does not come to the front by itself unless it is the first one.
-- The line over the page shows its address without the path, a lock when the page on screen is strict, "Claude is using this page" while a command runs, and the last host the page was blocked from.
+- The line over the page shows its address without the path, a lock when the page on screen is strict, "Claude is using this page" while a command runs, what Claude did last to it ("Claude clicked “Save”"), and the last host the page was blocked from. What Claude typed or chose is never there, nor the name of a password field. When you take the page, another page comes or the command ends, it goes away; nothing keeps it. A narrow pane shows less of this.
+- When a page shows a message, asks a question or has a file to download, the line says so for a few seconds, without the words of the page.
 - When you click or type on a page Claude can use, or paste or drop something into it, the page is yours. So is one you change without a key: with dictation, the emoji panel, a spelling correction, the Edit menu or the answer of a Service. A Service that only reads your selection does not take it. Claude then stops, cannot read it, and does not go on by itself. A raised hand in its tab says so. **Give Back to Claude**, in the line over the page or in the menu of its tab, lets it go on. Scrolling, selecting text with the mouse, and the shortcuts for copy, find and zoom do not take the page.
 - The first click in a pane that is not in use only moves the keyboard to its page, as in a terminal pane. The next click is the page's.
 - A page never takes the keyboard by itself, and neither does Claude. While a page has it, the page gets every key except the window's own shortcuts.
@@ -81,7 +82,7 @@ Claude can point at a part of a page, for example the button you should press. Y
 - **A new window opens in the same page.** When a click or a key makes the page open a window, by a link, a form or a script, its page is loaded in place of the one you see, and Back returns. One click opens one window. A window that the page opens by itself, that sends a form (POST), that has no address or that leads from a public page to this Mac or the other way is not opened.
 - **A sign-in window that talks back to the page it came from does not work.** Many "Sign in with …" buttons open such a window. Here the page gets no window it could talk to, and is gone once the sign-in page is loaded.
 - **An upload field opens the Mac's file window, for your own click or key only.** It says which site gets the file, and a click of Claude or a script of the page opens none.
-- **No downloads, no camera, no microphone.** The page's messages and questions are answered with "no" without being shown.
+- **No downloads, no camera, no microphone.** The page's messages and questions are answered with "no" at once and not shown. The line over the page tells you that there was one, and Claude can read its text, but not on your own page that you did not share, nor what came while you had the page.
 - **A site that asks for a password in a system dialog** (HTTP sign-in) or for a client certificate gets neither.
 
 ## Strict
@@ -118,6 +119,7 @@ ProsperApp ctl web.list
 ProsperApp ctl web.close --json '{"block":"w-k3f9zq"}'
 ```
 
+- When a page does not load, `state` is `failed` and `reason` says why in words, with the number of the error behind them; the address is never in it. `blocked a download` means that the address is a file: nothing was downloaded.
 - `web.open` answers with `block`, the id of the new page. Every other command but `web.list` needs it. Give `block` to `web.open` to go on in a page you have. `"strict": true` opens it as strict.
 - `web.reload` loads the page of a block again and answers once it has loaded, as `web.open` does, with `loading` too. The way back and the sign-ins stay.
   - When the page did not load last time, crashed or hangs, its address is opened again, as strict as the block is. After a crash or a failed load the block starts empty: no way back, no sign-ins.
@@ -169,7 +171,7 @@ ProsperApp ctl web.close --json '{"block":"w-k3f9zq"}'
   - `{"met": false, "taken": true}`: the person took the page. Wait with `"given": true`, then take a new snapshot.
   - Meanwhile the other commands on the block are `busy`. `web.open`, `web.reload` and `web.close` end the wait, which then answers `gone`, as when the page crashes or is closed.
 - `web.console` reads what the page wrote to its console, and its errors that nobody caught: `{"entries": [{"n", "level", "text", "at", "count"}], "next", "dropped", "truncated", "address"}`.
-  - `level` is `error`, `warn`, `info`, `log` or `debug`, or `uncaught` for an error or a rejected promise that nobody caught. `at` is seconds since the page began. The same line several times in a row is one entry with a `count`.
+  - `level` is `error`, `warn`, `info`, `log` or `debug`, or `uncaught` for an error or a rejected promise that nobody caught. `alert`, `confirm` and `prompt` are the text of a question of the page, which Prosper answered at once with "no" (closed, `false`, `null`). `download` is the address, without the query, of a file that was not downloaded; of a file of another site only the site is told, unless the page itself went there. `at` is seconds since the page began. The same line several times in a row is one entry with a `count`.
   - Give `next` of one answer as `since` of the next call to read only what is new. The numbers go on when another page comes. `"errors": true` gives only `error` and `uncaught`; `next` then passes the other lines too.
   - It keeps the newest 500 lines of the present page, 2 KB of text each (`…` at the end when a text was cut). `dropped` says how many older ones no longer fit. One answer has at most 64 KB: with `"truncated": true` the oldest of it were left out. Another page, or the same one loaded again, starts empty; a page that only changes its address keeps its lines.
   - An object is told in short: two levels, 20 members each, `[getter]` for a value the page would have to compute, and only the tag and `id` of an element. `console.trace`, `table`, `dir` and `group` are lines of the level `log`, and an `assert` that fails is an `error`. `count`, `time` and the rest are left out, and so is what a worker writes. An object that is a JavaScript `Proxy` runs the page's own code while it is read, so in a page built with Vue or MobX a `console.log` of its state inside an effect can make that effect run more often.

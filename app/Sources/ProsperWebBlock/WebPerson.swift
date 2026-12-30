@@ -427,7 +427,7 @@ extension WebBlockCommands {
         switch state {
         case .refused(let reason) where again: return .refused(reason)
         case .loaded: return .loaded(owner.id)
-        case .failed(let reason), .refused(let reason): return .failed(owner.id, reason: reason)
+        case .failed(let reason), .refused(let reason): return .failed(owner.id, reason: WebFailure.forPerson(reason))
         case .unavailable: return .failed(owner.id, reason: "the page's protections could not be built, so nothing was loaded")
         }
     }

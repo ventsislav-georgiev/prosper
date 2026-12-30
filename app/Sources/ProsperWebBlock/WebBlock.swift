@@ -327,6 +327,10 @@ import WebKit
     var taking: @MainActor () -> BlockTaking? = { nil }
     /// #2968: where the lines of its page go. From WebBlocks.
     var console: @MainActor () -> WebConsole? = { nil }
+    /// #3224: what its page asked for and did not get; nil: a page of another site is there. From WebBlocks.
+    var noted: @MainActor (WebNotice?) -> Void = { _ in }
+    /// #3224: the newest load of the main frame was a file.
+    private var wasDownload = false
     /// Nothing of the load `load` asked for is on screen yet.
     private var awaitsCommit = false
     /// #2950: an open runs that will take the page on screen away.
@@ -386,6 +390,7 @@ import WebKit
             (newest, blockedHost) = (nil, nil)
             (step, isStepping, stepWouldResend) = (nil, false, false)
             (isStopping, awaitsCommit) = (false, true)
+            port?.forgets()   // #3224
             begin()
         }
     }
@@ -603,7 +608,16 @@ import WebKit
 
     // MARK: from the guard
 
+    /// #3224: a page or an answer wanted a file. `how`: the answer to a move of the main frame ends that move.
+    func downloads(_ url: URL?, _ how: WebConsole.Download) {
+        if how == .answer { wasDownload = true }
+        noted(.download)
+        console()?.downloads(url, how)
+    }
+
     func started(_ navigation: WKNavigation?) {
+        wasDownload = false
+        console()?.moveStarts()
         refusedBefore = port?.refused ?? 0
         let isPart = isAsking && partMayStart
         partMayStart = false
@@ -623,6 +637,7 @@ import WebKit
     func didCommit() {
         files.end()
         console()?.committed()
+        if address != WebAddress.origin(view.url) { noted(nil) }
         committed = isAsking ? nil : view.url
         isUnnamed = isAsking
         if !isAsking { awaitsCommit = false }
@@ -639,9 +654,10 @@ import WebKit
         if newest == nil, navigation === asked { newest = navigation }
         // Cancelled: the page itself moved on and the next load answers.
         guard let newest, navigation === newest, !(e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled) else { return }
-        // Only the domain and number: an error's text can hold the whole address.
+        // Our words, the domain and the number: an error's text can hold the whole address.
         let refused = e.domain == "WebKitErrorDomain" && e.code == 102   // the guard cancelled it
-        settle(.failed(refused ? "blocked \(blockedHost ?? "a download")" : "the page could not be loaded (\(e.domain) \(e.code))"))
+        let host = (e.userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? view.url).flatMap(WebAddress.host(of:))
+        settle(.failed(refused ? "blocked \(wasDownload ? "a download" : blockedHost ?? "a download")" : WebFailure.words(e, port?.trouble(with: host))))
     }
 
     /// The app loads what the page asked for; the page's cancelled navigation answers nothing. Until that load starts
@@ -728,7 +744,12 @@ import WebKit
             if inMainFrame, !allowed { WebEndedViews.endPage(webView) }
             return
         }
-        if action.shouldPerformDownload { return decisionHandler(.cancel) }
+        if action.shouldPerformDownload {
+            decisionHandler(.cancel)
+            block?.downloads(url, .link)
+            return
+        }
+        if action.targetFrame?.isMainFrame != false, !isWithinPage(url, in: webView) { block?.console()?.moves() }   // #3224
         // #2858: only a reload of the person and a step in the history are this, never what a page sends itself (measured).
         if action.navigationType == .formResubmitted {
             decisionHandler(.cancel)
@@ -795,6 +816,12 @@ import WebKit
         action.navigationType == .other && action.request.timeoutInterval == Self.appsTimeout
     }
 
+    /// A move to a fragment of the page on screen, which mostly has no start.
+    private func isWithinPage(_ url: URL?, in webView: WKWebView) -> Bool {
+        guard let url, url.fragment != nil, let now = webView.url else { return false }
+        return url.absoluteString.prefix { $0 != "#" } == now.absoluteString.prefix { $0 != "#" }
+    }
+
     /// The page moves to another host.
     private func isPagesOwnMove(_ action: WKNavigationAction, in webView: WKWebView) -> Bool {
         guard let target = action.targetFrame else { return false }
@@ -812,6 +839,7 @@ import WebKit
         let isAllowed = response.canShowMIMEType && !attached
         if isAllowed, response.isForMainFrame { block?.console()?.replyComes() }
         decisionHandler(isAllowed ? .allow : .cancel)
+        if !isAllowed { block?.downloads(response.response.url, response.isForMainFrame ? .answer : .frameAnswer) }   // #3224
     }
 
     package func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { block?.started(navigation) }
@@ -843,14 +871,29 @@ import WebKit
         return nil
     }
 
+    /// #3224: each has its answer before anything else happens, and no panel. The person is told that the page asked, an agent also what.
     package func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
-                         completionHandler: @escaping @MainActor () -> Void) { completionHandler() }
+                         completionHandler: @escaping @MainActor () -> Void) {
+        completionHandler()
+        asked(.alert, message, by: frame, .message)
+    }
 
     package func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
-                         completionHandler: @escaping @MainActor (Bool) -> Void) { completionHandler(false) }
+                         completionHandler: @escaping @MainActor (Bool) -> Void) {
+        completionHandler(false)
+        asked(.confirm, message, by: frame, .question)
+    }
 
     package func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
-                         initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (String?) -> Void) { completionHandler(nil) }
+                         initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (String?) -> Void) {
+        completionHandler(nil)
+        asked(.prompt, prompt, by: frame, .question)
+    }
+
+    private func asked(_ level: WebConsoleLine.Level, _ text: String, by frame: WKFrameInfo, _ notice: WebNotice) {
+        block?.noted(notice)
+        block?.console()?.asked(level, text, from: frame)
+    }
 
     package func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo,
                          completionHandler: @escaping @MainActor ([URL]?) -> Void) {

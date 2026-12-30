@@ -6,7 +6,12 @@ import WebKit
 
 /// #2968: one line of a page's console, or the same line several times right after itself. `text` is as the page sent it.
 struct WebConsoleLine: Equatable {
-    enum Level: String { case error, warn, info, log, debug, uncaught }
+    enum Level: String {
+        case error, warn, info, log, debug, uncaught
+        /// #3224: from WebKit, never from the page's script: what the page asked and what it wanted to download.
+        case alert, confirm, prompt, download
+        var isWritten: Bool { [.error, .warn, .info, .log, .debug, .uncaught].contains(self) }
+    }
     let n: Int, level: Level, text: String
     /// Seconds since the page began.
     let at: Double
@@ -62,7 +67,69 @@ struct WebConsoleLine: Equatable {
     func turns(keeps: Bool = false) {
         turn += 1
         aside = []
-        view()?.evaluateJavaScript("globalThis.consoleLines?.set(\(isFree() ? turn : 0), \(keeps))", in: nil, in: WebPageNews.world) { _ in }
+        let mine = turn
+        if keeps { heard = mine }
+        view()?.evaluateJavaScript("globalThis.consoleLines?.set(\(isFree() ? turn : 0), \(keeps)), 0", in: nil, in: WebPageNews.world) { [weak self] in
+            if case .success = $0, let self, turn == mine { heard = mine }
+        }
+    }
+
+    // MARK: what the page asked of WebKit (#3224)
+
+    /// The turn the page has heard of. An alert, a confirm and a prompt hold the page's thread until we answer (WebKit sends them as
+    /// synchronous messages), so `turns` cannot run in the page between a question and its answer: a question that comes after
+    /// `heard` was asked after it. That holds only while `asked` runs in the same call as the answer: no Task, no await in between.
+    private var heard = -1
+    /// The turn right after this document began; nothing of the above happened since as long as it is the present one.
+    private var documentTurn = -1
+    /// A move of the main frame that began in no agent's time has not started yet; and the turn in which the newest one started, if
+    /// it began in an agent's time. A redirect asks again without a start, so the start is what counts.
+    private var isTheirMove = false, moveTurn = -1
+    private var start = ContinuousClock.now
+    private var isAgentsTime: Bool { !isBetween && isFree() && heard == turn }
+
+    /// The text of an alert, a confirm or a prompt.
+    func asked(_ level: WebConsoleLine.Level, _ text: String, from frame: WKFrameInfo) {
+        if isAgentsTime, isOurs(frame) { tells(level, text) }
+    }
+
+    /// The main frame wants to go somewhere, or the page wants a window.
+    func moves() { if !isAgentsTime { isTheirMove = true } }
+    func moveStarts() { (moveTurn, isTheirMove) = (isAgentsTime && !isTheirMove ? turn : -1, false) }
+
+    enum Download {
+        /// A link says that it is one.
+        case link
+        /// The answer to a move of the main frame, or of another one. Of the latter WebKit tells no start, so it counts only while
+        /// nobody else had the page since the document began.
+        case answer, frameAnswer
+    }
+
+    /// The address as the script gives that of a part that did not load: no query, no fragment; empty for one the page made itself.
+    /// WebKit does not say which frame an answer was for, and a frame of another site could write to the agent by its path: only a
+    /// file of the page's own site, or of a move of the page itself, has one.
+    func downloads(_ url: URL?, _ how: Download) {
+        let began = switch how {
+        case .link: turn
+        case .answer: moveTurn
+        case .frameAnswer: documentTurn
+        }
+        guard isAgentsTime, began == turn else { return }
+        let isWeb = ["http", "https"].contains(url?.scheme?.lowercased())
+        let hasPath = how == .answer || isPagesSite(url)
+        tells(.download, isWeb ? WebAddress.origin(url) + (hasPath ? url?.path(percentEncoded: true) ?? "" : "") : "")
+    }
+
+    private func isPagesSite(_ url: URL?) -> Bool {
+        guard let url, let scheme = url.scheme?.lowercased(), let host = url.host(percentEncoded: false)?.lowercased() else { return false }
+        return [scheme, host, "\(url.port ?? 0)"] == site
+    }
+
+    /// Cut here: the page can send any length.
+    private func tells(_ level: WebConsoleLine.Level, _ text: String) {
+        let all = text as NSString
+        let at = (ContinuousClock.now - start) / .seconds(1)
+        comes([Came(lost: 0, level: level, text: all.length > Self.textMost ? all.substring(to: Self.textMost + 1) : text, at: at, count: 1)])
     }
 
     /// The person shares the page or stops: nothing from before is kept, and new pages know how to start.
@@ -86,7 +153,9 @@ struct WebConsoleLine: Equatable {
         clear()
         commandsEnd()
         (site, isBetween, runsScripts) = (Self.site(origin), false, false)
+        (start, isTheirMove) = (.now, false)
         turns(keeps: vouched == turn)
+        documentTurn = turn
     }
 
     func scriptsRun() { runsScripts = true }
@@ -104,17 +173,22 @@ struct WebConsoleLine: Equatable {
     // MARK: a bundle
 
     /// Only from the frames a snapshot reads, those of the page's own site, as WebKit says it.
-    func takes(_ body: Any, from frame: WKFrameInfo) {
-        takes(body, isOurs: frame.isMainFrame || !frame.securityOrigin.host.isEmpty && Self.site(frame.securityOrigin) == site)
+    func takes(_ body: Any, from frame: WKFrameInfo) { takes(body, isOurs: isOurs(frame)) }
+
+    private func isOurs(_ frame: WKFrameInfo) -> Bool {
+        frame.isMainFrame || !frame.securityOrigin.host.isEmpty && Self.site(frame.securityOrigin) == site
     }
 
     func takes(_ body: Any, isOurs: Bool) {
         came += 1
         guard isOurs, !isBetween, isFree(), let parts = body as? [Any], parts.count == 3, parts[0] as? Int == turn,
               let after = parts[1] as? Double, after.isFinite, let text = parts[2] as? String, let bundle = Self.parsed(text) else { return }
-        let all = bundle.lines.enumerated().map { i, new in
+        comes(bundle.lines.enumerated().map { i, new in
             Came(lost: i == 0 ? bundle.dropped : 0, level: new.level, text: new.text, at: max(0, new.at + after / 1000), count: new.count)
-        }
+        })
+    }
+
+    private func comes(_ all: [Came]) {
         if commands + unheard == 0 { return goIn(all) }
         aside += all
         let over = aside.count - Self.most
@@ -240,7 +314,7 @@ struct WebConsoleLine: Equatable {
         var lines: [(level: WebConsoleLine.Level, count: Int, at: Double, text: String)] = []
         while place < all.length {
             guard lines.count < most, let parts = head()?.split(separator: " ", omittingEmptySubsequences: false), parts.count == 4,
-                  let level = WebConsoleLine.Level(rawValue: String(parts[0])), let count = Int(parts[1]), count > 0,
+                  let level = WebConsoleLine.Level(rawValue: String(parts[0])), level.isWritten, let count = Int(parts[1]), count > 0,
                   let at = Double(parts[2]), (0...1e9).contains(at),
                   let length = Int(parts[3]), (0...textMost + 1).contains(length), length <= all.length - place else { return nil }
             lines.append((level, min(count, countMost), at, all.substring(with: NSRange(location: place, length: length))))

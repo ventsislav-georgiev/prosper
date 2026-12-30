@@ -42,6 +42,9 @@ import ProsperWebBlock
     func pointingPlace(of id: String) async -> CGRect?
     func endPointing(_ id: String, _ number: Int?)
     // #2796: a page that is closed to save memory, and its way back (WebPerson.swift).
+    /// #3224: what the page asked for a moment ago and did not get, and what the agent did last while its command runs.
+    func notice(of id: String) -> WebNotice?
+    func acting(of id: String) -> WebAct?
     func isSpare(_ id: String) -> Bool
     func openAgain(_ id: String, beside session: String, address: String, strict: Bool) async -> WebPersonAnswer
 }
@@ -89,6 +92,8 @@ import ProsperWebBlock
     func pointing(of id: String) -> WebPointing? { commands.pointing(of: id) }
     func pointingPlace(of id: String) async -> CGRect? { await commands.pointingPlace(of: id) }
     func endPointing(_ id: String, _ number: Int?) { commands.endPointing(id, number) }
+    func notice(of id: String) -> WebNotice? { commands.notice(of: id) }
+    func acting(of id: String) -> WebAct? { commands.acting(of: id) }
     func isSpare(_ id: String) -> Bool { commands.isSpare(id) }
     func openAgain(_ id: String, beside session: String, address: String, strict: Bool) async -> WebPersonAnswer {
         await commands.openAgain(id, beside: session, address: address, strict: strict)
@@ -140,6 +145,9 @@ import ProsperWebBlock
         /// #2954: what an agent points at on it, and the number of the last one VoiceOver said.
         var pointing: WebPointing?
         var saidPoint: Int?
+        /// #3224.
+        var notice: WebNotice?
+        var act: WebAct?
         /// As Draft.asks.
         var asks = 0
         /// #2796: the engine has no block of it until the person opens it again.
@@ -782,7 +790,7 @@ import ProsperWebBlock
 
     /// The engine tells of no change, so the pane asks while it is on screen (AgentWebPageView), and every command at its end.
     func refresh() {
-        var now = pages, resent = false, took = false
+        var now = pages, resent = false, took = false, news: WebNotice?
         for key in now.keys {
             for i in now[key]?.tabs.indices ?? 0..<0 {
                 guard let id = now[key]?.tabs[i].id else { continue }
@@ -795,6 +803,11 @@ import ProsperWebBlock
                 now[key]?.tabs[i].isTaken = theirs
                 now[key]?.tabs[i].pointing = engine?.pointing(of: id)
                 now[key]?.tabs[i].view = engine?.view(for: id).map(ObjectIdentifier.init)
+                let notice = engine?.notice(of: id)
+                if let notice, notice != now[key]?.tabs[i].notice { news = notice }
+                now[key]?.tabs[i].notice = notice
+                let act = now[key]?.tabs[i].isUsed == true ? engine?.acting(of: id) : nil
+                now[key]?.tabs[i].act = act
                 guard let was = now[key]?.tabs[i] else { continue }
                 if was.field == nil {
                     // #3223: what the last reload of Claude's page said is old once a page is there or Claude opens one.
@@ -812,6 +825,7 @@ import ProsperWebBlock
         refreshAsks()
         if resent { RecorderView.announce(Self.resends) }
         if took { RecorderView.announce(AgentWebPane.takenSpoken) }
+        if let news { RecorderView.announce(AgentWebPane.text(of: news)) }
     }
 
     /// #2954: the ring around it is on screen: said once, also when the person comes back to its tab.
