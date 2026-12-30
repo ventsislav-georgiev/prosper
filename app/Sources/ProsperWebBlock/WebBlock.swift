@@ -298,6 +298,9 @@ import WebKit
     /// #2836: the page that was on screen when the process or the proxy ended.
     private(set) var last: URL?
 
+    /// #3252: only in a block made for a sign-in.
+    let passkeys: WebPasskeys?
+
     private var pending: (@MainActor (WebOpenState) -> Void)?
     private var timeout: Task<Void, Never>?
     /// The load `load` asked for, and the newest one that started since: a page may move on before its first load ends.
@@ -338,10 +341,12 @@ import WebKit
     /// #2966: a load, reload or step of the person or of an agent is on its way: no window of the page takes its place.
     var isMoving: Bool { isLeaving || isStopping || reloading != nil || isStepping }
 
-    package init(kind: WebBlockKind, rules: WKContentRuleList, proxy: WebBlockProxy, port: WebProxyPort? = nil, strict: Bool = false) {
+    package init(kind: WebBlockKind, rules: WKContentRuleList, proxy: WebBlockProxy, port: WebProxyPort? = nil, strict: Bool = false,
+                 signIn: WebSignIn? = nil) {
         (self.kind, self.port, isStrict) = (kind, port, strict)
         let guardian = WebBlockGuard(kind: kind)
         view = WebBlockView(guardian: guardian, configuration: Self.configuration(rules: rules, proxy: proxy, strict: strict))
+        passkeys = signIn.map { [view] in WebPasskeys($0, in: view) }
         guardian.block = self
     }
 
@@ -500,6 +505,7 @@ import WebKit
     /// its request may still go out. `followed`: another load comes at once, which clears that state, and nothing may be
     /// left to stop it.
     func stop(followed: Bool = false) {
+        passkeys?.end(.stopped)
         answer(false)
         settle(Self.stopped)
         let own = reloading
@@ -590,6 +596,7 @@ import WebKit
     /// another program soon.
     private func end(_ state: WebOpenState) {
         files.end()
+        passkeys?.end(.left)
         view.guardian.block = nil
         console()?.ended()
         view.input.dropNet()
@@ -636,6 +643,7 @@ import WebKit
 
     func didCommit() {
         files.end()
+        passkeys?.end(.left)
         console()?.committed()
         if address != WebAddress.origin(view.url) { noted(nil) }
         committed = isAsking ? nil : view.url
@@ -689,6 +697,7 @@ import WebKit
     /// The end `renews` asked for is no crash. Any page before it is gone, and so is its file question.
     func processEnded() {
         files.end()
+        passkeys?.end(.left)
         last = shown ?? last
         console()?.ended()
         (step, isStepping) = (nil, false)

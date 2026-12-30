@@ -1,0 +1,30 @@
+{
+  "entry": 3252,
+  "filter": "WebPasskeysTests",
+  "mutants": [
+    {"name": "m1_a_view_gives_its_whole_buffer", "file": "app/Sources/ProsperWebBlock/WebPasskeyScript.swift",
+     "old": "return new U8(new U8(call(g[0], v, []), call(g[1], v, []), call(g[2], v, [])));", "new": "return new U8(call(g[0], v, []));",
+     "expect": "killed", "filter": "WebPasskeysTests/testAPageGetsTheAnswerToItsQuestion", "note": "the whole buffer, not the part the view shows"},
+    {"name": "m2_an_absent_rpId_is_sent", "file": "app/Sources/ProsperWebBlock/WebPasskeyScript.swift",
+     "old": "if (rp !== undefined) m.rpId = Str(rp);", "new": "m.rpId = rp ?? null;",
+     "expect": "killed", "filter": "WebPasskeysTests/testAQuestionWithOnlyAChallenge"},
+    {"name": "m3_conditional_becomes_a_question", "file": "app/Sources/ProsperWebBlock/WebPasskeyScript.swift",
+     "old": "          if (mediation === 'conditional') return await new P(", "new": "          if (mediation === 'never') return await new P(",
+     "expect": "killed", "filter": "WebPasskeysTests/testEveryOtherCallHasItsOwnEndAndIsNoQuestion"},
+    {"name": "m4_two_at_a_time", "file": "app/Sources/ProsperWebBlock/WebPasskeys.swift",
+     "old": "guard isThere(ask), open == nil, signIn.asked", "new": "guard isThere(ask), signIn.asked",
+     "expect": "killed", "filter": "WebPasskeysTests/testOneQuestionAtATimeAndFiveInASignIn"},
+    {"name": "m5_a_sixth_question", "file": "app/Sources/ProsperWebBlock/WebPasskeys.swift",
+     "old": "signIn.asked < WebSignIn.most else", "new": "signIn.asked <= WebSignIn.most else",
+     "expect": "killed", "filter": "WebPasskeysTests/testOneQuestionAtATimeAndFiveInASignIn"},
+    {"name": "m6_any_stop_ends_the_open_one", "file": "app/Sources/ProsperWebBlock/WebPasskeys.swift",
+     "old": "if open?.name == name { end(.stopped) }", "new": "if open != nil { end(.stopped) }",
+     "expect": "killed", "filter": "WebPasskeysTests/testAnAnswerIsTakenOnceAndOnlyForItsOwnQuestion"},
+    {"name": "m7_another_document_leaves_it_open", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        passkeys?.end(.left)\n        console()?.committed()\n", "new": "        console()?.committed()\n",
+     "expect": "killed", "filter": "WebPasskeysTests/testEveryEndIsToldOnce"},
+    {"name": "m8_the_page_on_screen_is_not_compared", "file": "app/Sources/ProsperWebBlock/WebPasskeys.swift",
+     "old": "guard isThere(ask), open == nil", "new": "guard open == nil",
+     "expect": "killed", "filter": "WebPasskeysTests/testTheOriginIsWebKitsAndThePageOnScreen"}
+  ]
+}
