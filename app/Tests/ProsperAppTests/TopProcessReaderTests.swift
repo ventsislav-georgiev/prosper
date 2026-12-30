@@ -94,6 +94,27 @@ final class TopProcessReaderTests: XCTestCase {
         XCTAssertEqual(next.last?.cpu, 0)
     }
 
+    /// What a member that ended had used stays in the group's numbers. It is not the root program's: no row for that one then.
+    /// A group of root programs alone keeps its row.
+    func testWhatEndedInASharedGroupIsNobodys() {
+        let mac = Mac(), reader = TopProcessReader(source: mac.source)
+        func used(_ cpu: Double, ended: UInt64) -> CoalitionUsage {
+            CoalitionUsage(cpuTicks: Self.ticks(cpu), energy: UInt64(cpu * 1e9), idleWakeups: 0, ended: ended)
+        }
+        mac.set { group, usage, names, started in
+            group = [10: 1, 20: 1, 30: 2]; names = [10: "shell", 20: "root", 30: "alone"]; started = [10: 5]
+            usage = [1: used(10, ended: 7), 2: used(10, ended: 7)]
+        }
+        _ = reader.rows(reading(mac, began: 50, own: [10: (5, 1, 0)], silent: [20, 30]), limit: 5)
+        mac.pass(1)
+        mac.set { _, usage, _, _ in usage = [1: used(14, ended: 9), 2: used(12, ended: 9)] }
+        XCTAssertEqual(reader.rows(reading(mac, began: 60, own: [10: (5, 1.5, 0)], silent: [20, 30]), limit: 5).map(\.name), ["alone", "shell"])
+        mac.pass(1)
+        mac.set { _, usage, _, _ in usage = [1: used(15, ended: 9), 2: used(12, ended: 9)] }
+        let next = reader.rows(reading(mac, began: 70, own: [10: (5, 1.75, 0)], silent: [20, 30]), limit: 5)
+        XCTAssertEqual(next.first { $0.name == "root" }?.cpu ?? 0, 0.75, accuracy: 0.001, "nobody ended")
+    }
+
     /// The kernel's use is not launchd's.
     func testTheGroupOfTheKernelIsNotListed() {
         let mac = Mac(), reader = TopProcessReader(source: mac.source)

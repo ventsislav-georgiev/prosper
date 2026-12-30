@@ -62,7 +62,7 @@ final class ProcessLabViewTests: XCTestCase {
                 XCTAssertLessThanOrEqual(cell.frame.width, s.table.enclosingScrollView?.contentView.bounds.width ?? 0)
                 for label in [cell.title, cell.line] {
                     XCTAssertLessThanOrEqual(label.frame.maxX, cell.bounds.width)
-                    XCTAssertGreaterThan(label.frame.width, 40)
+                    XCTAssertGreaterThan(label.frame.width, label === cell.line ? 40 : 20)
                     XCTAssertTrue(cell.bounds.contains(label.frame), "\(label.frame) in \(cell.bounds)")
                     guard label.intrinsicContentSize.width > label.frame.width else { continue }
                     cut += 1

@@ -115,16 +115,16 @@ tag from the now-released section and put it on the new top draft.
 - The Statistics page shows a program's page-ins, its instructions per cycle and its share of CPU time on the fast
   cores. (#3361)
 - The graphs of the Process Inspector can have classic bright colours: View menu, "Classic Graph Colours". (#3361)
-- Stats: the GPU popup lists the programs that use the GPU most, the battery popup shows the power each program uses
-  in watts where the Mac tells it, and pointing at a program in the CPU popup says how much of its work ran on the
-  fast cores. (#3240)
+- Stats: the GPU popup lists the programs that use the GPU most, the battery popup shows the processor power of
+  each program in watts where the Mac tells it, and pointing at a program in the CPU popup says how much of its work
+  ran on the fast cores. (#3240)
 - Stats: point at a peak in the CPU, GPU, memory, disk or power chart to see which program caused it and when.
-  Programs are noted only while a popup is open. (#3240)
+  Programs are noted only while a popup is open; for memory and disk only your own programs can be named. (#3240)
 - Sessions of another Mac: Restart now says that it starts an agent again only when it is older than the version
   installed there, the island says when a question could not be read and offers Try again, a rename without an answer
   says that it may have worked, and a Command-click opens a file while the program there takes the mouse. (#3360)
 - When swapping the names of two session groups fails half way, Prosper finishes the swap the next time it writes the
-  groups, and the sessions of the two groups are never mixed. (#3360)
+  groups. (#3360)
 - A first message that did not reach a session on another Mac is no longer shown again over a later session of the
   same name. (#3360)
 - Web pages in the browser pane no longer offer a passkey, which could not work there; a site can go straight to its

@@ -54,7 +54,7 @@
    "name": "a-covered-window-reads-on",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowListWindow.swift",
    "old": "self.model?.isSeen = !isCovered($0)",
-   "new": "self.model?.isSeen = true",
+   "new": "self.model?.isSeen = isCovered($0) || true",
    "filter": "ProcessWindowListWindowTests/testACoveredWindowReadsNothing",
    "expect": "killed"
   },

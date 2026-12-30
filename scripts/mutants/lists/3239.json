@@ -65,6 +65,14 @@
    "new": "guard let app = running(pid), let source = app.icon else {",
    "filter": "TopProcessReaderTests/testAnIconIsKeptUnderThePathNotThePid",
    "expect": "killed"
+  },
+  {
+   "name": "T6 what ended in a shared group is the root program's",
+   "file": "app/Sources/StatsCore/TopProcessReader.swift",
+   "old": "!(mixed.contains(id) && from.usage.ended != to.usage.ended),",
+   "new": "",
+   "filter": "TopProcessReaderTests/testWhatEndedInASharedGroupIsNobodys",
+   "expect": "killed"
   }
  ]
 }

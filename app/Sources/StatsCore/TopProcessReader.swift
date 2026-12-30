@@ -148,8 +148,12 @@ public final class TopProcessReader {
                 told[home, default: Used()].watts = (told[home]?.watts ?? 0) + (used.watts ?? 0)
             }
         }
+        let mixed = Set(homes.values.lazy.map(\.group).filter { silent[$0] != nil })
         for (id, pid) in silent where pid > 0 {
             guard let from = old.1[id], let to = groups[id],
+                  // What a member that ended had used stays in the group's numbers, and nobody tells it apart: a build next to a
+                  // root program would be that program's.
+                  !(mixed.contains(id) && from.usage.ended != to.usage.ended),
                   let cpuBefore = from.usage.cpuTicks, let cpu = to.usage.cpuTicks else { continue }
             let seconds = to.time - from.time, others = told[id] ?? Used()
             let wakeups = ProcSampler.byteRate(from: from.usage.idleWakeups ?? 0, to: to.usage.idleWakeups ?? 0, seconds: seconds)

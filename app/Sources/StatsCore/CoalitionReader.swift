@@ -15,11 +15,12 @@ public struct CoalitionUsage: Sendable, Equatable {
     public var energy: UInt64?              // nanojoules
     public var lived: UInt64?               // nanoseconds with at least one member
     public var idleWakeups: UInt64?         // of the package, as in rusage and in the IDLEW of top
+    public var ended: UInt64?               // members that ended
 
     public init(cpuTicks: UInt64? = nil, diskRead: UInt64? = nil, diskWritten: UInt64? = nil, energy: UInt64? = nil, lived: UInt64? = nil,
-                idleWakeups: UInt64? = nil) {
+                idleWakeups: UInt64? = nil, ended: UInt64? = nil) {
         (self.cpuTicks, self.diskRead, self.diskWritten, self.energy, self.lived) = (cpuTicks, diskRead, diskWritten, energy, lived)
-        self.idleWakeups = idleWakeups
+        (self.idleWakeups, self.ended) = (idleWakeups, ended)
     }
 }
 
@@ -41,7 +42,7 @@ public struct LiveCoalitions: CoalitionReader {
 
     /// coalition_resource_usage in xnu's osfmk/mach/coalition.h, fields of 8 bytes. macOS 27.2 writes 50 of them; the
     /// kernel writes no more than it has, so what an older one does not know keeps the mark that was there before.
-    private enum Field { static let lived = 2, cpu = 3, idleWakeups = 5, read = 6, written = 7, energy = 11 }
+    private enum Field { static let ended = 1, lived = 2, cpu = 3, idleWakeups = 5, read = 6, written = 7, energy = 11 }
     private static let room = 128
 
     public func usage(_ coalition: UInt64) -> ProcessAnswer<CoalitionUsage> {
@@ -53,7 +54,7 @@ public struct LiveCoalitions: CoalitionReader {
             // The energy is checked against rusage on Apple silicon only; a virtual Mac writes 0.
             return .given(CoalitionUsage(cpuTicks: field(Field.cpu), diskRead: field(Field.read), diskWritten: field(Field.written),
                                          energy: countsEnergy ? field(Field.energy) : nil, lived: field(Field.lived),
-                                         idleWakeups: field(Field.idleWakeups)))
+                                         idleWakeups: field(Field.idleWakeups), ended: field(Field.ended)))
         }
     }
 }

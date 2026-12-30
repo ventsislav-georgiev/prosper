@@ -8,7 +8,7 @@ enum StatsRowWords {
     static func column(_ module: StatsModule, inWatts: Bool) -> (name: String, tip: String) {
         switch module {
         case .memory: ("Memory", "The memory each program uses")
-        case .battery where inWatts: ("Power", "The power each program uses now, as macOS counts it")
+        case .battery where inWatts: ("Power", "The power of the processor for each program now, as macOS counts it. What the GPU uses for it is not in it.")
         case .battery: ("Energy", "A score without a unit, from CPU use and wakeups: this Mac does not tell watts for each program")
         case .gpu: ("Usage", "Share of the whole GPU")
         default: ("Usage", "100% is one core. A program that keeps several busy has more.")
@@ -112,15 +112,17 @@ struct StatsWhoCaused: ViewModifier {
                          tip: "No record of this moment: which program was first is noted only while a popup of System Stats is open.")
         }
         let time = moment.time.formatted(date: .omitted, time: .standard)
+        // ProcSampler reads the memory and the traffic of the person's own programs only; the chart is of the whole Mac.
+        let isOwn = key == "memory" || key == "disk.write"
         guard let leader = moment.leader else {
-            return Words(head: time, name: "No program noted", value: "", tip: "\(time): no program had a number then, or none used anything.")
+            return Words(head: time, name: "No program noted", value: "", tip: "\(time): no program had a number then, or none used anything." + (isOwn ? " Programs of the system are not told here." : ""))
         }
         let (value, what): (String, String) = switch key {
-        case "memory": (StatsFormat.bytes(leader.value), "used most memory")
-        case "disk.write": (StatsFormat.rateMenu(leader.value), "read and wrote most")
+        case "memory": (StatsFormat.bytes(leader.value), "used most memory of your own programs")
+        case "disk.write": (StatsFormat.rateMenu(leader.value), "read and wrote most of your own programs")
         case "gpu": (ProcessFormat.share(leader.value) ?? "—", "used most of the GPU")
         case "power" where leader.isScore: ("score " + StatsRowWords.energy(leader.value, isScore: true), "used most energy")
-        case "power": (StatsRowWords.energy(leader.value, isScore: false), "used most power")
+        case "power": (StatsRowWords.energy(leader.value, isScore: false), "used most processor power")
         default: (StatsFormat.percent(leader.value), "used most CPU, where 100% is one core")
         }
         return Words(head: time, name: leader.name, value: value, tip: "\(time): \(leader.name) (pid \(leader.pid)) \(what): \(value)")

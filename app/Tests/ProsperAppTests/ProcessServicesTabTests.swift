@@ -410,6 +410,7 @@ final class ProcessServicesTabTests: XCTestCase {
         XCTAssertEqual(s.feed.asked, 1, "there and back: never two at once")
         await s.open(.processes)
         s.feed.held = false
+        await eventually("the first reading is over") { !s.live.isReading }
         await s.settle()
         XCTAssertEqual(s.list.rows.count, 0, "the late answer is dropped")
         await s.open(.services)
