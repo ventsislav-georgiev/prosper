@@ -168,7 +168,7 @@ final class ControlSettingsTests: XCTestCase {
             "dragSnapEdgeMargin", "dragSnapModifier", "emojiGender", "emojiSkinTone", "emojiSuggestionsEnabled",
             "finderCutPasteEnabled", "finderF2RenameEnabled", "finderPasteImageEnabled", "hyperKeyEnabled",
             "improveAppearanceFromScreenshot", "layoutGap", "menuBarIconSize", "midlineCompletionsEnabled", "mixerHideInactiveApps",
-            "perfDiagnosticsEnabled", "personalizeWordChoice", "prosper.uiFrost", "prosper.uiOpacity", "prosper.uiScale", "quickSelectModifier",
+            "perfDiagnosticsEnabled", "personalizeWordChoice", "processInspectorSearchEngine", "prosper.uiFrost", "prosper.uiOpacity", "prosper.uiScale", "quickSelectModifier",
             "runnerPlacement", "showAccessoryButton", "showSuggestedFixes", "snapMode", "suppressOnTypo", "theme",
             "trailingSpaceAfterWordAccept", "useClipboardContext",
         ]

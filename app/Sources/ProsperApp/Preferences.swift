@@ -263,6 +263,7 @@ enum Preferences {
         static let processInspectorSystemPage = "processInspectorSystemPage"
         static let processInspectorSystemCores = "processInspectorSystemCores"
         static let processInspectorSystemOrder = "processInspectorSystemOrder"
+        static let processInspectorSearchEngine = EngineSettings.Key.processInspectorSearchEngine
         static let statsRefreshInterval = EngineSettings.Key.statsRefreshInterval
         static let statsSensorsInterval = EngineSettings.Key.statsSensorsInterval
         static let sensorsHeadlineSensor = EngineSettings.Key.sensorsHeadlineSensor
@@ -1931,6 +1932,12 @@ enum Preferences {
     static var processInspectorInterval: ProcessInterval {
         get { ProcessInterval(stored: defaults.object(forKey: Keys.processInspectorInterval)) }
         set { defaults.set(newValue.rawValue, forKey: Keys.processInspectorInterval) }
+    }
+
+    /// #3229: where Search Online of the Process Inspector sends a program's name.
+    static var processInspectorSearchEngine: ProcessSearchEngine {
+        get { EngineSettings(store: defaults).processInspectorSearchEngine }
+        set { defaults.set(newValue.rawValue, forKey: Keys.processInspectorSearchEngine) }
     }
 
     /// #3087: the columns of the Process Inspector's table in their order, chosen in its window. No Settings pane has it.

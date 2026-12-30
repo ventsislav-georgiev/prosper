@@ -157,7 +157,9 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
             actions.ask(force: force, actions.selected)
             return true
         }
-        table.onMenu = { [weak self] in self?.menu(at: $0) }
+        table.onMenu = { [weak self] in self?.menu(at: $0, column: self?.column(at: $1) ?? -1) }
+        table.onCopy = { [weak self] in self?.copySelected() }
+        table.onFinder = { [weak model] in model.map { $0.actions.showInFinder($0.actions.selected) } ?? false }
         table.onOpen = { [weak model] in model.map { $0.actions.openProperties($0.actions.selected) } }     // #3122
         table.target = self
         table.doubleAction = #selector(openClicked)
@@ -500,10 +502,42 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
 
     /// A row that is not selected is selected first, as Finder does. The menu keeps its programs: a refresh while it is
     /// open moves rows, not what it is about.
-    func menu(at place: Int) -> NSMenu? {
+    func menu(at place: Int, column: Int = -1) -> NSMenu? {
         guard shown.indices.contains(place), !isEnded(place), !model.isAsking else { return nil }
         if !table.selectedRowIndexes.contains(place) { table.selectRowIndexes([place], byExtendingSelection: false) }
-        return Self.rowMenu(selectedIDs, model.actions)
+        let menu = Self.rowMenu(selectedIDs, model.actions), ids = highlighted, under = columns.indices.contains(column) ? columns[column] : nil
+        menu.addItem(.separator())
+        PlainListController.copyItems(under?.spec.title, canCopy: !ids.isEmpty, canCopyAll: true, copy: { [weak self] in self?.copy(ids) },
+                                      copyColumn: { [weak self] in if let under { self?.copy(ids, [under]) } },
+                                      copyAll: { [weak self] in self?.copyAll() }).forEach(menu.addItem)
+        return menu
+    }
+
+    // MARK: Copy (#3229)
+
+    /// The column under the pointer; -1: none. The name stands over others while the table is scrolled sideways.
+    func column(at point: NSPoint) -> Int {
+        if held > 0, let name = columns.firstIndex(of: .name), (held..<held + table.rect(ofColumn: name).width).contains(point.x) { return name }
+        return table.column(at: point)
+    }
+
+    /// Every selected row, also one that has ended and is shown for its second.
+    private var highlighted: Set<ProcessIdentity> { Set(table.selectedRowIndexes.compactMap { shown.indices.contains($0) ? shown[$0].id : nil }) }
+    private func copySelected() { if !model.isAsking { copy(highlighted) } }
+
+    /// The text of now, in the order of the list. A program that has left it is left out; with none left the clipboard stays.
+    private func copy(_ ids: Set<ProcessIdentity>, _ only: [ProcessColumn]? = nil) {
+        let columns = only ?? columns
+        PlainListController.put(shown.filter { ids.contains($0.id) }.map { Self.line($0, columns) })
+    }
+    private func copyAll() {
+        guard !shown.isEmpty else { return }
+        let columns = columns
+        PlainListController.put([PlainListController.line(columns.map(\.spec.title))] + shown.map { Self.line($0, columns) })
+    }
+    /// As in the cells, without the indent. A graph is its value of now; without one its place is empty.
+    private static func line(_ item: FlatRow, _ columns: [ProcessColumn]) -> String {
+        PlainListController.line(columns.map { item.text($0) ?? ($0.graph == nil ? $0.spec.none : "") })
     }
 
     /// #3122: a double click on a row; `clickedRow` is -1 for the header and below the last row.
@@ -540,6 +574,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         let properties = ProcessMenuItem(title: "Properties\u{2026}") { [weak actions] in actions?.openProperties(ids) }
         properties.isEnabled = ids.count == 1
         menu.addItem(properties)
+        findItems(ids, actions).forEach(menu.addItem)
         if let item = actions.stuckItem(ids) { menu.addItem(item) }
         if ids.count == 1, let row = actions.known(ids).first, let item = actions.service?(row) { menu.addItem(item) }     // #3155
         if let item = actions.windowItem(ids) { menu.addItem(item) }        // #3150
@@ -562,6 +597,20 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
             actions?.toggleCard()
         })
         return menu
+    }
+
+    /// #3229: where the program is, and what others say of it. No file is read for them.
+    private static func findItems(_ ids: [ProcessIdentity], _ actions: ProcessActions) -> [NSMenuItem] {
+        let row = actions.known(ids).first, engine = actions.engine()
+        let finder = ProcessMenuItem(title: "Show in Finder") { [weak actions] in if let row { actions?.showInFinder(row) } }
+        let noFile = actions.finderObstacle(ids)
+        finder.isEnabled = noFile == nil
+        finder.toolTip = noFile.map { "Show in Finder is not possible: \($0)" } ?? "Selects the program's file in the Finder (\u{2318}Return)"
+        let search = ProcessMenuItem(title: "Search Online") { [weak actions] in if let row { actions?.searchOnline(row, with: engine) } }
+        let noName = actions.searchObstacle(ids)
+        search.isEnabled = noName == nil
+        search.toolTip = noName.map { "Search Online is not possible: \($0)" } ?? "Sends the program's name to \(engine.title), in your browser"
+        return [finder, search]
     }
 
     static let restartTip = "Asks the app to quit and opens it again. The arguments and the environment it was started with are not kept."
@@ -792,7 +841,9 @@ final class ProcessNSTableView: NSTableView {
     var onFind: (() -> Void)?, onRefresh: (() -> Void)?, onPause: (() -> Void)?
     var onEndKey: ((_ force: Bool) -> Bool)?, onOpen: (() -> Void)?
     var onTab: ((_ back: Bool) -> Bool)?
-    var onMenu: ((_ row: Int) -> NSMenu?)?
+    var onMenu: ((_ row: Int, _ point: NSPoint) -> NSMenu?)?
+    /// #3229: Command-C and Command-Return. false: there is no one program with a file.
+    var onCopy: (() -> Void)?, onFinder: (() -> Bool)?
     /// #3090: a panel or a question is open: the table does nothing and Tab passes it by.
     var isQuiet: () -> Bool = { false }
     /// #3124: a key or the wheel.
@@ -810,7 +861,13 @@ final class ProcessNSTableView: NSTableView {
     /// #3117: with it macOS moves the picture of the table before the name column can follow.
     override class var isCompatibleWithResponsiveScrolling: Bool { false }
 
-    override func menu(for event: NSEvent) -> NSMenu? { onMenu?(row(at: convert(event.locationInWindow, from: nil))) }
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let place = convert(event.locationInWindow, from: nil)
+        return onMenu?(row(at: place), place)
+    }
+
+    /// #3229: Copy of the Edit menu.
+    @objc func copy(_ sender: Any?) { onCopy?() }
 
     /// Command-F from anywhere in the window: the window asks each of its views. With Command held a Cyrillic layout
     /// gives the Latin letter in `characters`.
@@ -829,10 +886,17 @@ final class ProcessNSTableView: NSTableView {
             if !event.isARepeat { onPause() }
             return true
         }
+        // #3229: likewise: in the search field Command-C copies the field's own text.
+        if Self.isCommand("c", event), window?.firstResponder === self, !isQuiet(), let onCopy {
+            if !event.isARepeat { onCopy() }
+            return true
+        }
         // Only while the table has the keys: in the search field Command-Delete deletes the text before the cursor.
         let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if event.type == .keyDown, event.keyCode == 51, !event.isARepeat, held == .command || held == [.command, .option],
            window?.firstResponder === self, !isQuiet(), onEndKey?(held.contains(.option)) == true { return true }
+        if event.type == .keyDown, event.keyCode == 36 || event.keyCode == 76, held == .command, window?.firstResponder === self, !isQuiet(),
+           event.isARepeat || onFinder?() == true { return true }
         return super.performKeyEquivalent(with: event)
     }
 

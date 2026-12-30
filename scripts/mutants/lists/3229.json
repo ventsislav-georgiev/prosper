@@ -1,0 +1,30 @@
+{
+  "entry": 3229,
+  "filter": "ProcessTableCopyTests",
+  "mutants": [
+    {"name": "m1_a_graph_without_a_number_is_a_dash", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+     "old": "($0.graph == nil ? $0.spec.none : \"\")", "new": "$0.spec.none",
+     "expect": "killed", "filter": "ProcessTableCopyTests/testAPictureIsItsNumber"},
+    {"name": "m2_a_tab_in_a_value_is_a_column", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift",
+     "old": "{ cells.map(ProcessText.shown).joined(separator: \"\\t\") }", "new": "{ cells.joined(separator: \"\\t\") }",
+     "expect": "killed", "filter": "ProcessTableCopyTests/testAValueIsOneCell"},
+    {"name": "m3_the_whole_row_for_one_cell", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+     "old": "{ [weak self] in if let under { self?.copy(ids, [under]) } }", "new": "{ [weak self] in self?.copy(ids) }",
+     "expect": "killed", "filter": "ProcessTableCopyTests/testTheCellUnderThePointer"},
+    {"name": "m4_the_column_under_the_held_name", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+     "old": "if held > 0, let name = columns.firstIndex(of: .name)", "new": "if held < 0, let name = columns.firstIndex(of: .name)",
+     "expect": "killed", "filter": "ProcessTableCopyTests/testTheNameThatStandsOverOtherColumns"},
+    {"name": "m5_command_c_is_taken_from_the_field", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+     "old": "if Self.isCommand(\"c\", event), window?.firstResponder === self, ", "new": "if Self.isCommand(\"c\", event), ",
+     "expect": "killed", "filter": "ProcessTableCopyTests/testCommandC", "note": "a scratch pasteboard"},
+    {"name": "m6_the_titles_of_an_empty_list", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+     "old": "        guard !shown.isEmpty else { return }\n        let columns = columns\n", "new": "        let columns = columns\n",
+     "expect": "killed", "filter": "ProcessTableCopyTests/testTheProgramsOfTheMenuAndTheTextOfNow", "note": "a scratch pasteboard"},
+    {"name": "m7_a_held_key_shows_the_file_again", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+     "old": "event.isARepeat || onFinder?() == true", "new": "onFinder?() == true",
+     "expect": "killed", "filter": "ProcessTableCopyTests/testCommandReturn", "note": "Finder is a recorder"},
+    {"name": "m8_a_name_ends_the_query", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessSearchEngine.swift",
+     "old": "withAllowedCharacters: Self.plain", "new": "withAllowedCharacters: .urlQueryAllowed",
+     "expect": "killed", "filter": "ProcessTableCopyTests/testTheAddress"}
+  ]
+}

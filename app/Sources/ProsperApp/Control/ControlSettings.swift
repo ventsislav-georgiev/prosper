@@ -293,6 +293,9 @@ enum ControlSettings {
             .number("layoutGap", "Gap", "Windows", 8, EngineSettings.layoutGapRange,
                     get: { Double(EngineSettings.current.layoutGap) }, set: { Preferences.layoutGap = CGFloat($0) }),
         ] as [ControlSetting])
+        // #3229: the choice only; no command searches.
+        r.append(.choice("processInspectorSearchEngine", "Search engine", "Process Inspector", ProcessSearchEngine.usual,
+                         get: { EngineSettings.current.processInspectorSearchEngine }, set: { Preferences.processInspectorSearchEngine = $0 }))
         // Agent Island: what a new Agent Session runs on.
         r.append(contentsOf: [
             ControlSetting(key: "agentIslandDefaultModel", title: "Default model", section: "Agent Island",

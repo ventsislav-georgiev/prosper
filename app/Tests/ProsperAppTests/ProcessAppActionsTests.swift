@@ -437,7 +437,7 @@ final class ProcessAppActionsTests: XCTestCase {
     func testTheMenuInTheOriginalsOrder() {
         let menu = ProcessTableController.rowMenu(ids(300), rig().actions)
         XCTAssertEqual(menu.items.map { $0.isSeparatorItem ? "-" : $0.title.replacingOccurrences(of: "\u{2026}", with: "") },
-                       ["Properties", "-", "End", "End Tree", "Suspend", "Suspend Tree", "Resume", "Resume Tree", "Restart", "Force End", "Force End Tree", "-",
+                       ["Properties", "Show in Finder", "Search Online", "-", "End", "End Tree", "Suspend", "Suspend Tree", "Resume", "Resume Tree", "Restart", "Force End", "Force End Tree", "-",
                         "Priority", "Background", "-", "Show Details"])
         XCTAssertTrue(menu.items.allSatisfy { $0.keyEquivalent.isEmpty })
         XCTAssertEqual(ProcessTableController.rowMenu(ids(300), rig().actions, inOwnWindow: true).items.map(\.title), ["End\u{2026}", "Force End\u{2026}"])

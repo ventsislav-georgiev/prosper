@@ -432,11 +432,11 @@ final class ProcessEndTests: XCTestCase {
         s.select([13, 14])
         let both = try XCTUnwrap(s.controller?.menu(at: s.place(14)))
         XCTAssertEqual(s.selected, [13, 14], "a row of the selection keeps it")
-        XCTAssertEqual(both.items.map(\.title), ["Properties\u{2026}", "", "End\u{2026}", "End Tree\u{2026}", "Suspend\u{2026}", "Suspend Tree\u{2026}",
+        XCTAssertEqual(both.items.map(\.title), ["Properties\u{2026}", "Show in Finder", "Search Online", "", "End\u{2026}", "End Tree\u{2026}", "Suspend\u{2026}", "Suspend Tree\u{2026}",
                                                  "Resume", "Resume Tree", "Restart\u{2026}", "Force End\u{2026}", "Force End Tree\u{2026}", "",
-                                                 "Priority", "Background", "", "Show Details"])
+                                                 "Priority", "Background", "", "Show Details", "", "Copy", "Copy All"])
         XCTAssertFalse(both.autoenablesItems)
-        XCTAssertEqual(both.items.filter { $0.isEnabled && !$0.isSeparatorItem }.map(\.title), ["End\u{2026}", "Suspend\u{2026}", "Force End\u{2026}", "Priority", "Background", "Show Details"])
+        XCTAssertEqual(both.items.filter { $0.isEnabled && !$0.isSeparatorItem }.map(\.title), ["End\u{2026}", "Suspend\u{2026}", "Force End\u{2026}", "Priority", "Background", "Show Details", "Copy", "Copy All"])
         let table = try XCTUnwrap(s.table)
         let at = table.convert(NSPoint(x: 40, y: table.rect(ofRow: s.place(15)).midY), to: nil)
         let click = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: at, modifierFlags: [], timestamp: 0, windowNumber: 0,

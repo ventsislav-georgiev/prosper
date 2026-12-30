@@ -268,6 +268,12 @@ final class ProcessActions: ObservableObject {
     /// #3025: the wait after a sent End is over; the model reads once, also while paused, so that ended rows go.
     var onWaited: (() -> Void)?
     var reveal: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+    /// #3229: the only way from here to a browser, and the engine that is asked.
+    var browse: (URL) -> Void = { address in
+        guard NSClassFromString("XCTestCase") == nil else { return }
+        NSWorkspace.shared.open(address)
+    }
+    var engine: () -> ProcessSearchEngine = { .usual }
 
     private var reading: [ProcessRow] = [], rows: [FlatRow] = []
     // Not private from here on: ProcessAppActions.swift (#3136) is the other half of this class.
@@ -681,9 +687,42 @@ final class ProcessActions: ObservableObject {
 
     func showInFinder() {
         guard let card, let path = card.file else { return }
+        showInFinder(path, of: card.id, card.name)
+    }
+    private func showInFinder(_ path: String, of id: ProcessIdentity, _ name: String) {
         guard FileManager.default.fileExists(atPath: path) else {
-            return say([EndNote(id: card.id, text: "The file of \(card.name) (\(card.id.pid)) is no longer there")])
+            return say([EndNote(id: id, text: "The file of \(name) (\(id.pid)) is no longer there")])
         }
         reveal(URL(fileURLWithPath: path))
+    }
+
+    // MARK: from the row menu (#3229)
+
+    /// Why the entry is grey; nil: it can be done.
+    func finderObstacle(_ ids: [ProcessIdentity]) -> String? {
+        if ids.count != 1 { return "select one program" }
+        guard let row = known(ids).first, row.state != .zombie else { return "it has ended" }
+        return (row.path ?? "").isEmpty ? "macOS does not give its path" : nil
+    }
+    /// The row as it was when the menu opened: its file is there also when it has ended meanwhile.
+    func showInFinder(_ row: ProcessRow) {
+        guard !isStopped, let path = row.path, !path.isEmpty else { return }
+        showInFinder(path, of: row.id, row.shownName)
+    }
+    /// By key. false: there is nothing to show.
+    func showInFinder(_ ids: [ProcessIdentity]) -> Bool {
+        guard finderObstacle(ids) == nil, let row = known(ids).first else { return false }
+        showInFinder(row)
+        return true
+    }
+
+    func searchObstacle(_ ids: [ProcessIdentity]) -> String? {
+        if ids.count != 1 { return "select one program" }
+        guard let row = known(ids).first else { return "it has ended" }
+        return ProcessSearchEngine.usual.address(of: row.name) == nil ? "it has no name" : nil
+    }
+    func searchOnline(_ row: ProcessRow, with engine: ProcessSearchEngine) {
+        guard !isStopped, let address = engine.address(of: row.name) else { return }
+        browse(address)
     }
 }

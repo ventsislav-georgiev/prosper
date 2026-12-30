@@ -854,6 +854,7 @@ final class EngineHostTests: XCTestCase {
         checkReader(s, K.dragSnapEdgeMargin, "dragSnapEdgeMargin", unset: CGFloat(8), store: 20.0, reads: 20) { e.dragSnapEdgeMargin }
         checkReader(s, K.dragSnapCornerSize, "dragSnapCornerSize", unset: CGFloat(70), store: 500.0, reads: 160) { e.dragSnapCornerSize }
         checkReader(s, K.snapMode, "snapMode", unset: SnapMode.edges, store: "layouts", reads: .layouts) { e.snapMode }
+        checkReader(s, K.processInspectorSearchEngine, "processInspectorSearchEngine", unset: ProcessSearchEngine.duckDuckGo, store: "bing", reads: .bing) { e.processInspectorSearchEngine }
         checkReader(s, K.layoutGap, "layoutGap", unset: CGFloat(8), store: 100.0, reads: 40) { e.layoutGap }
         checkReader(s, K.layoutGap, "layoutGap", unset: CGFloat(8), store: 0.0, reads: 0) { e.layoutGap }
         checkReader(s, K.xrayGithubLookups, "xrayGithubLookups", unset: true, store: false, reads: false) { e.xrayGithubLookups }
@@ -1084,7 +1085,7 @@ final class EngineHostTests: XCTestCase {
     /// - #2652 slice 4, AgentWindow (but its Xray*.swift files): the sidebar's
     ///   mode, hidden flag, collapsed sections and dragged width, the menu's sort and row-detail toggles, the groups edit,
     ///   the layouts save, the last new-session folder, and the terminal's text size (Command-0 and Command-plus/minus).
-    /// - #2652 slice 6, Control: settings.set's writable rows (33 setters in ControlSettings, listed per call site: under
+    /// - #2652 slice 6, Control: settings.set's writable rows (34 setters in ControlSettings, listed per call site: under
     ///   the 40 where one file-level entry would be clearer), the groups edit and sessionGroupColors (ControlSessionGroups).
     ///   ControlSettings' three Preferences.defaults sites (the trace log, the mixer's Hide inactive apps) are the row above's.
     /// - #2652 slice 5, AgentWindow's X-ray files: XrayPanel stores the drawer's state as the person changes it (24 call
@@ -1111,7 +1112,7 @@ final class EngineHostTests: XCTestCase {
                    "dragSnapEdgeMargin", "dragSnapModifier", "emojiGender", "emojiSkinTone", "emojiSuggestionsEnabled",
                    "finderCutPasteEnabled", "finderF2RenameEnabled", "finderPasteImageEnabled", "hyperKeyEnabled",
                    "improveAppearanceFromScreenshot", "layoutGap", "midlineCompletionsEnabled", "perfDiagnosticsEnabled",
-                   "personalizeWordChoice", "quickSelectModifier", "runnerPlacement", "showAccessoryButton", "showSuggestedFixes",
+                   "personalizeWordChoice", "processInspectorSearchEngine", "quickSelectModifier", "runnerPlacement", "showAccessoryButton", "showSuggestedFixes",
                    "snapMode", "suppressOnTypo", "trailingSpaceAfterWordAccept", "useClipboardContext"]
             .map { "Control/ControlSettings.swift \($0)" }
         listed += ["Control/ControlSessionGroups.swift editSessionGroups", "Control/ControlSessionGroups.swift sessionGroupColors"]

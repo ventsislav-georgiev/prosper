@@ -102,6 +102,10 @@ tag from the now-released section and put it on the new top draft.
   in Settings closes X-ray drawers that were read from another Mac. (#3298)
 - Sessions of another Mac can be renamed, stopped, ended and opened in a terminal from the Agent Sessions window, with
   the same menu, questions and Command-Backspace as local ones. (#3283)
+- Process Inspector: right-click a program to copy the chosen rows (Command-C), the cell under the pointer or the
+  whole list, to show its file in the Finder (Command-Return), or to search online for its name. Only the name is
+  sent, and only when you choose it; pick DuckDuckGo, Google, Bing, Ecosia or Startpage in the settings of the Process
+  Inspector. (#3229)
 
 ## v2.214.0
 

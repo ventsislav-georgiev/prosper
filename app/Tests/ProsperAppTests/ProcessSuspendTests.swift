@@ -30,7 +30,7 @@ final class ProcessSuspendTests: XCTestCase {
         var menu: [NSMenuItem] { ProcessTableController.rowMenu(actions.selected, actions).items }
         /// What can be chosen of the entries that send a signal.
         func offered(_ ids: [ProcessIdentity]) -> [String] {
-            ProcessTableController.rowMenu(ids, actions).items.dropFirst(2).prefix(9).filter(\.isEnabled).map { $0.title.replacingOccurrences(of: "\u{2026}", with: "") }
+            ProcessTableController.rowMenu(ids, actions).items.dropFirst(4).prefix(9).filter(\.isEnabled).map { $0.title.replacingOccurrences(of: "\u{2026}", with: "") }
         }
         func why(_ title: String, _ ids: [ProcessIdentity]) -> String? {
             ProcessTableController.rowMenu(ids, actions).items.first { $0.title.replacingOccurrences(of: "\u{2026}", with: "") == title }?.toolTip

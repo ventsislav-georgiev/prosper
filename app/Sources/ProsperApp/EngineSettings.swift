@@ -538,6 +538,11 @@ extension EngineSettings {
     /// Drag-to-snap behaviour; unset or unknown reads as edges.
     var snapMode: SnapMode { SnapMode(rawValue: store.string(forKey: Key.snapMode) ?? "") ?? .edges }
 
+    /// #3229: the engine of Search Online in the Process Inspector; unset or unknown reads as DuckDuckGo.
+    var processInspectorSearchEngine: ProcessSearchEngine {
+        ProcessSearchEngine(rawValue: store.string(forKey: Key.processInspectorSearchEngine) ?? "") ?? .usual
+    }
+
     /// The layout gap range (px) a stored value is clamped to.
     static let layoutGapRange: ClosedRange<Double> = 0...40
 

@@ -160,6 +160,7 @@ final class ProcessInspectorWindow {
                               coloursOff: Preferences.processInspectorColoursOff, keepColours: { Preferences.processInspectorColoursOff = $0 })
         model.frame.goLive()
         model.actions.windows = .live()
+        model.actions.engine = { Preferences.processInspectorSearchEngine }
         return model
     }
     var isCovered: (NSWindow) -> Bool = { !$0.occlusionState.contains(.visible) }
@@ -338,5 +339,19 @@ extension NSWindow {
 /// #3021: Settings › Process Inspector, under the manifest's header: the shortcut, and nothing more.
 struct ProcessInspectorPane: View {
     static let subtitle = "Opens the window, or closes it when it is in front. Off until you record one."
-    var body: some View { ActionShortcutSection(action: .processInspector, subtitle: Self.subtitle) }
+    @State private var engine = Preferences.processInspectorSearchEngine
+
+    var body: some View {
+        ActionShortcutSection(action: .processInspector, subtitle: Self.subtitle)
+        // #3229: read when a program's menu opens, so a change applies to the next one.
+        NeonSection("Search Online", footer: "Only when you choose Search Online in a program's menu, and only the program's name.") {
+            NeonRow("Search engine", subtitle: "Your browser opens with the program's name in quotation marks.") {
+                Picker("", selection: $engine) {
+                    ForEach(ProcessSearchEngine.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .labelsHidden().pickerStyle(.menu).fixedSize().accessibilityLabel("Search engine")
+            }
+        }
+        .onChange(of: engine) { _, new in Preferences.processInspectorSearchEngine = new }
+    }
 }
