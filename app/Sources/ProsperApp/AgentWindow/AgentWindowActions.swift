@@ -1,5 +1,6 @@
 import AppKit
 import ProsperDCH
+import ProsperEngineKernel
 import Foundation
 
 // #798 Agent window B: talk to the selected session from the window. A message
@@ -613,7 +614,7 @@ struct AgentWindowDriver: Sendable {
         let shown = io.read(key)
         if let why = refusal(shown, lite: AgentWindowText.noScreen, codex: codex) { return .failed(why) }
         let head = Self.head(text), before = Self.count(head, in: shown)
-        if let why = Self.sayFailure(Self.sayReply(io.say(key, text)), shell: text.hasPrefix("!")) { return .failed(why) }
+        if let why = Self.sayFailure(Self.sayReply(io.say(key, text)), shell: Self.isShell(text)) { return .failed(why) }
         return confirm(head, before: before)
     }
 
@@ -677,6 +678,10 @@ struct AgentWindowDriver: Sendable {
         return nil
     }
 
+    /// dch types a leading "!" byte as Claude's shell key (#629). By the byte: "!" with a combining mark after it is another
+    /// Character, and dch would still run it (#3293 N1).
+    static func isShell(_ text: String) -> Bool { text.utf8.first == UInt8(ascii: "!") }
+
     /// Why a `--say` reply sent nothing (or nothing confirmed), as the window says it; nil for ok.
     /// #1369: one mapping for the composer's send and the controller's sayFirst.
     /// #1953: `shell`: the text starts with "!" (dch #629 types it as a key), so a "draft" skip is Claude's shell mode.
@@ -694,7 +699,7 @@ struct AgentWindowDriver: Sendable {
         case ("failed"?, "not_submitted"?): return AgentWindowText.notSubmitted
         case ("failed"?, "draft_left"?): return AgentWindowText.draftLeft
         case ("failed"?, "withdrawn"?), ("failed"?, "interrupted"?): return AgentWindowText.notSent
-        case (let r?, let why): return "dch didn't send it (\(why ?? r)). Open in terminal"
+        case (let r?, let why): return "dch didn't send it (\(OutsideText.shown(why ?? r, max: 80))). Open in terminal"
         }
     }
 

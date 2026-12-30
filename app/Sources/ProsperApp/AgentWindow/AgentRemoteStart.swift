@@ -152,7 +152,7 @@ enum AgentRemoteStart {
         }
         if answer.flush() { event(.started) }
         guard answer.started else { return event(.refused(refusal(r, job) ?? silent(job))) }
-        event(.ended(outcome(r, answer.last, shell: text.hasPrefix("!"), codex: job.codex), text: text))
+        event(.ended(outcome(r, answer.last, shell: AgentWindowDriver.isShell(text), codex: job.codex), text: text))
     }
 
     // MARK: The answer

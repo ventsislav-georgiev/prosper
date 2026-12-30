@@ -1005,7 +1005,7 @@ final class AgentIslandController {
         // #1104 (QA #836 INFO-5): a text past the cap closes the composer and says so, as a fallen gate does.
         let long = text.utf8.count > AgentIsland.messageCap
         // #1953 (dch #629): a leading "!" runs a shell command; one session at a time, never a group (dch refuses it with --all)
-        let shell = text.hasPrefix("!") && (all || rows.count > 1)
+        let shell = AgentWindowDriver.isShell(text) && (all || rows.count > 1)
         // #2495 (QA n1): a dch shim without `say` refuses in its gate's words, never the busy text.
         // #2507: under a shim, `say` alone (not revive); without one, resumeGate as before.
         let sayGate = store.verbGate("say")
@@ -2158,7 +2158,7 @@ final class AgentIslandController {
                     last = why
                 } else {
                     let reply = AgentWindowDriver.sayReply(io.say(key, text))
-                    if let why = AgentWindowDriver.sayFailure(reply, shell: text.hasPrefix("!")) {
+                    if let why = AgentWindowDriver.sayFailure(reply, shell: AgentWindowDriver.isShell(text)) {
                         if reply?.result == "skipped", ["not_claude", "no_screen", "prompt"].contains(reply?.reason) { last = why } else { end = .some(why) }
                     } else {
                         end = .some(nil)

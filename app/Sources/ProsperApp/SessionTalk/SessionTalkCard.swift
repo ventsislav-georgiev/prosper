@@ -123,7 +123,7 @@ struct SessionTalkCard: Equatable, Identifiable, Sendable {
         } else if case .message(let words) = action {
             // The island's own two limits on what it gives to dch. dch refuses "!" with --all; "all" as names would pass it.
             refusal = words.utf8.count > AgentIsland.messageCap ? AgentIsland.messageTooLongText
-                : words.hasPrefix("!") && !one ? AgentIsland.messageShellGroupText
+                : AgentWindowDriver.isShell(words) && !one ? AgentIsland.messageShellGroupText
                 : able.contains { $0.mac != nil } && Self.wired(words) > Self.farCap ? Self.farLongText : nil
         } else {
             refusal = nil

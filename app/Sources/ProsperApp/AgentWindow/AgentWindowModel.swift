@@ -4337,7 +4337,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         case .none: break
         case .refused(let why): return no(why)
         case .text(let t):
-            guard byHand && !isUnseen || !t.hasPrefix("!") else { return no(AgentRemoteStart.shellText) }
+            guard byHand && !isUnseen || !AgentWindowDriver.isShell(t) else { return no(AgentRemoteStart.shellText) }
             asked = prompt
         }
         let images = AgentRemoteStart.pasted(in: asked ?? "", chips: newSession?.images.map(\.path) ?? [], dir: promptImagesDir)

@@ -5,8 +5,8 @@
   {
    "name": "bang-rows-count-arm",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-   "old": "let shell = text.hasPrefix(\"!\") && (all || rows.count > 1)",
-   "new": "let shell = text.hasPrefix(\"!\") && all",
+   "old": "let shell = AgentWindowDriver.isShell(text) && (all || rows.count > 1)",
+   "new": "let shell = AgentWindowDriver.isShell(text) && all",
    "expect": "killed"
   },
   {

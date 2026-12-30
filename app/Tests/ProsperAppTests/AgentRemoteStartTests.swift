@@ -122,6 +122,8 @@ final class AgentRemoteStartTests: XCTestCase {
                        .ended(.failed(AgentWindowText.named(AgentWindowText.draft, codex: true)), text: "hi"))
         XCTAssertEqual(end(Self.said("skipped", "draft"), status: 1, text: "!ls"), .ended(.failed(AgentWindowText.shellMode), text: "!ls"))
         XCTAssertEqual(end(Self.said("skipped", "no_screen"), status: 1), .ended(.failed(AgentWindowText.noScreen), text: "hi"))
+        XCTAssertEqual(end(Self.said("failed", "a\u{202e}b"), status: 1),
+                       .ended(.failed("dch didn't send it (ab). Open in terminal"), text: "hi"), "that Mac's own word, cleaned")
         XCTAssertEqual(end("", status: 0), .ended(.unknown, text: "hi"), "no last line")
         XCTAssertEqual(end(#"{"name":"site","res"#, status: 1), .ended(.unknown, text: "hi"), "half a line")
         XCTAssertEqual(end("", status: 7), .ended(.unknown, text: "hi"))
@@ -322,9 +324,11 @@ final class AgentRemoteStartTests: XCTestCase {
     /// Only the person's Start sends a "!" text; an agent's (persist false, or unseen) does not.
     func testAShellPromptIsOnlyThePersonsToStart() throws {
         let r = try rig()
-        r.m.setNewSessionPrompt("\u{1b}!ls")
-        XCTAssertFalse(r.m.startNewSession(persist: false))
-        XCTAssertEqual(r.m.newSessionStatus, Start.shellText)
+        for text in ["!\u{301}ls", "\u{1b}!ls"] {   // the first: "!" and a mark are one Character, and "!" is still the first byte
+            r.m.setNewSessionPrompt(text)
+            XCTAssertFalse(r.m.startNewSession(persist: false), text.debugDescription)
+            XCTAssertEqual(r.m.newSessionStatus, Start.shellText)
+        }
         let form = r.m.newSession
         r.m.unseen(form) { XCTAssertFalse(r.m.startNewSession()) }
         XCTAssertEqual(r.asked.jobs.count, 0)

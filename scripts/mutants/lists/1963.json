@@ -5,7 +5,7 @@
     {
       "name": "first_drop_shell",
       "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-      "old": "if let why = AgentWindowDriver.sayFailure(reply, shell: text.hasPrefix(\"!\")) {",
+      "old": "if let why = AgentWindowDriver.sayFailure(reply, shell: AgentWindowDriver.isShell(text)) {",
       "new": "if let why = AgentWindowDriver.sayFailure(reply) {",
       "expect": "killed"
     }
