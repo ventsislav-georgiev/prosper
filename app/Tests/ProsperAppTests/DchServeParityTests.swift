@@ -380,7 +380,7 @@ final class DchServeParityTests: XCTestCase {
                 XCTAssertEqual(r.closes, 1, "the FIN")
             }
         }
-        XCTAssertEqual(DchCtl.unreadable, "malformed ctl request: argv must be an array of strings, cwd a string")
+        XCTAssertEqual(DchCtl.unreadable, "malformed ctl request: argv must be an array of strings, cwd a string, stdin a number")
         // A cwd that reads is left to the checks after it.
         let r = send(DchFrame.ctl, #"{"argv":["--spawn","w","--","/bin/sh"],"cwd":"\#(String(longCwd.dropLast()))"}"#)
         r.lock.withLock { XCTAssertEqual(r.frames, [DchControlOps.error(DchCtl.noDirectory)]) }
@@ -538,8 +538,8 @@ final class DchServeParityTests: XCTestCase {
         Data([type, UInt8(len >> 24 & 0xff), UInt8(len >> 16 & 0xff), UInt8(len >> 8 & 0xff), UInt8(len & 0xff)])
     }
 
-    /// Literal: rf_control's client set at v1.99.0 (0x35 is its RF_VIEW, rframe.h:33).
-    private static let serveControl: [UInt8] = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x2e, 0x30, 0x34, 0x35]
+    /// Literal: rf_control's client set at v1.99.0 (0x35 is its RF_VIEW, rframe.h:33), and #962's 0x38 (rframe.c:129-140@v1.310.0).
+    private static let serveControl: [UInt8] = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x2e, 0x30, 0x34, 0x35, 0x38]
 
     /// A header of exactly 64 KiB waits for its payload; one byte more answers "frame too large" and closes at once, on
     /// the header alone (serve.c:1933-1938), nothing run.

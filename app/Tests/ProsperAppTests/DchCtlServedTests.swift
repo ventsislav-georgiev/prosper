@@ -112,7 +112,7 @@ final class DchCtlServedTests: XCTestCase {
             XCTAssertEqual(why([verb]), "a ctl request takes a verb and a session name", verb)
             XCTAssertEqual(why([verb] + Array(repeating: "a", count: 1024)), "too many arguments", verb)
         }
-        for verb in ["--put-file", "--meta", "--env"] { XCTAssertEqual(why([verb, "api", "--json"]), "ctl does not run \(verb)") }
+        for verb in ["--put-image", "--meta", "--env"] { XCTAssertEqual(why([verb, "api", "--json"]), "ctl does not run \(verb)") }
     }
 
     func testOnlyRestartIsBehindTheCreateGateAndAfterItsShape() {
@@ -134,9 +134,9 @@ final class DchCtlServedTests: XCTestCase {
     // MARK: - The ops
 
     private static let versions: [([Int]?, [String])] = [
-        (nil, []), ([1, 306, 9], []), ([1, 307, 0], ["ctl-manage"]), ([1, 308, 9], ["ctl-manage"]),
-        ([1, 309, 0], ["ctl-files", "ctl-manage"]), ([1, 309, 9], ["ctl-files", "ctl-manage"]),
-        ([1, 310, 0], ["ctl-files", "ctl-manage", "ctl-tail"]),
+        (nil, []), ([1, 306, 9], []), ([1, 307, 0], ["ctl-manage"]), ([1, 308, 9], ["ctl-manage", "ctl-stdin"]),
+        ([1, 309, 0], ["ctl-files", "ctl-manage", "ctl-stdin"]), ([1, 309, 9], ["ctl-files", "ctl-manage", "ctl-stdin"]),
+        ([1, 310, 0], ["ctl-files", "ctl-manage", "ctl-put", "ctl-stdin", "ctl-tail"]),   // #3320: ctl-put, ctl-stdin
     ]
 
     /// An op is listed, and its verbs run, from the same version on; below it, and for an unknown one, an old serve's words.
@@ -148,7 +148,7 @@ final class DchCtlServedTests: XCTestCase {
                 XCTAssertEqual(why(argv, dch: dch), listed ? nil : "\(argv[0]) is not allowed", "\(dch ?? [])")
             }
         }
-        XCTAssertEqual(Set(DchCtl.served.keys), Set(Self.verbs))
+        XCTAssertEqual(Set(DchCtl.served.keys), Set(Self.verbs + ["--put-file"]))   // #3320: DchCtlInputTests'
         XCTAssertNil(DchCtlOps().dch("/bin/echo"), "under XCTest no test probes a dch")
     }
 

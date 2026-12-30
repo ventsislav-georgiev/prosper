@@ -112,11 +112,10 @@ the key `tls` ignores it, as any unknown key.
 - **1.1 amendment, 2026-12-30** (Prosper #3319, with dch #960, #963, #969): Prosper too serves `dch serve` 1.310.0's ops
   `ctl-manage`, `ctl-files` and `ctl-tail`, each only while the dch its ctl runs has it (see
   [the served verbs](#0x30-ctl-gate-ctl)). Still `proto` `"1.1"`: new `ops` names, which an older client ignores.
-  Prosper does not list `ctl-put` and `ctl-stdin` yet.
-- **1.1 amendment, 2026-12-30** (Prosper #3309, with dch 1.310.0): the `ctl-put` op, `stdin` on 0x30 and frame 0x38
-  (ctlStdin): a file's bytes to the ctl that takes them (see [a ctl with input](#a-ctl-with-input-gate-ctl-put)). Still
-  `proto` `"1.1"`: a client sends neither before it has read `ctl-put` in `ops`. `dch serve` 1.310.0 and later takes them;
-  Prosper's own server does not, lists no `ctl-put` and drops a 0x38 unread, as any type it does not serve.
+- **1.1 amendment, 2026-12-30** (Prosper #3309 as the client, #3320 as the server; dch #962, #967, #968): a 0x30 may carry
+  `"stdin": N`, and exactly N bytes follow it in 0x38 frames (see [a ctl with input](#a-ctl-with-input-0x38)): `ctl-put`
+  (`--put-file`) and `ctl-stdin` (`--spawn --say-stdin`). Prosper serves both as `dch serve` 1.310.0. Still `proto` `"1.1"`:
+  new `ops` names and a frame a client sends only where they are listed.
 - A minor bump only adds: new optional keys, new frames, new `ops` names. A client ignores
   keys and `ops` it does not know.
 - A major bump breaks. A client that reads a newer major than its own refuses the host
@@ -142,7 +141,7 @@ Every frame, in both directions:
 - Control payloads are UTF-8 JSON (an object or an array, per frame). An empty payload is
   length 0. A server must accept a JSON request as length 0, `{}` or the documented object,
   as each frame below says.
-- Data payloads (0x10, 0x19, 0x0a, 0x31, 0x32) are raw bytes.
+- Data payloads (0x10, 0x19, 0x0a, 0x31, 0x32, 0x38) are raw bytes.
 - Frames may arrive split across TCP reads or several to a read; both sides reassemble.
 - **Send limit: 8 MiB** (`8 << 20`) per frame, the phone's `ProsperTransport.maxFrame`. The
   phone closes the connection on a longer length prefix. Prosper enforces this on the frames
@@ -156,7 +155,7 @@ Every frame, in both directions:
   anyone should send: the phone does send a pasted photo as one 0x0a (17 MB for a 4032 px PNG)
   and a big paste as one 0x10.
 - **Core control requests: at most 64 KiB.** A client keeps every core-subset control
-  request (0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x2e, 0x30, 0x34) within 64 KiB
+  request (0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x2e, 0x30, 0x34, 0x38) within 64 KiB
   (`64 << 10`, 65536 bytes). A length prefix over it on one of these, or on 0x35 (dch's own view
   frame), gets `0x13 {"message": "frame too large"}` and a close, on the header alone, from both
   servers: `dch serve` (RF_CTRL_MAX, v1.99.0 rframe.h:21, rframe.c:134-141 and :189-190,
@@ -314,11 +313,12 @@ Prosper's ops and their frames:
 | `paste_image` | 0x0a | always (dch serve: only once it supports 0x0a) |
 | `ctl` | 0x30 (replies 0x31, 0x32, 0x33) | always, since #838 (dch serve: 1.41.0+) |
 | `ctl-cancel` | 0x34 | always, since #838 (dch serve: the release after 1.41.0) |
-| `ctl-put` | 0x30 with `stdin`, 0x38 | never (dch serve: 1.310.0+) |
 | `xray` | 0x30 with `--xray` | dch serve 1.55.0+; Prosper while the dch its ctl runs is 1.91.0 or later (#1357, see [the xray gate](#0x30-ctl-gate-ctl)) |
 | `ctl-manage` | 0x30 with `--restart`, `--group-set`, `--stop-shell`, `--view-agent` | dch serve 1.307.0+; Prosper with dch 1.307.0 or later (#3319) |
 | `ctl-files` | 0x30 with `--read-file` | dch serve 1.309.0+; Prosper with dch 1.309.0 or later (#3319) |
 | `ctl-tail` | 0x30 with `--tail` | dch serve 1.310.0+; Prosper with dch 1.310.0 or later (#3319) |
+| `ctl-stdin` | 0x30 with `--spawn … --say-stdin --json`, and 0x38 | dch serve 1.308.0+; Prosper with dch 1.308.0 or later (#3320) |
+| `ctl-put` | 0x30 with `--put-file`, and 0x38 | dch serve 1.310.0+; Prosper with dch 1.310.0 or later (#3320) |
 
 ## Core subset and Mac-only frames
 
@@ -348,7 +348,7 @@ A **dch server** serves the core subset; everything else is Mac-only and absent 
 | 0x32 | ctlStderr | S→C | yes (1.1) | |
 | 0x33 | ctlExit | S→C | yes (1.1) | |
 | 0x34 | ctlCancel | C→S | yes (1.1) | `ctl-cancel` |
-| 0x38 | ctlStdin | C→S | yes (1.1) | `ctl-put` |
+| 0x38 | ctlStdin | C→S | yes (1.1) | `ctl-stdin` or `ctl-put` |
 | 0x0a | putClipboard | C→S | no (Mac) | `paste_image` (or `server` `"prosper"`/absent) |
 | 0x0b-0x0f, 0x15-0x17, 0x1a-0x1f, 0x20-0x2d, 0x2f | see below | | no (Mac) | per `ops` |
 
@@ -600,13 +600,13 @@ Since 1.1 (#838; dch serve 1.41.0, dch #114). Runs one of dch's control verbs on
 the host's own dch, and streams its output back: what a dch client sends for
 `dch <verb> host:name …`.
 
-Request: `0x30 {"argv": [string, ...], "cwd"?: string}`.
+Request: `0x30 {"argv": [string, ...], "cwd"?: string, "stdin"?: int}`.
 - `argv` is dch's argv minus the program, with the host-local session name (never `host:name`).
   The server runs its own dch with exactly that argv, never through a shell (Prosper: the dch its
   attach runs, the bundled one first), in the same socket dir as list, kill and rename.
 - `cwd`, for `--spawn` only: the directory the new session starts in. An absolute path to an
   existing directory on the host. Without it the child runs in the host user's home directory.
-- `stdin`, only with `ctl-put` in `ops`: how many bytes follow in 0x38 frames ([below](#a-ctl-with-input-gate-ctl-put)).
+- `stdin`: how many bytes follow for the verb, a whole number (see [a ctl with input](#a-ctl-with-input-0x38)).
 - Other keys are ignored (a minor version may add some).
 
 Cancel: `0x34` (empty payload, client to server; `ctl-cancel` in `ops`). As `dch serve` 1.42.0
@@ -619,23 +619,13 @@ reports as `withdrawn` (see [the grace](#the-sigkill-grace)). Prosper, like `dch
 dch's pipes until the reap and drops what it reads. (1.1 before the amendment: dch's own exit, and
 the output it wrote on its way out.)
 
-#### A ctl with input (gate: `ctl-put`)
-
-Since the amendment of 2026-12-30 (`dch serve` 1.310.0; Prosper's own server does not take it). The 0x30 carries
-`"stdin": N`, a whole number from 1 to 33554432 (32 MiB). After such a 0x30 the client sends exactly N raw bytes in 0x38
-frames of at most 64 KiB each, in order; no other bytes and no end frame. A 0x30 without `stdin` is followed by none. A
-client that does not see `ctl-put` in `ops` sends neither `stdin` nor a 0x38: it says that the host takes no files.
-
-Its one use today is `dch --put-file`, whose file lands in a new private folder of the host and is never opened, run or
-overwritten there; the host removes it after 7 days.
-
 Replies, all server to client:
 
 | Type | Name | Payload |
 |------|------|---------|
 | 0x31 | ctlStdout | raw bytes: the next chunk of dch's stdout |
 | 0x32 | ctlStderr | raw bytes: the next chunk of dch's stderr |
-| 0x33 | ctlExit | `{"exit": int, "why"?: "cap" \| "timeout" \| "cancel"}`: always the last frame of a ctl that ran |
+| 0x33 | ctlExit | `{"exit": int, "why"?: "cap" \| "timeout" \| "cancel" \| "input"}`: always the last frame of a ctl that ran |
 | 0x13 | error | `{"message": string}`: refused, nothing ran (or dch could not be started), then the FIN; or `{"code": "busy", "message": string}`, the connection stays open |
 
 A ctl gets exactly one of: one 0x13 (then the FIN), or any number of 0x31/0x32 chunks then exactly one 0x33. `exit` is
@@ -657,6 +647,8 @@ appear in any order after the name.
 | `-k`, `-d` | `<name>` | |
 | `-m` | `<name> <alias>` | the alias is required (it may be `""`) and taken verbatim |
 | `--spawn` | `<name> [--] [cmd...]`, and `"cwd"` | create gate |
+| `--spawn` | `<name> --say-stdin --json [--] [cmd...]`, `"cwd"` and `"stdin"` | `ctl-stdin`; create gate; 660 s; the new agent's first prompt as input |
+| `--put-file` | `<file name> --json`, and `"stdin"` | `ctl-put`; no session, no host, not behind the create gate; 660 s; the file as input |
 | `--revive` | `<name> [--as <new>] [--no-message] --json` | create gate; never `--all` |
 | `--history` | `--json` | no name |
 | `--ls-json` | nothing | the phone's Agents and Shells tabs; no name, no flag. `dch serve` has it from 1.227.0 (#778); the Mac allows it for older serve too (#2176). Refusals: `unexpected <word> after --ls-json`, `<flag> is not allowed with --ls-json` |
@@ -728,6 +720,35 @@ The rules behind it:
   without its agent. On a 0x34, a close, the cap or the timeout Prosper sends its dch one SIGTERM and never a SIGKILL
   (`dch serve`: a SIGKILL 660 s later). When the server stops, or Prosper quits, it gets no signal at all and ends on its own.
 
+#### A ctl with input (0x38)
+
+Two verbs take bytes: `--put-file <file name> --json`, 1 to 33554432 (32 MiB), and `--spawn <name> --say-stdin --json [--]
+[cmd...]`, 1 to 262144. Their 0x30 has `"stdin": N` and exactly N bytes follow in 0x38 frames of at most 64 KiB, in order; a
+client may send them right behind the 0x30. Only a 0x34 may come in between. A client that does not see the verb's op in
+`ops` sends neither `stdin` nor a 0x38. Both servers (`dch serve` 1.310.0,
+serve.c:1690-1780, :2120-2165, :2424-2452; Prosper #3320):
+- Refused before anything runs, each a 0x13 and the FIN: a `stdin` that is no whole number (a bool, a fraction, an exponent, a
+  text, null, given twice): `malformed ctl request: argv must be an array of strings, cwd a string, stdin a number`; none, 0, a
+  negative one or one over the limit: `<verb> wants "stdin" with 1 to <limit> bytes`; one for any other verb: `<verb> takes no
+  stdin`; one of `--say-stdin` and `--json` without the other: `--spawn takes --say-stdin and --json together`.
+- The file name is 1 to 255 bytes, not `.` or `..`, with no `/`, no leading `-` and no control character. `--put-file` is exactly
+  these three words; Prosper wants them in this order (`dch serve` takes `--json` first too, dch never sends it so). The file
+  lands in a new private folder of the host, where it is never opened, run or overwritten; the host removes it after 7 days.
+- The verb reads them from a pipe that is closed after the last of the N, and has N in `DCH_STDIN_LEN`, so it can tell a cut
+  text from a whole one. A `DCH_STDIN_LEN` the server was started with never reaches a verb.
+- `0x33 {"exit": 2, "why": "input"}`: more than N bytes came (or any for a verb that takes none), another 0x30 came while some
+  were due (it gets the busy 0x13), or the verb said 0 without having taken all N. A verb that ends early with another exit
+  keeps it.
+- `"why": "timeout"` also when no byte came for 30 s while some were due, or the verb took none for 30 s while some waited.
+- A 0x30 refused as busy when none are due: the N bytes behind it are dropped and the running ctl goes on. A 0x38 with no ctl
+  running, or after its cut, is dropped with no frame, and never reaches the next ctl.
+- A 0x34 or a close gets the 660 s grace, `input` and `timeout` 2 s; the verb's input ends after the SIGTERM.
+- What the verb has not taken waits in the server's memory, never on disk. `dch serve` holds up to N in the connection's own
+  process. Prosper holds about 1 MiB and then does not read the connection until the verb takes some, so a 0x34 behind unread
+  bytes is seen when they are read, at the latest after the 30 s.
+- Prosper runs one `--put-file` per device at a time: another connection's gets `0x13 {"code": "busy", "message": "a --put-file
+  from this device is already running"}`, nothing closes, and its bytes are dropped.
+
 Refusals, each a single 0x13 and nothing runs. Since the amendment of 2026-11-10 (`dch serve`
 1.42.0) every one but the first two (busy, and `ctl needs its own connection`) is followed by the
 server's FIN, on a warm connection too.
@@ -738,7 +759,7 @@ Prosper's messages:
 | another ctl running on this connection | `{"code": "busy", "message": "a ctl is already running on this connection"}`, byte for byte as `dch serve`; no close |
 | an attached or watch connection, or a Mac-only request in flight | `ctl needs its own connection` (both servers); no close |
 | not a JSON object (a NUL byte, a UTF-8 BOM), or no `argv` | `malformed ctl request: send {"argv": [verb, name, ...]}` |
-| an `argv` that is not an array of strings, or a `cwd` that is not a string: of another type, given twice, a word or the `cwd` that decodes to a NUL or holds a lone surrogate escape, a `cwd` of PATH_MAX bytes or more (1024 on macOS, where Prosper runs; a Linux `dch serve`'s PATH_MAX is 4096, so it refuses from 4096) | `malformed ctl request: argv must be an array of strings, cwd a string` (both servers: ctl_request, v1.58.0 serve.c:1223-1233, `jstr(…, cwd, PATH_MAX)`; Prosper since #885) |
+| an `argv` that is not an array of strings, or a `cwd` that is not a string: of another type, given twice, a word or the `cwd` that decodes to a NUL or holds a lone surrogate escape, a `cwd` of PATH_MAX bytes or more (1024 on macOS, where Prosper runs; a Linux `dch serve`'s PATH_MAX is 4096, so it refuses from 4096) | `malformed ctl request: argv must be an array of strings, cwd a string, stdin a number` (both servers: ctl_request, v1.58.0 serve.c:1223-1233, `jstr(…, cwd, PATH_MAX)`; Prosper since #885; `stdin a number` since dch 1.308.0 and #3320) |
 | fewer than 2 elements | `ctl needs a verb and its arguments` |
 | more than 1024 elements | `too many arguments` |
 | a verb not in the table | `ctl does not run <verb>` |
@@ -764,7 +785,7 @@ host`, not its shape error, as `dch serve` before 1.55.0 refused it whatever fol
 (rframe.c:574-576@v1.54.0). `dch serve` 1.55.0+ has the op and answers its own shape errors
 (ctl_xray, v1.57.0 rframe.c:609-667).
 
-Only `no such directory`, the `:` message, the busy payload, the two connection messages and (since #885) `malformed ctl request: argv must be an array of strings, cwd a string` are fixed by the spec; the rest are Prosper's words, shown to the user
+Only `no such directory`, the `:` message, the busy payload, the two connection messages and (since #885) `malformed ctl request: argv must be an array of strings, cwd a string, stdin a number` are fixed by the spec; the rest are Prosper's words, shown to the user
 as written.
 
 **Streaming.** The server sends each chunk of dch's output as dch writes it, never buffered to
@@ -773,7 +794,7 @@ for an agent, and a client shows it as it comes.
 
 **Limits.**
 - Every ctl but `--follow` and `--xray --follow`: at most **8 MiB** of stdout and stderr together, and a timeout:
-  **660 s** for `--say`, `--stop`, `--revive`, `--run`, `--restart` and `--view-agent` (dch's own 600 s wait for an idle agent,
+  **660 s** for `--say`, `--stop`, `--revive`, `--run`, `--restart`, `--view-agent`, `--put-file` and `--spawn --say-stdin` (dch's own 600 s wait for an idle agent,
   `DCH_AGENT_TIMEOUT_MS`, plus a margin; typing into an agent with `--run` can take ~60 s: `dch serve`
   1.45.0's `CTL_LONG`, rframe.c:470, Prosper #852), **60 s** for every other verb. On either, the
   server kills its child and sends `0x33 {"exit": 2, "why": "cap"}` or `0x33 {"exit": 2, "why":
@@ -804,7 +825,7 @@ for an agent, and a client shows it as it comes.
   that still holds a pipe holds neither the 0x33 nor the connection's ctl slot.
 - **The client closes** while a ctl runs (any verb, `--follow` and `--xray --follow` included): the server sends its dch
   child SIGTERM and, if that dch has not exited by the end of the verb's grace (660 s for `--say`,
-  `--stop`, `--revive`, `--run` and `--view-agent`, 2 s for the rest, none for `--restart`; see [the grace](#the-sigkill-grace)), SIGKILL
+  `--stop`, `--revive`, `--run`, `--view-agent`, `--put-file` and `--spawn --say-stdin`, 2 s for the rest, none for `--restart`; see [the grace](#the-sigkill-grace)), SIGKILL
   (Prosper: to its whole process group), as for a 0x34, and sends no frame (amendment 2026-11-10,
   `dch serve`'s ctl_end). dch 1.46.0+ answers the SIGTERM as described in
   [the grace](#the-sigkill-grace). (1.1 before the amendment: SIGTERM only.)
@@ -816,7 +837,7 @@ Prosper at the cut, before its dch is reaped (`dch serve` sends it at the reap, 
 serve.c:1603-1632@v1.73.0); until the reap the slot stays taken, and a 0x30 gets the busy 0x13 as
 on serve (#1013). A `--follow` (or `--xray --follow`)
 holds its slot until it ends. Since the amendment of 2026-11-10 a ctl connection stays one: once a
-ctl has run on it (running or warm) it takes only 0x08, 0x03, 0x30 and 0x34. Any other frame
+ctl has run on it (running or warm) it takes only 0x08, 0x03, 0x30, 0x34 and 0x38. Any other frame
 `dch serve` reads whole (0x01 attach, 0x02 create, 0x04 kill, 0x05 resize, 0x06 rename, 0x07
 redraw, 0x09 snapshot, 0x2e watch) gets `0x13 {"message": "a ctl connection takes only ctl
 frames"}`, is not handled, and the FIN follows (a running ctl is ended as on a close). Every other
@@ -853,7 +874,7 @@ a flag that is not allowlisted before it connects.
 #### The SIGKILL grace
 
 After a 0x34's SIGTERM, or a close's, the server waits for dch to exit before it sends SIGKILL:
-**660 s** for `--say`, `--stop`, `--revive`, `--run` and `--view-agent` (it first puts Claude's view back), **2 s** for
+**660 s** for `--say`, `--stop`, `--revive`, `--run`, `--put-file`, `--spawn --say-stdin` and `--view-agent` (it first puts Claude's view back), **2 s** for
 every other verb but `--restart`, which gets no SIGKILL from Prosper (#3319, see above). A dch reaped
 inside the grace gets no SIGKILL. The long grace is there because these verbs clean up after the
 SIGTERM, and a SIGKILL partway through would leave the session half-typed or paused:
@@ -1001,7 +1022,7 @@ its create seam off); 24 `--spawn` with a `cwd` that does not exist (needs `crea
 name with `:` (`a session name with ':' is local only`). A conforming server runs nothing for 19-25,
 and since the amendment of 2026-11-10 closes the connection after each of their 0x13s. 40 and 41
 (#885) are ctl refusals too: an `argv` given twice gets `malformed ctl request: argv must be an
-array of strings, cwd a string`, and a request behind a UTF-8 BOM `malformed ctl request: ...`
+array of strings, cwd a string, stdin a number`, and a request behind a UTF-8 BOM `malformed ctl request: ...`
 (the rest of its words are each server's), each then the FIN.
 
 26-30 follow `dch serve` 1.42.0 (#841; its goldens 40-42 and 32): 26 a 0x34 with no ctl running

@@ -66,7 +66,7 @@ enum DchFrame {
     // #1756: the session groups of the Mac (DchGroupsOps), only while "groups" is in ops (always). One reply.
     static let groupsSync: UInt8 = 0x2f  // {} | {groups: [{id, name, pattern, color?}], updated} → ok {groups, updated} (the winner) | error; color: absent/null/other = keep the Mac's pick, "" = Automatic, "#rrggbb" = a pick
     // #838: dch's control verbs run by this Mac's dch (DchCtl), only while "ctl" is in ops (always).
-    static let ctl: UInt8 = 0x30  // {argv: [verb, name, …]} → ctlStdout…/ctlStderr…, then ctlExit | error
+    static let ctl: UInt8 = 0x30  // {argv: [verb, name, …], stdin?: N} → ctlStdout…/ctlStderr…, then ctlExit | error
     // both directions
     static let data: UInt8    = 0x10  // raw pty bytes
     // server → client
@@ -87,8 +87,9 @@ enum DchFrame {
     static let commandResult: UInt8 = 0x2b // {text, detail?}
     static let ctlStdout: UInt8 = 0x31  // raw bytes: a chunk of the ctl's dch stdout
     static let ctlStderr: UInt8 = 0x32  // raw bytes: a chunk of its stderr
-    static let ctlExit: UInt8 = 0x33    // {exit, why?: "cap"|"timeout"|"cancel"}: always a ran ctl's last frame
+    static let ctlExit: UInt8 = 0x33    // {exit, why?: "cap"|"timeout"|"cancel"|"input"}: always a ran ctl's last frame
     static let ctlCancel: UInt8 = 0x34  // (empty) C→S: cut the running ctl (SIGTERM, SIGKILL 2 s or 660 s later); "ctl-cancel" in ops
+    static let ctlStdin: UInt8 = 0x38   // raw bytes C→S: of the N the last 0x30 said with "stdin" (#3320); "ctl-stdin", "ctl-put" in ops
 
     /// QA #606 F1: the requests that change the list. After one, the list frame forks until
     /// the island has caught up (DchWatchHub.changed).
@@ -105,7 +106,7 @@ enum DchFrame {
     /// close past 64 KiB with "frame too large" (rframe.c:189-190, serve.c:1933-1938). Prosper closes the same ones.
     static let maxControlFrame = 64 << 10
     static func isServeControl(_ type: UInt8) -> Bool {
-        (0x01...0x09).contains(type) || type == watch || type == ctl || type == ctlCancel || type == 0x35   // 0x35: dch's RF_VIEW
+        (0x01...0x09).contains(type) || type == watch || type == ctl || type == ctlCancel || type == ctlStdin || type == 0x35   // 0x35: dch's RF_VIEW
     }
 
     /// #3274 (sec-1, C1): the frames answered on the TLS listener only; on the plain one each is a type nobody knows.
@@ -309,6 +310,14 @@ enum DchFrame {
         return (out, keys)
     }
 
+    /// #3320: a 0x30's "stdin" as serve's jint (rframe.c:286-323@v1.310.0): nil unless it is a whole JSON number of an Int's size;
+    /// a bool, a fraction, an exponent, a text and null are none.
+    static func whole(_ v: Any?) -> Int? {
+        guard let n = v as? NSNumber, CFGetTypeID(n) == CFNumberGetTypeID(), !(n is NSDecimalNumber),
+              !"fd".utf8.contains(UInt8(bitPattern: n.objCType.pointee)) else { return nil }
+        return n as? Int
+    }
+
     /// #885: cols and rows as dch serve's rq_size (v1.58.0 serve.c:168-179): a missing, unreadable or non-positive
     /// value is 80 and 24, past 1000 it is 1000. Unclamped, a phone's rows of 70000 trapped in PtyChild's UInt16(rows).
     /// #886 (QA #755 INFO-3): readable is a JSON integer only, as jint's tok_int (v1.58.0 rframe.c:282-298); `as? Int`
@@ -387,6 +396,8 @@ final class DchConnection: @unchecked Sendable {
     var ctl = DchCtlOps()
     /// #1556: the per-device `--xray --follow` count every connection shares; tests give their rigs one of their own.
     var follows = DchFollows.shared
+    /// #3320: the one --put-file per device every connection shares; tests give their rigs one of their own.
+    var puts = DchPuts.shared
     /// #838: the one gate 0x02 create and ctl's --spawn and --revive share, and "create" in ops. This Mac always
     /// allows create (no setting); a seam so tests can serve as a dch serve without --allow-create does.
     var createAllowed: @Sendable () -> Bool = { true }
@@ -476,12 +487,15 @@ final class DchConnection: @unchecked Sendable {
             if let data, !data.isEmpty { self.ingest(data) }
             if isComplete || error != nil { self.close(); return }
             guard !self.closed else { return }
-            // #617: an upload's unwritten backlog pauses reading until its disk catches up.
-            guard let upload = self.upload else { return self.receive() }
-            upload.whenDrained { [weak self] in
+            // #617: an upload's unwritten backlog pauses reading until its disk catches up. #3320: so does more than
+            // DchCtlInput.room of a ctl's stdin its dch has not taken; the 30 s rule, a close or its end resumes it.
+            let resume: @Sendable () -> Void = { [weak self] in
                 guard let self else { return }
                 self.queue.async { [weak self] in if self?.closed == false { self?.receive() } }
             }
+            if let upload = self.upload { return upload.whenDrained(resume) }
+            if let input = self.ctlJob?.input, input.waiting > DchCtlInput.room { return input.whenRoom(resume) }
+            self.receive()
         }
     }
 
@@ -583,7 +597,7 @@ final class DchConnection: @unchecked Sendable {
         guard DchFrame.answered(type, on: listener) else { return }
         // #841, dch 1.42 serve.c on_frame: a ctl connection (running or warm) stays one. Its frames are
         // read while the ctl runs, so an attach, watch or request there would mix into the ctl's stream.
-        if ctlConnection, ![DchFrame.machineInfo, DchFrame.list, DchFrame.ctl, DchFrame.ctlCancel].contains(type) {
+        if ctlConnection, ![DchFrame.machineInfo, DchFrame.list, DchFrame.ctl, DchFrame.ctlCancel, DchFrame.ctlStdin].contains(type) {
             // QA #688 INFO-1: serve refuses only the frames it reads whole (rframe.c rf_control: 0x01-0x09,
             // 0x2e); the rest (0x10, 0x0a, any type it does not serve, Prosper's Mac-only requests too) it
             // drops unread, with no frame and no close.
@@ -740,6 +754,8 @@ final class DchConnection: @unchecked Sendable {
             startCtl(payload)
         case DchFrame.ctlCancel:
             ctlJob?.cancelRequest()   // a 0x34 with no ctl running, or after its 0x33: ignored, no frame
+        case DchFrame.ctlStdin:
+            ctlJob?.take(payload)   // #3320: with no ctl running, or after its cut: dropped, no frame
         case DchFrame.history, DchFrame.revive, DchFrame.restart, DchFrame.stop, DchFrame.library,
              DchFrame.putPhoneSnippets, DchFrame.sidekickSync, DchFrame.groupsSync, DchFrame.pin, DchFrame.forget, DchFrame.forgetAll,
              DchFrame.clipboardList, DchFrame.clipboardItem, DchFrame.addClipboardHistory:
@@ -784,49 +800,69 @@ final class DchConnection: @unchecked Sendable {
     private func startCtl(_ payload: Data) {
         guard !closed else { return }
         guard pty == nil, !watching, ctlJob != nil || !inFlight else { return send(DchControlOps.error(DchCtl.ownConnection)) }
-        guard ctlJob == nil else { return send(DchCtl.busy) }
         let o = DchFrame.request(payload)   // #885
+        if let ctlJob {
+            // #3320: its own bytes, if any, are dropped (serve's busy_in: 0 for none and for more than any verb takes)
+            let own = DchFrame.whole(o?["stdin"]) ?? 0
+            send(DchCtl.busy)
+            return ctlJob.busy((0...DchCtl.putMax).contains(own) ? own : 0)
+        }
         // #885: serve's words for an argv or a cwd it cannot read: of a wrong type, given twice, a word or the cwd
         // holding a NUL, a cwd past PATH_MAX - 1 bytes (ctl_request, v1.58.0 serve.c:1223-1233), before any other check.
         if let o, (o["argv"].map { !($0 is [String]) } ?? false)
-            || (o["cwd"].map { (($0 as? String)?.utf8.count ?? Int.max) > Int(PATH_MAX) - 1 } ?? false) {
+            || (o["cwd"].map { (($0 as? String)?.utf8.count ?? Int.max) > Int(PATH_MAX) - 1 } ?? false)
+            || (o["stdin"].map { DchFrame.whole($0) == nil } ?? false) {   // #3320
             return close(after: DchControlOps.error(DchCtl.unreadable))
         }
         guard let argv = o?["argv"] as? [String] else {
             return close(after: DchControlOps.error("malformed ctl request: send {\"argv\": [verb, name, ...]}"))
         }
-        let ctl = ctl, create = createAllowed(), cwd = o?["cwd"] as? String
+        let ctl = ctl, create = createAllowed(), cwd = o?["cwd"] as? String, count = DchFrame.whole(o?["stdin"])
         let cwdWhy = DchCtl.cwdRefusal(o?["cwd"], verb: argv.first ?? "")
         // (dch path, refusal). With xray off --xray is refused before any shape, as dch serve before 1.55.0
         // did (rframe.c:574-576@v1.54.0; 1.55.0+ runs it, ctl_xray, v1.57.0 rframe.c:682-683). The xray probe
         // may take seconds, so an --xray is vetted off this queue, and so is a verb of DchCtl.served (#3319: the same
-        // probe, of the very path it then runs); every other 0x30 here.
-        let probes = argv.first.map { $0 == "--xray" || DchCtl.served[$0] != nil } ?? false
+        // probe, of the very path it then runs) or a --spawn with --say-stdin (#3320); every other 0x30 here.
+        let probes = argv.first.map { $0 == "--xray" || DchCtl.served[$0] != nil || DchCtl.saysStdin(argv) } ?? false
         let vet: @Sendable () -> (String?, String?) = {
-            if let verb = argv.first, DchCtl.served[verb] != nil {
+            if let verb = argv.first, DchCtl.served[verb] != nil || DchCtl.saysStdin(argv) {
                 let path = ctl.path()
-                if let why = DchCtl.refusal(argv, create: create, dch: path.flatMap { ctl.dch($0) }) ?? cwdWhy { return (nil, why) }
+                if let why = DchCtl.refusal(argv, create: create, dch: path.flatMap { ctl.dch($0) }, stdin: count) ?? cwdWhy { return (nil, why) }
                 return (path, nil)   // never nil here: with no path there is no version, and refusal() refuses that
             }
             if argv.first == "--xray", !ctl.xrayOffered() { return (nil, DchCtl.xrayOff) }
-            if let why = DchCtl.refusal(argv, create: create, xrayDch: argv.first == "--xray" ? ctl.xrayDch() : nil) ?? cwdWhy { return (nil, why) }
+            if let why = DchCtl.refusal(argv, create: create, xrayDch: argv.first == "--xray" ? ctl.xrayDch() : nil, stdin: count) ?? cwdWhy { return (nil, why) }
             if argv.first == "--xray", let shim = ctl.shim() { return (shim.path, nil) }   // #2496: the shim's xray verb
             return ctl.path().map { ($0, nil) } ?? (nil, "dch is not available on this Mac")
         }
         let vetted = probes ? nil : vet()
         if let why = vetted?.1 { return close(after: DchControlOps.error(why)) }
+        var device = ""   // #1556: serve counts follows per peer address (kids[i].ip)
+        if case let .hostPort(host, _) = conn.endpoint { device = "\(host)" }
+        // #3320: one --put-file per device; the next is told busy, its bytes find no ctl and are dropped, nothing closes.
+        var leave: @Sendable () -> Void = {}
+        if argv.first == "--put-file" {
+            guard let slot = puts.enter(device) else { return send(DchPuts.busy) }
+            leave = { [puts, device] in puts.leave(device, slot) }
+        }
         ctlConnection = true
         inFlight = true
         armIdle(after: ctlIdle)
-        let job = DchCtlJob()
+        // #3320: here before its dch runs, so bytes that come right behind the 0x30 find it. An N over the limit never holds
+        // any: vet refuses it.
+        let input = count.flatMap { n in DchCtl.stdinMax(argv).flatMap { (1...$0).contains(n) ? n : nil } }
+            .map { DchCtlInput(count: $0, stall: ctl.inputStall, now: ctl.uptime, after: ctl.after) }
+        let job = DchCtlJob(input: input)
         ctlJob = job
-        let follows = self.follows
-        var device = ""   // #1556: serve counts follows per peer address (kids[i].ip)
-        if case let .hostPort(host, _) = conn.endpoint { device = "\(host)" }
-        DispatchQueue.global(qos: .userInitiated).async {
+        let follows = self.follows, log = self.log
+        DispatchQueue.global(qos: .userInitiated).async { [device, leave] in
+            defer { leave() }   // reaped, or never ran
             let (path, why) = vetted ?? vet()
-            guard let path else { return self.ctlFinal(DchControlOps.error(why ?? "")) }
-            let follow = DchCtl.follows(argv), timeout = ctl.timeout(of: argv[0]), env = ctl.env()
+            guard let path else { leave(); return self.ctlFinal(DchControlOps.error(why ?? "")) }
+            let follow = DchCtl.follows(argv), timeout = ctl.timeout(for: argv)
+            var env = ctl.env()
+            env["DCH_STDIN_LEN"] = count.map(String.init)   // #3320: this child's N, never one this app was started with
+            if let count { log.info("ctl \(argv[0], privacy: .public): \(count, privacy: .public) bytes of stdin") }   // never a name or a byte
             // #2172, #2173: an --answer's, --search's or --ref's text on dch's stdin, "-" in its argv (serve's ctl_secret)
             let run = DchCtl.secret(argv, xrayDch: argv.first == "--xray" ? ctl.xrayDch() : nil)
             // #2496: vet chose a dch shim's path for --xray: its `xray NAME FORM...` (no form: refused, nothing runs);
@@ -849,10 +885,11 @@ final class DchConnection: @unchecked Sendable {
             // "dch: busy", exit 1) runs once more DchCtl.retryDelay later, nothing sent, its slot kept; never a third run.
             for attempt in 1...2 {
                 let busy = job.run(path: path, argv: runArgv, env: env, cwd: cwd, follow: follow, cap: ctl.cap, stdin: run.stdin,
-                                   holdBusy: counted && attempt == 1, afterReap: ctl.afterReap, timeout: timeout, grace: ctl.grace(of: argv[0]),
+                                   holdBusy: counted && attempt == 1, afterReap: ctl.afterReap, timeout: timeout, grace: ctl.grace(for: argv),
                                    finish: DchCtl.finishing.contains(argv[0]),
                                    after: ctl.after, send: { self.sendStreamed($0, stall: ctl.stall, end: end) },
-                                   reply: { self.ctlFinal($0) })
+                                   // the slot is free before the client reads the end, but not while a cut dch still runs
+                                   reply: { if job.reaped { leave() }; self.ctlFinal($0) })
                 guard busy else { break }
                 ctl.retryWait(DchCtl.retryDelay)
             }

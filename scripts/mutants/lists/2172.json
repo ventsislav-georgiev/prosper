@@ -173,8 +173,8 @@
   {
    "name": "2172-conn-no-version",
    "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
-   "old": "DchCtl.refusal(argv, create: create, xrayDch: argv.first == \"--xray\" ? ctl.xrayDch() : nil)",
-   "new": "DchCtl.refusal(argv, create: create, xrayDch: nil)",
+   "old": "DchCtl.refusal(argv, create: create, xrayDch: argv.first == \"--xray\" ? ctl.xrayDch() : nil, stdin: count)",
+   "new": "DchCtl.refusal(argv, create: create, xrayDch: nil, stdin: count)",
    "expect": "killed",
    "note": "#2172: the row that must fail is DchCtlTests/testXrayQuestionsAndAnswerFollowTheDchVersion"
   },

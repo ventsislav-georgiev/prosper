@@ -1,0 +1,29 @@
+{
+ "entry": 3320,
+ "filter": "DchCtlInputTests",
+ "note": "#3320: Prosper's own server takes requests that carry bytes (--put-file, --spawn --say-stdin). Every dch is a /bin/sh fake with the test's clock.",
+ "mutants": [
+  {"name": "file-name-by-characters", "file": "app/Sources/ProsperApp/Server/DchCtl.swift", "filter": "DchCtlInputTests/testTheFileNames",
+   "old": "(1...255).contains(s.utf8.count) && s.utf8.first != 0x2d && s != \".\"", "new": "(1...255).contains(s.count) && s.utf8.first != 0x2d && s != \".\"", "expect": "killed"},
+  {"name": "count-one-over-the-limit", "file": "app/Sources/ProsperApp/Server/DchCtl.swift", "filter": "DchCtlInputTests/testTheCountOfBytes",
+   "old": "guard let count, count >= 1, count <= max else", "new": "guard let count, count >= 1, count <= max + 1 else", "expect": "killed"},
+  {"name": "say-stdin-alone", "file": "app/Sources/ProsperApp/Server/DchCtl.swift", "filter": "DchCtlInputTests/testSpawnTakesBothFlagsOrNeither",
+   "old": "return say == json ? nil :", "new": "return json || !say ? nil :", "expect": "killed"},
+  {"name": "say-stdin-op-too-early", "file": "app/Sources/ProsperApp/Server/DchCtl.swift", "filter": "DchCtlInputTests/testTheOpsTheTimeoutsAndTheGraces",
+   "old": "static let sayStdinMinDch = [1, 308, 0]", "new": "static let sayStdinMinDch = [1, 307, 0]", "expect": "killed"},
+  {"name": "a-short-text-is-ok", "file": "app/Sources/ProsperApp/Server/DchCtl.swift", "filter": "DchCtlInputTests/testAnEarlyExitKeepsItsOwnCodeButNeverAnOk",
+   "old": "let short = code == 0 && input?.complete == false", "new": "let short = false", "expect": "killed"},
+  {"name": "busy-bytes-cut-the-running-one", "file": "app/Sources/ProsperApp/Server/DchCtl.swift", "filter": "DchCtlInputTests/testABusyRequestsOwnBytesAreDropped",
+   "old": "else { lock.withLock { skip = count } }", "new": "else { lock.withLock { skip = 0 } }", "expect": "killed"},
+  {"name": "waiting-bytes-count-as-progress", "file": "app/Sources/ProsperApp/Server/DchCtlInput.swift", "filter": "DchCtlInputTests/testThirtySecondsWithoutProgressIsTimeout",
+   "old": "if held.count == off { movedAt = now() }", "new": "movedAt = now()", "expect": "killed"},
+  {"name": "too-many-bytes-taken", "file": "app/Sources/ProsperApp/Server/DchCtlInput.swift", "filter": "DchCtlInputTests/testOneByteTooManyIsInput",
+   "old": "guard bytes.count <= need else { return false }", "new": "guard bytes.count <= need else { return true }", "expect": "killed"},
+  {"name": "socket-read-without-end", "file": "app/Sources/ProsperApp/Server/DchConnection.swift", "filter": "DchCtlInputTests/testTheSocketIsNotReadPastOneMiBAndTheClockStillEndsIt",
+   "old": "input.waiting > DchCtlInput.room { return", "new": "input.waiting > 64 << 20 { return", "expect": "killed"},
+  {"name": "inherited-count-kept", "file": "app/Sources/ProsperApp/Server/DchConnection.swift", "filter": "DchCtlInputTests/testASpawnGetsItsTextAndAnotherVerbNoCount",
+   "old": "env[\"DCH_STDIN_LEN\"] = count.map(String.init)", "new": "if let count { env[\"DCH_STDIN_LEN\"] = String(count) }", "expect": "killed"},
+  {"name": "two-puts-per-device", "file": "app/Sources/ProsperApp/Server/DchCtlInput.swift", "filter": "DchCtlInputTests/testOnePutPerDeviceAtATime",
+   "old": "guard devices[device] == nil else { return nil }\n", "new": "", "expect": "killed"}
+ ]
+}

@@ -36,6 +36,13 @@ struct DchCtlOps: Sendable {
 
     /// The timeout `verb` runs under (not --follow: it has none).
     func timeout(of verb: String) -> TimeInterval { DchCtl.longVerbs.contains(verb) ? agentTimeout : timeout }
+    /// #3320: the same of a whole argv: a --spawn with --say-stdin waits for its agent (serve: CTL_STDIN | CTL_LONG).
+    func timeout(for argv: [String]) -> TimeInterval { DchCtl.saysStdin(argv) ? agentTimeout : timeout(of: argv.first ?? "") }
+    func grace(for argv: [String]) -> TimeInterval { DchCtl.saysStdin(argv) ? agentGrace : grace(of: argv.first ?? "") }
+    /// #3320: serve's CTL_IN_MS: a stdin that neither gets a due byte nor is read for this long ends its verb ("timeout").
+    var inputStall: TimeInterval = 30
+    /// #3320: the clock of `inputStall`, seconds.
+    var uptime: @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
 
     /// #841 r4: the SIGKILL backstop after a 0x34's or a close's SIGTERM (tests set it small).
     var agentGrace: TimeInterval = DchCtl.agentGrace
@@ -78,7 +85,7 @@ enum DchCtl {
     static let createOff = "creating sessions is off on this host"
     static let noDirectory = "no such directory"
     /// #885: dch serve's words for an argv or cwd it cannot read (ctl_request, v1.58.0 serve.c:1232-1233), then the FIN.
-    static let unreadable = "malformed ctl request: argv must be an array of strings, cwd a string"
+    static let unreadable = "malformed ctl request: argv must be an array of strings, cwd a string, stdin a number"
     static let xrayOff = "xray not supported by this host"
     static let localOnly = "a session name with ':' is local only"
     /// #841, dch 1.42 serve's words: a 0x30 on an attached or watch connection (or beside another request), no close.
@@ -95,7 +102,7 @@ enum DchCtl {
     /// types its resume message; a SIGKILL at 2 s cuts that short. dch serve's CTL_LONG_MS.
     static let agentGrace: TimeInterval = 660
     /// dch serve's CTL_LONG verbs (rframe.c:470-485@v1.45.1): the 660 s timeout and grace.
-    static let longVerbs: Set<String> = ["--say", "--stop", "--revive", "--run", "--restart", "--view-agent"]   // #3319: the last two, rframe.c:606-615@v1.310.0
+    static let longVerbs: Set<String> = ["--say", "--stop", "--revive", "--run", "--restart", "--view-agent", "--put-file"]   // #3319, #3320: the last three, rframe.c:606-627@v1.310.0
     /// dch's CTL_ARGV_MAX.
     static let argvMax = 1024
     /// #1680: serve's CTL_RETRY_MS (serve.c:101@v1.99.0) and the stderr of a follow the master had no subscriber slot for.
@@ -210,6 +217,7 @@ enum DchCtl {
         case id       // <id>, "main" too: which verb knows it is dch's to say, as with serve
         case path     // <path>
         case tail     // --shell <id> or --agent <id>
+        case file     // <file name>, and no session name before it (--put-file)
     }
 
     struct Served { let op: String, minDch: [Int], tail: Tail }
@@ -222,7 +230,50 @@ enum DchCtl {
         "--view-agent": Served(op: "ctl-manage", minDch: [1, 307, 0], tail: .id),
         "--read-file": Served(op: "ctl-files", minDch: [1, 309, 0], tail: .path),
         "--tail": Served(op: "ctl-tail", minDch: [1, 310, 0], tail: .tail),
+        "--put-file": Served(op: "ctl-put", minDch: [1, 310, 0], tail: .file),   // #3320
     ]
+
+    // MARK: #3320: requests that carry bytes ("stdin":N on the 0x30, then N bytes in 0x38 frames)
+
+    /// serve's "ctl-stdin": the first dch whose --spawn takes --say-stdin.
+    static let sayStdinMinDch = [1, 308, 0]
+    static func hasSayStdin(_ dch: [Int]?) -> Bool { dch.map { DchCommand.isAtLeast($0, sayStdinMinDch) } ?? false }
+    static let putMax = 32 << 20        // PUT_MAX
+    static let sayStdinMax = 262_144    // SAY_IN_MAX
+
+    /// --say-stdin among --spawn's flags: before "--" and before its command's first word.
+    static func saysStdin(_ argv: [String]) -> Bool {
+        argv.first == "--spawn" && argv.dropFirst(2).prefix { isFlag($0) && $0 != "--" }.contains("--say-stdin")
+    }
+
+    /// The most bytes `argv` may have on its stdin; nil: it takes none.
+    static func stdinMax(_ argv: [String]) -> Int? { argv.first == "--put-file" ? putMax : saysStdin(argv) ? sayStdinMax : nil }
+
+    /// ctl_check's N (rframe.c:1240-1255@v1.310.0), for an argv that may run.
+    static func stdinRefusal(_ argv: [String], _ count: Int?) -> String? {
+        let verb = argv.first ?? ""
+        guard let max = stdinMax(argv) else { return count == nil ? nil : "\(xrayShown(verb)) takes no stdin" }
+        guard let count, count >= 1, count <= max else { return "\(verb) wants \"stdin\" with 1 to \(max) bytes" }
+        return nil
+    }
+
+    /// dch's put_name_ok (rframe.c:731-736@v1.310.0): one name of 1 to 255 bytes, never a path or a flag.
+    static func fileNameOK(_ s: String) -> Bool {
+        (1...255).contains(s.utf8.count) && s.utf8.first != 0x2d && s != "." && s != ".." && !s.utf8.contains(0x2f) && textOK(s, max: 255)
+    }
+
+    /// --put-file, after its op: exactly the verb, one file name and --json, so no host word (this Mac's dch would dial on
+    /// to it as this Mac). serve takes the two words in either order; dch always sends them in this one.
+    private static func putRefusal(_ argv: [String]) -> String? {
+        var named = false
+        for w in argv.dropFirst() where w != "--json" {
+            guard !named, fileNameOK(w) else {
+                return "--put-file wants one file name of 1 to 255 bytes, no '/', no control characters, no leading '-', and --json"
+            }
+            named = true
+        }
+        return named && argv.count == 3 && argv[2] == "--json" ? nil : "--put-file takes one file name and one --json"
+    }
 
     /// serve's CTL_FINISH: told to /exit an agent, it must reach the relaunch, so no SIGKILL ever follows a cut
     /// (DchCtlJob), and a server stop sends it nothing at all (ctl_cut, ctl_wait: serve.c:1787-1806, :2184-2237@v1.310.0).
@@ -232,7 +283,7 @@ enum DchCtl {
 
     static func servedOps(_ dch: [Int]?) -> [String] {
         guard let dch else { return [] }
-        return Set(served.values.filter { DchCommand.isAtLeast(dch, $0.minDch) }.map(\.op)).sorted()
+        return Set(served.values.filter { DchCommand.isAtLeast(dch, $0.minDch) }.map(\.op) + (hasSayStdin(dch) ? ["ctl-stdin"] : [])).sorted()
     }
 
     /// DchCtlOps.dch's body. With a dch shim only its own `compat_dch`, and only for its own path: never dch's version.
@@ -260,6 +311,7 @@ enum DchCtl {
         guard argv.count >= 2 else { return "a ctl request takes a verb and a session name" }
         guard argv.count <= argvMax else { return "too many arguments" }
         guard let dch, DchCommand.isAtLeast(dch, rule.minDch) else { return "\(verb) is not allowed" }
+        if rule.tail == .file { return putRefusal(argv) }   // #3320: no session name, and not behind the create gate
         let nameWhy = nameRefusal(argv[1])
         if let nameWhy, nameWhy != localOnly {
             return ["--config", "-h", "--help", "-f", "--all"].contains(argv[1]) ? "\(argv[1]) is not allowed" : nameWhy
@@ -294,6 +346,7 @@ enum DchCtl {
         case .id: if words != 1 { return "\(verb) takes a session name and one id" }
         case .path: if words != 1 { return "\(verb) takes a session name and one path" }
         case .tail: if words != 1 { return "\(verb) takes a session name and one of --shell <id> and --agent <id>" }
+        case .file: break   // above
         }
         if !json { return "\(verb) needs --json" }
         if argv.count > (rule.tail == .tail ? 5 : 4) { return "\(verb) has a word too many" }   // a flag twice
@@ -333,7 +386,12 @@ enum DchCtl {
     private static func unlisted(_ w: String, _ verb: String) -> String { "ctl does not allow \(shown(w)) with \(verb)" }
 
     /// nil when `argv` may run, else 0x13's reason. `create`: the create gate. `dch`: the version of the dch it would run
-    /// on, for `served` (nil: not known, refused).
+    /// on, for `served` and --say-stdin (nil: not known, refused). `stdin`: the request's "stdin", nil without one.
+    static func refusal(_ argv: [String], create: Bool, xrayDch: [Int]? = nil, dch: [Int]? = nil, stdin: Int?) -> String? {
+        refusal(argv, create: create, xrayDch: xrayDch, dch: dch) ?? stdinRefusal(argv, stdin)
+    }
+
+    /// The same but for its bytes.
     static func refusal(_ argv: [String], create: Bool, xrayDch: [Int]? = nil, dch: [Int]? = nil) -> String? {
         if let verb = argv.first, let rule = served[verb] { return servedRefusal(argv, rule, create: create, dch: dch) }   // #3319
         guard argv.count >= 2 || argv.first.flatMap({ rules[$0] }) == .bare else { return "ctl needs a verb and its arguments" }
@@ -369,8 +427,15 @@ enum DchCtl {
             return after.count == 1 ? nil : "-m takes a session name and an alias"
         case .text:
             // dch reads flags until "--" or the first plain word; after either, every word is text.
-            guard let first = after.first, isFlag(first), first != "--" else { return nil }
-            return unlisted(first, verb)
+            var say = false, json = false
+            for w in after.prefix(while: { isFlag($0) && $0 != "--" }) {
+                switch w {
+                case "--say-stdin" where verb == "--spawn" && hasSayStdin(dch): say = true   // #3320
+                case "--json" where verb == "--spawn": json = true
+                default: return unlisted(w, verb)
+                }
+            }
+            return say == json ? nil : "--spawn takes --say-stdin and --json together"   // rframe.c:1225-1227@v1.310.0
         case .read:
             var i = 0
             while i < after.count {
@@ -668,6 +733,12 @@ final class DchCtlJob: @unchecked Sendable {
     private var pid: pid_t = 0
     private var ended = false
     private var cancelled = false
+    /// #3320: the "why" of the 0x33 a cut ends with: a 0x34's, or a stdin's "input" or "timeout" (under lock, set with `cancelled`).
+    private var cutWhy = "cancel"
+    /// #3320: the N bytes of the request; nil: none, its stdin is /dev/null or DchCtl.secret's text.
+    let input: DchCtlInput?
+    /// #3320 (under lock): the bytes still to drop of a 0x30 refused as busy while this one runs (serve's in_skip).
+    private var skip = 0
     /// A server stop came (serverStop): its 2 s grace wins over the verb's that run() sets (QA #729 INFO-1).
     private var stopping = false
     private var sent = 0
@@ -688,6 +759,38 @@ final class DchCtlJob: @unchecked Sendable {
     private var reapedRun = false
     private var cutAfterReap = false
 
+    init(input: DchCtlInput? = nil) { self.input = input }
+
+    /// #3320: a 0x38's bytes, on the connection's queue (serve's ctl_take). Dropped once the run is cut, over or reaped, and
+    /// those of a 0x30 refused as busy; more than are due, or any for a verb that takes none, cut it: "input".
+    func take(_ bytes: Data) {
+        let mine: Bool = lock.withLock {
+            guard !ended, !cancelled, !reapedRun, !bytes.isEmpty else { return false }
+            guard bytes.count > skip else { skip -= bytes.count; return false }
+            return true
+        }
+        if mine, input?.take(bytes) != true { cutInput("input") }
+    }
+
+    /// #3320: another 0x30 came while this runs, with `count` bytes of its own (serve's CA_BUSY): bytes due here cannot be told
+    /// from those, so this one is cut; else those are dropped.
+    func busy(_ count: Int) {
+        if input?.due == true { cutInput("input") } else { lock.withLock { skip = count } }
+    }
+
+    /// #3320: serve's ctl_cut for a stdin that went wrong: a SIGTERM and the short grace whatever the verb, the pipe closed
+    /// after it, the 0x33 at the reap. Nothing once dch is reaped: an exit of its own stands.
+    private func cutInput(_ why: String) {
+        let pid: pid_t? = lock.withLock {
+            guard !ended, !cancelled, !reapedRun else { return nil }
+            (cancelled, cutWhy, grace) = (true, why, DchCtl.cancelGrace)
+            return self.pid
+        }
+        guard let pid else { return }
+        if pid > 0 { term(pid) }   // 0: before the spawn, run() runs nothing
+        input?.end()
+    }
+
     /// Ends the request once: true for the one caller that did. `running` (the timeout): only while
     /// dch is not yet reaped (one that exited in time ends with its own exit) and not cut by a 0x34
     /// (serve's ctl_tick: one why per request).
@@ -699,6 +802,7 @@ final class DchCtlJob: @unchecked Sendable {
             return (cancelled ? 0 : self.pid, self.finish)
         }
         guard let pid else { return false }
+        defer { input?.end() }   // #3320: after the signal, so a cut text never looks like a whole one
         guard pid > 0 else { return true }
         switch stop {
         case .killGroup where finish: term(pid)   // #3319: dch alone, no SIGKILL: its group holds what it starts again
@@ -769,6 +873,7 @@ final class DchCtlJob: @unchecked Sendable {
             cancelled = true
             return self.pid
         }
+        defer { input?.end() }
         guard let pid, pid > 0 else { return }   // before the spawn: run() sees `cancelled` and runs nothing
         term(pid)
     }
@@ -810,6 +915,19 @@ final class DchCtlJob: @unchecked Sendable {
             }
             p.standardInput = pin
         }
+        // #3320: the request's bytes: a pipe of our own, fed by `input` from the spawn on. Both ends close-on-exec, as above, so
+        // no other child holds the write end; no SIGPIPE when dch ends early.
+        var feed: [Int32] = [-1, -1]
+        defer { for fd in feed where fd >= 0 { Darwin.close(fd) }; input?.end() }
+        if input != nil {
+            let made = Darwin.pipe(&feed) == 0
+            for fd in feed where fd >= 0 { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
+            guard made, fcntl(feed[1], F_SETFL, O_NONBLOCK) == 0, fcntl(feed[1], F_SETNOSIGPIPE, 1) == 0 else {
+                if end(.none) { reply(DchControlOps.error("dch could not be run")) }
+                return false
+            }
+            p.standardInput = FileHandle(fileDescriptor: feed[0], closeOnDealloc: false)
+        }
         // #841: the reap writes `wake`, so the pump stops waiting on a pipe a leftover writer holds.
         // QA #688 F1: closed here on every return. The early returns never spawn, so nothing writes it;
         // past the spawn, run() returns only after exited.wait(), which follows the handler's one write,
@@ -841,8 +959,9 @@ final class DchCtlJob: @unchecked Sendable {
         guard !ended else { lock.unlock(); return false }
         if cancelled {   // a 0x34 that came before the spawn: nothing runs
             ended = true
+            let why = cutWhy
             lock.unlock()
-            reply(DchCtl.exitFrame(2, why: "cancel"))
+            reply(DchCtl.exitFrame(2, why: why))
             return false
         }
         do { try p.run() } catch {
@@ -852,6 +971,12 @@ final class DchCtlJob: @unchecked Sendable {
         }
         pid = p.processIdentifier
         lock.unlock()
+        if let input {
+            Darwin.close(feed[0])   // dch has its own: once it ends, a write fails instead of filling the pipe
+            let w = feed[1]
+            feed = [-1, -1]
+            input.attach(w) { [weak self] in self?.cutInput("timeout") }
+        }
         if !follow {
             // QA #688 F1: weak, so a finished job (and what it holds) goes now, not when the timer fires.
             after(timeout) { [weak self] in self?.cutTimeout() }   // gone: it ended
@@ -860,7 +985,10 @@ final class DchCtlJob: @unchecked Sendable {
              woken: wake[0], follow: follow, cap: cap, send: send, reply: reply)
         exited.wait()
         let code = p.terminationReason == .uncaughtSignal ? 128 + p.terminationStatus : p.terminationStatus
-        let frame = lock.withLock { cancelled } ? DchCtl.exitFrame(2, why: "cancel") : DchCtl.exitFrame(code)
+        // #3320: a refusal of dch's own stands; an "ok" without all N does not (ctl_tick, serve.c:2155-2159@v1.310.0)
+        let short = code == 0 && input?.complete == false
+        let why = lock.withLock { cancelled ? cutWhy : nil } ?? (short ? "input" : nil)
+        let frame = why.map { DchCtl.exitFrame(2, why: $0) } ?? DchCtl.exitFrame(code)
         afterReap()
         sendLock.withLock {
             if hold {
