@@ -47,8 +47,8 @@ tag from the now-released section and put it on the new top draft.
   and Menu Bar. (#3335)
 - Command-click on a file in a session of another Mac opens it here, read from that Mac, read-only, up to 1 MiB; files
   that often hold secrets are refused there. It needs no --allow-create on that Mac. (#3292)
-- A question or permission of a session on another Mac can be answered from its card in the Agent Island, and the row
-  says why it waits. Always allow stays with the Mac that runs the session. (#3285)
+- A question or permission of a Claude Code session on another Mac can be answered from its card in the Agent Island,
+  and the row says why it waits. Always allow stays with the Mac that runs the session. (#3285)
 
 ## v2.215.0
 
