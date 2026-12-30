@@ -76,7 +76,7 @@ final class DchCtlTellTests: XCTestCase {
     func testRecentsForms() {
         func recent(_ after: [String], _ dch: [Int]? = DchCtlTellTests.new) -> String? { DchCtl.refusal(["--xray", "api"] + after, create: false, xrayDch: dch) }
         let alone = "--recent takes --json and --follow only", unlisted = "--recent is not allowed with --xray"
-        for after in [["--recent", "--json"], ["--json", "--recent"], ["--follow", "--recent", "--json"], ["--recent", "--follow", "--tasks", "--memory", "--schedules", "--json"]] {
+        for after in [["--recent", "--json"], ["--json", "--recent"], ["--follow", "--recent", "--json"], ["--follow", "--tasks", "--memory", "--schedules", "--recent", "--json"]] {
             XCTAssertNil(recent(after), "\(after)")
             XCTAssertEqual(recent(after, Self.tellDch), unlisted, "\(after)")
             // An unknown dch has no --schedules either; the first flag it lacks is named.
