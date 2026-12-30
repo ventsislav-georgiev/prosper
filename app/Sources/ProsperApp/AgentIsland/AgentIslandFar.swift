@@ -18,6 +18,12 @@ struct AgentIslandFar: Equatable {
         return s
     }
 
+    /// #3285: the same but for why each one waits.
+    func sameButReasons(_ other: AgentIslandFar) -> Bool {
+        func flat(_ r: AgentSidebar.Remote) -> AgentSidebar.Remote { var r = r; r.stateReason = nil; return r }
+        return rows.count == other.rows.count && zip(rows, other.rows).allSatisfy { flat($0) == flat($1) }
+    }
+
     /// The collapsed island draws the same for both.
     func looksLike(_ other: AgentIslandFar) -> Bool { rows.isEmpty == other.rows.isEmpty && summary == other.summary }
 }
@@ -132,6 +138,7 @@ extension AgentIslandController: AgentRemoteSessionsReader {
         farWanted = farOn && !screen.hidden && EngineSettings.current.agentIslandOtherMacListed
         if farWanted { remotes.want(.island) } else { remotes.unwant(.island) }
         remoteSessionsRunChanged()
+        refreshFarCards()   // #3285: a dark screen ends their reads
     }
 
     /// The poller's tick: `seedTick`, then for an older dch, whose calls are spaced by who asks, the ask again. A follow child
@@ -170,8 +177,11 @@ extension AgentIslandController: AgentRemoteSessionsReader {
         guard now != store.far, store.expanded || !now.looksLike(store.far) else { return }
         let op = Perf.begin("island.far")
         defer { Perf.end("island.far", op) }
+        // #3285: a reason is a tooltip: a redraw, no layout.
+        let sized = now.counted != store.far.counted || !now.sameButReasons(store.far)
         store.far = now
-        if laysOut { layout() }
+        refreshFarCards()
+        if laysOut, sized { layout() }
     }
 
     /// A click on a row of another Mac: the window, as a click on its notice opens it, whatever a click on a local row does.
@@ -189,6 +199,11 @@ extension AgentIslandView {
         let row: AgentSidebar.Row
         let key: AgentSessionKey
         let open: () -> Void
+        /// #3285: its question, how the last answer ended, why it waits (and is not answered here).
+        var card: AgentIslandFarAnswers.Card? = nil
+        var notice: String? = nil
+        var why: [String] = []
+        var answer: (AgentPrompt, AgentPromptOption) -> Void = { _, _ in }
     }
 
     enum Line: Identifiable {
@@ -208,7 +223,11 @@ extension AgentIslandView {
         let own = Dictionary(here.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         return store.drawnRows.compactMap { r in
             if let s = r.session { return own[s.key].map(Line.here) }
-            return r.remote.map { x in .far(FarDrawn(row: r, key: AgentSidebar.key(x), open: { onFar(x) })) }
+            return r.remote.map { x in
+                let key = AgentSidebar.key(x)
+                return .far(FarDrawn(row: r, key: key, open: { onFar(x) }, card: store.farCard(for: r), notice: store.farAnswers.words[key],
+                                     why: store.farWhy(r), answer: { onFarAnswer(x, $0, $1) }))
+            }
         }
     }
 
@@ -216,7 +235,7 @@ extension AgentIslandView {
     static let farMenu = [MenuLine(title: AgentIslandClick.sessions.label)]
 
     func farRow(_ r: FarDrawn, now: TimeInterval) -> some View {
-        AgentIslandFarRow(light: r.row, now: now, show: store.details, focused: store.focusKey == r.key, action: r.open)
+        AgentIslandFarRow(light: r.row, now: now, show: store.details, focused: store.focusKey == r.key, notice: r.notice, why: r.why, action: r.open)
             .id(r.key)
             .stableContextMenu(Self.farMenuID, entries: Self.farMenu, run: { (i: Int) in if i == 0 { r.open() } },
                                items: { Self.menuLines($0, $1) })
@@ -229,12 +248,18 @@ struct AgentIslandFarRow: View {
     let row: AgentSidebar.Row
     let show: AgentIslandRowDetails
     var focused = false
+    /// #3285: in the tooltip and VoiceOver's words.
+    let why: [String]
     let action: () -> Void
     @State private var hover = false
     @ObservedObject private var theme = ThemeStore.shared
 
-    init(light: AgentSidebar.Row, now: TimeInterval, show: AgentIslandRowDetails, focused: Bool = false, action: @escaping () -> Void) {
-        (row, self.show, self.focused, self.action) = (Self.whole(light, now: now, show: show), show, focused, action)
+    init(light: AgentSidebar.Row, now: TimeInterval, show: AgentIslandRowDetails, focused: Bool = false, notice: String? = nil, why: [String] = [],
+         action: @escaping () -> Void) {
+        var whole = Self.whole(light, now: now, show: show)
+        if let notice { whole.detail = notice }   // #3285: in place of the state, as on a local row
+        self.why = notice.map { [$0] + why } ?? why
+        (row, self.show, self.focused, self.action) = (whole, show, focused, action)
     }
 
     static func whole(_ light: AgentSidebar.Row, now: TimeInterval, show: AgentIslandRowDetails) -> AgentSidebar.Row {
@@ -259,9 +284,9 @@ struct AgentIslandFarRow: View {
     }
 
     /// The sidebar's words for it, its Mac last.
-    var words: String { side(lit: false).accessibilityWords }
+    var words: String { ([side(lit: false).accessibilityWords] + why.filter { $0 != row.detail }).joined(separator: ", ") }
     /// The whole title and the folder, as the window's header says them.
-    var help: String { row.remote.map { AgentFarHeader(row: row, remote: $0).help } ?? "" }
+    var help: String { row.remote.map { ([AgentFarHeader(row: row, remote: $0).help] + why).joined(separator: "\n") } ?? "" }
 
     var body: some View {
         let lit = hover || focused, side = side(lit: lit)

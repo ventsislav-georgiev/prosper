@@ -75,6 +75,10 @@ enum AgentSidebar {
         var manual: InGroup = .notSaid
         /// #3308: the row kept with the last picture of a session that ended.
         var ended = false
+        /// #3285: its host says that Claude is in front there (true) or not; nil: not said, so nothing is typed. A stale row has neither.
+        var claudeForeground: Bool? = nil
+        /// #3285: why it is in its state, one clean line (DchListRow.line).
+        var stateReason: String? = nil
         /// #3189: its host's word on its group; a host that says nothing is not one that says "none".
         enum InGroup: Equatable, Sendable { case notSaid, ungrouped, named(String) }
         /// #3189: a local row's steps: the alias, else the harness title, else the name.
@@ -83,7 +87,7 @@ enum AgentSidebar {
             OutsideText.shown(alias).trimmingCharacters(in: .whitespaces).isEmpty ? harness ?? name : alias
         }
         /// #3190 (P2): this row once its host stopped answering: the state goes, the rest is what it said last.
-        var asStale: Remote { var r = self; (r.stale, r.state) = (true, nil); return r }
+        var asStale: Remote { var r = self; (r.stale, r.state, r.claudeForeground, r.stateReason) = (true, nil, nil, nil); return r }
         /// #3172, #3191: it waits for the person, by a local row's rule: blocked or done (a stale one has no state).
         var needsYou: Bool { state == .blocked || state == .done }
         /// A state word dch documents, else nil: never idle for a word this build does not know (AgentState(dch:) reads those as idle).
@@ -107,7 +111,7 @@ enum AgentSidebar {
         /// nil for a History row.
         let state: AgentState?
         /// "Needs input", "Working", "Stopping…"; "Ended · exit 1" on a History row. #1115: the counts are fields.
-        let detail: String
+        var detail: String
         /// "4m", "now" under a minute; "" for an unknown time and on a working row (#1114). #1634: `reaged` rewrites it.
         var age: String
         /// Open PR labels the island shows ("repo#12"), and "+N" past two.

@@ -227,7 +227,8 @@ struct AgentIslandGeometry: Equatable {
     }
 
     /// `cache`: a test seam (W1-perf); the app always uses `.shared`.
-    static func cardHeight(_ card: AgentCard, in cache: AgentCardLayoutCache = .shared) -> CGFloat {
+    /// `titled`: the rows of the header (#3285: a session of another Mac).
+    static func cardHeight(_ card: AgentCard, in cache: AgentCardLayoutCache = .shared, titled: Int = 0) -> CGFloat {
         func context(_ n: Int, _ line: CGFloat = cardContextLine) -> CGFloat {
             n == 0 ? 0 : CGFloat(n) * line + 2 * cardContextPad + cardContextGap
         }
@@ -245,7 +246,7 @@ struct AgentIslandGeometry: Equatable {
         case .changed:
             body = cardQuestion + cardButton
         }
-        return 2 * cardPad + body + cardGap
+        return 2 * cardPad + CGFloat(titled) * cardQuestion + body + cardGap
     }
 
     /// Hanging from the top edge, centred on the screen (and so on the notch).
@@ -296,6 +297,8 @@ final class AgentIslandStore: ObservableObject {
     @Published var notices: [AgentSessionKey: String] = [:]
     /// #475: the prompt card under a blocked row, from its last screen read.
     @Published var cards: [AgentSessionKey: AgentCard] = [:]
+    /// #3285: the cards and words of the other Macs' rows, apart from `cards`.
+    @Published var farAnswers = AgentIslandFarAnswers()
     /// #534: the row details shown. The controller sets it from Preferences at
     /// build and on every Settings toggle; the tests set it outright.
     @Published var details: AgentIslandRowDetails
@@ -656,7 +659,7 @@ final class AgentIslandStore: ObservableObject {
     func card(for s: AgentSession) -> AgentCard? { s.state == .blocked ? cards[s.key] : nil }
 
     var cardsHeight: CGFloat {
-        visible.compactMap(card(for:)).reduce(0) { $0 + AgentIslandGeometry.cardHeight($1) }
+        visible.compactMap(card(for:)).reduce(farCardsHeight) { $0 + AgentIslandGeometry.cardHeight($1) }
     }
 
     /// #579: every dir's last dir-wide status (Resume interrupted, Restart all, a
@@ -704,6 +707,8 @@ struct AgentIslandView: View {
     /// #3300: a row of another Mac.
     var onFar: (AgentSidebar.Remote) -> Void = { _ in }
     var onAnswer: (AgentSession, AgentPrompt, AgentPromptOption) -> Void = { _, _, _ in }
+    /// #3285: an answer on the card of a row of another Mac.
+    var onFarAnswer: (AgentSidebar.Remote, AgentPrompt, AgentPromptOption) -> Void = { _, _, _ in }
     /// #571: a tab click, true = Sidekicks.
     var onTab: (String?) -> Void = { _ in }
     /// #578: the History tab, a history row's Resume, and Resume interrupted.
@@ -826,7 +831,11 @@ struct AgentIslandView: View {
                 }
                 ForEach(lines) { line in
                   switch line {   // #3300
-                  case .far(let r): farRow(r, now: ctx.date.timeIntervalSince1970)
+                  case .far(let r):
+                    farRow(r, now: ctx.date.timeIntervalSince1970)
+                    if let c = r.card {   // #3285
+                        AgentPromptCardView(card: c.card, title: c.title, onOption: r.answer, onJump: r.open)
+                    }
                   case .here(let r):
                     AgentIslandRow(session: r.session, now: ctx.date.timeIntervalSince1970,
                                    notice: store.notices[r.session.key] ?? store.actions[r.session.key],
@@ -1784,6 +1793,8 @@ extension AgentPrompt {
 /// width, so the island grows by exactly the card and nothing is cut off.
 struct AgentPromptCardView: View {
     let card: AgentCard
+    /// #3285: "api on mini", measured rows; none on a card of this Mac.
+    var title: [String] = []
     var onOption: (AgentPrompt, AgentPromptOption) -> Void = { _, _ in }
     var onJump: () -> Void = {}
 
@@ -1792,6 +1803,7 @@ struct AgentPromptCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            rows(title) { line($0, Self.contextInk) }
             switch card {
             case .prompt(let p):
                 let l = p.layout
@@ -1814,7 +1826,7 @@ struct AgentPromptCardView: View {
         }
         .padding(G.cardPad)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .frame(height: G.cardHeight(card) - G.cardGap, alignment: .top)
+        .frame(height: G.cardHeight(card, titled: title.count) - G.cardGap, alignment: .top)
         .background(RoundedRectangle(cornerRadius: 12).fill(Self.cardFill))   // #1375: the session row's card (#1452: when on)
         .padding(.bottom, G.cardGap)
     }

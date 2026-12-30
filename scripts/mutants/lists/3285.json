@@ -1,0 +1,32 @@
+{
+ "entry": 3285,
+ "filter": "AgentIslandFarCardTests",
+ "mutants": [
+  {"name": "not-said-is-in-front", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandFarCard.swift",
+   "old": "case nil: return \"that Mac does not say that Claude is in front\"", "new": "case nil: break",
+   "expect": "killed", "filter": "AgentIslandFarCardTests/testOnlyASaidTrueGivesButtons"},
+  {"name": "status-not-asked", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandFarCard.swift",
+   "old": "        guard String(decoding: status.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == \"blocked\" else { return .changed }\n", "new": "",
+   "expect": "killed", "filter": "AgentIslandFarCardTests/testAnythingButTheSameDialogStillWaitingTypesNothing"},
+  {"name": "the-screen-read-again-is-not-compared", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandFarCard.swift",
+   "old": "        guard await Task.detached(operation: { p.farSame(String(decoding: screen.out, as: UTF8.self)) }).value else { return .changed }\n", "new": "",
+   "expect": "killed", "filter": "AgentIslandFarCardTests/testAnythingButTheSameDialogStillWaitingTypesNothing"},
+  {"name": "sent-again-after-no-answer", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandFarCard.swift",
+   "old": "let sent = await macs.act(dch: c.dch, [\"--host\", c.host, \"--send\", c.name, \"--\", typed], timeout: limit, errors: true)",
+   "new": "var sent = await macs.act(dch: c.dch, [\"--host\", c.host, \"--send\", c.name, \"--\", typed], timeout: limit, errors: true)\n        if sent.status == -1 { sent = await macs.act(dch: c.dch, [\"--host\", c.host, \"--send\", c.name, \"--\", typed], timeout: limit, errors: true) }",
+   "expect": "killed", "filter": "AgentIslandFarCardTests/testHowEachCallCanEnd"},
+  {"name": "the-key-goes-to-this-mac", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandFarCard.swift",
+   "old": "[\"--host\", c.host, \"--send\", c.name, \"--\", typed]", "new": "[\"--send\", c.name, \"--\", typed]",
+   "expect": "killed", "filter": "AgentIslandFarCardTests/testTheThreeCallsInTheirOrderAndOneKey"},
+  {"name": "always-allow-there-too", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandFarCard.swift",
+   "old": "        refreshFarCards()   // it may have moved meanwhile", "new": "        if autoAllowOn(), case .prompt(let p)? = card, let o = p.options.first { answer(far: r, p, o) }",
+   "expect": "killed", "filter": "AgentIslandFarCardTests/testAlwaysAllowTypesNothingThere"},
+  {"name": "no-last-look-before-the-key", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandFarCard.swift",
+   "old": "guard let r = farReady(key), let store, case .success(c) = store.farCall(r) else { return .notSent(farNotReady(key)) }",
+   "new": "guard let r = remotes.remoteSessions.first(where: { AgentSidebar.key($0) == key }) else { return .notSent(farNotReady(key)) }",
+   "expect": "killed", "filter": "AgentIslandFarCardTests/testItTurnsFalseAfterTheCard"},
+  {"name": "a-new-card-after-an-unclear-answer", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandFarCard.swift",
+   "old": "at: at, holds: true)", "new": "at: at)",
+   "expect": "killed", "filter": "AgentIslandFarCardTests/testAfterAnUnclearAnswerNothingMoreUntilTheRowMoves"}
+ ]
+}

@@ -87,6 +87,19 @@ final class XrayFarMacs {
     var run: Run = { child, dch, args, timeout, max in
         NSClassFromString("XCTestCase") == nil ? XrayFarMacs.process(child, dch, args, timeout, max) : (-1, Data())
     }
+    /// #3285: `process`, with the standard error after what it printed: there dch says that a text was dropped.
+    nonisolated static let processWithErrors: Run = { child, dch, args, timeout, max in
+        let env = DchCommand.listEnv(dir: DchCommand.defaultSocketDir)
+        return DchCommand.bounded(timeout) { onPid, onExit in
+            let r = DchCommand.runCapturingBoth(args: args, env: env, path: dch, onPid: onPid, onExit: onExit,
+                                                outputLimit: (max, DchCommand.sigkill))
+            return (r.status, r.out + Data(r.err.utf8))
+        } ?? (-1, Data())
+    }
+    /// None under XCTest.
+    var runWithErrors: Run = { child, dch, args, timeout, max in
+        NSClassFromString("XCTestCase") == nil ? XrayFarMacs.processWithErrors(child, dch, args, timeout, max) : (-1, Data())
+    }
     /// Runs a read off the main thread and what it returns on it; rows hold it back.
     var offMain: (_ work: @escaping @Sendable () -> @MainActor @Sendable () -> Void) -> Void = { work in
         DispatchQueue.global(qos: .utility).async {
@@ -160,9 +173,10 @@ final class XrayFarMacs {
     }
 
     /// An action: at once, beside a read; never ended half way by anything but its limit.
-    func act(dch: String, _ args: [String], timeout: TimeInterval) async -> (status: Int32, out: Data) {
-        let run = run
-        return await Task.detached(priority: .utility) { run(XrayChild(), dch, args, timeout, 64 << 10) }.value
+    /// `errors`: what it said on its standard error is in `out` too.
+    func act(dch: String, _ args: [String], timeout: TimeInterval, max: Int = 64 << 10, errors: Bool = false) async -> (status: Int32, out: Data) {
+        let run = errors ? runWithErrors : run
+        return await Task.detached(priority: .utility) { run(XrayChild(), dch, args, timeout, max) }.value
     }
 }
 
@@ -538,13 +552,18 @@ extension AgentWindowModel {
 
     /// `t` as its Mac lists it now, and the dch that asks it: the session of that Mac alone.
     func farCall(_ t: XrayTarget?, minimum: [Int]) -> Result<FarCall, FarRefusal> {
+        Self.farCall(farNow(t), shim: backendShim() != nil || store?.shim != nil, dch: store?.controlDch, minimum: minimum)
+    }
+
+    /// #3285: the same for a caller with no window (the island): `r` as its Mac lists it now, nil when it does not.
+    static func farCall(_ r: AgentSidebar.Remote?, shim: Bool, dch: DchCommand.Binary?, minimum: [Int]) -> Result<FarCall, FarRefusal> {
         func no(_ s: String) -> Result<FarCall, FarRefusal> { .failure(FarRefusal(words: s)) }
-        guard backendShim() == nil, store?.shim == nil else { return no(AgentIsland.shimRefusal) }
-        guard let r = farNow(t) else { return no(Self.stopShellWords["no_session"] ?? "") }
+        guard !shim else { return no(AgentIsland.shimRefusal) }
+        guard let r else { return no(stopShellWords["no_session"] ?? "") }
         guard !r.stale else { return no("that Mac does not answer") }
-        if let why = Self.farName(r.name) { return no(why) }
+        if let why = farName(r.name) { return no(why) }
         guard AgentSidebar.remoteOK(r.host) else { return no("not a session dch can name") }
-        switch DchCommand.gate(store?.controlDch, masters: [], minimum: minimum) {
+        switch DchCommand.gate(dch, masters: [], minimum: minimum) {
         case .refused(let why): return no(why)
         case .ok(let path): return .success(FarCall(dch: path, host: r.host, name: r.name))
         }

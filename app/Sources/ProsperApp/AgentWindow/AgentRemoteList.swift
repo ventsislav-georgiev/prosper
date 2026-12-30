@@ -46,7 +46,7 @@ struct AgentRemoteList: Equatable, Sendable {
         var oldNames: [String: String] = [:]
     }
 
-    /// #3190 (P2): what a new answer asks of the window: nothing, new ages, or a build.
+    /// #3190 (P2): what a new answer asks of the window: nothing, new ages (#3285: or reasons), or a build.
     enum Change: Equatable, Sendable { case none, times, content }
 
     var rows: [Remote]
@@ -56,9 +56,9 @@ struct AgentRemoteList: Equatable, Sendable {
     // MARK: Compared
 
     /// The rows are the same but for `activity`, which moves each minute and is drawn as an age only, and for the time the
-    /// host last read its pull requests, which nothing draws (#3190).
+    /// host last read its pull requests, which nothing draws (#3190). #3285: and for `stateReason`, a tooltip of the open island.
     static func sameButTimes(_ a: [Remote], _ b: [Remote]) -> Bool {
-        func flat(_ r: Remote) -> Remote { var r = r; r.activity = nil; r.meta?.checked = nil; return r }
+        func flat(_ r: Remote) -> Remote { var r = r; r.activity = nil; r.meta?.checked = nil; r.stateReason = nil; return r }
         return a.count == b.count && zip(a, b).allSatisfy { flat($0) == flat($1) }
     }
 
@@ -125,7 +125,9 @@ struct AgentRemoteList: Equatable, Sendable {
                       questions: DchListRow.questionsCount(o["questions"]), meta: DchSessionMeta(json: o["meta"], now: now),
                       model: text(o["model"], maxBytes: DchModelLimits.maxModelLength).map(AgentModelEffort.shortName),
                       effort: (o["effort"] as? String).flatMap { AgentModelEffort.levels.contains($0) ? $0 : nil },
-                      block: DchListRow.Block(json: o["block"]), group: group(o["group"], of: name), manual: group(o["group_manual"], of: name))
+                      block: DchListRow.Block(json: o["block"]), group: group(o["group"], of: name), manual: group(o["group_manual"], of: name),
+                      claudeForeground: stale ? nil : DchSubagent.jsonBool(o["claude_foreground"]),
+                      stateReason: stale ? nil : DchListRow.line(o["state_reason"]))
     }
 
     /// #3295: a host name, an IPv4 or an IPv6 address and nothing else; nil for any other value.

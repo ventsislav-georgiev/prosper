@@ -1,4 +1,5 @@
 import AppKit
+import ProsperControl
 import SwiftUI
 import XCTest
 @testable import ProsperApp
@@ -321,12 +322,12 @@ final class AgentIslandFarTests: XCTestCase {
         XCTAssertEqual(st.killTargets(global: true).kill.count, 0, "far ones alone: nothing to end")
     }
 
-    private func json(_ st: AgentIslandStore) throws -> String {
+    private func json(_ st: AgentIslandStore) throws -> ControlJSON {
         let saved = (ControlSessions.model, ControlSessions.islandStore)
         defer { (ControlSessions.model, ControlSessions.islandStore) = saved }
         ControlSessions.model = { nil }
         ControlSessions.islandStore = { st }
-        return String(describing: try ControlSessions.list())
+        return try ControlSessions.list()
     }
 
     func testTheSameNameHereAndThereIsTwoRowsAndTwoKeys() throws {

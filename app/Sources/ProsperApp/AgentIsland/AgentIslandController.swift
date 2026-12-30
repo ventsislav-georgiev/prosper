@@ -71,6 +71,8 @@ final class AgentIslandController {
     /// #3300 (AgentIslandFar.swift): the switch is on; the island wants the list; the poller's tick asks again.
     var farOn = false, farWanted = false
     let farTick = AgentIslandFarTick()
+    /// #3285 (AgentIslandFarCard.swift): their screens read, their answers on the way.
+    let farReads = AgentIslandFarReads()
 
     /// Whether the extension is enabled + trusted. Set by AppDelegate.
     var extLive = false
@@ -593,6 +595,7 @@ final class AgentIslandController {
         guard let store else { return }
         store.controlDch = dch
         store.shim = shim
+        refreshFarCards()   // #3285: the first dch known, or another one
         store.liveSIDs = held
         store.history = records
         ExtensionFeedIslandHistory.shared.record(records)   // #2670: sessions.history reads this copy
@@ -1698,6 +1701,7 @@ final class AgentIslandController {
             onRow: { [weak self] in self?.jump($0) },
             onFar: { [weak self] in self?.jump(far: $0) },
             onAnswer: { [weak self] in self?.answer($0, $1, $2) },
+            onFarAnswer: { [weak self] in self?.answer(far: $0, $1, $2) },
             onTab: { [weak self] in self?.showGroup($0) },
             onHistory: { [weak self] in self?.showHistory() },
             onResume: { [weak self] in self?.resume($0) },
@@ -1918,6 +1922,7 @@ final class AgentIslandController {
     /// rows that are no longer blocked. #571: shown rows only, so a session under
     /// the other tab is never read.
     func refreshCards() {
+        refreshFarCards()   // #3285: the other Macs', on their own
         guard let store, store.expanded else { return }
         let blocked = store.visible.filter { $0.state == .blocked }
         let keys = Set(blocked.map(\.key))
@@ -2936,6 +2941,7 @@ final class AgentIslandController {
         store = nil
         if had { onStoreChanged?() }
         (farOn, farWanted, farTick.due) = (false, false, false)   // #3300
+        refreshFarCards()   // #3285: no store: their reads end
         remotes.leave(self, as: .island)
         autoAllow = [:]
         dchSeen = [:]
