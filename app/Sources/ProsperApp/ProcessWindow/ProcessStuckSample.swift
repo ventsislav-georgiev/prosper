@@ -1,3 +1,4 @@
+import AppKit
 import Darwin
 import Foundation
 import ProsperEngineKernel
@@ -84,14 +85,15 @@ struct ProcessStuckResult: Sendable {
     }
 
     /// The heaviest path of a thread. Row 0 is the last function.
-    func callRows(_ place: Int) -> [PlainListRow] {
+    /// `highlights`: those of macOS have its row colour. `program`: the path of the program itself, for Show Library in Finder.
+    func callRows(_ place: Int, highlights: Bool = false, program: String? = nil) -> [PlainListRow] {
         let calls = report.threads[place].calls, owner = report.owner
         return found.threads[place].path.enumerated().map { row, at in
-            let call = calls[at], isOwn = owner.isOwn(call), isOfMacOS = !isOwn && call.library != nil
+            let call = calls[at], isOwn = owner.isOwn(call), isOfMacOS = !isOwn && call.library != nil, isDim = isOfMacOS && !highlights
             func quiet(_ text: String?, _ none: String, _ number: Double? = nil, hint: String? = nil) -> PlainListCell {
-                text.map { PlainListCell($0, number, hint: hint, isDim: isOfMacOS) } ?? PlainListCell(none: none)
+                text.map { PlainListCell($0, number, hint: hint, isDim: isDim) } ?? PlainListCell(none: none)
             }
-            var function = PlainListCell(call.function, isDim: isOfMacOS)
+            var function = PlainListCell(call.function, isDim: isDim)
             function.isBold = isOwn
             let several = call.addresses.count > 1 || call.hasMorePlaces ? "The first of several places in this function" : nil
             let offset: PlainListCell = if let first = call.offsets.first {
@@ -104,8 +106,11 @@ struct ProcessStuckResult: Sendable {
                 quiet(String(row), "", Double(row)), function, quiet(call.library, "This code belongs to no file."), offset,
                 quiet(call.addresses.first.map { "0x" + String($0, radix: 16) }, "The report does not say it.", call.addresses.first.map(Double.init), hint: several),
                 quiet(source, "The report does not say it."),
-            ], spoken: "\(row), \(call.function), \(call.library ?? "no library")")
+            ], spoken: "\(row), \(call.function), \(call.library ?? "no library")" + (highlights && isOfMacOS ? ", \(ProcessRowKind.system.word)" : ""),
+               kind: highlights && isOfMacOS ? .system : nil)
             if isOfMacOS { new.option = ProcessStuckList.hideMacOS }
+            if isOwn { new.option = ProcessStuckList.hideOwn }
+            new.path = ProcessStackLibrary.path(of: call, in: report, program: program)
             return new
         }
     }
@@ -113,8 +118,28 @@ struct ProcessStuckResult: Sendable {
 
 /// The two lists of the window.
 enum ProcessStuckList {
-    static let hideMacOS = "hideMacOS"
-    static let options = [PlainListOption(id: hideMacOS, title: "Hide macOS", hint: "Shows only the functions of the program itself and of what it brought along")]
+    static let hideMacOS = "hideMacOS", hideOwn = "hideOwn", highlight = "highlightMacOS"
+    static let options = [
+        PlainListOption(id: hideMacOS, title: "Hide macOS", hint: "Shows only the functions of the program itself and of what it brought along"),
+        PlainListOption(id: hideOwn, title: "Hide Own Frames", hint: "Leaves out the functions of the program itself and of what it brought along"),
+        PlainListOption(id: highlight, title: "Highlight System Frames", hint: "Gives the functions of macOS the colour that programs of macOS have in the list of processes"),
+    ]
+    /// #3235: for the View menu of a window with these options.
+    @MainActor static func items(_ list: PlainList) -> [NSMenuItem] {
+        options.map { option in
+            let item = ProcessMenuItem(title: option.title) { [weak list] in list?.turn(option.id) }
+            (item.state, item.toolTip) = (list.isOn(option.id) ? .on : .off, option.hint)
+            return item
+        }
+    }
+    /// What the hidden functions are called.
+    @MainActor static func hidden(_ list: PlainList) -> String {
+        switch (list.isOn(hideMacOS), list.isOn(hideOwn)) {
+        case (true, true): "of macOS and of the program"
+        case (_, true): "of the program"
+        default: "of macOS"
+        }
+    }
     static let threads = [
         PlainListColumn(id: "number", title: "Thread", hint: "The number of the thread, as on the page Threads.", width: 88, isRight: true),
         PlainListColumn(id: "name", title: "Name or queue", hint: "The name the program gave this thread, else the queue it works on.", width: 112, isWide: true),
@@ -239,5 +264,43 @@ final class ProcessStuckLine {
         let next = waiting.removeFirst()
         inside.insert(next.id)
         next.begin()
+    }
+}
+
+/// #3235: the file of the library that a function belongs to, for the Finder.
+enum ProcessStackLibrary {
+    static let title = "Show Library in Finder", unknown = "The report does not tell where this file is"
+
+    /// nil: not known. `sample` writes a path in somebody's own folder as "/Users/*/api": then only the program's own file is
+    /// known, from the list of processes.
+    static func path(of call: SampleReport.Call, in report: SampleReport, program: String?) -> String? {
+        if let path = report.image(of: call)?.path, path.hasPrefix("/"), !path.contains("/*/") { return path }
+        guard let library = call.library, let program, (program as NSString).lastPathComponent == library else { return nil }
+        return program
+    }
+
+    /// Most libraries of macOS are no files: one cache holds them all. The folder around such a one is there in most cases.
+    static func find(_ path: String) -> URL? {
+        func isThere(_ path: String) -> Bool {
+            var info = stat()
+            return lstat(path, &info) == 0
+        }
+        if isThere(path) { return URL(fileURLWithPath: path) }
+        guard path.hasPrefix("/System/") else { return nil }
+        var folder = (path as NSString).deletingLastPathComponent
+        while folder.count > 1, !["framework", "bundle", "app", "xpc"].contains((folder as NSString).pathExtension) { folder = (folder as NSString).deletingLastPathComponent }
+        return folder.count > 1 && isThere(folder) ? URL(fileURLWithPath: folder, isDirectory: true) : nil
+    }
+
+    static func gone(_ path: String) -> String {
+        let name = ProcessText.shown((path as NSString).lastPathComponent)
+        return ["/System/", "/usr/lib/"].contains { path.hasPrefix($0) } ? "\(name) is no file of its own: macOS keeps it in the one cache of its libraries" : "\(name) is no longer there"
+    }
+
+    /// The entry in the menu of a row.
+    @MainActor static func entry(_ rows: [PlainListRow], _ show: @escaping (String) -> Void) -> PlainList.Main.Entry {
+        let path = rows.count == 1 ? rows.first?.path : nil
+        return .init(title: title, hint: path != nil ? "Selects the file that this function belongs to" : rows.count == 1 ? unknown : "\(title): choose one function first",
+                     isEnabled: path != nil) { if let path { show(path) } }
     }
 }

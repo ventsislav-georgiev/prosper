@@ -103,6 +103,9 @@ public struct SampleReport: Sendable, Equatable {
         }
     }
 
+    /// #3235: the file that holds the function.
+    public func image(of call: Call) -> Image? { call.addresses.first.flatMap(image(at:)) }
+
     func image(at address: UInt64) -> Image? {
         var low = 0, high = images.count
         while low < high {

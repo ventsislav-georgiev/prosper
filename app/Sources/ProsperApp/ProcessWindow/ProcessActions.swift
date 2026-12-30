@@ -258,6 +258,8 @@ final class ProcessActions: ObservableObject {
     var properties: ((ProcessRow, [ProcessRow]) -> String?)?
     /// #3103: opens the window Why Is It Stuck, or says why not.
     var stuck: ((ProcessRow) -> String?)?
+    /// #3235: opens the window Search Stacks with these programs, or says why not.
+    var stacks: (([ProcessRow]) -> String?)?
     /// #3155: the entry "Service" of its menu; nil: there is none for it.
     var service: ((ProcessRow) -> NSMenuItem?)?
     /// #3150: the entry "Window"; nil: there is none.

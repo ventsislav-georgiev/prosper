@@ -72,8 +72,11 @@ struct PlainListRow: Identifiable, Equatable, Sendable {
     var program: String?
     /// #3140: the addresses it stands for: a whole one in the filter finds it.
     var span: Range<UInt64>?
+    /// #3235: in a list with a `treeColumn`: the row it stands below. The list works out the other two; nil: nothing is below it.
+    var parent: String?
+    fileprivate(set) var depth = 0, isOpen: Bool?
     var shownKind: ProcessRowKind? { mark ?? kind }
-    var saidNow: String { mark.map { "\(spoken), \($0.word)" } ?? spoken }
+    var saidNow: String { [spoken, mark?.word, isOpen.map { $0 ? "branch open" : "branch closed" }].compactMap { $0 }.joined(separator: ", ") }
 
     /// `words`: what the filter looks in, when that is not the texts of the cells.
     init(id: String, cells: [PlainListCell], spoken: String, kind: ProcessRowKind? = nil, words: String? = nil) {
@@ -191,6 +194,8 @@ struct PlainListPast: Sendable {
         let wanted: [String], hidesUnnamed: Bool, hides: Set<String>
         /// One after the other; the last one counts most.
         let sorts: [Sort]
+        /// #3235: nil: a flat list. Else the closed branches of the tree.
+        var closed: Set<String>?
     }
     let how: How, places: [String: Int], isMarking: Bool
     let rows: [PlainListRow], visible: [PlainListRow], marks: PlainListMarks
@@ -237,7 +242,24 @@ struct PlainListPast: Sendable {
         let counts = PlainListCounts(whole: whole.count, fits: all.count, unnamed: rows.count - whole.count)
         if marks.count > 0 { all = (all + fit(named(marks.ended.values.map(\.row).sorted { $0.id < $1.id }))).map(marks.put) }
         for sort in how.sorts { all = ordered(all, by: sort, places) }
+        if let closed = how.closed { all = nested(all, closed) }
         return (all, counts)
+    }
+
+    /// #3235: each row above the ones of its branch, which keep their order among each other; what is below a closed one is
+    /// left out, and so is a row whose parent is not there.
+    static func nested(_ rows: [PlainListRow], _ closed: Set<String>) -> [PlainListRow] {
+        let below = Dictionary(grouping: rows, by: \.parent)
+        var all: [PlainListRow] = [], left = (below[nil] ?? []).reversed().map { (row: $0, depth: 0) }
+        all.reserveCapacity(rows.count)
+        while let (one, depth) = left.popLast() {
+            var row = one
+            let inside = below[row.id] ?? []
+            (row.depth, row.isOpen) = (depth, inside.isEmpty ? nil : !closed.contains(row.id))
+            all.append(row)
+            if row.isOpen == true { left += inside.reversed().map { (row: $0, depth: depth + 1) } }
+        }
+        return all
     }
 
     /// What is not known is last both ways; equal ones stay as they were.
@@ -368,6 +390,20 @@ final class PlainList: ObservableObject {
     var shownColumns: [PlainListColumn] { layout.columns(of: columns) }
     /// The one that the rows stand in now.
     var sort: Sort? { layout.sort ?? usual }
+    /// #3235: the column with the triangles; its rows say what they stand below. Such a list is shown bare: the search is the page's.
+    var treeColumn: String?
+    private(set) var closed: Set<String> = []
+    func setOpen(_ id: String, _ isOpen: Bool) {
+        guard closed.contains(id) == isOpen else { return }
+        if isOpen { closed.remove(id) } else { closed.insert(id) }
+        arrange()
+    }
+    func setAllOpen(_ isOpen: Bool) {
+        let all = isOpen ? [] : Set(rows.compactMap(\.parent))
+        guard all != closed else { return }
+        closed = all
+        arrange()
+    }
     var isFiltered: Bool { !filter.allSatisfy(\.isWhitespace) }
     var count: String? { isFiltered ? "\(counts.fits.formatted()) of \(counts.whole.formatted())" : nil }
     var hidesUnnamed: Bool { canHideUnnamed && !layout.showsUnnamed }
@@ -463,7 +499,7 @@ final class PlainList: ObservableObject {
 
     private var how: PlainListPast.How {
         PlainListPast.How(wanted: filter.split(whereSeparator: \.isWhitespace).map { RowMatcher.Form.folded.of(String($0)) }, hidesUnnamed: hidesUnnamed, hides: Set(options.map(\.id).filter(isOn)),
-                          sorts: [then, usual, layout.sort].compactMap { $0 })
+                          sorts: [then, usual, layout.sort].compactMap { $0 }, closed: treeColumn == nil ? nil : closed)
     }
 
     private func arrange() {
@@ -739,6 +775,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         table.onFind = { [weak list] in list?.focusField?() }
         table.onMenu = { [weak self] in self?.menu(row: $0, column: $1) }
         table.onOpen = { [weak self] in self?.open(row: $0) ?? false }
+        if list.treeColumn != nil { table.onBranchKey = { [weak self] in self?.branchKey(open: $0) ?? false } }
         if let main = list.main {
             (table.onRefresh, table.onPause, table.onTab, table.takesKeys, table.onEscape) = (main.onRefresh, main.onPause, main.onTab, true, main.onEscape)
             main.icons.onCome = { [weak self] in self?.fill() }
@@ -833,14 +870,47 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
     private func put(_ row: PlainListRow, _ column: String, in cell: PlainListCellView?) {
         guard let cell, let place = list.places[column], let content = row.cell(place) else { return }
         let icon = list.pictures?.image(row, column) ?? list.main.flatMap { $0.iconColumn == column ? $0.icons.image(for: row.program) : nil }
-        if cell.show(content, look, row.shownKind, icon: icon) { changedCells += 1 }
+        if cell.show(content, look, row.shownKind, icon: icon, depth: row.depth, isOpen: row.isOpen) { changedCells += 1 }
+    }
+
+    // MARK: branches (#3235), as in the list of processes
+
+    private func triangle(_ cell: NSView) {
+        let place = table.row(for: cell)
+        guard shown.indices.contains(place), let isOpen = shown[place].isOpen else { return }
+        list.setOpen(shown[place].id, !isOpen)
+    }
+
+    /// Right opens the branch or goes to the first row of an open one. Left closes it, or goes to the row above the branch.
+    private func branchKey(open: Bool) -> Bool {
+        let place = table.selectedRow
+        guard shown.indices.contains(place) else { return false }
+        let row = shown[place]
+        if open {
+            guard let isOpen = row.isOpen else { return false }
+            if isOpen { return go(to: place + 1) }
+            list.setOpen(row.id, true)
+        } else if row.isOpen == true {
+            list.setOpen(row.id, false)
+        } else {
+            guard let parent = shown[..<place].lastIndex(where: { $0.depth < row.depth }) else { return false }
+            return go(to: parent)
+        }
+        return true
+    }
+    private func go(to place: Int) -> Bool {
+        guard shown.indices.contains(place) else { return false }
+        table.selectRowIndexes([place], byExtendingSelection: false)
+        table.scrollRowToVisible(place)
+        return true
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { shown.count }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard let tableColumn, shown.indices.contains(row), let place = list.places[tableColumn.identifier.rawValue] else { return nil }
-        let cell = table.makeView(withIdentifier: tableColumn.identifier, owner: nil) as? PlainListCellView ?? PlainListCellView(list.columns[place])
+        let cell = table.makeView(withIdentifier: tableColumn.identifier, owner: nil) as? PlainListCellView
+            ?? PlainListCellView(list.columns[place], onTriangle: tableColumn.identifier.rawValue == list.treeColumn ? { [weak self] in self?.triangle($0) } : nil)
         put(shown[row], tableColumn.identifier.rawValue, in: cell)
         return cell
     }
@@ -1140,6 +1210,8 @@ final class PlainListTable: NSTableView {
     var onCome: (() -> Void)?
     /// #3169, #3167
     var onDelete: (() -> Void)?, onSave: (() -> Void)?
+    /// #3235: only in a tree. false: the key is the system's.
+    var onBranchKey: ((_ open: Bool) -> Bool)?
 
     /// The tab before this one had the keys, and its list goes only after this one has come.
     override func viewDidMoveToWindow() {
@@ -1161,6 +1233,7 @@ final class PlainListTable: NSTableView {
     override func keyDown(with event: NSEvent) {
         let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if event.keyCode == 36 || event.keyCode == 76, held.isEmpty, !event.isARepeat, onOpen?(nil) == true { return }
+        if event.keyCode == 123 || event.keyCode == 124, held.isEmpty, onBranchKey?(event.keyCode == 124) == true { return }
         if event.keyCode == 48, held.isEmpty || held == .shift, onTab?(held == .shift) == true { return }
         if event.keyCode == 53, held.isEmpty, !event.isARepeat, onEscape?() == true { return }
         if event.keyCode == 51 || event.keyCode == 117, held.isEmpty, let onDelete {
@@ -1199,22 +1272,45 @@ final class PlainListCellView: NSView {
     /// #3148: only in the column that has one.
     private(set) var icon: NSImageView?
     private var kind: ProcessRowKind?, generation: Int?, gap: CGFloat = 0, side: CGFloat = 0
+    /// #3235: only in the column of the tree.
+    private(set) var triangle: NSButton?
+    private let onTriangle: ((NSView) -> Void)?
+    private var depth = 0, isOpen: Bool?, indent: CGFloat = 0
 
-    init(_ column: PlainListColumn) {
+    init(_ column: PlainListColumn, onTriangle: ((NSView) -> Void)? = nil) {
+        self.onTriangle = onTriangle
         super.init(frame: .zero)
         identifier = .init(column.id)
         label.alignment = column.isRight ? .right : .left
         label.lineBreakMode = column.isCutInMiddle ? .byTruncatingMiddle : .byTruncatingTail
         label.allowsExpansionToolTips = true
         addSubview(label)
+        guard onTriangle != nil else { return }
+        let button = NSButton(title: "", target: self, action: #selector(pressTriangle))
+        button.isBordered = false
+        button.imagePosition = .imageOnly
+        button.refusesFirstResponder = true
+        button.sendAction(on: .leftMouseDown)
+        addSubview(button)
+        triangle = button
     }
+    @objc private func pressTriangle() { onTriangle?(self) }
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
 
     /// true: something differed.
-    func show(_ new: PlainListCell, _ look: PlainListLook, _ kind: ProcessRowKind?, icon image: NSImage? = nil) -> Bool {
+    func show(_ new: PlainListCell, _ look: PlainListLook, _ kind: ProcessRowKind?, icon image: NSImage? = nil, depth: Int = 0, isOpen: Bool? = nil) -> Bool {
         if let image, icon?.image !== image { put(image) }
         let old = content, isRestyled = generation != look.table.generation
-        guard new != old || isRestyled || kind != self.kind else { return false }
+        let isMoved = triangle != nil && (depth != self.depth || isOpen != self.isOpen)
+        guard new != old || isRestyled || kind != self.kind || isMoved else { return false }
+        if let triangle, isMoved || isRestyled || new.text != old?.text || kind != self.kind {
+            (self.depth, self.isOpen, indent, needsLayout) = (depth, isOpen, look.table.indent, true)
+            triangle.isHidden = isOpen == nil
+            triangle.image = NSImage(systemSymbolName: isOpen == true ? "chevron.down" : "chevron.right", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: sz(9), weight: .semibold))
+            triangle.contentTintColor = look.table.paint(kind)?.dim ?? look.small.dim
+            triangle.setAccessibilityLabel((isOpen == true ? "Close" : "Open") + " the branch of \(new.text)")
+        }
         if isRestyled || new.isDim != old?.isDim || kind != self.kind {
             let paint = look.table.paint(kind)
             label.textColor = new.isDim ? paint?.dim ?? look.small.dim : paint?.text ?? look.small.text
@@ -1244,7 +1340,13 @@ final class PlainListCellView: NSView {
 
     override func layout() {
         super.layout()
-        let height = label.intrinsicContentSize.height, left = icon == nil ? gap : 2 * gap + side
+        var left = icon == nil ? gap : 2 * gap + side
+        if let triangle {
+            left += CGFloat(depth) * indent
+            triangle.frame = NSRect(x: left, y: 0, width: indent, height: bounds.height)
+            left += indent + gap / 2
+        }
+        let height = label.intrinsicContentSize.height
         icon?.frame = NSRect(x: gap, y: ((bounds.height - side) / 2).rounded(), width: side, height: side)
         label.frame = NSRect(x: left, y: ((bounds.height - height) / 2).rounded(), width: max(bounds.width - left - gap, 0), height: height)
     }

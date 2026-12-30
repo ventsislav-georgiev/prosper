@@ -576,6 +576,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         menu.addItem(properties)
         findItems(ids, actions).forEach(menu.addItem)
         if let item = actions.stuckItem(ids) { menu.addItem(item) }
+        if let item = actions.stacksItem(ids) { menu.addItem(item) }        // #3235
         if ids.count == 1, let row = actions.known(ids).first, let item = actions.service?(row) { menu.addItem(item) }     // #3155
         if let item = actions.windowItem(ids) { menu.addItem(item) }        // #3150
         menu.addItem(.separator())

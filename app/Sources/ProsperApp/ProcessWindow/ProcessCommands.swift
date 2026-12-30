@@ -12,6 +12,8 @@ enum ProcessCommand: Hashable {
     case stuck, notes
     /// #3234: the list of every window of the Mac.
     case windows
+    /// #3235
+    case stacks
     /// #3100: at this page; nil: where it was left.
     case systemInfo(String?)
     /// #3133: this small graph in the toolbar.
@@ -32,7 +34,7 @@ enum ProcessCommand: Hashable {
     /// #3148: these are about the programs, columns, colours, rules and search of the tab Processes.
     private var isOfProcesses: Bool {
         switch self {
-        case .columns, .colours, .mode, .hide, .collapse, .expand, .tree, .scrollToNew, .end, .forceEnd, .details, .stuck: true
+        case .columns, .colours, .mode, .hide, .collapse, .expand, .tree, .scrollToNew, .end, .forceEnd, .details, .stuck, .stacks: true
         default: false
         }
     }
@@ -76,6 +78,9 @@ enum ProcessCommand: Hashable {
         case .stuck:
             let isOne = selection.count == 1 && actions.stuck != nil
             return Look(title: ProcessStuckWindows.menuTitle, tip: isOne ? "Look at the selected program for a second and say what it waits for" : "Why Is It Stuck: select one program first", symbol: "hourglass", isEnabled: isOne)
+        case .stacks:
+            let why = actions.stacks == nil ? "Search Stacks is not here" : ProcessStackSearchWindow.refusal(selection.count)
+            return Look(title: ProcessStackSearchWindow.menuTitle, tip: why ?? "Look at each of the selected programs for a second and find a function, a library or a thread in their stacks", symbol: "text.magnifyingglass", isEnabled: why == nil)
         case .notes: return Look(title: ProcessNoteWindow.title + "\u{2026}", tip: "Every program that you gave a comment, a highlight or a rule, also those that do not run", symbol: "text.bubble")
         case .findWindow: return Look(title: "Find Window", tip: ProcessWindowFinder.tip, symbol: "scope")
         case .windows: return Look(title: ProcessWindowListWindow.title + "\u{2026}", tip: "Every window of this Mac, with its app, its size and its screen", symbol: "macwindow.on.rectangle")
@@ -144,6 +149,7 @@ enum ProcessCommand: Hashable {
         case .save: model.save()
         case .systemInfo(let page): frame.openSystem(page)
         case .stuck: actions.openStuck(actions.selected)
+        case .stacks: actions.openStacks(actions.selected)
         case .notes: frame.openNotes()
         case .windows: frame.openWindows()
         case .findWindow: frame.finder.begin(in: model, isHeld: false)
@@ -257,7 +263,7 @@ struct ProcessMenu {
             .below("Opacity", ProcessFrame.Settings.opacities.map { .command(.opacity($0)) }),
         ]),
         // #3170
-        ProcessMenu(name: "Tools", entries: [.command(.stuck), .command(.findWindow), .command(.windows), .command(.notes), .line, .command(.ping), .command(.trace), .command(.whois), .line, .command(.activityMonitor)]),
+        ProcessMenu(name: "Tools", entries: [.command(.stuck), .command(.stacks), .command(.findWindow), .command(.windows), .command(.notes), .line, .command(.ping), .command(.trace), .command(.whois), .line, .command(.activityMonitor)]),
     ]
 
     /// Made anew each time it opens, so it shows what is true then.

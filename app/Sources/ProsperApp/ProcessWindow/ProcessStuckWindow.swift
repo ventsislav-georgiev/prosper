@@ -35,6 +35,9 @@ final class ProcessStuckModel: ObservableObject {
     @Published private(set) var border: Double
     var save: (_ name: String, _ bytes: Data, _ failed: @escaping (String) -> Void) -> Void = { _, _, _ in }
     var announce: (String) -> Void = { _ in }
+    /// #3235: of the program itself, and the way to the Finder.
+    var path: String?, reveal: (URL) -> Void = { _ in }
+    private var isRevealing = false
 
     private let sampler: ProcessStuckSampler, line: ProcessStuckLine, keepBorder: (Double) -> Void
     private var task: Task<Void, Never>?, isStopped = false
@@ -55,7 +58,9 @@ final class ProcessStuckModel: ObservableObject {
         }
         threads = PlainList(name: "threads", columns: ProcessStuckList.threads, layout: list(threadsName), keep: { keepList(threadsName, $0) })
         calls = PlainList(name: "stack", columns: ProcessStuckList.calls, options: ProcessStuckList.options, layout: list(callsName), keep: { keepList(callsName, $0) })
-        calls.hiddenWords = "of macOS"
+        calls.hiddenWords = ProcessStuckList.hidden(calls)
+        calls.onOption = { [weak self] in self?.optionTurned() }
+        calls.entries = { [weak self] rows in [ProcessStackLibrary.entry(rows) { self?.showLibrary($0) }] }
         (threads.program, calls.program) = (name, name)         // #3167
         threads.onSelect = { [weak self] in
             guard let self, threads.selection.count == 1, let one = threads.selection.first else { return }
@@ -106,7 +111,14 @@ final class ProcessStuckModel: ObservableObject {
         task = nil
         phase = .still
         if case .found(let new) = answer { return show(new) }
-        let new: Problem = switch answer {
+        let new = Self.problem(answer, name)
+        problem = new
+        announce(new.text)
+    }
+
+    /// Why there is no report. #3235: for the search in several programs too.
+    static func problem(_ answer: ProcessStuckAnswer, _ name: String) -> Problem {
+        switch answer {
         case .ended: Problem(text: "The program ended while it was looked at.")
         case .late(let longest): Problem(text: "It took longer than \(longest) seconds to look at \(name). Prosper ended its look; the program goes on.")
         case .unsure: Problem(text: "macOS does not tell whether \(name) is still the same program.")
@@ -116,8 +128,6 @@ final class ProcessStuckModel: ObservableObject {
         case .noReport, .found: Problem(text: "The report about \(name) cannot be read.")
         case .stopped: Problem(text: "The look at \(name) was stopped.")
         }
-        problem = new
-        announce(new.text)
     }
 
     private func show(_ new: ProcessStuckResult) {
@@ -146,7 +156,28 @@ final class ProcessStuckModel: ObservableObject {
         guard key != chosen else { return }
         chosen = key
         calls.selection = []
-        calls.show(result.callRows(place))
+        showCalls(result, place)
+    }
+
+    private func showCalls(_ result: ProcessStuckResult, _ place: Int) {
+        calls.show(result.callRows(place, highlights: calls.isOn(ProcessStuckList.highlight), program: path))
+    }
+    private func optionTurned() {
+        calls.hiddenWords = ProcessStuckList.hidden(calls)
+        if let result, let place = chosen.flatMap(result.place(of:)) { showCalls(result, place) }
+    }
+
+    /// #3235: one at a time: its disk may not answer.
+    func showLibrary(_ path: String) {
+        guard !isStopped, !isRevealing else { return }
+        isRevealing = true
+        Task { [weak self] in
+            let file = await ProcessDetailWork.files { ProcessStackLibrary.find(path) }
+            guard let self else { return }
+            isRevealing = false
+            guard !isStopped else { return }
+            if let file { reveal(file) } else { notice = ProcessStackLibrary.gone(path) }
+        }
     }
 
     // MARK: search
@@ -180,7 +211,7 @@ final class ProcessStuckModel: ObservableObject {
         guard hit.call != nil else { return }
         guard let row = hit.row.map(String.init) else { return notice = "\u{201C}\(search)\u{201D} is on another branch of this thread" }
         if calls.isFiltered { _ = calls.clearFilter() }
-        guard calls.visible.contains(where: { $0.id == row }) else { return notice = "\u{201C}\(search)\u{201D} is in a function of macOS, and those are hidden" }
+        guard calls.visible.contains(where: { $0.id == row }) else { return notice = "\u{201C}\(search)\u{201D} is in a function \(ProcessStuckList.hidden(calls)), and those are hidden" }
         calls.select(row)
     }
 
@@ -248,15 +279,13 @@ final class ProcessStuckModel: ObservableObject {
     static let lookTip = "Look at the program again now (\u{2318}R); this stops it for tiny moments."
 
     func viewMenu() -> NSMenu {
-        let menu = NSMenu(), isHiding = calls.isOn(ProcessStuckList.hideMacOS), option = ProcessStuckList.options.first
+        let menu = NSMenu()
         menu.autoenablesItems = false
         let look = ProcessMenuItem(title: "Look Again") { [weak self] in self?.look() }
         (look.isEnabled, look.toolTip) = (phase == .still, Self.lookTip)
         menu.addItem(look)
         menu.addItem(.separator())
-        let hide = ProcessMenuItem(title: option?.title ?? "") { [weak self] in self?.calls.turn(ProcessStuckList.hideMacOS) }
-        (hide.state, hide.toolTip) = (isHiding ? .on : .off, option?.hint)
-        menu.addItem(hide)
+        ProcessStuckList.items(calls).forEach(menu.addItem)
         return menu
     }
 
@@ -303,6 +332,8 @@ final class ProcessStuckWindows {
         ProcessStuckModel(id: row.id, name: row.shownName, sampler: sampler, line: line, list: Preferences.processInspectorList, keepList: Preferences.keepProcessInspectorList)
     }
     var ownPID = getpid()
+    /// #3235: shows a library in the Finder; the app sets it.
+    var reveal: (URL) -> Void = { _ in }
     var isOnTop: () -> Bool = { Preferences.processInspectorFrame.isOnTop }
     var present: (NSWindow) -> Void = { DockPolicy.present($0) }
     var rememberFrame: (_ window: NSWindow, _ beside: NSWindow?) -> Void = { window, beside in
@@ -335,6 +366,8 @@ final class ProcessStuckWindows {
         guard entries.count < Self.most else { return Self.full }
         let id = row.id, model = makeModel(row), window = Self.build(model)
         model.save = { [weak self, weak window] name, bytes, failed in if let self, let window { save(window, name, bytes, failed) } }
+        model.path = row.path
+        model.reveal = { [weak self] in self?.reveal($0) }
         model.announce = { text in
             NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                                  userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.low.rawValue])

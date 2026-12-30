@@ -94,6 +94,10 @@ tag from the now-released section and put it on the new top draft.
 - The volume mixer never shows the icon of a program that has ended beside another one. (#3239)
 - Agents window: rename, colour, delete and set the pattern of a group on another Mac from its header, and make a new
   one there from Move to group. (#3344)
+- Process Inspector: Search Stacks finds a function, a library or a thread in the stacks of up to 20 selected programs
+  at once, and goes from there to the program or the thread. (#3235)
+- Why Is It Stuck can hide the program's own functions, highlight those of macOS, and show the library of a function
+  in the Finder. (#3235)
 
 ## v2.215.0
 

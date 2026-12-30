@@ -153,7 +153,7 @@ final class ProcessStuckSampleTests: XCTestCase {
         let calls = result.callRows(try XCTUnwrap(result.order.first))
         XCTAssertEqual(calls.map(\.id), (0..<10).map(String.init))
         XCTAssertEqual(calls.first?.cells.map(\.text).prefix(3), ["0", "mach_msg2_trap", "libsystem_kernel.dylib"])
-        let own = calls.filter { $0.option == nil }
+        let own = calls.filter { $0.option == ProcessStuckList.hideOwn }
         XCTAssertEqual(own.map { $0.cells.dropFirst().first?.text }, ["main"])
         XCTAssertTrue(own.first?.cells.dropFirst().first?.isBold == true && calls.first?.cells.first?.isDim == true)
     }

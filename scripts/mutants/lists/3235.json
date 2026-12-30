@@ -1,0 +1,70 @@
+{
+ "entry": 3235,
+ "filter": "ProcessStackRowsTests|ProcessStackTreeTests|ProcessStackSearchTests",
+ "mutants": [
+  {
+   "name": "a-stopped-look-still-counts",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessStackSearch.swift",
+   "old": "guard turn == token, programs.indices.contains(place) else { return }",
+   "new": "guard programs.indices.contains(place) else { return }",
+   "filter": "ProcessStackSearchTests/testStopEndsAtOnceAndKeepsWhatIsThere",
+   "expect": "killed"
+  },
+  {
+   "name": "prosper-looks-at-itself",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessStackSearch.swift",
+   "old": "guard programs[place].row.id.pid == ownPID else { return enter(place) }",
+   "new": "guard programs[place].row.id.pid == -1 else { return enter(place) }",
+   "filter": "ProcessStackSearchTests/testOneAfterTheOtherAndTheRefusedOneIsNamed",
+   "expect": "killed"
+  },
+  {
+   "name": "it-begins-while-hidden",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessStackSearch.swift",
+   "old": "guard !isCovered else {             // hidden while it waited",
+   "new": "guard !isClosed else {             // hidden while it waited",
+   "filter": "ProcessStackSearchTests/testTheLineOfTheOtherWindowsAndACoveredOne",
+   "expect": "killed"
+  },
+  {
+   "name": "own-frames-are-not-hidden",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessStackSearch.swift",
+   "old": "if isOwn && how.hidesOwn || isOfMacOS && how.hidesMacOS {",
+   "new": "if isOfMacOS && how.hidesMacOS {",
+   "filter": "ProcessStackRowsTests/testHideAndHighlight",
+   "expect": "killed"
+  },
+  {
+   "name": "another-program-with-its-pid-is-gone-to",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessStackSearch.swift",
+   "old": "say(\"\\(program.row.shownName) has ended\")",
+   "new": "go(program, place.thread)",
+   "filter": "ProcessStackSearchTests/testGoToProcessThreadAndLibrary",
+   "expect": "killed"
+  },
+  {
+   "name": "the-hidden-part-of-a-path-is-shown-to-the-finder",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessStuckSample.swift",
+   "old": "path.hasPrefix(\"/\"), !path.contains(\"/*/\") { return path }",
+   "new": "path.hasPrefix(\"/\") { return path }",
+   "filter": "ProcessStackRowsTests/testTheFileOfALibrary",
+   "expect": "killed"
+  },
+  {
+   "name": "a-closed-branch-stays-open",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift",
+   "old": "inside.isEmpty ? nil : !closed.contains(row.id))",
+   "new": "inside.isEmpty ? nil : true)",
+   "filter": "ProcessStackTreeTests/testBranchesSortAndClose",
+   "expect": "killed"
+  },
+  {
+   "name": "a-thread-that-is-gone-is-not-told",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+   "old": "                findWantedThread()\n",
+   "new": "",
+   "filter": "ProcessStackSearchTests/testAThreadInTheWindowOfItsProgram",
+   "expect": "killed"
+  }
+ ]
+}

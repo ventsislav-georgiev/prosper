@@ -15,6 +15,7 @@ final class ProcessInspectorWindow {
         shared.history = .shared
         shared.details.services.book.make = { (ProcessServicesLive.newReader(), ProcessServicesLive.live().doer) }
         shared.details.services.book.reveal = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+        shared.details.stuck.reveal = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
         shared.details.sessions.tools = .live()
         shared.notes.goLive()
         shared.windowList.goLive()
@@ -40,6 +41,7 @@ final class ProcessInspectorWindow {
             pings.extLive = extLive
             traces.extLive = extLive
             whois.extLive = extLive
+            stacks.extLive = extLive
             if !extLive { window?.close() }
             details.allFacts.setLive(extLive)
             if !extLive { leaders.removeAll() }
@@ -62,6 +64,8 @@ final class ProcessInspectorWindow {
     let traces = ProcessTraceWindows()
     /// #3184: the Whois windows; likewise.
     let whois = ProcessWhoisWindows()
+    /// #3235: the window Search Stacks; likewise.
+    let stacks: ProcessStackSearchWindow
     func openNet(_ tool: ProcessNetTool, _ found: NetFound) -> String? {
         switch tool {
         case .ping: pings.open(found)
@@ -82,6 +86,8 @@ final class ProcessInspectorWindow {
 
     init(details: ProcessDetailWindows = ProcessDetailWindows()) {
         self.details = details
+        stacks = ProcessStackSearchWindow(details.stuck)
+        stacks.goToThread = { [weak details] in details?.open($0, thread: $1) }
         details.allFacts.tell = { [weak self] in self?.model?.announce($0) }
         details.allFacts.isWanted = { [weak self] in self.map { $0.window != nil || $0.details.count > 0 } ?? false }
         details.hasMain = { [weak self] in self?.model != nil }
@@ -91,6 +97,7 @@ final class ProcessInspectorWindow {
         details.services.book.goToProgram = { [weak self] in self?.goToProgram($0, $1) }
         notes.goToProgram = { [weak self] in self?.goToProgram($0, $1) }
         windowList.goToProcess = { [weak self] in self?.goToProgram($0, $1) }
+        stacks.goToProgram = { [weak self] in self?.goToProgram($0, $1) }
         notes.trouble = background.$trouble.eraseToAnyPublisher()
         details.openNet = { [weak self] in self?.openNet($0, $1) }
         traces.openNet = { [weak self] in self?.openNet($0, $1) }
@@ -215,6 +222,7 @@ final class ProcessInspectorWindow {
         model.frame.system = { [weak self] in self?.reading() }
         model.actions.properties = { [weak self] in self?.details.open($0, $1) }
         model.actions.stuck = { [weak self] in self?.details.stuck.open($0) }
+        model.actions.stacks = { [weak self] in self?.stacks.open($0) }
         let win = Self.build(model)
         rememberFrame(win)
         win.clampToContentMinSize()
@@ -231,6 +239,7 @@ final class ProcessInspectorWindow {
             self?.pings.follow(onTop: $0)
             self?.traces.follow(onTop: $0)
             self?.whois.follow(onTop: $0)
+            self?.stacks.follow(onTop: $0)
             win?.keep(onTop: $0)   // last: whatever macOS does with the order at a new level, this window is in use
         }
         model.frame.setOpacity = { [weak win] in win?.alphaValue = CGFloat($0) / 100 }

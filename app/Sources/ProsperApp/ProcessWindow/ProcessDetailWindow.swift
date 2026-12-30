@@ -533,6 +533,22 @@ final class ProcessDetailModel: ObservableObject {
         askFileCount()
     }
 
+    /// #3235: a thread that the next reading does not have is said to be gone.
+    func go(toThread number: UInt64) {
+        guard !isStopped else { return }
+        turn(to: .threads)
+        _ = threads.clearFilter()
+        wantedThread = String(number)
+        threads.select(String(number))
+        askThreads()
+    }
+    private var wantedThread: String?
+    private func findWantedThread() {
+        guard let wanted = wantedThread else { return }
+        wantedThread = nil
+        if threads.rows.contains(where: { $0.id == wanted }) { threads.select(wanted) } else { actions.tell(id, "Thread \(wanted) is no longer there") }
+    }
+
     /// What only the page on screen needs.
     private func refreshPage() {
         guard isLive, !isCovered else { return }
@@ -586,6 +602,7 @@ final class ProcessDetailModel: ObservableObject {
             switch answer {
             case .given(let new):
                 if let made { threads.take(made) }
+                findWantedThread()
                 if new != live.threads { live.threads = new }
             case .not(.ended), .late: break         // the next look at the program says it
             case .not(let why):
@@ -940,6 +957,13 @@ final class ProcessDetailWindows {
         window.makeFirstResponder(nil)
         model.start()
         if let last = sessions.last { model.take(last.session(of: id)) }
+        return nil
+    }
+
+    /// #3235: from a found function: the page Threads with this thread selected.
+    func open(_ row: ProcessRow, thread: UInt64) -> String? {
+        if let why = open(row) { return why }
+        model(row.id)?.go(toThread: thread)
         return nil
     }
 
