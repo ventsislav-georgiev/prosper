@@ -250,6 +250,7 @@ final class XrayFollow: ObservableObject {
             }
         }
         state = s
+        if let tasks = s.tasks { XrayFarTodos.shared.took(target, tasks) }   // #3288
         if t.whole { builder.first.land(t.asked) }   // #2870: on screen: what follows runs at .utility
     }
 

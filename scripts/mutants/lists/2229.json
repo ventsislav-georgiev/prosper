@@ -69,7 +69,7 @@
   {
    "name": "2229-ax-no-age",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "var axValue: String { stale.map { \"Status from \\($0)\" } ?? \"\" }",
+   "old": "var axValue: String { [quiet ? \"Stale\" : nil, stale.map { \"Status from \\($0)\" }].compactMap { $0 }.joined(separator: \", \") }",
    "new": "var axValue: String { \"\" }",
    "expect": "killed",
    "note": "axValue always \"\"; same row and testDrawnListSaysTheAge (AX value)"

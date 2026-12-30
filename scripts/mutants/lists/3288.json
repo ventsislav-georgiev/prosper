@@ -1,0 +1,30 @@
+{
+  "entry": 3288,
+  "filter": "XrayFarTests",
+  "mutants": [
+    {"name": "m1_the_refresh_of_this_mac", "file": "app/Sources/ProsperApp/AgentWindow/XrayFar.swift",
+     "old": "(merged, status, refresh) = (local.merged, local.status, nil)", "new": "(merged, status, refresh) = (local.merged, local.status, local.refresh)",
+     "expect": "killed", "filter": "XrayFarTests/testTheListIsALocalOnesFromTheRowsMeta", "note": "a Refresh would run this Mac's kit for another Mac's session"},
+    {"name": "m2_a_stale_row_as_now", "file": "app/Sources/ProsperApp/AgentWindow/XrayFar.swift",
+     "old": "lines = r?.stale == true ? local.lines?.map(\\.quieted) : local.lines", "new": "lines = local.lines",
+     "expect": "killed", "filter": "XrayFarTests/testAStaleRowsAreQuiet", "note": "what it was, drawn as what it is"},
+    {"name": "m3_a_group_of_any_mac", "file": "app/Sources/ProsperApp/AgentWindow/XrayFar.swift",
+     "old": "return rows.first { $0.remote?.host == host && $0.remote?.name == g.session }?.id", "new": "return rows.first { $0.remote?.name == g.session }?.id",
+     "expect": "killed", "filter": "XrayFarTests/testAGroupThatIsNotListedThereOpensNothing", "note": "a third Mac's session of that name"},
+    {"name": "m4_an_ended_id_goes_by_name", "file": "app/Sources/ProsperApp/AgentWindow/XrayFar.swift",
+     "old": "if let id = g.sessionID, !id.isEmpty,", "new": "if let id = g.sessionID, id.isEmpty,",
+     "expect": "killed", "filter": "XrayFarTests/testAnEndedSessionsIDIsNeverTheLiveNamesake", "note": "the live session that took the name"},
+    {"name": "m5_this_macs_home", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+     "old": "homeSet ?? (target.host == nil ? Self.homeHere : farFolder().flatMap(XrayTarget.home(ofFolder:)) ?? \"\")", "new": "homeSet ?? Self.homeHere",
+     "expect": "killed", "filter": "XrayFarTests/testAFarPanelsPathsAreShortenedByItsOwnHome", "note": "another Mac's paths by this Mac's home"},
+    {"name": "m6_a_folder_with_control_characters", "file": "app/Sources/ProsperApp/AgentWindow/XrayFar.swift",
+     "old": "guard !folder.unicodeScalars.contains(where: { hidden.contains($0.properties.generalCategory) }) else { return nil }", "new": "_ = hidden",
+     "expect": "killed", "filter": "XrayFarTests/testTheHomeIsReadOffTheFolder", "note": "a folder is outside text"},
+    {"name": "m7_a_stale_number", "file": "app/Sources/ProsperApp/AgentWindow/XrayFar.swift",
+     "old": "r.stale ? nil : XrayTarget(host: r.host, name: r.name)", "new": "XrayTarget(host: r.host, name: r.name)",
+     "expect": "killed", "filter": "XrayFarTests/testTheNumberIsAWholeListsAsALocalChips", "note": "a number of then beside a stale session"},
+    {"name": "m8_a_stale_mac_says_its_sessions_are_gone", "file": "app/Sources/ProsperApp/AgentWindow/XrayFar.swift",
+     "old": ".union(hosts.map(\\.host)).subtracting(hosts.filter(\\.stale).map(\\.host))", "new": ".union(hosts.map(\\.host))",
+     "expect": "killed", "filter": "XrayFarTests/testASessionThatLeavesItsListLosesItsNumber", "note": "the link of R39 is M10-link-remote of 1357.json"}
+  ]
+}

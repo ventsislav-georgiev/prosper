@@ -500,7 +500,7 @@ final class AgentTerminalController: ObservableObject {
 
     /// ⌘-click on a URL or an OSC 8 link: web and mail links to openURL; a text file to the Text Viewer
     /// (#1719: its disk check off main, fileCheck);
-    /// #1357: a prosper-xray link to the ref card (a local session's only); never any other file or an app.
+    /// #1357: a prosper-xray link to the ref card (#3288: another Mac's session's too, by its own refs); never any other file or an app.
     func open(_ link: String) {
         if let url = URL(string: link), let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) {
             // #3280: localhost in a session of another Mac is that Mac's.
@@ -511,7 +511,7 @@ final class AgentTerminalController: ObservableObject {
             return
         }
         if let url = URL(string: link), url.scheme?.lowercased() == XrayRefLink.scheme {
-            if remoteHost == nil { openRefLink(url, view?.window, key) }
+            openRefLink(url, view?.window, key)
             return
         }
         // A remote row's paths are another machine's: never open one here, not even an absolute one (same-named local file).

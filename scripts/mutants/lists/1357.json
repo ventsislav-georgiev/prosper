@@ -62,15 +62,15 @@
   {
    "name": "M10-link-remote",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "if remoteHost == nil { openRefLink(url, view?.window, key) }",
-   "new": "openRefLink(url, view?.window, key)",
+   "old": "            openRefLink(url, view?.window, key)\n",
+   "new": "            if remoteHost == nil { openRefLink(url, view?.window, key) }\n",
    "expect": "killed"
   },
   {
    "name": "M11-link-dropped",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "if remoteHost == nil { openRefLink(url, view?.window, key) }",
-   "new": "_ = url",
+   "old": "            openRefLink(url, view?.window, key)\n",
+   "new": "            _ = url\n",
    "expect": "killed"
   },
   {

@@ -3923,6 +3923,7 @@ struct AgentRemoteHeader: View {
     let switcher: AgentPaneSwitch?
     /// The row whose last chip click found no Tasks tab (a click on another session starts clean).
     @State private var none: AgentSidebar.RowID? = nil
+    @ObservedObject private var farTodos = XrayFarTodos.shared   // #3288
 
     /// #1476: rows build the header too (the private @State keeps the memberwise init in this file).
     init(row: AgentSidebar.Row, remote: AgentSidebar.Remote, pane: UUID, switcher: AgentPaneSwitch? = nil,
@@ -3994,11 +3995,12 @@ struct AgentRemoteHeader: View {
     }
 
     var todosButton: some View {
-        let noList = none == row.id
+        let noList = none == row.id, count = noList ? nil : farTodos.shown(remote)
         return Button { Self.todosTapped(in: AgentsNSWindow.window(of: pane), clear: { none = nil }) { none = row.id } } label: {
-            Image(systemName: "checklist").font(Neon.font(11)).foregroundStyle(Neon.textSecondary).opacity(noList ? 0.45 : 1)
+            AgentFarTodosFace(count: count).opacity(noList ? 0.45 : 1)
         }
-        .buttonStyle(.plain).help(Self.todosHelp(noList: noList)).accessibilityLabel(Self.todosOpens)
+        .buttonStyle(.plain).help(Self.todosHelp(noList: noList))
+        .accessibilityLabel(count.map { "\($0.label), \(Self.todosOpens)" } ?? Self.todosOpens)
         .accessibilityValue(noList ? Self.todosReason : "")
         .background(XrayCardAnchor())   // #1401: window(of: pane) finds this window, and the X-ray card hangs from the chip
     }
@@ -6426,7 +6428,7 @@ struct AgentSessionHeader: View {
             if switcher != nil { Color.clear.frame(width: AgentPaneSwitch.chevronRoom(15), height: 1) }   // #1491
             if chipShown { stateChip }
             if let todos = shownTodos { AgentTodosChip(todos: todos, open: todosOpen) }
-            if far?.list != nil { Color.clear.frame(width: sz(14), height: sz(18)) }   // #3282: a view with an anchor is never drawn twice
+            if let far, far.list != nil { AgentFarTodosRoom(remote: far.remote) }   // #3282: a view with an anchor is never drawn twice
             if AgentWebButton.of(panes, pane) != nil { Color.clear.frame(width: AgentWebButton.width, height: sz(18)) }   // #2853
             if xrayPane != nil { Color.clear.frame(width: AgentXrayButton.width, height: sz(18)) }   // #1476: the X-ray button
             Color.clear.frame(width: sz(18), height: sz(18))   // the "⋯"

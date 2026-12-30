@@ -2874,6 +2874,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
 
     /// #3284: a list of the other Macs changed; new times alone ask for no build here (`SidebarInputs`).
     func remoteSessionsChanged(_ change: AgentRemoteList.Change) {
+        if change == .content { XrayFarTodos.shared.listed(remotes.remoteSessions, hosts: remotes.remoteHosts) }   // #3288
         guard let s = store else { return }
         refresh(sessions: s.sessions, history: s.history, sort: s.sort, groups: s.sessionGroups, details: s.details,
                 actions: s.actions)

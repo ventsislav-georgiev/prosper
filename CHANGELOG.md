@@ -106,6 +106,9 @@ tag from the now-released section and put it on the new top draft.
   whole list, to show its file in the Finder (Command-Return), or to search online for its name. Only the name is
   sent, and only when you choose it; pick DuckDuckGo, Google, Bing, Ecosia or Startpage in the settings of the Process
   Inspector. (#3229)
+- X-ray for a session on another Mac now lists its pull requests, opens that Mac's sessions from search results and
+  reference links from its terminal, shortens paths by that Mac's home folder, and its header shows the number of
+  todos once X-ray has read them. (#3288)
 
 ## v2.214.0
 

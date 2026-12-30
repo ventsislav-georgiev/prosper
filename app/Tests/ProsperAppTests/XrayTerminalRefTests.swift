@@ -157,9 +157,9 @@ final class XrayTerminalRefTests: XCTestCase {
         }
     }
 
-    /// Red if a prosper-xray link reaches the system or the Text Viewer, misses the card path, or a remote row's does.
+    /// Red if a prosper-xray link reaches the system or the Text Viewer, or misses the card path (#3288: a remote row's takes it too).
     func testAProsperXrayLinkGoesToTheCardPathOnly() throws {
-        for (key, expected) in [(local, 1), (remote, 0)] {
+        for (key, expected) in [(local, 1), (remote, 1)] {
             let t = AgentTerminalController()
             t.spawn = { _, _ in AgentTerminalTests.FakeChild() }
             t.makeScreen = { AgentTerminalTests.FakeScreen($0) }

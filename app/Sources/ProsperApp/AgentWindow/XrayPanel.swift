@@ -797,10 +797,12 @@ final class XrayPanels: ObservableObject {
             (pane == w.layout.focused ? w.terminal : w.runtimes[pane]?.terminal)?.say(line)
         }
         m.cwd = { Self.cwd(pane, target) }
+        m.farFolder = { Self.model(pane)?.farNow(target)?.cwd }   // #3288
         m.liveNames = { Self.liveNames(pane, target) }   // #2024
         m.refResults = { XrayRefResults.on() ? Self.window(pane).map { XrayRefResults.of($0) } : nil }   // #1567
-        // #1611: a local panel's group opens its session to the side; a remote one's sessions are the host's: none
+        // #1611: a local panel's group opens its session to the side; #3288: a remote one's its own Mac's
         m.openSession = { g in
+            if let host = target.host { return Self.model(pane)?.openFarGroup(g, on: host) ?? false }
             guard target.dir != nil, let w = Self.model(pane), let id = XraySearch.row(g, in: w.rows) else { return false }
             w.openToTheSide(id)
             return true
@@ -1036,7 +1038,7 @@ final class XrayPanelModel: ObservableObject {
     }
     /// nil: no Tasks tab (design 3.9: exit not 0, a schema other than 1, an empty list, a shell).
     @Published var tasks: XrayTasks? {   // set here and by the poller (XrayPoller.swift)
-        didSet { if tasks != oldValue { taskColsMemo = nil } }
+        didSet { if tasks != oldValue { taskColsMemo = nil; XrayFarTodos.shared.took(target, tasks) } }   // #3288
     }
     /// #1974: nil: no Questions tab (Tasks' rule: exit not 0, a schema other than 1, no row; an older dch refuses the form).
     @Published var questions: XrayTasks? {   // set by the open read and the poller (XrayPoller.swift), never by the follow
@@ -1299,7 +1301,15 @@ final class XrayPanelModel: ObservableObject {
     /// #2053: which view this drawer's session shows, as far as Prosper switched it, and the switch in flight.
     let agentSwitch = XrayAgentSwitchModel()
     var cwd: () -> String? = { nil }
-    var home = NSHomeDirectory()
+    /// What paths are shortened by. #3288: another Mac's home, read off its row's folder; none known: "", the path in full.
+    var home: String {
+        get { homeSet ?? (target.host == nil ? Self.homeHere : farFolder().flatMap(XrayTarget.home(ofFolder:)) ?? "") }
+        set { homeSet = newValue }
+    }
+    private var homeSet: String?
+    private static let homeHere = NSHomeDirectory()
+    /// #3288: the folder the row of another Mac's session says now.
+    var farFolder: () -> String? = { nil }
     /// The Todos chip's: run instead of keeping the panel when the read finds no Tasks tab (Q3).
     var fallback: (() -> Void)?
     /// #1354: Prompts shows the automatic rows (dch `n`, off at open) / hides other sessions' messages (`a`); #1815: the
@@ -2993,6 +3003,8 @@ struct XrayBottomView: View {
     var column = false
     /// #2483: the band alone in its own drawer (the bands apart): the drawer's whole height, no divider, the drawer's X.
     var alone = false
+    /// #3288: the window whose list says the pull requests of a session of another Mac.
+    var far: AgentWindowModel? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -3002,6 +3014,8 @@ struct XrayBottomView: View {
                 Rectangle().fill(XrayInk.stroke).frame(height: 1)
                 Group {
                     switch bottom.tab {
+                    case .prs where far != nil && target?.host != nil:   // #3288
+                        if let far { XrayFarPRs(model: far, target: target, minute: bottom.minute) }
                     case .agents, .shells, .prs:
                         if let store { XrayBottomSession(store: store, target: target, tab: bottom.tab, minute: bottom.minute) } else { XrayBottomLists.body(bottom.tab, nil, now: 0) }
                     case .questions, .schedules:
@@ -3060,6 +3074,8 @@ struct XrayBottomView: View {
             // #2145: Questions and Schedules carry the panel's count, redrawn by its own observer
             if let panel, t.xray != nil {
                 XrayBottomTitle(panel: panel, tab: t) { button(t, title: $0, spoken: $1, counts: counts, loading: $2) }
+            } else if t == .prs, let far, target?.host != nil {   // #3288
+                XrayFarPRsTitle(model: far, target: target) { button(t, title: $0, spoken: $1, counts: counts, loading: $2) }
             } else if let store, t.xray == nil {
                 // #2241: PRs, Agents and Shells carry the count of the rows they list, redrawn by the island store's own
                 // observer (the one their lists use), not the strip's owner
@@ -3463,9 +3479,11 @@ struct XrayBottomLine: Equatable, Identifiable, Sendable {
     var copy: String? = nil
     /// #2229: a PR row whose status read is old ("7 minutes ago"): its CI and review badges dim, its AX value says so.
     var stale: String? = nil
+    /// #3288: a PR row of a stale session of another Mac: what it was, so none of it in an ink of now.
+    var quiet = false
 
     /// #2229: the row's AX value: the status read's age while it is stale, else none.
-    var axValue: String { stale.map { "Status from \($0)" } ?? "" }
+    var axValue: String { [quiet ? "Stale" : nil, stale.map { "Status from \($0)" }].compactMap { $0 }.joined(separator: ", ") }
 
     /// #2051: a linked row's AX label: what a click does, then each badge in words ("…, CI failing, 2 unresolved threads").
     var openLabel: String { (["Open \(title) in the browser"] + badges.map(\.words)).joined(separator: ", ") }
@@ -3623,6 +3641,8 @@ struct XrayPRBadges: View {
     /// #2229: the status read's age ("12 minutes ago") while it is old: CI and review draw in the neutral (secondary) ink,
     /// never green or red; nil: fresh.
     var stale: String? = nil
+    /// #3288: every badge neutral.
+    var quiet = false
 
     /// #2229: a badge's tone as drawn: CI and review neutral while dimmed, every other badge as it is.
     static func tone(_ b: XrayPRBadge, dim: Bool) -> XrayPRBadge.Tone { dim && b.fromStatus ? .neutral : b.tone }
@@ -3659,7 +3679,7 @@ struct XrayPRBadges: View {
             symbol(b)
             if let n = b.count { count(Text(verbatim: "\(n)")) }
         }
-        .foregroundStyle(XrayInk.statusInk(Self.tone(b, dim: stale != nil)))
+        .foregroundStyle(XrayInk.statusInk(quiet ? .neutral : Self.tone(b, dim: stale != nil)))
         .fixedSize()
         .help(Self.help(b, stale: stale))
         .accessibilityElement(children: .ignore)
@@ -4005,6 +4025,7 @@ struct XrayPRRow: View {
                 }
                 .modifier(XrayCopyMenu(copy: l.copy, merge: item, toggle: toggle))
                 XrayAutoMergeMarkView(mark: item.map { XrayAutoMergeMark.of($0, shown: on) }, turn: toggle)   // #2309
+                    .grayscale(l.quiet ? 1 : 0)   // #3288
             }
             if let status = row?.status {
                 Text(verbatim: status).font(Neon.font(XrayText.small)).foregroundStyle(XrayInk.textSecondary).lineLimit(1)
@@ -4348,10 +4369,10 @@ struct XrayBottomList: View {
     func line(_ l: XrayBottomLine, tip: String = "") -> some View {
         HStack(spacing: sz(6)) {
             Image(systemName: symbol).foregroundStyle(XrayInk.textSecondary).accessibilityHidden(true)
-            Text(verbatim: l.title).foregroundStyle(XrayInk.textPrimary).lineLimit(1).truncationMode(.tail).layoutPriority(1).help(tip)
+            Text(verbatim: l.title).foregroundStyle(l.quiet ? XrayInk.textSecondary : XrayInk.textPrimary).lineLimit(1).truncationMode(.tail).layoutPriority(1).help(tip)
             if !l.detail.isEmpty { Text(verbatim: l.detail).foregroundStyle(XrayInk.textSecondary).lineLimit(1).truncationMode(.tail).help(tip) }
             Spacer(minLength: sz(4))
-            if !l.badges.isEmpty { XrayPRBadges(badges: l.badges, stale: l.stale) }   // #2051; #2229 dim; #2265 stale help
+            if !l.badges.isEmpty { XrayPRBadges(badges: l.badges, stale: l.stale, quiet: l.quiet) }   // #2051; #2229 dim; #2265 stale help
             if let label = l.label { Text(verbatim: label).foregroundStyle(XrayInk.textSecondary).lineLimit(1).fixedSize() }
             if let age = l.age { Text(verbatim: age).monospacedDigit().foregroundStyle(XrayInk.textSecondary).lineLimit(1).fixedSize() }
         }
@@ -5051,7 +5072,8 @@ struct XrayDrawer: View {
                                                                   bottomFolded: bottom.collapsed)
                 Group {
                     if apart {   // #2483: the bottom band alone, the drawer's whole size; no top band mounted here
-                        XrayBottomView(panel: p, target: target, store: AgentIslandController.shared.store, total: height, alone: true)
+                        XrayBottomView(panel: p, target: target, store: AgentIslandController.shared.store, total: height, alone: true,
+                                       far: target?.host == nil ? nil : XrayPanels.model(pane))
                             .modifier(AgentPaneProbe(kind: "xray-bottom"))   // tests only (nil probe: nothing)
                     } else {
                         XrayPanelView(panel: p, folded: bottom.topCollapsed)   // #2332: folded, its strip alone
@@ -5067,7 +5089,8 @@ struct XrayDrawer: View {
                             .padding(.trailing, row && !hideTop ? bottomWidth : 0)
                             .overlay(alignment: row ? .trailing : .bottom) {
                                 if alone != .bottom {   // #2457
-                                    XrayBottomView(panel: p, target: target, store: AgentIslandController.shared.store, total: height, column: row)
+                                    XrayBottomView(panel: p, target: target, store: AgentIslandController.shared.store, total: height, column: row,
+                                                   far: target?.host == nil ? nil : XrayPanels.model(pane))
                                         .frame(width: row ? bottomWidth : nil)
                                         .modifier(AgentPaneProbe(kind: "xray-bottom"))   // #2475: tests only (nil probe: nothing)
                                         .overlay(alignment: .leading) { if row && !hideTop { Rectangle().fill(XrayInk.stroke).frame(width: 1) } }
