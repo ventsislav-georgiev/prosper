@@ -40,8 +40,8 @@
   {
    "name": "cancel-no-term",
    "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
-   "old": "guard let pid, pid > 0 else { return }   // before the spawn: run() sees `cancelled` and runs nothing\n        term(pid)",
-   "new": "guard let pid, pid > 0 else { return }   // before the spawn: run() sees `cancelled` and runs nothing",
+   "old": "guard pid > 0 else { return cutHere() }   // before the spawn: run() sees `cancelled` and runs nothing\n        term(pid)",
+   "new": "guard pid > 0 else { return cutHere() }   // before the spawn: run() sees `cancelled` and runs nothing",
    "expect": "killed"
   }
  ]

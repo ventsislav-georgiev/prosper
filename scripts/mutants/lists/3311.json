@@ -1,0 +1,23 @@
+{
+ "entry": 3311,
+ "filter": "DchGroupEditTests",
+ "note": "#3311: another Mac's --group-rename and --group-edit, done by Prosper itself. Every row works on the scratch defaults, a fake dch in memory and its own config file: no dch runs, no real config is read.",
+ "mutants": [
+  {"name": "gate-not-asked", "file": "app/Sources/ProsperApp/Server/DchCtl.swift", "filter": "DchGroupEditTests/testTheCreateGateIsAskedAtEachRequest",
+   "old": "            guard create else { return createOff }\n            return DchGroupEdit(argv)", "new": "            return DchGroupEdit(argv)", "expect": "killed"},
+  {"name": "op-listed-without-the-gate", "file": "app/Sources/ProsperApp/Server/DchConnection.swift", "filter": "DchGroupEditTests/testTheHelloListsTheOpOnlyBehindTheCreateGate",
+   "old": "(create || $0 != \"create\" && $0 != DchGroupEdit.op)", "new": "(create || $0 != \"create\")", "expect": "killed"},
+  {"name": "name-not-checked-as-sent", "file": "app/Sources/ProsperApp/Server/DchGroupEdit.swift", "filter": "DchGroupEditTests/testEveryWordIsCheckedAgain",
+   "old": "            && DchCtl.textOK(s, max: SessionGroup.maxNameBytes) && SessionGroup.validName(s)", "new": "            && SessionGroup.validName(s)", "expect": "killed"},
+  {"name": "blank-sidekicks-stored", "file": "app/Sources/ProsperApp/Server/DchGroupEdit.swift", "filter": "DchGroupEditTests/testEachReasonOverTheList",
+   "old": "            if c.list[i].isOff { return .failure(Refused(reason: \"bad_pattern\")) }\n", "new": "", "expect": "killed"},
+  {"name": "rename-does-not-wait", "file": "app/Sources/ProsperApp/Server/DchGroupEdit.swift", "filter": "DchGroupEditTests/testARenameWaitsForDchsCount",
+   "old": "            after(wait) { done(answer(host: c.name)) }", "new": "            done(answer(host: c.name))", "expect": "killed"},
+  {"name": "count-of-the-first-step", "file": "app/Sources/ProsperApp/AgentIsland/DchGroupRename.swift", "filter": "DchGroupEditTests/testTheCountIsOfThatGroupsLastStep",
+   "old": "where same(s.old, at) { (at, n) = (s.new, a.moved) }", "new": "where same(s.old, at) { n = a.moved }", "expect": "killed"},
+  {"name": "edited-after-the-close", "file": "app/Sources/ProsperApp/Server/DchConnection.swift", "filter": "DchGroupEditTests/testADroppedConnection",
+   "old": "                guard job.open else { return }\n", "new": "", "expect": "killed"},
+  {"name": "cancel-told-to-nobody", "file": "app/Sources/ProsperApp/Server/DchCtl.swift", "filter": "DchGroupEditTests/testACancelAnswersAtOnceAndTheEditStays",
+   "old": "guard pid > 0 else { return cutHere() }", "new": "guard pid > 0 else { return }", "expect": "killed"}
+ ]
+}

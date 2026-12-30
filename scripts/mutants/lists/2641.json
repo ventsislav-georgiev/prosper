@@ -269,7 +269,7 @@
   {
    "name": "2641-config-ungated",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-   "old": "        guard engineOwner(.dchConfig) else { return }\n",
+   "old": "        guard engineOwner(.dchConfig) else { return tell([:]) }\n",
    "new": "",
    "expect": "killed",
    "note": "testTheDchConfigIsWrittenOnlyByTheOwner: the follower writes the file"

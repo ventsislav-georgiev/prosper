@@ -84,6 +84,15 @@ enum DchGroupRename {
         return steps
     }
 
+    /// #3311: the sessions one group took along in a sync: `name` is what the config had for it, `answers` are the steps' in
+    /// order. A swap moves them twice, so the last step of the group counts; none (new, unchanged, the tabs were off): 0.
+    static func moved(_ steps: [Step], _ answers: [Answer], of name: String?) -> Int {
+        guard var at = name else { return 0 }
+        var n = 0
+        for (s, a) in zip(steps, answers) where same(s.old, at) { (at, n) = (s.new, a.moved) }
+        return n
+    }
+
     // MARK: - One rename
 
     /// dch's one line. `moved` is outside data: read as an Int or not at all, then kept in 0...maxMoved.
@@ -98,7 +107,6 @@ enum DchGroupRename {
     /// One rename in every socket dir of `dirs`, bounded per call by `call`; `config` is the file Prosper writes, named to dch
     /// outright. The first dir's call renames the group in it; a second call would find only the new name there (no_group,
     /// and that dir's files untouched), so each further dir gets a config of its own with that one group under its old name.
-    /// #3311 asks this for one rename and its `moved`.
     static func run(_ step: Step, dch: String, config: String, dirs: [String], call: Call) -> Answer {
         guard let args = args(step) else { return .failed("bad_name") }
         func one(_ dir: String, _ config: String) -> Answer {

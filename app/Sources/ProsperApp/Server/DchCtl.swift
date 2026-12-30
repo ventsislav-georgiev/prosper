@@ -394,6 +394,11 @@ enum DchCtl {
     /// The same but for its bytes.
     static func refusal(_ argv: [String], create: Bool, xrayDch: [Int]? = nil, dch: [Int]? = nil) -> String? {
         if let verb = argv.first, let rule = served[verb] { return servedRefusal(argv, rule, create: create, dch: dch) }   // #3319
+        // #3311: Prosper's own two, so whatever the dch; the gate first, for a peer that never looked at the hello
+        if let verb = argv.first, DchGroupEdit.verbs.contains(verb) {
+            guard create else { return createOff }
+            return DchGroupEdit(argv) == nil ? DchGroupEdit.shape(verb) : nil
+        }
         guard argv.count >= 2 || argv.first.flatMap({ rules[$0] }) == .bare else { return "ctl needs a verb and its arguments" }
         guard argv.count <= argvMax else { return "too many arguments" }
         let verb = argv[0], rest = Array(argv.dropFirst())
@@ -761,6 +766,19 @@ final class DchCtlJob: @unchecked Sendable {
 
     init(input: DchCtlInput? = nil) { self.input = input }
 
+    /// #3311 (under lock): a request Prosper does itself has no child whose reap ends it: told at a cut, let go at the end.
+    private var whenCut: (@Sendable () -> Void)?
+    func onCut(_ f: @escaping @Sendable () -> Void) { lock.withLock { whenCut = f } }
+    private func cutHere() { lock.withLock { whenCut }?() }
+    /// #3311: neither cut nor over.
+    var open: Bool { lock.withLock { !ended && !cancelled } }
+    /// #3311: ends such a request, once: nil when it is over already (answered, a close, a server stop), else the "why" of its
+    /// cut, "" with none.
+    func endOwn() -> String? {
+        let why = lock.withLock { cancelled ? cutWhy : "" }
+        return end(.none) ? why : nil
+    }
+
     /// #3320: a 0x38's bytes, on the connection's queue (serve's ctl_take). Dropped once the run is cut, over or reaped, and
     /// those of a 0x30 refused as busy; more than are due, or any for a verb that takes none, cut it: "input".
     func take(_ bytes: Data) {
@@ -787,7 +805,7 @@ final class DchCtlJob: @unchecked Sendable {
             return self.pid
         }
         guard let pid else { return }
-        if pid > 0 { term(pid) }   // 0: before the spawn, run() runs nothing
+        if pid > 0 { term(pid) } else { cutHere() }   // 0: before the spawn, run() runs nothing
         input?.end()
     }
 
@@ -798,7 +816,7 @@ final class DchCtlJob: @unchecked Sendable {
     private func end(_ stop: Stop, running: Bool = false) -> Bool {
         let (pid, finish): (pid_t?, Bool) = lock.withLock {
             guard !ended, !(running && (self.pid == 0 || cancelled)) else { return (nil, false) }
-            ended = true
+            (ended, whenCut) = (true, nil)
             return (cancelled ? 0 : self.pid, self.finish)
         }
         guard let pid else { return false }
@@ -874,7 +892,8 @@ final class DchCtlJob: @unchecked Sendable {
             return self.pid
         }
         defer { input?.end() }
-        guard let pid, pid > 0 else { return }   // before the spawn: run() sees `cancelled` and runs nothing
+        guard let pid else { return }
+        guard pid > 0 else { return cutHere() }   // before the spawn: run() sees `cancelled` and runs nothing
         term(pid)
     }
 

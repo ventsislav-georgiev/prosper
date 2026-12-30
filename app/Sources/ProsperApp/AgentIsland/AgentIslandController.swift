@@ -2370,7 +2370,10 @@ final class AgentIslandController {
     /// meanwhile, and checkAutoAllow syncs again when the newest list's masters move in or out of that set.
     func syncDchConfig() {
         // #2641: the session owner only, the file and a shim's config-set alike (two writers overwrite each other's lines).
-        guard engineOwner(.dchConfig) else { return }
+        let asked = renameAsks   // #3311: every edit they wait for is in the list read below
+        renameAsks = []
+        let tell: @Sendable ([String: Int]) -> Void = { moved in for a in asked { a.moved(moved[a.id] ?? 0) } }
+        guard engineOwner(.dchConfig) else { return tell([:]) }
         // #2495: with a dch shim its `config-set` carries the same values, only the keys its `config_keys` lists (F3; no dch
         // config file is read or written, the file's group lines are never adopted); the rest is not sent (Settings says so).
         let shimSeam = actionShim
@@ -2379,12 +2382,13 @@ final class AgentIslandController {
             let pattern = DchConfigWriter.sidekickValue(groups.first { !$0.isManual }?.pattern ?? "")
             let lines = DchConfigWriter.groupValues(groups), colors = DchConfigWriter.colorValues(groups, colors: Preferences.sessionGroupColors())
             queue.async {
+                defer { tell([:]) }   // #3311: a shim has no rename: nothing moves
                 guard let shim = shimSeam() else { return }
                 DchConfigWriter.shimSet(shim, autoAllow: toggle, pattern: pattern, groups: lines, colors: colors)
             }
             return
         }
-        guard let path = dchConfigPath() else { return }
+        guard let path = dchConfigPath() else { return tell([:]) }
         let toggle = autoAllowOn(), groups = Self.groups, pattern = DchConfigWriter.sidekickValue(groups.first { !$0.isManual }?.pattern ?? "")   // #2062: an older dch's one pattern
         let lines = DchConfigWriter.groupValues(groups)
         let colors = DchConfigWriter.colorValues(groups, colors: Preferences.sessionGroupColors())   // #2061
@@ -2393,6 +2397,9 @@ final class AgentIslandController {
         let adopt = !EngineSettings.current.agentIslandSessionGroupsStored && !EngineSettings.current.agentIslandDchGroupsAdoptChecked
         let replaced = groupsReplaced, owner = engineOwner, logRenames = groupRenamesFailed
         queue.async { [weak self] in
+            // #3311: told on every way out, once the config is written: 0 for a rename dch did not do.
+            var moved: [String: Int] = [:]
+            defer { tell(moved) }
             // #3312: the groups renamed since the config was last written (read here: an earlier sync on this queue has
             // stored its names). An adopting sync has no stored list, so it renames none.
             let renames = adopt ? [] : DchGroupRename.plan(EngineSettings.current.agentIslandDchGroupNames, groups)
@@ -2410,6 +2417,8 @@ final class AgentIslandController {
                     let socketDirs = dirs()
                     let answers = renames.map { DchGroupRename.run($0, dch: bin.path, config: path, dirs: socketDirs, call: run) }
                     if let line = DchGroupRename.failureLine(answers) { logRenames(line) }
+                    let had = EngineSettings.current.agentIslandDchGroupNames   // stored after the write
+                    for a in asked { moved[a.id] = DchGroupRename.moved(renames, answers, of: had[a.id]) }
                 }
                 let had = DchConfigWriter.fileGroupValues(path: path)
                 if adopt {
@@ -2483,9 +2492,17 @@ final class AgentIslandController {
     /// after the last of a burst (a typed pattern), not once per keystroke. The timer is the `after` seam (main).
     /// shortcut: a quit inside the window loses that write until the next start's reload() writes it.
     private var dchConfigGen = 0
+    /// #3311: who waits for the next sync's renames. Asked on main just before the save of the new name, so the sync that takes
+    /// them has read that name; several renames of one group before it are one, and each asker gets its count.
+    private var renameAsks: [(id: String, moved: @Sendable (Int) -> Void)] = []
+    func whenGroupRenamed(_ id: String, _ moved: @escaping @Sendable (Int) -> Void) { renameAsks.append((id, moved)) }
     static let dchConfigSettle: TimeInterval = 1
     func syncDchConfigSoon() {
-        guard dchConfigPath() != nil else { return }
+        guard dchConfigPath() != nil else {   // no sync comes: nobody waits for one
+            let asked = renameAsks
+            renameAsks = []
+            return asked.forEach { $0.moved(0) }
+        }
         dchConfigGen += 1
         let gen = dchConfigGen
         after(Self.dchConfigSettle) { [weak self] in

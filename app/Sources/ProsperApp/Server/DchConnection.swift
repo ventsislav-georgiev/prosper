@@ -121,7 +121,7 @@ enum DchFrame {
     /// gates them on these names for a server that may not (dch serve).
     /// #838: "ctl" (0x30) too, always, and "ctl-cancel" (0x34).
     static let ops = ["history", "revive", "restart", "stop", "library", "pin", "forget", "snippets_put", "sidekick",
-                      "groups", "create", "paste_image", "ctl", "ctl-cancel"]
+                      "groups", "create", "paste_image", "ctl", "ctl-cancel", DchGroupEdit.op]
 
     /// The identity handshake's payload. Read-only, no secret: the wake config itself
     /// comes authenticated from the server. wakeId is nil until remote wake was set
@@ -141,7 +141,8 @@ enum DchFrame {
         // #2506: with a dch shim, each action op only while the shim offers its verbs (DchControlOps.shimOpVerbs), and
         // "revive_no_message" with revive (the shim's revive takes --no-message), never the dch binary's version gate.
         let shimOn: (String) -> Bool = { op in shim.map { s in DchControlOps.shimOpVerbs(op).allSatisfy(s.offers) } ?? true }
-        var all = ops.filter { (create || $0 != "create") && (ctl || !$0.hasPrefix("ctl")) && shimOn($0) }
+        // #3311: "ctl-groups" beside "ctl" only for a peer that may start sessions here; Prosper does it, so no dch version counts.
+        var all = ops.filter { (create || $0 != "create" && $0 != DchGroupEdit.op) && (ctl || !$0.hasPrefix("ctl")) && shimOn($0) }
             + ((shim == nil ? reviveNoMessage : shimOn("revive_no_message")) ? ["revive_no_message"] : []) + (clipboard ? ["clipboard", "clipboard_max_side"] : [])
         all += (chat ? ["chat"] : []) + (commands ? ["commands"] : []) + (watch ? ["watch"] : []) + (xray ? ["xray"] : [])
         all += ctl ? served : []   // #3319: DchCtlOps.servedOps, by the version of the dch ctl runs
@@ -406,7 +407,11 @@ final class DchConnection: @unchecked Sendable {
     var puts = DchPuts.shared
     /// #838: the one gate 0x02 create and ctl's --spawn and --revive share, and "create" in ops. This Mac always
     /// allows create (no setting); a seam so tests can serve as a dch serve without --allow-create does.
+    /// #3311 (sec-1): it decides "ctl-groups" too. If this ever becomes a real switch, a WRITE of the groups by frame 0x2f must
+    /// follow it as well (reading them stays open); today 0x2f does not ask it.
     var createAllowed: @Sendable () -> Bool = { true }
+    /// #3311: this Mac's list of groups and its save, for another Mac's edits; tests give their own.
+    var groupHost = DchGroupEdit.Host()
     /// #838: this connection's running ctl; closing kills its child. On `queue`. #1013: held until its dch is
     /// reaped, past a cut's early 0x33 (DchCtlJob.reaped).
     private(set) var ctlJob: DchCtlJob?
@@ -825,6 +830,11 @@ final class DchConnection: @unchecked Sendable {
         }
         let ctl = ctl, create = createAllowed(), cwd = o?["cwd"] as? String, count = DchFrame.whole(o?["stdin"])
         let cwdWhy = DchCtl.cwdRefusal(o?["cwd"], verb: argv.first ?? "")
+        if let verb = argv.first, DchGroupEdit.verbs.contains(verb) {   // #3311: no dch, so none is looked for
+            let why = DchCtl.refusal(argv, create: create, stdin: count) ?? cwdWhy
+            guard why == nil, let edit = DchGroupEdit(argv) else { return close(after: DchControlOps.error(why ?? DchGroupEdit.shape(verb))) }
+            return startGroupEdit(edit)
+        }
         // (dch path, refusal). With xray off --xray is refused before any shape, as dch serve before 1.55.0
         // did (rframe.c:574-576@v1.54.0; 1.55.0+ runs it, ctl_xray, v1.57.0 rframe.c:682-683). The xray probe
         // may take seconds, so an --xray is vetted off this queue, and so is a verb of DchCtl.served (#3319: the same
@@ -902,6 +912,32 @@ final class DchConnection: @unchecked Sendable {
             if counted { follows.remove(job) }   // ended (reaped, or never ran): its slot is free
             // #1013: reaped: the slot is free. Only this job's: a 0x33 that found it reaped freed it, and a newer one may hold it.
             self.queue.async { if self.ctlJob === job { self.ctlJob = nil } }
+        }
+    }
+
+    /// #3311: a checked --group-rename or --group-edit: Prosper's own edit on main, answered as a ctl is (0x31, then 0x33). Its
+    /// job has no child: it keeps the connection's one ctl slot, and a 0x34 or a close ends it. Ended before main came to it,
+    /// nothing is edited; after, the edit stays and only the answer is cut.
+    private func startGroupEdit(_ edit: DchGroupEdit) {
+        ctlConnection = true
+        inFlight = true
+        armIdle(after: ctlIdle)
+        let job = DchCtlJob(), host = groupHost, wait = ctl.timeout, after = ctl.after, log = log
+        ctlJob = job
+        job.onCut { [weak self, weak job] in
+            if let why = job?.endOwn() { self?.finalReply(DchCtl.exitFrame(2, why: why)) }
+        }
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard job.open else { return }
+                edit.run(host, wait: wait, after: after) { [weak self] a in
+                    guard let why = job.endOwn(), let self else { return }
+                    guard why.isEmpty else { return self.finalReply(DchCtl.exitFrame(2, why: why)) }
+                    log.info("group \(edit.kind, privacy: .public) from another device: \(a.ok ? "done" : "refused", privacy: .public)")
+                    self.queue.async { if !self.closed { self.send(DchFrame.encode(DchFrame.ctlStdout, Array(a.line.utf8))) } }
+                    self.finalReply(DchCtl.exitFrame(a.ok ? 0 : 1))
+                }
+            }
         }
     }
 

@@ -118,6 +118,9 @@ the key `tls` ignores it, as any unknown key.
   `"stdin": N`, and exactly N bytes follow it in 0x38 frames (see [a ctl with input](#a-ctl-with-input-0x38)): `ctl-put`
   (`--put-file`) and `ctl-stdin` (`--spawn --say-stdin`). Prosper serves both as `dch serve` 1.310.0. Still `proto` `"1.1"`:
   new `ops` names and a frame a client sends only where they are listed.
+- **1.1 amendment, 2026-12-30** (Prosper #3311, with dch #975): Prosper serves `ctl-groups`: `--group-rename` and
+  `--group-edit` on a 0x30 change its own list of groups ([a group of this Mac](#a-group-of-this-mac)); a `dch serve` never
+  lists it. Still `proto` `"1.1"`: a new `ops` name, which an older client ignores.
 - A minor bump only adds: new optional keys, new frames, new `ops` names. A client ignores
   keys and `ops` it does not know.
 - A major bump breaks. A client that reads a newer major than its own refuses the host
@@ -321,6 +324,7 @@ Prosper's ops and their frames:
 | `ctl-tail` | 0x30 with `--tail` | dch serve 1.310.0+; Prosper with dch 1.310.0 or later (#3319) |
 | `ctl-stdin` | 0x30 with `--spawn … --say-stdin --json`, and 0x38 | dch serve 1.308.0+; Prosper with dch 1.308.0 or later (#3320) |
 | `ctl-put` | 0x30 with `--put-file`, and 0x38 | dch serve 1.310.0+; Prosper with dch 1.310.0 or later (#3320) |
+| `ctl-groups` | 0x30 with `--group-rename`, `--group-edit` | dch serve: never; Prosper beside `ctl` and only with `create`, whatever its dch (#3311) |
 
 ## Core subset and Mac-only frames
 
@@ -672,6 +676,8 @@ appear in any order after the name.
 | `--view-agent` | `<name> <id\|main> --json` | `ctl-manage`; 660 s |
 | `--read-file` | `<name> <path> --json` | `ctl-files` |
 | `--tail` | `<name> --shell <id> --json` or `<name> --agent <id> --json` | `ctl-tail` |
+| `--group-rename` | `<old> <new> --json` | `ctl-groups`; create gate; a group, no session; exactly this order; 60 s |
+| `--group-edit` | `<group> --add --json`, `<group> --delete --json`, `<group> --pattern <regex> --json`, `<group> --color <#rrggbb\|none> --json` | the same |
 
 The rules behind it:
 - `argv` has 2 to 1024 elements (dch's `CTL_ARGV_MAX`), every one a string; `["--ls-json"]` alone is the one argv of 1 element (dch serve from 1.227.0, #778; the Mac allows it for older serve too, #2176).
@@ -701,7 +707,7 @@ The rules behind it:
   from 50 to 300 (ASCII digits). The value after one of these flags is always its value, even
   when it starts with `-`. No `--xray` flag takes a path. dch caps `--xray`'s own output (4 MiB
   for `--ref`, 1 MiB for `--chapter`); the 8 MiB ctl cap below stays the outer bound.
-- **The create gate.** `--spawn`, `--revive` and `--restart` start a process, so they need `create` in `ops`,
+- **The create gate.** `--spawn`, `--revive` and `--restart` start a process, so they need `create` in `ops` (and `ctl-groups` asks the same gate),
   the same gate as 0x02 create. Prosper always allows create; `dch serve` only with
   `--allow-create`. `--xray` is read-only and not behind it.
 - **The xray gate.** `--xray` runs only where the server lists `xray` in `ops`. `dch serve` lists it
@@ -720,6 +726,19 @@ The rules behind it:
   `--version` of the dch ctl runs, asked again before each run; with a dch shim, by the shim's `compat_dch`. Unknown:
   not listed. A verb whose op is not listed gets `<verb> is not allowed`, an older serve's words for a verb it does not know.
   `--restart` with create off gets `--restart is off on this host (needs dch serve --allow-create)`.
+- <a id="a-group-of-this-mac"></a>**A group of this Mac** (`ctl-groups`, #3311): Prosper makes these edits itself, as one
+  made in its own window; its dch is not asked. Another order, count or flag, or no `--json` at the end: 0x13, nothing read
+  or changed; with create off, 0x13 with 0x02's words. Else one JSON line on 0x31 and `exit` 0 (ok) or 1 (failed):
+  `{"old","new","moved","result":"ok|failed","reason"}` for `--group-rename` (`moved`: the sessions placed in it by hand
+  that went along; the answer waits for them, 60 s at most, and has 0 when dch did not tell in time or is not there) and
+  `{"name","edit":"add|pattern|color|delete","result","reason"}` for `--group-edit`. With ok the names are in the host's own
+  spelling. `reason`, "" with ok: `bad_name` (not 1 to 32 bytes, a `=`, a control character or text-direction mark, a leading
+  `-`, blank, or `Sessions` or `History`), `no_group`, `exists`, `full` (it would be the 9th), `bad_pattern` (over 512 bytes, a
+  control character or text-direction mark, or a blank one for the Sidekicks group, which would take it away), `bad_color`;
+  `io_error` is in the contract, Prosper has no case of it. Names are compared ignoring case. A pattern may be `""` (a group
+  filled by hand only) and may start with `-`; one that does not compile is stored and matches nothing. `--add` puts the
+  group last with an empty pattern; `--delete` leaves the sessions' own by-hand places alone. A 0x34 or a close before the
+  edit stops it; after it the edit stays.
 - **A cut `--restart` runs on** (dch's `CTL_FINISH`): killed between `/exit` and the relaunch it would leave a session
   without its agent. On a 0x34, a close, the cap or the timeout Prosper sends its dch one SIGTERM and never a SIGKILL
   (`dch serve`: a SIGKILL 660 s later). When the server stops, or Prosper quits, it gets no signal at all and ends on its own.
@@ -928,7 +947,7 @@ bytes as an image (see [M11](#known-gaps)); its gate is `paste_image` or a Prosp
 | 0x26 | forgetAll | empty or `{}` | 0x14 `{cleared, skipped, failed}` | `forget` |
 | 0x2c | putPhoneSnippets | `{device_id, device_name?, hash, snippets}` | 0x14 `{count, hash}` | `snippets_put` |
 | 0x2d | sidekickSync | `{"pattern": string, "updated": int ms}` | 0x14 `{pattern, updated}` (the newer wins) | `sidekick` |
-| 0x2f | groupsSync | `{}` reads; `{"groups": [{id, name, pattern}], "updated": int ms}` writes (unknown keys ignored) | 0x14 `{groups, updated}` (the winner: the newer `updated` wins, a tie keeps the Mac's; `groups` in match order, `[]` = no split, `updated` 0 = never edited) | `groups` |
+| 0x2f | groupsSync | `{}` reads; `{"groups": [{id, name, pattern, color?}], "updated": int ms}` writes (unknown keys ignored) | 0x14 `{groups, updated}` (the winner: the newer `updated` wins, a tie keeps the Mac's; `groups` in match order, `[]` = no split, `updated` 0 = never edited) | `groups` |
 | 0x15 | clipboardList | `{limit?: 1-100, before?: id, since?: ISO8601}` | 0x1d `[{id, date, kind, source, size, text?, thumb?, name?}]` | `clipboard` |
 | 0x16 | clipboardItem | `{id, offset?, max_side?}` | 0x1a `{id, date, kind, source, size, sha256, name?, mime?}`, 0x10 chunks (≤1 MiB), then 0x14 | `clipboard` |
 | 0x17 | putClipboardText | `{"text"}` | 0x14 | `clipboard` |
@@ -946,13 +965,14 @@ Every write must be well formed, with at most 8 groups (the Mac stops reading at
 message. The other limits are checked only when the phone's write wins (a newer `updated`), as
 0x2d's cap, so an echo of the Mac's own list never fails on them (#1777): `name` 1-32 UTF-8 bytes
 (trimmed), no `=` or control characters, unique case-insensitively; `pattern` at most 512 UTF-8
-bytes and not blank; `id` unique. Exactly one reply: 0x14, or 0x13 `{"message"}` with one of:
+bytes, and it may be blank (a group filled by hand only, #2069); `id` unique. `color` is `"#rrggbb"`, or `""` for
+Automatic; left out, null or anything else keeps the Mac's own pick and never fails a write (#2061). In an answer each group's
+`color` is the `"#RRGGBB"` the Mac shows for it. Exactly one reply: 0x14, or 0x13 `{"message"}` with one of:
 
 - `malformed groupsSync request: send {} to read, or {"groups": [...], "updated": <ms>}`
 - `more than 8 groups`
 - `group name must be 1-32 UTF-8 bytes without = or control characters`
 - `group pattern over 512 UTF-8 bytes`
-- `group pattern must not be blank`
 - `duplicate group id or name`
 
 A 0x14 with `"message"` is a partial success: done, with a line for the user. 0x25 forget sends one

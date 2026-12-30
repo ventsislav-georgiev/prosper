@@ -1086,6 +1086,7 @@ final class EngineHostTests: XCTestCase {
     /// are listed by file and name in `writes`, each exactly once; any other site, a read included, fails.
     /// - Server/DchConnection.swift adoptSidekickPattern, adoptSessionGroups: the phone's 0x2d and 0x2f adopts store
     ///   the winner. sessionGroupColors: it stores the Automatic colours it hands out (#2061) as it reads them.
+    /// - #3311, Server/DchGroupEdit.swift editSessionGroups: another Mac's rename or edit of a group, saved as a local one.
     /// - #2652 slice 3, AgentIsland: the Settings pane's commits and picks (AgentIslandPane: the Default model and effort,
     ///   Always allow, the New session and Codex commands, the terminal, Show sessions, the row click), the controller's
     ///   inferred New session command, the dch-groups adopt flag and adopt (editSessionGroups), the retired row-detail
@@ -1105,7 +1106,8 @@ final class EngineHostTests: XCTestCase {
                                 "Server/DchConnection.swift sessionGroupColors",
                                 "\(island) agentIslandDchGroupsAdoptChecked", "\(island) agentIslandNewSessionCommand",
                                 "\(island) agentIslandDchGroupNames",   // #3312: the names in the dch config just written
-                                "\(island) editSessionGroups", "\(island) removeRetiredRowDetailKeys"]
+                                "\(island) editSessionGroups", "\(island) removeRetiredRowDetailKeys",
+                                "Server/DchGroupEdit.swift editSessionGroups"]   // #3311: another Mac's edit
         listed += Array(repeating: "\(island) sessionGroupColors", count: 4)
         listed += ["agentIslandAutoAllow", "agentIslandClick", "agentIslandCodexCommand", "agentIslandDefaultEffort",
                    "agentIslandDefaultModel", "agentIslandNewSessionCommand", "agentIslandOtherMacs", "agentIslandSessions",

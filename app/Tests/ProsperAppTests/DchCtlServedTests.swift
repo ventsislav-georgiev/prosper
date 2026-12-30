@@ -222,7 +222,7 @@ final class DchCtlServedTests: XCTestCase {
             r.queue.sync { r.conn.ingest(DchFrame.encode(DchFrame.machineInfo, [])) }
             XCTAssertTrue(wait(20) { !r.box.all.isEmpty })
             let info = object(r.box.all.first), listed = info["ops"] as? [String] ?? []
-            XCTAssertEqual(listed.filter { $0.hasPrefix("ctl") }.sorted(), (["ctl", "ctl-cancel"] + ops).sorted(), "\(dch ?? [])")
+            XCTAssertEqual(listed.filter { $0.hasPrefix("ctl") }.sorted(), (["ctl", "ctl-cancel", "ctl-groups"] + ops).sorted(), "\(dch ?? [])")
             XCTAssertEqual(info["proto"] as? String, "1.1")
         }
         let off = DchFrame.machineInfo(deviceID: "d", hostname: "h", wakeId: nil, ctl: false, served: ["ctl-tail"])["ops"] as? [String] ?? []
