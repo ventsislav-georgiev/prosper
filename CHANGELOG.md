@@ -60,6 +60,8 @@ tag from the now-released section and put it on the new top draft.
   transcript and X-ray, by naming the Mac with `host`. (#3287)
 - `remote.list` also shows each session's state, agent, group and counts, and works with the Agents window closed.
   (#3287)
+- The agents map now also shows how much of today's use Codex sessions, and Claude sessions outside the Account Pool,
+  took, and it does so with the Account Pool off too. (#3227)
 
 ## v2.215.0
 

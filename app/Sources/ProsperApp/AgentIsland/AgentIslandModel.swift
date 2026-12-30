@@ -108,9 +108,10 @@ enum AgentIsland {
     /// #768: the lists hold the same sessions and differ only in activity (and so
     /// maybe in the order it sorts by): nothing the collapsed island shows.
     /// #2866: nor does any list show `stateReason` or `programStatus`, so a new `msg` alone is no build and no redraw.
+    /// #3227: `usage` too, which moves each minute (the open agents map is told of every list).
     static func onlyActivityMoved(_ a: [AgentSession], _ b: [AgentSession]) -> Bool {
         func flat(_ l: [AgentSession]) -> [AgentSessionKey: AgentSession] {
-            Dictionary(l.map { var s = $0; s.activity = 0; (s.stateReason, s.programStatus) = (nil, nil); return ($0.key, s) },
+            Dictionary(l.map { var s = $0; s.activity = 0; (s.stateReason, s.programStatus) = (nil, nil); s.usage = nil; return ($0.key, s) },
                        uniquingKeysWith: { x, _ in x })
         }
         return a.count == b.count && flat(a) == flat(b)
@@ -813,6 +814,7 @@ enum AgentIsland {
                              relaunch: edit ? nil : p.relaunch, prompt: edit ? nil : p.prompt,   // #2802
                              block: edit ? nil : p.block,   // #2790
                              stateReason: edit ? nil : p.stateReason, programStatus: edit ? nil : p.programStatus,   // #2866
+                             usage: edit ? nil : p.usage,   // #3227
                              shells: edit ? [] : p.shells, agent: p.agent,
                              group: p.group, groupManual: p.groupManual, questions: edit ? nil : counts[row.name]?.questions,
                              schedules: edit ? nil : counts[row.name]?.schedules)

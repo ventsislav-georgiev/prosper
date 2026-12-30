@@ -149,6 +149,57 @@ final class DchListParseTests: XCTestCase {
         }
     }
 
+    // MARK: usage (#3227)
+
+    /// One `usage` as dch 1.311 prints it, with one part at a time changed.
+    private static func usage(window: String = "86400", at: String = "1798060000", source: String = #""claude""#, models: String) -> String {
+        #","usage":{"window_s":\#(window),"at":\#(at),"source":\#(source),"models":\#(models)}"#
+    }
+    private static let model = #"{"model":"claude-opus-5","input":10,"output":20,"cache_read":30,"cache_write_5m":40,"cache_write_1h":50}"#
+
+    func testUsageIsReadWhole() {
+        typealias U = DchListRow.Usage
+        func read(_ keys: String) -> U? { reported(keys)?.usage }
+        XCTAssertEqual(read(Self.usage(models: "[\(Self.model),\(Self.model)]")),
+                       U(source: .claude, models: Array(repeating: .init(name: "claude-opus-5", input: 10, output: 20, cacheRead: 30, cacheWrite5m: 40,
+                                                                         cacheWrite1h: 50), count: 2)))
+        XCTAssertEqual(read(Self.usage(models: #"[{"model":"claude-opus-5","input":10,"output":20,"cache_read":30,"cache_write":40}]"#)),
+                       U(source: .claude, models: [.init(name: "claude-opus-5", input: 10, output: 20, cacheRead: 30, cacheWrite5m: 40)]),
+                       "not told apart: 5 minutes")
+        XCTAssertEqual(read(Self.usage(source: #""codex""#, models: #"[{"model":"gpt-5-codex","input":1,"output":2,"cache_read":3}]"#)),
+                       U(source: .codex, models: [.init(name: "gpt-5-codex", input: 1, output: 2, cacheRead: 3)]), "Codex has no cache writes")
+        XCTAssertEqual(read(Self.usage(models: "[]")), U(source: .claude, models: []), "known, and nothing used")
+        XCTAssertTrue(read("") == nil, "no key: not known")
+        let most = Array(repeating: Self.model, count: U.maxModels).joined(separator: ",")
+        XCTAssertEqual(read(Self.usage(models: "[\(most)]"))?.models.count, U.maxModels)
+    }
+
+    /// Anything wrong anywhere in it: no usage at all, and the row as without the key.
+    func testAWrongUsageIsDroppedWholeAndTheRowStays() {
+        let bare = reported("")
+        XCTAssertTrue(bare != nil)
+        func models(_ old: String, _ new: String) -> String { "[\(Self.model),\(Self.model.replacingOccurrences(of: old, with: new))]" }
+        let good = "[\(Self.model)]"
+        var bad = ["null", "7", "[]", "{}", #""x""#].map { #","usage":\#($0)"# }
+        bad += ["null", "3600", "18000", "86401", "-86400", "true", #""86400""#].map { Self.usage(window: $0, models: good) }
+        bad += ["null", "0", "-5", "1.5", "true", "1e300", "253402300800", #""1798060000""#].map { Self.usage(at: $0, models: good) }
+        bad += ["null", "1", #""""#, #""gemini""#].map { Self.usage(source: $0, models: good) }
+        bad += ["null", "{}", "3", "[null]", "[[]]", #"["x"]"#].map { Self.usage(models: $0) }
+        for key in ["input\":10", "output\":20", "cache_read\":30", "cache_write_5m\":40", "cache_write_1h\":50"] {
+            let name = String(key.prefix { $0 != "\"" })
+            for value in ["null", "-1", "1.5", "true", "\"7\"", "1000000000001", "99999999999999999999", "[]"] {
+                bad.append(Self.usage(models: models(key, "\(name)\":\(value)")))
+            }
+            bad.append(Self.usage(models: models(key, "other\":1")))   // missing
+        }
+        bad += ["7", "null", "\"\(String(repeating: "m", count: DchListRow.Usage.maxName + 1))\""].map { Self.usage(models: models("\"claude-opus-5\"", $0)) }
+        bad.append(Self.usage(models: #"[{"model":"claude-opus-5","input":1,"output":2,"cache_read":3}]"#))   // Claude has cache writes
+        bad.append(Self.usage(models: #"[{"model":"claude-opus-5","input":1,"output":2,"cache_read":3,"cache_write":-1}]"#))
+        let many = Array(repeating: Self.model, count: DchListRow.Usage.maxModels + 1).joined(separator: ",")
+        bad.append(Self.usage(models: "[\(many)]"))
+        for keys in bad { XCTAssertEqual(reported(keys), bare, String(keys.prefix(260))) }
+    }
+
     /// #2866: null, no key (an older dch, a --remote row) and another JSON type are nil for that value alone, the rest of the
     /// row read as without it.
     func testAMissingOrWrongReportValueIsNilAlone() {

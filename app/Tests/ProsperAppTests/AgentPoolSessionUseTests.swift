@@ -4,6 +4,7 @@ import os
 import XCTest
 @testable import ProsperApp
 @testable import ProsperAgentPool
+import ProsperDCH
 
 // #2904: the use per session behind the agents map (AgentPoolSessionUse) and the map's plain values
 // (AgentPoolRuntime+Map). Day files are literal rows under each row's own tempDir(), with fake sessions; the runtime rows
@@ -218,6 +219,78 @@ final class AgentPoolSessionUseTests: XCTestCase {
         XCTAssertEqual(got.seen, ["s-1"])
         let asked = [AgentMapSession(id: "s-1", harness: "claude"), AgentMapSession(id: "s-9", harness: "codex", isPooled: true)]
         XCTAssertEqual(AgentMapUseSource.use(asked, reading: got, pinned: ["s-9"]), ["s-1": .share(1), "s-9": .notKnown])
+    }
+
+    // MARK: What dch counted (#3227)
+
+    /// 0.02 on the scale of the weights, as one suLine of opus with 1,000 out is.
+    private static let twenty = DchListRow.Usage(source: .claude, models: [.init(name: "claude-opus-5", output: 1000)])
+
+    private func check(_ got: [String: AgentMapUse]?, _ want: [String: AgentMapUse], _ message: String = "", line: UInt = #line) {
+        XCTAssertEqual(got.map { Set($0.keys) }, Set(want.keys), message, line: line)
+        for (id, use) in want {
+            if case .share(let a)? = got?[id], case .share(let b) = use {
+                XCTAssertEqual(a, b, accuracy: 1e-9, "\(message) \(id)", line: line)
+            } else {
+                XCTAssertEqual(got?[id], use, "\(message) \(id)", line: line)
+            }
+        }
+    }
+
+    func testAWeightIsOfTheTableOfItsAgent() throws {
+        func weight(_ source: DchListRow.Usage.Source, _ models: [DchListRow.Usage.Model]) -> Double? {
+            AgentPoolSessionUseReading.weight(DchListRow.Usage(source: source, models: models))
+        }
+        let mixed = DchListRow.Usage.Model(name: "claude-sonnet-5", input: 1000, output: 1000, cacheRead: 10_000, cacheWrite5m: 400, cacheWrite1h: 500)
+        XCTAssertEqual(try XCTUnwrap(weight(.claude, [mixed])), 0.016, accuracy: 1e-12, "2000 + 10000 + 1000 + 1000 + 2000, by hand")
+        XCTAssertEqual(try XCTUnwrap(weight(.claude, [mixed, .init(name: "claude-opus-5", output: 1000)])), 0.036, accuracy: 1e-12, "all its models")
+        XCTAssertEqual(try XCTUnwrap(weight(.codex, [.init(name: "gpt-5", input: 1600, output: 200)])), 0.004, accuracy: 1e-12)
+        XCTAssertEqual(try XCTUnwrap(weight(.codex, [.init(name: "a later one", output: 1000)])), 0.01, accuracy: 1e-12, "Codex's own last row")
+        XCTAssertEqual(weight(.claude, []), 0)
+        XCTAssertTrue(weight(.claude, [mixed, .init(name: "claude-opus-5", output: -1)]) == nil, "a part of it is not its use")
+        XCTAssertEqual(Double(DchListRow.Usage.window), AgentPoolSessionUse.window, "both sources are of one window")
+        XCTAssertEqual(Double(DchListRow.Usage.maxCount), AgentPoolCapacity.maxTokens)
+    }
+
+    /// Files with a pooled session on show (0.02) and one that is not (0.18), beside sessions dch counted.
+    func testPoolAndDchMakeOneSumAndNobodyCountsTwice() async throws {
+        let dir = try folder([suYesterday: suLine("s-old", t: suNow - 100_000), suToday: suLine("s-pool") + suLine("s-hidden", output: 9000)])
+        let read = await whole(dir)
+        let got = try XCTUnwrap(read)
+        let sonnet = DchListRow.Usage(source: .claude, models: [
+            .init(name: "claude-sonnet-5", input: 1000, output: 1000, cacheRead: 10_000, cacheWrite5m: 400, cacheWrite1h: 500)])   // 0.016
+        let codex = DchListRow.Usage(source: .codex, models: [.init(name: "gpt-5", input: 1600, output: 200)])   // 0.004
+        let asked = [
+            AgentMapSession(id: "s-pool", harness: "claude", usage: Self.twenty),   // both know it
+            AgentMapSession(id: "s-old", harness: "claude", usage: Self.twenty),    // the pool knows it, and of no use
+            AgentMapSession(id: "s-pin", harness: "claude", usage: Self.twenty),
+            AgentMapSession(id: "s-told", harness: "claude", isPooled: true, usage: Self.twenty),
+            AgentMapSession(id: "s-out", harness: "claude", usage: sonnet),
+            AgentMapSession(id: "s-codex", harness: "codex", isPooled: true, usage: codex),
+            AgentMapSession(id: "s-idle", harness: "codex", usage: .init(source: .codex, models: [])),
+            AgentMapSession(id: "s-none", harness: "claude"),
+        ]
+        let want: [String: AgentMapUse] = [
+            "s-pool": .share(0.5), "s-old": .noUseToday, "s-pin": .noUseToday, "s-told": .noUseToday, "s-out": .share(0.4),
+            "s-codex": .share(0.1), "s-idle": .noUseToday, "s-none": .notKnown,
+        ]
+        check(AgentMapUseSource.use(asked, reading: got, pinned: ["s-pin"]), want)
+        check(AgentMapUseSource.use(asked + asked.reversed(), reading: got, pinned: ["s-pin"]), want, "every id twice")
+        var old = got
+        old.isOld = true
+        check(AgentMapUseSource.use(asked, reading: old, pinned: ["s-pin"]), want, "an old answer")
+    }
+
+    func testDchAloneAndAnIdGivenTwice() {
+        let codex = AgentMapSession(id: "s-codex", harness: "codex", usage: .init(source: .codex, models: [.init(name: "gpt-5", output: 10)]))
+        let empty = AgentPoolSessionUseReading(at: suNow)
+        check(AgentMapUseSource.use([codex], reading: empty, pinned: []), ["s-codex": .share(1)], "no accounts")
+        check(AgentMapUseSource.use([codex], reading: nil, pinned: []), ["s-codex": .share(1)], "the pool is off")
+        // Off: what the pool once knew says nothing. One of two rows of a session may be without the key.
+        let twice = [AgentMapSession(id: "s-1", harness: "claude", isPooled: true), AgentMapSession(id: "s-1", harness: "claude", isPooled: true, usage: Self.twenty),
+                     AgentMapSession(id: "s-1", harness: "claude", usage: Self.twenty), AgentMapSession(id: "s-2", harness: "claude", usage: Self.twenty)]
+        check(AgentMapUseSource.use(twice, reading: nil, pinned: ["s-1"]), ["s-1": .share(0.5), "s-2": .share(0.5)])
+        XCTAssertEqual(AgentMapUseSource.use([], reading: nil, pinned: []), [:])
     }
 
     func testSharesAreAmongTheTilesOnShow() {

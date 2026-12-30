@@ -243,6 +243,18 @@ final class ExtensionFeedsTests: XCTestCase {
         XCTAssertEqual(item, .object(["y": .string("z")]))
     }
 
+    /// #3227: dch's count of what a session used is not part of the sessions grant.
+    func testWhatASessionUsedStaysHere() {
+        let s = store()
+        let src = FakeSources()
+        src.rows = [.object(["name": .string("api"), "meta": .object(["usage": .int(1)]),
+                             "usage": .object(["window_s": .int(86_400), "models": .array([])])])]
+        let f = ExtensionFeeds(sources: src, grants: s)
+        let h = holder()
+        s.grantFeeds(h)
+        XCTAssertEqual(f.sessionsList(h)["rows"], .array([.object(["name": .string("api"), "meta": .object(["usage": .int(1)])])]))
+    }
+
     /// #2799: the status line's `meta.claude` reaches an extension without the Claude session id.
     func testTheStatusLinesClaudeMetaReachesAFeedWithoutItsSessionID() {
         let s = store()

@@ -1,0 +1,33 @@
+{
+  "entry": 3227,
+  "filter": "AgentPoolSessionUseTests",
+  "mutants": [
+    {"name": "m1_another_window_is_taken", "file": "app/Sources/ProsperDCH/DchListRow.swift",
+     "old": "DchListRow.wholeNumber(o[\"window_s\"]) == Self.window,", "new": "DchListRow.wholeNumber(o[\"window_s\"]) != nil,",
+     "expect": "killed", "filter": "DchListParseTests/testAWrongUsageIsDroppedWholeAndTheRowStays", "note": "five hours would be compared with a day"},
+    {"name": "m2_a_bad_model_is_left_out_alone", "file": "app/Sources/ProsperDCH/DchListRow.swift",
+     "old": "            guard models.count == list.count else { return nil }\n", "new": "",
+     "expect": "killed", "filter": "DchListParseTests/testAWrongUsageIsDroppedWholeAndTheRowStays", "note": "a part of the use would show as all of it"},
+    {"name": "m3_one_cache_write_is_an_hours", "file": "app/Sources/ProsperDCH/DchListRow.swift",
+     "old": "writes = (one, 0)", "new": "writes = (0, one)",
+     "expect": "killed", "filter": "DchListParseTests/testUsageIsReadWhole", "note": "the undivided count is taken as 5 minutes"},
+    {"name": "m4_codex_by_the_table_of_claude", "file": "app/Sources/ProsperAgentPool/AgentPoolSessionUse.swift",
+     "old": "case .codex: AgentPoolCodexHarness.prices", "new": "case .codex: ClaudeHarness.prices",
+     "expect": "killed", "filter": "AgentPoolSessionUseTests/testAWeightIsOfTheTableOfItsAgent", "note": "each agent has its own table"},
+    {"name": "m5_two_scales_in_one_sum", "file": "app/Sources/ProsperAgentPool/AgentPoolSessionUse.swift",
+     "old": ".mapValues { $0 / all }", "new": "",
+     "expect": "killed", "filter": "AgentPoolSessionUseTests/testPoolAndDchMakeOneSumAndNobodyCountsTwice", "note": "the pool's parts and dch's weights would be added as they are"},
+    {"name": "m6_dch_counts_a_pooled_session_again", "file": "app/Sources/ProsperApp/AgentPool/AgentPoolRuntime+Map.swift",
+     "old": "for s in sessions where !pooled.contains(s.id) && outside[s.id] == nil {", "new": "for s in sessions where outside[s.id] == nil {",
+     "expect": "killed", "filter": "AgentPoolSessionUseTests/testPoolAndDchMakeOneSumAndNobodyCountsTwice", "note": "a pooled session without use would get dch's figure"},
+    {"name": "m7_not_known_reads_as_no_use", "file": "app/Sources/ProsperApp/AgentPool/AgentPoolRuntime+Map.swift",
+     "old": "(known ? .noUseToday : .notKnown)", "new": ".noUseToday",
+     "expect": "killed", "filter": "AgentPoolSessionUseTests/testPoolAndDchMakeOneSumAndNobodyCountsTwice", "note": "no key is not known, never 0"},
+    {"name": "m8_a_codex_session_is_not_asked_about", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapModel.swift",
+     "old": "rows.filter { !$0.sessionID.isEmpty || $0.usage != nil }", "new": "rows.filter { !$0.sessionID.isEmpty }",
+     "expect": "killed", "filter": "AgentMapTests/testWhatDchCountedIsAskedAboutToo", "note": "dch gives a Codex session no id"},
+    {"name": "m9_extensions_get_what_a_session_used", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+     "old": "            o[\"usage\"] = nil ", "new": "            o[\"usage\"] = o[\"usage\"] ",
+     "expect": "killed", "filter": "ExtensionFeedsTests/testWhatASessionUsedStaysHere", "note": "made-up rows"}
+  ]
+}

@@ -162,6 +162,9 @@ package struct AgentSession: Equatable, Identifiable, Sendable {
     /// the list Remote Terminal serves (DchFrame.listPayload); the report is not.
     package var stateReason: String? = nil
     package var programStatus: DchListRow.ProgramStatus? = nil
+    /// #3227: DchListRow.usage, for the agents map alone; nil when dch did not say, and for a Text Viewer edit session. As
+    /// `stateReason` it is no list change, and never on the phone's wire, in a log or in ctl's answers.
+    package var usage: DchListRow.Usage? = nil
     /// #2802: a relaunched Claude or Codex still coming up. dch reads one as working; any other program keeps its usual
     /// state and may say `relaunching` for good, so the word alone is not enough.
     package var restarting: Bool { relaunch == .relaunching && state == .working }
@@ -174,7 +177,7 @@ package struct AgentSession: Equatable, Identifiable, Sendable {
                  modelCarried: Int = 0, harness: String = "", wireState: String? = nil, pty: AgentSessionPty? = nil,
                  subagents: [DchSubagent]? = nil, viewing: String? = nil, relaunch: DchListRow.Relaunch? = nil,
                  prompt: DchListRow.Prompt? = nil, block: DchListRow.Block? = nil, stateReason: String? = nil,
-                 programStatus: DchListRow.ProgramStatus? = nil, shells: [DchShell] = [],
+                 programStatus: DchListRow.ProgramStatus? = nil, usage: DchListRow.Usage? = nil, shells: [DchShell] = [],
                  agent: String? = nil,
                  group: String? = nil, groupManual: String? = nil, questions: Int? = nil, schedules: Int? = nil) {
         (self.key, self.alias, self.activity, self.state, self.agents) = (key, alias, activity, state, agents)
@@ -185,7 +188,7 @@ package struct AgentSession: Equatable, Identifiable, Sendable {
         (self.shells, self.agent, self.group, self.groupManual) = (shells, agent, group, groupManual)
         (self.questions, self.schedules) = (questions, schedules)
         (self.relaunch, self.prompt, self.block) = (relaunch, prompt, block)
-        (self.stateReason, self.programStatus) = (stateReason, programStatus)
+        (self.stateReason, self.programStatus, self.usage) = (stateReason, programStatus, usage)
     }
 
     package var id: AgentSessionKey { key }

@@ -163,6 +163,73 @@ package struct DchListRow: Equatable, Sendable {
         }
     }
 
+    /// #3227: dch 1.311's `usage`: what the session's agent used in the last 24 hours, per model; nil for no key (not known: an
+    /// older dch, nothing measured yet, a record) and for one that is not whole. Only the Account Pool's target reads the
+    /// counts, to weigh them; the rest of Prosper hands the value on.
+    package var usage: Usage? = nil
+
+    /// #3227: outside data, all or nothing: one missing, wrong or absurd value anywhere in it and the whole is nil (a part of
+    /// the use would look like less use); the row stays. `models` empty: known, and nothing used.
+    package struct Usage: Equatable, Sendable {
+        /// Whose transcript it is from, which says how it is weighed; a later dch's word is not known.
+        package enum Source: String, Equatable, Sendable { case claude, codex }
+
+        package struct Model: Equatable, Sendable {
+            package let name: String
+            /// Tokens; `input` is without the cached ones.
+            package let input: Int, output: Int, cacheRead: Int, cacheWrite5m: Int, cacheWrite1h: Int
+
+            package init(name: String, input: Int = 0, output: Int = 0, cacheRead: Int = 0, cacheWrite5m: Int = 0, cacheWrite1h: Int = 0) {
+                (self.name, self.input, self.output, self.cacheRead) = (name, input, output, cacheRead)
+                (self.cacheWrite5m, self.cacheWrite1h) = (cacheWrite5m, cacheWrite1h)
+            }
+
+            /// The cache writes are two counts, or one `cache_write` when the transcript does not tell them apart (taken as
+            /// 5 minutes); Codex has none.
+            init?(json: Any?, source: Source) {
+                guard let o = json as? [String: Any], let name = o["model"] as? String, name.utf8.count <= Usage.maxName else { return nil }
+                func count(_ key: String) -> Int? { DchListRow.wholeNumber(o[key]).flatMap { $0 <= Usage.maxCount ? $0 : nil } }
+                guard let input = count("input"), let output = count("output"), let read = count("cache_read") else { return nil }
+                let writes: (Int, Int)
+                if o["cache_write_5m"] != nil || o["cache_write_1h"] != nil {
+                    guard let short = count("cache_write_5m"), let long = count("cache_write_1h") else { return nil }
+                    writes = (short, long)
+                } else if o["cache_write"] != nil {
+                    guard let one = count("cache_write") else { return nil }
+                    writes = (one, 0)
+                } else {
+                    guard source == .codex else { return nil }
+                    writes = (0, 0)
+                }
+                self.init(name: name, input: input, output: output, cacheRead: read, cacheWrite5m: writes.0, cacheWrite1h: writes.1)
+            }
+        }
+
+        package let source: Source
+        package let models: [Model]
+
+        /// The one window that can be compared with the pool's own files.
+        package static let window = 86_400
+        package static let maxModels = 32, maxName = 128
+        /// The pool's own bound on a count.
+        package static let maxCount = 1_000_000_000_000
+        /// The year 9999 in epoch seconds.
+        package static let maxEpoch = 253_402_300_799
+
+        package init(source: Source, models: [Model]) { (self.source, self.models) = (source, models) }
+
+        /// `at` is checked and not kept: it moves each minute, and dch takes the key away when it is old.
+        package init?(json: Any?) {
+            guard let o = json as? [String: Any], DchListRow.wholeNumber(o["window_s"]) == Self.window,
+                  let at = DchListRow.wholeNumber(o["at"]), at > 0, at <= Self.maxEpoch,
+                  let source = (o["source"] as? String).flatMap(Source.init(rawValue:)),
+                  let list = o["models"] as? [Any], list.count <= Self.maxModels else { return nil }
+            let models = list.compactMap { Model(json: $0, source: source) }
+            guard models.count == list.count else { return nil }
+            self.init(source: source, models: models)
+        }
+    }
+
     /// #2866: the cap on `state_reason` and a report's `msg`, in characters; dch's own cap on a `msg` is 200 bytes.
     package static let maxLine = 200
     /// #2866: outside text as one clean line (OutsideText.shown: no control, line or bidi character), at most maxLine
@@ -179,7 +246,8 @@ package struct DchListRow: Equatable, Sendable {
                  harness: String = "", model: String = "", effort: String = "", subagents: [DchSubagent]? = nil,
                  viewing: String? = nil, shells: [DchShell]? = nil, agent: String? = nil,
                  relaunch: Relaunch? = nil, prompt: Prompt? = nil, block: Block? = nil,
-                 stateReason: String? = nil, claudeForeground: Bool? = nil, programStatus: ProgramStatus? = nil, group: String? = nil,
+                 stateReason: String? = nil, claudeForeground: Bool? = nil, programStatus: ProgramStatus? = nil,
+                 usage: Usage? = nil, group: String? = nil,
                  groupManual: String? = nil, questions: Int? = nil, schedules: Int? = nil) {
         (self.name, self.alias, self.activityEpoch, self.state, self.agents) = (name, alias, activityEpoch, state, agents)
         (self.meta, self.metaEpoch, self.version, self.autoAllowed, self.cwd) = (meta, metaEpoch, version, autoAllowed, cwd)
@@ -188,6 +256,7 @@ package struct DchListRow: Equatable, Sendable {
         (self.questions, self.schedules) = (questions, schedules)
         (self.relaunch, self.prompt, self.block) = (relaunch, prompt, block)
         (self.stateReason, self.claudeForeground, self.programStatus) = (stateReason, claudeForeground, programStatus)
+        self.usage = usage
     }
     /// #2159: the cap on `schedules`, as maxQuestions.
     package static let maxSchedules = 9_999

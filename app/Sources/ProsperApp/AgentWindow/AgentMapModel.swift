@@ -23,6 +23,12 @@ struct AgentMapRow: Equatable, Sendable {
     var questions = 0
     /// Known to go through the Account Pool; false also when nobody knows.
     var isPooled = false
+    /// #3227: what dch says it used; nil: dch does not say. Its counts are weighed in ProsperAgentPool and never read here.
+    var usage: DchListRow.Usage? = nil
+
+    /// What its use is kept under: the agent's session id, else (Codex: dch gives none) its place in the list, with a NUL,
+    /// which no session id has.
+    var useID: String { sessionID.isEmpty ? key.dir + "\u{0}" + key.name : sessionID }
 
     /// The sidebar's list in the map's order: the main list, then its groups in their order, by name inside each; a block
     /// right after its agent. "Needs you" is no group here: a session would change its place with its state.
@@ -35,7 +41,7 @@ struct AgentMapRow: Equatable, Sendable {
             list.flatMap { [$0] + (children[$0.key] ?? []) }.map { s in
                 AgentMapRow(key: s.key, sessionID: s.claudeSessionID ?? "", harness: harness(s), group: group,
                             title: OutsideText.shown(blocks ? AgentSidebar.blockTitle(s) : s.title, max: 120), state: s.state,
-                            fresh: s.fresh, questions: max(0, s.questions ?? 0), isPooled: isPooled(s))
+                            fresh: s.fresh, questions: max(0, s.questions ?? 0), isPooled: isPooled(s), usage: s.usage)
             }
         }
         return rows(split.primary, "") + split.groups.flatMap { rows($0.sessions, $0.group.id) }
@@ -214,7 +220,7 @@ enum AgentMapWords {
     static let notFresh = "Not up to date"
     static let notKnownYet = "Not known yet"
     static let empty = "No agent sessions on this Mac."
-    static let poolOff = "The Account Pool is off, so use and plan limits are not known."
+    static let poolOff = "The Account Pool is off, so plan limits are not known."
     static let noAccounts = "Add an account in the Account Pool to see its plan limits here."
 
     /// 0 to 1 as a whole percent; under 1 and over 99 are never rounded to none and all. nil: nothing of it, or no number.
@@ -450,24 +456,30 @@ final class AgentMapModel: ObservableObject {
         let time = now()
         asked = time
         guard let pool = pool() else {
-            // Off, or turned off while the map is open: nothing is known any more. Asked again, as it can come back on.
+            // Off, or turned off while the map is open: nothing of the pool is known any more, only what dch says of each
+            // session (#3227). Asked again, as it can come back on.
             reader?.close()
             reader = nil
-            use = [:]
-            drops = AgentMapDrops()
+            use = AgentMapUseSource.use(askable, reading: nil, pinned: [])
+            drops.take(useByKey, now: time)
             publish { $0.poolIsOff = true; $0.levels = []; $0.useIsOld = false }
             return schedule()
         }
         let reader = self.reader ?? pool.open()
         self.reader = reader
         publish { $0.poolIsOff = false; $0.levels = pool.levels(time) }
-        let answer = reader.read(rows.filter { !$0.sessionID.isEmpty }.map {
-            AgentMapSession(id: $0.sessionID, harness: $0.harness, isPooled: $0.isPooled)
-        }, time)
+        let answer = reader.read(askable, time)
         let turn = self.turn
         reading = Task { [weak self] in
             let got = await answer.value
             self?.land(got, turn)
+        }
+    }
+
+    /// The sessions whose use somebody may know: one with an id (the pool), or with a word of dch's.
+    private var askable: [AgentMapSession] {
+        rows.filter { !$0.sessionID.isEmpty || $0.usage != nil }.map {
+            AgentMapSession(id: $0.useID, harness: $0.harness, isPooled: $0.isPooled, usage: $0.usage)
         }
     }
 
@@ -485,7 +497,7 @@ final class AgentMapModel: ObservableObject {
 
     private var useByKey: [AgentSessionKey: AgentMapUse] { Dictionary(rows.map { ($0.key, use(of: $0)) }, uniquingKeysWith: { a, _ in a }) }
 
-    private func use(of row: AgentMapRow) -> AgentMapUse { row.sessionID.isEmpty ? .notKnown : use[row.sessionID] ?? .notKnown }
+    private func use(of row: AgentMapRow) -> AgentMapUse { use[row.useID] ?? .notKnown }
 
     private func publish(_ change: (inout Shown) -> Void = { _ in }) {
         var new = shown

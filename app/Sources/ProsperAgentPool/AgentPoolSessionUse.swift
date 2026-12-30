@@ -1,11 +1,14 @@
 import Darwin
 import Foundation
+import ProsperDCH
 
 /// #2904: what each session used of all the use the pool saw in the last 24 hours. A share, never money and never a
 /// token count: the weights (AgentPoolCapacity's own table) stay inside this file.
 package struct AgentPoolSessionUseReading: Equatable, Sendable {
     /// Session id -> its part (over 0, up to 1) of all use in the window, subagents counted in. No entry: no use.
     package var use: [String: Double] = [:]
+    /// #3227: how much all of that weighs, on the scale of `weight(_:)`: `use` times this is a session's own weight.
+    package var all = 1.0
     /// Every session with a row in the files read (yesterday's and today's), so known to go through the pool.
     package var seen: Set<String> = []
     /// The `now` of the read that made this answer.
@@ -15,8 +18,31 @@ package struct AgentPoolSessionUseReading: Equatable, Sendable {
     /// Lines that were not usable rows, in the files read.
     package var skipped = 0
 
+    /// #3227: of a pool that is off: it saw nothing.
+    package static let nothing = AgentPoolSessionUseReading(at: 0)
+
+    /// #3227: what dch counted for one session, as one weight on the scale of the pool's own rows; 0 for nothing used, nil
+    /// when it cannot be weighed (not known).
+    package static func weight(_ usage: DchListRow.Usage) -> Double? {
+        let table = switch usage.source {
+        case .claude: ClaudeHarness.prices
+        case .codex: AgentPoolCodexHarness.prices
+        }
+        var sum = 0.0
+        for m in usage.models {
+            guard let one = AgentPoolCapacity.dollars(model: m.name, usage: AgentPoolTokenUsage(
+                input: Double(m.input), output: Double(m.output), cacheRead: Double(m.cacheRead),
+                cacheWrite5m: Double(m.cacheWrite5m), cacheWrite1h: Double(m.cacheWrite1h)), table: table) else { return nil }
+            sum += one
+        }
+        return sum
+    }
+
     /// Each id's share among `ids` (the tiles on show); an id without use has none. An id given twice counts once.
-    package func shares(among ids: [String]) -> [String: Double] {
+    /// #3227: `outside` holds the weights of the other tiles, which the pool does not know (no id is in both).
+    package func shares(among ids: [String], outside: [String: Double] = [:]) -> [String: Double] {
+        let use = outside.filter { $0.value > 0 }.mapValues { $0 / all }.merging(self.use) { _, own in own }
+        let ids = ids + outside.keys
         // Sorted: the sum, and so every share, is the same to the last bit whatever order the tiles come in.
         let known = Set(ids).sorted().compactMap { id in use[id].map { (id, $0) } }
         let base = known.reduce(0) { $0 + $1.1 }
@@ -150,7 +176,10 @@ package final class AgentPoolSessionUse: @unchecked Sendable {
                 out.seen.formUnion(day.ids)
                 out.skipped += day.skipped
             }
-            if total > 0 { out.use = out.use.mapValues { $0 / total } }
+            if total > 0 {
+                out.use = out.use.mapValues { $0 / total }
+                out.all = total
+            }
             return out
         }
 

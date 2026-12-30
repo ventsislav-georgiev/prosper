@@ -163,6 +163,7 @@ final class AgentMapTests: XCTestCase {
                                  claudeSessionID: agent == "claude" ? "id-" + name : nil, block: block)
             s.agent = agent
             s.group = group
+            if agent == "codex" { s.usage = DchListRow.Usage(source: .codex, models: []) }
             return s
         }
         var asks = session("api", state: "blocked")
@@ -172,6 +173,7 @@ final class AgentMapTests: XCTestCase {
                     session("far", dir: "@other"), session("page", agent: "", block: DchListRow.Block(type: "web", title: "Preview", beside: "api"))]
         let groups = SessionGroup.sidekicks("-qa")
         let rows = AgentMapRow.list(list, groups: groups, blocks: true) { $0.name == "web" }
+        XCTAssertEqual(rows.map { $0.usage?.models.count }, [nil, nil, 0, nil, nil, nil])
         XCTAssertEqual(rows.map(\.title), ["api", "Preview", "docs", "sh", "web", "web-qa"], "by name, a block after its agent, not another Mac's")
         XCTAssertEqual(rows.map(\.group), ["", "", "", "", "", SessionGroup.sidekicksID])
         XCTAssertEqual(rows.map(\.harness), ["claude", "", "codex", "", "claude", "claude"])
@@ -508,6 +510,49 @@ final class AgentMapTests: XCTestCase {
         XCTAssertTrue(AgentMapWords.poolOff.contains("Account Pool"))
         m.close()
         XCTAssertEqual(rig.closed, 1)
+    }
+
+    /// #3227: dch's own count of a session goes to the reader, also of one without an id (Codex).
+    func testWhatDchCountedIsAskedAboutToo() async {
+        let rig = MapRig(), m = rig.model()
+        let used = DchListRow.Usage(source: .codex, models: [.init(name: "gpt-5", output: 10)])
+        let codex = AgentMapRow(key: mKey("web"), harness: "codex", title: "web", state: .idle, usage: used)
+        m.open([mRow("api"), codex, AgentMapRow(key: mKey("docs"), harness: "codex", title: "docs", state: .idle)])
+        XCTAssertEqual(rig.asked, [[AgentMapSession(id: "id-api", harness: "claude"), AgentMapSession(id: codex.useID, harness: "codex", usage: used)]],
+                       "neither an id nor a count: not asked about")
+        XCTAssertNotEqual(codex.useID, AgentMapRow(key: AgentSessionKey(dir: "/other", name: "web"), title: "web", state: .idle).useID)
+        await rig.answer(0, ["id-api": .share(0.25), codex.useID: .share(0.75)])
+        XCTAssertEqual(m.shown.tiles.map { AgentMapWords.use($0.use) }, ["25% of the use seen today", "75% of the use seen today", "Use not known"])
+        XCTAssertEqual(m.shown.tiles.map { $0.area == nil }, [false, false, true])
+        m.close()
+    }
+
+    /// #3227: with the pool off dch's counts still make the tiles, each state in its own words; the levels stay away.
+    func testThePoolOffStillShowsWhatDchCounted() {
+        let rig = MapRig(), m = rig.model()
+        rig.isOn = false
+        rig.levels = [AgentMapLevel(harness: "claude", title: "Claude", free: 0.5, known: 1, accounts: 1, age: 1)]
+        func row(_ name: String, _ out: Int?) -> AgentMapRow {
+            var r = AgentMapRow(key: mKey(name), harness: "codex", title: name, state: .working)
+            r.usage = out.map { DchListRow.Usage(source: .codex, models: $0 == 0 ? [] : [.init(name: "gpt-5", output: $0)]) }
+            return r
+        }
+        m.open([row("api", 300), row("web", 100), row("docs", 0), row("cli", nil)])
+        func words() -> [String] { m.shown.tiles.map { AgentMapWords.use($0.use) } }
+        XCTAssertEqual(words(), ["75% of the use seen today", "25% of the use seen today", "No use today", "Use not known"])
+        XCTAssertEqual(m.shown.tiles.map { $0.area.map { ($0 * 1000).rounded() } }, [1000, 440, 160, nil], "not known has no drop")
+        XCTAssertEqual(m.shown.tiles.last.map { AgentMapWords.spoken($0) }, "cli, Working, use not known")
+        XCTAssertTrue(m.shown.poolIsOff && m.shown.levels.isEmpty)
+        XCTAssertEqual([rig.opened, rig.asked.count, rig.levelReads], [0, 0, 0])
+        XCTAssertEqual(rig.timers, [10], "the same one timer")
+        // New counts come with the next look, and a key that went away is not known, not none.
+        m.update([row("api", nil), row("web", 100), row("docs", 0), row("cli", nil)])
+        XCTAssertEqual(words().first, "75% of the use seen today", "a new list alone weighs nothing")
+        rig.fire()
+        XCTAssertEqual(words(), ["Use not known", "100% of the use seen today", "No use today", "Use not known"])
+        XCTAssertEqual(m.shown.tiles.map(\.area), [nil, 1, AgentMapDrops.least, nil])
+        XCTAssertFalse(AgentMapWords.poolOff.contains("use"), "the use is known without the pool")
+        m.close()
     }
 
     func testTheArrowsSelectATile() {

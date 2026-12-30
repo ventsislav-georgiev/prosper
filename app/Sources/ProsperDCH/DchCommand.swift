@@ -346,6 +346,7 @@ package enum DchCommand {
                               block: DchListRow.Block(json: o["block"]),
                               stateReason: DchListRow.line(o["state_reason"]), claudeForeground: DchSubagent.jsonBool(o["claude_foreground"]),
                               programStatus: DchListRow.ProgramStatus(json: o["program_status"]),
+                              usage: DchListRow.Usage(json: o["usage"]),
                               group: DchListRow.groupName(o["group"]), groupManual: DchListRow.groupName(o["group_manual"]),
                               questions: DchListRow.questionsCount(o["questions"]),
                               schedules: DchListRow.schedulesCount(o["schedules"]))

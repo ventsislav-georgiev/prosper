@@ -1,5 +1,6 @@
 import Foundation
 import ProsperAgentPool
+import ProsperDCH
 
 // #2904: what the agents map draws from the pool, as plain values without a pool type in them (AgentPoolGuardTests keeps
 // those in this folder). The map's model (AgentWindow/AgentMapModel.swift) reads it through AgentMapPool: it makes one
@@ -13,12 +14,14 @@ struct AgentMapSession: Equatable, Sendable {
     var harness: String
     /// The caller knows that it goes through the pool; the pool's own memory and record are asked either way.
     var isPooled = false
+    /// #3227: what dch says it used; nil: dch does not say. Its counts are weighed in ProsperAgentPool and never read here.
+    var usage: DchListRow.Usage? = nil
 }
 
 enum AgentMapUse: Equatable, Sendable {
-    /// Not through the pool as far as anyone knows, or a kind of agent whose replies carry no session. Never drawn as 0.
+    /// The pool does not know the session, and dch does not say what it used. Never drawn as 0.
     case notKnown
-    /// Through the pool, and no use in the last 24 hours.
+    /// Known, and no use in the last 24 hours.
     case noUseToday
     /// Its part of the use of all the sessions asked about, over 0 and up to 1.
     case share(Double)
@@ -74,16 +77,24 @@ final class AgentMapUseSource: Sendable {
         Set(state.pins.filter { state.accounts[$0.value.account]?.harness == ClaudeHarness.id }.map { String($0.key.prefix { $0 != "/" }) })
     }
 
-    static func use(_ sessions: [AgentMapSession], reading: AgentPoolSessionUseReading, pinned: Set<String>) -> [String: AgentMapUse] {
-        let claude = sessions.filter { $0.harness == ClaudeHarness.id && !$0.id.isEmpty }
-        let shares = reading.shares(among: claude.map(\.id))
-        var out = Dictionary(sessions.map { ($0.id, AgentMapUse.notKnown) }, uniquingKeysWith: { a, _ in a })
-        for s in claude {
-            if let share = shares[s.id] {
-                out[s.id] = .share(share)
-            } else if s.isPooled || pinned.contains(s.id) || reading.seen.contains(s.id) {
-                out[s.id] = .noUseToday
-            }
+    /// #3227: every session is counted once, by one source: a Claude session the pool knows (seen in its files, pinned, or
+    /// told by the caller) by the pool's files, whatever dch says and also when they hold no use; every other one by dch. A
+    /// Codex session is always dch's: the pool's rows name none. `reading` nil: the pool is off, so it knows nobody.
+    static func use(_ sessions: [AgentMapSession], reading: AgentPoolSessionUseReading?, pinned: Set<String>) -> [String: AgentMapUse] {
+        var pooled = Set<String>(), outside: [String: Double] = [:]
+        if let reading {
+            for s in sessions where s.harness == ClaudeHarness.id && !s.id.isEmpty
+                && (s.isPooled || pinned.contains(s.id) || reading.seen.contains(s.id)) { pooled.insert(s.id) }
+        }
+        // An id given twice counts once, by the first that says anything.
+        for s in sessions where !pooled.contains(s.id) && outside[s.id] == nil {
+            outside[s.id] = s.usage.flatMap(AgentPoolSessionUseReading.weight)
+        }
+        let shares = (reading ?? .nothing).shares(among: Array(pooled), outside: outside)
+        var out: [String: AgentMapUse] = [:]
+        for s in sessions {
+            let known = pooled.contains(s.id) || outside[s.id] != nil
+            out[s.id] = shares[s.id].map(AgentMapUse.share) ?? (known ? .noUseToday : .notKnown)
         }
         return out
     }

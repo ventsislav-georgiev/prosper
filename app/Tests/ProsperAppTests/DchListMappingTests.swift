@@ -249,6 +249,31 @@ final class DchListMappingTests: XCTestCase {
         }
     }
 
+    /// #3227: the library's mapping and the app's both carry `usage`, but not for a Text Viewer edit session. A new count alone is
+    /// no list change, and the phone's frame never says it.
+    func testBothMappingsCarryTheUsageAndItIsNoListChange() throws {
+        func json(_ out: Int?) -> Data {
+            let key = out.map { #","usage":{"window_s":86400,"at":1798060000,"source":"codex","models":[{"model":"gpt-5","input":0,"output":\#($0),"cache_read":0}]}"# } ?? ""
+            return Data(#"[{"name":"api","alias":"","activity_epoch":1,"state":"idle"\#(key)},{"name":"edit-notes-0123456789abcdef","alias":"","activity_epoch":1,"state":"idle"\#(key)}]"#.utf8)
+        }
+        func usage(_ out: Int) -> DchListRow.Usage { DchListRow.Usage(source: .codex, models: [.init(name: "gpt-5", output: out)]) }
+        let five = json(5)
+        XCTAssertEqual(DchCommand.parseListJSON(five).map { DchListMapping.session($0, dir: Self.dir).usage }, [usage(5), usage(5)])
+        let polled = AgentIsland.list(dirs: [Self.dir], keeping: [], run: { args, _ in args == ["--ls-json"] ? five : nil },
+                                      modelIO: Self.noReads, known: AgentKnownCounts())
+        let first = Self.followed(json(5)), second = Self.followed(json(6)), none = Self.followed(json(nil))
+        XCTAssertEqual(polled.map(\.usage), [usage(5), nil], "poll")
+        XCTAssertEqual(first.map(\.usage), [usage(5), nil], "follow")
+        XCTAssertEqual(none.map(\.usage), [nil, nil], "no key")
+        XCTAssertNotEqual(first, second)
+        XCTAssertTrue(AgentIsland.onlyActivityMoved(second, first), "another count")
+        XCTAssertTrue(AgentIsland.onlyActivityMoved(none, first), "none")
+        let cache = try XCTUnwrap(DchWatchHub.cache(island: first, dirs: [Self.dir], remote: Self.dir))
+        for frame in [DchFrame.listPayload(DchCommand.parseListJSON(json(5))), DchFrame.listPayload(cache.rows)] {
+            XCTAssertFalse(String(decoding: frame, as: UTF8.self).contains("usage"))
+        }
+    }
+
     /// #2866: a new message alone, or a report where none was, is no change to the lists that do not show it (the collapsed
     /// island's store and the sidebar's build); the session's state still is one.
     func testAReportAloneIsNoListChange() {

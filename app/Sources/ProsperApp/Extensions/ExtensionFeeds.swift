@@ -260,8 +260,9 @@ struct ExtensionFeeds: Sendable {
     /// Every row object with a name, stripped, in the source's order (not yet scoped or capped).
     func rows() -> [JSONValue] {
         sources.sessionRows().compactMap { r in
-            guard case .object = r, Self.session(of: r) != nil else { return nil }
-            return Self.strip(r)
+            guard case .object(var o) = r, Self.session(of: r) != nil else { return nil }
+            o["usage"] = nil        // #3227: what a session used is not what the sessions grant names
+            return Self.strip(.object(o))
         }
     }
 

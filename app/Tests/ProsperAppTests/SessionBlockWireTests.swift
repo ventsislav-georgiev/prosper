@@ -90,6 +90,7 @@ final class SessionBlockWireTests: XCTestCase {
             pty: AgentSessionPty(cols: 80, rows: 24, clients: 1), subagents: [DchSubagent(state: "running")], viewing: "main",
             relaunch: .neverDrew, prompt: .trust, block: DchListRow.Block(type: "review", title: "Changes", beside: "api"),
             stateReason: "approve Bash: ls", programStatus: DchListRow.ProgramStatus(state: .blocked, kind: .permission),
+            usage: DchListRow.Usage(source: .claude, models: [.init(name: "claude-opus-5", output: 5)]),
             shells: [DchShell(id: "b1", pid: 42, started: 100, command: "sleep 5")], agent: "claude", group: "Work",
             groupManual: "Work", questions: 4, schedules: 6)
         s.said = AgentTranscriptSaid(model: "claude-opus-4-7", effort: "high")
