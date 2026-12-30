@@ -1,0 +1,86 @@
+{
+ "entry": 3376,
+ "filter": "ByteViewLayoutTests|ByteViewCopyTests|ByteViewTests",
+ "mutants": [
+  {
+   "name": "the-first-row-is-filled-from-the-first-address",
+   "file": "app/Sources/ProcessMemoryCore/ByteLayout.swift",
+   "old": "lead: Int(low - start))",
+   "new": "lead: 0)",
+   "filter": "ByteViewLayoutTests/testRowsBeginAtMultiplesAndTheFirstOneHasEmptyPlaces",
+   "expect": "killed"
+  },
+  {
+   "name": "a-chosen-number-is-its-first-byte",
+   "file": "app/Sources/ProcessMemoryCore/ByteLayout.swift",
+   "old": "span.lowerBound)...min(address | rest, span.upperBound)",
+   "new": "span.lowerBound)...max(address & ~rest, span.lowerBound)",
+   "filter": "ByteViewLayoutTests/testAChosenNumberIsAllOfItsBytes",
+   "expect": "killed"
+  },
+  {
+   "name": "a-hole-is-a-zero",
+   "file": "app/Sources/ProcessMemoryCore/ByteLayout.swift",
+   "old": "            case .hole: break\n",
+   "new": "            case .hole: bytes.append(0)\n",
+   "filter": "ByteViewLayoutTests/testAByteThatCannotBeReadIsNeverAZero",
+   "expect": "killed"
+  },
+  {
+   "name": "the-end-of-the-scroll-bar-is-one-row-short",
+   "file": "app/Sources/ProcessMemoryCore/ByteLayout.swift",
+   "old": "by: min(step, steps))).quotient",
+   "new": "by: min(step, steps - 1))).quotient",
+   "filter": "ByteViewLayoutTests/testTheScrollBarReachesBothEndsAndKeepsOrder",
+   "expect": "killed"
+  },
+  {
+   "name": "a-bad-page-costs-all-the-rest",
+   "file": "app/Sources/ProcessMemoryCore/SeenBytes.swift",
+   "old": "                _ = try read(at..<end)\n",
+   "new": "                if try !read(at..<end) { break }\n",
+   "filter": "ByteViewCopyTests/testABadPageCostsThatPageOnly",
+   "expect": "killed"
+  },
+  {
+   "name": "what-was-not-read-is-copied-as-nothing",
+   "file": "app/Sources/ProcessMemoryCore/ByteCopy.swift",
+   "old": "                return text.isEmpty ? \"??\" : text\n",
+   "new": "                return text\n",
+   "filter": "ByteViewCopyTests/testTheThreeWaysToCopy",
+   "expect": "killed"
+  },
+  {
+   "name": "not-a-number-loses-its-bits",
+   "file": "app/Sources/ProcessMemoryCore/ByteCopy.swift",
+   "old": "word.lowercased() == \"nan\", let bits",
+   "new": "word.lowercased() == \"none\", let bits",
+   "filter": "ByteViewCopyTests/testPastedHexInTheFormsPeopleHave",
+   "expect": "killed"
+  },
+  {
+   "name": "a-covered-view-reads",
+   "file": "app/Sources/ProsperApp/ProcessLab/ByteView.swift",
+   "old": "!isHiddenOrHasHiddenAncestor && !isCovered($0)",
+   "new": "!isHiddenOrHasHiddenAncestor",
+   "filter": "ByteViewTests/testItReadsNothingWhileItIsNotOnScreen",
+   "expect": "killed"
+  },
+  {
+   "name": "a-short-answer-is-taken-as-it-is",
+   "file": "app/Sources/ProsperApp/ProcessLab/ByteViewModel.swift",
+   "old": "seen = answer.over(wanted) }",
+   "new": "seen = answer; if !answer.covers(wanted) { isGone = true } }",
+   "filter": "ByteViewTests/testAnEndedProgramAndAShortAnswer",
+   "expect": "killed"
+  },
+  {
+   "name": "another-row-length-forgets-the-place",
+   "file": "app/Sources/ProsperApp/ProcessLab/ByteViewModel.swift",
+   "old": "top = min(layout.row(of: topAddress), lastTop)",
+   "new": "top = min(top, lastTop)",
+   "filter": "ByteViewTests/testAnotherRowLengthKeepsThePlace",
+   "expect": "killed"
+  }
+ ]
+}
