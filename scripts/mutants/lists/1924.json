@@ -33,8 +33,8 @@
   {
    "name": "no-hidden-drop",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "if !v { stopFollow(); pendingResume = nil }",
-   "new": "if !v { stopFollow() }",
+   "old": "if !v { remotes.unwant(.window); pendingResume = nil }",
+   "new": "if !v { remotes.unwant(.window) }",
    "expect": "killed"
   },
   {

@@ -19,7 +19,11 @@ import ProsperShortcuts
 
 @MainActor
 final class AgentsWindow {
-    static let shared = AgentsWindow()
+    static let shared = AgentsWindow(remotes: .shared)
+    /// #3284: the list of the other Macs' sessions each window of this one reads; a test's is its own.
+    let remotes: AgentRemoteSessions
+
+    init(remotes: AgentRemoteSessions? = nil) { self.remotes = remotes ?? AgentRemoteSessions() }
 
     private(set) var window: NSWindow?
     private(set) var model: AgentWindowModel?
@@ -102,7 +106,7 @@ final class AgentsWindow {
             return
         }
         let island = island()
-        let model = AgentWindowModel(lastLive: lastLive, layouts: EngineHost.current.defaults)
+        let model = AgentWindowModel(lastLive: lastLive, layouts: EngineHost.current.defaults, remotes: remotes)
         model.interaction.controller = island
         model.bind(island.store)
         model.setMapOn(mapOn)   // #2905

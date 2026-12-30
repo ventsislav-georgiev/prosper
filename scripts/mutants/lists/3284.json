@@ -1,0 +1,30 @@
+{
+ "entry": 3284,
+ "filter": "AgentRemoteSessionsTests",
+ "mutants": [
+  {"name": "the-last-one-leaves-the-child-running", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSessions.swift",
+   "old": "        if wants.isEmpty { stopFollow() }\n", "new": "",
+   "expect": "killed", "filter": "AgentRemoteSessionsTests/testTheChildRunsUntilTheLastWhoWantsItLeaves"},
+  {"name": "the-first-one-stops-it-for-all", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSessions.swift",
+   "old": "        if wants.isEmpty { stopFollow() }\n", "new": "        stopFollow()\n",
+   "expect": "killed", "filter": "AgentRemoteSessionsTests/testTheChildRunsUntilTheLastWhoWantsItLeaves"},
+  {"name": "history-for-the-island-too", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSessions.swift",
+   "old": "wants.contains(where: \\.readsHistory) && (remoteHistoryAt", "new": "(remoteHistoryAt",
+   "expect": "killed", "filter": "AgentRemoteSessionsTests/testHistoryIsReadForTheWindowAlone"},
+  {"name": "a-reader-that-is-gone-wants-on", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSessions.swift",
+   "old": "            readers[who] = nil\n            unwant(who)\n", "new": "            readers[who] = nil\n",
+   "expect": "killed", "filter": "AgentRemoteSessionsTests/testAReaderThatIsGoneIsNotKeptNotToldAndWantsNothing"},
+  {"name": "a-new-window-has-the-old-rows", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSessions.swift",
+   "old": "        if !wanted() { forget() }\n", "new": "",
+   "expect": "killed", "filter": "AgentRemoteSessionsTests/testAWindowShownAgainHasTheKeptRowsAndOneBuiltAnewHasNone"},
+  {"name": "a-closed-windows-call-is-taken", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSessions.swift",
+   "old": "guard let self, gen == self.callGen else { return }", "new": "guard let self else { return }",
+   "expect": "killed", "filter": "AgentRemoteSessionsTests/testACallOfAClosedWindowIsNotTheNextOnes"},
+  {"name": "kept-rows-are-listed-now", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSessions.swift",
+   "old": "!wants.isEmpty && remoteSessions.contains", "new": "remoteSessions.contains",
+   "expect": "killed", "filter": "AgentRemoteSessionsTests/testAnotherOneWhoWantsTheListOpensNothingForAHiddenOrClosedWindow"},
+  {"name": "a-hidden-windows-link-has-an-address", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "visible && !closed ? remotes.remoteHostNow(host) : nil", "new": "remotes.remoteHostNow(host)",
+   "expect": "killed", "filter": "AgentRemoteSessionsTests/testAnotherOneWhoWantsTheListOpensNothingForAHiddenOrClosedWindow"}
+ ]
+}

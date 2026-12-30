@@ -17,7 +17,7 @@
   {"name": "an-old-waits-end-is-the-new-ones", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
    "old": "let a = self.awaitedRow, a.turn == turn else { return }", "new": "let a = self.awaitedRow else { return }",
    "expect": "killed", "filter": "ControlNoticeRowWaitTests/testAClickOnAnotherNoticeReplacesTheWait"},
-  {"name": "any-host-of-that-name", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+  {"name": "any-host-of-that-name", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSessions.swift",
    "old": "remoteSessions.contains { .remote(host: $0.host, name: $0.name) == id }", "new": "remoteSessions.contains { if case .remote(_, let n) = id { $0.name == n } else { false } }",
    "expect": "killed", "filter": "ControlNoticeRowWaitTests/testTheSameNameOnAnotherHostIsNotIt"},
   {"name": "a-changed-form-is-closed", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",

@@ -33,7 +33,7 @@ struct AgentRemoteList: Equatable, Sendable {
         var addr: String? = nil
 
         /// Without `addr`: a new one alone changes nothing that is drawn, so it asks for no build (`change(from:)`, the
-        /// window model's SidebarInputs). `takeRemote` takes the newest hosts whatever this says; compare `addr` by name.
+        /// window model's SidebarInputs). `AgentRemoteSessions.takeRemote` takes the newest hosts whatever this says; compare `addr` by name.
         static func == (a: Host, b: Host) -> Bool { a.host == b.host && a.stale == b.stale && a.groups == b.groups }
     }
 

@@ -61,8 +61,8 @@
   {
    "name": "follow-line-with-a-new-state-ignored",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "if change != .none { relist() }",
-   "new": "if change != .none, Set(list.rows.map(\\.name)) != Set(rows.compactMap { $0.remote?.name }) { relist() }",
+   "old": "    func remoteSessionsChanged(_ change: AgentRemoteList.Change) {\n",
+   "new": "    func remoteSessionsChanged(_ change: AgentRemoteList.Change) {\n        guard Set(remoteSessions.map(\\.name)) != Set(rows.compactMap { $0.remote?.name }) else { return }\n",
    "expect": "killed"
   }
  ]

@@ -39,44 +39,44 @@
   },
   {
    "name": "backoff-off",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSessions.swift",
    "old": "            remoteGap = min(remoteGap * 2, Self.remoteIdleMax)\n",
    "new": "            remoteGap = Self.remoteEvery\n",
    "expect": "killed"
   },
   {
    "name": "cap-off",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSessions.swift",
    "old": "remoteGap = min(remoteGap * 2, Self.remoteIdleMax)",
    "new": "remoteGap = remoteGap * 2",
    "expect": "killed"
   },
   {
    "name": "reset-off",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "if changed || awaited { remoteGap = Self.remoteEvery }",
-   "new": "if awaited { remoteGap = Self.remoteEvery }",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSessions.swift",
+   "old": "if change == .content || readers.values.contains(where: { $0.reader?.awaitsRemoteRow == true }) { paceAnew() }",
+   "new": "if readers.values.contains(where: { $0.reader?.awaitsRemoteRow == true }) { paceAnew() }",
    "expect": "killed"
   },
   {
    "name": "follow-lists",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSessions.swift",
    "old": "let list = !following && (remoteAt.map",
    "new": "let list = (remoteAt.map",
    "expect": "killed"
   },
   {
    "name": "atOnceCounts",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSessions.swift",
    "old": "let counts = list && remoteAt != nil",
    "new": "let counts = list",
    "expect": "killed"
   },
   {
    "name": "awaitedIgnored",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "if changed || awaited { remoteGap = Self.remoteEvery }",
-   "new": "if changed { remoteGap = Self.remoteEvery }",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSessions.swift",
+   "old": "if change == .content || readers.values.contains(where: { $0.reader?.awaitsRemoteRow == true }) { paceAnew() }",
+   "new": "if change == .content { paceAnew() }",
    "expect": "killed"
   }
  ]

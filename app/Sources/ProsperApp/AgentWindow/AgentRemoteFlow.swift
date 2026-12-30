@@ -2,7 +2,7 @@ import Foundation
 import ProsperDCH
 
 /// #3190: what stays from one remote list to the next, and what a new one makes of it. A plain value, no clock of its own:
-/// the window model asks it for each list and ends the wait for a silent host (`release`).
+/// AgentRemoteSessions asks it for each list and ends the wait for a silent host (`release`).
 struct AgentRemoteFlow {
     /// Per listed host that ever said its groups; a host that leaves the list takes its entry along.
     private(set) var kept: [String: AgentRemoteList.KeptHost] = [:]
@@ -80,7 +80,7 @@ extension AgentRemoteList.KeptHost {
 }
 
 /// #3190: one follow child's output, read to lists off the main thread. Each whole line is the whole list, so of the lines
-/// that wait for the parser only the newest is parsed. The model drops what comes after a hide, a close or a new child.
+/// that wait for the parser only the newest is parsed. AgentRemoteSessions drops what comes after a stop or a new child.
 final class AgentRemoteFollowReader: @unchecked Sendable {
     /// The one serial queue the child delivers on and the lines are parsed on.
     static let queue = DispatchQueue(label: "prosper.agents.remote-list", qos: .utility)
