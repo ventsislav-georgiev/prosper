@@ -89,8 +89,8 @@
   {
    "name": "view_codex_hint_dropped",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
-   "old": "?? (claude ? Self.promptHint : takes ? Self.codexPromptHint : Self.notClaude(command: form.command, host: form.host)))",
-   "new": "?? (claude ? Self.promptHint : Self.notClaude(command: form.command, host: form.host)))",
+   "old": "?? (claude ? Self.promptHint : takes ? Self.codexPromptHint\n                         : Self.promptOff(command: form.command, host: form.host, sends: model.remoteTakesPrompt)))",
+   "new": "?? (claude ? Self.promptHint\n                         : Self.promptOff(command: form.command, host: form.host, sends: model.remoteTakesPrompt)))",
    "expect": "killed"
   }
  ]

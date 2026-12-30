@@ -182,6 +182,12 @@ package enum RemoteFiles {
         case failed(String, DchPutFile.Outcome, before: [String])
     }
 
+    /// #3293: the images of a new session's first prompt, all or none counted; blocks until they are there. `version`: this
+    /// Mac's dch, as the caller knows it.
+    package static func send(_ files: [URL], to host: String, stop: Stop, version: [Int]) -> End {
+        run(Job(host: host, files: files, stop: stop, version: { _ in version }), at: { _ in })
+    }
+
     /// Off main: the version first (nothing is opened below the gate), then every file is checked, then one dch after
     /// another; `at` hears each one's number before its dch starts.
     static func run(_ job: Job, dch: String = DchCommand.dchPath, at: (Int) -> Void) -> End {

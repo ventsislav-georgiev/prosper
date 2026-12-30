@@ -1528,8 +1528,11 @@ struct AgentUnsentFirstLine: View {
     let dismiss: () -> Void
     /// R1471b-m1: false while the terminal has no live client for this session: Send is off and says so.
     var canSend = true
+    /// #3293: it may have arrived.
+    var unknown = false
 
     static let title = "Your first message was not sent"
+    static let unknownTitle = "Your first message may not have arrived"
     static let notConnected = "Not connected yet"
     static let maxShown = 80
 
@@ -1543,14 +1546,14 @@ struct AgentUnsentFirstLine: View {
     }
 
     var body: some View {
-        let line = Self.shown(text)
+        let line = Self.shown(text), title = unknown ? Self.unknownTitle : Self.title
         HStack(alignment: .firstTextBaseline, spacing: sz(6)) {
             HStack(alignment: .firstTextBaseline, spacing: sz(6)) {
                 Image(systemName: "info.circle").foregroundStyle(Neon.blue)
-                Text(verbatim: Self.title + ": ").foregroundStyle(Neon.textPrimary)
+                Text(verbatim: title + ": ").foregroundStyle(Neon.textPrimary)
                 Text(verbatim: line).foregroundStyle(Neon.textSecondary).lineLimit(1).truncationMode(.tail)
             }
-            .accessibilityElement(children: .ignore).accessibilityLabel(Self.title).accessibilityValue(line)
+            .accessibilityElement(children: .ignore).accessibilityLabel(title).accessibilityValue(line)
             Spacer(minLength: 0)
             Button("Copy", action: copy).accessibilityLabel("Copy first message")
             Button("Send", action: send).disabled(!canSend).help(canSend ? "" : Self.notConnected)
@@ -1577,7 +1580,7 @@ struct AgentUnsentFirstHost: View {
     var body: some View {
         if let u = model.unsentFirst {
             AgentUnsentFirstLine(text: u.text, copy: { model.copyUnsentFirst() }, send: { model.sendUnsentFirst() },
-                                 dismiss: { model.dismissUnsentFirst() }, canSend: model.canSendUnsentFirst)
+                                 dismiss: { model.dismissUnsentFirst() }, canSend: model.canSendUnsentFirst, unknown: u.unknown)
         }
     }
 }

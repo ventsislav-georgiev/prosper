@@ -243,7 +243,13 @@ extension AgentWindowModel {
 
     /// What the notice line over its terminal says: a refusal, else the action's words.
     func farNotice(_ r: AgentSidebar.Remote) -> String? {
-        refusalText(.remote(host: r.host, name: r.name)) ?? farActions.words[AgentSidebar.key(r)]
+        refusalText(.remote(host: r.host, name: r.name)) ?? farWords(r)
+    }
+
+    /// The words of its action, else why its first prompt did not arrive (#3293).
+    func farWords(_ r: AgentSidebar.Remote) -> String? {
+        let key = AgentSidebar.key(r)
+        return farActions.words[key] ?? farDrafts[key]?.why
     }
 
     /// Open in terminal: the local way (AgentIslandController.jump), with the other Mac's attach.

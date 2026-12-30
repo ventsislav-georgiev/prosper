@@ -26,8 +26,8 @@
     {
       "name": "name-error-ignored",
       "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-      "old": "return e.folder == nil && e.name == nil\n    }\n\n    /// Start or Return",
-      "new": "return e.folder == nil\n    }\n\n    /// Start or Return",
+      "old": "return e.folder == nil && e.name == nil && newSessionGroupError == nil   // #3293\n    }\n\n    /// Start or Return",
+      "new": "return e.folder == nil && newSessionGroupError == nil   // #3293\n    }\n\n    /// Start or Return",
       "expect": "killed"
     },
     {

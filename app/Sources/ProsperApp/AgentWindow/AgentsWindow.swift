@@ -4434,9 +4434,12 @@ struct AgentDetailView: View {
         VStack(spacing: 0) {
             if let store = model.store {
                 AgentNoticeLine(store: store, key: AgentSidebar.key(r), refusal: paneRefusalText ?? model.refusalText(row.id),
-                                open: { model.openFar(r) }, ended: r.ended, words: model.farActions.words[AgentSidebar.key(r)])
+                                open: { model.openFar(r) }, ended: r.ended, words: model.farWords(r))
             }
             XrayRecapStrip(pane: model.layout.focused, target: XrayTarget.of(row))
+            if let u = model.unsentFirst, u.key == AgentSidebar.key(r) {   // #3293
+                AgentUnsentFirstHost(model: model, terminal: model.terminal)
+            }
         }
     }
 

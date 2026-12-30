@@ -1474,8 +1474,11 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     let interaction = AgentWindowInteraction()
     /// #847 D2.3, #1471 b: a first message the island could not send, shown over its pane's terminal until
     /// Send or Dismiss (both drop the island's record) or the session ends. Never typed into the terminal by itself.
-    struct UnsentFirst: Equatable { let key: AgentSessionKey; let text: String }
+    /// #3293: `unknown`, one for another Mac that may have arrived.
+    struct UnsentFirst: Equatable { let key: AgentSessionKey; let text: String; var unknown = false }
     @Published private(set) var unsentFirst: UnsentFirst?
+    /// #3293: the first prompts to other Macs that did not arrive (a row hands in its own).
+    var farDrafts = AgentRemoteStart.Drafts.shared
     /// #828: the folded sidebar sections (titles), per Mac across window close and relaunch.
     /// Folding hides rows only: the selection, its transcript and Return stay as they were.
     @Published private(set) var collapsed = EngineSettings.current.agentWindowCollapsedSections {
@@ -2197,6 +2200,13 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
             && DchActionRunner.shared.start(key, path: dch, args: args, bound: AgentRemoteActions.recordBound(args),
                                             env: { AgentIsland.listEnv(dir: DchCommand.defaultSocketDir) }, done: done)
     }
+    /// #3293: a start on another Mac with a prompt or a new group, off main; none under XCTest. The events come from any thread.
+    var remoteStart: (_ job: AgentRemoteStart.Job, _ stop: AgentRemoteStart.Stop,
+                      _ event: @escaping @Sendable (AgentRemoteStart.Event) -> Void) -> Void = { job, stop, event in
+        if NSClassFromString("XCTestCase") == nil { AgentRemoteStart.offMain(job, stop, event) }
+    }
+    /// #3293: those under way, until the prompt's outcome.
+    var remoteStarts: [AgentSessionKey: AgentRemoteStart.Stop] = [:]
     /// #1324 (c): a remote Resume's row text (the island's words), by record id: the island keeps only its own records'.
     @Published private(set) var remoteResumeText: [AgentSessionKey: String] = [:]
     /// #829: Restart agent, Stop and Kill: the island's controller methods (its gates, runner
@@ -4086,6 +4096,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// R2 F5: after a Start's answer (the form waits for the row), Cancel drops the pending selection too.
     func cancelNewSession() {
         if isUnseen { newSession = nil; return }   // #2852: it covered nothing
+        if let k = newSession?.starting { remoteStarts[k]?.stop() }   // #3293: its images stop, and nothing starts any more
         if newSession?.starting != nil, pendingSpawn?.key == newSession?.starting { pendingSpawn = nil }
         newSession = nil
         follow()
@@ -4186,12 +4197,24 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         return AgentIsland.isInteractiveCodex(AgentNewSession.argv(f.command, shell: shell))
     }
 
-    /// #1992: the form's prompt takes effect: a Claude or a Codex on this Mac.
-    var newSessionTakesPrompt: Bool { newSessionClaude || newSessionCodex }
+    /// #1992: the form's prompt takes effect: a Claude or a Codex. #3293: on another Mac too, from dch 1.308.0 here.
+    var newSessionTakesPrompt: Bool {
+        newSession?.host == nil ? newSessionClaude || newSessionCodex : newSessionClaudeThere || newSessionCodexThere
+    }
+
+    /// #3293: images go with the prompt: a Claude, wherever it runs.
+    var newSessionTakesImages: Bool { newSessionClaude || newSessionClaudeThere }
+
+    /// #3293: the same rules for the command another Mac runs. Apart from newSessionClaude and newSessionCodex, which
+    /// sessions.new reads for its command on this Mac.
+    private var newSessionClaudeThere: Bool { runsThere(AgentIsland.isInteractiveClaude) }
+    private var newSessionCodexThere: Bool { runsThere(AgentIsland.isInteractiveCodex) }
+    private func runsThere(_ rule: ([String]) -> Bool) -> Bool {
+        guard let f = newSession, f.host != nil, remoteTakesPrompt else { return false }
+        return rule(AgentNewSession.argv(f.command, shell: nil))
+    }
 
     /// #847 D6.1: an interactive Claude (AgentIsland.isInteractiveClaude, the rule naming() uses) on this Mac.
-    /// shortcut: another Mac (#1323) gets no first prompt (the say seam is this Mac's); upgrade when the remote spawn
-    /// learns it.
     var newSessionClaude: Bool {
         guard let f = newSession, f.host == nil else { return false }
         return AgentIsland.isInteractiveClaude(AgentNewSession.argv(f.command, shell: shell))
@@ -4227,21 +4250,39 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     // MARK: #2063 Group picker
 
     /// The picker's groups: AgentNewSession.groupChoices (#2085: another Mac too, from dch 1.202.0). Empty: no picker.
+    /// #3293: another Mac's own groups once it said them.
     var newSessionGroups: [SessionGroup] {
         guard let store, let f = newSession else { return [] }
+        if let host = f.host, let there = sessionGroupsThere(host) {
+            guard store.controlDch.map({ DchCommand.isAtLeast($0.version, AgentIsland.groupRemoteMinimum) }) == true else { return [] }
+            return there.filter { AgentIsland.passable($0.name) }
+        }
         return AgentNewSession.groupChoices(store, remote: f.host != nil)
     }
 
     /// The picker: nil is Automatic. Off while a Start runs.
     func setNewSessionGroup(_ g: String?) {
-        guard newSession != nil, newSession?.starting == nil, newSession?.group != g else { return }
+        guard newSession != nil, newSession?.starting == nil, newSession?.group != g || newSession?.newGroup != nil else { return }
         newSession?.group = g
+        newSession?.newGroup = nil
+    }
+
+    /// #3293: the picker's New group…: a name field beside it.
+    func askNewSessionGroup() {
+        guard remoteTakesNewGroup, newSession?.starting == nil, newSession?.newGroup == nil else { return }
+        newSession?.group = nil
+        newSession?.newGroup = ""
+    }
+
+    func setNewSessionNewGroup(_ s: String) {
+        guard newSession?.starting == nil, newSession?.newGroup != nil else { return }
+        newSession?.newGroup = s
     }
 
     /// What a Start sends as `--group`: the chosen group under the picker's gate (dch 1.196.0; #2085: 1.202.0 for a host), never a
     /// name dch would read as a flag. A group deleted since it was chosen still goes: dch's no_group says so (spawnText).
     var newSessionGroupArg: String? {
-        guard let g = newSession?.group, AgentIsland.passable(g), let store,
+        guard let g = newSessionNewGroup ?? newSession?.group, AgentIsland.passable(g), let store,
               store.controlDch.map({ DchCommand.isAtLeast($0.version, newSession?.host == nil ? AgentIsland.groupSetMinimum : AgentIsland.groupRemoteMinimum) }) == true
         else { return nil }
         return g
@@ -4268,7 +4309,10 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         f.folder = host.map { AgentNewSession.remoteRecents(host: $0, sessions: remoteSessions, history: remoteHistory).first ?? "" }
             ?? AgentNewSession.abbreviate(newSessionDefaultFolder, home: home)
         f.status = host == nil ? newSessionStart.note : nil   // #2536: back on this Mac the missing-fixed-folder note returns (as openNewSession)
+        f.newGroup = nil
         newSession = f
+        // #3293: a group the other Mac does not have is not carried over.
+        if let g = f.group, case let there = newSessionGroups, !there.isEmpty, !there.contains(where: { $0.name == g }) { newSession?.group = nil }
     }
 
     /// The names taken on `host`: its listed sessions' and its History records'.
@@ -4284,15 +4328,39 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
 
     /// The remote start: `dch --spawn host:name --cwd <path> -- <command>` on the verb seam (the island's runner, a call of
     /// its own, never the list's). False: nothing ran.
-    private func spawnRemote(_ host: String, _ argv: [String], name: String) -> Bool {
+    /// #3293: with a prompt or a new group, AgentRemoteStart's. `byHand` false: an agent's start, which never sends a "!" text.
+    private func spawnRemote(_ host: String, _ argv: [String], name: String, prompt: String = "", byHand: Bool = true) -> Bool {
         guard let store, case .ok(let dch) = store.verbGate("create") else { return false }   // #2803: a create
+        func no(_ why: String) -> Bool { newSession?.status = why; return false }
+        var asked: String?
+        switch AgentRemoteStart.checked(prompt) {
+        case .none: break
+        case .refused(let why): return no(why)
+        case .text(let t):
+            guard byHand && !isUnseen || !t.hasPrefix("!") else { return no(AgentRemoteStart.shellText) }
+            asked = prompt
+        }
+        let images = AgentRemoteStart.pasted(in: asked ?? "", chips: newSession?.images.map(\.path) ?? [], dir: promptImagesDir)
+        guard images.isEmpty || newSessionTakesImages else { return no(AgentRemoteStart.codexImagesText) }
         requests += 1
         let request = requests, key = AgentTerminalSpawn.remoteKey(host: host, name: name)
         let args = AgentNewSession.remoteArgs(host: host, name: name, cwd: newSessionFolder, command: argv, group: newSessionGroupArg)
         let unseen = isUnseen
+        if asked != nil || newSessionNewGroup != nil {
+            let job = AgentRemoteStart.Job(dch: dch, version: store.controlDch?.version ?? [], host: host, name: name, args: args,
+                                           newGroup: newSessionNewGroup, prompt: asked, images: images,
+                                           codex: AgentIsland.isInteractiveCodex(argv))
+            guard startThere(job, key, request: request, raw: prompt) else { return no("\(name) is busy: try again") }
+            newSession?.starting = key
+            newSession?.request = request
+            newSession?.status = nil
+            return true
+        }
+        let drafts = farDrafts
         let started = remoteVerb(key, dch, args) { [weak self] res in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
+                    if AgentNewSession.remoteFailure(res, host: host, name: name) == nil { Self.dropOldDraft(key, drafts, self) }   // #3293
                     if unseen { self?.remoteUnseenSpawned(key, res) } else { self?.remoteSpawned(key, request: request, res) }
                 }
             }
@@ -4316,6 +4384,33 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         pendingSpawn = (key, now(), now())
         remotes.askAgain()
         refresh()
+    }
+
+    /// #3293: nothing was started: the form again with all it holds; closed meanwhile, the line under the list.
+    func remoteStartRefused(_ key: AgentSessionKey, request: Int, _ why: String) {
+        if newSession?.request == request, newSession?.starting == key {
+            newSession?.starting = nil
+            newSession?.status = why
+        } else if newSession == nil {
+            sayOnDirLine(why)
+        }
+    }
+
+    /// #3293: it runs, its prompt still on the way: from here as remoteSpawned's success.
+    func remoteStartLanded(_ key: AgentSessionKey, request: Int, raw: String) {
+        if newSession?.request == request, newSession?.starting == key {
+            if !raw.isEmpty, raw == lastPrompt { lastPrompt = "" }
+            pendingSpawn = (key, now(), now())
+        }
+        remotes.askAgain()
+        refresh()
+    }
+
+    /// #3293: the prompt of a session that is not there to show it.
+    func keepPrompt(_ raw: String, of key: AgentSessionKey, unknown: Bool) {
+        if lastPrompt.isEmpty { lastPrompt = raw }
+        sayOnDirLine("The first prompt of \(OutsideText.shown(key.name)) \(unknown ? "may not have arrived" : "did not arrive")"
+                     + (lastPrompt == raw ? ": the next New session form has it" : ""))
     }
 
     /// #1731: the name Start uses: the typed one, trimmed. "" when none is typed: Start refuses (no generated name).
@@ -4364,7 +4459,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         guard newSession?.starting == nil, (newSession?.pasting ?? 0) == 0, store?.verbGate("create").isOK == true else { return false }   // #1836, #2507
         if let host = newSession?.host, !newSessionHosts.contains(host) { return false }   // #1323: gone, or dch too old
         let e = newSessionErrors
-        return e.folder == nil && e.name == nil
+        return e.folder == nil && e.name == nil && newSessionGroupError == nil   // #3293
     }
 
     /// Start or Return: nothing runs unless every check passes now. #1846 n132: `persist` false (an agent's start over the
@@ -4373,7 +4468,8 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     func startNewSession(persist: Bool = true) -> Bool {
         guard let f = newSession, canStartNewSession else { return false }
         if let host = f.host {
-            return spawnRemote(host, AgentNewSession.argv(f.command, shell: nil), name: newSessionName)
+            return spawnRemote(host, AgentNewSession.argv(f.command, shell: nil), name: newSessionName,
+                               prompt: newSessionTakesPrompt ? f.prompt : "", byHand: persist)
         }
         // #847 D6.1: the prompt only for a Claude (#1992: or a Codex); it never joins the spawn's argv.
         return spawn(AgentNewSession.expand(f.folder, home: home), AgentNewSession.argv(f.command, shell: shell),
@@ -5137,6 +5233,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         remotes.leave(self, as: .window)   // #3284: nothing more is told to this one
         dropAwaitedRow()   // #3296: and its line
         farActions.close()   // #3283: dch goes on; its answer is nobody's
+        remoteStarts.values.forEach { $0.stop() }   // #3293: images on their way stop; a start goes on, its draft is kept
         unseenStarts = []
         subscription = nil
         // 11.2 "window closed: runtime freed": every pane's model stopped, then released (no pane model outlives this).
@@ -5167,10 +5264,25 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         }
     }
 
+    /// #3293: the same for the focused session of another Mac.
+    func showFarDraft(_ key: AgentSessionKey) {
+        guard visible, !closed, newSession == nil, focusedRemote.map(AgentSidebar.key) == key, let d = farDrafts[key] else { return }
+        let u = UnsentFirst(key: key, text: d.text, unknown: d.unknown)
+        if unsentFirst != u { unsentFirst = u }
+    }
+
+    /// #3293: a session of this name was started on another Mac: the draft of the one before it goes, and its notice where it is
+    /// drawn, also with the form closed or the window gone meanwhile.
+    static func dropOldDraft(_ key: AgentSessionKey, _ drafts: AgentRemoteStart.Drafts, _ model: AgentWindowModel?) {
+        drafts[key] = nil
+        if model?.unsentFirst?.key == key { model?.unsentFirst = nil }
+    }
+
     /// The notice's Dismiss: the notice goes and the island forgets the message.
     func dismissUnsentFirst() {
         guard let u = unsentFirst else { return }
         interaction.controller?.dropUnsentFirst(u.key)
+        farDrafts[u.key] = nil   // #3293
         unsentFirst = nil
     }
 
@@ -5228,6 +5340,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
             interaction.follow(nil)
             let k = AgentTerminalSpawn.remoteKey(host: r.host, name: r.name)
             if terminal.armed == k { terminal.attach(k) } else { terminal.hold(k) }
+            showFarDraft(k)
             return
         }
         // #2058: a local Start shows its own terminal at once; its client waits for dch's answer.

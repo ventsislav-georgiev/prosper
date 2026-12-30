@@ -61,7 +61,7 @@
   {
    "name": "reason-hidden",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
-   "old": "?? (claude ? Self.promptHint : takes ? Self.codexPromptHint : Self.notClaude(command: form.command, host: form.host))",
+   "old": "?? (claude ? Self.promptHint : takes ? Self.codexPromptHint\n                         : Self.promptOff(command: form.command, host: form.host, sends: model.remoteTakesPrompt))",
    "new": "?? Self.promptHint",
    "expect": "killed"
   },

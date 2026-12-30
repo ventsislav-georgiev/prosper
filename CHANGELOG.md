@@ -69,6 +69,9 @@ tag from the now-released section and put it on the new top draft.
 - The launcher's Sessions mode now finds the sessions of your other Macs too: message, stop or open one with words such
   as "tell api on mini to rest", and "who waits?" names them with their Mac. When two Macs have the same name it asks
   which one, and "all" still means this Mac only. (#3286)
+- A new session on another Mac can start with a first prompt and, for Claude, pasted images. A prompt that did not arrive
+  stays with that session until you send or dismiss it. (#3293)
+- Its group can be a new one on that Mac, when Prosper there is 2.216.0 or later. (#3293)
 
 ## v2.215.0
 

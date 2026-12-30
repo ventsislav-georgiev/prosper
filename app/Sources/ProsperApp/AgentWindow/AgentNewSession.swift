@@ -37,6 +37,8 @@ struct AgentNewSessionForm: Equatable {
     var imageNote: String?
     /// #2063: the Group picker's choice, a group's name; nil: Automatic (no --group, dch places it by pattern).
     var group: String?
+    /// #3293: the name typed for New group… on another Mac; nil: not asked for.
+    var newGroup: String?
     /// #2063: the group the typed name lands in by pattern (AgentIsland.patternGroup), set on a name change; nil: Sessions.
     var autoGroup: String?
 }
@@ -432,6 +434,8 @@ enum AgentNewSession {
     // MARK: #2063 Group
 
     static let groupLabel = "Group"
+    /// #3293: the picker's tag of New group…: no group can have a name with "=".
+    static let newGroupTag = "=new"
     /// The picker's first item: where the typed name lands by pattern.
     static func automaticLabel(_ group: String?) -> String { "Automatic (\(group ?? "Sessions"))" }
 
@@ -622,10 +626,13 @@ struct AgentNewSessionView: View {
                     .accessibilityLabel("Name")
             }
             // #2063: hidden (as the On picker is) below dch 1.196.0 (1.202.0 on another Mac, #2085), or with no group to pick.
-            let groups = model.newSessionGroups
-            if !groups.isEmpty {
-                field(AgentNewSession.groupLabel, error: nil) {
-                    Picker(AgentNewSession.groupLabel, selection: Binding(get: { form.group }, set: { model.setNewSessionGroup($0) })) {
+            let groups = model.newSessionGroups, canMake = model.remoteTakesNewGroup   // #3293
+            if !groups.isEmpty || canMake {
+                field(AgentNewSession.groupLabel, error: model.newSessionGroupError) {
+                  HStack(spacing: sz(6)) {
+                    Picker(AgentNewSession.groupLabel, selection: Binding(get: { form.newGroup == nil ? form.group : AgentNewSession.newGroupTag }, set: {
+                        if $0 == AgentNewSession.newGroupTag { model.askNewSessionGroup() } else { model.setNewSessionGroup($0) }
+                    })) {
                         Text(verbatim: AgentNewSession.automaticLabel(form.autoGroup)).tag(String?.none)
                         ForEach(groups) { g in
                             Label {
@@ -637,9 +644,18 @@ struct AgentNewSessionView: View {
                             }
                             .tag(Optional(g.name))
                         }
+                        if canMake {
+                            Divider()
+                            Text(verbatim: AgentIsland.newGroupLabel).tag(Optional(AgentNewSession.newGroupTag))
+                        }
                     }
                     // #2218: the Picker's title is the one name VoiceOver reads (a second accessibilityLabel read "Group, Group").
                     .labelsHidden().pickerStyle(.menu).fixedSize()
+                    if let name = form.newGroup {
+                        TextField("", text: Binding(get: { name }, set: { model.setNewSessionNewGroup($0) }))
+                            .accessibilityLabel("New group's name")
+                    }
+                  }
                 }
             }
             // #2198: always shown, above Command. No error slot (a pick cannot fail): the row adds the control's height only.
@@ -704,6 +720,15 @@ struct AgentNewSessionView: View {
             : "Needs a claude or codex command (or a wrapper that runs one)"
     }
 
+    /// #3293: the same line in the form: another Mac is no reason any more, an older dch here is. (notClaude's own word on a
+    /// host is sessions.new's, whose prompts still stay on this Mac.)
+    static func promptOff(command: String, host: String?, sends: Bool) -> String {
+        if host != nil, !sends {
+            return "A first prompt there needs dch \(DchCommand.versionString(AgentRemoteStart.promptMinimum)) or later on this Mac"
+        }
+        return notClaude(command: command, host: nil)
+    }
+
     /// #847 D5.1-D5.3: the editor at a fixed sz(96). #1822: always shown (no disclosure), the line under it says it is
     /// optional, or why it is dimmed. Return adds a line, Command-Return is Start. Not a Claude: dimmed, the text kept.
     static let promptLabel = "Prompt"
@@ -719,7 +744,7 @@ struct AgentNewSessionView: View {
     }
 
     private var promptRows: some View {
-        let claude = model.newSessionClaude, takes = model.newSessionTakesPrompt
+        let claude = model.newSessionTakesImages, takes = model.newSessionTakesPrompt
         let paste = !claude ? nil : model.promptImagesDir.map { dir in
             AgentComposerTextView.ImagePaste(dir: dir, began: { [weak model] in model?.beginNewSessionPromptPaste() },
                                                  added: { [weak model] out in model?.addNewSessionPromptImages(out) })
@@ -741,7 +766,8 @@ struct AgentNewSessionView: View {
                     .padding(.top, sz(4))
                 }
                 slot(form.pasting > 0 ? Self.addingImage : form.imageNote
-                     ?? (claude ? Self.promptHint : takes ? Self.codexPromptHint : Self.notClaude(command: form.command, host: form.host)))
+                     ?? (claude ? Self.promptHint : takes ? Self.codexPromptHint
+                         : Self.promptOff(command: form.command, host: form.host, sends: model.remoteTakesPrompt)))
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
