@@ -2025,6 +2025,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// #2052: stops one shell of the live local session `key` by its dch id, the run off main; nil once dch says it
     /// stopped, else the short reason the row shows after "Couldn't stop: ". A name or id dch would read as a flag never runs.
     func stopShell(_ key: AgentSessionKey, id: String) async -> String? {
+        if Self.isFar(key) { return await farStopShell(key, id: id) }   // #3291
         guard !key.name.isEmpty, !key.name.hasPrefix("-"), !id.isEmpty, !id.hasPrefix("-") else { return "not a shell dch can name" }
         // #2495: a dch shim's `stop-shell NAME ID` when its `info` lists it (else refused, nothing runs); an error object's message.
         if let shim = backendShim() {
@@ -2079,6 +2080,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// the run off main. A name or id dch would read as a flag, an empty one, or a subagent id that reads as `main`
     /// never runs.
     func viewAgent(_ key: AgentSessionKey, id: String?) async -> XrayAgentView {
+        if Self.isFar(key) { return await farViewAgent(key, id: id) }   // #3291
         guard !key.name.isEmpty, !key.name.hasPrefix("-") else { return .refused("not a session dch can name") }
         if let id { guard !id.isEmpty, !id.hasPrefix("-"), id != "main" else { return .refused("not an agent dch can name") } }
         // #2495: a dch shim's `view-agent NAME (ID|main)` when its `info` lists it, else refused (nothing runs).
@@ -5078,6 +5080,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         // now, not at the poller's next 1 s tick (a hidden window's switch and return tells no change)
         // #2376 (QA v1187 n1): every open drawer, not only the focused pane's (the drawer may sit on another pane)
         if v { for p in XrayPanels.shared.open.values { p.tick() } }
+        for p in XrayPanels.shared.open.values where p.target.host != nil { p.farList.turned() }   // #3291
     }
 
     /// #1632: the age clock, built but not scheduled (a row reads its tolerance without arming it). Ages show to the

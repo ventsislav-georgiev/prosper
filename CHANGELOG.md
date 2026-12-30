@@ -116,6 +116,10 @@ tag from the now-released section and put it on the new top draft.
   and after Resume the pane goes on with the session. (#3289)
 - When this Mac shares its sessions, every Mac you let in can now also restart them, move them to another group, stop
   their shells, show a subagent, and read the output of their shells and the files they can reach. (#3319)
+- X-ray of a session on another Mac now lists its agents and shells, as for a session of this Mac: open a shell to
+  read its latest output, stop it, or click an agent to show it in the terminal. Both Macs need this version of
+  Prosper; a computer without Prosper needs a current dch. Such a Mac lets every Mac it accepts read the output of its
+  shells and agents, also without --allow-create. (#3291)
 
 ## v2.214.0
 

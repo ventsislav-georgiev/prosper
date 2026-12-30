@@ -77,7 +77,7 @@
   {
    "name": "2052-stoppable-always",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "var stoppable: Bool { id != nil }",
+   "old": "var stoppable: Bool { id != nil && stops }",
    "new": "var stoppable: Bool { true }",
    "expect": "killed",
    "note": "#2052: XrayShellRef.stoppable { true }; the row that must fail is XrayShellsTabTests/testStopIsOfferedOnlyForANamedShellOfALiveLocalSession (null id offered Stop)"

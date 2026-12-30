@@ -15,7 +15,7 @@ final class AgentRemoteActions {
     /// On top of the local limit, as `remoteReviveBound` is dch's own 600 s and this.
     nonisolated static let linkSlack: TimeInterval = 60
     /// dch takes "a:b" after --host as a second host's name and refuses it.
-    static let colonReason = "its name has \":\""
+    nonisolated static let colonReason = "its name has \":\""
 
     nonisolated static func bound(_ v: Verb) -> TimeInterval {
         (v == .stop ? DchActionRunner.restartBound : DchActionRunner.bound) + linkSlack

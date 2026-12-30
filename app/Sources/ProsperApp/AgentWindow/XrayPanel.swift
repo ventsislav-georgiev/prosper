@@ -1308,6 +1308,8 @@ final class XrayPanelModel: ObservableObject {
     var viewAgent: @MainActor (AgentSessionKey, String?) async -> XrayAgentView = { _, _ in .refused("not available here") }
     /// #2053: which view this drawer's session shows, as far as Prosper switched it, and the switch in flight.
     let agentSwitch = XrayAgentSwitchModel()
+    /// #3291: the Agents and Shells of a session of another Mac, asked while in sight.
+    lazy var farList = XrayFarList(target)
     var cwd: () -> String? = { nil }
     /// What paths are shortened by. #3288: another Mac's home, read off its row's folder; none known: "", the path in full.
     var home: String {
@@ -3024,6 +3026,8 @@ struct XrayBottomView: View {
                     switch bottom.tab {
                     case .prs where far != nil && target?.host != nil:   // #3288
                         if let far { XrayFarPRs(model: far, target: target, minute: bottom.minute) }
+                    case .agents where far != nil && panel?.target.host != nil, .shells where far != nil && panel?.target.host != nil:   // #3291
+                        if let far, let list = panel?.farList { XrayFarSession(model: far, list: list, tab: bottom.tab).id(ObjectIdentifier(list)) }
                     case .agents, .shells, .prs:
                         if let store { XrayBottomSession(store: store, target: target, tab: bottom.tab, minute: bottom.minute) } else { XrayBottomLists.body(bottom.tab, nil, now: 0) }
                     case .questions, .schedules:
@@ -3084,6 +3088,8 @@ struct XrayBottomView: View {
                 XrayBottomTitle(panel: panel, tab: t) { button(t, title: $0, spoken: $1, counts: counts, loading: $2) }
             } else if t == .prs, let far, target?.host != nil {   // #3288
                 XrayFarPRsTitle(model: far, target: target) { button(t, title: $0, spoken: $1, counts: counts, loading: $2) }
+            } else if t.xray == nil, let far, let panel, panel.target.host != nil {   // #3291
+                XrayFarSessionTitle(model: far, list: panel.farList, tab: t) { button(t, title: $0, spoken: $1, counts: counts, loading: $2) }
             } else if let store, t.xray == nil {
                 // #2241: PRs, Agents and Shells carry the count of the rows they list, redrawn by the island store's own
                 // observer (the one their lists use), not the strip's owner
@@ -4217,6 +4223,7 @@ struct XrayAgentSwitch: Equatable {
             line = "Couldn't switch: \(why)"
             if main { shown = "main" }
         case .unanswered: (shown, line) = (nil, AgentWindowModel.viewAgentNoAnswer)   // never a false final
+            if let k = pendingKey, AgentWindowModel.isFar(k) { line = AgentWindowModel.farSilence }   // #3291
         }
     }
 }
@@ -4260,8 +4267,10 @@ struct XrayShellRef: Equatable, Sendable {
     let output: String?
     /// The command as shown (OutsideText), for "Stop <command>".
     let command: String
-    /// Stop is offered (the row is only ever built for a live local session): dch can name the shell.
-    var stoppable: Bool { id != nil }
+    /// #3291: false: this Mac's dch, or the name, has no Stop for a session of another Mac.
+    var stops = true
+    /// Stop is offered (the row is only ever built for a live session): dch can name the shell.
+    var stoppable: Bool { id != nil && stops }
 }
 
 /// #2204 QA n1: the bottom lists' opener, Equatable on the panel it calls. A closure never compares equal, so the one
@@ -4274,11 +4283,21 @@ struct XrayBottomOpener: Equatable {
     /// #2052: a Shells row's Stop, through the panel read at the click.
     @MainActor func stop(_ key: AgentSessionKey, _ id: String) async -> String? {
         guard let panel else { return "the drawer closed" }
+        if AgentWindowModel.isFar(key) {   // #3291
+            if let gone = panel.farList.gone(shell: id) { return gone }
+            defer { panel.farList.ask() }
+            return await panel.stopShell(key, id)
+        }
         return await panel.stopShell(key, id)
     }
     /// #2053: an Agents row's switch, through the panel read at the click.
     @MainActor func view(_ key: AgentSessionKey, _ id: String?) async -> XrayAgentView {
         guard let panel else { return .refused("the drawer closed") }
+        if AgentWindowModel.isFar(key) {   // #3291
+            if let gone = panel.farList.gone(agent: id) { return .refused(gone) }
+            defer { panel.farList.ask() }
+            return await panel.viewAgent(key, id)
+        }
         return await panel.viewAgent(key, id)
     }
 }
@@ -4403,6 +4422,8 @@ struct XrayBottomAgents: View, Equatable {
     let main: XrayBottomLine?
     /// #2396 amend (audit): Main can come here (a Claude session): its row is kept while it is not offered.
     let mainSlot: Bool
+    /// #3291: another Mac's says why.
+    let unknownText: String
 
     /// #2053: a click switches Claude Code's view only for a Claude session (dch gives `subagents` on Claude rows only;
     /// Codex excluded by name too). The session here is always live and local (XrayBottomLists.session).
@@ -4418,6 +4439,7 @@ struct XrayBottomAgents: View, Equatable {
     }
 
     init(_ s: AgentSession?, now: TimeInterval) {
+        unknownText = Self.unknown
         guard let s, let all = s.subagents else { (lines, finished, main, mainSlot) = (nil, 0, nil, false); return }
         let switching = Self.switchable(s)
         mainSlot = switching
@@ -4456,11 +4478,11 @@ struct XrayBottomAgents: View, Equatable {
                                                  busy: busy, switchesBusy: midTurn)) : nil
     }
 
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.lines == b.lines && a.finished == b.finished && a.main == b.main && a.mainSlot == b.mainSlot }
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.lines == b.lines && a.finished == b.finished && a.main == b.main && a.mainSlot == b.mainSlot && a.unknownText == b.unknownText }
 
     var body: some View {
         let _ = XrayBottomLists.bodyProbe?("agents")
-        XrayBottomList(symbol: AgentSidebar.Count.agents.symbol, lines: lines, empty: Self.empty, unknown: Self.unknown,
+        XrayBottomList(symbol: AgentSidebar.Count.agents.symbol, lines: lines, empty: Self.empty, unknown: unknownText,
                        footer: finished > 0 ? "\(finished) finished" : nil, lead: main, leadSlot: mainSlot)
     }
 }
@@ -4470,8 +4492,11 @@ struct XrayBottomShells: View, Equatable {
     static let empty = "No running shells"
     static let unknown = "Shells are not known here: a remote or ended session."
     let lines: [XrayBottomLine]?
+    /// #3291: another Mac's says why.
+    let unknownText: String
 
     init(_ s: AgentSession?, now: TimeInterval) {
+        unknownText = Self.unknown
         lines = s.map { s in
             s.shells.map { sh in
                 // #2052: the id is the process (pid and start), not the index, so a row keeps its open output and Stop
@@ -4484,11 +4509,11 @@ struct XrayBottomShells: View, Equatable {
         }
     }
 
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.lines == b.lines }
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.lines == b.lines && a.unknownText == b.unknownText }
 
     var body: some View {
         let _ = XrayBottomLists.bodyProbe?("shells")
-        XrayBottomList(symbol: AgentSidebar.Count.shells.symbol, lines: lines, empty: Self.empty, unknown: Self.unknown)
+        XrayBottomList(symbol: AgentSidebar.Count.shells.symbol, lines: lines, empty: Self.empty, unknown: unknownText)
     }
 }
 
@@ -4529,6 +4554,9 @@ struct XrayAgentRow<Label: View>: View {
                 }
                 // #2318: the subagent's own transcript, read-only and live, while its switch waits for the turn's end
                 if st.live == t, let path = ref.transcript { XrayAgentLive(path: path).padding(.leading, sz(16)).padding(.bottom, sz(4)) }
+                else if st.live == t, let id = ref.id, AgentWindowModel.isFar(ref.key) {   // #3291: over dch, no path
+                    XrayFarText(open, id: id, agent: true).padding(.leading, sz(16)).padding(.bottom, sz(4))
+                }
             }
             .onChange(of: ref.viewing, initial: true) { _, v in sw.saw(v) }   // #2233: on appear too (moved while closed)
             .onChange(of: ref.busy) { sw.busyChanged(ref, go) }   // #2318: the queued switch runs at the turn's end
@@ -4549,6 +4577,8 @@ struct XrayAgentRow<Label: View>: View {
 struct XrayShellStop: Equatable {
     enum Phase: Equatable { case idle, confirming, stopping, stopped, failed(String), unanswered }
     private(set) var phase = Phase.idle
+    /// #3291: the session is another Mac's.
+    var far = false
     /// The confirm's lifetime: past it (or Esc, or Cancel) the button returns.
     static let confirmFor: Duration = .seconds(5)
 
@@ -4578,7 +4608,7 @@ struct XrayShellStop: Equatable {
         case .stopping: "Stopping…"
         case .stopped: "Stopped"
         case .failed(let why): "Couldn't stop: \(why)"
-        case .unanswered: AgentWindowModel.stopShellNoAnswer
+        case .unanswered: far ? AgentWindowModel.farSilence : AgentWindowModel.stopShellNoAnswer
         }
     }
 }
@@ -4613,7 +4643,11 @@ enum XrayShellTail {
 
     /// The shown text of `path`'s tail; nil: unavailable (the row says so).
     nonisolated static func read(_ path: String) -> String? {
-        guard let b = bytes(path) else { return nil }
+        bytes(path).map(text)
+    }
+
+    /// #3291: the shown text of a tail's bytes, at most the last maxBytes.
+    nonisolated static func text(_ b: [UInt8]) -> String {
         var s = String(decoding: b, as: UTF8.self)
         if b.count == maxBytes, let nl = s.unicodeScalars.firstIndex(of: "\n") {   // a cut first line (CRLF is one Character: scalars)
             s = String(s.unicodeScalars[s.unicodeScalars.index(after: nl)...])
@@ -4675,7 +4709,9 @@ struct XrayShellRow<Label: View>: View {
                 Text(verbatim: line).font(Neon.font(XrayText.small)).foregroundStyle(XrayInk.textSecondary).lineLimit(1)
                     .padding(.leading, sz(18))
             }
-            if expanded { XrayShellOutput(path: shell.output).padding(.leading, sz(18)).padding(.bottom, sz(4)) }
+            if expanded, AgentWindowModel.isFar(shell.key) {   // #3291: over dch, no path
+                XrayFarText(open, id: shell.id, agent: false).padding(.leading, sz(18)).padding(.bottom, sz(4))
+            } else if expanded { XrayShellOutput(path: shell.output).padding(.leading, sz(18)).padding(.bottom, sz(4)) }
         }
     }
 
@@ -4701,6 +4737,7 @@ struct XrayShellRow<Label: View>: View {
     func run() {
         guard let id = shell.id, let open, stop.confirm() else { return }
         let key = shell.key
+        stop.far = AgentWindowModel.isFar(key)   // #3291
         Task { @MainActor in stop.finish(await open.stop(key, id)) }
     }
 }
@@ -4764,7 +4801,11 @@ enum XrayAgentTail {
 
     /// nil: unavailable (no such regular file yet).
     nonisolated static func read(_ path: String) -> Tail? {
-        guard let t = XrayShellTail.tail(path, max: maxBytes) else { return nil }
+        XrayShellTail.tail(path, max: maxBytes).map(of)
+    }
+
+    /// #3291: what a tail's bytes show; `cut`: they begin inside the file.
+    nonisolated static func of(_ t: (bytes: [UInt8], cut: Bool)) -> Tail {
         var d = t.bytes[...], out: [String] = [], records = t.cut
         if t.cut { d = d.firstIndex(of: 0x0A).map { d[($0 + 1)...] } ?? [] }   // the cut first line; no newline: one record over maxBytes
         for l in d.split(separator: 0x0A) where !l.isEmpty {
