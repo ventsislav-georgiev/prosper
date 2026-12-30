@@ -31,7 +31,7 @@ public struct ProcessSample: Sendable, Equatable {
         let rates = hasRates ? row.rates : nil
         // #3092: as in the columns: where macOS refuses the numbers of a program, those of its group while it is alone there.
         let group = hasRates ? row.ratesOfGroup : nil
-        self.init(time: time, cpu: rates?.cpu ?? group?.cpu, cpuSystem: rates?.cpuSystem, memory: row.numbers.map { Double($0.memory) },
+        self.init(time: time, cpu: rates?.cpu ?? group?.cpu, cpuSystem: rates?.cpuSystem, memory: (row.numbers?.memory).map { Double($0) },
                   diskRead: rates?.diskRead ?? group?.diskRead, diskWrite: rates?.diskWritten ?? group?.diskWritten,
                   gpu: hasRates ? row.gpu.value?.share : nil)
     }

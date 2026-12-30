@@ -5,8 +5,8 @@
   {
    "name": "the-base-moves-each-time",
    "file": "app/Sources/StatsCore/ProcessTable.swift",
-   "old": "                now.usage = before.usage\n                now.time = before.time\n",
-   "new": "                now.usage = usage\n                now.time = time\n",
+   "old": "                now.usage = base.usage\n                now.time = base.time\n",
+   "new": "                now.usage = usage\n                now.time = taken\n",
    "filter": "ProcessTableTests/testTheThirdOfThreeQuickReadingsComparesWithTheFirst",
    "expect": "killed"
   },
@@ -21,8 +21,8 @@
   {
    "name": "a-clock-that-went-back-is-too-soon",
    "file": "app/Sources/StatsCore/ProcessTable.swift",
-   "old": "(0..<Self.shortestSpan).contains(time - before.time)",
-   "new": "time - before.time < Self.shortestSpan",
+   "old": "(0..<Self.shortestSpan).contains(taken - base.time)",
+   "new": "taken - base.time < Self.shortestSpan",
    "filter": "ProcessTableTests/testAClockThatWentBackGivesNoRateAndANewBase",
    "expect": "killed"
   }

@@ -1,0 +1,30 @@
+{
+  "entry": 3201,
+  "filter": "ProcessHelperClientTests|ProcessHelperNumbersTests",
+  "mutants": [
+    {"name": "m1_joined_by_pid_alone", "file": "app/Sources/StatsCore/ProcessTable.swift",
+     "old": "if program.uniqueID == uniqueID { helped = program }", "new": "helped = program",
+     "expect": "killed", "filter": "ProcessHelperNumbersTests/testAnotherProgramWithTheSamePID", "note": "a pid that another program has by now"},
+    {"name": "m2_the_helper_wins", "file": "app/Sources/StatsCore/ProcessTable.swift",
+     "old": "let usage = own ?? helped?.usage,", "new": "let usage = helper?.program(record.id.pid)?.usage ?? own,",
+     "expect": "killed", "filter": "ProcessHelperNumbersTests/testTheAppsOwnNumbersAlwaysWin", "note": "what macOS tells the app comes first"},
+    {"name": "m3_not_told_is_zero", "file": "app/Sources/StatsCore/ProcessHelperNumbers.swift",
+     "old": "memory: isRead ? number(20) : nil", "new": "memory: isRead ? number(20) : 0",
+     "expect": "killed", "filter": "ProcessHelperNumbersTests/testWhatWasNotReadIsNotZero", "note": "a program that seems to use no memory"},
+    {"name": "m4_a_late_reply_counts", "file": "app/Sources/ProcessHelperService/ProcessHelperClient.swift",
+     "old": "guard number == callNumber, let waiting = running else { return }", "new": "guard let waiting = running else { return }",
+     "expect": "killed", "filter": "ProcessHelperClientTests/testALateReplyIsDroppedAndTheNextCallWorks", "note": "the answer to another call"},
+    {"name": "m5_an_old_answer_for_ever", "file": "app/Sources/StatsCore/ProcessHelperNumbers.swift",
+     "old": "readings > Self.mostReadings || !(0...Self.longest)", "new": "!(0...Self.longest)",
+     "expect": "killed", "filter": "ProcessHelperNumbersTests/testAnOldAnswerCountsForTwoReadings", "note": "numbers that stand still after the helper has gone"},
+    {"name": "m6_asked_while_covered", "file": "app/Sources/StatsCore/ProcessHelperNumbers.swift",
+     "old": "guard isSeen, !isOut,", "new": "guard !isOut,",
+     "expect": "killed", "filter": "ProcessHelperNumbersTests/testNothingIsAskedWhileNobodySees", "note": "root works for a list nobody sees"},
+    {"name": "m7_one_base_for_both_sources", "file": "app/Sources/StatsCore/ProcessTable.swift",
+     "old": "let base = before.flatMap { $0.isHelped == isHelped ? $0 : nil }", "new": "let base = before",
+     "expect": "killed", "filter": "ProcessHelperNumbersTests/testNoJumpWhenTheSourcesChange", "note": "a rate over two clocks"},
+    {"name": "m8_there_is_a_helper_by_default", "file": "app/Sources/StatsCore/ProcessHelperNumbers.swift",
+     "old": "ProcessHelperSource(isOn: { false }", "new": "ProcessHelperSource(isOn: { true }",
+     "expect": "killed", "filter": "ProcessHelperNumbersTests/testByDefaultThereIsNoHelper", "note": "nothing is asked before the switch exists"}
+  ]
+}

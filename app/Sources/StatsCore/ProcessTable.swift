@@ -1,7 +1,8 @@
 // Every process of the Mac, for the Process Inspector: the list, each process's numbers, their rates
 // per second and the tree order. One reading is one sysctl for the list (everybody's processes) plus one
 // proc_pid_rusage for each process; the kernel answers the second only for the user's own processes, the
-// others keep their row with nil numbers. About 8 ms for 1,300 processes, so it belongs off the main thread.
+// others keep their row with nil numbers, or get those of the root helper (#3201). About 8 ms for 1,300 processes, so it belongs
+// off the main thread.
 // What needs a call of its own is read only when `ProcessReads` asks for it (#3087).
 //
 // The system calls sit behind `ProcessSource`; the rest of the file is pure and tested with fakes.
@@ -122,26 +123,30 @@ public enum ProcessAnswer<Value: Sendable & Equatable>: Sendable, Equatable {
 /// What a process has used since it started, and its memory now.
 public struct ProcessNumbers: Sendable, Equatable {
     public let cpuSeconds: Double
-    public let memory: UInt64           // physical footprint, bytes
-    public let diskRead: UInt64         // bytes
-    public let diskWritten: UInt64      // bytes
+    // #3201: nil: the root helper told the others only.
+    public let memory: UInt64?          // physical footprint, bytes
+    public let diskRead: UInt64?        // bytes
+    public let diskWritten: UInt64?     // bytes
     public internal(set) var systemSeconds = 0.0            // the part of cpuSeconds spent in the kernel
-    public internal(set) var peakMemory: UInt64 = 0         // the largest physical footprint so far, bytes
+    public internal(set) var peakMemory: UInt64? = 0        // the largest physical footprint so far, bytes; nil: `isPartial`
     public internal(set) var residentMemory: UInt64 = 0     // bytes
     // #3089; nil: this Mac or this macOS does not tell.
     public internal(set) var energy: Double?                // joules
     public internal(set) var fastSeconds: Double?           // the part of cpuSeconds spent on the fast cores
+    /// #3201: from the root helper, which tells no peak memory, wakeups or fast cores.
+    public var isPartial: Bool { peakMemory == nil }
 }
 
 /// The change per second since the last reading of the same process that was compared, which is at least
 /// 0.4 s old. A reading that comes sooner shows the rates of the reading before it again.
 public struct ProcessRates: Sendable, Equatable {
     public let cpu: Double              // 1.0 = one core
-    public let diskRead: Double         // bytes per second
-    public let diskWritten: Double      // bytes per second
+    // #3201: nil: the root helper did not tell them.
+    public let diskRead: Double?        // bytes per second
+    public let diskWritten: Double?     // bytes per second
     public internal(set) var cpuSystem: Double?     // the part of cpu spent in the kernel; nil: its counter went back
-    public internal(set) var wakeups: Double?       // nil: its counter went back
-    public internal(set) var memoryChange = 0.0     // bytes, not per second
+    public internal(set) var wakeups: Double?       // nil: its counter went back, or not told
+    public internal(set) var memoryChange: Double? = 0  // bytes, not per second
     public internal(set) var power: Double?         // #3089: watts; nil: not told, or its counter went back
 }
 
@@ -152,6 +157,14 @@ public struct ProcessTaskNumbers: Sendable, Equatable {
     public let faults: UInt64?          // page faults since the start; nil: the counter is at its end
     public let virtualSize: UInt64      // bytes
     public internal(set) var priority: Int? = nil   // #3128: the base priority
+}
+
+extension ProcessTaskNumbers {
+    init(_ info: proc_taskinfo) {
+        self.init(threads: Int(info.pti_threadnum), running: Int(info.pti_numrunning),
+                  switches: ProcessSource.counter(info.pti_csw), faults: ProcessSource.counter(info.pti_faults),
+                  virtualSize: info.pti_virtual_size, priority: Int(info.pti_priority))
+    }
 }
 
 public struct ProcessRow: Sendable, Equatable, Identifiable {
@@ -222,13 +235,13 @@ struct ProcessRecord: Sendable {
 /// Counters as rusage gives them. CPU time stays in mach ticks, as `ProcSampler.cpuRate` wants it.
 struct ProcessUsage: Sendable {
     var cpuTicks: UInt64
-    var memory: UInt64
-    var diskRead: UInt64
-    var diskWritten: UInt64
+    var memory: UInt64?                 // #3201: nil, here and below: the root helper does not tell
+    var diskRead: UInt64?
+    var diskWritten: UInt64?
     var systemTicks: UInt64 = 0         // counted in cpuTicks too
-    var peakMemory: UInt64 = 0
+    var peakMemory: UInt64? = 0
     var residentMemory: UInt64 = 0
-    var wakeups: UInt64 = 0
+    var wakeups: UInt64? = 0
     var program: UUID?                  // of the program file, given to it when it was built
     var energy: UInt64?                 // nanojoules
     var fastTicks: UInt64?              // counted in cpuTicks too: on the fast cores
@@ -247,12 +260,14 @@ struct ProcessSource: Sendable {
     var files: @Sendable (Int32) -> Int? = { _ in nil }
     var isAppleSilicon = ProcessSource.liveIsAppleSilicon
     var isBackground: @Sendable (Int32) -> Bool? = { _ in nil }
+    /// #3201: never given out again while the Mac runs; told of the programs of all users.
+    var uniqueID: @Sendable (Int32) -> UInt64? = { _ in nil }
 
     static let live = ProcessSource(
         now: NetworkReader.monotonicSeconds, list: liveList,
         usage: { pid in newestUsage { liveUsage(pid, version: $0) } },
         path: livePath, userName: liveUserName,
-        task: liveTask, files: { countFiles($0) }, isBackground: liveIsBackground)
+        task: liveTask, files: { countFiles($0) }, isBackground: liveIsBackground, uniqueID: LiveProcessFacts.uniqueID)
 
     /// Version 6 of the numbers, or version 4 from a kernel that does not know 6 (EINVAL). A process that
     /// refuses (EPERM) or is gone (ESRCH) is not asked twice.
@@ -350,9 +365,7 @@ struct ProcessSource: Sendable {
         var info = proc_taskinfo()
         let size = Int32(MemoryLayout<proc_taskinfo>.size)
         guard proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, size) == size else { return nil }
-        return ProcessTaskNumbers(threads: Int(info.pti_threadnum), running: Int(info.pti_numrunning),
-                                  switches: counter(info.pti_csw), faults: counter(info.pti_faults),
-                                  virtualSize: info.pti_virtual_size, priority: Int(info.pti_priority))
+        return ProcessTaskNumbers(info)
     }
 
     /// These counters have 31 bits. One at its end, or past it, says nothing any more.
@@ -418,6 +431,10 @@ public struct ProcessTable: Sendable {
         /// The base: what the next rates are compared with, and when it was read.
         var usage: ProcessUsage?
         var time: Double
+        /// #3201: the base is the root helper's, which is compared with its own answers only.
+        var isHelped = false
+        /// Who the program is to the kernel; nil: not asked yet.
+        var uniqueID: UInt64?
         /// The rates shown last.
         var rates: ProcessRates?
         /// nil: not asked for, or refused, in the last reading.
@@ -426,7 +443,7 @@ public struct ProcessTable: Sendable {
 
     /// The base of the context switches. They are read only while asked for, so they have one of their own.
     private struct Switches {
-        var count: UInt64, time: Double
+        var count: UInt64, time: Double, isHelped: Bool
         var rate: Double?
     }
 
@@ -454,7 +471,12 @@ public struct ProcessTable: Sendable {
     /// `reads`: what else is taken. What is not in it causes no call and is `notAsked` in every row. What is in it is
     /// read for all processes and not only for those on screen: which ones are on screen depends on the order, and
     /// that on this reading. For 1,333 processes `task` takes about 6 ms and `files` 10 ms.
-    public mutating func read(_ reads: ProcessReads = []) -> [ProcessRow]? {
+    public mutating func read(_ reads: ProcessReads = []) -> [ProcessRow]? { read(reads, helped: nil) }
+
+    /// #3201: `helper`: the root helper's newest answer, for the programs whose numbers macOS refuses and only for those. It must
+    /// be from before this call: a program that got its pid only after the list was read is then not in it. For Process
+    /// Inspector's window alone; whatever answers a ctl command, an extension or an agent calls `read(_:)`.
+    package mutating func read(_ reads: ProcessReads, helped helper: ProcessHelperNumbers?) -> [ProcessRow]? {
         guard let records = source.list() else { return nil }
         let time = source.now(), date = source.date()
         let children = reads.contains(.children) ? Self.children(records) : nil
@@ -466,7 +488,14 @@ public struct ProcessTable: Sendable {
 
         for record in records {
             let before = known[record.id]
-            let usage = source.usage(record.id.pid)
+            let own = source.usage(record.id.pid)
+            var helped: ProcessHelperNumbers.Program?, uniqueID = before?.uniqueID
+            if own == nil, let program = helper?.program(record.id.pid) {
+                uniqueID = uniqueID ?? source.uniqueID(record.id.pid)
+                if program.uniqueID == uniqueID { helped = program }
+            }
+            let usage = own ?? helped?.usage, isHelped = helped != nil
+            let taken = isHelped ? helper?.time ?? time : time
             var now: Known
             // The same process with another short name or another program file has started another program (exec), so its
             // path is new too. The same file started again does not show, nor one of the same name that refuses its numbers.
@@ -479,17 +508,21 @@ public struct ProcessTable: Sendable {
             }
             now.program = usage?.program ?? now.program
             // A clock that went back gives a negative time: not "too soon", or the base would stay for good.
-            if let before, before.usage != nil, usage != nil, (0..<Self.shortestSpan).contains(time - before.time) {
-                now.usage = before.usage
-                now.time = before.time
-                now.rates = before.rates
+            let base = before.flatMap { $0.isHelped == isHelped ? $0 : nil }
+            if let base, base.usage != nil, usage != nil, (0..<Self.shortestSpan).contains(taken - base.time) {
+                now.usage = base.usage
+                now.time = base.time
+                now.rates = base.rates
             } else {
-                now.rates = Self.rates(from: before?.usage, to: usage, seconds: time - (before?.time ?? time))
+                now.rates = Self.rates(from: base?.usage, to: usage, seconds: taken - (base?.time ?? taken))
                 now.usage = usage
-                now.time = time
+                now.time = taken
             }
-            let task = Self.answer(reads.contains(.task), record.id.pid, source.task)
-            now.switches = Self.switches(after: before?.switches, task.value?.switches, time)
+            (now.isHelped, now.uniqueID) = (isHelped, uniqueID)
+            var task = Self.answer(reads.contains(.task), record.id.pid, source.task)
+            let isTaskHelped = isHelped && task == .refused
+            if isTaskHelped, let helped { task = .given(helped.task) }
+            now.switches = Self.switches(after: before?.switches, task.value?.switches, isTaskHelped ? taken : time, isTaskHelped)
             next[record.id] = now
 
             let age = date - record.id.started.timeIntervalSince1970
@@ -519,13 +552,13 @@ public struct ProcessTable: Sendable {
     }
 
     /// The next base and the rate to show, by the rule of `read`. No rate from a counter or a clock that went back.
-    private static func switches(after before: Switches?, _ count: UInt64?, _ time: Double) -> Switches? {
+    private static func switches(after before: Switches?, _ count: UInt64?, _ time: Double, _ isHelped: Bool) -> Switches? {
         guard let count else { return nil }
-        guard let before else { return Switches(count: count, time: time) }
+        guard let before, before.isHelped == isHelped else { return Switches(count: count, time: time, isHelped: isHelped) }
         let seconds = time - before.time
         if (0..<shortestSpan).contains(seconds) { return before }
         let isRate = seconds > 0 && count >= before.count
-        return Switches(count: count, time: time, rate: isRate ? Double(count - before.count) / seconds : nil)
+        return Switches(count: count, time: time, isHelped: isHelped, rate: isRate ? Double(count - before.count) / seconds : nil)
     }
 
     /// What the list says is true of a stopped or an ended process; of all others it says "running".
@@ -584,16 +617,22 @@ public struct ProcessTable: Sendable {
     /// nil without two readings, without time between them, and for a counter that went back (#3087: it was 0).
     static func rates(from before: ProcessUsage?, to now: ProcessUsage?, seconds: Double) -> ProcessRates? {
         guard let before, let now else { return nil }
-        guard seconds > 0, now.cpuTicks >= before.cpuTicks, now.diskRead >= before.diskRead,
-              now.diskWritten >= before.diskWritten else { return nil }
+        // #3201: nil for a number that one of the two does not have.
+        func both<Value>(_ number: KeyPath<ProcessUsage, UInt64?>, _ use: (UInt64, UInt64) -> Value?) -> Value? {
+            before[keyPath: number].flatMap { old in now[keyPath: number].flatMap { use(old, $0) } }
+        }
+        func wentBack(_ number: KeyPath<ProcessUsage, UInt64?>) -> Bool { both(number) { $1 < $0 } ?? false }
+        func bytes(_ number: KeyPath<ProcessUsage, UInt64?>) -> Double? {
+            both(number) { ProcSampler.byteRate(from: $0, to: $1, seconds: seconds) }
+        }
+        guard seconds > 0, now.cpuTicks >= before.cpuTicks, !wentBack(\.diskRead), !wentBack(\.diskWritten) else { return nil }
         return ProcessRates(
             cpu: ProcSampler.cpuRate(from: before.cpuTicks, to: now.cpuTicks, seconds: seconds),
-            diskRead: ProcSampler.byteRate(from: before.diskRead, to: now.diskRead, seconds: seconds),
-            diskWritten: ProcSampler.byteRate(from: before.diskWritten, to: now.diskWritten, seconds: seconds),
+            diskRead: bytes(\.diskRead), diskWritten: bytes(\.diskWritten),
             cpuSystem: now.systemTicks < before.systemTicks
                 ? nil : ProcSampler.cpuRate(from: before.systemTicks, to: now.systemTicks, seconds: seconds),
-            wakeups: now.wakeups < before.wakeups ? nil : Double(now.wakeups - before.wakeups) / seconds,
-            memoryChange: Double(now.memory) - Double(before.memory),
+            wakeups: both(\.wakeups) { $1 < $0 ? nil : Double($1 - $0) / seconds },
+            memoryChange: both(\.memory) { Double($1) - Double($0) },
             power: power(from: before.energy, to: now.energy, seconds: seconds))
     }
 

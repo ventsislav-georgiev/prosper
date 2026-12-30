@@ -56,7 +56,7 @@ struct ProcessPerformance: Equatable {
             (cpu.corner, memory.corner, disk.corner) = (why, why, why)
             return
         }
-        memory.corner = StatsFormat.bytes(Double(numbers.memory))
+        memory.corner = numbers.memory.map { StatsFormat.bytes(Double($0)) } ?? ProcessColumnSpec.refused
         guard let rates = row.rates else {
             (cpu.corner, disk.corner) = (ProcessColumnSpec.tooEarly, ProcessColumnSpec.tooEarly)
             return
@@ -64,7 +64,11 @@ struct ProcessPerformance: Equatable {
         let percent = ProcessGraphUnit.percent, rate = ProcessGraphUnit.bytesPerSecond
         cpu.corner = percent.text(rates.cpu)
             + (rates.cpuSystem.map { "  (system \(percent.text($0)), user \(percent.text(max(rates.cpu - $0, 0))))" } ?? "")
-        disk.corner = "Read \(rate.text(rates.diskRead)),  write \(rate.text(rates.diskWritten))"
+        guard let read = rates.diskRead, let written = rates.diskWritten else {
+            disk.corner = ProcessColumnSpec.refused
+            return
+        }
+        disk.corner = "Read \(rate.text(read)),  write \(rate.text(written))"
     }
 }
 

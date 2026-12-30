@@ -98,22 +98,23 @@ enum ProcessColumn: String, CaseIterable, Sendable {
         case .memoryHistory: return Self.memory.made.graph("Memory History", width: 112, reads: .memoryTotal)
         case .peakMemory: return .number("Peak", "Peak memory", width: 90, text: StatsFormat.bytes) { ($0.numbers?.peakMemory).map { Double($0) } }
         case .memoryChange:
-            return .number("Change", "Memory change since the last reading", width: 90, isRate: true, text: F.change) { $0.rates?.memoryChange }
+            return .number("Change", "Memory change since the last reading", width: 90, isRate: true, lacking: ProcessColumnSpec.lackingUsage,
+                           text: F.change) { $0.rates?.memoryChange }
         case .residentMemory:
             return .number("Resident", "Resident memory", width: 90, text: StatsFormat.bytes) { ($0.numbers?.residentMemory).map { Double($0) } }
         case .virtualSize:
             return .number("Virtual", "Virtual size", width: 90, reads: .task, text: StatsFormat.bytes) { ($0.task.value?.virtualSize).map { Double($0) } }
 
         case .disk:
-            return .counted("Disk", width: 100, isUsual: true, isRate: true, total: .disk, text: StatsFormat.rateMenu, own: { $0.diskRate }, group: { all in
+            return .counted("Disk", width: 100, isUsual: true, isRate: true, isDisk: true, total: .disk, text: StatsFormat.rateMenu, own: { $0.diskRate }, group: { all in
                 all.rates.diskRead.flatMap { read in all.rates.diskWritten.map { read + $0 } }
             })
         case .diskHistory: return Self.disk.made.graph("Disk History", width: 100, reads: [.coalitions, .diskTotal])
         case .diskRead:
-            return .counted("Read/s", "Disk read rate", width: 100, isRate: true, total: .diskRead, text: StatsFormat.rateMenu,
+            return .counted("Read/s", "Disk read rate", width: 100, isRate: true, isDisk: true, total: .diskRead, text: StatsFormat.rateMenu,
                             own: { $0.rates?.diskRead }, group: { $0.rates.diskRead })
         case .diskWrite:
-            return .counted("Write/s", "Disk write rate", width: 100, isRate: true, total: .diskWritten, text: StatsFormat.rateMenu,
+            return .counted("Write/s", "Disk write rate", width: 100, isRate: true, isDisk: true, total: .diskWritten, text: StatsFormat.rateMenu,
                             own: { $0.rates?.diskWritten }, group: { $0.rates.diskWritten })
         case .diskReadTotal:
             return .counted("Read", "Disk read since the start", width: 90, text: StatsFormat.bytes,
@@ -139,7 +140,8 @@ enum ProcessColumn: String, CaseIterable, Sendable {
             return .number("Faults", "Page faults since the start", width: 100, reads: .task,
                            lacking: { $0.task.value == nil ? nil : ProcessColumnSpec.full },
                            text: F.whole) { ($0.task.value?.faults).map { Double($0) } }
-        case .wakeups: return .number("Wakeups/s", "Wakeups per second", width: 100, isRate: true, text: F.whole) { $0.rates?.wakeups }
+        case .wakeups: return .number("Wakeups/s", "Wakeups per second", width: 100, isRate: true,
+                                       lacking: { $0.numbers?.isPartial == true ? ProcessColumnSpec.refused : nil }, text: F.whole) { $0.rates?.wakeups }
         case .openFiles: return .number("Files", "Open files", width: 70, reads: .files, text: F.whole) { $0.openFiles.value.map { Double($0) } }
 
         // #3089
@@ -151,7 +153,9 @@ enum ProcessColumn: String, CaseIterable, Sendable {
                             own: { $0.numbers?.energy }, group: { $0.energy })
         case .fastCores:
             return .number("Fast cores", "Share of the CPU time on the fast cores, since the start", width: 90,
-                           lacking: { row in row.numbers.flatMap { $0.fastSeconds == nil ? ProcessColumnSpec.oneKind : nil } }, text: F.percent) { row in
+                           lacking: { row in
+                               row.numbers.flatMap { $0.fastSeconds != nil ? nil : $0.isPartial ? ProcessColumnSpec.refused : ProcessColumnSpec.oneKind }
+                           }, text: F.percent) { row in
                 row.numbers.flatMap { all in all.cpuSeconds > 0 ? all.fastSeconds.map { min($0 / all.cpuSeconds, 1) } : nil }
             }
         case .appCPU:
@@ -371,16 +375,20 @@ struct ProcessColumnSpec: Sendable {
         return spec
     }
 
+    /// #3201: the root helper told the CPU of this program and nothing of its memory and disk.
+    static let lackingUsage: @Sendable (ProcessRow) -> String? = { row in row.numbers.flatMap { $0.memory == nil ? refused : nil } }
+
     /// #3089: a number that macOS refuses for other users' programs and tells of their group. The process's own always wins; the
     /// group's stands in only while the program is alone there. `together`: the text for the number that several share.
     /// `ownLacks`: why there is no value although the process's own numbers are known.
     static func counted(
         _ title: String, _ name: String? = nil, width: CGFloat, isUsual: Bool = false, isRate: Bool = false, isEnergy: Bool = false,
+        isDisk: Bool = false,
         ownLacks: String? = nil, total: ProcessTotal? = nil, text: @escaping @Sendable (Double) -> String?, together: (@Sendable (Double) -> String?)? = nil,
         own: @escaping @Sendable (ProcessRow) -> Double?, group: @escaping @Sendable (ProcessGroup) -> Double?
     ) -> Self {
         number(title, name, width: width, isUsual: isUsual, isRate: isRate, reads: .coalitions, lacking: { row in
-            if let numbers = row.numbers { return isEnergy && numbers.energy == nil ? refused : ownLacks }
+            if let numbers = row.numbers { return isEnergy && numbers.energy == nil ? refused : ownLacks ?? (isDisk ? lackingUsage(row) : nil) }
             guard let all = row.group else { return nil }
             switch all.usage {
             case .late: return notComing

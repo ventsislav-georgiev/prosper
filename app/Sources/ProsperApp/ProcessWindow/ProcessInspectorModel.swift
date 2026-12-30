@@ -23,7 +23,7 @@ actor ProcessReader {
         var sessions: Int?
     }
 
-    private var table = ProcessTable()
+    private var table: ProcessTable
     private var finder = RowFinder()
     private let source: Source?             // nil: this Mac
     /// #3088: nil: the rows come with their facts, or without.
@@ -34,10 +34,15 @@ actor ProcessReader {
     private let totals: ProcessTotalsBook?
     /// #3116: nil: the rows come with their GPU, or without.
     private let gpu: ProcessGPUBook?
+    /// #3201
+    let helper: ProcessHelperBook
 
-    init(source: Source? = nil, facts: (any ProcessFactReader)? = nil, coalitions: (any CoalitionReader)? = nil,
+    init(source: Source? = nil, table: ProcessTable = ProcessTable(), helper: ProcessHelperSource = .none,
+         facts: (any ProcessFactReader)? = nil, coalitions: (any CoalitionReader)? = nil,
          totals: ProcessTotalsBook? = nil, gpu: ProcessGPUBook? = nil) {
         self.source = source
+        self.table = table
+        self.helper = ProcessHelperBook(helper)
         self.gpu = gpu ?? (source == nil ? ProcessGPUBook() : nil)
         self.totals = totals ?? (source == nil ? ProcessTotalsBook() : nil)
         let live = LiveProcessFacts { try? BoundedFileRead.data(URL(fileURLWithPath: $0), maxBytes: $1) }
@@ -52,18 +57,21 @@ actor ProcessReader {
         groups?.close()
         totals?.close()
         gpu?.close()
+        helper.close()
     }
 
     /// #3151: what `rows` have used of the GPU so far, for the shares of the next reading.
     nonisolated func startGPU(_ rows: [ProcessRow]) { _ = gpu?.fill(rows, .gpu) }
 
     /// `first`: the rows on screen, whose facts are asked first. `mac`: what is read of the whole Mac besides the columns' totals.
+    /// `isSeen`: #3201: somebody sees the list, so the root helper may be asked.
     func read(_ tree: FlatTree, _ search: RowSearch, _ reads: ProcessReads, mac: ProcessReads = [], first: Set<ProcessIdentity> = [],
-              past: ProcessRowPast = ProcessRowPast(), notes: ProcessNoteLook = ProcessNoteLook(), sessions: ProcessSessionLook? = nil) async -> Reading? {
+              past: ProcessRowPast = ProcessRowPast(), notes: ProcessNoteLook = ProcessNoteLook(), sessions: ProcessSessionLook? = nil,
+              isSeen: Bool = false) async -> Reading? {
         async let ofMac = totals?.read(reads.union(mac))
         let read: [ProcessRow]?
-        let reading = Perf.begin("process.read")
-        if let source { read = await source(reads) } else { read = table.read(reads) }
+        let reading = Perf.begin("process.read"), helped = helper.next(isSeen: isSeen)
+        if let source { read = await source(reads) } else { read = table.read(reads, helped: helped) }
         Perf.end("process.read", reading)
         guard var rows = read else { return nil }
         let time = Date(), steady = NetworkReader.monotonicSeconds()        // #3133: of the numbers, not of the facts after them
@@ -237,6 +245,7 @@ final class ProcessInspectorModel: ObservableObject {
          coalitions: (any CoalitionReader)? = nil,
          totals: ProcessTotalsBook? = nil,
          gpu: ProcessGPUBook? = nil,
+         helper: ProcessHelperSource = .none,
          signals: ProcessSignals = ProcessSignals(apps: .live),
          interval: ProcessInterval = .usual,
          keep: @escaping (ProcessInterval) -> Void = { _ in },
@@ -258,7 +267,7 @@ final class ProcessInspectorModel: ObservableObject {
         choice = ProcessColumnChoice(sets: sets, keep: keepSets)
         (self.notes, self.readArguments) = (notes, readArguments)
         noteLook.notes = notes?.notes ?? ProcessNotes()
-        reader = ProcessReader(source: source, facts: facts, coalitions: coalitions, totals: totals, gpu: gpu)
+        reader = ProcessReader(source: source, helper: helper, facts: facts, coalitions: coalitions, totals: totals, gpu: gpu)
         self.keep = keep
         self.columns = columns
         self.keepColumns = keepColumns
@@ -370,8 +379,9 @@ final class ProcessInspectorModel: ObservableObject {
         rest()
         let reader = reader, pause = pause
         task = Task { [weak self] in
-            while let (tree, search, reads, mac, first, past, notes, sessions) = self?.beginReading() {
-                let reading = await reader.read(tree, search, reads, mac: mac, first: first, past: past, notes: notes, sessions: sessions)
+            while let (tree, search, reads, mac, first, past, notes, sessions, isSeen) = self?.beginReading() {
+                let reading = await reader.read(tree, search, reads, mac: mac, first: first, past: past, notes: notes, sessions: sessions,
+                                                isSeen: isSeen)
                 if Task.isCancelled { return }              // closed meanwhile: the reading is dropped
                 guard let next = self?.endReading(reading, startedWith: tree, search) else { return }
                 switch next {
@@ -388,7 +398,7 @@ final class ProcessInspectorModel: ObservableObject {
 
     private enum Next { case read, wait(Duration), rest }
 
-    private func beginReading() -> (FlatTree, RowSearch, ProcessReads, ProcessReads, Set<ProcessIdentity>, ProcessRowPast, ProcessNoteLook, ProcessSessionLook?) {
+    private func beginReading() -> (FlatTree, RowSearch, ProcessReads, ProcessReads, Set<ProcessIdentity>, ProcessRowPast, ProcessNoteLook, ProcessSessionLook?, Bool) {
         isReading = true
         begun = now()
         round += 1
@@ -397,7 +407,7 @@ final class ProcessInspectorModel: ObservableObject {
         let reads = (isCovered ? reads.subtracting([.gpu, .sessions]) : reads).union(alsoReads()).union(statusReads.intersection(.coalitions))
         lastStatusReads = statusReads
         return (tree, query, reads, statusReads, reads.isDisjoint(with: .facts) ? [] : onScreen?() ?? [],
-                ProcessRowPast(last: last, marks: marks, isGap: isGap, round: round, off: coloursOff), noteLook, sessionLook)
+                ProcessRowPast(last: last, marks: marks, isGap: isGap, round: round, off: coloursOff), noteLook, sessionLook, !isCovered)
     }
 
     /// nil reading: the list could not be read; the old rows stay until the next try.

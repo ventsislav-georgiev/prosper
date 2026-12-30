@@ -242,12 +242,8 @@ public final class ProcessGroupBook: @unchecked Sendable {      // everything mu
             groupOf[row.id.pid] = id
             // The list can name a process twice.
             guard groups[id, default: Gathered()].members.insert(row.id).inserted else { continue }
-            if let numbers = row.numbers {
-                groups[id]?.memory += Double(numbers.memory)
-            } else {
-                groups[id]?.membersWithoutMemory += 1
-                needy.insert(id)
-            }
+            if let memory = row.numbers?.memory { groups[id]?.memory += Double(memory) } else { groups[id]?.membersWithoutMemory += 1 }
+            if row.numbers == nil { needy.insert(id) }
         }
         for parent in parents { if let id = groupOf[parent] { groups[id]?.isComplete = false } }
         return (groups, needy)

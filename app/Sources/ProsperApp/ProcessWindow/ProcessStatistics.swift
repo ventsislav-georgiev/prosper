@@ -207,6 +207,7 @@ struct ProcessStatistics {
     private static func value(_ id: ProcessStatistic, _ row: ProcessRow) -> Double? {
         let numbers = row.numbers, rates = row.rates
         func each(_ all: Double) -> Double? { row.age.flatMap { row.id.startSeconds > 0 && $0 > 0 ? all / $0 : nil } }
+        let diskTotal = (numbers?.diskRead).flatMap { read in (numbers?.diskWritten).map { Double(read) + Double($0) } }
         switch id {
         case .cpu: return rates?.cpu
         case .cpuUser: return rates.flatMap { all in all.cpuSystem.map { max(all.cpu - $0, 0) } }
@@ -220,17 +221,17 @@ struct ProcessStatistics {
         case .nice: return Double(row.nice)
         case .gpu: return row.gpu.value?.share
         case .gpuTime: return row.gpu.value?.seconds
-        case .memory: return numbers.map { Double($0.memory) }
+        case .memory: return (numbers?.memory).map { Double($0) }
         case .memoryChange: return rates?.memoryChange
-        case .peakMemory: return numbers.map { Double($0.peakMemory) }
+        case .peakMemory: return (numbers?.peakMemory).map { Double($0) }
         case .residentMemory: return numbers.map { Double($0.residentMemory) }
-        case .diskRead: return numbers.map { Double($0.diskRead) }
+        case .diskRead: return (numbers?.diskRead).map { Double($0) }
         case .diskReadRate: return rates?.diskRead
-        case .diskWritten: return numbers.map { Double($0.diskWritten) }
+        case .diskWritten: return (numbers?.diskWritten).map { Double($0) }
         case .diskWriteRate: return rates?.diskWritten
-        case .diskTotal: return numbers.map { Double($0.diskRead) + Double($0.diskWritten) }
-        case .diskTotalRate: return rates.map { $0.diskRead + $0.diskWritten }
-        case .diskAverageRate: return numbers.flatMap { each(Double($0.diskRead) + Double($0.diskWritten)) }
+        case .diskTotal: return diskTotal
+        case .diskTotalRate: return row.diskRate
+        case .diskAverageRate: return diskTotal.flatMap(each)
         case .runningTime: return row.id.startSeconds > 0 ? row.age : nil
         case .wakeups: return rates?.wakeups
         case .energy: return numbers?.energy
@@ -271,6 +272,13 @@ struct ProcessStatistics {
         default: break
         }
         guard let numbers = row.numbers else { return refused }
+        let isUntold = switch id {          // #3201: by the root helper
+        case .peakMemory, .wakeups, .fastTime: numbers.isPartial
+        case .memory, .memoryChange, .diskRead, .diskReadRate, .diskWritten, .diskWriteRate, .diskTotal, .diskTotalRate, .diskAverageRate:
+            numbers.memory == nil
+        default: false
+        }
+        if isUntold { return Spec.refused }
         switch id {
         case .cpuAverage, .diskAverageRate: return Spec.noStart
         case .fastTime: return Spec.oneKind

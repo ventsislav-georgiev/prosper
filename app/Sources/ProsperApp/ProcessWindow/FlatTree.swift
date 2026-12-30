@@ -207,5 +207,5 @@ struct FlatTree: Equatable, Sendable {
 
 extension ProcessRow {
     /// Read and written together, bytes per second.
-    var diskRate: Double? { rates.map { $0.diskRead + $0.diskWritten } }
+    var diskRate: Double? { rates.flatMap { rates in rates.diskRead.flatMap { read in rates.diskWritten.map { read + $0 } } } }
 }

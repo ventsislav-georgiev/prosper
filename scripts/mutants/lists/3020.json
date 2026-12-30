@@ -26,8 +26,8 @@
   {
    "name": "refused-becomes-zero",
    "file": "app/Sources/StatsCore/ProcessTable.swift",
-   "old": "let usage = source.usage(record.id.pid)",
-   "new": "let usage: ProcessUsage? = source.usage(record.id.pid) ?? ProcessUsage(cpuTicks: 0, memory: 0, diskRead: 0, diskWritten: 0)",
+   "old": "let own = source.usage(record.id.pid)",
+   "new": "let own: ProcessUsage? = source.usage(record.id.pid) ?? ProcessUsage(cpuTicks: 0, memory: 0, diskRead: 0, diskWritten: 0)",
    "expect": "killed"
   },
   {
@@ -54,7 +54,7 @@
   {
    "name": "counter-back",
    "file": "app/Sources/StatsCore/ProcessTable.swift",
-   "old": "now.cpuTicks >= before.cpuTicks, now.diskRead >= before.diskRead,",
+   "old": "now.cpuTicks >= before.cpuTicks, !wentBack(\\.diskRead),",
    "new": "now.cpuTicks >= before.cpuTicks,",
    "expect": "killed"
   }

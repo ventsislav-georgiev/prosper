@@ -73,7 +73,7 @@ public struct ProcessLeaders: Sendable, Equatable {
                 if first.map({ row.id.pid < $0.id.pid }) ?? true { first = row }
             } else if let rates = row.rates {
                 cpu += rates.cpu
-                disk += rates.diskRead + rates.diskWritten
+                disk += (rates.diskRead ?? 0) + (rates.diskWritten ?? 0)
             }
         }
     }

@@ -262,7 +262,7 @@ struct ProcessQuery: Equatable, Sendable {
             o["name"] = .string(OutsideText.shown(row.name, max: 255))
             o["path"] = Self.text(row.path.map { OutsideText.shown($0, max: 4 * Int(MAXPATHLEN)) })
             o["cpuPercent"] = Self.number(Self.percent(row))
-            o["memoryBytes"] = Self.number(row.numbers.map { Double($0.memory) })
+            o["memoryBytes"] = Self.number((row.numbers?.memory).map { Double($0) })
             o["session"] = Self.text(master(row)?.name)
             o["startedBySays"] = Self.text(found.startedBySays[row.id])
             return .object(o)
@@ -298,7 +298,7 @@ struct ProcessQuery: Equatable, Sendable {
     /// Those without the number come last, equal ones by pid.
     private func sorted(_ rows: [ProcessRow]) -> [ProcessRow] {
         switch sort {
-        case .memory: return Self.largest(rows) { row in row.numbers.map { Double($0.memory) } }
+        case .memory: return Self.largest(rows) { row in (row.numbers?.memory).map { Double($0) } }
         case .cpu: return Self.largest(rows) { row in row.rates?.cpu }
         case .age: return Self.largest(rows) { row in -row.id.started.timeIntervalSince1970 }
         case .pid: return rows.sorted { (a: ProcessRow, b: ProcessRow) -> Bool in a.id.pid < b.id.pid }
