@@ -118,6 +118,10 @@ private final class OwnerMac {
                                 program: { $0.userInfo?["id"] as? String }, screenNow: { self.screen })
     }
 
+    /// The owner as Prosper makes it, with its own word on whether it is wanted.
+    func asShipped() -> ProtectionNotice {
+        ProtectionNotice(system: system(), notices: notices(), clock: { self.now }, runLoop: { self.pass($0) })
+    }
     /// A new Prosper on this Mac.
     func owner() -> ProtectionNotice {
         drop { _ in true }
@@ -162,6 +166,22 @@ final class ProtectionNoticeOwnerTests: XCTestCase {
         XCTAssertFalse(o.leftBehind)
         XCTAssertEqual(mac.touches, 0)
         XCTAssertEqual(mac.timers, 0)
+        assertNothingInstalled(mac)
+    }
+
+    /// Until #3339 no screen names the hidden apps, and any program of this user can write both keys.
+    func testTheStoredKeysAloneTurnNothingOn() {
+        let d = Preferences.defaults, keys = ["protectionNoticeHidden", "protectionNoticeAllowed"], saved = keys.map { d.object(forKey: $0) }
+        defer { for (key, was) in zip(keys, saved) { d.set(was, forKey: key) } }
+        keys.forEach { d.set(true, forKey: $0) }
+        let mac = OwnerMac(), o = mac.asShipped()
+        o.reconcile(extensionLive: true)
+        o.switchChanged()
+        mac.pass(60)
+        XCTAssertEqual(o.status, .off)
+        XCTAssertEqual(mac.touches, 0)
+        XCTAssertEqual(mac.prepares, 0)
+        XCTAssertNil(mac.journal)
         assertNothingInstalled(mac)
     }
 

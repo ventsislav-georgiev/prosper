@@ -105,8 +105,10 @@ final class ProtectionNotice: ObservableObject {
     private var observers: [any Cancellable] = []
     private var ended = false
 
+    /// `wanted`: never, until #3339 reads `Preferences.protectionNoticeHidden` here, together with the section that names the
+    /// hidden apps: any program of this user can set that key. A journal left behind is put back all the same.
     init(system: ProtectionNoticeSystem = .live(), notices: ProtectionNoticeNotices = .live(),
-         wanted: @escaping () -> Bool = { Preferences.protectionNoticeHidden },
+         wanted: @escaping () -> Bool = { false },
          clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          runLoop: @escaping (TimeInterval) -> Void = { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: $0)) }) {
         self.system = system
