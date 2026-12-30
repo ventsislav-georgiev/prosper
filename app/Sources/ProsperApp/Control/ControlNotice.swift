@@ -33,7 +33,7 @@ struct ControlNoticeSession: Equatable {
     var mac: Mac = .unsaid
 }
 
-/// #1808: the agent-change log (last `capacity` changes, in memory) and their pending undos.
+/// #1808: the agent-change log (the last `capacity` pages and `capacity` other changes, in memory) and their pending undos.
 /// shortcut: the log does not survive a relaunch, persist it if `ctl log` ever needs history across launches.
 @MainActor
 final class ControlChanges {
@@ -82,11 +82,15 @@ final class ControlChanges {
                 session.map { ControlNoticeSession(name: $0, mac: .this) })
     }
 
-    /// #3353: whether a change of `command` shows a card. None of web.*: a session browses in a pane the person sees and goes
-    /// to another page every few seconds. Else the person's switch, except for a message (`isMessage`). The log has every change
-    /// either way.
+    /// #3353: a page a session opened or reloaded. The log keeps `capacity` of them and `capacity` of all other changes, or a
+    /// session that browses would push every other change and its undo out (sec-1).
+    static func isPage(_ command: String) -> Bool { command.hasPrefix("web.") }
+
+    /// #3353: whether a change of `command` shows a card. None of a page: a session that browses goes to another one every few
+    /// seconds, in a pane the person sees or with a mark on the globe. Else the person's switch, except for a message
+    /// (`isMessage`). The log has every change either way.
     static func showsCard(for command: String) -> Bool {
-        !command.hasPrefix("web.") && (isMessage(command) || EngineSettings.current.agentChangeCards)
+        !isPage(command) && (isMessage(command) || EngineSettings.current.agentChangeCards)
     }
 
     /// #3353: `notify` changes nothing: its card is all it does, and its reply says that the person was told.
@@ -154,9 +158,10 @@ final class ControlChanges {
         let e = Entry(id: nextID, date: Date(), command: command, summary: summary, sender: sender, undoable: undo != nil)
         entries.append(e)
         undos[e.id] = undo
-        if entries.count > Self.capacity {
-            for old in entries.prefix(entries.count - Self.capacity) { undos[old.id] = nil }
-            entries.removeFirst(entries.count - Self.capacity)
+        let isPage = Self.isPage(command)
+        if entries.count(where: { Self.isPage($0.command) == isPage }) > Self.capacity,
+           let old = entries.firstIndex(where: { Self.isPage($0.command) == isPage }) {
+            undos[entries.remove(at: old).id] = nil
         }
         guard Self.showsCard(for: command) else { return e }
         let id = e.id

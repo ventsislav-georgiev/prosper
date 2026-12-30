@@ -3,7 +3,7 @@
   "filter": "ControlNoticeTests|WebCommandsTests/testNoPageOfASessionShowsACard|EngineHostTests/testTheEngineReaderReturnsTheControlDefaultsThenTheWrittenValues",
   "mutants": [
     {"name": "m1_a_web_page_shows_a_card", "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
-     "old": "!command.hasPrefix(\"web.\") && (isMessage", "new": "(isMessage",
+     "old": "!isPage(command) && (isMessage", "new": "(isMessage",
      "expect": "killed", "filter": "WebCommandsTests/testNoPageOfASessionShowsACard", "note": "as before the entry"},
     {"name": "m2_the_switch_is_not_read", "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
      "old": "(isMessage(command) || EngineSettings.current.agentChangeCards)", "new": "true",
@@ -25,6 +25,9 @@
      "expect": "killed", "filter": "EngineHostTests/testTheEngineReaderReturnsTheControlDefaultsThenTheWrittenValues", "note": "on by default"},
     {"name": "m8_the_settings_row_only_stores", "file": "app/Sources/ProsperApp/SettingsWindow.swift",
      "old": "changeCards = $0; ControlNotices.shared.switched(on: $0)", "new": "changeCards = $0",
-     "expect": "killed", "filter": "ControlNoticeTests/testOnlyThePersonChangesTheSwitch", "note": "cards on screen stay"}
+     "expect": "killed", "filter": "ControlNoticeTests/testOnlyThePersonChangesTheSwitch", "note": "cards on screen stay"},
+    {"name": "m9_pages_push_other_changes_out", "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+     "old": "static func isPage(_ command: String) -> Bool { command.hasPrefix(\"web.\") }", "new": "static func isPage(_ command: String) -> Bool { command.isEmpty }",
+     "expect": "killed", "filter": "ControlNoticeTests/testPagesDoNotPushOtherChangesOutOfTheLog", "note": "one count for all"}
   ]
 }

@@ -48,8 +48,8 @@
   {
    "name": "unbounded-log",
    "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
-   "old": "if entries.count > Self.capacity {",
-   "new": "if false {",
+   "old": "== isPage }) > Self.capacity,",
+   "new": "== isPage }) > Int.max,",
    "expect": "killed"
   },
   {

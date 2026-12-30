@@ -441,6 +441,24 @@ final class ControlNoticeTests: XCTestCase {
         XCTAssertEqual(shown.last?.text, "Theme changed\nby an agent")
     }
 
+    /// sec-1: a session that browses pushes no other change out of the log, nor its undo; and the other way round.
+    func testPagesDoNotPushOtherChangesOutOfTheLog() {
+        let changes = ControlChanges(), max = ControlChanges.capacity
+        changes.present = { _, _, _ in }
+        var undone = 0
+        let first = changes.record(command: "settings.set", summary: "x", undo: { undone += 1 })
+        for i in 0..<(max + 5) { changes.record(command: i % 2 == 0 ? "web.open" : "web.reload", summary: "page \(i)", undo: {}) }
+        XCTAssertEqual(changes.entries.count, max + 1)
+        XCTAssertEqual(changes.entries.first, first)
+        XCTAssertEqual(changes.entries.dropFirst().first?.summary, "page 5", "the oldest pages go")
+        XCTAssertTrue(changes.undo(first.id))
+        XCTAssertEqual(undone, 1)
+        for i in 0..<max { changes.record(command: "settings.set", summary: "later \(i)") }
+        XCTAssertEqual(changes.entries.count, 2 * max)
+        XCTAssertEqual(changes.entries.filter { ControlChanges.isPage($0.command) }.count, max)
+        XCTAssertFalse(changes.undo(first.id), "gone from the log, and its undo with it")
+    }
+
     /// The cards on screen and those under "+N more" go, without their Undo; a failure and a message stay.
     func testTurningTheSwitchOffTakesTheCardsOfChangesAway() {
         let (st, on) = stack(), changes = ControlChanges()
