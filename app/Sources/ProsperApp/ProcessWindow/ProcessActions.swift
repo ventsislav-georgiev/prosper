@@ -270,6 +270,8 @@ final class ProcessActions: ObservableObject {
     /// #3025: the wait after a sent End is over; the model reads once, also while paused, so that ended rows go.
     var onWaited: (() -> Void)?
     var reveal: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+    /// #3237: the window of the Finder about a file; false: the Finder did not take it.
+    var showInfo: (URL) -> Bool = { ProcessFinderInfo.show($0) }
     /// #3229: the only way from here to a browser, and the engine that is asked.
     var browse: (URL) -> Void = { address in
         guard NSClassFromString("XCTestCase") == nil else { return }

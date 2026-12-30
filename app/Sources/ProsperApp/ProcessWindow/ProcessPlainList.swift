@@ -62,6 +62,8 @@ struct PlainListRow: Identifiable, Equatable, Sendable {
     var isUnnamed = false
     /// #3131: the option of the page that hides this row while it is on.
     var option: String?
+    /// #3237: more of them, each of which hides it too.
+    var otherOptions: Set<String> = []
     /// Of what it stands for: to copy as it is, never shown.
     var path: String?
     /// The page's first menu entry, Return and a double click are for it.
@@ -235,7 +237,7 @@ struct PlainListPast: Sendable {
             }
         }
         func named(_ rows: [PlainListRow]) -> [PlainListRow] {
-            how.hidesUnnamed || !how.hides.isEmpty ? rows.filter { !(how.hidesUnnamed && $0.isUnnamed) && !($0.option.map(how.hides.contains) ?? false) } : rows
+            how.hidesUnnamed || !how.hides.isEmpty ? rows.filter { !(how.hidesUnnamed && $0.isUnnamed) && !($0.option.map(how.hides.contains) ?? false) && $0.otherOptions.isDisjoint(with: how.hides) } : rows
         }
         let whole = named(rows)
         var all = fit(whole)

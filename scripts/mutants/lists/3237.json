@@ -1,0 +1,30 @@
+{
+  "entry": 3237,
+  "filter": "ProcessDetailPauseTests|ProcessTerminalTests|ProcessLibraryChoicesTests",
+  "mutants": [
+    {"name": "m1_paused_it_takes_the_main_windows_reading", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+     "old": "        guard !isPaused else { return }\n        guard let row = reading.first(where: { $0.id == id }), row.state", "new": "        guard let row = reading.first(where: { $0.id == id }), row.state",
+     "expect": "killed", "filter": "ProcessDetailPauseTests/testPauseStopsThisWindowAlone"},
+    {"name": "m2_a_reading_on_its_way_is_dropped", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+     "old": "        if !isLooking { rest() }", "new": "        rest()",
+     "expect": "killed", "filter": "ProcessDetailPauseTests/testAReadingOnItsWayEndsAndIsShown"},
+    {"name": "m3_uncovered_while_paused_it_reads", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+     "old": "else if !isPaused || isPageLate { refreshNow() }", "new": "else { refreshNow() }",
+     "expect": "killed", "filter": "ProcessDetailPauseTests/testCoveredWhilePaused"},
+    {"name": "m4_a_leader_on_another_terminal", "file": "app/Sources/StatsCore/ProcessDetail.swift",
+     "old": "opened.flatMap { $0.kp_eproc.e_tdev == device ? $0.kp_eproc.e_ppid : nil }", "new": "opened.map { $0.kp_eproc.e_ppid }",
+     "expect": "killed", "filter": "ProcessTerminalTests/testWhoOpenedIt"},
+    {"name": "m5_any_terminal_in_a_session_is_the_sessions", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGeneralPage.swift",
+     "old": "guard let session, let opener, session.master?.pid == opener else", "new": "guard let session, opener != nil else",
+     "expect": "killed", "filter": "ProcessDetailPauseTests/testTheTerminalInWords"},
+    {"name": "m6_hide_verified_hides_nothing", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift",
+     "old": " && $0.otherOptions.isDisjoint(with: how.hides) }", "new": " }",
+     "expect": "killed", "filter": "ProcessLibraryChoicesTests/testTheChoicesAreKeptAndCounted"},
+    {"name": "m7_an_ad_hoc_signature_is_verified", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessLibrariesPage.swift",
+     "old": "        case .apple, .appStore, .developer: true\n        case .other, .adHoc, .notSigned", "new": "        case .apple, .appStore, .developer, .adHoc: true\n        case .other, .notSigned",
+     "expect": "killed", "filter": "ProcessLibraryChoicesTests/testWhatIsVerified"},
+    {"name": "m8_the_programs_processor_is_not_asked", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessLibrariesPage.swift",
+     "old": "let program = lines.first { $0.library.isProgram }?.processor", "new": "let program: UInt32? = 0x0100_000C",
+     "expect": "killed", "filter": "ProcessLibraryChoicesTests/testTheProgramsOwnProcessorIsTheMeasure"}
+  ]
+}

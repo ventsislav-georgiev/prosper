@@ -152,12 +152,44 @@ final class ProcessDetailModel: ObservableObject {
             if isCovered { environmentReader.rest() }
             if isCovered { rightsReader.rest() }
             if isCovered { services.rest() }
-            if isCovered { rest() } else { refreshNow() }
+            // #3237: paused, only what the cover broke off is read after it.
+            if isCovered { rest() } else if !isPaused || isPageLate { refreshNow() }
         }
     }
 
     /// #3181: the window sets it.
     var openNet: ProcessNetTool.Open = { _, _ in nil }
+    /// #3237: this window alone stands still, whoever else reads the program.
+    @Published private(set) var isPaused = false
+    /// A look at the program is on its way; the wait between two is not.
+    private var isLooking = false
+
+    /// As in the main window: a reading that is on its way ends and shows its values.
+    func togglePause() {
+        guard isLive else { return }
+        isPaused.toggle()
+        actions.announce(isPaused ? "Paused" : "Reading again")
+        guard isPaused else { return run(isAsked: true) }
+        if services.state != .late { services.rest() }
+        if !isLooking { rest() }
+    }
+
+    /// The page on screen still waits for its first values.
+    private var isPageLate: Bool {
+        switch page {
+        case .general: state.folder == .late || state.terminal == .late
+        case .statistics, .performance: false
+        case .services: services.state == .late
+        case .threads: live.threads == .late
+        case .libraries: live.libraries == .late
+        case .memory: live.memory == .late
+        case .environment: live.environment == .late
+        case .rights: live.rights == .late
+        case .files: live.files == .late
+        case .connections: live.connections == .late
+        }
+    }
+
     private(set) var state: ProcessDetailState
     private let source: ProcessDetailSource, fetchIcon: ProcessIcons.Fetch
     /// #3302: asked after `source`, for the programs of others. The comment, the notes and the keeper have only `source`.
@@ -166,7 +198,7 @@ final class ProcessDetailModel: ObservableObject {
     private let keepPage: (ProcessPage) -> Void
     private let pause: ProcessInspectorModel.Pause
     private var task: Task<Void, Never>?
-    private var isStarted = false, isStopped = false, isAskingFolder = false
+    private var isStarted = false, isStopped = false, isAskingFolder = false, isAskingTerminal = false
     /// Goes up when the process runs another program (exec): an older answer is dropped.
     private var program = 0
 
@@ -232,6 +264,7 @@ final class ProcessDetailModel: ObservableObject {
         files.opening = ("Show in Finder", "Selects the file or folder in the Finder (Return)", { [weak self] in self?.showInFinder($0) })
         libraries.copying = files.copying
         libraries.opening = ("Show in Finder", "Selects the file in the Finder (Return)", { [weak self] in self?.showInFinder($0) })
+        libraries.entries = { [weak self] in self?.infoEntries($0) ?? [] }
         libraryReader.isOnPage = { [weak self] in self.map { !$0.isStopped && !$0.isCovered && $0.page == .libraries } ?? false }
         libraryReader.isLive = { [weak self] in self?.isLive ?? false }
         memory.copying = [("Copy Address", "Copy Addresses", { $0.id })] + files.copying
@@ -272,7 +305,7 @@ final class ProcessDetailModel: ObservableObject {
     }
 
     /// #3198: the page that names the Agent Session can be seen.
-    var showsSession: Bool { isLive && !isCovered && page == .general }
+    var showsSession: Bool { isLive && !isCovered && !isPaused && page == .general }
     /// Has the sessions looked for, where the main window does not; set by the windows of single programs.
     var askSession: () -> Void = {}
     func take(_ session: ProcessRowSession?) {
@@ -312,14 +345,16 @@ final class ProcessDetailModel: ObservableObject {
 
     private var isLive: Bool { isStarted && !isStopped && ended == nil }
     /// #3116: a page with GPU numbers can be seen. Only then they are read, by the main window too.
-    var showsGPU: Bool { isLive && !isCovered && (page == .statistics || page == .performance) }
+    var showsGPU: Bool { seesGPU && !isPaused }
+    /// #3237: also for the one reading that is asked for while paused.
+    private var seesGPU: Bool { isLive && !isCovered && (page == .statistics || page == .performance) }
 
     private func rest() {
         task?.cancel()
-        task = nil
+        (task, isLooking) = (nil, false)
     }
 
-    /// Reads this program now, also while the main window reads.
+    /// Reads this program now, also while the main window reads, and once while paused.
     func refreshNow() {
         libraryReader.isDue = true
         memoryReader.want()
@@ -332,14 +367,17 @@ final class ProcessDetailModel: ObservableObject {
     private func run(isAsked: Bool = false) {
         rest()
         guard isLive, !isCovered else { return }
+        guard isAsked || !isPaused else { return }
         let id = id, look = source.look, gpu = source.gpu, pause = pause
         task = Task { [weak self] in
             var isAsked = isAsked
             while let isFed = self?.isFed() {
                 if isAsked || !isFed {
-                    let showsGPU = self?.showsGPU ?? false
+                    let showsGPU = self?.seesGPU ?? false
+                    self?.isLooking = true
                     let found = await ProcessDetailWork.kernel { gpu(look(id), showsGPU) }
                     if Task.isCancelled { return }          // closed or covered meanwhile: dropped
+                    self?.isLooking = false
                     self?.take(found)
                 }
                 isAsked = false
@@ -351,12 +389,13 @@ final class ProcessDetailModel: ObservableObject {
         }
     }
 
-    /// nil: it has ended.
-    private var nextWait: Duration? { isLive ? interval() : nil }
+    /// nil: it has ended, or is paused.
+    private var nextWait: Duration? { isLive && !isPaused ? interval() : nil }
 
     /// A reading of the main window: all processes.
     func take(_ reading: [ProcessRow]) {
         guard isLive, !isCovered else { return }
+        guard !isPaused else { return }
         guard let row = reading.first(where: { $0.id == id }), row.state != .zombie else { return end() }
         show(row, parent: ProcessDetailSource.parent(of: row, in: reading), reading)
         count(row)
@@ -483,6 +522,7 @@ final class ProcessDetailModel: ObservableObject {
     private func end() {
         ended = now()
         state.isEnded = true
+        isPaused = false            // nothing is left to go on with
         rest()
         actions.select([])
         services.rest()
@@ -556,6 +596,7 @@ final class ProcessDetailModel: ObservableObject {
         case .general:
             draw()
             askFolder()
+            askTerminal()
             if !isFed() { askSession() }
         case .statistics, .performance: refreshNumbers()
         case .threads: askThreads()
@@ -728,6 +769,22 @@ final class ProcessDetailModel: ObservableObject {
         }
     }
 
+    /// #3237: beside the folder, whose disk may not answer.
+    private func askTerminal() {
+        guard !isAskingTerminal else { return }
+        isAskingTerminal = true
+        let id = id, read = source.terminal
+        Task { [weak self] in
+            let answer = await ProcessDetailWork.kernel { read(id) }
+            guard let self else { return }
+            isAskingTerminal = false
+            // The last one stays when the program ended meanwhile.
+            guard !isStopped, answer != .not(.ended) || state.terminal == .late else { return }
+            state.terminal = answer
+            draw()
+        }
+    }
+
     /// What stays the same while the process runs one program.
     private func askOnce() {
         program += 1
@@ -768,6 +825,11 @@ final class ProcessDetailModel: ObservableObject {
     }
 
     // MARK: the person's clicks
+
+    /// #3237: why End is not possible; as in the menu Options.
+    var endRefusal: String? { ended != nil ? "it has ended" : actions.refusal([id]) }
+    /// The same question as in the list of all programs.
+    func askToEnd() { if endRefusal == nil { actions.ask(force: false, [id]) } }
 
     func showArguments() {
         guard isLive, arguments != .late else { return }
@@ -813,6 +875,35 @@ final class ProcessDetailModel: ObservableObject {
                 actions.reveal(URL(fileURLWithPath: path, isDirectory: isFolder))
             } else {
                 actions.tell(id, "\(ProcessText.shown((path as NSString).lastPathComponent)) is no longer there")
+            }
+        }
+    }
+
+    /// #3237: in the menu of a library.
+    private func infoEntries(_ rows: [PlainListRow]) -> [PlainList.Main.Entry?] {
+        let row = rows.count == 1 ? rows.first.flatMap { $0.canOpen ? $0 : nil } : nil
+        return [PlainList.Main.Entry(title: "Get Info", hint: "Opens the window of the Finder about the file", isEnabled: row != nil) { [weak self] in
+            if let row { self?.getInfo(row) }
+        }]
+    }
+
+    /// Also after the program ended, as `showInFinder`.
+    func getInfo(_ row: PlainListRow) {
+        guard !isStopped, !isRevealing, row.canOpen, let path = row.path else { return }
+        isRevealing = true
+        Task { [weak self] in
+            let isThere = await ProcessDetailWork.files { () -> Bool in
+                var info = stat()
+                return lstat(path, &info) == 0
+            }
+            guard let self else { return }
+            isRevealing = false
+            guard !isStopped else { return }
+            let name = ProcessText.shown((path as NSString).lastPathComponent)
+            if !isThere {
+                actions.tell(id, "\(name) is no longer there")
+            } else if !actions.showInfo(URL(fileURLWithPath: path)) {
+                actions.tell(id, "The Finder did not show the info of \(name)")
             }
         }
     }
@@ -1005,6 +1096,7 @@ final class ProcessDetailWindows {
         let window = ProcessDetailNSWindow(contentViewController: hosting)
         window.onTurn = { [weak model] in if let model, !model.isAsking { model.turn(to: model.page.turned($0)) } }
         window.onRefresh = { [weak model] in model?.refreshNow() }
+        window.onPause = { [weak model] in if let model, !model.isAsking { model.togglePause() } }
         window.onEscape = { [weak model] in model?.escape() ?? false }
         window.isAsking = { [weak model] in model?.isAsking ?? false }
         window.mayClose = { [weak model] in model?.mayClose() ?? true }
@@ -1026,6 +1118,8 @@ class ProcessDetailNSWindow: MinimumKeepingWindow {
     var onTurn: ((_ steps: Int) -> Void)?
     /// #3131: Command-R reads now, as in the main window.
     var onRefresh: (() -> Void)?
+    /// #3237: Command-P, as in the main window. nil: a window that does not pause.
+    var onPause: (() -> Void)?
     var isAsking: () -> Bool = { false }
     /// #3129: true when it was for something in the window.
     var onEscape: () -> Bool = { false }
@@ -1057,6 +1151,10 @@ class ProcessDetailNSWindow: MinimumKeepingWindow {
         }
         if ProcessNSTableView.isCommand("r", event), let onRefresh {
             if !event.isARepeat { onRefresh() }
+            return true
+        }
+        if ProcessNSTableView.isCommand("p", event), let onPause {
+            if !event.isARepeat { onPause() }
             return true
         }
         if event.keyCode == 48, held == .control || held == [.control, .shift], let onTurn {
@@ -1230,12 +1328,32 @@ struct ProcessDetailBar: View {
             ProcessButton(title: "Options") { if let view = place.view { Self.popUp(model.menu(), view) } }
                 .background(ProcessMenuAnchor(place: place))
                 .help("What can be done with this program, as in the list's right-click menu")
+            ProcessDetailPause(model: model)
             Spacer(minLength: 0)
             ProcessButton(title: "Close") { place.view?.window?.performClose(nil) }.help("Close this window (Escape)")
         }
         .padding(.horizontal, sz(10)).padding(.vertical, sz(6))
         .background(Neon.card)
         .overlay(alignment: .top) { Rectangle().fill(Neon.stroke).frame(height: 1) }
+    }
+}
+
+/// #3237: the button that stops and starts the readings of this window, and the word that says so.
+struct ProcessDetailPause: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    @ObservedObject var model: ProcessDetailModel
+
+    var body: some View {
+        // As wide as the longer of its two words.
+        ZStack {
+            ProcessButton(title: "Resume") {}.hidden()
+            ProcessButton(title: model.isPaused ? "Resume" : "Pause", isOn: model.ended == nil) { model.togglePause() }
+        }
+        .help(model.isPaused ? "Reads this program again (\u{2318}P)" : "Stops reading for this window alone (\u{2318}P)")
+        if model.isPaused {
+            Text("Paused").font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(1).fixedSize()
+                .help("The values of this window stand still. \u{2318}R reads them once.")
+        }
     }
 }
 

@@ -45,7 +45,7 @@
   {
    "name": "a-covered-window-reads",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
-   "old": "if isCovered { rest() } else { refreshNow() }",
+   "old": "if isCovered { rest() } else if !isPaused || isPageLate { refreshNow() }",
    "new": "if !isCovered { refreshNow() }",
    "filter": "ProcessDetailWindowTests/testWhoReads",
    "expect": "killed"

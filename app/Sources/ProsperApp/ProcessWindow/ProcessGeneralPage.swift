@@ -14,13 +14,14 @@ struct ProcessDetailState {
     var signature = ProcessDetailAnswer<ProcessSignature>.late
     var folder = ProcessDetailAnswer<String>.late
     var session: ProcessRowSession?         // #3198
+    var terminal = ProcessDetailAnswer<ProcessTerminal>.late        // #3237
 }
 
 /// The texts of the General page, and what can be pressed. No field is ever empty: it says why there is no value.
 struct ProcessGeneralContent: Equatable {
     static let reading = "Reading\u{2026}"
 
-    let name, signature, version, path, folder, started, parent, responsible, user, kind, bundleID, sandboxed, hardened: String
+    let name, signature, version, path, folder, started, parent, responsible, terminal, user, kind, bundleID, sandboxed, hardened: String
     let canOpenParent, canReveal, canAskArguments: Bool
     /// #3198: the only one without a line where there is none.
     let session: String?
@@ -44,6 +45,7 @@ struct ProcessGeneralContent: Equatable {
         responsible = Self.text(state.facts) { facts in
             Self.text(facts.responsible) { $0.pid == row.id.pid ? "Itself" : "\($0.name.map(ProcessText.shown) ?? "Name not known") (\($0.pid))" }
         }
+        terminal = Self.text(state.terminal) { Self.text($0, state.session) }
         user = row.user.map { "\(ProcessText.shown($0)) (\(row.userID))" } ?? String(row.userID)
         kind = switch row.architecture {
         case .apple: "Apple"
@@ -85,6 +87,14 @@ struct ProcessGeneralContent: Equatable {
         case .missing: "This macOS does not tell"
         case .refused: text(.refused)
         }
+    }
+
+    /// The session is named only when its own master opened the terminal: a program in a session can have opened another one.
+    private static func text(_ terminal: ProcessTerminal, _ session: ProcessRowSession?) -> String {
+        guard case .device(let name, let opener) = terminal else { return "None" }
+        let shown = name.map(ProcessText.shown) ?? "One that has no name"
+        guard let session, let opener, session.master?.pid == opener else { return shown }
+        return "\(shown), of the Agent Session \(session.shownName)"
     }
 
     private static func text(_ bundle: ProcessBundle, _ value: String?) -> String {
@@ -181,6 +191,9 @@ struct ProcessGeneralPage: View {
                 ProcessValue(title: "Signature", text: now.signature, isPlain: true,
                              hint: "Checked on the file, not on the running program. Not known: whether Apple has notarised it.")
             }
+            let refusal = model.endRefusal          // #3237
+            ProcessButton(title: "End\u{2026}", isOn: refusal == nil) { model.askToEnd() }
+                .help(refusal.map { "End is not possible: \($0)" } ?? "Asks the program to end. A question comes first, as in the list.")
         }
         line("Version") { ProcessValue(title: "Version", text: now.version) }
         line("Path") {
@@ -201,6 +214,7 @@ struct ProcessGeneralPage: View {
         if let session = now.session {
             line("Agent Session") { ProcessValue(title: "Agent Session", text: session, hint: "The session that started this program, with the memory of all its programs") }
         }
+        line("Terminal") { ProcessValue(title: "Terminal", text: now.terminal, hint: "The terminal that the program hangs on; one that macOS started has none") }
         line("User") { ProcessValue(title: "User", text: now.user) }
         line("Kind") { ProcessValue(title: "Kind", text: now.kind) }
         line("Bundle ID") { ProcessValue(title: "Bundle ID", text: now.bundleID) }

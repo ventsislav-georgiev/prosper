@@ -41,6 +41,33 @@ public struct ProcessDetailFacts: Sendable, Equatable {
     }
 }
 
+/// #3237: the terminal that a program hangs on, its controlling one.
+public enum ProcessTerminal: Sendable, Equatable {
+    /// It has none: a fact, not a refusal.
+    case none
+    /// `name`: as `ps` shows it; nil: macOS has no name for it. `opener`: the parent of the program that the terminal was opened
+    /// for, the leader of its login session; nil: that one has ended.
+    case device(name: String?, opener: Int32?)
+
+    /// nil: macOS does not tell. `leader`: getsid, 0 or less when there is none.
+    static func read(_ pid: Int32, _ info: (Int32) -> Result<kinfo_proc, POSIXError> = ProcessDetailSource.kernelInfo,
+                     leader: (Int32) -> Int32 = { getsid($0) }, name: (dev_t) -> String? = liveName) -> ProcessTerminal? {
+        guard let own = try? info(pid).get() else { return nil }
+        let device = own.kp_eproc.e_tdev
+        guard device != -1 else { return ProcessTerminal.none }         // NODEV
+        // The number of a leader that has ended can be another program now, on another terminal.
+        let first = leader(pid), opened = first > 0 ? (try? info(first).get()) : nil
+        return .device(name: name(device), opener: opened.flatMap { $0.kp_eproc.e_tdev == device ? $0.kp_eproc.e_ppid : nil })
+    }
+
+    static func liveName(_ device: dev_t) -> String? {
+        var text = [CChar](repeating: 0, count: 256)
+        guard devname_r(device, mode_t(S_IFCHR), &text, Int32(text.count - 1)) != nil else { return nil }
+        let name = String(decoding: text.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        return name.isEmpty || name.hasPrefix("?") || name.hasPrefix("#") ? nil : name
+    }
+}
+
 // MARK: - Arguments
 
 /// They can hold passwords: whoever has this value neither keeps nor logs it.
@@ -193,6 +220,8 @@ public struct ProcessDetailSource: Sendable {
     /// nil: it has ended.
     public var facts: @Sendable (ProcessIdentity) -> ProcessDetailFacts?
     public var folder: @Sendable (ProcessIdentity) -> ProcessDetailAnswer<String>
+    /// #3237: it can let go of its terminal while it runs, so it is asked for again.
+    public var terminal: @Sendable (ProcessIdentity) -> ProcessDetailAnswer<ProcessTerminal> = { _ in .given(.none) }
     public var arguments: @Sendable (ProcessIdentity) -> ProcessDetailAnswer<ProcessArguments>
     public var signature: @Sendable (_ path: String) -> ProcessSignature
     public var bundle: @Sendable (_ path: String) -> ProcessBundle
@@ -228,6 +257,7 @@ public struct ProcessDetailSource: Sendable {
                                        files: ProcessSource.countFiles(id.pid).map { .given($0) } ?? .refused)
             return isThere(id, record) ? counts : nil
         }
+        source.terminal = { id in ask(id, record) { ProcessTerminal.read(id.pid) } }
         let gpu = ProcessGPUBook()
         source.gpu = { look, isShown in
             guard case .there(let row, let parent) = look else { return look }

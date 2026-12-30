@@ -99,7 +99,7 @@ final class MemoryMapReadingTests: XCTestCase {
         let many = MemoryMapReading((0..<4_097).map { region(UInt64($0) * 0x1000, 0x1000, "/f\($0)", object: UInt64($0) + 1) }, isWhole: false)
         let most = ProcessLibraryReading(many, program: nil)
         XCTAssertTrue(most.libraries.count == 4_096 && most.total == 4_097 && !most.isWhole)
-        XCTAssertTrue(ProcessLibraryRows(most, ProcessLibraryStore(), highlights: true).state.status.hasPrefix("The first \(4_096.formatted()) of \(4_097.formatted()) files. The reading broke off"))
+        XCTAssertTrue(ProcessLibraryRows(most, ProcessLibraryStore(), [.highlightUnsigned]).state.status.hasPrefix("The first \(4_096.formatted()) of \(4_097.formatted()) files. The reading broke off"))
     }
 
     func testAHeadCutAnywhere() throws {
@@ -254,7 +254,7 @@ final class ProcessLibraryLineTests: XCTestCase {
     func testOptionsStatusAndColours() {
         let own = library("/opt/tool", 1, isProgram: true), one = library("/opt/a.dylib", 2), font = library("/opt/b.ttf", 3, canRun: false), system = library("/usr/lib/dyld", 4), store = ProcessLibraryStore()
         let reading = ProcessLibraryReading([own, one, font, system])
-        XCTAssertEqual(ProcessLibraryRows(reading, store, highlights: true).state.status, "4 files. Apple's own libraries are in one shared cache and not listed.", "nothing was looked at yet")
+        XCTAssertEqual(ProcessLibraryRows(reading, store, [.highlightUnsigned]).state.status, "4 files. Apple's own libraries are in one shared cache and not listed.", "nothing was looked at yet")
         var files = ProcessLibraryFiles()
         files.contents = { file in file.path.hasSuffix("ttf") ? ProcessLibraryContents() : ProcessLibraryContents(code: MachOFile([.init()])) }
         store.look(reading.libraries, files) { true }
@@ -262,13 +262,13 @@ final class ProcessLibraryLineTests: XCTestCase {
         store.check(font) { _ in XCTFail("it has no signature"); return .notSigned }
         store.check(own) { _ in .apple }
         store.check(system) { _ in .notValid("changed") }
-        let rows = ProcessLibraryRows(reading, store, highlights: true)
+        let rows = ProcessLibraryRows(reading, store, [.highlightUnsigned])
         XCTAssertEqual(rows.state.status, "4 files: 1 program, 2 libraries, 1 mapped file. Apple's own libraries are in one shared cache and not listed.")
         XCTAssertEqual(rows.rows.map(\.kind), [nil, .unsigned, nil, .unsigned])
         XCTAssertEqual(rows.rows.map { $0.option != nil }, [false, false, false, true], "the program itself is never hidden")
         XCTAssertTrue(rows.rows[1].spoken.hasSuffix("no valid signature"))
-        XCTAssertEqual(ProcessLibraryRows(reading, store, highlights: false).rows.map(\.kind), [nil, nil, nil, nil])
-        XCTAssertEqual(ProcessLibraryRows(ProcessLibraryReading(), store, highlights: true).state.instead, "There are no libraries to display.")
+        XCTAssertEqual(ProcessLibraryRows(reading, store, []).rows.map(\.kind), [nil, nil, nil, nil])
+        XCTAssertEqual(ProcessLibraryRows(ProcessLibraryReading(), store, [.highlightUnsigned]).state.instead, "There are no libraries to display.")
         // Data in a person's folder is never opened: macOS could ask for the photos or the contacts. Code there is.
         let photos = library("/Users/example/Pictures/Example.photoslibrary/database/a.sqlite-shm", 5, canRun: false), tool = library("/Users/example/bin/tool", 6), personal = ProcessLibraryStore()
         files.contents = { file in XCTAssertEqual(file.path, tool.file.path); return ProcessLibraryContents(code: MachOFile([.init()])) }
@@ -455,8 +455,9 @@ final class ProcessLibrariesPageTests: XCTestCase {
         XCTAssertEqual(list.counts, PlainListCounts(whole: 4, fits: 4, unnamed: 1))
         XCTAssertEqual(PlainListLayout(stored: s.r.kept["libraries"]?.kept), list.layout)
         let menu = PlainListView.options(list)
-        XCTAssertEqual(menu.items.map(\.title), ["Hide Apple's", "Highlight Unsigned"])
-        XCTAssertTrue(menu.items.allSatisfy { $0.state == .on && $0.toolTip?.isEmpty == false })
+        XCTAssertEqual(menu.items.map(\.title), ["Hide Apple's", "Hide Verified", "Highlight Unsigned", "Highlight Other Architecture", "Highlight Mapped Files", "Highlight Apple's"])
+        XCTAssertTrue(menu.items.allSatisfy { $0.toolTip?.isEmpty == false })
+        XCTAssertEqual(menu.items.map { $0.state == .on }, [true, false, true, false, false, false])
         await Files.next(s.r, model)
         XCTAssertEqual(s.disk.count("sign /opt/example/lib"), 2, "once each")
         list.filter = "example inc"
@@ -549,7 +550,7 @@ final class ProcessLibrariesPageTests: XCTestCase {
         XCTAssertEqual(seen(model), ["libb.dylib", "liba.dylib", "browser"], "0xf000 before 0x10000: by the number")
         await Files.settle(window)
         let menu = controller.menu(row: 0, column: 0)
-        XCTAssertEqual(menu.items.map(\.title), ["Show in Finder", "Copy Path", "", "Copy", "Copy \"Name\"", "Copy All", "", "Sort By", "Columns", "", "Save\u{2026}"])
+        XCTAssertEqual(menu.items.map(\.title), ["Show in Finder", "Copy Path", "Get Info", "", "Copy", "Copy \"Name\"", "Copy All", "", "Sort By", "Columns", "", "Save\u{2026}"])
         XCTAssertTrue(menu.items.prefix(2).allSatisfy(\.isEnabled))
         XCTAssertEqual(ProcessPage(stored: "libraries"), .libraries)
     }

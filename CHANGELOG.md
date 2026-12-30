@@ -100,6 +100,10 @@ tag from the now-released section and put it on the new top draft.
   in the Finder. (#3235)
 - Browser pane: an address you type now loads, and Stop works at once, also when the page on screen moves within
   itself at that very moment, which on macOS 27.3 could leave the pane hanging. (#3356)
+- The window of one program in the Process Inspector can now be paused by itself, says which terminal and Agent
+  Session the program belongs to, and has an End button on its General page. (#3237)
+- The Libraries page can hide verified libraries, highlight Apple's, those for another architecture and mapped files,
+  and open the Finder's Get Info window for a file. (#3237)
 
 ## v2.215.0
 

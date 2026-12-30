@@ -45,8 +45,8 @@
   {
    "name": "signatures-without-need",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessLibrariesPage.swift",
-   "old": "        list.isOn(ProcessLibraryOption.highlightUnsigned.rawValue) || list.isOn(",
-   "new": "        true || list.isOn(",
+   "old": "        !on.isDisjoint(with: ProcessLibraryOption.ofSignatures) || ",
+   "new": "        true || ",
    "filter": "ProcessLibrariesPageTests/testSignaturesOnlyWhenNeeded",
    "expect": "killed"
   },

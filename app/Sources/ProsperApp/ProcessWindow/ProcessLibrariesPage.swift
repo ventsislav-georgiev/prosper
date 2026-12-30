@@ -30,11 +30,23 @@ enum ProcessLibraryColumn: String, CaseIterable, Sendable {
 
 /// The raw value is what is stored.
 enum ProcessLibraryOption: String, CaseIterable, Sendable {
-    case hideApples, highlightUnsigned
+    case hideApples, hideVerified, highlightUnsigned, highlightOther, highlightMapped, highlightApples
+
+    /// Those that go by the signature.
+    static let ofSignatures: [ProcessLibraryOption] = [.hideApples, .hideVerified, .highlightUnsigned, .highlightApples]
+
+    /// #3237: in the line under the list, after the number of the hidden ones.
+    static func hiddenWords(_ on: Set<ProcessLibraryOption>) -> String {
+        !on.contains(.hideVerified) ? "of Apple's" : on.contains(.hideApples) ? "of Apple's or with a verified signature" : "with a verified signature"
+    }
 
     static let all: [PlainListOption] = [
         PlainListOption(id: hideApples.rawValue, title: "Hide Apple's", hint: "Leaves out what Apple has signed and what is a part of macOS."),
+        PlainListOption(id: hideVerified.rawValue, title: "Hide Verified", hint: "Leaves out what has a valid signature from Apple, the Mac App Store or a developer whom Apple knows."),
         PlainListOption(id: highlightUnsigned.rawValue, title: "Highlight Unsigned", hint: "Colours the libraries without a signature, or with one that is not valid.", isUsual: true),
+        PlainListOption(id: highlightOther.rawValue, title: "Highlight Other Architecture", hint: "Colours what is for another kind of processor than the program itself."),
+        PlainListOption(id: highlightMapped.rawValue, title: "Highlight Mapped Files", hint: "Colours the files that are only data."),
+        PlainListOption(id: highlightApples.rawValue, title: "Highlight Apple's", hint: "Colours what Apple has signed and what is a part of macOS."),
     ]
 }
 
@@ -103,6 +115,25 @@ struct ProcessLibraryLine {
         }
     }
 
+    /// #3237: Apple stands behind it. One that anybody could have made, or that is not checked yet, is not.
+    var isVerified: Bool {
+        switch facts.signature {
+        case .apple, .appStore, .developer: true
+        case .other, .adHoc, .notSigned, .notValid, .notRead, nil: false
+        }
+    }
+    /// The processor of the part that is loaded. nil: not known, no program, or a file with several parts that is mapped as a whole.
+    var processor: UInt32? { isRead ? facts.contents?.code?.slice(at: library.offset)?.cpu : nil }
+
+    /// #3237: the first that is true and on, with what VoiceOver says for it; nil there: it is said already.
+    func light(_ on: Set<ProcessLibraryOption>, program: UInt32?) -> (kind: ProcessRowKind, word: String?)? {
+        if on.contains(.highlightUnsigned), isUnsigned { return (.unsigned, ProcessRowKind.unsigned.word) }
+        if on.contains(.highlightOther), let program, let processor, processor != program { return (.root, "for another processor") }
+        if on.contains(.highlightMapped), kind == .mapped { return (.debugged, nil) }
+        if on.contains(.highlightApples), isApples { return (.job, "Apple's") }
+        return nil
+    }
+
     func cell(_ column: ProcessLibraryColumn) -> PlainListCell {
         func known(_ make: () -> PlainListCell) -> PlainListCell { why.map { PlainListCell(unknown: $0) } ?? make() }
         switch column {
@@ -163,11 +194,13 @@ struct ProcessLibraryLine {
         return [name.isEmpty ? "without a name" : name, kind?.title.lowercased(), Self.bytes(UInt64(clamping: library.size)), state].compactMap { $0 }.joined(separator: ", ")
     }
 
-    func row(highlights: Bool) -> PlainListRow {
-        let isColoured = highlights && isUnsigned
-        var row = PlainListRow(id: library.id, cells: ProcessLibraryColumn.allCases.map(cell), spoken: isColoured ? "\(spoken), \(ProcessRowKind.unsigned.word)" : spoken,
-                               kind: isColoured ? .unsigned : nil)
+    /// `program`: the processor of the program itself.
+    func row(_ on: Set<ProcessLibraryOption>, program: UInt32?) -> PlainListRow {
+        let light = light(on, program: program)
+        var row = PlainListRow(id: library.id, cells: ProcessLibraryColumn.allCases.map(cell), spoken: [spoken, light?.word].compactMap { $0 }.joined(separator: ", "),
+                               kind: light?.kind)
         // The program itself is always there.
+        if isVerified, !library.isProgram { row.otherOptions = [ProcessLibraryOption.hideVerified.rawValue] }
         if isApples, !library.isProgram { row.option = ProcessLibraryOption.hideApples.rawValue }
         if file.isPath { (row.path, row.canOpen) = (file.path, true) }
         return row
@@ -225,9 +258,10 @@ enum ProcessLibrariesState: Equatable, Sendable {
 struct ProcessLibraryRows: Equatable, Sendable {
     let rows: [PlainListRow], state: ProcessLibrariesState
 
-    init(_ reading: ProcessLibraryReading, _ store: ProcessLibraryStore, highlights: Bool) {
+    init(_ reading: ProcessLibraryReading, _ store: ProcessLibraryStore, _ on: Set<ProcessLibraryOption>) {
         let lines = reading.libraries.map { ProcessLibraryLine(library: $0, facts: store.facts($0)) }
-        rows = lines.map { $0.row(highlights: highlights) }
+        let program = lines.first { $0.library.isProgram }?.processor
+        rows = lines.map { $0.row(on, program: program) }
         state = ProcessLibrariesState(lines, of: reading)
     }
 }
@@ -270,13 +304,15 @@ final class ProcessLibraryReader {
     init(id: ProcessIdentity, source: ProcessDetailSource, further: @escaping Further, list: PlainList, live: ProcessDetailLive,
          off: @escaping () -> Set<ProcessRowKind>, longest: @escaping () -> Double) {
         (self.id, self.source, self.further, self.list, self.live, self.off, self.longest) = (id, source, further, list, live, off, longest)
-        list.hiddenWords = "of Apple's"
+        list.hiddenWords = ProcessLibraryOption.hiddenWords(on)
         list.onOption = { [weak self] in
+            if let self { self.list.hiddenWords = ProcessLibraryOption.hiddenWords(on) }
             self?.show()
             self?.check()
         }
     }
 
+    private var on: Set<ProcessLibraryOption> { Set(ProcessLibraryOption.allCases.filter { list.isOn($0.rawValue) }) }
     private var isRead: Bool { isLive() && isOnPage() }
     /// What came for an earlier visit is not shown before the new reading: it would be marked as new. After the end there is none.
     private func isCurrent(_ visit: ProcessWanted) -> Bool { visit.isOn || !isLive() }
@@ -332,7 +368,7 @@ final class ProcessLibraryReader {
     }
 
     private var needsSignatures: Bool {
-        list.isOn(ProcessLibraryOption.highlightUnsigned.rawValue) || list.isOn(ProcessLibraryOption.hideApples.rawValue) || list.isFiltered
+        !on.isDisjoint(with: ProcessLibraryOption.ofSignatures) || list.isFiltered
             || list.shownColumns.contains { $0.id == ProcessLibraryColumn.signedBy.rawValue }
     }
 
@@ -370,10 +406,10 @@ final class ProcessLibraryReader {
         guard !isShowing else { return isShowWanted = true }
         guard let reading else { return }
         isShowing = true
-        let store = store, highlights = list.isOn(ProcessLibraryOption.highlightUnsigned.rawValue), past = list.past(), longest = longest(), off = off(), visit = visit
+        let store = store, on = on, past = list.past(), longest = longest(), off = off(), visit = visit
         Task { [weak self] in
             let (made, state) = await ProcessDetailWork.kernel { () -> (PlainListMade, ProcessLibrariesState) in
-                let new = ProcessLibraryRows(reading, store, highlights: highlights)
+                let new = ProcessLibraryRows(reading, store, on)
                 return (past.made(new.rows, at: reading.time, longest: longest, off: off), new.state)
             }
             guard let self else { return }
