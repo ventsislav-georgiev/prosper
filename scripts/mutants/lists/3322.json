@@ -24,7 +24,7 @@
      "old": "helper.source.isOn() || statistics.toldFiles != nil else", "new": "helper.source.isOn() else",
      "expect": "killed", "filter": "ProcessHelperPagesTests/testWithoutAHelperNoOpenFilesAreAskedFor", "note": "an old number of open files for ever"},
     {"name": "m8_the_helper_refuses_its_first_release", "file": "app/Sources/ProcessHelperService/ProcessHelperClientRule.swift",
-     "old": "lowestVersion = \"2.215.0\"", "new": "lowestVersion = \"99.0.0\"",
+     "old": "lowestVersion = \"2.216.0\"", "new": "lowestVersion = \"99.0.0\"",
      "expect": "killed", "filter": "ProcessHelperServerTests/testTheLowestVersionIsNotAboveTheNewestRelease", "note": "compares two texts"}
   ]
 }

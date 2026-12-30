@@ -18,7 +18,23 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
-## v2.215.0 *(unreleased)*
+## v2.216.0 *(unreleased)*
+
+- History of another Mac now has the same menu as this Mac's: Resume (no message), Pin, Unpin and Remove, plus Pin in
+  History on a running session there. A pane whose session on another Mac ended shows its History card with Resume,
+  and after Resume the pane goes on with the session. (#3289)
+- When this Mac shares its sessions, every Mac you let in can now also restart them, move them to another group, stop
+  their shells, show a subagent, and read the output of their shells and the files they can reach. (#3319)
+- X-ray of a session on another Mac now lists its agents and shells, as for a session of this Mac: open a shell to
+  read its latest output, stop it, or click an agent to show it in the terminal. Both Macs need this version of
+  Prosper; a computer without Prosper needs a current dch. Such a Mac lets every Mac it accepts read the output of its
+  shells and agents, also without --allow-create. (#3291)
+- Files dropped or pasted into a session on another Mac now arrive there, and their paths are typed as in a local
+  session (up to 20 files at once, 32 MB each). Both Macs need this version of Prosper; a computer without Prosper
+  needs dch 1.310.0 or later. Such a Mac takes files from every Mac it accepts, also without --allow-create, up to 256
+  MB in one private folder, and removes them after 7 days. (#3309)
+
+## v2.215.0
 
 - Process Inspector: choose the toolbar's buttons, their order and their labels with View, Customize Toolbar. The View
   menu also has the window's opacity. (#3170)
@@ -111,19 +127,6 @@ tag from the now-released section and put it on the new top draft.
   todos once X-ray has read them. (#3288)
 - A session whose name has a ":" (like "mini:api") now also stays on this Mac when you restart it, resume it or open
   it, and you can no longer give a new session such a name, from the iPhone or ctl either. (#3304)
-- History of another Mac now has the same menu as this Mac's: Resume (no message), Pin, Unpin and Remove, plus Pin in
-  History on a running session there. A pane whose session on another Mac ended shows its History card with Resume,
-  and after Resume the pane goes on with the session. (#3289)
-- When this Mac shares its sessions, every Mac you let in can now also restart them, move them to another group, stop
-  their shells, show a subagent, and read the output of their shells and the files they can reach. (#3319)
-- X-ray of a session on another Mac now lists its agents and shells, as for a session of this Mac: open a shell to
-  read its latest output, stop it, or click an agent to show it in the terminal. Both Macs need this version of
-  Prosper; a computer without Prosper needs a current dch. Such a Mac lets every Mac it accepts read the output of its
-  shells and agents, also without --allow-create. (#3291)
-- Files dropped or pasted into a session on another Mac now arrive there, and their paths are typed as in a local
-  session (up to 20 files at once, 32 MB each). Both Macs need this version of Prosper; a computer without Prosper
-  needs dch 1.310.0 or later. Such a Mac takes files from every Mac it accepts, also without --allow-create, up to 256
-  MB in one private folder, and removes them after 7 days. (#3309)
 
 ## v2.214.0
 

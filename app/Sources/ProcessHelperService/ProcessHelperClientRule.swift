@@ -5,7 +5,7 @@ import ProcessHelperCore
 package enum ProcessHelperClientRule {
     /// The first version that carries the helper (#3322). Raised when a hole in the app is closed, not at each release. An older
     /// Prosper is refused; were this above the release's own number, that release would be refused too.
-    package static let lowestVersion = "2.215.0"
+    package static let lowestVersion = "2.216.0"
 
     /// macOS compares the versions as numbers. A malformed text would end the helper at every start; a test compiles this one.
     package static let requirement = ProcessHelperSignature.app

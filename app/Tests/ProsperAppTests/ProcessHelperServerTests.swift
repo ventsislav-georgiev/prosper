@@ -256,7 +256,7 @@ final class ProcessHelperServerTests: XCTestCase {
         XCTAssertEqual(SecRequirementCreateWithString(ProcessHelperClientRule.requirement as CFString, [], &compiled), errSecSuccess)
         XCTAssertEqual(ProcessHelperClientRule.requirement, #"identifier "eu.illegible.prosper" and anchor apple generic"#
             + " and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
-            + #" and certificate leaf[subject.OU] = "V5XV3994L8" and info[CFBundleShortVersionString] >= "2.215.0""#)
+            + #" and certificate leaf[subject.OU] = "V5XV3994L8" and info[CFBundleShortVersionString] >= "2.216.0""#)
     }
 
     /// #3322: the release that first carries the helper must be let in by it: its number is the newest heading, or an older one.
