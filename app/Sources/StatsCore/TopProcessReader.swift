@@ -17,6 +17,9 @@
 // with the standard weights kcpu_time = 1, kcpu_wakeups = 0.0002 (so the displayed value is cpu% + 0.02·wakeups/s).
 // ponytail: GPU/disk/network weights from the plist are ~0, so they are skipped. Wire the plist only if a model needs the
 // GPU term.
+//
+// #3240: where macOS counts energy the list has watts, of the process itself (rusage v6) or of its group, and is sorted by
+// them. One unit for the whole list: only when each program has watts, else all have the score.
 
 import Foundation
 
@@ -53,12 +56,12 @@ public final class TopProcessReader {
     static let kWakeups = 0.0002
 
     private struct Group { let usage: CoalitionUsage, time: Double }
-    private struct Used { var cpu = 0.0, wakeups = 0.0 }      // cores, and wakeups per second
-    private struct Row { let pid: Int32, group: UInt64?, cpu: Double, energy: Double }
+    private struct Used { var cpu = 0.0, wakeups = 0.0, watts: Double? }      // cores, wakeups per second; nil: not told
+    private struct Row { let pid: Int32, group: UInt64?, cpu: Double, energy: Double, watts: Double?, fast: Double? }
 
     private let queue = DispatchQueue(label: "com.prosper.stats.top", qos: .utility)
     private let lock = NSLock()
-    private var cached: [ProcInfo] = []
+    private var cached: (rows: [ProcInfo], reading: Double) = ([], 0)
     private var running = false
     private let source: TopProcessSource
     /// Fired (on the reader's queue) the moment a fresh non-empty result is cached,
@@ -75,7 +78,10 @@ public final class TopProcessReader {
 
     init(source: TopProcessSource) { self.source = source }
 
-    public func latest() -> [ProcInfo] { lock.withLock { cached } }
+    public func latest() -> [ProcInfo] { taken().rows }
+
+    /// The last rows, and the time of the reading they were made from.
+    func taken() -> (rows: [ProcInfo], reading: Double) { lock.withLock { cached } }
 
     /// Kick a refresh unless one is already running. Returns immediately.
     public func refresh(_ reading: ProcReading, limit: Int = 5) {
@@ -85,7 +91,7 @@ public final class TopProcessReader {
             guard let self else { return }
             let rows = self.rows(reading, limit: limit)
             self.lock.withLock {
-                if !rows.isEmpty { self.cached = rows }
+                if !rows.isEmpty { self.cached = (rows, reading.time) }
                 self.running = false
             }
             if !rows.isEmpty { self.onUpdate?() }
@@ -120,24 +126,26 @@ public final class TopProcessReader {
 
         var rows: [Row] = [], told: [UInt64: Used] = [:]
         rows.reserveCapacity(now.own.count + silent.count)
-        func add(_ pid: Int32, _ group: UInt64?, _ used: Used) {
+        func add(_ pid: Int32, _ group: UInt64?, _ used: Used, fast: Double? = nil) {
             rows.append(Row(pid: pid, group: group, cpu: used.cpu,
-                            energy: 100 * (Self.kCPU * used.cpu + Self.kWakeups * used.wakeups)))
+                            energy: 100 * (Self.kCPU * used.cpu + Self.kWakeups * used.wakeups), watts: used.watts, fast: fast))
         }
         for (pid, own) in now.own {
             var from = last.own[pid]
             if from?.started != own.started {
                 // Started since: all it has used, it used in this time.
                 guard own.started >= last.began else { continue }
-                from = ProcReading.Own(started: own.started, cpuTicks: 0, idleWakeups: 0)
+                from = ProcReading.Own(started: own.started, cpuTicks: 0, idleWakeups: 0, energy: own.energy.map { _ in 0 })
             }
             guard let from else { continue }
             let used = Used(cpu: ProcSampler.cpuRate(from: from.cpuTicks, to: own.cpuTicks, seconds: span),
-                            wakeups: ProcSampler.byteRate(from: from.idleWakeups, to: own.idleWakeups, seconds: span))
-            add(pid, nil, used)
+                            wakeups: ProcSampler.byteRate(from: from.idleWakeups, to: own.idleWakeups, seconds: span),
+                            watts: Self.watts(from: from.energy, to: own.energy, seconds: span))
+            add(pid, nil, used, fast: own.cpuTicks > 0 ? own.fastTicks.map { min(Double($0) / Double(own.cpuTicks), 1) } : nil)
             if let home = homes[pid]?.group, silent[home] != nil {
                 told[home, default: Used()].cpu += used.cpu
                 told[home, default: Used()].wakeups += used.wakeups
+                told[home, default: Used()].watts = (told[home]?.watts ?? 0) + (used.watts ?? 0)
             }
         }
         for (id, pid) in silent where pid > 0 {
@@ -146,31 +154,39 @@ public final class TopProcessReader {
             let seconds = to.time - from.time, others = told[id] ?? Used()
             let wakeups = ProcSampler.byteRate(from: from.usage.idleWakeups ?? 0, to: to.usage.idleWakeups ?? 0, seconds: seconds)
             add(pid, id, Used(cpu: max(0, ProcSampler.cpuRate(from: cpuBefore, to: cpu, seconds: seconds) - others.cpu),
-                              wakeups: max(0, wakeups - others.wakeups)))
+                              wakeups: max(0, wakeups - others.wakeups),
+                              watts: Self.watts(from: from.usage.energy, to: to.usage.energy, seconds: seconds).map { max(0, $0 - (others.watts ?? 0)) }))
         }
         return shown(rows, limit: limit, began: now.began)
     }
 
+    /// From nanojoules. nil: one of the two was not told.
+    private static func watts(from before: UInt64?, to now: UInt64?, seconds: Double) -> Double? {
+        guard let before, let now else { return nil }
+        return ProcSampler.byteRate(from: before, to: now, seconds: seconds) / 1_000_000_000
+    }
+
     /// Names are asked for these only. Of two that used the same the one with the lower pid is first.
     private func shown(_ rows: [Row], limit: Int, began: UInt64) -> [ProcInfo] {
+        let inWatts = rows.allSatisfy { $0.watts != nil }
         var asked: [Int32: ProcInfo?] = [:]
         func first(_ value: (Row) -> Double) -> [ProcInfo] {
             var found: [ProcInfo] = []
             for row in rows.sorted(by: { (value($0), $1.pid) > (value($1), $0.pid) }) {
                 guard found.count < limit else { break }
-                let info = asked[row.pid] ?? self.info(row, began: began)
+                let info = asked[row.pid] ?? self.info(row, began: began, inWatts: inWatts)
                 asked[row.pid] = .some(info)
                 if let info { found.append(info) }
             }
             return found
         }
         let byCPU = first(\.cpu), listed = Set(byCPU.map(\.pid))
-        return byCPU + first(\.energy).filter { !listed.contains($0.pid) }.sorted { $0.cpu > $1.cpu }
+        return byCPU + first({ inWatts ? $0.watts ?? 0 : $0.energy }).filter { !listed.contains($0.pid) }.sorted { $0.cpu > $1.cpu }
     }
 
     /// nil: it has ended since, and its pid may be another's. The name is asked first, so what is checked after it still
     /// was the same process then: older than the reading, or in the group whose use this is.
-    private func info(_ row: Row, began: UInt64) -> ProcInfo? {
+    private func info(_ row: Row, began: UInt64, inWatts: Bool) -> ProcInfo? {
         let name: String, identity: ProcessIdentity?
         if let group = row.group {
             guard let other = source.otherName(row.pid), !other.isEmpty, source.group(row.pid) == group else { return nil }
@@ -180,6 +196,8 @@ public final class TopProcessReader {
             identity = source.starts.identity(row.pid, began: began)
             guard identity != nil else { return nil }
         }
-        return ProcInfo(pid: row.pid, name: name, cpu: row.cpu, memory: 0, power: row.energy, identity: identity)
+        var info = ProcInfo(pid: row.pid, name: name, cpu: row.cpu, memory: 0, power: row.energy, identity: identity)
+        (info.watts, info.fastShare) = (inWatts ? row.watts : nil, row.fast)
+        return info
     }
 }

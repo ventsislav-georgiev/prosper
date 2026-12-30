@@ -115,6 +115,11 @@ tag from the now-released section and put it on the new top draft.
 - The Statistics page shows a program's page-ins, its instructions per cycle and its share of CPU time on the fast
   cores. (#3361)
 - The graphs of the Process Inspector can have classic bright colours: View menu, "Classic Graph Colours". (#3361)
+- Stats: the GPU popup lists the programs that use the GPU most, the battery popup shows the power each program uses
+  in watts where the Mac tells it, and pointing at a program in the CPU popup says how much of its work ran on the
+  fast cores. (#3240)
+- Stats: point at a peak in the CPU, GPU, memory, disk or power chart to see which program caused it and when.
+  Programs are noted only while a popup is open. (#3240)
 
 ## v2.215.0
 

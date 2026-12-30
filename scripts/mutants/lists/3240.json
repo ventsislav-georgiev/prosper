@@ -1,0 +1,70 @@
+{
+ "entry": 3240,
+ "filter": "StatsLeadersTests|TopProcessReaderTests",
+ "mutants": [
+  {
+   "name": "L1 the program of another moment is named",
+   "file": "app/Sources/StatsCore/StatsLeaders.swift",
+   "old": "lastIndex(where: { $0.reading == reading })",
+   "new": "indices.last",
+   "filter": "StatsLeadersTests/testALeaderBelongsToThePointOfItsReading",
+   "expect": "killed"
+  },
+  {
+   "name": "L2 names are kept longer than the history",
+   "file": "app/Sources/StatsCore/StatsLeaders.swift",
+   "old": "guard let oldest = noted[key]?.first, oldest.place <= count - length else { return }",
+   "new": "guard let oldest = noted[key]?.first, oldest.place < 0 else { return }",
+   "filter": "StatsLeadersTests/testNothingIsKeptLongerThanTheHistory",
+   "expect": "killed"
+  },
+  {
+   "name": "L3 the registry is read for each popup",
+   "file": "app/Sources/StatsCore/StatsPoller.swift",
+   "old": "if enabled.contains(.gpu), popupModule == .gpu {",
+   "new": "if enabled.contains(.gpu) {",
+   "filter": "StatsLeadersTests/testOnlyTheOpenPopupReads",
+   "expect": "killed"
+  },
+  {
+   "name": "L4 the GPU list of an earlier popup is shown again",
+   "file": "app/Sources/StatsCore/StatsPoller.swift",
+   "old": "if popupModule != .gpu { gpuProc = nil; latest.topByGPU = nil }",
+   "new": "if popupModule != .gpu { gpuProc = nil }",
+   "filter": "StatsLeadersTests/testOnlyTheOpenPopupReads",
+   "expect": "killed"
+  },
+  {
+   "name": "G1 the program that uses the GPU least is first",
+   "file": "app/Sources/StatsCore/GPUProcessReader.swift",
+   "old": "sorted { ($0.share, $1.id.pid) > ($1.share, $0.id.pid) }",
+   "new": "sorted { ($0.share, $1.id.pid) < ($1.share, $0.id.pid) }",
+   "filter": "StatsLeadersTests/testTheGPUListIsSortedByShare",
+   "expect": "killed"
+  },
+  {
+   "name": "E1 watts and scores in one list",
+   "file": "app/Sources/StatsCore/TopProcessReader.swift",
+   "old": "let inWatts = rows.allSatisfy { $0.watts != nil }",
+   "new": "let inWatts = rows.contains { $0.watts != nil }",
+   "filter": "TopProcessReaderTests/testNeverTwoUnitsInOneList",
+   "expect": "killed"
+  },
+  {
+   "name": "E2 the watts of a group are counted twice",
+   "file": "app/Sources/StatsCore/TopProcessReader.swift",
+   "old": "$0 - (others.watts ?? 0)",
+   "new": "$0",
+   "filter": "TopProcessReaderTests/testWattsOfAProcessAndOfAGroup",
+   "expect": "killed"
+  },
+  {
+   "name": "W1 a point without a record is said to have had no user",
+   "file": "app/Sources/ProsperApp/SystemStats/StatsWhoCaused.swift",
+   "old": "head: \"No record of this moment\", name",
+   "new": "head: \"\", name",
+   "filter": "StatsLeadersTests/testWhatAPointSays",
+   "expect": "killed"
+  }
+ ]
+}

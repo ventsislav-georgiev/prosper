@@ -72,7 +72,8 @@ extension StatsSnapshot {
         case .battery: return topByPower?.map(\.identity) ?? []
         case .disk: return topByDisk?.map(\.identity) ?? []
         case .network: return topByNetwork?.map(\.identity) ?? []
-        case .gpu, .power, .sensors: return []
+        case .gpu: return topByGPU?.value?.map(\.identity) ?? []
+        case .power, .sensors: return []
         }
     }
 }
@@ -199,7 +200,7 @@ struct StatsPopupView: View {
             primary
             historySection
             detail
-            if module == .cpu || module == .memory || module == .battery { topProcesses }
+            if module == .cpu || module == .memory || module == .battery || module == .gpu { topProcesses }
             if module == .network { networkProcesses }
             if module == .disk { diskProcesses }
             if let killNote {
@@ -457,15 +458,20 @@ struct StatsPopupView: View {
         case .cpu:
             if let key = module.historyKey {
                 section("Usage history")
-                areaChart(store.history(key), ringColor, maxV(key))
+                areaChart(store.history(key), ringColor, maxV(key)).modifier(whoCaused(key))
                 if let c = store.snapshot.cpu, !c.perCore.isEmpty { coreBars(c.perCore) }
             }
         default:
             if let key = module.historyKey {
                 section("Usage history")
-                areaChart(store.history(key), ringColor, maxV(key))
+                areaChart(store.history(key), ringColor, maxV(key)).modifier(whoCaused(key))
             }
         }
+    }
+
+    /// #3240: pointing at the chart names the program that was first there.
+    private func whoCaused(_ key: String) -> StatsWhoCaused {
+        StatsWhoCaused(key: key, count: store.history(key).count, moments: store.snapshot.moments[key] ?? [])
     }
 
     private func maxV(_ key: String) -> Double {
@@ -543,6 +549,7 @@ struct StatsPopupView: View {
             .padding(sz(4))
         }
         .frame(height: sz(90))
+        .modifier(whoCaused("disk.write"))
     }
 
     // Peak-rate chip readable over the chart fill.
@@ -1333,34 +1340,33 @@ struct StatsPopupView: View {
         .frame(height: sz(30), alignment: .bottom)
     }
 
-    // MARK: - Top processes (CPU / RAM), with real app icons
+    // MARK: - Top processes (CPU / RAM / GPU / battery), with real app icons
 
     private var topProcesses: some View {
-        // Battery ranks by ENERGY using the reader's `power` score — the same relative
-        // energy-impact score Activity Monitor shows in its "Energy" tab. CPU/RAM
-        // popups keep their own axes.
-        let byMem = module == .memory
-        let byEnergy = module == .battery
-        let procs = (byMem ? store.snapshot.topByMemory
-                     : byEnergy ? store.snapshot.topByPower
-                     : store.snapshot.topByCPU).map { pinnedRows($0, \.pid) }
+        // Battery ranks by ENERGY: watts where macOS tells them (#3240), else the relative score Activity Monitor
+        // shows in its "Energy" tab. The others keep their own axes.
+        let all: [ProcInfo]? = switch module {
+        case .memory: store.snapshot.topByMemory
+        case .battery: store.snapshot.topByPower
+        case .gpu: store.snapshot.topByGPU?.value
+        default: store.snapshot.topByCPU
+        }
+        let procs = all.map { pinnedRows($0, \.pid) }
+        let column = StatsRowWords.column(module, inWatts: procs?.first?.watts != nil)
         return VStack(alignment: .leading, spacing: sz(5)) {
             section("Top processes")
             HStack {
                 Text("Process").font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary)
                 Spacer()
-                Text(module == .memory ? "Memory" : (module == .battery ? "Energy" : "Usage"))
-                    .font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary)
+                Text(column.name).font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary).help(column.tip)
             }
             if let procs, !procs.isEmpty {
                 ForEach(procs, id: \.pid) { p in
-                    procRow(p, byMem ? StatsFormat.bytes(Double(p.memory))
-                              : byEnergy ? String(format: "%.1f", p.power)
-                              : StatsFormat.percent(p.cpu),
-                            order: procs.map(\.pid))
+                    procRow(p, StatsRowWords.value(p, module), order: procs.map(\.pid))
                 }
             } else {
-                Text("Sampling…").font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary)
+                Text(StatsRowWords.empty(module, store.snapshot)).font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -1373,6 +1379,7 @@ struct StatsPopupView: View {
                 Spacer(minLength: sz(8))
                 Text(value).font(Neon.font(.caption, weight: .semibold).monospacedDigit())
             }
+            .help(StatsRowWords.tip(p, module))
         }
     }
 

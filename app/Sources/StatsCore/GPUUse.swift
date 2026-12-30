@@ -157,6 +157,20 @@ public final class ProcessGPUBook: @unchecked Sendable {        // everything mu
         return Self.put(rows) { uses[$0] ?? .given(.unused) }
     }
 
+    /// #3240: without a list of all processes, for the popup of the GPU: `owners` is asked who the programs with a connection
+    /// are. `.late`: the registry did not hold still. `.missing`: this Mac does not tell.
+    func uses(_ owners: (Set<Int32>) -> [Int32: ProcessIdentity]) -> ProcessAnswer<[ProcessIdentity: ProcessAnswer<ProcessGPU>]> {
+        guard !lock.withLock({ isClosed }) else { return .notAsked }
+        let time = now()
+        guard let all = read() else { return .late }
+        guard all.isTold else {
+            lock.withLock { base = nil }
+            return .missing
+        }
+        let known = owners(Set(all.clients.map(\.pid)))
+        return .given(lock.withLock { isClosed ? [:] : take(all, known, time) })
+    }
+
     private static func put(_ rows: [ProcessRow], _ answer: (ProcessIdentity) -> ProcessAnswer<ProcessGPU>) -> [ProcessRow] {
         var rows = rows
         for place in rows.indices { rows[place].gpu = answer(rows[place].id) }

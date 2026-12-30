@@ -39,7 +39,7 @@ final class StatsController {
         // #217: an open popover proves the user is looking, so a pause left by a
         // missed wake/unlock notification is stale — clear it before the popup
         // toggle (which no-ops on a paused poller).
-        Self.popupStateChanged(shown: self.popover.isShown, screen: &self.screen, poller: self.poller)
+        Self.popupStateChanged(shown: self.popover.isShown, module: self.openModule, screen: &self.screen, poller: self.poller)
         self.updateOutsideClickMonitor()
         // #197: we closed → end the open item's session (not B's, mid A → B switch).
         if !self.popover.isShown, let m = self.openModule, let item = self.items[m]?.item {
@@ -51,7 +51,10 @@ final class StatsController {
         // on isShown to survive the didClose(A)+didShow(B) switch race above.
         if !self.popover.isShown {
             DispatchQueue.main.async {
-                if !self.popover.isShown { self.popover.contentViewController = nil }
+                guard !self.popover.isShown else { return }
+                self.popover.contentViewController = nil
+                // #3240: the names of the charts go with the popup, also when the next ticks change nothing in the menu bar.
+                if !self.store.snapshot.moments.isEmpty { self.store.snapshot.moments = [:] }
             }
         }
     }
@@ -180,23 +183,23 @@ final class StatsController {
                 Perf.end("stats.render", perfOp)
             }
         }
-        Self.startPrimed(p, popupShown: popover.isShown, screenHidden: screenHidden)
+        Self.startPrimed(p, popupShown: popover.isShown, module: openModule, screenHidden: screenHidden)
         poller = p
     }
 
     /// The delegate's poller/screen-gate step as a function a test can call with a fake shown state
     /// (#1051): a shown popover clears a stale pause, the pause is applied, then the popup flag is set.
-    nonisolated static func popupStateChanged(shown: Bool, screen: inout ScreenGate, poller: StatsPoller?) {
+    nonisolated static func popupStateChanged(shown: Bool, module: StatsModule? = nil, screen: inout ScreenGate, poller: StatsPoller?) {
         screen.reconcile(popoverShown: shown)
         poller?.setPaused(screen.hidden)
-        poller?.setPopupActive(shown)
+        poller?.setPopupActive(shown, module: module)
     }
 
     /// Starts a (re)built poller in the controller's current state (QA #265 seam). #2808: a hidden screen starts it
     /// paused; a start and then a pause let a first sample through when main was slow between the two.
-    nonisolated static func startPrimed(_ p: StatsPoller, popupShown: Bool, screenHidden: Bool) {
+    nonisolated static func startPrimed(_ p: StatsPoller, popupShown: Bool, module: StatsModule? = nil, screenHidden: Bool) {
         p.start(paused: screenHidden)
-        p.setPopupActive(popupShown)   // rebuilt while open: keep the popup-only readers on
+        p.setPopupActive(popupShown, module: module)   // rebuilt while open: keep the popup-only readers on
     }
 
     // MARK: - Status items

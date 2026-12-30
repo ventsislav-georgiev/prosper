@@ -51,6 +51,8 @@ public struct StatsSnapshot: Sendable {
     /// Busiest processes by disk I/O this interval; empty (not nil) means "sampled,
     /// nothing is touching the disk right now".
     public var topByDisk: [ProcInfo]?
+    /// #3240: only while the popup of the GPU is open. nil: nothing to compare with yet; `.missing`: this Mac does not tell.
+    public var topByGPU: ProcessAnswer<[ProcInfo]>?
     public var topByNetwork: [NetProcInfo]?
     public var netLatency: NetLatency?
     public var netLink: NetLinkInfo?
@@ -60,6 +62,8 @@ public struct StatsSnapshot: Sendable {
     /// gpu/power. Carried on the snapshot so the UI reads a plain array on the main
     /// thread — no cross-queue `sync` hop into the poller during view rendering.
     public var histories: [String: [Double]] = [:]
+    /// #3240: who was first at each point of a history, as long as that is. Empty while no popup is open.
+    public var moments: [String: [StatsMoment?]] = [:]
     public init() {}
 
     /// The temperature shown as the Sensors headline (menu bar + popup big readout).
@@ -112,9 +116,13 @@ public final class StatsPoller {
     /// next tick reads the battery even if it isn't a `batteryDivider` tick — the
     /// menu-bar bolt would otherwise keep the stale state for up to 10 intervals.
     private let battFlag = ManagedAtomicFlag()
-    public func setPopupActive(_ on: Bool) {
+    /// #3240: `module`: whose popup it is, for what only one of them shows.
+    public func setPopupActive(_ on: Bool, module: StatsModule? = nil) {
         procFlag.set(on)
         queue.async { [self] in
+            popupModule = on ? module : nil
+            if popupModule != .gpu { gpuProc = nil; latest.topByGPU = nil }
+            if !on { latest.moments = [:] }
             guard let timer else { return }   // not running/paused → nothing to reschedule
             // Latency/connectivity are popup-only, and a background ping thread sent
             // ~29k ICMP packets a day to 1.1.1.1. start() sends its first echo now.
@@ -143,6 +151,13 @@ public final class StatsPoller {
     private var battery: BatteryReader?
     private var procs: ProcSampler?
     private var topProc: TopProcessReader?
+    /// #3240: there only while the popup of the GPU is open. The programs with a connection are asked for in the registry,
+    /// and nothing is asked of the others.
+    private var gpuProc: GPUProcessReader?
+    private var popupModule: StatsModule?
+    private let makeGPUProc: () -> GPUProcessReader
+    private var leaders: StatsLeaderBook
+    private var lastReading: Double?
     private var ping: NetPingReader?
     private var netLink: NetLinkReader?
     private var netProc: NetProcessReader?
@@ -155,8 +170,14 @@ public final class StatsPoller {
     private var histories: [String: RingBuffer<Double>] = [:]
     private var latest = StatsSnapshot()
 
-    public init(modules: Set<StatsModule>, config: Config = Config(),
-                deliverQueue: DispatchQueue = .main) {
+    public convenience init(modules: Set<StatsModule>, config: Config = Config(), deliverQueue: DispatchQueue = .main) {
+        self.init(modules: modules, config: config, deliverQueue: deliverQueue, gpuProc: { GPUProcessReader() })
+    }
+
+    init(modules: Set<StatsModule>, config: Config = Config(),
+         deliverQueue: DispatchQueue = .main, gpuProc: @escaping () -> GPUProcessReader) {
+        self.makeGPUProc = gpuProc
+        self.leaders = StatsLeaderBook(length: config.historyLength)
         self.enabled = modules
         self.config = config
         self.deliverQueue = deliverQueue
@@ -218,6 +239,7 @@ public final class StatsPoller {
             timer?.cancel(); timer = nil
             started = false
             procs = nil   // drop the pid cpu-time map
+            gpuProc = nil
             topProc = nil
             ping?.stop(); ping = nil
             path?.cancel(); path = nil
@@ -294,6 +316,7 @@ public final class StatsPoller {
         let batt = battFlag.get() || tick % UInt64(max(1, config.batteryDivider)) == 0
         if batt { battFlag.set(false) }
         tick &+= 1
+        leaders.beginTick()
 
         // The clock is popup-only; its IOReport sample is skipped on idle ticks.
         cpu?.sampleFrequency = procFlag.get()
@@ -357,7 +380,7 @@ public final class StatsPoller {
         // can't read them unprivileged. Memory stays on the libproc ProcSampler: it's exact for the
         // user apps that actually dominate RAM, and the root daemons it misses are
         // tiny on the memory axis. Disk I/O rides the same libproc sample (the
-        // rusage_info_v4 record it already reads carries the ri_diskio_* counters),
+        // rusage record it already reads carries the ri_diskio_* counters),
         // so it costs one extra delta per pid and no extra syscall.
         if procFlag.get() {
             if procs == nil { procs = ProcSampler() }
@@ -370,11 +393,23 @@ public final class StatsPoller {
             }
             // The first 5 by CPU and the first 5 by energy; each list is trimmed to its own below.
             topProc!.refresh(sampled.reading, limit: 5)
-            let rows = topProc!.latest()   // empty until two samples can be compared
-            if !rows.isEmpty {
-                latest.topByCPU = Array(rows.prefix(5))                              // already cpu-sorted
-                latest.topByPower = Array(rows.sorted { $0.power > $1.power }.prefix(5))
+            // #3240: the histories got their points of this tick above.
+            let taken = sampled.reading.time
+            leaders.note(reading: taken, time: Date())
+            leaders.name("memory", reading: taken, StatsLeader.first(sampled.byMemory.first) { Double($0.memory) })
+            // Of the first reading after a pause the rates are the mean of that pause.
+            if Self.isOfNow(taken, after: lastReading) {
+                leaders.name("disk.write", reading: taken, StatsLeader.first(sampled.byDisk.first, \.diskTotal))
             }
+            lastReading = taken
+            if enabled.contains(.gpu), popupModule == .gpu {
+                if gpuProc == nil {
+                    gpuProc = makeGPUProc()
+                    gpuProc!.onUpdate = { [weak self] in self?.deliverProcUpdate() }
+                }
+                gpuProc!.refresh(reading: taken)
+            }
+            takeLists()
             if enabled.contains(.network) {
                 if netProc == nil {
                     netProc = NetProcessReader()
@@ -393,8 +428,33 @@ public final class StatsPoller {
     /// Must run on `queue`.
     private func deliver() {
         latest.histories = histories.mapValues { $0.snapshot() }
+        if procFlag.get() {
+            latest.moments = Dictionary(uniqueKeysWithValues: StatsLeaderBook.keys.compactMap { key in
+                histories[key].map { (key, leaders.moments(key, count: $0.count)) }
+            })
+        }
         let snap = latest
         deliverQueue.async { [onSnapshot] in onSnapshot?(snap) }
+    }
+
+    /// Whether a rate between these two readings is one of now, as TopProcessReader has it.
+    static func isOfNow(_ taken: Double, after last: Double?) -> Bool {
+        last.map { (0...TopProcessReader.longestSpan).contains(taken - $0) } ?? false
+    }
+
+    /// What the readers with a queue of their own have ready, which can be of the tick before. On `queue`.
+    private func takeLists() {
+        if let (rows, taken) = topProc?.taken(), !rows.isEmpty {    // empty until two samples can be compared
+            latest.topByCPU = Array(rows.prefix(5))                 // already cpu-sorted
+            let byPower = ProcInfo.byEnergy(rows, limit: 5)
+            latest.topByPower = byPower
+            leaders.name("cpu", reading: taken, StatsLeader.first(rows.first, \.cpu))
+            leaders.name("power", reading: taken, StatsLeader.first(byPower.first, \.energyShown, isScore: byPower.first?.watts == nil))
+        }
+        if let (answer, taken) = gpuProc?.taken() {
+            latest.topByGPU = answer
+            leaders.name("gpu", reading: taken, StatsLeader.first(answer.value?.first, \.gpu))
+        }
     }
 
     /// Called (off-queue) by the process/network readers the instant their async
@@ -403,10 +463,7 @@ public final class StatsPoller {
     private func deliverProcUpdate() {
         queue.async { [self] in
             guard procFlag.get() else { return }   // popup closed mid-flight → drop
-            if let r = topProc?.latest(), !r.isEmpty {
-                latest.topByCPU = Array(r.prefix(5))
-                latest.topByPower = Array(r.sorted { $0.power > $1.power }.prefix(5))
-            }
+            takeLists()
             if let n = netProc?.latest(), !n.isEmpty { latest.topByNetwork = n }
             deliver()
         }
@@ -419,7 +476,9 @@ public final class StatsPoller {
     nonisolated(unsafe) static var onPowerRailsRead: (() -> Void)?
 
     private func push(_ key: String, _ value: Double) {
+        guard histories[key] != nil else { return }
         histories[key]?.append(value)
+        leaders.pushed(key)
     }
 
     /// Thread-safe snapshot of a metric's history (call from any queue).

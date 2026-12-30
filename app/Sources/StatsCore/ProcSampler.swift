@@ -5,6 +5,7 @@
 // Measured with 1,486 processes (#3239, medians of 2 x 25): a sample 5.2 and 5.5 ms,
 // where naming each of them made it 6.8 and 7.9; the CPU and energy lists 2.1 ms more, on their own queue.
 // So the poller runs this only while a popup is open.
+// #3240: version 6 of the numbers (energy, fast cores) instead of version 4 is about 1 ms more a sample, with 1,550 processes.
 
 import Foundation
 import Darwin
@@ -25,6 +26,16 @@ public struct ProcInfo: Sendable, Equatable {
     /// #3029: the process this row was sampled from. nil: its start time could not be read, or another process may
     /// have taken the pid while the sample was read.
     public var identity: ProcessIdentity? = nil
+    /// #3240: what it uses now. nil: not told; then it is so for each row of the list, and `power` counts.
+    public var watts: Double? = nil
+    /// 0...1: the part of its CPU time since its start that was on the fast cores. nil: not told, or the Mac has one kind.
+    public var fastShare: Double? = nil
+    /// 0...1 of the whole GPU.
+    public var gpu: Double = 0
+    /// What the list of energy is sorted by and shows.
+    public var energyShown: Double { watts ?? power }
+
+    static func byEnergy(_ rows: [ProcInfo], limit: Int) -> [ProcInfo] { Array(rows.sorted { $0.energyShown > $1.energyShown }.prefix(limit)) }
 }
 
 /// #3029: which process a sampled pid was. Asked only for the rows a list shows, right after the sample: two calls to
@@ -63,6 +74,9 @@ public struct ProcReading: Sendable {
         let started: UInt64         // mach ticks; with the pid it names one process
         let cpuTicks: UInt64
         let idleWakeups: UInt64
+        // #3240, nil: not told.
+        var energy: UInt64? = nil       // nanojoules
+        var fastTicks: UInt64? = nil    // counted in cpuTicks too
     }
     let time: Double
     /// Mach ticks, the moment before the list was read.
@@ -139,13 +153,15 @@ public struct ProcSampler {
         reading.own.reserveCapacity(pids.count)
 
         for pid in pids where pid >= 0 {
-            guard pid > 0, let ru = Self.rusage(pid) else {
+            guard pid > 0, let (ru, isNewest) = Self.newest(pid) else {
                 reading.silent.append(pid)
                 continue
             }
             let started = ru.ri_proc_start_abstime
             reading.own[pid] = ProcReading.Own(started: started, cpuTicks: ru.ri_user_time &+ ru.ri_system_time,
-                                               idleWakeups: ru.ri_pkg_idle_wkups)
+                                               idleWakeups: ru.ri_pkg_idle_wkups,
+                                               energy: isNewest && ProcessSource.liveCountsEnergy ? ru.ri_energy_nj : nil,
+                                               fastTicks: isNewest && ProcessSource.liveHasFastCores ? ru.ri_user_ptime &+ ru.ri_system_ptime : nil)
             var dRead = 0.0, dWrite = 0.0
             if let prev = prevDisk[pid], prev.started == started, t > prev.t {
                 let dt = t - prev.t
@@ -190,6 +206,19 @@ public struct ProcSampler {
         guard n > 0 else { return [] }
         let actual = Int(n) / MemoryLayout<Int32>.stride
         return Array(buf.prefix(actual))
+    }
+
+    /// #3240: version 6 has the energy and the fast cores too, in the one call for each process. A kernel that does not know
+    /// it says EINVAL and is asked for version 4, whose fields version 6 begins with; one that refuses is not asked twice.
+    static func newest(_ pid: Int32) -> (info: rusage_info_v6, isNewest: Bool)? {
+        var info = rusage_info_v6()
+        func ask(_ version: Int32) -> Int32 {
+            withUnsafeMutablePointer(to: &info) { p in
+                p.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, version, $0) }
+            }
+        }
+        if ask(RUSAGE_INFO_V6) == 0 { return (info, true) }
+        return errno == EINVAL && ask(RUSAGE_INFO_V4) == 0 ? (info, false) : nil
     }
 
     static func rusage(_ pid: Int32) -> rusage_info_v4? {

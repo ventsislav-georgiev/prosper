@@ -246,6 +246,78 @@ final class TopProcessReaderTests: XCTestCase {
         XCTAssertEqual(reader.latest().map(\.name), ["mine"])
     }
 
+    // MARK: #3240: watts and fast cores
+
+    private func told(_ mac: Mac, began: UInt64, _ own: [Int32: (cpu: Double, joules: Double?, fast: Double?)], silent: [Int32] = []) -> ProcReading {
+        ProcReading(time: mac.now, began: began, own: own.mapValues {
+            .init(started: 5, cpuTicks: Self.ticks($0.cpu), idleWakeups: 0, energy: $0.joules.map { UInt64($0 * 1e9) }, fastTicks: $0.fast.map(Self.ticks))
+        }, silent: silent)
+    }
+
+    /// The list is by watts, of the process itself or of its group less what the others in it used.
+    func testWattsOfAProcessAndOfAGroup() {
+        let mac = Mac(), reader = TopProcessReader(source: mac.source)
+        func group(_ joules: Double) -> CoalitionUsage { CoalitionUsage(cpuTicks: Self.ticks(joules), energy: UInt64(joules * 1e9), idleWakeups: 0) }
+        mac.set { of, usage, names, started in
+            of = [10: 1, 11: 2, 20: 2]; usage = [2: group(10)]; names = [10: "busy", 11: "hungry", 20: "roots"]; started = [10: 5, 11: 5]
+        }
+        _ = reader.rows(told(mac, began: 50, [10: (1, 1, nil), 11: (1, 1, nil)], silent: [20]), limit: 5)
+        mac.pass(2)
+        mac.set { _, usage, _, _ in usage = [2: group(20)] }
+        let rows = reader.rows(told(mac, began: 60, [10: (3, 2, nil), 11: (1.5, 7, nil)], silent: [20]), limit: 5)
+        let list = ProcInfo.byEnergy(rows, limit: 5)
+        XCTAssertEqual(list.map(\.name), ["hungry", "roots", "busy"], "by watts, not by the score")
+        for (row, watts) in zip(list, [3, 2, 0.5]) { XCTAssertEqual(row.watts ?? -1, watts, accuracy: 0.001, row.name) }
+    }
+
+    /// One that tells no watts: then all have the score.
+    func testNeverTwoUnitsInOneList() {
+        let mac = Mac(), reader = TopProcessReader(source: mac.source)
+        mac.set { of, _, names, started in of = [10: 1, 11: 2]; names = [10: "told", 11: "untold"]; started = [10: 5, 11: 5] }
+        _ = reader.rows(told(mac, began: 50, [10: (1, 1, nil), 11: (1, nil, nil)]), limit: 5)
+        mac.pass(1)
+        let rows = reader.rows(told(mac, began: 60, [10: (1.25, 50, nil), 11: (1.5, nil, nil)]), limit: 5)
+        XCTAssertEqual(ProcInfo.byEnergy(rows, limit: 5).map(\.name), ["untold", "told"])
+        XCTAssertTrue(rows.allSatisfy { $0.watts == nil })
+        XCTAssertEqual(rows.count, 2)
+    }
+
+    func testTheFastShareIsSinceTheStart() {
+        let mac = Mac(), reader = TopProcessReader(source: mac.source)
+        mac.set { of, _, names, started in of = [10: 1, 11: 2]; names = [10: "two kinds", 11: "one kind"]; started = [10: 5, 11: 5] }
+        _ = reader.rows(told(mac, began: 50, [10: (3, nil, 0), 11: (1, nil, nil)]), limit: 5)
+        mac.pass(1)
+        let rows = reader.rows(told(mac, began: 60, [10: (4, nil, 1), 11: (1.5, nil, nil)]), limit: 5)
+        XCTAssertEqual(rows.first?.fastShare ?? -1, 0.25, accuracy: 0.001)
+        XCTAssertTrue(rows.last?.name == "one kind" && rows.last?.fastShare == nil)
+    }
+
+    /// One call for each process gives them, where this Mac has them at all.
+    func testLiveEnergyAndFastCores() {
+        let me = getpid()
+        var sampler = ProcSampler(starts: .live, pids: { [me] }, names: { _ in "example" })
+        let own = sampler.sample().reading.own[me]
+        XCTAssertTrue(own != nil)
+        XCTAssertEqual(own?.energy != nil, ProcessSource.liveCountsEnergy)
+        XCTAssertEqual(own?.fastTicks != nil, ProcessSource.liveHasFastCores)
+        XCTAssertLessThanOrEqual(own?.fastTicks ?? 0, own?.cpuTicks ?? 0)
+        XCTAssertTrue(ProcSampler.newest(.max) == nil)
+    }
+
+    /// On a real Mac each program has watts, of itself or of its group, so the list is in watts; on a virtual one none has.
+    func testLiveOneUnitForAllPrograms() {
+        var sampler = ProcSampler(starts: .live, names: { _ in "example" })
+        var source = TopProcessSource.live
+        source.ownName = { _ in "example" }
+        source.otherName = { _ in "example" }
+        let reader = TopProcessReader(source: source)
+        _ = reader.rows(sampler.sample().reading, limit: 5)
+        usleep(600_000)
+        let rows = reader.rows(sampler.sample().reading, limit: 5)       // after a stall over 5 s there are none
+        for row in rows { XCTAssertEqual(row.watts != nil, ProcessSource.liveCountsEnergy) }
+        print("UNIT rows \(rows.count) counts energy \(ProcessSource.liveCountsEnergy) most watts \(rows.map { $0.watts ?? -1 }.max() ?? -1)")
+    }
+
     // MARK: live, this process only
 
     func testLiveThisProcess() throws {
