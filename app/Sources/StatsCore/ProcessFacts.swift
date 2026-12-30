@@ -93,13 +93,15 @@ public struct ProcessBundle: Sendable, Equatable {
             && ["Containers", "Group Containers", "Mobile Documents", "CloudStorage"].contains(parts[3])
     }
 
-    /// `file` reads a regular file of at most so many bytes, or nil.
-    static func read(around program: String, file: (_ path: String, _ limit: Int) -> Data?) -> ProcessBundle {
+    /// `file` reads a regular file of at most so many bytes, or nil. `real`: where the links of a path lead.
+    static func read(around program: String, real: (String) -> String? = Self.real, file: (_ path: String, _ limit: Int) -> Data?) -> ProcessBundle {
         guard let folder = folder(around: program) else { return ProcessBundle(problem: .noBundle) }
         guard !isGuarded(folder) else { return ProcessBundle(problem: .guarded) }
         let lists = ["Contents/Info.plist", "Resources/Info.plist", "Info.plist"].map { folder + "/" + $0 }
         // A link may lead to another place of the bundle (a framework's do), not out of it.
-        guard let home = real(folder), let list = lists.lazy.compactMap(real).first, list.hasPrefix(home + "/"),
+        guard let home = real(folder) else { return ProcessBundle(problem: .unreadable) }
+        guard !isGuarded(home) else { return ProcessBundle(problem: .guarded) }     // #3306: a link in place of a folder
+        guard let list = lists.lazy.compactMap(real).first, list.hasPrefix(home + "/"),
               let data = file(list, largestList), data.count <= largestList,
               let values = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
         else { return ProcessBundle(problem: .unreadable) }

@@ -140,7 +140,7 @@ final class MemoryMapReadingTests: XCTestCase {
 
     /// Real files in a folder of its own: pipes, bundles, and one that was written over.
     @MainActor func testWhatStandsInTheFiles() throws {
-        let home = tempDir(), frame = home.appendingPathComponent("Example.framework"), files = ProcessDetailSource.live { try? BoundedFileRead.data(URL(fileURLWithPath: $0), maxBytes: $1) }.libraryFiles
+        let home = URL(fileURLWithPath: try XCTUnwrap(realpath(tempDir().path, nil).map { String(cString: $0) })), frame = home.appendingPathComponent("Example.framework"), files = ProcessDetailSource.live { try? BoundedFileRead.data(URL(fileURLWithPath: $0), maxBytes: $1) }.libraryFiles
         let resources = frame.appendingPathComponent("Resources"), list = resources.appendingPathComponent("Info.plist"), code = frame.appendingPathComponent("Example")
         try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
         try Data(dylib()).write(to: code)
@@ -158,6 +158,9 @@ final class MemoryMapReadingTests: XCTestCase {
             found = files.contents(one)
             XCTAssertTrue(found.bundle?.problem == .unreadable && found.code != nil, "broken, empty, huge")
         }
+        let way = home.appendingPathComponent("way").path
+        XCTAssertEqual(symlink(frame.path, way), 0)
+        XCTAssertTrue(files.contents(try mapped(way + "/Example")).isUnread, "the same file, behind a link")
         XCTAssertEqual(files.place(one, []), .there)
         XCTAssertEqual(files.place(one, [one.disk]), .remote)
         XCTAssertEqual(files.place(file("/Users/example/Documents/a.dylib", 5), []), .guarded)
@@ -187,6 +190,16 @@ final class MemoryMapReadingTests: XCTestCase {
         for one in [program, own] {
             XCTAssertTrue(ProcessLibraryFiles.disks().contains { $0.id == one.file.disk && $0.isLocal }, "the numbers of the disks are the kernel's")
             XCTAssertEqual(source.libraryFiles.place(one.file, source.libraryFiles.remoteDisks()), .there)
+        }
+        // #3306: each one that macOS opens is opened without following a link too.
+        let remote = source.libraryFiles.remoteDisks()
+        let ours = reading.libraries.filter { $0.canRun && source.libraryFiles.place($0.file, remote) == .there }
+        XCTAssertGreaterThan(ours.count, 1)
+        for one in ours {
+            let number = Darwin.open(one.file.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+            guard number >= 0 else { continue }
+            close(number)
+            XCTAssertFalse(source.libraryFiles.contents(one.file).isUnread, one.file.path)
         }
         let store = ProcessLibraryStore()
         store.look([program, own], source.libraryFiles) { true }

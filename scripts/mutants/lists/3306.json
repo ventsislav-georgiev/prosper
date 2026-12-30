@@ -1,0 +1,22 @@
+{
+ "entry": 3306,
+ "filter": "ProcessFactBookTests|MemoryMapReadingTests",
+ "mutants": [
+  {
+   "name": "a-link-to-a-guarded-folder",
+   "file": "app/Sources/StatsCore/ProcessFacts.swift",
+   "old": "guard !isGuarded(home) else",
+   "new": "guard !home.isEmpty else",
+   "expect": "killed",
+   "filter": "ProcessFactBookTests/testNoFileIsOpenedInAGuardedFolderOrWithoutABundle"
+  },
+  {
+   "name": "a-library-behind-a-link",
+   "file": "app/Sources/StatsCore/ProcessLibraries.swift",
+   "old": " | O_NOFOLLOW_ANY)",
+   "new": ")",
+   "expect": "killed",
+   "filter": "MemoryMapReadingTests/testWhatStandsInTheFiles"
+  }
+ ]
+}

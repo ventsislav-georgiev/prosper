@@ -230,8 +230,9 @@ public struct ProcessLibraryFiles: Sendable {
     }
 
     /// Never waits for the other end of a pipe, and reads no other file than the one that was mapped. nil: not opened; else what `use` made.
+    /// #3306: the kernel tells a path without links, so one that has a link now is another place.
     private static func open<Value>(_ file: MemoryRegion.File, _ use: (_ read: (UInt64, Int) -> [UInt8]) -> Value) -> Value? {
-        let number = Darwin.open(file.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        let number = Darwin.open(file.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW_ANY)
         guard number >= 0 else { return nil }
         defer { close(number) }
         var now = stat()
