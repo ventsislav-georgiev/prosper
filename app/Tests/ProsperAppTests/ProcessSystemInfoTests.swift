@@ -250,8 +250,8 @@ final class ProcessSystemInfoTests: XCTestCase {
         await eventually("first") { r.feed.waits.count == 1 }
         for _ in 0..<6 { main.contentView?.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(5)) }
         XCTAssertTrue(main.performKeyEquivalent(with: try key(34, "i", .command)))
-        XCTAssertFalse(main.performKeyEquivalent(with: try key(34, "c", .command)), "Command-C on Dvorak")
-        XCTAssertEqual(r.presented.count, 1)
+        _ = main.performKeyEquivalent(with: try key(34, "c", .command))   // the list's Copy when it has the keys (#3229); no row is chosen
+        XCTAssertEqual(r.presented.count, 1, "Command-C on Dvorak")
         XCTAssertTrue(main.performKeyEquivalent(with: try key(34, "i", .command, held: true)))
         XCTAssertEqual(r.presented.count, 1, "a held key opens it once")
         let button = r.views(ProcessStripView.self, in: main.contentView).flatMap(\.buttons).first { $0.title == "System Information" }
