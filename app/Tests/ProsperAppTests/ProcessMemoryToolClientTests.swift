@@ -187,7 +187,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
             let (pipe, isGone, ended, closed) = (pipe, isGone, ended, closed)
             var limits = MemoryToolLimits()
             (limits.ask, limits.leave) = (ask, 0.05)
-            client = MemoryToolClient(LabOpen(target: LabRig.target, asker: "", session: .none), spawner: { end, _ in
+            client = MemoryToolClient(LabOpen(target: LabToolRig.target, asker: "", session: .none), spawner: { end, _ in
                 guard spawns else { return nil }
                 pipe.value = dup(end)
                 StagePipe.prepare(pipe.value)
@@ -231,7 +231,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
         func open() throws {
             XCTAssertTrue(waitForThePipe())
             say([.ask])
-            XCTAssertEqual(try next(), .open(LabOpen(target: LabRig.target, asker: "", session: .none)))
+            XCTAssertEqual(try next(), .open(LabOpen(target: LabToolRig.target, asker: "", session: .none)))
             say([.opened(pageSize: 16_384)])
             XCTAssertEqual(events.first { _ in true }, .opened(pageSize: 16_384))
         }
@@ -324,7 +324,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
     func testALongNameOfWhoAsksIsCutAfterAWholeCharacter() throws {
         for (asker, want) in [(String(repeating: "x", count: 512), 512), (String(repeating: "x", count: 513), 512), (String(repeating: "x", count: 511) + "é", 511),
                               (String(repeating: "👩‍👩‍👧‍👧", count: 100), 500)] {
-            let open = LabOpen(target: LabRig.target, asker: asker, session: .none)
+            let open = LabOpen(target: LabToolRig.target, asker: asker, session: .none)
             XCTAssertEqual(open.asker.utf8.count, want)
             XCTAssertTrue(asker.hasPrefix(open.asker))
             var decoder = LabDecoder(longest: LabWire.longestCall)

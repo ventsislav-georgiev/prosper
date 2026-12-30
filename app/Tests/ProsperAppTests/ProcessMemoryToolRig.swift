@@ -9,7 +9,7 @@ import XCTest
 
 /// #3053: the memory tool's server in this process, with the test at the other end of its pipe. Nothing here asks macOS for a
 /// port: the read port is always the test's own answer.
-final class LabRig: @unchecked Sendable {
+final class LabToolRig: @unchecked Sendable {
     static let target = LabTarget(pid: 4711, unique: 99, version: 7, path: "/Users/example/Games/Practice")
     static let facts = LabFacts(pid: 4711, unique: 99, version: 7, users: [getuid(), getuid(), getuid()], path: target.path, flags: 0)
 
@@ -40,7 +40,7 @@ final class LabRig: @unchecked Sendable {
     static func system(_ port: @escaping @Sendable (pid_t) -> (kern_return_t, mach_port_t) = { _ in (KERN_FAILURE, 0) }) -> LabSystem {
         var system = LabSystem(readPort: port)
         system.home = nil
-        system.look = { $0 == LabRig.target.pid ? LabRig.facts : nil }
+        system.look = { $0 == LabToolRig.target.pid ? LabToolRig.facts : nil }
         system.judge = { _, _ in .ask(maker: "TEAM123456", lines: [.runsCommands], ownBuildBox: false) }
         system.watch = { _, _ in LabWatch(nil) }
         return system
@@ -92,7 +92,7 @@ final class LabRig: @unchecked Sendable {
     }
 
     /// Takes the ask and names the program.
-    func open(_ target: LabTarget = LabRig.target, asker: String = "Claude in session \"api\"", session: LabSession = .none) throws {
+    func open(_ target: LabTarget = LabToolRig.target, asker: String = "Claude in session \"api\"", session: LabSession = .none) throws {
         XCTAssertEqual(try next(), .ask)
         say(.open(LabOpen(target: target, asker: asker, session: session)))
     }
@@ -125,7 +125,7 @@ final class LabRealTool: Sendable {
     func client(_ answer: String, on practice: PracticeRig, folder: URL, asker: String = "", isAnyParent: Bool = true, gives: Bool = true) throws -> MemoryToolClient {
         let facts = try XCTUnwrap(LabSystem.systemLook(practice.child.pid))
         let target = LabTarget(pid: facts.pid, unique: facts.unique, version: facts.version, path: try XCTUnwrap(facts.path))
-        let url = Bundle(for: LabRig.self).bundleURL.deletingLastPathComponent().appendingPathComponent("ProsperMemoryTool")
+        let url = Bundle(for: LabToolRig.self).bundleURL.deletingLastPathComponent().appendingPathComponent("ProsperMemoryTool")
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: url.path), "no ProsperMemoryTool in the build folder")
         let base = StageProcess.spawner(executable: url.path, arguments: [Self.word, answer, folder.path] + (isAnyParent ? ["--any-parent"] : []),
                                         testWord: Self.word)
