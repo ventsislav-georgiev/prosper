@@ -307,9 +307,28 @@ enum AgentWindowControls {
                         side: @autoclosure () -> PaneRefusal?) -> [AgentWindowMenuEntry] {
         let out = sessionMenu(s, store: store, ended: false)
         guard splits else { return out }
-        let suffix = side()?.menuSuffix
-        return Array(out.prefix(1)) + [.side(suffix.map { "\(sideLabel) \($0)" } ?? sideLabel, enabled: suffix == nil)]
-            + out.dropFirst()
+        return Array(out.prefix(1)) + [sideEntry(side())] + out.dropFirst()
+    }
+
+    /// "Open to the Side" for a row whose show(.side) answered `r` (nil: it can).
+    static func sideEntry(_ r: PaneRefusal?) -> AgentWindowMenuEntry {
+        let suffix = r?.menuSuffix
+        return .side(suffix.map { "\(sideLabel) \($0)" } ?? sideLabel, enabled: suffix == nil)
+    }
+
+    /// #3282: the menu of a row of another Mac: a local row's items that work there today. The rest (Open in terminal,
+    /// Rename, Stop, End, Restart, model, group, Stats) is left out, not shown off. `cwd` as its Mac says it.
+    @MainActor
+    static func remoteRowMenu(_ r: AgentSidebar.Remote, in m: AgentWindowModel) -> [AgentWindowMenuEntry] {
+        withCopyCwd(AgentPaneLayout.splitsEnabled ? [sideEntry(sideRefusal(.remote(host: r.host, name: r.name), in: m))] : [],
+                    cwd: r.cwd ?? "")
+    }
+
+    /// show(.side)'s refusal for row `id`; nil: it can.
+    @MainActor
+    static func sideRefusal(_ id: AgentSidebar.RowID, in m: AgentWindowModel) -> PaneRefusal? {
+        if case let .failure(r) = m.showing(id, placement: .side) { return r }
+        return nil
     }
 
     static let copyCwdLabel = "Copy Working Directory"
@@ -348,11 +367,7 @@ enum AgentWindowControls {
     /// The row menu for `s`'s row in `m`: the gate and the layout's own answer for that row.
     @MainActor
     static func rowMenu(_ s: AgentSession, store: AgentIslandStore, in m: AgentWindowModel) -> [AgentWindowMenuEntry] {
-        func refusal() -> PaneRefusal? {
-            if case let .failure(r) = m.showing(.live(s.key), placement: .side) { return r }
-            return nil
-        }
-        return rowMenu(s, store: store, splits: AgentPaneLayout.splitsEnabled, side: refusal())
+        rowMenu(s, store: store, splits: AgentPaneLayout.splitsEnabled, side: sideRefusal(.live(s.key), in: m))
     }
 
     static let closePaneLabel = "Close Pane"   // #1817 (operator 2026-11-21): the short label
@@ -905,7 +920,7 @@ extension AgentWindowControls {
 /// for a publish) and read the store when SwiftUI builds the menu, on the right-click; a body pass of the sidebar
 /// builds nothing per row (AgentWindowPaneCostTests). A change shows on the next right-click. A live row: rowMenu
 /// (#1103, #900), Model and Effort (#1469, #627: none for a name dch would read as a flag), Move to group (#2062).
-/// A local History row: its historyMenu (#829). A remote row, or no store: nothing.
+/// A local History row: its historyMenu (#829). A row of another Mac: remoteRowMenu (#3282). A remote record, or no store: nothing.
 struct AgentRowMenu: View {
     let id: AgentSidebar.RowID
     let model: AgentWindowModel
@@ -939,6 +954,7 @@ struct AgentRowMenu: View {
         if let r = row.record, row.host == nil {   // #1324: a remote record has none
             return Snapshot(entries: AgentWindowControls.historyMenu(r, store: store))
         }
+        if let r = row.remote { return Snapshot(entries: AgentWindowControls.remoteRowMenu(r, in: model)) }   // #3282
         return Snapshot()
     }
 
@@ -962,6 +978,9 @@ struct AgentRowMenu: View {
                 Button { m.openStats(session: s) } label: { Label(AgentWindowControls.statsLabel, systemImage: AgentMenuSymbol.stats) }
             } else if let r = row.record {
                 AgentMenuEntries(entries: snap.entries, act: { m.act($0, r) }, open: {}, side: {})
+            } else if let r = row.remote {   // #3282
+                AgentMenuEntries(entries: snap.entries, act: { _ in }, side: { m.openToTheSide(row.id) },
+                                 copy: { AgentWindowControls.copyCwd(r.cwd ?? "") })
             }
         }
     }
@@ -1033,7 +1052,8 @@ struct AgentMenuEntries: View {
 struct AgentSessionMenuButton: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     let store: AgentIslandStore?
-    let session: AgentSession
+    /// #3282: nil: a session of another Mac: the pane's own items alone.
+    let session: AgentSession?
     let ask: (AgentWindowVerb) -> Void
     var open: () -> Void = {}
     var ended = false
@@ -1060,11 +1080,19 @@ struct AgentSessionMenuButton: View {
     }
 
     @MainActor
-    static func snapshot(_ s: AgentSession, store: AgentIslandStore?, ended: Bool,
+    static func snapshot(_ s: AgentSession?, store: AgentIslandStore?, ended: Bool,
                          panes: [AgentWindowMenuEntry], keyPanes: Int? = nil) -> Snapshot {
-        Snapshot(entries: AgentWindowControls.sessionMenu(s, store: store, ended: ended) + panes,
-                 switches: store != nil && !ended && AgentIsland.passable(s.name) ? AgentModelSwitch.menus(s) : [],
-                 keyPanes: keyPanes)
+        var switches: [AgentModelSwitch.Submenu] = []
+        if let s, store != nil, !ended, AgentIsland.passable(s.name) { switches = AgentModelSwitch.menus(s) }
+        return Snapshot(entries: entries(s, store: store, ended: ended, panes: panes), switches: switches, keyPanes: keyPanes)
+    }
+
+    /// The session's items, then the pane's; #3282: with no session of this Mac the pane's alone, no line above the first.
+    @MainActor
+    static func entries(_ s: AgentSession?, store: AgentIslandStore?, ended: Bool,
+                        panes: [AgentWindowMenuEntry]) -> [AgentWindowMenuEntry] {
+        guard let s else { return Array(panes.drop { $0 == .divider }) }
+        return AgentWindowControls.sessionMenu(s, store: store, ended: ended) + panes
     }
 
     var body: some View {
@@ -1098,12 +1126,15 @@ struct AgentSessionMenuButton: View {
 
     /// R900-6a-3: today's text, and with the split gate on and pane items present the pane verbs after it (an ended
     /// session's too, whose menu then opens for them). Gate off or no pane items: today's three texts exactly.
-    static func help(_ s: AgentSession, ended: Bool, panes: [AgentWindowMenuEntry],
+    static func help(_ s: AgentSession?, ended: Bool, panes: [AgentWindowMenuEntry],
                      splits: Bool = AgentPaneLayout.splitsEnabled) -> String {
-        let today = ended ? AgentWindowControls.endedReason : help(s)
         let verbs = panes.compactMap { (e: AgentWindowMenuEntry) -> AgentPaneVerb? in
             if case let .pane(_, _, v) = e { v } else { nil }
         }
+        guard let s else {   // #3282: the same words for the pane's items alone
+            return verbs.contains(.equalize) ? "Split, zoom, equalize or close this pane" : verbs.isEmpty ? "X-ray" : "Split this pane"
+        }
+        let today = ended ? AgentWindowControls.endedReason : help(s)
         guard splits, !verbs.isEmpty else { return today }
         return today + (verbs.contains(.equalize) ? "; split, zoom, equalize or close this pane" : "; split this pane")
     }
@@ -1130,7 +1161,7 @@ struct AgentSessionMenuButton: View {
     }
 
     /// The list the menu is built from (the snapshot re-reads it as the store changes).
-    var entries: [AgentWindowMenuEntry] { AgentWindowControls.sessionMenu(session, store: store, ended: ended) + panes }
+    var entries: [AgentWindowMenuEntry] { Self.entries(session, store: store, ended: ended, panes: panes) }
 
     /// QA #693 INFO-6: what the menu holds: Rename alone for a name dch would read as a flag (#627).
     static func help(_ s: AgentSession) -> String {

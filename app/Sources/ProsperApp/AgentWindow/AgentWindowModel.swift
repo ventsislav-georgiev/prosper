@@ -2376,7 +2376,11 @@ final class AgentWindowModel: ObservableObject {
         terminal.keptPeers = { [weak self] in self?.allTerminals ?? [] }   // #1790: one kept cap per window
         terminal.isLive = { [weak self] key in self?.store?.sessions.contains { $0.key == key } ?? false }
         // OQ-66: an OSC 52 write needs the session to be the focused pane's, live now (4.3: resolved at the write).
-        terminal.isSelected = { [weak self] key in self?.focusedLive?.key == key }
+        // #3282: or the focused pane's session of another Mac, listed now; its key ("@" + host) is never a local one's.
+        terminal.isSelected = { [weak self] key in
+            guard let self else { return false }
+            return focusedLive?.key == key || !closed && focusedRemote.map(AgentSidebar.key) == key
+        }
         // #1480: a relative file link resolves against the live session's folder (a remote key is in no store row).
         terminal.cwd = { [weak self] key in self?.store?.sessions.first { $0.key == key }?.cwd }
         // #2484: and, when that misses, against the latest cwd of a pane transcript showing the same session.
@@ -2744,7 +2748,7 @@ final class AgentWindowModel: ObservableObject {
         switch t {
         case let .session(d, n)?: row(.live(AgentSessionKey(dir: d, name: n)))?.title ?? n
         case let .history(d, id, _)?: row(.history(AgentSessionKey(dir: d, name: id)))?.title ?? id
-        case let .remote(_, n)?: n
+        case let .remote(h, n)?: row(.remote(host: h, name: n))?.title ?? n   // #3282
         case let .web(d, n)?: webTitle(AgentSessionKey(dir: d, name: n))
         case nil: "Empty"
         }
@@ -3810,7 +3814,14 @@ final class AgentWindowModel: ObservableObject {
     func openToTheSide(_ id: AgentSidebar.RowID) {
         let sp = Perf.begin("agents.paneOpen")   // #2077
         defer { Perf.end("agents.paneOpen", sp) }
-        guard AgentPaneLayout.splitsEnabled, case .live = id, row(id) != nil else { return click(id) }
+        // #3282: a session of another Mac too, armed by `select` as a click arms it. One that left the list while its menu
+        // was open: nothing, so its pane never takes the place of the one in front.
+        if case .remote = id {
+            guard row(id) != nil else { return }
+            guard AgentPaneLayout.splitsEnabled else { return click(id) }
+        } else {
+            guard AgentPaneLayout.splitsEnabled, case .live = id, row(id) != nil else { return click(id) }
+        }
         if case let .failure(r) = showing(id, placement: .side) { paneRefusal = r; return }
         select(id, placement: .side)
         focusSelection()

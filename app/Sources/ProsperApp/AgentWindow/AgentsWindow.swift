@@ -3886,8 +3886,27 @@ struct AgentXrayButton: View {
     }
 }
 
-/// #836 (b): a remote session's header: its title and host, then the transcript controls drawn disabled with their
-/// reason (a remote session has no transcript or todo list here).
+/// #3282: what a pane's header draws of a session of another Mac where a local one has an AgentSession: its Mac's badge
+/// (the name, or the symbol alone where the name would cut the title) and the button that opens its task list.
+struct AgentFarHeader {
+    let row: AgentSidebar.Row
+    let remote: AgentSidebar.Remote
+    var list: AnyView?
+
+    @MainActor func badge(name: Bool) -> some View {
+        AgentSidebarRowView.hostBadge(name ? row.hostName ?? AgentSidebar.shortHost(remote.host) : nil, host: remote.host,
+                                      selected: false, width: AgentSidebarRowView.hostHeaderWidth)   // #3172: the row's badge
+    }
+
+    /// The folder as its Mac says it, outside text: one line, its length held; no "~", which would be this Mac's home.
+    /// nil: not said, or nothing to show.
+    var project: String? { remote.cwd.map { OutsideText.shown($0) }.flatMap { $0.isEmpty ? nil : $0 } }
+    /// The title's tooltip: the whole title, then the folder.
+    var help: String { [row.title, project].compactMap { $0 }.joined(separator: "\n") }
+}
+
+/// #836 (b): the header of a session of another Mac. #3282: a local session's own views, full or compact, with its Mac's
+/// badge after the title; what its Mac did not say (a state, a count, a folder) is left out.
 struct AgentRemoteHeader: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     let row: AgentSidebar.Row
@@ -3902,12 +3921,36 @@ struct AgentRemoteHeader: View {
     @State private var none: AgentSidebar.RowID? = nil
 
     /// #1476: rows build the header too (the private @State keeps the memberwise init in this file).
-    init(row: AgentSidebar.Row, remote: AgentSidebar.Remote, pane: UUID, switcher: AgentPaneSwitch? = nil) {
+    init(row: AgentSidebar.Row, remote: AgentSidebar.Remote, pane: UUID, switcher: AgentPaneSwitch? = nil,
+         compact: Bool = false, panes: [AgentWindowMenuEntry] = [], run: @escaping (AgentPaneVerb) -> Void = { _ in },
+         keyPanes: Int? = nil) {
         self.row = row
         self.remote = remote
         self.pane = pane
         self.switcher = switcher
+        self.compact = compact
+        self.panes = panes
+        self.run = run
+        self.keyPanes = keyPanes
     }
+
+    /// #3282: the header of `pane` in `m`, with a local one's menu items and their run (AgentWindowControls).
+    @MainActor static func of(_ m: AgentWindowModel, row: AgentSidebar.Row, remote: AgentSidebar.Remote, pane: UUID,
+                              focused: Bool, compact: Bool, detail: Bool = false) -> AgentRemoteHeader {
+        AgentRemoteHeader(row: row, remote: remote, pane: pane, switcher: AgentPaneSwitch(model: m, pane: pane, detail: detail),
+                          compact: compact,
+                          panes: (focused ? [AgentsNSWindow.xrayItem(m)].compactMap { $0 } : [])
+                              + AgentWindowControls.paneMenu(m, pane: pane) + AgentWindowControls.swapMenu(m, pane: pane),
+                          run: { AgentWindowControls.runPane($0, pane: pane, in: m) },
+                          keyPanes: focused ? m.layout.panes.count : nil)
+    }
+
+    /// Several panes: the one-line header, as a local session's.
+    let compact: Bool
+    /// The "⋯" menu's items; empty: no "⋯".
+    let panes: [AgentWindowMenuEntry]
+    let run: (AgentPaneVerb) -> Void
+    let keyPanes: Int?
 
     static func todosHelp(noList: Bool) -> String { noList ? todosReason : todosOpens }
 
@@ -3920,25 +3963,25 @@ struct AgentRemoteHeader: View {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: sz(8)) {
-            let text = Text(row.title).font(Neon.font(15, weight: .semibold)).lineLimit(1).truncationMode(.middle)
-            if let switcher {   // #1513: the host stays its own text beside it, so the tooltip is the title and the hint
-                AgentPaneSwitcherButton(text: text, size: 15, title: row.title, project: nil, help: row.title, switcher: switcher)
-            } else { text }
-            AgentSidebarRowView.hostBadge(row.hostName ?? AgentSidebar.shortHost(remote.host), host: remote.host, selected: false,
-                                          width: AgentSidebarRowView.hostHeaderWidth)   // #3172: the row's badge
-            Spacer(minLength: sz(4))
-            let noList = none == row.id
-            Button { Self.todosTapped(in: AgentsNSWindow.window(of: pane), clear: { none = nil }) { none = row.id } } label: {
-                Image(systemName: "checklist").font(Neon.font(11)).foregroundStyle(Neon.textSecondary).opacity(noList ? 0.45 : 1)
-            }
-            .buttonStyle(.plain).help(Self.todosHelp(noList: noList)).accessibilityLabel(Self.todosOpens)
-            .accessibilityValue(noList ? Self.todosReason : "")
-            .background(XrayCardAnchor())   // #1401: window(of: pane) finds this window, and the X-ray card hangs from the chip
-            AgentXrayButton(pane: pane, target: XrayTarget.of(row))   // #1476: where the disabled mode toggle was (no "..." here)
+        if compact {
+            AgentCompactHeader.of(far: AgentFarHeader(row: row, remote: remote), panes: panes, pane: run, keyPanes: keyPanes,
+                                  xrayPane: pane, switcher: switcher)
+        } else {
+            AgentSessionHeader(row: row, session: nil, cwd: nil, open: {}, panes: panes, pane: run, keyPanes: keyPanes,
+                               xrayPane: pane, switcher: switcher,
+                               far: AgentFarHeader(row: row, remote: remote, list: AnyView(todosButton)))
+                .contentShape(Rectangle())   // #1914: a layout pane drags from the header's gap too
         }
-        .padding(.horizontal, sz(16)).padding(.vertical, sz(10))
-        .contentShape(Rectangle())   // #1914: a layout pane drags from the header's gap too
+    }
+
+    var todosButton: some View {
+        let noList = none == row.id
+        return Button { Self.todosTapped(in: AgentsNSWindow.window(of: pane), clear: { none = nil }) { none = row.id } } label: {
+            Image(systemName: "checklist").font(Neon.font(11)).foregroundStyle(Neon.textSecondary).opacity(noList ? 0.45 : 1)
+        }
+        .buttonStyle(.plain).help(Self.todosHelp(noList: noList)).accessibilityLabel(Self.todosOpens)
+        .accessibilityValue(noList ? Self.todosReason : "")
+        .background(XrayCardAnchor())   // #1401: window(of: pane) finds this window, and the X-ray card hangs from the chip
     }
 }
 
@@ -4224,8 +4267,8 @@ struct AgentDetailView: View {
         } else if let row = model.selectedRow, let r = row.remote {
             // #836 (b): another machine's session: Terminal only, under a header whose transcript controls are off.
             VStack(spacing: 0) {
-                AgentRemoteHeader(row: row, remote: r, pane: model.layout.focused,
-                                  switcher: AgentPaneSwitch(model: model, pane: model.layout.focused, detail: true)).modifier(AgentPaneProbe(kind: "header"))
+                AgentRemoteHeader.of(model, row: row, remote: r, pane: model.layout.focused, focused: true, compact: compact,
+                                     detail: true).modifier(AgentPaneProbe(kind: "header"))
                 Rectangle().fill(Neon.stroke).frame(height: 1)
                 AgentTerminalPane(controller: model.terminal, open: {})
                     .frame(minHeight: 0, maxHeight: .infinity)
@@ -5502,7 +5545,7 @@ struct AgentPaneTerminalColumn: View, Equatable {
                     .modifier(AgentPaneProbe(kind: "header"))
             }
         case let .remote(row, x):
-            AgentRemoteHeader(row: row, remote: x, pane: runtime.pane, switcher: AgentPaneSwitch(model: model, pane: runtime.pane))
+            AgentRemoteHeader.of(model, row: row, remote: x, pane: runtime.pane, focused: focused, compact: compact || !focused)
                 .modifier(AgentPaneProbe(kind: "header"))
         }
     }
@@ -5650,7 +5693,7 @@ struct AgentUnfocusedPane: View, Equatable {
             } else if let x = model.paneRemote(runtime.pane), let row = model.row(.remote(host: x.host, name: x.name)) {
                 // #902 (11.2 remote column): a listed remote pane, unfocused: its terminal while the human's pick holds,
                 // else Connect (arms the attach and focuses the pane); never "isn't running", never an attach by itself.
-                AgentRemoteHeader(row: row, remote: x, pane: runtime.pane, switcher: AgentPaneSwitch(model: model, pane: runtime.pane))
+                AgentRemoteHeader.of(model, row: row, remote: x, pane: runtime.pane, focused: false, compact: true)
                     .modifier(AgentPaneProbe(kind: "header"))
                     .modifier(AgentRowDrag(token: model.paneDragToken(runtime.pane)))   // #1895
                 Rectangle().fill(Neon.stroke).frame(height: 1)
@@ -5801,8 +5844,20 @@ struct AgentCompactHeader: View {
     var web: AgentWebButton?
     /// #1491: the title is the pane's session switcher; nil: a plain title.
     var switcher: AgentPaneSwitch?
+    /// #3282: a session of another Mac: its badge after the title.
+    var far: AgentFarHeader?
 
     static var height: CGFloat { sz(26) }
+
+    /// #3282: `of` for a session of another Mac: no chip for a state its Mac did not say.
+    static func of(far: AgentFarHeader, panes: [AgentWindowMenuEntry], pane: @escaping (AgentPaneVerb) -> Void,
+                   keyPanes: Int?, xrayPane: UUID, switcher: AgentPaneSwitch?) -> AgentCompactHeader {
+        AgentCompactHeader(title: far.row.title, project: far.project,
+                           chip: far.row.state.map { AgentStateChip(state: $0, kind: far.row.agentKind) },
+                           menu: AgentSessionMenuButton(store: nil, session: nil, ask: { _ in }, panes: panes, pane: pane,
+                                                        keyPanes: keyPanes),
+                           xray: AgentXrayButton(pane: xrayPane, target: XrayTarget.of(far.row)), switcher: switcher, far: far)
+    }
 
     static func of(_ row: AgentSidebar.Row, _ s: AgentSession, cwd: String?, ended: Bool, store: AgentIslandStore?,
                    ask: @escaping (AgentWindowVerb) -> Void, open: @escaping () -> Void, panes: [AgentWindowMenuEntry] = [],
@@ -5818,15 +5873,23 @@ struct AgentCompactHeader: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: sz(8)) {
-            let text = Text(title).font(Neon.font(13, weight: .semibold)).foregroundStyle(Neon.textPrimary)
-                .lineLimit(1).truncationMode(.middle)
-            if let switcher {
-                AgentPaneSwitcherButton(text: text, size: 13, title: title, project: project,
-                                        help: project.map { "\(title)\n\($0)" }, switcher: switcher)
+            if let far {   // #3282: its Mac's name only beside the whole title, else the symbol: the title is never cut for it
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: sz(8)) {
+                        AgentWidthFloor(floor: .infinity) { titleView }
+                        far.badge(name: true)
+                        if let chip { chip }
+                    }
+                    HStack(alignment: .center, spacing: sz(8)) {
+                        titleView
+                        far.badge(name: false)
+                        if let chip { chip }
+                    }
+                }
             } else {
-                AgentProjectTitle(text: text, label: title, project: project, help: project.map { "\(title)\n\($0)" })
+                titleView
+                if let chip { chip }
             }
-            if let chip { chip }
             Spacer(minLength: 0)
             if let web { web }
             if let xray { xray }   // #1476: narrower than the icon pair it replaces (sz(22) against about 60 points times the scale)
@@ -5837,6 +5900,17 @@ struct AgentCompactHeader: View {
         .frame(height: Self.height)
         .clipped()
         .contentShape(Rectangle())   // #1914: the gap between the title and the "⋯" takes the pane drag too
+    }
+
+    @ViewBuilder var titleView: some View {
+        let text = Text(title).font(Neon.font(13, weight: .semibold)).foregroundStyle(Neon.textPrimary)
+            .lineLimit(1).truncationMode(.middle)
+        let help = far?.help ?? project.map { "\(title)\n\($0)" }
+        if let switcher {
+            AgentPaneSwitcherButton(text: text, size: 13, title: title, project: project, help: help, switcher: switcher)
+        } else {
+            AgentProjectTitle(text: text, label: title, project: project, help: help)
+        }
     }
 }
 
@@ -6104,7 +6178,8 @@ struct AgentHeaderRenameHidden: ViewModifier {
 struct AgentSessionHeader: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     let row: AgentSidebar.Row
-    let session: AgentSession
+    /// #3282: nil: a session of another Mac (`far`).
+    let session: AgentSession?
     let cwd: String?
     let open: () -> Void
     /// #821: the session's todo list (its chip) and whether its list is open (the transcript model's, reset on a
@@ -6120,8 +6195,11 @@ struct AgentSessionHeader: View {
     var menuStore: AgentIslandStore? { ended ? nil : store }
     /// QA #668 INFO-4: the state chip reads "Ended" for an ended session, in the same slot.
     var stateChip: AgentStateChip {
-        AgentStateChip(state: session.state, kind: AgentSidebar.AgentKind.of(session), ended: ended, renaming: renaming)
+        guard let session else { return AgentStateChip(state: row.state ?? .idle, kind: row.agentKind) }   // drawn only with a state
+        return AgentStateChip(state: session.state, kind: AgentSidebar.AgentKind.of(session), ended: ended, renaming: renaming)
     }
+    /// #3282: another Mac may not say a session's state: no chip, never "Idle".
+    var chipShown: Bool { session != nil || row.state != nil }
     /// #829 G4: the title is a text field (Rename…) while `rename` is set; `endRename` gets the text on Return,
     /// nil on Esc or focus loss (true: the edit goes on).
     var rename: AgentRenameEdit?
@@ -6136,10 +6214,12 @@ struct AgentSessionHeader: View {
     var xrayPane: UUID?
     /// #1491: the title is the pane's session switcher; nil: a plain title.
     var switcher: AgentPaneSwitch?
+    /// #3282: a session of another Mac: its badge after the title, its task list's button in the todo chip's place.
+    var far: AgentFarHeader?
 
     /// #1191: the session's folder, no longer drawn in the header: the title's tooltip and accessibility value carry it
     /// (two sessions of one name stay apart for VoiceOver). Nil when there is no text at all.
-    var project: String? { Self.project(cwd: cwd, session: session) }
+    var project: String? { session.map { Self.project(cwd: cwd, session: $0) } ?? far?.project }
 
     static func project(cwd: String?, session: AgentSession) -> String? {
         let text = cwd.map(tilde)
@@ -6201,14 +6281,15 @@ struct AgentSessionHeader: View {
 
     /// The row's detail (whole or not at all): Transcript mode's second line, the title line's tail in Terminal mode
     /// (#1103). #1191: no folder glyph and no path (the title's tooltip and accessibility value carry it).
-    var folder: some View {
+    /// #3282: `whole`: the line must hold it, so the form with the other Mac's name is taken only where the counts fit too.
+    func folder(whole: Bool) -> some View {
         HStack(spacing: sz(6)) {
             // #1115: the row's count groups from its fields (no split of the detail text), then the age in words.
             let ago = AgentIsland.ago(row.age)
             if !row.counts.isEmpty || ago != nil {
                 // Whole or not at all: a squeezed low-priority Text overshot the line by a
                 // fraction of a point next to the #821 todo chip.
-                AgentWidthFloor(floor: 0) {   // #1103 F1: an extra, never part of what the line must hold
+                AgentWidthFloor(floor: whole ? .infinity : 0) {   // #1103 F1: an extra, never part of what the line must hold
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: sz(6)) {
                             Text("\u{00B7}").accessibilityHidden(true)   // after the chip
@@ -6243,7 +6324,7 @@ struct AgentSessionHeader: View {
         Group { slotParts }
         .opacity(renaming ? 0 : 1)
         .overlay(alignment: .leading) {
-            if let rename {
+            if let rename, let session {
                 AgentRenameField(name: session.name, edit: rename, end: endRename)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .id(ObjectIdentifier(rename))   // per edit: Rename on another row gets a new field, never this one's text
@@ -6253,9 +6334,17 @@ struct AgentSessionHeader: View {
 
     /// #1103 F1: the counts and age only with a readable title and the chip.
     @ViewBuilder var slotParts: some View {
-        ViewThatFits(in: .horizontal) {   // #1471 b: one layout (Terminal's)
-            slotLine(folder: true)
-            slotLine(folder: false)
+        if far != nil {   // #3282: its Mac's name only beside the whole title and counts, else the symbol; then a local header's own steps
+            ViewThatFits(in: .horizontal) {
+                slotLine(folder: true, macName: true)
+                slotLine(folder: true)
+                slotLine(folder: false)
+            }
+        } else {
+            ViewThatFits(in: .horizontal) {   // #1471 b: one layout (Terminal's)
+                slotLine(folder: true)
+                slotLine(folder: false)
+            }
         }
     }
 
@@ -6264,16 +6353,17 @@ struct AgentSessionHeader: View {
 
     /// The title, the chip and, with `folder`, the counts and age: the title keeps its floor there, so ViewThatFits
     /// takes this line exactly when the floor, the chip and the extras fit (the extras are dropped first).
-    func slotLine(folder withFolder: Bool) -> some View {
+    func slotLine(folder withFolder: Bool, macName: Bool = false) -> some View {
         HStack(alignment: .center, spacing: sz(8)) {
             let title = titleView.modifier(AgentHeaderRenameHidden(renaming: renaming))
             if withFolder {
-                AgentWidthFloor(floor: Self.titleFloor) { title }.layoutPriority(1)
+                AgentWidthFloor(floor: macName ? .infinity : Self.titleFloor) { title }.layoutPriority(1)
             } else {
                 title.layoutPriority(1)
             }
-            stateChip
-            if withFolder { folder }
+            if let far { far.badge(name: macName) }
+            if chipShown { stateChip }
+            if withFolder { folder(whole: macName) }
             Spacer(minLength: sz(8))
         }
     }
@@ -6283,9 +6373,9 @@ struct AgentSessionHeader: View {
         let text = Text(row.title).font(Neon.font(15, weight: .semibold)).foregroundStyle(Neon.textPrimary).lineLimit(1)
             .truncationMode(.tail)
         if let switcher {
-            AgentPaneSwitcherButton(text: text, size: 15, title: row.title, project: project, help: nil, switcher: switcher)
+            AgentPaneSwitcherButton(text: text, size: 15, title: row.title, project: project, help: far?.help, switcher: switcher)
         } else {
-            AgentProjectTitle(text: text, label: row.title, project: project)
+            AgentProjectTitle(text: text, label: row.title, project: project, help: far?.help)
         }
     }
 
@@ -6302,8 +6392,9 @@ struct AgentSessionHeader: View {
         HStack(alignment: .center, spacing: sz(8)) {
             Text(row.title).font(Neon.font(15, weight: .semibold)).lineLimit(1)
             if switcher != nil { Color.clear.frame(width: AgentPaneSwitch.chevronRoom(15), height: 1) }   // #1491
-            stateChip
+            if chipShown { stateChip }
             if let todos = shownTodos { AgentTodosChip(todos: todos, open: todosOpen) }
+            if far?.list != nil { Color.clear.frame(width: sz(14), height: sz(18)) }   // #3282: a view with an anchor is never drawn twice
             if AgentWebButton.of(panes, pane) != nil { Color.clear.frame(width: AgentWebButton.width, height: sz(18)) }   // #2853
             if xrayPane != nil { Color.clear.frame(width: AgentXrayButton.width, height: sz(18)) }   // #1476: the X-ray button
             Color.clear.frame(width: sz(18), height: sz(18))   // the "⋯"
@@ -6320,10 +6411,15 @@ struct AgentSessionHeader: View {
             // push the line past the header, so they sit at the right edge, where the mode does not move them.
             titleSlot.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading).clipped()
             if let todos = shownTodos { AgentTodosChip(todos: todos, open: todosOpen) }
+            if let list = far?.list { list }   // #3282: it holds the card's anchor too
             if let web = AgentWebButton.of(panes, pane) { web }   // #2853
             // #1476: just before the "..."; #2196: none for a shell pane
             if let xrayPane, !XrayTarget.shell(row) { AgentXrayButton(pane: xrayPane, target: XrayTarget.of(row)) }
-            menuButton.background(XrayCardAnchor())   // #829: always last, fixed size; #1319: the list hangs from it
+            if session != nil {
+                menuButton.background(XrayCardAnchor())   // #829: always last, fixed size; #1319: the list hangs from it
+            } else if !menuButton.entries.isEmpty {
+                menuButton
+            }
         }
     }
 

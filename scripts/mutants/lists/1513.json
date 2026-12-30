@@ -5,8 +5,8 @@
   {
    "name": "remote-title-plain",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "            if let switcher {   // #1513",
-   "new": "            if let switcher, switcher.pane == UUID() {   // #1513",
+   "old": "                               xrayPane: pane, switcher: switcher,\n                               far: AgentFarHeader(",
+   "new": "                               xrayPane: pane, switcher: nil,\n                               far: AgentFarHeader(",
    "expect": "killed"
   },
   {

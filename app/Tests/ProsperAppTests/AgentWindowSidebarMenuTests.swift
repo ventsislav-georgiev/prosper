@@ -702,10 +702,13 @@ final class AgentWindowSidebarMenuTests: XCTestCase {
         m.select(.live(AgentSessionKey(dir: Self.dir, name: "api-qa")))
         p.open.first?()
         XCTAssertEqual(m.selection, live, "open selected the row it was asked on")
-        // A remote row (no session, no record) and an id no section holds build nothing.
+        // #3282: a row of another Mac: the items that work there, its folder not said; an id no section holds builds nothing.
         let remote = AgentSidebar.RowID.remote(host: "host-a", name: "api")
         XCTAssertTrue(m.row(remote) != nil, "precondition: the remote row is drawn")
-        for id in [remote, .live(AgentSessionKey(dir: Self.dir, name: "gone"))] {
+        let far = parts(remote)
+        XCTAssertEqual(far.entries, [[.side("Open to the Side", enabled: true), .copyCwd(enabled: false)]])
+        XCTAssertTrue(far.switches.isEmpty && far.move.isEmpty && far.dividers == 0, "no more")
+        for id in [AgentSidebar.RowID.live(AgentSessionKey(dir: Self.dir, name: "gone"))] {
             let q = parts(id)
             XCTAssertTrue(q.entries.isEmpty && q.switches.isEmpty && q.move.isEmpty && q.dividers == 0, "nothing for \(id)")
         }

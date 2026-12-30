@@ -1,0 +1,22 @@
+{
+ "entry": 3282,
+ "filter": "RemoteSessionParityTests",
+ "mutants": [
+  {"name": "far-copy-not-selected", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "!closed && focusedRemote.map(AgentSidebar.key) == key", "new": "!closed && remoteSessions.map(AgentSidebar.key).contains(key)", "expect": "killed"},
+  {"name": "far-copy-window-closed", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "!closed && focusedRemote.map(AgentSidebar.key) == key", "new": "focusedRemote.map(AgentSidebar.key) == key", "expect": "killed"},
+  {"name": "far-copy-not-attached", "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "guard clipboardWrites(), phase == .live, let key, isSelected(key),", "new": "guard clipboardWrites(), let key, isSelected(key),", "expect": "killed"},
+  {"name": "far-copy-setting-off", "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "guard clipboardWrites(), phase == .live, let key, isSelected(key),", "new": "guard phase == .live, let key, isSelected(key),", "expect": "killed"},
+  {"name": "far-copy-off-screen", "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "return w.onScreen && !w.miniaturized && w.occlusionVisible", "new": "return !w.miniaturized && w.occlusionVisible", "expect": "killed"},
+  {"name": "far-copy-minimised", "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "return w.onScreen && !w.miniaturized && w.occlusionVisible", "new": "return w.onScreen && w.occlusionVisible", "expect": "killed"},
+  {"name": "far-copy-covered", "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "return w.onScreen && !w.miniaturized && w.occlusionVisible", "new": "return w.onScreen && !w.miniaturized", "expect": "killed"},
+  {"name": "far-row-gone-opens", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "            guard row(id) != nil else { return }\n            guard AgentPaneLayout.splitsEnabled else { return click(id) }", "new": "            guard AgentPaneLayout.splitsEnabled else { return click(id) }", "expect": "killed"}
+ ]
+}
