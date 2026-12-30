@@ -32,6 +32,11 @@ public struct SessionActions: Sendable {
         (self.backend, self.dir, self.contributors, self.version) = (backend, dir, contributors, version ?? probe)
     }
 
+    /// #3304: why a new session cannot be named `name`, in the New session form's words (AgentNewSession.nameError, whose
+    /// other rules are the form's); nil: no ":" in it. dch would take "mini:api" for session api on the Mac mini.
+    package static func nameRefusal(_ name: String) -> String? { DchHere.needs([name]) ? nameWords : nil }
+    package static let nameWords = "Use ASCII letters, digits, . _ and - only"
+
     /// How long a `--spawn` may take before its dch is ended (it returns once the session runs).
     package static let spawnTimeout: TimeInterval = 15
 
@@ -40,8 +45,9 @@ public struct SessionActions: Sendable {
     /// session's env built as Prosper's is (`spawnEnv`). True when dch said it started; false for an empty name, a
     /// name dch would read as a flag, an empty harness, a dch error or no answer in `spawnTimeout`. #2710 (QA q1785 n2):
     /// false, running nothing, for a group dch would not keep (DchGroupName.validName: empty once trimmed, over 32
-    /// bytes, an "=", a control character, one of its own tab names).
+    /// bytes, an "=", a control character, one of its own tab names). #3304: false, running nothing, for a name with ":".
     public func start(name: String, cwd: String, harness: [String], group: String? = nil) -> Bool {
+        if Self.nameRefusal(name) != nil { return false }
         guard !name.isEmpty, !name.hasPrefix("-"), !harness.isEmpty, group.map(DchGroupName.validName) ?? true else {
             return false
         }

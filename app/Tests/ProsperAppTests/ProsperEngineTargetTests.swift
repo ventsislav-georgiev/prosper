@@ -1019,6 +1019,7 @@ final class ProsperEngineTargetTests: XCTestCase {
         let before = calls(fake.log).count
         XCTAssertFalse(actions.start(name: "-k", cwd: work.path, harness: ["claude"]), "a flag-like name")
         XCTAssertFalse(actions.start(name: "", cwd: work.path, harness: ["claude"]), "an empty name")
+        for n in ["mini:api", "a:\u{301}b"] { XCTAssertFalse(actions.start(name: n, cwd: work.path, harness: ["claude"]), "#3304: \(n)") }
         XCTAssertFalse(actions.start(name: "api", cwd: work.path, harness: []), "an empty harness")
         // #2710 (QA q1785 n2): a group dch would not keep (DchGroupName.validName).
         XCTAssertFalse(actions.start(name: "api", cwd: work.path, harness: ["claude"], group: "Sessions"), "a dch tab's name")

@@ -317,7 +317,7 @@ enum AgentNewSession {
         if t.isEmpty { return nil }
         // dch sends "host:name" to a tailnet host; '/' and the rest break the socket name.
         guard t.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) }) else {
-            return "Use ASCII letters, digits, . _ and - only"
+            return SessionActions.nameWords
         }
         if t.hasPrefix("-") || t.hasPrefix(".") { return "Can't start with - or ." }
         let limit = nameLimit(dir: dir)

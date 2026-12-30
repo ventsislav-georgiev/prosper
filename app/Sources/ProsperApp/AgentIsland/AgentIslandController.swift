@@ -2245,7 +2245,7 @@ final class AgentIslandController {
             for n in job.names { followTried[AgentSessionKey(dir: job.dir, name: n)] = bin.version }
             log.notice("dch follow: \(job.args.joined(separator: " "), privacy: .public) from dch \(job.from, privacy: .public) onto dch \(v, privacy: .public)")
             followQueue.async {   // #2379: one at a time, in job order (each restart re-snapshots every live follow of that session)
-                let out = run(bin.path, job.args, env(job.dir)).map { String(decoding: $0, as: UTF8.self) }
+                let out = run(bin.path, job.args, DchHere.env(env(job.dir), dir: job.dir, args: job.args)).map { String(decoding: $0, as: UTF8.self) }   // #3304
                 guard let out else { return log.notice("dch follow: \(job.args.joined(separator: " "), privacy: .public) timed out") }
                 for o in out.split(separator: "\n").compactMap({ AgentIsland.jsonLine(String($0)) }) where o.isMaster {
                     log.notice("dch follow: \(o.name, privacy: .public) \(o.result ?? "", privacy: .public) \(o.detail ?? "", privacy: .public)")

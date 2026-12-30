@@ -46,7 +46,8 @@ package struct AgentTerminalSpawn: Equatable {
                       env: [String: String] = DchCommand.childEnv()) -> AgentTerminalSpawn {
         var env = env
         env["DCH_SOCKET_DIR"] = key.dir
-        return AgentTerminalSpawn(exe: dch, args: ["-E", "-a", key.name], env: env, cols: cols, rows: rows)
+        let args = ["-E", "-a", key.name]
+        return AgentTerminalSpawn(exe: dch, args: args, env: DchHere.env(env, dir: key.dir, args: args), cols: cols, rows: rows)   // #3304
     }
 
     /// #836: a remote session's terminal key: its host behind "@" in the dir slot (AgentPaneLayout.resolve's own form),

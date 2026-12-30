@@ -201,6 +201,7 @@ extension EngineDCHControlPort {
         guard let name = DCHControl.string(args, "name") else {
             throw DCHControlSessions.notInEngine("sessions.new without a name", "picking a free name is Prosper's form's")
         }
+        if let why = SessionActions.nameRefusal(name) { throw ControlError(why) }   // #3304
         guard !all.contains(where: { $0.name == name }) else { throw ControlError("a live session is named \(name) already") }
         let acts = try actions()
         let agent = DCHControl.string(args, "agent") ?? "claude"

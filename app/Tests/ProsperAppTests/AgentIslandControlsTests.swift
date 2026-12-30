@@ -2386,6 +2386,37 @@ final class AgentIslandControlsTests: XCTestCase {
         XCTAssertEqual(follows.lock.withLock { follows.calls.count }, 0, "no master move for a set backend path")
     }
 
+    nonisolated private static func colonPoller(_ dir: String) -> AgentIslandPoller {
+        AgentIslandPoller(now: { Date().timeIntervalSince1970 }, dirs: { [dir] }, list: { dirs, _ in
+            dirs.flatMap { d in ["mini:api", "api"].map {
+                AgentSession(key: AgentSessionKey(dir: d, name: $0), alias: "", activity: 0, state: .idle, agents: 0, version: "1.84.0")
+            } }
+        })
+    }
+
+    /// #3304: the master move runs dch outside the runner: a name with ":" stays on this Mac there too.
+    @MainActor
+    func testDchFollowKeepsANameWithAColonOnThisMac() {
+        final class Envs: @unchecked Sendable { let lock = NSLock(); var all: [String: String?] = [:] }
+        let f = FakeProc(), argvs = Argvs(), dir = tempDir(), envs = Envs()
+        argvs.json = "[]"
+        let bundled = DchCommand.Binary(path: "/Users/example/Applications/Prosper.app/Contents/Resources/dch", version: [1, 90, 0])
+        for n in ["mini:api", "api"] { FileManager.default.createFile(atPath: dir.appendingPathComponent("\(n).sock").path, contents: nil) }
+        let c = launched(f, argvs, dir: dir)
+        c.controlDch = { nil }
+        c.bundledDch = { bundled }
+        c.runFollow = { _, args, env in
+            envs.lock.withLock { envs.all.updateValue(env["DCH_NO_REMOTE"], forKey: args.joined(separator: " ")) }
+            return Data()
+        }
+        let path = dir.path
+        c.makePoller = { Self.colonPoller(path) }
+        c.extLive = true
+        c.reload()
+        settle(c) { envs.lock.withLock { envs.all.count == 2 } }
+        XCTAssertEqual(envs.lock.withLock { envs.all }, ["--restart mini:api --json": "1", "--restart api --json": nil])
+    }
+
     /// Nonisolated, as sockPoller: its closures run on the poll queue.
     nonisolated private static func threeStaleOneNewPoller(_ dir: String) -> AgentIslandPoller {
         AgentIslandPoller(now: { Date().timeIntervalSince1970 }, dirs: { [dir] }, list: { dirs, _ in

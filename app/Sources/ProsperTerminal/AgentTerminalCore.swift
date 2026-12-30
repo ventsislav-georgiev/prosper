@@ -348,7 +348,7 @@ package final class AgentTerminalCore {
         let r = request(key, 1, 1)   // the attach's binary and env (DCH_SOCKET_DIR = the key's dir)
         passiveToggles += 1
         let args = [on ? "--passive" : "--active", key.name, "--pid", String(pid)]
-        // #3298: this call's env, not the attach's
+        // #3298: said for this call too, whatever env the attach (`request`) has
         passiveToggle(AgentTerminalSpawn(exe: r.exe, args: args, env: DchHere.env(r.env, dir: key.dir, args: args),
                                          cols: r.cols, rows: r.rows)) { [weak self] status in
             guard !on, status == 0 else { return }

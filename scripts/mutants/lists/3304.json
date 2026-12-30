@@ -1,0 +1,23 @@
+{
+ "entry": 3304,
+ "filter": "DchHereTests",
+ "note": "#3304: a restart, a join and a revive of a name with \":\" stay on this Mac, and no session keeps DCH_NO_REMOTE. Every row works on fakes: no dch and no session starts.",
+ "mutants": [
+  {"name": "restart-unmarked", "file": "app/Sources/ProsperDCH/DchHere.swift", "filter": "DchHereTests/testARestartIsMarked",
+   "old": "[\"--say\", \"--stop\", \"--restart\", \"--pin\",", "new": "[\"--say\", \"--stop\", \"--pin\",", "expect": "killed"},
+  {"name": "attach-without-a-marked", "file": "app/Sources/ProsperDCH/DchHere.swift", "filter": "DchHereTests/testOnlyAJoinIsMarked",
+   "old": "if args.starts(with: [\"-E\", \"-a\"]) {", "new": "if args.first == \"-E\" {", "expect": "killed"},
+  {"name": "revive-marked-without-unset", "file": "app/Sources/ProsperDCH/DchHere.swift", "filter": "DchHereTests/testAReviveWithoutTheUnsetIsNeverMarked",
+   "old": "let unsets = verb == \"--revive\" && zip(args, args.dropFirst()).contains { [$0, $1] == unset }", "new": "let unsets = verb == \"--revive\"", "expect": "killed"},
+  {"name": "revive-unsets-the-persons-own", "file": "app/Sources/ProsperDCH/DchHere.swift", "filter": "DchHereTests/testAReviveIsMarkedAndTakesTheVariableOutAgain",
+   "old": "needs(Array(args.dropFirst().prefix(1))), env[variable] == nil,", "new": "needs(Array(args.dropFirst().prefix(1))),", "expect": "killed"},
+  {"name": "revive-unsets-with-an-old-dch", "file": "app/Sources/ProsperDCH/DchHere.swift", "filter": "DchHereTests/testAReviveIsMarkedAndTakesTheVariableOutAgain",
+   "old": "let v = version(), DchCommand.isAtLeast(v, reviveEnvMinimum) {", "new": "version() != nil {", "expect": "killed"},
+  {"name": "window-attach-unmarked", "file": "app/Sources/ProsperTerminal/AgentTerminalAttach.swift", "filter": "DchHereTests/testOnlyAJoinIsMarked",
+   "old": "env: DchHere.env(env, dir: key.dir, args: args), cols: cols, rows: rows)   // #3304", "new": "env: env, cols: cols, rows: rows)   // #3304", "expect": "killed"},
+  {"name": "master-move-unmarked", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift", "filter": "AgentIslandControlsTests/testDchFollowKeepsANameWithAColonOnThisMac",
+   "old": "DchHere.env(env(job.dir), dir: job.dir, args: job.args)", "new": "env(job.dir)", "expect": "killed"},
+  {"name": "phone-starts-a-colon-name", "file": "app/Sources/ProsperApp/Server/DchConnection.swift", "filter": "DchCreateNameTests/testANameWithAColonStartsNoSession",
+   "old": "if let why = SessionActions.nameRefusal(name), !listSessions()", "new": "if let why = SessionActions.nameRefusal(name), name.isEmpty, !listSessions()", "expect": "killed"}
+ ]
+}

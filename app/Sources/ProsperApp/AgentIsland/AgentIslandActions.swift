@@ -193,7 +193,7 @@ extension AgentIsland {
     /// #719: 1.28.3's --all also holds the id of a record that ended on purpose.
     static let reviveEndedHoldMinimum = [1, 28, 3]
     /// #1499: `--revive <n> [--env K=V]... [--unset K]...`, applied after dch's login-shell env, dch 1.94.0 (local only).
-    static let reviveEnvMinimum = [1, 94, 0]
+    static let reviveEnvMinimum = DchHere.reviveEnvMinimum
     /// #2031: `--codex-drop-provider` and `--codex-config K=V` on --revive and --restart --include-agents, dch 1.189.0.
     static let codexReviveMinimum = [1, 189, 0]
     /// #2786: `--model M` and `--effort E` on --revive and --restart --include-agents, dch 1.296.0: the control dch alone.
@@ -1896,15 +1896,19 @@ final class DchActionRunner: @unchecked Sendable {
     private let ceiling: TimeInterval
     private let queuedCeiling: TimeInterval
     private let launch: LaunchExit
+    /// #3304: the version of the dch at a path, for a --revive of a name with ":" (DchHere.call).
+    private let version: @Sendable (String) -> [Int]?
     private let signal: @Sendable (pid_t) -> Void
 
     init(bound: TimeInterval = DchActionRunner.bound, ceiling: TimeInterval = DchActionRunner.ceiling,
          queuedCeiling: TimeInterval = DchActionRunner.queuedCeiling,
          launch: Launch? = nil, launchExit: LaunchExit? = nil,
+         version: @escaping @Sendable (String) -> [Int]? = { NSClassFromString("XCTestCase") == nil ? DchCommand.probedVersion($0) : nil },
          signal: @escaping @Sendable (pid_t) -> Void = { _ = Darwin.kill($0, SIGTERM) }) {
         self.bound = bound
         self.ceiling = ceiling
         self.queuedCeiling = queuedCeiling
+        self.version = version
         // A `launch` seam never reports an exit: its job is reaped when it returns, as before #1380.
         if let launchExit {
             self.launch = launchExit
@@ -1968,7 +1972,7 @@ final class DchActionRunner: @unchecked Sendable {
             if kill { kills[key] = job } else { for k in keys { jobs[k] = job } }
             return true
         }) else { return false }
-        let launch = launch, lines = LineSplitter(onLine), limit = bound ?? self.bound
+        let launch = launch, version = version, lines = LineSplitter(onLine), limit = bound ?? self.bound
         let queue = LineSplitter { [weak self] in self?.noteQueue($0, job, bound: limit) }
         DispatchQueue.global(qos: .utility).async { [self] in
             let prepared: (args: [String]?, out: Data) = prepare?() ?? (args, Data())
@@ -1980,7 +1984,9 @@ final class DchActionRunner: @unchecked Sendable {
                 job.lastOutput = .now()
                 return !job.cancelled
             }
-            let r = (go ? prepared.args : nil).map { argv in launch(path, argv, DchHere.env(env(), dir: key.dir, args: argv), cwd, { pid in   // #3298
+            // #3298, #3304: a name with ":" stays on this Mac
+            let call = (go ? prepared.args : nil).map { DchHere.call($0, env(), dir: key.dir, version: { version(path) }) }
+            let r = call.map { call in launch(path, call.args, call.env, cwd, { pid in
                 // Cancelled before the pid was known: its one SIGTERM goes now.
                 let late = self.lock.withLock { () -> pid_t? in
                     job.pid = pid

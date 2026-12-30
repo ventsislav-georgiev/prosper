@@ -984,6 +984,10 @@ final class DchConnection: @unchecked Sendable {
             if DchControlOps.idShaped(name), !listSessions().contains(where: { $0.name == name }) {
                 return send(DchControlOps.error(DchControlOps.idShapedRefusal))
             }
+            // #3304: nor a ":" (create and attach may both start a session); a listed one still attaches.
+            if let why = SessionActions.nameRefusal(name), !listSessions().contains(where: { $0.name == name }) {
+                return send(DchControlOps.error(why))
+            }
         }
         // #885 (QA #748 INFO-3): a create's command serve cannot read (not an array of strings, a word holding a NUL,
         // given twice, more than MAX_CMD 256 words) starts nothing (v1.58.0 serve.c:1043-1056; MAX_CMD :101). Before,

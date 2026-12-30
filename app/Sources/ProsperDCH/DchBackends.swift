@@ -93,7 +93,7 @@ package struct DchBackend: SessionBackend {
         env["DCH_SOCKET_DIR"] = key.dir
         var args = create.map { DchCommand.spawnArgs(name: key.name, command: $0, attach: force) } ?? ["-E", "-a", key.name]
         if let scrollback { args += ["--scrollback", String(scrollback)] }
-        return BackendSpawn(path: path, args: args, env: env)
+        return BackendSpawn(path: path, args: args, env: DchHere.env(env, dir: key.dir, args: args))   // #3304: only for -a
     }
 
     /// AgentIsland.newSessionArgs with the name given: `--spawn NAME [--group G] -- ARGV` (ARGV named by `naming`).

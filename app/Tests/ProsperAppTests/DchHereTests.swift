@@ -8,7 +8,8 @@ import XCTest
 @testable import ProsperEngine
 
 /// #3298: a dch call about a session or record of this Mac whose name has ":" carries DCH_NO_REMOTE=1, so dch never takes
-/// "mini:api" for session api on the Mac mini; no other call does, and none whose env a new session may inherit.
+/// "mini:api" for session api on the Mac mini; no other call does. #3304: also a restart, a join and a revive (which takes
+/// the variable out again), and never a call whose env a session would keep.
 /// Fakes at the runner seams only: no dch, no process, no network.
 @MainActor
 final class DchHereTests: XCTestCase {
@@ -51,12 +52,14 @@ final class DchHereTests: XCTestCase {
     }
 
     /// The runner's launches for `jobs`, in order.
-    private func launched(_ jobs: [(key: AgentSessionKey, args: [String])]) -> [Call] {
+    private func launched(_ jobs: [(key: AgentSessionKey, args: [String])], dch version: [Int]? = nil, env: [String: String] = ["A": "b"],
+                          asked: Log = Log(), prepare: (@Sendable () -> (args: [String]?, out: Data))? = nil) -> [Call] {
         let log = Log()
-        let runner = DchActionRunner(launch: { _, args, env, _, _, _ in log.add(args, env); return (0, Data()) }, signal: { _ in })
+        let runner = DchActionRunner(launch: { _, args, env, _, _, _ in log.add(args, env); return (0, Data()) },
+                                     version: { asked.add([$0], [:]); return version }, signal: { _ in })
         for j in jobs {
             let done = DispatchSemaphore(value: 0)
-            XCTAssertTrue(runner.start(j.key, path: "/fake/dch", args: j.args, env: { ["A": "b"] }, done: { _ in done.signal() }))
+            XCTAssertTrue(runner.start(j.key, path: "/fake/dch", args: j.args, env: { env }, prepare: prepare, done: { _ in done.signal() }))
             XCTAssertEqual(done.wait(timeout: .now() + 10), .success)
         }
         return log.calls
@@ -126,7 +129,7 @@ final class DchHereTests: XCTestCase {
             let read = ControlSessionsRead.readCall(k, extra: ["--recent", "5"], shimmed: false)
             log.add(read.args, read.env)
             // the extensions' stream
-            let attach = AgentTerminalSpawn.local(k, cols: 80, rows: 24, dch: "/fake/dch", env: [:])
+            let attach = AgentTerminalSpawn(exe: "/fake/dch", args: ["-E", "-a", n], env: [:], cols: 80, rows: 24)   // unmarked: the toggle says it itself
             let flip = try XCTUnwrap(ExtensionTerminalStreams.passiveToggle(k, pid: 4242, attach: attach, shim: nil, dchVersion: { _ in [1, 306, 0] }))
             log.add(flip.args, flip.env)
             // the runner's verbs: the island, the runner's panel (SessionTalkRunner) and the phone (DchControlOps)
@@ -148,8 +151,8 @@ final class DchHereTests: XCTestCase {
         }
     }
 
-    /// The Agents window's kept client: `--passive` and `--active` are marked, its attach is not.
-    func testAKeptClientsToggleIsMarkedAndItsAttachIsNot() {
+    /// The Agents window's kept client: its attach (#3304), `--passive` and `--active` are marked.
+    func testAKeptClientsAttachAndToggleAreMarked() {
         let rig = AgentTerminalTests.Rig(version: [1, 306, 0], keep: AgentTerminalController.keptSessions)
         var runs: [AgentTerminalSpawn] = []
         rig.c.passiveToggle = { r, _ in runs.append(r) }
@@ -159,7 +162,7 @@ final class DchHereTests: XCTestCase {
         rig.c.attach(key(Self.name))
         XCTAssertEqual(runs.map { $0.args.prefix(2) }, [["--passive", Self.name], ["--passive", "api"], ["--active", Self.name]])
         XCTAssertEqual(runs.map { Self.marked($0.env) }, [true, false, true])
-        XCTAssertEqual(rig.requests.map { Self.marked($0.env) }, [false, false])
+        XCTAssertEqual(rig.requests.map { Self.marked($0.env) }, [true, false])
         rig.c.attach(nil)
     }
 
@@ -216,24 +219,153 @@ final class DchHereTests: XCTestCase {
         for l in r.locals.values { await l.close() }
     }
 
+    // MARK: a start or a join (#3304)
+
+    /// A session or record name, and whether its calls stay on this Mac: the byte ":" counts, also before a combining mark.
+    private static let names: [(name: String, here: Bool)] = [(name, true), ("a:\u{301}b", true), ("api", false)]
+    private static let plain = ["A": "b"], here = ["A": "b", "DCH_NO_REMOTE": "1"], unset = ["--unset", "DCH_NO_REMOTE"]
+
+    /// A master restarts with its own env, so nothing keeps the caller's: marked, the argv as it was.
+    func testARestartIsMarked() throws {
+        for (n, here) in Self.names {
+            let jobs = [try XCTUnwrap(AgentIsland.restartArgs(n)), try XCTUnwrap(AgentIsland.restartArgs(n, force: false)),
+                        try XCTUnwrap(AgentIsland.followArgs(n)), ["--restart", "api", "web", n, "--include-agents", "--json"]]
+            let asked = Log(), ran = launched(jobs.map { (key(""), $0) }, dch: [1, 309, 0], asked: asked)
+            XCTAssertEqual(ran.map(\.args), jobs)
+            for c in ran { XCTAssertEqual(c.env, here ? Self.here : Self.plain, "\(c.args)") }
+            XCTAssertEqual(asked.calls.count, 0, "a restart asks no version")
+        }
+        let words = launched([(key("api"), ["--restart", "api", "--json", "--codex-config", "a:b"])])
+        XCTAssertEqual(words.map(\.env), [Self.plain], "a word after the names is no name")
+    }
+
+    /// Only an attach that joins and never creates: `-E -a NAME`, by every builder of one.
+    func testOnlyAJoinIsMarked() {
+        let backend = DchBackend(path: "/fake/dch"), actions = SessionActions(backend: backend, dir: Self.dir, version: { nil })
+        for (n, here) in Self.names {
+            let k = key(n)
+            let local = AgentTerminalSpawn.attach(k, cols: 80, rows: 24, dch: "/fake/dch", env: Self.plain)
+            XCTAssertEqual(local.args, ["-E", "-a", n])
+            XCTAssertEqual(local.env, (here ? Self.here : Self.plain).merging(["DCH_SOCKET_DIR": Self.dir]) { $1 }, n)
+            XCTAssertEqual(local.scrollback(50).env, local.env)
+            XCTAssertEqual(Self.marked(AgentTerminalSpawn.backendAttach(k, cols: 80, rows: 24, shim: nil).env), here, n)
+            let joins = [backend.attach(k, create: nil, force: false, scrollback: nil), actions.attach(session: row(n)),
+                         actions.attach(session: row(n), mode: .scrollback(lines: 50))]
+            XCTAssertEqual(joins.map(\.args), [["-E", "-a", n], ["-E", "-a", n], ["-E", "-a", n, "--scrollback", "50"]])
+            XCTAssertEqual(joins.map { Self.marked($0.env) }, [here, here, here], n)
+
+            // may create, or offers a picker: never
+            let creates = [backend.attach(k, create: ["claude"], force: false, scrollback: nil), backend.attach(k, create: ["-a", n], force: true, scrollback: nil),
+                           backend.attach(k, create: [], force: true, scrollback: nil)]
+            XCTAssertEqual(creates.map(\.args), [["-E", "-n", n, "--", "claude"], ["-E", "-f", "-n", n, "--", "-a", n], ["-E", "-f", "-n", n]])
+            for c in creates { XCTAssertTrue(c.env["DCH_NO_REMOTE"] == nil, "\(c.args)") }
+            for args in [["-a", n], ["-A", n], ["-n", n], ["-c", n], ["-E", n], ["-E"], ["-E", "-a"], ["-E", "-A", n]] {
+                XCTAssertEqual(DchHere.env(Self.plain, dir: Self.dir, args: args), Self.plain, "\(args)")
+            }
+            // another Mac's: `--host` says whose it is
+            let far = AgentTerminalSpawn.attach(key(n, dir: "@mini"), cols: 80, rows: 24, dch: "/fake/dch", env: Self.plain)
+            XCTAssertEqual(far.args, ["-E", "--host", "mini", "-a", n])
+            XCTAssertEqual(far.env, Self.plain)
+        }
+    }
+
+    /// The revived session keeps the call's env: marked only with `--unset DCH_NO_REMOTE`, from the dch that has it.
+    func testAReviveIsMarkedAndTakesTheVariableOutAgain() {
+        for (n, here) in Self.names {
+            let jobs = [["--revive", n, "--json"], ["--revive", n + ".json", "--as", "web", "--no-message", "--json"]]
+            for (version, knows) in [([1, 94, 0], true), ([1, 309, 0], true), ([1, 93, 9], false), (nil, false)] as [([Int]?, Bool)] {
+                let asked = Log(), ran = launched(jobs.map { (key(n), $0) }, dch: version, asked: asked), on = here && knows
+                XCTAssertEqual(ran.map(\.args), jobs.map { on ? $0 + Self.unset : $0 }, "\(n) \(version ?? [])")
+                for c in ran { XCTAssertEqual(c.env, on ? Self.here : Self.plain, "\(c.args)") }
+                XCTAssertEqual(asked.calls.map(\.args), here ? [["/fake/dch"], ["/fake/dch"]] : [], "the dch that runs, for a \":\" only")
+            }
+            // the person's own variable: their sessions keep it
+            for own in ["1", "yes", "0", ""] {
+                let env = ["A": "b", "DCH_NO_REMOTE": own], ran = launched(jobs.map { (key(n), $0) }, dch: [1, 309, 0], env: env)
+                XCTAssertEqual(ran.map(\.args), jobs, own)
+                XCTAssertEqual(ran.map(\.env), [env, env], own)
+            }
+            // another Mac's: dch refuses --unset there
+            let far: [(key: AgentSessionKey, args: [String])] = [(key(n, dir: "@mini"), ["--host", "mini", "--revive", n + ".json", "--json"]), (key(n, dir: "@mini"), ["--revive", n, "--json"])]
+            let ran = launched(far, dch: [1, 309, 0])
+            XCTAssertEqual(ran.map(\.args), far.map(\.args))
+            XCTAssertEqual(ran.map(\.env), [Self.plain, Self.plain])
+        }
+        // the argv `prepare` builds (the pool's and the kits' words) is the one that counts
+        let words = ["--revive", Self.name, "--json", "--unset", "X", "--env", "PATH=/a"]
+        let ran = launched([(key(Self.name), ["--revive", Self.name, "--json"])], dch: [1, 309, 0], prepare: { (words, Data()) })
+        XCTAssertEqual(ran.map(\.args), [words + Self.unset])
+        XCTAssertEqual(ran.map(\.env), [Self.here])
+    }
+
+    /// The env alone never marks a --revive that does not take the variable out.
+    func testAReviveWithoutTheUnsetIsNeverMarked() {
+        for args in [["--revive", Self.name, "--json"], ["--revive", Self.name, "--unset", "X"], ["--revive", Self.name, "DCH_NO_REMOTE", "--unset"]] {
+            XCTAssertEqual(DchHere.env(Self.plain, dir: Self.dir, args: args), Self.plain, "\(args)")
+        }
+        XCTAssertEqual(DchHere.env(Self.plain, dir: Self.dir, args: ["--revive", Self.name] + Self.unset), Self.here)
+    }
+
+    /// A new session's name has no ":", in the form's words.
+    func testANewSessionsNameHasNoColon() {
+        for (n, here) in Self.names {
+            XCTAssertEqual(SessionActions.nameRefusal(n), here ? "Use ASCII letters, digits, . _ and - only" : nil, n)
+            XCTAssertEqual(AgentNewSession.nameError(n, taken: [], dir: Self.dir), SessionActions.nameRefusal(n), n)
+        }
+        XCTAssertFalse(AgentIsland.sessionName(folder: "/Users/example/mini:api").utf8.contains(0x3a), "the folder's automatic name")
+        XCTAssertFalse(TerminalEditor.sessionName(path: "/Users/example/mini:api").utf8.contains(0x3a), "an editor's")
+    }
+
+    /// Every place in the sources that writes a start's or a join's words, or asks for them, by file and lines. A new one
+    /// fails here: run it through DchHere (`call` or `env`), add it to the rows above, then count it.
+    func testEveryStartOrJoinInTheSourcesIsKnown() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources").standardized
+        let words = try NSRegularExpression(pattern: #""--(restart|revive|spawn)"|"-E""#)
+        let asks = try NSRegularExpression(pattern: #"\b(reviveArgs|restartArgs|followJobs|newSessionArgs|spawnArgs|phoneSpawn|remoteArgs|backendAttach|attachArgv|attachCommand)\(|\b(reviveAll|restartAll)\w*Args\b|\b(backend|shim|DchBackend\(.*\))\.(spawn|attach)\("#)
+        var written: [String: Int] = [:], asked: [String: Int] = [:]
+        for case let file as URL in try XCTUnwrap(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)) where file.pathExtension == "swift" {
+            for line in try String(contentsOf: file, encoding: .utf8).split(separator: "\n").map(String.init) {
+                guard !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") else { continue }
+                let all = NSRange(line.startIndex..., in: line)
+                if words.firstMatch(in: line, range: all) != nil { written[file.lastPathComponent, default: 0] += 1 }
+                if asks.firstMatch(in: line, range: all) != nil { asked[file.lastPathComponent, default: 0] += 1 }
+            }
+        }
+        XCTAssertEqual(written, [
+            "DchHere.swift": 4,              // the rule
+            "AgentIslandActions.swift": 9,   // the builders: run by DchActionRunner (`call`) and the master move (`env`)
+            "DchBackends.swift": 3,          // attach (`env`), --spawn (never), the shim's words
+            "AgentTerminalAttach.swift": 2,  // -E -a (`env`), --host (never)
+            "DchCommand.swift": 2,           // -E -n (may create: never), a reader of ps
+            "AgentNewSession.swift": 1,      // --host --spawn (never)
+            "AgentIslandModel.swift": 1,     // a reader of ps
+            "DchCtl.swift": 4,               // the phone's raw verbs: a ":" is refused
+        ])
+        XCTAssertEqual(asked, [
+            "AgentIslandController.swift": 9, "AgentIslandActions.swift": 8, "DchConnection.swift": 5, "DchCommand.swift": 4,
+            "AgentIslandModel.swift": 3, "AgentTerminalAttach.swift": 2, "SessionActions.swift": 2, "AgentWindowModel.swift": 2,
+            "AgentTerminalCore.swift": 1, "DchBackends.swift": 1, "TerminalEditor.swift": 1, "ExtensionTerminalStreams.swift": 1,
+            "AgentNewSession.swift": 1,
+        ])
+    }
+
     // MARK: never
 
-    /// A new session may inherit the env of these: never marked, whatever the name.
-    func testNoCallWhoseEnvASessionInheritsIsMarked() throws {
+    /// A new session keeps the env of these: never marked, whatever the name. A --revive only where dch cannot take the
+    /// variable out again (here: of unknown version); a restart and a join are not here (above).
+    func testNoCallWhoseEnvASessionInheritsIsMarked() {
         let k = key(Self.name)
-        let jobs = [["--spawn", Self.name, "--", "claude"], ["--revive", Self.name, "--json"], try XCTUnwrap(AgentIsland.restartArgs(Self.name)),
-                    try XCTUnwrap(AgentIsland.followArgs(Self.name)), AgentIsland.reviveAllArgs, AgentIsland.restartAllArgs]
+        let jobs = [["--spawn", Self.name, "--", "claude"], ["--revive", Self.name, "--json"], ["--spawn", Self.name, "--", "-E", "-a", Self.name],
+                    AgentIsland.reviveAllArgs, AgentIsland.restartAllArgs]
         let ran = launched(jobs.map { (k, $0) })
         XCTAssertEqual(ran.map(\.args), jobs)
         for c in ran { XCTAssertEqual(c.env, ["A": "b"], "\(c.args)") }
 
-        let backend = DchBackend(path: "/fake/dch"), actions = SessionActions(backend: backend, dir: Self.dir, version: { nil })
-        for s in [backend.spawn(k, argv: ["claude"], group: nil), backend.attach(k, create: nil, force: false, scrollback: nil),
-                  backend.attach(k, create: ["claude"], force: true, scrollback: nil), actions.attach(session: row(Self.name))] {
+        let backend = DchBackend(path: "/fake/dch")
+        for s in [backend.spawn(k, argv: ["claude"], group: nil), backend.attach(k, create: ["claude"], force: true, scrollback: nil)] {
             XCTAssertTrue(s.args.contains(Self.name))
             XCTAssertFalse(Self.marked(s.env), "\(s.args)")
         }
-        XCTAssertFalse(Self.marked(AgentTerminalSpawn.attach(k, cols: 80, rows: 24, dch: "/fake/dch", env: [:]).env))
     }
 
     func testAListIsMarkedForAnyOfItsNamesAndNoOtherWord() throws {
@@ -266,5 +398,11 @@ final class DchHereTests: XCTestCase {
         XCTAssertTrue(SessionBackends.shim != nil)
         XCTAssertFalse(Self.marked(XrayTarget(name: Self.name, dir: Self.dir).env))
         XCTAssertFalse(launched([(key(Self.name), ["stop", Self.name])]).contains { Self.marked($0.env) })
+        // #3304: its own words, and dch's: neither the variable nor --unset
+        let k = key(Self.name), jobs = [["restart", Self.name], ["revive", Self.name], ["--restart", Self.name], ["--revive", Self.name]]
+        let ran = launched(jobs.map { (k, $0) }, dch: [1, 309, 0])
+        XCTAssertEqual(ran.map(\.args), jobs)
+        for c in ran { XCTAssertEqual(c.env, Self.plain, "\(c.args)") }
+        XCTAssertFalse(Self.marked(AgentTerminalSpawn.backendAttach(k, cols: 80, rows: 24).env))
     }
 }

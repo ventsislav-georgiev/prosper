@@ -51,6 +51,25 @@ final class DchCreateNameTests: XCTestCase {
     private static let needsName = DchControlOps.error(DchConnection.needsName)
     private static let types = [DchFrame.attach, DchFrame.create]
 
+    /// #3304: create and attach may both start a session: a name with ":" that is not listed starts none, in the New session
+    /// form's words; a listed one attaches as before. The byte counts, also before a combining mark.
+    func testANameWithAColonStartsNoSession() {
+        let refused = DchControlOps.error("Use ASCII letters, digits, . _ and - only")
+        for type in Self.types {
+            for name in ["mini:api", "a:\u{301}b", ":"] {
+                let no = send(type, ["name": name, "command": ["claude"], "cols": 80, "rows": 24], listed: ["api"])
+                XCTAssertEqual(no.frames, [refused], "0x\(String(type, radix: 16)) \(name)")
+                XCTAssertEqual(no.spawned, [], name)
+                let live = send(type, ["name": name, "cols": 80, "rows": 24], listed: ["api", name])
+                XCTAssertEqual(live.spawned.count, 1, "a listed one: \(name)")
+                XCTAssertFalse(live.frames.contains(refused), name)
+            }
+            let plain = send(type, ["name": "api", "cols": 80, "rows": 24])
+            XCTAssertEqual(plain.spawned.count, 1)
+            XCTAssertEqual(plain.listed, 0, "no list read for a plain name")
+        }
+    }
+
     // MARK: - The dash (QA #722 INFO-2, #727 INFO-4)
 
     /// serve.c:999-1003: a first byte "-" gets DASH_MSG, attach and create, before name_ok (a "/" or a control
