@@ -60,6 +60,17 @@ extension AgentRemoteActions {
         return AgentIsland.rowText(r, name: name, .restart)
     }
 
+    nonisolated static let renameUnknownPrefix = "Rename: no answer from "
+
+    /// #3360: nil: renamed; else why not, or that it is not known.
+    nonisolated static func renameFailure(_ r: DchActionResult, name: String, host: String) -> String? {
+        r.status != 0 && unanswered(r) || r.stopped ? renameUnknownPrefix + "\(AgentSidebar.shortHost(host)), it may have been renamed"
+            : AgentIsland.renameFailure(r, name: name)
+    }
+
+    /// A word of `renameFailure`: it goes with the next rename that worked.
+    nonisolated static func isRenameWord(_ t: String) -> Bool { t.hasPrefix("Couldn't rename ") || t.hasPrefix(renameUnknownPrefix) }
+
     nonisolated static let moveUnknownPrefix = "Move to group: no answer from "
 
     /// nil: moved; else why not, or that it is not known.

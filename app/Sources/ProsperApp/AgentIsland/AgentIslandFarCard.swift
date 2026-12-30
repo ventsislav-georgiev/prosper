@@ -12,9 +12,11 @@ struct AgentIslandFarAnswers: Equatable {
         let card: AgentCard
         /// The session and its Mac, "api on mini", as measured rows.
         let named: String, title: [String]
+        /// #3360: `card` says why its question could not be read; its button reads it once more.
+        let failed: Bool
 
-        init(_ card: AgentCard, of r: AgentSidebar.Remote) {
-            self.card = card
+        init(_ card: AgentCard, of r: AgentSidebar.Remote, failed: Bool = false) {
+            (self.card, self.failed) = (card, failed)
             named = Self.name(r)
             title = AgentIslandGeometry.wrap(named, AgentIslandGeometry.questionFont, AgentIslandGeometry.cardInner, words: true)
         }
@@ -164,7 +166,7 @@ extension AgentIslandController {
         shown.cards = shown.cards.filter { keys.contains($0.key) }
         for r in rows {
             let key = AgentSidebar.key(r), at = AgentIslandFarReads.Mark(r)
-            if let c = shown.cards[key], c.named != AgentIslandFarAnswers.Card.name(r) { shown.cards[key] = .init(c.card, of: r) }
+            if let c = shown.cards[key], c.named != AgentIslandFarAnswers.Card.name(r) { shown.cards[key] = .init(c.card, of: r, failed: c.failed) }
             guard !farReads.answering.contains(key), farReads.said[key]?.holds != true, farReads.out[key] == nil,
                   farReads.readAt[key] != at, case .success(let c) = store.farCall(r) else { continue }
             farReads.readAt[key] = at
@@ -188,9 +190,26 @@ extension AgentIslandController {
         farReads.out[key] = nil
         guard let store, store.expanded, !screen.hidden, !farReads.answering.contains(key), let r = farReady(key) else { return }
         if status == 6 { store.farAnswers.old.insert(key) }
+        // #3360: a read that failed says why, with a way to try again; never again by itself. Too old: farRefusal says it.
         store.farAnswers.cards[key] = card.map { .init($0, of: r) }
+            ?? (status == 6 ? nil : .init(.context(["Not read: " + Self.farUnread(status)]), of: r, failed: true))
         layout()
         refreshFarCards()   // it may have moved meanwhile
+    }
+
+    /// Why a call that only reads gave nothing.
+    static func farUnread(_ status: Int32) -> String {
+        status == 6 ? AgentWindowModel.farOld : XrayFarWire.unreached(status) ? "that Mac does not answer" : "that Mac could not read it"
+    }
+
+    /// #3360: a person's click on the card of a read that failed: one more read.
+    func readAgain(far r: AgentSidebar.Remote) {
+        let key = AgentSidebar.key(r)
+        guard let store, store.farAnswers.cards[key]?.failed == true, farReads.out[key] == nil else { return }
+        store.farAnswers.cards[key] = nil
+        farReads.readAt[key] = nil
+        layout()
+        refreshFarCards()
     }
 
     // MARK: The answer
@@ -204,7 +223,8 @@ extension AgentIslandController {
             return farEnded(key, r.host, .notSent(farNotReady(key)))
         }
         farReads.answering.insert(key)
-        farReads.out.removeValue(forKey: key)?.ticket.cancel()
+        let cut = farReads.out.removeValue(forKey: key)
+        cut?.ticket.cancel()
         farReads.readAt[key] = .init(now)
         farReads.said[key] = nil
         store.farAnswers.words[key] = nil
@@ -213,16 +233,14 @@ extension AgentIslandController {
         Task { @MainActor in
             let end = await self.farType(key, call, p, typed)
             self.farReads.answering.remove(key)
-            self.farEnded(key, call.host, end)
+            self.farEnded(key, call.host, end, cut: cut != nil)
         }
     }
 
     /// Status first, the screen last, then one key. Nothing here is tried twice.
     private func farType(_ key: AgentSessionKey, _ c: AgentWindowModel.FarCall, _ p: AgentPrompt, _ typed: String) async -> AgentIslandFarAnswer {
         let macs = farReads.macs, limit = DchCommand.remoteTimeout
-        func failed(_ status: Int32) -> AgentIslandFarAnswer {
-            .notSent(status == 6 ? AgentWindowModel.farOld : XrayFarWire.unreached(status) ? "that Mac does not answer" : "that Mac could not read it")
-        }
+        func failed(_ status: Int32) -> AgentIslandFarAnswer { .notSent(Self.farUnread(status)) }
         let status = await macs.act(dch: c.dch, ["--host", c.host, "--status", c.name], timeout: limit)
         guard status.status == 0 else { return failed(status.status) }
         guard String(decoding: status.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "blocked" else { return .changed }
@@ -240,7 +258,8 @@ extension AgentIslandController {
         }
     }
 
-    private func farEnded(_ key: AgentSessionKey, _ host: String, _ end: AgentIslandFarAnswer) {
+    /// `cut`: the click ended a read that was on its way.
+    private func farEnded(_ key: AgentSessionKey, _ host: String, _ end: AgentIslandFarAnswer, cut: Bool = false) {
         guard let store else { return }
         func say(_ text: String, at: AgentIslandFarReads.Mark?, holds: Bool = false) {
             guard let at else { return }
@@ -253,6 +272,7 @@ extension AgentIslandController {
         case .sent: break   // the next list shows the new state
         case .changed:
             if store.expanded, let r = farReady(key) { store.farAnswers.cards[key] = .init(.changed, of: r) }
+            if cut { farReads.readAt[key] = nil }   // #3360: the new question was being read: once more, else its card never comes
         case .dropped: say(AgentWindowText.notDelivered, at: now.map { .init($0) })
         case .notSent(let why):
             say("Not sent: \(why)", at: now.map { .init($0) })

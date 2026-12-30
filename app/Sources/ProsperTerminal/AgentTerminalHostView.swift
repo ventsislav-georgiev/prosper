@@ -498,14 +498,13 @@ package final class AgentTerminalHostView: AppTerminalView, TerminalSurfaceLifec
 
     /// #1724: the link-shaped token under a top-left point while the program reports the mouse; nil otherwise (no
     /// capture, the unfocused pane, no grid, or no link there), so libghostty's own links stay as they are. By shape only:
-    /// a path is checked on disk only when clicked (open, off main). A remote session's path is never a link here.
+    /// a path is checked on disk only when clicked (open, off main).
     package func capturedLink(at p: CGPoint) -> AgentTerminalLinkToken? {
         guard !unfocused, mouseCaptured(), let c = gridCell(at: p) else { return nil }
         linkReads += 1
         let lines = (viewportText() ?? "").components(separatedBy: "\n")
         guard c.row < lines.count, let t = linkToken(c.col, lines[c.row]) else { return nil }
-        let web = ["http://", "https://", "mailto:"].contains { t.text.lowercased().hasPrefix($0) }
-        return web || hostOwner?.remoteHost == nil ? t : nil
+        return t
     }
 
     /// The grid cell under a top-left point: the rows' seam, else libghostty's surface (#1682), else the config padding.

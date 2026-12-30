@@ -48,7 +48,7 @@ package enum DCHControlSessions {
         // #3341: these two and rename take a host.
         r.register(hosted(awaited(name: "sessions.stop", summary: "Stop a session (its agent is paused, the session ends; no undo). With host, the answer comes when the stop has started: sessions.list with host tells when it is gone.",
                                   args: ["name": name]) { _, a in try await port.stop(a) }) { reg, a in try await port.farChange("sessions.stop", a, reg) })
-        r.register(hosted(.change(name: "sessions.restart", summary: "Restart a session's agent on the same conversation (no undo). \(launchNote)",
+        r.register(hosted(.change(name: "sessions.restart", summary: "Restart a session's agent on the same conversation (no undo). With host, only when it is older than the version installed there. \(launchNote)",
                                   args: ["name": name, "model": launchModel, "effort": launchEffort]) { _, a in try port.restart(a) }) { reg, a in
             try await port.farChange("sessions.restart", a, reg)
         })

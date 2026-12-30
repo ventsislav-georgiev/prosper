@@ -215,7 +215,7 @@ Text is auto-typed into **link / email / color** (with a color swatch preview) f
 
 ## Text Viewer
 
-A built-in extension. Prosper appears in Finder's **Open With** menu for plain text files (Markdown, logs, CSV, scripts, source code), and Files search rows for Markdown and `.txt` have an **Open in Prosper** action. The file opens in a read-only window with selection, Copy, Find (`⌘F`), Open in the default app and Reveal in Finder, and the window reloads when the file changes.
+A built-in extension. Prosper appears in Finder's **Open With** menu for plain text files (Markdown, logs, CSV, scripts, source code), and Files search rows for Markdown and `.txt` have an **Open in Prosper** action; from a terminal, `open -a Prosper <file>` opens any file but HTML there. The file opens in a read-only window with selection, Copy, Find (`⌘F`), Open in the default app and Reveal in Finder, and the window reloads when the file changes.
 
 Markdown is shown formatted: headings, emphasis, code, nested and task lists, quotes, tables. Links show their full target on hover; web and mail links open on a click, links to other text files open in another viewer window, and any other local file is only revealed in Finder, never opened or run. Images inside the file's folder are drawn; images from the web are never downloaded.
 

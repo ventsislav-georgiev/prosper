@@ -119,7 +119,8 @@ final class AgentRemoteMoveTests: XCTestCase {
         m.click(Self.far)
         let layout = m.layout, spawns = r.log.spawns.count
         m.ask(.restart, far: try remote(m))
-        XCTAssertTrue(try XCTUnwrap(m.confirmQuestion).hasPrefix("Restart api on studio? Claude Code is paused"), m.confirmQuestion ?? "")
+        XCTAssertEqual(m.confirmQuestion, "Restart api on studio? Claude Code is paused, then relaunched on the same conversation, "
+                       + "only when it is older than the version installed there. This can take minutes.")   // #3360: it goes without -f
         XCTAssertEqual(r.run.calls.count, 0, "it asks first")
         m.confirm(true)
         XCTAssertEqual(r.run.args, [["--host", "studio.local", "--restart", "api", "--include-agents", "--json"]])

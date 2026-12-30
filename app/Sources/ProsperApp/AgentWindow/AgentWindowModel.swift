@@ -3005,6 +3005,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         refreshes += 1
         farActions.took(remotes.remoteSessions)   // #3283: before anything below reads them
         farGroupEdits.took(remotes.remoteHosts, remotes.remoteSessions)   // #3344
+        dropEndedFarDrafts()
         // #1469: an effort switch's next answer; one that kept another level says so on its row.
         for (key, text) in interaction.effortLanded(sessions, far: remoteSessions) { refusal = AgentWindowRefusal(id: Self.liveRow(key), text: text) }
         // #901 B3 step 5 (section 10): the attention source, on this visible refresh only; gate off: stays nil.
@@ -5307,6 +5308,14 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         if unsentFirst != u { unsentFirst = u }
     }
 
+    /// #3360: the drafts of sessions their Macs no longer list, with their notice. A Mac that does not answer ended nothing, nor
+    /// does a list that nobody keeps up now.
+    func dropEndedFarDrafts() {
+        guard remotes.speaks else { return }
+        let over = farDrafts.took(lists: remotes.listsNow) { remotes.answers(String($0.dir.dropFirst())) == true }
+        if let u = unsentFirst, over.contains(u.key) { unsentFirst = nil }
+    }
+
     /// #3293: a session of this name was started on another Mac: the draft of the one before it goes, and its notice where it is
     /// drawn, also with the form closed or the window gone meanwhile.
     static func dropOldDraft(_ key: AgentSessionKey, _ drafts: AgentRemoteStart.Drafts, _ model: AgentWindowModel?) {
@@ -5396,7 +5405,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
             }
             // #1471 b: the session ended: its unsent-first notice goes with it (the record too: nothing can send it now).
             // An Ended pane holds `.notRunning` content; its session is the kept target's (settle(_:target:)).
-            if let u = unsentFirst, let e = focusedRuntime?.ended, Self.rowID(e.target) == .live(u.key) {
+            if let u = unsentFirst, let e = focusedRuntime?.ended, Self.rowID(e.target) == Self.liveRow(u.key) {
                 dismissUnsentFirst()
             }
             return

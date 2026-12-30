@@ -264,7 +264,7 @@ final class AgentRemoteStartTests: XCTestCase {
 
     private func take(_ r: Rig, _ names: [String]) {
         r.lister.answer(Self.list(names))
-        r.log.clock += AgentWindowModel.remoteEvery
+        r.log.clock += AgentWindowModel.remoteIdleMax   // after a list without news the next one is asked for later
         r.m.refresh()
     }
 
@@ -405,14 +405,13 @@ final class AgentRemoteStartTests: XCTestCase {
 
     // MARK: An old draft and a new session of its name
 
-    /// "site" ran, its prompt did not arrive and that is drawn; then it was killed. The form is open again for the same name.
+    /// "site" ran, its prompt did not arrive and that is drawn; then it went while its Mac does not answer, which drops no draft
+    /// (#3360). The form is open again for the same name.
     private func drawnThenKilled(prompt: String) throws -> Rig {
-        let r = try rig()
-        XCTAssertTrue(r.m.startNewSession())
-        try tell(r, .started)
-        take(r, ["web", "site"])
-        try tell(r, .ended(.failed("why"), text: "old"))
-        take(r, ["web"])
+        let r = try undelivered()
+        r.lister.answer(Self.quiet(["web"]))
+        r.log.clock += AgentWindowModel.remoteEvery
+        r.m.refresh()
         fill(r.m, prompt: prompt)
         XCTAssertTrue(kept(r), "control: drawn until something of its name starts")
         return r
@@ -490,6 +489,67 @@ final class AgentRemoteStartTests: XCTestCase {
         try tell(r, .started)
         XCTAssertEqual(r.m.unsentFirst?.key, web)
         XCTAssertEqual(r.m.farDrafts[web]?.text, "web's")
+    }
+
+    // MARK: The draft of a session that is gone (#3360)
+
+    private static func quiet(_ names: [String]) -> String { list(names).replacingOccurrences(of: #""stale":false"#, with: #""stale":true"#) }
+
+    /// "site" runs, listed; its prompt did not arrive.
+    private func undelivered(shown: Bool = true) throws -> Rig {
+        let r = try rig()
+        XCTAssertTrue(r.m.startNewSession())
+        try tell(r, .started)
+        take(r, ["web", "site"])
+        if !shown { r.m.select(.remote(host: "studio.local", name: "web")) }
+        try tell(r, .ended(.failed("why"), text: "old"))
+        XCTAssertEqual(r.m.unsentFirst?.text, shown ? "old" : nil)
+        XCTAssertEqual(r.m.farDrafts[Self.key]?.text, "old")
+        return r
+    }
+
+    func testADraftGoesWithItsSession() throws {
+        for shown in [true, false] {
+            let r = try undelivered(shown: shown)
+            take(r, ["web", "site"])
+            XCTAssertEqual(r.m.farDrafts[Self.key]?.text, "old", "still there")
+            take(r, ["web"])
+            XCTAssertTrue(gone(r), "shown: \(shown)")
+            take(r, ["web", "site"])
+            r.m.select(Self.row)
+            XCTAssertTrue(gone(r), "nor over a later session of its name")
+        }
+    }
+
+    func testAMacThatDoesNotAnswerEndsNoDraft() throws {
+        let r = try undelivered()
+        r.lister.answer(Self.quiet(["web"]))
+        r.log.clock += AgentWindowModel.remoteEvery
+        r.m.refresh()
+        XCTAssertTrue(kept(r))
+        take(r, ["web"])
+        XCTAssertTrue(gone(r), "it answers, and the session is gone")
+    }
+
+    /// The list that comes first can be from before the start.
+    func testAListFromBeforeTheSessionDropsNoDraft() throws {
+        let r = try rig()
+        XCTAssertTrue(r.m.startNewSession())
+        try tell(r, .started)
+        try tell(r, .ended(.unknown, text: "old"))
+        take(r, ["web"])
+        take(r, ["web"])
+        XCTAssertEqual(r.m.farDrafts[Self.key]?.text, "old")
+        take(r, ["web", "site"])
+        XCTAssertEqual(r.m.unsentFirst?.text, "old")
+    }
+
+    /// Hidden, nobody keeps the list up: it says nothing of now.
+    func testAHiddenWindowsListDropsNoDraft() throws {
+        let r = try undelivered()
+        r.m.setVisible(false)
+        r.m.dropEndedFarDrafts()
+        XCTAssertEqual(r.m.farDrafts[Self.key]?.text, "old")
     }
 
     func testARefusedStartKeepsTheOldDraft() throws {

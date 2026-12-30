@@ -92,7 +92,8 @@ extension ControlFar {
             }
             guard let why = notDone(res, verb, r) else { return }
             failed?()
-            guard !open || !shown else { return }   // its row says it
+            // Its row says it, while the person can see the window: a closed one is kept a while, its row for nobody (#3360).
+            guard !open || !shown || window()?.visible != true else { return }
             let (cmd, what) = switch verb {
             case .stop: ("sessions.stop", "Stop")
             case .restart: ("sessions.restart", "Restart")
@@ -105,7 +106,7 @@ extension ControlFar {
 
     /// Why `verb` did not do it, or that nobody said; nil: it did. dch's words, else those of the row or of a spoken Stop.
     static func notDone(_ res: DchActionResult, _ verb: AgentWindowVerb, _ r: Remote) -> String? {
-        guard verb != .rename else { return AgentIsland.renameFailure(res, name: shown(r.name)) }
+        guard verb != .rename else { return AgentRemoteActions.renameFailure(res, name: shown(r.name), host: r.host) }
         guard !AgentIsland.killedHere(res, r.name) else { return nil }
         let local: AgentIsland.Verb = verb == .restart ? .restart : .stop, last = AgentIsland.lastResult(res, r.name, local)
         if last?.result == "ok" { return nil }

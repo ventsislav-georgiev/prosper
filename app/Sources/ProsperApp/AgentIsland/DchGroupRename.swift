@@ -43,11 +43,11 @@ enum DchGroupRename {
     }
 
     /// The renames that take the config's names `had` (id to name) to `groups`, in an order where no step meets a name still
-    /// in use: a chain (A to B, B to C) from its free end; a swap by `spare()`, a name no group has. A name a deleted group
+    /// in use: a chain (A to B, B to C) from its free end; a swap by `spare`, a name no group has. A name a deleted group
     /// still holds in the config is freed the same way: its by-hand sessions stay in no group, never in the one that takes
     /// the name. A group not in `had` (new, adopted, the tabs were off) is no rename.
     static func plan(_ had: [String: String], _ groups: [SessionGroup],
-                     spare: () -> String = { "prosper-" + UUID().uuidString.prefix(8).lowercased() }) -> [Step] {
+                     spare: (String, Int) -> String = spareName) -> [Step] {
         let now = SessionGroup.normalized(groups)
         var left: [(id: String, old: String, new: String)] = now.compactMap { g in
             had[g.id].flatMap { same($0, g.name) ? nil : (g.id, $0, g.name) }
@@ -55,9 +55,12 @@ enum DchGroupRename {
         guard !left.isEmpty else { return [] }
         var holder = Dictionary(had.map { (SessionGroup.nameKey($1), (id: $0, name: $1)) }, uniquingKeysWith: { a, b in a.id < b.id ? a : b })
         let taken = Set(now.map { SessionGroup.nameKey($0.name) }).union(holder.keys)
-        func free() -> String {
-            var s = spare()
-            while taken.contains(SessionGroup.nameKey(s)) || holder[SessionGroup.nameKey(s)] != nil { s = spare() }
+        func free(_ id: String) -> String {
+            var n = 0, s = spare(id, n)
+            while taken.contains(SessionGroup.nameKey(s)) || holder[SessionGroup.nameKey(s)] != nil {
+                n &+= 1
+                s = spare(id, n)
+            }
             return s
         }
         var steps: [Step] = []
@@ -74,11 +77,11 @@ enum DchGroupRename {
                 let m = left.remove(at: i)
                 move(m.id, m.old, m.new)
             } else if let gone = left.lazy.compactMap(inTheWay).first(where: { h in !left.contains { $0.id == h.id } }) {
-                move(gone.id, gone.name, free())
-            } else {   // only cycles are left: the first one's own name is freed
-                let s = free()
-                move(left[0].id, left[0].old, s)
-                left[0].old = s
+                move(gone.id, gone.name, free("gone " + gone.id))
+            } else {   // only cycles are left: the least id's own name is freed, whatever order the groups have now
+                let i = left.indices.reduce(0) { left[$1].id < left[$0].id ? $1 : $0 }, s = free(left[i].id)
+                move(left[i].id, left[i].old, s)
+                left[i].old = s
             }
         }
         return steps
@@ -91,6 +94,70 @@ enum DchGroupRename {
         var n = 0
         for (s, a) in zip(steps, answers) where same(s.old, at) { (at, n) = (s.new, a.moved) }
         return n
+    }
+
+    // MARK: - A swap that failed half way (#3360)
+
+    /// A group's spare name, the same each time: when the way into it worked in one socket dir only, the next try takes it again
+    /// and finds the sessions that are there already.
+    static func spareName(_ id: String, _ n: Int) -> String {
+        let h = "\(id) \(n)".utf8.reduce(UInt32(2_166_136_261)) { ($0 ^ UInt32($1)) &* 16_777_619 }   // FNV-1a
+        return "prosper-" + String(format: "%08x", h)
+    }
+
+    /// A name `spareName` gives.
+    static func isSpare(_ name: String) -> Bool {
+        let u = Array(name.utf8), head = Array("prosper-".utf8)
+        return u.count == head.count + 8 && u.starts(with: head)
+            && u.dropFirst(head.count).allSatisfy { (0x30...0x39).contains($0) || (0x61...0x66).contains($0) }
+    }
+
+    /// `had`, what the last sync remembered, holds a spare name: that swap goes on now. The config has the wanted names since,
+    /// so no call may read it (`run`'s `own`).
+    static func goesOn(_ had: [String: String]) -> Bool { had.values.contains(where: isSpare) }
+
+    /// A step that was not run: the one that frees its name failed, or `runAll`'s `own`.
+    static let notRun = "not_run"
+
+    /// The steps in their order. A step into a name whose own sessions did not all leave it is not run, or two groups' sessions
+    /// would come under one name: the config alone does not say so (dch renames its line first, and in one socket dir's).
+    /// `own`: the first failure ends them all, so a dch that keeps failing gets one step in each sync.
+    static func runAll(_ steps: [Step], own: Bool, _ one: (Step) -> Answer) -> [Answer] {
+        var over = false, held: Set<String> = []
+        return steps.map { s in
+            let a = over || held.contains(SessionGroup.nameKey(s.new)) ? .failed(notRun) : one(s)
+            if !a.isOK {
+                held.insert(SessionGroup.nameKey(s.old))
+                over = own
+            }
+            return a
+        }
+    }
+
+    /// The names to remember: the groups' own, but for a swap that is not through (its way out of the spare name failed or was
+    /// not run) the name each group's sessions left last, so the next sync's `plan` goes on from there; so too for a rename
+    /// that was not run beside it. Any other failure is not tried again.
+    /// `answers` empty: no step ran, and what was left half way still is.
+    static func remember(_ had: [String: String], _ groups: [SessionGroup], _ steps: [Step], _ answers: [Answer]) -> [String: String] {
+        var out = names(groups)
+        guard !answers.isEmpty else {
+            for (id, name) in had where isSpare(name) && out[id] != nil { out[id] = name }
+            return out
+        }
+        var open: Set<String> = []   // the names of the swaps that are not through: back from each way out
+        var isStuck = false
+        for (s, a) in zip(steps, answers).reversed() where !a.isOK {
+            let key = SessionGroup.nameKey(s.old)
+            isStuck = isStuck || isSpare(s.old)
+            if isSpare(s.old) || open.contains(key) || a.reason == notRun { open.formUnion([key, SessionGroup.nameKey(s.new)]) }
+        }
+        guard isStuck else { return out }
+        for id in out.keys {
+            guard var at = had[id] else { continue }
+            for (s, a) in zip(steps, answers) where a.isOK && same(s.old, at) { at = s.new }
+            if open.contains(SessionGroup.nameKey(at)) { out[id] = at }
+        }
+        return out
     }
 
     // MARK: - One rename
@@ -107,7 +174,9 @@ enum DchGroupRename {
     /// One rename in every socket dir of `dirs`, bounded per call by `call`; `config` is the file Prosper writes, named to dch
     /// outright. The first dir's call renames the group in it; a second call would find only the new name there (no_group,
     /// and that dir's files untouched), so each further dir gets a config of its own with that one group under its old name.
-    static func run(_ step: Step, dch: String, config: String, dirs: [String], call: Call) -> Answer {
+    /// `own` (#3360): `config` no longer has the old name, so the first dir gets one of its own too. A step of a swap is tried
+    /// again at each sync, so there a dch that does not answer is asked in no further dir: one call's limit is the longest wait.
+    static func run(_ step: Step, dch: String, config: String, dirs: [String], own ownFirst: Bool = false, call: Call) -> Answer {
         guard let args = args(step) else { return .failed("bad_name") }
         func one(_ dir: String, _ config: String) -> Answer {
             var env = AgentIsland.listEnv(dir: dir)
@@ -115,17 +184,19 @@ enum DchGroupRename {
             return answer(call(dch, args, env))
         }
         let dirs = dirs.isEmpty ? [DchCommand.defaultSocketDir] : dirs
-        var total = one(dirs[0], config)
-        guard dirs.count > 1, !reasonsOfTheGroup.contains(total.reason) else { return total }
+        var total = ownFirst ? Answer(moved: 0, result: "ok", reason: "") : one(dirs[0], config)
+        let again = ownFirst || isSpare(step.old) || isSpare(step.new)
+        guard ownFirst || dirs.count > 1, !reasonsOfTheGroup.contains(total.reason), !(again && total.reason == noAnswer) else { return total }
         let fm = FileManager.default, own = fm.temporaryDirectory.appendingPathComponent("prosper-group-rename-\(UUID().uuidString)")
         try? fm.createDirectory(at: own, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { try? fm.removeItem(at: own) }
         let file = own.appendingPathComponent("config")
-        for dir in dirs.dropFirst() {
+        for dir in dirs.dropFirst(ownFirst ? 0 : 1) {
             let wrote = (try? Data("group = \(step.old) = x\n".utf8).write(to: file)) != nil
             let a = wrote ? one(dir, file.path) : .failed("io_error")
             total.moved = min(total.moved + a.moved, maxMoved)   // both are at most maxMoved
             if total.isOK, !a.isOK { (total.result, total.reason) = (a.result, a.reason) }
+            if again, a.reason == noAnswer { break }
         }
         return total
     }
@@ -135,7 +206,7 @@ enum DchGroupRename {
     static func failureLine(_ answers: [Answer]) -> String? {
         let failed = answers.filter { !$0.isOK }
         guard !failed.isEmpty else { return nil }
-        let known = reasonsOfTheGroup.union(["io_error", noAnswer])
+        let known = reasonsOfTheGroup.union(["io_error", noAnswer, notRun])
         return "\(failed.count) of \(answers.count) group rename(s) failed: "
             + Set(failed.map { known.contains($0.reason) ? $0.reason : "other" }).sorted().joined(separator: ", ")
     }

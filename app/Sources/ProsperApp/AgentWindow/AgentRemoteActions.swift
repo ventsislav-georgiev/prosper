@@ -156,10 +156,10 @@ final class AgentRemoteActions {
                 words[key] = held.isEmpty || AgentIsland.runningTexts.contains(held) ? text : "\(held); \(text)"
             }
         case .rename:
-            if let why = AgentIsland.renameFailure(res, name: name) {
+            if let why = Self.renameFailure(res, name: name, host: String(key.dir.dropFirst())) {
                 sent[key] = undo[key]
                 words[key] = OutsideText.shown(why)
-            } else if words[key]?.hasPrefix("Couldn't rename ") == true {
+            } else if words[key].map(Self.isRenameWord) == true {
                 words[key] = nil
             }
         case .pin, .unpin:   // #3289: only a failure has a word, as here
@@ -249,7 +249,7 @@ final class AgentRemoteActions {
 
     /// The local question, the Mac named after the title.
     static func question(_ v: AgentWindowVerb, _ r: Remote, mac: String) -> String {
-        AgentWindowControls.question(v, standIn(r, title: "\(OutsideText.shown(r.title)) on \(mac)"))
+        AgentWindowControls.question(v, standIn(r, title: "\(OutsideText.shown(r.title)) on \(mac)"), ifOlder: true)
     }
 
     /// What its row says while a call runs; nil: its state. Ended words are the notice line's.

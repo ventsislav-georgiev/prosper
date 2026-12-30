@@ -204,6 +204,8 @@ extension AgentIslandView {
         var notice: String? = nil
         var why: [String] = []
         var answer: (AgentPrompt, AgentPromptOption) -> Void = { _, _ in }
+        /// #3360: its failed read once more.
+        var again: () -> Void = {}
     }
 
     enum Line: Identifiable {
@@ -226,7 +228,7 @@ extension AgentIslandView {
             return r.remote.map { x in
                 let key = AgentSidebar.key(x)
                 return .far(FarDrawn(row: r, key: key, open: { onFar(x) }, card: store.farCard(for: r), notice: store.farAnswers.words[key],
-                                     why: store.farWhy(r), answer: { onFarAnswer(x, $0, $1) }))
+                                     why: store.farWhy(r), answer: { onFarAnswer(x, $0, $1) }, again: { onFarAgain(x) }))
             }
         }
     }

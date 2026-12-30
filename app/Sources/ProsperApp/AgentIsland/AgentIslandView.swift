@@ -709,6 +709,8 @@ struct AgentIslandView: View {
     var onAnswer: (AgentSession, AgentPrompt, AgentPromptOption) -> Void = { _, _, _ in }
     /// #3285: an answer on the card of a row of another Mac.
     var onFarAnswer: (AgentSidebar.Remote, AgentPrompt, AgentPromptOption) -> Void = { _, _, _ in }
+    /// #3360: Try again on the card of a read that failed.
+    var onFarAgain: (AgentSidebar.Remote) -> Void = { _ in }
     /// #571: a tab click, true = Sidekicks.
     var onTab: (String?) -> Void = { _ in }
     /// #578: the History tab, a history row's Resume, and Resume interrupted.
@@ -834,7 +836,7 @@ struct AgentIslandView: View {
                   case .far(let r):
                     farRow(r, now: ctx.date.timeIntervalSince1970)
                     if let c = r.card {   // #3285
-                        AgentPromptCardView(card: c.card, title: c.title, onOption: r.answer, onJump: r.open)
+                        AgentPromptCardView(card: c.card, title: c.title, onOption: r.answer, onJump: r.open, again: c.failed ? r.again : nil)
                     }
                   case .here(let r):
                     AgentIslandRow(session: r.session, now: ctx.date.timeIntervalSince1970,
@@ -1797,6 +1799,8 @@ struct AgentPromptCardView: View {
     var title: [String] = []
     var onOption: (AgentPrompt, AgentPromptOption) -> Void = { _, _ in }
     var onJump: () -> Void = {}
+    /// #3360: the card says a read failed: its one button tries again (the row itself opens the terminal).
+    var again: (() -> Void)? = nil
 
     private typealias G = AgentIslandGeometry
     @ObservedObject private var theme = ThemeStore.shared   // #1375: a theme switch redraws the card
@@ -1872,6 +1876,7 @@ struct AgentPromptCardView: View {
 
     static let changedText = "Prompt changed, open the terminal"
     static let jumpText = "Open terminal"
+    static let againText = "Try again"
 
     private func rows<V: View>(_ rows: [String], @ViewBuilder _ row: @escaping (String) -> V) -> some View {
         ForEach(Array(rows.enumerated()), id: \.offset) { _, r in row(r) }
@@ -1962,9 +1967,9 @@ struct AgentPromptCardView: View {
     }
 
     private var jump: some View {
-        button(action: onJump, fill: Self.wash) {
-            Image(systemName: "arrow.up.forward.app").font(.system(size: 11))
-            cardText(Self.jumpText, G.labelFont)
+        button(action: again ?? onJump, fill: Self.wash) {
+            Image(systemName: again == nil ? "arrow.up.forward.app" : "arrow.clockwise").font(.system(size: 11))
+            cardText(again == nil ? Self.jumpText : Self.againText, G.labelFont)
             Spacer(minLength: 0)
         }
         .foregroundStyle(Self.jumpInk)

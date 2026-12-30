@@ -431,6 +431,106 @@ final class AgentIslandFarCardTests: XCTestCase {
         XCTAssertEqual(r.macs.verbs.count, 2)
     }
 
+    // MARK: A read that failed, and a click during a read (#3360)
+
+    private static func notRead(_ why: String) -> AgentCard { .context(["Not read: " + why]) }
+
+    func testAFailedReadSaysWhyAndIsTriedAgainOnlyByAClick() throws {
+        let r = try rig()
+        r.macs.says("--read", 1)
+        r.list([Self.api()])
+        r.c.setExpanded(true)
+        until("why") { r.card != nil }
+        XCTAssertEqual(r.card, Self.notRead("that Mac could not read it"))
+        XCTAssertTrue(r.st.farAnswers.cards[Self.key]?.failed == true)
+        r.c.refreshCards()
+        r.list([Self.api(), Far.row("web")])
+        quiet()
+        XCTAssertEqual(r.macs.verbs, ["--read"], "never again by itself")
+        let x = try XCTUnwrap(r.remote)
+        r.macs.says("--read", 4)
+        r.c.readAgain(far: x)
+        XCTAssertTrue(r.card == nil, "its button goes at once")
+        r.c.readAgain(far: x)
+        until("why again") { r.card != nil }
+        XCTAssertEqual(r.card, Self.notRead("that Mac does not answer"))
+        quiet()
+        XCTAssertEqual(r.macs.verbs.count, 2, "two clicks, one read")
+        r.macs.says("--read", 0, Self.screen)
+        r.list([Self.api(activity: 1_767_000_070), Far.row("web")])
+        until("it moved: read as before") { r.card == .prompt(AgentPrompt.parse(Self.screen)!) }
+        XCTAssertTrue(r.st.farAnswers.cards[Self.key]?.failed == false)
+        r.c.readAgain(far: x)
+        quiet()
+        XCTAssertEqual(r.macs.verbs.count, 3, "a card with a question has no Try again")
+    }
+
+    func testTryAgainIsTheCardsOneButtonAndBringsTheQuestion() throws {
+        let r = try rig()
+        r.macs.says("--read", 7)
+        r.list([Self.api()])
+        r.c.setExpanded(true)
+        until("why") { r.card != nil }
+        r.macs.says("--read", 0, Self.screen)
+        var view = AgentIslandView(store: r.st)
+        view.onFarAgain = { r.c.readAgain(far: $0) }
+        let line = try XCTUnwrap(view.lines.compactMap { if case .far(let x) = $0 { x } else { nil } }.first), c = try XCTUnwrap(line.card)
+        XCTAssertTrue(c.failed)
+        let drawn = AgentPromptCardView(card: c.card, title: c.title, again: line.again)
+            .frame(width: AgentIslandGeometry.expandedWidth - 2 * AgentIslandGeometry.listInset)
+        XCTAssertEqual(NSHostingView(rootView: drawn).fittingSize.height, c.height, accuracy: 1)
+        line.again()
+        until("the question") { r.st.farAnswers.cards[Self.key]?.failed == false }
+        XCTAssertEqual(r.card, .prompt(try XCTUnwrap(AgentPrompt.parse(Self.screen))))
+        XCTAssertEqual(r.macs.verbs, ["--read", "--read"])
+    }
+
+    /// The read worked and shows no question: the card a session of this Mac gets, no failure. Not waiting any more: no card.
+    func testAReadWithoutAQuestionIsNoFailure() throws {
+        let r = try rig(), text = "$ make\nok\n"
+        r.macs.says("--read", 0, text)
+        r.list([Self.api()])
+        r.c.setExpanded(true)
+        until("its card") { r.card != nil }
+        XCTAssertEqual(r.card, AgentPrompt.card(screen: text))
+        XCTAssertTrue(r.st.farAnswers.cards[Self.key]?.failed == false)
+        for status in [Int32(0), 1] {
+            let r = try rig()
+            r.macs.says("--read", status, text)
+            r.macs.during("--read") { [weak r] in r?.list([Self.api("working")]) }
+            r.list([Self.api()])
+            r.c.setExpanded(true)
+            until("read") { r.macs.verbs == ["--read"] && r.c.farReads.out.isEmpty }
+            quiet()
+            XCTAssertTrue(r.card == nil, "\(status): it moved on")
+        }
+    }
+
+    func testAClickThatCutsAReadBringsTheNewQuestion() throws {
+        let (r, p) = try open()
+        r.macs.says("--read", 0, Self.other)
+        r.list([Self.api(activity: 1_767_000_070)])
+        XCTAssertFalse(r.c.farReads.out.isEmpty, "control: the new question is being read")
+        try press(r, p)
+        settled(r)
+        let new = AgentCard.prompt(try XCTUnwrap(AgentPrompt.parse(Self.other)))
+        until("the new question") { r.card == new }
+        let reads = r.macs.verbs.count
+        quiet()
+        XCTAssertEqual(r.macs.verbs.count, reads, "read once more, not in a loop")
+        XCTAssertEqual(r.macs.sends, [])
+    }
+
+    func testAnOldCardWithNoReadCutIsNotReadAgain() throws {
+        let (r, p) = try open()
+        r.macs.says("--read", 0, Self.other)
+        try press(r, p)
+        settled(r)
+        quiet()
+        XCTAssertEqual(r.card, .changed)
+        XCTAssertEqual(r.macs.verbs, ["--read", "--status", "--read"])
+    }
+
     // MARK: This Mac beside it
 
     final class Here: @unchecked Sendable {

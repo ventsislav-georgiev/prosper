@@ -357,7 +357,7 @@ final class ControlFarChangeTests: XCTestCase {
             ("restart", DchActionResult(status: 6), "Restart not run: studio needs a newer Prosper or dch"),
             ("restart", DchActionResult(status: 7), "Restart: no answer from studio, it may have run"),
             ("restart", DchActionResult(status: 0, text: ["hello"]), "studio did not say how it ended: look at it there"),
-            ("rename", DchActionResult(status: 7), "Couldn't rename api: dch exited 7"),
+            ("rename", DchActionResult(status: 7), "Rename: no answer from studio, it may have been renamed"),
             ("rename", DchActionResult(status: 1, text: ["no\u{202e} such"]), "Couldn't rename api: no such"),
         ]
         for (i, (verb, r, why)) in ends.enumerated() {
@@ -374,6 +374,39 @@ final class ControlFarChangeTests: XCTestCase {
         try await end(ends.count, Self.result("stop", "failed"))
         XCTAssertEqual(notices.last?.text.detail.contains("\u{202e}"), false, "outside text")
         XCTAssertEqual(notices.count, 2)
+    }
+
+    /// #3360: a window the person sees says it once, on its row; a closed one that is kept a while says nothing to anybody.
+    func testAFailureIsANoticeWhileTheWindowIsNotSeen() async throws {
+        let (m, _, _) = window(), key = AgentSessionKey(dir: "@studio.local", name: "api")
+        let words = "Rename: no answer from studio, it may have been renamed"
+        _ = await far("rename")
+        let started = notices.count
+        try await end(0, DchActionResult(status: 7))
+        XCTAssertEqual(m.farActions.words[key], words)
+        XCTAssertEqual(notices.count, started, "the row alone")
+        _ = await far("rename", "api", ["to": "Side"])
+        m.setVisible(false)
+        let two = notices.count
+        try await end(1, DchActionResult(status: 7))
+        XCTAssertEqual(notices.count, two + 1)
+        XCTAssertEqual(notices.last?.text.title, "Rename of api on studio")
+        XCTAssertEqual(notices.last?.text.detail, words)
+    }
+
+    func testAnUnansweredRenameIsNoFailureAndItsWordsGoWithTheNext() async throws {
+        let (m, _, _) = window(), key = AgentSessionKey(dir: "@studio.local", name: "api")
+        let words = "Rename: no answer from studio, it may have been renamed"
+        let ends: [(DchActionResult, String?)] = [
+            (DchActionResult(status: 7), words), (DchActionResult(status: 0), nil), (DchActionResult(status: -1, stopped: true), words),
+            (DchActionResult(status: 143), words), (DchActionResult(status: 1, text: ["no such"]), "Couldn't rename api: no such"),
+            (DchActionResult(status: 0), nil)]
+        for (i, (r, say)) in ends.enumerated() {
+            let started = await far("rename", "api", ["to": "Front \(i)"])
+            XCTAssertEqual(started.ok, true, started.error ?? "")
+            try await end(i, r)
+            XCTAssertEqual(m.farActions.words[key], say, "\(i)")
+        }
     }
 
     // MARK: Undo of a rename

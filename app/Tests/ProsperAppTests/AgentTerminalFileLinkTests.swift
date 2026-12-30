@@ -572,6 +572,25 @@ final class AgentTerminalFileLinkTests: XCTestCase {
         XCTAssertTrue(passed().isEmpty)
     }
 
+    /// #3360: a file in a session of another Mac: the click is taken and asked of that Mac, never looked for here.
+    func testACommandClickOnAFarFileWithMouseReportingAsksThatMac() throws {
+        let f = try fixture(), far = AgentSessionKey(dir: "@studio.local", name: "api")
+        let (v, passed) = try captureView(f, captured: true)
+        var asked: [AgentSessionKey] = []
+        f.rig.c.macName = { _ in "studio" }
+        f.rig.c.farFileCall = { asked.append($0); return .failure(.init(words: "that Mac does not answer")) }
+        f.rig.c.attach(far)
+        XCTAssertEqual(f.rig.c.remoteHost, "studio.local", "control")
+        try click(v, col: 12, row: 0, .command)          // CHANGELOG.md
+        XCTAssertEqual(asked, [far])
+        XCTAssertTrue(passed().isEmpty && shown(f).isEmpty)
+        XCTAssertEqual(f.rig.c.notice, "CHANGELOG.md on studio not opened: that Mac does not answer")
+        try click(v, col: 12, row: 0, [])
+        try click(v, col: 4, row: 1, .command)           // "the"
+        XCTAssertEqual(passed().count, 4, "the program's, as before")
+        XCTAssertEqual(asked.count, 1)
+    }
+
     /// Red if a plain click, a Cmd+Shift click (libghostty's own link path, #1719) or a Cmd click on prose is taken, or
     /// a Cmd click with mouse reporting off is (libghostty links it itself then).
     func testOtherClicksStillReachTheProgram() throws {

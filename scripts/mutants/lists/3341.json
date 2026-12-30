@@ -18,7 +18,7 @@
    "old": "ControlSessions.model().flatMap { $0.closed ? nil : $0 }", "new": "ControlSessions.model()",
    "expect": "killed", "filter": "ControlFarChangeTests/testAWindowClosedDuringTheCallLeavesItsEndToANotice"},
   {"name": "a-failure-nobody-shows-is-silent", "file": "app/Sources/ProsperApp/Control/ControlFarChange.swift",
-   "old": "guard !open || !shown else { return }", "new": "guard !open, !shown else { return }",
+   "old": "guard !open || !shown || window()?.visible != true else { return }", "new": "guard !open, !shown else { return }",
    "expect": "killed", "filter": "ControlFarChangeTests/testAWindowClosedDuringTheCallLeavesItsEndToANotice"},
   {"name": "undo-takes-a-title-for-a-name", "file": "app/Sources/ProsperApp/Control/ControlFarChange.swift",
    "old": "guard !exactly || r.name == name else", "new": "guard !exactly || !r.name.isEmpty else",

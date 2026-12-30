@@ -263,7 +263,25 @@ enum AgentRemoteStart {
         struct Draft: Equatable { let text: String, why: String, unknown: Bool }
         static let shared = Drafts()
         private var kept: [AgentSessionKey: Draft] = [:]
-        subscript(_ key: AgentSessionKey) -> Draft? { get { kept[key] } set { kept[key] = newValue } }
+        /// #3360: those a list had since: only such a one can be gone from a list.
+        private var seen: Set<AgentSessionKey> = []
+        subscript(_ key: AgentSessionKey) -> Draft? {
+            get { kept[key] }
+            set {
+                kept[key] = newValue
+                if newValue == nil { seen.remove(key) }
+            }
+        }
+
+        /// #3360: a list came: the draft of a session that was in one and is gone goes too, or a later session of its name would
+        /// show it. What went.
+        func took(lists: (AgentSessionKey) -> Bool, gone: (AgentSessionKey) -> Bool) -> [AgentSessionKey] {
+            guard !kept.isEmpty else { return [] }
+            seen.formUnion(kept.keys.filter(lists))
+            let over = kept.keys.filter { seen.contains($0) && !lists($0) && gone($0) }
+            for k in over { self[k] = nil }
+            return over
+        }
 
         static func draft(_ end: End, _ text: String, mac: String) -> Draft? {
             switch end {
@@ -340,6 +358,7 @@ extension AgentWindowModel {
             guard end != .delivered else { return }
             // Gone before its answer: no pane has the draft, so the next New session form does.
             if pendingSpawn?.key != key, !remoteLists(Self.liveRow(key)) { keepPrompt(raw, of: key, unknown: end == .unknown) }
+            dropEndedFarDrafts()   // #3360: it is in the list now: the one without it ends the draft
             showFarDraft(key)
             objectWillChange.send()
         }

@@ -1754,6 +1754,7 @@ final class AgentIslandController {
             onFar: { [weak self] in self?.jump(far: $0) },
             onAnswer: { [weak self] in self?.answer($0, $1, $2) },
             onFarAnswer: { [weak self] in self?.answer(far: $0, $1, $2) },
+            onFarAgain: { [weak self] in self?.readAgain(far: $0) },
             onTab: { [weak self] in self?.showGroup($0) },
             onHistory: { [weak self] in self?.showHistory() },
             onResume: { [weak self] in self?.resume($0) },
@@ -2403,6 +2404,7 @@ final class AgentIslandController {
             // #3312: the groups renamed since the config was last written (read here: an earlier sync on this queue has
             // stored its names). An adopting sync has no stored list, so it renames none.
             let renames = adopt ? [] : DchGroupRename.plan(EngineSettings.current.agentIslandDchGroupNames, groups)
+            var answers: [DchGroupRename.Answer] = []   // #3360: read by `wrote`
             // #1766: the lines this dch gets, after one read of the file's own group lines (only for a dch that reads
             // them). While the list is unstored, the file's valid lines are adopted on main and kept here (the next
             // sync writes them from the stored list); none valid: the migrated Sidekicks group as before. A stored
@@ -2415,9 +2417,12 @@ final class AgentIslandController {
                 if !renames.isEmpty, let bin, DchCommand.isAtLeast(bin.version, DchGroupRename.minimum) {
                     guard owner(.dchConfig) else { return nil }
                     let socketDirs = dirs()
-                    let answers = renames.map { DchGroupRename.run($0, dch: bin.path, config: path, dirs: socketDirs, call: run) }
-                    if let line = DchGroupRename.failureLine(answers) { logRenames(line) }
                     let had = EngineSettings.current.agentIslandDchGroupNames   // stored after the write
+                    let own = DchGroupRename.goesOn(had)   // #3360: a swap that failed half way in an earlier sync
+                    answers = DchGroupRename.runAll(renames, own: own) {
+                        DchGroupRename.run($0, dch: bin.path, config: path, dirs: socketDirs, own: own, call: run)
+                    }
+                    if let line = DchGroupRename.failureLine(answers) { logRenames(line) }
                     for a in asked { moved[a.id] = DchGroupRename.moved(renames, answers, of: had[a.id]) }
                 }
                 let had = DchConfigWriter.fileGroupValues(path: path)
@@ -2436,11 +2441,12 @@ final class AgentIslandController {
                 return g
             }
             // #3312: the names the config has now, stored once its group lines are written (whatever the renames came to).
+            // #3360: but for a swap left half way: the names its sessions really have.
             let wrote: ([String]?) -> Void = { g in
                 guard g != nil else { return }
-                let names = DchGroupRename.names(groups)
-                guard !renames.isEmpty || names != EngineSettings.current.agentIslandDchGroupNames else { return }
-                Preferences.agentIslandDchGroupNames = names
+                let names = DchGroupRename.names(groups), had = EngineSettings.current.agentIslandDchGroupNames
+                guard !renames.isEmpty || names != had else { return }
+                Preferences.agentIslandDchGroupNames = DchGroupRename.remember(had, groups, renames, answers)
                 guard !renames.isEmpty else { return }
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.groupsRenamed(names) } }
             }

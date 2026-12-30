@@ -19,6 +19,9 @@ final class DchGroupRenameTests: XCTestCase {
         var placed: [String: [String: String]]
         /// "<old>" -> what that call prints instead of renaming (nil: it timed out).
         var says: [String: String?] = [:]
+        /// #3360: how one call goes wrong: refused; its config rewritten and no session moved; done, or not, with no answer.
+        enum Fault { case refuses, half, lost, silent }
+        var fault: ((_ old: String, _ dir: String) -> Fault?)?
         /// Runs inside every call, before anything is changed.
         var during: (@Sendable () -> Void)?
 
@@ -42,6 +45,9 @@ final class DchGroupRenameTests: XCTestCase {
             func line(_ moved: Int, _ reason: String) -> Data {
                 Data((#"{"old":"\#(old)","new":"\#(new)","moved":\#(moved),"result":"\#(reason.isEmpty ? "ok" : "failed")","reason":"\#(reason)"}"# + "\n").utf8)
             }
+            let fault = lock.withLock { self.fault }?(old, dir)
+            if fault == .refuses { return line(0, "io_error") }
+            if fault == .silent { return nil }
             func name(_ value: String) -> String { String(value.prefix { $0 != "=" }).trimmingCharacters(in: .whitespaces) }
             let names = DchConfigWriter.fileGroupValues(path: path).map(name)
             guard names.contains(where: { key($0) == key(old) }) else { return line(0, "no_group") }
@@ -53,10 +59,11 @@ final class DchGroupRenameTests: XCTestCase {
                 return l
             }.joined(separator: "\n")
             try? rewritten.write(toFile: path, atomically: true, encoding: .utf8)
+            if fault == .half { return line(0, "io_error") }
             return lock.withLock {
                 let hit = (placed[dir] ?? [:]).filter { key($0.value) == key(old) }.keys
                 for s in hit { placed[dir]?[s] = new }
-                return line(hit.count, "")
+                return fault == .lost ? nil : line(hit.count, "")
             }
         }
     }
@@ -230,7 +237,7 @@ final class DchGroupRenameTests: XCTestCase {
     func testThePlansOrder() {
         func plan(_ had: [String: String], _ now: SessionGroup..., spares: [String] = ["s1", "s2"]) -> [String] {
             var left = spares
-            return DchGroupRename.plan(had, now) { left.isEmpty ? UUID().uuidString : left.removeFirst() }.map { "\($0.old)>\($0.new)" }
+            return DchGroupRename.plan(had, now, spare: { _, _ in left.isEmpty ? UUID().uuidString : left.removeFirst() }).map { "\($0.old)>\($0.new)" }
         }
         XCTAssertEqual(plan(["1": "A", "2": "B"], Self.g("1", "B"), Self.g("2", "A"), Self.g("3", "S1")), ["A>s2", "B>A", "s2>B"])
         XCTAssertEqual(plan(["1": "A", "2": "B"], Self.g("1", "b"), Self.g("2", "a")), ["A>s1", "B>a", "s1>b"])
@@ -426,6 +433,123 @@ final class DchGroupRenameTests: XCTestCase {
         XCTAssertEqual(dch.renames, ["A>B", "B>C"])
         XCTAssertEqual(dch.groups(), ["a": "C"])
         XCTAssertEqual(groupLines(dch), ["C ="])
+    }
+
+    // MARK: - A swap that fails half way (#3360)
+
+    /// A and B change names; one step fails in one socket dir, in each way it can, two syncs long. The two groups' sessions are
+    /// never under one name, a sync that tries again makes at most one call for each dir, and the first one whose calls work,
+    /// after a restart, finishes the swap.
+    @MainActor func testASwapThatFailsAtAnyStepIsFinishedLater() {
+        let two = [Self.home, "/tmp/dch-test-two"], placed = ["a": "A", "b": "B"]
+        for dirs in [[Self.home], two] {
+            for step in 0..<3 {
+                for bad in dirs {
+                    for how in [FakeDch.Fault.refuses, .half, .lost, .silent] {
+                        let name = "\(dirs.count) dir(s), step \(step), \(bad == Self.home ? "first" : "second"), \(how)"
+                        Self.keys.forEach(Preferences.defaults.removeObject(forKey:))
+                        Preferences.agentIslandSidekickTabs = true
+                        save(Self.g("1", "A"), Self.g("2", "B"))
+                        let dch = FakeDch(file(), Dictionary(uniqueKeysWithValues: dirs.map { ($0, placed) })), c = controller(dch, dirs: dirs)
+                        sync(c)
+                        dch.lock.withLock {
+                            dch.fault = { old, dir in
+                                dir == bad && (step == 2 ? DchGroupRename.isSpare(old) : old == ["A", "B"][step]) ? how : nil
+                            }
+                        }
+                        save(Self.g("1", "B"), Self.g("2", "A"))
+                        for turn in 0..<3 {
+                            let before = dch.renames.count
+                            if turn == 2 { dch.lock.withLock { dch.fault = nil } }
+                            sync(turn == 0 ? c : controller(dch, dirs: dirs))
+                            for d in dirs {
+                                let g = dch.groups(d)
+                                XCTAssertNotEqual(g["a"], g["b"], "\(name), sync \(turn): \(dch.renames)")
+                            }
+                            XCTAssertEqual(groupLines(dch), ["B =", "A ="], "\(name), sync \(turn)")
+                            if turn == 1 { XCTAssertLessThanOrEqual(dch.renames.count - before, dirs.count, "\(name): \(dch.renames)") }
+                        }
+                        for d in dirs { XCTAssertEqual(dch.groups(d), ["a": "B", "b": "A"], "\(name): \(dch.renames)") }
+                        XCTAssertEqual(names, ["1": "B", "2": "A"], name)
+                        let calls = dch.renames.count
+                        sync(c)
+                        XCTAssertEqual(dch.renames.count, calls, "\(name): over")
+                    }
+                }
+            }
+        }
+    }
+
+    /// A dch that hangs: one call in each sync, two dirs or not; the person sees the wanted names.
+    @MainActor func testAHangingDchIsWaitedForOnceInASync() {
+        let two = [Self.home, "/tmp/dch-test-two"]
+        save(Self.g("1", "A"), Self.g("2", "B"))
+        let dch = FakeDch(file(), [two[0]: ["a": "A"], two[1]: ["b": "B"]]), c = controller(dch, dirs: two)
+        sync(c)
+        save(Self.g("1", "B"), Self.g("2", "A"))
+        c.rowDetailsChanged()
+        dch.lock.withLock { dch.fault = { old, _ in DchGroupRename.isSpare(old) ? .silent : nil } }
+        sync(c)
+        XCTAssertEqual(dch.renames.count, 5, "two steps in both dirs, then the one that hangs")
+        XCTAssertTrue(names["1"].map(DchGroupRename.isSpare) == true && names["2"] == "A", "\(names)")
+        XCTAssertEqual(c.store?.sessionGroups.map(\.name), ["B", "A"])
+        XCTAssertTrue(c.feed.movedGroups.isEmpty)
+        for n in 1...3 {
+            sync(c)
+            XCTAssertEqual(dch.renames.count, 5 + n)
+        }
+        XCTAssertEqual(groupLines(dch), ["B =", "A ="], "never the spare name")
+        dch.lock.withLock { dch.fault = { _, _ in .silent } }
+        save(Self.g("1", "B"), Self.g("2", "A"), Self.g("3", "C"))
+        sync(c)
+        XCTAssertEqual(dch.renames.count, 9, "a new group beside it is no rename")
+    }
+
+    /// Another group renamed while the swap still fails: not run after the failure, and not forgotten.
+    @MainActor func testARenameBesideAFailingSwapWaitsForIt() {
+        let (c, dch) = started(Self.g("1", "A"), Self.g("2", "B"), Self.g("3", "D"), placed: ["a": "A", "b": "B", "d": "D"])
+        dch.lock.withLock { dch.fault = { old, _ in DchGroupRename.isSpare(old) ? .refuses : nil } }
+        save(Self.g("1", "B"), Self.g("2", "A"), Self.g("3", "D"))
+        sync(c)
+        save(Self.g("1", "B"), Self.g("2", "A"), Self.g("3", "E"))
+        sync(c)
+        XCTAssertEqual(dch.groups()["d"], "D")
+        XCTAssertEqual(names["3"], "D")
+        dch.lock.withLock { dch.fault = nil }
+        sync(c)
+        XCTAssertEqual(dch.groups(), ["a": "B", "b": "A", "d": "E"])
+        XCTAssertEqual(names, ["1": "B", "2": "A", "3": "E"])
+    }
+
+    /// Nothing to rename: no call, and what is remembered stays as it is.
+    @MainActor func testASyncWithNothingToRenameAsksNothing() {
+        let (c, dch) = started(Self.g("1", "A"), Self.g("2", "B"), placed: ["a": "A"])
+        final class Writes: NSObject {
+            var n = 0
+            override func observeValue(forKeyPath: String?, of: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) { n += 1 }
+        }
+        let writes = Writes(), before = names
+        Preferences.defaults.addObserver(writes, forKeyPath: "agentIslandDchGroupNames", options: [], context: nil)
+        defer { Preferences.defaults.removeObserver(writes, forKeyPath: "agentIslandDchGroupNames") }
+        sync(c)
+        sync(c)
+        XCTAssertEqual(dch.lock.withLock { dch.calls.count }, 0)
+        XCTAssertEqual(writes.n, 0)
+        XCTAssertEqual(names, before)
+        Preferences.agentIslandDchGroupNames = ["zz": "control"]
+        XCTAssertGreaterThan(writes.n, 0, "control: a write is seen")
+    }
+
+    func testTheSpareNameIsTheGroupsOwn() {
+        XCTAssertEqual(DchGroupRename.spareName("1", 0), DchGroupRename.spareName("1", 0))
+        XCTAssertEqual(Set([("1", 0), ("1", 1), ("2", 0)].map { DchGroupRename.spareName($0.0, $0.1) }).count, 3)
+        for id in ["1", "", "gone x", "\u{e9}"] {
+            let s = DchGroupRename.spareName(id, 0)
+            XCTAssertTrue(DchGroupRename.isSpare(s) && SessionGroup.validName(s) && AgentIsland.passable(s), s)
+        }
+        for name in ["prosper-notes", "prosper-0123456G", "prosper-0123456", "prosper-012345678", "Prosper-01234567", ""] {
+            XCTAssertFalse(DchGroupRename.isSpare(name), name)
+        }
     }
 
     // MARK: - One rename

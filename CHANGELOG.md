@@ -120,6 +120,13 @@ tag from the now-released section and put it on the new top draft.
   fast cores. (#3240)
 - Stats: point at a peak in the CPU, GPU, memory, disk or power chart to see which program caused it and when.
   Programs are noted only while a popup is open. (#3240)
+- Sessions of another Mac: Restart now says that it starts an agent again only when it is older than the version
+  installed there, the island says when a question could not be read and offers Try again, a rename without an answer
+  says that it may have worked, and a Command-click opens a file while the program there takes the mouse. (#3360)
+- When swapping the names of two session groups fails half way, Prosper finishes the swap the next time it writes the
+  groups, and the sessions of the two groups are never mixed. (#3360)
+- A first message that did not reach a session on another Mac is no longer shown again over a later session of the
+  same name. (#3360)
 
 ## v2.215.0
 
