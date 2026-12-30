@@ -39,11 +39,11 @@ final class AgentRemoteListTests: XCTestCase {
         meta: DchSessionMeta(json: ["prs": ["open_total": 1, "merged": 3, "open": [["url": "https://github.com/example/api/pull/7",
                                                                                      "title": "Add rate limits"]]] as [String: Any]]),
         model: "Opus 5.6", effort: "high", block: DchListRow.Block(type: "review", title: "Review of 7", beside: "docs-site"),
-        group: .named("Backend"))
+        group: .named("Backend"), manual: .named("Backend"))
     static let docs = Remote(
         host: "studio", name: "docs-site", alias: "", stale: false, cwd: "/Users/sam/code/docs", state: .idle, agent: .claude,
         harness: "Docs site", activity: 1_767_000_060, agents: 0, shells: 0, questions: 0, meta: DchSessionMeta(json: [String: Any]()),
-        model: "Opus 5.6", effort: "high", group: .ungrouped)
+        model: "Opus 5.6", effort: "high", group: .ungrouped, manual: .ungrouped)
     static let oldBox = Remote(host: "laptop", name: "old-box", alias: "", stale: false, cwd: "/Users/sam", state: .idle)
 
     func testTheSamplesOfDchAreReadWholeEachLine() throws {

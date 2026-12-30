@@ -8,7 +8,11 @@ import ProsperEngineKernel
 @MainActor
 final class AgentRemoteActions {
     typealias Remote = AgentSidebar.Remote
-    enum Verb: Hashable, Sendable { case stop, end, rename, pin, unpin }
+    enum Verb: Hashable, Sendable {
+        case stop, end, rename, pin, unpin, restart, move
+        /// It waits for the agent to pause: the long limit, and an End cuts through it.
+        var pauses: Bool { self == .stop || self == .restart }
+    }
 
     /// The first dch that takes these verbs with --host (README "Control verbs"; the other Mac's dch says no itself).
     nonisolated static let minimum = [1, 41, 0]
@@ -18,7 +22,7 @@ final class AgentRemoteActions {
     nonisolated static let colonReason = "its name has \":\""
 
     nonisolated static func bound(_ v: Verb) -> TimeInterval {
-        (v == .stop ? DchActionRunner.restartBound : DchActionRunner.bound) + linkSlack
+        (v.pauses ? DchActionRunner.restartBound : DchActionRunner.bound) + linkSlack
     }
 
     /// false: busy, nothing ran. None under XCTest. `line` and `done` run on the runner's thread.
@@ -26,7 +30,7 @@ final class AgentRemoteActions {
                 _ done: @escaping @Sendable (DchActionResult) -> Void) -> Bool = { key, dch, args, verb, line, done in
         NSClassFromString("XCTestCase") == nil
             && DchActionRunner.shared.start(key, path: dch, args: args, bound: AgentRemoteActions.bound(verb),
-                                            yields: verb == .stop, kill: verb == .end,
+                                            yields: verb.pauses, kill: verb == .end,
                                             env: { AgentIsland.listEnv(dir: DchCommand.defaultSocketDir) }, onLine: line, done: done)
     }
     /// A word changed; `ended`: with it a call of `key` ended.
@@ -41,7 +45,12 @@ final class AgentRemoteActions {
     private(set) var words: [AgentSessionKey: String] = [:] { didSet { if words != oldValue { version += 1 } } }
     /// The aliases sent and not yet in the list, over the one it still has.
     private var sent: [AgentSessionKey: AgentIsland.SentAlias] = [:] { didSet { version += 1 } }
-    /// The Stop's own words while an End is over it (the island's killedRows).
+    /// #3290: the moves sent and not yet in the list, and what `moved` held before the running one.
+    private var moved: [AgentSessionKey: Moved] = [:] { didSet { version += 1 } }
+    private var undoMove: [AgentSessionKey: Moved] = [:]
+    /// Seconds that only grow (tests set it).
+    var clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    /// The Stop's or Restart's own words while an End is over it (the island's killedRows).
     private var under: [AgentSessionKey: String] = [:]
     /// The call that runs, by a number of its own: an answer with another one changes nothing.
     private var running: [AgentSessionKey: [Verb: Int]] = [:]
@@ -51,10 +60,11 @@ final class AgentRemoteActions {
 
     // MARK: The calls
 
-    /// False: another action runs there and nothing ran. An End cuts through a Stop, as locally.
-    func run(_ verb: Verb, _ r: Remote, dch: String, args: [String], says: String?, alias: String? = nil) -> Bool {
+    /// False: another action runs there and nothing ran. An End cuts through a Stop or a Restart, as locally.
+    /// `to`: where a move puts it, shown at once.
+    func run(_ verb: Verb, _ r: Remote, dch: String, args: [String], says: String?, alias: String? = nil, to: Place? = nil) -> Bool {
         let key = AgentSidebar.key(r), now = running[key] ?? [:]
-        guard verb == .end ? now.keys.allSatisfy({ $0 == .stop }) : now.isEmpty else { return false }
+        guard verb == .end ? now.keys.allSatisfy(\.pauses) : now.isEmpty else { return false }
         turn += 1
         let mine = turn, name = r.name
         let started = start(key, dch, ["--host", r.host] + args, verb, { [weak self] line in
@@ -64,11 +74,15 @@ final class AgentRemoteActions {
         })
         guard started else { return false }
         running[key, default: [:]][verb] = mine
-        under[key] = verb == .end && now[.stop] != nil ? words[key] ?? "" : nil
+        under[key] = verb == .end && !now.isEmpty ? words[key] ?? "" : nil
         if let alias {
             undo[key] = sent[key]
             let was = sent[key]?.was ?? r.alias
             sent[key] = alias == was ? nil : AgentIsland.SentAlias(alias: alias, was: was)
+        }
+        if let to {
+            undoMove[key] = moved[key]
+            moved[key] = Moved(to: to, was: moved[key].map { $0.was + [$0.to] } ?? [Place(r)])
         }
         if let says { words[key] = says }
         changed(key, false)
@@ -89,6 +103,15 @@ final class AgentRemoteActions {
         if running[key]?.isEmpty == true { running[key] = nil }
         switch verb {
         case .stop: say(OutsideText.shown(AgentIsland.rowText(res, name: name, .stop)), key, verb)
+        case .restart: say(OutsideText.shown(Self.restartText(res, name: name, host: String(key.dir.dropFirst()))), key, verb)
+        case .move:
+            if let why = Self.moveFailure(res, host: String(key.dir.dropFirst())) {
+                moved[key] = undoMove[key]
+                words[key] = OutsideText.shown(why)
+            } else {
+                moved[key]?.until = clock() + Self.moveSettle
+                if words[key].map(Self.isMoveWord) == true { words[key] = nil }
+            }
         case .end:
             let text = OutsideText.shown(AgentIsland.killText(res)), held = under.removeValue(forKey: key) ?? ""
             if AgentIsland.killed(res) || AgentIsland.killGone(res) {
@@ -116,31 +139,38 @@ final class AgentRemoteActions {
     }
 
     private func say(_ text: String, _ key: AgentSessionKey, _ verb: Verb) {
-        if verb == .stop, under[key] != nil { under[key] = text } else { words[key] = text }
+        if verb.pauses, under[key] != nil { under[key] = text } else { words[key] = text }
     }
 
     // MARK: The list
 
-    /// `list` with the aliases sent and not yet in it.
+    /// `list` with the aliases and moves sent and not yet in it.
     func shown(_ list: [Remote]) -> [Remote] {
-        sent.isEmpty ? list : list.map { r in
-            guard let a = sent[AgentSidebar.key(r)], r.alias == a.was else { return r }
+        sent.isEmpty && moved.isEmpty ? list : list.map { r in
+            let key = AgentSidebar.key(r)
             var r = r
-            r.alias = a.alias
+            if let a = sent[key], r.alias == a.was { r.alias = a.alias }
+            if let m = moved[key], m.was.contains(Place(r)) { (r.group, r.manual) = (m.to.group, m.to.manual) }
             return r
         }
     }
 
-    /// A list came: an alias it says anew wins; a session it leaves out takes its words along, so a later one of that name
+    /// A list came: an alias or a place it says anew wins; a session it leaves out takes its words along, so a later one of that name
     /// starts clean. What still runs keeps them.
     func took(_ list: [Remote]) {
-        guard !(words.isEmpty && sent.isEmpty && under.isEmpty) else { return }
+        guard !(words.isEmpty && sent.isEmpty && under.isEmpty && moved.isEmpty) else { return }
         let aliases = Dictionary(list.map { (AgentSidebar.key($0), $0.alias) }, uniquingKeysWith: { a, _ in a })
         func keeps(_ k: AgentSessionKey) -> Bool { aliases[k] != nil || running[k] != nil }
         if !words.keys.allSatisfy(keeps) { words = words.filter { keeps($0.key) } }
         under = under.filter { keeps($0.key) }
         let left = sent.filter { k, a in aliases[k].map { $0 == a.was } ?? (running[k] != nil) }
         if left.count != sent.count { sent = left }
+        guard !moved.isEmpty else { return }
+        let places = Dictionary(list.map { (AgentSidebar.key($0), Place($0)) }, uniquingKeysWith: { a, _ in a }), t = clock()
+        let still = moved.filter { k, m in
+            places[k].map { m.was.contains($0) && (m.until.map { t < $0 } ?? true) } ?? (running[k] != nil)
+        }
+        if still.count != moved.count { moved = still }
     }
 
     /// The window closed: every answer still to come changes nothing.
@@ -156,17 +186,20 @@ final class AgentRemoteActions {
                      agent: r.agent == .codex ? "codex" : "")
     }
 
-    /// The local header's items that work there: Open in terminal, Rename, Stop, End and Pin in History (#3289). The rest is left out, not shown off.
+    /// The local header's items that work there: Open in terminal, Rename, Restart (#3290), Stop, End and Pin in
+    /// History (#3289). The rest is left out, not shown off.
     static func menu(_ r: Remote, store: AgentIslandStore?) -> [AgentWindowMenuEntry] {
         guard let store else { return [.open(enabled: true)] }
         let why = r.name.contains(":") ? colonReason : store.shim != nil ? AgentIsland.shimRefusal
             : DchCommand.gate(store.controlDch, masters: [], minimum: minimum).refusal
+        let whyRestart = moveOff(r, store: store)   // #3290: the newer of the two limits, the same reasons
         var out: [AgentWindowMenuEntry] = []
         for e in AgentWindowControls.sessionMenu(standIn(r), store: store, ended: false) {
             switch e {
-            case let .item(title, on, verb) where [.rename, .stop, .kill, .pin].contains(verb):
+            case let .item(title, on, verb) where [.rename, .restart, .stop, .kill, .pin].contains(verb):
+                let off = verb == .restart ? whyRestart : why
                 let plain = title.hasSuffix("\u{2026}") ? String(title.dropLast()) : title
-                out.append(on && why != nil ? .item(AgentIsland.label(plain, needs: why), enabled: false, verb: verb) : e)
+                out.append(on && off != nil ? .item(AgentIsland.label(plain, needs: off), enabled: false, verb: verb) : e)
             case .item: break
             case .open: out.append(.open(enabled: store.shim == nil))   // a shim has no --host
             case .divider: if out.last != .divider { out.append(e) }
@@ -228,6 +261,8 @@ extension AgentWindowModel {
               let dch = store.controlDch?.path else { return "Not run: " + AgentWindowControls.unavailable }
         let call: (verb: AgentRemoteActions.Verb, args: [String]?, says: String?, busy: String)
         switch verb {
+        case .restart:   // #3290: without -f, --model or --effort: a dch there takes this form alone
+            call = (.restart, AgentIsland.restartArgs(r.name, force: false), AgentIsland.restartingText, AgentIsland.restartBusyText)
         case .stop: call = (.stop, AgentIsland.stopArgs([r.name]), AgentIsland.stoppingText, AgentIsland.stopBusyText)
         case .kill: call = (.end, AgentIsland.killArgs(r.name), AgentIsland.killingText, AgentIsland.killBusyText)
         case .rename:
@@ -249,7 +284,7 @@ extension AgentWindowModel {
         if ended {
             if let r = refusal, r.id == Self.liveRow(key),
                [AgentIsland.stopBusyText, AgentIsland.killBusyText, AgentIsland.renameBusyText, AgentRemoteActions.busyText(.pin),
-                AgentRemoteActions.busyText(.unpin)].contains(r.text) { refusal = nil }
+                AgentRemoteActions.busyText(.unpin), AgentIsland.restartBusyText, AgentIsland.groupSetBusyText].contains(r.text) { refusal = nil }
             remotes.askAgain(history: true)
         }
         objectWillChange.send()   // the notice line, also when no row changes

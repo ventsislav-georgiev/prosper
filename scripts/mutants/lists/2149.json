@@ -53,7 +53,7 @@
   {
    "name": "2149-drop-clears-selection",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "        groupDropExit(section)\n        guard !closed, let store,",
+   "old": "        groupDropExit(section)\n        if Self.isRemoteToken(token) { return farGroupDrop(token, onto: section) }   // #3290\n        guard !closed, let store,",
    "new": "        groupDropExit(section); select(nil)\n        guard !closed, let store,",
    "expect": "killed",
    "note": "testGroupDropKeepsTheSelectionAndThePane (still selected)"
@@ -149,7 +149,7 @@
   {
    "name": "2149-no-target-wiring",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "let target = mini ? nil : AgentWindowModel.groupDropTarget(section)",
+   "old": "let target = mini ? nil : AgentWindowModel.farDropTarget(section)",
    "new": "let target: String? = nil",
    "expect": "killed",
    "note": "testGroupDropHoverLightsOneTargetWithoutTheListBody (a light on every target)"

@@ -125,7 +125,7 @@ struct AgentRemoteList: Equatable, Sendable {
                       questions: DchListRow.questionsCount(o["questions"]), meta: DchSessionMeta(json: o["meta"], now: now),
                       model: text(o["model"], maxBytes: DchModelLimits.maxModelLength).map(AgentModelEffort.shortName),
                       effort: (o["effort"] as? String).flatMap { AgentModelEffort.levels.contains($0) ? $0 : nil },
-                      block: DchListRow.Block(json: o["block"]), group: group(o["group"], of: name))
+                      block: DchListRow.Block(json: o["block"]), group: group(o["group"], of: name), manual: group(o["group_manual"], of: name))
     }
 
     /// #3295: a host name, an IPv4 or an IPv6 address and nothing else; nil for any other value.

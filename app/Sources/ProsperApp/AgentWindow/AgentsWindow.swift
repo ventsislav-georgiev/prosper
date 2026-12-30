@@ -2059,7 +2059,7 @@ struct AgentSidebarList: View, Equatable {
                     // (remembered per Mac); a folded section keeps its selection.
                     let folded = !mini && model.isCollapsed(section.id)
                     let items = drawn[section.id] ?? []
-                    let target = mini ? nil : AgentWindowModel.groupDropTarget(section)   // #2149
+                    let target = mini ? nil : AgentWindowModel.farDropTarget(section)   // #2149, #3290
                     let header = !mini && AgentSidebar.drawsHeader(section, items: items.count)   // #2106
                     let history = section.id == "History"   // #2422: its filter's magnifier, field and "No match"
                     if header {
@@ -2071,7 +2071,9 @@ struct AgentSidebarList: View, Equatable {
                                                model.store.map { (store: $0, rows: rows) } },
                                            runGroup: { model.runGroup($0, name: section.title, rows: $1) },
                                            color: AgentSidebar.groupColor(section, list.groupColors),
-                                           dropHints: AgentSidebar.groupSessions(section) == nil ? nil : model.dragHints,   // #2148
+                                           dropHints: AgentSidebar.groupSessions(section) == nil && !AgentSidebar.isFarGroup(section.id)
+                                               ? nil : model.dragHints,   // #2148, #3290
+                                           section: section.id,
                                            edit: list.groupEdit.flatMap { AgentSidebar.groupFold($0.id) == section.id ? $0 : nil },
                                            answerEdit: { model.answerGroupEdit($0, $1) },   // #2166
                                            history: Self.historyHeader(section, model: model),   // #2421
@@ -2763,6 +2765,8 @@ struct AgentSectionHeader: View {
     var color: Color? = nil
     /// #2148: a group's header: the window's drag hints, marked as a target while a row is dragged; nil, no mark.
     var dropHints: AgentDragHints? = nil
+    /// #3290: the section's id: whether it takes the drag of another Mac's session.
+    var section = ""
     /// #2166: this group's in-place Rename…, Pattern… or Delete… (the model's groupEdit); nil, the header as before.
     var edit: AgentWindowModel.GroupEdit? = nil
     /// #2166: the edit's answer (AgentWindowModel.answerGroupEdit): the ask, nil to cancel, else the text.
@@ -2885,7 +2889,7 @@ struct AgentSectionHeader: View {
         .stableContextMenu(isHistory ? Self.historyContextMenuID : Self.groupContextMenuID, entries: entries, run: run) { e, r in
             if !e.isEmpty { AgentSidebarMenuEntries(entries: e, run: r) }
         }
-        .overlay { if let dropHints { AgentGroupDropHint(hints: dropHints, title: title) } }   // #2148
+        .overlay { if let dropHints { AgentGroupDropHint(hints: dropHints, title: title, section: section) } }   // #2148
     }
 
     var content: some View {
@@ -4954,9 +4958,16 @@ final class AgentDragHints: ObservableObject {
     var refusesGroups: (String) -> Bool = { _ in false }
     /// #2811: the drag in flight is such a row's: no group header marks, no section lights or unfolds.
     private(set) var groupless = false
+    /// #3290: the token of the drag in flight; the sections that take another Mac's session, asked once per drag (nil: a session
+    /// of this Mac).
+    private(set) var token: String?
+    private(set) var only: Set<String>?
+    var takers: (String) -> Set<String>? = { _ in nil }
 
     func begin(_ token: String) {
-        groupless = refusesGroups(token)
+        self.token = token
+        only = takers(token)
+        groupless = only?.isEmpty == true || refusesGroups(token)
         begin()
     }
     func begin() { if !active { active = true } }
@@ -4967,6 +4978,7 @@ final class AgentDragHints: ObservableObject {
         if hover != nil { hover = nil }
         if group != nil { group = nil }
         groupless = false
+        (token, only) = (nil, nil)
     }
 }
 
@@ -5082,11 +5094,13 @@ struct AgentDropZoneGrid: Shape {
 struct AgentGroupDropHint: View {
     @ObservedObject var hints: AgentDragHints
     let title: String
+    var section = ""   // #3290
     /// Tests: (the header's title, drawn on) on every body evaluation (nil in the product).
     static var probe: ((String, Bool) -> Void)?
 
     var body: some View {
         let on = hints.active && !hints.groupless   // #2811
+            && (hints.only?.contains(section) ?? !AgentSidebar.isFarGroup(section))   // #3290
         let _ = Self.probe?(title, on)
         RoundedRectangle(cornerRadius: sz(5))
             .strokeBorder(Neon.blue.opacity(0.55), style: StrokeStyle(lineWidth: sz(1), dash: [sz(4), sz(3)]))
@@ -5361,7 +5375,7 @@ struct AgentGroupDropDelegate: DropDelegate {
     func dropEntered(info: DropInfo) { model.groupDropOver(section) }
     func dropUpdated(info: DropInfo) -> DropProposal? {
         model.groupDropOver(section)
-        if model.dragHints.groupless { return AgentPaneDropDelegate.refused }   // #2811
+        if model.dragHints.groupless || !model.groupTakes(section) { return AgentPaneDropDelegate.refused }   // #2811, #3290
         return AgentPaneDropDelegate.proposal
     }
     func dropExited(info: DropInfo) { model.groupDropExit(section) }

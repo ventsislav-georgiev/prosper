@@ -71,6 +71,8 @@ enum AgentSidebar {
         var block: DchListRow.Block? = nil
         /// #3191 (P3) places it by this; #3190 (P2) writes a renamed group's new name into it.
         var group: InGroup = .notSaid
+        /// #3290: the group set for it by hand; `ungrouped`: none, its place is by pattern.
+        var manual: InGroup = .notSaid
         /// #3189: its host's word on its group; a host that says nothing is not one that says "none".
         enum InGroup: Equatable, Sendable { case notSaid, ungrouped, named(String) }
         /// #3189: a local row's steps: the alias, else the harness title, else the name.
@@ -3382,10 +3384,10 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// #2811: it asks at a drag's start whether the row is a block under its agent, which no group takes.
     private(set) lazy var dragHints: AgentDragHints = {
         let hints = AgentDragHints()
-        // #3191: nor does one take another Mac's session: by the token's kind, since a pane's header drags one whose row is
-        // not listed (any more).
+        // #3290: another Mac's session goes to the groups of its own Mac alone, a pane's header with no row listed to none.
+        hints.takers = { [weak self] in self?.farTakers($0) }
         hints.refusesGroups = { [weak self] token in
-            Self.isRemoteToken(token) || self?.rows.contains { $0.block != nil && Self.dragToken($0.id) == token } ?? false
+            self?.rows.contains { $0.block != nil && Self.dragToken($0.id) == token } ?? false
         }
         return hints
     }()
@@ -3409,6 +3411,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     func groupDropOver(_ section: String) {
         guard dragHints.group != section else { return }
         guard !dragHints.groupless else { return }   // #2811: no light, no unfold
+        guard groupTakes(section) else { return }   // #3290
         dragHints.group = section
         groupUnfoldTicket &+= 1
         guard isCollapsed(section) else { return }
@@ -3427,11 +3430,13 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// #2149: `token` (a row's, or a session pane header's: the same row token) dropped on sidebar target `section`: the
     /// Move to group menu's move for that session, through the same setGroup (a group: that group; Sessions:
     /// Automatic). Only a row the menu offers Move to group for (a live local row on a dch that sets groups), onto a
-    /// group the menu enables. Its own group, Sessions for a row already Automatic, an empty pane's token, a History or
-    /// remote row or any other text: false, nothing moves. The selection and the panes are left as they are.
+    /// group the menu enables. Its own group, Sessions for a row already Automatic, an empty pane's token, a History
+    /// row or any other text: false, nothing moves. #3290: another Mac's row: farGroupDrop.
+    /// The selection and the panes are left as they are.
     @discardableResult
     func groupDrop(_ token: String, onto section: String) -> Bool {
         groupDropExit(section)
+        if Self.isRemoteToken(token) { return farGroupDrop(token, onto: section) }   // #3290
         guard !closed, let store, let row = rows.first(where: { Self.dragToken($0.id) == token }), row.host == nil,
               row.block == nil,   // #2811: its place comes from its agent
               let s = row.session, !AgentWindowControls.moveToGroupMenu(s, store: store).isEmpty,
@@ -4419,7 +4424,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// #948 F2: the one rule for a line this window wrote there: it goes when its cause is gone (`until`: the gate opens,
     /// a session of that name lists; nil: never by itself) or the form opens, in the same fixed slot. A line the island
     /// or a later action wrote over it is not the window's any more and is left alone.
-    private func sayOnDirLine(_ text: String, until cause: DirLineCause? = nil) {
+    func sayOnDirLine(_ text: String, until cause: DirLineCause? = nil) {
         guard let store else { return }
         let key = AgentSessionKey(dir: island().spawnDir(), name: "")
         dirLine = (key, text, cause)
@@ -4769,7 +4774,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         return true
     }
 
-    /// #3283: `ask` for a session of another Mac: Rename opens the title, Stop and End ask. Its row is selected, never
+    /// #3283: `ask` for a session of another Mac: Rename opens the title; Restart, Stop and End ask. Its row is selected, never
     /// attached (that takes the session from the device that has it).
     func ask(_ verb: AgentWindowVerb, far r: AgentSidebar.Remote) {
         let key = AgentSidebar.key(r), id = Self.liveRow(key)
@@ -4786,9 +4791,9 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         case .rename:
             renameEdit = AgentRenameEdit(key: key, text: OutsideText.shown(now.alias))
             dropPendingFocus()   // the field has the keys
-        case .stop, .kill: confirming = AgentWindowConfirm(verb: verb, key: key)
+        case .restart, .stop, .kill: confirming = AgentWindowConfirm(verb: verb, key: key)
         case .pin: refusal = runFar(.pin, now).map { AgentWindowRefusal(id: id, text: $0) }   // #3289: at once, as here
-        case .restart, .resume, .resumeNoMessage, .remove, .switchTo: break
+        case .resume, .resumeNoMessage, .remove, .switchTo: break
         }
     }
 

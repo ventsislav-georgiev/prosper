@@ -48,7 +48,7 @@ final class AgentRemoteActionsTests: XCTestCase {
         -> (m: AgentWindowModel, run: Runner, lister: Lister, log: AgentWindowRemoteRowsTests.Log) {
         let rig = AgentWindowRemoteRowsTests(), lister = Lister(json), run = Runner()
         let (m, store, log) = rig.model(lister, sessions: [rig.session("api")])
-        store.controlDch = DchCommand.Binary(path: "/opt/example/bin/dch", version: [1, 74, 0])
+        store.controlDch = DchCommand.Binary(path: "/opt/example/bin/dch", version: [1, 307, 0])
         m.paneArea = CGRect(x: 0, y: 0, width: 3000, height: 1000)
         m.farActions.start = { key, dch, args, verb, line, done in
             guard run.free else { return false }
@@ -417,7 +417,7 @@ final class AgentRemoteActionsTests: XCTestCase {
         func verbs(_ e: [AgentWindowMenuEntry]) -> [String] {
             e.compactMap {
                 switch $0 {
-                case let .item(t, on, v): v == .restart ? nil : "\(t) \(on)"
+                case let .item(t, on, _): "\(t) \(on)"
                 case let .open(on): "open \(on)"
                 case let .side(t, on): "\(t) \(on)"
                 case .copyCwd: "cwd"
@@ -427,7 +427,7 @@ final class AgentRemoteActionsTests: XCTestCase {
         }
         XCTAssertEqual(verbs(menu), verbs(local), "the same items in the same order")
         XCTAssertEqual(menu.first, .open(enabled: true))
-        XCTAssertFalse(menu.contains { if case let .item(_, _, v) = $0 { v == .restart } else { false } })
+        XCTAssertTrue(menu.contains { if case let .item(_, on, v) = $0 { on && v == .restart } else { false } }, "#3290")
         XCTAssertFalse(zip(menu, menu.dropFirst()).contains { $0 == .divider && $1 == .divider }, "\(menu)")
         XCTAssertNotEqual(menu.last, .divider)
     }
@@ -438,12 +438,12 @@ final class AgentRemoteActionsTests: XCTestCase {
         let r = try remote(m, .remote(host: "studio.local", name: "a:b")), store = try XCTUnwrap(m.store)
         func off(_ e: [AgentWindowMenuEntry]) -> [String] { e.compactMap { if case let .item(t, false, _) = $0 { t } else { nil } } }
         XCTAssertEqual(off(AgentRemoteActions.menu(r, store: store)),
-                       [#"Rename (its name has ":")"#, #"Stop (its name has ":")"#, #"End (its name has ":")"#, #"Pin in History (its name has ":")"#])
+                       [#"Rename (its name has ":")"#, #"Restart agent (its name has ":")"#, #"Stop (its name has ":")"#, #"End (its name has ":")"#, #"Pin in History (its name has ":")"#])
         XCTAssertEqual(AgentRemoteActions.menu(r, store: store).first, .open(enabled: true), "attach takes such a name")
         XCTAssertTrue(m.runFar(.stop, r) != nil && m.runFar(.kill, r) != nil && m.runFar(.rename, r, alias: "x") != nil)
         store.controlDch = DchCommand.Binary(path: "/opt/example/bin/dch", version: [1, 40, 0])
         let plain = AgentSidebar.Remote(host: r.host, name: "api", alias: "", stale: false, cwd: nil, state: .idle)
-        XCTAssertEqual(off(AgentRemoteActions.menu(plain, store: store)).count, 3, "a dch here from before the verbs; no Pin, as for a local one")
+        XCTAssertEqual(off(AgentRemoteActions.menu(plain, store: store)).count, 4, "a dch here from before the verbs; no Pin, as for a local one")
         XCTAssertEqual(run.calls.count, 0)
     }
 

@@ -319,7 +319,7 @@ enum AgentWindowControls {
     }
 
     /// #3282: the menu of a row of another Mac: a local row's items that work there, in its order. The rest
-    /// (Restart, model, group, Stats) is left out, not shown off (#3283: AgentRemoteActions.menu). `cwd` as its Mac says it.
+    /// (model, effort, Stats) is left out, not shown off (#3283: AgentRemoteActions.menu). `cwd` as its Mac says it.
     @MainActor
     static func remoteRowMenu(_ r: AgentSidebar.Remote, in m: AgentWindowModel) -> [AgentWindowMenuEntry] {
         let menu = AgentRemoteActions.menu(r, store: m.store)
@@ -963,7 +963,9 @@ struct AgentRowMenu: View {
         if let r = row.record {   // #3289: another Mac's too
             return Snapshot(entries: AgentWindowControls.historyMenu(r, store: store))
         }
-        if let r = row.remote { return Snapshot(entries: AgentWindowControls.remoteRowMenu(r, in: model)) }   // #3282
+        if let r = row.remote {   // #3282, #3290
+            return Snapshot(entries: AgentWindowControls.remoteRowMenu(r, in: model), move: model.farMoveMenu(row))
+        }
         return Snapshot()
     }
 
@@ -990,6 +992,10 @@ struct AgentRowMenu: View {
             } else if let r = row.remote {   // #3282
                 AgentMenuEntries(entries: snap.entries, act: { m.ask($0, far: r) }, open: { m.openFar(r) }, side: { m.openToTheSide(row.id) },
                                  copy: { AgentWindowControls.copyCwd(r.cwd ?? "") })
+                if !snap.move.isEmpty {   // #3290
+                    Divider()
+                    AgentSidebarMenuEntries(entries: snap.move) { m.runMove($0, far: r) }
+                }
             }
         }
     }

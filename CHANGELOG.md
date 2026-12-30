@@ -39,6 +39,8 @@ tag from the now-released section and put it on the new top draft.
 - The browser pane tells you when a page showed a message, asked a question or wanted to download a file, and Claude
   can read what it was. The line over the page says what Claude did last ("Claude clicked “Save”"), and a page that
   does not load says why in plain words. (#3224)
+- Sessions of another Mac can be restarted from their row and header menus, and moved to a group of that Mac by the
+  menu or by dragging the row, as local ones can. (#3290)
 
 ## v2.215.0
 

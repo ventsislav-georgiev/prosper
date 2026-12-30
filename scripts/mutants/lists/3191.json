@@ -6,7 +6,7 @@
      "old": "\"farGroup:\" + SessionGroup.nameKey(name)", "new": "\"group:\" + SessionGroup.nameKey(name)",
      "expect": "killed", "filter": "AgentSidebarRemotePlacesTests/testAGroupOnlyOtherMacsHaveHasNoMenuAndNoDropAndFolds", "note": "a menu, a drop target and a rename field for a group this Mac does not have"},
     {"name": "m2_a_remote_drag_lights_the_groups", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-     "old": "Self.isRemoteToken(token) || self?.rows", "new": "self?.rows",
+     "old": "hints.takers = { [weak self] in self?.farTakers($0) }", "new": "hints.takers = { _ in nil }",
      "expect": "killed", "filter": "AgentSidebarRemotePlacesTests/testADragOfARemoteSessionLightsNoGroupAlsoFromAPaneWhoseRowIsNotListed", "note": "a hint only; the check at the drop stays"},
     {"name": "m3_a_blocks_agent_by_name_alone", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
      "old": "AgentSessionKey(dir: \"@\" + r.host, name: b.beside), agents.contains(agent)", "new": "AgentSessionKey(dir: \"@\" + r.host, name: b.beside), agents.contains(where: { $0.name == agent.name })",

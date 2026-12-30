@@ -711,7 +711,7 @@ final class AgentWindowSidebarMenuTests: XCTestCase {
             if case let .item(_, _, verb) = e { return verb }
             return nil
         }
-        XCTAssertEqual(verbs, [.rename, .stop, .kill, .pin], "#3283, #3289")
+        XCTAssertEqual(verbs, [.rename, .restart, .stop, .kill, .pin], "#3283, #3289, #3290")
         XCTAssertTrue(far.switches.isEmpty && far.move.isEmpty, "no more")
         for id in [AgentSidebar.RowID.live(AgentSessionKey(dir: Self.dir, name: "gone"))] {
             let q = parts(id)
