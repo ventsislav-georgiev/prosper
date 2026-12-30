@@ -103,13 +103,17 @@ final class DchTLSListenerTests: XCTestCase {
         return c.frames.first.flatMap { $0.type == DchFrame.listResp ? $0.payload : nil }
     }
 
-    /// A listening socket on a port the system picks.
+    /// A listening socket on a free port below the ephemeral range, as in DchSessionServerBindTests.pickPort: an outgoing
+    /// connection of another program took a system-picked one right after `releasePorts` (30 Dec 2026).
     private func holdPort() throws -> UInt16 {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         fds.append(fd)
-        let port = try XCTUnwrap(Self.bound(fd, 0))
-        XCTAssertEqual(Darwin.listen(fd, 1), 0)
-        return port
+        for _ in 0..<50 {
+            guard let port = Self.bound(fd, .random(in: 30_000..<45_000)) else { continue }
+            XCTAssertEqual(Darwin.listen(fd, 1), 0)
+            return port
+        }
+        throw XCTSkip("no free loopback port in 30000..<45000")
     }
 
     private func releasePorts() {
