@@ -79,6 +79,7 @@ final class MenuBarManager: NSObject {
     /// (CGS only); a hosted bar (macOS 27+) is measured through AX, so `setup()`
     /// asks there.
     func reconcile() {
+        ProtectionNotice.shared.reconcile(extensionLive: menubarExtLive)   // #3338: extension off = put back
         if menubarExtLive && MenuBarBridge.available {
             setup()
         } else {

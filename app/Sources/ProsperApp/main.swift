@@ -1,6 +1,10 @@
 import AppKit
 import ProsperControl
 
+// One read of a macOS setting for a running Prosper (#3338): answers its parent over a pipe and exits. Before everything
+// else, so that this child changes and starts nothing.
+ProtectionNoticeChild.runIfRequested()
+
 // Migrate settings from the legacy `com.prosper.app` bundle id BEFORE anything
 // reads UserDefaults.standard (the domain is keyed by bundle id).
 DefaultsMigration.runIfNeeded()

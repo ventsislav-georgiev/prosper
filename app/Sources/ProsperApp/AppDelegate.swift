@@ -1361,6 +1361,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if ExtensionHelperSupervisor.sharedStarted { ExtensionHelperSupervisor.shared.stopAll(.quit) }
         // #2641: a follower Prosper may take the lock at once (it watches this pid's exit too).
         EngineOwnerLock.shared?.close()
+        // #3338: macOS's protection notice is put back on the person's own Quit (1.5 s at most), never before an update.
+        ProtectionNotice.shared.quit(personQuit: Self.personQuit)
         // Release every extension's native resources (power assertions, pmset lid
         // override) so a "disable sleep" can never outlive the app. The lid off only on
         // the person's own Quit (#2871): any other end is followed by a new Prosper, or

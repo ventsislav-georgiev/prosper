@@ -492,10 +492,12 @@ enum Preferences {
         // Dev override (#168): run a Homebrew/PATH codex instead of the pinned release.
         // `defaults write eu.illegible.prosper agentAllowPathCodex -bool true`; not synced.
         static let agentAllowPathCodex = "agentAllowPathCodex"
-        // #3337: the switch that hides the macOS protection notice, and what was there before. Both are per device:
+        // #3337: the switch that hides the macOS protection notice, and what was there before. All are per device:
         // never in `SyncedKeys`, never under a synced prefix, never in settings.set.
         static let protectionNoticeHidden = "protectionNoticeHidden"
         static let protectionNoticeJournal = "protectionNoticeJournal"
+        /// #3338: a person pressed Allow. Before that nothing looks at the two settings of macOS, not even for existence.
+        static let protectionNoticeAllowed = "protectionNoticeAllowed"
         static let agentNetworkAccess = EngineSettings.Key.agentNetworkAccess
         static let agentWritableRoots = EngineSettings.Key.agentWritableRoots     // extra sandbox roots
         // Sampling for the coding agent. Read per-request by the LLM server (no
@@ -1787,6 +1789,13 @@ enum Preferences {
     static var protectionNoticeJournal: Data? {
         get { defaults.data(forKey: Keys.protectionNoticeJournal) }
         set { defaults.set(newValue, forKey: Keys.protectionNoticeJournal) }
+    }
+
+    /// Set only by the person's press (#3339's button, `ProtectionNotice.allow()`). Per device, like the two above: not
+    /// synced, not in settings.set.
+    static var protectionNoticeAllowed: Bool {
+        get { defaults.bool(forKey: Keys.protectionNoticeAllowed) }
+        set { defaults.set(newValue, forKey: Keys.protectionNoticeAllowed) }
     }
 
     /// Bypass-all ("YOLO") permission mode: no approvals + full filesystem access.

@@ -16,7 +16,7 @@ enum ProtectionNoticeBarState: Equatable {
 
 enum ProtectionNoticeAccess { case none, pillOnly, all }
 
-/// Everything outside: the real one comes with #3338. Same closure style as `MenuBarManager`'s seams.
+/// Everything outside: the real one is `live()` (#3338), this default does nothing. Same closure style as `MenuBarManager`'s seams.
 @MainActor
 struct ProtectionNoticeSystem {
     enum Key { case hidden, tracked }
@@ -24,6 +24,12 @@ struct ProtectionNoticeSystem {
     /// Version gate and symbols. A restore does not ask it.
     var supported: () -> Bool = { false }
     var access: () -> ProtectionNoticeAccess = { .none }
+    /// A person pressed Allow (`allow`). Before that nothing outside is read.
+    var allowed: () -> Bool = { false }
+    var allow: () -> Void = {}
+    /// The first look at the two settings, in a new process: macOS may ask the person meanwhile. `access` is `.none`
+    /// until it ended; the answer never comes inside the call. Dropped = no answer.
+    var prepare: (@escaping @MainActor () -> Void) -> any Cancellable = { _ in AnyCancellable {} }
     /// System Settings is open: no write at all.
     var settingsOpen: () -> Bool = { true }
     /// The same text for one login of this person, another one after the next; nil = not known, then nothing is inserted.
@@ -59,7 +65,7 @@ enum ProtectionNoticeStatus: Equatable {
 }
 
 /// Hides the notice while the switch is on: first the pill (one setter call per app), then the icon macOS shows in its
-/// place (its own entry "allowed", a wait, "not allowed"). Nothing starts it yet (#3338). Each wait goes through
+/// place (its own entry "allowed", a wait, "not allowed"). `ProtectionNotice` starts it. Each wait goes through
 /// `system.after` and dies with `cut()`, so nothing comes late after the switch goes off.
 @MainActor
 final class ProtectionNoticeController {

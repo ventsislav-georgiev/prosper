@@ -377,6 +377,10 @@ final class PreferencesScratchStoreTests: XCTestCase {
             "MenuBarSpacing.swift: CFPreferencesCopyValue(key as CFString, kCFPreferencesAnyApplication,": "global menu-bar spacing read",
             "MenuBarSpacing.swift: CFPreferencesSetValue(key as CFString, value as CFNumber, kCFPreferencesAnyApplication,": "global menu-bar spacing write",
             "MenuBarSpacing.swift: CFPreferencesSetValue(key as CFString, nil, kCFPreferencesAnyApplication,": "global menu-bar spacing reset",
+            // #3338: two settings of macOS, one key each, only after the person allowed it; under XCTest nothing builds this layer.
+            "ProtectionNoticeSystem.swift: value: { CFPreferencesCopyValue($0 as CFString, $1 as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) },": "protection notice read",
+            "ProtectionNoticeSystem.swift: CFPreferencesCopyKeyList(domain as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)": "protection notice: any keys at all",
+            "ProtectionNoticeSystem.swift: set: { CFPreferencesSetValue($0 as CFString, $1 as CFData, $2 as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) }) }": "protection notice write",
         ]
         let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent()
