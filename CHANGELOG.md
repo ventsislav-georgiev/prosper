@@ -66,6 +66,9 @@ tag from the now-released section and put it on the new top draft.
   threads, the memory map and libraries of programs of other users and of macOS, once you turn on "Show Facts of All
   Programs" in its Tools menu. Arguments are shown only when you press for them. macOS asks for an administrator each
   time you turn it on; turning it off needs no password. (#3202)
+- The launcher's Sessions mode now finds the sessions of your other Macs too: message, stop or open one with words such
+  as "tell api on mini to rest", and "who waits?" names them with their Mac. When two Macs have the same name it asks
+  which one, and "all" still means this Mac only. (#3286)
 
 ## v2.215.0
 

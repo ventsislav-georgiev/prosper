@@ -331,7 +331,11 @@ final class RunnerPanel {
     }
 
     /// Seam (#2884): the window shown for the person and the session's row clicked, as from a notice. A test records it.
-    var showSession: @MainActor (AgentSessionKey) -> Void = { ControlSessions.showForPerson()?.click(.live($0)) }
+    var showSession: @MainActor (AgentSessionKey) -> Void = { key in
+        // #3286: one of another Mac as a click on its row in the island.
+        if let host = key.remoteHost { return AgentRemoteOpen.open(host: host, name: key.name) }
+        ControlSessions.showForPerson()?.click(.live(key))
+    }
 
     /// #1653: Esc or the hotkey closing the runner gives the keyboard back to the app it opened over. Every
     /// other close (a launch, an open, a paste, a meta command, a file action, a click away) does not.
@@ -1100,7 +1104,7 @@ final class RunnerModel: ObservableObject {
         guard let page = sessionsPage, page.rows.contains(where: { $0.act == act }) else { return nil }
         let talk = CommandRouter.sessionTalk
         if case .open(let key) = act {
-            guard talk.sessions?.contains(where: { $0.key == key }) == true else { refreshSessions(); return nil }
+            guard talk.lists(key) else { refreshSessions(); return nil }
             return key
         }
         let next = page.after(act, runner: talk)
@@ -1147,7 +1151,7 @@ final class RunnerModel: ObservableObject {
 
     /// #2885: "Open" at a result; nil when that session is gone.
     func resultOpens(_ key: AgentSessionKey) -> AgentSessionKey? {
-        CommandRouter.sessionTalk.sessions?.contains { $0.key == key } == true ? key : nil
+        CommandRouter.sessionTalk.lists(key) ? key : nil
     }
 
     private var following: Task<Void, Never>?

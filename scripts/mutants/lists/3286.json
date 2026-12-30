@@ -1,0 +1,30 @@
+{
+ "entry": 3286,
+ "filter": "SessionTalkFarTests",
+ "mutants": [
+  {"name": "a-far-name-in-a-local-call", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkRunner.swift",
+   "old": "        if let far { args = args.map { [\"--host\", far.host] + $0 } }\n", "new": "",
+   "expect": "killed", "filter": "SessionTalkFarTests/testAStopThereLeavesTheOneHereAlone"},
+  {"name": "the-switch-is-not-asked", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkRunner.swift",
+   "old": "guard let store = c.store, EngineSettings.current.agentIslandOtherMacs else { return [] }", "new": "guard let store = c.store else { return [] }",
+   "expect": "killed", "filter": "SessionTalkFarTests/testTheSwitchOrTheIslandOff"},
+  {"name": "two-names-in-one-message-call", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkRunner.swift",
+   "old": "verb == .message ? asked.map({ [$0] }) : [asked]", "new": "[asked]",
+   "expect": "killed", "filter": "SessionTalkFarTests/testTwoOfOneMacAStopIsOneCallAMessageOneEach"},
+  {"name": "another-one-under-the-name-gets-it", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkCard.swift",
+   "old": "if f.row.title == t.title, f.mark == t.claudeSessionID { same.append(t) }", "new": "if f.row.title == t.title { same.append(t) }",
+   "expect": "killed", "filter": "SessionTalkFarTests/testGoneOrAnotherOneBetweenTheCardAndReturn"},
+  {"name": "a-quiet-mac-is-asked", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkCard.swift",
+   "old": "if f.why == nil { able.append(target(f)) }", "new": "if f.why != \"\" { able.append(target(f)) }",
+   "expect": "killed", "filter": "SessionTalkFarTests/testAnEarlierRowIsNamedAndNotAsked"},
+  {"name": "all-does-not-say-this-mac", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkCard.swift",
+   "old": "(mine.map(One.here), [], !far.isEmpty)", "new": "(mine.map(One.here), [], false)",
+   "expect": "killed", "filter": "SessionTalkFarTests/testAllMeansThisMacAndSaysSo"},
+  {"name": "the-one-left-is-taken", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkPage.swift",
+   "old": "page = asked && picked != one ? choice([one]) : ", "new": "page = ",
+   "expect": "killed", "filter": "SessionTalkFarTests/testTheOneLeftOfAChoiceIsNotTakenByItself"},
+  {"name": "a-long-message-goes-there", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkCard.swift",
+   "old": " && Self.wired(words) > Self.farCap ? Self.farLongText : nil", "new": " && words.isEmpty ? Self.farLongText : nil",
+   "expect": "killed", "filter": "SessionTalkFarTests/testAnotherCallOnItRunsAndALongMessage"}
+ ]
+}

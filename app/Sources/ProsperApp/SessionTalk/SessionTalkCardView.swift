@@ -41,7 +41,7 @@ struct SessionTalkCardView: View {
             VStack(alignment: .leading, spacing: sz(4)) {
                 ForEach(card.targets, id: \.key) { row($0.label, Self.about($0, stop: card.action == .stop)) }
                 ForEach(card.unable, id: \.key) { row($0.label, Self.about($0, stop: card.action == .stop)) }
-                ForEach(card.missing, id: \.self) { row(OutsideText.shown($0.name, max: SessionTalkAnswer.maxText), Self.goneText) }
+                ForEach(card.missing, id: \.self) { row(Self.missing($0), Self.goneText) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -52,9 +52,13 @@ struct SessionTalkCardView: View {
 
     static let goneText = "not here any more"
 
+    static func missing(_ key: AgentSessionKey) -> String {
+        key.remoteHost.map { SessionTalkFar.label(key.name, AgentSidebar.shortHost($0)) } ?? OutsideText.shown(key.name, max: SessionTalkAnswer.maxText)
+    }
+
     /// dch's name when the title is another, folder, state, and the card's own note.
     static func about(_ t: SessionTalkCard.Target, stop: Bool) -> String {
-        [t.otherName ?? "", t.folder, t.state.label, t.note?.text(stop: stop) ?? ""].filter { !$0.isEmpty }.joined(separator: " \u{B7} ")
+        [t.otherName ?? "", t.folder, t.state?.label ?? "", t.note?.text(stop: stop) ?? ""].filter { !$0.isEmpty }.joined(separator: " \u{B7} ")
     }
 
     private func row(_ title: String, _ about: String) -> some View {

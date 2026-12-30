@@ -36,6 +36,7 @@ struct SessionTalkAnswer: Equatable, Sendable {
     static let maxText = 160
     static let oldText = "dch did not answer, may be old"
     static let noSessionsText = "No Claude or Codex sessions"
+    /// Of another Mac only when its list has none (#3286).
     static let otherMacsText = "Other Macs are not included"
 
     /// Who can be spoken to: a local session that runs Claude or Codex, not a Text Viewer edit session, not a block a session
@@ -53,17 +54,18 @@ struct SessionTalkAnswer: Equatable, Sendable {
     }
 
     /// The rows keep the list's order.
-    static func make(_ question: SessionTalkPhrase.Question, sessions all: [AgentSession], now: TimeInterval) -> SessionTalkAnswer {
-        let mine = sessions(all)
-        guard !mine.isEmpty else {
-            return SessionTalkAnswer(summary: noSessionsText, footer: question == .waiting ? otherMacsText : nil)
-        }
+    static func make(_ question: SessionTalkPhrase.Question, sessions all: [AgentSession], far: [SessionTalkFar] = [],
+                     now: TimeInterval) -> SessionTalkAnswer {
+        let mine = sessions(all) + far.compactMap(\.session)
+        let footer = far.isEmpty ? question == .waiting ? otherMacsText : nil : quietText(far)
+        let macs = Dictionary(far.map { ($0.key, $0.mac) }, uniquingKeysWith: { a, _ in a })
+        guard !mine.isEmpty else { return SessionTalkAnswer(summary: noSessionsText, footer: footer) }
         var by: [Kind: [AgentSession]] = [:], idle = 0
         for s in mine {
             if let its = kindOf(s) { by[its, default: []].append(s) } else { idle += 1 }
         }
         func count(_ kind: Kind) -> Int { by[kind]?.count ?? 0 }
-        func group(_ kind: Kind) -> Group? { by[kind].map { Group(kind: kind, rows: $0.map { row($0, kind, now: now) }) } }
+        func group(_ kind: Kind) -> Group? { by[kind].map { Group(kind: kind, rows: $0.map { row($0, kind, macs[$0.key], now: now) }) } }
 
         let waits = count(.waiting) == 0 ? "Nothing waits on you" : count(.waiting) == 1 ? "1 waits on you" : "\(count(.waiting)) wait on you"
         let errors = count(.errors) == 0 ? nil : count(.errors) == 1 ? "1 error" : "\(count(.errors)) errors"
@@ -75,20 +77,26 @@ struct SessionTalkAnswer: Equatable, Sendable {
             // Each count is capped at decode (DchListRow.maxQuestions): the sum cannot overflow.
             let open = mine.reduce(0) { $0 + max(0, $1.questions ?? 0) }
             let asked = mine.filter { ($0.questions ?? 0) > 0 && [nil, .running].contains(kindOf($0)) }
-            let askedRows = asked.isEmpty ? nil : Group(kind: .asked, rows: asked.map { row($0, .asked, now: now) })
+            let askedRows = asked.isEmpty ? nil : Group(kind: .asked, rows: asked.map { row($0, .asked, macs[$0.key], now: now) })
             return SessionTalkAnswer(summary: line([waits, errors, finished, questionsText(open)]),
                                      groups: [group(.waiting), askedRows, group(.errors), group(.finished)].compactMap { $0 },
-                                     footer: otherMacsText)
+                                     footer: footer)
         case .errors:
-            return SessionTalkAnswer(summary: errors ?? "No errors", groups: [group(.errors)].compactMap { $0 })
+            return SessionTalkAnswer(summary: errors ?? "No errors", groups: [group(.errors)].compactMap { $0 }, footer: footer)
         case .finished:
-            return SessionTalkAnswer(summary: finished ?? "Nothing finished", groups: [group(.finished)].compactMap { $0 })
+            return SessionTalkAnswer(summary: finished ?? "Nothing finished", groups: [group(.finished)].compactMap { $0 }, footer: footer)
         case .running:
             let working = count(.running) == 0 ? "Nothing is working" : "\(count(.running)) working"
             return SessionTalkAnswer(summary: line([working, count(.waiting) == 0 ? nil : waits, errors, finished,
                                                     idle == 0 ? nil : "\(idle) idle, no details"]),
-                                     groups: [group(.running)].compactMap { $0 })
+                                     groups: [group(.running)].compactMap { $0 }, footer: footer)
         }
+    }
+
+    /// #3286: the Macs whose sessions are not in the answer, as nothing is known of them now.
+    static func quietText(_ far: [SessionTalkFar]) -> String? {
+        let macs = Set(far.filter(\.quiet).map(\.mac)).sorted()
+        return macs.isEmpty ? nil : "\(macs.joined(separator: ", ")) \(macs.count == 1 ? "does" : "do") not answer now and \(macs.count == 1 ? "is" : "are") not included"
     }
 
     /// "+2 open questions", nil for none.
@@ -105,7 +113,7 @@ struct SessionTalkAnswer: Equatable, Sendable {
         }
     }
 
-    private static func row(_ s: AgentSession, _ kind: Kind, now: TimeInterval) -> Row {
+    private static func row(_ s: AgentSession, _ kind: Kind, _ mac: String?, now: TimeInterval) -> Row {
         let wants: DchListRow.ProgramStatus.State? = switch kind {
         case .waiting: .blocked
         case .errors: .error
@@ -128,7 +136,7 @@ struct SessionTalkAnswer: Equatable, Sendable {
         } else {
             age = s.activity > 0 ? AgentIsland.ago(AgentIsland.age(now - s.activity)).map { "last output \($0)" } ?? "" : ""
         }
-        return Row(key: s.key, title: OutsideText.shown(s.title, max: maxText), name: OutsideText.shown(s.name, max: maxText),
+        return Row(key: s.key, title: mac.map { SessionTalkFar.label(s.title, $0) } ?? OutsideText.shown(s.title, max: maxText), name: OutsideText.shown(s.name, max: maxText),
                    word: word, text: OutsideText.shown(text, max: maxText), age: age, questions: max(0, s.questions ?? 0), old: !s.fresh)
     }
 }

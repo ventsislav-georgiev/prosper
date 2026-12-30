@@ -27,8 +27,22 @@ macOS dictation works in the field.
 | `tell api and web to rest` | sends to both |
 | `tell all to rest` | sends to every session |
 | `stop api`, `stop all` | stops them |
+| `tell api on mini to rest`, `stop api on mini`, `open api on mini` | the same for `api` on your other Mac `mini` |
 
 `tell api to stop` is a stop too, not a message. When a sentence can mean two things, you get a list to pick from.
+
+## Sessions of your other Macs
+
+They work the same way when Agent Island lists them. Everywhere you see one, its Mac is named: `api on mini`.
+
+- When two Macs have a session of that name or title, you get a list to pick from. Add `on mini` to choose with words.
+- `all` means the sessions of this Mac only. The card says **on this Mac** then.
+- A session whose Mac does not answer now is shown, but nothing is sent to it and it is not stopped.
+- A session appears here only when its Mac says that Claude or Codex runs in it.
+- A message to another Mac can be up to about 60 KB long.
+- Questions and permissions of a session on another Mac are not answered from the launcher.
+
+If the sessions of other Macs are off in the settings of Agent Island, only this Mac is searched and a line says so.
 
 ## Before anything goes out
 
@@ -46,7 +60,7 @@ dch sends the message and reports for each session. Prosper only shows what dch 
 
 - A busy Claude session queues the message and reads it when it gets there.
 - A session that waits for your answer is skipped. dch does not type over the question.
-- **Not confirmed** means dch gave no result for that session. The message may have arrived or not. Look at the
+- **Not confirmed** means dch gave no result for that session, or its Mac stopped answering. The message may have arrived or not. Look at the
   session before you send it again. Prosper does not try again by itself.
 
 You can close the launcher while a message is on its way. If something did not go well, the result waits and is shown
@@ -56,4 +70,4 @@ they are gone when Prosper quits. If all went well, nothing waits.
 ## Good to know
 
 If a Codex session ends and a new one starts under the same name and title, Prosper cannot tell them apart. The message
-then goes to the new one.
+then goes to the new one. The same is true for every session of another Mac, also Claude, when the folder is the same too.

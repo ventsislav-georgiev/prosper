@@ -11,6 +11,8 @@ enum SessionTalkPhrase {
         let key: AgentSessionKey
         let name: String
         let title: String
+        /// #3286: what its Mac is called, for "api on mini"; none for a session of this Mac.
+        var macs: [String] = []
     }
 
     enum Question: Equatable, Sendable { case waiting, errors, finished, running }
@@ -55,7 +57,7 @@ enum SessionTalkPhrase {
     }
 
     private static let questions: [String: Question] = [
-        "what waits on me": .waiting, "what is waiting": .waiting, "who needs me": .waiting,
+        "what waits on me": .waiting, "what is waiting": .waiting, "who needs me": .waiting, "who waits": .waiting,
         "what failed": .errors, "any errors": .errors,
         "what is done": .finished, "who finished": .finished,
         "what is running": .running, "status": .running,
@@ -276,6 +278,10 @@ enum SessionTalkPhrase {
                 for keys in title == name ? [name] : [name, title] where !keys.isEmpty {
                     if keys.count == 1, reserved.contains(keys[0]) { continue }
                     known.append(Known(keys: keys, who: who))
+                    for mac in one.macs {
+                        let its = Sentence(mac).words.map(\.key)
+                        if !its.isEmpty { known.append(Known(keys: keys + ["on"] + its, who: who)) }
+                    }
                 }
             }
             return known
