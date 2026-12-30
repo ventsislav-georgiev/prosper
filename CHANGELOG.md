@@ -46,7 +46,8 @@ tag from the now-released section and put it on the new top draft.
 - Settings search also finds the settings on the pages of built-in extensions, such as Agent Island, Mouse, Calendar
   and Menu Bar. (#3335)
 - Command-click on a file in a session of another Mac opens it here, read from that Mac, read-only, up to 1 MiB; files
-  that often hold secrets are refused there. It needs no --allow-create on that Mac. (#3292)
+  that often hold secrets are refused there. While the program there uses the mouse, as Claude Code does, hold Shift
+  too. It needs no --allow-create on that Mac. (#3292)
 - A question or permission of a Claude Code session on another Mac can be answered from its card in the Agent Island,
   and the row says why it waits. Always allow stays with the Mac that runs the session. (#3285)
 - Text Viewer: `open -a Prosper <file>` opens code and settings files such as .lua, .json and .toml in it; before,
