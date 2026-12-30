@@ -1,0 +1,32 @@
+{
+ "entry": 3283,
+ "filter": "AgentRemoteActionsTests",
+ "mutants": [
+  {"name": "far-late-answer-counts", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteActions.swift",
+   "old": "        guard running[key]?[verb] == mine else { return }\n        running[key]?[verb] = nil", "new": "        running[key]?[verb] = nil", "expect": "killed",
+   "filter": "AgentRemoteActionsTests/testAnAnswerThatComesTwiceOrFromAnEarlierCallChangesNothing"},
+  {"name": "far-end-waits-for-stop", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteActions.swift",
+   "old": "guard verb == .end ? now.keys.allSatisfy({ $0 == .stop }) : now.isEmpty else", "new": "guard now.isEmpty else", "expect": "killed",
+   "filter": "AgentRemoteActionsTests/testAnEndCutsThroughARunningStopAndOnlyThrough"},
+  {"name": "far-old-title-lost", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteActions.swift",
+   "old": "                sent[key] = undo[key]\n", "new": "", "expect": "killed",
+   "filter": "AgentRemoteActionsTests/testANewTitleStandsUntilItsMacSaysItAndABadOneGoesBack"},
+  {"name": "far-question-without-mac", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteActions.swift",
+   "old": "standIn(r, title: \"\\(OutsideText.shown(r.title)) on \\(mac)\")", "new": "standIn(r)", "expect": "killed",
+   "filter": "AgentRemoteActionsTests/testTheQuestionIsTheLocalOneAndNamesTheMac"},
+  {"name": "far-words-stay", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteActions.swift",
+   "old": "        if !words.keys.allSatisfy(keeps) { words = words.filter { keeps($0.key) } }\n", "new": "", "expect": "killed",
+   "filter": "AgentRemoteActionsTests/testAnEndedCallAsksForTheListAtOnce"},
+  {"name": "far-ask-attaches", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "if selection != id { select(id, arms: false) }", "new": "if selection != id { select(id) }", "expect": "killed",
+   "filter": "AgentRemoteActionsTests/testCommandBackspaceAsksForTheFarOneAndTakesNoTerminal"},
+  {"name": "far-compact-no-switcher", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "xrayPane: pane, switcher: switcher, ask: ask, open: open)", "new": "xrayPane: pane, switcher: nil, ask: ask, open: open)", "expect": "killed",
+   "filter": "AgentRemoteActionsTests/testTheOneLineFarHeadersTitleIsItsPanesSwitcher"},
+  {"name": "far-compact-menu-dead", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "AgentCompactHeader.of(far: AgentFarHeader(row: row, remote: remote), panes: panes, pane: run,", "new": "AgentCompactHeader.of(far: AgentFarHeader(row: row, remote: remote), panes: panes, pane: { _ in },", "expect": "killed",
+   "filter": "AgentRemoteActionsTests/testTheOneLineFarHeadersMenuRunsOnItsOwnPane"},
+  {"name": "stop-shell-unmarked", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift", "old": "let run = stopShellRun, args = [\"--stop-shell\", key.name, id, \"--json\"]\n        let env = DchHere.env(AgentIsland.listEnv(dir: key.dir), dir: key.dir, args: args)", "new": "let run = stopShellRun, args = [\"--stop-shell\", key.name, id, \"--json\"]\n        let env = AgentIsland.listEnv(dir: key.dir)", "expect": "killed", "filter": "XrayShellsTabTests/testAStopOfANameWithAColonStaysOnThisMac"},
+  {"name": "view-agent-unmarked", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift", "old": "let run = viewAgentRun, args = [\"--view-agent\", key.name, id ?? \"main\", \"--json\"]\n        let env = DchHere.env(AgentIsland.listEnv(dir: key.dir), dir: key.dir, args: args)", "new": "let run = viewAgentRun, args = [\"--view-agent\", key.name, id ?? \"main\", \"--json\"]\n        let env = AgentIsland.listEnv(dir: key.dir)", "expect": "killed", "filter": "XrayAgentSwitchTests/testASwitchInANameWithAColonStaysOnThisMac"}
+ ]
+}

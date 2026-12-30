@@ -100,6 +100,8 @@ tag from the now-released section and put it on the new top draft.
   session of another Mac: X-ray, answers, messages, stop, rename, pin and the other actions stay on this Mac. The
   check for a session of this Mac with the same name ignores upper and lower case, and setting or removing a dch shim
   in Settings closes X-ray drawers that were read from another Mac. (#3298)
+- Sessions of another Mac can be renamed, stopped, ended and opened in a terminal from the Agent Sessions window, with
+  the same menu, questions and Command-Backspace as local ones. (#3283)
 
 ## v2.214.0
 

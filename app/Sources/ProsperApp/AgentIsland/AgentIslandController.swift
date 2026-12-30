@@ -437,7 +437,7 @@ final class AgentIslandController {
         publish()
         step("island.apply.filters")
         let live = Set(sessions.map(\.key))
-        store.notices = store.notices.filter { live.contains($0.key) }
+        store.notices = store.notices.filter { live.contains($0.key) || $0.key.remoteHost != nil }   // #3283: that one goes by its time
         // #580: a session that ended (a Stop) takes its row's text with it, so a
         // later session of that name starts clean.
         if store.actions.contains(where: { !$0.key.name.isEmpty && !live.contains($0.key) }) {
@@ -2784,6 +2784,10 @@ final class AgentIslandController {
     func jump(_ s: AgentSession, fromWindow: Bool = false) {
         guard let store else { return }
         var click = clickAction()
+        if let host = s.key.remoteHost {   // #3283: no window of this Mac is its own; the rest as below
+            guard AgentSidebar.remoteOK(host), AgentSidebar.remoteOK(s.name) else { return }
+            return click == .copy ? copyAttach(s, notice: "Attach command copied") : open(s)
+        }
         if click == .sessions {
             // Every island row is a live row of the window's sidebar (same store), so only a missing window model falls through.
             if !fromWindow, showInSessions(s.key) { return setExpanded(false) }

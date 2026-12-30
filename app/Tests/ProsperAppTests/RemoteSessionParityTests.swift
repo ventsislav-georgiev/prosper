@@ -159,20 +159,24 @@ final class RemoteSessionParityTests: XCTestCase {
         let (m, _, _) = model()
         defer { m.close() }
         let side = AgentWindowMenuEntry.side("Open to the Side", enabled: true)
-        XCTAssertEqual(try menu(m, Self.far), [side, .copyCwd(enabled: true)])
+        func plain(_ e: [AgentWindowMenuEntry]) -> [AgentWindowMenuEntry] {    // #3283: the verbs and the note on dch have rows of their own
+            e.filter { switch $0 { case .item, .note, .divider: false; default: true } }
+        }
+        let open = AgentWindowMenuEntry.open(enabled: true)
+        XCTAssertEqual(plain(try menu(m, Self.far)), [open, side, .copyCwd(enabled: true)])
         let local = try menu(m, Self.here)
         XCTAssertTrue(local.contains(side) && local.contains(.copyCwd(enabled: true)), "the local row's own: \(local)")
-        XCTAssertEqual(try menu(m, .remote(host: "studio.local", name: "web")), [side, .copyCwd(enabled: false)],
+        XCTAssertEqual(plain(try menu(m, .remote(host: "studio.local", name: "web"))), [open, side, .copyCwd(enabled: false)],
                        "a folder its Mac did not say: off, as a local unknown one")
         AgentPaneLayout.splitsEnabled = false
-        XCTAssertEqual(try menu(m, Self.far), [.copyCwd(enabled: true)], "splits off: as a local row")
+        XCTAssertEqual(plain(try menu(m, Self.far)), [open, .copyCwd(enabled: true)], "splits off: as a local row")
     }
 
     func testAFolderWithAControlOrBidiCharacterIsNotCopied() throws {
         for bad in [#"/Users/example\nrm"#, #"/Users/example\u202Egnp"#, #"/Users/example\u001b[2J"#] {
             let (m, _, _) = model(#"[{"name":"api","alias":"","host":"studio.local","state":"idle","stale":false,"cwd":"\#(bad)"}]"#)
             defer { m.close() }
-            XCTAssertEqual(try menu(m, Self.far).last, .copyCwd(enabled: false), bad)
+            XCTAssertTrue(try menu(m, Self.far).contains(.copyCwd(enabled: false)), bad)
         }
     }
 
@@ -222,7 +226,8 @@ final class RemoteSessionParityTests: XCTestCase {
         let far = try pane(m, .remote(host: "studio.local", name: "api")), local = m.layout.focused
         XCTAssertEqual(titles(try items(far)), ["Split Right", "Split Down", "Zoom Pane", "Equalize", "Close Pane", "Swap Session\u{2026}"])
         let localPane = AgentWindowControls.paneMenu(m, pane: local).filter { if case .pane(_, _, .web) = $0 { false } else { true } }
-        XCTAssertEqual(try items(far), Array((localPane + AgentWindowControls.swapMenu(m, pane: local)).dropFirst()), "the local pane's items")
+        let own = localPane + AgentWindowControls.swapMenu(m, pane: local)
+        XCTAssertEqual(Array(try items(far).suffix(own.count)), own, "the local pane's items")
         // Chosen in the unfocused far pane's header: that pane, not the namesake beside it.
         let row = try XCTUnwrap(m.row(Self.far))
         AgentRemoteHeader.of(m, row: row, remote: try XCTUnwrap(row.remote), pane: far, focused: false, compact: true).run(.action(.closePane))

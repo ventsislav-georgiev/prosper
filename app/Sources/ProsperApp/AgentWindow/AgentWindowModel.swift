@@ -47,7 +47,7 @@ enum AgentSidebar {
     struct Remote: Equatable, Sendable {
         let host: String
         let name: String
-        let alias: String
+        var alias: String   // #3283: a rename shows before its Mac lists it
         var stale: Bool
         let cwd: String?
         /// #3172: nil when the host did not say, said another word, or is stale (what it was is not what it is).
@@ -311,7 +311,8 @@ enum AgentSidebar {
                          groups: [SessionGroup], details: AgentIslandRowDetails, now: TimeInterval,
                          actions: [AgentSessionKey: String] = [:], remote: [Remote] = [],
                          remoteHosts: [AgentRemoteList.Host] = [], remoteHistory: [RemoteRecord] = [], hideEmptyGroups: Bool = false,
-                         historyQuery: String = "", blocks: Bool = false, groupTabs: Bool = true) -> [Section] {
+                         historyQuery: String = "", blocks: Bool = false, groupTabs: Bool = true,
+                         farActions: [AgentSessionKey: String] = [:]) -> [Section] {
         // #2790: the blocks with a listed agent come out before the split, so nothing below places an agent by them.
         let all = sessions, pulled = blocks && all.contains { $0.block != nil } ? nested(all) : nil
         let sessions = pulled?.rest ?? all
@@ -325,7 +326,7 @@ enum AgentSidebar {
         let farPulled = blocks && remote.contains { $0.block != nil } ? nested(remote) : nil
         let far = placed(farPulled?.rest ?? remote, groups: groups, hosts: remoteHosts, groupTabs: groupTabs)
         let liveFarRow = { (r: Remote) -> Row in
-            row(r, details: details, now: now, names: names)
+            row(r, details: details, now: now, names: names, action: farActions[key(r)])
         }
         func mixed(_ here: [AgentSession], _ there: [Remote], by order: AgentIslandSort) -> [Row] {
             there.isEmpty ? here.map(live) : (here.map(live) + there.map(liveFarRow)).sorted { inOrder($0, $1, by: order) }
@@ -633,13 +634,16 @@ enum AgentSidebar {
     /// says nothing. No island session behind it (`session` nil: nothing here answers it). `names`: hostNames.
     /// #3192: the counts, chips, model, effort and age by the rules and Row details of a local row (above). A stale row has no
     /// counts of now (they were of then); its pull requests, model and age stay. `modelSlot` only with something to put in it.
-    static func row(_ r: Remote, details: AgentIslandRowDetails = .all, now: TimeInterval = 0, names: [String: String] = [:]) -> Row {
+    /// #3283: `action`: what Rename, Stop or End says; the row draws a running one, as a local row does (stateText).
+    static func row(_ r: Remote, details: AgentIslandRowDetails = .all, now: TimeInterval = 0, names: [String: String] = [:],
+                    action: String? = nil) -> Row {
         let (chips, more) = AgentIsland.prChips(r.meta, show: details, budget: .infinity)
         let prs = chips.prefix(2).map(\.label) + (chips.count + more > 2 ? ["+\(chips.count + more - 2)"] : [])
         func live(_ n: Int?, _ on: Bool) -> Int { on && !r.stale ? n ?? 0 : 0 }
         // #1330 (R836-q2): outside text, drawn as the layout names are; the id keeps the raw host and name (argv).
         return Row(id: .remote(host: r.host, name: r.name), title: OutsideText.shown(r.title), state: r.state,
-                   detail: r.stale ? "Stale" : r.state?.label ?? "", age: age(of: r, now: now), prs: prs, prCount: chips.count + more,
+                   detail: AgentRemoteActions.rowWords(action) ?? (r.stale ? "Stale" : r.state?.label ?? ""), age: age(of: r, now: now),
+                   prs: prs, prCount: chips.count + more,
                    prLinks: Array(chips.prefix(2)), agents: live(r.agents, details.agents), merged: details.merged ? max(0, r.meta?.merged ?? 0) : 0,
                    shellCount: live(r.shells, details.shells), questions: live(r.questions, details.questions), remote: r,
                    hostName: names[r.host], modelSlot: r.model != nil || r.effort != nil, model: r.model, effort: r.effort,
@@ -2029,7 +2033,8 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
             if let e = out.flatMap(DchShimBackend.decodeError) { return e.message.isEmpty ? e.code : OutsideText.shown(e.message, max: 60) }
             return Self.stopShellReason(out)
         }
-        let run = stopShellRun, args = ["--stop-shell", key.name, id, "--json"], env = AgentIsland.listEnv(dir: key.dir)
+        let run = stopShellRun, args = ["--stop-shell", key.name, id, "--json"]
+        let env = DchHere.env(AgentIsland.listEnv(dir: key.dir), dir: key.dir, args: args)   // #3298
         return Self.stopShellReason(await Task.detached(priority: .utility) { run(args, env, Self.stopShellTimeout) }.value)
     }
     /// #2052: dch's one `--json` line `{"name","id","result":"ok|failed","reason"}`: nil for "ok"; else its reason, or
@@ -2084,7 +2089,8 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
             if let e = out.flatMap(DchShimBackend.decodeError) { return .refused(OutsideText.shown(e.message.isEmpty ? e.code : e.message, max: 40)) }
             return Self.viewAgentResult(out, target: target)
         }
-        let run = viewAgentRun, args = ["--view-agent", key.name, id ?? "main", "--json"], env = AgentIsland.listEnv(dir: key.dir)
+        let run = viewAgentRun, args = ["--view-agent", key.name, id ?? "main", "--json"]
+        let env = DchHere.env(AgentIsland.listEnv(dir: key.dir), dir: key.dir, args: args)   // #3298
         return Self.viewAgentResult(await Task.detached(priority: .utility) { run(args, env, Self.viewAgentTimeout) }.value,
                                     target: id ?? "main")
     }
@@ -2140,7 +2146,9 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     let remotes: AgentRemoteSessions
     static let remoteEvery = AgentRemoteSessions.remoteEvery, remoteIdleMax = AgentRemoteSessions.remoteIdleMax
     static let remoteHistoryEvery = AgentRemoteSessions.remoteHistoryEvery, remoteHistoryArgs = AgentRemoteSessions.remoteHistoryArgs
-    var remoteSessions: [AgentSidebar.Remote] { remotes.remoteSessions }
+    var remoteSessions: [AgentSidebar.Remote] { farActions.shown(remotes.remoteSessions) }
+    /// #3283: Rename, Stop and End of a session of another Mac.
+    let farActions = AgentRemoteActions()
     var remoteHosts: [AgentRemoteList.Host] { remotes.remoteHosts }
     var remoteHistory: [AgentSidebar.RemoteRecord] { remotes.remoteHistory }
     var remoteGap: TimeInterval { remotes.remoteGap }
@@ -2233,6 +2241,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         let hideEmptyGroups: Bool   // #2106: a Settings flip rebuilds
         let historyQuery: String   // #2422: a filter's edit rebuilds
         let groupTabs: Bool   // #3191: a Settings flip rebuilds
+        let farActions: Int   // #3283: AgentRemoteActions.version
     }
     private var built: (sessions: [AgentSession], inputs: SidebarInputs)?
 
@@ -2270,6 +2279,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         interaction.resolveFocused = { [weak self] in self?.focusedLive }
         rebind()
         self.remotes.join(self, as: .window)
+        farActions.changed = { [weak self] in self?.farChanged($0, ended: $1) }   // #3283
     }
 
     /// 5.2 (R6.2): the ask and plan sinks follow the focused pane's transcript model: re-subscribed on a change of
@@ -2930,6 +2940,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         defer { step(nil) }
         step("sidebar.refresh.build")
         refreshes += 1
+        farActions.took(remotes.remoteSessions)   // #3283: before anything below reads them
         // #1469: an effort switch's next answer; one that kept another level says so on its row.
         for (key, text) in interaction.effortLanded(sessions) { refusal = AgentWindowRefusal(id: .live(key), text: text) }
         // #901 B3 step 5 (section 10): the attention source, on this visible refresh only; gate off: stays nil.
@@ -2939,10 +2950,11 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
             .union(remoteSessions.lazy.filter { $0.state == .working }.map(AgentSidebar.key)) : nil
         if w != working { working = w }
         // #1324: a remote Resume's text by its record id ("@" + host: never a local key).
+        // #3283: not `farActions`: a record can have the key its session had, and its words are not the record's.
         let inputs = SidebarInputs(blocks: store?.agentBlocks ?? false, history: history, sort: sort, groups: groups, details: details,
                                    actions: actions.merging(remoteResumeText) { a, _ in a }, remote: remotes.remoteContent,
                                    remoteHosts: remoteHosts, remoteHistory: remoteHistory, hideEmptyGroups: store?.hideEmptyGroups ?? false,
-                                   historyQuery: historyQuery, groupTabs: store?.groupTabs ?? true)
+                                   historyQuery: historyQuery, groupTabs: store?.groupTabs ?? true, farActions: farActions.version)
         let t = now()
         let new: [AgentSidebar.Section]
         // #1634: the same sessions and titles, only activity or the clock moved (#2509: a reorder it made included): the
@@ -2962,7 +2974,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
             new = AgentSidebar.sections(sessions: sessions, history: history, sort: sort, groups: groups,
                                         details: details, now: t, actions: inputs.actions, remote: remoteSessions,
                                         remoteHosts: remoteHosts, remoteHistory: remoteHistory, hideEmptyGroups: inputs.hideEmptyGroups,
-                                        historyQuery: historyQuery, blocks: inputs.blocks, groupTabs: inputs.groupTabs)
+                                        historyQuery: historyQuery, blocks: inputs.blocks, groupTabs: inputs.groupTabs, farActions: farActions.words)
         }
         built = (sessions, inputs)
         if let map { map.update(mapRows()) }   // #2905: only while it is open
@@ -2985,8 +2997,8 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         step("sidebar.refresh.follow")
         follow()
         step("sidebar.refresh.land")
-        if confirming != nil, confirmingSession == nil, confirmingRecord == nil { confirming = nil }
-        if let k = renaming, !sessions.contains(where: { $0.key == k }) { renameEdit = nil }   // it ended: no field
+        if confirming != nil, confirmingSession == nil, confirmingRecord == nil, confirmingFar == nil { confirming = nil }
+        if let k = renaming, !sessions.contains(where: { $0.key == k }), farNow(k) == nil { renameEdit = nil }   // it ended: no field
         // #853 F1 (QA #699): a busy Return's refusal goes with the running text it was refused under,
         // so the row's outcome ("Restarted", a failure, the Stop's result) shows. Other refusals keep theirs.
         if let r = refusal, r.text == AgentIsland.renameBusyText, case .live(let k) = r.id,
@@ -4636,7 +4648,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// strip; confirm re-checks the gate and says why it runs nothing). No row selected: nothing.
     func askStopOrRemove() {
         guard let row = selectedRow else { return }
-        if let s = row.session { ask(.stop, s) } else if let r = row.record { act(.remove, r) }
+        if let s = row.session { ask(.stop, s) } else if let r = row.remote { ask(.stop, far: r) } else if let r = row.record { act(.remove, r) }
     }
 
     /// #2264: a key on the focused pane's History card runs its pill as a click does (actInPane), Remove answered at once
@@ -4713,6 +4725,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         guard renameEdit === edit else { return false }   // #853 r2: a replaced edit's late end, even on the same row
         let key = edit.key
         refusal = nil
+        if Self.isFar(key) { return endFarRename(edit, text) }
         guard let text, let s = store?.sessions.first(where: { $0.key == key }),
               AgentIsland.renameArgs(s.name, text, current: s.alias) != nil else { renameEdit = nil; return false }
         // Past the checks above, a rename not run with a control dch (#2495 r2b: or a dch shim, which the controller's
@@ -4720,6 +4733,38 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         guard !renameSession(s, text), store?.controlDch != nil || store?.shim != nil else { renameEdit = nil; return false }
         edit.text = text
         refusal = AgentWindowRefusal(id: .live(key), text: AgentIsland.renameBusyText)
+        return true
+    }
+
+    /// #3283: `ask` for a session of another Mac: Rename opens the title, Stop and End ask. Its row is selected, never
+    /// attached (that takes the session from the device that has it).
+    func ask(_ verb: AgentWindowVerb, far r: AgentSidebar.Remote) {
+        let key = AgentSidebar.key(r), id = Self.liveRow(key)
+        guard row(id) != nil else { return }   // it left the list while its menu was open
+        if selection != id { select(id, arms: false) }
+        refusal = nil
+        renameEdit = nil
+        confirming = nil
+        guard let now = farNow(key) else {
+            refusal = AgentWindowRefusal(id: id, text: AgentRemoteActions.goneText(key))
+            return
+        }
+        switch verb {
+        case .rename:
+            renameEdit = AgentRenameEdit(key: key, text: OutsideText.shown(now.alias))
+            dropPendingFocus()   // the field has the keys
+        case .stop, .kill: confirming = AgentWindowConfirm(verb: verb, key: key)
+        case .restart, .resume, .resumeNoMessage, .pin, .remove, .switchTo: break
+        }
+    }
+
+    /// #3283: endRename for a session of another Mac; what refuses keeps the field open with the text and says why.
+    private func endFarRename(_ edit: AgentRenameEdit, _ text: String?) -> Bool {
+        guard let text, let r = farNow(edit.key),
+              AgentIsland.renameArgs(r.name, text, current: OutsideText.shown(r.alias)) != nil,
+              let why = runFar(.rename, r, alias: text) else { renameEdit = nil; return false }
+        edit.text = text
+        refusal = AgentWindowRefusal(id: Self.liveRow(edit.key), text: why)
         return true
     }
 
@@ -4827,6 +4872,9 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         guard let c = confirming else { return nil }
         return confirmingSession.map { AgentWindowControls.question(c.verb, $0) }
             ?? confirmingRecord.map { AgentWindowControls.removeQuestion($0, in: store?.history ?? []) }
+            ?? confirmingFar.map { r in   // #3283
+                AgentRemoteActions.question(c.verb, r, mac: row(Self.liveRow(c.key))?.hostName ?? AgentSidebar.shortHost(r.host))
+            }
     }
 
     /// #1930: the pane the confirmation card sits over: among `shown` (tiling order), the first whose content is the
@@ -4845,9 +4893,14 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// QA #665 INFO-6: its gate closed since the question, nothing runs and the row says why.
     func confirm(_ yes: Bool) {
         guard let c = confirming, let store else { confirming = nil; return }
-        let s = confirmingSession, r = confirmingRecord
+        let s = confirmingSession, r = confirmingRecord, far = confirmingFar
         confirming = nil
         guard yes else { return }
+        if Self.isFar(c.key), c.verb != .remove {   // #3283
+            guard let far else { return sayOnDirLine(AgentRemoteActions.goneText(c.key)) }
+            if let why = runFar(c.verb, far) { refusal = AgentWindowRefusal(id: Self.liveRow(c.key), text: why) }
+            return
+        }
         if let r {
             if let why = AgentWindowControls.notRun(AgentWindowControls.historyMenu(r, store: store), .remove,
                                                     absent: AgentWindowControls.historyOff(.remove, r, store: store)) {
@@ -4918,6 +4971,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         pendingSpawn = nil   // its deadline timer goes with it
         remotes.leave(self, as: .window)   // #3284: nothing more is told to this one
         dropAwaitedRow()   // #3296: and its line
+        farActions.close()   // #3283: dch goes on; its answer is nobody's
         unseenStarts = []
         subscription = nil
         // 11.2 "window closed: runtime freed": every pane's model stopped, then released (no pane model outlives this).

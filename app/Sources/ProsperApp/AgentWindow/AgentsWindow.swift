@@ -3927,7 +3927,9 @@ struct AgentRemoteHeader: View {
     /// #1476: rows build the header too (the private @State keeps the memberwise init in this file).
     init(row: AgentSidebar.Row, remote: AgentSidebar.Remote, pane: UUID, switcher: AgentPaneSwitch? = nil,
          compact: Bool = false, panes: [AgentWindowMenuEntry] = [], run: @escaping (AgentPaneVerb) -> Void = { _ in },
-         keyPanes: Int? = nil) {
+         keyPanes: Int? = nil, ask: @escaping (AgentWindowVerb) -> Void = { _ in }, open: @escaping () -> Void = {},
+         rename: AgentRenameEdit? = nil, endRename: @escaping (AgentRenameEdit, String?) -> Bool = { _, _ in false }) {
+        (self.ask, self.open, self.rename, self.endRename) = (ask, open, rename, endRename)
         self.row = row
         self.remote = remote
         self.pane = pane
@@ -3941,12 +3943,20 @@ struct AgentRemoteHeader: View {
     /// #3282: the header of `pane` in `m`, with a local one's menu items and their run (AgentWindowControls).
     @MainActor static func of(_ m: AgentWindowModel, row: AgentSidebar.Row, remote: AgentSidebar.Remote, pane: UUID,
                               focused: Bool, compact: Bool, detail: Bool = false) -> AgentRemoteHeader {
-        AgentRemoteHeader(row: row, remote: remote, pane: pane, switcher: AgentPaneSwitch(model: m, pane: pane, detail: detail),
-                          compact: compact,
-                          panes: (focused ? [AgentsNSWindow.xrayItem(m)].compactMap { $0 } : [])
-                              + AgentWindowControls.paneMenu(m, pane: pane) + AgentWindowControls.swapMenu(m, pane: pane),
+        let key = AgentSidebar.key(remote), rename = focused ? m.renameEdit.flatMap { $0.key == key ? $0 : nil } : nil
+        return AgentRemoteHeader(row: row, remote: remote, pane: pane, switcher: AgentPaneSwitch(model: m, pane: pane, detail: detail),
+                          compact: compact && rename == nil,   // #2861: only the full one has the field
+                          panes: menu(m, remote, pane: pane, focused: focused),
                           run: { AgentWindowControls.runPane($0, pane: pane, in: m) },
-                          keyPanes: focused ? m.layout.panes.count : nil)
+                          keyPanes: focused ? m.layout.panes.count : nil,
+                          ask: { m.ask($0, far: remote) }, open: { m.openFar(remote) },   // #3283
+                          rename: rename, endRename: { m.endRename($0, $1) })
+    }
+
+    /// The "⋯" as a local header's: the session's items (#3283), then the pane's.
+    @MainActor static func menu(_ m: AgentWindowModel, _ r: AgentSidebar.Remote, pane: UUID, focused: Bool) -> [AgentWindowMenuEntry] {
+        AgentRemoteActions.menu(r, store: m.store) + (focused ? [.divider] + [AgentsNSWindow.xrayItem(m)].compactMap { $0 } : [])
+            + AgentWindowControls.paneMenu(m, pane: pane) + AgentWindowControls.swapMenu(m, pane: pane)
     }
 
     /// Several panes: the one-line header, as a local session's.
@@ -3955,6 +3965,11 @@ struct AgentRemoteHeader: View {
     let panes: [AgentWindowMenuEntry]
     let run: (AgentPaneVerb) -> Void
     let keyPanes: Int?
+    /// #3283: the session's own items, and the title as a field while it is renamed.
+    let ask: (AgentWindowVerb) -> Void
+    let open: () -> Void
+    let rename: AgentRenameEdit?
+    let endRename: (AgentRenameEdit, String?) -> Bool
 
     static func todosHelp(noList: Bool) -> String { noList ? todosReason : todosOpens }
 
@@ -3969,10 +3984,10 @@ struct AgentRemoteHeader: View {
     var body: some View {
         if compact {
             AgentCompactHeader.of(far: AgentFarHeader(row: row, remote: remote), panes: panes, pane: run, keyPanes: keyPanes,
-                                  xrayPane: pane, switcher: switcher)
+                                  xrayPane: pane, switcher: switcher, ask: ask, open: open)
         } else {
-            AgentSessionHeader(row: row, session: nil, cwd: nil, open: {}, panes: panes, pane: run, keyPanes: keyPanes,
-                               xrayPane: pane, switcher: switcher,
+            AgentSessionHeader(row: row, session: nil, cwd: nil, open: open, ask: ask, rename: rename, endRename: endRename,
+                               panes: panes, pane: run, keyPanes: keyPanes, xrayPane: pane, switcher: switcher,
                                far: AgentFarHeader(row: row, remote: remote, list: AnyView(todosButton)))
                 .contentShape(Rectangle())   // #1914: a layout pane drags from the header's gap too
         }
@@ -4277,7 +4292,7 @@ struct AgentDetailView: View {
                 AgentTerminalPane(controller: model.terminal, open: {})
                     .frame(minHeight: 0, maxHeight: .infinity)
                     .modifier(AgentPaneProbe(kind: "terminal"))
-                    .overlay(alignment: .top) { XrayRecapStrip(pane: model.layout.focused, target: XrayTarget.of(row)) }   // #1625
+                    .overlay(alignment: .top) { farOverTop(row, r) }
                     .modifier(XrayDock(pane: model.layout.focused, target: XrayTarget.of(row)) { _ in !compact })   // #2055
             }
         } else if let row = model.selectedRow, let r = row.record {
@@ -4400,6 +4415,17 @@ struct AgentDetailView: View {
                 AgentNoticeLine(store: store, key: s.key, refusal: paneRefusalText ?? model.refusalText(row.id),
                                 open: { model.openSelected() }, ended: model.focusedEnded)
             }
+        }
+    }
+
+    /// #3283: the same over the terminal of a session of another Mac: its notice line, then the recap strip (#1625).
+    func farOverTop(_ row: AgentSidebar.Row, _ r: AgentSidebar.Remote) -> some View {
+        VStack(spacing: 0) {
+            if let store = model.store {
+                AgentNoticeLine(store: store, key: AgentSidebar.key(r), refusal: paneRefusalText ?? model.refusalText(row.id),
+                                open: { model.openFar(r) }, words: model.farActions.words[AgentSidebar.key(r)])
+            }
+            XrayRecapStrip(pane: model.layout.focused, target: XrayTarget.of(row))
         }
     }
 
@@ -5461,14 +5487,15 @@ struct AgentPaneTerminalColumn: View, Equatable {
             let pane = r.pane, row: AgentSidebar.Row
             switch shown { case let .local(x, _, _), let .remote(x, _): row = x }
             objects = [ObjectIdentifier(m), ObjectIdentifier(r), ObjectIdentifier(t)] + [m.store.map(ObjectIdentifier.init)].compactMap { $0 }
-            menu = (focused ? [AgentWindowMenuEntry.divider] + [AgentsNSWindow.xrayItem(m)].compactMap { $0 } : [])
+            menu = (row.remote.map { AgentRemoteActions.menu($0, store: m.store) } ?? [])   // #3283
+                + (focused ? [AgentWindowMenuEntry.divider] + [AgentsNSWindow.xrayItem(m)].compactMap { $0 } : [])
                 + AgentWindowControls.paneMenu(m, pane: pane) + AgentWindowControls.swapMenu(m, pane: pane)
             keyPanes = focused ? m.layout.panes.count : nil
             drag = m.paneDragToken(pane)
             kept = m.keptFrame(pane) != nil
             connect = m.connectPanes.contains(pane)
             xray = XrayTarget.of(row)
-            notice = focused ? (AgentPaneLayout.splitsEnabled ? m.paneRefusal?.notice : nil) ?? m.refusalText(row.id) : nil
+            notice = focused ? (AgentPaneLayout.splitsEnabled ? m.paneRefusal?.notice : nil) ?? row.remote.flatMap(m.farNotice) ?? m.refusalText(row.id) : nil
             rename = focused ? m.renameEdit.map(ObjectIdentifier.init) : nil
             unsent = focused ? m.unsentFirst : nil
             store = m.store != nil
@@ -5562,7 +5589,7 @@ struct AgentPaneTerminalColumn: View, Equatable {
     @ViewBuilder var overTop: some View {
         switch shown {
         case let .local(row, s, _): detail.terminalOverTop(row, s)
-        case let .remote(row, _): XrayRecapStrip(pane: runtime.pane, target: XrayTarget.of(row))   // #1625
+        case let .remote(row, r): detail.farOverTop(row, r)
         }
     }
 
@@ -5855,10 +5882,11 @@ struct AgentCompactHeader: View {
 
     /// #3282: `of` for a session of another Mac: no chip for a state its Mac did not say.
     static func of(far: AgentFarHeader, panes: [AgentWindowMenuEntry], pane: @escaping (AgentPaneVerb) -> Void,
-                   keyPanes: Int?, xrayPane: UUID, switcher: AgentPaneSwitch?) -> AgentCompactHeader {
+                   keyPanes: Int?, xrayPane: UUID, switcher: AgentPaneSwitch?, ask: @escaping (AgentWindowVerb) -> Void = { _ in },
+                   open: @escaping () -> Void = {}) -> AgentCompactHeader {
         AgentCompactHeader(title: far.row.title, project: far.project,
                            chip: far.row.state.map { AgentStateChip(state: $0, kind: far.row.agentKind) },
-                           menu: AgentSessionMenuButton(store: nil, session: nil, ask: { _ in }, panes: panes, pane: pane,
+                           menu: AgentSessionMenuButton(store: nil, session: nil, ask: ask, open: open, panes: panes, pane: pane,
                                                         keyPanes: keyPanes),
                            xray: AgentXrayButton(pane: xrayPane, target: XrayTarget.of(far.row)), switcher: switcher, far: far)
     }
@@ -6199,7 +6227,7 @@ struct AgentSessionHeader: View {
     var menuStore: AgentIslandStore? { ended ? nil : store }
     /// QA #668 INFO-4: the state chip reads "Ended" for an ended session, in the same slot.
     var stateChip: AgentStateChip {
-        guard let session else { return AgentStateChip(state: row.state ?? .idle, kind: row.agentKind) }   // drawn only with a state
+        guard let session else { return AgentStateChip(state: row.state ?? .idle, kind: row.agentKind, renaming: renaming) }   // drawn only with a state
         return AgentStateChip(state: session.state, kind: AgentSidebar.AgentKind.of(session), ended: ended, renaming: renaming)
     }
     /// #3282: another Mac may not say a session's state: no chip, never "Idle".
@@ -6328,8 +6356,8 @@ struct AgentSessionHeader: View {
         Group { slotParts }
         .opacity(renaming ? 0 : 1)
         .overlay(alignment: .leading) {
-            if let rename, let session {
-                AgentRenameField(name: session.name, edit: rename, end: endRename)
+            if let rename, let name = session?.name ?? far.map({ OutsideText.shown($0.remote.name) }) {
+                AgentRenameField(name: name, edit: rename, end: endRename)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .id(ObjectIdentifier(rename))   // per edit: Rename on another row gets a new field, never this one's text
             }

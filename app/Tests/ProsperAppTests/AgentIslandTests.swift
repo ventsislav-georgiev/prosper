@@ -1301,6 +1301,29 @@ final class AgentIslandTests: XCTestCase {
         }
     }
 
+    /// #3283: a session of another Mac: no window here is its own, so none is focused or searched; the terminal the settings
+    /// name attaches there, or the command is copied. A host or name dch would read as a flag opens nothing.
+    @MainActor func testAFarSessionOpensOnItsMacAndFocusesNoLocalWindow() {
+        let s = session("a;b", .idle, dir: "@mini")
+        for click in [AgentIslandClick.sessions, .open] {
+            let (c, l) = clickController(.app(4242), click, s)
+            c.jump(s, fromWindow: true)
+            XCTAssertEqual(l.calls.map(\.1), [.arguments(AgentIsland.attachArgv(s.key, dch: "/opt/fake/dch"))], "\(click)")
+            XCTAssertTrue(l.focused.isEmpty && l.shown.isEmpty, "\(click)")
+            drain(c)
+        }
+        let (c, l) = clickController(.app(4242), .copy, s)
+        c.jump(s, fromWindow: true)
+        XCTAssertTrue(l.calls.isEmpty)
+        XCTAssertEqual(Pasteboard.general.string(forType: .string), "dch --host mini -a 'a;b'")
+        for (dir, name) in [("@-x", "api"), ("@mini", "-k"), ("@", "api")] {
+            let bad = session(name, .idle, dir: dir)
+            let (c, l) = clickController(.notAttached, .open, bad)
+            c.jump(bad, fromWindow: true)
+            XCTAssertTrue(l.calls.isEmpty && l.events.isEmpty, "\(dir) \(name)")
+        }
+    }
+
     @MainActor func testCopySettingCopiesANotAttachedSession() {
         let s = session("s", .idle, dir: "/x/other dir")
         let (c, l) = clickController(.notAttached, .copy, s)

@@ -826,6 +826,7 @@ enum AgentIsland {
     /// `-f`. A session outside the default dir needs its dir, or the paste would
     /// spawn a new session of that name in the default one.
     static func attachCommand(_ key: AgentSessionKey, defaultDir: String) -> String {
+        if let host = key.remoteHost { return "dch --host \(shellQuoted(host)) -a \(shellQuoted(key.name))" }   // #3283
         let cmd = "dch -n \(shellQuoted(key.name))"
         return key.dir == defaultDir ? cmd : "DCH_SOCKET_DIR=\(shellQuoted(key.dir)) \(cmd)"
     }
@@ -840,8 +841,8 @@ enum AgentIsland {
     /// with "=" goes through `sh -c 'exec "$0" "$@"'`, which keeps dch's argv[0]
     /// its path. No "--" after exec: /bin/dash (a valid /bin/sh) rejects it.
     static func attachArgv(_ key: AgentSessionKey, dch: String) -> [String] {
-        ["/usr/bin/env", "DCH_SOCKET_DIR=\(key.dir)"] + (dch.contains("=") ? ["/bin/sh", "-c", #"exec "$0" "$@""#] : [])
-            + [dch, "-n", key.name]
+        ["/usr/bin/env", "DCH_SOCKET_DIR=\(key.remoteHost == nil ? key.dir : DchCommand.defaultSocketDir)"] + (dch.contains("=") ? ["/bin/sh", "-c", #"exec "$0" "$@""#] : [])
+            + [dch] + (key.remoteHost.map { ["--host", $0, "-a"] } ?? ["-n"]) + [key.name]   // #3283: attach only, on that Mac
     }
 
     /// #505: Ghostty's `new window with configuration {command}` (Ghostty.sdef),

@@ -47,6 +47,14 @@ final class XrayShellsTabTests: XCTestCase {
         XCTAssertTrue(r.envs.last?["DCH_SESSION"] == nil, "never nested in a dch session")
     }
 
+    /// #3298: a session of this Mac named as another Mac's is stopped here.
+    func testAStopOfANameWithAColonStaysOnThisMac() async {
+        let m = AgentWindowModel(), r = Recorder(nil)
+        m.stopShellRun = r.run
+        for name in ["mini:api", "api"] { _ = await m.stopShell(AgentSessionKey(dir: Self.dir, name: name), id: "b1") }
+        XCTAssertEqual(r.envs.map { $0["DCH_NO_REMOTE"] }, ["1", ProcessInfo.processInfo.environment["DCH_NO_REMOTE"]])
+    }
+
     /// dch's answer read honestly. Mutant 2052-stop-any-result-ok (every result read as ok) fails the failed line.
     func testStopReportsDchsReasonOrWhatWentWrong() async {
         let m = AgentWindowModel()

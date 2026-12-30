@@ -5,8 +5,8 @@
   {
    "name": "remote-title-plain",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "                               xrayPane: pane, switcher: switcher,\n                               far: AgentFarHeader(",
-   "new": "                               xrayPane: pane, switcher: nil,\n                               far: AgentFarHeader(",
+   "old": "keyPanes: keyPanes, xrayPane: pane, switcher: switcher,\n                               far: AgentFarHeader(",
+   "new": "keyPanes: keyPanes, xrayPane: pane, switcher: nil,\n                               far: AgentFarHeader(",
    "expect": "killed"
   },
   {

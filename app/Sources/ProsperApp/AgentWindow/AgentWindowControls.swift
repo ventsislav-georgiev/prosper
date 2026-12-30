@@ -316,12 +316,13 @@ enum AgentWindowControls {
         return .side(suffix.map { "\(sideLabel) \($0)" } ?? sideLabel, enabled: suffix == nil)
     }
 
-    /// #3282: the menu of a row of another Mac: a local row's items that work there today. The rest (Open in terminal,
-    /// Rename, Stop, End, Restart, model, group, Stats) is left out, not shown off. `cwd` as its Mac says it.
+    /// #3282: the menu of a row of another Mac: a local row's items that work there, in its order. The rest
+    /// (Restart, model, group, pin, Stats) is left out, not shown off (#3283: AgentRemoteActions.menu). `cwd` as its Mac says it.
     @MainActor
     static func remoteRowMenu(_ r: AgentSidebar.Remote, in m: AgentWindowModel) -> [AgentWindowMenuEntry] {
-        withCopyCwd(AgentPaneLayout.splitsEnabled ? [sideEntry(sideRefusal(.remote(host: r.host, name: r.name), in: m))] : [],
-                    cwd: r.cwd ?? "")
+        let menu = AgentRemoteActions.menu(r, store: m.store)
+        let side = AgentPaneLayout.splitsEnabled ? [sideEntry(sideRefusal(.remote(host: r.host, name: r.name), in: m))] : []
+        return withCopyCwd(menu.prefix(1) + side + menu.dropFirst(), cwd: r.cwd ?? "")
     }
 
     /// show(.side)'s refusal for row `id`; nil: it can.
@@ -446,7 +447,7 @@ enum AgentWindowControls {
         // renamed draws the rename field in place of its title switcher (AgentSessionHeader).
         // shortcut: the too-small fallback (the focused pane alone) is not checked; an undrawn pane has no ⋯ to choose from.
         guard m.layout.zoomed.map({ $0 == pane }) ?? true,
-              m.renaming.map({ AgentWindowModel.rowID(t) != .live($0) }) ?? true else { return [] }
+              m.renaming.map({ AgentWindowModel.rowID(t) != AgentWindowModel.liveRow($0) }) ?? true else { return [] }
         return [.pane(swapLabel, enabled: true, verb: .swap)]
     }
 
@@ -979,7 +980,7 @@ struct AgentRowMenu: View {
             } else if let r = row.record {
                 AgentMenuEntries(entries: snap.entries, act: { m.act($0, r) }, open: {}, side: {})
             } else if let r = row.remote {   // #3282
-                AgentMenuEntries(entries: snap.entries, act: { _ in }, side: { m.openToTheSide(row.id) },
+                AgentMenuEntries(entries: snap.entries, act: { m.ask($0, far: r) }, open: { m.openFar(r) }, side: { m.openToTheSide(row.id) },
                                  copy: { AgentWindowControls.copyCwd(r.cwd ?? "") })
             }
         }
@@ -1052,7 +1053,7 @@ struct AgentMenuEntries: View {
 struct AgentSessionMenuButton: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     let store: AgentIslandStore?
-    /// #3282: nil: a session of another Mac: the pane's own items alone.
+    /// #3282: nil: a session of another Mac: `panes` holds its items (#3283) and the pane's own.
     let session: AgentSession?
     let ask: (AgentWindowVerb) -> Void
     var open: () -> Void = {}
@@ -1132,7 +1133,11 @@ struct AgentSessionMenuButton: View {
             if case let .pane(_, _, v) = e { v } else { nil }
         }
         guard let s else {   // #3282: the same words for the pane's items alone
-            return verbs.contains(.equalize) ? "Split, zoom, equalize or close this pane" : verbs.isEmpty ? "X-ray" : "Split this pane"
+            let pane = verbs.contains(.equalize) ? "split, zoom, equalize or close this pane" : verbs.isEmpty ? "" : "split this pane"
+            if panes.contains(where: { if case .open = $0 { true } else { false } }) {   // #3283: its session's items first
+                return "Open in terminal, rename, stop or end this session" + (pane.isEmpty ? "" : "; " + pane)
+            }
+            return pane.isEmpty ? "X-ray" : pane.prefix(1).uppercased() + pane.dropFirst()
         }
         let today = ended ? AgentWindowControls.endedReason : help(s)
         guard splits, !verbs.isEmpty else { return today }
@@ -1466,8 +1471,10 @@ struct AgentNoticeLine: View {
     /// header's moved into the "⋯".
     var open: (() -> Void)?
     var ended = false
+    /// #3283: the action text of a session of another Mac, which the island's store does not hold.
+    var words: String?
     var body: some View {
-        if let plain = refusal ?? AgentWindowControls.notice(store, key) {
+        if let plain = refusal ?? AgentWindowControls.notice(store, key) ?? words {
             let text = refusal ?? Self.named(store, key) ?? plain
             HStack(alignment: .firstTextBaseline, spacing: sz(6)) {
                 Image(systemName: "info.circle").foregroundStyle(Neon.blue)

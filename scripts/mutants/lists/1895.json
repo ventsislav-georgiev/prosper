@@ -61,7 +61,7 @@
   {
    "name": "swap-offered-while-renaming",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
-   "old": "              m.renaming.map({ AgentWindowModel.rowID(t) != .live($0) }) ?? true else { return [] }",
+   "old": "              m.renaming.map({ AgentWindowModel.rowID(t) != AgentWindowModel.liveRow($0) }) ?? true else { return [] }",
    "new": "              true else { return [] }",
    "expect": "killed"
   },

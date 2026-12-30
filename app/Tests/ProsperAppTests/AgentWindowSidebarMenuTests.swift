@@ -706,8 +706,13 @@ final class AgentWindowSidebarMenuTests: XCTestCase {
         let remote = AgentSidebar.RowID.remote(host: "host-a", name: "api")
         XCTAssertTrue(m.row(remote) != nil, "precondition: the remote row is drawn")
         let far = parts(remote)
-        XCTAssertEqual(far.entries, [[.side("Open to the Side", enabled: true), .copyCwd(enabled: false)]])
-        XCTAssertTrue(far.switches.isEmpty && far.move.isEmpty && far.dividers == 0, "no more")
+        XCTAssertEqual(far.entries, [AgentRowMenu.snapshot(try XCTUnwrap(m.row(remote)), store: st, model: m).entries], "one body run, the same items")
+        let verbs = far.entries.flatMap { $0 }.compactMap { (e: AgentWindowMenuEntry) -> AgentWindowVerb? in
+            if case let .item(_, _, verb) = e { return verb }
+            return nil
+        }
+        XCTAssertEqual(verbs, [.rename, .stop, .kill], "#3283")
+        XCTAssertTrue(far.switches.isEmpty && far.move.isEmpty, "no more")
         for id in [AgentSidebar.RowID.live(AgentSessionKey(dir: Self.dir, name: "gone"))] {
             let q = parts(id)
             XCTAssertTrue(q.entries.isEmpty && q.switches.isEmpty && q.move.isEmpty && q.dividers == 0, "nothing for \(id)")

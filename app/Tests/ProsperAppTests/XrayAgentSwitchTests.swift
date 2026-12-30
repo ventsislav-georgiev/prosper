@@ -56,6 +56,14 @@ final class XrayAgentSwitchTests: XCTestCase {
         XCTAssertEqual(r.timeouts, [15, 15])
     }
 
+    /// #3298: a session of this Mac named as another Mac's is switched here.
+    func testASwitchInANameWithAColonStaysOnThisMac() async {
+        let m = AgentWindowModel(), r = Recorder(nil)
+        m.viewAgentRun = r.run
+        for name in ["mini:api", "api"] { _ = await m.viewAgent(AgentSessionKey(dir: Self.dir, name: name), id: "a1") }
+        XCTAssertEqual(r.envs.map { $0["DCH_NO_REMOTE"] }, ["1", ProcessInfo.processInfo.environment["DCH_NO_REMOTE"]])
+    }
+
     /// Mutant 2053-short-bound (the switch on islandTimeout) fails: dch's dialog wait alone is 5 s.
     func testTheSwitchBoundCoversDchsDialogDrive() {
         XCTAssertEqual(AgentWindowModel.viewAgentTimeout, 15)

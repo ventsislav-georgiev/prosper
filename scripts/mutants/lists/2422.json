@@ -85,8 +85,8 @@
   {
    "name": "inputs-drop-query",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "hideEmptyGroups: store?.hideEmptyGroups ?? false,\n                                   historyQuery: historyQuery, groupTabs: store?.groupTabs ?? true)",
-   "new": "hideEmptyGroups: store?.hideEmptyGroups ?? false,\n                                   historyQuery: \"\", groupTabs: store?.groupTabs ?? true)",
+   "old": "hideEmptyGroups: store?.hideEmptyGroups ?? false,\n                                   historyQuery: historyQuery, groupTabs: store?.groupTabs ?? true, farActions: farActions.version)",
+   "new": "hideEmptyGroups: store?.hideEmptyGroups ?? false,\n                                   historyQuery: \"\", groupTabs: store?.groupTabs ?? true, farActions: farActions.version)",
    "expect": "killed",
    "note": "testDrawnHeaderCountsMatchesOfTotal: a query edit must rebuild, not take the activity-only fast path (QA r1256, #2422)"
   }
