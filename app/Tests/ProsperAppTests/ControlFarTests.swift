@@ -520,6 +520,17 @@ final class ControlFarTests: XCTestCase {
         XCTAssertEqual(xray.calls, [])
     }
 
+    /// sec-1's N1: the target lost on the way is a refusal, never this Mac's session of the same name.
+    func testAHostWithNoTargetBoundReadsNothing() async {
+        for host in [ControlJSON.string("studio"), .null] {
+            do {
+                _ = try await ControlXray.search(["session": .string("api"), "query": .string("build"), "host": host])
+                XCTFail("read")
+            } catch { XCTAssertEqual((error as? ControlError)?.message, "Nothing was read: the session is on another Mac") }
+        }
+        XCTAssertEqual(xray.calls, [])
+    }
+
     func testATranscriptIsMadeOfTheChapters() async {
         speak(Self.lists([Self.row("api")]))
         xray.set("--host studio --xray api --json", 0, Self.chapters)

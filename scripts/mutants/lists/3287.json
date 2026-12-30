@@ -40,6 +40,9 @@
    "expect": "killed", "filter": "ControlFarTests/testTheIslandOffAShimAndAnOldDchAreRefusedInWords"},
   {"name": "next-skips-the-prompts-left-out", "file": "app/Sources/ProsperApp/Control/ControlFar.swift",
    "old": "if since != nil { next = c.at }", "new": "",
-   "expect": "killed", "filter": "ControlFarTests/testATranscriptIsMadeOfTheChapters"}
+   "expect": "killed", "filter": "ControlFarTests/testATranscriptIsMadeOfTheChapters"},
+  {"name": "a-lost-target-reads-this-mac", "file": "app/Sources/ProsperApp/Control/ControlXray.swift",
+   "old": "        guard args[\"host\"] == nil else { throw ControlError(\"Nothing was read: the session is on another Mac\") }\n", "new": "",
+   "expect": "killed", "filter": "ControlFarTests/testAHostWithNoTargetBoundReadsNothing"}
  ]
 }

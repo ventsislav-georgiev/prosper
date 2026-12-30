@@ -51,6 +51,8 @@ enum ControlXray {
     static func reader(_ args: [String: ControlJSON]) throws -> (target: XrayTarget, dch: String, run: XrayPanels.Run) {
         let dch = try gated()
         if let t = far.get() { return (t, dch, XrayPanels.shared.requests.run(for: t, cold: XrayPanels.run)) }
+        // #3287: a host with no target bound would read this Mac's session of that name.
+        guard args["host"] == nil else { throw ControlError("Nothing was read: the session is on another Mac") }
         let st = try ControlSessions.store()
         let s = try ControlFar.here(ControlSessions.string(args, "session"), in: st) { try DCHControl.xrayTarget(args, in: st.sessions) }   // #2737: shared with the engine's port
         guard let t = XrayRefLink.target(s.key) else { throw ControlError("\(s.name) has no X-ray (dch reads its name as a flag)") }
