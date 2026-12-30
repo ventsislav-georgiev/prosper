@@ -48,7 +48,7 @@ extension XrayTarget {
 
     static func of(_ row: AgentSidebar.Row?, version: [Int]?) -> XrayTarget? {
         guard !shell(row) else { return nil }   // #2196: a shell pane has no X-ray
-        if let r = row?.remote { return XrayTarget(host: r.host, name: r.name) }   // #3281
+        if let r = row?.remote { return r.ended ? nil : XrayTarget(host: r.host, name: r.name) }   // #3281; #3308: its picture asks nothing there
         let t = row?.session.map { XrayTarget(name: $0.key.name, dir: $0.key.dir) }
             ?? row.flatMap { recordTarget($0, version: version) }
         guard let t, !t.session.isEmpty, !t.session.hasPrefix("-") else { return nil }

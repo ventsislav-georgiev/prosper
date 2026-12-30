@@ -392,6 +392,14 @@ final class AgentRemoteSessions {
         remoteSessions.contains { .remote(host: $0.host, name: $0.name) == id }
     }
 
+    /// #3308: `host` answers now, so a session it does not list is gone; false: it does not answer. nil: nobody says, the
+    /// bare list with no row of it.
+    func answers(_ host: String) -> Bool? {
+        if !remoteHosts.isEmpty { return remoteHosts.contains { $0.host == host && !$0.stale } }
+        let rows = remoteSessions.filter { $0.host == host }
+        return rows.isEmpty ? nil : rows.contains { !$0.stale }
+    }
+
     /// #3282: the same while somebody wants the list; what is kept after that says nothing of now.
     func listsNow(_ key: AgentSessionKey) -> Bool { !wants.isEmpty && remoteSessions.contains { AgentSidebar.key($0) == key } }
 

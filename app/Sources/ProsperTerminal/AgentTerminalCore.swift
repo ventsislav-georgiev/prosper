@@ -694,6 +694,24 @@ package final class AgentTerminalCore {
         if phase != .idle { phase = .idle }
     }
 
+    /// #3308: `k`, whose screen this is, ended on its Mac: the client goes if it is still there, the last picture stays.
+    /// False, nothing done: no byte of it was ever drawn.
+    package func end(as k: AgentSessionKey) -> Bool {
+        if let inbox { drain(inbox) }   // the tail the exit would have brought
+        guard screen != nil, fed else { return false }
+        generation += 1   // no reconnect, no timer of this attach
+        reconnecting = false
+        inbox?.close()
+        inbox = nil
+        child?.terminate()
+        child = nil
+        writer.child = nil
+        key = k   // a parked screen has none
+        phase = .ended
+        revealed = true
+        return true
+    }
+
     /// #1615: `s` went into a second surface: SwiftUI remade the pane's view (a focus switch between two layout panes
     /// swaps each pane's branch, AgentPaneArea.pane), and the new surface's grid starts empty while dch sends only new
     /// output, so both panes drew nothing but the cursor. A fresh attach has dch replay the screen and scrollback into a

@@ -212,6 +212,7 @@ final class XrayRemoteMarksTests: XCTestCase {
             let r = rig()
             let (w, m) = windowed(r)
             withExtendedLifetime((w, m)) {
+                guard !fake.args.isEmpty else { return XCTFail("the far session was never asked") }   // send(0) traps
                 fake.send(fake.args.count, XrayGridMarksTests.snapshot())
                 let pane = m.layout.focused
                 let panel = XrayPanelModel(target: target, tab: .refs)

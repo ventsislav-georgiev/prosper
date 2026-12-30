@@ -1,0 +1,30 @@
+{
+ "entry": 3308,
+ "filter": "AgentRemoteEndedPaneTests",
+ "mutants": [
+  {"name": "silent-mac-is-an-end", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSessions.swift",
+   "old": "remoteHosts.contains { $0.host == host && !$0.stale }", "new": "remoteHosts.contains { $0.host == host }", "expect": "killed",
+   "filter": "AgentRemoteEndedPaneTests/testASilentMacIsNoEnd"},
+  {"name": "bare-list-is-an-end", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "remotes.answers(h) ?? (term.phase == .ended && kept.remote?.stale == false)", "new": "remotes.answers(h) ?? true", "expect": "killed",
+   "filter": "AgentRemoteEndedPaneTests/testASilentMacIsNoEnd"},
+  {"name": "new-session-keeps-the-old-picture", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "stays = e.target == t && !relisted", "new": "stays = e.target == t", "expect": "killed",
+   "filter": "AgentRemoteEndedPaneTests/testANewSessionOfThatNameDoesNotTakeThePicture"},
+  {"name": "picture-stays-armed", "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "images.drop()\n        armed = nil", "new": "images.drop()", "expect": "killed",
+   "filter": "AgentRemoteEndedPaneTests/testANewSessionOfThatNameDoesNotTakeThePicture"},
+  {"name": "blank-screen-is-a-picture", "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
+   "old": "guard screen != nil, fed else { return false }", "new": "guard screen != nil else { return false }", "expect": "killed",
+   "filter": "AgentRemoteEndedPaneTests/testAPaneThatDrewNothingHasNoPicture"},
+  {"name": "picture-keeps-its-client", "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
+   "old": "child?.terminate()\n        child = nil\n        writer.child = nil\n        key = k", "new": "key = k", "expect": "killed",
+   "filter": "AgentRemoteEndedPaneTests/testTheListIsBeforeTheClientsExit"},
+  {"name": "picture-of-another-session", "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "guard (key ?? (screen == nil ? nil : parked)) == k, core.end(as: k)", "new": "guard core.end(as: k)", "expect": "killed",
+   "filter": "AgentRemoteEndedPaneTests/testAScreenOfAnEarlierSessionIsNotThePictureOfTheNext"},
+  {"name": "ended-one-offers-verbs", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "r.ended ? [] : AgentRemoteActions.menu(r, store: m.store)", "new": "AgentRemoteActions.menu(r, store: m.store)", "expect": "killed",
+   "filter": "AgentRemoteEndedPaneTests/testTheHeaderSaysEndedAndOffersNoVerbOfTheSession"}
+ ]
+}

@@ -5,8 +5,8 @@
   {
    "name": "follow_remote_guard",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "let target = XrayRefLink.decorate() ? key.flatMap(XrayRefLink.target) : nil",
-   "new": "let target = XrayRefLink.decorate() && remoteHost == nil ? key.flatMap(XrayRefLink.target) : nil",
+   "old": "let target = XrayRefLink.decorate() && !picture ? key.flatMap(XrayRefLink.target) : nil",
+   "new": "let target = XrayRefLink.decorate() && !picture && remoteHost == nil ? key.flatMap(XrayRefLink.target) : nil",
    "expect": "killed"
   },
   {

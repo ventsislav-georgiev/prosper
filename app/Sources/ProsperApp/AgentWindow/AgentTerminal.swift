@@ -290,6 +290,7 @@ final class AgentTerminalController: ObservableObject {
             if held != nil { held = nil }
             if key != armed { armed = nil }
         }, switched: {
+            picture = false   // #3308
             focusPending = false   // #845: a focus asked for on another session never lands on this one
             sessionPty = nil   // #896: the last session's size never shows on this one
             closeFind(refocus: false)   // QA #694 INFO-1: the find bar goes with the session, the keys stay put
@@ -393,7 +394,7 @@ final class AgentTerminalController: ObservableObject {
     func followFocus() {
         guard paneFocused(), let view, let w = view.window else { return }
         let id = ObjectIdentifier(w)
-        let target = XrayRefLink.decorate() ? key.flatMap(XrayRefLink.target) : nil
+        let target = XrayRefLink.decorate() && !picture ? key.flatMap(XrayRefLink.target) : nil
         if let old = Self.focusHolders[id]?.terminal, old !== self { old.view?.marks.follow = nil }
         Self.focusHolders[id] = FocusHolder(terminal: self)
         view.marks.follow = focusFollow(target, id)
@@ -483,9 +484,27 @@ final class AgentTerminalController: ObservableObject {
     /// replaces it with a fresh one.
     func park() {
         guard key != nil else { return }
-        let kept = screen
+        let kept = screen, was = key
         attach(nil, leave: .detach)
         core.screen = kept
+        parked = was
+    }
+
+    /// #3308: whose screen `park` left; read only while there is one and no key.
+    private var parked: AgentSessionKey?
+    /// #3308: it shows the last picture of a session of another Mac that ended: no X-ray follow goes there for it.
+    private var picture = false
+
+    /// #3308: session `k` of another Mac ended: its last picture stays, with no client and nothing armed, so a new session
+    /// of that name never comes into it. False: this terminal holds no picture of `k`.
+    func keepPicture(of k: AgentSessionKey) -> Bool {
+        guard (key ?? (screen == nil ? nil : parked)) == k, core.end(as: k) else { return false }
+        images.drop()
+        armed = nil
+        if held != nil { held = nil }
+        picture = true
+        followFocus()
+        return true
     }
 
     /// OQ-66 (operator, 2026-11-10): a program sets the clipboard (OSC 52) only while someone is looking

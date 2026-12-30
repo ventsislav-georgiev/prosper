@@ -3960,8 +3960,13 @@ struct AgentRemoteHeader: View {
 
     /// The "⋯" as a local header's: the session's items (#3283), then the pane's.
     @MainActor static func menu(_ m: AgentWindowModel, _ r: AgentSidebar.Remote, pane: UUID, focused: Bool) -> [AgentWindowMenuEntry] {
-        AgentRemoteActions.menu(r, store: m.store) + (focused ? [.divider] + [AgentsNSWindow.xrayItem(m)].compactMap { $0 } : [])
+        verbs(m, r) + (focused ? [.divider] + [AgentsNSWindow.xrayItem(m)].compactMap { $0 } : [])
             + AgentWindowControls.paneMenu(m, pane: pane) + AgentWindowControls.swapMenu(m, pane: pane)
+    }
+
+    /// #3308: an ended session takes none.
+    @MainActor static func verbs(_ m: AgentWindowModel, _ r: AgentSidebar.Remote) -> [AgentWindowMenuEntry] {
+        r.ended ? [] : AgentRemoteActions.menu(r, store: m.store)
     }
 
     /// Several panes: the one-line header, as a local session's.
@@ -3991,9 +3996,9 @@ struct AgentRemoteHeader: View {
             AgentCompactHeader.of(far: AgentFarHeader(row: row, remote: remote), panes: panes, pane: run, keyPanes: keyPanes,
                                   xrayPane: pane, switcher: switcher, ask: ask, open: open)
         } else {
-            AgentSessionHeader(row: row, session: nil, cwd: nil, open: open, ask: ask, rename: rename, endRename: endRename,
-                               panes: panes, pane: run, keyPanes: keyPanes, xrayPane: pane, switcher: switcher,
-                               far: AgentFarHeader(row: row, remote: remote, list: AnyView(todosButton)))
+            AgentSessionHeader(row: row, session: nil, cwd: nil, open: open, ask: ask, ended: remote.ended, rename: rename,
+                               endRename: endRename, panes: panes, pane: run, keyPanes: keyPanes, xrayPane: pane, switcher: switcher,
+                               far: AgentFarHeader(row: row, remote: remote, list: remote.ended ? nil : AnyView(todosButton)))
                 .contentShape(Rectangle())   // #1914: a layout pane drags from the header's gap too
         }
     }
@@ -4429,7 +4434,7 @@ struct AgentDetailView: View {
         VStack(spacing: 0) {
             if let store = model.store {
                 AgentNoticeLine(store: store, key: AgentSidebar.key(r), refusal: paneRefusalText ?? model.refusalText(row.id),
-                                open: { model.openFar(r) }, words: model.farActions.words[AgentSidebar.key(r)])
+                                open: { model.openFar(r) }, ended: r.ended, words: model.farActions.words[AgentSidebar.key(r)])
             }
             XrayRecapStrip(pane: model.layout.focused, target: XrayTarget.of(row))
         }
@@ -5503,7 +5508,7 @@ struct AgentPaneTerminalColumn: View, Equatable {
             let pane = r.pane, row: AgentSidebar.Row
             switch shown { case let .local(x, _, _), let .remote(x, _): row = x }
             objects = [ObjectIdentifier(m), ObjectIdentifier(r), ObjectIdentifier(t)] + [m.store.map(ObjectIdentifier.init)].compactMap { $0 }
-            menu = (row.remote.map { AgentRemoteActions.menu($0, store: m.store) } ?? [])   // #3283
+            menu = (row.remote.map { AgentRemoteHeader.verbs(m, $0) } ?? [])   // #3283
                 + (focused ? [AgentWindowMenuEntry.divider] + [AgentsNSWindow.xrayItem(m)].compactMap { $0 } : [])
                 + AgentWindowControls.paneMenu(m, pane: pane) + AgentWindowControls.swapMenu(m, pane: pane)
             keyPanes = focused ? m.layout.panes.count : nil
@@ -5530,6 +5535,7 @@ struct AgentPaneTerminalColumn: View, Equatable {
             return row.remote.map { .remote(row, $0) }
         }
         if let e = r.ended, let s = e.row.session { return .local(e.row, s, ended: true) }
+        if let e = r.ended, let x = e.row.remote { return .remote(e.row, x) }   // #3308
         if case .live(let s)? = r.content, let row = m.row(.live(s.key)) { return .local(row, s, ended: false) }
         if let x = m.paneRemote(r.pane), let row = m.row(.remote(host: x.host, name: x.name)) { return .remote(row, x) }
         return nil
@@ -5900,9 +5906,11 @@ struct AgentCompactHeader: View {
     static func of(far: AgentFarHeader, panes: [AgentWindowMenuEntry], pane: @escaping (AgentPaneVerb) -> Void,
                    keyPanes: Int?, xrayPane: UUID, switcher: AgentPaneSwitch?, ask: @escaping (AgentWindowVerb) -> Void = { _ in },
                    open: @escaping () -> Void = {}) -> AgentCompactHeader {
-        AgentCompactHeader(title: far.row.title, project: far.project,
-                           chip: far.row.state.map { AgentStateChip(state: $0, kind: far.row.agentKind) },
-                           menu: AgentSessionMenuButton(store: nil, session: nil, ask: ask, open: open, panes: panes, pane: pane,
+        let ended = far.remote.ended   // #3308
+        return AgentCompactHeader(title: far.row.title, project: far.project,
+                           chip: (far.row.state ?? (ended ? .idle : nil)).map { AgentStateChip(state: $0, kind: far.row.agentKind, ended: ended) },
+                           ended: ended,
+                           menu: AgentSessionMenuButton(store: nil, session: nil, ask: ask, open: open, ended: ended, panes: panes, pane: pane,
                                                         keyPanes: keyPanes),
                            xray: AgentXrayButton(pane: xrayPane, target: XrayTarget.of(far.row)), switcher: switcher, far: far)
     }
@@ -6243,11 +6251,11 @@ struct AgentSessionHeader: View {
     var menuStore: AgentIslandStore? { ended ? nil : store }
     /// QA #668 INFO-4: the state chip reads "Ended" for an ended session, in the same slot.
     var stateChip: AgentStateChip {
-        guard let session else { return AgentStateChip(state: row.state ?? .idle, kind: row.agentKind, renaming: renaming) }   // drawn only with a state
+        guard let session else { return AgentStateChip(state: row.state ?? .idle, kind: row.agentKind, ended: ended, renaming: renaming) }   // drawn only with a state
         return AgentStateChip(state: session.state, kind: AgentSidebar.AgentKind.of(session), ended: ended, renaming: renaming)
     }
     /// #3282: another Mac may not say a session's state: no chip, never "Idle".
-    var chipShown: Bool { session != nil || row.state != nil }
+    var chipShown: Bool { session != nil || row.state != nil || ended }
     /// #829 G4: the title is a text field (Rename…) while `rename` is set; `endRename` gets the text on Return,
     /// nil on Esc or focus loss (true: the edit goes on).
     var rename: AgentRenameEdit?

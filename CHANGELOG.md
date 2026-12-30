@@ -41,6 +41,8 @@ tag from the now-released section and put it on the new top draft.
   does not load says why in plain words. (#3224)
 - Sessions of another Mac can be restarted from their row and header menus, and moved to a group of that Mac by the
   menu or by dragging the row, as local ones can. (#3290)
+- When a session on another Mac ends, its pane keeps the last picture of its terminal, marked Ended, until its History
+  card comes, as a session on this Mac does. (#3308)
 
 ## v2.215.0
 

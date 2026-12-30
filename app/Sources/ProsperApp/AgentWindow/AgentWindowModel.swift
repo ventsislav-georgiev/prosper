@@ -73,6 +73,8 @@ enum AgentSidebar {
         var group: InGroup = .notSaid
         /// #3290: the group set for it by hand; `ungrouped`: none, its place is by pattern.
         var manual: InGroup = .notSaid
+        /// #3308: the row kept with the last picture of a session that ended.
+        var ended = false
         /// #3189: its host's word on its group; a host that says nothing is not one that says "none".
         enum InGroup: Equatable, Sendable { case notSaid, ungrouped, named(String) }
         /// #3189: a local row's steps: the alias, else the harness title, else the name.
@@ -3128,20 +3130,37 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         let was = r.content
         let c = store == nil ? nil : resolvedContent(of: r.pane, t)
         if case .live(let s)? = c { r.liveRow = row(.live(s.key)) }
+        var relisted = false
+        if case let .remote(h, n)? = t, remoteLists(.remote(host: h, name: n)) {
+            r.liveRow = row(.remote(host: h, name: n))
+            relisted = true
+        }
         // #900 N900-e (4.4): a suspended pane (zoomed away, too-small hidden: gate on only) keeps its blocks: Ended too.
-        if case .notRunning? = c, case .live? = was, r.ended == nil, visible,
+        if case .notRunning? = c, case .live? = was, !relisted, r.ended == nil, visible,
            r.transcript.running || r.transcript.suspended,
            let t, let kept = r.liveRow, kept.id == Self.rowID(t) {
             r.ended = (t, kept)
+        } else if r.ended == nil, visible, case .notRunning? = c, let t, let kept = farPicture(r, t) {
+            r.ended = (t, kept)
         } else if let e = r.ended {
             var stays = false
-            if case .notRunning? = c { stays = e.target == t }
+            if case .notRunning? = c { stays = e.target == t && !relisted }
             if !stays {
                 r.ended = nil
                 r.transcript.drop()   // the one swap, a name reuse, a retarget: the kept model goes (4.4 (b), (e))
             }
         }
         if r.content != c { r.content = c }   // published only on a change (one view update per change)
+    }
+
+    /// #3308: the row of another Mac's session that ended, when pane `r` still holds its last picture (made final here). Ended:
+    /// its Mac answers and does not list it; where the list does not say who answers, the client ended without an error.
+    private func farPicture(_ r: AgentPaneRuntime, _ t: PaneTarget) -> AgentSidebar.Row? {
+        guard case let .remote(h, n) = t, var kept = r.liveRow, kept.id == Self.rowID(t), !remoteLists(kept.id),
+              let term = r.terminal, remotes.answers(h) ?? (term.phase == .ended && kept.remote?.stale == false),
+              term.keepPicture(of: AgentTerminalSpawn.remoteKey(host: h, name: n)) else { return nil }
+        kept.remote?.ended = true
+        return kept
     }
 
     func isCollapsed(_ title: String) -> Bool {
@@ -4088,7 +4107,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     var newSessionFocused: AgentNewSession.FocusedFolder? {
         if focusedTarget != nil || selection != nil {
             // A remote row's folder is that Mac's: the picker never starts here in it (it falls back).
-            if let r = selectedRow?.remote { return AgentNewSession.FocusedFolder(start: r.cwd, remote: true) }
+            if let r = selectedRow?.remote, !r.ended { return AgentNewSession.FocusedFolder(start: r.cwd, remote: true) }
             guard !focusedEnded, let s = selectedRow?.session else { return nil }
             return AgentNewSession.FocusedFolder(live: transcript.cwd, start: s.cwd)
         }
