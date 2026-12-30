@@ -85,6 +85,7 @@ final class AgentRemoteSessionsTests: XCTestCase {
         XCTAssertTrue(l.remoteHostNow("studio") == nil)
         l.want(.island)
         XCTAssertEqual(rig.follows.count, 2, "wanted again")
+        XCTAssertTrue(l.remoteHostNow("studio") == nil, "kept from the old child: the new one has said nothing yet")
         f.send(Self.line(["web"]))
         XCTAssertEqual(names(l), ["api"], "a line of the old child beside the new one")
         l.unwant(.island)

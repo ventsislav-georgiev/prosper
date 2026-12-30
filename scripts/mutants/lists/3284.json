@@ -23,6 +23,9 @@
   {"name": "kept-rows-are-listed-now", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSessions.swift",
    "old": "!wants.isEmpty && remoteSessions.contains", "new": "remoteSessions.contains",
    "expect": "killed", "filter": "AgentRemoteSessionsTests/testAnotherOneWhoWantsTheListOpensNothingForAHiddenOrClosedWindow"},
+  {"name": "address-before-the-new-child-spoke", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSessions.swift",
+   "old": "guard follower != nil, !followFirst else { return nil }", "new": "guard follower != nil else { return nil }",
+   "expect": "killed", "filter": "AgentRemoteSessionsTests/testTheChildRunsUntilTheLastWhoWantsItLeaves"},
   {"name": "a-hidden-windows-link-has-an-address", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
    "old": "visible && !closed ? remotes.remoteHostNow(host) : nil", "new": "remotes.remoteHostNow(host)",
    "expect": "killed", "filter": "AgentRemoteSessionsTests/testAnotherOneWhoWantsTheListOpensNothingForAHiddenOrClosedWindow"}
