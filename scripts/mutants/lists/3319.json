@@ -14,7 +14,7 @@
   {"name": "restart-without-include-agents", "file": "app/Sources/ProsperApp/Server/DchCtl.swift", "filter": "DchCtlServedTests/testTheBadForms",
    "old": "case .agents: if !agents {", "new": "case .agents: if !agents, !json {", "expect": "killed"},
   {"name": "a-word-too-many", "file": "app/Sources/ProsperApp/Server/DchCtl.swift", "filter": "DchCtlServedTests/testTheBadForms",
-   "old": "if argv.count > (rule.tail == .tail ? 5 : 4) {", "new": "if argv.count > 5 {", "expect": "killed"},
+   "old": "if argv.count > (rule.tail == .tail ? 5 : rule.tail == .nothing ? 3 : 4) {", "new": "if argv.count > 5 {", "expect": "killed"},
   {"name": "colon-name-passes", "file": "app/Sources/ProsperApp/Server/DchCtl.swift", "filter": "DchCtlServedTests/testEveryVerbRefusesTheSameFlagsNamesAndCounts",
    "old": "        if let nameWhy { return nameWhy }\n", "new": "", "expect": "killed"},
   {"name": "restart-without-the-create-gate", "file": "app/Sources/ProsperApp/Server/DchCtl.swift", "filter": "DchCtlServedTests/testOnlyRestartIsBehindTheCreateGateAndAfterItsShape",

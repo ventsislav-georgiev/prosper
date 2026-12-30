@@ -425,6 +425,7 @@ final class DchXrayFlagParityTests: XCTestCase {
             (["--answer", "OQ-7", "yes", "--json"], "--answer", [1, 188, 0], [1, 189, 0]),
             (["--json", "--notify", "api", "--answer", "q1", "t"], "--notify", [1, 188, 0], [1, 189, 0]),
             (["--prompts", "--json", "--limit", "500"], "--prompts", [1, 222, 0], [1, 223, 0]),
+            (["--recent", "--json"], "--recent", [1, 315, 0], [1, 316, 0]),   // #3334
         ]
         for (a, f, below, at) in gates {
             let tag = a.joined(separator: " ")

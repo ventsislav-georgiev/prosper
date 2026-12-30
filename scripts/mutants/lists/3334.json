@@ -1,0 +1,27 @@
+{
+ "entry": 3334,
+ "filter": "DchCtlTellTests",
+ "note": "#3334: Prosper's own server takes --tell (ctl-tell), --interrupt (ctl-interrupt) and --recent on --xray (xray-recent). Every dch is a /bin/sh fake.",
+ "mutants": [
+  {"name": "tell-one-byte-over", "file": "app/Sources/ProsperApp/Server/DchCtl.swift", "filter": "DchCtlTellTests/testTellsCountOfBytes",
+   "old": "static let tellMax = 12_001", "new": "static let tellMax = 12_002", "expect": "killed"},
+  {"name": "tell-op-too-early", "file": "app/Sources/ProsperApp/Server/DchCtl.swift", "filter": "DchCtlTellTests/testTheOpsAndTheLimits",
+   "old": "Served(op: \"ctl-tell\", minDch: [1, 315, 0]", "new": "Served(op: \"ctl-tell\", minDch: [1, 314, 0]", "expect": "killed"},
+  {"name": "tell-refusal-repeats-the-word", "file": "app/Sources/ProsperApp/Server/DchCtl.swift", "filter": "DchCtlTellTests/testTellsForms",
+   "old": "            case .tell: return \"\\(verb) takes no other word: the text goes on stdin\"", "new": "            case .tell: return xrayUnlisted(w, verb)", "expect": "killed"},
+  {"name": "tell-flag-twice", "file": "app/Sources/ProsperApp/Server/DchCtl.swift", "filter": "DchCtlTellTests/testTellsForms",
+   "old": "if words != 7 || !json || argv.count != 8 {", "new": "if words != 7 || !json {", "expect": "killed"},
+  {"name": "tell-dials-on", "file": "app/Sources/ProsperApp/Server/DchCtl.swift", "filter": "DchCtlTellTests/testTellsForms",
+   "old": "            return nameWhy\n        case .file, .nothing: break", "new": "            return nil\n        case .file, .nothing: break", "expect": "killed"},
+  {"name": "session-mark-kept", "file": "app/Sources/ProsperApp/Server/DchConnection.swift", "filter": "DchCtlTellTests/testNoMarkOfASessionReachesTheChild",
+   "old": "ctl.env().filter { !$0.key.hasPrefix(\"DCH_SESSION\") }", "new": "ctl.env()", "expect": "killed"},
+  {"name": "log-names-the-request", "file": "app/Sources/ProsperApp/Server/DchConnection.swift", "filter": "DchCtlTellTests/testTheLogHasTheVerbAndTheCountOnly",
+   "old": "log.info(\"ctl \\(argv[0], privacy: .public): ", "new": "log.info(\"ctl \\(argv.joined(separator: \" \"), privacy: .public): ", "expect": "killed"},
+  {"name": "interrupt-fourth-word", "file": "app/Sources/ProsperApp/Server/DchCtl.swift", "filter": "DchCtlTellTests/testInterruptsForms",
+   "old": "rule.tail == .nothing ? 3 : 4)", "new": "rule.tail == .nothing ? 4 : 4)", "expect": "killed"},
+  {"name": "recent-with-another-form", "file": "app/Sources/ProsperApp/Server/DchCtl.swift", "filter": "DchCtlTellTests/testRecentsForms",
+   "old": "one.contains(where: { $0 != \"--follow\" })", "new": "one.count > 1", "expect": "killed"},
+  {"name": "recent-through-a-shim", "file": "app/Sources/ProsperApp/Server/DchConnection.swift", "filter": "DchCtlTellTests/testARefusedRequestStartsNothing",
+   "old": "if DchCtl.saysRecent(argv), !ctl.xrayRecent() {", "new": "if false {", "expect": "killed"}
+ ]
+}

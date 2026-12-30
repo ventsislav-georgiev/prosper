@@ -89,7 +89,7 @@ enum DchFrame {
     static let ctlStderr: UInt8 = 0x32  // raw bytes: a chunk of its stderr
     static let ctlExit: UInt8 = 0x33    // {exit, why?: "cap"|"timeout"|"cancel"|"input"}: always a ran ctl's last frame
     static let ctlCancel: UInt8 = 0x34  // (empty) C→S: cut the running ctl (SIGTERM, SIGKILL 2 s or 660 s later); "ctl-cancel" in ops
-    static let ctlStdin: UInt8 = 0x38   // raw bytes C→S: of the N the last 0x30 said with "stdin" (#3320); "ctl-stdin", "ctl-put" in ops
+    static let ctlStdin: UInt8 = 0x38   // raw bytes C→S: of the N the last 0x30 said with "stdin" (#3320); "ctl-stdin", "ctl-put", "ctl-tell" in ops
 
     /// QA #606 F1: the requests that change the list. After one, the list frame forks until
     /// the island has caught up (DchWatchHub.changed).
@@ -848,6 +848,7 @@ final class DchConnection: @unchecked Sendable {
             }
             if argv.first == "--xray", !ctl.xrayOffered() { return (nil, DchCtl.xrayOff) }
             if let why = DchCtl.refusal(argv, create: create, xrayDch: argv.first == "--xray" ? ctl.xrayDch() : nil, stdin: count) ?? cwdWhy { return (nil, why) }
+            if DchCtl.saysRecent(argv), !ctl.xrayRecent() { return (nil, DchCtl.recentUnlisted) }   // #3334: a dch shim
             if argv.first == "--xray", let shim = ctl.shim() { return (shim.path, nil) }   // #2496: the shim's xray verb
             return ctl.path().map { ($0, nil) } ?? (nil, "dch is not available on this Mac")
         }
@@ -876,7 +877,9 @@ final class DchConnection: @unchecked Sendable {
             let (path, why) = vetted ?? vet()
             guard let path else { leave(); return self.ctlFinal(DchControlOps.error(why ?? "")) }
             let follow = DchCtl.follows(argv), timeout = ctl.timeout(for: argv)
-            var env = ctl.env()
+            // #3334: no DCH_SESSION, nor any name that starts so: a Prosper started inside a session is no caller inside one
+            // (dch refuses --tell and --interrupt there)
+            var env = ctl.env().filter { !$0.key.hasPrefix("DCH_SESSION") }
             env["DCH_STDIN_LEN"] = count.map(String.init)   // #3320: this child's N, never one this app was started with
             if let count { log.info("ctl \(argv[0], privacy: .public): \(count, privacy: .public) bytes of stdin") }   // never a name or a byte
             // #2172, #2173: an --answer's, --search's or --ref's text on dch's stdin, "-" in its argv (serve's ctl_secret)

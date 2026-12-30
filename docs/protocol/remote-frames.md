@@ -121,6 +121,9 @@ the key `tls` ignores it, as any unknown key.
 - **1.1 amendment, 2026-12-30** (Prosper #3311, with dch #975): Prosper serves `ctl-groups`: `--group-rename` and
   `--group-edit` on a 0x30 change its own list of groups ([a group of this Mac](#a-group-of-this-mac)); a `dch serve` never
   lists it. Still `proto` `"1.1"`: a new `ops` name, which an older client ignores.
+- **1.1 amendment, 2026-12-30** (Prosper #3334, with dch #979, #981, #982): `ctl-tell` (`--tell`, a text into a session's own
+  inbox, once per id), `ctl-interrupt` (`--interrupt`, one Escape, never into an open prompt) and `xray-recent` (`--recent` on
+  `--xray`). Prosper serves them as `dch serve` 1.315.0 and 1.316.0. Still `proto` `"1.1"`: new `ops` names.
 - A minor bump only adds: new optional keys, new frames, new `ops` names. A client ignores
   keys and `ops` it does not know.
 - A major bump breaks. A client that reads a newer major than its own refuses the host
@@ -324,6 +327,9 @@ Prosper's ops and their frames:
 | `ctl-tail` | 0x30 with `--tail` | dch serve 1.310.0+; Prosper with dch 1.310.0 or later (#3319) |
 | `ctl-stdin` | 0x30 with `--spawn … --say-stdin --json`, and 0x38 | dch serve 1.308.0+; Prosper with dch 1.308.0 or later (#3320) |
 | `ctl-put` | 0x30 with `--put-file`, and 0x38 | dch serve 1.310.0+; Prosper with dch 1.310.0 or later (#3320) |
+| `ctl-tell` | 0x30 with `--tell`, and 0x38 | dch serve 1.315.0+; Prosper with dch 1.315.0 or later (#3334) |
+| `ctl-interrupt` | 0x30 with `--interrupt` | dch serve 1.316.0+; Prosper with dch 1.316.0 or later (#3334) |
+| `xray-recent` | 0x30 with `--xray … --recent` | dch serve 1.316.0+; Prosper with `xray` and dch 1.316.0 or later, never with a dch shim (#3334) |
 | `ctl-groups` | 0x30 with `--group-rename`, `--group-edit` | dch serve: never; Prosper beside `ctl` and only with `create`, whatever its dch (#3311) |
 
 ## Core subset and Mac-only frames
@@ -354,7 +360,7 @@ A **dch server** serves the core subset; everything else is Mac-only and absent 
 | 0x32 | ctlStderr | S→C | yes (1.1) | |
 | 0x33 | ctlExit | S→C | yes (1.1) | |
 | 0x34 | ctlCancel | C→S | yes (1.1) | `ctl-cancel` |
-| 0x38 | ctlStdin | C→S | yes (1.1) | `ctl-stdin` or `ctl-put` |
+| 0x38 | ctlStdin | C→S | yes (1.1) | `ctl-stdin`, `ctl-put` or `ctl-tell` |
 | 0x0a | putClipboard | C→S | no (Mac) | `paste_image` (or `server` `"prosper"`/absent) |
 | 0x0b-0x0f, 0x15-0x17, 0x1a-0x1f, 0x20-0x2d, 0x2f | see below | | no (Mac) | per `ops` |
 
@@ -676,6 +682,9 @@ appear in any order after the name.
 | `--view-agent` | `<name> <id\|main> --json` | `ctl-manage`; 660 s |
 | `--read-file` | `<name> <path> --json` | `ctl-files` |
 | `--tail` | `<name> --shell <id> --json` or `<name> --agent <id> --json` | `ctl-tail` |
+| `--tell` | `<name> --id <id> --kind <kind> - --json`, and `"stdin"` | `ctl-tell`; not behind the create gate; 60 s; the text as input (below) |
+| `--interrupt` | `<name> --json` | `ctl-interrupt`; not behind the create gate; 60 s; one JSON line, `exit` 0 sent or 3 not sent with a `why` |
+| `--xray` | `<name> [--follow] --recent --json` | `xray-recent`; with `--follow` its `--tasks`, `--memory` and `--schedules` too, nothing else |
 | `--group-rename` | `<old> <new> --json` | `ctl-groups`; create gate; a group, no session; exactly this order; 60 s |
 | `--group-edit` | `<group> --add --json`, `<group> --delete --json`, `<group> --pattern <regex> --json`, `<group> --color <#rrggbb\|none> --json` | the same |
 
@@ -743,9 +752,18 @@ The rules behind it:
   without its agent. On a 0x34, a close, the cap or the timeout Prosper sends its dch one SIGTERM and never a SIGKILL
   (`dch serve`: a SIGKILL 660 s later). When the server stops, or Prosper quits, it gets no signal at all and ends on its own.
 
+- **A told text** (`--tell`, #3334): after the name `--id <id>`, `--kind <kind>`, `-` and `--json`, in any order, each once and
+  nothing else. `<id>` and `<kind>` are 1 to 32 of `A-Z a-z 0-9 . _ -`, not starting with `-`. The text is the input, 1 to 12000
+  bytes and one LF; it is in no `argv`, and Prosper logs the verb and N only. Any other word gets `--tell takes no other word: the
+  text goes on stdin`, without that word. dch's one JSON line and its exit go back whole: 0 told, now or before; 3 not told; 2
+  usage; 4 the id is taken by another text. When the link drops before the 0x33 the text may be told: **the same id and the same
+  text may be sent again**, it is told once.
+- **Not from inside a session.** dch refuses `--tell` and `--interrupt` while `DCH_SESSION` is set. No ctl's child gets it, nor any
+  name that starts so, also when the server itself was started in a session.
+
 #### A ctl with input (0x38)
 
-Two verbs take bytes: `--put-file <file name> --json`, 1 to 33554432 (32 MiB), and `--spawn <name> --say-stdin --json [--]
+Three verbs take bytes: `--tell … - --json` (above), 1 to 12001, `--put-file <file name> --json`, 1 to 33554432 (32 MiB), and `--spawn <name> --say-stdin --json [--]
 [cmd...]`, 1 to 262144. Their 0x30 has `"stdin": N` and exactly N bytes follow in 0x38 frames of at most 64 KiB, in order; a
 client may send them right behind the 0x30. Only a 0x34 may come in between. A client that does not see the verb's op in
 `ops` sends neither `stdin` nor a 0x38. Both servers (`dch serve` 1.310.0,

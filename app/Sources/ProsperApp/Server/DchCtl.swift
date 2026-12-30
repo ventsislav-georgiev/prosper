@@ -77,8 +77,13 @@ struct DchCtlOps: Sendable {
             DchCtl.version(of: $0, shim: shim, probe: { DchCommand.probedVersion($0) })
         }
     }
-    /// #3319: the ops of DchCtl.served's verbs for the hello.
-    func servedOps() -> [String] { DchCtl.servedOps(dch(nil)) }
+    /// #3334: "xray-recent" in ops and --recent on --xray allowed: the dch that runs --xray is DchCtl.xrayRecentMinDch or
+    /// later. Never with a dch shim: its `xray` verb does not say which flags it takes.
+    func xrayRecent() -> Bool {
+        shim() == nil && xray() && (xrayDch().map { DchCommand.isAtLeast($0, DchCtl.xrayRecentMinDch) } ?? false)
+    }
+    /// #3319: the ops of DchCtl.served's verbs for the hello, and #3334's "xray-recent".
+    func servedOps() -> [String] { DchCtl.servedOps(dch(nil)) + (xrayRecent() ? ["xray-recent"] : []) }
 }
 
 enum DchCtl {
@@ -138,7 +143,15 @@ enum DchCtl {
         "--since": xraySinceMinDch, "--no-github": xraySinceMinDch, "--questions": xrayQuestionsMinDch,
         "--schedules": xraySchedulesMinDch, "--answer": xrayAnswerMinDch, "--notify": xrayAnswerMinDch,
         "--prompts": xrayPromptsMinDch, "--refs": xrayPromptsMinDch, "--limit": xrayPromptsMinDch,
+        "--recent": xrayRecentMinDch,
     ]
+    /// #3334: "xray-recent": the first dch whose ctl_xray lists --recent (rframe.c@45e19819, dch #982).
+    static let xrayRecentMinDch = [1, 316, 0]
+    /// --recent among the flags of an --xray, never a value spelled so.
+    static func saysRecent(_ argv: [String]) -> Bool {
+        argv.first == "--xray" && xrayScan(Array(argv.dropFirst(2)), dch: [Int.max]).seen["--recent"] != nil
+    }
+    static let recentUnlisted = "--recent is not allowed with --xray"
 
     /// The timeout's timer (DchCtlOps.after's default).
     @Sendable static func after(_ delay: TimeInterval, _ fire: @escaping @Sendable () -> Void) {
@@ -218,6 +231,8 @@ enum DchCtl {
         case path     // <path>
         case tail     // --shell <id> or --agent <id>
         case file     // <file name>, and no session name before it (--put-file)
+        case tell     // --id <id>, --kind <kind> and "-", the text on stdin (--tell)
+        case nothing  // --interrupt
     }
 
     struct Served { let op: String, minDch: [Int], tail: Tail }
@@ -231,6 +246,8 @@ enum DchCtl {
         "--read-file": Served(op: "ctl-files", minDch: [1, 309, 0], tail: .path),
         "--tail": Served(op: "ctl-tail", minDch: [1, 310, 0], tail: .tail),
         "--put-file": Served(op: "ctl-put", minDch: [1, 310, 0], tail: .file),   // #3320
+        "--tell": Served(op: "ctl-tell", minDch: [1, 315, 0], tail: .tell),   // #3334, rframe.c@v1.315.0
+        "--interrupt": Served(op: "ctl-interrupt", minDch: [1, 316, 0], tail: .nothing),   // #3334, rframe.c@45e19819
     ]
 
     // MARK: #3320: requests that carry bytes ("stdin":N on the 0x30, then N bytes in 0x38 frames)
@@ -240,6 +257,7 @@ enum DchCtl {
     static func hasSayStdin(_ dch: [Int]?) -> Bool { dch.map { DchCommand.isAtLeast($0, sayStdinMinDch) } ?? false }
     static let putMax = 32 << 20        // PUT_MAX
     static let sayStdinMax = 262_144    // SAY_IN_MAX
+    static let tellMax = 12_001         // TELL_MAX + 1: the text and one LF
 
     /// --say-stdin among --spawn's flags: before "--" and before its command's first word.
     static func saysStdin(_ argv: [String]) -> Bool {
@@ -247,7 +265,13 @@ enum DchCtl {
     }
 
     /// The most bytes `argv` may have on its stdin; nil: it takes none.
-    static func stdinMax(_ argv: [String]) -> Int? { argv.first == "--put-file" ? putMax : saysStdin(argv) ? sayStdinMax : nil }
+    static func stdinMax(_ argv: [String]) -> Int? {
+        switch argv.first {
+        case "--put-file": putMax
+        case "--tell": tellMax
+        default: saysStdin(argv) ? sayStdinMax : nil
+        }
+    }
 
     /// ctl_check's N (rframe.c:1240-1255@v1.310.0), for an argv that may run.
     static func stdinRefusal(_ argv: [String], _ count: Int?) -> String? {
@@ -337,6 +361,12 @@ enum DchCtl {
                 guard i < argv.count, idOK(argv[i], max: 63) else { return "\(w) wants an id as --ls-json lists it" }
                 i += 1
                 words += 1
+            case .tell where w == "-": words |= 1
+            case .tell where w == "--id" || w == "--kind":
+                guard i < argv.count, idOK(argv[i], max: 32) else { return "\(w) wants 1 to 32 of A-Z a-z 0-9 . _ -, not starting with -" }
+                i += 1
+                words |= w == "--id" ? 2 : 4
+            case .tell: return "\(verb) takes no other word: the text goes on stdin"   // it may be the text: never in a message
             default: return xrayUnlisted(w, verb)
             }
         }
@@ -346,10 +376,13 @@ enum DchCtl {
         case .id: if words != 1 { return "\(verb) takes a session name and one id" }
         case .path: if words != 1 { return "\(verb) takes a session name and one path" }
         case .tail: if words != 1 { return "\(verb) takes a session name and one of --shell <id> and --agent <id>" }
-        case .file: break   // above
+        case .tell:
+            if words != 7 || !json || argv.count != 8 { return "\(verb) takes a session name, --id <id>, --kind <kind>, - and --json, each once" }
+            return nameWhy
+        case .file, .nothing: break   // --put-file: above
         }
         if !json { return "\(verb) needs --json" }
-        if argv.count > (rule.tail == .tail ? 5 : 4) { return "\(verb) has a word too many" }   // a flag twice
+        if argv.count > (rule.tail == .tail ? 5 : rule.tail == .nothing ? 3 : 4) { return "\(verb) has a word too many" }   // a flag twice
         if let nameWhy { return nameWhy }
         return rule.tail == .agents && !create ? restartOff : nil
     }
@@ -513,6 +546,7 @@ enum DchCtl {
     static let xrayExclusion = "--ref, --search, --tasks, --memory, --questions, --follow, --chapter and --clear exclude each other"   // :830-833@v1.224.0
     static let xrayExclusionFull = "--ref, --search, --tasks, --memory, --questions, --follow, --chapter, --clear, --prompts, --refs, --schedules and --since exclude each other"   // :831-834@v1.225.0
     static let xraySinceAlone = "--since takes --json only"   // :826-829@v1.224.0
+    static let xrayRecentAlone = "--recent takes --json and --follow only"   // rframe.c@45e19819
     static let xrayNoGitHubWithRef = "--no-github comes with --ref"   // :840-841
     static let xrayAnswerNeedsTwo = "--answer needs a qid and a text"   // :798-799
     static let xrayNotifyWithAnswer = "--notify comes with --answer"   // :861-862
@@ -648,6 +682,7 @@ enum DchCtl {
         if let text, !answerOK(text) { return answerShape }
         if seen["--notify"] != nil, seen["--answer"] == nil { return xrayNotifyWithAnswer }
         if let v = seen["--notify"], !idOK(v, max: 64) { return notifyShape }
+        if seen["--recent"] != nil, one.contains(where: { $0 != "--follow" }) { return xrayRecentAlone }   // #3334
         if let v = seen["--ref"] {
             if !refOK(v) { return refText }
             // R1348-i1: a leading "-" as runRef refuses it (dch 1.83.0 reads "--ref -" from stdin, here /dev/null: exit 2);

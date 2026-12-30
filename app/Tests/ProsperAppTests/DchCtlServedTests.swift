@@ -148,7 +148,7 @@ final class DchCtlServedTests: XCTestCase {
                 XCTAssertEqual(why(argv, dch: dch), listed ? nil : "\(argv[0]) is not allowed", "\(dch ?? [])")
             }
         }
-        XCTAssertEqual(Set(DchCtl.served.keys), Set(Self.verbs + ["--put-file"]))   // #3320: DchCtlInputTests'
+        XCTAssertEqual(Set(DchCtl.served.keys), Set(Self.verbs + ["--put-file", "--tell", "--interrupt"]))   // #3320: DchCtlInputTests'; #3334: DchCtlTellTests'
         XCTAssertNil(DchCtlOps().dch("/bin/echo"), "under XCTest no test probes a dch")
     }
 
