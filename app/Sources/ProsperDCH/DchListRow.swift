@@ -127,6 +127,9 @@ package struct DchListRow: Equatable, Sendable {
     /// #2866: dch's `state_reason`, why the session is in its state (dch 1.299.1: the question or prompt of a blocked one, a
     /// failed turn's error on an idle one, "compacting" on a working one), as `line(_:)` reads it. A --remote row has no key.
     package var stateReason: String? = nil
+    /// #1135/#3342: dch 1.63's `claude_foreground`, read here only: false while the session's Claude is suspended or in the
+    /// background; nil when the key is left out (no Claude, an older dch) or not a JSON true or false (DchSubagent.jsonBool).
+    package var claudeForeground: Bool? = nil
     /// #2866: dch 1.298's `program_status`, what the program itself reported last (OSC 7501); nil for null, no key (an older
     /// dch, a --remote row) and another JSON type. It may outlive its program: `state` stays the session's state.
     package var programStatus: ProgramStatus? = nil
@@ -176,7 +179,7 @@ package struct DchListRow: Equatable, Sendable {
                  harness: String = "", model: String = "", effort: String = "", subagents: [DchSubagent]? = nil,
                  viewing: String? = nil, shells: [DchShell]? = nil, agent: String? = nil,
                  relaunch: Relaunch? = nil, prompt: Prompt? = nil, block: Block? = nil,
-                 stateReason: String? = nil, programStatus: ProgramStatus? = nil, group: String? = nil,
+                 stateReason: String? = nil, claudeForeground: Bool? = nil, programStatus: ProgramStatus? = nil, group: String? = nil,
                  groupManual: String? = nil, questions: Int? = nil, schedules: Int? = nil) {
         (self.name, self.alias, self.activityEpoch, self.state, self.agents) = (name, alias, activityEpoch, state, agents)
         (self.meta, self.metaEpoch, self.version, self.autoAllowed, self.cwd) = (meta, metaEpoch, version, autoAllowed, cwd)
@@ -184,7 +187,7 @@ package struct DchListRow: Equatable, Sendable {
         (self.shells, self.agent, self.group, self.groupManual) = (shells, agent, group, groupManual)
         (self.questions, self.schedules) = (questions, schedules)
         (self.relaunch, self.prompt, self.block) = (relaunch, prompt, block)
-        (self.stateReason, self.programStatus) = (stateReason, programStatus)
+        (self.stateReason, self.claudeForeground, self.programStatus) = (stateReason, claudeForeground, programStatus)
     }
     /// #2159: the cap on `schedules`, as maxQuestions.
     package static let maxSchedules = 9_999

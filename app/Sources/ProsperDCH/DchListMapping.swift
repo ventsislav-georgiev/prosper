@@ -10,7 +10,7 @@ import ProsperEngineKernel
 /// mapping. Any thread; no state.
 package enum DchListMapping {
     /// One row of `dir` as a session: the fields the row itself carries, nothing read from elsewhere (no transcript
-    /// path or session id, no foreground, no pty size, no model or effort, no count kept from an earlier list).
+    /// path or session id, no foreground (the app sets the row's), no pty size, no model or effort, no count kept from an earlier list).
     package static func session(_ row: DchListRow, dir: String) -> AgentSession {
         AgentSession(key: AgentSessionKey(dir: dir, name: row.name), alias: row.alias,
                      activity: TimeInterval(row.activityEpoch), state: AgentState(dch: row.state), agents: row.agents,

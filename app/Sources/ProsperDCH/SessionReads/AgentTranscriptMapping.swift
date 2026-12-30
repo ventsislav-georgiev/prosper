@@ -12,20 +12,6 @@ package enum AgentTranscriptMapping {
         package let path: String
     }
 
-    /// #1135/#1291: dch 1.63's `claude_foreground` by row name, read outside `parse` because dch writes it for a
-    /// row whose `transcript_path` is null. Only a real JSON boolean counts (a 1/0 number bridges to Bool through
-    /// NSNumber); anything else, or the key left out, has no entry.
-    package static func foregrounds(_ data: Data) -> [String: Bool] {
-        guard !data.isEmpty, let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return [:] }
-        var out: [String: Bool] = [:]
-        for o in rows {
-            guard let name = o["name"] as? String, !name.isEmpty, let n = o["claude_foreground"] as? NSNumber,
-                  CFGetTypeID(n) == CFBooleanGetTypeID() else { continue }
-            out[name] = n.boolValue
-        }
-        return out
-    }
-
     /// #896 (dch ask 1): `cols`, `rows` and `clients` by row name (dch.c:17267-17270 at v1.99.0; left out for a master
     /// too old to say). Outside values: only plain JSON integers, a size that fits a winsize (1...65535) and a client
     /// count from 0; anything else has no entry.

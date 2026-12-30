@@ -61,7 +61,7 @@ final class SessionBlockWireTests: XCTestCase {
                        [nil, DchListRow.Block(type: "review", title: "Changes", beside: "api"), nil, nil])
     }
 
-    /// #1136: the frame limit drops "harness" only; a list of 1,000 blocks still fits and keeps each one.
+    /// #1136: the frame limit drops "state_reason" (#3342) and "harness" only; a list of 1,000 blocks still fits and keeps each one.
     func testTheFrameLimitKeepsTheBlocks() throws {
         let block = try XCTUnwrap(DchListRow.Block(type: "review", title: String(repeating: "\"", count: DchListRow.Block.maxText), beside: "api"))
         let rows = (0..<1_000).map { i in

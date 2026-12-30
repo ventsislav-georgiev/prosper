@@ -44,7 +44,13 @@ final class DchListMappingTests: XCTestCase {
                                          known: AgentKnownCounts) -> [AgentSession] {
         let counts = known.merged(rows, dir: dir, before: before)
         let mapping = AgentTranscriptMapping.parse(json)
-        let foreground = AgentTranscriptMapping.foregrounds(json)
+        // #3342: the reader of that time (AgentTranscriptMapping.foregrounds), now DchListRow.claudeForeground.
+        var foreground: [String: Bool] = [:]
+        for o in (try? JSONSerialization.jsonObject(with: json)) as? [[String: Any]] ?? [] {
+            guard let name = o["name"] as? String, let n = o["claude_foreground"] as? NSNumber,
+                  CFGetTypeID(n) == CFBooleanGetTypeID() else { continue }
+            foreground[name] = n.boolValue
+        }
         let ptys = AgentTranscriptMapping.ptySizes(json)
         return rows.map { row -> AgentSession in
             let edit = TerminalEditor.isEditSession(row.name)
@@ -226,16 +232,20 @@ final class DchListMappingTests: XCTestCase {
         XCTAssertTrue(without.allSatisfy { $0.stateReason == nil && $0.programStatus == nil }, "no key")
     }
 
-    /// #2866: the phone's list frame, from a fork's rows and from the island's list, is byte for byte the one without the keys.
-    func testThePhonesFrameSaysNothingOfTheReasonOrTheReport() throws {
-        let row = #""name":"api","state":"blocked"},{"activity":1699999980,"name":"api-qa","state":"idle"},"#
-        func want(edit: String) -> String {
-            #"[{"activity":1699999980,"# + row + #"{"activity":1699999980,"name":"edit-notes-0123456789abcdef","state":"\#(edit)"}]"#
+    /// #2866/#3342: the phone's list frame, from a fork's rows and from the island's list, says the reason (not for the edit
+    /// session) and never the report; without the keys it is byte for byte the one from before them.
+    func testThePhonesFrameSaysTheReasonAndNothingOfTheReport() throws {
+        func want(edit: String, _ asks: String, _ fails: String) -> String {
+            #"[{"activity":1699999980,"name":"api","state":"blocked"\#(asks)},"#
+                + #"{"activity":1699999980,"name":"api-qa","state":"idle"\#(fails)},"#
+                + #"{"activity":1699999980,"name":"edit-notes-0123456789abcdef","state":"\#(edit)"}]"#
         }
-        for json in [Self.reportRows(), Self.reportRows(with: false)] {
-            XCTAssertEqual(String(decoding: DchFrame.listPayload(DchCommand.parseListJSON(json)), as: UTF8.self), want(edit: "blocked"))
+        for (json, asks, fails) in [(Self.reportRows(), #","state_reason":"approve Bash: ls""#, #","state_reason":"no network""#),
+                                    (Self.reportRows(with: false), "", "")] {
+            XCTAssertEqual(String(decoding: DchFrame.listPayload(DchCommand.parseListJSON(json)), as: UTF8.self),
+                           want(edit: "blocked", asks, fails))
             let cache = try XCTUnwrap(DchWatchHub.cache(island: Self.followed(json), dirs: [Self.dir], remote: Self.dir))
-            XCTAssertEqual(String(decoding: DchFrame.listPayload(cache.rows), as: UTF8.self), want(edit: "idle"))
+            XCTAssertEqual(String(decoding: DchFrame.listPayload(cache.rows), as: UTF8.self), want(edit: "idle", asks, fails))
         }
     }
 

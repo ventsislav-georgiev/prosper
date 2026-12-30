@@ -790,7 +790,6 @@ enum AgentIsland {
             ExtensionFeedIslandRows.shared.record(json, dir: dir)   // #2626: the extension feeds' rows (a reference copy)
             let counts = known.merged(rows, dir: dir, before: before)   // #2199: a row without the key keeps a known count
             let mapping = AgentTranscriptMapping.parse(json)   // #797: the same bytes, no second fork
-            let foreground = AgentTranscriptMapping.foregrounds(json)   // #1291: also for a row with no transcript
             let ptys = AgentTranscriptMapping.ptySizes(json)   // #896: the Fit here chip
             return rows.map { row -> AgentSession in
                 // #1109 R9: a Text Viewer editor session shows an untrusted file's bytes: never Needs input (idle on the
@@ -808,7 +807,7 @@ enum AgentIsland {
                              autoAllowed: p.autoAllowed,
                              claudeSessionID: edit ? nil : mapping[row.name]?.sessionID,
                              transcriptPath: edit ? nil : mapping[row.name]?.path,
-                             claudeForeground: foreground[row.name], cwd: p.cwd, harness: p.harness,
+                             claudeForeground: row.claudeForeground, cwd: p.cwd, harness: p.harness,
                              wireState: edit ? "idle" : p.wireState, pty: ptys[row.name],
                              subagents: edit ? nil : p.subagents, viewing: edit ? nil : p.viewing,
                              relaunch: edit ? nil : p.relaunch, prompt: edit ? nil : p.prompt,   // #2802

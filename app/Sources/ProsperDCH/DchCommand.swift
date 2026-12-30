@@ -344,7 +344,7 @@ package enum DchCommand {
                               relaunch: (o["relaunch"] as? String).flatMap(DchListRow.Relaunch.init(rawValue:)),
                               prompt: (o["prompt"] as? String).flatMap(DchListRow.Prompt.init(word:)),
                               block: DchListRow.Block(json: o["block"]),
-                              stateReason: DchListRow.line(o["state_reason"]),
+                              stateReason: DchListRow.line(o["state_reason"]), claudeForeground: DchSubagent.jsonBool(o["claude_foreground"]),
                               programStatus: DchListRow.ProgramStatus(json: o["program_status"]),
                               group: DchListRow.groupName(o["group"]), groupManual: DchListRow.groupName(o["group_manual"]),
                               questions: DchListRow.questionsCount(o["questions"]),

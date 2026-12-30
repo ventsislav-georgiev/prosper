@@ -158,7 +158,8 @@ package struct AgentSession: Equatable, Identifiable, Sendable {
     package var block: DchListRow.Block? = nil
     /// #2866: DchListRow.stateReason and .programStatus; nil when dch did not say, and for a Text Viewer edit session. No list
     /// draws them: AgentIsland.onlyActivityMoved leaves them out, so the store and the sidebar rows may hold older ones than
-    /// the last list (the controller's `deferred` has the newest). Never on the phone's wire, in a log or in ctl's answers.
+    /// the last list (the controller's `deferred` has the newest). Never in a log or in ctl's answers. #3342: the reason is in
+    /// the list Remote Terminal serves (DchFrame.listPayload); the report is not.
     package var stateReason: String? = nil
     package var programStatus: DchListRow.ProgramStatus? = nil
     /// #2802: a relaunched Claude or Codex still coming up. dch reads one as working; any other program keeps its usual

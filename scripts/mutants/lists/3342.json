@@ -1,0 +1,21 @@
+{
+ "entry": 3342,
+ "filter": "SessionReasonWireTests",
+ "mutants": [
+  {"name": "a-number-is-a-foreground", "file": "app/Sources/ProsperDCH/DchCommand.swift",
+   "old": "claudeForeground: DchSubagent.jsonBool(o[\"claude_foreground\"])", "new": "claudeForeground: o[\"claude_foreground\"] as? Bool",
+   "expect": "killed", "filter": "SessionReasonWireTests/testTheForegroundIsSentOnlyWhenDchGaveABool"},
+  {"name": "the-island-forgets-both-keys", "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "stateReason: s.stateReason, claudeForeground: s.claudeForeground,   // #3342", "new": "stateReason: nil, claudeForeground: nil,   // #3342",
+   "expect": "killed", "filter": "SessionReasonWireTests/testTheOtherMacReadsBothKeys"},
+  {"name": "the-reason-goes-out-raw", "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "let reason = DchListRow.line(row.stateReason) {", "new": "let reason = row.stateReason {",
+   "expect": "killed", "filter": "SessionReasonWireTests/testTheReasonIsOneCleanCutLineOnTheWire"},
+  {"name": "an-editor-session-says-its-foreground", "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if let f = row.claudeForeground, !edit {", "new": "if let f = row.claudeForeground {",
+   "expect": "killed", "filter": "SessionReasonWireTests/testAnEditorSessionHasNeitherKey"},
+  {"name": "the-titles-go-first", "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "for key in [\"state_reason\", \"harness\"] where", "new": "for key in [\"harness\", \"state_reason\"] where",
+   "expect": "killed", "filter": "SessionReasonWireTests/testOverTheLimitTheReasonsGoBeforeTheTitles"}
+ ]
+}

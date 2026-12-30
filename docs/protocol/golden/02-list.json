@@ -22,7 +22,9 @@
             "?activity": "int",
             "?group": "any",
             "?group_manual": "any",
-            "?block": "object"
+            "?block": "object",
+            "?claude_foreground": "bool",
+            "?state_reason": "string~.+"
           }
         ]
       }

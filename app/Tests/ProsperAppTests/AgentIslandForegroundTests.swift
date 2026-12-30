@@ -99,9 +99,12 @@ final class AgentIslandForegroundTests: XCTestCase {
 
     // MARK: - The parser
 
+    /// The one row's foreground as the list parse reads it (#3342: DchListRow.claudeForeground).
+    private static func foreground(_ list: Data) -> Bool? { DchCommand.parseListJSON(list).first?.claudeForeground }
+
     func testParserReadsForegroundTrueAndFalse() {
-        XCTAssertEqual(AgentTranscriptMapping.foregrounds(Self.listRow("true"))["api"], true)
-        XCTAssertEqual(AgentTranscriptMapping.foregrounds(Self.listRow("false"))["api"], false)
+        XCTAssertEqual(Self.foreground(Self.listRow("true")), true)
+        XCTAssertEqual(Self.foreground(Self.listRow("false")), false)
         XCTAssertEqual(AgentIsland.list(dirs: [Self.dir]) { _, _ in Self.listRow("false") }.first?.claudeForeground, false,
                        "the list carries it to the session")
     }
@@ -109,7 +112,7 @@ final class AgentIslandForegroundTests: XCTestCase {
     func testParserLeavesAnAbsentForegroundAbsent() {
         let m = AgentTranscriptMapping.parse(Self.listRow(nil))
         XCTAssertEqual(m["api"]?.sessionID, Self.sid, "the row still maps")
-        XCTAssertTrue(AgentTranscriptMapping.foregrounds(Self.listRow(nil))["api"] == nil)
+        XCTAssertTrue(Self.foreground(Self.listRow(nil)) == nil)
     }
 
     /// A JSON number bridges to Bool through NSNumber (1 would read true): only a JSON boolean counts.
@@ -117,7 +120,7 @@ final class AgentIslandForegroundTests: XCTestCase {
         for v in ["1", "0", "\"true\"", "null", "{}", "[true]"] {
             let m = AgentTranscriptMapping.parse(Self.listRow(v))
             XCTAssertEqual(m["api"]?.sessionID, Self.sid, "\(v): the row still maps")
-            XCTAssertTrue(AgentTranscriptMapping.foregrounds(Self.listRow(v))["api"] == nil, "\(v): absent")
+            XCTAssertTrue(Self.foreground(Self.listRow(v)) == nil, "\(v): absent")
         }
     }
 
@@ -125,7 +128,7 @@ final class AgentIslandForegroundTests: XCTestCase {
     func testForegroundIsReadForARowWithNoTranscriptPath() {
         let d = Self.nullTranscriptRow("false")
         XCTAssertTrue(AgentTranscriptMapping.parse(d)["api"] == nil, "no mapping, as before")
-        XCTAssertEqual(AgentTranscriptMapping.foregrounds(d)["api"], false)
+        XCTAssertEqual(Self.foreground(d), false)
         let s = AgentIsland.list(dirs: [Self.dir]) { _, _ in d }.first
         XCTAssertEqual(s?.claudeForeground, false)
         XCTAssertTrue(s?.transcriptPath == nil, "the transcript stays nil")

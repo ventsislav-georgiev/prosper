@@ -107,6 +107,8 @@ the key `tls` ignores it, as any unknown key.
   an older client ignores.
 - **1.1 amendment, 2026-12-29** (Prosper #3188): 0x11 rows may carry `block`, the key of dch's own
   `--ls-json`. Still `proto` `"1.1"`: an optional key an older client ignores.
+- **1.1 amendment, 2026-12-30** (Prosper #3342): 0x11 rows may carry `claude_foreground` and `state_reason`, the two keys
+  `dch serve` sends already (dch #961). Still `proto` `"1.1"`: optional keys an older client ignores.
 - **1.1 amendment, 2026-12-29** (Prosper #3274): 0x18 may carry `tls`, and the same frames are served inside TLS on
   [port 8772](#port-8772-the-same-frames-inside-tls). Still `proto` `"1.1"`: an optional key an older client ignores.
 - **1.1 amendment, 2026-12-30** (Prosper #3319, with dch #960, #963, #969): Prosper too serves `dch serve` 1.310.0's ops
@@ -407,6 +409,8 @@ until the island publishes again at least 5 s later. Each row's keys are sorted.
 | `group` | string or null | no | Since #3176: the name of the session's group as dch gave it, never folded (a client compares names exactly). `null`: in no group (Prosper also for a Text Viewer editor session). Absent: unknown (dch older than 1.196.0), so a client places the row by the groups' patterns itself. |
 | `group_manual` | string or null | no | Since #3176: the group the session was moved to by hand. `null`: Automatic (Prosper also for an editor session). Absent: unknown, read as Automatic. |
 | `block` | object | no | Since #3188: `{"type": string, "title": string, "beside": string}` for a session a program started as a block (`--block`): its kind, its title and the name of the session it belongs beside. `type` is never empty; `title` and `beside` may be `""`. Absent: an ordinary session, a Text Viewer editor session, or unknown. |
+| `claude_foreground` | bool | no | Since #3342: `false` while the session's Claude Code is suspended or in the background (a shell reads what is typed), `true` while it is in front. Absent: unknown (no Claude, an older dch) or a Text Viewer editor session. |
+| `state_reason` | string | no | Since #3342: why the session is in its `state`: the question or prompt of a blocked one, a failed turn's error, `compacting`. Text from the program: show it as plain text only. One line with no control or direction characters, at most 200 characters. Absent when there is none, for a Text Viewer editor session, for a session Prosper is answering automatically, and when the frame would pass 1 MiB (the longest reasons go first, before any `harness`). |
 
 A payload that is not a JSON array is an error on the phone (it keeps its rows). No error reply.
 

@@ -47,14 +47,14 @@
   {
    "name": "list-cost-no-comma",
    "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
-   "old": "(encoded([\"harness\": $0])?.count ?? 2) - 1)",
-   "new": "(encoded([\"harness\": $0])?.count ?? 2) - 2)",
+   "old": "(encoded([key: $0])?.count ?? 2) - 1)",
+   "new": "(encoded([key: $0])?.count ?? 2) - 2)",
    "expect": "killed"
   },
   {
    "name": "list-cost-raw-utf8",
    "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
-   "old": "(encoded([\"harness\": $0])?.count ?? 2) - 1)",
+   "old": "(encoded([key: $0])?.count ?? 2) - 1)",
    "new": "$0.utf8.count + 13)",
    "expect": "killed"
   }

@@ -183,8 +183,8 @@ enum DchFrame {
     /// rframe.h:26, rframe.c:189); the phone reads up to maxFrame (8 MiB).
     static let maxListFrame = 1 << 20
 
-    /// #1136 (R1220-8): past `limit` rows lose "harness", the largest encoded one first, until the frame fits or none is
-    /// left; the title itself is never cut, so the phone splits it as the Mac does.
+    /// #1136 (R1220-8): past `limit` rows lose "state_reason" (#3342), then "harness", of each the largest encoded one first,
+    /// until the frame fits or none is left; the title itself is never cut, so the phone splits it as the Mac does.
     static func listPayload(_ rows: [DchListRow], limit: Int = maxListFrame) -> Data {
         var o = rows.map { row -> [String: Any] in
             var o: [String: Any] = ["name": row.name]
@@ -214,6 +214,10 @@ enum DchFrame {
             // #3188: a session a program spawned with --block, all three texts as they are ("" too), the form of dch's own list.
             // None: no key, as DchListRow reads null and no key alike and cannot say which it was. An editor session is no block.
             if let b = row.block, !edit { o["block"] = ["type": b.type, "title": b.title, "beside": b.beside] }
+            // #3342: as dch serve sends them (serve.c:526-567): a bool only when dch gave one, the reason as one clean line. No key
+            // when unknown or empty; an editor session shows an untrusted file, so it has neither.
+            if let f = row.claudeForeground, !edit { o["claude_foreground"] = f }
+            if !edit, let reason = DchListRow.line(row.stateReason) { o["state_reason"] = reason }
             // Whole minutes (the Mac's age slot is minute-grained), so the watch payload moves once a minute, not per tick.
             let minute = row.activityEpoch / 60 * 60
             if minute > 0 { o["activity"] = minute }
@@ -222,12 +226,14 @@ enum DchFrame {
         func encoded(_ v: Any) -> Data? { try? JSONSerialization.data(withJSONObject: v, options: [.sortedKeys]) }
         guard let data = encoded(o) else { return Data("[]".utf8) }
         guard data.count > limit else { return data }
-        // A row always has "name", so a "harness" key costs its `"harness":"…"` (an object of it, less "{}") and a comma.
-        let cost = o.indices.compactMap { i in (o[i]["harness"] as? String).map { (i, (encoded(["harness": $0])?.count ?? 2) - 1) } }
         var over = data.count - limit
-        for (i, c) in cost.sorted(by: { $0.1 > $1.1 }) where over > 0 {
-            o[i]["harness"] = nil
-            over -= c
+        for key in ["state_reason", "harness"] where over > 0 {
+            // A row always has "name", so a key costs its `"key":"…"` (an object of it, less "{}") and a comma.
+            let cost = o.indices.compactMap { i in (o[i][key] as? String).map { (i, (encoded([key: $0])?.count ?? 2) - 1) } }
+            for (i, c) in cost.sorted(by: { $0.1 > $1.1 }) where over > 0 {
+                o[i][key] = nil
+                over -= c
+            }
         }
         return encoded(o) ?? data
     }
@@ -1521,6 +1527,7 @@ final class DchWatchHub: @unchecked Sendable {
                        // shortcut: AgentSession.shells is [] for dch's [] and for no key alike, so the cached list sends no "shells"
                        // for either (as a fork does for no key); upgrade when AgentSession keeps the nil.
                        shells: s.shells.isEmpty ? nil : s.shells, agent: s.agent, block: s.block,   // #3188
+                       stateReason: s.stateReason, claudeForeground: s.claudeForeground,   // #3342
                        group: s.group, groupManual: s.groupManual,   // #3176
                        questions: s.questions, schedules: s.schedules)
         }
