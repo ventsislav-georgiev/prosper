@@ -134,7 +134,7 @@ final class ProcessStatisticsController: NSObject, NSOutlineViewDataSource, NSOu
         scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true
         scroll.contentView.postsFrameChangedNotifications = true
-        NotificationCenter.default.addObserver(self, selector: #selector(share), name: NSView.frameDidChangeNotification, object: scroll.contentView)
+        NotificationCenter.default.addObserver(self, selector: #selector(roomChanged), name: NSView.frameDidChangeNotification, object: scroll.contentView)
         applyLook()
         order(isFirst: true)
         markHeader()
@@ -273,11 +273,25 @@ final class ProcessStatisticsController: NSObject, NSOutlineViewDataSource, NSOu
     }
 
     /// The columns share the width of the window.
-    @objc private func share() {
+    private func share() {
+        let was = isArranging
         isArranging = true
-        defer { isArranging = false }
+        defer { isArranging = was }
+        room.share(table.tableColumns) { giveWidths() }
+    }
+    private lazy var room = ProcessColumnRoom(scroll.contentView)
+    /// #3395: as in `PlainListController`.
+    @objc private func roomChanged() {
+        if !isDragged(), room.isKnown(table.tableColumns) { share() }
+    }
+    lazy var isDragged: () -> Bool = { [weak table] in (table?.headerView?.resizedColumn ?? -1) >= 0 }
+
+    /// What the shares are parts of. Columns wider than the window are parts of all of it: a scroll bar that comes or goes moves none.
+    private func whole(isWide: Bool) -> CGFloat { isWide ? scroll.frame.width : scroll.contentView.bounds.width }
+
+    private func giveWidths() {
         let least = ProcessStatisticColumn.allCases.map(Self.leastWidth)
-        let widths = ProcessStatisticsLayout.widths(layout.shares, in: scroll.contentView.bounds.width, least: least)
+        let widths = ProcessStatisticsLayout.widths(layout.shares, in: whole(isWide: layout.isWide), least: least)
         for (c, (width, least)) in zip(table.tableColumns, zip(widths, least)) {
             if c.minWidth != least { c.minWidth = least }
             if c.width != width { c.width = width }
@@ -285,8 +299,10 @@ final class ProcessStatisticsController: NSObject, NSOutlineViewDataSource, NSOu
     }
 
     func outlineViewColumnDidResize(_ notification: Notification) {
-        let width = scroll.contentView.bounds.width
-        guard !isArranging, width > 0 else { return }
+        guard !isArranging else { return }
+        room.keep(table.tableColumns)
+        let width = whole(isWide: table.tableColumns.reduce(0) { $0 + $1.width } > scroll.contentView.bounds.width)
+        guard width > 0 else { return }
         layout.shares = table.tableColumns.map { min(Double($0.width / width), 4) }
         keep(layout)
     }

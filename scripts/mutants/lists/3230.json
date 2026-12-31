@@ -27,7 +27,7 @@
      "old": "guard let least, value > 0, value < least", "new": "guard let least, value < least",
      "expect": "killed", "filter": "ProcessDigitsTests/testATinyCPUIsNotNone"},
     {"name": "m9_the_scroll_bar_takes_the_width_back", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
-     "old": "?.width != nameShare { return }", "new": "?.width != nameShare { }",
+     "old": ", room.isKnown([name]) { shareName() }", "new": " { _ = name; shareName() }",
      "expect": "killed", "filter": "ProcessColumnWidthTests/testAWiderNameStaysWhenItBringsAPermanentScrollBar"}
   ]
 }

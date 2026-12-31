@@ -15,6 +15,32 @@ enum ProcessColumnWidths {
     }
 }
 
+/// #3395: the room of a list, which its columns share. A scroll bar that takes room comes and goes while a column gets its
+/// width, and AppKit tells of the room before it tells of the column.
+@MainActor
+final class ProcessColumnRoom {
+    private let clip: NSClipView
+    /// What `share` gave last, or the person since then.
+    private var given: [String: CGFloat]?
+    init(_ clip: NSClipView) { self.clip = clip }
+
+    /// `give` sets the widths by the room there is. When that itself brought or took a bar, once more, and never a third time.
+    func share(_ columns: [NSTableColumn], _ give: () -> Void) {
+        for _ in 0..<2 {
+            let width = clip.bounds.width
+            give()
+            keep(columns)
+            if clip.bounds.width == width { return }
+        }
+    }
+    func keep(_ columns: [NSTableColumn]) { given = Self.widths(columns) }
+    /// false: a column has a width nobody was told of yet. It is left alone, or the person's would be gone before it is kept.
+    func isKnown(_ columns: [NSTableColumn]) -> Bool { given.map { $0 == Self.widths(columns) } ?? true }
+    private static func widths(_ columns: [NSTableColumn]) -> [String: CGFloat] {
+        Dictionary(columns.map { ($0.identifier.rawValue, $0.width) }, uniquingKeysWith: { first, _ in first })
+    }
+}
+
 extension ProcessColumn {
     /// By hand it gets no narrower.
     var leastWidth: CGFloat { self == .name ? 120 : 40 }

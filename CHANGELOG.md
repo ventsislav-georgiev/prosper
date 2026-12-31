@@ -169,6 +169,9 @@ tag from the now-released section and put it on the new top draft.
   you change again are the ones that count. (#3384)
 - The unsent first message of a session on another Mac no longer disappears when one list of that Mac comes back
   incomplete. (#3384)
+- Process Inspector: with scroll bars that are always shown, a column in the lists of services, threads, files and
+  statistics can be made wider than the window and keeps its width, and the list of processes ends exactly at the edge
+  of the window. (#3395)
 
 ## v2.215.0
 

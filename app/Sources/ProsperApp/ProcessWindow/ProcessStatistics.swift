@@ -395,11 +395,14 @@ struct ProcessStatisticsLayout: Equatable {
         return all
     }
 
+    var isWide: Bool { Self.isWide(shares) }
+    private static func isWide(_ shares: [Double]) -> Bool { shares.reduce(0, +) > 1.001 }
+
     /// Whole points for each column: its share, never under its least; then the others give way.
     static func widths(_ shares: [Double], in width: CGFloat, least: [CGFloat]) -> [CGFloat] {
         guard shares.count == least.count, width.isFinite else { return least }
-        let wanted = zip(shares, least).map { Swift.max((CGFloat($0) * width).rounded(.down), $1) }
-        let isWide = shares.reduce(0, +) > 1.001, over = wanted.reduce(0, +) - width
+        let wanted = zip(shares, least).map { Swift.max((CGFloat($0) * width + 0.001).rounded(.down), $1) }
+        let isWide = Self.isWide(shares), over = wanted.reduce(0, +) - width
         let room = zip(wanted, least).map { $0 - $1 }, all = room.reduce(0, +)
         var widths = wanted
         if !isWide, over > 0, all > 0 {

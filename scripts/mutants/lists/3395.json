@@ -1,0 +1,15 @@
+{
+  "entry": 3395,
+  "filter": "ProcessColumnWidthTests",
+  "mutants": [
+    {"name": "m1_the_bar_takes_the_width_back", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift",
+     "old": "if !isDragged(), room.isKnown(table.tableColumns) { share() }", "new": "if !isDragged() { share() }",
+     "expect": "killed", "filter": "ProcessColumnWidthTests/testAColumnOfALowerListStaysWiderThanTheWindow"},
+    {"name": "m2_the_statistics_take_the_width_back", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessStatisticsPage.swift",
+     "old": "if !isDragged(), room.isKnown(table.tableColumns) { share() }", "new": "share()",
+     "expect": "killed", "filter": "ProcessColumnWidthTests/testAColumnOfTheStatisticsStaysWiderThanTheWindow"},
+    {"name": "m3_not_once_more_after_the_bars", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessColumnWidths.swift",
+     "old": "for _ in 0..<2 {", "new": "for _ in 0..<1 {",
+     "expect": "killed", "filter": "ProcessColumnWidthTests/testTheNameEndsAtTheEdgeWhenBothBarsHaveGone"}
+  ]
+}

@@ -168,6 +168,180 @@ final class ProcessColumnWidthTests: XCTestCase {
         XCTAssertEqual(s.sum, s.clip.bounds.width, accuracy: 1, "with the window")
     }
 
+    // MARK: beside permanent scroll bars (#3395)
+
+    private static let styles = [NSScroller.Style.overlay, .legacy]
+    @MainActor private final class Lower {
+        let scroll: NSScrollView, table: NSTableView, window: NSWindow
+        private let controller: AnyObject       // the table holds it weakly
+        /// Each width the room had.
+        private(set) var rooms: [CGFloat] = []
+        init(_ controller: AnyObject, _ scroll: NSScrollView, _ table: NSTableView, _ style: NSScroller.Style, _ size: NSSize) {
+            (self.controller, self.scroll, self.table) = (controller, scroll, table)
+            window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.contentView = scroll
+            scroll.scrollerStyle = style
+            NotificationCenter.default.addObserver(self, selector: #selector(changed), name: NSView.frameDidChangeNotification, object: scroll.contentView)
+            layout()
+        }
+        @objc private func changed() { rooms.append(room) }
+        func layout() {
+            window.contentView?.layoutSubtreeIfNeeded()
+            table.tile()        // a table that no window shows takes the height of its new rows later
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
+        func size(_ width: CGFloat, _ height: CGFloat? = nil) {
+            rooms = []
+            window.setContentSize(NSSize(width: width, height: height ?? scroll.frame.height))
+            layout()
+        }
+        func column(_ id: String) -> NSTableColumn? { table.tableColumns.first { $0.identifier.rawValue == id } }
+        var widths: [CGFloat] { table.tableColumns.map(\.width) }
+        var sum: CGFloat { widths.reduce(0, +) }
+        var room: CGFloat { scroll.contentView.bounds.width }
+        var hasBar: Bool { room < scroll.frame.width }
+        /// The rows fit, but not beside a bar under them.
+        var tight: CGFloat { (table.headerView?.frame.height ?? 0) + CGFloat(table.numberOfRows) * table.rowHeight + 5 }
+    }
+    private func lines(_ count: Int) -> [PlainListRow] {
+        (0..<count).map { PlainListRow(id: "\($0)", cells: [PlainListCell("\($0)", Double($0)), PlainListCell("name \($0)"), PlainListCell("1 KB", 1)], spoken: "\($0)") }
+    }
+    private func plain(_ style: NSScroller.Style, _ count: Int = 2) -> (list: PlainList, controller: PlainListController, view: Lower) {
+        _ = ThemeStore.shared
+        let list = PlainList(name: "threads", columns: [PlainListColumn(id: "pid", title: "PID", hint: "", width: 80, isRight: true),
+                                                        PlainListColumn(id: "name", title: "Name", hint: "", width: 120, isWide: true),
+                                                        PlainListColumn(id: "size", title: "Size", hint: "", width: 80, isRight: true)])
+        list.show(lines(count))
+        let controller = PlainListController(list)
+        return (list, controller, Lower(controller, controller.scroll, controller.table, style, NSSize(width: sz(500), height: 300)))
+    }
+
+    func testAColumnOfALowerListStaysWiderThanTheWindow() async throws {
+        for style in Self.styles {
+            for isHeld in [false, true] {
+                let (list, controller, view) = plain(style), what = "\(style.rawValue) \(isHeld)"
+                let pid = try XCTUnwrap(view.column("pid")), name = try XCTUnwrap(view.column("name"))
+                XCTAssertEqual(view.sum, view.room, accuracy: 1, what)
+                if isHeld {
+                    controller.isDragged = { true }
+                    let before = view.widths
+                    view.size(sz(560))
+                    XCTAssertEqual(view.widths, before, "\(what): nothing moves under the mouse")
+                    view.size(sz(500))
+                }
+                for width in [sz(300), sz(520), sz(700)] {
+                    pid.width = width
+                    view.layout()
+                    XCTAssertEqual(pid.width, width, what)
+                }
+                controller.isDragged = { false }
+                await eventually("let go") { name.width == sz(120).rounded() }
+                XCTAssertEqual(pid.width, sz(700), what)
+                XCTAssertEqual(list.layout.widths, ["pid": Double(sz(700) / ThemeRuntime.scale)], what)
+                for width in [sz(1_000), sz(1_200), sz(950)] {
+                    view.size(width)
+                    XCTAssertEqual(pid.width, sz(700), "\(what) \(width)")
+                    XCTAssertEqual(view.sum, view.room, accuracy: 1, "\(what) \(width): the name takes and gives the room")
+                }
+            }
+        }
+    }
+
+    func testTheBarsOfALowerListMoveNothingThatIsWider() throws {
+        for style in Self.styles {
+            let (list, controller, view) = plain(style)
+            func show(_ count: Int, isWide: Bool = false) {
+                list.show(lines(count))
+                controller.update()
+                view.layout()
+                // Beside a bar below, AppKit shows the other one but takes no room for it, also in a bare table.
+                if isWide { if count > 50 { XCTAssertEqual(view.scroll.verticalScroller?.isHidden, false) }; return }
+                XCTAssertEqual(view.hasBar, style == .legacy && count > 50, "\(style.rawValue) \(count)")
+            }
+            for count in [100, 2, 100, 2] {
+                show(count)
+                XCTAssertEqual(view.sum, view.room, accuracy: 1, "\(style.rawValue) \(count): up to the edge")
+            }
+            try XCTUnwrap(view.column("pid")).width = sz(700)
+            view.layout()
+            let wide = view.widths
+            for count in [100, 2, 100, 2] {
+                show(count, isWide: true)
+                XCTAssertEqual(view.widths, wide, "\(style.rawValue) \(count)")
+            }
+        }
+    }
+
+    /// A narrower window brings the bar below, which brings the one beside; the name gives way, and both go.
+    func testTheNameEndsAtTheEdgeWhenBothBarsHaveGone() async {
+        let bar = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+        for style in Self.styles {
+            let main = await stage()
+            let views = [Lower(main.controller, main.controller.scroll, main.table, style, NSSize(width: 900, height: 404)), plain(style, 6).view]
+            for (n, view) in views.enumerated() {
+                view.size(900, view.tight)
+                XCTAssertFalse(view.hasBar, "\(n)")
+                var both = false
+                for width in [860, 800, 799, 760, 900, 780] as [CGFloat] {
+                    view.size(width)
+                    XCTAssertFalse(view.hasBar, "\(n) \(width)")
+                    XCTAssertEqual(view.sum, width, accuracy: 1, "\(style.rawValue) \(n) \(width)")
+                    both = both || view.rooms.contains(width - bar)
+                }
+                XCTAssertEqual(both, style == .legacy, "\(n): the bars were there in between")
+            }
+        }
+    }
+
+    func testAColumnOfTheStatisticsStaysWiderThanTheWindow() throws {
+        _ = ThemeStore.shared
+        for style in Self.styles {
+            for isHeld in [false, true] {
+                var kept: [ProcessStatisticsLayout] = []
+                let controller = ProcessStatisticsController(layout: ProcessStatisticsLayout()) { kept.append($0) }, table = controller.table
+                let view = Lower(controller, controller.scroll, table, style, NSSize(width: sz(1_000), height: 300)), what = "\(style.rawValue) \(isHeld)"
+                let groups = (0..<table.numberOfRows).compactMap { table.item(atRow: $0) }.filter { table.level(forItem: $0) == 0 }
+                func fold(_ isFolded: Bool, isWide: Bool = false) {
+                    for group in groups { if isFolded { table.collapseItem(group) } else { table.expandItem(group) } }
+                    view.layout()
+                    if isWide { if !isFolded { XCTAssertEqual(view.scroll.verticalScroller?.isHidden, false, what) }; return }
+                    XCTAssertEqual(view.hasBar, style == .legacy && !isFolded, "\(what) \(isFolded)")
+                }
+                view.size(sz(1_000), view.tight * 2 / 3)
+                for isFolded in [true, false] {
+                    fold(isFolded)
+                    XCTAssertEqual(view.sum, view.room, accuracy: 1, what)
+                }
+                controller.isDragged = { isHeld }
+                if isHeld {
+                    let before = view.widths
+                    fold(true)
+                    XCTAssertEqual(view.widths, before, "\(what): nothing moves under the mouse")
+                    fold(false)
+                }
+                let property = try XCTUnwrap(table.tableColumns.first), others = view.widths.dropFirst()
+                for width in [sz(600), sz(1_100)] {
+                    property.width = width
+                    view.layout()
+                    XCTAssertEqual(property.width, width, what)
+                    XCTAssertEqual(view.widths.dropFirst(), others, what)
+                }
+                controller.isDragged = { false }
+                XCTAssertEqual(kept.last?.shares, controller.layout.shares, what)
+                let wide = view.widths
+                for isFolded in [true, false, true, false] {
+                    fold(isFolded, isWide: true)
+                    XCTAssertEqual(view.widths, wide, "\(what): a bar moves nothing")
+                }
+                view.size(sz(1_200))
+                XCTAssertEqual(property.width, sz(1_320), accuracy: 1, what)
+                view.size(sz(1_000))
+                XCTAssertEqual(view.widths, wide, "\(what): as before")
+            }
+        }
+    }
+
     // MARK: kept
 
     func testWidthsAreKeptByName() async {

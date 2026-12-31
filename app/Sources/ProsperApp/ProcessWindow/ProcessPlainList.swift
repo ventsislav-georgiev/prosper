@@ -896,7 +896,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true
         scroll.contentView.postsFrameChangedNotifications = true
-        NotificationCenter.default.addObserver(self, selector: #selector(share), name: NSView.frameDidChangeNotification, object: scroll.contentView)
+        NotificationCenter.default.addObserver(self, selector: #selector(roomChanged), name: NSView.frameDidChangeNotification, object: scroll.contentView)
         applyLook()
         update()
     }
@@ -1087,10 +1087,18 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     /// Each has its own width; the wide ones share what is left.
-    @objc private func share() {
+    private func share() {
         let was = isArranging
         isArranging = true
         defer { isArranging = was }
+        room.share(table.tableColumns) { giveWidths() }
+    }
+    private lazy var room = ProcessColumnRoom(scroll.contentView)
+    /// #3395: the window, or a scroll bar that takes room. Not under the mouse, and not before the column that brought the bar is told of.
+    @objc private func roomChanged() {
+        if !isDragged(), room.isKnown(table.tableColumns) { share() }
+    }
+    private func giveWidths() {
         // By what the table has: the list can be a moment ahead of it.
         let columns = table.tableColumns.compactMap { list.places[$0.identifier.rawValue] }.map { list.columns[$0] }, scale = Double(ThemeRuntime.scale)
         var widths = columns.map { ((list.layout.widths[$0.id] ?? $0.width) * scale).rounded() }

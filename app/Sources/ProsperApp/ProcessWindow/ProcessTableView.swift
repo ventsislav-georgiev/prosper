@@ -447,19 +447,18 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         let was = isArranging
         isArranging = true
         defer { isArranging = was }
-        let others = table.tableColumns.reduce(0) { $1 === name ? $0 : $0 + $1.width }
-        let width = max(scroll.contentView.bounds.width.rounded(.down) - others, sz(ProcessColumn.leastNameLeft))
-        if name.width != width { name.width = width }
-        nameShare = name.width
+        room.share([name]) {
+            let others = table.tableColumns.reduce(0) { $1 === name ? $0 : $0 + $1.width }
+            let width = max(scroll.contentView.bounds.width.rounded(.down) - others, sz(ProcessColumn.leastNameLeft))
+            if name.width != width { name.width = width }
+        }
     }
-    /// The width `shareName` gave to the name last.
-    private var nameShare: CGFloat?
+    private lazy var room = ProcessColumnRoom(scroll.contentView)
 
     /// A name that gets wider than the window brings a scroll bar, and AppKit tells of that before it tells of the column
     /// (`tableViewColumnDidResize`): a width that is not ours is left alone, or the person's would be gone before it is kept.
     @objc private func roomChanged() {
-        if let nameShare, table.tableColumn(withIdentifier: .init(ProcessColumn.name.rawValue))?.width != nameShare { return }
-        shareName()
+        if let name = table.tableColumn(withIdentifier: .init(ProcessColumn.name.rawValue)), room.isKnown([name]) { shareName() }
     }
 
     /// A double click on an edge: the widest text of the header and of the rows in view, which have their cells.
