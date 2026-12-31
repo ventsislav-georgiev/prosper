@@ -109,7 +109,7 @@ final class ProcessMemoryToolSessionTests: XCTestCase {
             }
             XCTAssertEqual(MemoryToolStart.said(.opened(pageSize: 16_384), session), .opened)
         }
-        for word in ["cannot tell", "started from an agent session", "Quit it", "Dock, Finder or Launchpad"] { XCTAssertTrue(MemoryToolStart.sessionUnknown.contains(word), word) }
+        for word in ["cannot tell", "started from an agent session", "Choose it again", "quit it", "Dock, Finder or Launchpad"] { XCTAssertTrue(MemoryToolStart.sessionUnknown.contains(word), word) }
         // The window has two lines for it; at its smallest (760) each has about 550 beside the picture and the button.
         let wide = (MemoryToolStart.sessionUnknown as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11)]).width
         XCTAssertLessThan(wide, 2 * 480)
