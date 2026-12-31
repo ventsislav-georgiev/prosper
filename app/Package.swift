@@ -533,6 +533,11 @@ let package = Package(
             name: "ProcessMemoryToolCore",
             dependencies: ["ProcessMemoryCore", "ProsperAppStageCore", "CCPoolKeeperCore", "ProtectedPrograms"]
         ),
+        // #3408: what Process Lab changed in another program, how it was before, and the way back: for the clean-up process and
+        // for the memory tool. Pure code over a protocol; nothing links it yet. App-only.
+        .target(
+            name: "ProcessMemoryRestore"
+        ),
         // #3392: the window in which that tool asks the person. The tool alone links it, never Prosper.
         .target(
             name: "ProcessMemoryToolQuestion",
@@ -551,7 +556,7 @@ let package = Package(
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
             name: "ProsperAppTests",
-            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "ProsperExtensions", "ProsperExtensionsMac", "ProsperBlockCore", "ProsperWebBlock", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore", "ProcessMemoryCore", "InstructionCore", "ProcessMemoryToolCore", "ProcessMemoryToolQuestion", "ProcessMemoryToolAppSide", "ProcessHelperCore", "ProcessHelperAppSide", "ProcessHelperService", "ProtectedPrograms", "ProsperAppStageCore", "ProsperAppBlock",
+            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "ProsperExtensions", "ProsperExtensionsMac", "ProsperBlockCore", "ProsperWebBlock", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore", "ProcessMemoryCore", "InstructionCore", "ProcessMemoryToolCore", "ProcessMemoryToolQuestion", "ProcessMemoryToolAppSide", "ProcessMemoryRestore", "ProcessHelperCore", "ProcessHelperAppSide", "ProcessHelperService", "ProtectedPrograms", "ProsperAppStageCore", "ProsperAppBlock",
                            .product(name: "ProsperExtensionKit", package: "ExtensionKit"),
                            .product(name: "ProsperCore", package: "Core")]
         ),
