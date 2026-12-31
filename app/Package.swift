@@ -245,7 +245,7 @@ let package = Package(
             ]
         ),
         // #3060: what a web block and an app block both need: who has it, its one command at a time, the rule for text from
-        // outside. No product. Never AppKit or WebKit (BlockCoreTargetTests pins that). Declared in the root Package.swift too.
+        // outside. No product. Never WebKit, and AppKit only in BlockMarks (#3448; BlockCoreTargetTests pins that). Declared in the root Package.swift too.
         .target(
             name: "ProsperBlockCore",
             dependencies: ["ProsperEngineKernel", "ProsperControl"]
