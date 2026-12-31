@@ -42,10 +42,11 @@ package final class LabYesButton: LabQuestionButton {
         }
     }
 
-    /// Space, once for each time it goes down.
+    /// Space, once for each time it goes down. #3438: by the hand only where the hand brought the focus: a program can move it here
+    /// while the person types, and the next Space would be a yes.
     package override func keyDown(with event: NSEvent) {
         guard event.keyCode == 49, event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return super.keyDown(with: event) }
-        if isEnabled, !event.isARepeat { press(byHand: Self.isByHand(event)) }
+        if isEnabled, !event.isARepeat { press(byHand: Self.isByHand(event) && (window as? LabQuestionPanel)?.focusByHand === self) }
     }
 }
 

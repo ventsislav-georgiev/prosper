@@ -6,7 +6,7 @@
      "old": "told.getIntegerValueField(.eventSourceUnixProcessID) == 0", "new": "told.getIntegerValueField(.eventSourceUnixProcessID) >= 0",
      "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testWhichEventsComeFromTheHand", "note": "made-up events, sent nowhere"},
     {"name": "m2_the_programs_current_event_is_asked", "file": "app/Sources/ProcessMemoryToolQuestion/LabPress.swift",
-     "old": "if isEnabled, !event.isARepeat { press(byHand: Self.isByHand(event)) }", "new": "if isEnabled, !event.isARepeat { press(byHand: NSApplication.shared.currentEvent.map(Self.isByHand) ?? true) }",
+     "old": "if isEnabled, !event.isARepeat { press(byHand: Self.isByHand(event) && (window as? LabQuestionPanel)?.focusByHand === self) }", "new": "if isEnabled, !event.isARepeat { press(byHand: NSApplication.shared.currentEvent.map(Self.isByHand) ?? true) }",
      "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testOnlyAPressByTheHandCountsAtOnce", "note": "not the event the button was given"},
     {"name": "m3_the_guards_are_not_asked_again_after_macos_yes", "file": "app/Sources/ProcessMemoryToolQuestion/LabQuestionWindow.swift",
      "old": "        if hasStood(panel) { allowed(panel, check.right) }\n", "new": "        allowed(panel, check.right)\n",

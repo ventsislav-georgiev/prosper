@@ -316,7 +316,7 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
     // MARK: who pressed it (#3425)
 
     /// As macOS made them in the measurement: a sender's number is in what it sends, and 0 in what a device sends. Made here, sent nowhere.
-    private static func event(_ type: CGEventType, pid: Int64 = 0, state: CGEventSourceStateID = .hidSystemState, at place: NSPoint = .zero, key: CGKeyCode = 49, repeats: Bool = false) throws -> NSEvent {
+    private static func event(_ type: CGEventType, pid: Int64 = 0, state: CGEventSourceStateID = .hidSystemState, at place: NSPoint = .zero, key: CGKeyCode = 49, repeats: Bool = false, flags: CGEventFlags? = nil) throws -> NSEvent {
         func made(_ point: CGPoint) throws -> CGEvent {
             let event = type == .keyDown ? CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true)
                 : CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
@@ -330,6 +330,7 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
         made1.setIntegerValueField(.eventSourceUnixProcessID, value: pid)
         made1.setIntegerValueField(.eventSourceStateID, value: Int64(state.rawValue))
         if repeats { made1.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
+        if let flags { made1.flags = flags }
         return try XCTUnwrap(NSEvent(cgEvent: made1))
     }
 
@@ -341,6 +342,15 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
             XCTAssertFalse(LabYesButton.isByHand(try Self.event(type, pid: 4711, state: .privateState)))
         }
         XCTAssertFalse(LabYesButton.isByHand(try key(" ", 49)), "one that no device made")
+    }
+
+    /// #3438: a Tab as the panel gets it from the program's own queue; it is given to it here and sent nowhere.
+    private static func tab(_ panel: LabQuestionPanel, pid: Int64 = 0, flags: CGEventFlags = []) throws { panel.sendEvent(try event(.keyDown, pid: pid, key: 48, flags: flags)) }
+    /// From Don't Allow to the button, by the hand.
+    private static func tabs(_ panel: LabQuestionPanel, to button: LabYesButton) throws {
+        panel.makeFirstResponder(panel.no)
+        for _ in 0...(panel.yeses.firstIndex { $0.button === button } ?? 0) { try tab(panel) }
+        XCTAssertTrue(panel.firstResponder === button)
     }
 
     /// The button's own mouse and keyboard, with events that were made up here and sent nowhere.
@@ -364,12 +374,145 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
                 let rig = Rig(), question = Self.question(wish: way.wish)
                 rig.ask(question)
                 rig.now += 1
-                let button = Self.button(try XCTUnwrap(rig.window.panel), way.right)
+                let panel = try XCTUnwrap(rig.window.panel), button = Self.button(panel, way.right)
+                try Self.tabs(panel, to: button)
                 button.keyDown(with: try Self.event(.keyDown, repeats: true))
                 XCTAssertEqual([rig.answers.value.count, rig.reasons.count], [0, 0], "one that is held down")
                 button.keyDown(with: try Self.event(.keyDown, pid: pid))
                 XCTAssertEqual(rig.answers.value, isYes ? [.yes(LabYes(question.about, way.right))] : [], "\(way.name): \(what)")
                 XCTAssertEqual(rig.reasons.count, isYes ? 0 : 1, "\(way.name): \(what)")
+            }
+        }
+    }
+
+    /// #3438: a real Space where a program put the focus is no yes by the hand. nil: the focus moves without a Tab.
+    func testSpaceCountsAtOnceOnlyWhereATabFromTheHandBroughtTheFocus() throws {
+        let sender: Int64 = 4711
+        for way in Self.ways {
+            let count = way.wish == .read ? 3 : 2, steps = way.right == .change ? count - 1 : 1
+            func all(_ pid: Int64?, _ times: Int) -> [Int64?] { Array(repeating: pid, count: times) }
+            let cases: [(String, [Int64?], Bool)] = [
+                ("all by the hand", all(0, steps), true), ("all sent", all(sender, steps), false), ("without a Tab", all(nil, steps), false),
+                ("the last one sent", all(0, steps - 1) + [sender], false), ("the last one by the hand", all(sender, steps - 1) + [0], true),
+                ("on by a sent Tab, and around", all(0, steps) + all(sender, count), false), ("on without a Tab, and around", all(0, steps) + all(nil, count), false),
+                ("a sent one, then around by the hand", all(sender, steps) + all(0, count), true),
+            ]
+            for (what, tabs, isYes) in cases {
+                let rig = Rig(), question = Self.question(wish: way.wish)
+                rig.ask(question)
+                rig.now += 1
+                let panel = try XCTUnwrap(rig.window.panel), button = Self.button(panel, way.right)
+                panel.makeFirstResponder(panel.no)
+                for pid in tabs {
+                    if let pid { try Self.tab(panel, pid: pid) } else { panel.selectNextKeyView(nil) }
+                    XCTAssertFalse(panel.isTabByHand, "only while it moves the focus")
+                }
+                XCTAssertTrue(panel.firstResponder === button, "\(way.name): \(what)")
+                panel.sendEvent(try Self.event(.keyDown))
+                XCTAssertEqual(rig.answers.value, isYes ? [.yes(LabYes(question.about, way.right))] : [], "\(way.name): \(what)")
+                XCTAssertEqual(rig.reasons.count, isYes ? 0 : 1, "\(way.name): \(what)")
+            }
+        }
+        // Back from Don't Allow to the last button.
+        for (flags, pid, isYes) in [(CGEventFlags.maskShift, Int64(0), true), (.maskShift, sender, false)] {
+            let rig = Rig(), question = Self.question()
+            rig.ask(question)
+            rig.now += 1
+            let panel = try XCTUnwrap(rig.window.panel)
+            panel.makeFirstResponder(panel.no)
+            try Self.tab(panel, pid: pid, flags: flags)
+            XCTAssertTrue(panel.firstResponder === panel.change)
+            panel.sendEvent(try Self.event(.keyDown))
+            XCTAssertEqual(rig.answers.value, isYes ? [.yes(LabYes(question.about, .change))] : [])
+            XCTAssertEqual(rig.reasons.count, isYes ? 0 : 1)
+        }
+    }
+
+    /// The panel stops being the key window, the words change, another question comes: the hand has to bring the focus again.
+    func testWhereTheFocusCameFromIsForgotten() throws {
+        XCTAssertTrue([#selector(NSWindowDelegate.windowDidBecomeKey(_:)), #selector(NSWindowDelegate.windowDidResignKey(_:))].allSatisfy(LabQuestionWindow.instancesRespond), "macOS tells it")
+        let changes: [(String, Bool, (Rig, LabQuestionPanel) throws -> Void)] = [
+            ("nothing", true, { _, _ in }),
+            ("a move", true, { $1.setFrameOrigin(NSPoint(x: $1.frame.minX + 40, y: $1.frame.minY)) }),
+            ("the keyboard goes and comes", false, { rig, panel in
+                rig.window.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: panel))
+                rig.window.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: panel))
+            }),
+            ("other words", false, { rig, panel in
+                panel.change.title = "Other"
+                rig.pressAllow()
+            }),
+            ("another question", false, { rig, panel in
+                panel.performClose(nil)
+                rig.ask(Self.question())
+                let next = try XCTUnwrap(rig.window.panel)
+                next.makeFirstResponder(next.no)
+                next.selectNextKeyView(nil)
+            }),
+        ]
+        for (what, isYes, change) in changes {
+            let rig = Rig(), question = Self.question()
+            rig.ask(question)
+            rig.now += 1
+            let first = try XCTUnwrap(rig.window.panel)
+            try Self.tabs(first, to: first.read)
+            try change(rig, first)
+            rig.now += 1
+            let panel = try XCTUnwrap(rig.window.panel)
+            XCTAssertTrue(panel.firstResponder === panel.read, what)
+            panel.sendEvent(try Self.event(.keyDown))
+            XCTAssertEqual(rig.answers.value.last, isYes ? Self.yes(question) : what == "another question" ? .no : nil, what)
+            XCTAssertEqual(rig.reasons.count, isYes ? 0 : 1, what)
+        }
+    }
+
+    /// The person types elsewhere, and the panel takes the keyboard: the next Space comes too early, also on a button they chose.
+    func testSpaceWaitsTheHalfSecondAfterTheKeyboardCame() throws {
+        let rig = Rig(), question = Self.question()
+        rig.ask(question)
+        rig.now = 110
+        let panel = try XCTUnwrap(rig.window.panel)
+        rig.window.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: panel))
+        try Self.tabs(panel, to: panel.read)
+        rig.now = 110.25
+        panel.sendEvent(try Self.event(.keyDown))
+        XCTAssertEqual([rig.answers.value.count, rig.reasons.count], [0, 0])
+        rig.now = 110.5
+        panel.sendEvent(try Self.event(.keyDown))
+        XCTAssertEqual(rig.answers.value, [Self.yes(question)])
+    }
+
+    /// #3438: a program cannot press until the person says yes to macOS to have peace.
+    func testAfterMacOSSaidNoOnlyTheHandCounts() throws {
+        for way in Self.ways {
+            for says in [LabPresence.no, .cannotAsk] {
+                let rig = Rig(), question = Self.question(wish: way.wish), isNo = says == .no
+                rig.ask(question)
+                rig.now += 1
+                let panel = try XCTUnwrap(rig.window.panel), button = Self.button(panel, way.right)
+                rig.pressFromOutside(button)
+                rig.macOS(says)
+                let presses: [(LabYesButton) throws -> Void] = [
+                    { $0.performClick(nil) }, { _ = $0.accessibilityPerformPress() }, { $0.keyDown(with: try Self.event(.keyDown, pid: 4711)) },
+                ]
+                for (index, press) in presses.enumerated() {
+                    rig.now += 1
+                    try press(button)
+                    XCTAssertEqual(rig.answers.value, [], way.name)
+                    XCTAssertEqual(rig.reasons.count, isNo ? 1 : index + 2, "\(way.name): \(says) \(index)")
+                    if !isNo { rig.macOS(says) }
+                }
+                XCTAssertEqual(panel.cover.stringValue, isNo ? LabQuestionWords.notConfirmed : LabQuestionWords.cannotAsk, "it still says what the person can do")
+                XCTAssertTrue(button.isEnabled)
+                guard isNo else { continue }
+                XCTAssertEqual(rig.said, [LabQuestionWords.checking, LabQuestionWords.notConfirmed], "read out by itself, once")
+                try Self.tabs(panel, to: button)
+                panel.sendEvent(try Self.event(.keyDown))
+                XCTAssertEqual(rig.answers.value, [.yes(LabYes(question.about, way.right))], way.name)
+                rig.ask(question)
+                rig.now += 1
+                rig.pressFromOutside(Self.button(try XCTUnwrap(rig.window.panel), way.right))
+                XCTAssertEqual(rig.reasons.count, 2, "a new question starts fresh")
             }
         }
     }
@@ -595,6 +738,7 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
                 rig.isSeen = true
                 rig.window.windowDidChangeOcclusionState(Notification(name: NSWindow.didChangeOcclusionStateNotification, object: panel))
             }),
+            ("the keyboard comes", false, { $0.window.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: $1)) }),
             ("the box", true, { rig, panel in
                 panel.box?.state = .on
                 rig.press(panel.box)

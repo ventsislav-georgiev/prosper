@@ -98,6 +98,7 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
         covers = over(panel)
         if let covers { tell(panel, covers.strangers.map(\.name)) }
         since = isSeen(panel) && covers?.strangers.isEmpty == true ? clock() : nil
+        if look?.texts != panel.look.texts { panel.focusByHand = nil }
         look = panel.look
     }
 
@@ -150,6 +151,9 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
     package func windowDidMove(_: Notification) { startAnew() }
     package func windowDidResize(_: Notification) { startAnew() }
     package func windowDidChangeOcclusionState(_: Notification) { startAnew() }
+    /// #3438: what the person types went elsewhere until now.
+    package func windowDidBecomeKey(_: Notification) { startAnew() }
+    package func windowDidResignKey(_: Notification) { panel?.focusByHand = nil }
 
     // MARK: the answers
 
@@ -162,7 +166,7 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
     /// For every button that says yes: what it allows is all that is different.
     @objc private func allow(_ sender: LabYesButton) {
         guard check == nil, let panel, let right = panel.right(of: sender), panel.isBoxTicked, hasStood(panel) else { return }
-        if sender.isByHand { allowed(panel, right) } else { askMacOS(panel, right) }
+        if sender.isByHand { allowed(panel, right) } else if !panel.isOnlyByHand { askMacOS(panel, right) }
     }
 
     /// The only place where a yes is made.
@@ -189,7 +193,9 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
         case .yes:
             check?.confirmed = clock()
             settle()
-        case .no: drop(LabQuestionWords.notConfirmed)
+        case .no:
+            panel?.isOnlyByHand = true
+            drop(LabQuestionWords.notConfirmed)
         case .cannotAsk: drop(LabQuestionWords.cannotAsk)
         }
     }
@@ -294,6 +300,13 @@ package final class LabQuestionPanel: NSPanel {
     var note: String? { didSet { showLine() } }
     /// macOS asks the person about a press: no other counts.
     var isChecking = false { didSet { dim() } }
+    /// #3438: macOS asked and the answer was no. Else a program could press until the person says yes to have peace.
+    var isOnlyByHand = false
+    /// #3438: the button that got the focus by a Tab from the hand. Space counts at once there alone. Each other way of the focus
+    /// to a button takes the mark away, also back to this one.
+    weak var focusByHand: LabQuestionButton?
+    /// Only while such a Tab moves the focus.
+    private(set) var isTabByHand = false
     private func showLine() {
         cover.stringValue = why ?? note ?? ""
         dim()
@@ -316,9 +329,20 @@ package final class LabQuestionPanel: NSPanel {
     package override var canBecomeKey: Bool { true }
     package override var canBecomeMain: Bool { false }
     package override func cancelOperation(_: Any?) { onEscape() }
-    /// Escape as the key itself: a window asks for `cancelOperation` only on some ways.
+    /// Tab and Shift-Tab: the focus moves inside of `super`.
+    package override func sendEvent(_ event: NSEvent) {
+        isTabByHand = event.type == .keyDown && event.keyCode == 48 && LabYesButton.isByHand(event)
+        defer { isTabByHand = false }
+        super.sendEvent(event)
+    }
+    /// Escape as the key itself: a window asks for `cancelOperation` only on some ways. #3438: Tab too, so that the focus surely moves
+    /// while `isTabByHand` holds.
     package override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { onEscape() } else { super.keyDown(with: event) }
+        switch event.keyCode {
+        case 53: onEscape()
+        case 48: if event.modifierFlags.contains(.shift) { selectPreviousKeyView(nil) } else { selectNextKeyView(nil) }
+        default: super.keyDown(with: event)
+        }
     }
 
     init(_ question: LabQuestion, icon: NSImage) {
@@ -461,7 +485,8 @@ package class LabQuestionButton: NSButton {
     package override var acceptsFirstResponder: Bool { isEnabled }
     package override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
     package override func becomeFirstResponder() -> Bool {
-        guard let window, window.keyViewSelectionDirection != .directSelection || window.initialFirstResponder === self else { return false }
-        return super.becomeFirstResponder()
+        guard let window, window.keyViewSelectionDirection != .directSelection || window.initialFirstResponder === self, super.becomeFirstResponder() else { return false }
+        if let panel = window as? LabQuestionPanel { panel.focusByHand = panel.isTabByHand ? self : nil }
+        return true
     }
 }

@@ -110,7 +110,7 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
         XCTAssertEqual(count("func right(of button: NSButton) -> LabYes.Right? { yeses.first { $0.button === button }?.right }", window), 1)
         let handler = try XCTUnwrap(window.firstMatch(of: /@objc private func allow\(_ sender: LabYesButton\) \{\n(.*)\n(.*)\n    \}/)), lines = [handler.1, handler.2].map { $0.trimmingCharacters(in: .whitespaces) }
         XCTAssertEqual(lines, ["guard check == nil, let panel, let right = panel.right(of: sender), panel.isBoxTicked, hasStood(panel) else { return }",
-                               "if sender.isByHand { allowed(panel, right) } else { askMacOS(panel, right) }"])
+                               "if sender.isByHand { allowed(panel, right) } else if !panel.isOnlyByHand { askMacOS(panel, right) }"])
         // #3425: the other way there is behind macOS' yes, with the same guards.
         XCTAssertEqual(count("allowed(panel, ", window), 2)
         XCTAssertEqual(count("        if hasStood(panel) { allowed(panel, check.right) }\n", window), 1)

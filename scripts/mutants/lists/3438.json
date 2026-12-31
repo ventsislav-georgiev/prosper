@@ -1,0 +1,21 @@
+{
+  "entry": 3438,
+  "filter": "ProcessMemoryToolQuestionTests",
+  "mutants": [
+    {"name": "m1_space_does_not_ask_who_brought_the_focus", "file": "app/Sources/ProcessMemoryToolQuestion/LabPress.swift",
+     "old": "press(byHand: Self.isByHand(event) && (window as? LabQuestionPanel)?.focusByHand === self)", "new": "press(byHand: Self.isByHand(event))",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testSpaceCountsAtOnceOnlyWhereATabFromTheHandBroughtTheFocus", "note": "made-up events, sent nowhere"},
+    {"name": "m2_the_mark_stays_when_a_sent_tab_moves_the_focus", "file": "app/Sources/ProcessMemoryToolQuestion/LabQuestionWindow.swift",
+     "old": "panel.focusByHand = panel.isTabByHand ? self : nil }", "new": "if panel.isTabByHand { panel.focusByHand = self } }",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testSpaceCountsAtOnceOnlyWhereATabFromTheHandBroughtTheFocus", "note": "on by sent Tabs, and around to the same button"},
+    {"name": "m3_the_mark_stays_when_the_keyboard_goes", "file": "app/Sources/ProcessMemoryToolQuestion/LabQuestionWindow.swift",
+     "old": "windowDidResignKey(_: Notification) { panel?.focusByHand = nil }", "new": "windowDidResignKey(_: Notification) {}",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testWhereTheFocusCameFromIsForgotten", "note": "the notice is made up"},
+    {"name": "m4_the_keyboard_comes_without_a_wait", "file": "app/Sources/ProcessMemoryToolQuestion/LabQuestionWindow.swift",
+     "old": "windowDidBecomeKey(_: Notification) { startAnew() }", "new": "windowDidBecomeKey(_: Notification) {}",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testSpaceWaitsTheHalfSecondAfterTheKeyboardCame", "note": "the notice is made up"},
+    {"name": "m5_a_sent_press_counts_after_a_no", "file": "app/Sources/ProcessMemoryToolQuestion/LabQuestionWindow.swift",
+     "old": "            panel?.isOnlyByHand = true\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testAfterMacOSSaidNoOnlyTheHandCounts", "note": "the real question is behind the seam"}
+  ]
+}
