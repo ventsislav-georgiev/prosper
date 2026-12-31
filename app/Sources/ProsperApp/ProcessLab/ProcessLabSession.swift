@@ -216,10 +216,10 @@ final class ProcessLabSession: ObservableObject {
 
     private func carryOut(_ order: ScanOrder) {
         switch order {
-        case .first(let number, let rule, let step, let range):
-            search(number, .first(MemorySearch(rule, step: step, range: range, fields: panel.fields, locale: panel.locale)), rule.subject)
-        case .next(let number, let rule, let step, let range):
-            search(number, .next(MemorySearch(rule, step: step, range: range, fields: panel.fields, locale: panel.locale)), rule.subject)
+        case .first(let number, let rule, let step, let area):
+            search(number, .first(MemorySearch(rule, step: step, area: area, fields: panel.fields, locale: panel.locale)), rule.subject)
+        case .next(let number, let rule, let step, let area):
+            search(number, .next(MemorySearch(rule, step: step, area: area, fields: panel.fields, locale: panel.locale)), rule.subject)
         case .cancel(let number):
             if running?.number == number { tool?.cancel() }
         case .undo:

@@ -110,7 +110,7 @@ final class ProcessLabSessionTests: XCTestCase {
         guard case .first(let first)? = rig.tool.asked.last else { return XCTFail("\(rig.tool.asked.count) questions") }
         XCTAssertEqual([first.first, first.second], ["5", ""])
         XCTAssertEqual(first.step, 4)
-        XCTAssertEqual(first.range, .all)
+        XCTAssertEqual(first.area, ScanArea())
         await rig.answer(.success(.started))
         await rig.say(.progress(done: 1, all: 4))
         guard case .searching(let search) = session.panel.phase else { return XCTFail("\(session.panel.phase)") }
@@ -146,7 +146,7 @@ final class ProcessLabSessionTests: XCTestCase {
 
     func testARefusedSearchSaysWhy() async {
         for (no, want) in [(MemoryNo.scan(.badStep), "Prosper cannot look at these places. Nothing was kept."), (.otherKind, MemoryNo.otherKind.words), (.busy, MemoryNo.busy.words),
-                           (.onlyAllMemory, MemoryNo.onlyAllMemory.words), (.tooLong, MemoryNo.tooLong.words)] {
+                           (.tooLong, MemoryNo.tooLong.words)] {
             let rig = Rig()
             await rig.open()
             rig.session.send(.value("5"))
@@ -445,7 +445,7 @@ final class ProcessLabSessionTests: XCTestCase {
     /// sec-1, K3: it may be a password.
     func testWhatIsSearchedForIsInNoWords() async {
         let secret = "hunter2-correct-horse"
-        let noes: [MemoryNo] = [.scan(.badRule), .otherKind, .nothingToUndo, .unreadable, .file, .tooLong, .busy, .notOpen, .onlyAllMemory]
+        let noes: [MemoryNo] = [.scan(.badRule), .otherKind, .nothingToUndo, .unreadable, .file, .tooLong, .busy, .notOpen]
         for no in noes {
             let rig = Rig()
             await rig.open()

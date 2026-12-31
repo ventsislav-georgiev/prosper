@@ -12,16 +12,13 @@ extension MemoryToolClient: MemoryTool {
 }
 
 extension LabCall {
-    /// The one place where an order of the panel becomes a call. #3397: the wire has no place for `range` yet, and all of memory
-    /// is never searched in its stead.
+    /// The one place where an order of the panel becomes a call. A next search looks where the first one looked.
     package static func of(_ question: MemoryAsk) throws(MemoryNo) -> LabCall {
         switch question {
         case .first(let search):
-            guard search.range == .all else { throw .onlyAllMemory }
-            guard let step = UInt16(exactly: search.step) else { throw .scan(.badStep) }
-            return .scanStart(LabRule(search), step: step, RegionFilter())
+            guard let step = UInt16(exactly: search.step ?? 0) else { throw .scan(.badStep) }
+            return .scanStart(LabRule(search), step: step, search.area.pages, range: search.area.range, ending: search.area.ending)
         case .next(let search):
-            guard search.range == .all else { throw .onlyAllMemory }
             return .scanNext(LabRule(search))
         case .undo: return .scanUndo
         case .rows(let from, let count):
@@ -43,7 +40,8 @@ extension LabRule {
         let rule = search.rule
         switch rule.subject {
         case .number(let type):
-            self.init(rule.kind, type, first: search.first, second: search.second, isNot: rule.isNot, isPercent: rule.isPercent, locale: MemorySearch.locale)
+            self.init(rule.kind, type, first: search.first, second: search.second, isNot: rule.isNot, isPercent: rule.isPercent,
+                      rounding: rule.rounding, locale: MemorySearch.locale)
         case .text: self.init(rule.kind, searchText: search.first, ignoresCase: search.ignoresCase, isNot: rule.isNot)
         case .bytes: self.init(rule.kind, searchBytes: search.first, isNot: rule.isNot)
         }

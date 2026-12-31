@@ -31,12 +31,13 @@ package struct MemorySearch: Equatable, Sendable {
     /// For `first` and `second`, whatever the person's own decimal mark is.
     package static let locale = "en_US_POSIX"
 
-    package let rule: ScanRule, step: Int, range: ScanRange
+    /// `step` is nil with an ending in `area`.
+    package let rule: ScanRule, step: Int?, area: ScanArea
     package let first: String, second: String, ignoresCase: Bool
 
     /// `fields`: those `rule` was read from.
-    package init(_ rule: ScanRule, step: Int, range: ScanRange, fields: ScanFields, locale: Locale) {
-        (self.rule, self.step, self.range) = (rule, step, range)
+    package init(_ rule: ScanRule, step: Int?, area: ScanArea, fields: ScanFields, locale: Locale) {
+        (self.rule, self.step, self.area) = (rule, step, area)
         let marks = locale.decimalSeparator ?? "."
         func text(_ number: TypedValue?, _ typed: String, _ place: Int) -> String {
             guard rule.kind.typedValues > place else { return "" }
@@ -85,8 +86,6 @@ package enum MemoryNo: Error, Equatable, Sendable {
     /// The hits are of another kind than the rule.
     case otherKind
     case nothingToUndo, unreadable, file, tooLong, busy, notOpen
-    /// The tool cannot be told a part of memory yet (#3397).
-    case onlyAllMemory
     /// `MemoryNews.over` says why.
     case over
 
@@ -101,7 +100,6 @@ package enum MemoryNo: Error, Equatable, Sendable {
         case .tooLong: "This is too long to search for."
         case .busy: "Prosper is still waiting for earlier answers. Try again in a moment."
         case .notOpen: "The program is not open yet."
-        case .onlyAllMemory: "Nothing was searched: Prosper can only search all memory for now. Empty both addresses and try again."
         }
     }
 }

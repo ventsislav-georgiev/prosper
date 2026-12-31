@@ -11,8 +11,8 @@ final class ProcessMemoryToolSessionTests: XCTestCase {
         var panel = ScanPanel(locale: Locale(identifier: locale)), order: ScanOrder?
         for event in [.program(.opened)] + events { order = panel.handle(event) }
         switch order {
-        case .first(_, let rule, let step, let range): return .first(MemorySearch(rule, step: step, range: range, fields: panel.fields, locale: panel.locale))
-        case .next(_, let rule, let step, let range): return .next(MemorySearch(rule, step: step, range: range, fields: panel.fields, locale: panel.locale))
+        case .first(_, let rule, let step, let area): return .first(MemorySearch(rule, step: step, area: area, fields: panel.fields, locale: panel.locale))
+        case .next(_, let rule, let step, let area): return .next(MemorySearch(rule, step: step, area: area, fields: panel.fields, locale: panel.locale))
         default: return nil
         }
     }
@@ -53,12 +53,17 @@ final class ProcessMemoryToolSessionTests: XCTestCase {
         XCTAssertEqual(no(.values([MemorySpot(address: 9, count: -1)])), .tooLong)
     }
 
-    /// Until the wire has a place for it, all of memory is not searched in its stead.
-    func testAPartOfMemoryIsRefused() {
-        XCTAssertEqual(no(question([.value("5"), .start("1000"), .search])), .onlyAllMemory)
-        XCTAssertEqual(no(question([.value("5"), .end("2000"), .search])), .onlyAllMemory)
-        let next = question([.value("5"), .start("1000"), .search, .finished(1, .done(found: 3)), .next])
-        XCTAssertEqual(no(next), .onlyAllMemory)
+    /// sec-1, R1: the wire has defaults for all of these, so one left out would search all memory without a word.
+    func testWhereToLookGoesWithTheFirstSearch() throws {
+        var pages = RegionFilter.usual
+        pages.executable = .must
+        let decimal = LabRule(.exact, .double, first: "1.5", rounding: .cut, locale: point), range = ScanRange(start: 0x1000, end: 0x2000)
+        let all: [ScanEvent] = [.shape(.double), .value("1.5"), .rounding(.cut), .start("1000"), .end("2000"), .ending("4A0"), .executable(.must), .search]
+        XCTAssertEqual(call(question(all)), .scanStart(decimal, step: 0, pages, range: range, ending: try ScanEnding("4A0")))
+        XCTAssertEqual(call(question(all))?.makesSense, true)
+        XCTAssertEqual(call(question([.value("5"), .start("1000"), .end("2000"), .search])),
+                       .scanStart(LabRule(.exact, .int32, first: "5", locale: point), step: 4, .usual, range: range))
+        XCTAssertEqual(call(question(all + [.finished(1, .done(found: 3)), .next])), .scanNext(decimal), "it looks at what is held")
     }
 
     func testTheLimitsAreThoseOfTheWire() {
