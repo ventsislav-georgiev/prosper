@@ -1,4 +1,5 @@
 import Foundation
+import os
 import ProcessMemoryCore
 
 /// #3376: where the byte view gets its bytes. It is only ever asked to read. Never called on the main thread.
@@ -15,15 +16,21 @@ struct ByteViewTarget: ByteViewSource {
     init(_ target: any TargetMemory) { self.target = target }
 
     func read(_ range: ClosedRange<UInt64>) async -> SeenBytes? {
-        let target = target
-        return await withCheckedContinuation { done in
-            queue.async {
-                do throws(ReadFault) {
-                    done.resume(returning: try SeenBytes(reading: range, of: target))
-                } catch {
-                    done.resume(returning: error == .targetGone ? nil : SeenBytes(holes: range))
+        let target = target, isEnded = OSAllocatedUnfairLock(initialState: false)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { done in
+                queue.async {
+                    // #3387: nobody waits for it any more, so the next one need not either.
+                    if isEnded.withLock({ $0 }) { return done.resume(returning: SeenBytes(start: range.lowerBound, bytes: [])) }
+                    do throws(ReadFault) {
+                        done.resume(returning: try SeenBytes(reading: range, of: target))
+                    } catch {
+                        done.resume(returning: error == .targetGone ? nil : SeenBytes(holes: range))
+                    }
                 }
             }
+        } onCancel: {
+            isEnded.withLock { $0 = true }
         }
     }
 }

@@ -18,11 +18,28 @@ struct ByteViewLook {
     }
 }
 
+/// #3387: a scroll bar that draws itself. The one of macOS left no pixel in a picture of the view; this one is the same in
+/// both looks for scroll bars, and in the colours of the theme.
+final class ByteViewBar: NSScroller {
+    var ground = NSColor.clear, knob = NSColor.clear
+
+    override var wantsUpdateLayer: Bool { false }
+    override func draw(_ dirtyRect: NSRect) {
+        ground.setFill()
+        bounds.fill()
+        // Nothing to scroll: no knob.
+        guard isEnabled else { return }
+        let rect = rect(for: .knob).insetBy(dx: 3, dy: 3), round = min(rect.width, rect.height) / 2
+        knob.setFill()
+        NSBezierPath(roundedRect: rect, xRadius: round, yRadius: round).fill()
+    }
+}
+
 /// #3376: draws the rows that are on screen and nothing else. The number of rows can be 2^61, more than a scroll view
 /// can hold, so it scrolls by row numbers and has scroll bars of its own.
 final class ByteView: NSView {
-    let model: ByteViewModel
-    let upright = NSScroller(frame: NSRect(x: 0, y: 0, width: 16, height: 100)), level = NSScroller(frame: NSRect(x: 0, y: 0, width: 100, height: 16))
+    private(set) var model: ByteViewModel
+    let upright = ByteViewBar(frame: NSRect(x: 0, y: 0, width: 16, height: 100)), level = ByteViewBar(frame: NSRect(x: 0, y: 0, width: 100, height: 16))
     /// For a hidden window in tests.
     var isCovered: (NSWindow) -> Bool = { !$0.occlusionState.contains(.visible) }
     private(set) var look = ByteViewLook(generation: -1)
@@ -49,11 +66,25 @@ final class ByteView: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.list)
         setAccessibilityLabel("Bytes")
-        model.isOnScreen = { [weak self] in self?.isOnScreen ?? false }
-        model.onChange = { [weak self] in self?.renew() }
-        place()
+        take()
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    /// #3387: another program in the same place. The view keeps the keys, so Command-C is the new one's at once.
+    func show(_ new: ByteViewModel) {
+        guard new !== model else { return }
+        model.endCopy()
+        model = new
+        (left, rest) = (0, 0)
+        take()
+    }
+    /// A model that was shown here before reaches nothing any more.
+    private func take() {
+        let model = model
+        model.isOnScreen = { [weak self, weak model] in self.map { $0.model === model && $0.isOnScreen } ?? false }
+        model.onChange = { [weak self, weak model] in if let self, self.model === model { renew() } }
+        place()
+    }
 
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { true }
@@ -66,7 +97,7 @@ final class ByteView: NSView {
         super.viewDidMoveToWindow()
         let center = NotificationCenter.default
         center.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: nil)
-        if let window { center.addObserver(self, selector: #selector(seenAgain), name: NSWindow.didChangeOcclusionStateNotification, object: window) }
+        if let window { center.addObserver(self, selector: #selector(seenAgain), name: NSWindow.didChangeOcclusionStateNotification, object: window) } else { model.endCopy() }
         model.ask()
     }
     override func viewDidUnhide() {
@@ -122,6 +153,10 @@ final class ByteView: NSView {
         level.isEnabled = !level.isHidden
         level.doubleValue = wide > room.width ? Double(left / (wide - room.width)) : 0
         level.knobProportion = room.width / max(wide, 1)
+        for bar in [upright, level] {
+            (bar.ground, bar.knob) = (look.raised, look.dim)
+            bar.needsDisplay = true
+        }
         if !elements.isEmpty { fillElements() }
         needsDisplay = true
     }
@@ -137,7 +172,7 @@ final class ByteView: NSView {
     }
     func scroll(toFraction fraction: Double) {
         guard fraction.isFinite else { return }
-        model.scroll(to: ByteLayout.top(step: UInt64(min(max(fraction, 0), 1) * Double(ByteLayout.steps)), last: model.lastTop))
+        model.scroll(to: ByteLayout.top(step: UInt64((min(max(fraction, 0), 1) * Double(ByteLayout.steps)).rounded()), last: model.lastTop))
     }
 
     @objc private func levelMoved() {
@@ -209,9 +244,10 @@ final class ByteView: NSView {
     override func selectAll(_ sender: Any?) { model.selectAll() }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if window?.firstResponder === self, !event.isARepeat {
-            if ProcessNSTableView.isCommand("c", event) { copy(nil); return true }
-            if ProcessNSTableView.isCommand("a", event) { selectAll(nil); return true }
+        // Held down it is ours too, and does nothing more: passed on, the Edit menu would copy each time.
+        if window?.firstResponder === self {
+            if ProcessNSTableView.isCommand("c", event) { if !event.isARepeat { copy(nil) }; return true }
+            if ProcessNSTableView.isCommand("a", event) { if !event.isARepeat { selectAll(nil) }; return true }
         }
         return super.performKeyEquivalent(with: event)
     }
@@ -266,7 +302,7 @@ final class ByteView: NSView {
     }
 
     private func header(_ layout: ByteLayout) -> [Piece] {
-        [Piece(column: 0, width: layout.digits, text: "Address", isDim: false), Piece(column: layout.column(text: 0), width: layout.length, text: "Text", isDim: false)]
+        [Piece(column: 0, width: layout.labelWidth, text: layout.start == nil ? "Address" : "Distance", isDim: false), Piece(column: layout.column(text: 0), width: layout.length, text: "Text", isDim: false)]
             + (0..<layout.numbers).map {
                 let place = String($0 * layout.way.size, radix: 16, uppercase: true)
                 return right(place.count < 2 ? "0" + place : place, layout.column(number: $0), layout.way.width, isDim: false)
@@ -279,7 +315,7 @@ final class ByteView: NSView {
     }
 
     private func pieces(_ row: ByteRow, _ layout: ByteLayout) -> [Piece] {
-        var all = [Piece(column: 0, width: layout.digits, text: layout.text(address: row.range.lowerBound), isDim: true)]
+        var all = [Piece(column: 0, width: layout.labelWidth, text: layout.label(address: row.range.lowerBound), isDim: true)]
         for index in 0..<layout.numbers {
             let text = layout.text(index, of: row, in: model.seen, locale: model.locale)
             if !text.isEmpty { all.append(right(text, layout.column(number: index), layout.way.width, isDim: text == "??")) }

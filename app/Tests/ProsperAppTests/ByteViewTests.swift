@@ -10,16 +10,20 @@ import XCTest
 final class ByteViewFeed: ByteViewSource, @unchecked Sendable {
     private let lock = NSLock()
     private var asked: [ClosedRange<UInt64>] = [], onMain = 0, held: [CheckedContinuation<Void, Never>] = []
-    private var isHolding = false, isOver = false
+    private var isHolding = false, isOver = false, wasEnded: [Bool] = []
+    /// Added to each byte, for a second program.
+    let extra: UInt8
     let bad: ClosedRange<UInt64>?
     /// Answers with less than was asked for.
     let isShort: Bool
 
-    init(bad: ClosedRange<UInt64>? = nil, isShort: Bool = false) { (self.bad, self.isShort) = (bad, isShort) }
+    init(bad: ClosedRange<UInt64>? = nil, isShort: Bool = false, extra: UInt8 = 0) { (self.bad, self.isShort, self.extra) = (bad, isShort, extra) }
 
     var reads: [ClosedRange<UInt64>] { lock.withLock { asked } }
     var readsOnMain: Int { lock.withLock { onMain } }
     var waiting: Int { lock.withLock { held.count } }
+    /// Of each reading that was answered: whether nobody waited for it any more.
+    var ended: [Bool] { lock.withLock { wasEnded } }
     func hold() { lock.withLock { isHolding = true } }
     func go() {
         let all = lock.withLock { isHolding = false; defer { held = [] }; return held }
@@ -35,11 +39,13 @@ final class ByteViewFeed: ByteViewSource, @unchecked Sendable {
             let isHeld = lock.withLock { if isHolding { held.append(one) }; return isHolding }
             if !isHeld { one.resume() }
         }
+        let isEnded = Task.isCancelled
+        lock.withLock { wasEnded.append(isEnded) }
         if lock.withLock({ isOver }) { return nil }
         let count = Int(range.upperBound - range.lowerBound) + 1
         return SeenBytes(start: range.lowerBound, bytes: (0..<(isShort ? count / 2 : count)).map {
             let address = range.lowerBound + UInt64($0)
-            return bad?.contains(address) == true ? nil : Self.byte(address)
+            return bad?.contains(address) == true ? nil : Self.byte(address) &+ extra
         })
     }
     private func note(_ range: ClosedRange<UInt64>) { lock.withLock { asked.append(range); if Thread.isMainThread { onMain += 1 } } }
@@ -67,9 +73,9 @@ final class ByteViewTests: XCTestCase {
             await settle()
         }
         func settle() async { await eventually("read") { model.isIdle } }
-        func key(_ code: UInt16, _ held: NSEvent.ModifierFlags = [], _ letter: String = "") -> NSEvent {
+        func key(_ code: UInt16, _ held: NSEvent.ModifierFlags = [], _ letter: String = "", isHeld: Bool = false) -> NSEvent {
             NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: held, timestamp: 0, windowNumber: 0, context: nil,
-                             characters: letter, charactersIgnoringModifiers: letter, isARepeat: false, keyCode: code) ?? NSEvent()
+                             characters: letter, charactersIgnoringModifiers: letter, isARepeat: isHeld, keyCode: code) ?? NSEvent()
         }
         /// The middle of the character at a column of a row on screen.
         func point(_ column: Int, _ row: Int) -> NSPoint {
@@ -449,7 +455,238 @@ final class ByteViewTests: XCTestCase {
         XCTAssertEqual(s.model.status, "00000005, 1 byte")
     }
 
+    /// #3387: it fell through to the Edit menu, which copied each time.
+    func testCommandCHeldDownIsOneCopyAndStaysHere() async throws {
+        let s = await stage(0...0xFFFFFF)
+        s.window.makeFirstResponder(s.view)
+        s.model.select(0)
+        s.model.select(0x1FFFF, extending: true)
+        await s.settle()
+        s.feed.hold()
+        XCTAssertTrue(s.view.performKeyEquivalent(with: s.key(8, .command, "c")))
+        await eventually("held") { s.feed.waiting == 1 }
+        let reads = s.feed.reads.count
+        for _ in 0..<5 { XCTAssertTrue(s.view.performKeyEquivalent(with: s.key(8, .command, "c", isHeld: true)), "nobody else gets it") }
+        s.feed.go()
+        await s.settle()
+        XCTAssertEqual(s.feed.reads.count, reads, "one reading")
+        XCTAssertEqual(s.feed.ended.last, false, "and it went on to its end")
+        XCTAssertEqual(try ByteCopy.bytes(hex: XCTUnwrap(copied)).count, 0x20000)
+        s.model.select(1)
+        await s.settle()
+        XCTAssertTrue(s.view.performKeyEquivalent(with: s.key(8, .command, "c")))
+        let count = Pasteboard.general.changeCount
+        XCTAssertTrue(s.view.performKeyEquivalent(with: s.key(8, .command, "c", isHeld: true)))
+        XCTAssertEqual(Pasteboard.general.changeCount, count)
+        XCTAssertTrue(s.view.performKeyEquivalent(with: s.key(0, .command, "a", isHeld: true)))
+        XCTAssertEqual(s.model.selection?.count, 1)
+    }
+
+    func testACopyThatStillReadsIsEndedByWhatComesNext() async {
+        let other = ByteViewModel(span: 0...0xFFFF, source: ByteViewFeed())
+        for (what, next, left) in [("a short copy", { $0.model.select(0x1FFFF); $0.model.copy(.hex) }, "FD"),
+                                   ("one that is too long", { $0.model.selectAll(); $0.model.copy(.hex) }, nil),
+                                   ("another program", { $0.view.show(other) }, nil),
+                                   ("the end of the view", { $0.window.contentView = nil }, nil)] as [(String, (Stage) -> Void, String?)] {
+            let s = await stage(0...0xFFFFFF)
+            s.model.select(0)
+            s.model.select(0x1FFFF, extending: true)
+            await s.settle()
+            let answers = s.feed.ended.count
+            s.feed.hold()
+            s.model.copy(.hex)
+            await eventually("held") { s.feed.waiting == 1 }
+            next(s)
+            s.feed.go()
+            await eventually("answered") { s.feed.ended.count > answers }
+            await s.settle()
+            XCTAssertEqual(s.feed.ended.dropFirst(answers).first, true, what)
+            XCTAssertEqual(copied, left, what)
+        }
+    }
+
+    func testAReadingNobodyWaitsForIsNotBegun() async {
+        let target = FakeTarget([(0x10000, [3, 4])]), reader = ByteViewTarget(target), gate = DispatchSemaphore(value: 0)
+        target.onRead = { if $0 == 1 { _ = gate.wait(timeout: .now() + 30) } }
+        let first = Task { await reader.read(0x10000...0x10001) }
+        await eventually("begun") { target.reads == 1 }
+        let second = Task { await reader.read(0x10000...0x10001) }
+        second.cancel()
+        gate.signal()
+        let (one, two) = (await first.value, await second.value)
+        XCTAssertEqual(one?.bytes, [3, 4])
+        XCTAssertEqual(two?.bytes, [], "which is not the end of the program")
+        XCTAssertEqual(target.reads, 1)
+    }
+
+    // MARK: In its pane
+
+    @MainActor private final class Box: ObservableObject {
+        @Published var model: ByteViewModel
+        init(_ model: ByteViewModel) { self.model = model }
+    }
+    private struct Shown: View {
+        @ObservedObject var box: Box
+        var body: some View { ByteViewPane(model: box.model).environment(\._accessibilityReduceMotion, true) }
+    }
+
+    private func pane(_ box: Box) async throws -> (NSView, ByteView) {
+        _ = ThemeStore.shared
+        let host = NSHostingView(rootView: Shown(box: box))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 360), styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        Pasteboard.general.clearContents()
+        addTeardownBlock { @MainActor in window.contentView = nil; Pasteboard.general.clearContents() }
+        host.layoutSubtreeIfNeeded()
+        let view = try XCTUnwrap(Self.find(in: host))
+        view.isCovered = { _ in false }
+        view.model.ask()
+        await eventually("read") { view.model.isIdle && !view.model.seen.bytes.isEmpty }
+        return (host, view)
+    }
+    private static func find(in view: NSView) -> ByteView? { view as? ByteView ?? view.subviews.lazy.compactMap { find(in: $0) }.first }
+    private func picture(_ view: NSView) throws -> NSBitmapImageRep {
+        let size = view.bounds.size
+        let picture = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height), bitsPerSample: 8, samplesPerPixel: 4,
+                                                     hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        picture.size = size
+        view.cacheDisplay(in: view.bounds, to: picture)
+        return picture
+    }
+    private func pixels(_ picture: NSBitmapImageRep) -> [UInt8] {
+        picture.bitmapData.map { Array(UnsafeBufferPointer(start: $0, count: picture.bytesPerRow * picture.pixelsHigh)) } ?? []
+    }
+
+    /// #3387: the old bytes and the old copy stayed under the new bar.
+    func testAnotherProgramInTheSamePlaceIsShownAtOnce() async throws {
+        let us = Locale(identifier: "en_US")
+        func second() -> ByteViewModel { ByteViewModel(span: 0x2000...0x2FFFF, source: ByteViewFeed(extra: 7), way: .unsigned1, locale: us) }
+        let old = ByteViewModel(span: 0x1000...0xFFFF, source: ByteViewFeed(), locale: us), box = Box(old), new = second()
+        for model in [old, new] { model.say = { _ in } }
+        let (host, view) = try await pane(box)
+        view.window?.makeFirstResponder(view)
+        old.scroll(by: 20)
+        old.select(0x1200)
+        await eventually("read") { old.isIdle }
+        let before = pixels(try picture(host))
+        box.model = new
+        await eventually("the new one") { host.layoutSubtreeIfNeeded(); return Self.find(in: host)?.model === new }
+        await eventually("read") { new.isIdle && !new.seen.bytes.isEmpty }
+        let shown = try XCTUnwrap(Self.find(in: host))
+        host.layoutSubtreeIfNeeded()
+        let fresh = Box(second()), (freshHost, _) = try await pane(fresh), after = pixels(try picture(host))
+        XCTAssertFalse(before.isEmpty)
+        XCTAssertTrue(after != before)
+        XCTAssertTrue(after == pixels(try picture(freshHost)), "bytes, bar and line are those of a view made for it")
+        XCTAssertTrue(shown.window?.firstResponder === shown, "it keeps the keys")
+        XCTAssertTrue(shown.performKeyEquivalent(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil,
+                                                                         characters: "c", charactersIgnoringModifiers: "c", isARepeat: false, keyCode: 8) ?? NSEvent()))
+        XCTAssertNil(copied, "the old selection is gone")
+        shown.press(NSPoint(x: shown.look.pad + (CGFloat(new.layout.column(number: 1)) + 0.5) * shown.look.advance, y: shown.room.minY + 2), extending: false)
+        XCTAssertEqual(new.selection?.range, 0x2001...0x2001)
+        XCTAssertEqual(old.selection?.range, 0x1200...0x1200)
+        shown.copy(nil)
+        XCTAssertEqual(copied, "10")
+        old.scroll(to: 2_000)
+        XCTAssertTrue(old.isIdle, "what is not shown reads nothing")
+    }
+
+    /// #3387: also for so many rows that its knob is as small as it can be. Runs as this Mac has it and with bars that stay.
+    func testTheUprightScrollBarIsDrawn() async throws {
+        for end in [UInt64(0x3FFF), 1 << 47] {
+            let model = ByteViewModel(span: 0...end, source: ByteViewFeed())
+            let (host, view) = try await pane(Box(model)), bar = view.upright
+            XCTAssertTrue(bar.isEnabled && !bar.isHidden)
+            func knob() -> NSRect { view.convert(bar.rect(for: .knob), from: bar) }
+            let atTop = knob(), first = try picture(view)
+            view.scroll(toFraction: 1)
+            await eventually("read") { model.isIdle }
+            host.layoutSubtreeIfNeeded()
+            let atEnd = knob(), last = try picture(view)
+            XCTAssertGreaterThan(atTop.height, 8)
+            XCTAssertLessThan(atTop.maxY, atEnd.minY, "it goes from one end to the other")
+            func colour(_ rect: NSRect, _ picture: NSBitmapImageRep) -> NSColor? { picture.colorAt(x: Int(rect.midX), y: Int(rect.midY)) }
+            for (place, with, without) in [(atTop, first, last), (atEnd, last, first)] {
+                XCTAssertNotNil(colour(place, with))
+                XCTAssertNotEqual(colour(place, with), colour(place, without), "\(end)")
+            }
+            // The one below, in a view too narrow for a row.
+            view.setFrameSize(NSSize(width: 260, height: 300))
+            await eventually("read") { model.isIdle }
+            XCTAssertFalse(view.level.isHidden)
+            let below = try picture(view), sideways = view.convert(view.level.rect(for: .knob), from: view.level)
+            XCTAssertNotEqual(colour(sideways, below), below.colorAt(x: Int(view.level.frame.maxX) - 2, y: Int(sideways.midY)), "the knob and the ground beside it")
+        }
+    }
+
     // MARK: Menus and VoiceOver
+
+    func testTheGapAndTheAddressesAreChosen() async throws {
+        let s = await stage(0x1000...0xFFFF)
+        func press(_ menu: NSMenu, _ title: String) throws { try XCTUnwrap(menu.items.first { $0.title == title } as? ProcessMenuItem, title).press() }
+        func on(_ menu: NSMenu) -> [String] { menu.items.filter { $0.state == .on }.map(\.title) }
+        XCTAssertEqual(on(ByteViewMenu.groups(s.model)), ["Every 8 bytes"])
+        try press(ByteViewMenu.groups(s.model), "Every 2 bytes")
+        XCTAssertEqual(s.model.layout.group, 2)
+        XCTAssertEqual(on(ByteViewMenu.groups(s.model)), ["Every 2 bytes"])
+        func ink(_ column: Int, _ row: Int) throws -> Int { s.ink(s.rect(column, 2, row), in: try s.picture(1), scale: 1) }
+        for place in 0..<s.model.layout.length { XCTAssertGreaterThan(try ink(s.model.layout.column(number: place), 1), 0) }
+        XCTAssertEqual(on(ByteViewMenu.starts(s.model)), ["In Full"])
+        XCTAssertEqual(ByteViewMenu.starts(s.model).items.last?.isEnabled, false, "nothing is selected")
+        s.model.length = 16
+        s.model.select(0x1013)
+        try press(ByteViewMenu.starts(s.model), "From the Selection")
+        XCTAssertEqual(on(ByteViewMenu.starts(s.model)), ["From 00001013"])
+        XCTAssertEqual(s.model.layout.label(address: 0x1020), "+0000000D")
+        XCTAssertTrue(s.model.spoken(row: 0).hasPrefix("Address 00001000, 13 before the start. Bytes 00"), s.model.spoken(row: 0))
+        XCTAssertEqual(s.model.status, "00001013, 1 byte", "the line below keeps the address")
+        XCTAssertGreaterThan(try ink(s.model.layout.labelWidth - 2, 2), 0, "the last digits")
+        for place in 0..<16 { XCTAssertGreaterThan(try ink(s.model.layout.column(number: place), 2), 0) }
+        try press(ByteViewMenu.starts(s.model), "From the First Address")
+        XCTAssertEqual(on(ByteViewMenu.starts(s.model)), ["From the First Address"])
+        try press(ByteViewMenu.starts(s.model), "In Full")
+        XCTAssertNil(s.model.start)
+        s.model.way = .hex2
+        XCTAssertEqual(s.model.layout.group, 8)
+        XCTAssertEqual(ByteViewMenu.groups(s.model).items.map(\.isEnabled), [false, false, false])
+        s.model.way = .hex1
+        XCTAssertEqual(s.model.layout.group, 2, "it is kept")
+        await s.settle()
+    }
+
+    /// #3387: after Home, End and a far Page Down it said "not read yet" and no more.
+    func testVoiceOverHearsTheValueOnceItIsRead() async {
+        let s = await stage(0...0xFFFFF)
+        func go(_ move: ByteMove) async { s.said = []; s.feed.hold(); s.model.move(move, extending: false); await eventually("held") { s.feed.waiting == 1 } }
+        for (move, address, value) in [(ByteMove.last, "000FFFFF", "FD"), (.first, "00000000", "00"), (.rows(1_001), "00003E90", "B0")] {
+            await go(move)
+            XCTAssertEqual(s.said, ["Selected: not read yet, \(address), 1 byte"])
+            s.feed.go()
+            await s.settle()
+            XCTAssertEqual(s.said, ["Selected: not read yet, \(address), 1 byte", "Selected: \(value), \(address), 1 byte"])
+        }
+        // Another key while it reads: only the last one is told.
+        await go(.first)
+        s.model.move(.last, extending: false)
+        s.feed.go()
+        await s.settle()
+        XCTAssertEqual(s.said.dropFirst(2), ["Selected: FD, 000FFFFF, 1 byte"])
+        // Scrolled away from it: nobody asked for that value any more, also when it comes back.
+        await go(.first)
+        s.model.scroll(to: 3_000)
+        s.feed.go()
+        await s.settle()
+        s.model.scroll(to: 0)
+        await s.settle()
+        XCTAssertEqual(s.said.count, 1)
+        await go(.last)
+        s.feed.end()
+        s.feed.go()
+        await s.settle()
+        XCTAssertEqual(s.said.last, "The program has ended. 000FFFFF, 1 byte")
+    }
+
 
     func testTheMenusChoose() async throws {
         let s = await stage()
@@ -465,7 +702,7 @@ final class ByteViewTests: XCTestCase {
         try press(ByteViewMenu.codes(s.model), "UTF-16")
         XCTAssertEqual(s.model.code, .utf16)
         let below = ByteViewMenu.menu(s.model).items.compactMap(\.submenu).map(\.items.count)
-        XCTAssertEqual(below, [14, 7, 5])
+        XCTAssertEqual(below, [14, 7, 3, 3, 5])
     }
 
     func testVoiceOverHearsRowsAndTheSelection() async throws {

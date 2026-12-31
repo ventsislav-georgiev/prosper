@@ -38,7 +38,10 @@ struct ByteViewPane: View {
         let model: ByteViewModel
         let generation: Int
         func makeNSView(context: Context) -> ByteView { ByteView(model: model) }
-        func updateNSView(_ view: ByteView, context: Context) { view.look(at: generation) }
+        func updateNSView(_ view: ByteView, context: Context) {
+            view.show(model)
+            view.look(at: generation)
+        }
     }
 }
 
@@ -56,7 +59,7 @@ enum ByteViewMenu {
             menu.addItem(item)
         }
         menu.addItem(.separator())
-        for (title, below) in [("Show As", ways(model)), ("Row Length", lengths(model)), ("Text", codes(model))] {
+        for (title, below) in [("Show As", ways(model)), ("Row Length", lengths(model)), ("Gap", groups(model)), ("Addresses", starts(model)), ("Text", codes(model))] {
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             item.submenu = below
             menu.addItem(item)
@@ -67,6 +70,22 @@ enum ByteViewMenu {
     static func ways(_ model: ByteViewModel) -> NSMenu { choice(ByteWay.allCases, model.way, \.title) { [weak model] in model?.way = $0 } }
     static func lengths(_ model: ByteViewModel) -> NSMenu {
         choice([nil] + ByteLayout.lengths.map(Optional.some), model.length, { title(length: $0) }) { [weak model] in model?.length = $0 }
+    }
+    /// #3387: only single bytes in hex have a gap to choose.
+    static func groups(_ model: ByteViewModel) -> NSMenu {
+        let menu = choice(ByteLayout.groups, model.layout.group, { "Every \($0) bytes" }) { [weak model] in model?.group = $0 }
+        if model.way != .hex1 { for item in menu.items { item.isEnabled = false } }
+        return menu
+    }
+    /// #3387: what the rows count from. A start chosen before stands there with its address.
+    static func starts(_ model: ByteViewModel) -> NSMenu {
+        let first = model.span.lowerBound, now = model.layout.start
+        let all = [nil, first] + (now.map { $0 == first ? [] : [$0] } ?? [])
+        let menu = choice(all, now, { $0.map { $0 == first ? "From the First Address" : "From \(model.layout.text(address: $0))" } ?? "In Full" }) { [weak model] in model?.start = $0 }
+        let item = ProcessMenuItem(title: "From the Selection") { [weak model] in if let model, let new = model.selection?.range.lowerBound { model.start = new } }
+        item.isEnabled = model.selection != nil
+        menu.addItem(item)
+        return menu
     }
     static func codes(_ model: ByteViewModel) -> NSMenu { choice(ByteCode.allCases, model.code, \.title) { [weak model] in model?.code = $0 } }
 

@@ -18,6 +18,10 @@ final class ByteViewModel: ObservableObject {
     @Published var code = ByteCode.ascii { didSet { if code != oldValue { changed() } } }
     /// Bytes of a row; nil: as many as fit.
     @Published var length: Int? { didSet { if length != oldValue { arrange(); changed() } } }
+    /// #3387: bytes between two wider gaps, for single bytes in hex.
+    @Published var group = 8 { didSet { if group != oldValue { arrange(); changed() } } }
+    /// #3387: the rows count from this address. Nil: they say their own.
+    @Published var start: UInt64? { didSet { if start != oldValue { arrange(); changed() } } }
     @Published private(set) var selection: ByteSelection?
     @Published private(set) var isGone = false
     /// Why the last copy was none.
@@ -33,6 +37,8 @@ final class ByteViewModel: ObservableObject {
     /// Where the person scrolled to; another row length begins with the row of this address and does not drift.
     private var topAddress: UInt64
     private var reading: Task<Void, Never>?, copying: Task<Void, Never>?
+    /// The chosen number was not read yet when it was said.
+    private var owesValue = false
 
     /// The view draws again.
     var onChange: () -> Void = {}
@@ -70,7 +76,7 @@ final class ByteViewModel: ObservableObject {
     }
 
     private func arrange() {
-        layout = length.map { ByteLayout(span: span, way: way, length: $0) } ?? ByteLayout(span: span, way: way, columns: columns)
+        layout = length.map { ByteLayout(span: span, way: way, length: $0, group: group, start: start) } ?? ByteLayout(span: span, way: way, columns: columns, group: group, start: start)
         top = min(layout.row(of: topAddress), lastTop)
     }
 
@@ -98,13 +104,20 @@ final class ByteViewModel: ObservableObject {
         let wanted = range(ByteLayout.moved(top, by: -rows, last: layout.lastRow), ByteLayout.moved(last, by: rows, last: layout.lastRow))
         let source = source
         reading = Task { [weak self] in
-            let answer = await Task.detached { await source.read(wanted) }.value
+            let answer = await Self.away { await source.read(wanted) }
             guard let self, !Task.isCancelled else { return }
             reading = nil
             if let answer { seen = answer.over(wanted) } else { isGone = true }
             // Moved on meanwhile: then it asks again.
             changed()
+            sayLate()
         }
+    }
+
+    /// Not on the main thread, and ended with the task that waits for it.
+    private nonisolated static func away<T: Sendable>(_ work: @escaping @Sendable () async -> T) async -> T {
+        let task = Task.detached { await work() }
+        return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
 
     private func range(_ first: UInt64, _ last: UInt64) -> ClosedRange<UInt64> {
@@ -140,7 +153,25 @@ final class ByteViewModel: ObservableObject {
         guard new != selection else { return }
         selection = new
         changed()
+        owesValue = value == ""
         say(spoken)
+    }
+
+    /// #3387: the value of the chosen number, once it has been read. Not when the person has scrolled away from it.
+    private func sayLate() {
+        guard owesValue, let selection else { return }
+        let row = layout.row(of: selection.head.lowerBound)
+        guard isOnScreen(), row >= top, row - top <= UInt64(rows) else { return owesValue = false }
+        guard isGone || value != "" else { return }
+        owesValue = false
+        say(isGone ? status : spoken)
+    }
+
+    /// The text of the one chosen number, empty while it is not read. Nil: more than one, or none.
+    private var value: String? {
+        guard let selection, selection.anchor == selection.head else { return nil }
+        let row = layout.row(layout.row(of: selection.head.lowerBound))
+        return layout.text(layout.place(of: selection.head.lowerBound) / way.size, of: row, in: seen, locale: locale)
     }
 
     /// The line below the bytes.
@@ -155,12 +186,7 @@ final class ByteViewModel: ObservableObject {
         return "\(layout.text(address: range.lowerBound)) to \(layout.text(address: range.upperBound)), \(count)"
     }
     /// One number with its value, more with their number only.
-    private var spoken: String {
-        guard let selection, selection.anchor == selection.head else { return "Selected: \(selected ?? "")" }
-        let row = layout.row(layout.row(of: selection.head.lowerBound))
-        let text = layout.text(layout.place(of: selection.head.lowerBound) / way.size, of: row, in: seen, locale: locale)
-        return "Selected: \(Self.word(text)), \(selected ?? "")"
-    }
+    private var spoken: String { "Selected: \(value.map { Self.word($0) + ", " } ?? "")\(selected ?? "")" }
     static func word(_ text: String) -> String { text == "??" ? "cannot be read" : text.isEmpty ? "not read yet" : text }
 
     /// What VoiceOver reads for a row.
@@ -169,25 +195,31 @@ final class ByteViewModel: ObservableObject {
         let numbers = (0..<layout.numbers).filter { ($0 + 1) * way.size > row.lead && $0 * way.size < row.lead + row.count }
             .map { Self.word(layout.text($0, of: row, in: seen, locale: locale)) }
         let text = (0..<row.count).map { code.sign(at: row.range.lowerBound + UInt64($0), in: seen).shown }.joined()
-        return "Address \(layout.text(address: row.range.lowerBound)). \(way == .hex1 ? "Bytes" : "Numbers") \(numbers.joined(separator: ", ")). Text \(text)"
+        let far = layout.distance(to: row.range.lowerBound).map { ", \($0)" } ?? ""
+        return "Address \(layout.text(address: row.range.lowerBound))\(far). \(way == .hex1 ? "Bytes" : "Numbers") \(numbers.joined(separator: ", ")). Text \(text)"
     }
 
     // MARK: Copy
+
+    /// #3387: a copy that still reads ends with the next one, with another program and with the view.
+    func endCopy() {
+        copying?.cancel()
+        copying = nil
+    }
 
     /// Bytes of a program can be a password, so the clipboard says that nobody should keep them. A selection that is not
     /// all on screen is read first.
     func copy(_ form: ByteCopy.Form) {
         guard let range = selection?.range else { return }
+        endCopy()
         guard range.upperBound - range.lowerBound < UInt64(SeenBytes.limit) else {
             problem = "At most 1 MB can be copied at once."
             return
         }
-        copying?.cancel()
         problem = nil
         let source = source, code = code, layout = layout, locale = locale, before = Pasteboard.general.changeCount
         let has = seen.covers(range) ? seen : nil
         if let has, range.upperBound - range.lowerBound < 4_096 {
-            copying = nil
             return PlainListController.put([ByteCopy.text(range, as: form, code: code, layout: layout, seen: has, locale: locale)], isSecret: true)
         }
         guard has != nil || !isGone else {
@@ -195,11 +227,12 @@ final class ByteViewModel: ObservableObject {
             return
         }
         copying = Task { [weak self] in
-            let text = await Task.detached { () -> String? in
+            let text = await Self.away { () -> String? in
                 var found = has
                 if found == nil { found = await source.read(range) }
+                guard !Task.isCancelled else { return nil }
                 return found.map { ByteCopy.text(range, as: form, code: code, layout: layout, seen: $0, locale: locale) }
-            }.value
+            }
             guard let self, !Task.isCancelled else { return }
             copying = nil
             guard let text else { return isGone = true }

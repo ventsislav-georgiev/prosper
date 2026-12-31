@@ -1,0 +1,70 @@
+{
+ "entry": 3387,
+ "filter": "ByteViewLayoutTests|ByteViewTests",
+ "mutants": [
+  {
+   "name": "another-program-leaves-the-old-bytes",
+   "file": "app/Sources/ProsperApp/ProcessLab/ByteViewPane.swift",
+   "old": "            view.show(model)\n",
+   "new": "",
+   "filter": "ByteViewTests/testAnotherProgramInTheSamePlaceIsShownAtOnce",
+   "expect": "killed"
+  },
+  {
+   "name": "a-held-command-c-goes-to-the-edit-menu",
+   "file": "app/Sources/ProsperApp/ProcessLab/ByteView.swift",
+   "old": "if !event.isARepeat { copy(nil) }; return true }",
+   "new": "if !event.isARepeat { copy(nil); return true } }",
+   "filter": "ByteViewTests/testCommandCHeldDownIsOneCopyAndStaysHere",
+   "expect": "killed"
+  },
+  {
+   "name": "a-copy-reads-on-for-nobody",
+   "file": "app/Sources/ProsperApp/ProcessLab/ByteViewModel.swift",
+   "old": "onCancel: { task.cancel() }",
+   "new": "onCancel: {}",
+   "filter": "ByteViewTests/testACopyThatStillReadsIsEndedByWhatComesNext",
+   "expect": "killed"
+  },
+  {
+   "name": "a-copy-outlives-its-view",
+   "file": "app/Sources/ProsperApp/ProcessLab/ByteView.swift",
+   "old": " else { model.endCopy() }",
+   "new": "",
+   "filter": "ByteViewTests/testACopyThatStillReadsIsEndedByWhatComesNext",
+   "expect": "killed"
+  },
+  {
+   "name": "the-value-is-never-said",
+   "file": "app/Sources/ProsperApp/ProcessLab/ByteViewModel.swift",
+   "old": "            sayLate()\n",
+   "new": "",
+   "filter": "ByteViewTests/testVoiceOverHearsTheValueOnceItIsRead",
+   "expect": "killed"
+  },
+  {
+   "name": "a-step-and-back-ends-one-lower",
+   "file": "app/Sources/ProcessMemoryCore/ByteLayout.swift",
+   "old": "rest == 0 ? step : step + 1",
+   "new": "rest == 0 ? step : step",
+   "filter": "ByteViewLayoutTests/testAStepAndItsWayBackEndWhereTheyBegan",
+   "expect": "killed"
+  },
+  {
+   "name": "the-gap-is-always-after-eight",
+   "file": "app/Sources/ProcessMemoryCore/ByteLayout.swift",
+   "old": "way == .hex1 && Self.groups.contains(group) ? group : 8",
+   "new": "way == .hex1 && Self.groups.contains(group) ? 8 : 8",
+   "filter": "ByteViewLayoutTests/testTheGapBetweenGroupsOfBytes",
+   "expect": "killed"
+  },
+  {
+   "name": "a-scroll-bar-without-a-knob",
+   "file": "app/Sources/ProsperApp/ProcessLab/ByteView.swift",
+   "old": "        guard isEnabled else { return }\n",
+   "new": "        guard !isEnabled else { return }\n",
+   "filter": "ByteViewTests/testTheUprightScrollBarIsDrawn",
+   "expect": "killed"
+  }
+ ]
+}

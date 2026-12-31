@@ -192,6 +192,51 @@ final class ByteViewLayoutTests: XCTestCase {
         XCTAssertEqual(ByteLayout.moved(5, by: -2, last: 9), 3)
     }
 
+    /// #3387: both ways rounded down, so there and back ended one lower.
+    func testAStepAndItsWayBackEndWhereTheyBegan() {
+        let steps = ByteLayout.steps
+        for last: UInt64 in [1, 40, 1_000_003, steps - 1, steps, steps + 1, 1 << 43, (1 << 61) - 1] {
+            if last <= steps {
+                for top in [0, 1, last / 3, last / 2, last - 1, last] { XCTAssertEqual(ByteLayout.top(step: ByteLayout.step(top: top, last: last), last: last), top, "row \(top) of \(last)") }
+            }
+            if last >= steps {
+                for step in [0, 1, 2, 12_345, steps / 3, steps - 2, steps - 1, steps] { XCTAssertEqual(ByteLayout.step(top: ByteLayout.top(step: step, last: last), last: last), step, "step \(step) of \(last)") }
+            }
+        }
+    }
+
+    func testTheGapBetweenGroupsOfBytes() {
+        for group in ByteLayout.groups {
+            for length in ByteLayout.lengths {
+                let layout = ByteLayout(span: whole, length: length, group: group)
+                for place in 1..<length {
+                    XCTAssertEqual(layout.column(number: place) - layout.column(number: place - 1), place % group == 0 ? 4 : 3, "\(group) \(place)")
+                    XCTAssertEqual(layout.place(atColumn: layout.column(number: place)), place)
+                }
+                XCTAssertEqual(ByteLayout(span: whole, way: .hex1, columns: layout.columns, group: group).length, length)
+                XCTAssertLessThan(ByteLayout(span: whole, way: .hex1, columns: layout.columns - 1, group: group).length, max(length, 9))
+            }
+        }
+        XCTAssertEqual([Int.min, 0, 3, 16].map { ByteLayout(span: whole, group: $0).group }, [8, 8, 8, 8])
+        for way in ByteWay.allCases where way != .hex1 { XCTAssertEqual(ByteLayout(span: whole, way: way, group: 2), ByteLayout(span: whole, way: way)) }
+    }
+
+    func testRowsCountFromAStart() {
+        let layout = ByteLayout(span: 0x1000...0x1FFF, start: 0x1010)
+        XCTAssertEqual([0x1000, 0x1010, 0x1020].map(layout.label(address:)), ["-00000010", "+00000000", "+00000010"])
+        XCTAssertEqual([0x1000, 0x1010, 0x1020].map(layout.distance(to:)), ["10 before the start", "at the start", "10 after the start"])
+        XCTAssertEqual(ByteLayout(span: 0x1000...0x1FFF).label(address: 0x1010), "00001010")
+        XCTAssertNil(ByteLayout(span: 0x1000...0x1FFF).distance(to: 0x1010))
+        XCTAssertEqual([0, UInt64.max].map { ByteLayout(span: 0x1000...0x1FFF, start: $0).start }, [0x1000, 0x1FFF])
+        for (start, address, text) in [(UInt64.max, UInt64(0), "-FFFFFFFFFFFFFFFF"), (0, .max, "+FFFFFFFFFFFFFFFF")] {
+            let layout = ByteLayout(span: whole, start: start)
+            XCTAssertEqual(layout.label(address: address), text)
+            XCTAssertEqual(layout.labelWidth, text.count)
+            XCTAssertEqual(layout.column(number: 0), text.count + 2)
+            XCTAssertEqual(ByteLayout(span: whole, way: .hex1, columns: layout.columns, start: start).length, 16)
+        }
+    }
+
     /// A step of one row is one row at the far end of 2^47 bytes too, where a Double of the bytes of all addresses is not exact.
     func testRowsStayExactFarAway() {
         for span in [0...(UInt64(1) << 47), whole] {

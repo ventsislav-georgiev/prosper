@@ -15,25 +15,32 @@ public struct ByteRow: Equatable, Sendable {
 public struct ByteLayout: Equatable, Sendable {
     /// Bytes of a row; all are multiples of 8.
     public static let lengths = [8, 16, 24, 32, 48, 64]
-    /// Bytes between two wider gaps.
-    static let group = 8
+    /// Bytes between two wider gaps, to choose from.
+    public static let groups = [2, 4, 8]
     static let gap = 2
 
     /// Both ends belong to it, so the last byte of the address space can be shown too.
     public let span: ClosedRange<UInt64>
     public let way: ByteWay
     public let length: Int
+    /// #3387: bytes between two wider gaps. Always 8 but for single bytes in hex.
+    public let group: Int
+    /// #3387: the rows say how far they are from here. Nil: they say their address.
+    public let start: UInt64?
 
-    /// A length that is no multiple of 8 becomes the next lower one; 8 at least, 64 at most.
-    public init(span: ClosedRange<UInt64>, way: ByteWay = .hex1, length: Int = 16) {
+    /// A length that is no multiple of 8 becomes the next lower one; 8 at least, 64 at most. A start outside becomes the
+    /// nearest address.
+    public init(span: ClosedRange<UInt64>, way: ByteWay = .hex1, length: Int = 16, group: Int = 8, start: UInt64? = nil) {
         (self.span, self.way) = (span, way)
         self.length = min(max(length / 8, 1), 8) * 8
+        self.group = way == .hex1 && Self.groups.contains(group) ? group : 8
+        self.start = start.map { min(max($0, span.lowerBound), span.upperBound) }
     }
 
     /// The longest of `lengths` that fits, and 8 if none does.
-    public init(span: ClosedRange<UInt64>, way: ByteWay, columns: Int) {
-        let fits = Self.lengths.last { ByteLayout(span: span, way: way, length: $0).columns <= columns }
-        self.init(span: span, way: way, length: fits ?? 8)
+    public init(span: ClosedRange<UInt64>, way: ByteWay, columns: Int, group: Int = 8, start: UInt64? = nil) {
+        let fits = Self.lengths.last { ByteLayout(span: span, way: way, length: $0, group: group, start: start).columns <= columns }
+        self.init(span: span, way: way, length: fits ?? 8, group: group, start: start)
     }
 
     // MARK: Rows
@@ -100,9 +107,23 @@ public struct ByteLayout: Equatable, Sendable {
         return String(repeating: "0", count: max(0, digits - text.count)) + text
     }
 
+    /// Characters of the first column: one more for the sign when it counts from a start.
+    public var labelWidth: Int { digits + (start == nil ? 0 : 1) }
+    /// What a row begins with: its address, or the way to it from the start.
+    public func label(address: UInt64) -> String {
+        guard let start else { return text(address: address) }
+        return address < start ? "-" + text(address: start - address) : "+" + text(address: address - start)
+    }
+    /// The same in words, since a voice may leave out a sign. Nil without a start.
+    public func distance(to address: UInt64) -> String? {
+        guard let start else { return nil }
+        if address == start { return "at the start" }
+        return address < start ? "\(PlaceText.hex(start - address)) before the start" : "\(PlaceText.hex(address - start)) after the start"
+    }
+
     /// Where a number begins; it is `way.width` wide.
     public func column(number index: Int) -> Int {
-        digits + Self.gap + index * (way.width + 1) + (way.size < Self.group ? index * way.size / Self.group : 0)
+        labelWidth + Self.gap + index * (way.width + 1) + (way.size < group ? index * way.size / group : 0)
     }
     /// Where the character of a place stands.
     public func column(text place: Int) -> Int { column(number: numbers - 1) + way.width + Self.gap + place }
@@ -127,8 +148,12 @@ public struct ByteLayout: Equatable, Sendable {
     public static func top(step: UInt64, last: UInt64) -> UInt64 {
         steps.dividingFullWidth(last.multipliedFullWidth(by: min(step, steps))).quotient
     }
+    /// Rounded up, since `top` rounds down: rounded down twice, a step and its way back ended one lower.
     public static func step(top: UInt64, last: UInt64) -> UInt64 {
-        last == 0 ? 0 : last.dividingFullWidth(steps.multipliedFullWidth(by: min(top, last))).quotient
+        guard last > 0 else { return 0 }
+        let (step, rest) = last.dividingFullWidth(steps.multipliedFullWidth(by: min(top, last)))
+        // With a rest it is below the last row, so the sum is `steps` at most.
+        return rest == 0 ? step : step + 1
     }
 
     /// `rows` further, never over an end.
