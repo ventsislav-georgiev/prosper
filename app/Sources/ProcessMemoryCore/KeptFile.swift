@@ -113,6 +113,8 @@ public struct KeptFileFault: Error, Equatable, Sendable {
 /// leads to a write.
 public struct KeptFile: Equatable, Sendable {
     static let format = "Process Lab list"
+    /// #3468: "panel": true, of a row that stands in the small panel. Older readers keep it as a field they do not know.
+    private static let panel = "panel"
     /// The highest that is read. The lowest that can hold the rows is written.
     public static let version = 2
 
@@ -198,6 +200,7 @@ public struct KeptFile: Equatable, Sendable {
         case .text(_, let length, let isEnded): (fields["length"], fields["ended"]) = (.number("\(length.bytes)"), .bool(isEnded))
         case .bytes(let length): fields["length"] = .number("\(length.bytes)")
         }
+        if row.isInPanel { fields[Self.panel] = .bool(true) }
         if let path = data.path { fields["steps"] = .array(path.words.map { .text($0) }) }
         if let bytes = values[at] {
             // Of a text all bytes of the row too: what is no sign in it would be lost as text.
@@ -292,6 +295,8 @@ public struct KeptFile: Equatable, Sendable {
                 values[lines.count] = bytes
             }
             row.data = data
+            // #3468: anything but a yes stays what it was, a field nobody knows.
+            if fields[Self.panel] == .bool(true) { (row.isInPanel, fields[Self.panel]) = (true, nil) }
         }
         row.color = try Self.word(&fields, .color)
         row.extra = KeptExtra(fields)

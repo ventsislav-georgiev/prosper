@@ -1,0 +1,30 @@
+{
+  "entry": 3468,
+  "filter": "ProcessLabSmallPanelTests",
+  "mutants": [
+    {"name": "m1_a_row_that_is_not_ticked_shows", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSmallPanelModel.swift",
+     "old": "                if row.isInPanel {\n", "new": "                if true {\n",
+     "expect": "killed", "filter": "ProcessLabSmallPanelTests/testOnlyTickedRowsInTheOrderOfTheList", "note": "the panel is the whole list then"},
+    {"name": "m2_the_switch_holds_without_the_yes", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSmallPanelModel.swift",
+     "old": "        guard canChange, row(id)?.canHold == true else { return }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabSmallPanelTests/testNothingIsHeldWithoutTheYes", "note": "a press beside another program opens the question"},
+    {"name": "m3_it_stays_after_the_program_closed", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSmallPanelModel.swift",
+     "old": "if before == .open { return onGone() }", "new": "break",
+     "expect": "killed", "filter": "ProcessLabSmallPanelTests/testItGoesWithTheProgram", "note": "it floats over everything with nothing to show"},
+    {"name": "m4_it_takes_the_keyboard", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSmallPanel.swift",
+     "old": "window.becomesKeyOnlyIfNeeded = true ", "new": "window.becomesKeyOnlyIfNeeded = false ",
+     "expect": "killed", "filter": "ProcessLabSmallPanelTests/testItFloatsAndLeavesTheKeysWhereTheyAre", "note": "the program beside it hears no key any more"},
+    {"name": "m5_it_reads_while_hidden", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSmallPanelModel.swift",
+     "old": "        kept.setPanel(seen)\n", "new": "        kept.setPanel(isVisible ? seen : Array(kept.list.shown.map(\\.id).prefix(1)))\n",
+     "expect": "killed", "filter": "ProcessLabSmallPanelTests/testOnlySeenRowsAreReadAndNoneWhileHidden", "note": "a clock runs for nobody"},
+    {"name": "m6_the_tick_is_not_saved", "file": "app/Sources/ProcessMemoryCore/KeptFile.swift",
+     "old": "        if row.isInPanel { fields[Self.panel] = .bool(true) }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabSmallPanelTests/testTheTickIsSavedWithTheList", "note": "the panel is empty after the next opening"},
+    {"name": "m7_the_order_is_another", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSmallPanelModel.swift",
+     "old": "for id in kept.list.children(of: parent) {", "new": "for id in kept.list.children(of: parent).reversed() {",
+     "expect": "killed", "filter": "ProcessLabSmallPanelTests/testOnlyTickedRowsInTheOrderOfTheList", "note": "not the list's"},
+    {"name": "m8_the_field_takes_what_the_row_cannot_hold", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSmallPanelModel.swift",
+     "old": "            fault = KeptWords.miss(error)\n            return false\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabSmallPanelTests/testAFieldTakesOnlyWhatTheRowCanHold", "note": "the text goes and nobody says why"}
+  ]
+}

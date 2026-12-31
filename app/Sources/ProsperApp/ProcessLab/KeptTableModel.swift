@@ -51,6 +51,8 @@ final class KeptTableModel {
     var onRows: (() -> Void)?
     /// Only values, marks or words differ.
     var onValues: (() -> Void)?
+    /// #3468: after each of these two, for the small panel.
+    var onPanel: ((_ isRows: Bool) -> Void)?
     /// The rows on screen now.
     var onScreen: () -> [KeptID] = { [] }
     var undoManager: () -> UndoManager? = { nil }
@@ -61,7 +63,7 @@ final class KeptTableModel {
     /// #3445: shows the bytes at an address; nil: nobody can.
     var onShowBytes: ((UInt64) -> Void)?
     /// #3214 fills it: writes the value of the choice to these rows. Nil: the choices can be read and not chosen.
-    var onChoose: ((Set<KeptID>, KeptChoice) -> Void)? { didSet { onValues?() } }
+    var onChoose: ((Set<KeptID>, KeptChoice) -> Void)? { didSet { tellValues() } }
     var clipboard = KeptTableClipboard.general
     /// #3453: opens the window of structures at these addresses, or adds them there. Nil: nobody does.
     var onStructure: ((_ addresses: [UInt64], _ adds: Bool) -> Void)?
@@ -127,7 +129,9 @@ final class KeptTableModel {
     // MARK: reading, only while the table is on screen
 
     private let wait: @Sendable () async throws -> Void
-    private var isOnScreen = false, isAsking = false
+    /// #3468: the rows that can be seen in the small panel; none while it is hidden.
+    private var isTableOn = false, inPanel: [KeptID] = [], isAsking = false
+    private var isOnScreen: Bool { isTableOn || !inPanel.isEmpty }
     private var loop: Task<Void, Never>?
     private var round = 0
     private var changedAt: [KeptID: Int] = [:]
@@ -135,9 +139,19 @@ final class KeptTableModel {
     var isReading: Bool { loop != nil }
 
     func setOnScreen(_ isOn: Bool) {
-        guard isOn != isOnScreen else { return }
-        isOnScreen = isOn
-        if isOn { return startReading() }
+        guard isOn != isTableOn else { return }
+        isTableOn = isOn
+        follow()
+    }
+    /// #3468
+    func setPanel(_ rows: [KeptID]) {
+        guard rows != inPanel else { return }
+        inPanel = rows
+        follow()
+    }
+
+    private func follow() {
+        if isOnScreen { return startReading() }
         // One that is asked for stays: its loop ends with the answer, or goes on when the table is back by then.
         guard !isAsking else { return }
         loop?.cancel()
@@ -175,7 +189,13 @@ final class KeptTableModel {
             return nil
         }
         isAsking = true
-        return Ask(source: source, reads: list.reads(for: onScreen()), target: target)
+        return Ask(source: source, reads: list.reads(for: rowsToRead), target: target)
+    }
+
+    /// Each once.
+    private var rowsToRead: [KeptID] {
+        let table = isTableOn ? onScreen() : [], known = Set(table)
+        return table + inPanel.filter { !known.contains($0) }
     }
 
     /// false: the loop is over.
@@ -198,7 +218,7 @@ final class KeptTableModel {
                 if case .bytes(let old)? = before.state(of: id), case .bytes(let new)? = list.state(of: id), old != new { changedAt[id] = round }
             }
             changedAt = changedAt.filter { round - $0.value < 2 }
-            onValues?()
+            tellValues()
         }
         return true
     }
@@ -248,6 +268,11 @@ final class KeptTableModel {
         hand?.listChanged()
         hotkeys?.refresh()
         onRows?()
+        onPanel?(true)
+    }
+    private func tellValues() {
+        onValues?()
+        onPanel?(false)
     }
 
     /// In name, address and type; the values change too often to come and go by them.
@@ -285,7 +310,7 @@ final class KeptTableModel {
 
     func say(_ text: String?) {
         problem = text
-        onValues?()
+        tellValues()
     }
 
     private func step(back: Bool, _ done: @escaping @MainActor (Bool) -> Void) {
@@ -305,6 +330,16 @@ final class KeptTableModel {
     func setColor(_ ids: Set<KeptID>, _ color: KeptColor?) { act { list throws(KeptRefusal) in try list.setColor(ids, color) } }
     func setKind(_ ids: Set<KeptID>, _ kind: ValueType) { act { list throws(KeptRefusal) in try list.setKind(ids, kind) } }
     func setShow(_ ids: Set<KeptID>, _ show: KeptShow) { act { list throws(KeptRefusal) in try list.setShow(ids, show) } }
+    /// #3468: those with a value, and for a group all below it.
+    func panelRows(_ ids: Set<KeptID>) -> Set<KeptID> {
+        var rows = ids.filter { list[$0]?.data != nil }, open = ids.subtracting(rows).flatMap { list.children(of: $0) }
+        while let id = open.popLast() {
+            if list[id]?.data != nil { rows.insert(id) }
+            open += list.children(of: id)
+        }
+        return rows
+    }
+    func setInPanel(_ ids: Set<KeptID>, _ isIn: Bool) { act { list throws(KeptRefusal) in try list.setInPanel(ids, isIn) } }
     func delete(_ ids: Set<KeptID>) { act { list throws(KeptRefusal) in try list.delete(ids) } }
     func move(_ ids: Set<KeptID>, to spot: KeptSpot) { act { list throws(KeptRefusal) in try list.move(ids, to: spot) } }
     @discardableResult
@@ -395,7 +430,7 @@ final class KeptTableModel {
 
 // #3434: for the hand that writes.
 extension KeptTableModel: ProcessLabWritten {
-    func show() { onValues?() }
+    func show() { tellValues() }
     /// The list has them already.
     func wrote(_ values: [UInt64: [UInt8]]) {}
 

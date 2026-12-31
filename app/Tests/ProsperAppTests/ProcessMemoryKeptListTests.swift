@@ -472,7 +472,7 @@ final class ProcessMemoryKeptListTests: XCTestCase {
             for text in texts { XCTAssertTrue(text.hasSuffix(".") && text.count < 90, text) }
         }
         XCTAssertEqual(Set(ValueType.allCases.map(KeptWords.kind)).count, 10)
-        XCTAssertEqual(Set(KeptAct.Kind.allCases.map { KeptWords.act(KeptAct(kind: $0, rows: 2), locale: english) }).count, 17)
+        XCTAssertEqual(Set(KeptAct.Kind.allCases.map { KeptWords.act(KeptAct(kind: $0, rows: 2), locale: english) }).count, 18)
         XCTAssertTrue(KeptWords.changeHint.contains("+-5"))
     }
 

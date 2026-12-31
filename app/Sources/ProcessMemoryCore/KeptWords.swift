@@ -128,6 +128,7 @@ public enum KeptWords {
         case .shift: "Shift \(rows)"
         case .show: "Change Format of \(rows)"
         case .choices: "Change Value Names of \(rows)"
+        case .panel: "Change Small Panel for \(rows)"
         case .open: "Open List"
         case .merge: "Merge Lists"
         case .notes: "Change Notes"

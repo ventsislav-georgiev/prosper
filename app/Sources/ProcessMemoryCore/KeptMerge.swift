@@ -139,12 +139,14 @@ private struct KeptMatch {
         let typed: Typed
         let name: String
         let color: KeptColor?
+        let isInPanel: Bool
         let show: KeptShow?
         let choices: [KeptChoice]
 
         init(_ row: KeptContent, _ parent: Target) {
             typed = Typed(key: Key(row, parent), kind: row.data?.kind)
             (name, color, show, choices) = (row.name, row.color, row.data?.show, row.data?.choices ?? [])
+            isInPanel = row.isInPanel
         }
     }
 

@@ -48,6 +48,8 @@ final class ProcessLabModel: ObservableObject {
     /// #3450: those of the rows and of the search, and the sheet for the latter.
     let hotkeys: ProcessLabHotkeys
     var showHotkeys: () -> Void = {}
+    /// #3468: opens the small panel.
+    var showSmallPanel: () -> Void = {}
     /// #3453: opens the window of structures, at these addresses or with them added.
     var showStructures: (_ addresses: [UInt64], _ adds: Bool) -> Void = { _, _ in }
 

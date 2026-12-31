@@ -22,6 +22,9 @@ final class ProcessLabWindow {
     var makeBytes: (ProcessLabModel) -> ProcessLabBytesWindow = { .live($0) }
     /// #3453: the window of structures, one at a time.
     private(set) var structures: ProcessLabStructuresWindow?
+    /// #3468: the small panel, one at a time.
+    private(set) var small: ProcessLabSmallPanel?
+    var makeSmall: (ProcessLabModel) -> ProcessLabSmallPanel = { ProcessLabSmallPanel(ProcessLabSmallPanelModel($0.session, $0.kept, $0.hotkeys)) }
     private var observers: [any NSObjectProtocol] = []
 
     // Seams: a row orders no window front, touches no saved frame, reads no real process and starts no tool.
@@ -67,6 +70,7 @@ final class ProcessLabWindow {
         model.showHotkeys = { [weak self, weak model, weak window] in if let model, let window { self?.begin(model.hotkeys.sheet(for: .search), window) } }      // #3450
         model.own.isReadElsewhere = { [weak self] in self?.files != nil }
         model.showRegions = { [weak self] in self?.showRegions() }
+        model.showSmallPanel = { [weak self] in self?.showSmallPanel() }
         model.showBytes = { [weak self] in self?.showBytes($0) }
         model.kept.onShowBytes = { [weak self] in self?.showBytes($0) }
         func watch(_ center: NotificationCenter, _ name: Notification.Name, _ object: AnyObject?, _ run: @escaping @MainActor () -> Void) {
@@ -96,6 +100,7 @@ final class ProcessLabWindow {
         names?.close()
         regions?.close()
         bytes?.close()
+        small?.close()
         structures?.end()
         structures = nil
         model?.close()
@@ -179,6 +184,16 @@ final class ProcessLabWindow {
         }
         if let address { window.model.show(address) }
         window.show()
+    }
+
+    /// #3468
+    private func showSmallPanel() {
+        guard let model else { return }
+        if let small { return small.show() }
+        let new = makeSmall(model)
+        new.onClose = { [weak self] in self?.small = nil }
+        small = new
+        new.show()
     }
 
     /// #3453: none: the window alone.

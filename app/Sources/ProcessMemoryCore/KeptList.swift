@@ -109,7 +109,7 @@ public enum KeptNote: Equatable, Sendable {
 
 public struct KeptAct: Equatable, Sendable {
     public enum Kind: CaseIterable, Sendable {
-        case add, delete, move, group, order, name, kind, hex, color, value, place, shift, show, choices
+        case add, delete, move, group, order, name, kind, hex, color, value, place, shift, show, choices, panel
         case open, merge, notes
     }
 
@@ -420,6 +420,11 @@ public struct KeptList: Sendable {
     /// An empty list takes the names away.
     public mutating func setChoices(_ ids: Set<KeptID>, _ choices: [KeptChoice]) throws(KeptRefusal) {
         try change(ids, .choices, valuesOnly: true) { $0.data?.choices = choices }
+    }
+
+    /// #3468: whether they stand in the small panel.
+    public mutating func setInPanel(_ ids: Set<KeptID>, _ isIn: Bool) throws(KeptRefusal) {
+        try change(ids, .panel, valuesOnly: true) { $0.isInPanel = isIn }
     }
 
     // MARK: Addresses

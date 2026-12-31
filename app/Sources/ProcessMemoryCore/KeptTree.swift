@@ -45,6 +45,8 @@ public struct KeptContent: Equatable, Sendable {
     public var name: String
     public var data: KeptData?
     public var color: KeptColor?
+    /// #3468: it stands in the small panel. Only of a row with a value.
+    public var isInPanel = false
     /// What its file said of it that this version does not know; goes back into the file.
     var extra = KeptExtra()
 

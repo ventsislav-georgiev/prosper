@@ -603,6 +603,10 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
                 add(title, to: menu, isEnabled: !all.isEmpty && !model.isGone) { _ in show(all, adds) }
             }
         }
+        // #3468
+        let inPanel = model.panelRows(ids), isInPanel = !inPanel.isEmpty && inPanel.allSatisfy { model.list[$0]?.isInPanel == true }
+        add(ProcessLabSmallPanel.tick, to: menu, isOn: isInPanel, isEnabled: !inPanel.isEmpty) { $0.model.setInPanel(inPanel, !isInPanel) }
+        menu.items.last?.toolTip = "The small panel floats above other windows and shows only the rows ticked for it"
         // #3443
         menu.addItem(processLabNameItem(address, isOn: model.nameSheet != nil) { [weak self] in
             if let self, let window = outline.window, let sheet = model.nameSheet?($0, rows.first?.name ?? "") { present(sheet, window) }
