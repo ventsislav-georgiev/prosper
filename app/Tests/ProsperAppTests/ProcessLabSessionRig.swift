@@ -43,13 +43,26 @@ final class LabSessionRig {
         let seconds: Double, repeats: Bool, body: @MainActor () -> Void
         init(_ seconds: Double, _ repeats: Bool, _ body: @escaping @MainActor () -> Void) { (self.seconds, self.repeats, self.body) = (seconds, repeats, body) }
     }
+    /// #3451: which program is in front, and the time.
+    final class Front { var pid: pid_t?, now = 0.0, watches: [() -> Beat?] = [] }
+    let front = Front()
+    func inFront(_ pid: pid_t?, at now: Double) {
+        (front.pid, front.now) = (pid, now)
+        frontWatches.forEach { $0.body() }
+    }
+    var frontWatches: [Beat] { front.watches.compactMap { $0() } }
     private final class Beats { var all: [() -> Beat?] = [] }
     private final class Tools { var all: [LabMadeUpTool] = [], isThere = true }
     private let made = Beats(), held = Tools()
     let session: ProcessLabSession
 
     init(locale: String = "en_US") {
-        let made = made, held = held
+        let made = made, held = held, front = front
+        let seam = ProcessLabFront(pid: { front.pid }, watch: { body in
+            let watch = Beat(0, true, body)
+            front.watches.append { [weak watch] in watch }
+            return watch
+        }, now: { front.now })
         func beat(_ repeats: Bool) -> @MainActor (Double, @escaping @MainActor () -> Void) -> AnyObject {
             { seconds, body in
                 let beat = Beat(seconds, repeats, body)
@@ -57,7 +70,7 @@ final class LabSessionRig {
                 return beat
             }
         }
-        session = ProcessLabSession(locale: Locale(identifier: locale), clock: ProcessLabClock(every: beat(true), once: beat(false))) { _, news in
+        session = ProcessLabSession(locale: Locale(identifier: locale), clock: ProcessLabClock(every: beat(true), once: beat(false)), front: seam) { _, news in
             guard held.isThere else { return nil }
             let tool = LabMadeUpTool(news)
             held.all.append(tool)

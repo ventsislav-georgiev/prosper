@@ -1,0 +1,33 @@
+{
+  "entry": 3451,
+  "filter": "ProcessMemoryToolPauseTests|ProcessLabPauseTests",
+  "mutants": [
+    {"name": "m1_a_second_pause_counts_twice", "file": "app/Sources/ProcessMemoryToolCore/LabHand.swift",
+     "old": "            if self.paused != nil, stop == self.lastStop, !self.isOver { return reply(.paused(true)) }\n            self.withWriter(yes, stop) { [weak self] writer, no in\n                guard let self else { return }\n                guard let writer else { return reply(.refused(no)) }\n                if paused == nil {\n                    switch writer.pause() {\n                    case .paused(let hold): paused = hold\n", "new": "            self.withWriter(yes, stop) { [weak self] writer, no in\n                guard let self else { return }\n                guard let writer else { return reply(.refused(no)) }\n                do {\n                    switch writer.pause() {\n                    case .paused(let hold):\n                        if let paused { _ = Unmanaged.passRetained(paused) }\n                        paused = hold\n",
+     "expect": "killed", "filter": "ProcessMemoryToolPauseTests/testASecondPauseIsTheSameOneAndReadingSearchingAndChangingGoOn", "note": "one Go On would leave the program paused after two presses"},
+    {"name": "m2_the_end_of_a_search_lets_go_of_the_persons_pause", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPause.swift",
+     "old": "    func searchEnded() {\n        (bySearch, search) = (false, nil)", "new": "    func searchEnded() {\n        (byPerson, bySearch, search) = (false, false, nil)",
+     "expect": "killed", "filter": "ProcessLabPauseTests/testAPauseOfThePersonStaysAfterASearch", "note": "what the person paused would go on by itself"},
+    {"name": "m3_a_search_that_ends_leaves_it_paused", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+     "old": "if running == nil, oldValue != nil { pause.searchEnded() }", "new": "if running == nil, oldValue != nil, case .between = panel.phase { pause.searchEnded() }",
+     "expect": "killed", "filter": "ProcessLabPauseTests/testASearchPausesFirstAndEachEndLetsGoOn", "note": "a search that is broken off would leave the program paused"},
+    {"name": "m4_the_pause_needs_no_right", "file": "app/Sources/ProcessMemoryToolCore/LabServer.swift",
+     "old": "            case .pause:\n                guard let mayChange else", "new": "            case .pause:\n                guard let mayChange = mayChange ?? question.map({ LabYes($0.about, .change) }) else",
+     "expect": "killed", "filter": "ProcessMemoryToolPauseTests/testWithoutTheRightNothingIsPausedAndNoPortIsAskedFor", "note": "a yes for reading would do"},
+    {"name": "m5_the_end_leaves_it_paused", "file": "app/Sources/ProcessMemoryToolCore/LabHand.swift",
+     "old": "        (rows, waiting) = ([:], [])\n        paused = nil\n", "new": "        (rows, waiting) = ([:], [])\n",
+     "expect": "killed", "filter": "ProcessMemoryToolPauseTests/testEachEndLetsTheProgramGoOn", "note": "closing the lab would leave the program paused for as long as the tool still runs"},
+    {"name": "m6_another_program_is_opened_and_the_first_stays", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+     "old": "    func open(_ choice: ProcessLabChoice) {\n        close()\n", "new": "    func open(_ choice: ProcessLabChoice) {\n",
+     "expect": "killed", "filter": "ProcessLabPauseTests/testNothingOfItStaysAfterTheEnd", "note": "the tool of the first program would not be told to end"},
+    {"name": "m7_the_brake_list_is_not_asked", "file": "app/Sources/ProcessMemoryToolCore/LabServer.swift",
+     "old": "guard let target, !LabBrakes.hold(target.path) else", "new": "guard target != nil else",
+     "expect": "killed", "filter": "ProcessMemoryToolPauseTests/testTheBrakeListIsAskedByTheTool", "note": "the Dock would stand still, and nobody could press Go On"},
+    {"name": "m8_the_word_stays_after_the_end", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPause.swift",
+     "old": "        whileSearching = false\n        isPaused = false\n", "new": "        whileSearching = false\n",
+     "expect": "killed", "filter": "ProcessLabPauseTests/testNothingOfItStaysAfterTheEnd", "note": "the window would say Paused of a program that runs, or of the next one"},
+    {"name": "m9_an_older_wire_is_taken", "file": "app/Sources/ProcessMemoryToolCore/LabWire.swift",
+     "old": "        guard let length = try StageFrame.length(kept, longest: longest),\n              let body = try StageFrame.cut(&kept, length: length, version: LabWire.version) else { return nil }", "new": "        let theirs = kept.count > 4 ? min(kept[4], LabWire.version) : LabWire.version\n        guard let length = try StageFrame.length(kept, longest: longest),\n              let body = try StageFrame.cut(&kept, length: length, version: theirs) else { return nil }",
+     "expect": "killed", "filter": "ProcessMemoryToolPauseTests/testAnOlderSideIsRefused", "note": "a side that does not know the pause would be talked to"}
+  ]
+}

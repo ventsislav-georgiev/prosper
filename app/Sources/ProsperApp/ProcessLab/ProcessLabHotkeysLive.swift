@@ -19,7 +19,7 @@ final class ProcessLabFrontWatch {
 @MainActor
 enum ProcessLabKeyOwners {
     /// Of this window; they would work no more.
-    static let ofLab: [(keys: String, name: String)] = [("cmd+alt+n", "New Search"), ("cmd+alt+z", "Undo in the search"), ("cmd+alt+l", "Loaded Files"), ("cmd+alt+r", "Memory Regions"),
+    static let ofLab: [(keys: String, name: String)] = [("cmd+alt+n", "New Search"), ("cmd+alt+z", "Undo in the search"), ("cmd+alt+l", "Loaded Files"), ("cmd+alt+r", "Memory Regions"), ("cmd+alt+p", "Pause and Go On"),
                                                         ("cmd+alt+b", "Bytes"), ("cmd+l", "Go to Address"), ("cmd+f", "the filter of the list"), ("ctrl+h", "Hotkeys"),
                                                         ("cmd+s", "Save"), ("cmd+shift+s", "Save As"), ("cmd+o", "Open"), ("cmd+g", "Find Next"), ("cmd+shift+g", "Find Previous"),
                                                         ("cmd+d", "Add Bookmark")]

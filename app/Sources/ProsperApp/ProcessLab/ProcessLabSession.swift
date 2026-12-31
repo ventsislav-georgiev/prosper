@@ -90,7 +90,9 @@ final class ProcessLabSession: ObservableObject {
     @Published private(set) var state = State.none
     @Published private(set) var program: ProcessLabChoice?
     /// Forgotten with the program.
-    @Published private(set) var changing = Changing.no
+    @Published private(set) var changing = Changing.no { didSet { if changing == .no { pause.rightEnded() } } }
+    /// #3451
+    let pause: ProcessLabPause
     /// What is awaited or went wrong, where the panel has no words for it.
     @Published private(set) var words: String?
     /// Those that are on screen and read. While others are read, some that are not on screen any more.
@@ -118,7 +120,7 @@ final class ProcessLabSession: ObservableObject {
         var hasStarted = false
     }
     /// The wire has no numbers: whatever the tool says of a search is said of this one.
-    private var running: Running?
+    private var running: Running? { didSet { if running == nil, oldValue != nil { pause.searchEnded() } } }
 
     /// Which hits these are: another edition after each search and each step back.
     private struct Listed: Equatable { let edition: Int, count: Int }
@@ -158,8 +160,15 @@ final class ProcessLabSession: ObservableObject {
     /// Goes up whenever `names` has something new.
     @Published private(set) var namesTurn = 0
 
-    init(locale: Locale = .current, clock: ProcessLabClock = .live, make: @escaping Maker) {
+    init(locale: Locale = .current, clock: ProcessLabClock = .live, front: ProcessLabFront = .live, make: @escaping Maker) {
         (panel, self.clock, self.make) = (ScanPanel(locale: locale), clock, make)
+        pause = ProcessLabPause(clock: clock, front: front)
+        pause.onChange = { [weak self] in self?.objectWillChange.send() }
+        pause.ask = { [weak self] question, answer in self?.ask(question) { answer($1) } }
+        pause.say = { [weak self] in self?.words = $0 }
+        pause.disagree = { [weak self] in self?.disagree() }
+        pause.mayPause = { [weak self] in self?.state == .open && self?.changing == .yes }
+        pause.pid = { [weak self] in self?.program?.id.pid }
     }
 
     // MARK: the program
@@ -234,6 +243,7 @@ final class ProcessLabSession: ObservableObject {
     }
 
     private func dropTool() {
+        pause.forget()
         (named, byteWayIn) = (nil, nil)
         if let tool {
             leaving[turn] = tool
@@ -382,7 +392,8 @@ final class ProcessLabSession: ObservableObject {
         case .next(let number, let rule, let step, let area):
             search(number, isFirst: false, .next(MemorySearch(rule, step: step, area: area, fields: panel.fields, locale: panel.locale)), rule)
         case .cancel(let number):
-            if running?.number == number { tool?.cancel() }
+            if pause.cancelWaiting() { handle(.finished(number, .stopped(.cancelled))) }      // it had not begun
+            else if running?.number == number { tool?.cancel() }
         case .undo:
             edition += 1
             sought = soughtBefore
@@ -404,7 +415,15 @@ final class ProcessLabSession: ObservableObject {
         }
     }
 
+    /// #3451: with the tick, once the program stands still.
     private func search(_ number: Int, isFirst: Bool, _ question: MemoryAsk, _ rule: ScanRule) {
+        pause.search(begin: { [weak self] in self?.begin(number, isFirst: isFirst, question, rule) }, refuse: { [weak self] no in
+            self?.words = no.words
+            self?.handle(.refused(number, .badRule))
+        })
+    }
+
+    private func begin(_ number: Int, isFirst: Bool, _ question: MemoryAsk, _ rule: ScanRule) {
         running = Running(number: number, subject: rule.subject, isFirst: isFirst, sought: ScanSought(rule))
         ask(question) { session, answer in
             guard session.running?.number == number else { return }

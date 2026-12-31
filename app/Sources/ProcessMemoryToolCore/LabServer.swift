@@ -143,6 +143,11 @@ package final class LabServer: @unchecked Sendable {
                 guard let mayChange else { return answered(number, .refused(.onlyReading)) }
                 hand.hold(rows, mayChange, reply)
             case .letGo(let ids): hand.letGo(ids, reply)
+            case .pause:
+                guard let mayChange else { return answered(number, .refused(.onlyReading)) }
+                guard let target, !LabBrakes.hold(target.path) else { return answered(number, .refused(.neverPaused)) }
+                hand.pause(mayChange, reply)
+            case .goOn: hand.goOn(reply)
             case .regions, .readMany, .scanStart, .scanNext, .scanUndo, .forget, .results, .modulesStamp, .modules:
                 reads.async { reply(try? work.answer(call)) }   // nil: the target is gone
             }

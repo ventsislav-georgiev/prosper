@@ -300,6 +300,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
             ("others of another length", change, .changed([.otherBytes([3])])), ("a part that is too short", change, .changed([.notConfirmed(now: [3])])),
             ("a reason of a held row", change, .changed([.notWritable(.notConfirmed)])),
             ("fewer rows than were set", hold, .holding(0)), ("more rows than there can be", hold, .holding(101)), ("more rows than there can be", .letGo([1]), .holding(101)),
+            ("not paused", .pause, .paused(false)), ("still paused", .goOn, .paused(true)), ("another kind", .pause, .holding(0)), ("another kind", .letGo([1]), .paused(false)),
             ("another kind", .modulesStamp, .changing), ("another kind", modules, .modulesStamp(1)), ("a page too short", modules, .modules(page(2, 1))), ("a page too long", modules, .modules(page(0, 1))),
             ("a page behind the end", .modules(from: 1), .modules(page(1, 1))),
             ("too few pieces", read, .pieces([[1, 2]])), ("too many pieces", read, .pieces([[1, 2], [1], [1]])), ("a short piece", read, .pieces([[1], [1]])),
@@ -321,8 +322,9 @@ final class ProcessMemoryToolClientTests: XCTestCase {
             (rows, .results([row(nil)])), (rows, .results([row([3, 4])])),
             (.askToChange, .asking), (.takeBack, .takenBack), (change, .changed([.written(old: [3, 4])])), (change, .changed([.otherBytes([3, 5])])), (change, .changed([.notWritable(.protected)])),
             (change, .changed([.notConfirmed(now: [1, 9])])), (change, .changed([.notConfirmed(now: nil)])), (hold, .holding(1)), (hold, .holding(100)), (.letGo([1]), .holding(0)), (.letGo([1]), .holding(100)),
+            (.pause, .paused(true)), (.goOn, .paused(false)),
             (.modulesStamp, .modulesStamp(1)), (modules, .modules(page(1, 1))), (modules, .changing), (.modules(from: 1), .modules(page(1, 0))),
-        ] + [LabCall.scanUndo, .forget, start, next, list, read, rows, .askToChange, .takeBack, change, hold, .letGo([1]), .modulesStamp, modules].map { ($0, .refused(.unreadable)) }
+        ] + [LabCall.scanUndo, .forget, start, next, list, read, rows, .askToChange, .takeBack, change, hold, .letGo([1]), .modulesStamp, modules, .pause, .goOn].map { ($0, .refused(.unreadable)) }
         let tool = MadeUp()
         try tool.open()
         for (index, (call, reply)) in right.enumerated() {
@@ -421,7 +423,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
         let region = MachRegion(memory: MemoryRegion(start: 1 << 40, size: .max >> 1), protection: 3, tag: 7), hits = LabHits(count: .max, notReadBytes: 2, dropped: 3)
         let calls: [LabCall] = [.regions(filter, from: 5), .readMany([LabPiece(address: .max, count: 1), LabPiece(address: 2, count: 3)]),
                                 .scanStart(LabRule(.between, .double, first: "1,5", second: "2,5", locale: "bg_BG"), step: 4, filter), .scanNext(exact("7")), .scanUndo, .forget,
-                                .results(from: .max, count: 1000), .askToChange, .takeBack, .letGo([0, .max]),
+                                .results(from: .max, count: 1000), .askToChange, .takeBack, .letGo([0, .max]), .pause, .goOn,
                                 .change([MemoryChange(address: .max, new: [1, 2], expected: [3, 4]), MemoryChange(address: 0, new: [5], expected: [5])]),
                                 .hold([MemoryHold(id: .max, address: .max, bytes: [1, 2, 3])] + ValueType.allCases.enumerated().flatMap { at, type in
                                     [MemoryHold(id: UInt32(at), address: 1, bytes: [UInt8](repeating: 7, count: type.size), way: .onlyGrows(type)),
@@ -429,7 +431,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
                                 })]
         let replies: [LabReply] = [.regions(LabRegions(count: 9, bytes: .max, isWhole: false, regions: [region, region])), .pieces([[1, 2], nil, []]), .started, .undone(hits), .forgotten,
                                    .results([LabRow(address: 1, old: [1], now: nil), LabRow(address: 2, old: [1, 2], now: [3, 4])])] + LabNo.allCases.map(LabReply.refused)
-            + [.asking, .takenBack, .holding(.max), .changed([.written(old: [1]), .otherBytes([2, 3]), .notConfirmed(now: [4]), .notConfirmed(now: nil)] + MemoryObstacle.allCases.map(MemoryChanged.notWritable))]
+            + [.asking, .takenBack, .paused(true), .paused(false), .holding(.max), .changed([.written(old: [1]), .otherBytes([2, 3]), .notConfirmed(now: [4]), .notConfirmed(now: nil)] + MemoryObstacle.allCases.map(MemoryChanged.notWritable))]
         let news: [LabNews] = [.progress(done: 1, all: .max), .scanDone(hits)] + LabStop.allCases.map { .scanStopped($0, limit: .max) }
             + MemoryMayChange.allCases.map(LabNews.mayChange) + MemoryObstacle.allCases.map { .letGo(id: .max, $0) }
         let open = LabSession.allCases.map { LabMessage.open(LabOpen(target: LabTarget(pid: -1, unique: .max, version: .max, path: "/ä"), asker: "ö", session: $0)) }

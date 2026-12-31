@@ -29,6 +29,8 @@ package enum MemoryAsk: Equatable, Sendable {
     case modulesStamp, modules(from: Int)
     /// #3446, #3447: the regions the filter takes, which are also those of a first search with it, from this place in the list on. 0 looks anew.
     case regions(RegionFilter, from: Int)
+    /// #3451: the program stands still until it goes on. Needs the yes for changing; the end of that yes or of the tool lets it go on too.
+    case pause, goOn
 }
 
 package struct MemorySpot: Equatable, Sendable {
@@ -82,6 +84,8 @@ package enum MemoryAnswer: Equatable, Sendable {
     case changing
     /// As many as fit; `bytes` and `count`: of all of them. None is the end.
     case regions(MachMap, bytes: UInt64, count: Int)
+    /// #3451: whether the tool holds the program now.
+    case paused(Bool)
 }
 
 /// A hit.
@@ -120,7 +124,7 @@ package enum MemoryNo: Error, Equatable, Sendable {
     case otherKind
     case nothingToUndo, unreadable, file, tooLong, busy, notOpen
     case onlyReading, changeNotAllowed, alreadyAsking, mayChangeAlready, noQuestion, tooManyHolds
-    case noModuleList, tooManyModules
+    case noModuleList, tooManyModules, neverPaused
     /// `MemoryNews.over` says why.
     case over
 
@@ -142,6 +146,7 @@ package enum MemoryNo: Error, Equatable, Sendable {
         case .noQuestion: "Prosper is not asking you anything now."
         case .tooManyHolds: "Prosper holds \(MemoryHold.most) values at most."
         case .noModuleList: "This program does not say which files it has loaded."
+        case .neverPaused: "Prosper never pauses this program: without it you could not go on."
         case .tooManyModules: "This program names more loaded files than Prosper can list."
         }
     }

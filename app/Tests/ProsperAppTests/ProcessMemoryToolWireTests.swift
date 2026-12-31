@@ -101,6 +101,7 @@ final class ProcessMemoryToolWireTests: XCTestCase {
             .call(6, .scanStart(LabRule(.upBy, .float, first: "1.5", rounding: .near, locale: "bg"), step: 0, .all, range: ScanRange(start: 5, end: 1 << 40), ending: ScanEnding(0x4A0, digits: 3))),
             .call(3, .scanNext(LabRule(.between, .int8, first: "1", second: "2", isNot: true, isPercent: true, locale: "bg"))),
             .reply(4, .results([LabRow(address: 1, old: [1, 2], now: nil, form: .utf16), LabRow(address: 2, old: [3], now: [4], form: .utf8), LabRow(address: 3, old: [], now: [])])),
+            .call(16, .pause), .call(17, .goOn), .reply(18, .paused(true)), .reply(19, .paused(false)), .reply(20, .refused(.neverPaused)),
             .reply(5, .refused(.otherSubject)), .call(8, .forget), .reply(9, .forgotten),
             .call(10, .modulesStamp), .call(11, .modules(from: 3)), .reply(12, .modulesStamp(5)), .reply(13, .changing),
             .reply(14, .modules(ProgramModulePage(stamp: 5, count: 2, cache: ProgramSharedCache(id: UUID(), slide: 1), files: [ProgramModuleFound(path: "/Zoë", header: 9, isMain: true), ProgramModuleFound(path: "", header: 1)]))),

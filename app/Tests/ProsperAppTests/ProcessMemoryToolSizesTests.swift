@@ -37,14 +37,14 @@ final class ProcessMemoryToolSizesTests: XCTestCase {
         let holds = [MemoryHold(id: 1, address: number, bytes: bytes), MemoryHold(id: 2, address: number, bytes: littleEndian(number), way: .onlyGrows(.uint64))]
         let area = ScanRange(start: number, end: number + 1), piece = LabPiece(address: number, count: 4)
         let calls = rules.flatMap { [LabCall.scanStart($0, step: 0, .usual, range: area), .scanNext($0)] } + [.readMany([piece]), .regions(.usual, from: 1), .scanUndo, .forget, .results(from: 1, count: 2),
-            .askToChange, .takeBack, .change([change]), .hold(holds), .letGo([1]), .modulesStamp, .modules(from: 1)]
+            .askToChange, .takeBack, .change([change]), .hold(holds), .letGo([1]), .modulesStamp, .modules(from: 1), .pause, .goOn]
         let page = ProgramModulePage(stamp: number, count: 2, cache: ProgramSharedCache(id: UUID(), slide: number), files: [ProgramModuleFound(path: "/" + text, header: number, isMain: true)])
         let system = LabSystem(readPort: { _ in (KERN_FAILURE, 0) }, controlPort: { _ in (KERN_FAILURE, 0) })
         let hand = LabHand(TargetIdentity(pid: 7, version: 1), system: system, limits: LabServerLimits(), onNews: { _ in }, onFailure: { _ in })
         let row = LabRow(address: number, old: bytes, now: bytes, form: .utf8), gone = LabRow(address: number, old: bytes, now: nil)
         let regions = LabRegions(count: 1, bytes: 9, isWhole: true, regions: [MachRegion(memory: MemoryRegion(start: number, size: number), protection: 1, tag: 1)])
         let hits = LabHits(count: 1, notReadBytes: 2, dropped: 3)
-        let replies: [LabReply] = [.pieces([bytes, nil]), .results([row, gone]), .regions(regions), .undone(hits), .started, .forgotten, .refused(.badRule), .asking, .takenBack, .changed(changed), .holding(2), .modulesStamp(number), .modules(page), .changing]
+        let replies: [LabReply] = [.pieces([bytes, nil]), .results([row, gone]), .regions(regions), .undone(hits), .started, .forgotten, .refused(.badRule), .asking, .takenBack, .changed(changed), .holding(2), .modulesStamp(number), .modules(page), .changing, .paused(true)]
         let searches = try [XCTUnwrap(search([.shape(.text), .value(text), .start(hex)])),
                             XCTUnwrap(search([.shape(.whole8), .rule(.between), .value("\(number)"), .secondValue("\(number + 1)"), .start(hex)]))]
         let spot = MemorySpot(address: number, count: 4), hit = MemoryRow(address: number, old: bytes, now: bytes, form: .utf16)
@@ -64,8 +64,8 @@ final class ProcessMemoryToolSizesTests: XCTestCase {
             "LabMessage": [LabMessage.open(open)] + calls.map { LabMessage.call(1, $0) } + replies.map { LabMessage.reply(1, $0) },
             "LabDecoder": [decoder], "LabOutbox": [out], "MemoryToolClient": [client],
             "MemoryChange": [change], "MemoryChanged": changed, "MemoryHold": holds, "LabHand": [hand],
-            "MemorySearch": searches, "MemorySpot": [spot], "MemoryRow": [hit], "MemoryAsk": searches.flatMap { [MemoryAsk.first($0), .next($0)] } + [.values([spot]), .undo, .forget, .rows(from: 1, count: 2), .askToChange, .takeBack, .change([change]), .hold(holds), .letGo([1]), .modulesStamp, .modules(from: 1), .regions(.all, from: 1)],
-            "MemoryAnswer": [.rows([hit]), .values([bytes, nil]), .started, .undone(found: 1), .forgotten, .asking, .takenBack, .changed(changed), .holding(2), .modulesStamp(number), .modules(page), .changing, .regions(MachMap(regions: regions.regions, isWhole: true), bytes: 9, count: 1)] as [MemoryAnswer],
+            "MemorySearch": searches, "MemorySpot": [spot], "MemoryRow": [hit], "MemoryAsk": searches.flatMap { [MemoryAsk.first($0), .next($0)] } + [.values([spot]), .undo, .forget, .rows(from: 1, count: 2), .askToChange, .takeBack, .pause, .goOn, .change([change]), .hold(holds), .letGo([1]), .modulesStamp, .modules(from: 1), .regions(.all, from: 1)],
+            "MemoryAnswer": [.rows([hit]), .values([bytes, nil]), .started, .undone(found: 1), .forgotten, .asking, .takenBack, .changed(changed), .holding(2), .modulesStamp(number), .modules(page), .changing, .paused(true), .regions(MachMap(regions: regions.regions, isWhole: true), bytes: 9, count: 1)] as [MemoryAnswer],
             "ProgramModulePage": [page], "List": [ProgramModuleReader.List(stamp: number, cache: page.cache, files: page.files)],
             "ProgramModuleReader": [ProgramModuleReader(FakeTarget([(number, bytes)])) { number }], "ProgramToolSource": [ProgramToolSource(client)],
         ]

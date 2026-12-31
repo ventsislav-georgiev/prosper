@@ -44,6 +44,8 @@ extension LabCall {
         case .regions(let filter, let from):
             guard let from = UInt32(exactly: from) else { throw .tooLong }
             return .regions(filter, from: from)
+        case .pause: return .pause
+        case .goOn: return .goOn
         }
     }
 }
@@ -82,6 +84,7 @@ extension MemoryAnswer {
         case .success(.modules(let page)): .success(.modules(page))
         case .success(.changing): .success(.changing)
         case .success(.regions(let page)): .success(.regions(MachMap(regions: page.regions, isWhole: page.isWhole), bytes: page.bytes, count: Int(clamping: page.count)))
+        case .success(.paused(let isPaused)): .success(.paused(isPaused))
         case .success(.refused(let no)): .failure(MemoryNo(no))
         case .failure(.tooMuch): .failure(.tooLong)
         case .failure(.badRule): .failure(.scan(.badRule))
@@ -112,6 +115,7 @@ extension MemoryNo {
         case .tooManyHolds: .tooManyHolds
         case .noModuleList: .noModuleList
         case .tooManyModules: .tooManyModules
+        case .neverPaused: .neverPaused
         }
     }
 }

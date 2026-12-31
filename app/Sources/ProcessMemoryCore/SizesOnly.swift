@@ -53,6 +53,8 @@ extension MemoryAsk: SizesOnly {
         case .modulesStamp: "modulesStamp"
         case .modules(let from): "modules from \(from)"
         case .regions(_, let from): "regions from \(from)"
+        case .pause: "pause"
+        case .goOn: "goOn"
         }
     }
 }
@@ -73,6 +75,7 @@ extension MemoryAnswer: SizesOnly {
         case .modules(let page): "modules, \(page.sizes)"
         case .changing: "changing"
         case .regions(let map, let bytes, let count): "\(map.regions.count) of \(count) regions, \(bytes) bytes"
+        case .paused(let isPaused): "paused, \(isPaused)"
         }
     }
 }

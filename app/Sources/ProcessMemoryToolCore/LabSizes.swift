@@ -30,6 +30,8 @@ extension LabCall: SizesOnly {
         case .letGo(let ids): "letGo, \(ids.count) rows"
         case .modulesStamp: "modulesStamp"
         case .modules(let from): "modules from \(from)"
+        case .pause: "pause"
+        case .goOn: "goOn"
         }
     }
 }
@@ -50,6 +52,7 @@ extension LabReply: SizesOnly {
         case .modulesStamp: "modulesStamp"
         case .modules(let page): "modules, \(page.sizes)"
         case .changing: "changing"
+        case .paused(let isPaused): "paused, \(isPaused)"
         case .refused(let why): "refused, \(why)"
         }
     }

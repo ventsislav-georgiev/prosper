@@ -459,7 +459,7 @@ final class ProcessLabHotkeysTests: XCTestCase {
             s.world.sounds = []
             s.down()
         }
-        for act in ProcessLabKeyAct.ofSearch {
+        for act in ProcessLabKeyAct.ofSearch where act != .pause {
             let before = s.rig.session.panel
             press(act)
             XCTAssertEqual(s.rig.session.panel, before, "\(act) is of no use yet")
@@ -485,6 +485,34 @@ final class ProcessLabHotkeysTests: XCTestCase {
         await lab.answer(.success(.undone(found: 9)))
         press(.newSearch)
         XCTAssertEqual(s.rig.session.panel.phase, .before)
+    }
+
+    /// #3451
+    func testAKeyPausesOnlyWithTheYesAndLetsGoOnWithoutIt() async {
+        let s = Rig(), lab = s.rig.lab
+        await s.open(allowed: false)
+        s.add(.search, .pause, Rig.k)
+        func pauses() -> [MemoryAsk] { lab.tool.asked.filter { $0 == .pause || $0 == .goOn } }
+        s.down()
+        XCTAssertEqual(pauses(), [])
+        XCTAssertEqual(s.rig.session.words, ProcessLabPause.needsRight)
+        XCTAssertEqual(s.world.sounds, [ProcessLabHotkeys.sounds.refused])
+        await lab.say(.mayChange(.yes))
+        s.down()
+        XCTAssertEqual(pauses(), [], "the keys were not let go")
+        s.up()
+        s.down()
+        XCTAssertEqual(pauses(), [.pause])
+        s.up()
+        s.down()
+        XCTAssertEqual(pauses(), [.pause], "one question at a time")
+        await lab.answer(.success(.paused(true)))
+        s.rig.session.pressChanging()           // the yes is being taken back
+        XCTAssertNotEqual(s.rig.session.changing, .yes)
+        s.up()
+        s.down()
+        XCTAssertEqual(pauses(), [.pause, .goOn])
+        XCTAssertEqual(ProcessLabKeyOwners.ofLab.first { $0.keys == "cmd+alt+p" }?.name, "Pause and Go On")
     }
 
     // MARK: the shared handler and the recorder

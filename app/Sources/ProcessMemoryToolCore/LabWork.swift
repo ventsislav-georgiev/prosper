@@ -97,7 +97,7 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
                 if from == 0 { modules = try memory.reader.modules.list() }
                 return modules.map { .modules($0.page(from: Int(from))) } ?? .changing
             }
-        case .askToChange, .takeBack, .change, .hold, .letGo: return .refused(.onlyReading)   // LabServer's and LabHand's; none comes here
+        case .askToChange, .takeBack, .change, .hold, .letGo, .pause, .goOn: return .refused(.onlyReading)   // LabServer's and LabHand's; none comes here
         }
     }
 

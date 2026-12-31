@@ -294,7 +294,7 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
     static let hold = NSUserInterfaceItemIdentifier("hold"), holdWidth: CGFloat = 60
     private static func id(_ column: KeptColumn) -> NSUserInterfaceItemIdentifier { .init("\(column)") }
     private static func column(_ c: NSTableColumn?) -> KeptColumn? { KeptColumn.allCases.first { id($0) == c?.identifier } }
-    /// With the boxes for holding they fit into the smallest window (780, less a scroll bar).
+    /// With the boxes for holding they fit into the smallest window (860, less a scroll bar).
     private static func width(_ column: KeptColumn) -> (least: CGFloat, usual: CGFloat) {
         switch column {
         case .name: (140, 200)

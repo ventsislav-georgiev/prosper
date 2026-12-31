@@ -105,6 +105,7 @@ struct ProcessLabPanelView: View {
                 row(.sign)
                 row(.rounding)
                 if item(.rounding).look.isThere { note(ScanWords.example(session.panel.fields.rounding, locale: session.panel.locale)) }
+                ProcessLabPauseTick(session: session)
                 line
                 head("Where to look", [.allMemory])
                 row(.start)

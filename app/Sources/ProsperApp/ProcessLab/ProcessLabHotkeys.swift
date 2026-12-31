@@ -6,10 +6,10 @@ import ProsperShortcuts
 /// #3450: what one line of keys does. A new action (#3451) is a case here, in `ofSearch`, and in `ProcessLabHotkeys.run`.
 enum ProcessLabKeyAct: Hashable, CaseIterable {
     case switchHold, hold, letGo, set, raise, lower
-    case newSearch, next, increased, decreased, changed, notChanged, undo, stop
+    case newSearch, next, increased, decreased, changed, notChanged, undo, stop, pause
 
     static let ofRow: [Self] = [.switchHold, .hold, .letGo, .set, .raise, .lower]
-    static let ofSearch: [Self] = [.newSearch, .next, .increased, .decreased, .changed, .notChanged, .undo, .stop]
+    static let ofSearch: [Self] = [.newSearch, .next, .increased, .decreased, .changed, .notChanged, .undo, .stop, .pause]
 
     var title: String {
         switch self {
@@ -27,6 +27,7 @@ enum ProcessLabKeyAct: Hashable, CaseIterable {
         case .notChanged: "Next: Not Changed"
         case .undo: "Undo"
         case .stop: "Stop"
+        case .pause: "Pause or Go On"
         }
     }
     var takesValue: Bool { self == .set || self == .raise || self == .lower }
@@ -97,6 +98,8 @@ final class ProcessLabHotkeys: ObservableObject {
     /// Goes up when the program goes: what was under way for it does not count.
     private var turn = 0
     private var down: [Int: ProcessLabPress] = [:], going: [Int: Int] = [:]
+    /// #3451: the lines for pausing whose keys are down.
+    private var paused: Set<Int> = []
 
     init(_ session: ProcessLabSession, _ kept: KeptTableModel, _ hand: ProcessLabHand, _ hands: ProcessLabKeyHands) {
         (self.session, self.kept, self.hand, self.hands) = (session, kept, hand, hands)
@@ -279,14 +282,19 @@ final class ProcessLabHotkeys: ObservableObject {
         switch place {
         case .row(let id): change(line, id)
         case .search:
+            // Held keys that repeat are one press: else the program would stop and go in turns.
+            if line.act == .pause, !paused.insert(line.id).inserted { return }
             let why = search(line.act)
             if let why { session.say(why) }
             sound(line, why == nil)
         }
     }
 
-    private func letGo(_ id: Int) { if let press = down.removeValue(forKey: id) { hand.release(press) } }
-    private func letAllGo() { for id in down.keys.sorted() { letGo(id) } }
+    private func letGo(_ id: Int) {
+        paused.remove(id)
+        if let press = down.removeValue(forKey: id) { hand.release(press) }
+    }
+    private func letAllGo() { for id in paused.union(down.keys).sorted() { letGo(id) } }
 
     private func sound(_ line: ProcessLabKeyLine, _ isDone: Bool) { if line.hasSound { hands.play(isDone ? Self.sounds.done : Self.sounds.refused) } }
 
@@ -340,6 +348,11 @@ final class ProcessLabHotkeys: ObservableObject {
         case .notChanged: return compare(.same)
         case .undo: return send(.undo, [.undo], or: "There is nothing to go back to.")
         case .stop: return send(.cancel, [.cancel], or: "No search is running.")
+        case .pause:            // #3451: going on needs no yes
+            if session.pause.isAsking { return "The press before this one is still under way." }
+            if !session.pause.isPaused, session.changing != .yes { return ProcessLabPause.needsRight }
+            session.pressPause()
+            return nil
         case .switchHold, .hold, .letGo, .set, .raise, .lower: return nil
         }
     }

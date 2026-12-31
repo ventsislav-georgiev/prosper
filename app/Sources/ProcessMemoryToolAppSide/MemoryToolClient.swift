@@ -219,6 +219,8 @@ package final class MemoryToolClient: @unchecked Sendable {
         case (.hold(let rows), .holding(let count)): (rows.count...MemoryHold.most).contains(Int(count))
         case (.letGo, .holding(let count)): count <= MemoryHold.most
         case (.modulesStamp, .modulesStamp), (.modules, .changing): true
+        case (.pause, .paused(let isPaused)): isPaused
+        case (.goOn, .paused(let isPaused)): !isPaused
         case (.modules(let from), .modules(let page)): page.fits(from: Int(from))
         default: false   // the compiler cannot go through all pairs any more; one that is missing above ends the tool
         }

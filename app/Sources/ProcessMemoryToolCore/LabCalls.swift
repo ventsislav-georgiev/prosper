@@ -155,11 +155,16 @@ package enum LabCall: Equatable, Sendable {
     case modulesStamp
     /// The loaded files from this place in the list on. 0 reads the list anew, a higher one goes on in the same list.
     case modules(from: UInt32)
+    /// #3451: the program stands still until `goOn`, the end of the yes or the end of the tool. Needs the yes for changing. While it is
+    /// paused a second one is the same one.
+    case pause
+    /// Always allowed, also when nothing is paused.
+    case goOn
 
     /// Both ends ask it: Prosper before it sends, the tool of whatever came.
     package var fits: Bool {
         switch self {
-        case .regions, .scanUndo, .forget, .askToChange, .takeBack, .modulesStamp: true
+        case .regions, .scanUndo, .forget, .askToChange, .takeBack, .modulesStamp, .pause, .goOn: true
         case .modules(let from): from <= UInt32(ProgramModulePage.mostFiles)
         case .change(let list): MemoryChange.fits(list)
         case .hold(let rows): MemoryHold.fits(rows)
@@ -179,7 +184,7 @@ package enum LabCall: Equatable, Sendable {
         case .scanStart(let rule, let step, _, let range, let ending):
             rule.makesSense && range.start < range.end && (ending == nil || step == 0 && rule.subject == .number)
         case .scanNext(let rule): rule.makesSense
-        case .regions, .readMany, .scanUndo, .forget, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules: true
+        case .regions, .readMany, .scanUndo, .forget, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn: true
         }
     }
 }
@@ -233,6 +238,8 @@ package enum LabNo: UInt8, Sendable, CaseIterable {
     case noModuleList
     /// The list is over a limit of ProgramModulePage. None of it is given.
     case tooManyModules
+    /// #3451: LabBrakes.
+    case neverPaused
 }
 
 package enum LabReply: Equatable, Sendable {
@@ -256,6 +263,8 @@ package enum LabReply: Equatable, Sendable {
     case modules(ProgramModulePage)
     /// The program is just changing its list of loaded files. No fault: ask again later.
     case changing
+    /// #3451: whether this tool holds the program now.
+    case paused(Bool)
     case refused(LabNo)
 }
 

@@ -32,11 +32,13 @@ package enum LabWire {
     /// No tool has shipped. From the first signed one on (#3363) every change of what goes over the wire raises
     /// it: a new call or answer, another field, another limit.
     /// #3435 raised it before that: three new kinds of a rule, and what their hits say.
-    package static let version: UInt8 = 2
+    /// #3451: pausing.
+    package static let version: UInt8 = 3
     package static let mostPieces = 1000, mostBytes = 1 << 20, mostRows = 1000, mostRegions = 1000
     /// Calls without an answer yet.
     /// Four for the hits, their list and what the person presses, and one that the names of the program use (ProgramToolSource).
-    package static let mostOpen = 5
+    /// #3451: and one that pauses the program or lets it go on, which may wait for macOS.
+    package static let mostOpen = 6
     /// A number and a locale.
     package static let longestTyped = 64
     /// A text of 256 characters with four bytes each, or 256 bytes in hex with a space between them, which are 767. And the
@@ -112,6 +114,8 @@ package enum LabWire {
         case .letGo(let ids): [12] + bytes(UInt32(clamping: ids.count)) + ids.flatMap { bytes($0) }
         case .modulesStamp: [13]
         case .modules(let from): [14] + bytes(from)
+        case .pause: [15]
+        case .goOn: [16]
         }
     }
 
@@ -194,6 +198,7 @@ package enum LabWire {
         case .modulesStamp(let stamp): out = [12] + bytes(stamp)
         case .modules(let page): out = [13] + modules(page)
         case .changing: out = [14]
+        case .paused(let isPaused): out = [15, isPaused ? 1 : 0]
         }
         return out
     }
@@ -462,6 +467,8 @@ private struct LabParts: SizesOnly {
             return .letGo(ids)
         case 13: return .modulesStamp
         case 14: return .modules(from: try number(UInt32.self))
+        case 15: return .pause
+        case 16: return .goOn
         default: throw .payload
         }
     }
@@ -502,6 +509,7 @@ private struct LabParts: SizesOnly {
         case 12: return .modulesStamp(try number(UInt64.self))
         case 13: return .modules(try modules())
         case 14: return .changing
+        case 15: return .paused(try flag())
         default: throw .payload
         }
     }

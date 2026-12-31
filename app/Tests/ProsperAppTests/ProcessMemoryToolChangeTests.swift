@@ -8,7 +8,7 @@ import XCTest
 
 /// #3411: the tool's server with the practice program and its own ports. Counts at the seams what is asked of macOS and
 /// each look and write of the hand.
-private final class ChangeRig: @unchecked Sendable {
+final class ChangeRig: @unchecked Sendable {
     /// Answers the first question at once, the others when the test says so.
     final class Asker: LabAsking {
         let first: LabYes.Right
@@ -50,6 +50,7 @@ private final class ChangeRig: @unchecked Sendable {
             if case .written = answer { seam.putBack.change { $0 += 1 } }
             return answer
         }
+        func pause() -> PauseAnswer { real.pause() }
     }
 
     let practice: PracticeRig, rig: LabToolRig, asker: Asker, seam = Seam(), target: LabTarget
@@ -61,15 +62,15 @@ private final class ChangeRig: @unchecked Sendable {
     private var replies: [UInt32: LabReply] = [:], number: UInt32 = 0
 
     /// `control`: what macOS answers; nil: the practice program's own port.
-    init(_ right: LabYes.Right = .change, folder: URL, control: (@Sendable (PracticeRig) -> (kern_return_t, mach_port_t))? = nil,
+    init(_ right: LabYes.Right = .change, folder: URL, path: String = LabToolRig.target.path, control: (@Sendable (PracticeRig) -> (kern_return_t, mach_port_t))? = nil,
          limits: @escaping (inout LabServerLimits) -> Void = { _ in }) throws {
         let practice = try PracticeRig(), asker = Asker(right), seam = seam, ends = ends
         (self.practice, self.asker) = (practice, asker)
         var made = LabToolRig.facts
-        (made.pid, made.version) = (practice.identity.pid, practice.identity.version)
+        (made.pid, made.version, made.path) = (practice.identity.pid, practice.identity.version, path)
         let facts = Shared(made)
         self.facts = facts
-        target = LabTarget(pid: made.pid, unique: made.unique, version: made.version, path: LabToolRig.target.path)
+        target = LabTarget(pid: made.pid, unique: made.unique, version: made.version, path: path)
         let read = try practice.readPort()
         var system = LabToolRig.system { _ in (KERN_SUCCESS, read) }
         system.look = { _ in facts.value }
@@ -824,6 +825,7 @@ final class ProcessMemoryToolChangeTests: XCTestCase {
                 return .gone
             }
             func keep(at address: UInt64, count: Int, _ wanted: ([UInt8]) -> [UInt8]?) -> WriteAnswer? { .gone }
+            func pause() -> PauseAnswer { .gone }
         }
         // The second change stands on the hand's queue when the first fails, or waits for the port with it.
         for isWaiting in [false, true] {

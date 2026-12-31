@@ -6,6 +6,7 @@ import ProcessMemoryCore
 package protocol LabWriting: AnyObject, Sendable {
     func write(_ bytes: [UInt8], at address: UInt64, expecting old: [UInt8]?) -> WriteAnswer
     func keep(at address: UInt64, count: Int, _ wanted: ([UInt8]) -> [UInt8]?) -> WriteAnswer?
+    func pause() -> PauseAnswer
 }
 extension MachWriter: LabWriting {}
 
@@ -36,6 +37,8 @@ final class LabHand: @unchecked Sendable, SizesOnly {   // all but `isOver` on `
     private var yes: LabYes?
     /// #3425: each with the stop number it came under.
     private var rows: [UInt32: (stop: Int, hold: MemoryHold)] = [:]
+    /// #3451: the program stands still while this is there, also without the writer. Only one at a time.
+    private var paused: MachPause?
     private var timer: (any DispatchSourceTimer)?
     /// Goes up with each use of the writer.
     private var uses = 0
@@ -102,6 +105,41 @@ final class LabHand: @unchecked Sendable, SizesOnly {   // all but `isOver` on `
         }
     }
 
+    /// #3451: a second one is the same one, and asks macOS for nothing.
+    func pause(_ yes: LabYes, _ reply: @escaping Reply) {
+        let stop = lastStop
+        queue.async {
+            if self.paused != nil, stop == self.lastStop, !self.isOver { return reply(.paused(true)) }
+            self.withWriter(yes, stop) { [weak self] writer, no in
+                guard let self else { return }
+                guard let writer else { return reply(.refused(no)) }
+                if paused == nil {
+                    switch writer.pause() {
+                    case .paused(let hold): paused = hold
+                    case .refused:
+                        rest()
+                        return reply(.refused(.changeNotAllowed))
+                    case .gone: return fail(.targetEnded)
+                    }
+                }
+                rest()
+                reply(.paused(true))
+            }
+        }
+    }
+
+    /// At once while the program is paused, also when macOS asks for the port of a change: nobody has to answer that first. Else behind
+    /// the calls that wait, one of which may be a pause.
+    func goOn(_ reply: @escaping Reply) {
+        queue.async {
+            let work: Work = { [weak self] _, _ in
+                self?.paused = nil
+                reply(.paused(false))
+            }
+            if self.paused != nil || self.waiting.isEmpty { work(nil, .onlyReading) } else { self.waiting.append((self.lastStop, work)) }
+        }
+    }
+
     /// #3418: the yes was taken back. Nothing that was asked for before it is written or held once `done` comes, and each call that
     /// waited has its answer before that; the write under way is finished. The port is given back, also one that macOS still gives.
     /// Changing can go on after it, with a new yes and a new question to macOS: while the old one is open, behind that.
@@ -132,6 +170,7 @@ final class LabHand: @unchecked Sendable, SizesOnly {   // all but `isOver` on `
 
     private func letAllGo() {
         (rows, waiting) = ([:], [])
+        paused = nil
         run()
     }
 

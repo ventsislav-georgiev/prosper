@@ -93,6 +93,7 @@ final class ProcessLabModel: ObservableObject {
         watchPrograms()
         own.set(.lab, isVisible: isVisible)
         amount.isSeen = isVisible
+        session.pause.isVisible = isVisible     // #3451
     } } }
 
     /// The list is read while a person picks, and while the same program may start again.
@@ -367,6 +368,10 @@ final class ProcessLabModel: ObservableObject {
         }
         if letter == "b", session.state == .open {     // #3445
             if !event.isARepeat { showBytes(nil) }
+            return true
+        }
+        if letter == "p", session.state == .open {      // #3451
+            if !event.isARepeat { session.pressPause() }
             return true
         }
         let control: ScanControl

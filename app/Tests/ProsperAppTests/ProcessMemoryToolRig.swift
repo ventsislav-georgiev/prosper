@@ -145,6 +145,8 @@ final class LabRealTool: Sendable {
     static let word = "--made-up-memory-asker"
 
     let events = LabEvents(), exit = Shared<Int32?>(nil)
+    /// #3451: of the process this started; 0 before that.
+    let pid = Shared<pid_t>(0)
     /// How often the tool asked for the port.
     let asked = Shared(0)
     /// What the hand-over met, with the kernel's answers.
@@ -160,10 +162,12 @@ final class LabRealTool: Sendable {
                                         testWord: Self.word)
         return MemoryToolClient(LabOpen(target: target, asker: asker, session: .none), spawner: { [self] pipe, onExit in
             withService(of: practice, gives, ports) {
-                base(pipe) { [exit] code in
+                let child = base(pipe) { [exit] code in
                     exit.value = code
                     onExit(code)
                 }
+                pid.value = child?.pid ?? 0
+                return child
             }
         }, proof: {
             var peer = StagePeer.child($0, identifier: MemoryToolClient.identifier)
@@ -313,7 +317,7 @@ extension LabCall {
         switch self {
         case .scanStart(let rule, let step, _, let range, let ending): "scanStart \(rule.told) step \(step) \(range) \(String(describing: ending))"
         case .scanNext(let rule): "scanNext \(rule.told)"
-        case .regions, .readMany, .scanUndo, .forget, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules: "\(self)"
+        case .regions, .readMany, .scanUndo, .forget, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn: "\(self)"
         }
     }
 }

@@ -10,13 +10,14 @@ struct ProcessLabView: View {
     @State private var from: Double?
     static let none = "No program is open", pick = "Choose Program\u{2026}", again = "Open Again", files = "Loaded Files", regions = "Memory Regions", bytes = "Bytes"
     nonisolated static func usualSize(scale: CGFloat) -> NSSize { NSSize(width: 980 * scale, height: 700 * scale) }
-    nonisolated static func smallestSize(scale: CGFloat) -> NSSize { NSSize(width: 780 * scale, height: 520 * scale) }
+    nonisolated static func smallestSize(scale: CGFloat) -> NSSize { NSSize(width: 860 * scale, height: 520 * scale) }
 
     init(model: ProcessLabModel) { (self.model, session) = (model, model.session) }
 
     var body: some View {
         VStack(spacing: 0) {
             top
+            ProcessLabPauseLine(session: session)
             ProcessLabGoToView(model: model).zIndex(2)
             if isBusy { progress }
             ProcessLabSavedLine(saved: model.saved)
@@ -49,7 +50,10 @@ struct ProcessLabView: View {
                     .foregroundStyle(Neon.textPrimary).accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: sz(1)) {
-                Text(verbatim: name).font(Neon.font(13, weight: .semibold)).foregroundStyle(Neon.textPrimary).lineLimit(1).truncationMode(.middle).help(name)
+                HStack(spacing: sz(6)) {
+                    Text(verbatim: name).font(Neon.font(13, weight: .semibold)).foregroundStyle(Neon.textPrimary).lineLimit(1).truncationMode(.middle).help(name)
+                    ProcessLabPausedWord(session: session)
+                }
                 if let status = session.status {
                     Text(verbatim: status).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(2).fixedSize(horizontal: false, vertical: true).help(status)
                 }
@@ -60,6 +64,7 @@ struct ProcessLabView: View {
                 if look.isAllowed { Text(ProcessLabChanging.allowed).font(Neon.font(11, weight: .semibold)).foregroundStyle(Neon.textPrimary).lineLimit(1).fixedSize() }
                 ProcessButton(title: look.title, isOn: look.isOn) { [weak session] in session?.pressChanging() }.help(look.hint).accessibilityHint(look.hint)
             }
+            ProcessLabPauseButton(session: session)
             if session.openAgain != nil {
                 ProcessButton(title: Self.again) { [weak session] in session?.openItAgain() }.help("Opens the same program, which was started again. You are asked first.")
             }

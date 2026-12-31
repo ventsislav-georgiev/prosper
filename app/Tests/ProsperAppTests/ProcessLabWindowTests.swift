@@ -559,6 +559,13 @@ final class ProcessLabWindowTests: XCTestCase {
             XCTAssertEqual(ProcessLabChanging(s.session)?.isAllowed, true)
             let allowed = await narrowest("allowed")
             XCTAssertGreaterThan(allowed, before + 40 * size, "the words are in it")
+            // #3451: the word beside the name takes of its room, and leaves some.
+            s.session.pressPause()
+            await s.rig.answer(.success(.paused(true)))
+            await draw(s)
+            let paused = NSHostingController(rootView: ProcessLabView(model: s.model)).sizeThatFits(in: NSSize(width: 1, height: smallest.height)).width
+            XCTAssertGreaterThan(paused, allowed + 20 * size, "the word is in it")
+            XCTAssertLessThanOrEqual(paused, smallest.width - 150 * size, "paused at \(size)")
             s.lab.close()
         }
     }

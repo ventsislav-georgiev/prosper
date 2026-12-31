@@ -26,6 +26,12 @@ A build without a team (self-signed, ad hoc) trusts nobody, so there Process Lab
 | `release.yml`, before Apple gets it | once more: the name, the hardened runtime, exactly the one right |
 | `scripts/ci/nested_entitlements_test.py` | all of these on made-up programs, and that nothing sets the switch |
 
+## Pausing the program (#3451)
+
+With the yes for changing, the tool can make the program stand still (`LabCall.pause`) and let it go on (`goOn`). It holds one pause at
+a time, and a token of the kernel for it: with the end of the tool, also a crash, the kernel gives that back and the program goes on.
+The tool never pauses what is in `LabBrakes`. Whoever adds a program to Prosper adds it there; a row compares it with `Package.swift`.
+
 ## One question at a time
 
 The question is a window of the tool, so two tools could ask at the same place. `ProcessLabTurns` gives one tool the turn. The
@@ -36,7 +42,7 @@ next one waits until the process before it is gone; one that hangs is ended afte
 In this order. The switch is set only when every line is done.
 
 1. These planted faults are killed (`scripts/mutants/lists`): #3053 m11 and m12, #3210, #3390, #3392, #3396, #3397, #3401,
-   #3407, #3411, #3418, #3419, #3400, #3416, #3420, #3421, #3422, #3425, #3426, #3432, #3433, #3434, #3438, #3439 and #3363.
+   #3407, #3411, #3418, #3419, #3400, #3416, #3420, #3421, #3422, #3425, #3426, #3432, #3433, #3434, #3438, #3439, #3451 and #3363.
 2. #3420 has landed (done), with its row that starts a real program.
 3. #3210's last round, R1 to R3, and who pressed the button of the question (#3425: P3, whether a program can make up a click or key
    of the person) are settled. R2 of #3210 by hand: a program below a session's master, one whose parent has ended, one from `open`.

@@ -68,6 +68,16 @@ public final class MachWriter: Sendable {
         return held(address, count, wanted)
     }
 
+    /// #3451: stands still until the answer is dropped, with this writer or without it. Writes go on meanwhile.
+    package func pause() -> PauseAnswer {
+        lock.withLock {
+            let (rc, hold) = task.calls.hold(task.port)
+            guard rc == KERN_SUCCESS else { return task.isGone ? .gone : .refused(rc) }
+            let pause = MachPause(hold, task.calls)
+            return task.isGone ? .gone : .paused(pause)     // as in `held`: an exec may have come before
+        }
+    }
+
     private func held(_ address: UInt64, _ count: Int, _ wanted: ([UInt8]) -> [UInt8]?) -> WriteAnswer? {
         guard (1...Self.mostBytes).contains(count) else { return .notWritable(.badLength) }
         let (end, over) = address.addingReportingOverflow(UInt64(count))
