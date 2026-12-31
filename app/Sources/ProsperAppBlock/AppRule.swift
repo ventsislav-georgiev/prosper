@@ -2,18 +2,36 @@ import Foundation
 import ProsperAppStageCore
 
 /// #3460: what an agent may do in an app that is allowed (AppAllowed). It looks at nothing itself: AppScene says what is there,
-/// and only `places` follows links. Asked before every act, also when the one before was allowed.
+/// only `places` follows links and only `opens` reads the type of a file. Asked before every act, also when the one before was allowed.
 ///
 /// Names in the language of the person decide nothing alone. An English one can only make an answer stricter.
 package struct AppRule: Sendable {
     static let finder = "com.apple.finder"
-    private let places: AppPlaces
-    package init(places: AppPlaces = .live) { self.places = places }
+    private let places: AppPlaces, opens: AppOpens
+    package init(places: AppPlaces = .live, opens: AppOpens = .live) { (self.places, self.opens) = (places, opens) }
 
     private enum Kind { case plain, dialog, files, print, share }
 
     package func judge(_ act: AppAct, _ scene: AppScene) -> AppRuling {
-        if case .open(let file) = act { return file.map { files([$0], scene) } ?? .go }
+        let ruling = look(act, scene)
+        // Two buttons without a name are told apart by their place alone, and a yes to one is none to the other.
+        if case .ask = ruling, !Self.hasPlace(act, scene) { return .refused(.element) }
+        return ruling
+    }
+
+    private static func hasPlace(_ act: AppAct, _ scene: AppScene) -> Bool {
+        switch act {
+        case .key, .menu, .text, .open: true
+        case .click, .press, .value, .drag: scene.point != nil || scene.element.value?.facts.box != nil
+        }
+    }
+
+    private func ask(_ kind: AppActAsk.Kind, _ at: Place, by: String? = nil, paths: [String] = [], unsure: [String] = []) -> AppRuling {
+        .ask(AppActAsk(kind, at.act, at.scene, places, by: by, paths: paths, unsure: unsure))
+    }
+
+    private func look(_ act: AppAct, _ scene: AppScene) -> AppRuling {
+        if case .open(let file) = act { return file.map { files([$0], Place(act: act, scene: scene, kind: .plain, isFinder: false)) } ?? .go }
         let kind: Kind
         switch scene.window {
         case .unread: return .refused(.window)
@@ -27,7 +45,7 @@ package struct AppRule: Sendable {
         }
         let isFinder = scene.app.bundleID == Self.finder
         if isFinder, kind != .plain { return .refused(.finderDialog) }
-        let at = Place(scene: scene, kind: kind, isFinder: isFinder)
+        let at = Place(act: act, scene: scene, kind: kind, isFinder: isFinder)
         switch act {
         case .open: return .go
         case .menu: return menu(scene.menu, at)
@@ -36,13 +54,14 @@ package struct AppRule: Sendable {
         case .value: return value(at)
         case .drag:
             if kind == .files { return .refused(.panel) }
-            if isFinder { return .ask(AppActAsk(.drag, scene)) }
+            guard case .known(let goal) = scene.goal, goal.element != .unread, goal.point != nil || goal.element.value?.facts.box != nil else { return .refused(.element) }
+            if isFinder { return ask(.drag, at) }
             return element(scene.element, .drag, at)
         case .click, .press: return element(scene.element, act, at)
         }
     }
 
-    private struct Place { let scene: AppScene, kind: Kind, isFinder: Bool }
+    private struct Place { let act: AppAct, scene: AppScene, kind: Kind, isFinder: Bool }
 
     private static func isKey(_ act: AppAct) -> Bool { if case .key = act { true } else { false } }
 
@@ -113,8 +132,8 @@ package struct AppRule: Sendable {
         case .unread: if isCommand || with.contains(.control) { return .refused(.menu) }
         case .none: break
         }
-        if sign == "p", with == .command { ruling = ruling.and(.ask(AppActAsk(.print, at.scene))) }
-        if at.isFinder, isCommand, ruling == .go, let act = Self.finderAct(key) { ruling = .ask(AppActAsk(act, at.scene)) }   // else the item has asked
+        if sign == "p", with == .command { ruling = ruling.and(ask(.print, at)) }
+        if at.isFinder, isCommand, ruling == .go { ruling = finder(key, at) }   // else the item has asked
         switch sign {
         case "return": ruling = ruling.and(pressesDefault(at))
         case "space": ruling = ruling.and(pressesFocused(at))
@@ -132,9 +151,9 @@ package struct AppRule: Sendable {
     }
 
     private func pressesDefault(_ at: Place) -> AppRuling {
-        if at.kind == .files { return files(at) }
+        if at.kind == .files { return files(at, by: Self.pressed(at.scene.window.value?.defaultButton.value)) }
         // In a text of many lines it is a new line.
-        if at.scene.element.value?.facts.role == "AXTextArea" { return .go }
+        if at.scene.isInTextArea { return .go }
         let button: AppRuling = switch at.scene.window.value?.defaultButton {
         case nil, AppFact.none?: .go
         case let button?: element(button, .press("AXPress"), at)
@@ -145,7 +164,7 @@ package struct AppRule: Sendable {
     private func pressesFocused(_ at: Place) -> AppRuling {
         switch at.scene.element {
         case .unread: .refused(.element)
-        case .none: at.kind == .print ? .ask(AppActAsk(.print, at.scene)) : at.kind == .share ? .ask(AppActAsk(.share, at.scene)) : .go
+        case .none: at.kind == .print ? ask(.print, at) : at.kind == .share ? ask(.share, at) : .go
         case .known: Self.isTyped(at.scene.element) || at.isFinder ? .go : element(at.scene.element, .press("AXPress"), at)
         }
     }
@@ -168,7 +187,7 @@ package struct AppRule: Sendable {
         guard case .known(let element) = at.scene.element else { return .refused(.element) }
         if element.facts.isSecret { return .refused(.secret) }
         guard at.isFinder, !Self.isTyped(at.scene.element), !["AXSlider", "AXScrollBar"].contains(element.facts.role) else { return .go }
-        return .ask(AppActAsk(.finder(element.facts.title ?? ""), at.scene))
+        return ask(.finder(element.facts.title ?? ""), at)
     }
 
     // MARK: elements
@@ -188,9 +207,9 @@ package struct AppRule: Sendable {
         case .none:   // a drawing without elements
             return switch at.kind {
             case .files: files(at)
-            case .print: .ask(AppActAsk(.print, at.scene))
-            case .share: .ask(AppActAsk(.share, at.scene))
-            case .plain, .dialog: at.isFinder ? .ask(AppActAsk(.finder(""), at.scene)) : .go
+            case .print: ask(.print, at)
+            case .share: ask(.share, at)
+            case .plain, .dialog: at.isFinder ? ask(.finder(""), at) : .go
             }
         case .known(let found): element = found
         }
@@ -204,21 +223,29 @@ package struct AppRule: Sendable {
         if isButton, element.identifier == .unread { return .refused(.element) }
         if isButton, let id = element.identifier.value, let why = Self.leaving(id) { return .refused(why) }
 
+        let by = Self.pressed(element)
         var ruling = AppRuling.go
-        if isButton, !element.isCancel, let hands = Self.handsOut(element.identifier.value, element.facts.title) { ruling = .ask(AppActAsk(hands, at.scene)) }
+        if isButton, !element.isCancel, let hands = Self.handsOut(element.identifier.value, element.facts.title) { ruling = ask(hands, at, by: by) }
         let isLook = Self.looks.contains(role) || Self.harmlessButtons.contains(subrole)
         let isKnownAction = if case .press(let action) = act { Self.harmlessActions.contains(action) } else { true }
-        if at.isFinder, !isLook || !isKnownAction { ruling = ruling.and(.ask(AppActAsk(.finder(element.facts.title ?? ""), at.scene))) }
+        if at.isFinder, !isLook || !isKnownAction { ruling = ruling.and(ask(.finder(element.facts.title ?? ""), at)) }
+        if at.isFinder, ruling == .go, act == .press("AXOpen") || Self.isDouble(act) { ruling = opening(element.file.value.map { AppSelection(paths: [$0]) }, at) }
         switch at.kind {
         case .files:
             let isPlainClick = act == .click(count: 1) || act == .press("AXPress") || act == .press("AXShowMenu") || act == .press("AXScrollToVisible")
             let isFree = element.isCancel || !element.isDefault && isPlainClick && (isLook || ["AXPopUpButton", "AXCheckBox", "AXComboBox"].contains(role))
-            return isFree ? ruling : ruling.and(files(at))
+            return isFree ? ruling : ruling.and(files(at, by: by))
         case .print, .share:
             if element.isCancel || !element.isDefault && !["AXButton", "AXMenuButton", "AXUnknown"].contains(role) { return ruling }
-            return ruling.and(.ask(AppActAsk(at.kind == .print ? .print : .share, at.scene)))
+            return ruling.and(ask(at.kind == .print ? .print : .share, at, by: by))
         case .plain, .dialog: return ruling
         }
+    }
+
+    private static func isDouble(_ act: AppAct) -> Bool { if case .click(let count) = act { count > 1 } else { false } }
+
+    private static func pressed(_ element: AppElementFacts?) -> String? {
+        element.map { "It acts on \(AppActAsk.what(.known($0)) ?? "something without a name that Prosper can read")." }
     }
 
     // MARK: menus
@@ -229,6 +256,7 @@ package struct AppRule: Sendable {
         // Services stands in the app's own menu under a name of any language, and Quit is the last item there.
         if path.place == .bar(1), path.items.count > 1 { return .refused(.services) }
         if path.place == .bar(1), path.items.last?.isLast == true { return .refused(.quit) }
+        let by = path.items.isEmpty ? nil : "It chooses " + path.items.map { AppActAsk.name($0.title) }.joined(separator: ", ") + "."
         var ruling = AppRuling.go
         for item in path.items {
             if let key = item.key.value, let why = Self.leaving(key) { return .refused(why) }
@@ -236,21 +264,21 @@ package struct AppRule: Sendable {
             if Self.words(item.title) == ["services"] { return .refused(.services) }
             guard item.identifier != .unread, item.key != .unread else { return .refused(.menu) }
             let isPrint = item.key.value.map { Self.sign($0) == "p" && $0.modifiers == .command } == true
-            if let hands = isPrint ? .print : Self.handsOut(item.identifier.value, item.title) { ruling = ruling.and(.ask(AppActAsk(hands, at.scene))) }
+            if let hands = isPrint ? .print : Self.handsOut(item.identifier.value, item.title) { ruling = ruling.and(ask(hands, at, by: by)) }
         }
         guard let item = path.items.last else { return ruling }
         if at.isFinder {
             if case .known(let key) = item.key {
-                if let act = Self.finderAct(key, title: item.title) { ruling = ruling.and(.ask(AppActAsk(act, at.scene))) }
+                ruling = ruling.and(finder(key, title: item.title, at, isContext: path.place == .context))
             } else if ![.bar(4), .bar(5)].contains(path.place) {   // View and Go
-                ruling = ruling.and(.ask(AppActAsk(.finder(item.title), at.scene)))
+                ruling = ruling.and(ask(.finder(item.title), at))
             }
         }
         if isByKey { return ruling }   // the key has its own list for panels
         return switch at.kind {
         case .files: path.place == .popUp ? ruling : ruling.and(.refused(.panel))
-        case .print: ruling.and(.ask(AppActAsk(.print, at.scene)))   // its PDF list can send
-        case .share: ruling.and(.ask(AppActAsk(.share, at.scene)))
+        case .print: ruling.and(ask(.print, at, by: by))   // its PDF list can send
+        case .share: ruling.and(ask(.share, at, by: by))
         case .plain, .dialog: ruling
         }
     }
@@ -305,21 +333,48 @@ package struct AppRule: Sendable {
         return .finder(title ?? names.filter { with.contains($0.0) }.map(\.1).joined() + sign.capitalized)
     }
 
+    private func finder(_ key: AppKey, title: String? = nil, _ at: Place, isContext: Bool = false) -> AppRuling {
+        guard let kind = Self.finderAct(key, title: title) else {
+            // Command-Down opens as Command-O does, and with Option or Control in another window.
+            guard key.modifiers.contains(.command), key.code == 125 || key.modifiers == .command && Self.sign(key) == "o" else { return .go }
+            // A context menu can be about a file that is not selected.
+            if at.scene.selection == .none, !isContext { return .go }
+            return opening(isContext ? nil : at.scene.selection.value, at)
+        }
+        // Where nobody knows what would be pasted, a yes could not name it.
+        if [.paste, .moveHere].contains(kind), at.scene.clipboard == .unread { return .refused(.clipboard) }
+        return ask(kind, at)
+    }
+
+    /// What Finder opens: a folder and a document are free, a program and what may be one are asked. nil: nobody knows what.
+    private func opening(_ files: AppSelection?, _ at: Place) -> AppRuling {
+        if files?.total == 0 { return .go }
+        guard let files, let paths = files.paths, paths.count == files.total else { return ask(.program, at) }
+        var asked: [String] = [], unsure: [String] = []
+        for path in paths {
+            let real = places.found(path), kind = real.map(opens.kind) ?? .unknown
+            if kind == .harmless { continue }
+            asked.append(real ?? path)
+            if kind == .unknown { unsure.append(real ?? path) }
+        }
+        return asked.isEmpty ? .go : ask(.program, at, paths: asked, unsure: unsure)
+    }
+
     // MARK: files
 
-    private func files(_ at: Place) -> AppRuling { files(at.scene.paths.value ?? [], at.scene) }
+    private func files(_ at: Place, by: String? = nil) -> AppRuling { files(at.scene.paths.value ?? [], at, by: by) }
 
-    private func files(_ paths: [String], _ scene: AppScene) -> AppRuling {
+    private func files(_ paths: [String], _ at: Place, by: String? = nil) -> AppRuling {
         guard !paths.isEmpty else { return .refused(.path) }
         var outside: [String] = []
         for path in paths {
-            switch places.judge(path, in: scene.folder) {
+            switch places.judge(path, in: at.scene.folder) {
             case .inside: continue
             case .outside(let real): outside.append(real)
             case .unknown: return .refused(.path)
             }
         }
         if outside.count > AppActAsk.mostNames { return .refused(.manyPaths) }
-        return outside.isEmpty ? .go : .ask(AppActAsk(.files, scene, paths: outside))
+        return outside.isEmpty ? .go : ask(.files, at, by: by, paths: outside)
     }
 }

@@ -1,17 +1,24 @@
 import Foundation
+import os
 @testable import ProsperAppBlock
 import ProsperAppStageCore
+import UniformTypeIdentifiers
 import XCTest
 
 /// #3460: what an agent may do in an allowed app. Made-up facts only; the one real thing is a folder of the row itself.
 final class AppBlockRuleTests: XCTestCase {
-    private let rule = AppRule(places: AppPlaces { $0.hasPrefix("/gone") ? nil : $0.replacingOccurrences(of: "/Users/example/api/out", with: "/Users/example/other") })
+    private let rule = AppRule(places: AppPlaces { $0.hasPrefix("/gone") ? nil : $0.replacingOccurrences(of: "/Users/example/api/out", with: "/Users/example/other") }, opens: AppOpens {
+        $0.hasSuffix(".command") || $0.hasSuffix(".app") ? .program : $0.hasSuffix(".odd") ? .unknown : .harmless
+    })
     private let home = "/Users/example/api"
 
-    private func element(_ role: String, _ title: String? = nil, subrole: String? = nil, id: AppFact<String> = .none, isDefault: Bool = false, isCancel: Bool = false) -> AppFact<AppElementFacts> {
+    private func element(_ role: String, _ title: String? = nil, subrole: String? = nil, id: AppFact<String> = .none, isDefault: Bool = false, isCancel: Bool = false,
+                         box: CGRect? = CGRect(x: 10, y: 20, width: 30, height: 40), file: AppFact<String> = .unread) -> AppFact<AppElementFacts> {
         var facts = AppFacts(role: role, subrole: subrole)
-        facts.title = title
-        return .known(AppElementFacts(facts, identifier: id, isDefault: isDefault, isCancel: isCancel))
+        (facts.title, facts.box) = (title, box)
+        var element = AppElementFacts(facts, identifier: id, isDefault: isDefault, isCancel: isCancel)
+        element.file = file
+        return .known(element)
     }
     private func window(_ role: String = "AXWindow", subrole: String? = "AXStandardWindow", id: AppFact<String> = .none, isOwn: Bool? = true,
                         button: AppFact<AppElementFacts> = .none) -> AppFact<AppWindowFacts> {
@@ -27,8 +34,10 @@ final class AppBlockRuleTests: XCTestCase {
     }
     private func finder(_ change: (inout AppScene) -> Void = { _ in }) -> AppScene {
         scene("com.apple.finder") {
-            $0.selection = .known(AppSelection(["a.txt", "b.txt"]))
-            $0.element = self.element("AXRow")
+            $0.selection = .known(AppSelection(paths: [self.home + "/a.txt", self.home + "/b.txt"]))
+            $0.element = self.element("AXRow", file: .known(self.home + "/a.txt"))
+            $0.clipboard = .known(AppClipboard(change: 7, ["c.txt"]))
+            $0.goal = .known(AppGoal(self.element("AXRow", "work")))
             change(&$0)
         }
     }
@@ -208,6 +217,182 @@ final class AppBlockRuleTests: XCTestCase {
         XCTAssertEqual(passes.settle(more), more, "something else is selected now")
     }
 
+    // MARK: a yes names the act (#3474)
+
+    /// Whether a yes to the first act lets the second through.
+    @MainActor private func counts(_ first: (AppAct, AppScene), for second: (AppAct, AppScene), line: UInt = #line) -> Bool {
+        let passes = AppPasses(), asked = rule.judge(second.0, second.1)
+        guard case .ask(let ask) = rule.judge(first.0, first.1), case .ask = asked else { XCTFail("not asked", line: line); return true }
+        passes.give(ask)
+        return passes.settle(asked) == .go
+    }
+    private func ask(_ act: AppAct, _ scene: AppScene, line: UInt = #line) -> AppActAsk? {
+        guard case .ask(let ask) = rule.judge(act, scene) else { XCTFail("not asked", line: line); return nil }
+        return ask
+    }
+
+    @MainActor func testAYesIsForThisElementAndThisActOnly() {
+        let click = AppAct.click(count: 1)
+        func button(_ title: String?, id: String = "x", x: CGFloat = 0) -> AppScene { finder { $0.element = self.element("AXButton", title, id: .known(id), box: CGRect(x: x, y: 0, width: 9, height: 9)) } }
+        XCTAssertTrue(counts((click, button("x")), for: (click, button("x"))))
+        XCTAssertFalse(counts((click, button("x")), for: (.press("AXPress"), button("x"))), "another act")
+        XCTAssertFalse(counts((.press("AXPress"), button("x")), for: (.press("AXDelete"), button("x"))), "another action")
+        XCTAssertFalse(counts((click, button(nil)), for: (click, button(nil, x: 50))), "two buttons without a name")
+        XCTAssertFalse(counts((click, button("x")), for: (click, button("x", id: "y"))))
+        let nowhere = finder { $0.element = self.element("AXButton", "x", box: nil) }
+        XCTAssertEqual(rule.judge(click, nowhere), .refused(.element), "nobody could tell it from another one")
+        let drawing = finder { ($0.element, $0.point) = (.none, CGPoint(x: 1, y: 1)) }, other = finder { ($0.element, $0.point) = (.none, CGPoint(x: 2, y: 1)) }
+        XCTAssertTrue(counts((click, drawing), for: (click, drawing)))
+        XCTAssertFalse(counts((click, drawing), for: (click, other)))
+        XCTAssertEqual(ask(.press("AXDelete"), button("x"))?.sentences.first, "The action is “AXDelete”.")
+
+        func print(_ title: String) -> AppScene { scene { $0.window = self.window("AXSheet", id: .known("print-panel")); $0.element = self.element("AXMenuButton", title) } }
+        XCTAssertFalse(counts((click, print("Print")), for: (click, print("PDF"))), "the PDF list can send")
+        XCTAssertEqual(ask(click, print("PDF"))?.sentences.first, "It acts on “PDF”.")
+        XCTAssertEqual(ask(click, print(""))?.sentences.first, "It acts on something without a name that Prosper can read.")
+
+        var later = button("x")
+        guard case .known(var same) = later.element else { return XCTFail() }
+        (same.facts.focused, same.facts.enabled) = (true, true)
+        later.element = .known(same)
+        later.clipboard = .known(AppClipboard(change: 8))
+        XCTAssertTrue(counts((click, button("x")), for: (click, later)), "the person looked and copied something")
+    }
+
+    @MainActor func testAYesToADragIsForItsGoal() {
+        func drag(to goal: AppFact<AppGoal>, from title: String = "a") -> AppScene { finder { $0.element = self.element("AXImage", title); $0.goal = goal } }
+        func folder(_ path: String) -> AppFact<AppGoal> { .known(AppGoal(element("AXRow", "work", file: .known(path)))) }
+        let one = drag(to: folder("/Users/example/1/work"))
+        XCTAssertTrue(counts((.drag, one), for: (.drag, one)))
+        XCTAssertFalse(counts((.drag, one), for: (.drag, drag(to: folder("/Users/example/2/work")))))
+        XCTAssertFalse(counts((.drag, one), for: (.drag, drag(to: folder("/Users/example/1/work"), from: "b"))))
+        XCTAssertEqual(ask(.drag, one)?.sentences.prefix(2), ["It drags “a”.", "It goes to “/Users/example/1/work”."])
+        let blank = drag(to: .known(AppGoal(.none, point: .zero)))
+        XCTAssertEqual(ask(.drag, blank)?.sentences.dropFirst().first, "Prosper cannot tell the name of the place it goes to.")
+        XCTAssertFalse(counts((.drag, blank), for: (.drag, drag(to: .known(AppGoal(.none, point: CGPoint(x: 5, y: 5)))))))
+        for unread in [AppFact<AppGoal>.unread, .none, .known(AppGoal(.unread, point: .zero)), .known(AppGoal(.none)), .known(AppGoal(element("AXRow", box: nil)))] {
+            XCTAssertEqual(rule.judge(.drag, drag(to: unread)), .refused(.element), "\(unread)")
+            XCTAssertEqual(rule.judge(.drag, scene { $0.goal = unread }), .refused(.element), "\(unread)")
+        }
+        XCTAssertEqual(rule.judge(.drag, scene { $0.goal = .known(AppGoal(.none, point: .zero)) }), .go)
+    }
+
+    @MainActor func testAYesToAPasteIsForWhatIsOnTheClipboard() {
+        func paste(_ change: Int, _ names: [String] = ["a.txt"], into folder: String = "/Users/example/1/work") -> AppScene {
+            finder {
+                $0.clipboard = .known(AppClipboard(change: change, names))
+                guard case .known(var window) = $0.window else { return }
+                window.folder = .known(folder)
+                $0.window = .known(window)
+            }
+        }
+        for with in [StageModifiers.command, [.command, .option]] {
+            let act = key(9, "v", with)
+            XCTAssertTrue(counts((act, paste(7)), for: (act, paste(7))))
+            XCTAssertFalse(counts((act, paste(7)), for: (act, paste(8))), "other files of the same names")
+            XCTAssertFalse(counts((act, paste(7)), for: (act, paste(7, into: "/Users/example/2/work"))))
+            XCTAssertEqual(ask(act, paste(7, ["a.txt", "b\n"]))?.sentences.prefix(2), ["On the clipboard: “a.txt”, “b”.", "The window shows “/Users/example/1/work”."])
+            XCTAssertEqual(ask(act, paste(7, []))?.sentences.first, "No file is on the clipboard.")
+            XCTAssertEqual(rule.judge(act, finder { $0.clipboard = .unread }), .refused(.clipboard))
+        }
+        // The item of a context menu has no key, and its name can be of any language.
+        func item(_ change: Int) -> AppScene { var scene = paste(change); scene.menu = .known(AppMenuPath(.context, [self.item("Einsetzen")])); return scene }
+        XCTAssertTrue(counts((.menu, item(7)), for: (.menu, item(7))))
+        XCTAssertFalse(counts((.menu, item(7)), for: (.menu, item(8))))
+        XCTAssertEqual(ask(.menu, item(7))?.sentences.first, "On the clipboard: “a.txt”.")
+    }
+
+    @MainActor func testASelectionIsTheSameByItsPathOnly() {
+        let trash = key(51, nil)
+        func chosen(_ paths: String...) -> AppScene { finder { $0.selection = .known(AppSelection(paths: paths)) } }
+        let one = chosen("/Users/example/1/work/notes.txt")
+        XCTAssertTrue(counts((trash, one), for: (trash, one)))
+        XCTAssertFalse(counts((trash, one), for: (trash, chosen("/Users/example/2/work/notes.txt"))))
+        XCTAssertEqual(ask(trash, one)?.sentences.prefix(2), ["Selected: “notes.txt”.", "The folder is “/Users/example/1/work”."])
+        XCTAssertEqual(ask(trash, chosen("/tmp/1/a", "/tmp/2/a"))?.sentences[1], "The folders are “/tmp/1”, “/tmp/2”.")
+        let unknown = "Prosper cannot tell which folder that is in."
+        let named = finder { $0.selection = .known(AppSelection(["notes.txt"])) }, gone = chosen("/gone/notes.txt"), part = finder { $0.selection = .known(AppSelection(paths: ["/tmp/a"], total: 3)) }
+        for scene in [named, gone, part] {
+            XCTAssertEqual(ask(trash, scene)?.sentences[1], unknown)
+            XCTAssertFalse(counts((trash, scene), for: (trash, one)))
+        }
+
+        // The same path leads to another file now.
+        let end = OSAllocatedUnfairLock(initialState: "/tmp/1"), moving = AppRule(places: AppPlaces { $0.replacingOccurrences(of: "/link", with: end.withLock { $0 }) }, opens: AppOpens { _ in .unknown })
+        let passes = AppPasses(), linked = chosen("/link/notes.txt")
+        guard case .ask(let ask) = moving.judge(trash, linked) else { return XCTFail("the Trash is free") }
+        passes.give(ask)
+        end.withLock { $0 = "/tmp/2" }
+        let now = moving.judge(trash, linked)
+        XCTAssertEqual(passes.settle(now), now)
+    }
+
+    // MARK: a program opened from Finder (#3474)
+
+    @MainActor func testOpeningAProgramFromFinderAsks() {
+        let open = AppMenuPath(.bar(2), [self.item("x", key: .known(AppKey(code: 31, character: "o", modifiers: .command)))])
+        func chosen(_ path: String) -> AppScene { finder { $0.selection = .known(AppSelection(paths: [path])); $0.element = self.element("AXImage", "notes", file: .known(path)) } }
+        func item(_ path: String) -> AppScene { var scene = chosen(path); scene.menu = .known(open); return scene }
+        let acts: [(AppAct, (String) -> AppScene)] = [
+            (key(31, "o"), chosen), (key(31, "o"), item), (key(125, nil), chosen), (key(125, nil, [.command, .option]), chosen), (key(125, nil, [.command, .control]), chosen),
+            (.click(count: 2), chosen), (.click(count: 3), chosen), (.press("AXOpen"), chosen), (.menu, item),
+        ]
+        for (act, at) in acts {
+            for path in ["/a.txt", "/work"] { XCTAssertEqual(rule.judge(act, at(home + path)), .go, "\(act) \(path)") }
+            let ask = self.ask(act, at(home + "/build.command"))
+            XCTAssertEqual(ask?.kind, .program, "\(act)")
+            XCTAssertEqual(ask?.title, "Let the agent open a program from “Notes”?")
+            XCTAssertEqual(ask?.sentences.prefix(2), ["“\(home)/build.command” is a program.", "A program runs outside the limits of the agent."])
+            XCTAssertEqual(kind(rule.judge(act, at(home + "/A.app"))), .program, "\(act)")
+            XCTAssertEqual(self.ask(act, at(home + "/x.odd"))?.sentences.first, "“\(home)/x.odd” may be a program.", "\(act)")
+            XCTAssertEqual(kind(rule.judge(act, at("/gone/a.txt"))), .program, "\(act)")
+            XCTAssertFalse(counts((act, at(home + "/1.command")), for: (act, at(home + "/2.command"))), "\(act)")
+        }
+        for act in [AppAct.click(count: 1), key(126, nil), key(31, "o", [.command, .shift]), key(49, nil, [])] { XCTAssertEqual(rule.judge(act, chosen(home + "/A.app")), .go, "\(act) opens nothing of it") }
+        for act in [key(31, "o"), key(125, nil)] {
+            XCTAssertEqual(rule.judge(act, finder { $0.selection = .none }), .go, "nothing is selected")
+            XCTAssertEqual(rule.judge(act, finder { $0.selection = .known(AppSelection([])) }), .go)
+            for selection in [AppFact.unread, .known(AppSelection(["a.txt"])), .known(AppSelection(paths: [home + "/a.txt"], total: 2))] {
+                XCTAssertEqual(kind(rule.judge(act, finder { $0.selection = selection })), .program, "\(selection)")
+            }
+        }
+        for file in [AppFact<String>.unread, .none] { XCTAssertEqual(kind(rule.judge(.click(count: 2), finder { $0.element = self.element("AXRow", file: file) })), .program) }
+        var context = item(home + "/a.txt")
+        context.menu = .known(AppMenuPath(.context, open.items))
+        XCTAssertEqual(kind(rule.judge(.menu, context)), .program, "it can be about a file that is not selected")
+        let many = finder { $0.selection = .known(AppSelection(paths: (1...10).map { "/tmp/\($0).command" })) }
+        XCTAssertEqual(ask(key(31, "o"), many)?.title, "Let the agent open 10 programs from “Notes”?")
+        XCTAssertEqual(ask(key(31, "o"), many)?.sentences.dropFirst(8).first, "And 2 more.")
+        XCTAssertEqual(rule.judge(.click(count: 2), scene { $0.element = self.element("AXRow", file: .known("/tmp/A.app")) }), .go, "in another app it opens nothing")
+    }
+
+    /// Files of the row itself; nothing is opened.
+    func testAProgramIsToldByItsType() throws {
+        let top = tempDir(), files = FileManager.default
+        func kind(_ name: String, isFolder: Bool = false, mode: Int = 0o644) throws -> AppOpens.Kind {
+            let url = top.appendingPathComponent(name)
+            if isFolder { try files.createDirectory(at: url, withIntermediateDirectories: true) } else {
+                try Data("a".utf8).write(to: url)
+                try files.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path)
+            }
+            return AppOpens.live.kind(url.path)
+        }
+        for name in ["a.command", "a.tool", "a.sh", "a.scpt", "a.terminal", "a.pkg", "a.dmg", "a.jar"] { XCTAssertEqual(try kind(name), .program, name) }
+        XCTAssertEqual(try kind("run.txt", mode: 0o755), .program, "its execute bit is set")
+        for name in ["a.app", "a.workflow"] { XCTAssertEqual(try kind(name, isFolder: true), .program, name) }
+        for name in ["a.txt", "a.png", "a.pdf"] { XCTAssertEqual(try kind(name), .harmless, name) }
+        for name in ["work", "v1.2"] { XCTAssertEqual(try kind(name, isFolder: true), .harmless, name) }
+        for name in ["noend", "a.prosper-no-such-type", "a.webloc"] { XCTAssertEqual(try kind(name), .unknown, name) }
+        XCTAssertEqual(AppOpens.live.kind(top.path + "/not-there.txt"), .unknown)
+        XCTAssertEqual(AppOpens.kind(of: .package, isFolder: true, isPackage: true), .unknown, "a package that says nothing more")
+        XCTAssertEqual(AppOpens.kind(of: .aliasFile, isFolder: false, isPackage: false), .unknown, "it opens something else")
+        XCTAssertEqual(AppOpens.kind(of: .rtfd, isFolder: true, isPackage: true), .harmless)
+        let own = top.appendingPathComponent("own.txt")
+        try Data("a".utf8).write(to: own)
+        XCTAssertEqual(setxattr(own.path, "com.apple.LaunchServices.OpenWith", "x", 1, 0, 0), 0)
+        XCTAssertEqual(AppOpens.live.kind(own.path), .unknown, "it names the app that opens it")
+    }
+
     // MARK: files
 
     private func panel(_ paths: AppFact<[String]>, _ change: (inout AppScene) -> Void = { _ in }) -> AppScene {
@@ -223,7 +408,8 @@ final class AppBlockRuleTests: XCTestCase {
             XCTAssertEqual(rule.judge(act, panel(.known([home + "/a.txt"]))), .go)
             guard case .ask(let ask) = rule.judge(act, panel(.known([home + "/a.txt", "/Users/example/b.txt"]))) else { return XCTFail("\(act) is free") }
             XCTAssertEqual(ask.kind, .files)
-            XCTAssertEqual(ask.sentences, ["“/Users/example/b.txt”", "The folder of its session is “\(home)”."])
+            XCTAssertEqual(ask.sentences.suffix(2), ["“/Users/example/b.txt”", "The folder of its session is “\(home)”."])
+            XCTAssertEqual(ask.sentences.dropLast(2), act == key(36, nil, []) ? [] : ["It acts on “Open”."])
             for unread in [AppFact<[String]>.unread, .none, .known([]), .known(["/gone/a"]), .known(["a.txt"])] { XCTAssertEqual(rule.judge(act, panel(unread)), .refused(.path), "\(unread)") }
         }
         let row = panel(.unread) { $0.element = self.element("AXRow") }
@@ -243,7 +429,7 @@ final class AppBlockRuleTests: XCTestCase {
         XCTAssertTrue(ask.sentences.contains("“\(out)”"), "a yes to sharing alone would hide the file")
         let trash = AppKey(code: 51, character: nil, modifiers: .command), menu = AppMenuPath(.bar(2), [item("x", key: .known(trash))])
         guard case .ask(let one) = rule.judge(.key(trash), finder { $0.menu = .known(menu) }) else { return XCTFail("the Trash is free") }
-        XCTAssertEqual(one.sentences, ["Selected: “a.txt”, “b.txt”.", "The window is “Notes”."], "the key and its item are one act")
+        XCTAssertEqual(one.sentences, ["Selected: “a.txt”, “b.txt”.", "The folder is “\(home)”.", "The window is “Notes”."], "the key and its item are one act")
     }
 
     func testInAPanelTheKeysOfFinderAreThePersons() {

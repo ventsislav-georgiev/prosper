@@ -1,0 +1,24 @@
+{
+  "entry": 3474,
+  "filter": "AppBlockRuleTests|AppBlockTypingTests",
+  "mutants": [
+    {"name": "m1_a_yes_counts_for_another_act", "file": "app/Sources/ProsperAppBlock/AppRuling.swift",
+     "old": "[Asked(kind: kind, paths: paths, act: act,", "new": "[Asked(kind: kind, paths: paths, act: .menu,",
+     "filter": "AppBlockRuleTests/testAYesIsForThisElementAndThisActOnly", "expect": "killed", "note": "made-up facts only"},
+    {"name": "m2_a_yes_counts_for_another_clipboard", "file": "app/Sources/ProsperAppBlock/AppRuling.swift",
+     "old": "        if !takesClipboard { still.clipboard = .unread }", "new": "        still.clipboard = .unread",
+     "filter": "AppBlockRuleTests/testAYesToAPasteIsForWhatIsOnTheClipboard", "expect": "killed", "note": "a made-up change count; no clipboard is read"},
+    {"name": "m3_a_selection_is_the_same_by_its_names", "file": "app/Sources/ProsperAppBlock/AppAct.swift",
+     "old": "(names, self.paths, self.total) = (paths.map { ($0 as NSString).lastPathComponent }, paths,", "new": "(names, self.paths, self.total) = (paths.map { ($0 as NSString).lastPathComponent }, nil,",
+     "filter": "AppBlockRuleTests/testASelectionIsTheSameByItsPathOnly", "expect": "killed", "note": "only the names are left, as before"},
+    {"name": "m4_a_command_file_opens_free", "file": "app/Sources/ProsperAppBlock/AppOpens.swift",
+     "old": "[.application, .executable, .script, .bundle, .diskImage]", "new": "[.application, .executable, .bundle, .diskImage]",
+     "filter": "AppBlockRuleTests/testAProgramIsToldByItsType", "expect": "killed", "note": "files of the row itself; nothing is opened"},
+    {"name": "m5_an_unknown_type_opens_free", "file": "app/Sources/ProsperAppBlock/AppRule.swift",
+     "old": "            if kind == .harmless { continue }", "new": "            if kind != .program { continue }",
+     "filter": "AppBlockRuleTests/testOpeningAProgramFromFinderAsks", "expect": "killed"},
+    {"name": "m6_the_text_goes_on_after_a_tab", "file": "app/Sources/ProsperAppBlock/AppTyping.swift",
+     "old": "            if endsAtBreaks, sign.isNewline || sign == \"\\t\" { break }\n", "new": "",
+     "filter": "AppBlockTypingTests/testAReturnOrATabEndsAPartOutsideATextArea", "expect": "killed"}
+  ]
+}

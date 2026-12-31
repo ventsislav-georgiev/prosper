@@ -25,7 +25,7 @@ package enum AppRuling: Equatable, Sendable {
 
 package enum AppRefused: Equatable, Sendable, CaseIterable {
     case quit, hide, leaves, appleMenu, services, secret
-    case window, element, key, menu
+    case window, element, key, menu, clipboard
     case breaks, notAField
     case finderDialog, foreignWindow, path, manyPaths, panel
 
@@ -45,6 +45,7 @@ package enum AppRefused: Equatable, Sendable, CaseIterable {
         case .element: "Prosper could not read what this would act on; nothing was sent, take a new snapshot"
         case .key: "Prosper cannot tell what this key does in the app; nothing was sent"
         case .menu: "Prosper could not read what this menu item does; nothing was sent"
+        case .clipboard: "Prosper could not read what is on the clipboard; nothing was sent"
         case .breaks: "in a dialog a Return or a Tab goes on its own, after the text: send the text first, look, then the key"
         case .notAField: "the cursor is in no text field; nothing was sent"
         case .finderDialog: "this is a question of Finder, and the person answers it"
@@ -57,10 +58,13 @@ package enum AppRefused: Equatable, Sendable, CaseIterable {
     package var error: ControlError { ControlError(words, code: code) }
 }
 
-/// What the person is asked. Two are equal when they are about the same thing, also where names look alike on the screen.
+/// What the person is asked. Two are equal when they are about the very same act, also where names look alike on the screen
+/// (#3474). What could not be read is said, and it is equal only to what could not be read either.
 package struct AppActAsk: Equatable, Sendable {
     package enum Kind: Equatable, Sendable {
         case trash, deleteNow, emptyTrash, paste, moveHere, drag, eject
+        /// Finder opens something that is or may be a program.
+        case program
         /// Something in Finder that Prosper does not know as harmless, with its name there.
         case finder(String)
         case print, share
@@ -72,27 +76,41 @@ package struct AppActAsk: Equatable, Sendable {
     package let kind: Kind, app: AppWho
     package let title: String, sentences: [String]
     /// As the program wrote them, never shown.
-    private let about: [String]
+    private let asked: [Asked]
 
-    init(_ kind: Kind, _ scene: AppScene, paths: [String] = []) {
+    /// One act, whole: all that was read for it, so nothing of it can be another and still count as the same.
+    private struct Asked: Equatable {
+        let kind: Kind, paths: [String], act: AppAct, scene: AppScene
+        /// Where the paths of `scene` lead now, in one order; nil: that cannot be told.
+        let real: [String?]
+    }
+
+    /// `by`: what is pressed or chosen, as a sentence. `paths`: what the question is about, when `scene` alone does not say it.
+    /// `unsure`: those of them of which nobody knows whether they are programs.
+    init(_ kind: Kind, _ act: AppAct, _ scene: AppScene, _ places: AppPlaces, by: String? = nil, paths: [String] = [], unsure: [String] = []) {
         (self.kind, app) = (kind, scene.app)
-        let app = Self.name(scene.appName), window = scene.window.value?.facts.title
-        var lines: [String] = [], about = [scene.appName]
+        let app = Self.name(scene.appName), window = scene.window.value?.facts.title, files = Self.selected(scene.selection, places)
+        let named = window.flatMap { $0.isEmpty ? nil : "The window is \(Self.name($0))." }
+        var lines: [String] = [by].compactMap(\.self), takesClipboard = false
+        if case .press(let action) = act, action != "AXPress", kind != .program { lines.append("The action is \(Self.name(action)).") }
         switch kind {
         case .print, .share:
             title = kind == .print ? "Let the agent print from \(app)?" : "Let the agent share something from \(app)?"
-            lines.append(window.flatMap { $0.isEmpty ? nil : "The window is \(Self.name($0))." } ?? "The window has no title that Prosper can read.")
+            lines.append(named ?? "The window has no title that Prosper can read.")
             let whom = kind == .print ? "printer" : "receiver"
             lines.append(scene.target.value.map { "The \(whom) is \(Self.name($0))." } ?? "Prosper cannot tell which \(whom) it is.")
-            about += [window ?? "", scene.target.value ?? ""]
         case .files:
             title = paths.count == 1 ? "Let the agent use a file outside its folder in \(app)?" : "Let the agent use \(paths.count) files outside its folder in \(app)?"
-            for path in paths {
-                let shown = AppWords.quoted(path, most: .max)
-                lines.append(shown == path ? "“\(shown)”" : "“\(shown)” (its real name holds signs that are not shown here as they are)")
-            }
+            lines += paths.map(Self.path)
             lines.append(scene.folder.map { "The folder of its session is “\(AppWords.quoted($0, most: .max))”." } ?? "Prosper does not know the folder of its session.")
-            about += paths
+        case .program:
+            title = paths.isEmpty || !unsure.isEmpty ? "Let the agent open something in \(app) that may be a program?"
+                : paths.count == 1 ? "Let the agent open a program from \(app)?" : "Let the agent open \(paths.count) programs from \(app)?"
+            lines += paths.prefix(Self.mostNames).map { Self.path($0) + (unsure.contains($0) ? " may be a program." : " is a program.") }
+            if paths.count > Self.mostNames { lines.append("And \(paths.count - Self.mostNames) more.") }
+            if paths.isEmpty { lines += ["Prosper cannot tell what would open."] + (scene.selection == .unread ? [] : files) }
+            lines.append("A program runs outside the limits of the agent.")
+            if let named { lines.append(named) }
         default:
             title = switch kind {
             case .trash: "Let the agent move to the Trash in \(app)?"
@@ -103,33 +121,69 @@ package struct AppActAsk: Equatable, Sendable {
             case .drag: "Let the agent drag in \(app)? That can move files."
             case .eject: "Let the agent eject in \(app)?"
             case .finder(let what): "Let the agent use \(Self.name(what)) in \(app)? It may change, move or delete files."
-            case .print, .share, .files: ""
+            case .print, .share, .files, .program: ""
             }
-            if case .finder(let what) = kind { about.append(what) }
-            if kind != .emptyTrash { lines.append(Self.selected(scene.selection)) }
-            if let window, !window.isEmpty { lines.append("The window is \(Self.name(window)).") }
-            about += [window ?? "", String(scene.selection.value?.total ?? -1)] + (scene.selection.value?.names ?? [])
+            // An item of any language can be Paste.
+            if case .finder = kind { takesClipboard = act == .menu || scene.menu.value != nil } else { takesClipboard = kind == .paste || kind == .moveHere }
+            if takesClipboard { lines += [Self.held(scene.clipboard), scene.window.value?.folder.value.map { "The window shows \(Self.path($0))." } ?? "Prosper cannot tell which folder the window shows."] }
+            if kind == .drag {
+                lines.append(Self.what(scene.element).map { "It drags \($0)." } ?? "Prosper cannot tell the name of what is dragged.")
+                lines.append(Self.what(scene.goal.value?.element ?? .unread).map { "It goes to \($0)." } ?? "Prosper cannot tell the name of the place it goes to.")
+            } else if case .finder = kind, let file = scene.element.value?.file.value {
+                lines.append("It is about \(Self.path(file)).")
+            }
+            if kind != .emptyTrash { lines += files }
+            if let named { lines.append(named) }
         }
-        (sentences, self.about) = (lines, about)
+        var still = scene.still
+        // It changes while the person reads, and to every other act it means nothing.
+        if !takesClipboard { still.clipboard = .unread }
+        let all = (scene.selection.value?.paths ?? []) + [scene.element.value?.file.value, scene.goal.value?.element.value?.file.value, scene.window.value?.folder.value].map { $0 ?? "" }
+        (sentences, asked) = (lines, [Asked(kind: kind, paths: paths, act: act, scene: still, real: all.map(places.found))])
     }
 
     private init(_ one: AppActAsk, _ two: AppActAsk) {
         (kind, app, title) = (one.kind, one.app, one.title)
-        (sentences, about) = (one.sentences + [two.title] + two.sentences, one.about + two.about)
+        (sentences, asked) = (one.sentences + [two.title] + two.sentences, one.asked + two.asked)
     }
-    fileprivate func with(_ other: AppActAsk) -> AppActAsk { other.kind == kind && other.about == about ? self : AppActAsk(self, other) }
+    fileprivate func with(_ other: AppActAsk) -> AppActAsk { other.asked.allSatisfy(asked.contains) ? self : AppActAsk(self, other) }
 
-    private static func name(_ text: String) -> String { "“\(AppWords.quoted(text))”" }
+    static func name(_ text: String) -> String { "“\(AppWords.quoted(text))”" }
 
-    private static func selected(_ selection: AppFact<AppSelection>) -> String {
-        switch selection {
-        case .none: return "Nothing is selected."
-        case .unread: return "Prosper cannot tell what is selected."
-        case .known(let all):
-            let names = all.names.prefix(mostNames).map(name), more = all.total - names.count
-            if names.isEmpty { return more > 0 ? "Prosper cannot tell the names of the \(more) selected." : "Nothing is selected." }
-            return "Selected: " + names.joined(separator: ", ") + (more > 0 ? " and \(more) more." : ".")
+    private static func path(_ path: String) -> String {
+        let shown = AppWords.quoted(path, most: .max)
+        return shown == path ? "“\(shown)”" : "“\(shown)” (its real name holds signs that are not shown here as they are)"
+    }
+
+    /// nil: it has no name that could be read.
+    static func what(_ element: AppFact<AppElementFacts>) -> String? {
+        if let file = element.value?.file.value { return path(file) }
+        return element.value?.facts.title.flatMap { $0.isEmpty ? nil : name($0) }
+    }
+
+    private static func held(_ clipboard: AppFact<AppClipboard>) -> String {
+        guard let held = clipboard.value else { return clipboard == .none ? "The clipboard is empty." : "Prosper cannot tell what is on the clipboard." }
+        return list(held.names, held.total).map { "On the clipboard: \($0)" } ?? (held.total > 0 ? "Prosper cannot tell the names of the \(held.total) files on the clipboard." : "No file is on the clipboard.")
+    }
+
+    private static func list(_ names: [String], _ total: Int) -> String? {
+        let shown = names.prefix(mostNames).map(name), more = total - shown.count
+        return shown.isEmpty ? nil : shown.joined(separator: ", ") + (more > 0 ? " and \(more) more." : ".")
+    }
+
+    /// The names, and then the folders: another folder can have files of the same names.
+    private static func selected(_ selection: AppFact<AppSelection>, _ places: AppPlaces) -> [String] {
+        guard let all = selection.value else { return [selection == .none ? "Nothing is selected." : "Prosper cannot tell what is selected."] }
+        guard all.total > 0 else { return ["Nothing is selected."] }
+        let first = list(all.names, all.total).map { "Selected: \($0)" } ?? "Prosper cannot tell the names of the \(all.total) selected."
+        var folders: [String] = []
+        for path in all.paths ?? [] {
+            guard places.found(path) != nil, let folder = places.found((path as NSString).deletingLastPathComponent) else { return [first, "Prosper cannot tell which folder that is in."] }
+            if !folders.contains(folder) { folders.append(folder) }
         }
+        guard !folders.isEmpty, all.paths?.count == all.total else { return [first, "Prosper cannot tell which folder that is in."] }
+        let more = folders.count - mostNames
+        return [first, (folders.count == 1 ? "The folder is " : "The folders are ") + folders.prefix(mostNames).map(path).joined(separator: ", ") + (more > 0 ? " and \(more) more." : ".")]
     }
 }
 

@@ -25,7 +25,8 @@ final class AppBlockTargetTests: XCTestCase {
             // #3063: AppReader asks a program for its elements over ApplicationServices (AXUIElement) on a queue of its own (Dispatch).
             // #3152: AppAllowed judges a program (ProtectedPrograms) for a session (ProsperControl) and keeps answers in the Keychain.
             "ProsperAppBlock": ["ApplicationServices", "CCPoolKeeperCore", "CoreGraphics", "Darwin", "Dispatch", "Foundation", "ImageIO", "LocalAuthentication", "ProsperAppStageCore",
-                                "ProsperBlockCore", "ProsperControl", "ProsperEngineKernel", "ProtectedPrograms", "Security", "os"],
+                                "ProsperBlockCore", "ProsperControl", "ProsperEngineKernel", "ProtectedPrograms", "Security",
+                                "UniformTypeIdentifiers", "os"],   // #3474: AppOpens tells a program from a document by its type
         ]
         for (target, modules) in allowed {
             for (file, text) in try sources(target) {

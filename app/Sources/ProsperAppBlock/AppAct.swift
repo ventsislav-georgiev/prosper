@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import ProsperAppStageCore
 
@@ -39,7 +40,7 @@ package enum AppAct: Equatable, Sendable {
     /// The text itself is not needed, so the rule never has it.
     case text(hasReturn: Bool, hasTab: Bool)
     case value
-    /// From this element to another place of the same app.
+    /// From this element to `AppScene.goal`, another place of the same app.
     case drag
     /// `app.open`, with a file or without.
     case open(file: String?)
@@ -50,6 +51,8 @@ package struct AppElementFacts: Equatable, Sendable {
     package var identifier: AppFact<String>
     /// It is the window's default button, or its Cancel button.
     package var isDefault = false, isCancel = false
+    /// In Finder: the path of what it stands for, also when the program says it of the row around it.
+    package var file: AppFact<String> = .unread
     package init(_ facts: AppFacts, identifier: AppFact<String> = .none, isDefault: Bool = false, isCancel: Bool = false) {
         (self.facts, self.identifier, self.isDefault, self.isCancel) = (facts, identifier, isDefault, isCancel)
     }
@@ -62,6 +65,8 @@ package struct AppWindowFacts: Equatable, Sendable {
     package var isOwn: Bool?
     /// What Return presses.
     package var defaultButton: AppFact<AppElementFacts>
+    /// In Finder: the path of the folder it shows.
+    package var folder: AppFact<String> = .unread
     package init(_ facts: AppFacts, identifier: AppFact<String> = .none, isOwn: Bool? = true, defaultButton: AppFact<AppElementFacts> = .none) {
         (self.facts, self.identifier, self.isOwn, self.defaultButton) = (facts, identifier, isOwn, defaultButton)
     }
@@ -93,10 +98,32 @@ package struct AppMenuPath: Equatable, Sendable {
 }
 
 package struct AppSelection: Equatable, Sendable {
-    package var names: [String]
+    package let names: [String]
+    /// Where they are, one for each name; nil: only the names are known.
+    package let paths: [String]?
     /// All of them, when `names` could not hold every one.
-    package var total: Int
-    package init(_ names: [String], total: Int? = nil) { (self.names, self.total) = (names, max(total ?? 0, names.count)) }
+    package let total: Int
+    package init(_ names: [String], total: Int? = nil) { (self.names, paths, self.total) = (names, nil, max(total ?? 0, names.count)) }
+    package init(paths: [String], total: Int? = nil) {
+        (names, self.paths, self.total) = (paths.map { ($0 as NSString).lastPathComponent }, paths, max(total ?? 0, paths.count))
+    }
+}
+
+/// #3474: what a paste would take. The text on it is not needed, so the rule never has it.
+package struct AppClipboard: Equatable, Sendable {
+    /// The change count of the clipboard: another one is another content, also under the same names.
+    package let change: Int
+    /// Of the files on it.
+    package let names: [String], total: Int
+    package init(change: Int, _ names: [String] = [], total: Int? = nil) { (self.change, self.names, self.total) = (change, names, max(total ?? 0, names.count)) }
+}
+
+/// Where a drag ends.
+package struct AppGoal: Equatable, Sendable {
+    package var element: AppFact<AppElementFacts>
+    /// On the screen, as AppFacts.box.
+    package var point: CGPoint?
+    package init(_ element: AppFact<AppElementFacts>, point: CGPoint? = nil) { (self.element, self.point) = (element, point) }
 }
 
 /// The app and the place an act goes to, as they were read for this one act.
@@ -107,6 +134,12 @@ package struct AppScene: Equatable, Sendable {
     package var window: AppFact<AppWindowFacts> = .unread
     /// What is clicked, pressed or set; for a key and a text what has the focus.
     package var element: AppFact<AppElementFacts> = .unread
+    /// Where a click goes or a drag begins, on the screen; nil: not known, or the act has no such place.
+    package var point: CGPoint?
+    /// For a drag.
+    package var goal: AppFact<AppGoal> = .unread
+    /// In Finder.
+    package var clipboard: AppFact<AppClipboard> = .unread
     /// The way to the menu item; for a key with Command the way to the item that has this key.
     package var menu: AppFact<AppMenuPath> = .unread
     /// In Finder.
@@ -116,4 +149,30 @@ package struct AppScene: Equatable, Sendable {
     /// What an open or save panel would give the app now, read back from it.
     package var paths: AppFact<[String]> = .unread
     package init(app: AppWho, appName: String, folder: String?) { (self.app, self.appName, self.folder) = (app, appName, folder) }
+
+    /// Return and Tab only write there.
+    package var isInTextArea: Bool { element.value?.facts.role == "AXTextArea" }
+
+    /// Without what changes by itself while the person reads a question.
+    var still: AppScene {
+        func calm(_ facts: inout AppFacts) { (facts.help, facts.placeholder, facts.enabled, facts.focused, facts.selected, facts.expanded) = (nil, nil, nil, nil, nil, nil) }
+        func calm(_ fact: inout AppFact<AppElementFacts>) {
+            guard case .known(var element) = fact else { return }
+            calm(&element.facts)
+            fact = .known(element)
+        }
+        var scene = self
+        calm(&scene.element)
+        if case .known(var window) = scene.window {
+            calm(&window.facts)
+            window.facts.box = nil
+            calm(&window.defaultButton)
+            scene.window = .known(window)
+        }
+        if case .known(var goal) = scene.goal {
+            calm(&goal.element)
+            scene.goal = .known(goal)
+        }
+        return scene
+    }
 }

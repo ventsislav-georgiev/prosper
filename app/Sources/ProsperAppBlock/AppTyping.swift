@@ -61,28 +61,31 @@ package enum AppTyping {
         return out
     }
 
-    /// Never inside a sign. nil: one sign alone is longer than a part.
-    package static func parts(_ text: String, most: Int = mostUnits) -> [String]? {
-        var parts: [String] = [], part = "", units = 0
+    /// The next part, never ended inside a sign. `endsAtBreaks`: it also ends after a Return or a Tab. nil: one sign alone is
+    /// longer than a part.
+    static func first(of text: Substring, most: Int = mostUnits, endsAtBreaks: Bool) -> String? {
+        var part = "", units = 0
         for sign in text {
             let size = sign.utf16.count
             guard size <= most else { return nil }
-            if units + size > most {
-                parts.append(part)
-                (part, units) = ("", 0)
-            }
+            if units + size > most { break }
             part.append(sign)
             units += size
+            if endsAtBreaks, sign.isNewline || sign == "\t" { break }
         }
-        return part.isEmpty ? parts : parts + [part]
+        return part
     }
 
-    /// `send` types one part and says how it ended. It asks the rule and the allowance again before it does.
-    package static func type(_ text: String, _ breaks: AppBreaks, send: @Sendable (String) async -> End) async throws(Problem) -> Typed {
+    /// `send` types one part and says how it ended. It asks the rule and the allowance again before it does, with `act(for:)`.
+    /// `isInTextArea` (AppScene) is asked before each part: elsewhere a Return or a Tab can press a button or go to another
+    /// field, so what comes after it is another act (#3474).
+    package static func type(_ text: String, _ breaks: AppBreaks, isInTextArea: @Sendable () async -> Bool, send: @Sendable (String) async -> End) async throws(Problem) -> Typed {
         let text = try ready(text, breaks), total = text.count
-        guard let parts = parts(text) else { throw .sign }
-        var known = 0
-        for part in parts {
+        var known = 0, rest = text[...]
+        while !rest.isEmpty {
+            let isInTextArea = await isInTextArea()
+            guard let part = first(of: rest, endsAtBreaks: !isInTextArea) else { throw .sign }
+            rest = rest.dropFirst(part.count)
             if Task.isCancelled { return Typed(known: known, total: total, why: .stopped("the caller went away")) }
             switch await send(part) {
             case .arrived: known += part.count
@@ -93,6 +96,8 @@ package enum AppTyping {
         }
         return Typed(known: known, total: total, why: .done)
     }
+
+    package static func act(for part: String) -> AppAct { .text(hasReturn: part.contains(where: \.isNewline), hasTab: part.contains("\t")) }
 }
 
 extension AppTyping.End {

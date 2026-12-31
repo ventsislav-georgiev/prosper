@@ -10,8 +10,13 @@ package struct AppPlaces: Sendable {
 
     enum Answer: Equatable { case inside, outside(real: String), unknown }
 
+    func found(_ path: String) -> String? {
+        guard path.hasPrefix("/"), !path.contains("\0"), let file = real(path), file.hasPrefix("/") else { return nil }
+        return file
+    }
+
     func judge(_ path: String, in folder: String?) -> Answer {
-        guard path.hasPrefix("/"), !path.contains("\0"), let file = real(path), file.hasPrefix("/") else { return .unknown }
+        guard let file = found(path) else { return .unknown }
         // The whole disk is nobody's work folder.
         guard let folder, folder.hasPrefix("/"), let home = real(folder), home != "/" else { return .outside(real: file) }
         let parts = file.split(separator: "/"), root = home.split(separator: "/")
