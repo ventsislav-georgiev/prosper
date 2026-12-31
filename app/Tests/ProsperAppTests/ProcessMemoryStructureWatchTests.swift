@@ -24,7 +24,7 @@ final class ProcessMemoryStructureWatchTests: XCTestCase {
     // MARK: Changes
 
     func testOneTwoAndFiftyRounds() throws {
-        let page = try StructureSample.page([.value(.uint8), .value(.uint8)])
+        let page = try CompareSample.page([.value(.uint8), .value(.uint8)])
         let a = try id(page, 0), b = try id(page, 1)
         var watch = StructureWatch()
         watch.see([try cells(page, [[1, 7], [2, 7]])])
@@ -47,7 +47,7 @@ final class ProcessMemoryStructureWatchTests: XCTestCase {
     }
 
     func testACellThatCouldNotBeRead() throws {
-        let page = try StructureSample.page([.value(.uint8)]), a = try id(page, 0)
+        let page = try CompareSample.page([.value(.uint8)]), a = try id(page, 0)
         var watch = StructureWatch()
         func see(_ bytes: [UInt8]?) throws { watch.see([try cells(page, [bytes])]) }
         try see(nil)
@@ -67,12 +67,12 @@ final class ProcessMemoryStructureWatchTests: XCTestCase {
     }
 
     func testWhatIsAChangeOfEachType() throws {
-        let page = try StructureSample.page([.text(4), .bytes(4), .value(.float)])
+        let page = try CompareSample.page([.text(4), .bytes(4), .value(.float)])
         var watch = StructureWatch()
-        watch.see([try cells(page, [[65, 0, 1, 1] + [65, 0, 1, 1] + StructureSample.bytes(Float(1))])])
-        watch.see([try cells(page, [[65, 0, 2, 2] + [65, 0, 2, 2] + StructureSample.bytes(Float(1).nextUp)])])
+        watch.see([try cells(page, [[65, 0, 1, 1] + [65, 0, 1, 1] + CompareSample.bytes(Float(1))])])
+        watch.see([try cells(page, [[65, 0, 2, 2] + [65, 0, 2, 2] + CompareSample.bytes(Float(1).nextUp)])])
         XCTAssertEqual(watch.rows(of: page, changed: true), [1, 2], "not what lies behind the end of a text, but the smallest step")
-        watch.see([try cells(page, [[66, 67, 0, 2] + [65, 0, 2, 2] + StructureSample.bytes(Float(1))])])
+        watch.see([try cells(page, [[66, 67, 0, 2] + [65, 0, 2, 2] + CompareSample.bytes(Float(1))])])
         XCTAssertEqual(watch.change(try id(page, 0), column: 0), StructureChange(before: [65], times: 1, round: 3))
     }
 
@@ -81,7 +81,7 @@ final class ProcessMemoryStructureWatchTests: XCTestCase {
         let id = try list.addStructure(named: "S", [StructureField(offset: 0, type: .pointer(nil))])
         let field = try XCTUnwrap(list.fields(of: id).first), row = StructureRowID([field])
         func page() -> StructurePage { list.page(of: id, open: StructureOpened(), rows: 0..<1) }
-        func bytes(_ value: UInt64) -> [UInt8] { StructureSample.bytes(value) }
+        func bytes(_ value: UInt64) -> [UInt8] { CompareSample.bytes(value) }
         var watch = StructureWatch()
         watch.see([try cells(page(), [bytes(1)])])
         watch.see([try cells(page(), [bytes(2)])])
@@ -138,7 +138,7 @@ final class ProcessMemoryStructureWatchTests: XCTestCase {
     }
 
     func testForgetForgetsAllAtOnce() throws {
-        let page = try StructureSample.page([.value(.uint8)]), a = try id(page, 0)
+        let page = try CompareSample.page([.value(.uint8)]), a = try id(page, 0)
         var watch = StructureWatch()
         try watch.ask(for: [a])
         watch.see([try cells(page, [[1]])])
@@ -152,7 +152,7 @@ final class ProcessMemoryStructureWatchTests: XCTestCase {
     }
 
     func testTheLimitsSayWhy() throws {
-        let page = try StructureSample.page(Array(repeating: .value(.uint8), count: 4))
+        let page = try CompareSample.page(Array(repeating: .value(.uint8), count: 4))
         var limits = StructureWatchLimits()
         limits.rows = 1
         // Room for three cells.
@@ -168,7 +168,7 @@ final class ProcessMemoryStructureWatchTests: XCTestCase {
         XCTAssertLessThanOrEqual(watch.kept, limits.bytes)
         watch.see([try cells(page, [[2, 2, 2, 2]])])
         XCTAssertEqual(watch.rows(of: page, changed: true), [0, 1, 3], "the one asked for comes first, then from the top")
-        let small = try StructureSample.page([.value(.uint8)])
+        let small = try CompareSample.page([.value(.uint8)])
         watch.stopAsking(for: [last])
         watch.see([try cells(small, [[1]])])
         XCTAssertNil(watch.shortage, "there is room again")
@@ -185,7 +185,7 @@ final class ProcessMemoryStructureWatchTests: XCTestCase {
             StructureField(offset: $0 * 4, name: "f\($0)", type: .value(.uint32), show: .hex, color: .red)
         })
         let page = list.page(of: old, open: StructureOpened(), rows: 0..<4)
-        func bytes(_ values: [UInt32]) -> [UInt8] { values.flatMap { StructureSample.bytes($0) } }
+        func bytes(_ values: [UInt32]) -> [UInt8] { values.flatMap { CompareSample.bytes($0) } }
         func drawn(_ id: StructureID) -> [String] { list.fields(of: id).compactMap { list[$0] }.map { "\($0.name)@\($0.offset)" } }
         var watch = StructureWatch()
         watch.see([try cells(page, [bytes([1, 2, 3, 4])])])

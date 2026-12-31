@@ -3,7 +3,7 @@ import Foundation
 import XCTest
 
 /// Bytes, pages and columns for the rows of the comparison.
-enum StructureSample {
+enum CompareSample {
     static func bytes<T>(_ value: T) -> [UInt8] { withUnsafeBytes(of: value) { Array($0) } }
 
     /// One field behind the other, without a gap.
@@ -48,7 +48,7 @@ final class ProcessMemoryStructureCompareTests: XCTestCase {
 
     private func answers(_ type: StructureType, _ groups: [[[UInt8]?]],
                          _ settings: StructureCompareSettings = .usual) throws -> [StructureAnswer] {
-        let compared = try XCTUnwrap(StructureCompared(StructureSample.cells(type, groups), settings))
+        let compared = try XCTUnwrap(StructureCompared(CompareSample.cells(type, groups), settings))
         return groups.indices.map { compared.answer(row: 0, group: $0) }
     }
 
@@ -85,13 +85,13 @@ final class ProcessMemoryStructureCompareTests: XCTestCase {
             ([[nil], [nil], [nil]], [.nothing, .nothing, .nothing]),
         ]
         for (groups, wanted) in rows {
-            let cells = groups.map { $0.map { $0.map { StructureSample.bytes($0) } } }
+            let cells = groups.map { $0.map { $0.map { CompareSample.bytes($0) } } }
             XCTAssertEqual(try answers(.value(.int32), cells), wanted, "\(groups)")
         }
     }
 
     func testGroupsAreFoundByTheirNumberNotTheirPlace() throws {
-        let page = try StructureSample.page([.value(.uint8)])
+        let page = try CompareSample.page([.value(.uint8)])
         let columns = [(15, 1), (2, 7), (15, 1), (2, 7)].enumerated().map { at, column in
             StructureColumn(id: at, group: column.0, pieces: [[UInt8(column.1)]])
         }
@@ -102,7 +102,7 @@ final class ProcessMemoryStructureCompareTests: XCTestCase {
     }
 
     func testWhatCannotBeCompared() throws {
-        let page = try StructureSample.page([.value(.uint8)])
+        let page = try CompareSample.page([.value(.uint8)])
         func columns(_ count: Int, group: Int = 0) -> [StructureColumn] {
             (0..<count).map { StructureColumn(id: $0, group: group, pieces: [[1]]) }
         }
@@ -123,16 +123,16 @@ final class ProcessMemoryStructureCompareTests: XCTestCase {
     // MARK: By type
 
     func testTheSameBytesInTwoTypes() throws {
-        let zero = StructureSample.bytes(UInt32(0)), minusZero = StructureSample.bytes(UInt32(0x8000_0000))
+        let zero = CompareSample.bytes(UInt32(0)), minusZero = CompareSample.bytes(UInt32(0x8000_0000))
         XCTAssertTrue(try isAlike(.value(.float), zero, minusZero))
         XCTAssertFalse(try isAlike(.value(.int32), zero, minusZero))
         XCTAssertFalse(try isAlike(.bytes(4), zero, minusZero))
         // The same number, 100, as a whole one and as a decimal, each against its neighbour.
-        XCTAssertFalse(try isAlike(.value(.int32), StructureSample.bytes(Int32(100)), StructureSample.bytes(Int32(101))))
-        XCTAssertTrue(try isAlike(.value(.float), StructureSample.bytes(Float(100)), StructureSample.bytes(Float(100).nextUp)))
+        XCTAssertFalse(try isAlike(.value(.int32), CompareSample.bytes(Int32(100)), CompareSample.bytes(Int32(101))))
+        XCTAssertTrue(try isAlike(.value(.float), CompareSample.bytes(Float(100)), CompareSample.bytes(Float(100).nextUp)))
         for type in [ValueType.int8, .uint8] { XCTAssertFalse(try isAlike(.value(type), [0xFF], [1])) }
         // One object, read as both: each row has its own answer.
-        let page = try StructureSample.page([.value(.int32), .value(.float)])
+        let page = try CompareSample.page([.value(.int32), .value(.float)])
         let columns = [zero + zero, minusZero + minusZero].enumerated().map { StructureColumn(id: $0, group: 0, pieces: [$1]) }
         let compared = try XCTUnwrap(StructureCompared(StructureCells(page: page, columns: columns)))
         XCTAssertEqual((0..<2).map { compared.answer(row: $0, group: 0) }, [.unlike, .alike])
@@ -140,11 +140,11 @@ final class ProcessMemoryStructureCompareTests: XCTestCase {
 
     func testDecimalsAtTheEdgeOfTheTolerance() throws {
         func double(_ a: Double, _ b: Double, _ tolerance: StructureCompareSettings.Tolerance, _ line: UInt = #line) throws -> Bool {
-            try isAlike(.value(.double), StructureSample.bytes(a), StructureSample.bytes(b),
+            try isAlike(.value(.double), CompareSample.bytes(a), CompareSample.bytes(b),
                         StructureCompareSettings(tolerance: tolerance), line: line)
         }
         func float(_ a: Float, _ b: Float, _ tolerance: StructureCompareSettings.Tolerance, _ line: UInt = #line) throws -> Bool {
-            try isAlike(.value(.float), StructureSample.bytes(a), StructureSample.bytes(b),
+            try isAlike(.value(.float), CompareSample.bytes(a), CompareSample.bytes(b),
                         StructureCompareSettings(tolerance: tolerance), line: line)
         }
         XCTAssertTrue(try double(1, 1.1, .apart(0.1)), "the edge as people write it")
@@ -180,7 +180,7 @@ final class ProcessMemoryStructureCompareTests: XCTestCase {
     func testAChainOfNearDecimalsIsNotAlike() throws {
         let settings = try StructureCompareSettings(tolerance: .apart(1))
         func row(_ groups: [[Double]]) throws -> [StructureAnswer] {
-            try answers(.value(.double), groups.map { $0.map { StructureSample.bytes($0) } }, settings)
+            try answers(.value(.double), groups.map { $0.map { CompareSample.bytes($0) } }, settings)
         }
         XCTAssertEqual(try row([[1, 2, 3]]), [.unlike], "each is near the next one, the ends are not")
         XCTAssertEqual(try row([[2, 1, 3]]), [.unlike], "the order does not matter")
@@ -195,7 +195,7 @@ final class ProcessMemoryStructureCompareTests: XCTestCase {
             return bytes + Array(repeating: rest, count: size - bytes.count)
         }
         func wide(_ text: String, _ rest: UInt8) -> [UInt8] {
-            let bytes: [UInt8] = text.utf16.flatMap { StructureSample.bytes($0) } + [0, 0] as [UInt8]
+            let bytes: [UInt8] = text.utf16.flatMap { CompareSample.bytes($0) } + [0, 0] as [UInt8]
             return bytes + Array(repeating: rest, count: 12 - bytes.count)
         }
         XCTAssertTrue(try isAlike(.text(8), text("abc", 1), text("abc", 2)))
@@ -213,7 +213,7 @@ final class ProcessMemoryStructureCompareTests: XCTestCase {
 
     func testPointersByNumberOrByWhetherTheyLead() throws {
         let leads = try StructureCompareSettings(tolerance: .none, pointers: .leadsSomewhere)
-        let zero = StructureSample.bytes(UInt64(0)), a = StructureSample.bytes(UInt64(0x1000)), b = StructureSample.bytes(UInt64(1) << 40)
+        let zero = CompareSample.bytes(UInt64(0)), a = CompareSample.bytes(UInt64(0x1000)), b = CompareSample.bytes(UInt64(1) << 40)
         XCTAssertFalse(try isAlike(.pointer(nil), a, b))
         XCTAssertFalse(try isAlike(.pointer(nil), a, zero))
         XCTAssertTrue(try isAlike(.pointer(nil), a, b, leads))
@@ -252,21 +252,21 @@ final class ProcessMemoryStructureCompareTests: XCTestCase {
     }
 
     func testRandomColumnsAgainstThePlainWay() throws {
-        var dice = StructureSample.Dice(state: 3406), seen: [StructureAnswer: Int] = [:]
+        var dice = CompareSample.Dice(state: 3406), seen: [StructureAnswer: Int] = [:]
         let types: [StructureType] = [.value(.int8), .value(.float), .value(.double), .text(4), .bytes(3), .pointer(nil),
                                       .value(.uint32), .value(.float)]
         // Quarters: every distance and the tolerance are exact.
         let settings = try StructureCompareSettings(tolerance: .apart(0.25)), numbers = [1, 1.25, 1.5, -0.0, 0, .nan, .infinity]
         for _ in 0..<150 {
-            let page = try StructureSample.page(types), spread = Int.random(in: 1...3, using: &dice)
+            let page = try CompareSample.page(types), spread = Int.random(in: 1...3, using: &dice)
             let columns = (0..<Int.random(in: 1...9, using: &dice)).map { id in
                 var bytes: [UInt8] = []
                 for type in types {
                     let number = numbers[Int.random(in: 0..<spread, using: &dice) + (spread < 3 ? [0, 3, 5][id % 3] : 0)]
                     let byte = UInt8.random(in: 0..<UInt8(spread), using: &dice)
                     switch type {
-                    case .value(.float): bytes += StructureSample.bytes(Float(number))
-                    case .value(.double): bytes += StructureSample.bytes(number)
+                    case .value(.float): bytes += CompareSample.bytes(Float(number))
+                    case .value(.double): bytes += CompareSample.bytes(number)
                     case .text: bytes += [65, byte, UInt8.random(in: 0...1, using: &dice), 7]
                     default: bytes += Array(repeating: byte, count: type.size)
                     }
@@ -295,7 +295,7 @@ final class ProcessMemoryStructureCompareTests: XCTestCase {
     }
 
     func testNextAndPreviousRow() throws {
-        let page = try StructureSample.page(Array(repeating: .value(.uint8), count: 6))
+        let page = try CompareSample.page(Array(repeating: .value(.uint8), count: 6))
         // Rows 1 and 4 tell the groups apart, 2 and 5 differ within the first one.
         let columns = [(0, [0, 1, 1, 0, 1, 1]), (0, [0, 1, 2, 0, 1, 2]), (1, [0, 2, 1, 0, 2, 1])].enumerated().map { at, column in
             StructureColumn(id: at, group: column.0, pieces: [column.1.map { UInt8($0) }])
@@ -311,7 +311,7 @@ final class ProcessMemoryStructureCompareTests: XCTestCase {
 
     func testABigStructureIsQuickAndCanBeStopped() throws {
         let types = (0..<10_000).map { [StructureType.value(.float), .value(.int32), .pointer(nil), .text(8)][$0 % 4] }
-        let page = try StructureSample.page(types)
+        let page = try CompareSample.page(types)
         XCTAssertEqual(page.rows.count, 10_000)
         XCTAssertGreaterThan(page.pieces.count, 0)
         // Every float cell has bytes of its own within the tolerance; every hundredth row tells the groups apart.
@@ -320,9 +320,9 @@ final class ProcessMemoryStructureCompareTests: XCTestCase {
             for at in types.indices {
                 let mark = at % 100 == 0 ? id % 16 : 0
                 switch at % 4 {
-                case 0: bytes += StructureSample.bytes(Float(1_000 + mark) + Float(id) * 0.001)
-                case 1: bytes += StructureSample.bytes(Int32(at))
-                case 2: bytes += StructureSample.bytes(UInt64(at))
+                case 0: bytes += CompareSample.bytes(Float(1_000 + mark) + Float(id) * 0.001)
+                case 1: bytes += CompareSample.bytes(Int32(at))
+                case 2: bytes += CompareSample.bytes(UInt64(at))
                 default: bytes += [65, 66, 0, UInt8(id), 0, 0, 0, 0]
                 }
             }
