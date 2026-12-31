@@ -1,0 +1,33 @@
+{
+  "entry": 3403,
+  "filter": "ProcessMemoryKeptKindTests|ProcessMemoryForeignListTests",
+  "mutants": [
+    {"name": "m1_a_text_longer_than_the_row_is_taken", "file": "app/Sources/ProcessMemoryCore/KeptKind.swift",
+     "old": "                guard result.count <= length.bytes else { throw .longerThanRow }\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryKeptKindTests/testOnlyWhatWasTypedIsWrittenAndNeverMoreThanTheRow", "note": "would write over what stands behind the row"},
+    {"name": "m2_the_zero_goes_behind_the_row", "file": "app/Sources/ProcessMemoryCore/KeptKind.swift",
+     "old": "if isEnded, result.count + form.unit <= length.bytes {", "new": "if isEnded {",
+     "expect": "killed", "filter": "ProcessMemoryKeptKindTests/testOnlyWhatWasTypedIsWrittenAndNeverMoreThanTheRow", "note": "one byte too many when the text fills the row"},
+    {"name": "m3_an_answer_for_another_base_is_taken", "file": "app/Sources/ProcessMemoryCore/KeptList.swift",
+     "old": "found.flatMap { $0.base == base && $0.path == path ? $0.state : nil }", "new": "found.flatMap { $0.path == path ? $0.state : nil }",
+     "expect": "killed", "filter": "ProcessMemoryKeptKindTests/testThePathIsHandedOutAndTheAddressTakenBack", "note": "the row would show an address from before"},
+    {"name": "m4_a_step_that_is_none_is_taken", "file": "app/Sources/ProcessMemoryCore/KeptList.swift",
+     "old": "                guard (1...item.path.steps.count).contains(step) else { continue }\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryKeptKindTests/testEachStepThatFailsIsSaid", "note": "step 0 of the pointers"},
+    {"name": "m5_a_pointer_row_is_saved_as_version_1", "file": "app/Sources/ProcessMemoryCore/KeptFile.swift",
+     "old": "$0.path == nil && $0.kind.isNumber", "new": "$0.kind.isNumber",
+     "expect": "killed", "filter": "ProcessMemoryKeptKindTests/testSavedAndOpened", "note": "an older Prosper would show the pointer as the value"},
+    {"name": "m6_rows_that_lost_different_things_are_one", "file": "app/Sources/ProcessMemoryCore/KeptMerge.swift",
+     "old": "row.extra.fields[ForeignMark.field])", "new": "nil)",
+     "expect": "killed", "filter": "ProcessMemoryKeptKindTests/testMergingKeepsApartWhatIsNotTheSame", "note": "one of them would be gone without a word"},
+    {"name": "m7_a_look_stays_with_a_type_that_lacks_it", "file": "app/Sources/ProcessMemoryCore/KeptTree.swift",
+     "old": "public var kind: KeptKind { didSet { if !show.fits(kind) { show = .usual } } }", "new": "public var kind: KeptKind",
+     "expect": "killed", "filter": "ProcessMemoryKeptKindTests/testALookThatTheNewTypeLacksIsGivenUp", "note": "copied rows could not be pasted"},
+    {"name": "m8_a_saved_file_loses_its_tags", "file": "app/Sources/ProcessMemoryCore/PointerMapFiles.swift",
+     "old": "        _ = fcopyfile(from, descriptor, nil, copyfile_flags_t(COPYFILE_XATTR))\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryKeptKindTests/testSavingOverAFileKeepsItsTagsAndRights", "note": "the person's tags in the Finder"},
+    {"name": "m9_wide_texts_from_another_list_are_half_as_long", "file": "app/Sources/ProcessMemoryCore/ForeignList.swift",
+     "old": "by: isWide ? 2 : 1)", "new": "by: 1)",
+     "expect": "killed", "filter": "ProcessMemoryForeignListTests/testTextsBytesPointersAndDistancesAreOwnRows", "note": "their length counts signs"}
+  ]
+}

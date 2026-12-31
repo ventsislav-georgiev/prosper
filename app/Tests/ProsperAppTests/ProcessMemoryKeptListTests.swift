@@ -200,8 +200,8 @@ final class ProcessMemoryKeptListTests: XCTestCase {
         try list.setKind([ids[6]], .uint32)
         let plan = try list.plan("+10", for: Set(ids), locale: english)
         XCTAssertEqual(plan.writes, [
-            KeptWrite(row: ids[0], address: 0x10, kind: .int32, bytes: bytes(110), seen: bytes(100)),
-            KeptWrite(row: ids[1], address: 0x20, kind: .int32, bytes: bytes(3), seen: bytes(-7)),
+            KeptWrite(row: ids[0], address: 0x10, kind: .number(.int32), bytes: bytes(110), seen: bytes(100)),
+            KeptWrite(row: ids[1], address: 0x20, kind: .number(.int32), bytes: bytes(3), seen: bytes(-7)),
         ])
         XCTAssertEqual(plan.missed, [
             KeptMissed(row: ids[2], reason: .typed(.tooLarge)), KeptMissed(row: ids[3], reason: .cannotBeRead),
@@ -462,7 +462,7 @@ final class ProcessMemoryKeptListTests: XCTestCase {
     func testEveryReasonAndActHasItsOwnShortSentence() {
         let misses: [KeptMiss] = TypedValueRefusal.allCases.map { .typed($0) } + [
             .dividedByZero, .leavesRest, .noNumberThere, .notRead, .cannotBeRead, .group, .sameBytes, .refused,
-            .otherValueThere, .noAnswer,
+            .otherValueThere, .noAnswer, .longerThanRow, .brokenText, .notHex(at: 1), .halfByte(at: 1),
         ]
         let refusals: [KeptRefusal] = [.nothingChosen, .noSuchRow, .intoItself, .tooManyRows(limit: 5),
                                        .tooDeep(limit: 5), .groupsOnly, .notesTooLong(limit: 5)]
@@ -482,7 +482,7 @@ final class ProcessMemoryKeptListTests: XCTestCase {
             .deletingLastPathComponent().appendingPathComponent("Sources/ProcessMemoryCore", isDirectory: true)
         let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
             .filter { $0.lastPathComponent.hasPrefix("Kept") || $0.lastPathComponent.hasPrefix("Place") }
-        XCTAssertEqual(files.count, 14)
+        XCTAssertEqual(files.count, 16)
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)
             XCTAssertEqual(ImportScan.modules(in: text), ["Foundation"], file.lastPathComponent)

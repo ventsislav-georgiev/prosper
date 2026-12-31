@@ -50,6 +50,8 @@ extension KeptList {
                 moved[id] = state
                 var isLost = false
                 if case .at? = address(of: id), case .nowhere = state { isLost = true }
+                // Counts from a pointer row that moves: nobody knows yet where that one leads.
+                if state == .nowhere(.notFollowed) { isLost = false }
                 if isLost { lost += 1 }
                 if isChosen {
                     rows.append(KeptShift.Row(id: id, old: old, new: old, outcome: isLost ? .lost : .withParent, place: data.place))
@@ -59,7 +61,8 @@ extension KeptList {
             } else if isChosen {
                 let place = shifted(id, data, by: distance)
                 if let place {
-                    let new = KeptData(place: place, kind: data.kind, isHex: data.isHex)
+                    var new = data
+                    new.place = place
                     moved[id] = workedOut(new, parent: self.parent(of: id).flatMap { address(of: $0) })
                 }
                 rows.append(KeptShift.Row(id: id, old: old, new: place.map(PlaceText.whole) ?? old,
@@ -70,8 +73,11 @@ extension KeptList {
     }
 
     /// Nil when the text, or the value where it stands now, would leave the address space.
+    /// Of a pointer row the first pointer moves, and its steps stay.
     private func shifted(_ id: KeptID, _ data: KeptData, by distance: PlaceDistance) -> KeptPlace? {
-        if case .at(let address)? = self.address(of: id) {
+        if data.path != nil {
+            if let base = base(of: id), UInt64(exactly: Int128(base) + distance.value) == nil { return nil }
+        } else if case .at(let address)? = self.address(of: id) {
             let first = Int128(address) + distance.value
             guard UInt64(exactly: first) != nil, UInt64(exactly: first + Int128(data.kind.size - 1)) != nil else { return nil }
         }

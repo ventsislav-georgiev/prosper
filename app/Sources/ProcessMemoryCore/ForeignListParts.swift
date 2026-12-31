@@ -1,12 +1,16 @@
 import Foundation
 
-/// Addresses of a stranger: a number, or a library and a number. Everything else is nil, and what it was is not said: it is
-/// neither worked out nor looked up.
+/// Addresses of a stranger: a number, a library and a number, or a distance from the row above. Everything else is nil, and what it
+/// was is not said: it is neither worked out nor looked up.
 enum ForeignAddress {
-    /// "1A20", "0x1A20", "game.exe+1A20", "\"my game.exe\"+1A20".
+    /// "1A20", "0x1A20", "game.exe+1A20", "\"my game.exe\"+1A20", "+8", "-8".
     static func place(_ text: String) -> KeptPlace? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let number = number(text) { return .address(number) }
+        if text.hasPrefix("+") || text.hasPrefix("-") {
+            let distance = number(trimmed(text.dropFirst())).map { text.hasPrefix("-") ? -Int128($0) : Int128($0) }
+            return distance.flatMap { PlaceDistance(exactly: $0) }.map { .afterParent($0) }
+        }
         // The last one: a name in quotes can have a plus.
         guard let plus = text.unicodeScalars.lastIndex(of: "+"),
               let offset = number(trimmed(text[text.unicodeScalars.index(after: plus)...])),

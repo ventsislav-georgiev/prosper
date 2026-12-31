@@ -15,7 +15,7 @@
      "old": "guard reads.run == run, answers.count", "new": "guard answers.count",
      "expect": "killed", "filter": "ProcessMemoryKeptListTests/testTheEndOfTheProgramTakesValuesAndTheirStepsOnly", "note": "no process"},
     {"name": "m5_the_same_bytes_are_written_twice", "file": "app/Sources/ProcessMemoryCore/KeptList.swift",
-     "old": "guard taken.isDisjoint(with: covered) else { throw .sameBytes }", "new": "",
+     "old": "guard taken.insert(write.address, count: write.bytes.count) else { throw .sameBytes }", "new": "",
      "expect": "killed", "filter": "ProcessMemoryKeptListTests/testAPlanHoldsEachRowsOwnBytesAndSaysWhoCannotTakeIt", "note": "no process"},
     {"name": "m6_a_rest_is_cut", "file": "app/Sources/ProcessMemoryCore/KeptValue.swift",
      "old": "            guard own % other == 0 else { throw .leavesRest }\n", "new": "",

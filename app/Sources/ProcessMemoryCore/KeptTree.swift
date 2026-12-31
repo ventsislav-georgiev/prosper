@@ -8,10 +8,14 @@ public struct KeptID: Hashable, Sendable {
 /// What a row with a value has and a group has not.
 public struct KeptData: Equatable, Sendable {
     public var place: KeptPlace
-    public var kind: ValueType
-    public var show: KeptShow
+    /// A look that the new kind does not have is given up with the old one.
+    public var kind: KeptKind { didSet { if !show.fits(kind) { show = .usual } } }
+    /// Always one that fits the kind.
+    public var show: KeptShow { didSet { if !show.fits(kind) { show = .usual } } }
     /// Names for some of its values; most rows have none.
     public var choices: [KeptChoice]
+    /// Not nil: a pointer row, and `place` is where its first pointer lies.
+    public var path: KeptPath?
     public var isHex: Bool {
         get { show == .hex }
         set { if newValue { show = .hex } else if show == .hex { show = .usual } }
@@ -21,8 +25,13 @@ public struct KeptData: Equatable, Sendable {
         self.init(place: place, kind: kind, show: isHex ? .hex : .usual)
     }
 
-    public init(place: KeptPlace, kind: ValueType, show: KeptShow, choices: [KeptChoice] = []) {
-        (self.place, self.kind, self.show, self.choices) = (place, kind, show, choices)
+    public init(place: KeptPlace, kind: ValueType, show: KeptShow, choices: [KeptChoice] = [], path: KeptPath? = nil) {
+        self.init(place: place, kind: .number(kind), show: show, choices: choices, path: path)
+    }
+
+    public init(place: KeptPlace, kind: KeptKind, show: KeptShow = .usual, choices: [KeptChoice] = [], path: KeptPath? = nil) {
+        (self.place, self.kind, self.choices, self.path) = (place, kind, choices, path)
+        self.show = show.fits(kind) ? show : .usual
     }
 }
 

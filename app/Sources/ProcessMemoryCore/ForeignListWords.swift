@@ -29,9 +29,9 @@ public enum ForeignListWords {
         switch mark {
         case .holdsScript: "Holds script, was not run."
         case .noAddress: "Has no address."
-        case .pointer: "Is reached through pointers, which the list cannot hold yet."
-        case .text: "Is a text, which the list cannot hold yet."
-        case .bytes: "Is a row of bytes, which the list cannot hold yet."
+        case .pointer: "Is reached through more pointers than the list can hold."
+        case .text: "Is a text of a length or an encoding that the list cannot hold."
+        case .bytes: "Is a row of bytes of a length that the list cannot hold."
         case .bits: "Is a part of a byte, which the list cannot hold."
         case .address: "Is an address of something else, which the list cannot hold."
         case .custom: "Has a type that is made by a script."

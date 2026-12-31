@@ -2,7 +2,7 @@ import Foundation
 
 /// #3393: JSON as it stands in a file, so that what this version does not know can be written back: a number stays the text it
 /// was. A name said twice in one object is refused.
-enum KeptJSON: Equatable, Sendable {
+enum KeptJSON: Hashable, Sendable {
     case object([String: KeptJSON])
     case array([KeptJSON])
     case text(String)

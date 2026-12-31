@@ -48,10 +48,11 @@ public enum KeptFileValues: Sendable {
     /// Texts and bytes too: a second yes.
     case all
 
-    /// Each kind says here on which side it is. All there are now are numbers.
-    func takes(_ kind: ValueType) -> Bool {
+    /// Each kind says here on which side it is.
+    func takes(_ kind: KeptKind) -> Bool {
         switch kind {
-        case .int8, .uint8, .int16, .uint16, .int32, .uint32, .int64, .uint64, .float, .double: self != .none
+        case .number: self != .none
+        case .text, .bytes: self == .all
         }
     }
 }
@@ -68,6 +69,7 @@ public struct KeptFileFault: Error, Equatable, Sendable {
 
     public enum Part: String, CaseIterable, Sendable {
         case format, version, rows, name, type, place, show, color, choices, value, notes, program, bundle
+        case length, ended, steps
     }
 
     public enum Reason: Equatable, Sendable {
@@ -100,12 +102,17 @@ public struct KeptFileFault: Error, Equatable, Sendable {
 ///       "version": 1
 ///     }
 ///
+/// A text has "type": "utf8" or "utf16", "length": 32 (in bytes) and "ended": true; a row of bytes "type": "bytes" and "length"; a
+/// pointer row "steps": ["+F0", "-8"]. A file with one of them is of version 2, which older readers refuse: they would take a pointer
+/// row for its base. All others stay version 1, as they were.
+///
 /// Places, types, looks and colours are spelled as in `KeptText`. Only format, version, rows, and each row's name, type and
 /// place have to be there. A "value" is there only when somebody asked for it. That a value is held is never in it, and no field
 /// leads to a write.
 public struct KeptFile: Equatable, Sendable {
     static let format = "Process Lab list"
-    public static let version = 1
+    /// The highest that is read. The lowest that can hold the rows is written.
+    public static let version = 2
 
     public internal(set) var lines: [KeptLine] = []
     public internal(set) var frame = KeptFrame()
@@ -140,7 +147,8 @@ public struct KeptFile: Equatable, Sendable {
         }
         var fields = frame.extra.fields
         fields["format"] = .text(Self.format)
-        fields["version"] = .number("\(Self.version)")
+        let isPlain = lines.allSatisfy { $0.content.data.map { $0.path == nil && $0.kind.isNumber } ?? true }
+        fields["version"] = .number(isPlain ? "1" : "2")
         fields["notes"] = .text(frame.notes)
         if let program = frame.program {
             var known = program.extra.fields
@@ -171,14 +179,22 @@ public struct KeptFile: Equatable, Sendable {
         let row = lines[at].content
         var fields = row.extra.fields
         fields["name"] = .text(row.name)
-        fields["type"] = .text(row.data?.kind.rawValue ?? "group")
+        fields["type"] = .text(row.data?.kind.word ?? "group")
         if let color = row.color { fields["color"] = .text(color.rawValue) }
         guard let data = row.data else { return fields }
         fields["place"] = .text(PlaceText.whole(data.place.withoutHome))
         if data.show != .usual { fields["show"] = .text(data.show.rawValue) }
         if !data.choices.isEmpty { fields["choices"] = .array(data.choices.map { .array([.text($0.value), .text($0.name)]) }) }
-        if let bytes = values[at], let text = KeptValue.text(bytes, kind: data.kind, show: .usual, locale: KeptChoice.locale) {
-            fields["value"] = .text(text)
+        switch data.kind {
+        case .number: break
+        case .text(_, let length, let isEnded): (fields["length"], fields["ended"]) = (.number("\(length.bytes)"), .bool(isEnded))
+        case .bytes(let length): fields["length"] = .number("\(length.bytes)")
+        }
+        if let path = data.path { fields["steps"] = .array(path.words.map { .text($0) }) }
+        if let bytes = values[at] {
+            // Of a text all bytes of the row too: what is no sign in it would be lost as text.
+            let text = data.kind.isNumber ? KeptValue.text(bytes, kind: data.kind, show: .usual, locale: KeptChoice.locale) : KeptValue.row(bytes)
+            if let text { fields["value"] = .text(text) }
         }
         return fields
     }
@@ -237,29 +253,60 @@ public struct KeptFile: Equatable, Sendable {
         guard let type = try Self.text(&fields, .type) else { throw Stop(.missing(.type)) }
         var row = KeptContent(name: name, data: nil)
         if type == "group" {
-            for part in [KeptFileFault.Part.place, .show, .choices, .value] where fields[part.rawValue] != nil {
+            for part in [KeptFileFault.Part.place, .show, .choices, .value, .length, .ended, .steps] where fields[part.rawValue] != nil {
                 throw Stop(.wrong(part))
             }
         } else {
-            guard let kind = ValueType(rawValue: type) else { throw Stop(.wrong(.type)) }
+            let kind = try Self.kind(type, &fields)
             guard let place = try Self.text(&fields, .place) else { throw Stop(.missing(.place)) }
             var data: KeptData
             do throws(KeptText.Stop) { data = KeptData(place: try KeptText.place(place), kind: kind) } catch {
                 guard case .address(let reason) = error.reason else { throw Stop(.wrong(.place)) }
                 throw Stop(.address(reason))
             }
-            data.show = try Self.word(&fields, .show) ?? .usual
+            if let show: KeptShow = try Self.word(&fields, .show) {
+                // A number may say here what it cannot show: older lists did.
+                guard kind.isNumber || show.fits(kind) else { throw Stop(.wrong(.show)) }
+                data.show = show
+            }
+            data.path = try Self.path(&fields)
             data.choices = try Self.choices(&fields)
             if let value = try Self.text(&fields, .value) {
-                do throws(KeptMiss) {
-                    values[lines.count] = try KeptValue.bytes(value, kind: kind, show: .usual, locale: KeptChoice.locale)
-                } catch { throw Stop(.wrong(.value)) }
+                // Of a text and a row of bytes all its bytes.
+                let all = kind.isNumber ? kind : KeptLength(kind.size).map { .bytes($0) } ?? kind
+                let bytes = try? KeptValue.bytes(value, kind: all, show: .usual, locale: KeptChoice.locale)
+                guard let bytes, bytes.count == kind.size else { throw Stop(.wrong(.value)) }
+                values[lines.count] = bytes
             }
             row.data = data
         }
         row.color = try Self.word(&fields, .color)
         row.extra = KeptExtra(fields)
         lines.append(KeptLine(depth: depth, content: row))
+    }
+
+    private static func kind(_ type: String, _ fields: inout [String: KeptJSON]) throws(Stop) -> KeptKind {
+        let number = ValueType(rawValue: type), form = TextForm(rawValue: type)
+        guard number != nil || form != nil || type == KeptKind.bytesWord else { throw Stop(.wrong(.type)) }
+        if form == nil, fields["ended"] != nil { throw Stop(.wrong(.ended)) }
+        if let number {
+            guard fields["length"] == nil else { throw Stop(.wrong(.length)) }
+            return .number(number)
+        }
+        guard let count = fields.removeValue(forKey: "length") else { throw Stop(.missing(.length)) }
+        guard case .number(let digits) = count, let length = Int(digits).flatMap(KeptLength.init) else { throw Stop(.wrong(.length)) }
+        guard let form else { return .bytes(length) }
+        guard let ended = fields.removeValue(forKey: "ended") else { throw Stop(.missing(.ended)) }
+        guard case .bool(let isEnded) = ended else { throw Stop(.wrong(.ended)) }
+        return .text(form, length, isEnded: isEnded)
+    }
+
+    private static func path(_ fields: inout [String: KeptJSON]) throws(Stop) -> KeptPath? {
+        guard let value = fields.removeValue(forKey: "steps") else { return nil }
+        guard case .array(let items) = value else { throw Stop(.wrong(.steps)) }
+        let words = items.compactMap { if case .text(let word) = $0 { word } else { nil } }
+        guard words.count == items.count, let path = KeptPath(words: words) else { throw Stop(.wrong(.steps)) }
+        return path
     }
 
     /// Nil when it is not there.
@@ -351,6 +398,9 @@ public extension KeptWords {
         case .notes: "The text of the notes"
         case .program: "The name of the program"
         case .bundle: "The bundle identifier of the program"
+        case .length: "The length"
+        case .ended: "The word about the zero at the end"
+        case .steps: "The list of pointer steps"
         }
     }
 }

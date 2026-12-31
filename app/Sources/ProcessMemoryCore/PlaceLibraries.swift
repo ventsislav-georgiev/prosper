@@ -38,6 +38,13 @@ public enum PlaceFault: Error, Equatable, CaseIterable, Sendable {
     case noParentAddress
     /// Before the first or after the last address, the whole value counted.
     case pastEnd
+    /// A pointer row, or one that counts from it, before the pointers were followed.
+    case notFollowed
+    /// The pointer of this step could not be read, or it leads nowhere. 1 for the first.
+    case step(Int)
+
+    /// One of each.
+    public static let allCases: [PlaceFault] = [.notLoaded, .severalLibraries, .noParentAddress, .pastEnd, .notFollowed, .step(1)]
 }
 
 /// What a place was last worked out to.

@@ -93,6 +93,23 @@ final class PointerMapPassingFile {
         }.get()
     }
 
+    /// Gives the new file what a person gave the one it replaces: its tags and its other marks, and who may read and write it.
+    /// Where the disk or the system refuses, the new one stays for this person only: less is lost than with no file at all.
+    func takeOver(from old: URL) {
+        let from = open(old.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard from >= 0 else { return }
+        defer { close(from) }
+        var info = stat(), own = stat()
+        guard fstat(from, &info) == 0, info.st_mode & S_IFMT == S_IFREG, fstat(descriptor, &own) == 0 else { return }
+        _ = fcopyfile(from, descriptor, nil, copyfile_flags_t(COPYFILE_XATTR))
+        // Without its list of who may not, the rights alone would open it to more people.
+        guard fcopyfile(from, descriptor, nil, copyfile_flags_t(COPYFILE_ACL)) == 0 else { return }
+        var rights = info.st_mode & 0o777
+        // The rights of a group are not for another group.
+        if own.st_gid != info.st_gid, fchown(descriptor, uid_t.max, info.st_gid) != 0 { rights &= ~0o070 }
+        _ = fchmod(descriptor, rights)
+    }
+
     func sync() throws(PointerMapFault) {
         errno = 0
         guard calls.sync(descriptor) || isPersons && [ENOTSUP, EINVAL].contains(errno) else {

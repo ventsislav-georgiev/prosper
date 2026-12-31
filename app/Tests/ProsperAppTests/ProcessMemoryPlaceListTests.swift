@@ -165,7 +165,7 @@ final class ProcessMemoryPlaceListTests: XCTestCase {
         away.finish(try away.plan("8", for: [field], locale: english), [field: .done(old: bytes(7))])
         away.setLibraries(loaded(0x7000, foo: nil, 2))
         away.setLibraries(loaded(0x1000, foo: nil, 3))
-        XCTAssertEqual(plan(away.undo())?.writes, [KeptWrite(row: field, address: 0x1014, kind: .int32, bytes: bytes(7),
+        XCTAssertEqual(plan(away.undo())?.writes, [KeptWrite(row: field, address: 0x1014, kind: .number(.int32), bytes: bytes(7),
                                                              seen: bytes(8))], "it stands there again")
         // Written while the row was already deleted: its step lies above the delete.
         for (isReloaded, writes) in [(false, 1), (true, 0)] {

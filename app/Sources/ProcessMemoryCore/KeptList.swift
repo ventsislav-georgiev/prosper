@@ -30,7 +30,7 @@ public struct KeptReads: Equatable, Sendable {
     struct Row: Equatable, Sendable {
         let id: KeptID
         let address: UInt64
-        let kind: ValueType
+        let kind: KeptKind
         let piece: Int
     }
 
@@ -45,10 +45,11 @@ public struct KeptReads: Equatable, Sendable {
 public struct KeptWrite: Equatable, Sendable {
     public let row: KeptID
     public let address: UInt64
-    public let kind: ValueType
-    /// Exactly as many as the kind has.
+    public let kind: KeptKind
+    /// All that is written, from `address` on, and never more than the kind has. As many as a number has; of a text or a row of
+    /// bytes only what was typed, a text with its zero where there is room. What stands behind them in the row is not touched.
     public let bytes: [UInt8]
-    /// What the value was when it was last seen: to be written only when this still lies there. Nil: never read.
+    /// What these bytes were when they were last seen, as many: to be written only when this still lies there. Nil: never read.
     public let seen: [UInt8]?
 }
 
@@ -120,7 +121,7 @@ public struct KeptList: Sendable {
     private struct ValueChange: Equatable, Sendable {
         let row: KeptID
         let address: UInt64
-        let kind: ValueType
+        let kind: KeptKind
         let old: [UInt8]
         let new: [UInt8]
         let libraries: UInt64?
@@ -154,6 +155,8 @@ public struct KeptList: Sendable {
     private var states: [KeptID: KeptState] = [:]
     /// What each row with a value was last worked out to.
     private var placed: [KeptID: PlaceState] = [:]
+    /// Where the pointer rows led when they were last followed.
+    private var found: [KeptID: KeptFound] = [:]
     /// Nil until the caller has handed one in for this program.
     public private(set) var libraries: PlaceLibraries?
     private var notes: [KeptID: KeptNote] = [:]
@@ -384,14 +387,17 @@ public struct KeptList: Sendable {
     }
 
     /// Groups among the chosen rows stay as they are. The value is forgotten until it is read as the new kind.
-    public mutating func setKind(_ ids: Set<KeptID>, _ kind: ValueType) throws(KeptRefusal) {
+    public mutating func setKind(_ ids: Set<KeptID>, _ kind: KeptKind) throws(KeptRefusal) {
         try change(ids, .kind, valuesOnly: true) { $0.data?.kind = kind }
     }
+
+    public mutating func setKind(_ ids: Set<KeptID>, _ kind: ValueType) throws(KeptRefusal) { try setKind(ids, .number(kind)) }
 
     public mutating func setHex(_ ids: Set<KeptID>, _ isHex: Bool) throws(KeptRefusal) {
         try change(ids, .hex, valuesOnly: true) { $0.data?.isHex = isHex }
     }
 
+    /// Rows whose kind does not have this look show their value as usual.
     public mutating func setShow(_ ids: Set<KeptID>, _ show: KeptShow) throws(KeptRefusal) {
         try change(ids, .show, valuesOnly: true) { $0.data?.show = show }
     }
@@ -423,8 +429,61 @@ public struct KeptList: Sendable {
     }
 
     /// Groups among the chosen rows stay as they are. A row that still stands at the same address keeps its value.
+    /// A pointer row keeps its steps.
     public mutating func setPlace(_ ids: Set<KeptID>, _ place: KeptPlace) throws(KeptRefusal) {
         try change(ids, .place, valuesOnly: true, onlyGroups: .groupsHaveNoAddress) { $0.data?.place = place }
+    }
+
+    /// The same with the steps. Nil makes a plain row of a pointer row.
+    public mutating func setPlace(_ ids: Set<KeptID>, _ place: KeptPlace, path: KeptPath?) throws(KeptRefusal) {
+        try change(ids, .place, valuesOnly: true, onlyGroups: .groupsHaveNoAddress) {
+            $0.data?.place = place
+            $0.data?.path = path
+        }
+    }
+
+    // MARK: Pointers
+
+    /// What to follow so that these rows have an address: the pointer rows among them and those that they count from. One that
+    /// counts from another pointer row comes only when that one has an address, so follow and ask again.
+    public func paths(for ids: [KeptID]) -> KeptPaths {
+        var paths = KeptPaths(run: run), known: Set<KeptID> = []
+        for id in ids {
+            var way: [KeptPaths.Item] = [], next: KeptID? = id
+            while let row = next, let data = self[row]?.data, known.insert(row).inserted {
+                if let path = data.path, let base = base(of: row) { way.append(.init(row: row, base: base, path: path)) }
+                next = data.place.base == .parent ? parent(of: row) : nil
+            }
+            paths.items += way.reversed()
+        }
+        return paths
+    }
+
+    /// Takes in one answer per item; no act. A row that is at another address than before has forgotten its value. Rows with
+    /// another place or other steps by now stay as they are, and so does everything when the program has ended since.
+    public mutating func take(_ answers: [KeptFollowed], for paths: KeptPaths) {
+        guard paths.run == run, answers.count == paths.items.count else { return }
+        var isNew = false
+        for (item, answer) in zip(paths.items, answers) {
+            guard self[item.row]?.data?.path == item.path, base(of: item.row) == item.base else { continue }
+            let state: PlaceState
+            switch answer {
+            case .at(let address): state = .at(address)
+            case .failed(let step):
+                guard (1...item.path.steps.count).contains(step) else { continue }
+                state = .nowhere(.step(step))
+            }
+            let new = KeptFound(base: item.base, path: item.path, state: state)
+            if found.updateValue(new, forKey: item.row) != new { isNew = true }
+        }
+        if isNew { workOut() }
+    }
+
+    /// Where the place of this row is, before any step. Nil when it is nowhere.
+    func base(of id: KeptID) -> UInt64? {
+        guard let data = self[id]?.data,
+              case .at(let base) = data.place.workedOut(in: libraries, parent: parent(of: id).flatMap { placed[$0] }) else { return nil }
+        return base
     }
 
     /// One act out of a preview, for the rows of it that can move. Refused when the preview would be another one by now.
@@ -448,13 +507,11 @@ public struct KeptList: Sendable {
         let chosen = tree.chosen(ids)
         guard !chosen.isEmpty else { throw .nothingChosen }
         var writes: [KeptWrite] = [], missed: [KeptMissed] = []
-        var taken: Set<UInt64> = []
+        var taken = KeptTaken()
         for id in chosen {
             do throws(KeptMiss) {
                 let write = try self.write(text, id, locale)
-                let covered = (0..<UInt64(write.bytes.count)).map { write.address &+ $0 }
-                guard taken.isDisjoint(with: covered) else { throw .sameBytes }
-                taken.formUnion(covered)
+                guard taken.insert(write.address, count: write.bytes.count) else { throw .sameBytes }
                 writes.append(write)
             } catch {
                 missed.append(KeptMissed(row: id, reason: error))
@@ -477,7 +534,7 @@ public struct KeptList: Sendable {
                 changed += 1
                 if placed[write.row] == .at(write.address) {
                     notes[write.row] = nil
-                    if self[write.row]?.data?.kind == write.kind { states[write.row] = .bytes(write.bytes) }
+                    if self[write.row]?.data?.kind == write.kind, let now = whole(write) { states[write.row] = .bytes(now) }
                 }
                 let before = plan.way == .undo ? write.bytes : old
                 let after = plan.way == .undo ? write.seen ?? old : write.bytes
@@ -550,7 +607,7 @@ public struct KeptList: Sendable {
     /// Rows and the other steps stay. Hand in the libraries of the next program after this.
     public mutating func programEnded() {
         run += 1
-        (states, notes, unanswered, goingBack) = ([:], [:], [], nil)
+        (states, notes, found, unanswered, goingBack) = ([:], [:], [:], [], nil)
         undoSteps.removeAll(where: \.isValue)
         redoSteps.removeAll(where: \.isValue)
         libraries = nil
@@ -657,6 +714,7 @@ public struct KeptList: Sendable {
     /// Of rows that went, came, or have another kind. `workOut` sees to those with another address.
     private mutating func forgetValues(_ changes: KeptTree.Changes) {
         for change in changes.items {
+            if self[change.id] == nil { found[change.id] = nil }
             if let a = change.before?.content.data, let b = change.after?.content.data, a.kind == b.kind { continue }
             states[change.id] = nil
             notes[change.id] = nil
@@ -673,7 +731,7 @@ public struct KeptList: Sendable {
             guard let item = tree.items[id] else { continue }
             open.append(contentsOf: item.children.reversed())
             guard let data = item.content.data else { continue }
-            now[id] = workedOut(data, parent: item.parent.flatMap { now[$0] })
+            now[id] = workedOut(data, parent: item.parent.flatMap { now[$0] }, found: found[id])
         }
         for (id, state) in placed where now[id] != state {
             states[id] = nil
@@ -682,11 +740,21 @@ public struct KeptList: Sendable {
         placed = now
     }
 
-    /// `parent`: what the row above was worked out to.
-    func workedOut(_ data: KeptData, parent: PlaceState?) -> PlaceState {
-        let state = data.place.workedOut(in: libraries, parent: parent)
+    /// `parent`: what the row above was worked out to. `found`: where the row led, when it is a pointer row.
+    func workedOut(_ data: KeptData, parent: PlaceState?, found: KeptFound? = nil) -> PlaceState {
+        var state = data.place.workedOut(in: libraries, parent: parent)
+        if let path = data.path, case .at(let base) = state {
+            state = found.flatMap { $0.base == base && $0.path == path ? $0.state : nil } ?? .nowhere(.notFollowed)
+        }
         if case .at(let address) = state, address > UInt64.max - UInt64(data.kind.size - 1) { return .nowhere(.pastEnd) }
         return state
+    }
+
+    /// The value after this write; nil when what stands behind the written bytes is not known.
+    private func whole(_ write: KeptWrite) -> [UInt8]? {
+        if write.bytes.count == write.kind.size { return write.bytes }
+        guard case .bytes(let old)? = states[write.row], old.count == write.kind.size else { return nil }
+        return write.bytes + old.dropFirst(write.bytes.count)
     }
 
     private mutating func note(_ id: KeptID, _ reason: KeptMiss, _ way: KeptPlan.Way) {
@@ -741,7 +809,7 @@ public struct KeptList: Sendable {
         case .bytes(let bytes): seen = bytes
         }
         let bytes = try KeptValue.change(text, own: seen, kind: data.kind, show: data.show, locale: locale)
-        return KeptWrite(row: id, address: address, kind: data.kind, bytes: bytes, seen: seen)
+        return KeptWrite(row: id, address: address, kind: data.kind, bytes: bytes, seen: seen.map { Array($0.prefix(bytes.count)) })
     }
 
     private mutating func showAgain() {
@@ -760,6 +828,16 @@ public struct KeptList: Sendable {
         case text(String)
         case whole(Int128)
         case decimal(Double)
+        case bytes([UInt8])
+
+        /// One column can hold numbers, texts and rows of bytes: they stand in this order.
+        private var rank: Int {
+            switch self {
+            case .whole, .decimal: 0
+            case .text: 1
+            case .bytes: 2
+            }
+        }
 
         func compare(_ other: Key, _ locale: Locale) -> ComparisonResult {
             switch (self, other) {
@@ -773,8 +851,8 @@ public struct KeptList: Sendable {
                 case .orderedDescending: .orderedAscending
                 case .orderedSame: .orderedSame
                 }
-            // One column gives texts or numbers, never both.
-            case (.text, _), (_, .text): .orderedSame
+            case (.bytes(let a), .bytes(let b)): a.lexicographicallyPrecedes(b) ? .orderedAscending : a == b ? .orderedSame : .orderedDescending
+            case (.text, _), (.bytes, _), (_, .text), (_, .bytes): Self.compare(rank, other.rank)
             }
         }
 
@@ -792,6 +870,17 @@ public struct KeptList: Sendable {
         }
     }
 
+    /// Numbers in their own order, then texts and rows of bytes, each by its length.
+    private static func rank(_ kind: KeptKind) -> Int128 {
+        let first = switch kind {
+        case .number(let type): ValueType.allCases.firstIndex(of: type) ?? 0
+        case .text(.utf8, _, _): 100
+        case .text(.utf16, _, _): 101
+        case .bytes: 102
+        }
+        return Int128(first) << 32 + Int128(kind.size)
+    }
+
     /// Nil where the row has none: it goes last.
     private func key(_ id: KeptID, _ column: KeptColumn) -> Key? {
         guard let row = self[id] else { return nil }
@@ -800,10 +889,14 @@ public struct KeptList: Sendable {
         case .address:
             guard case .at(let address)? = placed[id] else { return nil }
             return .whole(Int128(address))
-        case .kind: return row.data.flatMap { ValueType.allCases.firstIndex(of: $0.kind) }.map { .whole(Int128($0)) }
+        case .kind: return row.data.map { .whole(Self.rank($0.kind)) }
         case .value:
             guard let data = row.data, case .bytes(let bytes)? = states[id] else { return nil }
-            switch KeptValue.number(bytes, data.show.kind(for: data.kind)) {
+            guard case .number(let type) = data.kind else {
+                if case .bytes = data.kind { return .bytes(bytes) }
+                return KeptValue.text(bytes, kind: data.kind, show: data.show, locale: KeptChoice.locale).map { .text($0) }
+            }
+            switch KeptValue.number(bytes, data.show.kind(for: type)) {
             case .whole(let value)?: return .whole(value)
             case .decimal(let value)? where !value.isNaN: return .decimal(value)
             default: return nil

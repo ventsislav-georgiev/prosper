@@ -37,7 +37,8 @@ public enum SavedListFile {
         do { return try KeptFile(reading: bytes, limits: limits) } catch { throw .content(error) }
     }
 
-    /// The old file, if there is one, stays whole until the new one is on the disk. For this person only.
+    /// The old file, if there is one, stays whole until the new one is on the disk. The new one takes over its tags and
+    /// its rights; without an old one it is for this person only.
     public static func write(_ list: KeptFile, to url: URL, limits: KeptFileLimits = KeptFileLimits()) throws(SavedListFault) {
         try write(list, to: url, limits: limits, calls: PointerMapCalls())
     }
@@ -54,6 +55,7 @@ public enum SavedListFile {
         do throws(PointerMapFault) {
             let new = try PointerMapPassingFile(beside: url, calls: calls, isPersons: true)
             try new.write(bytes, at: 0)
+            new.takeOver(from: url)
             try new.sync()
             try new.name(url)
         } catch {

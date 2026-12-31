@@ -73,6 +73,9 @@ public enum ForeignPlace: Equatable, Sendable {
 
 /// Why a row comes without a value of its own.
 public enum ForeignMark: String, CaseIterable, Sendable {
+    /// Of a row in our own file.
+    static let field = "marks"
+
     case holdsScript, noAddress, pointer
     case text, bytes, bits, address, custom, every, grouped, script, unknown
 
@@ -96,12 +99,12 @@ public struct ForeignRow: Equatable, Sendable {
         case .none, .at: nil
         case .missing: .noAddress
         case .holdsScript: .holdsScript
-        case .pointer: .pointer
+        case .pointer(_, let steps): KeptPath(steps) == nil ? .pointer : nil
         }
         let kind: ForeignMark? = switch self.kind {
         case .group, .number: nil
-        case .text: .text
-        case .bytes: .bytes
+        case .text: ownKind == nil ? .text : nil
+        case .bytes: ownKind == nil ? .bytes : nil
         case .bits: .bits
         case .address: .address
         case .custom: .custom
@@ -113,14 +116,36 @@ public struct ForeignRow: Equatable, Sendable {
         return [place, kind].compactMap(\.self)
     }
 
+    /// Nil for what our list cannot hold: also a text in signs of one country, or without a length.
+    private var ownKind: KeptKind? {
+        switch kind {
+        case .number(let type): return .number(type)
+        case .text(let length?, let isWide, let isEnded, hasCodePage: false):
+            // Their length counts signs, of two bytes each in a wide text. NOT PROVEN with a file of that program.
+            let (bytes, isOver) = length.multipliedReportingOverflow(by: isWide ? 2 : 1)
+            guard !isOver else { return nil }
+            return KeptLength(bytes).map { .text(isWide ? .utf16 : .utf8, $0, isEnded: isEnded) }
+        case .bytes(let length?): return KeptLength(length).map { .bytes($0) }
+        default: return nil
+        }
+    }
+
+    private var ownPlace: (KeptPlace, KeptPath?)? {
+        switch place {
+        case .at(let place): (place, nil)
+        case .pointer(let base, let steps): KeptPath(steps).map { (base, $0) }
+        case .none, .missing, .holdsScript: nil
+        }
+    }
+
     /// The row for our own list. One that our list cannot hold comes with its name and colour only, and its marks as a field
     /// that also goes into our own file.
     var content: KeptContent {
         var row = KeptContent(name: name, data: nil, color: rgb.flatMap(ForeignColor.nearest))
-        if case .number(let kind) = kind, case .at(let place) = place {
-            row.data = KeptData(place: place, kind: kind, show: show, choices: choices)
+        if let kind = ownKind, let (place, path) = ownPlace {
+            row.data = KeptData(place: place, kind: kind, show: show, choices: choices, path: path)
         }
-        if !marks.isEmpty { row.extra.fields["marks"] = .array(marks.map { .text($0.rawValue) }) }
+        if !marks.isEmpty { row.extra.fields[ForeignMark.field] = .array(marks.map { .text($0.rawValue) }) }
         return row
     }
 }

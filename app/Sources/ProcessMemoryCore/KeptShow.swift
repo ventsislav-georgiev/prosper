@@ -56,7 +56,14 @@ public extension KeptData {
         try? KeptValue.bytes(choice.value, kind: kind, show: show, locale: KeptChoice.locale)
     }
 
-    func choice(for bytes: [UInt8]) -> KeptChoice? { choices.first { self.bytes(of: $0) == bytes } }
+    /// Of a text that a zero ends only that text counts, not what stands behind it.
+    func choice(for bytes: [UInt8]) -> KeptChoice? {
+        choices.first { choice in
+            guard let own = self.bytes(of: choice) else { return false }
+            if case .text(_, _, true) = kind { return bytes.starts(with: own) }
+            return bytes == own
+        }
+    }
 
     /// Reads one "value = name" a line, all or nothing. Lines without any text are passed over; of several equal signs the
     /// first one counts.

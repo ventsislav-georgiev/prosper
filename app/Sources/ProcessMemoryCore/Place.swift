@@ -19,7 +19,7 @@ public struct PlaceDistance: Hashable, Sendable {
 }
 
 /// Where a row's value lies: a base, an offset, and one more distance that the text keeps apart ("game+1A20+8").
-/// A pointer path becomes one more base.
+/// The steps of a pointer row stand beside it, in `KeptData`.
 public struct KeptPlace: Hashable, Sendable {
     public enum Base: Hashable, Sendable {
         case number(UInt64)
@@ -61,6 +61,7 @@ public struct KeptPlace: Hashable, Sendable {
             guard let libraries else { return .nowhere(.notLoaded) }
             do { return workedOut(from: try libraries.start(of: library)) } catch { return .nowhere(error) }
         case .parent:
+            if parent == .nowhere(.notFollowed) { return .nowhere(.notFollowed) }
             guard case .at(let address)? = parent else { return .nowhere(.noParentAddress) }
             return workedOut(from: address)
         }

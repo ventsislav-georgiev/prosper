@@ -3,8 +3,8 @@ import Foundation
 /// #3393: what taking a file into the open list will do, for a question to the person. Made by `KeptList.merged`.
 ///
 /// Rows are the same when they lie at the same place, wherever in the tree; one that counts from the row above, and a group (by
-/// its name), only below the same row. Several rows can lie at one place: first those that are equal find each other, then those
-/// of the same type, then the others.
+/// its name and what its file says it has lost), only below the same row. Pointer rows also need the same steps. Several rows can
+/// lie at one place: first those that are equal find each other, then those of the same type, then the others.
 public struct KeptMerge: Equatable, Sendable {
     /// For the rows that are at the same place and not equal.
     public enum Choice: CaseIterable, Sendable { case mine, theirs }
@@ -114,22 +114,23 @@ private struct KeptMatch {
     }
 
     enum Key: Hashable {
-        case place(KeptPlace)
-        case below(Target, KeptPlace)
-        case group(Target, String)
+        case place(KeptPlace, KeptPath?)
+        case below(Target, KeptPlace, KeptPath?)
+        /// The last one: why a row of another list came without a value. Two that lost different things are two rows.
+        case group(Target, String, KeptJSON?)
 
         init(_ row: KeptContent, _ parent: Target) {
-            guard let place = row.data?.place else {
-                self = .group(parent, row.name)
+            guard let data = row.data else {
+                self = .group(parent, row.name, row.extra.fields[ForeignMark.field])
                 return
             }
-            self = place.base == .parent ? .below(parent, place) : .place(place.withoutHome)
+            self = data.place.base == .parent ? .below(parent, data.place, data.path) : .place(data.place.withoutHome, data.path)
         }
     }
 
     struct Typed: Hashable {
         let key: Key
-        let kind: ValueType?
+        let kind: KeptKind?
     }
 
     struct Whole: Hashable {

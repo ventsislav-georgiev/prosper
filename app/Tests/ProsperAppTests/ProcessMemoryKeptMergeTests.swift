@@ -123,7 +123,7 @@ final class ProcessMemoryKeptMergeTests: XCTestCase {
             try list.open(mine)
             try list.merge(try list.merged(with: theirs), choice)
             let row = try XCTUnwrap(KeptFile(list).lines.first?.content), who = choice == .mine ? "mine" : "theirs"
-            XCTAssertEqual(row.data?.kind, choice == .mine ? .int32 : .float)
+            XCTAssertEqual(row.data?.kind, choice == .mine ? .number(.int32) : .number(.float))
             XCTAssertEqual(row.color, choice == .mine ? nil : .red)
             XCTAssertEqual(row.extra, extra(["x": who, "m": "1", "t": "1"]), "none is lost")
             XCTAssertEqual(list.frame.extra, extra(["x": who, "t": "1"]))

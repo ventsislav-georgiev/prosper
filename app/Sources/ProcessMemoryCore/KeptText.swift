@@ -14,6 +14,9 @@ public struct KeptTextFault: Error, Equatable, Sendable {
         case indent, name, quote, missing
         case address(PlaceRefusal.Reason)
         case kind, word, twice, choice
+        /// Of a text or a row of bytes.
+        case length
+        case steps
     }
 
     /// 1 for the first line of the text; nil when it is about all of it.
@@ -27,12 +30,32 @@ public struct KeptTextFault: Error, Equatable, Sendable {
 ///     "Player"; group; red
 ///       "Health"; program+1A20; int32; hex; blue; "0" = "Dead", "100" = "Full"
 ///
-/// Two blanks to the right for each row above. In quotes, `\"`, `\\` and `\u{...}` stand for signs that would not be seen or
+/// A text is "utf8 32" or "utf16 64 ended", a row of bytes "bytes 16", each with its length in bytes; a pointer row has its steps
+/// behind the type: "pointer +F0 -8". Two blanks to the right for each row above. In quotes, `\"`, `\\` and `\u{...}` stand for signs that would not be seen or
 /// would end the text. No value is in it: only the name, the address, the type and how the row looks.
 public enum KeptText {
     public static let title = "Process Lab rows, version "
     static let version = "1"
     static let lengthLimit = 8_000_000
+    private static let pointer = "pointer", ended = "ended"
+
+    private static func words(_ kind: KeptKind) -> String {
+        switch kind {
+        case .number: kind.word
+        case .text(_, let length, let isEnded): "\(kind.word) \(length.bytes)" + (isEnded ? " \(ended)" : "")
+        case .bytes(let length): "\(kind.word) \(length.bytes)"
+        }
+    }
+
+    private static func kind(_ text: String) throws(Stop) -> KeptKind {
+        if let type = ValueType(rawValue: text) { return .number(type) }
+        let words = text.split(whereSeparator: \.isWhitespace).map(String.init), form = words.first.flatMap(TextForm.init)
+        guard let first = words.first, form != nil || first == KeptKind.bytesWord else { throw Stop(.kind) }
+        guard words.count > 1, let length = Int(words[1]).flatMap(KeptLength.init) else { throw Stop(.length) }
+        let isEnded = form != nil && words.last == ended
+        guard words.count == (isEnded ? 3 : 2) else { throw Stop(.kind) }
+        return form.map { .text($0, length, isEnded: isEnded) } ?? .bytes(length)
+    }
 
     public static func write(_ lines: [KeptLine]) -> String {
         ([title + version] + lines.map { line in
@@ -41,7 +64,8 @@ public enum KeptText {
             if let data = row.data {
                 let place = PlaceText.whole(data.place)
                 let isPlain = place != "group" && !place.unicodeScalars.contains { "\";\\".unicodeScalars.contains($0) || isHidden($0) }
-                parts += [isPlain ? place : quoted(place), data.kind.rawValue]
+                parts += [isPlain ? place : quoted(place), words(data.kind)]
+                if let path = data.path { parts.append(([pointer] + path.words).joined(separator: " ")) }
                 if data.show != .usual { parts.append(data.show.rawValue) }
             } else {
                 parts.append("group")
@@ -145,8 +169,12 @@ public enum KeptText {
                     row.data?.choices = try choices()
                     continue
                 }
-                let word = bare()
-                if let color = KeptColor(rawValue: word) {
+                let word = bare(), words = word.split(whereSeparator: \.isWhitespace).map(String.init)
+                if words.first == KeptText.pointer, row.data != nil {
+                    guard row.data?.path == nil else { throw Stop(.twice) }
+                    guard let path = KeptPath(words: Array(words.dropFirst())) else { throw Stop(.steps) }
+                    row.data?.path = path
+                } else if let color = KeptColor(rawValue: word) {
                     guard row.color == nil else { throw Stop(.twice) }
                     row.color = color
                 } else if let show = KeptShow(rawValue: word), let kind = row.data?.kind, show.fits(kind) {
@@ -162,8 +190,7 @@ public enum KeptText {
         private mutating func data(place text: String) throws(Stop) -> KeptData {
             let place = try KeptText.place(text)
             guard take(";") else { throw Stop(.missing) }
-            guard let kind = ValueType(rawValue: bare()) else { throw Stop(.kind) }
-            return KeptData(place: place, kind: kind)
+            return KeptData(place: place, kind: try KeptText.kind(bare()))
         }
 
         private mutating func choices() throws(Stop) -> [KeptChoice] {
@@ -247,6 +274,8 @@ public extension KeptWords {
         case .missing: "The address or the type is missing."
         case .address(let reason): PlaceWords.refusal(reason, locale: locale)
         case .kind: "There is no type with this name."
+        case .length: "The length of a text or a row of bytes goes from 1 to \(KeptLength.limit.formatted(.number.locale(locale))) bytes."
+        case .steps: "A pointer has 1 to \(KeptPath.limit) steps, as in pointer +F0 -8."
         case .word: "There is a word here that means nothing."
         case .twice: "The same thing is said twice."
         case .choice: "The names for values are not written as \"1\" = \"On\"."

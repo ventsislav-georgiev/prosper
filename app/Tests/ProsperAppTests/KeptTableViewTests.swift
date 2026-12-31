@@ -182,7 +182,7 @@ final class KeptTableViewTests: XCTestCase {
         try (s.item("Color", "Yellow", in: menu) as? ProcessMenuItem)?.press()
         XCTAssertEqual(model.list[s.ids[1]]?.color, .yellow)
         try (s.item("Type", "Decimal, 4 bytes", in: menu) as? ProcessMenuItem)?.press()
-        XCTAssertEqual(model.list[s.ids[1]]?.data?.kind, .float)
+        XCTAssertEqual(model.list[s.ids[1]]?.data?.kind, .number(.float))
         let again = s.controller.menu(at: 1)
         XCTAssertFalse(try s.item("Show Value", "With Sign", in: again).isEnabled, "a decimal has its sign")
         XCTAssertEqual(try s.item("Color", "Yellow", in: again).state, .on)

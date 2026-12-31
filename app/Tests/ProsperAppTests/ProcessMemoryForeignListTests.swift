@@ -63,10 +63,15 @@ final class ProcessMemoryForeignListTests: XCTestCase {
             ("Byte", "<ShowAsSigned>1</ShowAsSigned>", .number(.int8), []), ("2 Bytes", "<ShowAsSigned>1</ShowAsSigned>", .number(.int16), []),
             ("8 Bytes", "<ShowAsSigned>1</ShowAsSigned>", .number(.int64), []),
             ("String", "<Length>12</Length><Unicode>1</Unicode><CodePage>0</CodePage><ZeroTerminate>1</ZeroTerminate>",
-             .text(length: 12, isWide: true, isEnded: true, hasCodePage: false), [.text]),
+             .text(length: 12, isWide: true, isEnded: true, hasCodePage: false), []),
+            ("String", "<Length>12</Length><CodePage>1</CodePage>", .text(length: 12, isWide: false, isEnded: false, hasCodePage: true), [.text]),
+            ("String", "<Length>0</Length>", .text(length: 0, isWide: false, isEnded: false, hasCodePage: false), [.text]),
+            ("Unicode String", "<Length>32769</Length>", .text(length: 32_769, isWide: true, isEnded: false, hasCodePage: false), [.text]),
+            ("Unicode String", "<Length>9223372036854775807</Length>", .text(length: .max, isWide: true, isEnded: false, hasCodePage: false), [.text]),
+            ("Array of byte", "<ByteLength>65537</ByteLength>", .bytes(length: 65_537), [.bytes]), ("Array of byte", "", .bytes(length: nil), [.bytes]),
             ("String", "<Length>-1</Length><CodePage>1</CodePage>", .text(length: nil, isWide: false, isEnded: false, hasCodePage: true), [.text]),
             ("Unicode String", "<Length>99999999999999999999</Length>", .text(length: nil, isWide: true, isEnded: false, hasCodePage: false), [.text]),
-            ("Array of byte", "<ByteLength>8</ByteLength>", .bytes(length: 8), [.bytes]),
+            ("Array of byte", "<ByteLength>8</ByteLength>", .bytes(length: 8), []),
             ("Binary", "<BitStart>3</BitStart><BitLength>2</BitLength><ShowAsBinary>1</ShowAsBinary>", .bits(start: 3, length: 2), [.bits]),
             ("Custom", "<CustomType>My own</CustomType>", .custom("My own"), [.custom]), ("Pointer", "", .address, [.address]),
             ("All", "", .every, [.every]), ("Grouped", "", .grouped, [.grouped]), ("Something", "", .unknown, [.unknown]),
@@ -136,8 +141,8 @@ final class ProcessMemoryForeignListTests: XCTestCase {
 
     /// Each could run or be looked up over there. Here the row comes with a mark, and the text of it nowhere.
     func testWhatIsNoAddressIsMarkedAndNotHandedOn() throws {
-        let texts = ["$secretCall()", "secretName", "secretName()+10", "[secret+10]+8", "secret-10", "1000+20", "10*2", "+8", "return secret+10",
-                     "secret+10+20", "secret:x+10", "$secret+10", "os.execute(\"secret\")", "11111111111111111", "-10", "secret/../a+10", "'secret'+1",
+        let texts = ["$secretCall()", "secretName", "secretName()+10", "[secret+10]+8", "secret-10", "1000+20", "10*2", "+8+8", "--8", "+secret", "return secret+10",
+                     "secret+10+20", "secret:x+10", "$secret+10", "os.execute(\"secret\")", "11111111111111111", "-11111111111111111", "secret/../a+10", "'secret'+1",
                      "secret+-1", "+", "\"\"+1", "...+1", "\"$secret\"+1", "secret\u{0}".replacingOccurrences(of: "\u{0}", with: "\u{202E}") + "+1"]
         for text in texts {
             let list = try list("<CheatEntries>\(entry("Row", address: text))</CheatEntries>")
@@ -163,9 +168,39 @@ final class ProcessMemoryForeignListTests: XCTestCase {
         XCTAssertEqual(try place(["8"], "secretBase"), .holdsScript)
         XCTAssertEqual(try place(["8"], ""), .missing)
         let row = try XCTUnwrap(try rows(entry("a", "<Offsets><Offset Interval=\"5\">8</Offset></Offsets>")).first)
-        XCTAssertEqual(row.marks, [.pointer])
+        XCTAssertEqual(row.marks, [])
+        XCTAssertEqual(row.content.data, KeptData(place: .address(0x1A20), kind: .uint32, show: .usual, path: KeptPath([distance(8)])))
         XCTAssertEqual(try list("<CheatEntries>\(entry("a", "<Offsets><Offset Interval=\"5\">8</Offset></Offsets>"))</CheatEntries>").summary.parts, [.option: 1])
-        XCTAssertTrue(row.content.data == nil)
+    }
+
+    /// Texts, rows of bytes, pointers and distances from the row above are rows like any other, and go through our file.
+    func testTextsBytesPointersAndDistancesAreOwnRows() throws {
+        let steps = "<Offsets><Offset>8</Offset><Offset>F0</Offset></Offsets>"
+        let foreign = try list("<CheatEntries>" + entry("Text", "<Length>16</Length><ZeroTerminate>1</ZeroTerminate><ShowAsHex>1</ShowAsHex>", type: "String")
+            + entry("Wide", "<Length>16</Length><Unicode>1</Unicode>" + steps, type: "String")
+            + "<CheatEntry><Description>Bytes</Description><VariableType>Array of byte</VariableType><ByteLength>4</ByteLength><Address>20</Address><CheatEntries>"
+            + entry("After", address: "+8") + entry("Before", steps, address: " -1C ") + "</CheatEntries></CheatEntry></CheatEntries>")
+        let path = KeptPath([distance(0xF0), distance(8)])
+        let wanted = [
+            KeptData(place: .address(0x1A20), kind: .text(.utf8, try XCTUnwrap(KeptLength(16)), isEnded: true)),
+            KeptData(place: .address(0x1A20), kind: .text(.utf16, try XCTUnwrap(KeptLength(32)), isEnded: false), path: path),
+            KeptData(place: .address(0x20), kind: .bytes(try XCTUnwrap(KeptLength(4)))),
+            KeptData(place: .afterParent(distance(8)), kind: .uint32),
+            KeptData(place: .afterParent(distance(-0x1C)), kind: .uint32, show: .usual, path: path),
+        ]
+        XCTAssertEqual(foreign.file().lines.map(\.content.data), wanted)
+        XCTAssertEqual(foreign.file().lines.map(\.content.extra), wanted.map { _ in KeptExtra() })
+        XCTAssertEqual([foreign.summary.whole, foreign.summary.marks.count], [5, 0])
+        XCTAssertEqual(try KeptFile(reading: foreign.file().written()), foreign.file())
+    }
+
+    func testMorePointersThanWeHoldKeepTheMark() throws {
+        var limits = ForeignListLimits()
+        limits.steps = 65
+        let steps = "<Offsets>" + String(repeating: "<Offset>8</Offset>", count: 65) + "</Offsets>"
+        let list = try ForeignList(reading: Array("<CheatTable><CheatEntries>\(entry("a", steps))</CheatEntries></CheatTable>".utf8), limits: limits)
+        XCTAssertEqual(list.rows.first?.marks, [.pointer])
+        XCTAssertTrue(list.rows.first?.content.data == nil)
     }
 
     // MARK: What could run something
@@ -220,15 +255,15 @@ final class ProcessMemoryForeignListTests: XCTestCase {
             <Strange><Inner/></Strange><Strange/><Structures><Odd/></Structures>
             """)
         let summary = list.summary
-        XCTAssertEqual([summary.rows, summary.groups, summary.whole, summary.pointers], [5, 1, 1, 1])
-        XCTAssertEqual(summary.marks, [.pointer: 1, .text: 1, .holdsScript: 1, .noAddress: 1])
+        XCTAssertEqual([summary.rows, summary.groups, summary.whole, summary.pointers], [5, 1, 1, 0])
+        XCTAssertEqual(summary.marks, [.text: 1, .holdsScript: 1, .noAddress: 1])
         XCTAssertEqual(summary.parts, [.file: 2, .form: 1, .code: 1, .ownName: 2, .structure: 1, .comment: 1, .signature: 1])
         XCTAssertEqual(summary.unknown, [.init(name: "Strange", count: 2), .init(name: "Odd", count: 1)])
         XCTAssertFalse("\(list)".contains("ecret"))
         let lines = ForeignListWords.lines(summary, locale: Locale(identifier: "en_US"))
         XCTAssertEqual(lines, [
             "Rows: 5", "Groups: 1", "Rows with address and type: 1", "1 × Holds script, was not run.", "1 × Has no address.",
-            "1 × Is reached through pointers, which the list cannot hold yet.", "1 × Is a text, which the list cannot hold yet.",
+            "1 × Is a text of a length or an encoding that the list cannot hold.",
             "Windows, not opened: 1", "Files inside, not unpacked: 2", "Signatures, not checked: 1", "Places in code, left out: 1",
             "Own names for addresses, left out: 2", "Structures, left out: 1", "Comments in code, left out: 1",
             "Unknown part \"Strange\": 2", "Unknown part \"Odd\": 1",

@@ -13,6 +13,16 @@ public enum KeptWords {
         return "Whole number, \(size)" + (kind.wholeLimits?.lowerBound == 0 ? ", never below zero" : "")
     }
 
+    public static func kind(_ kind: KeptKind, locale: Locale) -> String {
+        func bytes(_ length: KeptLength) -> String { length.bytes == 1 ? "1 byte" : "\(number(length.bytes, locale)) bytes" }
+        return switch kind {
+        case .number(let type): self.kind(type)
+        case .text(let form, let length, let isEnded):
+            "Text, \(form == .utf8 ? "UTF-8" : "UTF-16"), \(bytes(length))" + (isEnded ? ", ended by zero" : "")
+        case .bytes(let length): "Row of bytes, \(bytes(length))"
+        }
+    }
+
     /// Nil when there is a value to show.
     public static func state(_ state: KeptState) -> String? {
         switch state {
@@ -49,6 +59,10 @@ public enum KeptWords {
         case .nowhere(let fault): PlaceWords.fault(fault)
         case .moved: "The row is at another address now."
         case .sameBytes: "Another selected row already changes the same place in memory."
+        case .longerThanRow: "This is longer than the row."
+        case .brokenText: "The sign \u{FFFD} stands for bytes that are no text. To change them, show the row as bytes."
+        case .notHex: "Only hexadecimal digits belong here, two for each byte."
+        case .halfByte: "One digit is missing: each byte has two."
         case .refused: "The program did not take the value."
         case .otherValueThere: "The value has changed in the meantime, so it was left alone."
         case .noAnswer: "It is not known whether the value was written."
@@ -123,7 +137,7 @@ public enum KeptWords {
         }
         let read = list.text(of: id, locale: locale).map { text in list.choice(of: id).map { "\($0.name), \(text)" } ?? text }
         let value = read ?? Self.state(state).map { String($0.dropLast()) } ?? ""
-        let text = "\(name(row)), \(value), \(kind(data.kind))"
+        let text = "\(name(row)), \(value), \(kind(data.kind, locale: locale))"
         return list.note(of: id).map { text + ". " + note($0) } ?? text
     }
 

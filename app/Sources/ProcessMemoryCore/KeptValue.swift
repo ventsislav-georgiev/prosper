@@ -19,6 +19,13 @@ public enum KeptMiss: Error, Equatable, Sendable {
     case moved
     /// A chosen row above covers one of the same bytes: they are written once.
     case sameBytes
+    /// The typed text or bytes are more than the row has.
+    case longerThanRow
+    /// The typed text has U+FFFD, which stands for bytes that are no text.
+    case brokenText
+    /// The typed bytes are none: at this character, 1 for the first. The character itself is not said.
+    case notHex(at: Int)
+    case halfByte(at: Int)
     /// The caller's answers after a write.
     case refused
     case otherValueThere

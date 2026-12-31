@@ -354,13 +354,16 @@ final class ProcessMemoryKeptFileTests: XCTestCase {
         try SavedListFile.write(file, to: url)
         XCTAssertEqual(try SavedListFile.read(url), file)
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), sampleText)
-        // Over an old one that others could read.
+        var fresh = stat()
+        XCTAssertEqual(lstat(url.path, &fresh), 0)
+        XCTAssertEqual(fresh.st_mode & 0o777, 0o600)
+        // Over an old one that others can read: that stays so.
         XCTAssertEqual(chmod(url.path, 0o644), 0)
         try SavedListFile.write(KeptFile(KeptList()), to: url)
         XCTAssertEqual(try SavedListFile.read(url).lines, [])
         var info = stat()
         XCTAssertEqual(lstat(url.path, &info), 0)
-        XCTAssertEqual(info.st_mode & 0o777, 0o600)
+        XCTAssertEqual(info.st_mode & 0o777, 0o644)
         XCTAssertEqual(try url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, false, "a person's file belongs into backups")
         XCTAssertEqual(try names(folder), ["list.prosperlab"])
     }

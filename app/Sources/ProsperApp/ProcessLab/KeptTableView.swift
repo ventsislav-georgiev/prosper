@@ -464,7 +464,7 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         addMenu("Color", ids.isEmpty ? nil : colors)
         let kinds = Self.menu()
         for kind in ValueType.allCases {
-            add(KeptWords.kind(kind), to: kinds, isOn: data.allSatisfy { $0.kind == kind }) { $0.model.setKind(ids, kind) }
+            add(KeptWords.kind(kind), to: kinds, isOn: data.allSatisfy { $0.kind == .number(kind) }) { $0.model.setKind(ids, kind) }
         }
         addMenu("Type", data.isEmpty ? nil : kinds)
         let shows = Self.menu()

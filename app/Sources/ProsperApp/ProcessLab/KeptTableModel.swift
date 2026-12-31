@@ -232,7 +232,7 @@ final class KeptTableModel {
     /// In name, address and type; the values change too often to come and go by them.
     private func fits(_ id: KeptID, _ words: String) -> Bool {
         guard let row = list[id] else { return false }
-        let texts = [KeptWords.name(row)] + (row.data.map { [PlaceText.whole($0.place), KeptWords.kind($0.kind)] } ?? [])
+        let texts = [KeptWords.name(row)] + (row.data.map { [PlaceText.whole($0.place), KeptWords.kind($0.kind, locale: locale)] } ?? [])
         return texts.contains { $0.range(of: words, options: [.caseInsensitive, .diacriticInsensitive], locale: locale) != nil }
     }
 
@@ -415,7 +415,7 @@ extension KeptTableModel {
             }
             return KeptCellContent(text: clean(PlaceText.short(data.place)), hint: hint, isDim: isDim)
         case .kind:
-            let kind = KeptWords.kind(data.kind)
+            let kind = KeptWords.kind(data.kind, locale: locale)
             return KeptCellContent(text: kind, hint: kind, isDim: isDim)
         case .value:
             var content = value(id, isDim: isDim)
@@ -441,7 +441,7 @@ extension KeptTableModel {
         guard let row = list[id] else { return "" }
         var text: String
         if isGone, let data = row.data {
-            text = "\(KeptWords.name(row)), \(KeptWords.kind(data.kind)), the program has ended"
+            text = "\(KeptWords.name(row)), \(KeptWords.kind(data.kind, locale: locale)), the program has ended"
         } else {
             text = KeptWords.spoken(id, in: list, locale: locale)
         }

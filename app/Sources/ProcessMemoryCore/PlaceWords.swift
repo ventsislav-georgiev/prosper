@@ -39,6 +39,8 @@ public enum PlaceWords {
         case .severalLibraries: "Several loaded libraries have this name."
         case .noParentAddress: "The row above has no address to count from."
         case .pastEnd: "The address is outside of all possible addresses."
+        case .notFollowed: "The pointers have not been followed yet."
+        case .step(let step): "Step \(step) of the pointers leads nowhere."
         }
     }
 
