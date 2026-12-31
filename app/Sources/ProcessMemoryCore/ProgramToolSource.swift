@@ -6,7 +6,7 @@ import Foundation
 /// How it shares the tool with the hits on screen: the tool answers one question after the other, and here one is open at a
 /// time, of `mostBytes` at most. So a question for the values on screen waits behind one of these at most, however large the
 /// table is that is read, and LabWire.mostOpen has a place for it.
-package final class ProgramToolSource: ProgramModuleSource, ImageSource, SizesOnly, @unchecked Sendable {   // all under `state`
+package final class ProgramToolSource: ProgramModuleSource, ImageSource, @unchecked Sendable {   // all under `state`
     /// Bytes of one question.
     package static let mostBytes = 256 << 10
     /// A question is cut where the largest page of a Mac ends: a page that is not there costs only itself.
@@ -22,7 +22,6 @@ package final class ProgramToolSource: ProgramModuleSource, ImageSource, SizesOn
 
     package init(_ tool: any MemoryTool) { self.tool = tool }
 
-    package var sizes: String { state.withLock { tool == nil ? "over" : isAsking ? "asking" : "idle" } }
 
     /// The program is closed: whoever waits hears `.targetGone` at once, and so does everybody after. Any thread.
     package func end() {
@@ -130,4 +129,8 @@ package final class ProgramToolSource: ProgramModuleSource, ImageSource, SizesOn
             state.broadcast()
         }
     }
+}
+
+extension ProgramToolSource: SizesOnly {
+    package var sizes: String { state.withLock { tool == nil ? "over" : isAsking ? "asking" : "idle" } }
 }
