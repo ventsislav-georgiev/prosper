@@ -5,10 +5,12 @@ import XCTest
 /// #3402: made-up files, and which of them were read. While `held`, a read does not end.
 private final class FakeFiles: @unchecked Sendable {
     private let lock = NSLock()
-    private var _read: [String] = [], _held = false, _news = 0, _say: [String: LaunchSigner] = [:]
+    private var _read: [String] = [], _held = false, _done = 0, _news = 0, _say: [String: LaunchSigner] = [:]
     var read: [String] { lock.withLock { _read } }
     var held: Bool { get { lock.withLock { _held } } set { lock.withLock { _held = newValue } } }
     var news: Int { lock.withLock { _news } }
+    /// Files that were read to the end.
+    var done: Int { lock.withLock { _done } }
     var say: [String: LaunchSigner] { get { lock.withLock { _say } } set { lock.withLock { _say = newValue } } }
     func hear() { lock.withLock { _news += 1 } }
 
@@ -19,6 +21,7 @@ private final class FakeFiles: @unchecked Sendable {
             self.lock.withLock { self._read.append(path) }
             let end = Date().addingTimeInterval(60)
             while self.held, Date() < end { usleep(1_000) }
+            self.lock.withLock { self._done += 1 }
             return self.say[path] ?? .signed(.notSigned)
         }
     }
@@ -283,6 +286,7 @@ final class ProcessMakersTests: XCTestCase {
         await eventually("begun") { files.read.count == 1 }
         model.isCovered = true
         files.held = false
+        await eventually("the first one ends") { files.done == 1 }      // held again too early, it would not
         await next(feed)
         await next(feed)
         XCTAssertEqual(files.read.count, 1, "covered")

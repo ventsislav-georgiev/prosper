@@ -66,9 +66,11 @@ struct ProcessLabView: View {
         .padding(.horizontal, sz(10)).padding(.vertical, sz(6)).frame(minHeight: sz(44))
         .background(Neon.card)
         .contentShape(Rectangle())
-        .contextMenu {
-            if let look = ProcessLabChanging(session) { Button(look.title) { [weak session] in session?.pressChanging() }.disabled(!look.isOn) }
-            Button(Self.pick) { [weak model] in model?.open(.picker) }
+        .stableContextMenu("process-lab-bar", entries: ProcessLabChanging(session), run: { [weak session, weak model] (isChanging: Bool) in
+            if isChanging { session?.pressChanging() } else { model?.open(.picker) }
+        }) { look, run in
+            if let look { Button(look.title) { run(true) }.disabled(!look.isOn) }
+            Button(Self.pick) { run(false) }
         }
     }
 
