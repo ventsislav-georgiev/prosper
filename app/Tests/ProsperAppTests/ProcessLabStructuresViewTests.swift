@@ -147,7 +147,7 @@ final class ProcessLabStructuresViewTests: XCTestCase {
         await rig.feed()
         for size in [0.85, 1, 1.15] {
             ThemeRuntime.scale = size
-            for kind in [nil, .address, .fields([])] as [ProcessLabStructureForm.Kind?] {
+            for kind in [nil, .address, .fields([]), .ways] as [ProcessLabStructureForm.Kind?] {
                 rig.model.form = kind.map { ProcessLabStructureForm(kind: $0) }
                 let host = NSHostingView(rootView: Themed(keepsViews: true) { ProcessLabStructuresView(model: rig.model) })
                 XCTAssertLessThanOrEqual(host.fittingSize.width, ProcessLabStructuresView.smallestSize(scale: size).width, "\(size)")

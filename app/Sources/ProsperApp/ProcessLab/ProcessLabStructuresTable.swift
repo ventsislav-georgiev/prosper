@@ -65,6 +65,7 @@ final class ProcessLabStructuresPane: NSView, NSTableViewDataSource, NSTableView
         }
         model.onRows = { [weak self] in self?.reload() }
         model.onValues = { [weak self] in self?.fill() }
+        model.onReveal = { [weak self] in self?.reveal($0) }
         applyLook()
         reload()
     }
@@ -119,6 +120,13 @@ final class ProcessLabStructuresPane: NSView, NSTableViewDataSource, NSTableView
         if !chosen.isEmpty { table.selectRowIndexes(IndexSet((0..<model.fieldRows).filter { model.row($0)?.id.fields.last.map(chosen.contains) == true }), byExtendingSelection: false) }
         // Not while SwiftUI draws: the model publishes.
         DispatchQueue.main.async { [weak self] in self?.tell() }
+    }
+
+    /// #3472: the row of a found way.
+    private func reveal(_ row: Int) {
+        guard row >= 0, row < table.numberOfRows else { return }
+        table.selectRowIndexes([row], byExtendingSelection: false)
+        table.scrollRowToVisible(row)
     }
 
     /// The names of the addresses, with their group when there are several.

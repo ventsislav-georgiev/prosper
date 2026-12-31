@@ -7,6 +7,8 @@ struct ProcessLabStructureForm: Equatable {
         case address, object(Int), group(Int), newGroup(Int)
         case newStructure, rename(StructureID)
         case fields(Set<StructureFieldID>), newField, move(StructureFieldID)
+        /// #3472: how far the search along pointers goes.
+        case ways
     }
     let kind: Kind
     var text = "", offset = ""
@@ -14,7 +16,7 @@ struct ProcessLabStructureForm: Equatable {
 
     var hasOffset: Bool {
         switch kind {
-        case .newField, .move: true
+        case .newField, .move, .ways: true
         case .fields(let ids): ids.count == 1
         default: false
         }
@@ -28,9 +30,11 @@ struct ProcessLabStructureForm: Equatable {
         case .newStructure, .rename: "Name of the structure"
         case .fields, .newField: "Name of the field"
         case .move: "Move this field and all below it by"
+        case .ways: "Bytes of each object"
         }
     }
     static let offsetTitle = "Offset"
+    var secondTitle: String { kind == .ways ? "Pointers in a row" : Self.offsetTitle }
 }
 extension ProcessLabStructureForm: SizesOnly { var sizes: String { "\(text.count) and \(offset.count) characters" } }
 
@@ -111,7 +115,7 @@ extension ProcessLabStructures {
 
     // MARK: structures
 
-    private func freeName() -> String {
+    func freeName() -> String {
         var number = list.shared.count + 1
         while !list.shared(named: "Structure \(number)").isEmpty { number += 1 }
         return "Structure \(number)"
@@ -152,7 +156,7 @@ extension ProcessLabStructures {
 
     /// `steps`: how many of the core it takes at most.
     @discardableResult
-    func act(_ body: (inout StructureList) throws(StructureRefusal) -> Void) -> Bool {
+    func act(named name: String? = nil, _ body: (inout StructureList) throws(StructureRefusal) -> Void) -> Bool {
         var new = list, steps = 0
         // Counted by what can be undone: an act without a difference is none.
         do throws(StructureRefusal) { try body(&new) } catch {
@@ -164,6 +168,7 @@ extension ProcessLabStructures {
         // Nothing differs: the steps it may have made are not kept, or a later undo would take them back in place of its own.
         guard steps > 0 else { return true }
         list = new
+        actNames[undoSizes.count] = name
         undoSizes.append(steps)
         redoSizes = []
         changed()
@@ -173,7 +178,7 @@ extension ProcessLabStructures {
     /// The structures say no number of their steps: they are taken back in a copy until the fields are those from before.
     private static func steps(from old: StructureList, to new: StructureList) -> Int {
         var copy = new, count = 0
-        while count < 3, !isSame(copy, old), copy.undo() { count += 1 }
+        while count < 16, !isSame(copy, old), copy.undo() { count += 1 }
         return count
     }
     private static func isSame(_ a: StructureList, _ b: StructureList) -> Bool { a.saved == b.saved }
@@ -194,8 +199,8 @@ extension ProcessLabStructures {
         (list, note) = (new, nil)
         return true
     }
-    var undoTitle: String? { undoSizes.last.flatMap { $0 > 1 ? "Guess Again" : list.undoAct.map { StructureWords.act($0, locale: locale) } } }
-    var redoTitle: String? { redoSizes.last.flatMap { $0 > 1 ? "Guess Again" : list.redoAct.map { StructureWords.act($0, locale: locale) } } }
+    var undoTitle: String? { undoSizes.last.flatMap { $0 > 1 ? actNames[undoSizes.count - 1] ?? "Guess Again" : list.undoAct.map { StructureWords.act($0, locale: locale) } } }
+    var redoTitle: String? { redoSizes.last.flatMap { $0 > 1 ? actNames[undoSizes.count] ?? "Guess Again" : list.redoAct.map { StructureWords.act($0, locale: locale) } } }
 
     func ids(_ rows: IndexSet) -> Set<StructureFieldID> { Set(rows.compactMap { row($0)?.id.fields.last }) }
     func change(_ ids: Set<StructureFieldID>, _ edit: StructureEdit) { act { list throws(StructureRefusal) in try list.change(ids, edit) } }
@@ -381,6 +386,7 @@ extension ProcessLabStructures {
             if fields.count == 1 { new.offset = StructureWords.offset(first.offset) }
         case .newField: new.offset = root.map { StructureWords.offset(end(of: $0)) } ?? ""
         case .move: new.offset = "+8"
+        case .ways: (new.text, new.offset) = ("\(waysWork.settings.bytes)", "\(waysWork.settings.steps)")
         case .address, .newGroup: break
         }
         form = new
@@ -389,6 +395,10 @@ extension ProcessLabStructures {
 
     func enterForm() {
         guard let now = form else { return }
+        if now.kind == .ways {
+            if let why = startWays(bytes: now.text, steps: now.offset) { return fail(why) }
+            return form = nil
+        }
         let text = now.text.trimmingCharacters(in: .whitespacesAndNewlines), offset = now.hasOffset ? ProcessLabStructureText.offset(now.offset) : nil
         if now.hasOffset, offset == nil { return fail("Type the offset as a hexadecimal number, as in +18.") }
         if text.unicodeScalars.count > list.limits.name { return fail(StructureWords.refusal(.nameTooLong(limit: list.limits.name), locale: locale)) }
@@ -412,6 +422,7 @@ extension ProcessLabStructures {
         case .newField:
             guard let root, let offset else { return }
             isDone = act { list throws(StructureRefusal) in _ = try list.add([StructureField(offset: offset, name: text, type: .value(.int32))], to: root) }
+        case .ways: break       // above
         case .move(let id):
             guard let offset else { return }
             isDone = act { list throws(StructureRefusal) in try list.moveOffsets(from: id, by: offset) }

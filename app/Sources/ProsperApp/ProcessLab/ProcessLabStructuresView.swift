@@ -15,6 +15,7 @@ struct ProcessLabStructuresView: View {
     var body: some View {
         VStack(spacing: 0) {
             bar
+            ProcessLabWaysBar(model: model)
             if let form = model.form { line(form) }
             border
             ProcessLabStructuresTable(model: model, generation: liveTheme.generation)
@@ -23,6 +24,10 @@ struct ProcessLabStructuresView: View {
                         Text(instead).font(Neon.font(12)).foregroundStyle(Neon.textPrimary).multilineTextAlignment(.center).padding(sz(20)).allowsHitTesting(false)
                     }
                 }
+            if let found = model.foundWays {
+                border
+                ProcessLabWaysList(model: model, search: found)
+            }
             border
             legend
         }
@@ -69,11 +74,11 @@ struct ProcessLabStructuresView: View {
                 Text(form.title).font(Neon.font(12)).foregroundStyle(Neon.textPrimary).lineLimit(1).fixedSize()
                 if form.hasText { field(form.title, form.text, isFirst: true) { [weak model] in model?.form?.text = $0 } }
                 if form.hasOffset {
-                    if form.hasText { Text(ProcessLabStructureForm.offsetTitle).font(Neon.font(12)).foregroundStyle(Neon.textPrimary).lineLimit(1).fixedSize() }
-                    field(ProcessLabStructureForm.offsetTitle, form.offset, isFirst: !form.hasText) { [weak model] in model?.form?.offset = $0 }.frame(width: sz(110))
+                    if form.hasText { Text(form.secondTitle).font(Neon.font(12)).foregroundStyle(Neon.textPrimary).lineLimit(1).fixedSize() }
+                    field(form.secondTitle, form.offset, isFirst: !form.hasText) { [weak model] in model?.form?.offset = $0 }.frame(width: sz(110))
                 }
                 ProcessButton(title: "Cancel") { [weak model] in model?.leaveForm() }.help("Changes nothing (Escape)")
-                ProcessButton(title: "Done") { [weak model] in model?.enterForm() }.help("Takes what is typed (Return)")
+                ProcessButton(title: form.kind == .ways ? "Find" : "Done") { [weak model] in model?.enterForm() }.help("Takes what is typed (Return)")
             }
             if let fault = form.fault { ProcessLabWrong(text: fault) }
             else if form.kind == .address { Text(PlaceWords.hint).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).fixedSize(horizontal: false, vertical: true).frame(idealWidth: sz(300), alignment: .leading) }

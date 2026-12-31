@@ -1,0 +1,30 @@
+{
+  "entry": 3472,
+  "filter": "ProcessMemoryStructureWaysTests",
+  "mutants": [
+    {"name": "m1_a_way_that_differs_within_a_group_is_kept", "file": "app/Sources/ProcessMemoryCore/StructureWays.swift",
+     "old": "return compared.rows(.betweenGroups)", "new": "return compared.rows(.betweenGroups) + compared.rows(.withinGroup)",
+     "expect": "killed", "filter": "ProcessMemoryStructureWaysTests/testAValueThatDiffersWithinAGroupIsNone"},
+    {"name": "m2_no_second_reading", "file": "app/Sources/ProcessMemoryCore/StructureWays.swift",
+     "old": "phase = stages.isEmpty ? .done : .again", "new": "phase = .done",
+     "expect": "killed", "filter": "ProcessMemoryStructureWaysTests/testTheSecondReadingTakesAwayWhatChanged"},
+    {"name": "m3_a_circle_is_followed", "file": "app/Sources/ProcessMemoryCore/StructureWays.swift",
+     "old": "if !back.isEmpty {", "new": "if back.count > targets.count {",
+     "expect": "killed", "filter": "ProcessMemoryStructureWaysTests/testACircleIsNotFollowed"},
+    {"name": "m4_the_limit_is_not_told", "file": "app/Sources/ProcessMemoryCore/StructureWays.swift",
+     "old": "if search.isCut { parts.append", "new": "if search.isCut, search.seen < 0 { parts.append",
+     "expect": "killed", "filter": "ProcessMemoryStructureWaysTests/testALimitEndsItAndIsTold"},
+    {"name": "m5_a_pointer_counts_as_a_value", "file": "app/Sources/ProcessMemoryCore/StructureWays.swift",
+     "old": "if lead.isLast { return }", "new": "if lead.isLast { return lead.asNumbers.forEach { keep($0) } }",
+     "expect": "killed", "filter": "ProcessMemoryStructureWaysTests/testAPointerIsNoValue"},
+    {"name": "m6_what_cannot_be_read_is_not_counted", "file": "app/Sources/ProcessMemoryCore/StructureWays.swift",
+     "old": "else { return dropped += 1 }", "new": "else { return }",
+     "expect": "killed", "filter": "ProcessMemoryStructureWaysTests/testAnObjectThatCannotBeReadEndsTheWay"},
+    {"name": "m7_reads_while_covered", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStructuresWays.swift",
+     "old": "while !isVisible {", "new": "while !isVisible, waysWork.turn < 0 {",
+     "expect": "killed", "filter": "ProcessLabStructuresWaysTests/testNothingIsReadWhileCoveredAndItGoesOnAfterwards"},
+    {"name": "m8_an_ended_program_is_not_told", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStructures.swift",
+     "old": "if let words = leaveWays(isClosed: false) { note = words }", "new": "_ = leaveWays(isClosed: false)",
+     "expect": "killed", "filter": "ProcessLabStructuresWaysTests/testAProgramThatGoesEndsTheSearchAndSaysSo"}
+  ]
+}

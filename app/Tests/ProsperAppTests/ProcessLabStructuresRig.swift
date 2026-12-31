@@ -50,6 +50,14 @@ final class LabStructuresRig {
         await feed()
     }
     func forgetQuestions() { questions = [] }
+    /// #3472: until the search along pointers has ended. It counts beside the main thread, so it waits for its word.
+    func feedWays() async {
+        while model.isFindingWays {
+            await feed()
+            await Task.yield()
+        }
+        await feed()
+    }
 
     /// An open program, a window that is seen, and one structure of these fields at these addresses, all of it on screen.
     @discardableResult

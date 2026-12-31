@@ -43,11 +43,19 @@ final class ProcessLabStructures: ObservableObject {
     @Published var form: ProcessLabStructureForm?
     /// Of the undo: how many steps of the core one act of the person is.
     var undoSizes: [Int] = [], redoSizes: [Int] = []
+    /// What such an act is called when it is more than one step; by the number of acts before it.
+    var actNames: [Int: String] = [:]
+    /// #3472: the search along pointers, and the row of its list that is chosen.
+    @Published var ways = ProcessLabWays.none
+    @Published var chosenWay: Int?
+    var waysWork = ProcessLabWaysWork()
 
     /// The rows or the addresses differ.
     var onRows: () -> Void = {}
     /// Only values or marks differ.
     var onValues: () -> Void = {}
+    /// This row of the table is to be seen.
+    var onReveal: (Int) -> Void = { _ in }
     var libraries: () -> PlaceLibraries? = { nil }
     /// Into the kept list. false: it was not taken.
     var keep: ([KeptContent]) -> Bool = { _ in false }
@@ -79,7 +87,13 @@ final class ProcessLabStructures: ObservableObject {
     // MARK: the program and the window
 
     /// Nothing is read while the window is covered.
-    var isVisible = false { didSet { if isVisible != oldValue { arm() } } }
+    var isVisible = false {
+        didSet {
+            guard isVisible != oldValue else { return }
+            arm()
+            if isVisible { wakeWays() }
+        }
+    }
     /// The window that the person works in is read more often.
     var isFront = false { didSet { if isFront != oldValue { arm() } } }
 
@@ -87,10 +101,14 @@ final class ProcessLabStructures: ObservableObject {
         guard stand != .closed else { return }
         switch state {
         case .open: stand = .open
-        case .over: stand = stand == .none ? .none : .ended
+        case .over:
+            stand = stand == .none ? .none : .ended
+            if let words = leaveWays(isClosed: false) { note = words }
         case .opening, .none:
             stand = .none
+            let words = leaveWays(isClosed: true)
             forget()
+            note = words
         }
         turn += 1
         (isAsking, isGuessing) = (false, false)
@@ -108,6 +126,7 @@ final class ProcessLabStructures: ObservableObject {
 
     func close() {
         guard stand != .closed else { return }
+        endWays()
         forget()
         stand = .closed
         turn += 1
@@ -152,6 +171,7 @@ final class ProcessLabStructures: ObservableObject {
     func changed() {
         edition += 1
         known = [:]
+        checkWays()
         if let now = root, list.name(of: now) == nil { (root, opened) = (list.shared.last, StructureOpened()) }
         all = root.map { list.page(of: $0, open: opened, rows: 0..<0).count } ?? 0
         if onlyDifferences, objects.count < 2 { (onlyDifferences, filtered) = (false, nil) }
@@ -236,7 +256,7 @@ final class ProcessLabStructures: ObservableObject {
     }
 
     /// The session cuts a long list by its number; here it is cut by its bytes too.
-    private func values(_ spots: [MemorySpot]) async -> [[UInt8]?]? {
+    func values(_ spots: [MemorySpot]) async -> [[UInt8]?]? {
         var all: [[UInt8]?] = [], from = 0
         while from < spots.count {
             var to = from, room = MemorySearch.mostBytes
@@ -252,7 +272,7 @@ final class ProcessLabStructures: ObservableObject {
     }
 
     private func take(_ reads: ProcessLabStructureReads, isWhole: Bool) {
-        var new: [StructureRowID: ProcessLabStructureCells] = [:], parts: [StructureCells] = []
+        var new: [StructureRowID: ProcessLabStructureCells] = [:], parts: [StructureCells] = [], isShown = false
         for number in reads.pages.indices {
             let page = reads.pages[number], columns = reads.columns(of: number)
             guard let part = try? StructureCells(page: page, columns: columns), let compared = StructureCompared(part) else { continue }
@@ -269,6 +289,7 @@ final class ProcessLabStructures: ObservableObject {
                     filtered = rows
                     onRows()
                 }
+                isShown = true
             }
         }
         watch.see(parts)
@@ -277,6 +298,7 @@ final class ProcessLabStructures: ObservableObject {
         (cells, leads) = (new, reads.leads)
         findNowhere(reads)
         onValues()
+        if isShown { showWanted() }
     }
 
     /// A pointer leads nowhere too when nothing that is shown behind it can be read.
