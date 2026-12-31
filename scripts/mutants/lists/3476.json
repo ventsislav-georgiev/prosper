@@ -1,0 +1,18 @@
+{
+  "entry": 3476,
+  "filter": "WebHostListsTests|WebSignInsTests",
+  "mutants": [
+    {"name": "m1_the_time_counts_from_the_signature", "file": "app/Sources/ProsperWebBlock/WebSignIns.swift",
+     "old": "            if !request.isAnew {\n                request.anewAt = clock() + Self.untilAnew", "new": "            if !request.isAnew {\n                request.anewAt = request.anewAt ?? clock() + Self.untilAnew",
+     "expect": "killed", "filter": "WebSignInsTests/testASiteReachedFromASignInHostIsLoadedAnewOnce", "note": "the arrival of the page starts it"},
+    {"name": "m2_a_page_of_the_sign_in_host_is_loaded_anew", "file": "app/Sources/ProsperWebBlock/WebSignIns.swift",
+     "old": "guard let block = request.block, seams.stays(block) else {", "new": "guard let block = request.block else {",
+     "expect": "killed", "filter": "WebSignInsTests/testASiteReachedFromASignInHostIsLoadedAnewOnce", "note": "the person may be at it"},
+    {"name": "m3_the_page_is_loaded_anew_twice", "file": "app/Sources/ProsperWebBlock/WebSignIns.swift",
+     "old": "            if !request.isAnew {\n", "new": "            do {\n",
+     "expect": "killed", "filter": "WebSignInsTests/testASiteReachedFromASignInHostIsLoadedAnewOnce", "note": "a page that comes after the new load"},
+    {"name": "m4_no_time_starts_at_the_arrival", "file": "app/Sources/ProsperWebBlock/WebSignIns.swift",
+     "old": "            if !request.isAnew {\n", "new": "            if !request.isAnew, request.anewAt != nil {\n",
+     "expect": "killed", "filter": "WebHostListsTests/testASiteReachedFromASignInHostIsLoadedAnewAndLands", "note": "on a real page"}
+  ]
+}

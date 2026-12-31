@@ -108,7 +108,7 @@ package enum WebSignInState: String, Sendable, CaseIterable {
     fileprivate var isLanding = false
     /// #3464: the last moment for the landing, counted from the first signature. Nothing moves it.
     fileprivate var last: ContinuousClock.Instant?
-    /// #3464: when the page that asked, one of a site, is loaded anew unless it has gone on by then; and whether that was done.
+    /// #3464: when the page there is loaded anew, if it is one of a site then and has not gone on; and whether that was done.
     fileprivate var anewAt: ContinuousClock.Instant?, isAnew = false
     /// What a "no" to the open question means.
     fileprivate var no = WebSignInState.refused, quiet = WebSignIns.Quiet.short
@@ -155,7 +155,8 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
     static let untilLanding: Duration = .seconds(2 * 60)
     /// #3464: the same while a page of the sign-in waits for the person, and the most in all, however often a page comes, asks or goes on.
     static let untilPerson: Duration = .seconds(10 * 60)
-    /// #3464: from the answer until a site that asked itself and stays is loaded anew: it may still be checking the signature.
+    /// #3464: how long a page of a site may stay before it is loaded anew: it may still be checking the signature. From the answer when it
+    /// asked itself, and from its arrival when it came after that (#3476).
     static let untilAnew: Duration = .seconds(20)
     static let unused: Duration = .seconds(8 * 3600)
     /// How long a session may be missing before its requests end. It is missing for a moment while it restarts.
@@ -302,7 +303,15 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
     func arrived(_ block: String) {
         guard let request = holder(of: block), request.answered != nil, request.state != .signedIn, !request.isLanding else { return }
         needsPerson(request, false)
-        guard request.state == .sent, let host = seams.site(block), request.target?.sites.contains(host) == true else { return }
+        guard request.state == .sent else { return }
+        guard let host = seams.site(block), request.target?.sites.contains(host) == true else {
+            // #3476: each page has its own time, whoever asked. Whether it is one to load anew is looked at when that is over (`loadsAnew`).
+            if !request.isAnew {
+                request.anewAt = clock() + Self.untilAnew
+                arm()
+            }
+            return
+        }
         (request.isLanding, request.anewAt) = (true, nil)
         let isShut = seams.shut(block)
         // In a later turn also when that failed: this one may be in the news of the page, where WebKit lets no block close.
@@ -336,8 +345,8 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
         request.until = request.needsPerson ? last : min(last, clock() + Self.untilLanding)
     }
 
-    /// #3464: a site asked itself, and its page stays with a living frame of a sign-in host: it is loaded anew, once, with the walls narrow already,
-    /// so that no such frame comes again. From here on the request lands or fails.
+    /// #3464: a page of a site stays with a living frame of a sign-in host: it is loaded anew, once, with the walls narrow already, so that no
+    /// such frame comes again. From here on the request lands or fails. A page of a sign-in host is never loaded anew: the person may be at it.
     private func loadsAnew(_ request: WebSignInRequest) {
         guard let block = request.block, seams.stays(block) else {
             request.anewAt = clock() + Self.untilAnew   // it still opens, or another page is there
@@ -541,7 +550,6 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
             let now = clock()
             // #3464: of the first signature. If each one counted anew, a page that asks again and again would never end.
             (request.answered, request.last) = (id, request.last ?? now + Self.untilPerson)
-            request.anewAt = request.target?.sites.contains(question.ask.host) == true ? now + Self.untilAnew : nil
             limits(request)
             request.answers += 1
             turn(request, .sent)

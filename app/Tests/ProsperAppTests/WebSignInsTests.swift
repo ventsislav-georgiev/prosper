@@ -565,15 +565,53 @@ import XCTest
         XCTAssertEqual(r.closed, ["w-1"])
     }
 
-    /// #3464: only for a site that asked itself, and never over a question that is open.
+    /// #3476: a sign-in host asked. The time counts from the arrival of the site's page, and no page of a sign-in host is loaded anew.
+    func testASiteReachedFromASignInHostIsLoadedAnewOnce() async throws {
+        let r = SignInRig(), request = try await r.page(), s = r.signIns
+        var asked = 0, holds = true, stays = false
+        s.seams.stays = { _ in stays }
+        s.seams.anew = { _ in asked += 1; while holds { try? await Task.sleep(for: .milliseconds(2)) } }
+        func still(_ count: Int, after time: Duration, _ what: String, line: UInt = #line) async {
+            r.passes(time)
+            s.tick()
+            for _ in 0..<20 { await Task.yield() }
+            XCTAssertEqual(asked, count, what, line: line)
+            XCTAssertEqual(request.state, .sent, what, line: line)
+        }
+        func personsPage() { stays = false; s.arrived("w-1"); s.waits("w-1", on: "https://other.test") }
+        func sitesPage() { stays = true; s.arrived("w-1") }
+        try r.sent(request, from: "other.test")
+        personsPage()
+        await still(0, after: .seconds(100), "the person is at it")
+        await still(0, after: .seconds(10), "and goes on in the middle of a wait")
+        sitesPage()
+        await still(0, after: .zero, "not from the signature")
+        await still(0, after: .seconds(19), "a second before")
+        personsPage()
+        await still(0, after: .seconds(300), "it went on to a sign-in host")
+        XCTAssertTrue(request.needsPerson)
+        sitesPage()
+        await still(0, after: .seconds(19), "from the last arrival")
+        await still(1, after: .seconds(1), "now")
+        s.arrived("w-1")
+        await still(1, after: .seconds(40), "once")
+        XCTAssertEqual(request.until, r.start + .seconds(100 + 10 + 19 + 300 + 120), "the end does not move")
+        holds = false
+        await r.until { request.state == .failed }
+        XCTAssertEqual(request.reason, WebSignIns.notAnew)
+        XCTAssertEqual(r.closed, ["w-1"])
+    }
+
+    /// #3464: never on a page of a sign-in host, and never over a question that is open.
     func testWhatIsNotLoadedAnew() async throws {
         let r = SignInRig(), request = try await r.page(), s = r.signIns
-        var asked = 0
-        s.seams.stays = { _ in true }
+        var asked = 0, stays = false
+        s.seams.stays = { _ in stays }
         s.seams.anew = { _ in asked += 1 }
         try r.sent(request, from: "other.test")
         r.passes(.seconds(100))
         s.tick()
+        stays = true
         try r.sent(request)
         let open = try r.question(request)
         r.passes(.seconds(30))

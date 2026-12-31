@@ -999,6 +999,54 @@ extension WebHostListsTests {
         XCTAssertEqual(port?.names.now, [])
     }
 
+    /// #3476: a sign-in host asked and then goes back to a page of the site that holds such a frame.
+    func testASiteReachedFromASignInHostIsLoadedAnewAndLands() async throws {
+        for way in ["lands", "goes on", "fails"] {
+            let isAnew = OSAllocatedUnfairLock(initialState: false)
+            let s = try server(https: WebTestCertificate.all().named) { r, done in
+                if way == "fails", r.path == "/framed", isAnew.withLock({ $0 }) { done(.init(status: "302 Found", headers: ["Location: https://\(Self.sign)/login"])) } else { Self.site(r, done) }
+            }
+            let l = landing(s), (request, block) = try await opened(l)
+            await moves(block, Self.app, "/framed")
+            let isFramed = await until { s.saw("/frame") == 1 && !block.view.isLoading }
+            XCTAssertTrue(isFramed, way)
+            await moves(block, Self.sign, "/set")
+            try l.rig.sent(request, from: Self.sign)
+            await moves(block, Self.sign, "/consent")
+            let isOffered = await until { request.needsPerson }
+            XCTAssertTrue(isOffered, way)
+            l.rig.passes(.seconds(300))
+            l.commands.signIns.tick()
+            await settle()
+            XCTAssertTrue(request.state == .sent && request.needsPerson && block.hosts?.hasLanded == false, "\(way): the person is at it")
+            XCTAssertEqual(s.saw("/consent"), 1, way)
+
+            let back = try XCTUnwrap(block.view.backForwardList.backList.last { $0.url.path == "/framed" })
+            block.view.go(to: back)
+            let isBack = await until { block.view.title == "/framed" && block.address == "https://\(Self.app)" && !block.view.isLoading && !request.needsPerson }
+            XCTAssertTrue(isBack, way)
+            let pages = s.saw("/framed"), frames = s.saw("/frame")
+            l.rig.passes(WebSignIns.untilAnew - .seconds(1))
+            l.commands.signIns.tick()
+            await settle()
+            XCTAssertTrue(request.state == .sent && block.hosts?.hasLanded == false, "\(way): not from the signature")
+            if way == "goes on" {
+                await moves(block, Self.app, "/home")
+                await isIn(request, .signedIn)
+            }
+            isAnew.withLock { $0 = true }
+            l.rig.passes(.seconds(1))
+            l.commands.signIns.tick()
+            await isIn(request, way == "fails" ? .failed : .signedIn)
+            await settle()
+            XCTAssertEqual(s.saw("/framed"), way == "goes on" ? pages : pages + 1, "\(way): once at most")
+            XCTAssertEqual(s.saw("/frame"), frames, "\(way): the frame does not come again")
+            XCTAssertEqual(request.reason, way == "fails" ? WebSignIns.notAnew : nil, way)
+            XCTAssertEqual(l.b.ids.isEmpty, way == "fails", way)
+            XCTAssertEqual(l.rig.notes, ["waiting", "page", "question", "sent", way == "fails" ? "failed" : "signed_in"], way)
+        }
+    }
+
     /// #3464: such a page could bring a frame the guard is not asked about, so also one that shows none is no place to land.
     func testAPageFromTheHistoryIsNoPlaceToLand() async throws {
         let s = try site(), b = blocks(s), block = try await opened(b, start())
