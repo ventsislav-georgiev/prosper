@@ -200,7 +200,8 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
         let start = try XCTUnwrap(sources("ProcessMemoryToolAppSide")["MemoryToolStart.swift"])
         XCTAssertEqual(count("            news(said(event, session))\n", start), 1, "#3426: every word of the tool goes through it")
         for (file, text) in app where !["ProcessLabWindow.swift", "ProcessLabGate.swift"].contains(file) {
-            XCTAssertEqual(count("ProcessLabWindow", text), file == "AppDelegate.swift" ? count("ProcessLabWindow.themedIdentifier", text) : 0, "\(file) opens the window")
+            // The whole word: "ProcessLabWindowButtons" opens nothing.
+            XCTAssertEqual(text.matches(of: /\bProcessLabWindow\b/).count, file == "AppDelegate.swift" ? count("ProcessLabWindow.themedIdentifier", text) : 0, "\(file) opens the window")
         }
         XCTAssertEqual(count("ProcessLabWindow()", try XCTUnwrap(app["ProcessLabGate.swift"])), 1)
         let callers = app.filter { file, text in

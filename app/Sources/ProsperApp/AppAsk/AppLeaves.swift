@@ -179,7 +179,7 @@ private struct AppLeafIcon: View {
     @State private var icon: CGImage?
 
     var body: some View {
-        Group { if let icon { Image(decorative: icon, scale: 1).resizable() } else { Image(systemName: "app").resizable() } }
+        Group { if let icon { Image(decorative: icon, scale: 1).resizable() } else { Image(systemName: "app.dashed").resizable() } }
             .task { icon = await fetch() }
     }
 }

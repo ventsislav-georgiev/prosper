@@ -59,7 +59,7 @@ enum AppAskWords {
 /// An app's icon. macOS reads it when it is first drawn, which takes its time and can leave the first picture blank. So it is drawn
 /// off the main thread, and shown when it is there; until then, and for an app that is gone, the general picture stands.
 enum AppAskIcon {
-    @MainActor static let general = NSImage(systemSymbolName: "app", accessibilityDescription: nil) ?? NSImage()
+    @MainActor static let general = NSImage(systemSymbolName: "app.dashed", accessibilityDescription: nil) ?? NSImage()
 
     @MainActor static func live(_ place: String?, _ bundleID: String?) async -> CGImage? {
         await withCheckedContinuation { done in
