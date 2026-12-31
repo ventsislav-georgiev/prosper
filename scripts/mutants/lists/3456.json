@@ -13,6 +13,15 @@
      "expect": "killed", "filter": "ControlMacReadsTests/testAProgramInAGuardedFolderIsNotTouched", "note": "run with this row alone: its disk and its signer are made up"},
     {"name": "m4_the_kept_connections_outlive_the_switch", "file": "app/Sources/ProsperApp/Control/ControlMacReads.swift",
      "old": "            if !isOn() { kept.withLock { $0 = nil } }       // also one that was read while it went off\n", "new": "",
-     "expect": "killed", "filter": "ControlMacReadsTests/testTheKeptConnectionsAreDroppedWhenTheExtensionGoesOff", "note": "the connections of the row are made up"}
+     "expect": "killed", "filter": "ControlMacReadsTests/testTheKeptConnectionsAreDroppedWhenTheExtensionGoesOff", "note": "the connections of the row are made up"},
+    {
+      "name": "m5_the_kept_connections_wait_for_the_next_call",
+      "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorWindow.swift",
+      "old": "            if !extLive { ControlProcesses.macTools.kept.withLock { $0 = nil } }       // #3456\n",
+      "new": "",
+      "expect": "killed",
+      "filter": "ControlMacReadsTests/testTheKeptConnectionsAreDroppedWhenTheExtensionGoesOff",
+      "note": "the connections of the row are made up"
+    }
   ]
 }
