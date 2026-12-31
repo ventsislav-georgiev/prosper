@@ -101,7 +101,7 @@ extension WebBlockHost {
             if let self, let owner = owners[id] { _ = self.host?.place(id, beside: owner.session) }
         }
         blocks.paged = { [weak self] id, isDone in
-            guard let self, let block = blocks.blocks[id] else { return }
+            guard let self, let block = self.blocks.blocks[id] else { return }   // not the parameter: the blocks would hold themselves (#3471)
             if isDone { signIns.waits(id, on: block.address) } else { signIns.arrived(id) }
         }
         blocks.taking = { [weak self] id in self?.owners[id].flatMap { $0.isHidden ? nil : $0.taking } }

@@ -1,0 +1,9 @@
+{
+  "entry": 3471,
+  "filter": "AgentWebPagesTests",
+  "mutants": [
+    {"name": "m1_the_blocks_hold_themselves", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "guard let self, let block = self.blocks.blocks[id] else", "new": "guard let self, let block = blocks.blocks[id] else",
+     "expect": "killed", "filter": "AgentWebPagesTests/testLettingGoEndsThePages", "note": "L1"}
+  ]
+}
