@@ -267,14 +267,14 @@ import XCTest
     func testAReloadOfASignInPageIsRefusedAfterTheLanding() async throws {
         let s = try site(), b = blocks(s), block = try await opened(b, start())
         await goes(b, Self.sign, "/login")
-        let works = await block.reload(within: .seconds(15))
+        let works = await block.reload(within: .seconds(15), toEnd: true)
         XCTAssertEqual(works, .loaded)
         XCTAssertEqual(s.saw("/login"), 2)
         let early = await block.lands()
         XCTAssertFalse(early, "the page on screen is no site")
         XCTAssertEqual(block.hosts?.hasLanded, false)
         block.hosts?.lands()   // the lists alone, as if the page had moved in that moment
-        let agents = await block.reload(within: .seconds(5)), persons = await block.reload()
+        let agents = await block.reload(within: .seconds(5), toEnd: true), persons = await block.reload()
         XCTAssertEqual([agents, persons], [.refused("blocked \(WebHostLists.outside)"), .refused("blocked \(WebHostLists.outside)")])
         await settle()
         XCTAssertEqual(s.saw("/login"), 2)
