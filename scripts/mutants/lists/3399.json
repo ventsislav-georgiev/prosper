@@ -1,0 +1,30 @@
+{
+  "entry": 3399,
+  "filter": "ProcessMemoryForeignListTests|ProcessMemoryForeignListXMLTests",
+  "mutants": [
+    {"name": "m1_a_document_type_is_passed_over", "file": "app/Sources/ProcessMemoryCore/ForeignListXML.swift",
+     "old": "            throw fault(isCut ? .damaged : .declares)\n", "new": "            if isCut { throw fault() }\n            try skip(past: \">\")\n",
+     "expect": "killed", "filter": "ProcessMemoryForeignListXMLTests/testADocumentTypeOrAnEntityIsRefused", "note": "a file with definitions of its own is read"},
+    {"name": "m2_a_word_that_is_no_address_is_handed_on", "file": "app/Sources/ProcessMemoryCore/ForeignListReader.swift",
+     "old": "guard let base = ForeignAddress.place(address) else { return .holdsScript }", "new": "guard let base = ForeignAddress.place(address) ?? .some(.library(.named(address), .zero)) else { return .holdsScript }",
+     "expect": "killed", "filter": "ProcessMemoryForeignListTests/testWhatIsNoAddressIsMarkedAndNotHandedOn", "note": "it would be looked up later"},
+    {"name": "m3_a_row_comes_switched_on", "file": "app/Sources/ProcessMemoryCore/ForeignListReader.swift",
+     "old": "                list.summary.add(.savedValue)\n", "new": "                list.summary.add(.savedValue)\n                list.rows[at].show = .hex\n                list.keys.append(ForeignKeys(row: at, keys: [], title: tag[\"Activated\"] ?? \"\"))\n",
+     "expect": "killed", "filter": "ProcessMemoryForeignListTests/testNothingComesSwitchedOnHeldOrWithALiveKey", "note": "the saved state of a row is taken over"},
+    {"name": "m4_the_steps_stay_as_in_the_file", "file": "app/Sources/ProcessMemoryCore/ForeignListReader.swift",
+     "old": "steps: known.reversed())", "new": "steps: known)",
+     "expect": "killed", "filter": "ProcessMemoryForeignListTests/testStepsAreTurnedRoundAndOneThatIsNoneEndsThePointer", "note": "the pointer leads elsewhere"},
+    {"name": "m5_red_and_blue_change_places", "file": "app/Sources/ProcessMemoryCore/ForeignListParts.swift",
+     "old": "return (value & 0xFF) << 16 | value & 0xFF00 | value >> 16", "new": "return value",
+     "expect": "killed", "filter": "ProcessMemoryForeignListTests/testTheColourHasBlueFirst", "note": "the colours of the rows"},
+    {"name": "m6_a_text_has_no_limit", "file": "app/Sources/ProcessMemoryCore/ForeignListXML.swift",
+     "old": "        guard more.count <= limits.text - text.count else { throw fault(.tooLong(limit: limits.text)) }\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryForeignListXMLTests/testEveryLimitIsTheLastThatPasses", "note": "a name of any length"},
+    {"name": "m7_forms_are_not_in_the_summary", "file": "app/Sources/ProcessMemoryCore/ForeignListReader.swift",
+     "old": "case \"Forms\": try count(.form, nil)", "new": "case \"Forms\": try skip()",
+     "expect": "killed", "filter": "ProcessMemoryForeignListTests/testEveryPartOfTheListIsCounted", "note": "left out without a word"},
+    {"name": "m8_a_chosen_row_comes_without_those_above", "file": "app/Sources/ProcessMemoryCore/ForeignList.swift",
+     "old": "where chosen.contains(at) || rows[at].depth < needed {", "new": "where chosen.contains(at) {",
+     "expect": "killed", "filter": "ProcessMemoryForeignListTests/testAChosenPartComesWithTheRowsAboveIt", "note": "it would hang below another group"}
+  ]
+}
