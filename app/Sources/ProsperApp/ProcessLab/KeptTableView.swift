@@ -135,7 +135,7 @@ final class KeptTablePane: NSView, NSSearchFieldDelegate {
 
     override func draw(_ dirtyRect: NSRect) {
         NSColor(Neon.card).setFill()
-        dirtyRect.fill()
+        bounds.intersection(dirtyRect).fill()      // macOS may ask for more than the view
     }
 
     func controlTextDidChange(_ notification: Notification) { model.setFilter(field.stringValue) }
