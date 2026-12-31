@@ -90,6 +90,7 @@ public enum KeptRefusal: Error, Equatable, Sendable {
     /// The rows are not as they were when the preview of a shift was made.
     case previewOutdated
     case notesTooLong(limit: Int)
+    case tooManyNames(limit: Int)
 }
 
 /// The rows and who lies below whom. Keeps what each changed row was before, so any act can be taken back.

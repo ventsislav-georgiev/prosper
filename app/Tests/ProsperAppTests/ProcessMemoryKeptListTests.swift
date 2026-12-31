@@ -465,7 +465,7 @@ final class ProcessMemoryKeptListTests: XCTestCase {
             .otherValueThere, .noAnswer, .longerThanRow, .brokenText, .notHex(at: 1), .halfByte(at: 1),
         ]
         let refusals: [KeptRefusal] = [.nothingChosen, .noSuchRow, .intoItself, .tooManyRows(limit: 5),
-                                       .tooDeep(limit: 5), .groupsOnly, .notesTooLong(limit: 5)]
+                                       .tooDeep(limit: 5), .groupsOnly, .notesTooLong(limit: 5), .tooManyNames(limit: 5)]
         for texts in [misses.map(KeptWords.miss), refusals.map { KeptWords.refusal($0, locale: english) }] {
             XCTAssertEqual(Set(texts).count, texts.count)
             for text in texts { XCTAssertTrue(text.hasSuffix(".") && text.count < 90, text) }

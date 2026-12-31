@@ -25,6 +25,8 @@ public struct KeptFrame: Equatable, Sendable {
 
     public internal(set) var notes = ""
     public internal(set) var program: KeptFileProgram?
+    /// #3427: own names as the file has them. Whoever has opened them in `OwnNames` hands those in when it writes.
+    public internal(set) var names = OwnNamesPart()
     var extra = KeptExtra()
 }
 
@@ -120,8 +122,13 @@ public struct KeptFile: Equatable, Sendable {
     public internal(set) var values: [Int: [UInt8]] = [:]
 
     /// - Parameter program: the one chosen now; nil: the one the list's own file names.
-    public init(_ list: KeptList, program: KeptFileProgram? = nil, values: KeptFileValues = .none) {
+    /// - Parameter names: nil: those of the list's own file, untouched.
+    public init(_ list: KeptList, program: KeptFileProgram? = nil, values: KeptFileValues = .none, names: OwnNames? = nil) {
         frame = list.frame
+        if let names {
+            frame.names = OwnNamesPart(names)
+            frame.extra.fields["names"] = nil
+        }
         if var program {
             if let old = frame.program { program.extra = program.extra.adding(old.extra) }
             frame.program = program
@@ -156,6 +163,7 @@ public struct KeptFile: Equatable, Sendable {
             known["bundle"] = program.bundleID.map { .text($0) }
             fields["program"] = .object(known)
         }
+        if !frame.names.isEmpty { fields["names"] = frame.names.json }
         var at = 0
         fields["rows"] = .array(rows(&at, 0))
         do { return try KeptJSONWriter.write(.object(fields), limits: limits) } catch {
@@ -222,6 +230,11 @@ public struct KeptFile: Equatable, Sendable {
             frame.program = try Self.program(&fields)
         } catch { throw fault(error.reason) }
         try read(rows, 0, limits.list)
+        // Something else than a list stays what it was: a field nobody knows.
+        if case .array(let names)? = fields["names"] {
+            fields["names"] = nil
+            frame.names = OwnNamesPart(reading: names)
+        }
         frame.extra = KeptExtra(fields)
     }
 

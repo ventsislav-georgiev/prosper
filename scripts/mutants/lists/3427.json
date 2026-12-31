@@ -1,0 +1,78 @@
+{
+ "entry": 3427,
+ "filter": "ProcessMemoryOwnNames",
+ "mutants": [
+  {
+   "name": "m1_an_old_name_gives_way_to_a_new_one",
+   "file": "app/Sources/ProcessMemoryCore/OwnNamesList.swift",
+   "old": "guard byKey[OwnNameRule.key(rule.name)] == nil else { throw .taken }",
+   "new": "if let old = byKey.removeValue(forKey: OwnNameRule.key(rule.name)) { items[old] = nil }",
+   "expect": "killed",
+   "filter": "ProcessMemoryOwnNamesTests/testARefusedChangeLeavesEverythingAsItWas",
+   "note": "the known fault: the old name goes before the new address is known to be right"
+  },
+  {
+   "name": "m2_large_and_small_letters_differ",
+   "file": "app/Sources/ProcessMemoryCore/OwnNames.swift",
+   "old": "return String(result).lowercased()",
+   "new": "return String(result)",
+   "expect": "killed",
+   "filter": "ProcessMemoryOwnNamesTests/testCapitalAndSmallLettersAreOneName",
+   "note": "case"
+  },
+  {
+   "name": "m3_a_circle_is_taken",
+   "file": "app/Sources/ProcessMemoryCore/OwnNamesList.swift",
+   "old": "guard !level.contains(key) else { throw .circle }",
+   "new": "",
+   "expect": "killed",
+   "filter": "ProcessMemoryOwnNamesTests/testACircleIsRefusedAndNeverGoneRound",
+   "note": "a circle"
+  },
+  {
+   "name": "m4_another_version_is_here",
+   "file": "app/Sources/ProcessMemoryCore/OwnNamesGround.swift",
+   "old": "return libraries[found].build == build ? .here(address) : .otherVersion(probably: address)",
+   "new": "return .here(address)",
+   "expect": "killed",
+   "filter": "ProcessMemoryOwnNamesTests/testStatesAgainstTheLibrariesAndWhereMayBeWritten",
+   "note": "another build id may be written to; the rows have made-up libraries and write nothing"
+  },
+  {
+   "name": "m5_another_run_is_here",
+   "file": "app/Sources/ProcessMemoryCore/OwnNamesList.swift",
+   "old": "return run == ground.run ? .here(address) : .otherRun\n        }",
+   "new": "return .here(address)\n        }",
+   "expect": "killed",
+   "filter": "ProcessMemoryOwnNamesTests/testAnotherRun",
+   "note": "another run may be written to; the rows have made-up numbers and write nothing"
+  },
+  {
+   "name": "m6_an_empty_part_in_every_file",
+   "file": "app/Sources/ProcessMemoryCore/KeptFile.swift",
+   "old": "if !frame.names.isEmpty { fields[\"names\"] = frame.names.json }",
+   "new": "fields[\"names\"] = frame.names.json",
+   "expect": "killed",
+   "filter": "ProcessMemoryOwnNamesFileTests/testAFileWithoutNamesIsTheSameAsBefore",
+   "note": "a file without names keeps its bytes"
+  },
+  {
+   "name": "m7_one_name_too_many",
+   "file": "app/Sources/ProcessMemoryCore/OwnNamesList.swift",
+   "old": "guard count < limits.names else { throw .tooMany(limit: limits.names) }",
+   "new": "guard count <= limits.names else { throw .tooMany(limit: limits.names) }",
+   "expect": "killed",
+   "filter": "ProcessMemoryOwnNamesTests/testLimits",
+   "note": "a limit"
+  },
+  {
+   "name": "m8_many_that_come_back_are_not_found_by_address",
+   "file": "app/Sources/ProcessMemoryCore/OwnNamesList.swift",
+   "old": "if isBulk { orderSpots() }",
+   "new": "",
+   "expect": "killed",
+   "filter": "ProcessMemoryOwnNamesTests/testDeletingAllCanBeUndone",
+   "note": "undo of a delete of all"
+  }
+ ]
+}

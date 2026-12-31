@@ -41,7 +41,7 @@ public extension AddressText {
     }
 
     /// Without quotes it would mean the register while the program is stopped.
-    private static func couldBeRegister(_ name: String) -> Bool {
+    static func couldBeRegister(_ name: String) -> Bool {
         let name = name.lowercased()
         if ["sp", "pc", "fp", "lr", "cpsr"].contains(name) { return true }
         return name.hasPrefix("x") && Int(name.dropFirst()).map { (0...31).contains($0) } == true

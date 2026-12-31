@@ -44,6 +44,7 @@ public enum KeptWords {
         case .groupsHaveNoAddress: "A group has no address."
         case .previewOutdated: "The rows have changed since. Look at the preview again."
         case .notesTooLong(let limit): "The notes can have \(number(limit, locale)) bytes at most."
+        case .tooManyNames(let limit): "There can be \(number(limit, locale)) names at most."
         }
     }
 
