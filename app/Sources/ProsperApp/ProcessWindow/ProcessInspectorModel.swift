@@ -21,6 +21,8 @@ actor ProcessReader {
         var noted: [ProcessIdentity: ProcessNote] = [:], edition = 0
         /// #3198: the answer about the sessions that its rows have.
         var sessions: Int?
+        /// #3232: when the services that its rows have were read.
+        var services: ContinuousClock.Instant?
     }
 
     private var table: ProcessTable
@@ -67,7 +69,7 @@ actor ProcessReader {
     /// `isSeen`: #3201: somebody sees the list, so the root helper may be asked.
     func read(_ tree: FlatTree, _ search: RowSearch, _ reads: ProcessReads, mac: ProcessReads = [], first: Set<ProcessIdentity> = [],
               past: ProcessRowPast = ProcessRowPast(), notes: ProcessNoteLook = ProcessNoteLook(), sessions: ProcessSessionLook? = nil,
-              isSeen: Bool = false) async -> Reading? {
+              services: ProcessServiceLook? = nil, isSeen: Bool = false) async -> Reading? {
         async let ofMac = totals?.read(reads.union(mac))
         let read: [ProcessRow]?
         let reading = Perf.begin("process.read"), helped = helper.next(isSeen: isSeen)
@@ -87,13 +89,15 @@ actor ProcessReader {
         defer { Perf.end("process.order", ordering) }
         let noted = notes.fill(&rows)
         ProcessSessionLook.fill(sessions, &rows)
+        services?.fill(&rows)
         // #3091: a row that has just ended is searched and put in order like the others, so it stays where it was.
         let marks = past.marks(for: rows), listed = rows + marks.endedRows
         let found = finder.find(search, in: listed)
         var tree = tree
         let flat = tree.rows(of: listed, fitting: found.fitting, hidden: found.hidden, ended: Set(marks.endedRows.lazy.map(\.id)))
         return Reading(reads: reads, rows: rows, found: found, flat: flat, tree: tree, totals: all,
-                       traits: ProcessRowTraits.of(rows), marks: marks, leaders: leaders, noted: noted, edition: notes.edition, sessions: sessions?.edition)
+                       traits: ProcessRowTraits.of(rows), marks: marks, leaders: leaders, noted: noted, edition: notes.edition, sessions: sessions?.edition,
+                       services: services?.at)
     }
 
     /// A text typed between two readings. nil: another one was typed before this one's turn came.
@@ -326,7 +330,7 @@ final class ProcessInspectorModel: ObservableObject {
         saveWidths()
         (onWidths, keepWidths) = (nil, { _ in })
         (onChange, onColumns, onNew, onScreen, focusField, focusTable) = (nil, nil, nil, nil, nil, nil)
-        (onReading, history, leaders, alsoReads, sessions) = (nil, nil, nil, { [] }, nil)
+        (onReading, history, leaders, alsoReads, sessions, services) = (nil, nil, nil, { [] }, nil, { nil })
         actions.stop()
         choice.stop()
         frame.stop()
@@ -391,9 +395,9 @@ final class ProcessInspectorModel: ObservableObject {
         rest()
         let reader = reader, pause = pause
         task = Task { [weak self] in
-            while let (tree, search, reads, mac, first, past, notes, sessions, isSeen) = self?.beginReading() {
+            while let (tree, search, reads, mac, first, past, notes, sessions, services, isSeen) = self?.beginReading() {
                 let reading = await reader.read(tree, search, reads, mac: mac, first: first, past: past, notes: notes, sessions: sessions,
-                                                isSeen: isSeen)
+                                                services: services, isSeen: isSeen)
                 if Task.isCancelled { return }              // closed meanwhile: the reading is dropped
                 guard let next = self?.endReading(reading, startedWith: tree, search) else { return }
                 switch next {
@@ -410,16 +414,16 @@ final class ProcessInspectorModel: ObservableObject {
 
     private enum Next { case read, wait(Duration), rest }
 
-    private func beginReading() -> (FlatTree, RowSearch, ProcessReads, ProcessReads, Set<ProcessIdentity>, ProcessRowPast, ProcessNoteLook, ProcessSessionLook?, Bool) {
+    private func beginReading() -> (FlatTree, RowSearch, ProcessReads, ProcessReads, Set<ProcessIdentity>, ProcessRowPast, ProcessNoteLook, ProcessSessionLook?, ProcessServiceLook?, Bool) {
         isReading = true
         begun = now()
         round += 1
         // #3116: nobody sees the GPU column of a covered window; the windows of single programs show its readings too.
         // #3198: and nobody asks for the sessions then.
-        let reads = (isCovered ? reads.subtracting([.gpu, .sessions]) : reads).union(alsoReads()).union(statusReads.intersection(.coalitions))
+        let reads = (isCovered ? reads.subtracting([.gpu, .sessions, .services]) : reads).union(alsoReads()).union(statusReads.intersection(.coalitions))
         lastStatusReads = statusReads
         return (tree, query, reads, statusReads, reads.isDisjoint(with: .facts) ? [] : onScreen?() ?? [],
-                ProcessRowPast(last: last, marks: marks, isGap: isGap, round: round, off: coloursOff), noteLook, sessionLook, !isCovered)
+                ProcessRowPast(last: last, marks: marks, isGap: isGap, round: round, off: coloursOff), noteLook, sessionLook, serviceLook, !isCovered)
     }
 
     /// nil reading: the list could not be read; the old rows stay until the next try.
@@ -435,8 +439,11 @@ final class ProcessInspectorModel: ObservableObject {
             let isNoted = reading.edition == noteLook.edition
             noted = isNoted ? reading.noted : noteLook.fill(&last)
             // #3198: an answer that came during the reading, or the column went: these rows, what is known now.
-            let isAnswered = reading.sessions == sessionLook?.edition
-            if !isAnswered { ProcessSessionLook.fill(sessionLook, &last) }
+            let isAnswered = reading.sessions == sessionLook?.edition && reading.services == serviceLook?.at
+            if !isAnswered {
+                ProcessSessionLook.fill(sessionLook, &last)
+                serviceLook?.fill(&last)
+            }
             if reading.reads.contains(.sessions) { sessions?.ask(last) }
             if isToFold {                                   // #3196: before the entries, which can also close launchd
                 isToFold = false
@@ -807,11 +814,17 @@ final class ProcessInspectorModel: ObservableObject {
     var wantsSessions: Bool { !isStopped && reads.contains(.sessions) }
     private var sessionLook: ProcessSessionLook? { wantsSessions ? sessions?.last : nil }
 
+    /// #3232: which programs are services. nil: the services are not read yet.
+    var services: () -> ProcessServiceLook? = { nil }
+    var wantsServices: Bool { !isStopped && reads.contains(.services) }
+    private var serviceLook: ProcessServiceLook? { wantsServices ? services() : nil }
+
     /// #3198: an answer has come, or the column went: the rows on screen, without another reading.
     func sessionsChanged() {
         guard !isStopped, hasRead else { return }
         let before = last
         ProcessSessionLook.fill(sessionLook, &last)
+        serviceLook?.fill(&last)
         guard last != before else { return }
         reorder()
         if query.isNeeded { match() }
@@ -842,6 +855,7 @@ final class ProcessInspectorModel: ObservableObject {
             sessionsChanged()
         }
         let came = ProcessColumn.reads(new.filter { !old.contains($0) }, sort: nil)
+        if came.contains(.services) { sessionsChanged() }       // #3232: they are there already, also while it is paused
         // #3198: what was found for a column that went is not kept.
         if !refresh.isPaused, !lastReads.isSuperset(of: came) || came.contains(.sessions) { refreshNow() }
     }

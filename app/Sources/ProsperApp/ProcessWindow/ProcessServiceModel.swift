@@ -178,6 +178,26 @@ struct ServiceContent: Equatable {
     }
 }
 
+/// #3232: the labels of the services that run, by their programs.
+struct ProcessServiceLook: Sendable {
+    let labels: [Int32: String], began: Date, at: ContinuousClock.Instant, isWhole: Bool
+
+    @MainActor init(_ reading: ServiceBook.Reading) {
+        labels = Dictionary(reading.jobs.compactMap { job in job.pid.map { ($0, job.label) } }, uniquingKeysWith: { first, _ in first })
+        (began, at, isWhole) = (reading.began, reading.at, reading.untold.isEmpty)
+    }
+
+    /// The number of a program that started later was somebody else's when the services were read.
+    func service(of row: ProcessRow) -> ProcessRowService {
+        guard row.id.started <= began else { return row.parentPID == 1 ? .newer : .notListed }       // launchd starts its own
+        return labels[row.id.pid].map { .label($0) } ?? (isWhole ? .notListed : .untold)
+    }
+
+    func fill(_ rows: inout [ProcessRow]) {
+        for place in rows.indices { rows[place].service = service(of: rows[place]) }
+    }
+}
+
 // MARK: - The last reading
 
 /// The last reading of all services, whoever made it, and the readings that are made while the tab Services does not read.
@@ -307,6 +327,32 @@ final class ServiceBook {
     func service(of row: ProcessRow) -> LaunchJob? {
         guard let last, row.id.started <= last.began else { return nil }
         return last.jobs.first { $0.pid == row.id.pid }
+    }
+
+    /// #3232: the same for every program at once, made once for each reading.
+    var programs: ProcessServiceLook? {
+        guard let last else {
+            made = nil
+            return nil
+        }
+        if made?.at != last.at { made = ProcessServiceLook(last) }
+        return made
+    }
+    private var made: ProcessServiceLook?
+
+    /// #3232: after each reading of the programs. While the column is shown the table hears of each reading of the services, and
+    /// they are read again, but no more often than `least`, when launchd has started a program since.
+    func serve(_ model: ProcessInspectorModel, _ rows: [ProcessRow]) {
+        guard model.wantsServices else {
+            if followers[ObjectIdentifier(model)] != nil { leave(model) }
+            return
+        }
+        follow(model) { [weak model] _ in model?.sessionsChanged() }
+        guard !model.isCovered, !isReading, tab()?.isReading != true else { return }
+        let now = Date()        // one from after now, by a clock that was set back, would be newer than every reading
+        if last.map({ last in rows.contains { $0.parentPID == 1 && $0.id.started > last.began && $0.id.started <= now } }) ?? true {
+            read(isFull: false, .utility)
+        }
     }
 
     static func services(of row: ProcessRow, in reading: Reading) -> [LaunchJob] {

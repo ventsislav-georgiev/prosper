@@ -76,7 +76,7 @@ final class ProcessSecondStatisticsTests: XCTestCase {
     }
     private func row(cpu: Double = 50, fast: Double? = 20, counts: Bool = true, peak: UInt64? = 1, rates: ProcessRates? = nil) -> ProcessRow {
         ProcessRow(id: ProcessIdentity(pid: 7, startSeconds: 10, startMicroseconds: 0), parentPID: 1, userID: geteuid(), user: "example", state: .running, nice: 0,
-                   name: "tool", path: nil, numbers: ProcessNumbers(cpuSeconds: cpu, memory: 1, diskRead: 0, diskWritten: 0, peakMemory: peak, fastSeconds: fast, countsCycles: counts),
+                   name: "tool", path: nil, numbers: ProcessNumbers(cpuSeconds: cpu, memory: 1, diskRead: 0, diskWritten: 0, peakMemory: peak, fastSeconds: fast, cycles: counts ? 1 : nil),
                    rates: rates, age: 100)
     }
     private func line(_ id: ProcessStatistic, _ row: ProcessRow, _ counts: ProcessCounts? = nil) -> ProcessStatisticLine? {

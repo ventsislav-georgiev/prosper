@@ -12,14 +12,14 @@ extension ProcessColumn {
     /// No default: a new column must be given its place.
     var group: ProcessColumnGroup {
         switch self {
-        case .name, .pid, .parentPID, .children, .user, .root, .state, .started, .age, .path, .comment, .session: .process
-        case .cpu, .cpuHistory, .cpuOfMac, .cpuAverage, .cpuSystem, .cpuProgram, .cpuTime, .fastCores, .nice: .cpu
+        case .name, .pid, .parentPID, .children, .user, .root, .state, .started, .age, .path, .comment, .session, .service: .process
+        case .cpu, .cpuHistory, .cpuOfMac, .cpuAverage, .cpuSystem, .cpuProgram, .cpuTime, .fastCores, .cycles, .nice, .background: .cpu
         case .gpu, .gpuTime, .gpuHistory: .gpu
         case .memory, .memoryHistory, .peakMemory, .memoryChange, .residentMemory, .virtualSize: .memory
-        case .disk, .diskHistory, .diskRead, .diskWrite, .diskReadTotal, .diskWrittenTotal: .disk
+        case .disk, .diskHistory, .diskRead, .diskWrite, .diskReadTotal, .diskWrittenTotal, .diskTotal: .disk
         case .power, .energy, .wakeups: .energy
         case .appCPU, .appMemory, .appPower, .appName, .version, .bundleID, .responsible: .app
-        case .signer, .team, .sandboxed, .hardened: .signing
+        case .signer, .team, .sandboxed, .hardened, .protected: .signing
         case .threads, .switches, .faults, .openFiles, .architecture: .details
         }
     }

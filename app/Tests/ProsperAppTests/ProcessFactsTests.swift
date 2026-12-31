@@ -399,7 +399,7 @@ final class ProcessFactColumnTests: XCTestCase {
         XCTAssertEqual(word(0x2000_0003), "Ad hoc")
         XCTAssertEqual(word(0), "Not signed")
         XCTAssertEqual(word(0x2000_0001), "Not known", "signed, by whom the kernel does not say")
-        XCTAssertEqual(word(0x2400_0000), "Not known", "changed since")
+        XCTAssertEqual(word(0x2400_0000), "Broken signature", "changed since")
         let all = ProcessSigning(flags: 0x2001_0005, team: nil)
         XCTAssertTrue(all.isValid && all.allowsDebugging && all.isHardened && !all.isAdHoc && !all.isPlatform)
     }

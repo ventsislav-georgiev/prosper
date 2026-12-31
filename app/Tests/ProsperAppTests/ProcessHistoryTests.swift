@@ -14,7 +14,7 @@ private func made(_ pid: Int32 = 7, start: Int = 10, name: String = "tool", user
     ProcessRow(id: ProcessIdentity(pid: pid, startSeconds: start, startMicroseconds: 0), parentPID: 1, userID: user, user: "example", state: state, nice: 0,
                name: name, path: "/opt/example/\(name)",
                numbers: isRefused ? nil : ProcessNumbers(cpuSeconds: 50, memory: memory, diskRead: 3 << 20, diskWritten: 1 << 20, systemSeconds: 10, peakMemory: peak,
-                                                         residentMemory: 30 << 20, energy: 7_200, fastSeconds: 20, countsCycles: true),
+                                                         residentMemory: 30 << 20, energy: 7_200, fastSeconds: 20, cycles: 9_000_000),
                rates: isRefused ? nil : cpu.map { ProcessRates(cpu: $0, diskRead: read, diskWritten: write, cpuSystem: system, wakeups: 3, memoryChange: 0, power: 0.2, instructionsPerCycle: 0) },
                age: age, gpu: gpu)
 }

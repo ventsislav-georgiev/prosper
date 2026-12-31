@@ -35,6 +35,9 @@ public struct ProcessSigning: Sendable, Equatable {
     public var isPlatform: Bool { has(0x0400_0000) }
     public var isSigned: Bool { has(0x2000_0000) }
 
+    /// #3232: signed, and changed since. Not the same as not signed.
+    public var isBroken: Bool { isSigned && !isValid }
+
     public var signer: Signer {
         guard isSigned else { return .none }
         // Changed since it was signed: the kernel says no longer whose it is.

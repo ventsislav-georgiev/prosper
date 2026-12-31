@@ -142,7 +142,7 @@ final class ProcessTreeSortTests: XCTestCase {
     func testWhichColumnsAddUp() {
         XCTAssertEqual(ProcessColumn.allCases.filter(\.addsUp), [
             .cpuOfMac, .cpu, .cpuSystem, .cpuProgram, .gpu, .memory, .memoryChange, .residentMemory, .virtualSize, .disk, .diskRead, .diskWrite,
-            .diskReadTotal, .diskWrittenTotal, .threads, .switches, .faults, .wakeups, .openFiles, .power, .energy])
+            .diskReadTotal, .diskWrittenTotal, .diskTotal, .threads, .switches, .faults, .wakeups, .openFiles, .power, .energy, .cycles])
         for column in ProcessColumn.allCases where column.addsUp {
             XCTAssertTrue(column.spec.number != nil && !column.spec.isText, "\(column)")
         }

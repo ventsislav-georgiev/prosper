@@ -55,10 +55,10 @@ final class ProcessGroupBookTests: XCTestCase {
         for column in [ProcessColumn.cpu, .cpuOfMac, .disk, .diskRead, .diskWrite, .power] {
             XCTAssertEqual(content(first, column)?.hint, ProcessColumnSpec.tooEarly, "\(column): one reading has no rate")
         }
-        let totals: [ProcessColumn] = [.cpuTime, .cpuAverage, .diskReadTotal, .diskWrittenTotal, .energy]
-        XCTAssertEqual(totals.map { content(first, $0)?.text }, ["0:10.00", "10.0%", "1 MB", "2 MB", "2.0 Wh"],
+        let totals: [ProcessColumn] = [.cpuTime, .cpuAverage, .diskReadTotal, .diskWrittenTotal, .energy, .diskTotal]
+        XCTAssertEqual(totals.map { content(first, $0)?.text }, ["0:10.00", "10.0%", "1 MB", "2 MB", "2.0 Wh", "3 MB"],
                        "the average is over the group's 100 s, not the program's 50")
-        XCTAssertEqual(totals.map { content(first, $0)?.note }, Array(repeating: "Counted by macOS for this program, with its ended helpers and earlier runs", count: 5))
+        XCTAssertEqual(totals.map { content(first, $0)?.note }, Array(repeating: "Counted by macOS for this program, with its ended helpers and earlier runs", count: 6))
         fake.time += 2
         fake.answers[5] = Fake.used(cpu: 13, read: (1 << 20) + 4_000, written: (2 << 20) + 6_000, joules: 7_201)
         let second = await book.fill([member(1, 5)], .coalitions).first

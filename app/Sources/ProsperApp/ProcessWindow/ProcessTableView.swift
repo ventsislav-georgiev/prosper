@@ -810,7 +810,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         if item.fits { content.kind = kind }            // a parent that does not fit the search stays grey
         if column == .name {
             content.icon = icons.image(for: item.row.path)
-            content.note = ProcessNameTip.text(item.row, kind)
+            content.note = ProcessNameTip.text(item.row, kind, service: model.services()?.service(of: item.row).label)
         } else if column == .session, let tip = item.row.session?.tip(in: model.numbers) {
             if content.hint != nil { content.hint = tip } else { content.note = tip }
         }

@@ -185,18 +185,19 @@ final class ProcessTableColumnsTests: XCTestCase {
             id: ProcessIdentity(pid: Int32(k), startSeconds: 1_000 * k, startMicroseconds: 0), parentPID: Int32(k), userID: k == 1 ? 0 : 501,
             user: "u\(k)", state: k == 1 ? .running : .sleeping, nice: Int32(k), name: "n\(k)", path: "/opt/n\(k)",
             numbers: ProcessNumbers(cpuSeconds: 100 * n * n, memory: u, diskRead: u, diskWritten: u, systemSeconds: n, peakMemory: u, residentMemory: u,
-                                    energy: n, fastSeconds: 10 * n * n * n),
+                                    energy: n, fastSeconds: 10 * n * n * n, cycles: u),
             rates: ProcessRates(cpu: n, diskRead: n, diskWritten: n, cpuSystem: n / 4, wakeups: n, memoryChange: n, power: n),
             age: 100 * n, children: k,
             task: .given(ProcessTaskNumbers(threads: k, running: 0, switches: u, faults: u, virtualSize: u)), switchRate: n, openFiles: .given(k))
         row.architecture = k == 1 ? .apple : .rosetta
         row.group = ProcessGroup(members: 2, memory: n, usage: .given(CoalitionUsage()), rates: .init(cpu: n, power: n))
-        row.facts.signing = .given(ProcessSigning(flags: k == 1 ? 0x2001_0001 : 0x2000_0001, team: "TEAM\(k)"))
+        row.facts.signing = .given(ProcessSigning(flags: k == 1 ? 0x2001_0801 : 0x2000_0001, team: "TEAM\(k)"))
         row.facts.isSandboxed = .given(k == 1)
         row.facts.bundle = .given(ProcessBundle(name: "App \(k)", version: "\(k).0", identifier: "com.example.\(k)"))
         row.facts.responsible = .given(ProcessResponsible(pid: 50, name: "owner \(k)"))
         row.gpu = .given(ProcessGPU(clients: 1, seconds: Double(k), share: Double(k) / 10))
         row.comment = "note \(k)"
+        (row.isBackground, row.service) = (k == 1, .label("com.example.\(k)"))
         row.session = ProcessRowSession(name: "s\(k)", master: ProcessIdentity(pid: 50, startSeconds: 1, startMicroseconds: 0))
         return row
     }
@@ -211,12 +212,12 @@ final class ProcessTableColumnsTests: XCTestCase {
             id: ProcessIdentity(pid: 7, startSeconds: 1_000_000, startMicroseconds: 0), parentPID: 3, userID: 0, user: "root", state: .sleeping,
             nice: 5, name: "tool", path: "/usr/bin/tool",
             numbers: ProcessNumbers(cpuSeconds: 3_725.5, memory: 50 << 20, diskRead: 3 << 20, diskWritten: 2 << 30, systemSeconds: 1,
-                                    peakMemory: 80 << 20, residentMemory: 60 << 20, energy: 7_200, fastSeconds: 372.55),
+                                    peakMemory: 80 << 20, residentMemory: 60 << 20, energy: 7_200, fastSeconds: 372.55, cycles: 12_345_678_901),
             rates: ProcessRates(cpu: 1.5, diskRead: 2_000_000, diskWritten: 3_000, cpuSystem: 0.5, wakeups: 12.4, memoryChange: -Double(5 << 20), power: 0.25),
             age: 90_061, children: 2,
             task: .given(ProcessTaskNumbers(threads: 9, running: 0, switches: 100, faults: 4_096, virtualSize: 4 << 30)),
             switchRate: 250, openFiles: .given(11))
-        row.architecture = .rosetta
+        (row.architecture, row.isBackground, row.service) = (.rosetta, true, .label("com.example\n.tool\u{202E}"))
         row.gpu = .given(ProcessGPU(clients: 2, seconds: 75.5, share: 0.12345))
         row.comment = "Keep\n[this](https://example.com)\u{202E}"
         row.session = ProcessRowSession(name: "api\u{202E}", master: row.id)
@@ -233,14 +234,14 @@ final class ProcessTableColumnsTests: XCTestCase {
             .cpuTime: "1:02:05", .cpuHistory: String(format: "%.2f%%", 150 / cores), .memoryHistory: "50 MB", .diskHistory: "2.0 MB/s",
             .gpu: "12.35%", .gpuTime: "1:15.50", .gpuHistory: "12.35%",
             .memory: "50 MB", .peakMemory: "80 MB", .memoryChange: "\u{2212}5 MB", .residentMemory: "60 MB", .virtualSize: "4.0 GB",
-            .disk: "2.0 MB/s", .diskRead: "2.0 MB/s", .diskWrite: "3 KB/s", .diskReadTotal: "3 MB", .diskWrittenTotal: "2.0 GB",
-            .user: "root", .root: "Yes", .nice: "5", .state: "Sleeping",
+            .disk: "2.0 MB/s", .diskRead: "2.0 MB/s", .diskWrite: "3 KB/s", .diskReadTotal: "3 MB", .diskWrittenTotal: "2.0 GB", .diskTotal: "2.0 GB",
+            .user: "root", .root: "Yes", .nice: "5", .background: "Yes", .state: "Sleeping",
             .threads: "9", .switches: "250", .faults: "4096", .wakeups: "12", .openFiles: "11",
-            .power: "250 mW", .energy: "2.0 Wh", .fastCores: "10.0%", .appCPU: "175%", .appMemory: "70 MB", .appPower: "3.2 W",
+            .power: "250 mW", .energy: "2.0 Wh", .fastCores: "10.0%", .cycles: "12.35 G", .appCPU: "175%", .appMemory: "70 MB", .appPower: "3.2 W",
             .started: row.id.started.formatted(date: .numeric, time: .standard), .age: "1 d 1 h", .path: "/usr/bin/tool",
-            .signer: "Developer (ABCDE12345)", .team: "ABCDE12345", .sandboxed: "No", .hardened: "No", .architecture: "Intel (Rosetta)",
+            .signer: "Developer (ABCDE12345)", .team: "ABCDE12345", .sandboxed: "No", .hardened: "No", .protected: "No", .architecture: "Intel (Rosetta)",
             .appName: "Example App", .version: "1.2", .bundleID: "com.example.app", .responsible: "Example (5)",
-            .comment: "Keep [this](https://example.com)", .session: "api",
+            .comment: "Keep [this](https://example.com)", .session: "api", .service: "com.example .tool",
         ]
         for column in ProcessColumn.allCases {
             let content = ProcessCellContent(FlatRow(row: row, depth: 0, hasChildren: false, isOpen: false), column)
@@ -302,9 +303,9 @@ final class ProcessTableColumnsTests: XCTestCase {
         XCTAssertEqual(ProcessColumn.reads([.name, .threads, .faults], sort: nil), .task)
         XCTAssertEqual(ProcessColumn.reads([.name, .children], sort: ProcessSort(column: .openFiles, ascending: true)), [.children, .files])
         let calls = ProcessColumn.allCases.filter { !$0.spec.reads.isEmpty }
-        XCTAssertEqual(calls, [.children, .cpuOfMac, .cpuHistory, .cpu, .cpuAverage, .cpuTime, .gpu, .gpuTime, .gpuHistory, .memory, .memoryHistory, .virtualSize, .disk, .diskHistory, .diskRead, .diskWrite, .diskReadTotal, .diskWrittenTotal,
+        XCTAssertEqual(calls, [.children, .cpuOfMac, .cpuHistory, .cpu, .cpuAverage, .cpuTime, .gpu, .gpuTime, .gpuHistory, .memory, .memoryHistory, .virtualSize, .disk, .diskHistory, .diskRead, .diskWrite, .diskReadTotal, .diskWrittenTotal, .diskTotal,
                                .state, .threads, .switches, .faults, .openFiles, .power, .energy, .appCPU, .appMemory, .appPower,
-                               .signer, .team, .sandboxed, .hardened, .appName, .version, .bundleID, .responsible, .session])
+                               .signer, .team, .sandboxed, .hardened, .protected, .appName, .version, .bundleID, .responsible, .session, .service])
     }
 
     @MainActor

@@ -138,6 +138,10 @@ tag from the now-released section and put it on the new top draft.
   state, bytes and rates, with search, grouping and columns to choose. (#3374)
 - A connection's menu has Go to Process, Copy Remote Address, Ping, Traceroute and Whois; names of remote hosts are
   looked up only if you turn that on in the View menu. (#3374)
+- Process Inspector has five more columns to choose: Disk total, Background, Cycles, Protected by macOS, and Service,
+  the label under which macOS started the program, which the name's tooltip says too. (#3232)
+- The column "Signed by" of Process Inspector now says when a program's signature is broken, which is not the same as
+  not signed. (#3232)
 
 ## v2.215.0
 

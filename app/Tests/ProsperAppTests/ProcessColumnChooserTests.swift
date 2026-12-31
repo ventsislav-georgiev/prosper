@@ -274,7 +274,7 @@ final class ProcessColumnChooserTests: XCTestCase {
         XCTAssertEqual(s.feed.said.count, said)
         XCTAssertEqual(all.delegate?.tableView?(all, shouldSelectRow: 0), false, "a heading")
         all.selectRowIndexes([row(all, "Disk write rate")], byExtendingSelection: false)
-        for _ in 0..<3 { all.keyDown(with: try key(125)) }
+        for _ in 0..<4 { all.keyDown(with: try key(125)) }
         XCTAssertEqual(all.selectedRow, row(all, "Wakeups per second"), "over the heading")
     }
 

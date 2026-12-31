@@ -1,0 +1,30 @@
+{
+  "entry": 3232,
+  "filter": "ProcessMoreColumnsTests",
+  "mutants": [
+    {"name": "m1_the_disk_total_is_only_what_was_read", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessColumns.swift",
+     "old": "(row.numbers?.diskWritten).map { Double(read) + Double($0) }", "new": "(row.numbers?.diskWritten).map { _ in Double(read) }",
+     "expect": "killed", "filter": "ProcessMoreColumnsTests/testTheDiskTotal"},
+    {"name": "m2_a_mac_that_does_not_count_looks_refused", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessColumns.swift",
+     "old": "$0.countsCycles ? nil : $0.isPartial ? ProcessColumnSpec.refused : ProcessColumnSpec.noCycles", "new": "$0.countsCycles ? nil : ProcessColumnSpec.refused",
+     "expect": "killed", "filter": "ProcessMoreColumnsTests/testTheCycles"},
+    {"name": "m3_a_refused_role_is_no", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessColumns.swift",
+     "old": "text: { $0.isBackground.flatMap(F.yesNo) }", "new": "text: { F.yesNo($0.isBackground ?? false) }",
+     "expect": "killed", "filter": "ProcessMoreColumnsTests/testTheBackgroundRole"},
+    {"name": "m4_a_broken_signature_is_not_said", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessColumns.swift",
+     "old": "signing.isBroken ? \"Broken signature\" : \"Not known\"", "new": "\"Not known\"",
+     "expect": "killed", "filter": "ProcessMoreColumnsTests/testABrokenSignatureIsNotAMissingOne"},
+    {"name": "m5_a_number_given_out_again_has_the_old_service", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServiceModel.swift",
+     "old": "guard row.id.started <= began else { return row.parentPID == 1 ? .newer : .notListed }", "new": "",
+     "expect": "killed", "filter": "ProcessMoreColumnsTests/testTheServiceOfAProgram"},
+    {"name": "m6_the_tooltip_leaves_the_service_out", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessRowColour.swift",
+     "old": "if let service { lines.append(line(\"Service\", service)) }", "new": "",
+     "expect": "killed", "filter": "ProcessMoreColumnsTests/testTheTooltipOfTheNameSaysTheService"},
+    {"name": "m7_the_services_are_read_after_every_reading", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServiceModel.swift",
+     "old": "$0.parentPID == 1 && $0.id.started > last.began && $0.id.started <= now", "new": "$0.parentPID == 1",
+     "expect": "killed", "filter": "ProcessMoreColumnsTests/testTheServicesAreReadAgainOnlyWhenLaunchdStartedAProgram"},
+    {"name": "m8_a_new_answer_does_not_reach_the_table", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServiceModel.swift",
+     "old": "follow(model) { [weak model] _ in model?.sessionsChanged() }", "new": "follow(model) { _ in }",
+     "expect": "killed", "filter": "ProcessMoreColumnsTests/testInTheWindow"}
+  ]
+}

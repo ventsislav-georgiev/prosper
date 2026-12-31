@@ -10,15 +10,15 @@ enum ProcessColumn: String, CaseIterable, Sendable {
     case cpuOfMac, cpuHistory, cpu, cpuAverage, cpuSystem, cpuProgram, cpuTime
     case gpu, gpuTime, gpuHistory
     case memory, memoryHistory, peakMemory, memoryChange, residentMemory, virtualSize
-    case disk, diskHistory, diskRead, diskWrite, diskReadTotal, diskWrittenTotal
-    case user, root, nice, state
+    case disk, diskHistory, diskRead, diskWrite, diskReadTotal, diskWrittenTotal, diskTotal
+    case user, root, nice, background, state
     case threads, switches, faults, wakeups, openFiles
-    case power, energy, fastCores
+    case power, energy, fastCores, cycles
     case appCPU, appMemory, appPower
     case started, age, path, comment
-    case signer, team, sandboxed, hardened, architecture
+    case signer, team, sandboxed, hardened, protected, architecture
     case appName, version, bundleID, responsible
-    case session
+    case session, service
 
     private static let specs = Dictionary(uniqueKeysWithValues: allCases.map { ($0, $0.made) })
     var spec: ProcessColumnSpec { Self.specs[self] ?? made }
@@ -28,11 +28,11 @@ enum ProcessColumn: String, CaseIterable, Sendable {
     var addsUp: Bool {
         switch self {
         case .cpuOfMac, .cpu, .cpuSystem, .cpuProgram, .gpu, .memory, .memoryChange, .residentMemory, .virtualSize,
-             .disk, .diskRead, .diskWrite, .diskReadTotal, .diskWrittenTotal,
-             .threads, .switches, .faults, .wakeups, .openFiles, .power, .energy: true
+             .disk, .diskRead, .diskWrite, .diskReadTotal, .diskWrittenTotal, .diskTotal,
+             .threads, .switches, .faults, .wakeups, .openFiles, .power, .energy, .cycles: true
         case .name, .pid, .parentPID, .children, .cpuHistory, .cpuAverage, .cpuTime, .gpuTime, .gpuHistory, .memoryHistory, .peakMemory,
-             .diskHistory, .user, .root, .nice, .state, .fastCores, .appCPU, .appMemory, .appPower, .started, .age, .path, .comment,
-             .signer, .team, .sandboxed, .hardened, .architecture, .appName, .version, .bundleID, .responsible, .session: false
+             .diskHistory, .user, .root, .nice, .background, .state, .fastCores, .appCPU, .appMemory, .appPower, .started, .age, .path, .comment,
+             .signer, .team, .sandboxed, .hardened, .protected, .architecture, .appName, .version, .bundleID, .responsible, .session, .service: false
         }
     }
 
@@ -122,6 +122,12 @@ enum ProcessColumn: String, CaseIterable, Sendable {
         case .diskWrittenTotal:
             return .counted("Written", "Disk written since the start", width: 90, text: StatsFormat.bytes,
                             own: { ($0.numbers?.diskWritten).map { Double($0) } }, group: { ($0.usage.value?.diskWritten).map { Double($0) } })
+        case .diskTotal:       // #3232
+            return .counted("Disk total", "Disk read and written since the start", width: 90, isDisk: true, text: StatsFormat.bytes, own: { row in
+                (row.numbers?.diskRead).flatMap { read in (row.numbers?.diskWritten).map { Double(read) + Double($0) } }
+            }, group: { all in
+                (all.usage.value?.diskRead).flatMap { read in (all.usage.value?.diskWritten).map { Double(read) + Double($0) } }
+            }).saying("What the program has read and what it has written, as one number.")
 
         case .user:
             return .words("User", width: 130, isUsual: true, text: { $0.user.map(ProcessText.shown) ?? String($0.userID) },
@@ -129,6 +135,10 @@ enum ProcessColumn: String, CaseIterable, Sendable {
         case .root:         // the first click puts the ones that do at the top
             return .words("Root", "Runs as root", width: 60, text: { $0.userID == 0 ? "Yes" : "No" }, key: { $0.userID == 0 ? 0 : 1 })
         case .nice: return .number("Nice", "Nice value", width: 60, text: F.whole) { Double($0.nice) }
+        case .background:      // #3232
+            return .words("Background", "Runs in the background", width: 90, lacking: { _ in ProcessColumnSpec.noRole },
+                          text: { $0.isBackground.flatMap(F.yesNo) }, key: { $0.isBackground.map { $0 ? 0 : 1 } })
+                .saying("Yes: macOS runs the program slower, so that other programs go first.")
         case .state: return .words("State", width: 80, reads: .task, text: { $0.state.flatMap(F.state) }, key: { $0.state.flatMap(F.state) })
 
         case .threads: return .number("Threads", width: 80, reads: .task, text: F.whole) { ($0.task.value?.threads).map { Double($0) } }
@@ -158,6 +168,11 @@ enum ProcessColumn: String, CaseIterable, Sendable {
                            }, text: F.percent) { row in
                 row.numbers.flatMap { all in all.cpuSeconds > 0 ? all.fastSeconds.map { min($0 / all.cpuSeconds, 1) } : nil }
             }
+        case .cycles:          // #3232
+            return .number("Cycles", "CPU cycles since the start", width: 80, lacking: { row in
+                row.numbers.flatMap { $0.countsCycles ? nil : $0.isPartial ? ProcessColumnSpec.refused : ProcessColumnSpec.noCycles }
+            }, text: F.count) { ($0.numbers?.cycles).map { Double($0) } }
+                .saying("How many steps the cores have made for the program. M, G and T: millions, billions and trillions.")
         case .appCPU:
             return .app("App CPU", "CPU of the app with its helpers", width: 80, isRate: true, reads: .appUse, text: StatsFormat.percent) { $0.rates.cpu }
                 .saying(ProcessColumnSpec.aboutCore).from(0.01)
@@ -186,13 +201,18 @@ enum ProcessColumn: String, CaseIterable, Sendable {
 
         // #3088
         case .signer:
-            return .fact("Signed by", "Signed by, as macOS says of the running program", width: 170, reads: .signing, \.signing, text: F.signer)
+            var spec = ProcessColumnSpec.fact("Signed by", "Signed by, as macOS says of the running program", width: 170, reads: .signing, \.signing, text: F.signer)
+            spec.note = { $0.facts.signing.value?.isBroken == true ? ProcessColumnSpec.broken : nil }       // #3232
+            return spec
         case .team:
             return .fact("Team", "Team of the developer", width: 110, reads: .signing, \.signing,
                          none: { $0.isTeamKnown ? ProcessColumnSpec.noTeam : ProcessColumnSpec.refused }) { $0.team }
         case .sandboxed: return .fact("Sandboxed", "Runs in a sandbox", width: 90, reads: .sandbox, \.isSandboxed, isYesNo: true, text: F.yesNo)
         case .hardened:
             return .fact("Hardened", "Hardened runtime", width: 90, reads: .signing, \.signing, isYesNo: true) { F.yesNo($0.isHardened) }
+        case .protected:       // #3232
+            return .fact("Protected", "Protected by macOS", width: 90, reads: .signing, \.signing, isYesNo: true) { F.yesNo($0.isRestricted) }
+                .saying("Yes: macOS lets nobody load other code into the program when it is started.")
         case .architecture:
             return .words("Architecture", "Architecture it runs as", width: 110, lacking: { _ in ProcessColumnSpec.refused },
                           text: { $0.architecture.map(F.architecture) }, key: { $0.architecture.map(F.architecture) })
@@ -202,6 +222,10 @@ enum ProcessColumn: String, CaseIterable, Sendable {
         case .responsible:
             return .fact("Responsible", "Responsible app", width: 170, reads: .responsible, \.responsible, text: F.responsible)
         case .session: return .session
+        case .service:         // #3232
+            return .words("Service", "Service that the program is", width: 220, reads: .services, lacking: ProcessColumnSpec.lackingService,
+                          text: { ($0.service?.label).map(ProcessText.shown) }, key: { ($0.service?.label).map { F.folded(ProcessText.shown($0)) } })
+                .saying("The label under which macOS (launchd) started the program. The tab Services has more about it.")
         }
     }
 }
@@ -225,6 +249,21 @@ struct ProcessColumnSpec: Sendable {
     static let silentApp = "The app around this program does not say."
     static let countedTogether = "Counted by macOS for this program, with its ended helpers and earlier runs"
     static let oneKind = "This Mac has one kind of cores, or macOS does not tell them apart."
+    // #3232
+    static let noRole = "macOS tells this only of your own programs."
+    static let noCycles = "This Mac does not count the cycles of its cores."
+    static let broken = "The program was signed, and it is not as it was signed any more: its code in memory was changed, by a debugger or by something else."
+    static let noService = "This program is not in the list of services that macOS gives."
+    static let untoldService = "macOS did not tell all of its services."
+
+    @Sendable static func lackingService(_ row: ProcessRow) -> String? {
+        switch row.service {
+        case .notListed: noService
+        case .untold: untoldService
+        case .newer: "This program started after the services were read. \(tooEarly)"
+        case .label, nil: tooEarly
+        }
+    }
     // #3116
     static let noGPU = "macOS does not tell on this Mac how much of the GPU each program uses."
     static let refusedGPU = "macOS does not tell how much of the GPU this program uses."
@@ -548,8 +587,14 @@ enum ProcessFormat {
         case .developer: "Developer" + (signing.team.map { " (\($0))" } ?? "")
         case .adHoc: "Ad hoc"
         case .none: "Not signed"
-        case .unknown: "Not known"
+        case .unknown: signing.isBroken ? "Broken signature" : "Not known"
         }
+    }
+
+    /// #3232: numbers too long to be read whole.
+    @Sendable static func count(_ value: Double) -> String? {
+        for (size, unit) in [(1e12, "T"), (1e9, "G"), (1e6, "M")] where value >= size { return String(format: "%.2f %@", value / size, unit) }
+        return whole(value)
     }
 
     @Sendable static func architecture(_ architecture: ProcessArchitecture) -> String {

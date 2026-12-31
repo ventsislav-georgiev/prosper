@@ -211,6 +211,7 @@ final class ProcessInspectorWindow {
         model.onReading = { [weak self, weak model] in
             if let model { self?.details.take($0, isCovered: model.isCovered, interval: model.refresh.interval.time) }
             self?.details.services.book.readFirst()
+            if let model { self?.details.services.book.serve(model, $0) }   // #3232
             self?.notes.model?.take($0)
             self?.goToAwaited()
         }
@@ -222,6 +223,7 @@ final class ProcessInspectorWindow {
         model.frame.services.known = { [weak self] id in self?.details.services.book.last?.jobs.first { $0.id == id } }
         model.leaders = leaders
         model.sessions = details.sessions
+        model.services = { [weak self] in self?.details.services.book.programs }
         model.alsoReads = { [weak self] in
             var reads: ProcessReads = self?.details.showsGPU == true ? .gpu : []
             if self?.details.showsSession == true { reads.insert(.sessions) }
@@ -282,6 +284,7 @@ final class ProcessInspectorWindow {
                 self.coverObserver = nil
                 self.holdHistory(false)
                 self.model?.stop()
+                if let model = self.model { self.details.services.book.leave(model) }       // #3232
                 self.model = nil
                 self.window = nil
                 self.awaited = nil

@@ -302,7 +302,7 @@ struct ProcessRowPaint {
 
 /// #3091: the tooltip of the name. Texts of foreign programs are one line each; arguments are never shown.
 enum ProcessNameTip {
-    static func text(_ row: ProcessRow, _ kind: ProcessRowKind?) -> String {
+    static func text(_ row: ProcessRow, _ kind: ProcessRowKind?, service: String? = nil) -> String {
         func line(_ name: String, _ text: String) -> String { "\(name): \(ProcessText.shown(String(text.prefix(1_024))))" }
         var lines: [String] = []
         if let path = row.path { lines.append(line("Path", path)) }
@@ -311,6 +311,7 @@ enum ProcessNameTip {
         if let app = row.facts.responsible.value, app.pid != row.id.pid {
             lines.append(line("Responsible app", app.name.map { "\($0) (\(app.pid))" } ?? "PID \(app.pid)"))
         }
+        if let service { lines.append(line("Service", service)) }       // #3232
         if let bundle = row.facts.bundle.value, let name = bundle.name {
             lines.append(line("Bundle", ([name] + [bundle.version, bundle.identifier.map { "(\($0))" }].compactMap { $0 }).joined(separator: " ")))
         }

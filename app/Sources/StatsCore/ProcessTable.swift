@@ -100,6 +100,9 @@ public struct ProcessReads: OptionSet, Sendable, Hashable {
 
     /// #3198: which Agent Session each program belongs to, by ProcessSessionBook, which a reading never waits for.
     public static let sessions = ProcessReads(rawValue: 65_536)
+
+    /// #3232: no call: which service each program is, from the list of services that the window has.
+    public static let services = ProcessReads(rawValue: 131_072)
 }
 
 /// What came of a call that is made only when asked for.
@@ -133,7 +136,8 @@ public struct ProcessNumbers: Sendable, Equatable {
     // #3089; nil: this Mac or this macOS does not tell.
     public internal(set) var energy: Double?                // joules
     public internal(set) var fastSeconds: Double?           // the part of cpuSeconds spent on the fast cores
-    public internal(set) var countsCycles = false           // #3361: this Mac counts instructions and cycles
+    public internal(set) var cycles: UInt64?                // #3232: of the cores; nil: this Mac does not count them, as a virtual one
+    public var countsCycles: Bool { cycles != nil }         // #3361
     /// #3201: from the root helper, which tells no peak memory, wakeups or fast cores.
     public var isPartial: Bool { peakMemory == nil }
 }
@@ -205,8 +209,15 @@ public struct ProcessRow: Sendable, Equatable, Identifiable {
     public internal(set) var gpu = ProcessAnswer<ProcessGPU>.notAsked   // #3116
     public var comment: String?                                     // #3095: what the person wrote about the program; nil: nothing
     public var session: ProcessRowSession?                          // #3198: nil: none is known, or not asked for
+    public var service: ProcessRowService?                          // #3232: nil: not asked for, or the services are not read yet
     /// #3303: also when the list does not ask for `task`, for the program's own window. nil: macOS tells it, or nobody did.
     package internal(set) var told: ProcessToldTask?
+}
+
+/// #3232: the service that a program is, by its label. `newer`: the program started after the list of services was read.
+public enum ProcessRowService: Sendable, Equatable {
+    case label(String), notListed, untold, newer
+    public var label: String? { if case .label(let label) = self { label } else { nil } }
 }
 
 /// #3198: the Agent Session of a program, or the one that a program without a parent says it was started by.
@@ -621,7 +632,7 @@ public struct ProcessTable: Sendable {
                               systemSeconds: seconds(usage.systemTicks), peakMemory: usage.peakMemory,
                               residentMemory: usage.residentMemory,
                               energy: usage.energy.map { Double($0) / 1_000_000_000 }, fastSeconds: usage.fastTicks.map(seconds),
-                              countsCycles: usage.cycles != nil)
+                              cycles: usage.cycles)
     }
 
     private static func power(from before: UInt64?, to now: UInt64?, seconds: Double) -> Double? {
