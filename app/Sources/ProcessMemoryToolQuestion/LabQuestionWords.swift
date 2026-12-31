@@ -28,6 +28,16 @@ package struct LabQuestionWords: Equatable, Sendable {
         ownBuildBox = question.ownBuildBox ? "This is my own build of \(program)" : nil
     }
 
+    /// #3407: whose windows lie over the question, the one in front first; a nil name: not known. nil: nobody's.
+    package static func cover(_ names: [String?]) -> String? {
+        guard let first = names.first else { return nil }
+        let name = first.map(quoted) ?? "another program"
+        guard names.count > 1 else {
+            return "A window of \(name) lies over this question. Move this window or quit \(first == nil ? "that program" : name) to go on."
+        }
+        return "Windows of \(name) and \(names.count - 1) more lie over this question. Move this window or quit them to go on."
+    }
+
     /// The quotes around a name are ours: none inside it can end them.
     static func quoted(_ name: String) -> String {
         let marks: Set<Character> = ["\"", "“", "”", "„", "‟", "«", "»", "＂", "〝", "〞", "〟"]

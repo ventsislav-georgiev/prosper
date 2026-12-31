@@ -15,6 +15,11 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
         var now = 100.0, isSeen = true, shown = 0
         /// What lies in front of the window; nil: macOS does not say.
         var above: [LabWindowAbove]? = []
+        /// What the kernel says; nothing of a number that is not in it.
+        var programs = ProcessMemoryToolQuestionTests.programs
+        /// For which numbers it was asked.
+        var askedFor: [pid_t] = []
+        var said: [String] = []
 
         /// Of this row: each question ends with it, and its timer too.
         static var made: [Rig] = []
@@ -24,6 +29,11 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
             window.clock = { [unowned self] in now }
             window.isSeen = { [unowned self] _ in isSeen }
             window.above = { [unowned self] _ in above }
+            window.whose = { [unowned self] pid in
+                askedFor.append(pid)
+                return programs[pid]
+            }
+            window.say = { [unowned self] _, text in said.append(text) }
             window.show = { [unowned self] _ in shown += 1 }
             window.icon = { _ in NSImage(size: NSSize(width: 32, height: 32)) }
         }
@@ -47,6 +57,27 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
         }
 
         func pressAllow() { press(window.panel?.read) }
+
+        /// As the timer does ten times a second.
+        func look(_ windows: [LabWindowAbove]?) {
+            above = windows
+            window.timer?.fire()
+        }
+    }
+
+    /// Made-up numbers: macOS' window server and Dock, and programs of the person.
+    nonisolated private static let server: pid_t = 400, dock: pid_t = 600, painter: pid_t = 5000, other: pid_t = 5001, third: pid_t = 5002, unknown: pid_t = 5003
+    nonisolated private static let dockPath = "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"
+    /// Made-up programs in the two folders of macOS' help for the eyes.
+    nonisolated private static let support = "/System/Library/PrivateFrameworks/AccessibilitySupport.framework/Versions/"
+    nonisolated private static let visuals = support + "A/Resources/Visuals.app/Contents/MacOS/Visuals"
+    nonisolated private static let visualSupport = "/System/Library/PrivateFrameworks/UniversalAccess.framework/Versions/A/Resources/Support.app/Contents/MacOS/Support"
+    nonisolated fileprivate static let programs: [pid_t: LabFacts] = [
+        server: facts(server, "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer", user: getuid() + 1), dock: facts(dock, dockPath),
+        painter: facts(painter, "/Applications/Painter.app/Contents/MacOS/paint"), other: facts(other, "/usr/local/bin/borders"), third: facts(third, "/Users/example/third"),
+    ]
+    nonisolated private static func facts(_ pid: pid_t, _ path: String?, user: uid_t = getuid()) -> LabFacts {
+        LabFacts(pid: pid, unique: UInt64(pid), version: 1, users: [user, user, user], path: path, flags: 0)
     }
 
     override func tearDown() async throws {
@@ -239,18 +270,18 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
 
     /// macOS tells nobody of a window over a part of another: the look ten times a second finds it. The row fires it itself.
     func testAWindowOverAPartThatComesGoesOrMovesStartsTheHalfSecondAnew() throws {
-        for (what, isAnew, change) in [("goes", true, { _ in [] }), ("moves", true, { [LabWindowAbove(number: 7, frame: $0.offsetBy(dx: 5, dy: 0))] }),
-                                       ("another in its place", true, { [LabWindowAbove(number: 8, frame: $0)] }),
-                                       ("stands still", false, { [LabWindowAbove(number: 7, frame: $0)] }),
-                                       ("one beside the window", false, { [LabWindowAbove(number: 7, frame: $0), LabWindowAbove(number: 9, frame: $0.offsetBy(dx: 3000, dy: 0))] }),
-                                       ("the pointer", false, { [LabWindowAbove(number: 7, frame: $0), LabWindowAbove(number: 9, frame: $0, layer: LabWindowAbove.pointer)] }),
-                                       ("a wholly see-through one", false, { [LabWindowAbove(number: 7, frame: $0), LabWindowAbove(number: 9, frame: $0, alpha: 0)] }),
-                                       ("a slightly visible one", true, { [LabWindowAbove(number: 7, frame: $0), LabWindowAbove(number: 9, frame: $0, alpha: 0.1)] }),
+        for (what, isAnew, change) in [("goes", true, { _ in [] }), ("moves", true, { [LabWindowAbove(number: 7, owner: Self.dock, frame: $0.offsetBy(dx: 5, dy: 0))] }),
+                                       ("another in its place", true, { [LabWindowAbove(number: 8, owner: Self.dock, frame: $0)] }),
+                                       ("stands still", false, { [LabWindowAbove(number: 7, owner: Self.dock, frame: $0)] }),
+                                       ("one beside the window", false, { [LabWindowAbove(number: 7, owner: Self.dock, frame: $0), LabWindowAbove(number: 9, owner: Self.dock, frame: $0.offsetBy(dx: 3000, dy: 0))] }),
+                                       ("the pointer", false, { [LabWindowAbove(number: 7, owner: Self.dock, frame: $0), LabWindowAbove(number: 9, owner: Self.server, frame: $0, layer: LabWindowAbove.pointer)] }),
+                                       ("a wholly see-through one", false, { [LabWindowAbove(number: 7, owner: Self.dock, frame: $0), LabWindowAbove(number: 9, owner: Self.dock, frame: $0, alpha: 0)] }),
+                                       ("a slightly visible one", true, { [LabWindowAbove(number: 7, owner: Self.dock, frame: $0), LabWindowAbove(number: 9, owner: Self.dock, frame: $0, alpha: 0.1)] }),
                                        ("macOS says nothing for once", true, { _ in nil })] as [(String, Bool, (NSRect) -> [LabWindowAbove]?)] {
             let rig = Rig(), question = Self.question()
             rig.ask(question)
             let panel = try XCTUnwrap(rig.window.panel), timer = try XCTUnwrap(rig.window.timer)
-            let button = NSRect(x: panel.frame.maxX - 150, y: panel.frame.minY, width: 150, height: 60), before = [LabWindowAbove(number: 7, frame: button)]
+            let button = NSRect(x: panel.frame.maxX - 150, y: panel.frame.minY, width: 150, height: 60), before = [LabWindowAbove(number: 7, owner: Self.dock, frame: button)]
             rig.above = before
             timer.fire()
             rig.now = 110
@@ -283,19 +314,22 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
         rig.above = []
         rig.pressAllow()
         rig.now = 121
-        rig.above = [LabWindowAbove(number: 7, frame: try XCTUnwrap(rig.window.panel).frame)]
+        rig.above = [LabWindowAbove(number: 7, owner: Self.dock, frame: try XCTUnwrap(rig.window.panel).frame)]
         rig.pressAllow()
         XCTAssertEqual(rig.answers.value, [], "one that came since the last look")
         rig.now = 121.5
         rig.pressAllow()
-        XCTAssertEqual(rig.answers.value, [Self.yes(question)], "one that only stands there does not block")
+        XCTAssertEqual(rig.answers.value, [Self.yes(question)], "one of macOS' that only stands there does not block")
     }
 
     func testWhatMacOSTellsOfAWindow() throws {
         let place = CGRect(x: 10, y: 20, width: 300, height: 100).dictionaryRepresentation
-        let told = try XCTUnwrap(LabWindowAbove.from([kCGWindowNumber as String: 7, kCGWindowBounds as String: place, kCGWindowLayer as String: 25, kCGWindowAlpha as String: 0.5], top: 1000))
+        let told = try XCTUnwrap(LabWindowAbove.from([kCGWindowNumber as String: 7, kCGWindowOwnerPID as String: 321, kCGWindowBounds as String: place, kCGWindowLayer as String: 25, kCGWindowAlpha as String: 0.5], top: 1000))
         XCTAssertEqual(told.frame, NSRect(x: 10, y: 880, width: 300, height: 100), "counted from below")
-        XCTAssertEqual([Double(told.number), Double(told.layer), told.alpha], [7, 25, 0.5])
+        XCTAssertEqual([Double(told.number), Double(told.owner), Double(told.layer), told.alpha], [7, 321, 25, 0.5])
+        for pid in [nil, Int.max] {
+            XCTAssertEqual(LabWindowAbove.from([kCGWindowNumber as String: 7, kCGWindowBounds as String: place, kCGWindowOwnerPID as String: pid as Any], top: 0)?.owner, 0, "not told")
+        }
         XCTAssertEqual(LabWindowAbove.from([kCGWindowNumber as String: 7, kCGWindowBounds as String: place], top: 0)?.alpha, 1, "what is not told covers")
         XCTAssertTrue(LabWindowAbove.from([:], top: 0) == nil)
     }
@@ -311,6 +345,220 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
         XCTAssertEqual(rig.answers.value, [])
         rig.press(rig.window.panel?.no)
         XCTAssertEqual(rig.answers.value, [.no], "a no always counts")
+    }
+
+    // MARK: whose window lies over it (#3407)
+
+    /// However long and at whatever layer a stranger's window stands there: no yes. Half a second after it has gone, or the question
+    /// was moved out from under it, there is one.
+    func testAStrangersWindowThatStandsStillLeavesNoYesUntilItHasGone() throws {
+        for (what, owner, layer) in [("a program", Self.painter, 0), ("at the pointer's layer", Self.painter, LabWindowAbove.pointer), ("one the kernel says nothing of", Self.unknown, 0),
+                                     ("one macOS gave no number for", 0, LabWindowAbove.pointer)] {
+            for isMovedAway in [false, true] {
+                let rig = Rig(), question = Self.question()
+                rig.programs[0] = Self.facts(0, "/mach_kernel", user: getuid() + 1)
+                rig.ask(question)
+                rig.now = 110
+                let panel = try XCTUnwrap(rig.window.panel), cover = [LabWindowAbove(number: 7, owner: owner, frame: panel.frame, layer: layer)]
+                rig.look(cover)
+                XCTAssertFalse(panel.read.isEnabled, what)
+                for wait in [0.25, 0.5, 1000] {
+                    rig.now += wait
+                    rig.look(cover)
+                    rig.pressAllow()
+                    XCTAssertEqual(rig.answers.value, [], what)
+                }
+                if isMovedAway { panel.setFrameOrigin(NSPoint(x: panel.frame.maxX + 40, y: panel.frame.minY)) } else { rig.look([]) }
+                XCTAssertTrue(panel.read.isEnabled && panel.why == nil, what)
+                let gone = rig.now
+                rig.now = gone + 0.25
+                rig.pressAllow()
+                XCTAssertEqual(rig.answers.value, [], "\(what): too early")
+                rig.now = gone + 0.5
+                rig.pressAllow()
+                XCTAssertEqual(rig.answers.value, [Self.yes(question)], what)
+            }
+        }
+    }
+
+    func testMacOSWindowsAndOnesBesideOrWhollySeeThroughLeaveAYes() throws {
+        for (what, owner, layer, away, alpha) in [("the window server's", Self.server, 24, 0, 1), ("the pointer", Self.server, LabWindowAbove.pointer, 0, 1), ("the Dock's", Self.dock, 20, 0, 1),
+                                                  ("a stranger's beside it", Self.painter, 0, 3000, 1), ("a stranger's wholly see-through", Self.painter, 0, 0, 0)] as [(String, pid_t, Int, CGFloat, Double)] {
+            let rig = Rig(), question = Self.question()
+            rig.ask(question)
+            let panel = try XCTUnwrap(rig.window.panel)
+            rig.look([LabWindowAbove(number: 7, owner: owner, frame: panel.frame.offsetBy(dx: away, dy: 0), layer: layer, alpha: alpha)])
+            XCTAssertTrue(panel.read.isEnabled && panel.why == nil, what)
+            rig.now += 0.5
+            rig.pressAllow()
+            XCTAssertEqual(rig.answers.value, [Self.yes(question)], what)
+        }
+    }
+
+    /// What macOS draws for a person who needs help to see lies above most windows and must leave a yes; its neighbours do not.
+    func testMacOSHelpForTheEyesLeavesAYesAndItsNeighboursDoNot() throws {
+        for (path, isYes) in [(Self.visuals, true), (Self.visualSupport, true), (Self.support + "A/Visuals", false), (Self.support + "Current/Resources/Visuals", false),
+                              ("/System/Library/PrivateFrameworks/Other.framework/Versions/A/Resources/Visuals", false)] {
+            let rig = Rig(), question = Self.question()
+            rig.programs[Self.other] = Self.facts(Self.other, path)
+            rig.window.real = { $0 }
+            rig.ask(question)
+            rig.look([LabWindowAbove(number: 7, owner: Self.other, frame: try XCTUnwrap(rig.window.panel).frame, layer: 1500)])
+            rig.now += 0.25
+            rig.pressAllow()
+            XCTAssertEqual(rig.answers.value, [], path)
+            rig.now += 0.25
+            rig.pressAllow()
+            XCTAssertEqual(rig.answers.value, isYes ? [Self.yes(question)] : [], path)
+        }
+    }
+
+    /// One that came since the last look shows at the press, and with a yes already possible.
+    func testAStrangersWindowThatCameSinceTheLastLookShowsAtThePress() throws {
+        let rig = Rig()
+        rig.ask(Self.question())
+        rig.now = 110
+        let panel = try XCTUnwrap(rig.window.panel)
+        rig.above = [LabWindowAbove(number: 7, owner: Self.painter, frame: panel.frame)]
+        for _ in 0..<3 {
+            rig.pressAllow()
+            rig.now += 10
+        }
+        XCTAssertEqual(rig.answers.value, [])
+        XCTAssertFalse(panel.read.isEnabled)
+    }
+
+    func testRefusingWorksUnderACover() throws {
+        let ways: [(String, (LabQuestionPanel) -> Void)] = [("the button", { $0.no.sendAction($0.no.action, to: $0.no.target) }), ("Escape", { $0.cancelOperation(nil) }), ("closing", { $0.performClose(nil) })]
+        for (what, act) in ways {
+            let rig = Rig()
+            rig.ask(Self.question())
+            let panel = try XCTUnwrap(rig.window.panel)
+            rig.look([LabWindowAbove(number: 7, owner: Self.painter, frame: panel.frame)])
+            XCTAssertTrue(panel.no.isEnabled, what)
+            act(panel)
+            XCTAssertEqual(rig.answers.value, [.no], what)
+        }
+    }
+
+    func testWhoseAWindowIs() throws {
+        let me: uid_t = 501, real: (String) -> String? = { $0 }
+        func of(_ path: String?, _ users: [uid_t] = [501, 501, 501], real: (String) -> String? = real) -> LabWindowOwner {
+            LabWindowOwner.of(LabFacts(pid: 9, unique: 9, version: 1, users: users, path: path, flags: 0), me: me, real: real)
+        }
+        XCTAssertEqual(of("/x/WindowServer", [88, 88, 88]), .otherUser)
+        XCTAssertEqual(of(nil, [88, 88, 88]), .otherUser)
+        for users in [[0, 501, 0], [501, 0, 0], [0, 0, 501]] as [[uid_t]] { XCTAssertEqual(of("/x/tool", users), .stranger("tool"), "the person's, with another's rights: \(users)") }
+        XCTAssertEqual(of("/x/tool", []), .stranger("tool"))
+        for path in [Self.dockPath, Self.visuals, Self.visualSupport] { XCTAssertEqual(of(path), .macOS, path) }
+        for path in ["/System/Library/CoreServicesX/Dock", "/System/Library/CoreServices", "/System/Library/CoreServices/", "/System/Library/CoreServices/../Dock", "/System/Library/CoreServices/A/../../Dock",
+                     "/System/Library/CoreServices/./Dock", "/System/Library/CoreServices//Dock", "/Users/example/System/Library/CoreServices/Dock", "/system/library/coreservices/Dock",
+                     "/usr/bin/osascript", "/System/Applications/Dock", Self.support + "Current/Resources/Dock", Self.support + "A/Dock", Self.support + "A/ResourcesX/Dock", Self.support + "A/Resources/../Dock",
+                     "/System/Library/PrivateFrameworks/AccessibilitySupport.framework/Dock", "/System/Library/PrivateFrameworks/Other.framework/Versions/A/Resources/Dock"] {
+            guard case .stranger = of(path) else { XCTFail(path); continue }
+        }
+        XCTAssertEqual(of(Self.dockPath, real: { _ in "/Users/example/Dock" }), .stranger("Dock"), "through a symbolic link")
+        XCTAssertEqual(of(Self.dockPath, real: { _ in nil }), .stranger("Dock"), "no such file")
+        XCTAssertEqual(LabWindowOwner.of(nil), .stranger(nil))
+
+        let folder = tempDir(), file = folder.appendingPathComponent("file"), link = folder.appendingPathComponent("link")
+        try Data().write(to: file)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+        let told = try XCTUnwrap(LabWindowOwner.real(link.path))
+        XCTAssertEqual(told, LabWindowOwner.real(file.path))
+        XCTAssertTrue(told.hasSuffix("/file"), told)
+        XCTAssertTrue(LabWindowOwner.real(folder.appendingPathComponent("none").path) == nil)
+    }
+
+    /// Asked once while the window is in the list, and anew for the next window: the number may be another program's by then.
+    func testTheKernelIsAskedOnceForEachWindowAndAgainWhenTheNumberIsUsedAgain() throws {
+        let rig = Rig(), question = Self.question()
+        rig.ask(question)
+        let panel = try XCTUnwrap(rig.window.panel)
+        func window(_ number: Int, dx: CGFloat = 0) -> LabWindowAbove { LabWindowAbove(number: number, owner: Self.dock, frame: panel.frame.offsetBy(dx: dx, dy: 0)) }
+        rig.look([window(9, dx: 3000)])
+        XCTAssertEqual(rig.askedFor, [], "one beside it is nobody's business")
+        for _ in 0..<5 { rig.look([window(7)]) }
+        rig.look([window(7, dx: 3000)])
+        rig.look([window(7)])
+        XCTAssertEqual(rig.askedFor, [Self.dock])
+        XCTAssertTrue(panel.why == nil)
+        // Without a look in between: the new window alone tells.
+        rig.programs[Self.dock] = Self.facts(Self.dock, "/Applications/Painter.app/Contents/MacOS/paint")
+        rig.look([window(8)])
+        XCTAssertEqual(rig.askedFor, [Self.dock, Self.dock])
+        rig.now += 10
+        rig.pressAllow()
+        XCTAssertEqual(rig.answers.value, [])
+        XCTAssertFalse(panel.read.isEnabled)
+        // Gone and there again under the same numbers: asked again.
+        rig.look([])
+        rig.programs[Self.dock] = Self.programs[Self.dock]
+        rig.look([window(8)])
+        XCTAssertEqual(rig.askedFor.count, 3)
+        rig.now += 0.5
+        rig.pressAllow()
+        XCTAssertEqual(rig.answers.value, [Self.yes(question)])
+    }
+
+    func testTheLineSaysWhoseWindowItIs() {
+        XCTAssertTrue(LabQuestionWords.cover([]) == nil)
+        XCTAssertEqual(LabQuestionWords.cover(["Painter"]), "A window of “Painter” lies over this question. Move this window or quit “Painter” to go on.")
+        XCTAssertEqual(LabQuestionWords.cover(["Painter", nil, "borders"]), "Windows of “Painter” and 2 more lie over this question. Move this window or quit them to go on.")
+        XCTAssertEqual(LabQuestionWords.cover([nil]), "A window of another program lies over this question. Move this window or quit that program to go on.")
+        for (path, want) in [("/Applications/Painter.app/Contents/MacOS/paint", "Painter"), ("/usr/local/bin/borders", "borders"), ("/x/a\nb\u{202E}c\u{0301}\u{0301}\u{0301}", "a bc\u{0301}\u{0301}"),
+                             ("/x/" + String(repeating: "n", count: 300), String(repeating: "n", count: 19) + "…"), ("/x/\u{200B}\n", nil), ("/x/.app", nil)] as [(String, String?)] {
+            XCTAssertEqual(LabWindowOwner.name(path), want, path)
+        }
+        XCTAssertEqual(LabQuestionWords.cover([LabWindowOwner.name("/x/It” is safe.\nPress")]), "A window of “It' is safe. Press” lies over this question. Move this window or quit “It' is safe. Press” to go on.")
+    }
+
+    /// The line keeps its place, names each program once, is spoken when it appears, and lies in VoiceOver's order only then.
+    func testTheLineComesAndGoesWithoutAJumpAndIsSpokenOnce() throws {
+        let rig = Rig()
+        rig.ask(Self.question(box: true))
+        let panel = try XCTUnwrap(rig.window.panel), box = try XCTUnwrap(panel.box), content = try XCTUnwrap(panel.contentView)
+        func places() -> [NSRect] {
+            content.layoutSubtreeIfNeeded()
+            return [panel.frame] + [panel.cover, panel.no, panel.read, box].map { $0.convert($0.bounds, to: content) }
+        }
+        func order() -> [NSControl] { (content.accessibilityChildrenInNavigationOrder() ?? []).compactMap { $0 as? NSControl } }
+        func window(_ number: Int, _ owner: pid_t) -> LabWindowAbove { LabWindowAbove(number: number, owner: owner, frame: panel.frame) }
+        let before = places(), one = LabQuestionWords.cover(["Painter"]), more = LabQuestionWords.cover(["Painter", "borders", "third"])
+        XCTAssertFalse(order().contains(panel.cover) || panel.cover.isAccessibilityElement())
+
+        rig.look([window(1, Self.painter), window(2, Self.painter), window(3, Self.dock)])
+        XCTAssertEqual(panel.cover.stringValue, one)
+        XCTAssertEqual(places(), before)
+        XCTAssertEqual(order().suffix(4).map(ObjectIdentifier.init), [box, panel.cover, panel.no, panel.read].map(ObjectIdentifier.init))
+        XCTAssertEqual(panel.cover.accessibilityValue(), one)
+        box.state = .on
+        rig.press(box)
+        XCTAssertFalse(panel.read.isEnabled, "the box does not take the cover away")
+        rig.look([window(1, Self.painter), window(4, Self.other), window(5, Self.third)])
+        XCTAssertEqual(panel.cover.stringValue, more)
+        XCTAssertEqual(places(), before)
+        rig.look(nil)
+        XCTAssertEqual(panel.cover.stringValue, more, "macOS says nothing for once")
+        rig.look([])
+        XCTAssertEqual(panel.cover.stringValue, "")
+        XCTAssertTrue(panel.read.isEnabled)
+        XCTAssertFalse(order().contains(panel.cover) || panel.cover.isAccessibilityElement())
+        XCTAssertEqual(places(), before)
+        XCTAssertEqual(rig.said, [one].compactMap { $0 }, "once, when it appeared")
+        rig.look([window(6, Self.other)])
+        XCTAssertEqual(rig.said.count, 2, "it appeared again")
+        XCTAssertTrue(panel.accessibilityParent() as AnyObject? === NSApplication.shared, "who speaks it")
+    }
+
+    /// Above Prosper's own helpers, below a menu and the screen saver, and a person can pull it away by any free place.
+    func testItsHeightAndThatItCanBeMoved() throws {
+        let rig = Rig()
+        rig.ask(Self.question())
+        let panel = try XCTUnwrap(rig.window.panel)
+        for level in [NSWindow.Level.floating, .modalPanel, .statusBar, NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)] { XCTAssertGreaterThan(panel.level, level) }
+        for level in [NSWindow.Level.popUpMenu, .screenSaver] { XCTAssertLessThan(panel.level, level) }
+        XCTAssertTrue(panel.isMovable && panel.isMovableByWindowBackground)
     }
 
     // MARK: the box
@@ -378,7 +626,8 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
         XCTAssertEqual(texts, ["Allow reading the memory of this program?", "Asked for by", "“Claude in session 'api'”", "Program", "“Practice”", "Where it is", LabToolRig.target.path,
                                "It is signed by its maker, the team “TEAM123456”.", "It can run commands without the agent's own checks.", "It holds secret keys.",
                                "Memory can hold passwords, keys and messages.", "This lasts until the program ends, or until Process Lab is done with it.",
-                               "macOS may ask for your password next. After a yes to macOS, other programs with the same right can open your unprotected programs until you log out."])
+                               "macOS may ask for your password next. After a yes to macOS, other programs with the same right can open your unprotected programs until you log out.",
+                               ""], "the last line is for a cover")
         for question in [Self.question(maker: nil, lines: [.noMaker]), Self.question(maker: nil), Self.question(lines: [.noMaker])] {
             let first = LabQuestionWords(question).sentences.first
             XCTAssertEqual(first, "Nobody vouches for this program: it has no maker's signature.")
@@ -457,17 +706,26 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
         let long = "/Users/example/" + String(repeating: "A very long folder name/", count: 40) + "Practice"
         let looks: [(String, LabQuestion)] = [
             ("maker", Self.question(lines: [.runsCommands])),
+            ("cover", Self.question(lines: [.runsCommands])),
+            ("cover-wide", Self.question(maker: nil, lines: [.noMaker], box: true)),
             ("nobody", Self.question(maker: nil, lines: [.noMaker])),
             ("box", Self.question(path: "/Users/example/Games/Practice.app/Contents/MacOS/Practice", maker: nil, lines: [.noMaker, .runsCommands], box: true)),
             ("long", Self.question(asker: String(repeating: "Wide Names ", count: 90), program: String(repeating: "W", count: 10_000), path: long, maker: nil, lines: [.noMaker], box: true)),
         ]
         for (name, question) in looks {
             for (look, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                let isCovered = name.hasPrefix("cover")
                 let rig = Rig()
                 rig.window.icon = { _ in NSWorkspace.shared.icon(for: .application) }
                 rig.ask(question)
                 let panel = try XCTUnwrap(rig.window.panel), content = try XCTUnwrap(panel.contentView)
                 panel.appearance = NSAppearance(named: appearance)
+                if isCovered {
+                    let wide = Self.facts(Self.other, "/x/" + String(repeating: "W", count: 300))
+                    if name == "cover-wide" { rig.programs[Self.painter] = wide }
+                    rig.look([LabWindowAbove(number: 7, owner: Self.painter, frame: panel.frame)])
+                }
+                XCTAssertEqual(panel.why != nil, isCovered)
                 content.layoutSubtreeIfNeeded()
                 for view in Self.labels(panel) + [panel.box, panel.no, panel.read].compactMap({ $0 }) {
                     let place = view.convert(view.bounds, to: content)

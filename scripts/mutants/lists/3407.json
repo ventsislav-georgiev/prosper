@@ -1,0 +1,21 @@
+{
+  "entry": 3407,
+  "filter": "ProcessMemoryToolQuestionTests",
+  "mutants": [
+    {"name": "m1_a_strangers_window_that_stands_still_is_no_cover", "file": "app/Sources/ProcessMemoryToolQuestion/LabQuestionWindow.swift",
+     "old": "since = isSeen(panel) && covers?.strangers.isEmpty == true ? clock() : nil", "new": "since = isSeen(panel) && covers != nil ? clock() : nil",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testAStrangersWindowThatStandsStillLeavesNoYesUntilItHasGone", "note": "sec-1 L1"},
+    {"name": "m2_the_pointers_layer_is_free_for_all", "file": "app/Sources/ProcessMemoryToolQuestion/LabQuestionWindow.swift",
+     "old": "if owner == .otherUser, window.layer == LabWindowAbove.pointer { continue }", "new": "if window.layer == LabWindowAbove.pointer { continue }",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testAStrangersWindowThatStandsStillLeavesNoYesUntilItHasGone", "note": "sec-1 L1: a program chooses its window's layer"},
+    {"name": "m3_a_path_that_goes_out_of_the_folder_is_macos", "file": "app/Sources/ProcessMemoryToolQuestion/LabWindowOwner.swift",
+     "old": ".allSatisfy { ![\"\", \".\", \"..\"].contains($0) }", "new": ".allSatisfy { ![\"\", \".\"].contains($0) }",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testWhoseAWindowIs", "note": "made-up paths"},
+    {"name": "m4_an_answer_outlives_its_window", "file": "app/Sources/ProcessMemoryToolQuestion/LabQuestionWindow.swift",
+     "old": "        owners = owners.filter { here.contains($0.key) }\n", "new": "        _ = here\n",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testTheKernelIsAskedOnceForEachWindowAndAgainWhenTheNumberIsUsedAgain", "note": "a number is used again"},
+    {"name": "m5_a_program_with_anothers_rights_is_another_users", "file": "app/Sources/ProcessMemoryToolQuestion/LabWindowOwner.swift",
+     "old": "facts.users.allSatisfy({ $0 != me })", "new": "facts.users.contains(where: { $0 != me })",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testWhoseAWindowIs", "note": "made-up facts"}
+  ]
+}

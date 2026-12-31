@@ -15,16 +15,28 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
     package var isSeen: (NSWindow) -> Bool = { $0.occlusionState.contains(.visible) }
     /// Every window in front of it; nil: macOS did not say.
     package var above: @MainActor (NSWindow) -> [LabWindowAbove]? = LabWindowAbove.system
+    /// What the kernel says of the program with this number; nil: nothing.
+    package var whose: (pid_t) -> LabFacts? = LabSystem().look
+    /// A path without symbolic links; nil: there is no such file.
+    package var real: (String) -> String? = LabWindowOwner.real
+    /// For VoiceOver; it wants such words from the program, which is what stands above a window.
+    package var say: (NSPanel, String) -> Void = { panel, text in
+        NSAccessibility.post(element: panel.accessibilityParent() ?? panel, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
     package var icon: (String) -> NSImage = { NSWorkspace.shared.icon(forFile: $0) }
 
     /// The question that stands.
     package private(set) var panel: LabQuestionPanel?
     private var answer: (@Sendable (LabAnswer) -> Void)?
-    /// Since when it stands as in `look`; nil: it is covered, or macOS has not said that it is seen.
+    /// Since when it stands as in `look`; nil: it is covered, a stranger's window lies over it, or macOS has not said that it is seen.
     private var since: Double?
     private var look: LabQuestionPanel.Look?
-    /// The windows that lay over it at the last look, by their numbers.
-    private var covers: [Int: NSRect]?
+    /// What lay over it at the last look; nil: macOS did not say.
+    private var covers: LabCovers?
+    /// Asked once for each window and kept while that window is in the list: a program's number can be used again, but not with the
+    /// same window.
+    private var owners: [LabWindowAbove.ID: LabWindowOwner] = [:]
     /// Looks at them ten times a second, only while a question stands: macOS tells nobody of a window over a part of another.
     private(set) var timer: Timer?
 
@@ -60,7 +72,7 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
     }
 
     /// The app a program lies in, for its icon.
-    static func bundle(of path: String) -> String {
+    nonisolated static func bundle(of path: String) -> String {
         path.range(of: ".app/Contents/MacOS/", options: .backwards).map { String(path[..<$0.lowerBound]) + ".app" } ?? path
     }
 
@@ -69,19 +81,42 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
     private func startAnew() {
         guard let panel else { return }
         covers = over(panel)
-        since = isSeen(panel) && covers != nil ? clock() : nil
+        if let covers { tell(panel, covers.strangers.map(\.name)) }
+        since = isSeen(panel) && covers?.strangers.isEmpty == true ? clock() : nil
         look = panel.look
     }
 
-    /// Where the windows are that lie over the question. Neither the pointer nor what is wholly see-through is one.
-    private func over(_ panel: NSPanel) -> [Int: NSRect]? {
-        above(panel).map { windows in
-            let touching = windows.filter { $0.alpha > 0 && $0.layer != LabWindowAbove.pointer && $0.frame.intersects(panel.frame) }
-            return Dictionary(touching.map { ($0.number, $0.frame) }, uniquingKeysWith: { first, _ in first })
-        }
+    /// Says why there is no yes. Spoken when it appears, not when another stranger joins.
+    private func tell(_ panel: LabQuestionPanel, _ strangers: [String?]) {
+        let why = LabQuestionWords.cover(strangers), isNew = panel.why == nil
+        guard why != panel.why else { return }
+        panel.why = why
+        if isNew, let why { say(panel, why) }
     }
 
-    /// One that only stands there does not take the button away; one that comes, goes or moves starts the wait anew.
+    /// What lies over the question. Neither macOS' pointer nor what is wholly see-through does.
+    private func over(_ panel: NSPanel) -> LabCovers? {
+        guard let windows = above(panel) else {
+            owners = [:]
+            return nil
+        }
+        let here = Set(windows.map(\.id))
+        owners = owners.filter { here.contains($0.key) }
+        var covers = LabCovers()
+        for window in windows where window.alpha > 0 && window.frame.intersects(panel.frame) {
+            let owner = owners[window.id] ?? LabWindowOwner.of(window.owner > 0 ? whose(window.owner) : nil, real: real)
+            owners[window.id] = owner
+            if owner == .otherUser, window.layer == LabWindowAbove.pointer { continue }
+            covers.places[window.number] = window.frame
+            if case .stranger(let name) = owner, !covers.strangers.contains(where: { $0.pid == window.owner }) {
+                covers.strangers.append(LabCovers.Stranger(pid: window.owner, name: name))
+            }
+        }
+        return covers
+    }
+
+    /// One of macOS' that only stands there does not take the button away; one that comes, goes or moves starts the wait anew.
+    /// While a stranger's lies there, no wait runs.
     private func lookAbove() {
         if let panel, over(panel) != covers { startAnew() }
     }
@@ -103,7 +138,7 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
 
     @objc private func tick() {
         guard let panel else { return }
-        panel.read.isEnabled = panel.isBoxTicked
+        panel.dim()
         startAnew()
     }
 
@@ -122,17 +157,25 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
         guard let panel else { return }
         let answer = answer
         timer?.invalidate()
-        (self.panel, self.answer, since, look, covers, timer) = (nil, nil, nil, nil, nil, nil)
+        (self.panel, self.answer, since, look, covers, timer, owners) = (nil, nil, nil, nil, nil, nil, [:])
         panel.delegate = nil
         panel.close()
         if let said { answer?(said) }
     }
 }
 
-/// One window in front of the question: its number, place and look. Never whose it is or what it is called.
+/// One window in front of the question: its number, place and look, and the number of its program. Never what it or its program is
+/// called: a program chooses that itself.
 package struct LabWindowAbove: Sendable {
+    struct ID: Hashable { let number: Int, owner: pid_t }
+
     package let number: Int, frame: NSRect, layer: Int, alpha: Double
-    package init(number: Int, frame: NSRect, layer: Int = 0, alpha: Double = 1) { (self.number, self.frame, self.layer, self.alpha) = (number, frame, layer, alpha) }
+    /// 0: not told.
+    package let owner: pid_t
+    package init(number: Int, owner: pid_t, frame: NSRect, layer: Int = 0, alpha: Double = 1) {
+        (self.number, self.owner, self.frame, self.layer, self.alpha) = (number, owner, frame, layer, alpha)
+    }
+    var id: ID { ID(number: number, owner: owner) }
 
     /// The layer of the pointer's own window.
     package static let pointer = Int(CGWindowLevelForKey(.cursorWindow))
@@ -149,7 +192,8 @@ package struct LabWindowAbove: Sendable {
     static func from(_ told: [String: Any], top: CGFloat) -> LabWindowAbove? {
         guard let number = told[kCGWindowNumber as String] as? Int, let place = told[kCGWindowBounds as String] as? NSDictionary,
               let bounds = CGRect(dictionaryRepresentation: place) else { return nil }
-        return LabWindowAbove(number: number, frame: NSRect(x: bounds.minX, y: top - bounds.maxY, width: bounds.width, height: bounds.height),
+        let owner = (told[kCGWindowOwnerPID as String] as? Int).flatMap { pid_t(exactly: $0) } ?? 0
+        return LabWindowAbove(number: number, owner: owner, frame: NSRect(x: bounds.minX, y: top - bounds.maxY, width: bounds.width, height: bounds.height),
                               layer: told[kCGWindowLayer as String] as? Int ?? 0, alpha: told[kCGWindowAlpha as String] as? Double ?? 1)
     }
 }
@@ -169,10 +213,25 @@ package final class LabQuestionPanel: NSPanel {
     /// What a line below is; VoiceOver has it as the label of that line.
     private var captions: [NSTextField] = []
 
+    /// Why there is no yes now. Its two lines are kept free for it, so that nothing jumps under the person's hand.
+    let cover = NSTextField(wrappingLabelWithString: "")
+    /// nil: nothing stands in the way.
+    var why: String? {
+        didSet {
+            cover.stringValue = why ?? ""
+            dim()
+            order()
+        }
+    }
+
     /// Room for three buttons in a row (#3363).
     package static let width: CGFloat = 500, margin: CGFloat = 20
+    /// #3407: just below the menus a person opens (101). Above it lies little that is harmless: Prosper's own island is at 27, its
+    /// notices and most helpers' at 25, borders below. Far below the screen saver (1000) and the lock screen (over 2000).
+    package static let height = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1)
 
     package var isBoxTicked: Bool { box.map { $0.state == .on } ?? true }
+    func dim() { read.isEnabled = isBoxTicked && why == nil }
     var look: Look { Look(frame: frame, texts: (labels + captions).map(\.stringValue) + [box, no, read].compactMap { $0?.title }) }
     package override var canBecomeKey: Bool { true }
     package override var canBecomeMain: Bool { false }
@@ -191,7 +250,9 @@ package final class LabQuestionPanel: NSPanel {
         isRestorable = false
         hidesOnDeactivate = false
         animationBehavior = .none
-        level = .modalPanel
+        level = Self.height
+        // By any free place: the title may be what is covered.
+        isMovableByWindowBackground = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         build(icon)
     }
@@ -224,8 +285,16 @@ package final class LabQuestionPanel: NSPanel {
             box.setAccessibilityLabel(text)
             box.state = .off
             box.widthAnchor.constraint(lessThanOrEqualToConstant: room).isActive = true
-            read.isEnabled = false
         }
+        cover.font = .systemFont(ofSize: 11, weight: .medium)
+        cover.isSelectable = false
+        cover.maximumNumberOfLines = 2
+        cover.cell?.truncatesLastVisibleLine = true
+        cover.baseWritingDirection = .leftToRight
+        cover.alignment = .left
+        cover.preferredMaxLayoutWidth = room
+        cover.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        cover.setContentHuggingPriority(.defaultLow, for: .vertical)
 
         let left = column(heads, 3)
         for after in [0, 2, 4] { left.setCustomSpacing(10, after: heads[after]) }
@@ -235,11 +304,11 @@ package final class LabQuestionPanel: NSPanel {
         buttons.spacing = 12
         let bottom = NSStackView()
         bottom.addView(buttons, in: .trailing)
-        let all = column([head] + sentences + [box, bottom].compactMap { $0 }, 10)
+        let all = column([head] + sentences + [box, cover, bottom].compactMap { $0 }, 10)
         all.edgeInsets = NSEdgeInsets(top: Self.margin, left: Self.margin, bottom: Self.margin, right: Self.margin)
         all.setCustomSpacing(16, after: head)
-        all.setCustomSpacing(18, after: box ?? sentences.last ?? head)
         NSLayoutConstraint.activate([
+            cover.widthAnchor.constraint(equalToConstant: room), cover.heightAnchor.constraint(equalToConstant: 30),
             picture.widthAnchor.constraint(equalToConstant: 32), picture.heightAnchor.constraint(equalToConstant: 32),
             bottom.widthAnchor.constraint(equalToConstant: room), all.widthAnchor.constraint(equalToConstant: Self.width),
         ])
@@ -250,7 +319,15 @@ package final class LabQuestionPanel: NSPanel {
         let controls = [box, no, read].compactMap { $0 }
         for (control, next) in zip(controls, controls.dropFirst() + controls.prefix(1)) { control.nextKeyView = next }
         initialFirstResponder = no
-        all.setAccessibilityChildrenInNavigationOrder(labels + controls)
+        dim()
+        order()
+    }
+
+    /// The line about a cover is there for VoiceOver only while it says something.
+    private func order() {
+        cover.setAccessibilityElement(why != nil)
+        cover.cell?.setAccessibilityElement(why != nil)
+        contentView?.setAccessibilityChildrenInNavigationOrder(labels + [box, why == nil ? nil : cover, no, read].compactMap { $0 })
     }
 
     private func column(_ views: [NSView], _ spacing: CGFloat) -> NSStackView {

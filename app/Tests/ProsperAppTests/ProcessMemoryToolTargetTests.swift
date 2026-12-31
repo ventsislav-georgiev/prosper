@@ -98,7 +98,19 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
         XCTAssertEqual(count("panel.read.action = #selector(allowReading)", window), 1)
         let handler = try XCTUnwrap(window.firstMatch(of: /@objc private func allowReading\(_ sender: NSButton\) \{\n(.*)\n(.*)\n    \}/)), lines = [handler.1, handler.2].map { $0.trimmingCharacters(in: .whitespaces) }
         XCTAssertEqual(lines, ["guard let panel, sender === panel.read, panel.isBoxTicked, hasStood(panel) else { return }", "end(.yes(LabYes(panel.about, .read)))"])
-        for word in ["performClick", "sendAction", "makeKey", "NSApp", "addGlobalMonitor", "addLocalMonitor", "asyncAfter", "kCGWindowName", "kCGWindowOwner"] { XCTAssertFalse(window.contains(word), word) }
+        for word in ["performClick", "sendAction", "makeKey", "NSApp", "addGlobalMonitor", "addLocalMonitor", "asyncAfter"] { XCTAssertFalse(window.contains(word), word) }
+    }
+
+    /// #3407: whose a window is comes from the kernel, by its program's number. What a program calls itself or its window is not
+    /// read (the second would need the person's leave), and no picture of the screen is taken.
+    func testNoNameOfAWindowIsReadAndNoPictureTaken() throws {
+        var all = ""
+        for (file, text) in try sources("ProcessMemoryToolQuestion") {
+            for word in ["kCGWindowName", "kCGWindowOwnerName", "CGWindowListCreateImage", "ScreenCaptureKit", "CGPreflightScreenCapture", "CGRequestScreenCapture", "NSRunningApplication",
+                         "localizedName", "proc_name"] { XCTAssertFalse(text.contains(word), "\(file): \(word)") }
+            all += text
+        }
+        XCTAssertEqual(count("kCGWindowOwnerPID", all), 1)
     }
 
     /// The tool alone has the window.
