@@ -378,7 +378,9 @@ final class AppBlockRuleTests: XCTestCase {
             return AppOpens.live.kind(url.path)
         }
         for name in ["a.command", "a.tool", "a.sh", "a.scpt", "a.terminal", "a.pkg", "a.dmg", "a.jar"] { XCTAssertEqual(try kind(name), .program, name) }
-        XCTAssertEqual(try kind("run.txt", mode: 0o755), .program, "its execute bit is set")
+        for name in ["run.txt", "run"] { XCTAssertEqual(try kind(name, mode: 0o755), .unknown, "\(name): its execute bit alone says only that it may be one") }
+        XCTAssertEqual(try kind("b.sh", mode: 0o755), .program, "its type says it too")
+        XCTAssertEqual(AppOpens.named.filter { UTType($0) == nil }, [], "macOS does not know these, so nobody would be asked about them")
         for name in ["a.app", "a.workflow"] { XCTAssertEqual(try kind(name, isFolder: true), .program, name) }
         for name in ["a.txt", "a.png", "a.pdf"] { XCTAssertEqual(try kind(name), .harmless, name) }
         for name in ["work", "v1.2"] { XCTAssertEqual(try kind(name, isFolder: true), .harmless, name) }

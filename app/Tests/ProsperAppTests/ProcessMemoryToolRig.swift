@@ -60,7 +60,8 @@ final class LabToolRig: @unchecked Sendable {
     }
 
     init(_ system: LabSystem, asker: (any LabAsking)?, folder: URL, open: Double = 60, progress: Double = 0.25, first: [UInt8] = [],
-         peer change: (inout StagePeer) -> Void = { _ in }, limits alter: (inout LabServerLimits) -> Void = { _ in }) throws {
+         peer change: (inout StagePeer) -> Void = { _ in }, limits alter: (inout LabServerLimits) -> Void = { _ in },
+         settings adjust: (inout ScanSettings) -> Void = { _ in }) throws {
         let ends = try XCTUnwrap(StagePipe.pair())
         prosper = ends.prosper
         var peer = StagePeer(identifier: "org.example.right") { getpid() }
@@ -81,8 +82,10 @@ final class LabToolRig: @unchecked Sendable {
             return control(yes)
         }
         if !first.isEmpty { XCTAssertEqual(Darwin.send(prosper, first, first.count, 0), first.count) }
+        var settings = ScanSettings(folder: folder, freeSpace: { 1 << 50 })
+        adjust(&settings)
         server = LabServer(pipe: ends.helper, queue: DispatchQueue(label: "lab-rig"), peer: peer, system: system, asker: asker,
-                           settings: ScanSettings(folder: folder, freeSpace: { 1 << 50 }), limits: limits, onEnd: { end in exit.value = end })
+                           settings: settings, limits: limits, onEnd: { end in exit.value = end })
         server.start()
     }
 

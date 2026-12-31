@@ -35,7 +35,8 @@ final class LabTaps {
         let now = Set(taps.map(\.eventTapID))
         guard now == first ?? now else { return touched = .all }
         first = now
-        for tap in taps where tap.enabled && tap.options != .listenOnly {
+        // #3483: one that is switched off counts too. Nobody tells when it is switched on, and that can be between two looks.
+        for tap in taps where tap.options != .listenOnly {
             let reach = Self.reach(tap.eventsOfInterest)
             if !touched.isSuperset(of: reach), !isOurs(tap.tappingProcess) { touched.formUnion(reach) }
         }
@@ -55,8 +56,15 @@ final class LabTaps {
     static func isOurs(_ pid: pid_t, prosper: pid_t, whose: (pid_t) -> LabFacts?, real: (String) -> String?) -> Bool {
         if pid > 1, pid == prosper { return true }
         guard let facts = whose(pid), facts.isApples, let path = facts.path else { return false }
-        return LabWindowOwner.isInFolders(path) && real(path) == path
+        return LabWindowOwner.isInFolders(path) && real(path) == path && !runners.contains(where: path.hasPrefix)
     }
+
+    /// #3483: programs in those folders that run scripts or workflows of the person. What such a one does is not the word of macOS.
+    /// Found by what each links to and names; the launcher is one of older systems.
+    static let runners = ["Automator Application Stub.app/", "Automator Launcher.app/", "Automator Installer.app/", "FolderActionsDispatcher.app/", "Script Menu.app/",
+                          "ShortcutDroplet.app/", "Shortcuts Events.app/", "System Events.app/",
+                          "SystemUIServer.app/Contents/XPCServices/com.apple.systemuiserver.scriptrunner.xpc/"].map { "/System/Library/CoreServices/" + $0 }
+        + ["/System/Library/Input Methods/Assistive Control.app/"]
 
     // MARK: the real calls
 

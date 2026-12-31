@@ -7,6 +7,8 @@ import LocalAuthentication
 package final class LabYesButton: LabQuestionButton {
     /// Only while its action runs for events that all came from the hand.
     private(set) var isByHand = false
+    /// #3483: only while its action runs for events that a device made. Another program may have changed them on their way.
+    private(set) var isByDevice = false
     /// Only while its action runs for Space.
     private(set) var isByKey = false
     /// A seam: what the person's mouse does next while it is held; nil: nothing more comes.
@@ -24,8 +26,12 @@ package final class LabYesButton: LabQuestionButton {
 
     /// #3475: what another program may have changed on its way is not by the hand.
     func press(byHand: Bool) {
+        isByDevice = byHand
         isByHand = byHand && (window as? LabQuestionPanel)?.mayBeTouched(isByKey ? .keys : .mouse) == false
-        defer { isByHand = false }
+        defer {
+            isByHand = false
+            isByDevice = false
+        }
         sendAction(action, to: target)
     }
 

@@ -111,13 +111,14 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
         let handler = try XCTUnwrap(window.firstMatch(of: /@objc private func allow\(_ sender: LabYesButton\) \{\n(.*)\n(.*)\n(.*)\n    \}/)), lines = [handler.1, handler.2, handler.3].map { $0.trimmingCharacters(in: .whitespaces) }
         XCTAssertEqual(lines, ["guard check == nil, let panel, let right = panel.right(of: sender), panel.isBoxTicked, hasStood(panel) else { return }",
                                "guard !sender.isByKey || clock() - keysSince >= Self.wait else { return }",
-                               "if sender.isByHand { allowed(panel, right) } else if !panel.isOnlyByHand { askMacOS(panel, right) }"])
+                               "if sender.isByHand { allowed(panel, right) } else if !panel.isOnlyByHand || sender.isByDevice { askMacOS(panel, right, isByDevice: sender.isByDevice) }"])
         // #3425: the other way there is behind macOS' yes, with the same guards.
         XCTAssertEqual(count("allowed(panel, ", window), 2)
         XCTAssertEqual(count("        if hasStood(panel) { allowed(panel, check.right) }\n", window), 1)
         XCTAssertEqual(count("confirmed = clock()", window), 1)
         let press = try XCTUnwrap(sources("ProcessMemoryToolQuestion")["LabPress.swift"])
         XCTAssertEqual(count("isByHand = ", press) - count("var isByHand = false", press), 2, "set and taken back around one action")
+        XCTAssertEqual(count("isByDevice = ", press) - count("var isByDevice = false", press), 2, "#3483: so is this one, which only brings the question of macOS")
         XCTAssertEqual(count("press(byHand: ", press), 3, "the function, the mouse and Space")
         XCTAssertEqual(count("evaluatePolicy(.deviceOwnerAuthentication", press), 1)
         XCTAssertFalse(press.contains("ReuseDuration"), "no success is used twice")

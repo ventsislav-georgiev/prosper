@@ -15,7 +15,7 @@
      "old": "let taps = list() else { return touched = .all }", "new": "let taps = Optional(list() ?? []) else { return touched = .all }",
      "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testAnotherProgramsActiveTapTakesTheHandAway", "note": "macOS does not say"},
     {"name": "m5_a_tap_that_only_listens_counts", "file": "app/Sources/ProcessMemoryToolQuestion/LabTaps.swift",
-     "old": "where tap.enabled && tap.options != .listenOnly {", "new": "where tap.enabled {",
+     "old": " where tap.options != .listenOnly {", "new": " {",
      "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testAnotherProgramsActiveTapTakesTheHandAway", "note": "it cannot change an event"},
     {"name": "m6_the_notes_are_taken_uncleaned", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabForeign.swift",
      "old": "        notes = ProcessLabForeignText.script(list.notes)\n", "new": "        notes = list.notes\n",

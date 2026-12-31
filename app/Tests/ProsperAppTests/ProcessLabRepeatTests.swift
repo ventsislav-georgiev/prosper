@@ -58,6 +58,37 @@ final class ProcessLabRepeatTests: XCTestCase {
         XCTAssertFalse(rig.session.panel.look(.undo).isOn)
     }
 
+    /// #3483: a limit in a later run.
+    func testWhatStopsALaterRunIsSaidAndTheLastWholeRunStays() async {
+        for why in [ScanStop.freeSpace(mustStay: 10_000_000_000), .disk(limit: 20_000_000_000), .baseGone] {
+            let rig = await searched()
+            await repeating(rig)
+            await rig.say(.repeated(found: 5))
+            await rig.say(.stopped(why))
+            XCTAssertEqual(rig.session.panel.phase, .between)
+            XCTAssertEqual(rig.session.panel.found, 5)
+            let said = ScanWords.stop(why, locale: Locale(identifier: "en_US"))
+            XCTAssertTrue(rig.session.status?.contains(said) == true, rig.session.status ?? "no word")
+            rig.session.send(.undo)
+            await rig.answer(.success(.undone(found: 10)))
+            XCTAssertEqual(rig.session.panel.found, 10)
+        }
+    }
+
+    /// #3483: the search began after the hits were asked for, so what comes may be of either.
+    func testHitsTakenWhileASearchBeginsAreNotTaken() async {
+        for begins in [false, true] {
+            let rig = await searched()
+            let taking = Task { await rig.session.take([0])?.count }
+            await rig.settle()
+            XCTAssertEqual(rig.tool.open.count, 1)
+            if begins { rig.session.send(.next) }
+            await rig.answer(Rig.rows(0..<1))
+            let taken = await taking.value
+            XCTAssertEqual(taken, begins ? nil : 1)
+        }
+    }
+
     func testTakingTheTickAwayStopsIt() async {
         let rig = await searched()
         await repeating(rig)

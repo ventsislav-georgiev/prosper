@@ -532,12 +532,13 @@ final class ProcessLabSaved: ObservableObject {
         let file = now()
         guard let place = hands.copy, isEdited, file != copy else { return }
         copy = file
-        place.keep(file) { [weak self] isKept in if !isKept { Task { @MainActor in self?.isFull() } } }
+        place.keep(file) { [weak self] kept in if kept != .done { Task { @MainActor in self?.notKept(kept) } } }
     }
-    /// Too many others wait for an answer, and none of them may go.
-    private func isFull() {
+    /// Said once for each window.
+    private func notKept(_ why: ProcessLabSavedCopy.Kept) {
         guard !wasFull, !isOver else { return }
         wasFull = true
+        guard why == .tooMany else { return say("No copy of this list could be kept in case of a fault. Save the list to be sure of it.") }
         say("No copy of this list is kept in case of a fault: too many lists that were not saved wait for an answer. Prosper asks about them when this window is opened again.")
     }
 

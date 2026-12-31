@@ -298,6 +298,7 @@ final class ProcessLabSavedNamesTests: XCTestCase {
         XCTAssertTrue(next.saved.isEdited && next.saved.document.url == nil)
         XCTAssertEqual(next.own?.unreadWords, "1 name of the file could not be read.")
         XCTAssertTrue(text(url).contains("odd") && text(url).contains("gold"), "the file was not touched")
+        next.saved.leave()      // its copy is written now, not after the folder of the row is gone
     }
 
     private func left(_ r: Rig) async -> [String] {
@@ -387,9 +388,26 @@ final class ProcessLabSavedNamesTests: XCTestCase {
         r.kept.add([Rig.row("one too many")])
         r.said.clocks.last?.run()
         await r.settle()
-        await until("told") { r.kept.problem?.hasPrefix("No copy of this list is kept") == true }
+        await until("told") { r.kept.problem?.contains("too many lists that were not saved wait") == true }
         let waiting = await left(r)
         XCTAssertEqual(waiting, all)
+    }
+
+    /// #3483: the one there cannot get another name, for a reason nobody guesses at.
+    func testACopyThatCannotBeKeptSaysNoWrongReason() async throws {
+        let folder = tempDir(), own = folder.appendingPathComponent("own").path, files = FileManager.default
+        lost(folder, "a")
+        let r = Rig(folder)
+        try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: own)
+        addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: own) }
+        r.kept.add([Rig.row("b")])
+        r.said.clocks.last?.run()
+        await r.settle()
+        await until("told") { r.kept.problem != nil }
+        XCTAssertEqual(r.kept.problem, "No copy of this list could be kept in case of a fault. Save the list to be sure of it.")
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: own)
+        let waiting = await left(r)
+        XCTAssertEqual(waiting, ["a"])
     }
 
     // MARK: values, and the end

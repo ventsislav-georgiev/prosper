@@ -1,0 +1,30 @@
+{
+  "entry": 3483,
+  "filter": "ProcessMemoryToolQuestionTests|ProcessMemoryScanBaseTests|ProcessMemoryToolServerTests",
+  "mutants": [
+    {"name": "m1_a_tap_that_is_switched_off_does_not_count", "file": "app/Sources/ProcessMemoryToolQuestion/LabTaps.swift",
+     "old": "where tap.options != .listenOnly {", "new": "where tap.enabled && tap.options != .listenOnly {",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testAnotherProgramsActiveTapTakesTheHandAway", "note": "made-up lists, no tap is made"},
+    {"name": "m2_a_press_of_a_program_asks_macos_again", "file": "app/Sources/ProcessMemoryToolQuestion/LabQuestionWindow.swift",
+     "old": "!panel.isOnlyByHand || sender.isByDevice {", "new": "!panel.isOnlyByHand || !sender.isByHand {",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testAfterANoAPressOfADeviceBringsMacOSAgainThreeTimesAtMost", "note": "the real question is behind the seam"},
+    {"name": "m3_macos_is_asked_again_without_a_wait", "file": "app/Sources/ProcessMemoryToolQuestion/LabQuestionWindow.swift",
+     "old": "        note(panel, why)\n        startAnew()\n", "new": "        note(panel, why)\n",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testAfterANoAPressOfADeviceBringsMacOSAgainThreeTimesAtMost", "note": "the real question is behind the seam"},
+    {"name": "m4_a_fourth_question_of_macos", "file": "app/Sources/ProcessMemoryToolQuestion/LabQuestionWindow.swift",
+     "old": "guard noes < Self.mostNoes else {", "new": "guard noes <= Self.mostNoes else {",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testAfterANoAPressOfADeviceBringsMacOSAgainThreeTimesAtMost", "note": "the real question is behind the seam"},
+    {"name": "m5_a_run_ends_the_repeated_search", "file": "app/Sources/ProcessMemoryToolCore/LabCalls.swift",
+     "old": "case .pathsAsk, .repeated, .forgot: false;", "new": "case .pathsAsk, .forgot: false;",
+     "expect": "killed", "filter": "ProcessMemoryToolServerTests/testARepeatedSearchRunsUntilItsEnd", "note": "the practice program of the row"},
+    {"name": "m6_the_pause_does_not_grow", "file": "app/Sources/ProcessMemoryCore/ScanSession.swift",
+     "old": "{ max(repeatPause, Double(written) / repeatRate) }", "new": "{ repeatPause }",
+     "expect": "killed", "filter": "ProcessMemoryScanBaseTests/testThePauseGrowsWithWhatARunWroteAndAStopIsHeardInIt", "note": "no clock"},
+    {"name": "m7_the_chosen_base_is_trimmed_during_a_repeat", "file": "app/Sources/ProcessMemoryCore/ScanSession.swift",
+     "old": "isInUse: tell != nil)", "new": "isInUse: false)",
+     "expect": "killed", "filter": "ProcessMemoryScanBaseTests/testTheChosenBaseStaysUntilTheRepeatEnds", "note": "made-up memory"},
+    {"name": "m8_a_program_that_runs_any_workflow_is_one_of_macos", "file": "app/Sources/ProcessMemoryToolQuestion/LabTaps.swift",
+     "old": " && !runners.contains(where: path.hasPrefix)", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testWhoseATapIs", "note": "made-up facts"}
+  ]
+}

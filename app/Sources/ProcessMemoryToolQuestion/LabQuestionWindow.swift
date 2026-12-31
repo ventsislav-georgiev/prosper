@@ -11,6 +11,8 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
     package static let wait = 0.5
     /// #3425: so long after macOS' yes its own window, or any other, may still lie over the question.
     package static let leave = 5.0
+    /// #3483: so many noes to macOS are a no to the question.
+    package static let mostNoes = 3
 
     /// Stands still while the Mac sleeps.
     package var clock: () -> Double = { ProcessInfo.processInfo.systemUptime }
@@ -61,6 +63,8 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
     private var check: Check?
     /// Goes up with each: an answer to one before it does not count.
     private var checks = 0
+    /// To macOS, for the question that stands.
+    private var noes = 0
     /// Only while a question stands.
     private var reached: LabTaps?
     /// Looks at them ten times a second, only while a question stands: macOS tells nobody of a window over a part of another.
@@ -77,7 +81,7 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
     private func open(_ question: LabQuestion, _ answer: @escaping @Sendable (LabAnswer) -> Void) {
         guard panel == nil else { return answer(.no) }
         let panel = LabQuestionPanel(question, icon: icon(Self.bundle(of: question.about.target.path)))
-        (self.panel, self.answer) = (panel, answer)
+        (self.panel, self.answer, noes) = (panel, answer, 0)
         let (whose, real, prosper) = (whose, real, prosper())
         let reached = LabTaps(list: taps, notice: tapNotice) { LabTaps.isOurs($0, prosper: prosper, whose: whose, real: real) }
         self.reached = reached
@@ -185,7 +189,7 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
     @objc private func allow(_ sender: LabYesButton) {
         guard check == nil, let panel, let right = panel.right(of: sender), panel.isBoxTicked, hasStood(panel) else { return }
         guard !sender.isByKey || clock() - keysSince >= Self.wait else { return }
-        if sender.isByHand { allowed(panel, right) } else if !panel.isOnlyByHand { askMacOS(panel, right) }
+        if sender.isByHand { allowed(panel, right) } else if !panel.isOnlyByHand || sender.isByDevice { askMacOS(panel, right, isByDevice: sender.isByDevice) }
     }
 
     /// The only place where a yes is made.
@@ -195,12 +199,12 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
 
     // MARK: a press that no hand made (#3425)
 
-    private func askMacOS(_ panel: LabQuestionPanel, _ right: LabYes.Right) {
+    private func askMacOS(_ panel: LabQuestionPanel, _ right: LabYes.Right, isByDevice: Bool) {
         checks += 1
         let mine = checks
         check = Check(number: mine, right: right, look: panel.look)
         panel.isChecking = true
-        note(panel, LabQuestionWords.checking)
+        note(panel, isByDevice ? LabQuestionWords.checkingTouched : LabQuestionWords.checking)
         check?.cancel = confirm(LabQuestionWords.reason(right, panel.words.program)) { [weak self] said in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.confirmed(said, mine) } }
         }
@@ -213,8 +217,13 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
             check?.confirmed = clock()
             settle()
         case .no:
+            noes += 1
+            guard noes < Self.mostNoes else {
+                check = nil
+                return end(.no)
+            }
             panel?.isOnlyByHand = true
-            drop(LabQuestionWords.notConfirmed)
+            drop(reached?.touched.isEmpty == false ? LabQuestionWords.notConfirmedTouched : LabQuestionWords.notConfirmed)
         case .cannotAsk: drop(LabQuestionWords.cannotAsk)
         }
     }
@@ -227,7 +236,7 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
         if hasStood(panel) { allowed(panel, check.right) }
     }
 
-    /// No yes comes of this press. The question stays.
+    /// No yes comes of this press. The question stays, and the half second starts anew before another counts.
     private func drop(_ why: String) {
         check = nil
         guard let panel else { return }
@@ -321,9 +330,11 @@ package final class LabQuestionPanel: NSPanel {
     /// macOS asks the person about a press: no other counts.
     var isChecking = false { didSet { dim() } }
     /// #3438: macOS asked and the answer was no. Else a program could press until the person says yes to have peace.
+    /// #3483: a press of a device that another program may have changed still brings the question of macOS.
     var isOnlyByHand = false
     /// #3438: the button that got the focus by a Tab from the hand. Space counts at once there alone. Each other way of the focus
-    /// to a button takes the mark away, also back to this one.
+    /// to a button takes the mark away, also back to this one. #3483: a Tab that may have been changed leaves it too. What may have been
+    /// changed once counts until the question is gone, so the Space after it is no yes by itself (LabYesButton.press).
     weak var focusByHand: LabQuestionButton?
     /// #3475: whether another program may have changed what the person did with the mouse or the keys. Looks anew each time.
     var mayBeTouched: @MainActor (LabTaps.Reach) -> Bool = { _ in true }
@@ -353,7 +364,7 @@ package final class LabQuestionPanel: NSPanel {
     package override func cancelOperation(_: Any?) { onEscape() }
     /// Tab and Shift-Tab: the focus moves inside of `super`.
     package override func sendEvent(_ event: NSEvent) {
-        isTabByHand = event.type == .keyDown && event.keyCode == 48 && LabYesButton.isByHand(event) && !mayBeTouched(.keys)
+        isTabByHand = event.type == .keyDown && event.keyCode == 48 && LabYesButton.isByHand(event)
         defer { isTabByHand = false }
         super.sendEvent(event)
     }

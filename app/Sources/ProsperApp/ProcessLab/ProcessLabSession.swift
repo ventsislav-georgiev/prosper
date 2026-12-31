@@ -779,11 +779,11 @@ final class ProcessLabSession: ObservableObject {
         while let from = next, from < count {
             let last = places.integerLessThanOrEqualTo(from + min(count - from, MemorySearch.most) - 1) ?? from
             guard case .success(.rows(let rows))? = await reply(.rows(from: from, count: last - from + 1, base: base)), !rows.isEmpty else { break }
-            guard list == listTurn else { return nil }
+            guard list == listTurn, running == nil else { return nil }   // #3483: a search that began meanwhile finds others
             for (index, row) in rows.prefix(last - from + 1).enumerated() where places.contains(from + index) { taken.append(hit(from + index, row)) }
             next = places.integerGreaterThan(from + rows.count - 1)
         }
-        return list == listTurn ? taken : nil
+        return list == listTurn && running == nil ? taken : nil
     }
 
     /// The bytes that stand there now, one answer for each; nil: no program is open.

@@ -452,7 +452,8 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
             ("the mouse", [Self.tap(1, Self.painter, Self.mouse)], false, true), ("the keys", [Self.tap(1, Self.painter, Self.keys)], true, false),
             ("both", [Self.tap(1, Self.painter, Self.keys + Self.mouse)], false, false), ("two of them", [Self.tap(1, Self.painter, Self.keys), Self.tap(2, Self.other, Self.mouse)], false, false),
             ("it only listens", [Self.tap(1, Self.painter, Self.keys + Self.mouse, .listenOnly)], true, true),
-            ("it is off", [Self.tap(1, Self.painter, Self.keys + Self.mouse, isOn: false)], true, true),
+            ("it is off, and can be switched on between two looks", [Self.tap(1, Self.painter, Self.keys + Self.mouse, isOn: false)], false, false),
+            ("one that is off and only listens", [Self.tap(1, Self.painter, Self.keys + Self.mouse, .listenOnly, isOn: false)], true, true),
             ("Prosper's own", [Self.tap(1, Self.prosper, Self.keys + Self.mouse)], true, true), ("of macOS", [Self.tap(1, Self.dock, Self.keys + Self.mouse)], true, true),
             ("behind one of macOS", [Self.tap(1, Self.dock, Self.mouse), Self.tap(2, Self.painter, Self.mouse)], false, true),
             ("a program of Apple's that runs any script", [Self.tap(1, Self.script, Self.mouse)], false, true),
@@ -527,15 +528,66 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
         }
     }
 
-    /// A Tab that may have been changed leaves no mark for the Space after it.
-    func testATabThroughAnotherProgramBringsNoFocusByHand() throws {
-        for (types, isMarked) in [(Self.keys, false), (Self.mouse, true)] {
+    /// A Tab that may have been changed makes no yes of the Space after it, also when the tap has gone in between.
+    func testATabThroughAnotherProgramMakesNoYesOfTheSpaceAfterIt() throws {
+        for (types, isYes) in [(Self.keys, false), (Self.mouse, true)] {
             let rig = Rig()
             rig.taps = [Self.tap(1, Self.painter, types)]
             rig.ask(Self.question())
+            rig.now += 1
             let panel = try XCTUnwrap(rig.window.panel)
             try Self.tabs(panel, to: panel.read)
-            XCTAssertEqual(panel.focusByHand === panel.read, isMarked)
+            if !isYes { rig.taps = [] }
+            panel.sendEvent(try Self.event(.keyDown))
+            XCTAssertEqual(rig.answers.value.count, isYes ? 1 : 0)
+            XCTAssertEqual(rig.reasons.count, isYes ? 0 : 1)
+        }
+    }
+
+    /// #3483: with such a tap no press is a yes by itself, so after a no the person can have macOS ask again; a program cannot.
+    func testAfterANoAPressOfADeviceBringsMacOSAgainThreeTimesAtMost() throws {
+        let presses: [(String, [CGEventType], (LabQuestionPanel, LabYesButton) throws -> Void)] = [("click", Self.mouse, Self.click), ("Space", Self.keys, Self.space)]
+        for way in Self.ways {
+            for (name, types, press) in presses {
+                for last in [LabPresence.no, .yes] {
+                    let what = "\(way.name), \(name), \(last)", rig = Rig(), question = Self.question(wish: way.wish)
+                    rig.taps = [Self.tap(1, Self.painter, types)]
+                    rig.ask(question)
+                    rig.now += 1
+                    let panel = try XCTUnwrap(rig.window.panel), button = Self.button(panel, way.right)
+                    for turn in 1...3 {
+                        try press(panel, button)
+                        XCTAssertEqual(rig.reasons.count, turn, what)
+                        XCTAssertEqual(panel.cover.stringValue, LabQuestionWords.checkingTouched, what)
+                        guard turn < 3 else { break }
+                        rig.macOS(.no)
+                        XCTAssertEqual(panel.cover.stringValue, LabQuestionWords.notConfirmedTouched, what)
+                        rig.now += 0.4
+                        try press(panel, button)
+                        XCTAssertEqual(rig.reasons.count, turn, "\(what): too early")
+                        rig.now += 0.2
+                        rig.pressFromOutside(button)
+                        _ = button.accessibilityPerformPress()
+                        button.keyDown(with: try Self.event(.keyDown, pid: 4711))
+                        try Self.tab(panel, pid: 4711)
+                        panel.makeFirstResponder(panel.no)
+                        for _ in 0...(panel.yeses.firstIndex { $0.button === button } ?? 0) { try Self.tab(panel, pid: 4711) }
+                        panel.sendEvent(try Self.event(.keyDown))
+                        XCTAssertEqual(rig.reasons.count, turn, "\(what): a program presses, or moves the focus under a Space")
+                    }
+                    XCTAssertEqual(rig.answers.value, [], what)
+                    rig.macOS(last)
+                    XCTAssertEqual(rig.answers.value, last == .no ? [.no] : [.yes(LabYes(question.about, way.right))], what)
+                    XCTAssertTrue(rig.window.panel == nil, what)
+                    guard last == .no else { continue }
+                    rig.ask(question)
+                    rig.now += 1
+                    let next = try XCTUnwrap(rig.window.panel)
+                    try press(next, Self.button(next, way.right))
+                    rig.macOS(.no)
+                    XCTAssertTrue(rig.window.panel === next, "\(what): a new question starts fresh")
+                }
+            }
         }
     }
 
@@ -581,6 +633,17 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
         XCTAssertFalse(isOurs(9, Self.dockPath) { _ in "/Users/example/Dock" })
         XCTAssertFalse(isOurs(9, Self.dockPath) { _ in nil })
         for path in ["/usr/bin/osascript", "/System/Applications/Notes.app/Contents/MacOS/Notes", "/Applications/Painter.app/Contents/MacOS/paint"] { XCTAssertFalse(isOurs(9, path), path) }
+        // #3483: they run scripts and workflows of the person.
+        let core = "/System/Library/CoreServices/"
+        for path in ["Automator Application Stub.app/Contents/MacOS/Automator Application Stub", "Automator Launcher.app/Contents/MacOS/Automator Launcher",
+                     "Automator Installer.app/Contents/MacOS/Automator Installer", "FolderActionsDispatcher.app/Contents/MacOS/FolderActionsDispatcher",
+                     "Script Menu.app/Contents/MacOS/Script Menu", "ShortcutDroplet.app/Contents/MacOS/ShortcutDroplet", "Shortcuts Events.app/Contents/MacOS/Shortcuts Events",
+                     "System Events.app/Contents/MacOS/System Events",
+                     "SystemUIServer.app/Contents/XPCServices/com.apple.systemuiserver.scriptrunner.xpc/Contents/MacOS/com.apple.systemuiserver.scriptrunner"] {
+            XCTAssertFalse(isOurs(9, core + path), path)
+        }
+        XCTAssertFalse(isOurs(9, "/System/Library/Input Methods/Assistive Control.app/Contents/MacOS/Assistive Control"))
+        for path in [core + "SystemUIServer.app/Contents/MacOS/SystemUIServer", "/System/Library/Input Methods/CharacterPalette.app/Contents/MacOS/CharacterPalette"] { XCTAssertTrue(isOurs(9, path), path) }
     }
 
     /// Over a made-up reader; the list of macOS is never read here.
@@ -947,7 +1010,7 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
         let rig = Rig()
         rig.ask(Self.question())
         let panel = try XCTUnwrap(rig.window.panel)
-        for text in [LabQuestionWords.checking, LabQuestionWords.notConfirmed, LabQuestionWords.cannotAsk, LabQuestionWords.changed] {
+        for text in [LabQuestionWords.checking, LabQuestionWords.notConfirmed, LabQuestionWords.checkingTouched, LabQuestionWords.notConfirmedTouched, LabQuestionWords.cannotAsk, LabQuestionWords.changed] {
             panel.note = text
             let width = LabQuestionPanel.width - 2 * LabQuestionPanel.margin - 4
             let needs = try XCTUnwrap(panel.cover.cell).cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 10_000)).height

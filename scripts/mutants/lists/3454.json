@@ -24,7 +24,7 @@
      "old": "        copy = file\n        place.keep(file) {", "new": "        copy = file\n        place.keep(KeptFile(kept.list)) {",
      "expect": "killed", "filter": "ProcessLabSavedNamesTests/testTheCopyHoldsTheNamesAndGivesThemBack", "note": "after a fault all names are gone"},
     {"name": "m8_an_unanswered_copy_is_written_over", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSavedFiles.swift",
-     "old": "        guard setAside() else { return false }\n", "new": "",
+     "old": "        let place = setAside()\n        guard place == .done else { return place }\n", "new": "",
      "expect": "killed", "filter": "ProcessLabSavedNamesTests/testACopyWithoutAnAnswerIsNeverWrittenOver", "note": "sec-1, W1: a list that was not saved is lost"},
     {"name": "m9_nobody_hears_that_values_were_left_out", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSaved.swift",
      "old": "losesValues = document.hasValues && !hasValues", "new": "losesValues = document.hasValues && hasValues",

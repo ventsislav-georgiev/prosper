@@ -192,6 +192,88 @@ final class ProcessMemoryScanBaseTests: XCTestCase {
         }
     }
 
+    /// #3483: the chosen one is not among the last two, and all of them take more than there is room for. It goes when the repeat is over.
+    func testTheChosenBaseStaysUntilTheRepeatEnds() throws {
+        let (session, target) = full(17), kept = Shared<[[Int]]>([])
+        XCTAssertEqual(try first(session, scanRule(.unknown)), .done)
+        XCTAssertEqual(try next(session, scanRule(.same)), .done)
+        for index in 0..<UInt64(4 * FakeTarget.page / 4) { target.put(Int32(8), at: Self.start + index * 4) }
+        let end = try ending { done in
+            try session.next(scanRule(.same), base: 1, again: { [weak session] _ in
+                guard let session else { return }
+                if kept.change({ $0.append(session.kept); return $0.count }) == 3 { session.cancel() }
+            }, done: done)
+        }
+        XCTAssertEqual(end, .done)
+        XCTAssertEqual(kept.value, [[1, 2, 3], [1, 2, 3], [1, 2, 3]])
+        XCTAssertEqual(session.kept, [2, 3])
+        XCTAssertEqual(session.takeDropped(), [1], "and it is said")
+    }
+
+    /// #3483: never as if it were done.
+    func testABaseThatIsGoneEndsTheRepeatWithItsReason() throws {
+        let target = sevens(3), session = ScanSession(memory: target, settings: quick()), rule = try scanRule(.exact, "7"), runs = Shared(0)
+        for _ in 0..<2 { XCTAssertEqual(try session.result == nil ? first(session, rule) : next(session, rule), .done) }
+        let end = try ending { done in
+            try session.next(rule, base: 1, again: { [weak session] _ in
+                if runs.change({ $0 += 1; return $0 }) == 1 { _ = session?.shelf.drop(chosen: nil) } else { session?.cancel() }
+            }, done: done)
+        }
+        XCTAssertEqual(end, .stopped(.baseGone))
+        XCTAssertEqual(runs.value, 1)
+        XCTAssertEqual(session.kept, [2, 3])
+        XCTAssertEqual(session.result?.count, 3, "what the last whole run found stays")
+        XCTAssertNil(session.progress)
+        XCTAssertEqual(ScanWords.stop(.baseGone, locale: Locale(identifier: "en_US")), "The repeat stopped: the search it compares with is not kept any more.")
+    }
+
+    func testALimitInALaterRunLeavesTheLastWholeRun() throws {
+        let sevens = [Int32](repeating: 7, count: 8 * FakeTarget.page / 4).withUnsafeBytes(Array.init), target = FakeTarget([(Self.start, sevens)])
+        let free = Shared<UInt64>(1 << 50), counts = Shared<[Int]>([])
+        var settings = ScanSettings(folder: tempDir(), workers: 1, freeSpace: { free.value })
+        (settings.pieceSize, settings.repeatPause, settings.repeatRate) = (4 * FakeTarget.page, 0.01, 1e12)
+        let session = ScanSession(memory: target, settings: settings), all = 8 * FakeTarget.page / 4
+        XCTAssertEqual(try first(session, scanRule(.unknown)), .done)
+        let end = try ending { done in
+            try session.next(scanRule(.same), again: { [weak session] result in
+                let run = counts.change { $0.append(result.count); return $0.count }
+                target.put(Int32(run), at: Self.start + UInt64(run * 4))
+                if run == 2 { free.value = 0 }
+                if run == 4 { session?.cancel() }   // only when the limit is not met
+            }, done: done)
+        }
+        XCTAssertEqual(end, .stopped(.freeSpace(mustStay: settings.limits.mustStayFree)))
+        XCTAssertEqual(counts.value, [all, all - 1])
+        XCTAssertEqual(session.result?.count, all - 1)
+        XCTAssertEqual(session.kept, [1, 2])
+        XCTAssertNil(session.progress)
+    }
+
+    /// #3483: at 50 MB a second on the whole, and never shorter than before.
+    func testThePauseGrowsWithWhatARunWroteAndAStopIsHeardInIt() throws {
+        let usual = scanSettings(tempDir())
+        XCTAssertEqual([0, 20_000_000, 5_000_000_000].map { usual.pause(after: $0) }, [0.4, 0.4, 100])
+        let sevens = [Int32](repeating: 7, count: 8 * FakeTarget.page / 4).withUnsafeBytes(Array.init), target = FakeTarget([(Self.start, sevens)])
+        let waits = Shared<[Double]>([]), runs = Shared<[Int]>([]), held = Shared<ScanSession?>(nil)
+        var settings = scanSettings(tempDir())
+        settings.repeatRate = Double(8 * Self.page) / 2   // two seconds for each run
+        settings.later = { seconds, go in
+            // No clock: the next part comes at once. The stop comes in the second pause.
+            if waits.change({ $0.append(seconds); return $0.count }) == 7 { held.value?.cancel() }
+            DispatchQueue.global().async(execute: go)
+        }
+        let session = ScanSession(memory: target, settings: settings)
+        held.value = session
+        defer { held.value = nil }
+        XCTAssertEqual(try first(session, scanRule(.unknown)), .done)
+        let end = try ending { done in try session.next(scanRule(.same), again: { _ in runs.change { $0.append(waits.value.count) } }, done: done) }
+        XCTAssertEqual(end, .done)
+        XCTAssertEqual(runs.value.count, 2, "one run, its whole pause, one more run")
+        XCTAssertEqual(waits.value.prefix(runs.value.last ?? 0).reduce(0, +), 2, accuracy: 0.001)
+        XCTAssertLessThanOrEqual(waits.value.max() ?? 1, 0.4)
+        XCTAssertLessThanOrEqual(waits.value.count, 8, "no part more after the stop")
+    }
+
     func testWithNothingLeftItEndsByItself() throws {
         let target = sevens(2), session = ScanSession(memory: target, settings: quick()), rule = try scanRule(.exact, "7"), runs = Shared(0)
         XCTAssertEqual(try first(session, rule), .done)

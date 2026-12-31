@@ -86,14 +86,14 @@ final class ScanShelf: @unchecked Sendable {
         return entry.result
     }
 
-    /// After a search: all that is kept fits the limits, or only the last two are left.
-    func trim(_ limits: ScanLimits, chosen: Int?) -> [ScanResult] {
+    /// After a search: all that is kept fits the limits, or only the last two are left, and the chosen one while it is `isInUse`.
+    func trim(_ limits: ScanLimits, chosen: Int?, isInUse: Bool = false) -> [ScanResult] {
         lock.withLock {
             var freed: [ScanResult] = []
             while true {
                 let all = Self.sum(entries)
                 guard all.disk > limits.disk || all.memory > limits.memory || entries.count > Self.most,
-                      let one = drop(chosen, isInUse: false) else { return freed }
+                      let one = drop(chosen, isInUse: isInUse) else { return freed }
                 freed.append(one)
             }
         }

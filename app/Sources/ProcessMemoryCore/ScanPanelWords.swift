@@ -322,6 +322,7 @@ public enum ScanWords {
         case .freeSpace(let mustStay):
             "Stopped: \(bytes(mustStay, .file, locale)) of the disk must stay free. Make some room and try again."
         case .file(let fault): file(fault)
+        case .baseGone: "The repeat stopped: the search it compares with is not kept any more."
         }
     }
 

@@ -1,6 +1,6 @@
 import Darwin
 import Foundation
-import ProcessMemoryCore
+@testable import ProcessMemoryCore
 @testable import ProcessMemoryToolCore
 import ProsperAppStageCore
 import ProtectedPrograms
@@ -340,6 +340,66 @@ final class ProcessMemoryToolServerTests: XCTestCase {
         }
         XCTAssertEqual(words, 5)
         XCTAssertGreaterThan(start.duration(to: .now), .seconds(4 * limit * 0.9))
+    }
+
+    /// #3483: what each run says, and that an earlier search made room, is not its end: the tool goes on telling how far it is.
+    func testARepeatedSearchRunsUntilItsEnd() throws {
+        let practice = try PracticeRig(), port = try practice.readPort()
+        defer { practice.end() }
+        var facts = LabToolRig.facts
+        (facts.pid, facts.version) = (practice.identity.pid, practice.identity.version)
+        let made = facts, isFull = Shared(false)
+        var system = LabToolRig.system { _ in (KERN_SUCCESS, port) }
+        system.look = { _ in made }
+        let rig = try LabToolRig(system, asker: LabToolRig.Asker(.read), folder: tempDir(), progress: 0.01, settings: {
+            // Full for one question, so that the oldest search makes room.
+            $0.freeSpace = { isFull.change { defer { $0 = false }; return $0 } ? 0 : 1 << 50 }
+            ($0.repeatPause, $0.repeatRate) = (0.05, 1e12)
+        })
+        try rig.open(LabTarget(pid: made.pid, unique: made.unique, version: made.version, path: LabToolRig.target.path))
+        guard case .opened = try rig.next() else { return XCTFail("not opened") }
+        /// The next news that is no progress, and whether there was progress before it.
+        func news() throws -> (LabNews?, hasProgress: Bool) {
+            var hasProgress = false
+            while case .news(let news)? = try rig.next() {
+                guard case .progress = news else { return (news, hasProgress) }
+                hasProgress = true
+            }
+            return (nil, hasProgress)
+        }
+        let same = LabRule(.same, .int32, locale: "en_US")
+        for (number, call) in [(1, .scanStart(LabRule(.unknown, .int32, locale: "en_US"), step: 0, RegionFilter())), (2, .scanNext(same))] as [(UInt32, LabCall)] {
+            rig.say(.call(number, call))
+            XCTAssertEqual(try rig.next(), .reply(number, .started))
+            guard case .scanDone? = try news().0 else { return XCTFail("no end") }
+        }
+        rig.say(.call(3, .scanNext(same, repeats: true)))
+        XCTAssertEqual(try rig.next(), .reply(3, .started))
+        var runs = 0, hasForgotten = false, goesOn = false
+        while !goesOn, runs < 100 {
+            let (news, hasProgress) = try news()
+            goesOn = hasForgotten && hasProgress
+            switch news {
+            case .repeated?:
+                runs += 1
+                if runs == 1 { isFull.value = true }
+            case .forgot(let numbers)?:
+                XCTAssertEqual(numbers, [1])
+                hasForgotten = true
+            default: return XCTFail("it ended: \(String(describing: news))")
+            }
+        }
+        XCTAssertTrue(hasForgotten)
+        XCTAssertTrue(goesOn, "no progress after \(runs) runs")
+        rig.say(.cancel)
+        var last = try news().0
+        while case .repeated? = last { last = try news().0 }
+        guard case .scanDone? = last else { return XCTFail("no end: \(String(describing: last))") }
+        for number in 4..<14 as Range<UInt32> {
+            usleep(10_000)
+            rig.say(.call(number, .results(from: 0, count: 1)))
+            guard case .reply(number, _)? = try rig.next() else { return XCTFail("it is still told how far a search is that has ended") }
+        }
     }
 
     // MARK: who talks

@@ -233,7 +233,8 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
         case .stopped(.memory(let limit)): .scanStopped(.memory, limit: UInt64(clamping: limit))
         case .stopped(.disk(let limit)): .scanStopped(.disk, limit: limit)
         case .stopped(.freeSpace(let limit)): .scanStopped(.freeSpace, limit: limit)
-        case .stopped(.file): .scanStopped(.file, limit: 0)
+        // #3483: the wire has no word of its own for the second: the values of an earlier search are not there any more.
+        case .stopped(.file), .stopped(.baseGone): .scanStopped(.file, limit: 0)
         }
     }
 }

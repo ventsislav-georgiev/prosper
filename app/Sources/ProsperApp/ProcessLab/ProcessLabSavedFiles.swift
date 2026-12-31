@@ -76,9 +76,9 @@ final class ProcessLabSavedCopy: Sendable {
         aside = (0..<Self.mostAside).map { folder.appendingPathComponent("\(Self.name) \($0 + 2)." + SavedListFile.ending) }
     }
 
-    /// A copy that cannot be written is no reason to disturb the person: the list is still there. `told`: false when too many others
-    /// wait for an answer, and none of them may go.
-    func keep(_ file: KeptFile, told: @escaping @Sendable (Bool) -> Void = { _ in }) { queue.async { [self] in told(write(file)) } }
+    /// A copy that cannot be written is no reason to disturb the person: the list is still there. `told` says when
+    /// the one of others there could not be put aside.
+    func keep(_ file: KeptFile, told: @escaping @Sendable (Kept) -> Void = { _ in }) { queue.async { [self] in told(write(file)) } }
     /// Only that of this window, under whatever name.
     func drop() {
         queue.async { [self] in
@@ -112,16 +112,24 @@ final class ProcessLabSavedCopy: Sendable {
 
     // MARK: on the queue
 
-    private func write(_ file: KeptFile) -> Bool {
+    enum Kept: Sendable {
+        case done
+        /// Too many others wait for an answer, and none of them may go.
+        case tooMany
+        /// macOS did not give the one there another name.
+        case failed
+    }
+    private func write(_ file: KeptFile) -> Kept {
         let lock = lock()
         defer { if lock >= 0 { close(lock) } }
-        guard setAside() else { return false }
-        do throws(SavedListFault) { try SavedListFile.keep(file, as: url) } catch { return true }
+        let place = setAside()
+        guard place == .done else { return place }
+        do throws(SavedListFault) { try SavedListFile.keep(file, as: url) } catch { return .done }
         let old = mine
         mine = Self.look(url)?.node
         // Another Prosper has given it a second name.
         if let old, old != mine { remove(old) }
-        return true
+        return .done
     }
     /// Another Prosper puts no copy there between the look and the writing. It is waited for a second at most: one that stands still
     /// must not hold this one up at its end. -1: there is no folder yet, or it took too long.
@@ -135,14 +143,14 @@ final class ProcessLabSavedCopy: Sendable {
         close(folder)
         return -1
     }
-    private func setAside() -> Bool {
-        guard let there = Self.look(url), there.node != mine else { return true }
+    private func setAside() -> Kept {
+        guard let there = Self.look(url), there.node != mine else { return .done }
         for place in aside {
             // Never over another one.
-            if renamex_np(url.path, place.path, UInt32(RENAME_EXCL)) == 0 { return true }
-            if errno != EEXIST { return Self.look(url) == nil }
+            if renamex_np(url.path, place.path, UInt32(RENAME_EXCL)) == 0 { return .done }
+            if errno != EEXIST { return Self.look(url) == nil ? .done : .failed }
         }
-        return false
+        return .tooMany
     }
     private func remove(_ node: UInt64) { for one in all() where one.node == node { _ = unlink(one.url.path) } }
     private func all() -> [Left] { ([url] + aside).compactMap(Self.look) }
