@@ -21,6 +21,14 @@ public enum RuleKind: String, CaseIterable, Sendable {
         case .exact, .more, .less, .between, .unknown: false
         }
     }
+
+    /// `same` and `changed` are the opposite of each other already, and `unknown` asks nothing.
+    public var takesNot: Bool { self != .same && self != .changed && self != .unknown }
+
+    public var takesPercent: Bool { self == .upBy || self == .downBy || self == .between }
+
+    /// Whether a text or bytes can be looked at with it: they have no more and no less.
+    public var takesPattern: Bool { self == .exact || self == .same || self == .changed }
 }
 
 /// Which of the two fields was refused, and why.
@@ -30,25 +38,79 @@ public struct RuleRefusal: Error, Equatable, Sendable {
     public let reason: TypedValueRefusal
 }
 
-/// A rule for one type, with its typed numbers read. All of its numbers are of `type`.
+/// A rule for one type, or for a text or bytes, with what was typed read.
 public struct ScanRule: Equatable, Sendable {
+    public let subject: ScanSubject
+    /// `uint8` for a text and for bytes: they are looked for at every byte.
     public let type: ValueType
     public let kind: RuleKind
-    /// As typed, in the order of the fields; nil where the rule takes none.
+    /// As typed, in the order of the fields, of `type`; nil where the rule takes none, and with percent.
     public let first: TypedValue?
     public let second: TypedValue?
+    /// Turned round: what does not fit. A decimal that is "not a number", now or, where the rule compares, at the last
+    /// scan, fits neither the rule nor its opposite: nothing can be said of it, and it would come up in every search.
+    public let isNot: Bool
+    /// The typed numbers are percent of the value at the last scan.
+    public let isPercent: Bool
+    /// Set with `isPercent`.
+    let share: ScanShare?
+    /// What to find, one for each form of a text, in the order of `TextForm`; empty where nothing is typed.
+    let patterns: [ScanPattern]
 
     /// Texts the rule does not take are not looked at.
-    public init(_ kind: RuleKind, type: ValueType, text: String = "", secondText: String = "",
-                locale: Locale = .current) throws(RuleRefusal) {
-        func read(_ text: String, _ field: RuleRefusal.Field) throws(RuleRefusal) -> TypedValue {
-            do { return try TypedValue(text, as: type, locale: locale) } catch {
-                throw RuleRefusal(field: field, reason: error)
-            }
+    public init(_ kind: RuleKind, type: ValueType, text: String = "", secondText: String = "", isNot: Bool = false,
+                isPercent: Bool = false, locale: Locale = .current) throws(RuleRefusal) {
+        func read<T>(_ field: RuleRefusal.Field, _ body: (String) throws(TypedValueRefusal) -> T) throws(RuleRefusal) -> T? {
+            guard kind.typedValues > (field == .first ? 0 : 1) else { return nil }
+            do { return try body(field == .first ? text : secondText) } catch { throw RuleRefusal(field: field, reason: error) }
         }
+        subject = .number(type)
         self.type = type
         self.kind = kind
-        first = try kind.typedValues > 0 ? read(text, .first) : nil
-        second = try kind.typedValues > 1 ? read(secondText, .second) : nil
+        self.isNot = isNot
+        self.isPercent = isPercent
+        patterns = []
+        if isPercent, kind.takesPercent {
+            let part = { (text: String) throws(TypedValueRefusal) in try ScanShare.part(text, locale: locale) }
+            let low = try read(.first, part), high = try read(.second, part)
+            share = low.map { ScanShare($0, high) }
+            (first, second) = (nil, nil)
+        } else {
+            let number = { (text: String) throws(TypedValueRefusal) in try TypedValue(text, as: type, locale: locale) }
+            share = nil
+            first = try read(.first, number)
+            second = try read(.second, number)
+        }
+    }
+
+    /// A text, in both forms at once. It is not looked at where the rule takes none.
+    public init(_ kind: RuleKind, searchText: String, ignoresCase: Bool = false,
+                isNot: Bool = false) throws(PatternRefusal) {
+        var patterns: [ScanPattern] = []
+        if kind.typedValues > 0 {
+            for form in TextForm.allCases { patterns.append(try .text(searchText, form, ignoresCase: ignoresCase)) }
+        }
+        self.init(kind, .text, patterns, isNot)
+    }
+
+    /// Bytes with gaps: "48 8B ?? 05", "4? ?B".
+    public init(_ kind: RuleKind, searchBytes: String, isNot: Bool = false) throws(PatternRefusal) {
+        self.init(kind, .bytes, kind.typedValues > 0 ? [try .bytes(searchBytes)] : [], isNot)
+    }
+
+    private init(_ kind: RuleKind, _ subject: ScanSubject, _ patterns: [ScanPattern], _ isNot: Bool) {
+        self.subject = subject
+        type = .uint8
+        self.kind = kind
+        (first, second, share, isPercent) = (nil, nil, nil, false)
+        self.isNot = isNot
+        self.patterns = patterns
+    }
+
+    public var needsOldBytes: Bool { kind.needsOldBytes || isPercent }
+
+    /// False when its parts contradict each other. The session refuses such a rule.
+    public var makesSense: Bool {
+        (!isNot || kind.takesNot) && (!isPercent || kind.takesPercent) && (subject.isNumber || kind.takesPattern)
     }
 }

@@ -1,9 +1,13 @@
 import Foundation
 
-/// The size and form of a number as a person chooses it. The sign is a choice beside it.
+/// The size and form of a number as a person chooses it, or a text, or bytes. The sign is a choice beside a number.
 public enum ValueShape: CaseIterable, Sendable {
     case whole1, whole2, whole4, whole8, float, double
+    case text, bytes
 
+    public var isNumber: Bool { self != .text && self != .bytes }
+
+    /// One byte for a text and for bytes, as in `ScanRule`.
     public func type(withSign: Bool) -> ValueType {
         switch self {
         case .whole1: withSign ? .int8 : .uint8
@@ -12,6 +16,7 @@ public enum ValueShape: CaseIterable, Sendable {
         case .whole8: withSign ? .int64 : .uint64
         case .float: .float
         case .double: .double
+        case .text, .bytes: .uint8
         }
     }
 }
@@ -41,6 +46,15 @@ public enum AddressFault: Error, Equatable, Sendable {
     case noRoom
 }
 
+/// Why a value field is refused, by what is typed there.
+enum ValueFault: Error, Equatable {
+    case number(TypedValueRefusal)
+    case percent(TypedValueRefusal)
+    case pattern(PatternRefusal)
+
+    var isEmpty: Bool { self == .number(.empty) || self == .percent(.empty) || self == .pattern(.empty) }
+}
+
 /// Everything a person types and chooses in the panel. Texts stay as typed; the only thing that rewrites them is Hex.
 public struct ScanFields: Equatable, Sendable {
     public internal(set) var value = ""
@@ -49,7 +63,13 @@ public struct ScanFields: Equatable, Sendable {
     /// Kept while a decimal is chosen, for the way back.
     public internal(set) var withSign = true
     public internal(set) var rule = RuleKind.exact
-    /// The two values are typed and shown in hex. Never on for decimals.
+    /// Look for what does not fit. Off again with a rule that has its opposite in the list.
+    public internal(set) var isNot = false
+    /// The values are percent of the value before. Off again with a rule that takes none.
+    public internal(set) var isPercent = false
+    /// For a text: a letter fits small and capital.
+    public internal(set) var ignoresCase = false
+    /// The two values are typed and shown in hex. Never on for decimals, percent, texts and bytes.
     public internal(set) var isHex = false
     /// Empty means: from the first address.
     public internal(set) var start = ""
@@ -61,13 +81,49 @@ public struct ScanFields: Equatable, Sendable {
 
     public var type: ValueType { shape.type(withSign: withSign) }
     public var step: Int { everyByte ? 1 : type.size }
+    public var hasHex: Bool { shape.isNumber && !type.isDecimal && !isPercent }
+
+    /// Whether the switch stands beside this rule. A first search for all that is not a text would hold nearly every byte.
+    func takesNot(isNext: Bool) -> Bool { rule.takesNot && (shape.isNumber || isNext) }
+    func takesPercent(isNext: Bool) -> Bool { rule.takesPercent && shape.isNumber && isNext }
 
     // MARK: Values
 
     /// The rule as the engine takes it. `ScanRule` and `TypedValue` do the reading.
-    func scanRule(as type: ValueType? = nil, locale: Locale) throws(RuleRefusal) -> ScanRule {
-        try ScanRule(rule, type: type ?? self.type, text: isHex ? Self.hexed(value) : value,
-                     secondText: isHex ? Self.hexed(secondValue) : secondValue, locale: locale)
+    func scanRule(as type: ValueType? = nil, locale: Locale) throws -> ScanRule {
+        switch shape {
+        case .text: try ScanRule(rule, searchText: value, ignoresCase: ignoresCase, isNot: isNot)
+        case .bytes: try ScanRule(rule, searchBytes: value, isNot: isNot)
+        default:
+            try ScanRule(rule, type: type ?? self.type, text: isHex ? Self.hexed(value) : value,
+                         secondText: isHex ? Self.hexed(secondValue) : secondValue, isNot: isNot, isPercent: isPercent,
+                         locale: locale)
+        }
+    }
+
+    /// The same as `refusal`, for whatever the fields hold now.
+    func fault(_ field: RuleRefusal.Field, locale: Locale) -> ValueFault? {
+        guard rule.typedValues > (field == .first ? 0 : 1) else { return nil }
+        if !shape.isNumber {
+            do throws(PatternRefusal) {
+                _ = shape == .text ? try ScanPattern.text(value, .utf8, ignoresCase: false) : try ScanPattern.bytes(value)
+                return nil
+            } catch { return .pattern(error) }
+        }
+        guard isPercent else { return refusal(field, locale: locale).map(ValueFault.number) }
+        do throws(TypedValueRefusal) {
+            _ = try ScanShare.part(field == .first ? value : secondValue, locale: locale)
+            return nil
+        } catch { return .percent(error) }
+    }
+
+    /// Bytes the shortest hit takes; 1 while a text or pattern cannot be read, which is said beside it.
+    private var shortest: Int {
+        switch shape {
+        case .text: TextForm.allCases.compactMap { try? ScanPattern.text(value, $0, ignoresCase: false).count }.min() ?? 1
+        case .bytes: (try? ScanPattern.bytes(value).count) ?? 1
+        default: type.size
+        }
     }
 
     /// Why this field is refused on its own, whatever the other one says. Nil when the rule does not take it.
@@ -83,6 +139,7 @@ public struct ScanFields: Equatable, Sendable {
     /// The kind that takes what was typed here: the smallest first, and of two the one with the sign as chosen. One
     /// that takes the other value too goes before it, or two offers could send a person back and forth.
     func offer(_ field: RuleRefusal.Field, locale: Locale) -> ValueType? {
+        guard shape.isNumber, !isPercent else { return nil }
         let kinds: [ValueType]
         switch refusal(field, locale: locale) {
         case .notWhole: kinds = [.float, .double]
@@ -100,6 +157,13 @@ public struct ScanFields: Equatable, Sendable {
     mutating func choose(_ type: ValueType, locale: Locale) {
         if type.isDecimal { setHex(false, locale: locale) } else { withSign = type.hasSign }
         shape = type.shape
+    }
+
+    /// Going to a text or to bytes, and back, leaves every letter as it stands: "FF" typed as hex is "FF".
+    mutating func choose(_ shape: ValueShape, locale: Locale) {
+        if self.shape.isNumber, shape.isNumber { return choose(shape.type(withSign: withSign), locale: locale) }
+        isHex = false
+        self.shape = shape
     }
 
     /// The same numbers in the other writing. A text that is no whole number stays as it is.
@@ -166,7 +230,7 @@ public struct ScanFields: Equatable, Sendable {
         guard start < end else { throw .endBeforeStart }
         let step = UInt64(step), beyond = start % step
         let (moved, over) = start.addingReportingOverflow(beyond == 0 ? 0 : step - beyond)
-        guard !over, moved < end, end - moved >= UInt64(type.size) else { throw .noRoom }
+        guard !over, moved < end, end - moved >= UInt64(shortest) else { throw .noRoom }
         return ScanRange(start: moved, end: end)
     }
 }

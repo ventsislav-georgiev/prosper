@@ -44,6 +44,7 @@ public enum ScanEvent: Equatable, Sendable {
     case cancel
     case value(String), secondValue(String)
     case shape(ValueShape), sign(Bool), rule(RuleKind), hex(Bool)
+    case not(Bool), percent(Bool), ignoreCase(Bool)
     case start(String), end(String), allMemory, everyByte(Bool)
     /// The way out beside a field.
     case takeOffer(RuleRefusal.Field)
@@ -67,7 +68,7 @@ public struct ScanSearch: Equatable, Sendable {
 /// The search panel of one tab as a plain value. The window sends every event to `handle`, does the one order it gets
 /// back, and draws what `look`, `note` and `status` say.
 ///
-///     state              First/New   Next   Undo          Cancel   kind, step, where   value, rule, Hex
+///     state              First/New   Next   Undo          Cancel   kind, step, where   value, rule, switches
 ///     no program         grey        grey   grey          -        grey                grey
 ///     program refused    grey        grey   grey          -        grey                grey
 ///     program ended      grey        grey   grey          -        grey                grey
@@ -89,7 +90,7 @@ public struct ScanPanel: Equatable, Sendable {
 
     /// The last thing that happened, for the line of text.
     enum News: Equatable, Sendable {
-        case found(RuleKind, isFirst: Bool)
+        case found(RuleKind, isNot: Bool, isFirst: Bool)
         case stopped(ScanStop)
         case refused(ScanRefusal)
         case newSearch
@@ -141,14 +142,18 @@ public struct ScanPanel: Equatable, Sendable {
 
     /// What can be looked for now, in the order of the list.
     public var rules: [RuleKind] {
-        let isNext: Bool
-        switch phase {
-        case .between: isNext = true
-        case .searching(let search): isNext = !search.isFirst
-        case .noProgram, .programRefused, .programEnded, .before: isNext = false
-        }
+        if !fields.shape.isNumber { return isNext ? [.exact, .same, .changed] : [.exact] }
         return isNext ? [.exact, .more, .less, .between, .same, .changed, .up, .down, .upBy, .downBy]
             : [.exact, .more, .less, .between, .unknown]
+    }
+
+    /// What is asked for now is asked of hits, not of all memory.
+    var isNext: Bool {
+        switch phase {
+        case .between: true
+        case .searching(let search): !search.isFirst
+        case .noProgram, .programRefused, .programEnded, .before: false
+        }
     }
 
     // MARK: Events
@@ -159,6 +164,9 @@ public struct ScanPanel: Equatable, Sendable {
         let order = change(event)
         // The rule stays over a search when it still makes sense.
         if !rules.contains(fields.rule) { fields.rule = .exact }
+        // A switch that is not there is never on.
+        if !fields.takesNot(isNext: isNext) { fields.isNot = false }
+        if !fields.takesPercent(isNext: isNext) { fields.isPercent = false }
         return order
     }
 
@@ -174,6 +182,9 @@ public struct ScanPanel: Equatable, Sendable {
         case .sign: .sign
         case .rule: .rule
         case .hex: .hex
+        case .not: .not
+        case .percent: .percent
+        case .ignoreCase: .ignoreCase
         case .start: .start
         case .end: .end
         case .allMemory: .allMemory
@@ -198,11 +209,17 @@ public struct ScanPanel: Equatable, Sendable {
             return .cancel(number: search.number)
         case .value(let text): (fields.value, isPressed) = (text, false)
         case .secondValue(let text): (fields.secondValue, isPressed) = (text, false)
-        case .shape(let shape): fields.choose(shape.type(withSign: fields.withSign), locale: locale)
+        case .shape(let shape): fields.choose(shape, locale: locale)
         case .sign(let on): fields.withSign = on
         case .rule(let rule):
             if rules.contains(rule) { (fields.rule, isPressed) = (rule, false) }
         case .hex(let on): fields.setHex(on, locale: locale)
+        case .not(let on): fields.isNot = on
+        case .percent(let on):
+            // Percent is never typed in hex.
+            if on { fields.setHex(false, locale: locale) }
+            (fields.isPercent, isPressed) = (on, false)
+        case .ignoreCase(let on): fields.ignoresCase = on
         case .start(let text): fields.start = text
         case .end(let text): fields.end = text
         case .allMemory: (fields.start, fields.end) = ("", "")
@@ -295,7 +312,7 @@ public struct ScanPanel: Equatable, Sendable {
             held = Held(found: found, before: search.isFirst ? nil : held?.found)
             // A first search that is done frees the search before it.
             kept = nil
-            (phase, news) = (.between, .found(fields.rule, isFirst: search.isFirst))
+            (phase, news) = (.between, .found(fields.rule, isNot: fields.isNot, isFirst: search.isFirst))
             return nil
         }
     }

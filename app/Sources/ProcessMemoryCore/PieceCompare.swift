@@ -70,6 +70,19 @@ public struct PieceHits: Equatable, Sendable {
         count = found
     }
 
+    /// Hits found another way: one bit per slot, step 1, none beyond the last.
+    init(slots: Int, words: [UInt64]) {
+        (self.slots, self.words) = (slots, words)
+        count = words.reduce(0) { $0 + $1.nonzeroBitCount }
+    }
+
+    /// Each slot that was no hit is one now, and the other way round.
+    fileprivate mutating func turnRound() {
+        for index in words.indices { words[index] = ~words[index] }
+        if slots % 64 != 0, let last = words.indices.last { words[last] &= (1 << UInt64(slots % 64)) - 1 }
+        count = slots - count
+    }
+
     fileprivate mutating func keepAll(slots: Int, step: Int) {
         (self.slots, self.step, count, isAll, words) = (slots, step, slots, true, [])
     }
@@ -141,7 +154,7 @@ public enum PieceCompare {
         let step = step ?? size
         guard step >= 1 else { throw .badStep }
         let slots = Self.slots(bytes: piece.count, starts: starts ?? piece.count, size: size, step: step)
-        if rule.kind.needsOldBytes {
+        if rule.needsOldBytes {
             guard let old, slots == 0 || old.count >= (slots - 1) * step + size else { throw .noOldBytes }
         }
         if rule.kind == .unknown { return hits.keepAll(slots: slots, step: step) }
@@ -150,6 +163,18 @@ public enum PieceCompare {
         }
         // Read only by the rules that need it, and those have it (checked above).
         let area = Area(now: now, before: old?.baseAddress ?? now, slots: slots, step: step)
+        if let share = rule.share { shares(rule, share, area, &hits) } else { numbers(rule, area, &hits) }
+        // After the loops, so they know nothing of it and cost what they did.
+        guard rule.isNot else { return }
+        hits.turnRound()
+        guard rule.type.isDecimal || rule.share != nil else { return }
+        // Where the rule had no answer, its opposite has none.
+        var answered = PieceHits()
+        answers(rule, area, &answered)
+        hits.keep(in: answered)
+    }
+
+    private static func numbers(_ rule: ScanRule, _ area: Area, _ hits: inout PieceHits) {
         switch rule.type {
         case .int8: whole(rule, area, Int8.self, UInt8.self, &hits)
         case .uint8: whole(rule, area, UInt8.self, UInt8.self, &hits)
@@ -187,6 +212,74 @@ public enum PieceCompare {
         let now = area.now, before = area.before
         hits.fill(slots: area.slots, step: area.step, usual: MemoryLayout<T>.size) { offset in
             fits(now.loadUnaligned(fromByteOffset: offset, as: T.self), before.loadUnaligned(fromByteOffset: offset, as: T.self))
+        }
+    }
+
+    // MARK: Percent, and what "not" leaves out
+
+    private static func shares(_ rule: ScanRule, _ share: ScanShare, _ area: Area, _ hits: inout PieceHits) {
+        switch rule.type {
+        case .int8: wholeShare(rule.kind, share, area, Int8.self, &hits)
+        case .uint8: wholeShare(rule.kind, share, area, UInt8.self, &hits)
+        case .int16: wholeShare(rule.kind, share, area, Int16.self, &hits)
+        case .uint16: wholeShare(rule.kind, share, area, UInt16.self, &hits)
+        case .int32: wholeShare(rule.kind, share, area, Int32.self, &hits)
+        case .uint32: wholeShare(rule.kind, share, area, UInt32.self, &hits)
+        case .int64: wholeShare(rule.kind, share, area, Int64.self, &hits)
+        case .uint64: wholeShare(rule.kind, share, area, UInt64.self, &hits)
+        case .float: decimalShare(rule.kind, share, area, Float.self, &hits) { Double($0) }
+        case .double: decimalShare(rule.kind, share, area, Double.self, &hits) { $0 }
+        }
+    }
+
+    private static func wholeShare<T: FixedWidthInteger & BitwiseCopyable>(
+        _ kind: RuleKind, _ share: ScanShare, _ area: Area, _: T.Type, _ hits: inout PieceHits
+    ) {
+        pairs(area, &hits, T.self) { now, old in
+            guard old != 0, kind == .between || (kind == .upBy ? now > old : now < old) else { return false }
+            // The higher less the lower fits the type without its sign, whatever the two are.
+            let high = T.Magnitude(truncatingIfNeeded: max(now, old)), low = T.Magnitude(truncatingIfNeeded: min(now, old))
+            return share.holds(Double(high &- low), of: Double(old.magnitude))
+        }
+    }
+
+    private static func decimalShare<T: BinaryFloatingPoint & BitwiseCopyable>(
+        _ kind: RuleKind, _ share: ScanShare, _ area: Area, _: T.Type, _ hits: inout PieceHits, _ wide: (T) -> Double
+    ) {
+        let digit = wide(T.ulpOfOne)
+        pairs(area, &hits, T.self) { now, old in
+            guard now.isFinite, old.isFinite, old != 0, kind == .between || (kind == .upBy ? now > old : now < old) else {
+                return false
+            }
+            var now = wide(now), old = wide(old)
+            // Near the end of the type the change alone could be too large for it.
+            if max(abs(now), abs(old)) > 0x1p900 { (now, old) = (now * 0x1p-200, old * 0x1p-200) }
+            return share.holds(abs(now - old), of: abs(old), play: max(abs(now), abs(old)) * digit)
+        }
+    }
+
+    /// The slots of which the rule says yes or no.
+    private static func answers(_ rule: ScanRule, _ area: Area, _ hits: inout PieceHits) {
+        switch rule.type {
+        case .float: decimalAnswers(rule, area, Float.self, &hits)
+        case .double: decimalAnswers(rule, area, Double.self, &hits)
+        // Only percent asks: an old value of 0 has no share.
+        case .int8, .uint8: pairs(area, &hits, UInt8.self) { $1 != 0 }
+        case .int16, .uint16: pairs(area, &hits, UInt16.self) { $1 != 0 }
+        case .int32, .uint32: pairs(area, &hits, UInt32.self) { $1 != 0 }
+        case .int64, .uint64: pairs(area, &hits, UInt64.self) { $1 != 0 }
+        }
+    }
+
+    private static func decimalAnswers<T: BinaryFloatingPoint & BitwiseCopyable>(
+        _ rule: ScanRule, _ area: Area, _: T.Type, _ hits: inout PieceHits
+    ) {
+        if rule.isPercent {
+            pairs(area, &hits, T.self) { $0.isFinite && $1.isFinite && $1 != 0 }
+        } else if rule.needsOldBytes {
+            pairs(area, &hits, T.self) { !$0.isNaN && !$1.isNaN }
+        } else {
+            each(area, &hits, T.self) { !$0.isNaN }
         }
     }
 

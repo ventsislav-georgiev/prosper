@@ -45,6 +45,10 @@ public enum ScanRefusal: Error, Equatable, Sendable {
     /// "Unknown" only starts a search.
     case firstScanOnly
     case otherType(ValueType)
+    /// The results are places of a text or of bytes.
+    case otherSubject(ScanSubject)
+    /// The parts of the rule contradict each other (`ScanRule.makesSense`), or it would hold nearly every byte there is.
+    case badRule
 }
 
 public struct ScanProgress: Equatable, Sendable {
@@ -103,12 +107,15 @@ public final class ScanSession: @unchecked Sendable {
     public var progress: ScanProgress? { lock.withLock { running }?.progress }
 
     /// Starts a new search. When it is done everything of the search before is freed; when it stops early that stays.
-    /// `step` nil means the size of the type.
+    /// `step` nil means the size of the type. A text and bytes are looked for at every byte.
     public func first(_ rule: ScanRule, step: Int? = nil,
                       done: @escaping @Sendable (ScanEnd) -> Void) throws(ScanRefusal) {
         let step = step ?? rule.type.size
         guard step >= 1, settings.pieceSize % step == 0 else { throw .badStep }
-        guard !rule.kind.needsOldBytes else { throw .needsEarlierScan }
+        guard rule.subject.isNumber || step == 1 else { throw .badStep }
+        guard rule.makesSense else { throw .badRule }
+        guard !rule.needsOldBytes else { throw .needsEarlierScan }
+        guard rule.subject.isNumber || !rule.isNot else { throw .badRule }
         try start(done) { _ throws(ScanRefusal) in
             ScanWork(rule: rule, step: step, base: nil, memory: memory, settings: settings)
         }
@@ -117,9 +124,12 @@ public final class ScanSession: @unchecked Sendable {
     /// Looks again at the places still held. "Before" is always the last scan, or the one `undo` went back to.
     public func next(_ rule: ScanRule, done: @escaping @Sendable (ScanEnd) -> Void) throws(ScanRefusal) {
         guard rule.kind != .unknown else { throw .firstScanOnly }
+        guard rule.makesSense else { throw .badRule }
         try start(done) { base throws(ScanRefusal) in
             guard let base else { throw .needsEarlierScan }
-            guard base.type == rule.type else { throw .otherType(base.type) }
+            guard base.subject == rule.subject else {
+                throw base.subject.isNumber ? .otherType(base.type) : .otherSubject(base.subject)
+            }
             return ScanWork(rule: rule, step: base.step, base: base, memory: memory, settings: settings)
         }
     }

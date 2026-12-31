@@ -138,9 +138,11 @@ final class ProcessMemoryPanelFieldTests: XCTestCase {
         let stops: [ScanStop] = [.cancelled, .targetGone, .noRegions, .results(limit: 5), .memory(limit: 5), .disk(limit: 5), .freeSpace(mustStay: 5)]
             + [OldValueFault.Step.folder, .create, .write, .read].map { .file(OldValueFault(step: $0, code: EIO)) }
             + [.file(OldValueFault(step: .write, code: ENOSPC))]
-        let refusals: [ScanRefusal] = [.alreadyScanning, .badStep, .needsEarlierScan, .firstScanOnly, .otherType(.float)]
-        let texts = stops.map { ScanWords.stop($0, locale: Self.us) } + refusals.map(ScanWords.refusal)
-        XCTAssertEqual(Set(texts).count, stops.count + refusals.count)
+        let refusals: [ScanRefusal] = [.alreadyScanning, .badStep, .needsEarlierScan, .firstScanOnly, .otherType(.float), .otherSubject(.text), .otherSubject(.bytes), .badRule]
+        let texts = [PatternRefusal.empty, .tooLong(limit: 5), .notHex("g", at: 1), .halfByte(at: 1), .onlyGaps].map { ScanWords.pattern($0, isText: false, locale: Self.us) }
+            + TypedValueRefusal.allCases.filter { $0 != .notWhole }.map(ScanWords.percent) + stops.map { ScanWords.stop($0, locale: Self.us) } + refusals.map(ScanWords.refusal)
+        XCTAssertEqual(Set(texts).count, texts.count)
+        XCTAssertGreaterThan(texts.count, stops.count + refusals.count)
         let advice = RuleKind.allCases.flatMap { rule in [true, false].map { ScanWords.advice(rule, isFirst: $0, isDecimal: false) } }
         let names = RuleKind.allCases.map(ScanWords.name)
         XCTAssertEqual(Set(names).count, names.count)
@@ -190,6 +192,6 @@ final class ProcessMemoryPanelFieldTests: XCTestCase {
         XCTAssertEqual(opened(.shape(.double), .value("12,5"), locale: Self.de).note(.value), nil)
         XCTAssertEqual(plain(ScanWords.stop(.memory(limit: 512 << 20), locale: Self.us)), "Stopped: the results need more than 512 MB of memory. Look for something rarer.")
         XCTAssertEqual(plain(ScanWords.stop(.disk(limit: 20_000_000_000), locale: Self.us)), "Stopped: the results need more than 20 GB on the disk. Look in a smaller part of memory.")
-        XCTAssertEqual(ScanWords.found(1, rule: .unknown, isFirst: true, isDecimal: false, locale: Self.us).hasPrefix("1 place noted."), true)
+        XCTAssertEqual(ScanWords.found(1, rule: .unknown, isFirst: true, shape: .whole4, locale: Self.us).hasPrefix("1 place noted."), true)
     }
 }

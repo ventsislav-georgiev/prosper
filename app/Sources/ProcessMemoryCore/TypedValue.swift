@@ -222,3 +222,11 @@ private struct TextReader {
         while let char = next, char.isWhitespace { at += 1 }
     }
 }
+
+extension Amount {
+    /// A number that belongs to no type: percent.
+    init(_ text: String, locale: Locale) throws(TypedValueRefusal) {
+        var reader = TextReader(text, isDecimal: true, mark: locale.decimalSeparator)
+        self = try reader.sum()
+    }
+}

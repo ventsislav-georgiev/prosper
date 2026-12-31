@@ -10,6 +10,8 @@ public enum ScanWords {
         case .whole8: "Whole number, 8 bytes"
         case .float: "Decimal, 4 bytes (Float)"
         case .double: "Decimal, 8 bytes (Double)"
+        case .text: "Text"
+        case .bytes: "Byte pattern"
         }
     }
 
@@ -36,6 +38,52 @@ public enum ScanWords {
         }
     }
 
+    /// The rule in the list, as it reads with this shape and with percent.
+    public static func name(_ rule: RuleKind, shape: ValueShape, isPercent: Bool) -> String {
+        switch (rule, shape) {
+        case (.exact, .text): "This text"
+        case (.exact, .bytes): "These bytes"
+        case (.upBy, _) where isPercent: "Went up by at least"
+        case (.downBy, _) where isPercent: "Went down by at least"
+        case (.between, _) where isPercent: "Changed by between"
+        default: name(rule)
+        }
+    }
+
+    /// Beside a hit of a text.
+    public static func name(_ form: TextForm) -> String {
+        switch form {
+        case .utf8: "UTF-8"
+        case .utf16: "UTF-16"
+        }
+    }
+
+    /// The text of a hit, for a list: text of another program, so never as it came. Nil when the hit is no text.
+    public static func text(_ place: ScanPlace) -> String? { place.form.map { shown($0.text(place.bytes)) } }
+
+    /// The rule of `OutsideText.shown`, which this target cannot link (it links nothing): signs without a picture are
+    /// left out, a letter keeps three marks, and a long text is cut.
+    static func shown(_ outside: String, max: Int = 160) -> String {
+        var result = String.UnicodeScalarView(), marks = 0
+        for scalar in outside.unicodeScalars where !isUnseen(scalar) {
+            let category = scalar.properties.generalCategory
+            marks = category == .nonspacingMark || category == .enclosingMark ? marks + 1 : 0
+            if marks <= 3 { result.append(scalar) }
+        }
+        let text = String(result)
+        return text.count <= max ? text : String(text.prefix(Swift.max(0, max - 1))) + "\u{2026}"
+    }
+
+    private static func isUnseen(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .control, .format, .lineSeparator, .paragraphSeparator, .privateUse, .surrogate, .unassigned: return true
+        default: break
+        }
+        // The last one is a sign of dots without a dot.
+        return scalar.properties.isDefaultIgnorableCodePoint || (scalar.properties.isWhitespace && scalar != " ")
+            || scalar == "\u{2800}"
+    }
+
     public static func step(everyByte: Bool, type: ValueType) -> String {
         everyByte ? "At every byte (slower)" : "Every \(type.size) bytes (usual)"
     }
@@ -50,7 +98,10 @@ public enum ScanWords {
         case .secondValue: ("and", "Second value")
         case .hex: ("Hex", "Values in hex")
         case .rule: ("Look for", "What to look for")
-        case .kind: ("Kind", "Kind of number")
+        case .not: ("Not", "Look for the opposite")
+        case .percent: ("Percent", "Values in percent of the value before")
+        case .ignoreCase: ("Upper and lower case are the same", "Upper and lower case are the same")
+        case .kind: ("Kind", "Kind of value")
         case .sign: ("Minus", "Numbers below zero")
         case .step: ("Places", "Which places to look at")
         case .start: ("From", "First address")
@@ -94,6 +145,34 @@ public enum ScanWords {
         }
     }
 
+    static func percent(_ why: TypedValueRefusal) -> String {
+        switch why {
+        case .empty: "Type a percentage."
+        case .notANumber, .notWhole: "This is not a percentage."
+        case .unfinished: "This percentage is not finished."
+        case .negative: "A percentage here is never below zero. Choose whether the value went up or down."
+        case .tooLarge: "This percentage is too large."
+        case .tooSmall: "This percentage is too close to zero."
+        case .tooManyDigits: "This percentage has too many digits."
+        }
+    }
+
+    static func pattern(_ why: PatternRefusal, isText: Bool, locale: Locale) -> String {
+        switch why {
+        case .empty: return isText ? "Type the text to look for." : "Type bytes in hex, such as 48 8B ?? 05."
+        case .tooLong(let limit):
+            return isText ? "This text is too long: \(number(limit, locale)) characters is the most."
+                : "This pattern is too long: \(number(limit, locale)) bytes is the most."
+        case .notHex(let char, let at):
+            let seen = shown(String(char))
+            return "Character \(number(at, locale))\(seen.isEmpty ? "" : ", \u{201C}\(seen)\u{201D},") is not part of a byte: "
+                + "use 0 to 9, A to F, and ? or * for a gap."
+        case .halfByte(let at):
+            return "Character \(number(at, locale)) is only half a byte. Type two for each byte, such as 0A or ?A."
+        case .onlyGaps: return "These are only gaps. Type at least one half of a byte."
+        }
+    }
+
     static func address(_ fault: AddressFault) -> String {
         switch fault {
         case .endBeforeStart: return "The end must come after the start."
@@ -120,13 +199,24 @@ public enum ScanWords {
         return "Searching, \(share.formatted(.percent.locale(locale)))"
     }
 
-    static func found(_ found: Int, rule: RuleKind, isFirst: Bool, isDecimal: Bool, locale: Locale) -> String {
-        if found < 1 { return "Nothing found. \(advice(rule, isFirst: isFirst, isDecimal: isDecimal))" }
+    static func found(_ found: Int, rule: RuleKind, isNot: Bool = false, isFirst: Bool, shape: ValueShape,
+                      locale: Locale) -> String {
+        if found < 1 {
+            if isNot { return "Nothing found. \(isFirst ? "Start a new search" : "Undo, then try it") without Not." }
+            if rule == .exact, !shape.isNumber { return "Nothing found. \(patternAdvice(isFirst: isFirst, isText: shape == .text))" }
+            return "Nothing found. \(advice(rule, isFirst: isFirst, isDecimal: shape == .float || shape == .double))"
+        }
         if rule == .unknown {
             return "\(number(found, locale)) \(found == 1 ? "place" : "places") noted. "
                 + "Let the value change, then search for what changed."
         }
         return "\(number(found, locale)) found"
+    }
+
+    static func patternAdvice(isFirst: Bool, isText: Bool) -> String {
+        if !isFirst { return "Undo, then try Changed." }
+        return isText ? "Start a new search with fewer letters, or with upper and lower case the same."
+            : "Start a new search with fewer bytes, or with more gaps."
     }
 
     static func advice(_ rule: RuleKind, isFirst: Bool, isDecimal: Bool) -> String {
@@ -182,6 +272,8 @@ public enum ScanWords {
         case .needsEarlierScan: "There is no earlier search to compare with."
         case .firstScanOnly: "\u{201C}Not known yet\u{201D} only works as a first search."
         case .otherType(let type): "The results are of another kind: \(name(type))."
+        case .otherSubject(let subject): "The results are of another kind: \(subject == .text ? name(ValueShape.text) : name(ValueShape.bytes))."
+        case .badRule: "These choices do not go together."
         }
     }
 }

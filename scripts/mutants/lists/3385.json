@@ -1,0 +1,102 @@
+{
+ "entry": 3385,
+ "filter": "ProcessMemoryPatternTests|ProcessMemoryShareTests",
+ "mutants": [
+  {
+   "name": "a-text-over-the-border-of-two-pieces-is-missed",
+   "file": "app/Sources/ProcessMemoryCore/ScanWork.swift",
+   "old": "beyond = step < readWidth ? readWidth - 1 : 0",
+   "new": "beyond = step < rule.type.size ? readWidth - 1 : 0",
+   "filter": "ProcessMemoryPatternTests/testWhatLiesOverABorderIsFoundOnce",
+   "expect": "killed"
+  },
+  {
+   "name": "a-hit-behind-the-border-belongs-to-both-pieces",
+   "file": "app/Sources/ProcessMemoryCore/ScanPattern.swift",
+   "old": "let end = min(starts, part.upperBound - count + 1)",
+   "new": "let end = part.upperBound - count + 1",
+   "filter": "ProcessMemoryPatternTests/testTheNextPieceCountsWhatStartsInIt",
+   "expect": "killed"
+  },
+  {
+   "name": "only-one-of-two-letters-is-looked-for",
+   "file": "app/Sources/ProcessMemoryCore/ScanPattern.swift",
+   "old": "while min(a, b) < end {",
+   "new": "while max(a, b) < end {",
+   "filter": "ProcessMemoryPatternTests/testSmallAndCapitalLetters",
+   "expect": "killed"
+  },
+  {
+   "name": "a-letter-of-another-length-moves-the-rest",
+   "file": "app/Sources/ProcessMemoryCore/ScanPattern.swift",
+   "old": "return bytes.count == own.count ? bytes : own",
+   "new": "return bytes.count <= own.count ? bytes + own.dropFirst(bytes.count) : own",
+   "filter": "ProcessMemoryPatternTests/testSmallAndCapitalLetters",
+   "expect": "killed"
+  },
+  {
+   "name": "zeros-of-an-unread-page-are-a-hit",
+   "file": "app/Sources/ProcessMemoryCore/ScanWorkPatterns.swift",
+   "old": "for end in bad + [piece.length..<piece.length] {",
+   "new": "for end in [piece.length..<piece.length] + bad.prefix(0) {",
+   "filter": "ProcessMemoryPatternTests/testAnUnreadPageIsNeverAHit",
+   "expect": "killed"
+  },
+  {
+   "name": "a-held-place-that-is-gone-is-asked-anyway",
+   "file": "app/Sources/ProcessMemoryCore/ScanWorkPatterns.swift",
+   "old": "let good = min(next < bad.count ? bad[next].lowerBound : .max, now.count) - place",
+   "new": "let good = now.count - place",
+   "filter": "ProcessMemoryPatternTests/testAnUnreadPageIsNeverAHit",
+   "expect": "killed"
+  },
+  {
+   "name": "a-text-no-longer-there-keeps-the-width-of-the-typed-one",
+   "file": "app/Sources/ProcessMemoryCore/ScanWork.swift",
+   "old": "widths = typed.isEmpty || rule.isNot ? oldWidths : typed",
+   "new": "widths = typed.isEmpty ? oldWidths : typed",
+   "filter": "ProcessMemoryPatternTests/testAnotherTextAtTheSamePlace",
+   "expect": "killed"
+  },
+  {
+   "name": "not-takes-what-is-no-number",
+   "file": "app/Sources/ProcessMemoryCore/PieceCompare.swift",
+   "old": "        hits.keep(in: answered)\n",
+   "new": "",
+   "filter": "ProcessMemoryShareTests/testARuleAndItsOppositeShareNothingAndLeaveOutOnlyWhatIsNoNumber",
+   "expect": "killed"
+  },
+  {
+   "name": "not-marks-slots-beyond-the-last",
+   "file": "app/Sources/ProcessMemoryCore/PieceCompare.swift",
+   "old": "        if slots % 64 != 0, let last = words.indices.last { words[last] &= (1 << UInt64(slots % 64)) - 1 }\n",
+   "new": "",
+   "filter": "ProcessMemoryShareTests/testARuleAndItsOppositeShareNothingAndLeaveOutOnlyWhatIsNoNumber",
+   "expect": "killed"
+  },
+  {
+   "name": "a-negative-old-value-has-a-negative-share",
+   "file": "app/Sources/ProcessMemoryCore/PieceCompare.swift",
+   "old": "of: Double(old.magnitude))",
+   "new": "of: Double(old))",
+   "filter": "ProcessMemoryShareTests/testEveryPairOfOneByteAgainstExactNumbers",
+   "expect": "killed"
+  },
+  {
+   "name": "a-switch-that-is-gone-stays-on",
+   "file": "app/Sources/ProcessMemoryCore/ScanPanel.swift",
+   "old": "if !fields.takesPercent(isNext: isNext) { fields.isPercent = false }",
+   "new": "",
+   "filter": "ProcessMemoryShareTests/testASwitchThatIsNotThereIsNeverOn",
+   "expect": "killed"
+  },
+  {
+   "name": "the-text-of-a-hit-is-shown-raw",
+   "file": "app/Sources/ProcessMemoryCore/ScanPanelWords.swift",
+   "old": "where !isUnseen(scalar) {",
+   "new": "{",
+   "filter": "ProcessMemoryShareTests/testTheTextOfAHitIsCleanedAsAllOutsideText",
+   "expect": "killed"
+  }
+ ]
+}

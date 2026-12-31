@@ -5,6 +5,9 @@ public enum ScanControl: CaseIterable, Sendable {
     case search
     case next, undo, cancel
     case value, secondValue, hex, rule
+    /// Turn the rule round; read the values as percent; small and capital letters are the same. There only where they
+    /// mean something.
+    case not, percent, ignoreCase
     case kind, sign, step
     case start, end
     /// The one preset there is: both addresses empty.
@@ -63,7 +66,7 @@ extension ScanPanel {
         case .next: held == nil ? nil : .enter
         case .undo: .optionCommandZ
         case .cancel: .escape
-        case .value, .secondValue, .hex, .rule, .kind, .sign, .step, .start, .end, .allMemory: nil
+        case .value, .secondValue, .hex, .rule, .not, .percent, .ignoreCase, .kind, .sign, .step, .start, .end, .allMemory: nil
         }
     }
 
@@ -74,7 +77,9 @@ extension ScanPanel {
             guard case .searching(let search) = phase else { return .hidden }
             return search.isStopping ? .grey("The search is being stopped.") : .on
         case .value where fields.rule.typedValues < 1, .secondValue where fields.rule.typedValues < 2,
-             .hex where fields.type.isDecimal, .sign where fields.type.isDecimal, .step where fields.type.size == 1:
+             .hex where !fields.hasHex, .sign where fields.type.isDecimal || !fields.shape.isNumber,
+             .step where fields.type.size == 1, .not where !fields.takesNot(isNext: isNext),
+             .percent where !fields.takesPercent(isNext: isNext), .ignoreCase where fields.shape != .text || fields.rule != .exact:
             return .hidden
         default: break
         }
@@ -120,8 +125,12 @@ extension ScanPanel {
         switch control {
         case .value, .secondValue:
             let field: RuleRefusal.Field = control == .value ? .first : .second
-            return fields.refusal(field, locale: locale).map {
-                ScanWords.refusal($0, type: fields.type, isHex: fields.isHex, locale: locale)
+            return fields.fault(field, locale: locale).map {
+                switch $0 {
+                case .number(let why): ScanWords.refusal(why, type: fields.type, isHex: fields.isHex, locale: locale)
+                case .percent(let why): ScanWords.percent(why)
+                case .pattern(let why): ScanWords.pattern(why, isText: fields.shape == .text, locale: locale)
+                }
             }
         case .start: return fields.startFault.map(ScanWords.address)
         case .end: return fields.endFault.map(ScanWords.address)
@@ -138,7 +147,7 @@ extension ScanPanel {
         case .secondValue: field = .second
         default: return ScanNote(text: text, offer: nil)
         }
-        if !isPressed, fields.refusal(field, locale: locale) == .empty { return nil }
+        if !isPressed, fields.fault(field, locale: locale)?.isEmpty == true { return nil }
         let offer = look(.kind).isOn ? fields.offer(field, locale: locale) : nil
         return ScanNote(text: text, offer: offer.map { "Use \(ScanWords.name($0))" })
     }
@@ -157,9 +166,9 @@ extension ScanPanel {
         }
         switch news {
         case nil: return nil
-        case .found(let rule, let isFirst):
+        case .found(let rule, let isNot, let isFirst):
             guard let found = held?.found else { return nil }
-            return ScanWords.found(found, rule: rule, isFirst: isFirst, isDecimal: fields.type.isDecimal, locale: locale)
+            return ScanWords.found(found, rule: rule, isNot: isNot, isFirst: isFirst, shape: fields.shape, locale: locale)
         case .stopped(let why): return "\(ScanWords.stop(why, locale: locale)) \(left)"
         case .refused(let why): return "\(ScanWords.refusal(why)) \(left)"
         case .newSearch: return kept == nil ? nil : left
