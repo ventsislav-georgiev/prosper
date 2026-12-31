@@ -9,7 +9,12 @@ package struct MapEntry: Equatable, Sendable {
     package var share: Int32 = SM_PRIVATE
     /// A map inside the map: the libraries all programs share.
     var isSubmap = false
+    /// #3463: its pages come from a file, or from another program that hands them out. How it is shared does not say that:
+    /// a file only this program has mapped counts as private.
+    var isBacked = false
     package var depth: UInt32 = 0
+
+    var isShared: Bool { [SM_SHARED, SM_TRUESHARED, SM_SHARED_ALIASED].contains(share) }
 }
 
 /// #3052: the kernel calls of the reader and the writer, and the only place that makes them. Each works on a port it is
@@ -43,7 +48,8 @@ package struct MachCalls: Sendable {
             }
         }
         return (rc, MapEntry(start: start, size: size, protection: info.protection, tag: info.user_tag,
-                             share: Int32(info.share_mode), isSubmap: info.is_submap != 0, depth: depth))
+                             share: Int32(info.share_mode), isSubmap: info.is_submap != 0, isBacked: info.external_pager != 0,
+                             depth: depth))
     }
 
     /// Where the loader keeps its list of loaded files; nil when there is none in the form of 64-bit programs, or it is

@@ -111,7 +111,7 @@ public struct RegionFilter: Equatable, Sendable {
         guard entry.protection & VM_PROT_READ != 0 else { return false }
         guard writable.takes(entry.protection & VM_PROT_WRITE != 0), executable.takes(entry.protection & VM_PROT_EXECUTE != 0),
               copied.takes(entry.share == SM_COW) else { return false }
-        if privateOnly, [SM_SHARED, SM_TRUESHARED, SM_SHARED_ALIASED].contains(entry.share) { return false }
+        if privateOnly, entry.isShared { return false }
         // Parts of the shared libraries that lie in the program's own map.
         return sharedCache || ![VM_MEMORY_SHARED_PMAP, VM_MEMORY_UNSHARED_PMAP].contains(Int32(bitPattern: entry.tag))
     }
@@ -123,9 +123,11 @@ public struct MachRegion: Equatable, Sendable {
     public let protection: vm_prot_t
     /// What the memory is for: a VM_MEMORY_ number, or the program's own.
     public let tag: UInt32
+    /// #3463: a mapped file, a library's too, or shared with other programs. The memory tool does not send it.
+    public let isOutside: Bool
 
-    public init(memory: MemoryRegion, protection: vm_prot_t, tag: UInt32) {
-        (self.memory, self.protection, self.tag) = (memory, protection, tag)
+    public init(memory: MemoryRegion, protection: vm_prot_t, tag: UInt32, isOutside: Bool = false) {
+        (self.memory, self.protection, self.tag, self.isOutside) = (memory, protection, tag, isOutside)
     }
 }
 
@@ -201,7 +203,8 @@ public final class MachReader: TargetMemory {
             guard end > start else { return MachMap(regions: found, isWhole: false) }
             if !entry.isSubmap, filter.takes(entry) {
                 found.append(MachRegion(memory: MemoryRegion(start: start, size: end - start),
-                                        protection: entry.protection, tag: entry.tag))
+                                        protection: entry.protection, tag: entry.tag,
+                                        isOutside: entry.isBacked || entry.isShared))
             }
             if end == .max { return MachMap(regions: found, isWhole: true) }
             at = end

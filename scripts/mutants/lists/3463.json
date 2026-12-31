@@ -1,0 +1,70 @@
+{
+ "entry": 3463,
+ "filter": "ProcessMemoryPointerMapMakerTests",
+ "mutants": [
+  {
+   "name": "the-mask-is-not-taken-off",
+   "file": "app/Sources/ProcessMemoryCore/PointerMapGround.swift",
+   "old": "as: UInt64.self)), value = held & mask",
+   "new": "as: UInt64.self)), value = held",
+   "filter": "ProcessMemoryPointerMapMakerTests/testEachKindOfValueCountsAsItShould",
+   "expect": "killed"
+  },
+  {
+   "name": "a-value-just-behind-a-region-counts",
+   "file": "app/Sources/ProcessMemoryCore/PointerMapGround.swift",
+   "old": "runs.map { $0.end - 1 })",
+   "new": "runs.map { $0.end })",
+   "filter": "ProcessMemoryPointerMapMakerTests/testEachKindOfValueCountsAsItShould",
+   "expect": "killed"
+  },
+  {
+   "name": "a-value-over-a-pieces-border-is-lost",
+   "file": "app/Sources/ProcessMemoryCore/PointerMapMaker.swift",
+   "old": "private static let beyond = 7",
+   "new": "private static let beyond = 0",
+   "filter": "ProcessMemoryPointerMapMakerTests/testEachKindOfValueCountsAsItShould",
+   "expect": "killed"
+  },
+  {
+   "name": "the-empty-room-before-a-program-stays",
+   "file": "app/Sources/ProcessMemoryCore/PointerMapGround.swift",
+   "old": "!segment.isBarred && !(module",
+   "new": "!(module",
+   "filter": "ProcessMemoryPointerMapMakerTests/testTheEmptyRoomBeforeAProgramIsNoSegment",
+   "expect": "killed"
+  },
+  {
+   "name": "the-programs-end-gives-a-map",
+   "file": "app/Sources/ProcessMemoryCore/PointerMapMaker.swift",
+   "old": "if error == .targetGone { throw .targetGone }",
+   "new": "",
+   "filter": "ProcessMemoryPointerMapMakerTests/testTheProgramsEndMidwayGivesNoMap",
+   "expect": "killed"
+  },
+  {
+   "name": "a-cancel-while-writing-does-not-reach-the-writer",
+   "file": "app/Sources/ProcessMemoryCore/PointerMapMaker.swift",
+   "old": "        stop(.cancelled)\n        writer?.cancel()",
+   "new": "        stop(.cancelled)",
+   "filter": "ProcessMemoryPointerMapMakerTests/testCancelWhileTheFileIsWrittenLeavesTheOldMap",
+   "expect": "killed"
+  },
+  {
+   "name": "lost-bytes-are-not-told",
+   "file": "app/Sources/ProcessMemoryCore/PointerMapMaker.swift",
+   "old": "now.notRead += UInt64(lost)",
+   "new": "_ = lost",
+   "filter": "ProcessMemoryPointerMapMakerTests/testAPageLostMidwayIsLeftOutAndCounted",
+   "expect": "killed"
+  },
+  {
+   "name": "the-room-that-must-stay-free-is-not-looked-at",
+   "file": "app/Sources/ProcessMemoryCore/PointerMapMaker.swift",
+   "old": "guard free >= needed else",
+   "new": "guard free >= needed || true else",
+   "filter": "ProcessMemoryPointerMapMakerTests/testEachLimitIsToldAndLeavesNoMap",
+   "expect": "killed"
+  }
+ ]
+}
