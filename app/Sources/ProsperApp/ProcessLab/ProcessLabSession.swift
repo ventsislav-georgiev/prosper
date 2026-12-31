@@ -476,3 +476,6 @@ final class ProcessLabSession: ObservableObject {
         }
     }
 }
+
+// #3410: a hit shows values of another program.
+extension ProcessLabHit: SizesOnly { var sizes: String { "\(old.count) characters, now \(now.count)" } }

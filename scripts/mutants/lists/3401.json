@@ -15,7 +15,7 @@
      "old": "\\(what), \\(first.count) characters\"", "new": "\\(what), \\(first) characters\"",
      "expect": "killed", "filter": "ProcessMemoryToolSizesTests/testNoWayToWriteOneOutShowsWhatItHolds", "note": "a password in a red row"},
     {"name": "m5_the_mirror_shows_the_fields", "file": "app/Sources/ProcessMemoryCore/SizesOnly.swift",
-     "old": "package protocol SizesOnly: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {", "new": "package protocol SizesOnly: CustomStringConvertible, CustomDebugStringConvertible {",
+     "old": "public protocol SizesOnly: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {", "new": "public protocol SizesOnly: CustomStringConvertible, CustomDebugStringConvertible {",
      "expect": "killed", "filter": "ProcessMemoryToolSizesTests/testNoWayToWriteOneOutShowsWhatItHolds", "note": "only dump and a debugger see it"},
     {"name": "m6_any_answer_fits_a_forget", "file": "app/Sources/ProcessMemoryToolAppSide/MemoryToolClient.swift",
      "old": "(.scanUndo, .undone), (.forget, .forgotten): true", "new": "(.scanUndo, .undone), (.forget, _): true",

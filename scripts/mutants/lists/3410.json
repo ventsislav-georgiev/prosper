@@ -1,0 +1,18 @@
+{
+  "entry": 3410,
+  "filter": "ProcessMemoryEngineSizesTests",
+  "mutants": [
+    {"name": "m1_a_hit_shows_its_bytes", "file": "app/Sources/ProcessMemoryCore/SizesOnlyEngine.swift",
+     "old": "\"\\(bytes.count) bytes\" + (form.map", "new": "\"\\(bytes)\" + (form.map",
+     "expect": "killed", "filter": "ProcessMemoryEngineSizesTests/testNoWayToWriteOneOutShowsWhatItHolds", "note": "sizes that shows the bytes"},
+    {"name": "m2_a_mark_shows_the_old_bytes", "file": "app/Sources/ProcessMemoryRestore/SizesOnlyMarks.swift",
+     "old": "case .bytes(let bytes): \"\\(bytes.count) bytes\"", "new": "case .bytes(let bytes): \"\\(bytes)\"",
+     "expect": "killed", "filter": "ProcessMemoryEngineSizesTests/testNoWayToWriteOneOutShowsWhatItHolds", "note": "the second target"},
+    {"name": "m3_a_refusal_shows_its_fields", "file": "app/Sources/ProcessMemoryCore/SizesOnlyEngineLists.swift",
+     "old": "extension PlaceRefusal: CustomReflectable { public var customMirror: Mirror { Mirror(self, children: [\"sizes\": \"at \\(range.count) characters\"]) } }", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryEngineSizesTests/testNoWayToWriteOneOutShowsWhatItHolds", "note": "the mirror that shows the fields"},
+    {"name": "m4_a_type_leaves_the_list", "file": "app/Tests/ProsperAppTests/ProcessMemoryEngineSizesTests.swift",
+     "old": "\"places\": \"AddressRange ", "new": "\"places\": \"",
+     "expect": "killed", "filter": "ProcessMemoryEngineSizesTests/testEachTypeOfTheEngineIsInAList", "note": "a type in no list"}
+  ]
+}

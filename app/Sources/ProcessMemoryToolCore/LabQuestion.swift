@@ -1,4 +1,5 @@
 import Foundation
+import ProcessMemoryCore
 import ProtectedPrograms
 
 /// #3053: what the person is asked before a program is opened. All texts are cleaned: one line, nothing that hides or
@@ -66,3 +67,6 @@ package enum LabText {
 private extension Unicode.Scalar.Properties {
     var isDiacriticOrMark: Bool { [.nonspacingMark, .enclosingMark].contains(generalCategory) }
 }
+
+// #3410: the question carries names and a path of another program.
+extension LabQuestion: SizesOnly { package var sizes: String { "path of \(path.count) characters, asker of \(asker.count), \(lines.count) lines" } }

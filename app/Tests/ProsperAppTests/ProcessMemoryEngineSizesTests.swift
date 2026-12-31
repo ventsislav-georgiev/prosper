@@ -1,0 +1,193 @@
+import Foundation
+@testable import ProcessMemoryCore
+@testable import ProcessMemoryRestore
+@testable import ProcessMemoryToolCore
+@testable import ProsperApp
+import XCTest
+
+/// #3410: the engine's own values never show what was typed or read when they are written out.
+final class ProcessMemoryEngineSizesTests: XCTestCase {
+    private static let text = "otter-9317-kelp", bytes = Array(text.utf8), number: UInt64 = 0x0123_4567_89AB_CDEF
+
+    private func ways(_ value: Any) -> [(String, String)] {
+        var dumped = ""
+        dump(value, to: &dumped)
+        return [("in a text", "\(value)"), ("describing", String(describing: value)), ("reflecting", String(reflecting: value)), ("dump", dumped)]
+    }
+
+    /// The secrets as text, as their bytes in decimal and in hex, and as the number.
+    private func found(_ text: String) -> [String] {
+        let words = text.lowercased().map { $0.isLetter || $0.isNumber ? $0 : " " }.split(separator: " ").map { String($0) }.joined(separator: " ")
+        let head = Self.bytes.prefix(4)
+        return ["otter", "9317", "kelp", head.map { "\($0)" }.joined(separator: " "), head.map { String($0, radix: 16) }.joined(separator: " "),
+                "\(Self.number)".dropLast() + "", String(Self.number, radix: 16)].filter(words.contains)
+    }
+
+    /// A type's name as the files write it: no module, no file of a private one, no generic.
+    private func name(_ value: Any) -> String {
+        String(reflecting: type(of: value)).replacing(/\(unknown context at \$\w+\)\./, with: "").replacing(/<.*>/, with: "").split(separator: ".").dropFirst().joined(separator: ".")
+    }
+
+    /// Each with a secret in every field that can hold one.
+    private func samples() throws -> [Any] {
+        let text = Self.text, bytes = Self.bytes, number = Self.number
+        let range = ScanRange(start: number, end: number + 1), ending = ScanEnding(1, digits: 1)
+        let area = ScanArea(range: range, ending: ending)
+        let rules = [try ScanRule(.exact, searchText: text), try ScanRule(.between, type: .int64, text: "\(number)", secondText: "\(number + 1)", locale: Locale(identifier: "en_US"))]
+        var fields = ScanFields()
+        (fields.value, fields.secondValue, fields.start, fields.end, fields.ending) = (text, text, text, text, text)
+        var panel = ScanPanel(locale: Locale(identifier: "en_US"))
+        _ = panel.handle(.program(.opened))
+        _ = panel.handle(.value(text))
+        let block = ScanBlock(address: number, starts: 1, length: bytes.count, form: .sparse(offsets: [0], values: bytes))
+        let result = ScanResult(type: .int64, kind: .exact, step: 8, subject: .bytes, widths: [bytes.count], blocks: [block], file: nil, diskBytes: 0, memoryBytes: bytes.count, notReadBytes: 0, droppedCount: 0)
+        let typed = try TypedValue("\(number)", as: .int64)
+        let finds = TypedValue.Finds(low: Double(number), high: Double(number), lowText: text, highText: text)
+
+        let field = StructureField(offset: 0, name: text, type: .bytes(4))
+        let path = StructurePath(pointers: [Int128(number)], offset: Int128(number))
+        let column = StructureColumn(id: 0, group: 0, pieces: [bytes, nil])
+        let head = StructureModel.Head(name: text, owner: nil)
+        let item = StructureModel.Item(structure: StructureID(number: 1), field: field)
+        let savedField = StructureSaved.Field(offset: 0, name: text, type: text, show: text, color: text)
+        let savedStructure = StructureSaved.Structure(name: text, fields: [savedField])
+
+        let place = KeptPlace.address(number), named = KeptPlace.library(.named(text), PlaceDistance(1))
+        let entry = PlaceEntry(name: text, path: "/" + text, start: number, size: 4)
+        let choice = KeptChoice(value: text, name: text)
+        var data = KeptData(place: place, kind: .int32)
+        data.choices = [choice]
+        let extra = KeptExtra([text: .text(text)])
+        var content = KeptContent(name: text, data: data)
+        content.extra = extra
+        let line = KeptLine(depth: 0, content: content)
+        let treeItem = KeptTree.Item(content: content, parent: nil, children: [])
+        let change = KeptTree.Change(id: KeptID(number: 1), before: treeItem, after: treeItem)
+        let write = KeptWrite(row: KeptID(number: 1), address: number, kind: .number(.int64), bytes: bytes, seen: bytes)
+        let plan = KeptPlan(way: .change, writes: [write], missed: [], number: 1, acts: 1, libraries: number)
+        var file = KeptFile(KeptList())
+        (file.lines, file.values, file.frame.extra) = ([line], [0: bytes], extra)
+        let keptPath = try XCTUnwrap(KeptPath([PlaceDistance(1)]))
+
+        var row = ForeignRow(depth: 0)
+        (row.name, row.choices, row.place) = (text, [choice], .at(place))
+        let unknown = ForeignSummary.Unknown(name: text, count: 1)
+        var summary = ForeignSummary()
+        summary.unknown = [unknown]
+        let script = ForeignText(row: 0, title: text, text: text), keys = ForeignKeys(row: 0, keys: [text], title: text)
+        var list = ForeignList()
+        (list.rows, list.notes, list.scripts, list.keys, list.summary) = ([row], text, [script], [keys], summary)
+        let tag = ForeignXML.Tag(name: text, attributes: [(name: text, value: text)])
+
+        let slot = MarkSlot(address: number, control: number)
+        let registers = MarkRegisters(stops: [slot], watches: [slot], isStepping: false)
+        let mark = Mark.code(at: number, ours: bytes)
+        let part = MarkPart(place: .code(at: number, count: 4), old: .bytes(bytes), ours: .bytes(bytes))
+        let markChange = MarkChange(number: 1, parts: [part])
+
+        let target = LabTarget(pid: 7, unique: number, version: 1, path: "/" + text)
+        let question = LabQuestion(asker: text, program: text, path: "/" + text, maker: text, lines: [], ownBuildBox: true, about: LabAbout(target: target, session: .agent))
+        let hit = ProcessLabHit(0, MemoryRow(address: number, old: bytes, now: bytes, form: .utf8), .bytes, hex: false, locale: Locale(identifier: "en_US"))
+
+        return rules + [
+            ScanOrder.first(number: 1, rule: rules[0], step: 1, area: area), ScanOrder.next(number: 1, rule: rules[0], step: 1, area: area),
+            ScanEvent.value(text), ScanEvent.secondValue(text), ScanEvent.start(text), ScanEvent.end(text), ScanEvent.ending(text),
+            fields, panel, ScanPanel.Kept(number: 1, held: ScanPanel.Held(found: 1, before: nil), fields: fields, news: nil), area,
+            ScanPlace(address: number, bytes: bytes, form: .utf8), block, block.form, result, typed, finds, TypedValue.Number.decimal(1, finds: finds),
+            ScanNote(text: text, offer: text), ScanLook(isThere: true, isOn: true, reason: text, title: text, voice: text, key: nil),
+            SeenBytes(start: number, bytes: bytes.map { $0 }), SeenBytes.Byte.value(bytes[0]), Amount(mantissa: Int128(number), exponent: 0),
+            PatternRefusal.notHex("o", at: 0), ValueFault.pattern(.notHex("o", at: 0)),
+            field, StructureEdit(name: text), column, try StructureCells(page: StructurePage(), columns: [column]), StructureChange(before: bytes, times: 1, round: 1),
+            StructureSample(address: number, bytes: bytes), head, item, path,
+            StructureModel.Changes(heads: [StructureModel.Change(id: StructureID(number: 1), before: head, after: head)], fields: [StructureModel.Change(id: StructureFieldID(number: 1), before: item, after: item)]),
+            StructureRow(id: StructureRowID([]), field: field, path: path, canOpen: false, isOpen: false), savedField, savedStructure, StructureSaved(structures: [savedStructure]),
+            PlaceDistance(1), place, place.base, named, named.base, entry, PlaceLibrary.named(text), PlaceState.at(number), PlaceLibraries([entry], number: number),
+            PlaceRefusal(reason: .tooLong(limit: 1), range: 0..<4, suggestion: text), PlaceRead(place: place, quoted: text),
+            keptPath, choice, data, content, extra, line, treeItem, change, KeptTree.Changes(items: [change], topBefore: [], topAfter: []), KeptState.bytes(bytes), write, plan,
+            KeptAnswer.done(old: bytes), KeptUndo.write(plan), file, KeptFileProgram(name: text, bundleID: text), file.frame, KeptJSON.text(text),
+            KeptMerge.Adding(parent: nil, lines: [line]), KeptMerge.Meeting(row: KeptID(number: 1), theirs: content, extra: extra),
+            ForeignKind.custom(text), ForeignPlace.at(place), row, script, keys, summary, unknown, list, tag, ForeignXML.Piece.open(tag),
+            ProgramIdentity(path: "/" + text, id: text), WriteAnswer.written(old: bytes), WriteAnswer.changed(now: bytes, wrote: true),
+            PointerKey(first: number, second: number), PointerMapBytes(bytes: bytes),
+            AddressToken.Kind.word(text), AddressToken(kind: .word(text), range: 0..<4), AddressPointer.value(number), AddressRegister.value(number), AddressStop(.value(number)),
+            mark, MarkState.bytes(bytes), slot, registers, part, markChange, MarkToolWord.note(1, [mark]),
+            question, hit,
+        ]
+    }
+
+    func testNoWayToWriteOneOutShowsWhatItHolds() throws {
+        for value in try samples() {
+            for (way, text) in ways(value) {
+                XCTAssertEqual(found(text), [], "\(name(value)), \(way)")
+                XCTAssertFalse(text.isEmpty, "\(name(value)), \(way)")
+            }
+        }
+    }
+
+    /// The row above would see each secret, hex bytes too.
+    func testATypeWithoutSizesWouldBeSeen() {
+        struct Bare { let text = ProcessMemoryEngineSizesTests.text, bytes = ProcessMemoryEngineSizesTests.bytes, number = ProcessMemoryEngineSizesTests.number }
+        for (way, text) in ways(Bare()) { XCTAssertEqual(found(text).count, 5, way) }
+        XCTAssertEqual(found(Self.bytes.map { String($0, radix: 16) }.joined(separator: ", ")).count, 1)
+    }
+
+    /// Conform, but their printed form is in no sample yet: each needs one above (then it leaves this list).
+    private static let noSampleYet: Set<String> = Set("""
+        AddressLexer AddressParser AddressWork ForeignListReader ForeignXML ImageNameReader ImageReader KeptFollowed KeptFound KeptJSONReader KeptJSONWriter KeptList KeptMerge KeptPaths.Item KeptReads.Row KeptShift KeptShift.Row KeptTree KeptValue.Number MarkCleaner MarkHandler MarkJournal MarkTakeBack MarkTool MemoryAnswer MemoryAsk MemoryRow MemorySearch MemorySpot PlaceReader PlaceWord PointerMapTables PointerResultsHead PointerResultsTables PointerSearchStep ProgramAnswer ProgramExportsSource ProgramNames ProgramNames.Slot ScanPattern ScanSession ScanShare ScanShare.Part ScanWork ScanWork.Piece StructureGuess StructureJudge StructureList StructureModel StructureModel.Change StructurePage StructureWatch
+        """.split(whereSeparator: \.isWhitespace).map(String.init))
+
+    /// Nothing typed and nothing read is printed from these, by group.
+    private static let nothingToHide: [String: String] = [
+        // Never leaves its file or function, or only inside a type that hides it.
+        "private": "AddressText.Row ForeignListReader.Lines HeldTest ImageNameReader.Branch KeptFile.Stop KeptList.FrameChange KeptList.Key KeptList.Step KeptList.ValueChange KeptList.Work KeptMatch KeptMatch.Key KeptMatch.Queue KeptMatch.Target KeptMatch.Typed KeptMatch.Whole KeptText.LineReader KeptText.Stop PlaceReader.Part PointerSearchCrew.Job ProgramNames.Job ProgramNames.State ProgramOwnCache.OwnMemory ScanPattern.Anchor StructureGuesser StructureGuesser.Run StructureGuesser.Tally StructureJudge.Group StructureJudge.Spread StructureList.Branch StructureList.Step StructureList.Way StructureWatch.Cell StructureWatch.Row TextReader",
+        // Their printed form is compared by a row (the tool's test rig): left as it is.
+        "printed": "ScanEnding ScanRange",
+        // Where something is, never what is there.
+        "places": "AddressRange ByteLayout ByteRow ByteSelection ImageEntry ImageRooms KeptReads KeptReads.Piece KeptTaken MachMap MachRegion MarkLately MarkLately.Spot MarkRegion MarkTrap MemoryRegion PlaceLibraries.Stretch",
+        // Our own words, kinds, numbers, limits and handles.
+        "ours": "AddressFault AddressMatch.Kind AddressMistake AddressMistake.Reason AddressText.Takes AddressWords AgentPermission AgentPermission.Access AgentPermission.After AgentPermission.Answer AgentPermission.Button AgentPermission.Closing AgentPermission.Command AgentPermission.EndCause AgentPermission.EndStep AgentPermission.Event AgentPermission.Order AgentPermission.PutBackCount AgentPermission.PutBackResult AgentPermission.Question AgentPermission.Question.Step AgentPermission.Refusal AgentPermission.State AgentPermission.WriteResult AgentRefusals AgentRefusals.Key ByteCode ByteCopy ByteCopy.Form ByteMove BytePasteFault ByteSign ByteWay DecimalRounding EndingFault FileCalls ForeignAddress ForeignColor ForeignKey ForeignListFault ForeignListFault.Reason ForeignListLimits ForeignListWords ForeignMark ForeignPart ImageDamage ImageDamage.Part ImageDamage.Reason ImageEntry.Marks ImageFault ImageHead.Table ImageKind ImageLimit ImageName.Kind ImagePart ImagePlatform ImageProcessor ImageReadable ImageSort ImageVersion ImageWords ImageWork KeptAct KeptAct.Kind KeptChoiceFault KeptChoiceFault.Reason KeptColor KeptColumn KeptFileFault KeptFileFault.Part KeptFileFault.Reason KeptFileFault.Spot KeptFileLimits KeptFileValues KeptID KeptJSONFault KeptKind KeptLength KeptLimits KeptMerge.Choice KeptMiss KeptMissed KeptNote KeptPaths KeptPlan.Way KeptRefusal KeptReport KeptShift.Outcome KeptShow KeptShown KeptSpot KeptText KeptTextFault KeptTextFault.Reason KeptValue KeptWords LibraryRangeFault LiveCount MachCalls MachReader MachTask MachWriter MapEntry MarkAnswer MarkCleaner.Phase MarkCleanerWord MarkFault MarkHandlers MarkIdentity MarkJournal.Look MarkJournal.Stand MarkLimits MarkOutcome MarkOwner MarkPlace MarkProtection MarkRefusal MarkReport MarkReport.Code MarkSender MarkSlotPlace MarkSlotPlace.Kind MarkTakeBack.Phase MarkThreads MarkTool.Phase MemoryNews MemoryNo MemoryOver MemoryOver.Kind OldCopy OldValueFault OldValueFault.Step OldValueFile PageNeed PieceCompare PieceCompare.Area PieceFault PieceHits PlaceFault PlaceRefusal.Reason PlaceText PlaceWords PointerKeys PointerMap.Order PointerMapAccess PointerMapCalls PointerMapFault PointerMapHead PointerMapHead.Part PointerMapHead.Table PointerMapMapping PointerMapMemory PointerMapPassing PointerMapPassingFile PointerMapReader PointerMapRegion.Tag PointerMapWords PointerMapWriter.Limits PointerMapWriter.Phase PointerMapWriter.Reader PointerMapWriter.Run PointerResultsEnd PointerResultsRow PointerResultsWords PointerResultsWriter.Limits PointerResultsWriter.Phase PointerSearchCrew.Limits PointerSearchCrew.Turn PointerSearchCrewFault PointerSearchCrewOutcome PointerSearchCrewProgress PointerSearchFault PointerSearchOutcome PointerSearchOutcome.End PointerSearchProgress PointerSearchWords PortPermit ProgramGroup ProgramListState ProgramNameKind ProgramNames.Layer ProgramNames.Mark ProgramNamesProgress ProgramNamesState ProgramNamesWords ProgramReadableIndex.Entry RangedMemory ReadFault RegionFilter RuleKind RuleRefusal RuleRefusal.Field SavedListFault SavedListFile ScanControl ScanEnd ScanKey ScanLimits ScanOutcome ScanPanel.Held ScanPanel.News ScanPanel.Phase ScanPanel.Standing ScanProgramEvent ScanProgress ScanRefusal ScanSearch ScanSettings ScanStop ScanSubject ScanWords ScanWork.Buffer SessionToken SlotBits StructureAct StructureAct.Kind StructureAnswer StructureBytes StructureCompareRefusal StructureCompareSettings StructureCompareSettings.Pointers StructureCompareSettings.Tolerance StructureCompareWords StructureCompared StructureDifference StructureEdit.Color StructureFieldID StructureGap StructureGuess.Certainty StructureGuess.Reason StructureGuessLimits StructureGuessRefusal StructureID StructureJudge.Rule StructureLimits StructureLink StructureModel.Span StructureOpened StructurePage.Piece StructurePage.Spot StructurePlausible StructureRefusal StructureRowID StructureSavedFault StructureSavedFault.Reason StructureText StructureType StructureWatchLimits StructureWords TargetIdentity TargetRefusal TargetToken TextForm TypedValueRefusal ValueShape ValueType WriteObstacle",
+    ]
+
+    /// A type that is added to the two targets later is red here until it is sampled, private by PointerMapPrivate or in a list.
+    func testEachTypeOfTheEngineIsInAList() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
+        let declaration = /^\s*(?:@\w+(?:\([^)]*\))? +)*(?:(?:package|public|internal|fileprivate|private|final|indirect|nonisolated) +)*(struct|enum|class|actor|extension) +([\w.]+)/
+        var types: Set<String> = [], byName: Set<String> = [], conforming: Set<String> = []
+        for target in ["ProcessMemoryCore", "ProcessMemoryRestore"] {
+            let folder = sources.appendingPathComponent(target)
+            for file in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) where file.pathExtension == "swift" {
+                var depth = 0, scopes: [(name: String, depth: Int)] = [], isLong = false
+                for line in try String(contentsOf: file, encoding: .utf8).split(separator: "\n", omittingEmptySubsequences: false) {
+                    if line.ranges(of: "\"\"\"").count % 2 == 1 { isLong.toggle(); continue }
+                    if isLong { continue }
+                    let code = String(line).replacing(/"(?:\\.|[^"\\])*"/, with: "\"\"").components(separatedBy: "//")[0]
+                    if let match = code.firstMatch(of: declaration), match.2 != "func", match.2 != "var" {
+                        let qualified = (scopes.map(\.name) + [String(match.2)]).joined(separator: ".")
+                        if match.1 != "extension" {
+                            types.insert(qualified)
+                            if code.contains("PointerMapPrivate") { byName.insert(qualified) }
+                        } else if code.contains(/:\s*(SizesOnly|MarkSizesOnly|CustomReflectable)\b/) {
+                            conforming.insert(qualified)
+                        }
+                        if code.contains("{") { scopes.append((String(match.2), depth)) }
+                    }
+                    depth += code.count { $0 == "{" } - code.count { $0 == "}" }
+                    while let last = scopes.last, depth <= last.depth { scopes.removeLast() }
+                }
+                XCTAssertEqual(depth, 0, "\(file.lastPathComponent): the braces were not counted right")
+            }
+        }
+        let sampled = Set(try samples().map { name($0) }).subtracting(["LabQuestion", "ProcessLabHit"])
+        let quiet = Set(Self.nothingToHide.values.flatMap { $0.split(separator: " ").map(String.init) })
+        let lists: [Set<String>] = [sampled, byName, Self.noSampleYet, quiet]
+        let what = "give it sizes (SizesOnly) and a sample, or put it in nothingToHide"
+        let all = lists.reduce(Set<String>()) { $0.union($1) }
+        XCTAssertEqual(types.subtracting(all).sorted(), [], what)
+        XCTAssertEqual(all.subtracting(types).sorted(), [], "no such type any more")
+        for (at, one) in lists.enumerated() {
+            for other in lists[(at + 1)...] { XCTAssertEqual(one.intersection(other).sorted(), [], "in two lists") }
+        }
+        XCTAssertEqual(conforming.subtracting(sampled).subtracting(Self.noSampleYet).sorted(), [], what)
+        XCTAssertEqual(sampled.union(Self.noSampleYet).subtracting(conforming).sorted(), [], "its sizes are gone")
+    }
+}

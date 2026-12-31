@@ -1,15 +1,15 @@
 /// #3401: a value that carries what was searched for, or bytes of another program. Whatever writes it out (a text, a
 /// debugger, a failed row of a test) sees its kind and sizes, never what it holds. `customMirror` counts too: a debugger
 /// and the standard library walk it instead of the fields.
-package protocol SizesOnly: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+public protocol SizesOnly: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     /// Kind and sizes. No text, no byte, no address.
     var sizes: String { get }
 }
 
 extension SizesOnly {
-    package var description: String { "\(Self.self)(\(sizes))" }
-    package var debugDescription: String { description }
-    package var customMirror: Mirror { Mirror(self, children: ["sizes": sizes]) }
+    public var description: String { "\(Self.self)(\(sizes))" }
+    public var debugDescription: String { description }
+    public var customMirror: Mirror { Mirror(self, children: ["sizes": sizes]) }
 
     /// "exact, int32, 5 characters", and the second text where there is one.
     package static func typed(_ rule: RuleKind, _ what: String, _ first: String, _ second: String) -> String {
