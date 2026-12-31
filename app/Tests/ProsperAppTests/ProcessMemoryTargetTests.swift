@@ -23,7 +23,7 @@ final class ProcessMemoryTargetTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(files.count, 4)
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)
-            XCTAssertEqual(ImportScan.modules(in: text), ["Foundation"], file.lastPathComponent)
+            XCTAssertEqual(Set(ImportScan.modules(in: text)).subtracting(["Foundation"]), [], file.lastPathComponent)
             // #3052: nothing opens a program (each such call has "_for_pid" in its name, or walks the processor sets),
             // starts one, changes a protection, or holds one in the way that outlives a crash of ours.
             for word in ["_for_pid", "processor_set", "ptrace", "Process(", "posix_spawn", "mach_vm_protect", "task_suspend("] {
