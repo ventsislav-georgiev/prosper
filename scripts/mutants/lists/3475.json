@@ -1,0 +1,30 @@
+{
+  "entry": 3475,
+  "filter": "ProcessMemoryToolQuestionTests",
+  "mutants": [
+    {"name": "m1_a_mouse_tap_is_overlooked", "file": "app/Sources/ProcessMemoryToolQuestion/LabTaps.swift",
+     "old": "{ reach.insert(.mouse) }", "new": "{ reach.insert([]) }",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testAnotherProgramsActiveTapTakesTheHandAway", "note": "made-up lists, no tap is made"},
+    {"name": "m2_a_key_tap_is_overlooked", "file": "app/Sources/ProcessMemoryToolQuestion/LabTaps.swift",
+     "old": "{ reach.insert(.keys) }", "new": "{ reach.insert([]) }",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testAnotherProgramsActiveTapTakesTheHandAway", "note": "made-up lists, no tap is made"},
+    {"name": "m3_one_that_came_and_went_is_overlooked", "file": "app/Sources/ProcessMemoryToolQuestion/LabTaps.swift",
+     "old": "guard !notice(), let taps = list()", "new": "_ = notice()\n        guard let taps = list()",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testATapThatCameAndWentStillCounts", "note": "in no list, only macOS told of it"},
+    {"name": "m4_no_list_counts_as_none", "file": "app/Sources/ProcessMemoryToolQuestion/LabTaps.swift",
+     "old": "let taps = list() else { return touched = .all }", "new": "let taps = Optional(list() ?? []) else { return touched = .all }",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testAnotherProgramsActiveTapTakesTheHandAway", "note": "macOS does not say"},
+    {"name": "m5_a_tap_that_only_listens_counts", "file": "app/Sources/ProcessMemoryToolQuestion/LabTaps.swift",
+     "old": "where tap.enabled && tap.options != .listenOnly {", "new": "where tap.enabled {",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testAnotherProgramsActiveTapTakesTheHandAway", "note": "it cannot change an event"},
+    {"name": "m6_the_notes_are_taken_uncleaned", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabForeign.swift",
+     "old": "        notes = ProcessLabForeignText.script(list.notes)\n", "new": "        notes = list.notes\n",
+     "expect": "killed", "filter": "ProcessLabSavedForeignTests/testTheNotesAreTakenAsTheyAreShown", "note": "a hidden sign and a turning one"},
+    {"name": "m7_the_press_does_not_look", "file": "app/Sources/ProcessMemoryToolQuestion/LabQuestionWindow.swift",
+     "old": "            reached.look()\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testATapThatCameAndWentStillCounts", "note": "there at the press alone"},
+    {"name": "m8_any_program_in_the_folder_is_one_of_macos", "file": "app/Sources/ProcessMemoryToolQuestion/LabTaps.swift",
+     "old": "guard let facts = whose(pid), facts.isApples, let path", "new": "guard let facts = whose(pid), let path",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testWhoseATapIs", "note": "the kernel's mark is missing"}
+  ]
+}

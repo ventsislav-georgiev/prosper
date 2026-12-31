@@ -67,12 +67,15 @@ struct ProcessLabForeignRows: Sendable {
     let lines: [KeptLine]
     /// For each row: the one behind the last that lies inside it, and the one it lies in (-1: none).
     let ends: [Int], parents: [Int]
+    /// #3475: the notes as they are shown, so that no hidden sign is taken with them.
+    let notes: String
     private let names: [String]
     /// Of each script with its title, in the notes.
     private let sizes: [Int]
 
     init(_ list: ForeignList) {
         self.list = list
+        notes = ProcessLabForeignText.script(list.notes)
         lines = list.file().lines
         var ends = [Int](repeating: list.rows.count, count: list.rows.count), parents = [Int](repeating: -1, count: list.rows.count), open: [Int] = []
         for at in list.rows.indices {
@@ -202,7 +205,7 @@ struct ProcessLabForeignOrder: Sendable {
 
     /// Tried before anything of the present list changes.
     func file() -> Result<KeptFile, KeptRefusal> {
-        let file = rows.list.file(taking: chosen.map { chosen in Set(chosen.indices.filter { chosen[$0] }) }, scripts: rows.text(of: scripts))
+        let file = rows.list.file(taking: chosen.map { chosen in Set(chosen.indices.filter { chosen[$0] }) }, notes: rows.notes, scripts: rows.text(of: scripts))
         var trial = KeptList()
         do throws(KeptRefusal) {
             try trial.open(file)
@@ -322,7 +325,7 @@ final class ProcessLabForeign: ObservableObject {
             if left != 0 { left = 0 }
             return
         }
-        let all = rows.scripts(of: ticks.chosen, isPart: isPart), theirs = isPart ? 0 : rows.list.notes.utf8.count
+        let all = rows.scripts(of: ticks.chosen, isPart: isPart), theirs = isPart ? 0 : rows.notes.utf8.count
         // Two for the empty line between one part of the notes and the next.
         fitting = rows.fitting(all, in: KeptFrame.notesLimit - (theirs > 0 ? theirs + 2 : 0) - (mine > 0 ? mine + 2 : 0))
         if left != all.count - fitting.count { left = all.count - fitting.count }

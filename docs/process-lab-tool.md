@@ -39,6 +39,22 @@ refused. `cancel` ends either. The map stays open in the tool (`LabMap`), which 
 file loses its name as soon as it is open, so it goes with the tool, also in a crash. What a crash leaves before that is taken away at the
 next start, once it is a minute old. Nothing in Prosper asks for a map yet.
 
+## Whether the person pressed (#3425, #3475)
+
+A click, or a Tab and Space, counts at once only when the event says that a device made it and no other program could have changed it on
+its way: no foreign active event tap for the mouse, or for the keys, since the question opened (`LabTaps`: enabled, not listen-only,
+neither Prosper's nor of macOS). If one was there, if the list changed meanwhile or if macOS gives no list, macOS asks for Touch ID or
+the password instead; nothing is refused.
+
+Limits, which nothing here sees:
+
+- A program can move the pointer under a real click, so that the click lands elsewhere.
+- A virtual device (a driver, or a program with the right to make one) sends events that look like those of a real one.
+- A program that holds a keyboard or mouse for itself through IOKit is not in the list of event taps, so this check does not see it.
+- A tap that was there before the question, switched off, and is on for less than a tenth of a second between two looks: macOS tells of
+  taps that are added or removed, not of ones that are switched.
+- After a no to macOS only a press by the hand counts. With such a tap there is none, so the question has to be refused and asked anew.
+
 ## One question at a time
 
 The question is a window of the tool, so two tools could ask at the same place. `ProcessLabTurns` gives one tool the turn. The
@@ -49,7 +65,7 @@ next one waits until the process before it is gone; one that hangs is ended afte
 In this order. The switch is set only when every line is done.
 
 1. These planted faults are killed (`scripts/mutants/lists`): #3053 m11 and m12, #3210, #3390, #3392, #3396, #3397, #3401,
-   #3407, #3411, #3418, #3419, #3400, #3416, #3420, #3421, #3422, #3425, #3426, #3432, #3433, #3434, #3438, #3439, #3451, #3467 and #3363.
+   #3407, #3411, #3418, #3419, #3400, #3416, #3420, #3421, #3422, #3425, #3426, #3432, #3433, #3434, #3438, #3439, #3451, #3467, #3363 and #3475.
 2. #3420 has landed (done), with its row that starts a real program.
 3. #3210's last round, R1 to R3, and who pressed the button of the question (#3425: P3, whether a program can make up a click or key
    of the person) are settled. R2 of #3210 by hand: a program below a session's master, one whose parent has ended, one from `open`.

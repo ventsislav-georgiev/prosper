@@ -234,12 +234,13 @@ public struct ForeignList: Equatable, Sendable {
     ///
     /// - Parameter chosen: numbers in `rows`; each comes with the rows above it, but not with those inside of it, and the notes
     ///   stay behind. Nil: all rows and the notes.
+    /// - Parameter notes: what comes in place of the notes; nil: they come as the file has them.
     /// - Parameter scripts: text for the end of the notes, only to look at.
-    public func file(taking chosen: Set<Int>? = nil, scripts: String = "") -> KeptFile {
+    public func file(taking chosen: Set<Int>? = nil, notes: String? = nil, scripts: String = "") -> KeptFile {
         var file = KeptFile(KeptList())
         guard let chosen else {
             file.lines = rows.map { KeptLine(depth: $0.depth, content: $0.content) }
-            file.frame.notes = KeptFrame.joined(notes, scripts)
+            file.frame.notes = KeptFrame.joined(notes ?? self.notes, scripts)
             return file
         }
         // From the end: a row above another one is the first that stands less far to the right.

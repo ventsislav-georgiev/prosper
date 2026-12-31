@@ -1,5 +1,6 @@
 import AppKit
 import LocalAuthentication
+import notify
 @testable import ProcessMemoryToolCore
 @testable import ProcessMemoryToolQuestion
 import ProtectedPrograms
@@ -26,6 +27,11 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
         /// Says what macOS answers, for each question in turn.
         var tells: [@Sendable (LabPresence) -> Void] = []
 
+        /// The list of event taps; nil: macOS does not say. Always made up.
+        var taps: [CGEventTapInformation]? = []
+        /// How often the list was read, and whether macOS told of a change since it was last asked.
+        var tapsRead = 0, tapsChanged = false
+
         /// Of this row: each question ends with it, and its timer too.
         static var made: [Rig] = []
 
@@ -38,6 +44,15 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
                 askedFor.append(pid)
                 return programs[pid]
             }
+            window.taps = { [unowned self] in
+                tapsRead += 1
+                return taps
+            }
+            window.tapNotice = { [unowned self] in { [unowned self] in
+                defer { tapsChanged = false }
+                return tapsChanged
+            } }
+            window.prosper = { ProcessMemoryToolQuestionTests.prosper }
             window.say = { [unowned self] _, text in said.append(text) }
             window.show = { [unowned self] _ in shown += 1 }
             window.confirm = { [unowned self] reason, answer in
@@ -90,17 +105,19 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
 
     /// Made-up numbers: macOS' window server and Dock, and programs of the person.
     nonisolated private static let server: pid_t = 400, dock: pid_t = 600, painter: pid_t = 5000, other: pid_t = 5001, third: pid_t = 5002, unknown: pid_t = 5003
+    nonisolated private static let prosper: pid_t = 300, script: pid_t = 601, copied: pid_t = 602
     nonisolated private static let dockPath = "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"
     /// Made-up programs in the two folders of macOS' help for the eyes.
     nonisolated private static let support = "/System/Library/PrivateFrameworks/AccessibilitySupport.framework/Versions/"
     nonisolated private static let visuals = support + "A/Resources/Visuals.app/Contents/MacOS/Visuals"
     nonisolated private static let visualSupport = "/System/Library/PrivateFrameworks/UniversalAccess.framework/Versions/A/Resources/Support.app/Contents/MacOS/Support"
     nonisolated fileprivate static let programs: [pid_t: LabFacts] = [
-        server: facts(server, "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer", user: getuid() + 1), dock: facts(dock, dockPath),
+        server: facts(server, "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer", user: getuid() + 1), dock: facts(dock, dockPath, flags: LabSystem.platform),
+        script: facts(script, "/usr/bin/osascript", flags: LabSystem.platform), copied: facts(copied, "/System/Library/CoreServices/Copied.app/Contents/MacOS/Copied"),
         painter: facts(painter, "/Applications/Painter.app/Contents/MacOS/paint"), other: facts(other, "/usr/local/bin/borders"), third: facts(third, "/Users/example/third"),
     ]
-    nonisolated private static func facts(_ pid: pid_t, _ path: String?, user: uid_t = getuid()) -> LabFacts {
-        LabFacts(pid: pid, unique: UInt64(pid), version: 1, users: [user, user, user], path: path, flags: 0)
+    nonisolated private static func facts(_ pid: pid_t, _ path: String?, user: uid_t = getuid(), flags: UInt32 = 0) -> LabFacts {
+        LabFacts(pid: pid, unique: UInt64(pid), version: 1, users: [user, user, user], path: path, flags: flags)
     }
 
     override func tearDown() async throws {
@@ -383,6 +400,222 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
                 XCTAssertEqual(rig.reasons.count, isYes ? 0 : 1, "\(way.name): \(what)")
             }
         }
+    }
+
+    // MARK: other programs that get the events first (#3475)
+
+    private static let mouse: [CGEventType] = [.leftMouseDown, .leftMouseUp], keys: [CGEventType] = [.keyDown]
+    /// A made-up line of macOS' list. No tap is made.
+    private static func tap(_ id: UInt32, _ pid: pid_t, _ types: [CGEventType], _ options: CGEventTapOptions = .defaultTap, isOn: Bool = true) -> CGEventTapInformation {
+        var tap = CGEventTapInformation()
+        (tap.eventTapID, tap.tappingProcess, tap.options, tap.enabled) = (id, pid, options, isOn)
+        tap.eventsOfInterest = types.reduce(0) { $0 | 1 << CGEventMask($1.rawValue) }
+        return tap
+    }
+    private static func click(_ panel: LabQuestionPanel, _ button: LabYesButton) throws {
+        panel.contentView?.layoutSubtreeIfNeeded()
+        let place = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+        var rest = [try event(.leftMouseUp, at: place)]
+        button.next = { _ in rest.popLast() }
+        button.mouseDown(with: try event(.leftMouseDown, at: place))
+    }
+    private static func space(_ panel: LabQuestionPanel, _ button: LabYesButton) throws {
+        try tabs(panel, to: button)
+        panel.sendEvent(try event(.keyDown))
+    }
+    /// Presses as the hand does: at once a yes, or macOS asks, and its yes is one.
+    private func press(_ what: String, isAtOnce: Bool, _ press: (LabQuestionPanel, LabYesButton) throws -> Void, line: UInt = #line, _ taps: (Rig, (_ now: Double) -> Void) -> Void) throws {
+        for way in Self.ways {
+            let rig = Rig(), question = Self.question(wish: way.wish)
+            rig.now = 100
+            var panel: LabQuestionPanel?
+            taps(rig) { now in
+                if rig.window.panel == nil, panel == nil { rig.ask(question) }
+                panel = rig.window.panel
+                rig.now = 100 + now
+                rig.window.timer?.fire()
+            }
+            let here = try XCTUnwrap(panel, what, line: line)
+            try press(here, Self.button(here, way.right))
+            let yes = [LabAnswer.yes(LabYes(question.about, way.right))]
+            XCTAssertEqual(rig.answers.value, isAtOnce ? yes : [], "\(way.name): \(what)", line: line)
+            XCTAssertEqual(rig.reasons.count, isAtOnce ? 0 : 1, "\(way.name): \(what)", line: line)
+            guard !isAtOnce, !rig.tells.isEmpty else { continue }
+            rig.macOS(.yes)
+            XCTAssertEqual(rig.answers.value, yes, "\(way.name): \(what): nothing is refused", line: line)
+        }
+    }
+
+    func testAnotherProgramsActiveTapTakesTheHandAway() throws {
+        let all: [(String, [CGEventTapInformation]?, click: Bool, space: Bool)] = [
+            ("none", [], true, true), ("macOS does not say", nil, false, false),
+            ("the mouse", [Self.tap(1, Self.painter, Self.mouse)], false, true), ("the keys", [Self.tap(1, Self.painter, Self.keys)], true, false),
+            ("both", [Self.tap(1, Self.painter, Self.keys + Self.mouse)], false, false), ("two of them", [Self.tap(1, Self.painter, Self.keys), Self.tap(2, Self.other, Self.mouse)], false, false),
+            ("it only listens", [Self.tap(1, Self.painter, Self.keys + Self.mouse, .listenOnly)], true, true),
+            ("it is off", [Self.tap(1, Self.painter, Self.keys + Self.mouse, isOn: false)], true, true),
+            ("Prosper's own", [Self.tap(1, Self.prosper, Self.keys + Self.mouse)], true, true), ("of macOS", [Self.tap(1, Self.dock, Self.keys + Self.mouse)], true, true),
+            ("behind one of macOS", [Self.tap(1, Self.dock, Self.mouse), Self.tap(2, Self.painter, Self.mouse)], false, true),
+            ("a program of Apple's that runs any script", [Self.tap(1, Self.script, Self.mouse)], false, true),
+            ("in the folder, without Apple's mark", [Self.tap(1, Self.copied, Self.mouse)], false, true),
+            ("nothing is known of it", [Self.tap(1, Self.unknown, Self.keys)], true, false),
+        ]
+        for (what, taps, click, space) in all {
+            func setUp(_ rig: Rig, _ to: (Double) -> Void) {
+                rig.taps = taps
+                to(0)
+                to(1)
+            }
+            try press("click, " + what, isAtOnce: click, Self.click, setUp)
+            try press("Space, " + what, isAtOnce: space, Self.space, setUp)
+        }
+    }
+
+    /// Between the opening and the press; a tap can go right after the one change it made.
+    func testATapThatCameAndWentStillCounts() throws {
+        let one = [Self.tap(9, Self.painter, Self.mouse)], quiet = Self.tap(3, Self.dock, Self.keys)
+        try press("there when the question opened", isAtOnce: false, Self.click) { rig, to in
+            rig.taps = one
+            to(0)
+            rig.taps = []
+            to(1)
+        }
+        try press("there at the press alone", isAtOnce: false, Self.click) { rig, to in
+            to(1)
+            rig.taps = one
+        }
+        try press("seen by one look between", isAtOnce: false, Self.click) { rig, to in
+            to(0)
+            rig.taps = one
+            to(0.5)
+            rig.taps = []
+            to(1)
+        }
+        for (what, press) in [("click", Self.click), ("Space", Self.space)] as [(String, (LabQuestionPanel, LabYesButton) throws -> Void)] {
+            try self.press(what + ", in no list, but macOS told of it", isAtOnce: false, press) { rig, to in
+                to(0)
+                rig.tapsChanged = true
+                to(0.5)
+                to(1)
+            }
+            try self.press(what + ", told of at the press", isAtOnce: false, press) { rig, to in
+                to(1)
+                rig.tapsChanged = true
+            }
+            try self.press(what + ", another list and no word of macOS", isAtOnce: false, press) { rig, to in
+                rig.taps = [quiet]
+                to(0)
+                rig.taps = []
+                to(1)
+            }
+            try self.press(what + ", no list once", isAtOnce: false, press) { rig, to in
+                to(0)
+                rig.taps = nil
+                to(0.5)
+                rig.taps = []
+                to(1)
+            }
+            try self.press(what + ", the same list", isAtOnce: true, press) { rig, to in
+                rig.taps = [quiet]
+                to(0)
+                to(1)
+            }
+        }
+        try press("off at first, then on", isAtOnce: false, Self.click) { rig, to in
+            rig.taps = [Self.tap(9, Self.painter, Self.mouse, isOn: false)]
+            to(1)
+            rig.taps = one
+        }
+    }
+
+    /// A Tab that may have been changed leaves no mark for the Space after it.
+    func testATabThroughAnotherProgramBringsNoFocusByHand() throws {
+        for (types, isMarked) in [(Self.keys, false), (Self.mouse, true)] {
+            let rig = Rig()
+            rig.taps = [Self.tap(1, Self.painter, types)]
+            rig.ask(Self.question())
+            let panel = try XCTUnwrap(rig.window.panel)
+            try Self.tabs(panel, to: panel.read)
+            XCTAssertEqual(panel.focusByHand === panel.read, isMarked)
+        }
+    }
+
+    func testTheTapsAreReadOnlyWhileAQuestionStands() throws {
+        let rig = Rig()
+        XCTAssertEqual(rig.tapsRead, 0)
+        rig.ask(Self.question())
+        XCTAssertGreaterThan(rig.tapsRead, 0)
+        let panel = try XCTUnwrap(rig.window.panel), read = rig.tapsRead
+        rig.window.timer?.fire()
+        XCTAssertGreaterThan(rig.tapsRead, read)
+        rig.press(panel.no)
+        let last = rig.tapsRead
+        XCTAssertTrue(rig.window.timer == nil && panel.mayBeTouched(.mouse) && panel.mayBeTouched(.keys))
+        XCTAssertEqual(rig.tapsRead, last)
+        rig.taps = [Self.tap(1, Self.painter, Self.mouse)]
+        rig.ask(Self.question())
+        XCTAssertTrue(rig.window.panel?.mayBeTouched(.mouse) == true)
+        rig.press(rig.window.panel?.no)
+        rig.taps = []
+        rig.ask(Self.question())
+        XCTAssertTrue(rig.window.panel?.mayBeTouched(.mouse) == false, "a new question starts fresh")
+    }
+
+    func testWhichEventsATapTakes() {
+        for type in [CGEventType.leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .rightMouseDragged, .otherMouseDown, .otherMouseUp, .otherMouseDragged, .mouseMoved,
+                     .scrollWheel, .tabletPointer, .tabletProximity] { XCTAssertEqual(LabTaps.reach(1 << CGEventMask(type.rawValue)), .mouse, "\(type.rawValue)") }
+        for type in [CGEventType.keyDown, .keyUp, .flagsChanged] { XCTAssertEqual(LabTaps.reach(1 << CGEventMask(type.rawValue)), .keys, "\(type.rawValue)") }
+        XCTAssertEqual(LabTaps.reach(.max), .all)
+        XCTAssertEqual(LabTaps.reach(0), [])
+    }
+
+    func testWhoseATapIs() {
+        func isOurs(_ pid: pid_t, prosper: pid_t = 300, _ path: String? = nil, flags: UInt32? = 0x0400_0000, real: (String) -> String? = { $0 }) -> Bool {
+            LabTaps.isOurs(pid, prosper: prosper, whose: { path == nil ? nil : LabFacts(pid: $0, unique: 1, version: 1, users: [0, 0, 0], path: path, flags: flags) }, real: real)
+        }
+        XCTAssertTrue(isOurs(300))
+        XCTAssertFalse(isOurs(301), "nothing is known of it")
+        for pid in [0, 1] as [pid_t] { XCTAssertFalse(isOurs(pid, prosper: pid), "Prosper is gone") }
+        XCTAssertTrue(isOurs(9, Self.dockPath))
+        XCTAssertFalse(isOurs(9, Self.dockPath, flags: 0))
+        XCTAssertFalse(isOurs(9, Self.dockPath, flags: nil))
+        XCTAssertFalse(isOurs(9, Self.dockPath) { _ in "/Users/example/Dock" })
+        XCTAssertFalse(isOurs(9, Self.dockPath) { _ in nil })
+        for path in ["/usr/bin/osascript", "/System/Applications/Notes.app/Contents/MacOS/Notes", "/Applications/Painter.app/Contents/MacOS/paint"] { XCTAssertFalse(isOurs(9, path), path) }
+    }
+
+    /// Over a made-up reader; the list of macOS is never read here.
+    func testTheListOfTapsIsWholeOrNone() {
+        XCTAssertTrue(LabTaps.system() == nil, "under a test")
+        func listed(_ there: Int, _ answer: CGError = .success, underXCTest: Bool = false) -> (count: Int?, rooms: [UInt32]) {
+            var rooms: [UInt32] = []
+            let all = LabTaps.listed(underXCTest: underXCTest) { room, _, count in
+                rooms.append(room)
+                count?.pointee = UInt32(min(there, Int(room)))
+                return answer
+            }
+            return (all?.count, rooms)
+        }
+        for (there, rooms) in [(0, [64]), (63, [64]), (64, [64, 512]), (600, [64, 512, 4096])] as [(Int, [UInt32])] {
+            XCTAssertEqual(listed(there).count, there)
+            XCTAssertEqual(listed(there).rooms, rooms)
+        }
+        XCTAssertNil(listed(5000).count)
+        XCTAssertNil(listed(3, .failure).count)
+        XCTAssertEqual(listed(3, underXCTest: true).rooms, [])
+        XCTAssertNil(listed(3, underXCTest: true).count)
+    }
+
+    /// With a name of this row's own; those of macOS are not listened to here.
+    func testANoticeIsToldOnce() async {
+        let name = "eu.illegible.prosper.test.\(UUID().uuidString)", notices = LabTaps.Notices([name + ".other", name])
+        XCTAssertFalse(notices.came(), "nothing yet")
+        XCTAssertEqual(notify_post(name), UInt32(NOTIFY_STATUS_OK))
+        var isTold = false
+        await labUntil("it is told") {
+            isTold = isTold || notices.came()
+            return isTold
+        }
+        XCTAssertFalse(notices.came(), "once")
     }
 
     /// #3438: a real Space where a program put the focus is no yes by the hand. nil: the focus moves without a Tab.

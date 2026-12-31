@@ -22,8 +22,9 @@ package final class LabYesButton: LabQuestionButton {
             && told.getIntegerValueField(.eventSourceStateID) == Int64(CGEventSourceStateID.hidSystemState.rawValue)
     }
 
+    /// #3475: what another program may have changed on its way is not by the hand.
     func press(byHand: Bool) {
-        isByHand = byHand
+        isByHand = byHand && (window as? LabQuestionPanel)?.mayBeTouched(isByKey ? .keys : .mouse) == false
         defer { isByHand = false }
         sendAction(action, to: target)
     }

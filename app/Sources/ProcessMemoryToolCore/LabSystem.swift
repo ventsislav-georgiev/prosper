@@ -19,6 +19,9 @@ package struct LabFacts: Equatable, Sendable {
         (self.pid, self.unique, self.version, self.users, self.path, self.flags) = (pid, unique, version, users, path, flags)
     }
 
+    /// One of Apple's own programs, by the kernel's mark.
+    package var isApples: Bool { flags.map { $0 & LabSystem.platform != 0 } ?? false }
+
     package func isStill(_ target: LabTarget) -> Bool { pid == target.pid && unique == target.unique && version == target.version && path == target.path }
 }
 

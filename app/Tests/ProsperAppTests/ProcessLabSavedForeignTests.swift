@@ -287,6 +287,26 @@ final class ProcessLabSavedForeignTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(all.count { $0.contains("\\u{202E}") }, 7)
     }
 
+    /// #3475: what is taken is what was shown, and it is counted as it is taken.
+    func testTheNotesAreTakenAsTheyAreShown() throws {
+        var list = Self.list(scripts: [])
+        list.notes = "a\u{200B}b\r\n\tc\u{202E}d"
+        let shown = "a\\u{200B}b\n\tc\\u{202E}d"
+        XCTAssertEqual(ProcessLabForeignWords.text(0, list), shown)
+        for isAdding in [false, true] { XCTAssertEqual(try Self.foreign(list, isAdding: isAdding).order(nil).file().get().frame.notes, shown) }
+        XCTAssertEqual(list.file().frame.notes, list.notes, "the engine changes nothing by itself")
+        // One hidden sign of 3 bytes is written out in 8: with it the script does not fit any more.
+        let room = KeptFrame.notesLimit - "a\\u{202E}".utf8.count - 2 - "Scripts, not run\n\nFly\n".utf8.count
+        for (more, left) in [(0, 0), (1, 1)] {
+            list.scripts = [ForeignText(row: 5, title: "Fly", text: String(repeating: "x", count: room + more))]
+            list.notes = "a\u{202E}"
+            let f = Self.foreign(list)
+            f.keepsScripts = true
+            XCTAssertEqual(f.left, left)
+            XCTAssertEqual(try f.order(nil).file().get().frame.notes.utf8.count, left == 0 ? KeptFrame.notesLimit : "a\\u{202E}".utf8.count)
+        }
+    }
+
     // MARK: how long it takes
 
     /// 100,000 rows. The numbers are printed: a Mac that is busy makes no row red.

@@ -41,7 +41,7 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
     func testTheImportsHaveWindowCodeOnlyInTheQuestion() throws {
         let allowed: [String: Set<String>] = [
             "ProcessMemoryToolCore": ["CCPoolKeeperCore", "Darwin", "Foundation", "ProcessMemoryCore", "ProsperAppStageCore", "ProtectedPrograms"],
-            "ProcessMemoryToolQuestion": ["AppKit", "Foundation", "LocalAuthentication", "ProcessMemoryToolCore", "ProtectedPrograms"],
+            "ProcessMemoryToolQuestion": ["AppKit", "Foundation", "LocalAuthentication", "ProcessMemoryToolCore", "ProtectedPrograms", "notify"],
             "ProsperMemoryTool": ["AppKit", "Darwin", "Foundation", "ProcessMemoryToolCore", "ProcessMemoryToolQuestion", "ProsperAppStageCore"],
             "ProcessMemoryToolAppSide": ["Darwin", "Foundation", "ProcessMemoryCore", "ProcessMemoryToolCore", "ProsperAppBlock", "ProsperAppStageCore"],
         ]

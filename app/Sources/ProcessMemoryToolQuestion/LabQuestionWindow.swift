@@ -23,6 +23,12 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
     package var whose: (pid_t) -> LabFacts? = LabSystem().look
     /// A path without symbolic links; nil: there is no such file.
     package var real: (String) -> String? = LabWindowOwner.real
+    /// #3475: who gets the person's events before this window; nil: macOS did not say.
+    var taps: LabTaps.List = LabTaps.system
+    /// Listens for changes of that list, from the opening of a question to its end.
+    var tapNotice: @MainActor () -> LabTaps.Notice = LabTaps.systemNotice
+    /// The program that started this one.
+    var prosper: () -> pid_t = getppid
     /// For VoiceOver; it wants such words from the program, which is what stands above a window.
     package var say: (NSPanel, String) -> Void = { panel, text in
         NSAccessibility.post(element: panel.accessibilityParent() ?? panel, notification: .announcementRequested,
@@ -55,6 +61,8 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
     private var check: Check?
     /// Goes up with each: an answer to one before it does not count.
     private var checks = 0
+    /// Only while a question stands.
+    private var reached: LabTaps?
     /// Looks at them ten times a second, only while a question stands: macOS tells nobody of a window over a part of another.
     private(set) var timer: Timer?
 
@@ -70,6 +78,13 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
         guard panel == nil else { return answer(.no) }
         let panel = LabQuestionPanel(question, icon: icon(Self.bundle(of: question.about.target.path)))
         (self.panel, self.answer) = (panel, answer)
+        let (whose, real, prosper) = (whose, real, prosper())
+        let reached = LabTaps(list: taps, notice: tapNotice) { LabTaps.isOurs($0, prosper: prosper, whose: whose, real: real) }
+        self.reached = reached
+        panel.mayBeTouched = {
+            reached.look()
+            return !reached.touched.isDisjoint(with: $0)
+        }
         panel.no.target = self
         panel.no.action = #selector(refuse)
         for yes in panel.yeses { (yes.button.target, yes.button.action) = (self, #selector(allow)) }
@@ -137,6 +152,7 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
     /// One of macOS' that only stands there does not take the button away; one that comes, goes or moves starts the wait anew.
     /// While a stranger's lies there, no wait runs.
     private func lookAbove() {
+        reached?.look()
         if let panel, over(panel) != covers { startAnew() }
         settle()
     }
@@ -236,7 +252,8 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
         check?.cancel()
         check = nil
         timer?.invalidate()
-        (self.panel, self.answer, since, look, covers, timer, owners) = (nil, nil, nil, nil, nil, nil, [:])
+        (self.panel, self.answer, since, look, covers, timer, owners, reached) = (nil, nil, nil, nil, nil, nil, [:], nil)
+        panel.mayBeTouched = { _ in true }
         panel.delegate = nil
         panel.close()
         if let said { answer?(said) }
@@ -308,6 +325,8 @@ package final class LabQuestionPanel: NSPanel {
     /// #3438: the button that got the focus by a Tab from the hand. Space counts at once there alone. Each other way of the focus
     /// to a button takes the mark away, also back to this one.
     weak var focusByHand: LabQuestionButton?
+    /// #3475: whether another program may have changed what the person did with the mouse or the keys. Looks anew each time.
+    var mayBeTouched: @MainActor (LabTaps.Reach) -> Bool = { _ in true }
     /// Only while such a Tab moves the focus.
     private(set) var isTabByHand = false
     private func showLine() {
@@ -334,7 +353,7 @@ package final class LabQuestionPanel: NSPanel {
     package override func cancelOperation(_: Any?) { onEscape() }
     /// Tab and Shift-Tab: the focus moves inside of `super`.
     package override func sendEvent(_ event: NSEvent) {
-        isTabByHand = event.type == .keyDown && event.keyCode == 48 && LabYesButton.isByHand(event)
+        isTabByHand = event.type == .keyDown && event.keyCode == 48 && LabYesButton.isByHand(event) && !mayBeTouched(.keys)
         defer { isTabByHand = false }
         super.sendEvent(event)
     }
