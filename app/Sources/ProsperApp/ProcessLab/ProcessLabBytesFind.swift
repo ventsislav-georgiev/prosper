@@ -25,7 +25,7 @@ final class ProcessLabBytesFind: ObservableObject {
 
     private let now: () -> Double, limit: UInt64
     private var source: (any ProcessLabBytesMemory)?, wanted: ByteWanted?, search: ByteFind?
-    private var task: Task<Void, Never>?, isAround = false, told = -Double.infinity
+    private var task: Task<Void, Never>?, isAround = false, isWhole = true, told = -Double.infinity
     /// Goes up when what runs is no longer wanted.
     private var turn = 0
 
@@ -67,6 +67,7 @@ final class ProcessLabBytesFind: ObservableObject {
         let mine = turn
         Task { [weak self] in
             guard let start = await from(), let self, turn == mine else { return }
+            isWhole = start.regions.isWhole
             search = ByteFind(new, in: start.regions, from: start.place, way, limit: limit)
             run()
         }
@@ -94,7 +95,7 @@ final class ProcessLabBytesFind: ObservableObject {
             while let self, turn == mine, !Task.isCancelled, var search {
                 switch search.next() {
                 case .end:
-                    finish(isAround ? "Not found. All that can be read was looked through." : "Not found.")
+                    finish(!isWhole ? "Not found. The list of regions is not whole: there may be more to look through." : isAround ? "Not found. All that can be read was looked through." : "Not found.")
                     return
                 case .limit:
                     (task, phase) = (nil, .asks)

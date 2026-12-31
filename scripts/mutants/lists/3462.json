@@ -1,0 +1,21 @@
+{
+  "entry": 3462,
+  "filter": "ProcessLabWalkTests",
+  "mutants": [
+    {"name": "m1_the_amount_takes_a_page_of_another_list", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabAmount.swift",
+     "old": "            walk.take(part.map, bytes: part.bytes, count: part.count)\n",
+     "new": "            walk.take(part.map, bytes: part.bytes, count: part.count)\n            if walk.from == 0 { walk.take(part.map, bytes: part.map.regions.reduce(0) { $0 &+ $1.memory.size }, count: part.map.regions.count) }\n",
+     "expect": "killed", "filter": "ProcessLabWalkTests/testTheAmountIsThatOfItsOwnFilter", "note": "regions of another filter are counted"},
+    {"name": "m2_the_window_of_the_regions_takes_one", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabRegions.swift",
+     "old": "            case .success(let page): walk.take(page.map, bytes: page.bytes, count: page.count)\n",
+     "new": "            case .success(let page):\n                walk.take(page.map, bytes: page.bytes, count: page.count)\n                if walk.from == 0 { walk.take(page.map, bytes: page.map.regions.reduce(0) { $0 &+ $1.memory.size }, count: page.map.regions.count) }\n",
+     "expect": "killed", "filter": "ProcessLabWalkTests/testTheWindowOfTheRegionsShowsAllOfThem", "note": "regions are missing without a word"},
+    {"name": "m3_the_window_of_the_bytes_takes_one", "file": "app/Sources/ProcessMemoryCore/ProgramToolSource.swift",
+     "old": "            walk.take(part, bytes: bytes, count: count)\n",
+     "new": "            walk.take(part, bytes: bytes, count: count)\n            if walk.from == 0 { walk.take(part, bytes: part.regions.reduce(0) { $0 &+ $1.memory.size }, count: part.regions.count) }\n",
+     "expect": "killed", "filter": "ProcessLabWalkTests/testTheWindowOfTheBytesHasAllRegions", "note": "it says that nothing lies where something does"},
+    {"name": "m4_the_walk_never_gives_up", "file": "app/Sources/ProcessMemoryCore/RegionWalk.swift",
+     "old": "        guard left > 0 else { return isOver = true }\n        left -= 1\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabWalkTests/testAWalkGivesUpAfterThreeNewBeginnings", "note": "this row counts its turns; those over the tool would wait a minute"}
+  ]
+}

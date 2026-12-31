@@ -109,7 +109,15 @@ final class ProcessLabRegionsPane: NSView, NSTableViewDataSource, NSTableViewDel
         let before = table.selectedRowIndexes, chosen = before.compactMap { place in old.flatMap { $0.rows.indices.contains(place) ? $0.rows[place].start : nil } }
         shown = new
         if old?.rows.count != new?.rows.count {
-            table.noteNumberOfRowsChanged()
+            // Not noteNumberOfRowsChanged: rows that come by it are left see-through while the window is not drawn.
+            let count = old?.rows.count ?? 0, now = new?.rows.count ?? 0
+            if count == 0 || abs(now - count) > 1_000 {
+                table.reloadData()
+            } else if now > count {
+                table.insertRows(at: IndexSet(count..<now), withAnimation: [])
+            } else {
+                table.removeRows(at: IndexSet(now..<count), withAnimation: [])
+            }
             table.tile()
         }
         let after = Self.set(chosen.compactMap { new?.places[$0] })

@@ -15,7 +15,7 @@
      "old": "bytes: sum(rows), all: list.rows.count,", "new": "bytes: sum(rows), all: rows.count,",
      "expect": "killed", "filter": "ProcessLabRegionsTests/testWhatIsHiddenIsCounted"},
     {"name": "m5_the_rest_of_a_long_list_is_not_asked_for", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabRegions.swift",
-     "old": "if regions.count < page.count, !page.map.regions.isEmpty, regions.count < Self.most { continue }", "new": "",
+     "old": "            case .success(let page): walk.take(page.map, bytes: page.bytes, count: page.count)\n            }\n", "new": "            case .success(let page): walk.take(page.map, bytes: page.bytes, count: page.count)\n            }\n            break\n",
      "expect": "killed", "filter": "ProcessLabRegionsTests/testTheRestOfALongListIsAskedFor"},
     {"name": "m6_the_last_byte_is_in_no_region", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabRegionList.swift",
      "old": "start <= address && address <= last", "new": "start <= address && address < last",

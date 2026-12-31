@@ -82,13 +82,12 @@ package final class ProgramToolSource: ProgramModuleSource, ImageSource, @unchec
     static let mostRegions = 1 << 20
 
     package func regions() throws(ReadFault) -> ByteRegions {
-        var all: [MachRegion] = []
-        while true {
-            guard case .regions(let part, _, let count) = try ask(.regions(.all, from: all.count)) else { throw .unreadable }
-            all += part.regions
-            if all.count >= count { return ByteRegions(all, isWhole: part.isWhole) }
-            if part.regions.isEmpty || all.count >= Self.mostRegions { return ByteRegions(all, isWhole: false) }
+        var walk = RegionWalk(most: Self.mostRegions)
+        while !walk.isOver {
+            guard case .regions(let part, let bytes, let count) = try ask(.regions(.all, from: walk.from)) else { throw .unreadable }
+            walk.take(part, bytes: bytes, count: count)
         }
+        return ByteRegions(walk.regions, isWhole: walk.isWhole)
     }
 
     /// One question: `mostBytes` at most. One answer for each spot; nil: cannot be read.

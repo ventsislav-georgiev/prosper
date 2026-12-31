@@ -10,7 +10,9 @@ final class LabMadeUpTool: MemoryTool, @unchecked Sendable {
     private(set) var open: [(ask: MemoryAsk, answer: @Sendable (Answer) -> Void)] = []
     private(set) var mostOpen = 0
     let news: @Sendable (MemoryNews) -> Void
-    init(_ news: @escaping @Sendable (MemoryNews) -> Void) { self.news = news }
+    /// #3462: true: the test answers for the regions too, for the windows that show them.
+    let keepsRegions: Bool
+    init(keepsRegions: Bool = false, _ news: @escaping @Sendable (MemoryNews) -> Void) { (self.keepsRegions, self.news) = (keepsRegions, news) }
 
     func start() { said.append("start") }
     func stop() { said.append("stop") }
@@ -20,7 +22,7 @@ final class LabMadeUpTool: MemoryTool, @unchecked Sendable {
     private(set) var counted: [MemoryAsk] = []
 
     func ask(_ question: MemoryAsk, _ answer: @escaping @Sendable (Answer) -> Void) {
-        if case .regions(_, let from) = question {
+        if case .regions(_, let from) = question, !keepsRegions {
             counted.append(question)
             // One in each answer.
             return answer(.success(.regions(MachMap(regions: memory.dropFirst(from).prefix(1).map { MachRegion(memory: $0, protection: 3, tag: 1) }, isWhole: true), bytes: memory.reduce(0) { $0 + $1.size }, count: memory.count)))
@@ -56,7 +58,7 @@ final class LabSessionRig {
     private let made = Beats(), held = Tools()
     let session: ProcessLabSession
 
-    init(locale: String = "en_US") {
+    init(locale: String = "en_US", keepsRegions: Bool = false) {
         let made = made, held = held, front = front
         let seam = ProcessLabFront(pid: { front.pid }, watch: { body in
             let watch = Beat(0, true, body)
@@ -72,7 +74,7 @@ final class LabSessionRig {
         }
         session = ProcessLabSession(locale: Locale(identifier: locale), clock: ProcessLabClock(every: beat(true), once: beat(false)), front: seam) { _, news in
             guard held.isThere else { return nil }
-            let tool = LabMadeUpTool(news)
+            let tool = LabMadeUpTool(keepsRegions: keepsRegions, news)
             held.all.append(tool)
             return tool
         }

@@ -11,8 +11,8 @@ final class ProcessLabAmount: ObservableObject {
     var isSeen = false { didSet { if isSeen != oldValue { look() } } }
 
     private struct Want: Equatable { let pages: RegionFilter, range: ScanRange, turn: Int }
-    /// Parts of the list that one count takes at most.
-    static let mostParts = 200
+    /// Regions of the list that one count takes at most.
+    static let most = 200_000
 
     private weak var session: ProcessLabSession?
     private var watch: AnyCancellable?, asked: Want?, reading: Task<Void, Never>?
@@ -54,17 +54,17 @@ final class ProcessLabAmount: ObservableObject {
 
     /// nil: the tool did not say.
     private static func count(_ session: ProcessLabSession, _ pages: RegionFilter, _ range: ScanRange) async -> UInt64? {
-        var sum: UInt64 = 0, from = 0
-        for _ in 0..<mostParts {
-            guard !Task.isCancelled, case .success(let part)? = await session.regions(pages, from: from) else { return nil }
+        var walk = RegionWalk(most: most)
+        while !walk.isOver {
+            guard !Task.isCancelled, case .success(let part)? = await session.regions(pages, from: walk.from) else { return nil }
             if range == .all { return part.bytes }
-            let regions = part.map.regions.map(\.memory)
-            sum = regions.reduce(sum) { $0.addingReportingOverflow(Self.shared($1, range)).partialValue }
-            from += regions.count
-            // They come in the order of their addresses.
-            guard let last = regions.last, from < part.count, last.start < range.end else { return sum }
+            walk.take(part.map, bytes: part.bytes, count: part.count)
+            // They come in the order of their addresses: what is still missing lies behind the range.
+            if !walk.isOver, let last = walk.regions.last?.memory, last.start >= range.end { break }
         }
-        return nil
+        // Over, but not one list: several walks were in each other's way.
+        guard !walk.isOver || walk.isOneList else { return nil }
+        return walk.regions.reduce(0) { $0.addingReportingOverflow(Self.shared($1.memory, range)).partialValue }
     }
 
     static func shared(_ region: MemoryRegion, _ range: ScanRange) -> UInt64 {

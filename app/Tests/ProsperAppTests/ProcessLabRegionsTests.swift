@@ -42,8 +42,8 @@ final class ProcessLabRegionsTests: XCTestCase {
         guard let view else { return [] }
         return ((view as? V).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
     }
-    private static func page(_ regions: [MachRegion], count: Int? = nil, isWhole: Bool = true) -> LabMadeUpTool.Answer {
-        .success(.regions(MachMap(regions: regions, isWhole: isWhole), bytes: regions.reduce(0) { $0 + $1.memory.size }, count: count ?? regions.count))
+    private static func page(_ regions: [MachRegion], of all: [MachRegion]? = nil, count: Int? = nil, isWhole: Bool = true) -> LabMadeUpTool.Answer {
+        .success(.regions(MachMap(regions: regions, isWhole: isWhole), bytes: (all ?? regions).reduce(0) { $0 + $1.memory.size }, count: count ?? (all ?? regions).count))
     }
 
     private func make(_ rig: LabSessionRig, _ hands: Hands) -> ProcessLabRegionsWindow {
@@ -68,7 +68,7 @@ final class ProcessLabRegionsTests: XCTestCase {
     /// `reads`: the first read is answered.
     private func stage(size: NSSize? = nil, reads: Bool = true) async throws -> Stage {
         _ = ThemeStore.shared
-        let rig = LabSessionRig(), hands = Hands()
+        let rig = LabSessionRig(keepsRegions: true), hands = Hands()
         await rig.open()
         let held = make(rig, hands)
         held.show()
@@ -109,13 +109,13 @@ final class ProcessLabRegionsTests: XCTestCase {
     private func starts(_ s: Stage) -> [UInt64] { s.model.shown?.rows.map(\.start) ?? [] }
     private func text(_ s: Stage, _ row: Int, _ column: ProcessLabRegionColumn) throws -> NSTextField {
         let pane = try pane(s), at = try XCTUnwrap(ProcessLabRegionColumn.allCases.firstIndex(of: column))
-        guard row < pane.table.numberOfRows else { throw XCTSkip("no such row") }
+        _ = try XCTUnwrap(row < pane.table.numberOfRows ? row : nil, "no row \(row) of \(pane.table.numberOfRows)")
         return try XCTUnwrap(pane.table.view(atColumn: at, row: row, makeIfNecessary: true) as? ProcessLabHitCell).label
     }
-    /// The rows that stand on the screen by themselves, not because a test asked for them.
+    /// The rows that stand on the screen by themselves, not because a test asked for them, and can be seen.
     private func drawn(_ s: Stage) throws -> [Int] {
         var rows: [Int] = []
-        try pane(s).table.enumerateAvailableRowViews { _, row in rows.append(row) }
+        try pane(s).table.enumerateAvailableRowViews { view, row in if view.alphaValue == 1 { rows.append(row) } }
         return rows.sorted()
     }
     private var sum: (ProcessLabRegions) -> String? { { model in model.shown.map(model.words.sum) } }
@@ -217,22 +217,25 @@ final class ProcessLabRegionsTests: XCTestCase {
     func testTheRestOfALongListIsAskedFor() async throws {
         let s = try await stage(reads: false), all = (0..<5).map { Self.tool(0x1_0000_0000 + UInt64($0) * 0x1_0000, 0x4000) }
         s.hands.map = MemoryMapReading([])
-        s.rig.tool.answer(Self.page(Array(all[0..<2]), count: 5))
+        s.rig.tool.answer(Self.page(Array(all[0..<2]), of: all))
         await draw(s)
         XCTAssertTrue(s.model.shown == nil, "not before all of it is there")
         guard s.rig.tool.open.count == 1 else { return XCTFail("the rest was not asked for") }
-        s.rig.tool.answer(Self.page(Array(all[2..<4]), count: 5))
+        s.rig.tool.answer(Self.page(Array(all[2..<4]), of: all))
         await draw(s)
-        s.rig.tool.answer(Self.page([all[4]], count: 5))
+        s.rig.tool.answer(Self.page([all[4]], of: all))
         await draw(s)
         XCTAssertEqual(s.rig.tool.asked, [.regions(.all, from: 0), .regions(.all, from: 2), .regions(.all, from: 4)])
         XCTAssertEqual(starts(s), all.map(\.memory.start))
-        // The list became shorter meanwhile: an empty page is the end, and that is said.
+        // The list becomes shorter each time: it begins anew three times, then shows what it has and says so.
         await beat(s)
-        s.rig.tool.answer(Self.page(Array(all[0..<2]), count: 5))
-        await draw(s)
-        s.rig.tool.answer(Self.page([], count: 5))
-        await draw(s)
+        for _ in 0...3 {
+            XCTAssertEqual(starts(s).count, 5, "not before it is over")
+            s.rig.tool.answer(Self.page(Array(all[0..<2]), of: all))
+            await draw(s)
+            s.rig.tool.answer(Self.page([], count: 5))
+            await draw(s)
+        }
         XCTAssertEqual(starts(s).count, 2)
         XCTAssertTrue(sum(s.model)?.contains("There may be more") == true)
         XCTAssertEqual(s.rig.tool.open.count, 0)

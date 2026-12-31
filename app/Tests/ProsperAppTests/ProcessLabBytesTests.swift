@@ -355,7 +355,7 @@ final class ProcessLabBytesTests: XCTestCase {
     // MARK: the way to the tool
 
     func testTheSourceReadsPagesAndRegionsAndKnowsTheEnd() async throws {
-        let rig = LabSessionRig()
+        let rig = LabSessionRig(keepsRegions: true)
         XCTAssertTrue(rig.session.byteSource == nil)
         await rig.open()
         let source = ProcessLabBytesSource(try XCTUnwrap(rig.session.byteSource))

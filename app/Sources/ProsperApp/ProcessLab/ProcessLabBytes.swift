@@ -10,6 +10,8 @@ final class ProcessLabBytes: ObservableObject {
     /// Places that Back knows at most.
     static let mostPlaces = 100
     static let nothing = "Nothing that can be read lies at"
+    /// #3462: the list of the regions is not whole.
+    static let unsure = "It is not known whether anything lies at"
 
     let locale: Locale, find: ProcessLabBytesFind, marks: ProcessLabBytesMarks
     @Published private(set) var stand = Stand.none
@@ -204,7 +206,8 @@ final class ProcessLabBytes: ObservableObject {
             regions = found
             guard jumpTurn == mine, view != nil else { return }
             guard found.region(at: range.lowerBound) != nil else {
-                return say(otherwise ?? "\(Self.nothing) \(PlaceText.hex(range.lowerBound)). The view stays where it was.")
+                return say(found.isWhole ? otherwise ?? "\(Self.nothing) \(PlaceText.hex(range.lowerBound)). The view stays where it was."
+                    : "\(Self.unsure) \(PlaceText.hex(range.lowerBound)): the list of regions is not whole. The view stays where it was.")
             }
             arrive(range, words)
         }
@@ -285,7 +288,7 @@ final class ProcessLabBytes: ObservableObject {
             let rights = [(1, "read"), (2, "write"), (4, "run")].filter { region.protection & $0.0 != 0 }.map(\.1).joined(separator: ", ")
             parts = ["Region \(PlaceText.hex(region.memory.start)) to \(PlaceText.hex(region.memory.start + region.memory.size - 1)), \(size)", rights]
         } else {
-            parts = ["\(Self.nothing) \(PlaceText.hex(address))"]
+            parts = ["\(regions?.isWhole == false ? Self.unsure : Self.nothing) \(PlaceText.hex(address))"]
         }
         if let place = libraries()?.place(of: address), case .library = place.base { parts.append(PlaceText.short(place)) }
         return parts.joined(separator: " \u{B7} ")

@@ -133,24 +133,19 @@ final class ProcessLabRegions: ObservableObject {
     }
 
     private func read(_ program: ProcessLabChoice, _ mine: Int, _ wanted: ProcessLabFiles.Wanted) async {
-        var regions: [MachRegion] = [], isWhole = true
-        while true {
-            let answer = await session.regions(.all, from: regions.count)
+        var walk = RegionWalk(most: Self.most)
+        while !walk.isOver {
+            let answer = await session.regions(.all, from: walk.from)
             guard turn == mine else { return }
             guard wanted.isOn, let answer else { return isReading = false }
             switch answer {
             case .failure(let no):
                 isReading = false
                 return refuse(no)
-            case .success(let page):
-                regions += page.map.regions
-                isWhole = isWhole && page.map.isWhole
-                if regions.count < page.count, !page.map.regions.isEmpty, regions.count < Self.most { continue }
-                isWhole = isWhole && regions.count >= page.count
+            case .success(let page): walk.take(page.map, bytes: page.bytes, count: page.count)
             }
-            break
         }
-        let map = map, all = regions, isAll = isWhole
+        let map = map, all = walk.regions, isAll = walk.isWhole
         let kept = known.flatMap { now() - $0.at < Self.mapRest * $0.map.cost ? $0.map : nil }
         run { [weak self] in
             let new = kept == nil && wanted.isOn ? map(program) { wanted.isOn } : nil
