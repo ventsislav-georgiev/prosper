@@ -214,6 +214,7 @@ final class DchGroupEditTests: XCTestCase {
         conn.commands.enabled = { false }
         conn.groupHost.save = { Preferences.editSessionGroups($0); c.rowDetailsChanged() }
         conn.groupHost.renamed = { c.whenGroupRenamed($0, $1) }
+        conn.groupHost.written = { c.whenDchConfigWritten($0) }
         addTeardownBlock { queue.sync { conn.close() } }
         return (conn, queue, box)
     }
