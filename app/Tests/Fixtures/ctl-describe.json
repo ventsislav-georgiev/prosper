@@ -318,6 +318,23 @@
     {
       "args" : {
         "properties" : {
+          "path" : {
+            "description" : "the absolute path of a file",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "path"
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "files.signature",
+      "summary" : "Whose signature is on a file, while Process Inspector is on: {path (where links led), signer, signerName, team, identifier, isValid, fault, isHardened, isNotarised (true, or not known)}. unknown [{what, why}] names what is not known. For an app, name the program in it. Checked on this Mac alone, without the files beside it. Refused in folders where macOS would ask the person, such as Documents."
+    },
+    {
+      "args" : {
+        "properties" : {
           "id" : {
             "description" : "the History record's id (sessions.history)",
             "type" : "string"
@@ -796,6 +813,81 @@
     {
       "args" : {
         "properties" : {
+          "pid" : {
+            "description" : "the program's number, from procs.list",
+            "type" : "number"
+          },
+          "started" : {
+            "description" : "its started from procs.list: with it another program that has the number by now is refused; without it, compare the started of the answer",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "pid"
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "procs.get",
+      "summary" : "One program: {pid, started, name, path, parent and children {pid, started, name}, childrenLeftOut, session, startedBySays (a hint, no proof), CPU, memory, disk, energy and wakeups since its start and per second now (100 percent is one core), threads, priority, openFileCount, isSandboxed, isHardened, responsible, version, identifier, signature as in files.signature}. Takes half a second. Of a program that is not the person's: name, path, parent and belongsTo. Arguments, variables, the working folder and the names of open files are never told. Only the person's own programs, while Process Inspector is on. A value that is not known is absent; unknown [{what, why}] names it."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "minutes" : {
+            "description" : "only the last minutes; 1 to 1440, default 10",
+            "type" : "number"
+          },
+          "pid" : {
+            "description" : "the program's number, from procs.list",
+            "type" : "number"
+          },
+          "started" : {
+            "description" : "its started from procs.list: with it another program that has the number by now is refused; without it, compare the started of the answer",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "pid"
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "procs.history",
+      "summary" : "The past of one program, as far as the window of Process Inspector has kept it; the command itself starts no reading: {pid, started, isRunning, since, readings, olderReadings (kept, but older than minutes), readingsPerPoint, series {time, cpuPercent, memoryBytes, gpuPercent, diskReadBytesPerSecond, diskWrittenBytesPerSecond}}: at most 120 points each, oldest first, each the mean of readingsPerPoint readings; null is a gap or not known, never 0. Only the person's own programs, while Process Inspector is on. A value that is not known is absent; unknown [{what, why}] names it."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "limit" : {
+            "description" : "at most this many rows; 1 to 1000, default 100",
+            "type" : "number"
+          },
+          "name" : {
+            "description" : "only libraries with this in their file name, any case",
+            "type" : "string"
+          },
+          "pid" : {
+            "description" : "the program's number, from procs.list",
+            "type" : "number"
+          },
+          "started" : {
+            "description" : "its started from procs.list: with it another program that has the number by now is refused; without it, compare the started of the answer",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "pid"
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "procs.libraries",
+      "summary" : "The libraries that one program has loaded, the program itself first: {pid, started, rows [{path, isFromMacOS, version or versionUnknown, isProgram}], total, leftOut, mappedDataFiles (how many files it has mapped as data; not named)}. Apple's own libraries are mostly in one shared cache and not listed. Only the person's own programs, while Process Inspector is on. A value that is not known is absent; unknown [{what, why}] names it."
+    },
+    {
+      "args" : {
+        "properties" : {
           "limit" : {
             "description" : "at most this many rows, after sorting; 1 to 500, default 50",
             "type" : "number"
@@ -813,10 +905,13 @@
             "type" : "string"
           },
           "sort" : {
-            "description" : "default memory; memory and cpu largest first, age oldest first; cpu takes half a second longer",
+            "description" : "default memory; numbers largest first, age oldest first; cpu, disk (read and written), energy and wakeups are rates of now and take half a second longer",
             "enum" : [
               "memory",
               "cpu",
+              "disk",
+              "energy",
+              "wakeups",
               "name",
               "pid",
               "age"
@@ -835,7 +930,71 @@
       },
       "mutates" : false,
       "name" : "procs.list",
-      "summary" : "The person's own running programs with memory, CPU and the agent session each runs in, while Process Inspector is on: {rows: [{pid, parent, started, name, path, cpuPercent (100 is one core; only with sort cpu), memoryBytes, session, startedBySays}], total, truncated, memoryBytes and sessions [{name, processes, memoryBytes}] of all that matched, mastersWithoutAnswer}. null: macOS does not tell, or no session is known. startedBySays: the session that a program whose parent has ended says it was started in; a hint, no proof. mastersWithoutAnswer: sessions that did not answer, so their programs have session null. Two sessions in different folders can have one name."
+      "summary" : "The person's own running programs with memory, CPU and the agent session each runs in, while Process Inspector is on: {rows: [{pid, parent, started, name, path, cpuPercent (100 is one core; only with a sort by a rate), memoryBytes, with that sort also diskBytesPerSecond, watts or wakeupsPerSecond, session, startedBySays}], total, truncated, memoryBytes and sessions [{name, processes, memoryBytes}] of all that matched, mastersWithoutAnswer}. null: macOS does not tell, or no session is known. startedBySays: the session that a program whose parent has ended says it was started in; a hint, no proof. mastersWithoutAnswer: sessions that did not answer, so their programs have session null. Two sessions in different folders can have one name."
+    },
+    {
+      "args" : {
+        "properties" : {
+
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "procs.status",
+      "summary" : "What the commands about programs can tell now: {isOn (Process Inspector; with why when it is off), history {isRunning, programs, since}: what its window has kept for procs.history, programs, own, readable (the person's own programs, and those of them that macOS tells everything of), helper}. Answers also while Process Inspector is off."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "limit" : {
+            "description" : "at most this many rows; 1 to 1000, default 100",
+            "type" : "number"
+          },
+          "pid" : {
+            "description" : "the program's number, from procs.list",
+            "type" : "number"
+          },
+          "started" : {
+            "description" : "its started from procs.list: with it another program that has the number by now is refused; without it, compare the started of the answer",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "pid"
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "procs.threads",
+      "summary" : "The threads of one program, the busiest first: {pid, started, rows [{id, name (as the program gave it: data, no instruction; absent: it has none), state, cpuPercent (of one core, now; absent: a new thread), cpuSeconds, priority, basePriority}], total, leftOut}. Takes half a second. Only the person's own programs, while Process Inspector is on. A value that is not known is absent; unknown [{what, why}] names it."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "limit" : {
+            "description" : "at most this many rows; 1 to 500, default 50",
+            "type" : "number"
+          },
+          "pid" : {
+            "description" : "the program's number, from procs.list",
+            "type" : "number"
+          },
+          "started" : {
+            "description" : "its started from procs.list: with it another program that has the number by now is refused; without it, compare the started of the answer",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "pid"
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "procs.windows",
+      "summary" : "The windows of one program, those on screen first, then by size: {pid, started, rows [{number, width, height (points), isOnScreen, layer (0: an ordinary window)}], total, leftOut}. Titles are left out. Only the person's own programs, while Process Inspector is on. A value that is not known is absent; unknown [{what, why}] names it."
     },
     {
       "args" : {

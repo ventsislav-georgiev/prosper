@@ -206,7 +206,12 @@ extension ProcessSessions {
 
 /// What procs.list was asked for.
 struct ProcessQuery: Equatable, Sendable {
-    enum Sort: String, CaseIterable, Sendable { case memory, cpu, name, pid, age }
+    /// #3436: disk, energy and wakeups are procs.top of the plan: the same rows in another order.
+    enum Sort: String, CaseIterable, Sendable {
+        case memory, cpu, disk, energy, wakeups, name, pid, age
+        /// It is a rate, so it needs two readings.
+        var isRate: Bool { [.cpu, .disk, .energy, .wakeups].contains(self) }
+    }
     static let usualLimit = 50, mostRows = 500
 
     var name: String?, pid: Int32?, session: String?, startedBySays = false, sort = Sort.memory, limit = ProcessQuery.usualLimit
@@ -223,7 +228,7 @@ struct ProcessQuery: Equatable, Sendable {
         limit = try Self.whole(args, "limit", 1...Self.mostRows) ?? Self.usualLimit
     }
 
-    private static func whole(_ args: [String: ControlJSON], _ key: String, _ range: ClosedRange<Int>) throws -> Int? {
+    static func whole(_ args: [String: ControlJSON], _ key: String, _ range: ClosedRange<Int>) throws -> Int? {
         guard case .number(let number)? = args[key] else { return nil }
         guard let whole = Int(exactly: number), range.contains(whole) else {
             throw ControlError("argument '\(key)' must be a whole number from \(range.lowerBound) to \(range.upperBound)")
@@ -265,6 +270,12 @@ struct ProcessQuery: Equatable, Sendable {
             o["path"] = Self.text(row.path.map { OutsideText.shown($0, max: 4 * Int(MAXPATHLEN)) })
             o["cpuPercent"] = Self.number(Self.percent(row))
             o["memoryBytes"] = Self.number((row.numbers?.memory).map { Double($0) })
+            switch sort {
+            case .disk: o["diskBytesPerSecond"] = Self.number(Self.disk(row))
+            case .energy: o["watts"] = Self.number(row.rates?.power)
+            case .wakeups: o["wakeupsPerSecond"] = Self.number(row.rates?.wakeups)
+            default: break
+            }
             o["session"] = Self.text(master(row)?.name)
             o["startedBySays"] = Self.text(found.startedBySays[row.id])
             return .object(o)
@@ -282,7 +293,7 @@ struct ProcessQuery: Equatable, Sendable {
 
     /// Not known is null, never 0 or an empty text.
     private static func text(_ value: String?) -> ControlJSON { value.map { .string($0) } ?? .null }
-    private static func number(_ value: Double?) -> ControlJSON { value.map { .number($0) } ?? .null }
+    private static func number(_ value: Double?) -> ControlJSON { value.flatMap { $0.isFinite ? .number($0) : nil } ?? .null }
 
     /// Of those that macOS tells; nil: of none of them. No programs have 0 bytes.
     private static func memory(_ rows: [ProcessRow]) -> Double? {
@@ -292,9 +303,16 @@ struct ProcessQuery: Equatable, Sendable {
     }
 
     /// 100: one core.
-    private static func percent(_ row: ProcessRow) -> Double? {
-        guard let cpu = row.rates?.cpu, cpu.isFinite else { return nil }
-        return (cpu * 1000).rounded() / 10
+    private static func percent(_ row: ProcessRow) -> Double? { percent(row.rates?.cpu) }
+    static func percent(_ cores: Double?) -> Double? {
+        guard let cores, cores.isFinite else { return nil }
+        return (cores * 1000).rounded() / 10
+    }
+
+    /// Read and written; nil: one of them is not told.
+    private static func disk(_ row: ProcessRow) -> Double? {
+        guard let read = row.rates?.diskRead, let written = row.rates?.diskWritten else { return nil }
+        return read + written
     }
 
     /// Those without the number come last, equal ones by pid.
@@ -302,6 +320,9 @@ struct ProcessQuery: Equatable, Sendable {
         switch sort {
         case .memory: return Self.largest(rows) { row in (row.numbers?.memory).map { Double($0) } }
         case .cpu: return Self.largest(rows) { row in row.rates?.cpu }
+        case .disk: return Self.largest(rows) { row in Self.disk(row) }
+        case .energy: return Self.largest(rows) { row in row.rates?.power }
+        case .wakeups: return Self.largest(rows) { row in row.rates?.wakeups }
         case .age: return Self.largest(rows) { row in -row.id.started.timeIntervalSince1970 }
         case .pid: return rows.sorted { (a: ProcessRow, b: ProcessRow) -> Bool in a.id.pid < b.id.pid }
         case .name:
@@ -335,7 +356,7 @@ enum ControlProcesses {
         func run(_ query: ProcessQuery, folders: [String], known: Set<String>) -> (json: ControlJSON, shown: Int)? {
             var table = self.table()
             guard var rows = table.read() else { return nil }
-            if query.sort == .cpu {
+            if query.sort.isRate {
                 pause()
                 guard let second = table.read() else { return nil }
                 rows = second
@@ -345,8 +366,8 @@ enum ControlProcesses {
     }
 
     static let off = "Process Inspector is off: the person can turn it on in Settings > Extensions"
-    static let busy = "another procs.list is still running: try again in a few seconds"
-    static let noList = "macOS did not give the list of programs: try again"
+    static let busy = "another reading of programs is still running: try again in a few seconds"
+    nonisolated static let noList = "macOS did not give the list of programs: try again"
 
     static var isOn: @MainActor () -> Bool = { ProcessInspectorWindow.shared.extLive }
     /// The names of the sessions dch lists and of those it knows as ended, on this Mac.
@@ -367,7 +388,16 @@ enum ControlProcesses {
     static func list(_ args: [String: ControlJSON], folders: @escaping @Sendable () -> [String]) async throws -> ControlJSON {
         let query = try ProcessQuery(args), clock = ContinuousClock()
         guard isOn() else { throw ControlError(off) }
-        let latest = clock.now + patience
+        let start = clock.now, reader = Self.reader, known = knownNames()
+        guard let answer = try await one({ reader.run(query, folders: folders(), known: known) }) else { throw ControlError(noList) }
+        log(answer.shown, Int((clock.now - start) / .milliseconds(1)))
+        return answer.json
+    }
+
+    /// #3436: all commands about programs take turns here, off the main thread, and answer only while the extension is on.
+    static func one<Value: Sendable>(_ read: @escaping @Sendable () -> Value) async throws -> Value {
+        guard isOn() else { throw ControlError(off) }
+        let clock = ContinuousClock(), latest = clock.now + patience
         while isRunning {
             guard clock.now < latest, !Task.isCancelled else { throw ControlError(busy, code: "busy") }
             try? await Task.sleep(for: .milliseconds(20))
@@ -375,14 +405,9 @@ enum ControlProcesses {
         guard isOn() else { throw ControlError(off) }
         isRunning = true
         defer { isRunning = false }
-        let start = clock.now, reader = Self.reader, known = knownNames()
-        let answer: (json: ControlJSON, shown: Int)? = await withCheckedContinuation { done in
-            DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: reader.run(query, folders: folders(), known: known)) }
-        }
+        let answer = await withCheckedContinuation { done in DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: read()) } }
         guard isOn() else { throw ControlError(off) }   // turned off meanwhile
-        guard let answer else { throw ControlError(noList) }
-        log(answer.shown, Int((clock.now - start) / .milliseconds(1)))
-        return answer.json
+        return answer
     }
 }
 
@@ -390,16 +415,17 @@ extension ControlRegistry {
     static func registerProcesses(_ r: inout ControlRegistry) {
         r.register(ControlCommand(
             name: "procs.list",
-            summary: "The person's own running programs with memory, CPU and the agent session each runs in, while Process Inspector is on: {rows: [{pid, parent, started, name, path, cpuPercent (100 is one core; only with sort cpu), memoryBytes, session, startedBySays}], total, truncated, memoryBytes and sessions [{name, processes, memoryBytes}] of all that matched, mastersWithoutAnswer}. null: macOS does not tell, or no session is known. startedBySays: the session that a program whose parent has ended says it was started in; a hint, no proof. mastersWithoutAnswer: sessions that did not answer, so their programs have session null. Two sessions in different folders can have one name.",
+            summary: "The person's own running programs with memory, CPU and the agent session each runs in, while Process Inspector is on: {rows: [{pid, parent, started, name, path, cpuPercent (100 is one core; only with a sort by a rate), memoryBytes, with that sort also diskBytesPerSecond, watts or wakeupsPerSecond, session, startedBySays}], total, truncated, memoryBytes and sessions [{name, processes, memoryBytes}] of all that matched, mastersWithoutAnswer}. null: macOS does not tell, or no session is known. startedBySays: the session that a program whose parent has ended says it was started in; a hint, no proof. mastersWithoutAnswer: sessions that did not answer, so their programs have session null. Two sessions in different folders can have one name.",
             args: [
                 "name": ControlArg(type: "string", summary: "only programs with this in their name, any case"),
                 "pid": ControlArg(type: "number", summary: "only this process"),
                 "session": ControlArg(type: "string", summary: "only programs in the agent session of this name (sessions.list)"),
                 "startedBySays": ControlArg(type: "boolean", summary: "true: only programs with startedBySays"),
-                "sort": ControlArg(type: "string", allowed: ProcessQuery.Sort.allCases.map(\.rawValue), summary: "default memory; memory and cpu largest first, age oldest first; cpu takes half a second longer"),
+                "sort": ControlArg(type: "string", allowed: ProcessQuery.Sort.allCases.map(\.rawValue), summary: "default memory; numbers largest first, age oldest first; cpu, disk (read and written), energy and wakeups are rates of now and take half a second longer"),
                 "limit": ControlArg(type: "number", summary: "at most this many rows, after sorting; 1 to \(ProcessQuery.mostRows), default \(ProcessQuery.usualLimit)"),
             ], mutates: false,
             run: { _, _ in throw ControlError("procs.list awaits its answer: send it through the control channel") },
             runAsync: { reg, args in try await ControlProcesses.list(args, folders: reg.sessionFolders) }))
+        registerProcessReads(&r)
     }
 }

@@ -143,11 +143,15 @@ public enum ProcessSignature: Sendable, Equatable {
 
     /// The program's own file, without the other files of its bundle, as macOS checks a program it starts. Nothing is asked
     /// over the network, so nothing here says that Apple has notarised it.
-    @Sendable static func read(_ path: String) -> ProcessSignature {
+    @Sendable static func read(_ path: String) -> ProcessSignature { details(path, asksNotarised: false).signature }
+
+    /// #3436: with what the signature says of itself. `asksNotarised`: also whether this Mac knows Apple's ticket for it; the
+    /// network is not asked for that either, so a No says nothing.
+    static func details(_ path: String, asksNotarised: Bool) -> ProcessSignatureDetails {
         var found: SecStaticCode?
         let opened = SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &found)
         guard opened == errSecSuccess, let code = found else {
-            return judge(opened == errSecSuccess ? errSecCSInternalError : opened, isAdHoc: false, name: nil, team: nil) { _ in false }
+            return ProcessSignatureDetails(judge(opened == errSecSuccess ? errSecCSInternalError : opened, isAdHoc: false, name: nil, team: nil) { _ in false })
         }
         let flags = SecCSFlags(rawValue: kSecCSDoNotValidateResources).union(.noNetworkAccess)
         let check = SecStaticCodeCheckValidity(code, flags, nil)
@@ -156,12 +160,30 @@ public enum ProcessSignature: Sendable, Equatable {
         let info = answer as? [String: Any] ?? [:]
         let leaf = (info[kSecCodeInfoCertificates as String] as? [SecCertificate])?.first
         let own = (info[kSecCodeInfoFlags as String] as? NSNumber)?.uint32Value ?? 0
-        return judge(check, isAdHoc: own & 0x2 != 0, name: leaf.flatMap { SecCertificateCopySubjectSummary($0) as String? },
-                     team: info[kSecCodeInfoTeamIdentifier as String] as? String) { rule in
+        let team = info[kSecCodeInfoTeamIdentifier as String] as? String
+        func fits(_ rule: String) -> Bool {
             var requirement: SecRequirement?
             return SecRequirementCreateWithString(rule as CFString, [], &requirement) == errSecSuccess
                 && SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
         }
+        let signature = judge(check, isAdHoc: own & 0x2 != 0, name: leaf.flatMap { SecCertificateCopySubjectSummary($0) as String? }, team: team, fits: fits)
+        guard signature != .notSigned else { return ProcessSignatureDetails(signature) }
+        return ProcessSignatureDetails(signature, identifier: info[kSecCodeInfoIdentifier as String] as? String, team: team,
+                                       isHardened: info[kSecCodeInfoFlags as String] == nil ? nil : own & 0x1_0000 != 0,
+                                       isNotarised: asksNotarised && check == errSecSuccess && fits("notarized"))
+    }
+}
+
+/// #3436: a signature with what it says of itself. The texts are a foreign program's.
+public struct ProcessSignatureDetails: Sendable, Equatable {
+    public let signature: ProcessSignature
+    public let identifier: String?, team: String?
+    /// nil: the signature does not say.
+    public let isHardened: Bool?
+    /// false: this Mac has no ticket, or it was not asked for. Not the same as a No.
+    public let isNotarised: Bool
+    public init(_ signature: ProcessSignature, identifier: String? = nil, team: String? = nil, isHardened: Bool? = nil, isNotarised: Bool = false) {
+        (self.signature, self.identifier, self.team, self.isHardened, self.isNotarised) = (signature, identifier, team, isHardened, isNotarised)
     }
 }
 

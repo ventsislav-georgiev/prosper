@@ -199,6 +199,9 @@ tag from the now-released section and put it on the new top draft.
   lived and how it ended, for the newest 4,096 events. It is kept in memory only, never holds the arguments of a
   program, and stops when the windows are closed unless you turn on "Keep the Log While the Window Is Closed". A
   program that has ended now opens a small window with what is known of it. (#3430)
+- Agents can look closer at one of your own programs while Process Inspector is on: its numbers, threads, libraries,
+  windows (without titles) and recent past, what uses the most disk, energy or wakeups, and whose signature is on a
+  file. Arguments, environment, working folder and open files are never told. (#3436)
 
 ## v2.215.0
 

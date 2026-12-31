@@ -173,6 +173,8 @@ public final class ProcessHistory {
     // MARK: what is known
 
     public var count: Int { tracks.count }
+    /// #3436: when the oldest sample that is kept was taken. nil: nothing is kept.
+    public var oldest: Date? { tracks.values.lazy.filter { $0.count > 0 }.map { $0[0].sample(since: self.start).time }.min() }
     /// How many were ever taken: the number of the newest one, for a graph's grid.
     public func taken(_ id: ProcessIdentity) -> Int { tracks[id]?.taken ?? 0 }
     /// The newest `most`, oldest first. Its cost goes with `most`, not with what is kept.
