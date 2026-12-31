@@ -1,0 +1,62 @@
+{
+ "entry": 3480,
+ "filter": "ProcessMemoryPointerCheckTests",
+ "mutants": [
+  {
+   "name": "the-last-step-is-not-added",
+   "file": "app/Sources/ProcessMemoryCore/PointerCheckFollower.swift",
+   "old": "at[slot] = Self.sum(value, offsets(slot)[step])",
+   "new": "at[slot] = step + 1 < offsets(slot).count ? Self.sum(value, offsets(slot)[step]) : value",
+   "filter": "ProcessMemoryPointerCheckTests/testEachGoalKeepsWhatLeadsThereInTheOldOrder",
+   "expect": "killed"
+  },
+  {
+   "name": "a-step-that-cannot-be-read-counts-as-right",
+   "file": "app/Sources/ProcessMemoryCore/PointerCheckFollower.swift",
+   "old": "            return 0\n",
+   "new": "            return into.count\n",
+   "filter": "ProcessMemoryPointerCheckTests/testEachGoalKeepsWhatLeadsThereInTheOldOrder",
+   "expect": "killed"
+  },
+  {
+   "name": "the-old-file-is-written-over",
+   "file": "app/Sources/ProcessMemoryCore/PointerCheckRun.swift",
+   "old": "guard lstat(file.path, &info) != 0 else { throw .nameTaken }",
+   "new": "_ = lstat(file.path, &info)",
+   "filter": "ProcessMemoryPointerCheckTests/testAFileThatIsThereIsNeverWrittenOver",
+   "expect": "killed"
+  },
+  {
+   "name": "a-file-that-came-meanwhile-is-written-over",
+   "file": "app/Sources/ProcessMemoryCore/PointerCheckWriter.swift",
+   "old": "UInt32(RENAME_EXCL)",
+   "new": "0",
+   "filter": "ProcessMemoryPointerCheckTests/testAFileThatIsThereIsNeverWrittenOver",
+   "expect": "killed"
+  },
+  {
+   "name": "a-proposed-move-is-used-without-being-told",
+   "file": "app/Sources/ProcessMemoryCore/PointerCheckRun.swift",
+   "old": "            proposed = try moves(for: missed, follower)\n",
+   "new": "            proposed = try moves(for: missed, follower)\n            if !proposed.isEmpty { for row in 0..<results.count { if let path = results.row(row) { try Self.filed { () throws(PointerMapFault) in try writer.add(path, offset: path.offset) } } } }\n",
+   "filter": "ProcessMemoryPointerCheckTests/testAMoveOfTheStartsIsProposedAndUsedOnlyWhenTold",
+   "expect": "killed"
+  },
+  {
+   "name": "half-of-the-missed-paths-are-most",
+   "file": "app/Sources/ProcessMemoryCore/PointerCheckMoves.swift",
+   "old": "right * 2 > paths.count",
+   "new": "right * 2 >= paths.count",
+   "filter": "ProcessMemoryPointerCheckTests/testNoMoveIsProposedForAScatteredLotOrFewPathsOrTooFar",
+   "expect": "killed"
+  },
+  {
+   "name": "the-programs-end-is-memory-that-cannot-be-read",
+   "file": "app/Sources/ProcessMemoryCore/PointerCheckFollower.swift",
+   "old": "if error == .targetGone { throw .targetGone }",
+   "new": "",
+   "filter": "ProcessMemoryPointerCheckTests/testCancelAndTheProgramsEndAtEachReadLeaveNothing",
+   "expect": "killed"
+  }
+ ]
+}

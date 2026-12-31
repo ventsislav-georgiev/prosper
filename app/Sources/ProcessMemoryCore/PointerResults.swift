@@ -11,6 +11,8 @@ public final class PointerResults: Sendable, PointerMapPrivate {
     /// When the map was made that was searched, and the program's own file in it.
     public let mapMade: Date
     public let program: UUID?
+    /// #3480: what these paths were last checked against. Nil: never.
+    public let checked: PointerResultsChecked?
     /// The address the search began at.
     public let target: UInt64
     public let settings: PointerSearchSettings
@@ -51,6 +53,7 @@ public final class PointerResults: Sendable, PointerMapPrivate {
         mapMade = Date(timeIntervalSince1970: Double(head.mapMilliseconds) / 1000)
         (program, target, end, rowSum) = (head.program, head.target, head.end, head.rowSum)
         starts = head.starts > 0 ? Int(head.starts) : nil
+        checked = head.checked
         (settings, libraries) = (tables.settings, tables.libraries)
         rowSize = Int(PointerResultsRow.size(depth: tables.settings.depth))
         distances = tables.libraries.map { $0.segments.map(\.distance) }
@@ -111,7 +114,7 @@ public final class PointerResults: Sendable, PointerMapPrivate {
     }
 
     /// Where the starts of this file are in a map. Make it once for all rows.
-    public func match(_ map: PointerMap) -> PointerResultsMatch { PointerResultsMatch(libraries, map) }
+    public func match(_ map: PointerMap) -> PointerResultsMatch { PointerResultsMatch(libraries, map.libraries) }
 }
 
 /// The way from a file's own numbers to those of one map: a library by its path, a segment by its name.
@@ -134,21 +137,22 @@ public struct PointerResultsMatch: Sendable, PointerMapPrivate {
                 return PointerResultsSegment(name: segment.name, before: before[segment.name] ?? 0, distance: 0)
             }
             return known
-        }, map)
+        }, map.libraries)
     }
 
-    fileprivate init(_ libraries: [PointerResultsLibrary], _ map: PointerMap) {
+    /// `loaded`: those of a map, or of a program that runs (#3480).
+    init(_ libraries: [PointerResultsLibrary], _ loaded: [PointerMapLibrary]) {
         let ours = Dictionary(grouping: libraries.indices) { libraries[$0].path }
-        let theirs = Dictionary(grouping: map.libraries.indices) { map.libraries[$0].entry.path }
+        let theirs = Dictionary(grouping: loaded.indices) { loaded[$0].entry.path }
         var missing: [Int] = [], changed: [Int] = []
         numbers = libraries.enumerated().map { number, library in
             guard ours[library.path]?.count == 1, let found = theirs[library.path], found.count == 1, let at = found.first else {
                 missing.append(number)
                 return nil
             }
-            if map.libraries[at].uuid != library.uuid { changed.append(number) }
+            if loaded[at].uuid != library.uuid { changed.append(number) }
             var named: [String: [Int]] = [:]
-            for (index, segment) in map.libraries[at].segments.enumerated() { named[segment.name, default: []].append(index) }
+            for (index, segment) in loaded[at].segments.enumerated() { named[segment.name, default: []].append(index) }
             return (at, library.segments.map { named[$0.name]?.dropFirst($0.before).first })
         }
         (self.missing, self.changed) = (missing, changed)

@@ -62,8 +62,8 @@ final class ProcessMemoryPointerResultsDamageTests: XCTestCase {
                 let wanted: PointerMapFault = at < 12 ? .notAMap : at < 16 ? .newer : .damaged
                 // Version 1 with its lowest bit gone is 0: no newer one.
                 XCTAssertEqual(try refusal(bytes), at == 12 && change == 1 ? .damaged : wanted, "byte \(at)")
-                // The map's time and program, the address, another end, the sum of the rows, what is kept free; and the sum of
-                // the tables, which was just made right again.
+                // The map's time and program, the address, another end, the sum of the rows, what the paths were checked against
+                // and what is kept free; and the sum of the tables, which was just made right again.
                 let mayDiffer = (16..<57).contains(at) || (72..<80).contains(at) || (104..<112).contains(at) || at >= 120
                 if try refusal(mended(bytes)) == nil { XCTAssertTrue(mayDiffer, "byte \(at)") }
             }

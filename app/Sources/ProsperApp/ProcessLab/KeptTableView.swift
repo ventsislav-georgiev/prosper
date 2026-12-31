@@ -796,6 +796,7 @@ final class KeptChoicesWindow: NSWindow {
         self.save = save
         super.init(contentRect: NSRect(x: 0, y: 0, width: 400, height: 320), styleMask: [.titled], backing: .buffered, defer: true)
         isReleasedWhenClosed = false
+        isExcludedFromWindowsMenu = true
         title = "Names for Values"
         let hint = NSTextField(wrappingLabelWithString: "One value and its name a line, as in 1 = On.")
         let scroll = NSScrollView()

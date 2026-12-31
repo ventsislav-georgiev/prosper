@@ -12,6 +12,7 @@ final class KeptBitsWindow: NSWindow {
         self.save = save
         super.init(contentRect: NSRect(x: 0, y: 0, width: 340, height: 196), styleMask: [.titled], backing: .buffered, defer: true)
         isReleasedWhenClosed = false
+        isExcludedFromWindowsMenu = true
         title = "Bits"
         let hint = NSTextField(wrappingLabelWithString: "Bit 0 is the lowest one of the byte at the address. The bits go on in the bytes behind it.")
         let firstName = NSTextField(labelWithString: "First bit, 0 to 7:"), countName = NSTextField(labelWithString: "How many, 1 to 64:")

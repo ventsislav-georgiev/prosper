@@ -19,6 +19,18 @@ public enum PointerResultsEnd: UInt32, CaseIterable, Sendable {
     }
 }
 
+/// #3480: what the paths of a file were last checked against.
+public struct PointerResultsChecked: Equatable, Sendable, PointerMapPrivate {
+    /// A saved map, and not a program that was running.
+    public let isMap: Bool
+    /// When that map was made, or the check.
+    public let at: Date
+    /// The program's own file in it.
+    public let program: UUID?
+    /// Where the paths led. Nil: something else than an address was asked for.
+    public let address: UInt64?
+}
+
 /// A segment paths start in.
 public struct PointerResultsSegment: Hashable, Sendable, PointerMapPrivate {
     public let name: String
@@ -134,6 +146,8 @@ struct PointerResultsHead: Equatable {
     /// #3479: how many starts of the program its paths have lived through. It stands behind all else in the head, where a file
     /// from before has zeros and an older Prosper does not look, so the version stays. 0: not told.
     var starts: UInt32 = 0
+    /// #3480: behind `starts`, in what version 1 keeps free too.
+    var checked: PointerResultsChecked?
 
     /// Where the settings and the libraries begin, and the length of the file. Nil when any of it runs over.
     var layout: (settings: UInt64, libraries: UInt64, total: UInt64)? {
@@ -164,6 +178,13 @@ struct PointerResultsHead: Equatable {
         out.put(tableSum)
         out.put(layout.total)
         out.put(starts)
+        if let checked {
+            out.put(UInt32(checked.isMap ? 2 : 1))
+            out.put(UInt32(checked.address == nil ? 0 : 1))
+            out.put(PointerMapHead.milliseconds(checked.at))
+            out.put(checked.program)
+            out.put(checked.address ?? 0)
+        }
         return PointerMapHead.sealed(out)
     }
 
@@ -185,6 +206,13 @@ struct PointerResultsHead: Equatable {
         tableSum = try from.number()
         let total = try from.number(UInt64.self)
         starts = try from.number()
+        let checkedBy = try from.number(UInt32.self), hasAddress = try from.number(UInt32.self)
+        guard checkedBy <= 2, hasAddress <= 1 else { throw .damaged }
+        if checkedBy > 0 {
+            let milliseconds = try from.number(Int64.self), program = try from.uuid(), address = try from.number(UInt64.self)
+            checked = PointerResultsChecked(isMap: checkedBy == 2, at: Date(timeIntervalSince1970: Double(milliseconds) / 1000),
+                                            program: program, address: hasAddress == 1 ? address : nil)
+        }
         // Before the layout: this is what makes a row's size a small number.
         guard PointerSearchSettings.depths.contains(Int(depth)) else { throw .damaged }
         guard let layout, layout.total == total, total == UInt64(file.count), settingsLength <= Self.settingsLimit,
