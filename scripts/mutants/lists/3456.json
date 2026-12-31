@@ -1,0 +1,18 @@
+{
+  "entry": 3456,
+  "filter": "ControlMacReadsTests",
+  "mutants": [
+    {"name": "m1_a_name_that_is_too_long_counts_as_there", "file": "app/Sources/ProsperApp/Control/ControlMacReads.swift",
+     "old": "case .given, .not(.notAFile), .not(.onANetwork): nil", "new": "case .given, .not(.notAFile), .not(.onANetwork), .not(.refused): nil",
+     "expect": "killed", "filter": "ControlMacReadsTests/testAProgramIsToldOnlyWhenALookFoundSomething", "note": "the files of the row are made in its own folder"},
+    {"name": "m2_a_guarded_path_with_a_blank_is_told", "file": "app/Sources/ProsperApp/Control/ControlMacReads.swift",
+     "old": "path.unicodeScalars.contains { $0.properties.isWhitespace } ?", "new": "path.unicodeScalars.contains { $0.properties.isWhitespace && false } ?",
+     "expect": "killed", "filter": "ControlMacReadsTests/testAProgramInAGuardedFolderIsNotTouched", "note": "the disk of the row is made up"},
+    {"name": "m3_a_refused_path_is_asked_for_its_signer", "file": "app/Sources/StatsCore/FileSignature.swift",
+     "old": "        case .failure(let fault): return .not(fault.why)\n", "new": "        case .failure(let fault):\n            _ = details(path)\n            return .not(fault.why)\n",
+     "expect": "killed", "filter": "ControlMacReadsTests/testAProgramInAGuardedFolderIsNotTouched", "note": "run with this row alone: its disk and its signer are made up"},
+    {"name": "m4_the_kept_connections_outlive_the_switch", "file": "app/Sources/ProsperApp/Control/ControlMacReads.swift",
+     "old": "            if !isOn() { kept.withLock { $0 = nil } }       // also one that was read while it went off\n", "new": "",
+     "expect": "killed", "filter": "ControlMacReadsTests/testTheKeptConnectionsAreDroppedWhenTheExtensionGoesOff", "note": "the connections of the row are made up"}
+  ]
+}

@@ -44,7 +44,7 @@ private final class MadeUpHistory: @unchecked Sendable {
 /// #3437: the commands about the Mac beside its programs. Every reader is made up.
 @MainActor
 final class ControlMacReadsTests: XCTestCase {
-    private typealias Saved = (isOn: @MainActor () -> Bool, reader: ControlProcesses.Reader, patience: Duration, now: @MainActor () -> Date, fileTime: Duration, tools: ControlProcesses.MacTools)
+    private typealias Saved = (isOn: @MainActor () -> Bool, reader: ControlProcesses.Reader, patience: Duration, now: @MainActor () -> Date, fileTime: Duration, tools: ControlProcesses.MacTools, files: ControlProcesses.Tools)
     private nonisolated static let began = 1_800_000_000, start = "2027-01-15T08:00:00Z", odd = "to\u{202E}ol\u{7}", secret = "made-up-secret"
     private static let all: [(name: String, args: [String: ControlJSON])] = [
         ("procs.events", [:]), ("net.connections", [:]), ("jobs.list", [:]), ("jobs.get", ["label": .string("com.example.one")]), ("startup.list", [:]),
@@ -54,7 +54,7 @@ final class ControlMacReadsTests: XCTestCase {
     private var saved: Saved?, log = ControlProcesses.ProcessLogState(), past = MadeUpHistory()
 
     override func setUp() async throws {
-        saved = (ControlProcesses.isOn, ControlProcesses.reader, ControlProcesses.patience, ControlProcesses.now, ControlProcesses.fileTime, ControlProcesses.macTools)
+        saved = (ControlProcesses.isOn, ControlProcesses.reader, ControlProcesses.patience, ControlProcesses.now, ControlProcesses.fileTime, ControlProcesses.macTools, ControlProcesses.tools)
         let (mac, noted, isOn) = (mac, noted, isOn)
         ControlProcesses.isOn = { isOn.withLock { $0 } }
         ControlProcesses.reader = .init(table: { ProcessTable(source: mac.source) }, pause: {}, sessions: mac.sessions)
@@ -65,15 +65,19 @@ final class ControlMacReadsTests: XCTestCase {
             log: { [unowned self] in noted.note("log"); return log },
             flows: { noted.note("flows"); return FlowReader(FlowSource(counted: { nil }, opened: { [] }, program: { _ in nil }, leave: { noted.note("left") })) },
             jobs: { noted.note("jobs"); return LaunchJobReader(LaunchJobSource(folders: [], loaded: { _ in [] }, disabled: { _ in [:] })) },
-            signer: { noted.note("signer \($0)"); return .signed(.apple) },
             moment: { noted.note("moment"); return MacMoment() },
             history: { [unowned self] in noted.note("history"); return past.history },
             health: { noted.note("health"); return nil })
+        ControlProcesses.tools.file = { path in
+            guard !path.hasPrefix("/no/such/") else { return .not(.missing) }
+            noted.note("signer \(path)")
+            return .given(path: path, ProcessSignatureDetails(.apple))
+        }
     }
 
     override func tearDown() async throws {
         guard let saved else { return }
-        (ControlProcesses.isOn, ControlProcesses.reader, ControlProcesses.patience, ControlProcesses.now, ControlProcesses.fileTime, ControlProcesses.macTools) = saved
+        (ControlProcesses.isOn, ControlProcesses.reader, ControlProcesses.patience, ControlProcesses.now, ControlProcesses.fileTime, ControlProcesses.macTools, ControlProcesses.tools) = saved
     }
 
     private func call(_ cmd: String, _ args: [String: ControlJSON] = [:]) async -> ControlReply {
@@ -246,6 +250,46 @@ final class ControlMacReadsTests: XCTestCase {
         XCTAssertEqual([object(reply.result)["total"], object(reply.result)["leftOut"]], [.number(4), .number(1)])
     }
 
+    /// #3456: macOS keeps some memory for each reading.
+    func testTheSameConnectionsAreGivenAgainForTwoSeconds() async {
+        let start = ContinuousClock.now, passed = OSAllocatedUnfairLock(initialState: Duration.zero)
+        ControlProcesses.macTools.clock = { start + passed.withLock { $0 } }
+        flows([tcp(11, .connected, "a"), tcp(12, .listening, "b")])
+        let first = await call("net.connections")
+        passed.withLock { $0 = .milliseconds(1_999) }
+        let second = await call("net.connections"), one = await call("net.connections", ["pid": .number(12)])
+        XCTAssertEqual(noted.list, ["left"], "one reading")
+        XCTAssertEqual(rows(first).count, 2, "\(first)")
+        XCTAssertEqual(second, first)
+        XCTAssertEqual(rows(one).map { $0["pid"] }, [.number(12)], "what is asked for is chosen anew")
+        passed.withLock { $0 = .seconds(2) }
+        _ = await call("net.connections")
+        XCTAssertEqual(noted.list, ["left", "left"], "two seconds after the reading, not after the last answer")
+    }
+
+    func testTheKeptConnectionsAreDroppedWhenTheExtensionGoesOff() async {
+        let start = ContinuousClock.now
+        ControlProcesses.macTools.clock = { start }
+        flows([tcp(11, .connected, "a")])
+        _ = await call("net.connections")
+        XCTAssertTrue(ControlProcesses.macTools.kept.withLock { $0 != nil })
+        isOn.withLock { $0 = false }
+        let off = await call("net.connections")
+        XCTAssertEqual(off, .failure(ControlProcesses.off))
+        XCTAssertTrue(ControlProcesses.macTools.kept.withLock { $0 == nil })
+        isOn.withLock { $0 = true }
+        _ = await call("net.connections")
+        XCTAssertEqual(noted.list, ["left", "left"], "read anew")
+    }
+
+    func testConnectionsReadWhileItGoesOffAreNotKept() async {
+        let isOn = isOn
+        ControlProcesses.macTools.flows = { FlowReader(FlowSource(counted: { isOn.withLock { $0 = false }; return nil }, opened: { [] }, program: { _ in nil })) }
+        let reply = await call("net.connections")
+        XCTAssertEqual(reply, .failure(ControlProcesses.off))
+        XCTAssertTrue(ControlProcesses.macTools.kept.withLock { $0 == nil })
+    }
+
     func testBytesThatAreNotKnownAreAbsent() async {
         flows([tcp(11, .connected, "a", bytes: nil)], isCounted: false)
         let reply = await call("net.connections"), one = rows(reply).first ?? [:]
@@ -306,8 +350,9 @@ final class ControlMacReadsTests: XCTestCase {
         let label: [String: ControlJSON] = ["label": .string("com.example.one")]
         let reply = await call("jobs.get", label), one = rows(reply).first ?? [:]
         XCTAssertEqual(one["label"], .string("com.example.one"), "\(reply)")
-        XCTAssertTrue(one["signer"] == nil)
+        XCTAssertTrue(one["signer"] == nil && one["program"] == nil, "what was not looked at counts as not found")
         XCTAssertTrue(unknown(one)["signer"] != nil)
+        XCTAssertTrue([ControlProcesses.notInTime, ControlProcesses.diskIsBusy].contains(unknown(one)["program"]), "\(reply)")
         XCTAssertFalse(noted.list.contains { $0.hasPrefix("signer") })
         ControlProcesses.fileTime = .seconds(60)
         var again = await call("jobs.get", label)
@@ -408,6 +453,68 @@ final class ControlMacReadsTests: XCTestCase {
         ControlProcesses.macTools.jobs = { LaunchJobReader(LaunchJobSource(folders: [], loaded: { _ in nil }, disabled: { _ in nil })) }
         let reply = await call("jobs.list")
         XCTAssertTrue(reply.error?.contains("did not tell the background jobs") == true, "\(reply)")
+    }
+
+    /// #3456: the answer for one job whose file names this program, or that only launchd knows.
+    private func job(naming program: String, byLaunchd: Bool = false) async throws -> (one: [String: ControlJSON], whole: String) {
+        let own = tempDir()
+        if !byLaunchd { try put(["Label": "com.example.one", "ProgramArguments": [program]], "one", in: own) }
+        let loaded = byLaunchd ? [LaunchLoaded(label: "com.example.one", program: program)] : [], folders = [LaunchFolder(own.path, .own)]
+        ControlProcesses.macTools.jobs = { LaunchJobReader(LaunchJobSource(folders: folders, loaded: { $0 == .user ? loaded : [] }, disabled: { _ in [:] })) }
+        let reply = await call("jobs.get", ["label": .string("com.example.one")])
+        XCTAssertEqual(rows(reply).count, 1, "\(reply)")
+        return (rows(reply).first ?? [:], whole(reply))
+    }
+
+    /// This Mac's own calls, on files made here.
+    func testAProgramIsToldOnlyWhenALookFoundSomething() async throws {
+        ControlProcesses.tools.file = { FileSignatureReader.live.read($0) }
+        let dir = tempDir(), file = dir.appendingPathComponent("my tool")
+        try Data("made up".utf8).write(to: file)
+        for byLaunchd in [false, true] {
+            let there = try await job(naming: file.path, byLaunchd: byLaunchd).one
+            XCTAssertEqual([there["program"], there["signer"]], [.string(file.path), .string("nobody: it is not signed")], "a blank alone hides no file that is there")
+            let folder = try await job(naming: dir.path, byLaunchd: byLaunchd).one
+            XCTAssertEqual(folder["program"], .string(dir.path))
+            XCTAssertEqual(unknown(folder)["signer"], "its program is no file")
+            for (path, why) in [("\(dir.path)/none --key=\(Self.secret)", "is not there"), ("\(file.path)/x --key=\(Self.secret)", "is not there"),
+                                ("\(dir.path)/tool --key=\(Self.secret)" + String(repeating: "a", count: 300), "can hold arguments")] {
+                let (one, whole) = try await job(naming: path, byLaunchd: byLaunchd)
+                XCTAssertTrue(one["program"] == nil && one["signer"] == nil, whole)
+                XCTAssertTrue(unknown(one)["program"]?.contains(why) == true, whole)
+                XCTAssertTrue(unknown(one)["signer"] != nil, whole)
+                XCTAssertFalse(whole.contains(Self.secret), whole)
+            }
+        }
+    }
+
+    /// The check of files.signature on a disk that is made up: what it refuses is neither looked at nor read.
+    func testAProgramInAGuardedFolderIsNotTouched() async throws {
+        let noted = noted, home = "/Users/example"
+        var reader = FileSignatureReader()
+        reader.look = { path in
+            noted.note("look \(path)")
+            return path == "/opt/link" ? .link("\(home)/Documents") : .folder
+        }
+        reader.canRead = { noted.note("open \($0)"); return true }
+        reader.details = { noted.note("signer \($0)"); return ProcessSignatureDetails(.apple) }
+        ControlProcesses.tools.file = { [reader] in reader.read($0) }
+        for byLaunchd in [false, true] {
+            for path in ["\(home)/Documents/run.sh", "/Volumes/Disk/run.sh", "\(home)/Pictures/run.sh", "/opt/link/run.sh"] {
+                let (one, whole) = try await job(naming: path, byLaunchd: byLaunchd)
+                XCTAssertEqual(one["program"], .string(path), whole)
+                XCTAssertTrue(one["signer"] == nil, whole)
+                XCTAssertTrue(unknown(one)["signer"]?.contains("guards") == true, whole)
+                for blank in [" ", "\t", "\u{A0}", "\n"] {
+                    let (one, whole) = try await job(naming: "\(path)\(blank)--key=\(Self.secret)", byLaunchd: byLaunchd)
+                    XCTAssertTrue(one["program"] == nil && one["signer"] == nil, whole)
+                    XCTAssertTrue(unknown(one)["program"]?.contains("guarded folder") == true, whole)
+                    XCTAssertTrue(unknown(one)["signer"]?.contains("guards") == true, whole)
+                    XCTAssertFalse(whole.contains(Self.secret) || whole.contains("run.sh"), whole)
+                }
+            }
+        }
+        XCTAssertEqual(Set(noted.list), ["look /opt", "look /opt/link", "look /Users", "look \(home)"], "nothing in a guarded folder, and no file opened")
     }
 
     // MARK: system.get, system.history and disk.health

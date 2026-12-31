@@ -3,6 +3,7 @@ import Foundation
 import ProsperControl
 import ProsperEngineKernel
 import StatsCore
+import os
 
 // #3437: what an agent can read about the Mac beside its programs: procs.events, net.connections, jobs.list, jobs.get and
 // startup.list here; system.get, system.history and disk.health in ControlSystemReads. The rules are those of
@@ -19,12 +20,17 @@ extension ControlProcesses {
         }
         var flows: @Sendable () -> FlowReader = { FlowReader() }
         var jobs: @MainActor () -> LaunchJobReader = { ProcessServicesLive.newReader() }
-        /// Reads the whole program from the disk.
-        var signer: @Sendable (_ path: String) -> LaunchSigner = { LaunchSignerStore.live.signer($0) }
+        /// For the age of the connections that are kept.
+        var clock: @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
+        /// The last reading of the connections.
+        let kept = OSAllocatedUnfairLock<KeptFlows?>(initialState: nil)
         var moment: @Sendable () -> MacMoment = MacMoment.live
         /// Its samples are taken as they are; nobody holds it.
         var history: @MainActor () -> MacHistory = { .shared }
         var health: @Sendable () -> DiskSMART? = { NVMeSMART.readStartDisk() }
+    }
+    struct KeptFlows: Sendable {
+        let at: ContinuousClock.Instant, isCounted: Bool, own: [NetFlow], others: Int
     }
     struct ProcessLogState {
         var isOn = true, began: Date?, trouble: String?, ring = ProcessLogRing()
@@ -140,7 +146,10 @@ extension ControlProcesses {
     static func connections(_ args: [String: ControlJSON]) async throws -> ControlJSON {
         let limit = try ProcessQuery.whole(args, "limit", 1...500) ?? 100, pid = try ProcessQuery.whole(args, "pid", 0...Int(Int32.max))
         let state = args["state"] == nil ? nil : try ControlSessions.required(args, "state"), calls = reader.sessions.calls, flows = macTools.flows
-        let (reading, own, others) = try await one { () -> (reading: FlowReading, own: [NetFlow], others: Int) in
+        let clock = macTools.clock, kept = macTools.kept
+        // #3456: macOS keeps about 5 kB for each reading, so one of the last two seconds is given again.
+        let read = { @Sendable () -> KeptFlows in
+            if let last = kept.withLock({ $0 }), last.at.duration(to: clock()) < .seconds(2) { return last }
             let reader = flows()
             let reading = reader.read()
             reader.leave()
@@ -152,9 +161,16 @@ extension ControlProcesses {
                 seen[id] = .some(isOurs)
                 if isOurs == true { own.append(flow) } else if isOurs == false { others += 1 }
             }
-            return (reading, own, others)
+            let new = KeptFlows(at: clock(), isCounted: reading.isCounted, own: own, others: others)
+            kept.withLock { $0 = new }
+            return new
         }
-        let matching = own.filter { flow in (pid.map { Int(flow.program.id.pid) == $0 } ?? true) && (state.map { word(flow.socket) == $0 } ?? true) }
+        let reading: KeptFlows
+        do { reading = try await one(read) } catch {
+            if !isOn() { kept.withLock { $0 = nil } }       // also one that was read while it went off
+            throw error
+        }
+        let others = reading.others, matching = reading.own.filter { flow in (pid.map { Int(flow.program.id.pid) == $0 } ?? true) && (state.map { word(flow.socket) == $0 } ?? true) }
             .sorted { ($0.program.name.lowercased(), $0.program.id.pid, $0.id) < ($1.program.name.lowercased(), $1.program.id.pid, $1.id) }
         var answer = ProcessAnswerObject()
         answer.list("rows", matching.prefix(limit).map(row), of: matching.count)
@@ -230,23 +246,27 @@ extension ControlProcesses {
         return (reading, began)
     }
 
-    /// Who signed the programs of these jobs and when those that run started, as far as there is time.
+    /// What is at the paths of these jobs' programs, with who signed it, and when those that run started, as far as there is time.
+    /// #3456: anybody can put a job file into the person's folder and so choose the path. It is looked at as files.signature
+    /// does and in no other way: not where macOS or Prosper guards a folder, nor where a link leads into one.
     private static func rows(_ jobs: [LaunchJob], _ began: Date) async throws -> [ControlJSON] {
-        let calls = reader.sessions.calls, signer = macTools.signer, end = ContinuousClock.now + fileTime / 2
+        let calls = reader.sessions.calls, look = tools.file, end = ContinuousClock.now + fileTime / 2
         let work = await disk {
-            jobs.map { job -> (started: String?, signer: LaunchSigner?) in
+            var seen: [String: FileSignature] = [:]
+            return jobs.map { job -> (started: String?, file: FileSignature?) in
                 var started: String?
                 if case .running(let pid) = job.state, let entry = calls.entry(pid) {
                     let id = ProcessIdentity(pid: pid, startSeconds: entry.seconds, startMicroseconds: entry.microseconds)
                     // One that started later is another program with the number.
                     if id.started <= began { started = ProcessTarget.text(id) }
                 }
-                guard job.plist?.isProgramMissing != true else { return (started, .missing) }
-                return (started, ContinuousClock.now < end ? job.signedPath.map(signer) : nil)
+                guard let path = job.signedPath else { return (started, nil) }
+                if seen[path] == nil, ContinuousClock.now < end { seen[path] = look(path) }
+                return (started, seen[path])
             }
         }
         guard isOn() else { throw ControlError(off) }
-        let read: [(started: String?, signer: LaunchSigner?)], why: String
+        let read: [(started: String?, file: FileSignature?)], why: String
         switch work {
         case .given(let all): (read, why) = (all, notInTime)
         case .late: (read, why) = ([], notInTime)
@@ -254,11 +274,35 @@ extension ControlProcesses {
         }
         return jobs.enumerated().map { place, job in
             let one = place < read.count ? read[place] : (nil, nil)
-            return row(job, started: one.0, signer: one.1, why).row
+            return row(job, started: one.0, file: one.1, why).row
         }
     }
 
-    nonisolated private static func row(_ job: LaunchJob, started: String?, signer: LaunchSigner?, _ late: String) -> ProcessAnswerObject {
+    /// A broken job file can have a whole command line with its secrets where the path belongs. nil: the path may be told.
+    nonisolated private static func whyNotTold(_ path: String, _ file: FileSignature) -> String? {
+        switch file {
+        case .given, .not(.notAFile), .not(.onANetwork): nil        // something is there
+        case .not(.guarded):
+            path.unicodeScalars.contains { $0.properties.isWhitespace } ? "it is in or leads into a guarded folder, so it was not looked at, and the text with its blanks can hold arguments" : nil
+        case .not(.missing): "the file that it names is not there"
+        case .not(.refused), .not(.tooManyLinks), .not(.notAbsolute): "no file that can be read was found by the path that it names, and the text can hold arguments"
+        }
+    }
+
+    /// Without a word of the path.
+    nonisolated private static func word(_ fault: FileSignatureFault) -> String {
+        switch fault {
+        case .notAbsolute: "the path of its program is too long, or is none"
+        case .missing: "its program is not there"
+        case .refused: "Prosper cannot read its program"
+        case .tooManyLinks: "the path of its program leads through too many links"
+        case .notAFile: "its program is no file"
+        case .onANetwork: "its program is on a network, which is not asked"
+        case .guarded: "its program is in or leads into a folder that macOS or Prosper guards, such as Documents, Pictures, a disk in /Volumes or most of a home's Library"
+        }
+    }
+
+    nonisolated private static func row(_ job: LaunchJob, started: String?, file: FileSignature?, _ late: String) -> ProcessAnswerObject {
         var one = ProcessAnswerObject()
         one.put("label", shown(job.label))
         one.put("domain", .string(job.domain == .user ? "user" : "system"))
@@ -299,14 +343,16 @@ extension ControlProcesses {
             if let date = plist.date { one.put("fileChanged", shown(date)) }
             if let problem = plist.problem { one.put("fileProblem", .string(word(problem))) }
         } else { one.miss("file", "none in the usual folders: an app or macOS has registered it") }
-        // Only a whole path that is there, or that launchd has: what else stands in its place can be anything.
-        if job.plist?.isProgramMissing == true { one.miss("program", "the file that it names is not there") }
-        else if let path = job.signedPath { one.put("program", shown(path: path)) }
-        else { one.miss("program", "it is not told where its program is") }
-        switch signer {
-        case .missing: one.miss("signer", "its program is not there")
-        case .signed(let signature): put(signature, &one)
-        case nil: one.miss("signer", job.signedPath == nil ? "it is not told where its program is" : late)
+        // Only a whole path with something there: what else stands in its place can be anything.
+        guard let path = job.signedPath, let file else {
+            let why = job.signedPath == nil ? "it is not told where its program is" : late
+            for name in ["program", "signer"] { one.miss(name, why) }
+            return one
+        }
+        if let why = whyNotTold(path, file) { one.miss("program", why) } else { one.put("program", shown(path: path)) }
+        switch file {
+        case .given(_, let details): put(details.signature, &one)
+        case .not(let fault): one.miss("signer", word(fault))
         }
         return one
     }
@@ -422,7 +468,7 @@ extension ControlRegistry {
             ["since": ControlArg(type: "string", summary: "only entries from this time on, such as 2027-01-15T08:00:00Z"),
              "kinds": ControlArg(type: "string", summary: "started, ended, replaced: one or more with commas between; default all"),
              "pid": ControlArg(type: "number", summary: "only of programs with this number"), "limit": limit(100, 1_000)]) { try await ControlProcesses.events($0) }
-        add("net.connections", "The TCP and UDP connections of the person's own programs now: {rows [{pid, started, name, protocol (6: over IPv6), local and remote {address, port}, state (of TCP), receivedBytes, sentBytes (since it began)}], \(list), ofOthers (how many belong to others, where macOS tells)}. Host names are not looked up; nothing is sent." + rules,
+        add("net.connections", "The TCP and UDP connections of the person's own programs now (an answer can be two seconds old): {rows [{pid, started, name, protocol (6: over IPv6), local and remote {address, port}, state (of TCP), receivedBytes, sentBytes (since it began)}], \(list), ofOthers (how many belong to others, where macOS tells)}. Host names are not looked up; nothing is sent." + rules,
             ["pid": ControlArg(type: "number", summary: "only of this program"), "state": ControlArg(type: "string", allowed: ControlProcesses.connectionStates, summary: "only TCP connections in this state"),
              "limit": limit(100, 500)]) { try await ControlProcesses.connections($0) }
         add("jobs.list", "The background jobs of launchd, those that are not of macOS first: {rows [\(job)], \(list), openApps (launchd has them as jobs too; not listed)}. Arguments and variables of a job are never told." + rules,
