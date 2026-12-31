@@ -1,0 +1,30 @@
+{
+  "entry": 3394,
+  "filter": "ProcessMemoryStructureTests|ProcessMemoryStructurePageTests|ProcessMemoryStructureSavedTests",
+  "mutants": [
+    {"name": "m1_a_structure_lies_inside_itself", "file": "app/Sources/ProcessMemoryCore/StructureModel.swift",
+     "old": "guard spans.count == heads.count else { throw .holdsItself }", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryStructureTests/testNoStructureLiesInsideItself", "note": "nothing walks the loop: the missing refusal is what the row sees"},
+    {"name": "m2_undo_of_a_delete_leaves_links_ended", "file": "app/Sources/ProcessMemoryCore/StructureModel.swift",
+     "old": "for change in changes.fields { set(change.id, back ? change.before : change.after) }", "new": "for change in changes.fields where !back || change.after == nil { set(change.id, back ? change.before : change.after) }",
+     "expect": "killed", "filter": "ProcessMemoryStructureTests/testDeletingALinkedStructureEndsTheLinks", "note": "pure values"},
+    {"name": "m3_fields_reach_over_the_last_offset", "file": "app/Sources/ProcessMemoryCore/StructureModel.swift",
+     "old": "range.upperBound <= Int128(Int64.max) + 1 else", "new": "range.lowerBound <= Int128(Int64.max) else",
+     "expect": "killed", "filter": "ProcessMemoryStructureTests/testBothEndsOfTheOffsets", "note": "sums stay in 128 bits, nothing traps"},
+    {"name": "m4_a_local_structure_serves_two_fields", "file": "app/Sources/ProcessMemoryCore/StructureModel.swift",
+     "old": "guard head.owner == nil || head.owner == id else { throw .localElsewhere }", "new": "_ = head",
+     "expect": "killed", "filter": "ProcessMemoryStructureTests/testALocalStructureBelongsToOneField", "note": "pure values"},
+    {"name": "m5_equal_offsets_lose_the_order_of_making", "file": "app/Sources/ProcessMemoryCore/StructureModel.swift",
+     "old": "return x == y ? a.number < b.number : x < y", "new": "return x == y ? a.number > b.number : x < y",
+     "expect": "killed", "filter": "ProcessMemoryStructureTests/testOrderIsByOffsetThenByMaking", "note": "pure values"},
+    {"name": "m6_rows_before_the_screen_are_made", "file": "app/Sources/ProcessMemoryCore/StructurePage.swift",
+     "old": "let from = field + max(0, wanted.lowerBound - row), to", "new": "let from = field, to",
+     "expect": "killed", "filter": "ProcessMemoryStructurePageTests/testABigStructureMakesOnlyTheRowsOnScreen", "note": "some 15,000 rows at most"},
+    {"name": "m7_locals_that_hold_only_each_other_are_read", "file": "app/Sources/ProcessMemoryCore/StructureSaved.swift",
+     "old": "if let lost = saved.structures.indices.first(where: { !reached.contains($0) }) {", "new": "if let lost = saved.structures.indices.first(where: { !reached.contains($0) && !owned.contains($0) }) {",
+     "expect": "killed", "filter": "ProcessMemoryStructureSavedTests/testADamagedFormGivesAFaultAndNothingElse", "note": "nothing walks the loop"},
+    {"name": "m8_a_piece_forgets_where_a_field_lies_in_it", "file": "app/Sources/ProcessMemoryCore/StructurePage.swift",
+     "old": "spots[at] = Spot(piece: pieces.count - 1, at: Int(low - start))", "new": "spots[at] = Spot(piece: pieces.count - 1, at: 0)",
+     "expect": "killed", "filter": "ProcessMemoryStructurePageTests/testFieldsOfOneObjectAreReadTogether", "note": "made-up bytes"}
+  ]
+}
