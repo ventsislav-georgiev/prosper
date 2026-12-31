@@ -482,6 +482,16 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
         XCTAssertEqual(rig.answers.value, [Self.yes(question)])
     }
 
+    /// The question is shown without the keyboard, so the first click on a button is what gives it to it.
+    func testTheClickThatBringsTheKeyboardCounts() throws {
+        let rig = Rig(), question = Self.question()
+        rig.ask(question)
+        rig.now = 110
+        rig.window.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: rig.window.panel))
+        rig.pressAllow()
+        XCTAssertEqual(rig.answers.value, [Self.yes(question)])
+    }
+
     /// #3438: a program cannot press until the person says yes to macOS to have peace.
     func testAfterMacOSSaidNoOnlyTheHandCounts() throws {
         for way in Self.ways {
@@ -738,7 +748,6 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
                 rig.isSeen = true
                 rig.window.windowDidChangeOcclusionState(Notification(name: NSWindow.didChangeOcclusionStateNotification, object: panel))
             }),
-            ("the keyboard comes", false, { $0.window.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: $1)) }),
             ("the box", true, { rig, panel in
                 panel.box?.state = .on
                 rig.press(panel.box)

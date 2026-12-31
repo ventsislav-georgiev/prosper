@@ -7,6 +7,8 @@ import LocalAuthentication
 package final class LabYesButton: LabQuestionButton {
     /// Only while its action runs for events that all came from the hand.
     private(set) var isByHand = false
+    /// Only while its action runs for Space.
+    private(set) var isByKey = false
     /// A seam: what the person's mouse does next while it is held; nil: nothing more comes.
     var next: @MainActor (NSWindow) -> NSEvent? = {
         $0.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: .distantFuture, inMode: .eventTracking, dequeue: true)
@@ -46,6 +48,8 @@ package final class LabYesButton: LabQuestionButton {
     /// while the person types, and the next Space would be a yes.
     package override func keyDown(with event: NSEvent) {
         guard event.keyCode == 49, event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return super.keyDown(with: event) }
+        isByKey = true
+        defer { isByKey = false }
         if isEnabled, !event.isARepeat { press(byHand: Self.isByHand(event) && (window as? LabQuestionPanel)?.focusByHand === self) }
     }
 }

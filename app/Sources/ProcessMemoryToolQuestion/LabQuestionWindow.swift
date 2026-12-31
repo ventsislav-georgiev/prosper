@@ -37,6 +37,8 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
     private var answer: (@Sendable (LabAnswer) -> Void)?
     /// Since when it stands as in `look`; nil: it is covered, a stranger's window lies over it, or macOS has not said that it is seen.
     private var since: Double?
+    /// #3438: when the panel got the keyboard. A key counts half a second later; a click need not wait, it may be what brought it.
+    private var keysSince = -Double.infinity
     private var look: LabQuestionPanel.Look?
     /// What lay over it at the last look; nil: macOS did not say.
     private var covers: LabCovers?
@@ -152,7 +154,7 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
     package func windowDidResize(_: Notification) { startAnew() }
     package func windowDidChangeOcclusionState(_: Notification) { startAnew() }
     /// #3438: what the person types went elsewhere until now.
-    package func windowDidBecomeKey(_: Notification) { startAnew() }
+    package func windowDidBecomeKey(_: Notification) { keysSince = clock() }
     package func windowDidResignKey(_: Notification) { panel?.focusByHand = nil }
 
     // MARK: the answers
@@ -166,6 +168,7 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
     /// For every button that says yes: what it allows is all that is different.
     @objc private func allow(_ sender: LabYesButton) {
         guard check == nil, let panel, let right = panel.right(of: sender), panel.isBoxTicked, hasStood(panel) else { return }
+        guard !sender.isByKey || clock() - keysSince >= Self.wait else { return }
         if sender.isByHand { allowed(panel, right) } else if !panel.isOnlyByHand { askMacOS(panel, right) }
     }
 
