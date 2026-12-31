@@ -394,12 +394,12 @@ final class ProcessArgumentBookTests: XCTestCase {
         await s.next()
         XCTAssertEqual(s.text().first, line, "its last values")
         s.model.type("hunter2")
-        await eventually("found") { s.model.status.shown == 1 }
+        await eventually("found") { s.model.rows.filter(\.fits).map(\.id.pid) == [7] }       // the count beside the field leaves it out
         s.model.setShown(.arguments, false)
         XCTAssertFalse(s.model.marks.endedRows.isEmpty)
         XCTAssertTrue(s.model.marks.endedRows.allSatisfy { $0.commandLine == nil && $0.workingFolder != nil })
         XCTAssertFalse(s.model.rows.contains { $0.text(.arguments) != nil })
-        await eventually("no longer found") { s.model.status.shown == 0 }
+        await eventually("no longer found") { !s.model.rows.contains(where: \.fits) }
         s.model.setShown(.folder, false)
         XCTAssertTrue(s.model.marks.endedRows.allSatisfy { $0.workingFolder == nil })
     }
