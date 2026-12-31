@@ -149,6 +149,8 @@ tag from the now-released section and put it on the new top draft.
 - Hide the browser pane of a session and show it again at the same place, with the globe in the session's header, the
   "⋯" menu or Option-Command-L. The pages stay open and Claude goes on using them; the globe is marked when one of
   them waits for you. (#2792)
+- Process Inspector: the services can stand in groups, by when macOS starts them or by their type. Choose it in the
+  View menu under "Group by"; each group shows how many services it has and can be closed. (#3370)
 
 ## v2.215.0
 
