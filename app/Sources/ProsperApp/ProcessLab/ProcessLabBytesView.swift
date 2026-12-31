@@ -9,7 +9,7 @@ struct ProcessLabBytesView: View {
     @ObservedObject var find: ProcessLabBytesFind
     @ObservedObject var marks: ProcessLabBytesMarks
     @ObservedObject var goTo: ProcessLabGoTo
-    @State private var places = [ProcessMenuPlace(), ProcessMenuPlace()]
+    @State private var places = [ProcessMenuPlace()]
     static let goVoice = "Address to go to", findVoice = "What to find in the bytes", nameVoice = "Name of the bookmark", fillVoice = "Byte to fill the selection with"
     /// #3461: narrower than this the second view stands below.
     static let besideFrom = 1_000.0
@@ -24,8 +24,9 @@ struct ProcessLabBytesView: View {
                 ways.zIndex(1)
                 if let words = model.words { note(words.text, isWrong: words.isWrong) }
                 if model.isLocked, let changing = model.changing { locked(changing) }
-                finding
-                if marks.naming != nil { naming }
+                ProcessLabBytesFindBar(find: find, isOn: isOn, look: { [weak model] in model?.look(for: $0) }, popUp: { [weak model] in model?.popUp($0, $1) },
+                                       made: { [weak model] in model?.findField = .init($0) })
+                if marks.naming != nil { ProcessLabBytesNaming(marks: marks) }
                 if model.filling != nil { filling }
             }
             .padding(.horizontal, sz(10)).padding(.vertical, sz(6)).background(Neon.card).zIndex(1)
@@ -44,6 +45,7 @@ struct ProcessLabBytesView: View {
             }
         }
         .background(SettingsBackground())
+        .modifier(ProcessLabFileDrop { [weak model] in model?.onOpenFile($0) })       // #3490
     }
 
     /// #3461: the first view keeps its place in the tree, so that a split leaves it, its keys and what is typed alone.
@@ -116,62 +118,9 @@ struct ProcessLabBytesView: View {
         }
     }
 
-    private var finding: some View {
-        HStack(spacing: sz(8)) {
-            ProcessButton(title: find.kind.title) { [weak model] in if let model, let view = places[1].view { model.popUp(Self.kinds(model.find), view) } }
-                .background(ProcessMenuAnchor(place: places[1])).help("What is looked for").accessibilityLabel("Find: \(find.kind.title)")
-            ProcessLabField(prompt: find.kind == .bytes ? "Find, as in 1F ?? 0A" : "Find", voice: Self.findVoice, text: find.text, isOn: isOn, set: { [weak find] in find?.text = $0 },
-                            enter: { [weak model] in model?.look(for: .next) }, escape: { [weak find] in find?.stop() },
-                            made: { [weak model] field in model?.findField = .init(field) })
-                .help("Return looks from the selection on (\u{2318}F)")
-            if find.kind == .text {
-                Toggle(isOn: Binding(get: { find.matchesCase }, set: { find.matchesCase = $0 })) {
-                    Text("Match case").font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(1).fixedSize()
-                }
-                .toggleStyle(.checkbox)
-            }
-            switch find.phase {
-            case .idle:
-                if let words = find.words { status(words) }
-                ProcessButton(title: "Previous", isOn: isOn && !find.text.isEmpty) { [weak model] in model?.look(for: .back) }.help("Looks before the selection (\u{21E7}\u{2318}G)")
-                ProcessButton(title: "Next", isOn: isOn && !find.text.isEmpty) { [weak model] in model?.look(for: .next) }.help("Looks behind the selection (\u{2318}G)")
-            case .running:
-                status(find.words ?? "Looking\u{2026}")
-                ProcessButton(title: "Stop") { [weak find] in find?.stop() }
-            case .asks:
-                status(find.words ?? "")
-                ProcessButton(title: "Go On") { [weak find] in find?.goOn() }
-                ProcessButton(title: "Stop") { [weak find] in find?.stop() }
-            }
-        }
-    }
-    private func status(_ words: String) -> some View {
-        Text(verbatim: words).monospacedDigit().font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(2).help(Text(verbatim: words))
-            .frame(maxWidth: sz(250), alignment: .leading)
-    }
-
-    private var naming: some View {
-        HStack(spacing: sz(8)) {
-            Text("Bookmark").font(Neon.font(11)).foregroundStyle(Neon.textPrimary).fixedSize()
-            ProcessLabField(prompt: "Name", voice: Self.nameVoice, text: marks.name, set: { [weak marks] in marks?.name = $0 }, enter: { [weak marks] in marks?.endNaming(true) },
-                            escape: { [weak marks] in marks?.endNaming(false) }, made: { field in DispatchQueue.main.async { field.window?.makeFirstResponder(field) } })
-            ProcessButton(title: "Done") { [weak marks] in marks?.endNaming(true) }
-        }
-    }
-
     private func line(_ text: String) -> some View {
         Text(verbatim: text).monospacedDigit().font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(1).truncationMode(.middle).help(Text(verbatim: text))
             .padding(.horizontal, sz(8)).frame(maxWidth: .infinity, minHeight: sz(20), alignment: .leading)
-    }
-
-    static func kinds(_ find: ProcessLabBytesFind) -> NSMenu {
-        let menu = NSMenu()
-        for kind in ByteWanted.Kind.all {
-            let item = ProcessMenuItem(title: kind.title) { [weak find] in find?.kind = kind }
-            item.state = find.kind == kind ? .on : .off
-            menu.addItem(item)
-        }
-        return menu
     }
 }
 
@@ -197,5 +146,72 @@ struct ProcessLabBytesPairBar: View {
             }
         }
         .padding(.horizontal, sz(10)).padding(.vertical, sz(4)).background(Neon.card)
+    }
+}
+
+/// #3445: Find. #3490: the window of a file has it too.
+struct ProcessLabBytesFindBar: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    @ObservedObject var find: ProcessLabBytesFind
+    let isOn: Bool, look: (ByteFind.Way) -> Void, popUp: (NSMenu, NSView) -> Void, made: (NSTextField) -> Void
+    @State private var place = ProcessMenuPlace()
+
+    var body: some View {
+        HStack(spacing: sz(8)) {
+            ProcessButton(title: find.kind.title) { [weak find] in if let find, let view = place.view { popUp(Self.kinds(find), view) } }
+                .background(ProcessMenuAnchor(place: place)).help("What is looked for").accessibilityLabel("Find: \(find.kind.title)")
+            ProcessLabField(prompt: find.kind == .bytes ? "Find, as in 1F ?? 0A" : "Find", voice: ProcessLabBytesView.findVoice, text: find.text, isOn: isOn, set: { [weak find] in find?.text = $0 },
+                            enter: { look(.next) }, escape: { [weak find] in find?.stop() },
+                            made: made)
+                .help("Return looks from the selection on (\u{2318}F)")
+            if find.kind == .text {
+                Toggle(isOn: Binding(get: { find.matchesCase }, set: { find.matchesCase = $0 })) {
+                    Text("Match case").font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(1).fixedSize()
+                }
+                .toggleStyle(.checkbox)
+            }
+            switch find.phase {
+            case .idle:
+                if let words = find.words { status(words) }
+                ProcessButton(title: "Previous", isOn: isOn && !find.text.isEmpty) { look(.back) }.help("Looks before the selection (\u{21E7}\u{2318}G)")
+                ProcessButton(title: "Next", isOn: isOn && !find.text.isEmpty) { look(.next) }.help("Looks behind the selection (\u{2318}G)")
+            case .running:
+                status(find.words ?? "Looking\u{2026}")
+                ProcessButton(title: "Stop") { [weak find] in find?.stop() }
+            case .asks:
+                status(find.words ?? "")
+                ProcessButton(title: "Go On") { [weak find] in find?.goOn() }
+                ProcessButton(title: "Stop") { [weak find] in find?.stop() }
+            }
+        }
+    }
+    private func status(_ words: String) -> some View {
+        Text(verbatim: words).monospacedDigit().font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(2).help(Text(verbatim: words))
+            .frame(maxWidth: sz(250), alignment: .leading)
+    }
+
+    static func kinds(_ find: ProcessLabBytesFind) -> NSMenu {
+        let menu = NSMenu()
+        for kind in ByteWanted.Kind.all {
+            let item = ProcessMenuItem(title: kind.title) { [weak find] in find?.kind = kind }
+            item.state = find.kind == kind ? .on : .off
+            menu.addItem(item)
+        }
+        return menu
+    }
+}
+
+/// #3445: the name of a new bookmark.
+struct ProcessLabBytesNaming: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    @ObservedObject var marks: ProcessLabBytesMarks
+
+    var body: some View {
+        HStack(spacing: sz(8)) {
+            Text("Bookmark").font(Neon.font(11)).foregroundStyle(Neon.textPrimary).fixedSize()
+            ProcessLabField(prompt: "Name", voice: ProcessLabBytesView.nameVoice, text: marks.name, set: { [weak marks] in marks?.name = $0 }, enter: { [weak marks] in marks?.endNaming(true) },
+                            escape: { [weak marks] in marks?.endNaming(false) }, made: { field in DispatchQueue.main.async { field.window?.makeFirstResponder(field) } })
+            ProcessButton(title: "Done") { [weak marks] in marks?.endNaming(true) }
+        }
     }
 }

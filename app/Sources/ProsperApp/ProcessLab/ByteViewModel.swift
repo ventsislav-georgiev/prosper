@@ -16,7 +16,9 @@ final class ByteViewModel: ObservableObject {
     /// #3445: enough to come back to a place.
     struct Place: Equatable { let top: UInt64, selection: ByteSelection? }
 
-    let span: ClosedRange<UInt64>, locale: Locale
+    /// #3490: that of a file moves with its end.
+    private(set) var span: ClosedRange<UInt64>
+    let locale: Locale
     let source: any ByteViewSource
 
     @Published var way: ByteWay { didSet { if way != oldValue { arrange(); selection = selection?.fitted(to: layout); changed() } } }
@@ -130,6 +132,17 @@ final class ByteViewModel: ObservableObject {
     private func arrange() {
         layout = length.map { ByteLayout(span: span, way: way, length: $0, group: group, start: start) } ?? ByteLayout(span: span, way: way, columns: columns, group: group, start: start)
         top = min(layout.row(of: topAddress), lastTop)
+    }
+
+    /// #3490: the file got longer or shorter. What was chosen behind its end moves up with it.
+    func resize(to new: ClosedRange<UInt64>) {
+        guard new != span else { return }
+        span = new
+        arrange()
+        topAddress = layout.inside(topAddress)
+        selection = selection?.fitted(to: layout)
+        changed()
+        onPlace()
     }
 
     func scroll(to row: UInt64) {

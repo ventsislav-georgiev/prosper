@@ -5,7 +5,7 @@ import ProcessMemoryCore
 /// #3445: the window of the bytes: which place of the opened program it shows, and the ways to another one. The bytes go to the
 /// window and, by Copy, to the clipboard with the mark that nobody should keep them; nowhere else. They are let go with the program.
 @MainActor
-final class ProcessLabBytes: ObservableObject {
+final class ProcessLabBytes: ObservableObject, ProcessLabBytesPlaces {
     enum Stand: Equatable { case none, opening, open, over }
     /// Places that Back knows at most.
     static let mostPlaces = 100
@@ -45,6 +45,8 @@ final class ProcessLabBytes: ObservableObject {
     var showStructure: ((UInt64) -> Void)?
     /// #3481: opens the window of the code at this address.
     var showCode: ((UInt64) -> Void)?
+    /// #3490: a file was dropped here.
+    var onOpenFile: (URL) -> Void = { _ in }
 
     // Seams.
     var popUp: (NSMenu, NSView) -> Void = { menu, view in menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY : 0), in: view) }

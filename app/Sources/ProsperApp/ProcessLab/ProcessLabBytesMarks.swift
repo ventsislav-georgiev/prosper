@@ -1,6 +1,14 @@
 import AppKit
 import ProcessMemoryCore
 
+/// #3490: what has bookmarks: the window of the bytes of a program, and that of a file.
+@MainActor
+protocol ProcessLabBytesPlaces: AnyObject {
+    var view: ByteViewModel? { get }
+    func addBookmark()
+    func go(to mark: ProcessLabBytesMarks.Mark)
+}
+
 /// #3445: the bookmarks of the window of the bytes: in memory only, and gone with the window.
 @MainActor
 final class ProcessLabBytesMarks: ObservableObject {
@@ -60,7 +68,7 @@ final class ProcessLabBytesMarks: ObservableObject {
         (all, before, naming, name) = ([], [], nil, "")
     }
 
-    func menu(_ model: ProcessLabBytes) -> NSMenu {
+    func menu(_ model: any ProcessLabBytesPlaces) -> NSMenu {
         let menu = Self.empty()
         func add(_ title: String, to menu: NSMenu, _ isOn: Bool = true, _ run: @escaping () -> Void) {
             let item = ProcessMenuItem(title: title, run: run)

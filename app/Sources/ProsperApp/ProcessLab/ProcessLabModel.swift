@@ -54,6 +54,8 @@ final class ProcessLabModel: ObservableObject {
     var showHotkeys: () -> Void = {}
     /// #3468: opens the small panel.
     var showSmallPanel: () -> Void = {}
+    /// #3490: asks for a file and shows its bytes in a window of its own.
+    var openFile: () -> Void = {}
     /// #3453: opens the window of structures, at these addresses or with them added.
     var showStructures: (_ addresses: [UInt64], _ adds: Bool) -> Void = { _, _ in }
 

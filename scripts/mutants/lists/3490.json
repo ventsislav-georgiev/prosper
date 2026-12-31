@@ -1,0 +1,54 @@
+{
+ "entry": 3490,
+ "filter": "ProcessLabFileBytesTests",
+ "mutants": [
+  {
+   "name": "a-pipe-is-opened-and-waited-for",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabFileBytesReader.swift",
+   "old": "        if let words = Self.whyNot(info.st_mode) { throw Refusal(words: words) }\n        let file = Darwin.open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)",
+   "new": "        let file = Darwin.open(path, O_RDONLY | O_CLOEXEC)",
+   "filter": "ProcessLabFileBytesTests/testAPipeIsNeitherOpenedNorWaitedFor",
+   "expect": "killed"
+  },
+  {
+   "name": "a-shorter-file-keeps-its-old-end",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabFileBytes.swift",
+   "old": "if let view { view.resize(to: span) }",
+   "new": "if let view { if span.upperBound > view.span.upperBound { view.resize(to: span) } }",
+   "filter": "ProcessLabFileBytesTests/testChangedBytesAreMarkedAndTheEndMoves",
+   "expect": "killed"
+  },
+  {
+   "name": "a-late-answer-is-shown-after-closing",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabFileBytes.swift",
+   "old": "guard let self, turn == mine else {",
+   "new": "guard let self, turn >= mine else {",
+   "filter": "ProcessLabFileBytesTests/testALateAnswerCountsForNothingAfterClosing",
+   "expect": "killed"
+  },
+  {
+   "name": "a-replaced-file-is-shown-as-the-old-one-without-a-word",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabFileBytesReader.swift",
+   "old": "there.st_ino == info.st_ino ? .there : .replaced",
+   "new": "there.st_ino == info.st_ino ? .there : .there",
+   "filter": "ProcessLabFileBytesTests/testAReplacedFileIsSaidAndTheNewOneReadOnlyWhenTold",
+   "expect": "killed"
+  },
+  {
+   "name": "it-goes-on-while-covered",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabFileBytes.swift",
+   "old": "guard isVisible, reader != nil else { return ticker = nil }",
+   "new": "guard reader != nil else { return ticker = nil }",
+   "filter": "ProcessLabFileBytesTests/testNothingIsReadWhileCovered",
+   "expect": "killed"
+  },
+  {
+   "name": "a-file-that-stays-the-same-is-read-at-each-beat",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabFileBytesReader.swift",
+   "old": "last.range == range, last.look == now {",
+   "new": "last.range == range, last.look != now {",
+   "filter": "ProcessLabFileBytesTests/testAFileThatStaysTheSameIsNotReadAgain",
+   "expect": "killed"
+  }
+ ]
+}

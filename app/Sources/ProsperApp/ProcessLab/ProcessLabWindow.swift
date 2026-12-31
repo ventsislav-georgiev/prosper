@@ -28,6 +28,9 @@ final class ProcessLabWindow {
     /// #3468: the small panel, one at a time.
     private(set) var small: ProcessLabSmallPanel?
     var makeSmall: (ProcessLabModel) -> ProcessLabSmallPanel = { ProcessLabSmallPanel(ProcessLabSmallPanelModel($0.session, $0.kept, $0.hotkeys)) }
+    /// #3490: the windows of files, one for each.
+    let fileBytes = ProcessLabFileBytesWindows()
+    var askFile: (NSWindow?, @escaping (URL?) -> Void) -> Void = { ProcessLabSavedPanels.askWhich($0, false, $1) }
     private var observers: [any NSObjectProtocol] = []
 
     // Seams: a row orders no window front, touches no saved frame, reads no real process and starts no tool.
@@ -75,6 +78,7 @@ final class ProcessLabWindow {
         model.showRegions = { [weak self] in self?.showRegions() }
         model.showSmallPanel = { [weak self] in self?.showSmallPanel() }
         model.showBytes = { [weak self] in self?.showBytes($0) }
+        model.openFile = { [weak self] in self?.askFile(self?.window) { url in if let url { self?.open(file: url) } } }
         model.kept.onShowBytes = { [weak self] in self?.showBytes($0) }
         model.showCode = { [weak self] in self?.showCode($0) }      // #3481
         model.kept.onShowCode = { [weak self] in self?.showCode($0) }
@@ -109,6 +113,7 @@ final class ProcessLabWindow {
         bytes?.close()
         code?.close()
         small?.close()
+        fileBytes.close()
         structures?.end()
         structures = nil
         model?.close()
@@ -187,6 +192,7 @@ final class ProcessLabWindow {
         guard let model else { return }
         let window = bytes ?? makeBytes(model)
         if bytes == nil {
+            window.model.onOpenFile = { [weak self] in self?.open(file: $0) }
             window.model.showRegions = { [weak self] in self?.showRegions() }
             window.model.showStructure = { [weak self] in self?.showStructures([$0], adds: false) }
             window.model.showCode = { [weak self] in self?.showCode($0) }      // #3481
@@ -211,6 +217,11 @@ final class ProcessLabWindow {
         }
         if let address { held.model.show(address) }
         held.show()
+    }
+
+    /// #3490: by the Open panel or a drop. The lab was closed meanwhile: nothing opens.
+    private func open(file: URL) {
+        if let model { fileBytes.open(file, locale: model.session.panel.locale) }
     }
 
     /// #3468

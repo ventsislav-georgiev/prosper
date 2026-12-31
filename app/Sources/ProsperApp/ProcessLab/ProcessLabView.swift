@@ -91,6 +91,7 @@ struct ProcessLabView: View {
             Button(ProcessLabModel.goTo + "\u{2026}") { run(.goTo) }.disabled(!look.isOpen)
             Button("Hotkeys for the Search\u{2026}") { run(.hotkeys) }
             Button(ProcessLabSmallPanel.title) { run(.smallPanel) }
+            Button(ProcessLabFileBytesWindow.menuTitle) { run(.openFile) }
         }
     }
 
