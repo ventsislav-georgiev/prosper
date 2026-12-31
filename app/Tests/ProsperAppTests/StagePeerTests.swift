@@ -47,7 +47,8 @@ final class StagePeerTests: XCTestCase {
 
     func testEachSideLooksForTheOther() throws {
         let pipe = try pair().helper
-        for (who, pid, identifier) in [(StagePeer.parent(), getppid(), "eu.illegible.prosper"), (StagePeer.child(4711), 4711, "ProsperAppStage")] {
+        for (who, pid, identifier) in [(StagePeer.parent(), getppid(), "eu.illegible.prosper"), (StagePeer.child(4711), 4711, "ProsperAppStage"),
+                                       (StagePeer.parent(identifier: "ProsperMemoryTool"), getppid(), "ProsperMemoryTool")] {
             XCTAssertEqual(who.pid(), pid)
             XCTAssertEqual(who.identifier, identifier)
             var signed = who
@@ -75,6 +76,9 @@ final class StagePeerTests: XCTestCase {
                 $0.token = { let t = PortKeeper.systemPeerToken($0); return isLater.now ? Self.changed(t, value: value) : t }
             }.prove(ends.helper))
             XCTAssertEqual(proven.look(ends.helper), .same)
+            let token = try XCTUnwrap(PortKeeper.systemPeerToken(ends.helper))
+            XCTAssertTrue(proven.isToken(token))
+            XCTAssertFalse(try proven.isToken(XCTUnwrap(Self.changed(token, value: value))), "value \(value)")
             isLater.now = true
             XCTAssertEqual(proven.look(ends.helper), .other, "value \(value)")
         }
@@ -138,6 +142,7 @@ final class StagePeerTests: XCTestCase {
 
     func testOnlyAHelperLooksAtItsStart() {
         XCTAssertTrue(StagePeer.parent().starter != nil)
+        XCTAssertTrue(StagePeer.parent(identifier: "ProsperMemoryTool").starter != nil)
         XCTAssertTrue(StagePeer.child(4711).starter == nil)
         XCTAssertEqual(StagePeer.parent().starter?()?.count, 56, "this macOS answers as the comment says")
     }

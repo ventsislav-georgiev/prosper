@@ -37,9 +37,9 @@ package struct StagePeer: Sendable {
 
     package init(identifier: String, pid: @escaping @Sendable () -> pid_t) { (self.identifier, self.pid) = (identifier, pid) }
 
-    /// For a helper: Prosper, which must be our parent.
-    package static func parent() -> StagePeer {
-        var peer = StagePeer(identifier: PortKeeper.appIdentifier) { getppid() }
+    /// For a helper: Prosper, which must be our parent. #3416: for the clean-up process that is the memory tool.
+    package static func parent(identifier: String = PortKeeper.appIdentifier) -> StagePeer {
+        var peer = StagePeer(identifier: identifier) { getppid() }
         peer.starter = systemStarter
         return peer
     }
@@ -116,6 +116,9 @@ package struct StageProven: Sendable {
     /// The whole audit token, 32 bytes.
     fileprivate let token: Data
     fileprivate let read: @Sendable (Int32) -> Data?
+
+    /// #3416: whether a token that came another way, with a Mach message, names the same start of the same process.
+    package func isToken(_ other: Data) -> Bool { other == token }
 
     /// Not for other modules: who gets `.gone` must take last words only, and `hand` sees to that.
     func look(_ pipe: Int32) -> Look {
