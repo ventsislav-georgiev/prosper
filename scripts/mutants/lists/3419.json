@@ -1,0 +1,21 @@
+{
+  "entry": 3419,
+  "filter": "ProcessMemoryToolTargetTests",
+  "mutants": [
+    {"name": "m1_the_tools_debug_words_are_not_looked_for", "file": "scripts/nested-entitlements.sh",
+     "old": "      0ProsperMemoryTool) no_debug_words \"$app/$file\" \"${MEMORY_TOOL_WORDS[@]}\" || bad=1 ;;\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryToolTargetTests/testAReleaseWithItsDebugWordsIsRefused", "note": "a debug tool ships"},
+    {"name": "m2_the_long_word_is_dropped", "file": "scripts/nested-entitlements.sh",
+     "old": "MEMORY_TOOL_WORDS=(--any-parent --made-up-memory-asker)", "new": "MEMORY_TOOL_WORDS=(--any-parent)",
+     "expect": "killed", "filter": "ProcessMemoryToolTargetTests/testAReleaseWithItsDebugWordsIsRefused", "note": "the word the check rests on"},
+    {"name": "m3_a_second_right", "file": "scripts/nested-entitlements.sh",
+     "old": "|Contents/MacOS/ProsperMemoryTool|$DEBUGGER", "new": "|Contents/MacOS/ProsperMemoryTool|$JIT $DEBUGGER",
+     "expect": "killed", "filter": "ProcessMemoryToolTargetTests/testItsOneRightIsTheDebuggers", "note": "the tool gets more than its one right"},
+    {"name": "m4_any_value_of_the_switch_counts", "file": "scripts/bundle.sh",
+     "old": "if [[ \"${PROSPER_MEMORY_TOOL:-}\" == 1 ]]; then", "new": "if [[ -n \"${PROSPER_MEMORY_TOOL:-}\" ]]; then",
+     "expect": "killed", "filter": "ProcessMemoryToolTargetTests/testABundleHasItOnlyWhenTheSwitchAsksForIt", "note": "0 would take the tool along"},
+    {"name": "m5_a_failed_signature_goes_on", "file": "scripts/bundle.sh",
+     "old": "    sed 's/^/  codesign(memory tool): /' <<< \"$MEMORY_TOOL_LOG\" >&2\n    exit 1\n", "new": "    sed 's/^/  codesign(memory tool): /' <<< \"$MEMORY_TOOL_LOG\" >&2\n",
+     "expect": "killed", "filter": "ProcessMemoryToolTargetTests/testABundleHasItOnlyWhenTheSwitchAsksForIt", "note": "only a warning"}
+  ]
+}

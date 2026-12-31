@@ -19,11 +19,13 @@ AUDIO = "com.apple.security.device.audio-input"
 CALENDARS = "com.apple.security.personal-information.calendars"
 EVENTS = "com.apple.security.automation.apple-events"
 JIT = "com.apple.security.cs.allow-jit"
+DEBUGGER = "com.apple.security.cs.debugger"
 FOUR = {JIT, EVENTS, CALENDARS, AUDIO}
 SPARKLE = "Contents/Frameworks/Sparkle.framework"
 LLAMA = "Contents/Frameworks/llama.framework"
 HELPER = "Contents/MacOS/ProsperHelper"
 PROCESS_HELPER = "Contents/MacOS/ProsperProcessHelper"
+MEMORY_TOOL = "Contents/MacOS/ProsperMemoryTool"
 BROKER = "Contents/MacOS/ProsperExtensionBroker"
 MAIN = "Contents/MacOS/ProsperApp"
 GROUP = "keychain-access-groups"
@@ -39,6 +41,7 @@ WANT = {
     PROCESS_HELPER: set(),
     "Contents/MacOS/CCPoolKeeper": set(),
     "Contents/MacOS/ProsperAppStage": set(),
+    MEMORY_TOOL: {DEBUGGER},
     BROKER: set(),
     "Contents/Resources/dch": set(),
     "Contents/Helpers/bun": {JIT},
@@ -379,9 +382,149 @@ class NestedEntitlementsTests(unittest.TestCase):
         with open(SCRIPT, encoding="utf-8") as f:
             text = f.read()
         function = text[text.index("no_debug_words() {"):text.index("\ncheck_nested() {")]
-        r = run("/bin/bash", "-c", function + '\nno_debug_words "$1"', "-", self.path("Contents/MacOS/None"))
+        r = run("/bin/bash", "-c", function + '\nno_debug_words "$1" --a-word', "-", self.path("Contents/MacOS/None"))
         self.assertEqual(r.returncode, 1)
         self.assertIn("cannot search", r.stderr)
+
+    def test_bundle_sh_takes_the_memory_tool_only_when_asked(self):
+        """#3419: its own block of bundle.sh behind the lines that empty the app folder, run in a made-up checkout."""
+        with open(os.path.join(SCRIPTS, "bundle.sh"), encoding="utf-8") as f:
+            text = f.read()
+        fresh = text[text.index('APP="$ROOT/dist/Prosper.app"\n'):text.index('cp "$ROOT/scripts/Info.plist"')]
+        block = text[text.index("# #3419:"):text.index("# #2625:")]
+        self.assertEqual(text.count("ProsperMemoryTool"), block.count("ProsperMemoryTool"))
+        self.assertEqual(text.count("PROSPER_MEMORY_TOOL"), block.count("PROSPER_MEMORY_TOOL"))
+        self.assertLess(text.index(block), text.index('if [[ "$NOTARIZE" == 1 ]]; then\n  # --- Developer ID'), "before the app is sealed")
+        root = os.path.join(os.path.dirname(self.app), "checkout")
+        built, there = os.path.join(root, "app/.build/release/ProsperMemoryTool"), os.path.join(root, "dist/Prosper.app", MEMORY_TOOL)
+        os.makedirs(os.path.dirname(there))
+        head = "set -euo pipefail\nROOT=$1; PROFILE=release; SIGN_FLAGS=(--force --sign - --options runtime)\n"
+
+        def bundle(value, head=head):
+            env = {"PATH": "/usr/bin:/bin", **({} if value is None else {"PROSPER_MEMORY_TOOL": value})}
+            return subprocess.run(["/bin/bash", "-c", head + fresh + block + "echo went on\n", "-", root], env=env, capture_output=True, text=True)
+
+        def assertEnds(r, said):
+            self.assertEqual((r.returncode, r.stdout), (1, ""), "it ends the bundling")
+            self.assertIn(said, r.stderr)
+
+        assertEnds(bundle("1"), f"error: {built} not found.")
+        self.assertEqual(bundle(None).returncode, 0, "not asked for and not built")
+        os.makedirs(os.path.dirname(built))
+        shutil.copy(self.exe, built)
+        os.chmod(built, 0o644)
+        assertEnds(bundle("1"), f"error: {built} not found.")
+        os.chmod(built, 0o755)
+        for value in [None, "", "0", "01", "11", " 1", "yes", "true"]:
+            shutil.copy(self.exe, there)   # from a bundle before
+            r = bundle(value)
+            self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "went on\n", ""), value)
+            self.assertEqual(os.listdir(os.path.dirname(there)), [], value)
+        r = bundle("1")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "went on\n", ""))
+        self.assertEqual(os.listdir(os.path.dirname(there)), ["ProsperMemoryTool"])
+        told = codesign("-dv", there).stderr
+        self.assertIn("Identifier=ProsperMemoryTool\n", told, "MemoryToolClient asks for it")
+        self.assertRegex(told, r"flags=\S*runtime")
+        # A signature that fails (here: rights from a file that is not there) ends it and says why.
+        r = bundle("1", head.replace("runtime)", "runtime --entitlements /nonexistent/e.plist)"))
+        assertEnds(r, "error: codesign ProsperMemoryTool failed.")
+        self.assertIn("  codesign(memory tool): ", r.stderr)
+
+    def test_no_workflow_and_no_other_script_asks_for_the_memory_tool_yet(self):
+        """#3419. Before release.yml sets PROSPER_MEMORY_TOOL, in this order: sec-1's yes; the planted faults of #3390, #3392,
+        #3396, #3397, #3401, #3407 and #3411 killed; and a look at the tool in the preflight, as at the process helper."""
+        workflows, seen = os.path.join(os.path.dirname(SCRIPTS), ".github/workflows"), []
+        for folder in [workflows, SCRIPTS]:
+            for name in sorted(os.listdir(folder)):
+                if name.endswith((".yml", ".yaml", ".sh")):
+                    with open(os.path.join(folder, name), encoding="utf-8") as f:
+                        if "PROSPER_MEMORY_TOOL" in f.read():
+                            seen.append(name)
+        self.assertIn("release.yml", os.listdir(workflows))
+        self.assertEqual(seen, ["bundle.sh", "nested-entitlements.sh"], "the block that reads it, and a comment")
+
+    def test_build_sh_looks_at_the_sdk_of_the_memory_tool(self):
+        with open(os.path.join(SCRIPTS, "build.sh"), encoding="utf-8") as f:
+            programs = re.search(r"^for bin in (.*); do$", f.read(), re.M).group(1).split()
+        self.assertIn("ProsperMemoryTool", programs)
+        self.assertEqual(len(programs), len(set(programs)))
+
+    def test_the_memory_tool_has_the_debugger_right_and_no_other(self):
+        self.sign()
+        self.assertEqual(self.check().returncode, 0)
+        with open(os.path.join(SCRIPTS, "ProsperMemoryTool.entitlements"), "rb") as f:
+            self.assertEqual(plistlib.load(f), {DEBUGGER: True})
+        others = ["com.apple.security.get-task-allow", "com.apple.security.cs.disable-library-validation",
+                  "com.apple.security.cs.allow-unsigned-executable-memory", "com.apple.security.cs.allow-dyld-environment-variables",
+                  "com.apple.security.cs.disable-executable-page-protection", *sorted(FOUR)]
+        for keys in [{}, {DEBUGGER: False}, *({DEBUGGER: True, other: True} for other in others)]:
+            self.resign(MEMORY_TOOL, keys)
+            self.seal()
+            self.assertRed(f"error: {MEMORY_TOOL} carries entitlements [", f"], the table says [{DEBUGGER}].")
+            self.assertEqual(self.rights(MEMORY_TOOL), set(keys), "it was really signed so")
+
+    def test_the_debugger_right_on_any_other_program_is_red(self):
+        with open(SCRIPT, encoding="utf-8") as f:
+            text = f.read()
+        self.assertEqual([line for line in text.split("\n") if "$DEBUGGER" in line], [f"{MEMORY_TOOL}|{MEMORY_TOOL}|$DEBUGGER"])
+        self.assertEqual(text.count(DEBUGGER), 1)
+        self.sign()
+        for rel, own in WANT.items():
+            if rel == MEMORY_TOOL or rel.endswith(("/Sparkle", "/llama")):   # codesign gives a library no right
+                continue
+            self.resign(rel, {DEBUGGER: True, **{k: True for k in own}})
+            self.assertIn(DEBUGGER, self.rights(rel), rel)
+            self.assertRed(f"error: {rel} carries entitlements [")
+            self.resign(rel, {k: True for k in own})
+        codesign("--force", "--sign", "-", self.path(SPARKLE))
+        self.seal()
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.seal_with({**{k: True for k in FOUR}, DEBUGGER: True})
+        self.assertRed(f"error: {MAIN} carries entitlements [")
+
+    def test_a_bundle_without_the_memory_tool_passes(self):
+        os.remove(self.path(MEMORY_TOOL))
+        self.sign()
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"{len(WANT) - 1} nested programs", r.stdout)
+
+    def test_the_memory_tool_of_a_plain_build_has_no_right(self):
+        """Self-signed and ad hoc: the last pass of bundle.sh over the whole app takes every right away."""
+        self.resign(MEMORY_TOOL, {DEBUGGER: True})
+        self.assertRed(f"error: {MEMORY_TOOL} carries entitlements [{DEBUGGER}], the table says [].", mode="check-plain")
+        self.with_word(MEMORY_TOOL, "--made-up-memory-asker")
+        codesign("--force", "--deep", "--preserve-metadata=identifier", "--sign", "-", self.app)
+        r = self.check("check-plain")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.rights(MEMORY_TOOL), set())
+
+    def test_a_debug_word_in_the_memory_tool_is_red_for_a_release(self):
+        self.sign()
+        for word, is_red in [("--any-parent", True), ("--made-up-memory-asker", True), ("--make-a-real-display", False)]:
+            self.with_word(MEMORY_TOOL, word)
+            self.resign(MEMORY_TOOL, {DEBUGGER: True})
+            self.seal()
+            if is_red:
+                self.assertRed(f"{MEMORY_TOOL} contains {word}: a debug build of it must not ship.")
+            else:
+                r = self.check()
+                self.assertEqual(r.returncode, 0, "each program with its own words: " + r.stderr)
+        self.sign()
+        self.with_word("Contents/MacOS/ProsperAppStage", "--made-up-memory-asker")
+        self.with_word(MEMORY_TOOL, "--any-other")
+        self.resign(MEMORY_TOOL, {DEBUGGER: True})
+        self.seal()
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(os.path.dirname(SCRIPTS), "app/Sources/ProcessMemoryToolCore/LabProgram.swift"), encoding="utf-8") as f:
+            words = re.findall(r'"(--[^"]*)"', f.read())
+        with open(SCRIPT, encoding="utf-8") as f:
+            listed = re.search(r"^MEMORY_TOOL_WORDS=\((.*)\)$", f.read(), re.M).group(1).split()
+        self.assertEqual(sorted(listed), sorted(words), "every word LabProgram knows")
+        self.assertGreater(max(map(len, words)), 15, "one is too long for the code")
 
     def seal_with(self, keys):
         """The app sealed again with these rights on its own program."""

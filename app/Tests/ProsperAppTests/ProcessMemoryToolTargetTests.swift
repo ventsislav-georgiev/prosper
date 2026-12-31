@@ -1,4 +1,5 @@
 import Foundation
+import ProcessMemoryToolAppSide
 import XCTest
 
 /// #3053: what the memory tool's sources may and may not hold. Read as text only.
@@ -189,15 +190,56 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
         let root = try String(contentsOf: repo.appendingPathComponent("Package.swift"), encoding: .utf8)
         XCTAssertTrue(root.contains("ProsperEngineKernel"), "the root manifest was read")
         XCTAssertFalse(root.contains("ProcessMemoryTool") || root.contains("ProsperMemoryTool"))
-        for script in ["bundle.sh", "build.sh", "nested-entitlements.sh"] {
-            let text = try String(contentsOf: repo.appendingPathComponent("scripts/\(script)"), encoding: .utf8)
-            XCTAssertFalse(text.contains("ProsperMemoryTool"), "\(script): part B takes it along, with its row in nested-entitlements.sh")
+    }
+
+    /// #3419: a bundle has the tool only when the switch asks for it, and is not made when the tool cannot be had. The lines
+    /// themselves run in scripts/ci/nested_entitlements_test.py.
+    func testABundleHasItOnlyWhenTheSwitchAsksForIt() throws {
+        let bundle = try script("bundle.sh")
+        let from = try XCTUnwrap(bundle.range(of: "\nif [[ \"${PROSPER_MEMORY_TOOL:-}\" == 1 ]]; then\n"))
+        let to = try XCTUnwrap(bundle.range(of: "\nfi\n", range: from.upperBound..<bundle.endIndex))
+        let block = String(bundle[from.upperBound..<to.lowerBound])
+        XCTAssertTrue(block.contains(#"[[ -x "$MEMORY_TOOL_BIN" ]] || { echo "#))
+        XCTAssertTrue(block.contains("exit 1; }\n  cp \"$MEMORY_TOOL_BIN\" "))
+        XCTAssertTrue(block.contains("codesign \"${SIGN_FLAGS[@]}\" --identifier \(MemoryToolClient.identifier) \"$APP/Contents/MacOS/ProsperMemoryTool\""))
+        XCTAssertTrue(block.hasSuffix("\n    exit 1\n  fi"))
+        XCTAssertFalse(block.contains("warn"))
+        XCTAssertEqual(count("/ProsperMemoryTool\"", bundle), count("/ProsperMemoryTool\"", block))
+        XCTAssertTrue(try script("build.sh").contains(" ProsperMemoryTool; do\n"))
+    }
+
+    /// #3419: the check of a release on a made-up file, which is no program and is never started (as AppBlockTargetTests').
+    func testAReleaseWithItsDebugWordsIsRefused() throws {
+        let app = tempDir().appendingPathComponent("Prosper.app"), tool = app.appendingPathComponent("Contents/MacOS/ProsperMemoryTool")
+        try FileManager.default.createDirectory(at: tool.deletingLastPathComponent(), withIntermediateDirectories: true)
+        for (word, isRefused) in [("--any-parent", true), ("--made-up-memory-asker", true), ("--other", false)] {
+            try (Data([0xCF, 0xFA, 0xED, 0xFE, 0]) + Data(word.utf8) + Data([0])).write(to: tool)
+            let check = Process(), errors = Pipe()
+            check.executableURL = URL(fileURLWithPath: "/bin/bash")
+            check.arguments = [Self.scripts.appendingPathComponent("nested-entitlements.sh").path, "check", app.path]
+            check.standardOutput = FileHandle.nullDevice
+            check.standardError = errors
+            try check.run()
+            let said = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            check.waitUntilExit()
+            XCTAssertNotEqual(check.terminationStatus, 0, "it is not signed either")
+            XCTAssertEqual(said.contains("ProsperMemoryTool contains \(word): a debug build of it must not ship."), isRefused, said)
         }
+        let words = try XCTUnwrap(sources("ProcessMemoryToolCore")["LabProgram.swift"])
+        XCTAssertTrue(words.contains(#""--any-parent""#) && words.contains(#""--made-up-memory-asker""#), "the script looks for these two")
     }
 
     func testItsOneRightIsTheDebuggers() throws {
-        let file = Self.appDir.deletingLastPathComponent().appendingPathComponent("scripts/ProsperMemoryTool.entitlements")
+        let file = Self.scripts.appendingPathComponent("ProsperMemoryTool.entitlements")
         let rights = try PropertyListSerialization.propertyList(from: Data(contentsOf: file), format: nil) as? [String: Bool]
         XCTAssertEqual(rights, ["com.apple.security.cs.debugger": true])
+        // #3419: the script signs by its own row, and no other row has the right.
+        let table = try script("nested-entitlements.sh")
+        XCTAssertTrue(table.contains("\nDEBUGGER=com.apple.security.cs.debugger\n"))
+        XCTAssertEqual(count("cs.debugger", table), 1)
+        XCTAssertEqual(table.split(separator: "\n").filter { $0.contains("$DEBUGGER") }, ["Contents/MacOS/ProsperMemoryTool|Contents/MacOS/ProsperMemoryTool|$DEBUGGER"])
     }
+
+    private static let scripts = appDir.deletingLastPathComponent().appendingPathComponent("scripts")
+    private func script(_ name: String) throws -> String { try String(contentsOf: Self.scripts.appendingPathComponent(name), encoding: .utf8) }
 }

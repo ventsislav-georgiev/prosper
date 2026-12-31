@@ -377,6 +377,26 @@ else
   echo "warn: $STAGE_BIN not found — app blocks cannot start. Run scripts/build.sh $PROFILE first." >&2
 fi
 
+# #3419: the memory tool of Process Lab (Contents/MacOS/ProsperMemoryTool), a child of Prosper on a pipe. A bundle carries it
+# only with PROSPER_MEMORY_TOOL=1, and nothing sets that yet, the release workflow neither (nested_entitlements_test.py says
+# what comes first). Its one right, com.apple.security.cs.debugger, stands in nested-entitlements.sh. What it can do:
+#   Developer ID, release:  has its right: it may ask macOS for the memory of an unhardened program of the same person.
+#   Developer ID, debug:    the check refuses its debug words, so there is no bundle, as before for ProsperAppStage.
+#   self-signed and ad hoc: signed without any right, and without a team it trusts no parent: it ends before it opens
+#                           anything. macOS gives the right its meaning only with a real signature.
+# Asked for and not to be had ends the bundling. MemoryToolClient.swift asks for this identifier; an ad hoc signature
+# would by itself take another one than the file name.
+if [[ "${PROSPER_MEMORY_TOOL:-}" == 1 ]]; then
+  MEMORY_TOOL_BIN="$ROOT/app/.build/$PROFILE/ProsperMemoryTool"
+  [[ -x "$MEMORY_TOOL_BIN" ]] || { echo "error: $MEMORY_TOOL_BIN not found. Run scripts/build.sh $PROFILE first." >&2; exit 1; }
+  cp "$MEMORY_TOOL_BIN" "$APP/Contents/MacOS/ProsperMemoryTool"
+  if ! MEMORY_TOOL_LOG="$(codesign "${SIGN_FLAGS[@]}" --identifier ProsperMemoryTool "$APP/Contents/MacOS/ProsperMemoryTool" 2>&1)"; then
+    echo "error: codesign ProsperMemoryTool failed. codesign output:" >&2
+    sed 's/^/  codesign(memory tool): /' <<< "$MEMORY_TOOL_LOG" >&2
+    exit 1
+  fi
+fi
+
 # #2625: the extension API v2 mode (b) broker (docs/extension-api-v2.md section 3). A launch agent Prosper registers
 # with SMAppService.agent at launch; launchd starts it on the first lookup of its Mach names. It takes Prosper's checkIn
 # only from a peer meeting `identifier "eu.illegible.prosper" and certificate leaf = H"<sha1>"`, where the sha1 is

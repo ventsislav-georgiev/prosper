@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- #3053: the one right of the memory tool of Process Lab, and of no other program of ours: macOS lets it ask for the
-     memory of an unhardened program of the same person. No script signs with it yet (part B, #3363). -->
+     memory of an unhardened program of the same person. scripts/nested-entitlements.sh signs by its own
+     row; its test and ProcessMemoryToolTargetTests hold the two together (#3419). -->
 <plist version="1.0">
 <dict>
 	<key>com.apple.security.cs.debugger</key>
