@@ -24,10 +24,8 @@ struct KeptTableClipboard {
 
     @MainActor static let general = KeptTableClipboard(
         read: { Pasteboard.general.string(forType: .string) },
-        write: {
-            Pasteboard.general.clearContents()
-            Pasteboard.general.setString($0, forType: .string)
-        })
+        // Values of another program's memory: clipboard histories pass over them.
+        write: { PlainListController.put([$0], isSecret: true) })
 }
 
 struct KeptTableSort: Equatable {

@@ -1,4 +1,5 @@
 import AppKit
+import ProsperCore
 import XCTest
 @testable import ProcessMemoryCore
 @testable import ProsperApp
@@ -293,5 +294,12 @@ final class KeptTableModelTests: XCTestCase {
         XCTAssertFalse(hint.contains("\u{202E}"))
         XCTAssertTrue(hint.hasSuffix("The library is not loaded."), "why it says ??")
         XCTAssertEqual(rig.model.content(id, .value).text, "??")
+    }
+
+    /// Values of another program's memory: no clipboard history takes them.
+    func testWhatIsCopiedHasTheMarkThatHistoriesPassOver() {
+        KeptTableClipboard.general.write("5")
+        XCTAssertEqual(KeptTableClipboard.general.read(), "5")
+        XCTAssertEqual(Pasteboard.general.types?.contains(NSPasteboard.PasteboardType(ClipboardCapture.concealedMarker)), true)
     }
 }
