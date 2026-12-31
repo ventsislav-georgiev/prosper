@@ -1,0 +1,35 @@
+{
+  "entry": 3409,
+  "filter": "ProcessMemoryAddressTextTests",
+  "mutants": [
+    {"name": "m1_one_bracket_too_deep", "file": "app/Sources/ProcessMemoryCore/AddressTextParser.swift",
+     "old": "guard depth < AddressText.depthLimit else {", "new": "guard depth <= AddressText.depthLimit else {",
+     "expect": "killed", "filter": "ProcessMemoryAddressTextTests/testLimitsAtTheEdgeAndOneOver", "note": "a limit"},
+    {"name": "m2_two_minus_signs_stay_a_minus", "file": "app/Sources/ProcessMemoryCore/AddressTextParser.swift",
+     "old": "if kind == .minus { isMinus.toggle() }", "new": "if kind == .minus { isMinus = true }",
+     "expect": "killed", "filter": "ProcessMemoryAddressTextTests/testTwoMinusSignsMakeAPlus", "note": "the sign of a term"},
+    {"name": "m3_hidden_signs_in_quotes", "file": "app/Sources/ProcessMemoryCore/AddressTextLexer.swift",
+     "old": "guard !Self.isRefusedInQuotes(scalars[at]) else {", "new": "guard !Self.isRefusedInQuotes(\" \") else {",
+     "expect": "killed", "filter": "ProcessMemoryAddressTextTests/testSignsThatAreNotSeen", "note": "a name that looks like another one"},
+    {"name": "m4_the_first_of_several", "file": "app/Sources/ProcessMemoryCore/AddressTextWork.swift",
+     "old": "guard found.contains(where: { $0.value != first.value }) else { return first }",
+     "new": "guard found.count > 1_000 else { return first }",
+     "expect": "killed", "filter": "ProcessMemoryAddressTextTests/testTwoModulesOfOneName", "note": "the wrong place without a word"},
+    {"name": "m5_no_word_of_a_name_that_is_a_number", "file": "app/Sources/ProcessMemoryCore/AddressTextWork.swift",
+     "old": "if let bare { note(bare, part.range) }", "new": "if let bare, bare.isEmpty { note(bare, part.range) }",
+     "expect": "killed", "filter": "ProcessMemoryAddressTextTests/testAWordThatIsANumberAndANameIsANumber", "note": "a function called add"},
+    {"name": "m6_loading_hides_what_is_wrong", "file": "app/Sources/ProcessMemoryCore/AddressTextWork.swift",
+     "old": "if stop == nil || stop?.isLoading == true && !error.isLoading { stop = error }", "new": "if stop == nil { stop = error }",
+     "expect": "killed", "filter": "ProcessMemoryAddressTextTests/testLoadingThatComesLater", "note": "a wait for nothing"},
+    {"name": "m7_a_range_that_runs_back", "file": "app/Sources/ProcessMemoryCore/AddressTextWork.swift",
+     "old": "flatMap({ UInt64(exactly: $0) }), start < end {", "new": "flatMap({ UInt64(exactly: $0) }), start != end {",
+     "expect": "killed", "filter": "ProcessMemoryAddressTextTests/testRanges", "note": "module-10 would be a range"},
+    {"name": "m8_a_name_that_is_a_register", "file": "app/Sources/ProcessMemoryCore/AddressTextBack.swift",
+     "old": " && !couldBeRegister(name)", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryAddressTextTests/testNamesAsTheyAreTyped", "note": "the text would give another place while the program is stopped"}
+  ],
+  "refused": [
+    {"name": "r1_the_lowest_number_of_128_bits", "file": "app/Sources/ProcessMemoryCore/AddressTextWork.swift",
+     "note": "a minus before it is a trap, which ends the whole test program; pinned by ProcessMemoryAddressTextTests/testOutsideOfAllAddresses"}
+  ]
+}
