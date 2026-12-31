@@ -218,6 +218,7 @@ public struct ProcessRow: Sendable, Equatable, Identifiable {
     public var service: ProcessRowService?                          // #3232: nil: not asked for, or the services are not read yet
     public var window: ProcessRowWindow?                            // #3369: nil: not asked for, or the windows are not read yet
     public var isNotResponding = false                              // #3369: an app that takes no events; false also where nobody told
+    public internal(set) var maker: ProcessRowMaker?                // #3402: nil: not asked for, or it has no team
     /// #3303: also when the list does not ask for `task`, for the program's own window. nil: macOS tells it, or nobody did.
     package internal(set) var told: ProcessToldTask?
 }

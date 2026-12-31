@@ -25,6 +25,8 @@ actor ProcessReader {
         var services: ContinuousClock.Instant?
         /// #3369: the reading of the windows that its rows have.
         var windows: Int?
+        /// #3402: the edition of the names of teams that its rows have.
+        var makers: Int?
     }
 
     private var table: ProcessTable
@@ -40,10 +42,13 @@ actor ProcessReader {
     private let gpu: ProcessGPUBook?
     /// #3201
     let helper: ProcessHelperBook
+    /// #3402: nil: no name of a team is read.
+    private let makers: ProcessMakerStore?
 
     init(source: Source? = nil, table: ProcessTable = ProcessTable(), helper: ProcessHelperSource = .none,
          facts: (any ProcessFactReader)? = nil, coalitions: (any CoalitionReader)? = nil,
-         totals: ProcessTotalsBook? = nil, gpu: ProcessGPUBook? = nil) {
+         totals: ProcessTotalsBook? = nil, gpu: ProcessGPUBook? = nil, makers: ProcessMakerStore? = nil) {
+        self.makers = makers
         self.source = source
         self.table = table
         self.helper = ProcessHelperBook(helper)
@@ -69,9 +74,10 @@ actor ProcessReader {
 
     /// `first`: the rows on screen, whose facts are asked first. `mac`: what is read of the whole Mac besides the columns' totals.
     /// `isSeen`: #3201: somebody sees the list, so the root helper may be asked.
+    /// `names`: #3402: nil: nobody wants the names of the teams; true: those that are not known are asked for.
     func read(_ tree: FlatTree, _ search: RowSearch, _ reads: ProcessReads, mac: ProcessReads = [], first: Set<ProcessIdentity> = [],
               past: ProcessRowPast = ProcessRowPast(), notes: ProcessNoteLook = ProcessNoteLook(), sessions: ProcessSessionLook? = nil,
-              services: ProcessServiceLook? = nil, windows: ProcessWindowNews? = nil, isSeen: Bool = false) async -> Reading? {
+              services: ProcessServiceLook? = nil, windows: ProcessWindowNews? = nil, isSeen: Bool = false, names: Bool? = nil) async -> Reading? {
         async let ofMac = totals?.read(reads.union(mac))
         let read: [ProcessRow]?
         let reading = Perf.begin("process.read"), helped = helper.next(isSeen: isSeen)
@@ -87,6 +93,8 @@ actor ProcessReader {
             rows = await book.fill(rows, isGrouped ? reads.union(.ids) : reads, first: first, hidden: hidden)
         }
         if let groups { rows = await groups.fill(rows, reads) }
+        if names == true { makers?.ask(rows) }
+        let named = names == nil ? nil : makers?.fill(&rows)
         let leaders = ProcessLeaders.of(rows, time: time, steady: steady)
         var all = await ofMac ?? ProcessTotals()
         if reads.contains(.gpu) { all.gpu = ProcessGPU.total(rows) }
@@ -103,7 +111,7 @@ actor ProcessReader {
         let flat = tree.rows(of: listed, fitting: found.fitting, hidden: found.hidden, ended: Set(marks.endedRows.lazy.map(\.id)))
         return Reading(reads: reads, rows: rows, found: found, flat: flat, tree: tree, totals: all,
                        traits: ProcessRowTraits.of(rows), marks: marks, leaders: leaders, noted: noted, edition: notes.edition, sessions: sessions?.edition,
-                       services: services?.at, windows: windows?.edition)
+                       services: services?.at, windows: windows?.edition, makers: named)
     }
 
     /// A text typed between two readings. nil: another one was typed before this one's turn came.
@@ -115,6 +123,12 @@ actor ProcessReader {
         if asksSigners, search.needsSigners, let book, rows.contains(where: \.isSignerAwaited) {
             signed = await book.fill(rows, .signing, first: first)
             if Task.isCancelled { return nil }
+        }
+        if search.asksNames, let makers {           // #3402
+            var named = signed ?? rows
+            if asksSigners { makers.ask(named) }
+            makers.fill(&named)
+            signed = named
         }
         return (finder.find(search, in: (signed ?? rows) + ended), signed)
     }
@@ -202,6 +216,7 @@ final class ProcessInspectorModel: ObservableObject {
             frame.services.look()       // #3148
             frame.network.look()        // #3374
             if isCovered, !oldValue { dropMarks() }
+            if refresh.isPaused { askNames() } else { followNames() }       // #3402: paused, no reading asks
             guard oldValue, !isCovered, !refresh.isPaused, !isReading else { return }
             run()
         }
@@ -272,6 +287,7 @@ final class ProcessInspectorModel: ObservableObject {
          totals: ProcessTotalsBook? = nil,
          gpu: ProcessGPUBook? = nil,
          helper: ProcessHelperSource = .none,
+         makers: ProcessMakerStore? = nil,
          signals: ProcessSignals = ProcessSignals(apps: .live),
          interval: ProcessInterval = .usual,
          keep: @escaping (ProcessInterval) -> Void = { _ in },
@@ -293,7 +309,8 @@ final class ProcessInspectorModel: ObservableObject {
         choice = ProcessColumnChoice(sets: sets, keep: keepSets)
         (self.notes, self.readArguments) = (notes, readArguments)
         noteLook.notes = notes?.notes ?? ProcessNotes()
-        reader = ProcessReader(source: source, helper: helper, facts: facts, coalitions: coalitions, totals: totals, gpu: gpu)
+        reader = ProcessReader(source: source, helper: helper, facts: facts, coalitions: coalitions, totals: totals, gpu: gpu, makers: makers)
+        self.makers = makers
         self.keep = keep
         self.columns = columns
         self.keepColumns = keepColumns
@@ -321,6 +338,7 @@ final class ProcessInspectorModel: ObservableObject {
         saying?.cancel()
         marking?.cancel()
         reader.close()
+        if let naming { makers?.end(naming) }       // #3402
     }
 
     func start() {
@@ -343,6 +361,7 @@ final class ProcessInspectorModel: ObservableObject {
         (noteWatch, noteLook, noted, folded) = (nil, ProcessNoteLook(), [:], [])
         actions.noteItems = nil
         reader.close()
+        followNames()       // #3402: nobody any more
         saveWidths()
         (onWidths, keepWidths) = (nil, { _ in })
         (onChange, onColumns, onNew, onScreen, focusField, focusTable) = (nil, nil, nil, nil, nil, nil)
@@ -414,9 +433,9 @@ final class ProcessInspectorModel: ObservableObject {
         rest()
         let reader = reader, pause = pause
         task = Task { [weak self] in
-            while let (tree, search, reads, mac, first, past, notes, sessions, services, windows, isSeen) = self?.beginReading() {
+            while let (tree, search, reads, mac, first, past, notes, sessions, services, windows, isSeen, names) = self?.beginReading() {
                 let reading = await reader.read(tree, search, reads, mac: mac, first: first, past: past, notes: notes, sessions: sessions,
-                                                services: services, windows: windows, isSeen: isSeen)
+                                                services: services, windows: windows, isSeen: isSeen, names: names)
                 if Task.isCancelled { return }              // closed meanwhile: the reading is dropped
                 guard let next = self?.endReading(reading, startedWith: tree, search) else { return }
                 switch next {
@@ -433,7 +452,8 @@ final class ProcessInspectorModel: ObservableObject {
 
     private enum Next { case read, wait(Duration), rest }
 
-    private func beginReading() -> (FlatTree, RowSearch, ProcessReads, ProcessReads, Set<ProcessIdentity>, ProcessRowPast, ProcessNoteLook, ProcessSessionLook?, ProcessServiceLook?, ProcessWindowNews?, Bool) {
+    private func beginReading() -> (FlatTree, RowSearch, ProcessReads, ProcessReads, Set<ProcessIdentity>, ProcessRowPast, ProcessNoteLook, ProcessSessionLook?, ProcessServiceLook?, ProcessWindowNews?, Bool, Bool?) {
+        followNames()
         isReading = true
         begun = now()
         round += 1
@@ -443,7 +463,7 @@ final class ProcessInspectorModel: ObservableObject {
         let reads = (isCovered ? reads.subtracting([.gpu, .sessions, .services, .windows, .signing]) : reads).union(alsoReads()).union(statusReads.intersection(.coalitions))
         lastStatusReads = statusReads
         return (tree, query, reads, statusReads, reads.isDisjoint(with: .facts) ? [] : onScreen?() ?? [],
-                ProcessRowPast(last: last, marks: marks, isGap: isGap, round: round, off: coloursOff, isListSeen: !isCovered && frame.otherList == nil), noteLook, sessionLook, serviceLook, windowLook, !isCovered)
+                ProcessRowPast(last: last, marks: marks, isGap: isGap, round: round, off: coloursOff, isListSeen: !isCovered && frame.otherList == nil), noteLook, sessionLook, serviceLook, windowLook, !isCovered, wantsNames ? naming != nil : nil)
     }
 
     /// nil reading: the list could not be read; the old rows stay until the next try.
@@ -459,8 +479,11 @@ final class ProcessInspectorModel: ObservableObject {
             let isNoted = reading.edition == noteLook.edition
             noted = isNoted ? reading.noted : noteLook.fill(&last)
             // #3198: an answer that came during the reading, or the column went: these rows, what is known now.
+            // #3402: the names of the teams likewise.
             let isAnswered = reading.sessions == sessionLook?.edition && reading.services == serviceLook?.at && reading.windows == windowLook?.edition
+                && (!wantsNames || reading.makers == makers?.edition)
             if !isAnswered {
+                if wantsNames { makers?.fill(&last) }
                 ProcessSessionLook.fill(sessionLook, &last)
                 serviceLook?.fill(&last)
                 ProcessWindowNews.fill(windowLook, &last)
@@ -545,6 +568,7 @@ final class ProcessInspectorModel: ObservableObject {
             new.rules = frame.settings.hides
         }
         new.waiting = found.waiting
+        new.waiting += found.unnamed        // #3402
         if fields.contains(.visible) { new.visible = rows.lazy.filter { !self.isEnded($0.id) }.count }
         if fields.contains(.topCPU) { new.topCPU = lastLeaders?.cpu }
         if fields.contains(.topDisk) { new.topDisk = lastLeaders?.disk }
@@ -934,6 +958,42 @@ final class ProcessInspectorModel: ObservableObject {
         if query.isNeeded { match() }
     }
 
+    // MARK: the names of the teams (#3402)
+
+    private let makers: ProcessMakerStore?
+    /// While the names can be seen: the number of this window in the store. Without one no file is read for it.
+    private var naming: Int?
+    private var wantsNames: Bool { !isStopped && (columns.contains(.signer) || query.asksNames) }
+
+    private func followNames() {
+        let isSeen = wantsNames && isStarted && !isCovered && frame.otherList == nil
+        if isSeen, naming == nil {
+            naming = makers?.begin { [weak self] in Task { @MainActor in self?.makersChanged() } }
+        } else if !isSeen, let old = naming {
+            naming = nil
+            makers?.end(old)
+        }
+    }
+
+    /// Without another reading: the column is new, or the window is seen again while it is paused.
+    private func askNames() {
+        followNames()
+        guard naming != nil, hasRead, let makers else { return }
+        let rows = last
+        Task.detached(priority: .utility) { [weak self] in
+            makers.ask(rows)
+            await self?.makersChanged()
+        }
+    }
+
+    /// All names that were asked for have come, or will not: the rows on screen are put in order once.
+    private func makersChanged() {
+        guard hasRead, wantsNames, let makers else { return }
+        let before = last
+        makers.fill(&last)
+        if query.asksNames { match() } else if last != before { reorder() }
+    }
+
     /// A column shown anew goes to the end.
     func setShown(_ column: ProcessColumn, _ isShown: Bool) {
         guard isShown != columns.contains(column) else { return }
@@ -958,6 +1018,7 @@ final class ProcessInspectorModel: ObservableObject {
             sessions?.settle()
             sessionsChanged()
         }
+        if new.contains(.signer), !old.contains(.signer) { askNames() } else { followNames() }
         let came = ProcessColumn.reads(new.filter { !old.contains($0) }, sort: nil)
         // #3369: the titles go with their column; they come at once when the list of windows has just read them.
         if old.contains(.windowTitle) != new.contains(.windowTitle) {
@@ -1037,6 +1098,7 @@ final class ProcessInspectorModel: ObservableObject {
         touch()
         let wasOn = search.isOn
         search = new
+        followNames()       // #3402
         matching?.cancel()
         saying?.cancel()
         tree.searchChanged()

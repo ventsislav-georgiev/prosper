@@ -1,0 +1,30 @@
+{
+ "entry": 3402,
+ "filter": "ProcessMakersTests",
+ "mutants": [
+  {"name": "the-team-is-not-compared", "file": "app/Sources/StatsCore/ProcessMakers.swift",
+   "old": "case .signed(.developer(let name?, let own)) where own == team:", "new": "case .signed(.developer(let name?, _)):",
+   "filter": "ProcessMakersTests/testOnlyAGoodSignatureOfThatTeamCounts", "expect": "killed", "note": "a stranger's name stands beside the team"},
+  {"name": "a-broken-signature-is-taken", "file": "app/Sources/StatsCore/ProcessMakers.swift",
+   "old": "        case .missing: return .passed\n", "new": "        case .missing: return .passed\n        case .signed(.notValid(let why)): return .name(why)\n",
+   "filter": "ProcessMakersTests/testOnlyAGoodSignatureOfThatTeamCounts", "expect": "killed", "note": "a changed file names the maker"},
+  {"name": "read-with-the-column-off", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "!isStopped && (columns.contains(.signer) || query.asksNames)", "new": "!isStopped && (columns.contains(.team) || query.asksNames)",
+   "filter": "ProcessMakersTests/testNothingIsReadWithoutTheColumnAndTheSearch", "expect": "killed", "note": "files are read that nobody asked for"},
+  {"name": "a-link-into-a-guarded-folder-is-followed", "file": "app/Sources/StatsCore/ProcessMakers.swift",
+   "old": "guard !ProcessBundle.isGuarded(file), !isRemote(file) else", "new": "guard !isRemote(file) else",
+   "filter": "ProcessMakersTests/testNoGuardedFolderAndNoDiskFarAway", "expect": "killed", "note": "made-up files only: macOS would ask the person"},
+  {"name": "no-end-after-three", "file": "app/Sources/StatsCore/ProcessMakers.swift",
+   "old": "            one.left -= 1\n", "new": "",
+   "filter": "ProcessMakersTests/testAfterThreeItStopsUntilANewProgramComes", "expect": "killed", "note": "every program of an unnamed team is read"},
+  {"name": "sorted-for-each-name", "file": "app/Sources/StatsCore/ProcessMakers.swift",
+   "old": "guard all.turn.isEmpty, all.isNew else", "new": "guard all.isNew else",
+   "filter": "ProcessMakersTests/testTheListIsSortedOnceForAllNames", "expect": "killed", "note": "the list jumps once for each team"},
+  {"name": "the-search-does-not-look-again", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "if query.asksNames { match() } else if last != before { reorder() }", "new": "if last != before { reorder() }",
+   "filter": "ProcessMakersTests/testTheSearchWaitsAndLooksAgainAndEnds", "expect": "killed", "note": "signer:google finds nothing while the list is paused"},
+  {"name": "the-name-is-not-cleaned", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessMakerNames.swift",
+   "old": "var name = ProcessText.shown(certificate)", "new": "var name = certificate",
+   "filter": "ProcessMakersTests/testAStrangersNameIsCleanedAndCut", "expect": "killed", "note": "a name can turn the reading direction"}
+ ]
+}

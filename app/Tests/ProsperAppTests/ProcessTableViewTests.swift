@@ -46,13 +46,13 @@ final class ProcessFeed: @unchecked Sendable {
                           notes: ProcessNoteStore? = nil,
                           readArguments: @escaping @Sendable (ProcessIdentity) -> ProcessDetailAnswer<ProcessArguments> = { _ in .not(.refused) },
                           facts: (any ProcessFactReader)? = nil, coalitions: (any CoalitionReader)? = nil, totals: ProcessTotalsBook? = nil, gpu: ProcessGPUBook? = nil,
-                          helper: ProcessHelperSource = .none,
+                          helper: ProcessHelperSource = .none, makers: ProcessMakerStore? = nil,
                           now: @escaping () -> SuspendingClock.Instant = { ProcessFeed.still },
                           ending: @escaping ProcessInspectorModel.Pause = { _ in try await Task.sleep(for: .seconds(3_600)) }) -> ProcessInspectorModel {
         let none = ProcessSignals(refusal: { _ in nil }, kill: { _, _, _ in XCTFail("a signal"); return "a test" }, start: { _ in nil },
                                   suspendRefusal: { _ in nil }, setSuspended: { _, _, _ in XCTFail("a signal"); return "a test" },
                                   isSuspended: { _ in nil }, list: { nil })
-        let model = ProcessInspectorModel(source: { await self.read($0) }, facts: facts, coalitions: coalitions, totals: totals, gpu: gpu, helper: helper, signals: signals ?? none,
+        let model = ProcessInspectorModel(source: { await self.read($0) }, facts: facts, coalitions: coalitions, totals: totals, gpu: gpu, helper: helper, makers: makers, signals: signals ?? none,
                                           interval: interval, keep: keep,
                                           columns: columns, keepColumns: keepColumns, sets: sets, keepSets: keepSets,
                                           notes: notes, readArguments: readArguments, coloursOff: coloursOff, keepColours: keepColours, now: now,

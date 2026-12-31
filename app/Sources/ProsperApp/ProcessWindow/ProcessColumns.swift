@@ -201,8 +201,10 @@ enum ProcessColumn: String, CaseIterable, Sendable {
 
         // #3088
         case .signer:
-            var spec = ProcessColumnSpec.fact("Signed by", "Signed by, as macOS says of the running program", width: 170, reads: .signing, \.signing, text: F.signer)
-            spec.note = { $0.facts.signing.value?.isBroken == true ? ProcessColumnSpec.broken : nil }       // #3232
+            let title = "Signed by", name = "Signed by, as macOS says of the running program"
+            let lacking = ProcessColumnSpec.fact(title, width: 170, reads: .signing, \.signing, text: F.signer).lacking
+            var spec = ProcessColumnSpec.words(title, name, width: 170, reads: .signing, lacking: lacking, text: F.signedBy, key: { F.signedBy($0).map(F.folded) })
+            spec.note = F.signerNote        // #3402
             return spec
         case .team:
             return .fact("Team", "Team of the developer", width: 110, reads: .signing, \.signing,

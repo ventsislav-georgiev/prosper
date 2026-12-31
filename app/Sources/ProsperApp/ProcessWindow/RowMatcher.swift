@@ -41,7 +41,7 @@ enum RowSearchProblem: String, Equatable, Sendable {
     case broken = "This pattern is not valid. Nothing is hidden."
     case slow = "This pattern takes too long. Nothing is hidden."
     case noNumber = "Type a number after pid:. Nothing is hidden."
-    case noSigner = "Type a word after signer:, such as apple, developer, a team or ad hoc. Nothing is hidden."
+    case noSigner = "Type a word after signer:, such as apple, developer, a name, a team or ad hoc. Nothing is hidden."
 
     /// #3094: beside the field; the whole text is its tooltip.
     var short: String {
@@ -215,6 +215,8 @@ struct RowsFound: Equatable, Sendable {
     var hidden: Set<ProcessIdentity> = []
     /// #3231: of so many programs it is not known yet who signed them, and the search or a rule asks for it.
     var waiting = 0
+    /// #3402: of so many it is not known yet what their team is called, and the search asks for it.
+    var unnamed = 0
     var problem: RowSearchProblem?
 }
 
@@ -240,6 +242,7 @@ struct RowFinder: Sendable {
         var found = fitting(search, in: rows, limit)
         found.hidden = search.hides.hidden(in: rows)
         if search.needsSigners { found.waiting = rows.lazy.filter(\.isSignerAwaited).count }
+        if search.asksNames { found.unnamed = rows.lazy.filter { $0.maker == .awaited }.count }
         return found
     }
 
@@ -263,7 +266,7 @@ struct RowFinder: Sendable {
         now.reserveCapacity(rows.count)
         for row in rows {
             var item: Known
-            let signer = matcher.asksSigner ? row.facts.signing.value.flatMap(ProcessFormat.signer) : nil
+            let signer = matcher.asksSigner ? ProcessFormat.signerSearched(row) : nil
             // A program that starts another one in its place keeps its identity and gets a new name.
             let name = row.isNotResponding ? row.name + ProcessRow.hungMark : row.name       // #3369
             if let old = known[row.id], old.row == (name, row.path, row.user, row.comment, row.session?.text, signer) {
