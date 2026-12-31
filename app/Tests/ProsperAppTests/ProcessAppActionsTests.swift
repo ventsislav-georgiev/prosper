@@ -493,7 +493,8 @@ final class ProcessAppActionsTests: XCTestCase {
             let keeper = name == "setBackground(" ? ["ProcessBackgroundKeeper.swift"] : []      // #3168
             XCTAssertTrue(Set(try users(name)).isSubset(of: ["KillProcessSupport.swift", "ProcessActions.swift", "ProcessAppActions.swift"] + keeper), name)
         }
-        XCTAssertEqual(try users("ProcessSignals(apps: .live)"), ["ProcessDetailWindow.swift", "ProcessInspectorModel.swift"])
+        // #3440: the menu of its item in the menu bar asks only whether an entry can be done; the window of the program does it.
+        XCTAssertEqual(try users("ProcessSignals(apps: .live)"), ["ProcessDetailWindow.swift", "ProcessInspectorModel.swift", "ProcessMenuBarMenu.swift"])
         XCTAssertFalse(ProcessSignals().apps.isApp(getpid()), "left out, no app is known")
     }
 }

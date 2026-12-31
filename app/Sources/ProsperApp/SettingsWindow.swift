@@ -986,7 +986,7 @@ private struct SettingsRootView: View {
         // Agents map (#2905): nothing to set; one line while Agent Island is off.
         case "com.prosper.agentsmap":
             footer = AgentsMapPane.footer(islandLive: registry.record(id: AgentWindowControls.islandExtensionID)?.isLive == true)
-        case "com.prosper.processinspector": footer = AnyView(ProcessInspectorPane())   // #3021
+        case "com.prosper.processinspector": footer = AnyView(Group { ProcessInspectorPane(); ProcessMenuBarSettings() })   // #3021, #3440
         case "com.prosper.processlab": footer = AnyView(ProcessLabPane())   // #3210
         case "com.prosper.agentscleanup":   // #2965: the same
             footer = AgentsMapPane.footer(islandLive: registry.record(id: AgentWindowControls.islandExtensionID)?.isLive == true,

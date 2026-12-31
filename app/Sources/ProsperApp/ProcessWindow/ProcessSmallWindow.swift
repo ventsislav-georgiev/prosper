@@ -60,6 +60,13 @@ final class ProcessSmallWindow {
         return open(under: place, section: section)
     }
 
+    /// A click on the item (#3440). true: that was all, also when it closed the window.
+    func clicked(_ button: NSStatusBarButton, _ section: ProcessMenuBarSection) -> Bool {
+        guard extLive else { return false }
+        open(from: button, section: ProcessSmallSection(rawValue: section.rawValue))
+        return true
+    }
+
     /// false: it was open and is closed now, or the extension is off.
     @discardableResult
     func open(under anchor: NSRect?, section: ProcessSmallSection? = nil) -> Bool {

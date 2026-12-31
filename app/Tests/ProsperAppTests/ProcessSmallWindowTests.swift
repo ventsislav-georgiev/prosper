@@ -288,6 +288,16 @@ final class ProcessSmallWindowTests: XCTestCase {
         XCTAssertEqual(r.presented, 2)
     }
 
+    func testAClickOnTheItemOpensAndClosesAndNeverMeansTheMainWindow() {
+        let r = rig(three), button = NSStatusBarButton()
+        XCTAssertTrue(r.small.clicked(button, .disk))
+        XCTAssertEqual(r.small.model?.section, .disk)
+        XCTAssertTrue(r.small.clicked(button, .disk), "closed by it, and that was all")
+        XCTAssertNil(r.small.panel)
+        r.small.extLive = false
+        XCTAssertFalse(r.small.clicked(button, .disk))
+    }
+
     func testClosedNothingIsRead() async throws {
         let r = rig(three)
         XCTAssertTrue(r.feed.asked.isEmpty && r.mac.starts == 0)

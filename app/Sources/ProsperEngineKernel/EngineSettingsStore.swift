@@ -150,6 +150,7 @@ package struct EngineSettings {
         package static let snapMode = "snapMode"
         package static let layoutGap = "layoutGap"
         package static let processInspectorSearchEngine = "processInspectorSearchEngine"   // #3229
+        package static let processInspectorMenuBar = "processInspectorMenuBar"   // #3440
         package static let xrayGithubLookups = "xrayGithubLookups"   // #1623
         // #2652 slice 5: the AgentWindow folder's X-ray files' settings (the drawer's look, placement, sizes and folds).
         package static let xrayFollowsTheme = "xrayFollowsTheme"   // #2041

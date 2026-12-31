@@ -558,6 +558,9 @@ extension EngineSettings {
     /// Drag-to-snap behaviour; unset or unknown reads as edges.
     var snapMode: SnapMode { SnapMode(rawValue: store.string(forKey: Key.snapMode) ?? "") ?? .edges }
 
+    /// #3440: the item of the Process Inspector in the menu bar; off until the person turns it on.
+    var processInspectorMenuBar: Bool { store.object(forKey: Key.processInspectorMenuBar) as? Bool ?? false }
+
     /// #3229: the engine of Search Online in the Process Inspector; unset or unknown reads as DuckDuckGo.
     var processInspectorSearchEngine: ProcessSearchEngine {
         ProcessSearchEngine(rawValue: store.string(forKey: Key.processInspectorSearchEngine) ?? "") ?? .usual

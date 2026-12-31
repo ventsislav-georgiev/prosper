@@ -251,7 +251,7 @@ final class ProcessInspectorModel: ObservableObject {
     /// The one timer of the marks; none without marks.
     private(set) var marking: Task<Void, Never>?
 
-    private var last: [ProcessRow] = []
+    private(set) var last: [ProcessRow] = []
     /// What `last` was read with.
     private var lastReads = ProcessReads(), lastStatusReads = ProcessReads()
     private var lastLeaders: ProcessLeaders?

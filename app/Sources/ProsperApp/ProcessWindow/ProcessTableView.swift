@@ -686,16 +686,10 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         if let item = actions.windowItem(ids) { menu.addItem(item) }        // #3150
         menu.addItem(.separator())
         for (action, tree) in rowActions {
-            let title = action.verb + (tree ? " Tree" : ""), why = actions.obstacle(action, tree: tree, ids)
-            let item = ProcessMenuItem(title: action == .resume ? title : title + "\u{2026}") { [weak actions] in
-                actions?.ask(action, tree: tree, ids)
-            }
-            item.isEnabled = why == nil
-            item.toolTip = why.map { "\(title) is not possible: \($0)" } ?? (action == .restart ? restartTip : nil)
-            menu.addItem(item)
+            menu.addItem(actionItem(action, tree: tree, ids, actions) { [weak actions] in actions?.ask($0, tree: tree, ids) })
         }
         menu.addItem(.separator())
-        menu.addItem(priorityItem(ids, actions))
+        menu.addItem(priorityItem(ids, actions) { [weak actions] in actions?.ask($0, ids) })
         menu.addItem(backgroundItem(ids, actions))
         if let items = actions.noteItems?(ids) { items.forEach(menu.addItem) }      // #3095
         guard hasDetails else { return menu }       // #3441: that window has no card
@@ -722,8 +716,18 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
 
     static let restartTip = "Asks the app to quit and opens it again. The arguments and the environment it was started with are not kept."
 
+    /// `ask`: here the list itself; the menu of the item in the menu bar (#3440) asks in the window of the program.
+    static func actionItem(_ action: ProcessAction, tree: Bool = false, _ ids: [ProcessIdentity], _ actions: ProcessActions,
+                           ask: @escaping (ProcessAction) -> Void) -> NSMenuItem {
+        let title = action.verb + (tree ? " Tree" : ""), why = actions.obstacle(action, tree: tree, ids)
+        let item = ProcessMenuItem(title: action == .resume ? title : title + "\u{2026}") { ask(action) }
+        item.isEnabled = why == nil
+        item.toolTip = why.map { "\(title) is not possible: \($0)" } ?? (action == .restart ? restartTip : nil)
+        return item
+    }
+
     /// #3136: the levels, and a nice value between them as a line of its own.
-    private static func priorityItem(_ ids: [ProcessIdentity], _ actions: ProcessActions) -> NSMenuItem {
+    static func priorityItem(_ ids: [ProcessIdentity], _ actions: ProcessActions, ask: @escaping (ProcessAction) -> Void) -> NSMenuItem {
         let item = NSMenuItem(title: "Priority", action: nil, keyEquivalent: "")
         if let why = actions.priorityObstacle(ids) {
             item.isEnabled = false
@@ -738,7 +742,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
             levels.sort { $0.nice < $1.nice }
         }
         for level in levels {
-            let entry = ProcessMenuItem(title: level.name) { [weak actions] in actions?.ask(.lower(level.nice), ids) }
+            let entry = ProcessMenuItem(title: level.name) { ask(.lower(level.nice)) }
             let why = actions.obstacle(.lower(level.nice), ids)
             entry.isEnabled = why == nil
             entry.toolTip = why.map { "\(level.name) is not possible: \($0)" }

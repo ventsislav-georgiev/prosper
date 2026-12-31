@@ -135,6 +135,7 @@ enum ControlSettings {
         "Alert output": "a system device choice, not a Prosper setting",
         "Preferred input": "a device id that exists only while that microphone is attached",
         "Number alignment": "a per-stat layout list, edited in Settings",
+        "Add a meter": "a list of meters in their order (#3440), edited in Settings",
         "Let agents control Prosper": "the agent-control switch itself (#1808): a person changes it in Settings",
         "Show a card for each change": "what the person sees of the agents' changes (#3353): only a person turns it off, in Settings",
         AgentSignIns.setting: "lets agents ask the iPhone for a sign-in (#3255): only a person turns it on, in Settings, and no command reads or writes it",
@@ -298,6 +299,9 @@ enum ControlSettings {
         // #3229: the choice only; no command searches.
         r.append(.choice("processInspectorSearchEngine", "Search engine", "Process Inspector", ProcessSearchEngine.usual,
                          get: { EngineSettings.current.processInspectorSearchEngine }, set: { Preferences.processInspectorSearchEngine = $0 }))
+        // #3440: only the person puts an item into the menu bar.
+        r.append(.bool("processInspectorMenuBar", "Show in the menu bar", "Process Inspector", false,
+                       get: { EngineSettings.current.processInspectorMenuBar }, set: nil))
         // Agent Island: what a new Agent Session runs on.
         r.append(contentsOf: [
             ControlSetting(key: "agentIslandDefaultModel", title: "Default model", section: "Agent Island",

@@ -228,5 +228,7 @@ let extensionNativeSettings: [String: [ExtensionNativeRow]] = [
     "com.prosper.processinspector": [
         ExtensionNativeRow(section: "Search Online",
                            keywords: ["Search engine"]),
+        ExtensionNativeRow(section: "Menu Bar",
+                           keywords: ["Show in the menu bar", "Add a meter"]),
     ],
 ]

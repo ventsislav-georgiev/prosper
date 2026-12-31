@@ -158,6 +158,7 @@ final class MenuBarLiveBarGuardTests: XCTestCase {
             "StatsController.swift: let item = \(acc).statusItem(withLength: NSStatusItem.variableLength)",
             "CalendarBarController.swift: let item = \(acc).statusItem(withLength: NSStatusItem.variableLength)",
             "MixerPanelController.swift: let item = \(acc).statusItem(withLength: Self.itemWidth)",
+            "ProcessMenuBar.swift: let item = \(acc).statusItem(withLength: NSStatusItem.variableLength)",
             "MenuBarManager.swift: let item = \(acc).statusItem(withLength: Lengths.standard)",
             "MenuBarManager.swift: let item = \(acc).statusItem(withLength: Lengths.standard)",
         ]

@@ -235,6 +235,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AgentsWindow.shared.mapOn = agentsMapExtLive   // #2905: opt-in; off, nothing of the map exists
         AgentsWindow.shared.cleanupOn = agentsCleanupExtLive   // #2965: opt-in too
         ProcessInspectorWindow.shared.extLive = processInspectorExtLive   // #3021: opt-in too
+        ProcessMenuBar.openSmall = { ProcessInspectorWindow.shared.small.clicked($0, $1) }
+        ProcessMenuBar.shared.extLive = processInspectorExtLive   // #3440: its item in the menu bar, off at first
         ProcessLabGate.shared.isOn = processLabExtLive   // #3210: opt-in too
 
         // Per-app volume mixer: opt-in, so no status item and no audio taps
@@ -464,6 +466,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AgentsWindow.shared.mapOn = self.agentsMapExtLive
             AgentsWindow.shared.cleanupOn = self.agentsCleanupExtLive
             ProcessInspectorWindow.shared.extLive = self.processInspectorExtLive   // off closes the window
+            ProcessMenuBar.shared.extLive = self.processInspectorExtLive   // off takes the item away
             ProcessLabGate.shared.isOn = self.processLabExtLive   // likewise
             self.reconcileMouse()
         }

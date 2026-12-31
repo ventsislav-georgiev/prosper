@@ -297,6 +297,12 @@ public final class MacHistory: @unchecked Sendable {
         }
     }
 
+    /// #3440: the last one while somebody holds it and it is no older than this many seconds; nil: read for yourself.
+    func newest(within seconds: Double) -> MacSample? {
+        let now = clock().steady
+        return lock.withLock { ring.last.flatMap { now >= $0.steady && now - $0.steady <= seconds ? $0 : nil } }
+    }
+
     private func release(_ id: Int) {
         // Dropped after the lock: its block may be the last owner of another token, whose end comes here too.
         let gone = lock.withLock { () -> Holder? in

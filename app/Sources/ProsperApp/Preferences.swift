@@ -275,6 +275,8 @@ enum Preferences {
         static let processInspectorSystemInterval = "processInspectorSystemInterval"
         static let processInspectorHelper = "processInspectorHelper"
         static let processInspectorSearchEngine = EngineSettings.Key.processInspectorSearchEngine
+        static let processInspectorMenuBar = EngineSettings.Key.processInspectorMenuBar
+        static let processInspectorMenuBarMeters = "processInspectorMenuBarMeters"
         static let statsRefreshInterval = EngineSettings.Key.statsRefreshInterval
         static let statsSensorsInterval = EngineSettings.Key.statsSensorsInterval
         static let sensorsHeadlineSensor = EngineSettings.Key.sensorsHeadlineSensor
@@ -2027,6 +2029,18 @@ enum Preferences {
     static var processInspectorSearchEngine: ProcessSearchEngine {
         get { EngineSettings(store: defaults).processInspectorSearchEngine }
         set { defaults.set(newValue.rawValue, forKey: Keys.processInspectorSearchEngine) }
+    }
+
+    /// #3440: the item of the Process Inspector in the menu bar, and its meters from left to right.
+    static var processInspectorMenuBar: ProcessMenuBarChoice {
+        get {
+            ProcessMenuBarChoice(isOn: EngineSettings(store: defaults).processInspectorMenuBar,
+                                 meters: ProcessMenuBarChoice.meters(stored: defaults.object(forKey: Keys.processInspectorMenuBarMeters)))
+        }
+        set {
+            defaults.set(newValue.isOn, forKey: Keys.processInspectorMenuBar)
+            defaults.set(newValue.meters.map(\.stored), forKey: Keys.processInspectorMenuBarMeters)
+        }
     }
 
     /// #3087: the columns of the Process Inspector's table in their order, chosen in its window. No Settings pane has it.

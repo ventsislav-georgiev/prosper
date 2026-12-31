@@ -866,6 +866,7 @@ final class EngineHostTests: XCTestCase {
         checkReader(s, K.dragSnapCornerSize, "dragSnapCornerSize", unset: CGFloat(70), store: 500.0, reads: 160) { e.dragSnapCornerSize }
         checkReader(s, K.snapMode, "snapMode", unset: SnapMode.edges, store: "layouts", reads: .layouts) { e.snapMode }
         checkReader(s, K.processInspectorSearchEngine, "processInspectorSearchEngine", unset: ProcessSearchEngine.duckDuckGo, store: "bing", reads: .bing) { e.processInspectorSearchEngine }
+        checkReader(s, K.processInspectorMenuBar, "processInspectorMenuBar", unset: false, store: true, reads: true) { e.processInspectorMenuBar }
         checkReader(s, K.layoutGap, "layoutGap", unset: CGFloat(8), store: 100.0, reads: 40) { e.layoutGap }
         checkReader(s, K.layoutGap, "layoutGap", unset: CGFloat(8), store: 0.0, reads: 0) { e.layoutGap }
         checkReader(s, K.xrayGithubLookups, "xrayGithubLookups", unset: true, store: false, reads: false) { e.xrayGithubLookups }

@@ -395,6 +395,7 @@ final class SettingsSearchTests: XCTestCase {
             ("com.prosper.agentisland", "agentisland", "Always allow permission prompts", "Permission prompts"),
             ("com.prosper.agentpool", "agentpool", "Move off an account at", "Account switching"),
             ("com.prosper.processinspector", "processinspector", "Search engine", "Search Online"),
+            ("com.prosper.processinspector", "processinspector", "Show in the menu bar", "Menu Bar"),
         ]
         XCTAssertEqual(Set(rows.map(\.id)), Set(extensionNativeSettings.keys), "a page without a row here")
         let manifestOnly = extensionSettingsIndex(registry: registry, native: [:])

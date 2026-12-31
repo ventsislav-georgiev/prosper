@@ -205,6 +205,9 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: a small window below its menu bar item shows graphs of the Mac and the 15 busiest apps, each with
   its helpers, by CPU, memory, disk, network or GPU. Pin it to keep it open; the list stands still while the pointer
   is over it. (#3441)
+- Process Inspector: an item of its own in the menu bar, off at first. It shows small graphs, bars or numbers of the
+  processor, memory, disk, network, GPU, memory pressure or temperature, and a right-click lists the busiest programs.
+  (#3440)
 
 ## v2.215.0
 

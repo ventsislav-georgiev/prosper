@@ -1,0 +1,30 @@
+{
+ "entry": 3440,
+ "filter": "ProcessMenuBarTests",
+ "mutants": [
+  {"name": "read-while-off", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessMenuBar.swift",
+   "old": "guard extLive, choice.isOn else { return stop() }", "new": "guard extLive else { return stop() }",
+   "filter": "ProcessMenuBarTests/testNothingIsReadWhileItIsOff", "expect": "killed", "note": "an item and its readings that nobody asked for"},
+  {"name": "read-more-often-than-two-seconds", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessMenuBar.swift",
+   "old": "max(interval.time, .seconds(2))", "new": "interval.time",
+   "filter": "ProcessMenuBarTests/testItReadsNeverMoreOftenThanEveryTwoSeconds", "expect": "killed", "note": "twice a second, all day"},
+  {"name": "the-same-picture-is-drawn-again", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessMenuBar.swift",
+   "old": "        guard new != picture else { return }\n", "new": "",
+   "filter": "ProcessMenuBarTests/testTheSamePictureIsNotDrawnAgain", "expect": "killed", "note": "the menu bar is drawn at every reading"},
+  {"name": "the-fifteen-stand-by-load", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessMenuBarMenu.swift",
+   "old": "let order = $0.shownName.localizedStandardCompare($1.shownName)", "new": "let order: ComparisonResult = cpu($0) < cpu($1) ? .orderedAscending : .orderedDescending",
+   "filter": "ProcessMenuBarTests/testTheFifteenBusiestStandByName", "expect": "killed", "note": "they jump at each opening"},
+  {"name": "another-start-time-is-taken", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessMenuBarMenu.swift",
+   "old": "guard known.isThere(target) else {", "new": "guard known.isThere(target) || true else {",
+   "filter": "ProcessMenuBarTests/testAnotherProgramWithTheSameNumberIsLeftAlone", "expect": "killed", "note": "made-up programs only: a question about a stranger"},
+  {"name": "the-locked-screen-reads-on", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessMenuBar.swift",
+   "old": "guard item != nil, !screen.hidden, !parts.isEmpty else { return }", "new": "guard item != nil, !parts.isEmpty else { return }",
+   "filter": "ProcessMenuBarTests/testNothingIsReadWhileTheScreenIsLockedOrAsleep", "expect": "killed", "note": "readings that nobody can see"},
+  {"name": "the-item-stays-without-the-extension", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessMenuBar.swift",
+   "old": "didSet { if extLive != oldValue { reload() } }", "new": "didSet { if extLive, !oldValue { reload() } }",
+   "filter": "ProcessMenuBarTests/testTheItemGoesWithTheExtensionAndALateReadingDrawsNothing", "expect": "killed", "note": "an item of an extension that is off"},
+  {"name": "a-false-opens-nothing", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessMenuBar.swift",
+   "old": "if !Self.openSmall(button, section(at: place, in: button.bounds.width)) { programs.show() }", "new": "_ = Self.openSmall(button, section(at: place, in: button.bounds.width))",
+   "filter": "ProcessMenuBarTests/testAClickOpensTheMainWindowWhileThereIsNoSmallOne", "expect": "killed", "note": "a click does nothing"}
+ ]
+}
