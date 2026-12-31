@@ -33,6 +33,7 @@ public enum KeptWords {
         case .groupsOnly: "A group has no value of its own."
         case .groupsHaveNoAddress: "A group has no address."
         case .previewOutdated: "The rows have changed since. Look at the preview again."
+        case .notesTooLong(let limit): "The notes can have \(number(limit, locale)) bytes at most."
         }
     }
 
@@ -107,6 +108,9 @@ public enum KeptWords {
         case .shift: "Shift \(rows)"
         case .show: "Change Format of \(rows)"
         case .choices: "Change Value Names of \(rows)"
+        case .open: "Open List"
+        case .merge: "Merge Lists"
+        case .notes: "Change Notes"
         }
     }
 

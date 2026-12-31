@@ -92,7 +92,7 @@ public enum KeptText {
     }
 
     /// Signs without a picture. The one that joins the parts of an emoji stays.
-    private static func isHidden(_ scalar: Unicode.Scalar) -> Bool {
+    static func isHidden(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.properties.generalCategory {
         case .control, .lineSeparator, .paragraphSeparator: true
         case .format: scalar.value != 0x200D
@@ -216,7 +216,7 @@ public enum KeptText {
     }
 
     /// The program need not run here, so the name of a library is taken as it stands.
-    private static func place(_ text: String) throws(Stop) -> KeptPlace {
+    static func place(_ text: String) throws(Stop) -> KeptPlace {
         do throws(PlaceRefusal) {
             return try PlaceReader(libraries: nil).read(text).place
         } catch {

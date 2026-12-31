@@ -1,0 +1,30 @@
+{
+  "entry": 3393,
+  "filter": "ProcessMemoryKeptFileTests|ProcessMemoryKeptMergeTests",
+  "mutants": [
+    {"name": "m1_values_go_into_the_file_unasked", "file": "app/Sources/ProcessMemoryCore/KeptFile.swift",
+     "old": ".float, .double: self != .none", "new": ".float, .double: true",
+     "expect": "killed", "filter": "ProcessMemoryKeptFileTests/testNoValueIsInItUnlessAskedFor", "note": "values can be private"},
+    {"name": "m2_the_name_of_a_person_stays_in_a_place", "file": "app/Sources/ProcessMemoryCore/KeptFile.swift",
+     "old": "PlaceText.whole(data.place.withoutHome)", "new": "PlaceText.whole(data.place)",
+     "expect": "killed", "filter": "ProcessMemoryKeptFileTests/testNeitherAPathNorAPersonIsInIt", "note": "the folder of a person's library"},
+    {"name": "m3_a_newer_file_is_read_as_ours", "file": "app/Sources/ProcessMemoryCore/KeptFile.swift",
+     "old": "guard number <= Self.version else", "new": "guard number > 0 else",
+     "expect": "killed", "filter": "ProcessMemoryKeptFileTests/testANewerFileIsRefusedWithItsNumber", "note": "saving it would lose what is new in it"},
+    {"name": "m4_unknown_fields_of_a_row_are_lost", "file": "app/Sources/ProcessMemoryCore/KeptFile.swift",
+     "old": "        row.extra = KeptExtra(fields)\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryKeptFileTests/testUnknownFieldsStayThroughTheListAndItsActs", "note": "gone at the next save"},
+    {"name": "m5_a_name_said_twice_is_taken", "file": "app/Sources/ProcessMemoryCore/KeptJSON.swift",
+     "old": "guard fields.updateValue(value, forKey: name) == nil else", "new": "guard fields.updateValue(value, forKey: name) != .null else",
+     "expect": "killed", "filter": "ProcessMemoryKeptFileTests/testEachPartMissingOrOfAnotherType", "note": "the last one would win without a word"},
+    {"name": "m6_mine_is_written_over", "file": "app/Sources/ProcessMemoryCore/KeptMerge.swift",
+     "old": "if choice == .theirs, let theirs = meeting.theirs {", "new": "if let theirs = meeting.theirs {",
+     "expect": "killed", "filter": "ProcessMemoryKeptMergeTests/testBothChoicesTwiceAndBack", "note": "the choice does nothing"},
+    {"name": "m7_undo_leaves_the_notes", "file": "app/Sources/ProcessMemoryCore/KeptList.swift",
+     "old": "            if let frames { frame = frames.before }\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryKeptMergeTests/testBothChoicesTwiceAndBack", "note": "half a step"},
+    {"name": "m8_a_row_that_meets_counts_twice", "file": "app/Sources/ProcessMemoryCore/KeptMerge.swift",
+     "old": "extras[target] == nil { order.append(id) }", "new": "extras[target] == nil { order += [id, id] }",
+     "expect": "killed", "filter": "ProcessMemoryKeptMergeTests/testTheActCountsEachRowOnce", "note": "the undo names more rows than there are"}
+  ]
+}

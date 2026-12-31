@@ -50,14 +50,20 @@ final class PointerMapPassingFile {
     let url: URL
     private let descriptor: Int32
     private let calls: PointerMapCalls
+    private let isPersons: Bool
     private var isNamed = false
 
-    init(beside file: URL, calls: PointerMapCalls) throws(PointerMapFault) {
-        url = PointerMapPassing.name(PointerMapPassing.writing, beside: file)
+    /// - Parameter isPersons: a file in a folder that a person chose. It belongs into backups, nothing sweeps there, and not
+    ///   every disk a person has knows locks.
+    init(beside file: URL, calls: PointerMapCalls, isPersons: Bool = false) throws(PointerMapFault) {
+        url = PointerMapPassing.name(isPersons ? ".prosper-" : PointerMapPassing.writing, beside: file)
         self.calls = calls
+        self.isPersons = isPersons
+        let lock = isPersons ? 0 : O_EXLOCK | O_NONBLOCK
         // The lock tells `sweep` that somebody is at work.
-        descriptor = open(url.path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW | O_EXLOCK | O_NONBLOCK, 0o600)
+        descriptor = open(url.path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW | lock, 0o600)
         guard descriptor >= 0 else { throw PointerMapFault(OldValueFault(step: .create, code: errno)) }
+        if isPersons { return }
         var place = url, values = URLResourceValues()
         values.isExcludedFromBackup = true
         // Before the first byte. Without it the file would land in a backup, so it is not written.
@@ -88,7 +94,10 @@ final class PointerMapPassingFile {
     }
 
     func sync() throws(PointerMapFault) {
-        guard calls.sync(descriptor) else { throw PointerMapFault(OldValueFault(step: .write, code: errno)) }
+        errno = 0
+        guard calls.sync(descriptor) || isPersons && [ENOTSUP, EINVAL].contains(errno) else {
+            throw PointerMapFault(OldValueFault(step: .write, code: errno))
+        }
     }
 
     /// One step: the old file is there until the new one is.

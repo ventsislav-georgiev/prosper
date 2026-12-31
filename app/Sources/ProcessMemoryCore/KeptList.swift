@@ -96,9 +96,11 @@ public enum KeptNote: Equatable, Sendable {
 public struct KeptAct: Equatable, Sendable {
     public enum Kind: CaseIterable, Sendable {
         case add, delete, move, group, order, name, kind, hex, color, value, place, shift, show, choices
+        case open, merge, notes
     }
 
     public let kind: Kind
+    /// 0 when only the notes changed.
     public let rows: Int
 }
 
@@ -124,8 +126,13 @@ public struct KeptList: Sendable {
         let libraries: UInt64?
     }
 
+    private struct FrameChange: Sendable {
+        let before: KeptFrame
+        let after: KeptFrame
+    }
+
     private enum Work: Sendable {
-        case rows(KeptTree.Changes)
+        case rows(KeptTree.Changes, FrameChange?)
         case values([ValueChange])
     }
 
@@ -141,6 +148,8 @@ public struct KeptList: Sendable {
     public private(set) var shown: [KeptShown] = []
 
     private(set) var tree = KeptTree()
+    /// The notes, and what else a file holds beside the rows.
+    public private(set) var frame = KeptFrame()
     private var closed: Set<KeptID> = []
     private var states: [KeptID: KeptState] = [:]
     /// What each row with a value was last worked out to.
@@ -241,6 +250,34 @@ public struct KeptList: Sendable {
         let (parent, index) = try place(spot)
         guard lines.count <= limits.rows - count else { throw .tooManyRows(limit: limits.rows) }
         guard (lines.map(\.depth).max() ?? 0) < limits.depth - tree.depth(of: parent) else { throw .tooDeep(limit: limits.depth) }
+        let tops = insert(lines, below: parent, at: index).tops
+        keep(.add, lines.count)
+        return tops
+    }
+
+    /// Several changes as one act: all rows go, some take another content, new ones come below others as their last children,
+    /// and the frame is another one. None when nothing is different. Gives the new rows. The caller has checked the limits.
+    @discardableResult
+    mutating func together(_ act: KeptAct.Kind, _ new: KeptFrame, isEmptied: Bool = false,
+                           changing: [(KeptID, KeptContent)] = [], adding: [KeptMerge.Adding] = []) -> [KeptID] {
+        if isEmptied {
+            for id in tree.items.keys { tree.set(id, nil) }
+            tree.setChildren(of: nil, [])
+        }
+        for (id, content) in changing {
+            guard var item = tree.items[id] else { continue }
+            item.content = content
+            tree.set(id, item)
+        }
+        var ids: [KeptID] = []
+        for add in adding { ids += insert(add.lines, below: add.parent, at: tree.children(of: add.parent).count).all }
+        let old = frame
+        frame = new
+        keep(act, changing.count + ids.count, old == new ? nil : FrameChange(before: old, after: new))
+        return ids
+    }
+
+    private mutating func insert(_ lines: [KeptLine], below parent: KeptID?, at index: Int) -> (tops: [KeptID], all: [KeptID]) {
         var above: [KeptID] = [], tops: [KeptID] = [], order: [KeptID] = [], items: [KeptID: KeptTree.Item] = [:]
         for line in lines {
             above.removeLast(max(0, above.count - max(0, line.depth)))
@@ -254,8 +291,7 @@ public struct KeptList: Sendable {
         var children = tree.children(of: parent)
         children.insert(contentsOf: tops, at: index)
         tree.setChildren(of: parent, children)
-        keep(.add, lines.count)
-        return tops
+        return (tops, order)
     }
 
     /// The chosen rows and all below them, in the order kept.
@@ -482,8 +518,9 @@ public struct KeptList: Sendable {
         guard goingBack == nil else { return .waiting }
         guard let step = undoSteps.popLast() else { return .nothing }
         switch step.work {
-        case .rows(let changes):
+        case .rows(let changes, let frames):
             apply(changes, back: true)
+            if let frames { frame = frames.before }
             redoSteps.append(step)
             return .done
         case .values(let changes):
@@ -497,8 +534,9 @@ public struct KeptList: Sendable {
         guard goingBack == nil else { return .waiting }
         guard let step = redoSteps.popLast() else { return .nothing }
         switch step.work {
-        case .rows(let changes):
+        case .rows(let changes, let frames):
             apply(changes, back: false)
+            if let frames { frame = frames.after }
             pushBack(step)
             return .done
         case .values(let changes):
@@ -600,13 +638,13 @@ public struct KeptList: Sendable {
     }
 
     /// Makes one step of what was done to the tree; none when nothing is different.
-    private mutating func keep(_ act: KeptAct.Kind, _ rows: Int) {
+    private mutating func keep(_ act: KeptAct.Kind, _ rows: Int, _ frames: FrameChange? = nil) {
         let changes = tree.takeChanges()
-        guard !changes.isEmpty else { return }
+        guard !changes.isEmpty || frames != nil else { return }
         forgetValues(changes)
         workOut()
         showAgain()
-        push(Step(act: KeptAct(kind: act, rows: rows), work: .rows(changes)))
+        push(Step(act: KeptAct(kind: act, rows: rows), work: .rows(changes, frames)))
     }
 
     private mutating func apply(_ changes: KeptTree.Changes, back: Bool) {

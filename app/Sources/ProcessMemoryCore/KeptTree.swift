@@ -36,6 +36,8 @@ public struct KeptContent: Equatable, Sendable {
     public var name: String
     public var data: KeptData?
     public var color: KeptColor?
+    /// What its file said of it that this version does not know; goes back into the file.
+    var extra = KeptExtra()
 
     public init(name: String = "", data: KeptData?, color: KeptColor? = nil) {
         self.name = name
@@ -78,6 +80,7 @@ public enum KeptRefusal: Error, Equatable, Sendable {
     case groupsHaveNoAddress
     /// The rows are not as they were when the preview of a shift was made.
     case previewOutdated
+    case notesTooLong(limit: Int)
 }
 
 /// The rows and who lies below whom. Keeps what each changed row was before, so any act can be taken back.
