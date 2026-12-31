@@ -99,7 +99,9 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
             case .badStep: .badStep
             case .needsEarlierScan: .needsEarlierScan
             case .firstScanOnly: .firstScanOnly
-            case .otherType: .otherType
+            // #3385: a rule of the wire is of a number yet, so another subject cannot be asked for.
+            case .otherType, .otherSubject: .otherType
+            case .badRule: .badRule
             }
             return .refused(no)
         }
