@@ -1,0 +1,38 @@
+{
+  "entry": 3460,
+  "filter": "AppBlockRuleTests|AppBlockTypingTests",
+  "mutants": [
+    {"name": "m1_command_q_goes_through", "file": "app/Sources/ProsperAppBlock/AppRule.swift",
+     "old": "        case \"q\": return .quit\n", "new": "",
+     "filter": "AppBlockRuleTests/testTheKeysThatLeaveTheAppAreRefused", "expect": "killed", "note": "made-up facts only"},
+    {"name": "m2_quit_under_another_title_goes_through", "file": "app/Sources/ProsperAppBlock/AppRule.swift",
+     "old": "[\"terminate\", \"quit\"]", "new": "[\"quit\"]",
+     "filter": "AppBlockRuleTests/testTheSameInTheMenuUnderAnyTitle", "expect": "killed"},
+    {"name": "m3_services_are_free", "file": "app/Sources/ProsperAppBlock/AppRule.swift",
+     "old": "        if path.place == .bar(1), path.items.count > 1 { return .refused(.services) }\n", "new": "",
+     "filter": "AppBlockRuleTests/testServicesAreRefused", "expect": "killed"},
+    {"name": "m5_a_move_by_paste_is_free", "file": "app/Sources/ProsperAppBlock/AppRule.swift",
+     "old": "with.contains(.option) ? .moveHere : .paste }", "new": "with.contains(.option) ? nil : .paste }",
+     "filter": "AppBlockRuleTests/testFinderAsksBeforeItDeletesOrMoves", "expect": "killed"},
+    {"name": "m6_a_print_asks_once_only", "file": "app/Sources/ProsperAppBlock/AppRuling.swift",
+     "old": "        pass = nil\n        return held.ask", "new": "        return held.ask",
+     "filter": "AppBlockRuleTests/testAYesIsForOneActOnly", "expect": "killed"},
+    {"name": "m7_a_link_that_leads_out_is_free", "file": "app/Sources/ProsperAppBlock/AppPlaces.swift",
+     "old": "let file = real(path), file.hasPrefix(\"/\")", "new": "let file = real(path).map({ _ in path }), file.hasPrefix(\"/\")",
+     "filter": "AppBlockRuleTests/testOpeningAnAppWithAFile", "expect": "killed", "note": "made-up paths only"},
+    {"name": "m8_a_path_that_cannot_be_read_is_free", "file": "app/Sources/ProsperAppBlock/AppRule.swift",
+     "old": "guard !paths.isEmpty else { return .refused(.path) }", "new": "guard !paths.isEmpty else { return .go }",
+     "filter": "AppBlockRuleTests/testTheLastClickInAPanelGoesByThePath", "expect": "killed"},
+    {"name": "m9_a_joined_sign_is_cut", "file": "app/Sources/ProsperAppBlock/AppTyping.swift",
+     "old": "        for sign in text {\n            let size = sign.utf16.count", "new": "        for sign in text.unicodeScalars.map({ Character($0) }) {\n            let size = sign.utf16.count",
+     "filter": "AppBlockTypingTests/testNoPartEndsInsideASign", "expect": "killed"},
+    {"name": "m10_the_next_part_follows_an_unknown_one", "file": "app/Sources/ProsperAppBlock/AppTyping.swift",
+     "old": "            case .unknown: return Typed(known: known, total: total, why: .unknown)", "new": "            case .unknown: continue",
+     "filter": "AppBlockTypingTests/testNothingIsSentAfterAnUnknownOne", "expect": "killed"}
+  ],
+  "refused": [
+    {"name": "m4_finders_trash_is_free", "file": "app/Sources/ProsperAppBlock/AppRule.swift",
+     "old": "with.contains(.option) ? .deleteNow : .trash }", "new": "with.contains(.option) ? .deleteNow : nil }", "expect": "killed",
+     "note": "never run: it names a delete, which run.py refuses; covered by AppBlockRuleTests/testFinderAsksBeforeItDeletesOrMoves"}
+  ]
+}
