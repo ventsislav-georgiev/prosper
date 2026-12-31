@@ -86,6 +86,8 @@ package struct MemoryHold: Equatable, Sendable {
         case onlyGrows(ValueType)
         /// The other way round.
         case onlyFalls(ValueType)
+        /// #3457: only the bits that are on here, one byte of it for each byte held. The others are the program's own.
+        case onlyBits([UInt8])
     }
     package static let most = 100, longest = 1024
 
@@ -102,14 +104,20 @@ package struct MemoryHold: Equatable, Sendable {
         switch way {
         case .exactly: (1...Self.longest).contains(bytes.count)
         case .onlyGrows(let type), .onlyFalls(let type): bytes.count == type.size
+        case .onlyBits(let mask): (1...Self.longest).contains(bytes.count) && mask.count == bytes.count && mask.contains { $0 != 0 }
         }
     }
 
     /// What has to be written over `now`; nil: nothing. Keeps a number that went the way it may.
     package mutating func wanted(over now: [UInt8]) -> [UInt8]? {
         guard now != bytes, now.count == bytes.count else { return nil }
+        if case .onlyBits(let mask) = way {
+            guard mask.count == now.count else { return nil }
+            let new = now.indices.map { now[$0] & ~mask[$0] | bytes[$0] & mask[$0] }
+            return new == now ? nil : new
+        }
         let isKept = switch way {
-        case .exactly: false
+        case .exactly, .onlyBits: false
         case .onlyGrows(let type): Self.isAbove(now, bytes, type)
         case .onlyFalls(let type): Self.isAbove(bytes, now, type)
         }

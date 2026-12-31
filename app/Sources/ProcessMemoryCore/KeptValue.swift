@@ -26,6 +26,10 @@ public enum KeptMiss: Error, Equatable, Sendable {
     /// The typed bytes are none: at this character, 1 for the first. The character itself is not said.
     case notHex(at: Int)
     case halfByte(at: Int)
+    /// #3457: neither 0 nor 1, also not said which.
+    case notBit(at: Int)
+    /// Fewer or more bits than the row has: so many.
+    case bitCount(Int)
     /// The caller's answers after a write.
     case refused
     case otherValueThere

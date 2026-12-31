@@ -20,6 +20,7 @@ public enum KeptWords {
         case .text(let form, let length, let isEnded):
             "Text, \(form == .utf8 ? "UTF-8" : "UTF-16"), \(bytes(length))" + (isEnded ? ", ended by zero" : "")
         case .bytes(let length): "Row of bytes, \(bytes(length))"
+        case .bits(let bits): "\(bits.count == 1 ? "1 bit" : "\(bits.count) bits"), from bit \(bits.first)"
         }
     }
 
@@ -64,6 +65,8 @@ public enum KeptWords {
         case .brokenText: "The sign \u{FFFD} stands for bytes that are no text. To change them, show the row as bytes."
         case .notHex: "Only hexadecimal digits belong here, two for each byte."
         case .halfByte: "One digit is missing: each byte has two."
+        case .notBit: "Only 0 and 1 belong here, one for each bit, the highest first."
+        case .bitCount(let count): count == 1 ? "This row has 1 bit: type 0 or 1." : "This row has \(count) bits: type all \(count), the highest first."
         case .refused: "The program did not take the value."
         case .otherValueThere: "The value has changed in the meantime, so it was left alone."
         case .noAnswer: "It is not known whether the value was written."

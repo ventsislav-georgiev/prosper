@@ -77,14 +77,11 @@ extension ProcessLabMore: SizesOnly { var sizes: String { "\(parts.count) parts"
 // MARK: - into the kept list
 
 extension ProcessLabModel {
-    static let noBits = "The kept list has no rows for single bits yet."
-
     /// Why results of this kind cannot be kept; nil: they can.
     static func whyNotKept(_ subject: ScanSubject) -> String? {
         switch subject {
-        case .number, .allNumbers, .together: nil
-        case .bits: noBits
-        case .text, .bytes: "The kept list holds numbers only."
+        case .number, .allNumbers, .together, .bits: nil
+        case .text, .bytes: "Texts and bytes that were found cannot be kept."
         }
     }
 
@@ -105,7 +102,10 @@ extension ProcessLabModel {
             // All of its values or none.
             guard !rows.isEmpty, rows.count == hit.more.parts.count else { return nil }
             return [KeptLine(depth: 0, content: KeptContent(data: nil))] + rows
-        case .text, .bytes, .bits: return nil
+        case .bits:
+            guard let first = hit.more.bit, let bits = KeptBits(first: first, count: session.sought?.bits ?? 0) else { return nil }
+            return [row(hit.at, .bits(bits))]
+        case .text, .bytes: return nil
         }
     }
 

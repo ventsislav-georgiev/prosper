@@ -16,6 +16,8 @@ public struct KeptTextFault: Error, Equatable, Sendable {
         case kind, word, twice, choice
         /// Of a text or a row of bytes.
         case length
+        /// #3457: the first bit or how many.
+        case bits
         case steps
     }
 
@@ -30,7 +32,8 @@ public struct KeptTextFault: Error, Equatable, Sendable {
 ///     "Player"; group; red
 ///       "Health"; program+1A20; int32; hex; blue; "0" = "Dead", "100" = "Full"
 ///
-/// A text is "utf8 32" or "utf16 64 ended", a row of bytes "bytes 16", each with its length in bytes; a pointer row has its steps
+/// A text is "utf8 32" or "utf16 64 ended", a row of bytes "bytes 16", each with its length in bytes; bits are "bits 3 12", the
+/// first bit and how many; a pointer row has its steps
 /// behind the type: "pointer +F0 -8". Two blanks to the right for each row above. In quotes, `\"`, `\\` and `\u{...}` stand for signs that would not be seen or
 /// would end the text. No value is in it: only the name, the address, the type and how the row looks.
 public enum KeptText {
@@ -44,12 +47,19 @@ public enum KeptText {
         case .number: kind.word
         case .text(_, let length, let isEnded): "\(kind.word) \(length.bytes)" + (isEnded ? " \(ended)" : "")
         case .bytes(let length): "\(kind.word) \(length.bytes)"
+        case .bits(let bits): "\(kind.word) \(bits.first) \(bits.count)"
         }
     }
 
     private static func kind(_ text: String) throws(Stop) -> KeptKind {
         if let type = ValueType(rawValue: text) { return .number(type) }
         let words = text.split(whereSeparator: \.isWhitespace).map(String.init), form = words.first.flatMap(TextForm.init)
+        if words.first == KeptKind.bitsWord {
+            let numbers = words.dropFirst().compactMap { Int($0) }
+            guard words.count == 3, let first = numbers.first, let count = numbers.last, numbers.count == 2,
+                  let bits = KeptBits(first: first, count: count) else { throw Stop(.bits) }
+            return .bits(bits)
+        }
         guard let first = words.first, form != nil || first == KeptKind.bytesWord else { throw Stop(.kind) }
         guard words.count > 1, let length = Int(words[1]).flatMap(KeptLength.init) else { throw Stop(.length) }
         let isEnded = form != nil && words.last == ended
@@ -275,6 +285,7 @@ public extension KeptWords {
         case .address(let reason): PlaceWords.refusal(reason, locale: locale)
         case .kind: "There is no type with this name."
         case .length: "The length of a text or a row of bytes goes from 1 to \(KeptLength.limit.formatted(.number.locale(locale))) bytes."
+        case .bits: "Bits are written as bits 3 12: the first bit, from 0 to 7, then how many, from 1 to \(ScanBits.most)."
         case .steps: "A pointer has 1 to \(KeptPath.limit) steps, as in pointer +F0 -8."
         case .word: "There is a word here that means nothing."
         case .twice: "The same thing is said twice."

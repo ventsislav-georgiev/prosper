@@ -579,6 +579,8 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         for kind in ValueType.allCases {
             add(KeptWords.kind(kind), to: kinds, isOn: data.allSatisfy { $0.kind == .number(kind) }) { $0.model.setKind(ids, kind) }
         }
+        add(KeptBitsWindow.item, to: kinds, isOn: data.allSatisfy { if case .bits = $0.kind { true } else { false } }) { $0.editBits(ids) }
+        kinds.items.last?.toolTip = "Only some bits of the bytes at the address"
         addMenu("Type", data.isEmpty ? nil : kinds)
         let shows = Self.menu()
         for show in KeptShow.allCases {
@@ -631,6 +633,7 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
             let item = ProcessMenuItem(title: way.title) { [weak model] in model?.hold(rows, way) }
             item.state = now == [way] ? .on : .off
             item.isEnabled = rows.allSatisfy { model.list[$0]?.data.flatMap { way.way($0.kind) } != nil }
+            if !item.isEnabled { item.toolTip = ProcessLabHand.onlyNumbers }
             menu.addItem(item)
         }
         menu.addItem(.separator())

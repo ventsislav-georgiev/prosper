@@ -215,7 +215,8 @@ final class KeptTableModel {
             list.take(values, for: ask.reads)
             round += 1
             for id in ask.reads.ids {
-                if case .bytes(let old)? = before.state(of: id), case .bytes(let new)? = list.state(of: id), old != new { changedAt[id] = round }
+                if case .bytes(let old)? = before.state(of: id), case .bytes(let new)? = list.state(of: id), let kind = list[id]?.data?.kind,
+                   kind.own(old) != kind.own(new) { changedAt[id] = round }      // #3457: not the neighbors of bits
             }
             changedAt = changedAt.filter { round - $0.value < 2 }
             tellValues()
@@ -328,7 +329,8 @@ final class KeptTableModel {
 
     func rename(_ ids: Set<KeptID>, to name: String) { act { list throws(KeptRefusal) in try list.rename(ids, to: name) } }
     func setColor(_ ids: Set<KeptID>, _ color: KeptColor?) { act { list throws(KeptRefusal) in try list.setColor(ids, color) } }
-    func setKind(_ ids: Set<KeptID>, _ kind: ValueType) { act { list throws(KeptRefusal) in try list.setKind(ids, kind) } }
+    func setKind(_ ids: Set<KeptID>, _ kind: KeptKind) { act { list throws(KeptRefusal) in try list.setKind(ids, kind) } }
+    func setKind(_ ids: Set<KeptID>, _ kind: ValueType) { setKind(ids, .number(kind)) }
     func setShow(_ ids: Set<KeptID>, _ show: KeptShow) { act { list throws(KeptRefusal) in try list.setShow(ids, show) } }
     /// #3468: those with a value, and for a group all below it.
     func panelRows(_ ids: Set<KeptID>) -> Set<KeptID> {

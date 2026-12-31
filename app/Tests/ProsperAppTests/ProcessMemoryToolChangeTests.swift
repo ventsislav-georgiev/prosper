@@ -570,6 +570,26 @@ final class ProcessMemoryToolChangeTests: XCTestCase {
         XCTAssertTrue(it.rig.waitFor { (try? it.say("beat")).flatMap { Int64($0) } ?? 0 > 1_000_002 }, "it goes on from there")
     }
 
+    /// #3457: the tool joins the held bits with what the program has beside them at each turn.
+    func testOnlyTheBitsOfTheMaskAreHeld() throws {
+        let it = try ChangeRig(folder: tempDir())
+        defer { it.end() }
+        let place = try it.practice.address("i32"), bits = try XCTUnwrap(KeptBits(first: 6, count: 3))
+        _ = try it.practice.child.ask("set i32 0")
+        // Bits 6 and 8, over two bytes.
+        XCTAssertEqual(try it.ask(.hold([MemoryHold(id: 1, address: place, bytes: [0x40, 0x01], way: .onlyBits(bits.mask))])), .holding(1))
+        XCTAssertTrue(try it.until("i32", "320"))
+        for (there, kept) in [("65535", "65407"), ("5", "325"), ("1024", "1344")] {
+            _ = try it.practice.child.ask("set i32 \(there)")
+            XCTAssertTrue(try it.until("i32", kept), there)
+        }
+        XCTAssertTrue(it.turns())
+        let count = it.seam.putBack.value
+        XCTAssertTrue(it.turns())
+        XCTAssertEqual(it.seam.putBack.value, count, "nothing is written while its bits are right")
+        XCTAssertEqual(try it.ask(.letGo([1])), .holding(0))
+    }
+
     func testTheWaysOfEachKindOfNumber() {
         func way(_ bytes: [UInt8], _ now: [UInt8], _ way: MemoryHold.Way) -> [UInt8]? {
             var row = MemoryHold(id: 1, address: 1, bytes: bytes, way: way)

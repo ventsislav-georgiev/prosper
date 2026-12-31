@@ -32,7 +32,7 @@ public enum ForeignListWords {
         case .pointer: "Is reached through more pointers than the list can hold."
         case .text: "Is a text of a length or an encoding that the list cannot hold."
         case .bytes: "Is a row of bytes of a length that the list cannot hold."
-        case .bits: "Is a part of a byte, which the list cannot hold."
+        case .bits: "Is a part of a byte, without saying rightly which bits it has."
         case .address: "Is an address of something else, which the list cannot hold."
         case .custom: "Has a type that is made by a script."
         case .every: "Has no type of its own."

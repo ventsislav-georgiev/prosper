@@ -3,7 +3,7 @@
   "filter": "ProcessMemoryKeptFileTests|ProcessMemoryKeptMergeTests",
   "mutants": [
     {"name": "m1_values_go_into_the_file_unasked", "file": "app/Sources/ProcessMemoryCore/KeptFile.swift",
-     "old": "case .number: self != .none", "new": "case .number: true",
+     "old": "case .number, .bits: self != .none", "new": "case .number, .bits: true",
      "expect": "killed", "filter": "ProcessMemoryKeptFileTests/testNoValueIsInItUnlessAskedFor", "note": "values can be private"},
     {"name": "m2_the_name_of_a_person_stays_in_a_place", "file": "app/Sources/ProcessMemoryCore/KeptFile.swift",
      "old": "PlaceText.whole(data.place.withoutHome)", "new": "PlaceText.whole(data.place)",

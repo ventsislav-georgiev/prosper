@@ -13,6 +13,53 @@ public struct KeptLength: Hashable, Sendable {
     }
 }
 
+/// #3457: a run of bits: its lowest one is this bit of the byte at the address, and it goes on in the bytes behind it (see `ScanBits`).
+public struct KeptBits: Hashable, Sendable {
+    public let first: Int, count: Int
+
+    /// Nil outside of 0 to 7, and of 1 to `ScanBits.most`.
+    public init?(first: Int, count: Int) {
+        guard (0..<8).contains(first), (1...ScanBits.most).contains(count) else { return nil }
+        (self.first, self.count) = (first, count)
+    }
+
+    /// The bytes that it touches: at most 9.
+    public var size: Int { (first + count + 7) / 8 }
+
+    /// As many as `size`; a bit that is on belongs to the row.
+    package var mask: [UInt8] { bytes((UInt128(1) << UInt128(count)) - 1) }
+
+    private func bytes(_ run: UInt128) -> [UInt8] {
+        let wide = run << UInt128(first)
+        return (0..<size).map { UInt8(truncatingIfNeeded: wide >> UInt128(8 * $0)) }
+    }
+
+    /// The bits of the row out of `own`, all others out of `there`; nought where that has none.
+    func joined(_ own: [UInt8], over there: [UInt8]) -> [UInt8] {
+        let mask = mask
+        return own.indices.map { at in
+            let mine = at < mask.count ? mask[at] : 0
+            return own[at] & mine | (at < there.count ? there[at] : 0) & ~mine
+        }
+    }
+
+    /// Typed as in the search, the highest first, but all of them and none left open. The neighbors are nought.
+    func bytes(_ text: String) throws(KeptMiss) -> [UInt8] {
+        var run: UInt128 = 0, known = 0, place = 0
+        for char in text {
+            place += 1
+            if char.isWhitespace { continue }
+            guard char == "0" || char == "1" else { throw .notBit(at: place) }
+            guard known < count else { throw .bitCount(count) }
+            known += 1
+            run = run << 1 | (char == "1" ? 1 : 0)
+        }
+        guard known > 0 else { throw .typed(.empty) }
+        guard known == count else { throw .bitCount(count) }
+        return bytes(run)
+    }
+}
+
 /// What lies at the address of a row.
 public enum KeptKind: Hashable, Sendable {
     case number(ValueType)
@@ -20,11 +67,14 @@ public enum KeptKind: Hashable, Sendable {
     /// it in the row does not belong to it.
     case text(TextForm, KeptLength, isEnded: Bool)
     case bytes(KeptLength)
+    case bits(KeptBits)
 
+    /// All bytes that are touched: of bits those of their neighbors too.
     public var size: Int {
         switch self {
         case .number(let type): type.size
         case .text(_, let length, _), .bytes(let length): length.bytes
+        case .bits(let bits): bits.size
         }
     }
 
@@ -36,14 +86,21 @@ public enum KeptKind: Hashable, Sendable {
         case .number(let type): type.rawValue
         case .text(let form, _, _): form.rawValue
         case .bytes: Self.bytesWord
+        case .bits: Self.bitsWord
         }
     }
 
-    static let bytesWord = "bytes"
+    static let bytesWord = "bytes", bitsWord = "bits"
+
+    /// What belongs to the row of these bytes, as many as they are: the neighbors of its bits are nought. For comparing.
+    package func own(_ bytes: [UInt8]) -> [UInt8] { if case .bits(let bits) = self { bits.joined(bytes, over: []) } else { bytes } }
+
+    /// `bytes` as they are to be written where `there` lies now: the neighbors of the bits stay as they are there.
+    package func joined(_ bytes: [UInt8], over there: [UInt8]) -> [UInt8] { if case .bits(let bits) = self { bits.joined(bytes, over: there) } else { bytes } }
 }
 
 public extension KeptShow {
-    /// Texts and rows of bytes have one look only.
+    /// Texts, rows of bytes and bits have one look only.
     func fits(_ kind: KeptKind) -> Bool {
         if case .number(let type) = kind { fits(type) } else { self == .usual }
     }
@@ -67,6 +124,7 @@ public extension KeptValue {
         switch kind {
         case .number(let type): return text(bytes, kind: type, show: show, locale: locale)
         case .bytes: return row(bytes)
+        case .bits(let bits): return ScanSought.bits(bytes, from: bits.first, count: bits.count)
         case .text(let form, _, let isEnded):
             var end = bytes.count
             if isEnded {
@@ -77,11 +135,13 @@ public extension KeptValue {
         }
     }
 
-    /// The bytes to write from the row's address on: all of a number, never more than the kind has.
+    /// The bytes to write from the row's address on: all of a number, never more than the kind has. Of bits only the row's own are
+    /// said, and the others are nought: `change` joins them.
     static func bytes(_ text: String, kind: KeptKind, show: KeptShow, locale: Locale) throws(KeptMiss) -> [UInt8] {
         switch kind {
         case .number(let type): return try bytes(text, kind: type, show: show, locale: locale)
         case .bytes(let length): return try row(text, length)
+        case .bits(let bits): return try bits.bytes(text)
         case .text(let form, let length, let isEnded):
             var result: [UInt8] = []
             for scalar in text.unicodeScalars {
@@ -95,8 +155,13 @@ public extension KeptValue {
         }
     }
 
-    /// Only numbers calculate: "+5" is a text like any other.
+    /// Only numbers calculate: "+5" is a text like any other. Bits need `own`: the others in their bytes go back as they were.
     static func change(_ text: String, own: [UInt8]?, kind: KeptKind, show: KeptShow, locale: Locale, stops: Bool = false) throws(KeptMiss) -> [UInt8] {
+        if case .bits = kind {
+            let new = try bytes(text, kind: kind, show: show, locale: locale)
+            guard let own, own.count == new.count else { throw .notRead }
+            return kind.joined(new, over: own)
+        }
         guard case .number(let type) = kind else { return try bytes(text, kind: kind, show: show, locale: locale) }
         return try change(text, own: own, kind: type, show: show, locale: locale, stops: stops)
     }

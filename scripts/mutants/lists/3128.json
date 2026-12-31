@@ -69,7 +69,7 @@
   {
    "name": "the-smallest-window-is-too-narrow-for-the-columns",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
-   "old": "NSSize(width: 694 * scale",
+   "old": "NSSize(width: 695 * scale",
    "new": "NSSize(width: 640 * scale",
    "filter": "ProcessPagesTests/testNothingIsCutAtTheSmallestAndEachBoxIsAsHigh",
    "expect": "killed"

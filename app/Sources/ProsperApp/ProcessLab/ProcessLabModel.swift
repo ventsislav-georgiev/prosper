@@ -299,8 +299,8 @@ final class ProcessLabModel: ObservableObject {
         if let why = session.whyNotTake { return why }
         switch session.subject {
         case .number: break
-        case .allNumbers, .together: return "Keep it first: its value can be changed in the list below."
-        case .text, .bytes, .bits: return "Only numbers can be changed here."
+        case .allNumbers, .together, .bits: return "Keep it first: its value can be changed in the list below."
+        case .text, .bytes: return "Only numbers can be changed here."
         }
         return nil
     }

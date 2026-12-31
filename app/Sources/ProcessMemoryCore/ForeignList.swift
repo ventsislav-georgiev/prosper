@@ -105,7 +105,7 @@ public struct ForeignRow: Equatable, Sendable {
         case .group, .number: nil
         case .text: ownKind == nil ? .text : nil
         case .bytes: ownKind == nil ? .bytes : nil
-        case .bits: .bits
+        case .bits: ownKind == nil ? .bits : nil
         case .address: .address
         case .custom: .custom
         case .every: .every
@@ -126,6 +126,8 @@ public struct ForeignRow: Equatable, Sendable {
             guard !isOver else { return nil }
             return KeptLength(bytes).map { .text(isWide ? .utf16 : .utf8, $0, isEnded: isEnded) }
         case .bytes(let length?): return KeptLength(length).map { .bytes($0) }
+        // Their first bit counts from the lowest one, as ours. NOT PROVEN with a file of that program.
+        case .bits(let start?, let length?): return KeptBits(first: start, count: length).map { .bits($0) }
         default: return nil
         }
     }

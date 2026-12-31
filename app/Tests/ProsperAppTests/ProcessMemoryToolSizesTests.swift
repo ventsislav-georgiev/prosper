@@ -34,7 +34,8 @@ final class ProcessMemoryToolSizesTests: XCTestCase {
         let target = LabTarget(pid: 7, unique: number, version: 1, path: "/" + text), open = LabOpen(target: target, asker: text, session: .agent)
         let rules = [LabRule(.between, .int64, first: "\(number)", second: "\(number)", locale: text), LabRule(.exact, searchText: text), LabRule(.exact, searchBytes: text)]
         let change = MemoryChange(address: number, new: bytes, expected: bytes), changed: [MemoryChanged] = [.written(old: bytes), .otherBytes(bytes), .notWritable(.protected), .notConfirmed(now: bytes), .notConfirmed(now: nil)]
-        let holds = [MemoryHold(id: 1, address: number, bytes: bytes), MemoryHold(id: 2, address: number, bytes: littleEndian(number), way: .onlyGrows(.uint64))]
+        let holds = [MemoryHold(id: 1, address: number, bytes: bytes), MemoryHold(id: 2, address: number, bytes: littleEndian(number), way: .onlyGrows(.uint64)),
+                     MemoryHold(id: 3, address: number, bytes: bytes, way: .onlyBits([UInt8](repeating: 1, count: bytes.count)))]
         let area = ScanRange(start: number, end: number + 1), piece = LabPiece(address: number, count: 4)
         let calls = rules.flatMap { [LabCall.scanStart($0, step: 0, .usual, range: area), .scanNext($0)] } + [.readMany([piece]), .regions(.usual, from: 1), .scanUndo, .forget, .results(from: 1, count: 2),
             .askToChange, .takeBack, .change([change]), .hold(holds), .letGo([1]), .modulesStamp, .modules(from: 1), .pause, .goOn, .mapStart(MemoryMapWish())]

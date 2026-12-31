@@ -9,7 +9,7 @@
      "old": "guard isOnScreen, source != nil, loop == nil else { return }", "new": "guard source != nil, loop == nil else { return }",
      "expect": "killed", "filter": "KeptTableModelTests/testOnlyRowsOnScreenAndOnlyWhileTheTableIs", "note": "a loop without a window"},
     {"name": "m3_every_value_is_marked_as_changed", "file": "app/Sources/ProsperApp/ProcessLab/KeptTableModel.swift",
-     "old": "old != new { changedAt", "new": "old.count == new.count { changedAt",
+     "old": "kind.own(old) != kind.own(new) { changedAt", "new": "old.count == new.count { changedAt",
      "expect": "killed", "filter": "KeptTableModelTests/testAChangedValueIsMarkedForTwoReadings", "note": "also one that is the same"},
     {"name": "m4_an_act_that_changed_nothing_is_a_step", "file": "app/Sources/ProsperApp/ProcessLab/KeptTableModel.swift",
      "old": "if list.acts != before, let act = list.undoAct", "new": "if before >= 0, let act = list.undoAct",

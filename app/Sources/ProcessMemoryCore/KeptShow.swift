@@ -61,7 +61,7 @@ public extension KeptData {
         choices.first { choice in
             guard let own = self.bytes(of: choice) else { return false }
             if case .text(_, _, true) = kind { return bytes.starts(with: own) }
-            return bytes == own
+            return kind.own(bytes) == own
         }
     }
 

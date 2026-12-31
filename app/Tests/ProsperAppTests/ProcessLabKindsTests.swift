@@ -106,15 +106,20 @@ final class ProcessLabKindsTests: XCTestCase {
 
     // MARK: bits
 
-    func testABitResultSaysItsBitAndIsNotKept() async throws {
+    func testABitResultSaysItsBitAndIsKeptWithIt() async throws {
         let s = try await stage()
-        await found(s, .bits, "1101", [MemoryRow(address: 0x1000, old: [0x68], now: [0xE9], detail: .bit(3)), MemoryRow(address: 0x1001, old: [0x68], now: [0x69], detail: .bit(3))])
+        let rows = [MemoryRow(address: 0x1000, old: [0x68], now: [0xE9], detail: .bit(3)), MemoryRow(address: 0x1001, old: [0x68], now: [0x69], detail: .bit(3))]
+        await found(s, .bits, "1101", rows)
         let pane = try pane(s)
         XCTAssertEqual(pane.text(0, .more).text, "bit 3")
         XCTAssertEqual([pane.text(0, .old).text, pane.text(1, .now).text], ["1101", "1101"])
         XCTAssertFalse(pane.text(1, .now).isChanged, "another bit of the byte changed")
-        XCTAssertEqual(s.model.whyNotKeep, ProcessLabModel.noBits)
-        XCTAssertNil(s.model.keep([0]))
+        XCTAssertNil(ProcessLabModel.whyNotKept(.bits))
+        XCTAssertEqual(s.model.whyNotKeep, "Select results first.")
+        XCTAssertEqual(s.model.whyNotChange, "Keep it first: its value can be changed in the list below.")
+        await keep(s, [0, 1], rows)
+        XCTAssertEqual(s.kept.shown.map { s.kept[$0.id]?.data?.kind }, Array(repeating: KeptBits(first: 3, count: 4).map { .bits($0) }, count: 2))
+        XCTAssertEqual(s.kept.shown.map { s.kept.address(of: $0.id) }, [.at(0x1000), .at(0x1001)])
     }
 
     // MARK: several values

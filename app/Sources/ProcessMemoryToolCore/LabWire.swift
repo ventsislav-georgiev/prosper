@@ -33,8 +33,8 @@ package enum LabWire {
     /// it: a new call or answer, another field, another limit.
     /// #3435 raised it before that: three new kinds of a rule, and what their hits say.
     /// #3451: pausing. #3467: the map of pointers.
-    /// #3458: the search to compare with, repeating, and what made room.
-    package static let version: UInt8 = 5
+    /// #3458: the search to compare with, repeating, and what made room; #3457: a held value that is only some bits of its bytes.
+    package static let version: UInt8 = 6
     /// Of one search: no more are kept at a time (ScanShelf).
     package static let mostForgotten = 1000
     package static let mostPieces = 1000, mostBytes = 1 << 20, mostRows = 1000, mostRegions = 1000
@@ -135,19 +135,21 @@ package enum LabWire {
         return out
     }
 
-    /// The way, then the type of a number; an empty one beside `exactly`.
+    /// The way, then the type of a number, an empty one beside the other ways; then the mask of bits, with its length.
     private static func holds(_ rows: [MemoryHold]) -> [UInt8] {
         var out = bytes(UInt32(clamping: rows.count))
         for row in rows {
-            let (way, type): (UInt8, String) = switch row.way {
-            case .exactly: (1, "")
-            case .onlyGrows(let type): (2, type.rawValue)
-            case .onlyFalls(let type): (3, type.rawValue)
+            let (way, type, mask): (UInt8, String, [UInt8]?) = switch row.way {
+            case .exactly: (1, "", nil)
+            case .onlyGrows(let type): (2, type.rawValue, nil)
+            case .onlyFalls(let type): (3, type.rawValue, nil)
+            case .onlyBits(let mask): (4, "", mask)
             }
             out += bytes(row.id)
             out += bytes(row.address)
             out.append(way)
             out += text(type)
+            if let mask { out += bytes(UInt32(clamping: mask.count)) + mask }
             out += bytes(UInt32(clamping: row.bytes.count))
             out += row.bytes
         }
@@ -418,6 +420,8 @@ private struct LabParts: SizesOnly {
     mutating func way() throws(Problem) -> MemoryHold.Way {
         let way = try byte(), name = try text(LabWire.longestTyped)
         if way == 1, name.isEmpty { return .exactly }
+        // Whether it is as long as the bytes, and not empty, `MemoryHold.fits` says at both ends.
+        if way == 4, name.isEmpty { return .onlyBits(Array(try take(try count(MemoryHold.longest)))) }
         guard way == 2 || way == 3, let type = ValueType(rawValue: name) else { throw .payload }
         return way == 2 ? .onlyGrows(type) : .onlyFalls(type)
     }

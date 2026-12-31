@@ -47,7 +47,8 @@ public struct KeptWrite: Equatable, Sendable {
     public let address: UInt64
     public let kind: KeptKind
     /// All that is written, from `address` on, and never more than the kind has. As many as a number has; of a text or a row of
-    /// bytes only what was typed, a text with its zero where there is room. What stands behind them in the row is not touched.
+    /// bytes only what was typed, a text with its zero where there is room. What stands behind them in the row is not touched. Of bits
+    /// all bytes that they touch, with the neighbors as they were in `seen`.
     public let bytes: [UInt8]
     /// What these bytes were when they were last seen, as many: to be written only when this still lies there. Nil: never read.
     public let seen: [UInt8]?
@@ -55,7 +56,8 @@ public struct KeptWrite: Equatable, Sendable {
 
 extension KeptWrite {
     /// #3434: the same bytes over others than were seen.
-    package func over(_ now: [UInt8]) -> KeptWrite { KeptWrite(row: row, address: address, kind: kind, bytes: bytes, seen: now) }
+    /// #3457: of bits the neighbors are those that lie there now.
+    package func over(_ now: [UInt8]) -> KeptWrite { KeptWrite(row: row, address: address, kind: kind, bytes: kind.joined(bytes, over: now), seen: now) }
 }
 
 public struct KeptMissed: Equatable, Sendable {
@@ -645,7 +647,7 @@ public struct KeptList: Sendable {
             return .done
         case .values(let changes):
             return goBack(.undo, changes, changes.map {
-                KeptWrite(row: $0.row, address: $0.address, kind: $0.kind, bytes: $0.old, seen: $0.new)
+                goingBack($0, bytes: $0.old, seen: $0.new)
             })
         }
     }
@@ -661,7 +663,7 @@ public struct KeptList: Sendable {
             return .done
         case .values(let changes):
             return goBack(.redo, changes, changes.map {
-                KeptWrite(row: $0.row, address: $0.address, kind: $0.kind, bytes: $0.new, seen: $0.old)
+                goingBack($0, bytes: $0.new, seen: $0.old)
             })
         }
     }
@@ -838,6 +840,14 @@ public struct KeptList: Sendable {
         if undoSteps.count > limits.steps { undoSteps.removeFirst(undoSteps.count - max(0, limits.steps)) }
     }
 
+    /// #3457: the neighbors of bits may have changed since: they stay as they were last seen, as long as our own bits still lie there.
+    private func goingBack(_ change: ValueChange, bytes: [UInt8], seen: [UInt8]) -> KeptWrite {
+        let write = KeptWrite(row: change.row, address: change.address, kind: change.kind, bytes: bytes, seen: seen)
+        guard case .bits = change.kind, self[change.row]?.data?.kind == change.kind, placed[change.row] == .at(change.address),
+              case .bytes(let now)? = states[change.row], change.kind.own(now) == change.kind.own(seen) else { return write }
+        return write.over(now)
+    }
+
     private mutating func goBack(_ way: KeptPlan.Way, _ changes: [ValueChange], _ writes: [KeptWrite]) -> KeptUndo {
         var standing: [KeptWrite] = [], missed: [KeptMissed] = []
         for (change, write) in zip(changes, writes) {
@@ -935,15 +945,18 @@ public struct KeptList: Sendable {
         }
     }
 
-    /// Numbers in their own order, then texts and rows of bytes, each by its length.
+    /// Numbers in their own order, then texts, rows of bytes and bits, each by its length.
     private static func rank(_ kind: KeptKind) -> Int128 {
         let first = switch kind {
         case .number(let type): ValueType.allCases.firstIndex(of: type) ?? 0
         case .text(.utf8, _, _): 100
         case .text(.utf16, _, _): 101
         case .bytes: 102
+        case .bits: 103
         }
-        return Int128(first) << 32 + Int128(kind.size)
+        // Bits by their count, then by where they begin.
+        let size = if case .bits(let bits) = kind { bits.count * 8 + bits.first } else { kind.size }
+        return Int128(first) << 32 + Int128(size)
     }
 
     /// Nil where the row has none: it goes last.
@@ -959,6 +972,10 @@ public struct KeptList: Sendable {
             guard let data = row.data, case .bytes(let bytes)? = states[id] else { return nil }
             guard case .number(let type) = data.kind else {
                 if case .bytes = data.kind { return .bytes(bytes) }
+                // Among the numbers, as one that they write.
+                if case .bits(let bits) = data.kind {
+                    return .whole(bits.joined(bytes, over: []).reversed().reduce(Int128(0)) { $0 << 8 | Int128($1) } >> Int128(bits.first))
+                }
                 return KeptValue.text(bytes, kind: data.kind, show: data.show, locale: KeptChoice.locale).map { .text($0) }
             }
             switch KeptValue.number(bytes, data.show.kind(for: type)) {

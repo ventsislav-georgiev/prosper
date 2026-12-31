@@ -1,0 +1,30 @@
+{
+  "entry": 3457,
+  "filter": "ProcessMemoryKeptBitsTests|ProcessLabHandBitsTests",
+  "mutants": [
+    {"name": "m1_neighbor_bits_are_written_as_nought", "file": "app/Sources/ProcessMemoryCore/KeptKind.swift",
+     "old": "            return own[at] & mine | (at < there.count ? there[at] : 0) & ~mine\n", "new": "            return own[at] & mine\n",
+     "expect": "killed", "filter": "ProcessMemoryKeptBitsTests/testEachRunIsShownWrittenAndUndoneAndItsNeighborsStay", "note": "the other bits belong to the program"},
+    {"name": "m2_written_although_a_neighbor_changed", "file": "app/Sources/ProcessMemoryCore/KeptList.swift",
+     "old": "bytes: bytes, seen: seen.map { Array($0.prefix(bytes.count)) })\n", "new": "bytes: bytes, seen: seen.map { data.kind.own(Array($0.prefix(bytes.count))) })\n",
+     "expect": "killed", "filter": "ProcessMemoryKeptBitsTests/testEachRunIsShownWrittenAndUndoneAndItsNeighborsStay", "note": "what is expected has to name all touched bits"},
+    {"name": "m3_the_file_forgets_the_first_bit", "file": "app/Sources/ProcessMemoryCore/KeptFile.swift",
+     "old": "(.number(\"\\(bits.first)\"), .number(\"\\(bits.count)\"))\n", "new": "(.number(\"0\"), .number(\"\\(bits.count)\"))\n",
+     "expect": "killed", "filter": "ProcessMemoryKeptBitsTests/testTheFileAndCopiedRowsThereAndBack", "note": "the row would come back as other bits"},
+    {"name": "m4_one_bit_too_many", "file": "app/Sources/ProcessMemoryCore/KeptKind.swift",
+     "old": "bytes((UInt128(1) << UInt128(count)) - 1) }\n", "new": "bytes((UInt128(1) << UInt128(count + 1)) - 1) }\n",
+     "expect": "killed", "filter": "ProcessMemoryKeptBitsTests/testLimitsSizeAndMask", "note": "the bit above the run is a neighbor"},
+    {"name": "m5_a_short_text_is_filled_up", "file": "app/Sources/ProcessMemoryCore/KeptKind.swift",
+     "old": "        guard known == count else { throw .bitCount(count) }\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryKeptBitsTests/testTypedAsInTheSearchButAllOfThem", "note": "nobody typed the missing ones"},
+    {"name": "m6_a_hold_puts_the_neighbors_back_too", "file": "app/Sources/ProcessMemoryCore/MemoryChange.swift",
+     "old": "now[$0] & ~mask[$0] | bytes[$0] & mask[$0] }\n", "new": "_ = mask; return bytes[$0] }\n",
+     "expect": "killed", "filter": "ProcessMemoryKeptBitsTests/testAHoldLeavesTheNeighborsToTheProgram", "note": "the program goes on with them"},
+    {"name": "m7_an_undo_goes_over_seen_neighbors", "file": "app/Sources/ProcessMemoryCore/KeptList.swift",
+     "old": "change.kind.own(now) == change.kind.own(seen) else { return write }\n        return write.over(now)\n", "new": "change.kind.own(now) == change.kind.own(seen) else { return write }\n        return KeptWrite(row: write.row, address: write.address, kind: write.kind, bytes: bytes, seen: now)\n",
+     "expect": "killed", "filter": "ProcessMemoryKeptBitsTests/testUndoPutsBackOnlyItsOwnBits", "note": "only the bits of the row go back"},
+    {"name": "m8_a_mask_of_another_length_is_taken", "file": "app/Sources/ProcessMemoryCore/MemoryChange.swift",
+     "old": " && mask.count == bytes.count && mask.contains { $0 != 0 }\n", "new": " && mask.contains { $0 != 0 }\n",
+     "expect": "killed", "filter": "ProcessMemoryKeptBitsTests/testTheMaskIsCheckedAtBothEnds", "note": "each end refuses what the other should not have sent"}
+  ]
+}

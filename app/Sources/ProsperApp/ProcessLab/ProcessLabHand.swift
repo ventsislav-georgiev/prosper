@@ -50,6 +50,8 @@ enum KeptHoldWay: CaseIterable {
     /// nil: only numbers go up or down.
     func way(_ kind: KeptKind) -> MemoryHold.Way? {
         switch (self, kind) {
+        // #3457: the program goes on with the other bits of these bytes.
+        case (.still, .bits(let bits)): .onlyBits(bits.mask)
         case (.still, _): .exactly
         case (.up, .number(let type)): .onlyGrows(type)
         case (.down, .number(let type)): .onlyFalls(type)
@@ -96,6 +98,7 @@ final class ProcessLabHand {
     private var watch: Any?
     /// How often a typed value is written over one that has just changed.
     static let tries = 4
+    static let onlyNumbers = "Only a number can be held so that it may go up or down."
 
     init(_ session: ProcessLabSession, _ kept: KeptTableModel) {
         (self.session, self.kept) = (session, kept)
@@ -302,7 +305,7 @@ final class ProcessLabHand {
             todo = again
         }
         guard turn == mine else { return nil }
-        for (row, write) in written { if case .done(let old)? = answers[row] { press?.back = (write.address, old) } }
+        for (row, write) in written { if case .done(let old)? = answers[row] { press?.back = (write.address, old, write.kind) } }
         let plan = plan.with(Array(written.values))
         let report = box.edit { $0.finish(plan, answers) }
         mark([], in: box)
@@ -374,7 +377,7 @@ final class ProcessLabHand {
     func release(_ press: ProcessLabPress) {
         enqueue { [weak self] in
             guard let self else { return }
-            if let back = press.back { return await putBack(press, back.address, back.old) }
+            if let back = press.back { return await putBack(press, back.address, back.old, back.kind) }
             // A value that was held before the press stays held.
             guard press.isHold, !press.wasHeld, let hold = holds[press.row] else { return }
             await letGo([hold.number])
@@ -387,7 +390,7 @@ final class ProcessLabHand {
 
     /// Over whatever lies there by now, also when the row was deleted meanwhile. Then the act of the press has done nothing any
     /// more, and its step goes.
-    private func putBack(_ press: ProcessLabPress, _ address: UInt64, _ old: [UInt8]) async {
+    private func putBack(_ press: ProcessLabPress, _ address: UInt64, _ old: [UInt8], _ kind: KeptKind) async {
         let mine = turn, hold = holds[press.row]
         // The tool would put the held value back over the old one.
         if let hold { await letGo([hold.number]) }
@@ -395,7 +398,7 @@ final class ProcessLabHand {
         var now = values.first ?? nil, why: KeptMiss? = now == nil ? .cannotBeRead : .otherValueThere
         for _ in 0..<Self.tries {
             guard let there = now, why == .otherValueThere else { break }
-            guard let answer = await session.change([MemoryChange(address: address, new: old, expected: there)]), turn == mine else { return }
+            guard let answer = await session.change([MemoryChange(address: address, new: kind.joined(old, over: there), expected: there)]), turn == mine else { return }
             switch answer {
             case .failure(let no): why = no == .onlyReading ? .stopped : .refused
             case .success(let all):
@@ -441,7 +444,7 @@ final class ProcessLabHand {
         lost = lost.filter { !ids.contains($0.key) }
         guard let way else { return letGo(rows: ids, press: press) }
         guard !ids.isEmpty else { return no(KeptWords.miss(.group)) }
-        if ids.contains(where: { kept.list[$0]?.data.flatMap { way.way($0.kind) } == nil }) { return no("Only a number can be held so that it may go up or down.") }
+        if ids.contains(where: { kept.list[$0]?.data.flatMap { way.way($0.kind) } == nil }) { return no(Self.onlyNumbers) }
         if ids.contains(where: { kept.list[$0]?.data?.kind.size ?? 0 > MemoryHold.longest }) {
             return no("A value of more than \(MemoryHold.longest.formatted(.number.locale(kept.locale))) bytes cannot be held.")
         }
@@ -562,7 +565,7 @@ final class ProcessLabHand {
 final class ProcessLabPress {
     let row: KeptID, isHold: Bool
     /// What lay there before; nil: nothing was written.
-    var back: (address: UInt64, old: [UInt8])?
+    var back: (address: UInt64, old: [UInt8], kind: KeptKind)?
     var step: (number: Int?, link: AnyObject?)?
     var wasHeld = false
     /// Hears once whether it was done. Never when the program goes first.
