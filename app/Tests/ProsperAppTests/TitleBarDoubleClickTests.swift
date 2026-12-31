@@ -174,8 +174,9 @@ final class TitleBarDoubleClickTests: XCTestCase {
 
     /// The next window with a transparent title bar cannot forget it: each `x.titlebarAppearsTransparent = true` in the
     /// sources is followed to the class of x, and that class must come from MinimumKeepingWindow or ask isTitleDoubleClick
-    /// itself, as Agent Sessions does (its rows: AgentWindowStyleTests.testADoubleClickOnTheTitleBarAndTheHeaders). One is
-    /// left out: the model download's notice (it cannot be resized, so there is nothing to zoom).
+    /// itself, as Agent Sessions does (its rows: AgentWindowStyleTests.testADoubleClickOnTheTitleBarAndTheHeaders). Two are
+    /// left out: the model download's notice (it cannot be resized, so there is nothing to zoom) and the Process Inspector's
+    /// small window (#3441: it hangs under the menu bar without a title or buttons, and is not to fill the screen).
     func testEveryWindowWithATransparentTitleBarHasTheHandling() throws {
         func found(_ pattern: String, _ text: String) throws -> [[String]] {
             let all = text as NSString
@@ -215,6 +216,6 @@ final class TitleBarDoubleClickTests: XCTestCase {
             return asks.contains(type)
         }
         XCTAssertEqual(Set(sites.filter { !hasIt($0.type) }.map { "\($0.file): \($0.type)" }),
-                       ["ModelSetup.swift: NSWindow"])
+                       ["ModelSetup.swift: NSWindow", "ProcessSmallWindow.swift: ProcessSmallPanel"])
     }
 }
