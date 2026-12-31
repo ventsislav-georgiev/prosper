@@ -1,0 +1,30 @@
+{
+  "entry": 3446,
+  "filter": "ProcessLabRegionsTests",
+  "mutants": [
+    {"name": "m1_reads_while_covered", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabRegions.swift",
+     "old": "        guard isVisible, stand == .open else {\n            ticker = nil", "new": "        guard stand == .open else {\n            ticker = nil",
+     "expect": "killed", "filter": "ProcessLabRegionsTests/testNothingIsReadWhileCoveredAndItReadsOnceASecond"},
+    {"name": "m2_two_reads_at_once", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabRegions.swift",
+     "old": "guard isVisible, stand == .open, !isReading, let program", "new": "guard isVisible, stand == .open, let program",
+     "expect": "killed", "filter": "ProcessLabRegionsTests/testOneReadAtATime"},
+    {"name": "m3_the_selection_is_lost_at_a_refresh", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabRegionsTable.swift",
+     "old": "let after = Self.set(chosen.compactMap { new?.places[$0] })", "new": "let after = IndexSet()",
+     "expect": "killed", "filter": "ProcessLabRegionsTests/testTheSelectionStaysAndOnlyChangedRowsAreWritten"},
+    {"name": "m4_a_hidden_region_is_not_counted", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabRegionList.swift",
+     "old": "bytes: sum(rows), all: list.rows.count,", "new": "bytes: sum(rows), all: rows.count,",
+     "expect": "killed", "filter": "ProcessLabRegionsTests/testWhatIsHiddenIsCounted"},
+    {"name": "m5_the_rest_of_a_long_list_is_not_asked_for", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabRegions.swift",
+     "old": "if regions.count < page.count, !page.map.regions.isEmpty, regions.count < Self.most { continue }", "new": "",
+     "expect": "killed", "filter": "ProcessLabRegionsTests/testTheRestOfALongListIsAskedFor"},
+    {"name": "m6_the_last_byte_is_in_no_region", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabRegionList.swift",
+     "old": "start <= address && address <= last", "new": "start <= address && address < last",
+     "expect": "killed", "filter": "ProcessLabRegionsTests/testAnAddressFindsItsRegionUpToTheLastByte"},
+    {"name": "m7_the_rights_in_the_wrong_order", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessMemoryPage.swift",
+     "old": "(protection & 1 != 0 ? \"r\" : \"-\") + (protection & 2 != 0 ? \"w\" : \"-\")", "new": "(protection & 2 != 0 ? \"w\" : \"-\") + (protection & 1 != 0 ? \"r\" : \"-\")",
+     "expect": "killed", "filter": "ProcessLabRegionsTests/testARegionSaysWhereItLiesWhatMayBeDoneAndWhichFileItIs"},
+    {"name": "m8_the_rows_stay_after_the_program_ended", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabRegions.swift",
+     "old": "        (shown, trouble, note) = (nil, nil, nil)\n", "new": "        (trouble, note) = (nil, nil)\n",
+     "expect": "killed", "filter": "ProcessLabRegionsTests/testNothingStaysOfAProgramThatIsGone"}
+  ]
+}

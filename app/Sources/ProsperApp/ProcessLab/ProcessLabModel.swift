@@ -41,6 +41,8 @@ final class ProcessLabModel: ObservableObject {
     var showFiles: () -> Void = {}
     /// #3443: opens the window of the own names.
     var showNames: () -> Void = {}
+    /// #3446: opens the window of the memory regions.
+    var showRegions: () -> Void = {}
 
     private let readLibraries: Libraries, keepHeight: (Double) -> Void
     private var watches: Set<AnyCancellable> = [], reading: Task<Void, Never>?, copying: Task<Void, Never>?, libraryNumber: UInt64 = 0
@@ -333,6 +335,10 @@ final class ProcessLabModel: ObservableObject {
         let letter = event.typedWithoutOption ?? event.charactersIgnoringModifiers?.lowercased()
         if letter == "l", session.state == .open {
             if !event.isARepeat { showFiles() }
+            return true
+        }
+        if letter == "r", session.state == .open {      // #3446
+            if !event.isARepeat { showRegions() }
             return true
         }
         let control: ScanControl

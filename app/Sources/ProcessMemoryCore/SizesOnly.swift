@@ -71,8 +71,8 @@ extension MemoryAnswer: SizesOnly {
         case .holding(let count): "holding, \(count) rows"
         case .modulesStamp: "modulesStamp"
         case .modules(let page): "modules, \(page.sizes)"
-        case .regions(let bytes, let count, let part): "\(part.count) of \(count) regions, \(bytes) bytes"
         case .changing: "changing"
+        case .regions(let map, let bytes, let count): "\(map.regions.count) of \(count) regions, \(bytes) bytes"
         }
     }
 }

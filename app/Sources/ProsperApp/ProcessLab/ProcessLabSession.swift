@@ -590,17 +590,22 @@ final class ProcessLabSession: ObservableObject {
         return all
     }
 
-    /// #3447: the memory these pages have, in parts; nil: not now.
-    func regions(_ pages: RegionFilter, from: Int) async -> (bytes: UInt64, count: Int, list: [ProcessMemoryCore.MemoryRegion])? {
-        guard state == .open, case .success(.regions(let bytes, let count, let list))? = await reply(.regions(pages, from: from)) else { return nil }
-        return (bytes, count, list)
-    }
-
     /// Unlike `ask` this always comes back: whoever waits is let go with the tool, which answers every question before it ends.
     private func reply(_ question: MemoryAsk) async -> Result<MemoryAnswer, MemoryNo>? {
         guard let tool else { return nil }
         let mine = turn, answer = await withCheckedContinuation { waiting in tool.ask(question) { waiting.resume(returning: $0) } }
         return mine == turn ? answer : nil
+    }
+
+    /// #3446, #3447: the regions of these pages from this place in the list on, in the pages the tool gives. 0 looks anew. nil: the program is gone.
+    func regions(_ filter: RegionFilter, from: Int) async -> Result<(map: MachMap, bytes: UInt64, count: Int), MemoryNo>? {
+        guard state == .open else { return nil }
+        return switch await reply(.regions(filter, from: from)) {
+        case .success(.regions(let map, let bytes, let count))?: .success((map, bytes, count))
+        case .success?: .failure(.unreadable)
+        case .failure(let no)?: .failure(no)
+        case nil: nil
+        }
     }
 
     private func askValues() {

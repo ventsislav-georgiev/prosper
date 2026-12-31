@@ -23,7 +23,7 @@ final class LabMadeUpTool: MemoryTool, @unchecked Sendable {
         if case .regions(_, let from) = question {
             counted.append(question)
             // One in each answer.
-            return answer(.success(.regions(bytes: memory.reduce(0) { $0 + $1.size }, count: memory.count, Array(memory.dropFirst(from).prefix(1)))))
+            return answer(.success(.regions(MachMap(regions: memory.dropFirst(from).prefix(1).map { MachRegion(memory: $0, protection: 3, tag: 1) }, isWhole: true), bytes: memory.reduce(0) { $0 + $1.size }, count: memory.count)))
         }
         asked.append(question)
         open.append((question, answer))

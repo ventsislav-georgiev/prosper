@@ -56,12 +56,13 @@ final class ProcessLabAmount: ObservableObject {
     private static func count(_ session: ProcessLabSession, _ pages: RegionFilter, _ range: ScanRange) async -> UInt64? {
         var sum: UInt64 = 0, from = 0
         for _ in 0..<mostParts {
-            guard !Task.isCancelled, let part = await session.regions(pages, from: from) else { return nil }
+            guard !Task.isCancelled, case .success(let part)? = await session.regions(pages, from: from) else { return nil }
             if range == .all { return part.bytes }
-            sum = part.list.reduce(sum) { $0.addingReportingOverflow(Self.shared($1, range)).partialValue }
-            from += part.list.count
+            let regions = part.map.regions.map(\.memory)
+            sum = regions.reduce(sum) { $0.addingReportingOverflow(Self.shared($1, range)).partialValue }
+            from += regions.count
             // They come in the order of their addresses.
-            guard let last = part.list.last, from < part.count, last.start < range.end else { return sum }
+            guard let last = regions.last, from < part.count, last.start < range.end else { return sum }
         }
         return nil
     }

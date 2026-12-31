@@ -253,7 +253,7 @@ extension ProcessLabModel {
 
 /// What the menu of the bar offers.
 struct ProcessLabBarMenu: Equatable {
-    enum Verb { case changing, pick, names, goTo }
+    enum Verb { case changing, pick, files, regions, names, goTo }
     let changing: ProcessLabChanging?, isOpen: Bool
     @MainActor init(_ session: ProcessLabSession) { (changing, isOpen) = (ProcessLabChanging(session), session.state == .open) }
 }
@@ -262,25 +262,29 @@ extension ProcessLabModel {
         switch verb {
         case .changing: session.pressChanging()
         case .pick: open(.picker)
+        case .files: showFiles()
+        case .regions: showRegions()
         case .names: showNames()
         case .goTo: own.goTo.show()
         }
     }
 }
 
-/// Beside "Loaded Files", as far as there is room. The menu of the bar has both at any width.
-struct ProcessLabNamesButtons<Files: View>: View {
+/// Beside "Loaded Files", as far as there is room. The menu of the bar has all of them at any width.
+struct ProcessLabWindowButtons<Files: View>: View {
     let model: ProcessLabModel
     @ViewBuilder let files: Files
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: sz(8)) { files; names; goTo }
-            HStack(spacing: sz(8)) { files; names }
+            HStack(spacing: sz(8)) { files; regions; names; goTo }
+            HStack(spacing: sz(8)) { files; regions; names }
+            HStack(spacing: sz(8)) { files; regions }
             files
         }
     }
 
+    private var regions: some View { ProcessButton(title: ProcessLabView.regions) { [weak model] in model?.run(.regions) }.help("Shows all regions of memory this program has (\u{2325}\u{2318}R)") }
     private var names: some View { ProcessButton(title: ProcessLabModel.names) { [weak model] in model?.run(.names) }.help("Shows your names for addresses") }
     private var goTo: some View { ProcessButton(title: "Go To") { [weak model] in model?.run(.goTo) }.help("Goes to an address that you type (\u{2318}L)") }
 }

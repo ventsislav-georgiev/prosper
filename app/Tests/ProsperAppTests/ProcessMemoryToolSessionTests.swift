@@ -61,6 +61,12 @@ final class ProcessMemoryToolSessionTests: XCTestCase {
         let page = ProgramModulePage(stamp: 1, count: 1, cache: nil, files: [ProgramModuleFound(path: "/a", header: 2)])
         XCTAssertEqual([MemoryAsk.modulesStamp, .modules(from: 7)].map { call($0) }, [.modulesStamp, .modules(from: 7)])
         XCTAssertEqual([LabReply.modulesStamp(3), .modules(page), .changing].map { MemoryAnswer.of(.success($0)) }, [.success(.modulesStamp(3)), .success(.modules(page)), .success(.changing)])
+        // #3446: the regions.
+        let region = MachRegion(memory: MemoryRegion(start: 0x1000, size: 0x2000), protection: 3, tag: 1)
+        XCTAssertEqual(call(.regions(.all, from: 1_000)), .regions(.all, from: 1_000))
+        XCTAssertEqual(MemoryAnswer.of(.success(.regions(LabRegions(count: 9, bytes: 0x2000, isWhole: false, regions: [region])))),
+                       .success(.regions(MachMap(regions: [region], isWhole: false), bytes: 0x2000, count: 9)))
+        XCTAssertEqual(no(.regions(.all, from: -1)), .tooLong)
         XCTAssertEqual(no(.modules(from: -1)), .tooLong)
         XCTAssertEqual(no(.rows(from: -1, count: 1)), .tooLong)
         XCTAssertEqual(no(.rows(from: 0, count: 70_000)), .tooLong)

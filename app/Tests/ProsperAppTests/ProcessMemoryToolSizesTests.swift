@@ -64,8 +64,8 @@ final class ProcessMemoryToolSizesTests: XCTestCase {
             "LabMessage": [LabMessage.open(open)] + calls.map { LabMessage.call(1, $0) } + replies.map { LabMessage.reply(1, $0) },
             "LabDecoder": [decoder], "LabOutbox": [out], "MemoryToolClient": [client],
             "MemoryChange": [change], "MemoryChanged": changed, "MemoryHold": holds, "LabHand": [hand],
-            "MemorySearch": searches, "MemorySpot": [spot], "MemoryRow": [hit], "MemoryAsk": searches.flatMap { [MemoryAsk.first($0), .next($0)] } + [.values([spot]), .undo, .forget, .rows(from: 1, count: 2), .askToChange, .takeBack, .change([change]), .hold(holds), .letGo([1]), .modulesStamp, .modules(from: 1)],
-            "MemoryAnswer": [.rows([hit]), .values([bytes, nil]), .started, .undone(found: 1), .forgotten, .asking, .takenBack, .changed(changed), .holding(2), .modulesStamp(number), .modules(page), .changing] as [MemoryAnswer],
+            "MemorySearch": searches, "MemorySpot": [spot], "MemoryRow": [hit], "MemoryAsk": searches.flatMap { [MemoryAsk.first($0), .next($0)] } + [.values([spot]), .undo, .forget, .rows(from: 1, count: 2), .askToChange, .takeBack, .change([change]), .hold(holds), .letGo([1]), .modulesStamp, .modules(from: 1), .regions(.all, from: 1)],
+            "MemoryAnswer": [.rows([hit]), .values([bytes, nil]), .started, .undone(found: 1), .forgotten, .asking, .takenBack, .changed(changed), .holding(2), .modulesStamp(number), .modules(page), .changing, .regions(MachMap(regions: regions.regions, isWhole: true), bytes: 9, count: 1)] as [MemoryAnswer],
             "ProgramModulePage": [page], "List": [ProgramModuleReader.List(stamp: number, cache: page.cache, files: page.files)],
             "ProgramModuleReader": [ProgramModuleReader(FakeTarget([(number, bytes)])) { number }], "ProgramToolSource": [ProgramToolSource(client)],
         ]

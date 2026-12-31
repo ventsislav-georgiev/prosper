@@ -27,7 +27,7 @@ package enum MemoryAsk: Equatable, Sendable {
     case hold([MemoryHold]), letGo([UInt32])
     /// #3422: whether the loaded files are still the same ones, and the files from this place in the list on. 0 looks anew.
     case modulesStamp, modules(from: Int)
-    /// #3447: the memory a first search with these pages looks through, from this place in the list on.
+    /// #3446, #3447: the regions the filter takes, which are also those of a first search with it, from this place in the list on. 0 looks anew.
     case regions(RegionFilter, from: Int)
 }
 
@@ -78,10 +78,10 @@ package enum MemoryAnswer: Equatable, Sendable {
     /// Another number whenever the program loaded or unloaded something.
     case modulesStamp(UInt64)
     case modules(ProgramModulePage)
-    /// `bytes` and `count` of all of them, whatever part is in the list.
-    case regions(bytes: UInt64, count: Int, [MemoryRegion])
     /// Of `modules`: the program is just changing its list. Ask again later.
     case changing
+    /// As many as fit; `bytes` and `count`: of all of them. None is the end.
+    case regions(MachMap, bytes: UInt64, count: Int)
 }
 
 /// A hit.

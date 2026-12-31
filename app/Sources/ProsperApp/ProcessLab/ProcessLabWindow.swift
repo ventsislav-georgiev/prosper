@@ -15,6 +15,8 @@ final class ProcessLabWindow {
     private(set) var files: ProcessLabFilesWindow?
     /// #3443: the window of the own names, one at a time.
     private(set) var names: ProcessLabOwnNamesWindow?
+    /// #3446: the window of the memory regions, one at a time.
+    private(set) var regions: ProcessLabRegionsWindow?
     private var observers: [any NSObjectProtocol] = []
 
     // Seams: a row orders no window front, touches no saved frame, reads no real process and starts no tool.
@@ -30,6 +32,7 @@ final class ProcessLabWindow {
     var quitting = NotificationCenter.default
     var makeFiles: (ProcessLabSession) -> ProcessLabFilesWindow = { .live($0) }
     var makeNames: (ProcessLabOwnNames) -> ProcessLabOwnNamesWindow = { ProcessLabOwnNamesWindow(ProcessLabOwnNamesList($0)) }
+    var makeRegions: (ProcessLabSession) -> ProcessLabRegionsWindow = { .live($0) }
 
     init(makeModel: @escaping () -> ProcessLabModel = { ProcessLabWindow.liveModel() }) { self.makeModel = makeModel }
 
@@ -55,6 +58,7 @@ final class ProcessLabWindow {
         connect(model.saved, window)
         model.showNames = { [weak self] in self?.showNames() }
         model.own.isReadElsewhere = { [weak self] in self?.files != nil }
+        model.showRegions = { [weak self] in self?.showRegions() }
         func watch(_ center: NotificationCenter, _ name: Notification.Name, _ object: AnyObject?, _ run: @escaping @MainActor () -> Void) {
             observers.append(center.addObserver(forName: name, object: object, queue: .main) { _ in MainActor.assumeIsolated { run() } })
         }
@@ -80,6 +84,7 @@ final class ProcessLabWindow {
         observers = []
         files?.close()
         names?.close()
+        regions?.close()
         model?.close()
         (self.window, model) = (nil, nil)
         DockPolicy.windowDidHide(window)
@@ -127,6 +132,24 @@ final class ProcessLabWindow {
         guard let model, let window else { return }
         model.own.onGoTo(address)
         present(window)
+    }
+
+    /// #3446
+    private func showRegions() {
+        guard let model else { return }
+        if let regions { return regions.show() }
+        let new = makeRegions(model.session)
+        new.model.libraries = { [weak model] in model?.libraries }
+        new.model.whyNotSearch = { [weak model] in model?.whyNotSearchOnly }
+        new.model.search = { [weak self] region in
+            guard let self, let model = self.model else { return nil }
+            let words = model.searchOnly(region)
+            self.show()
+            return words
+        }
+        new.onClose = { [weak self] in self?.regions = nil }
+        regions = new
+        new.show()
     }
 
     private func show(sheet kind: ProcessLabModel.Sheet) {
