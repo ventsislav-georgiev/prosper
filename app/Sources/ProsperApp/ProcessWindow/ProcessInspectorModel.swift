@@ -654,6 +654,33 @@ final class ProcessInspectorModel: ObservableObject {
         return nil
     }
 
+    /// #3441: from the small window: an app, the first, with its helpers, by number and start time. One that a search or a rule hides
+    /// is left out; where that is the app itself, a line says so.
+    func goToPrograms(_ ids: [ProcessIdentity]) -> String? {
+        let there = ids.filter { id in !isEnded(id) && last.contains { $0.id == id } }
+        guard let first = there.first else { return "it has ended" }
+        if tree.isTree, !isAsking {
+            let above = Dictionary(last.map { ($0.id.pid, $0) }, uniquingKeysWith: { one, _ in one })
+            for id in there {
+                var at = above[id.pid], seen: Set = [id.pid]
+                while let parent = at.flatMap({ above[$0.parentPID] }), seen.insert(parent.id.pid).inserted {
+                    tree.setOpen(parent.id, true, inSearch: isSearching)
+                    at = parent
+                }
+            }
+        }
+        if let why = goToProgram(first.pid) { return why }
+        guard there.count > 1, rows.contains(where: { $0.id == first }) else { return nil }
+        actions.select(there.filter { id in rows.contains { $0.id == id } })
+        if wanted == nil, let pickAll = actions.pickAll { pickAll(there) } else { wantedAll = there }
+        return nil
+    }
+    private var wantedAll: [ProcessIdentity]?
+    func takeWantedAll() -> [ProcessIdentity]? {
+        defer { wantedAll = nil }
+        return wantedAll
+    }
+
     // MARK: hidden, show it? (#3231)
 
     /// The search or a rule keeps its row out of the list. One that stands there grey, above its programs, is there.

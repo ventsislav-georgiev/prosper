@@ -202,6 +202,9 @@ tag from the now-released section and put it on the new top draft.
 - Agents can look closer at one of your own programs while Process Inspector is on: its numbers, threads, libraries,
   windows (without titles) and recent past, what uses the most disk, energy or wakeups, and whose signature is on a
   file. Arguments, environment, working folder and open files are never told. (#3436)
+- Process Inspector: a small window below its menu bar item shows graphs of the Mac and the 15 busiest apps, each with
+  its helpers, by CPU, memory, disk, network or GPU. Pin it to keep it open; the list stands still while the pointer
+  is over it. (#3441)
 
 ## v2.215.0
 

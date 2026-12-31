@@ -178,6 +178,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         table.doubleAction = #selector(openClicked)
         model.actions.giveKeys = { [weak self] in self?.takeKeys(pick: false) }
         model.actions.pick = { [weak self] in self?.pick($0) }
+        model.actions.pickAll = { [weak self] in self?.pickAll($0) }        // #3441
         model.focusTable = { [weak self] in self?.takeKeys(pick: $0) }
         scroll.documentView = table
         scroll.hasVerticalScroller = true
@@ -219,6 +220,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
             // #3151: where the list was before the other tab, unless the person asked for another row meanwhile.
             if let place { table.scroll(to: place, rows: Dictionary(self.shown.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })) }
             if let id { pick(id) }
+            if let all = self.model.takeWantedAll() { pickAll(all) }        // #3441
         }
     }
 
@@ -577,6 +579,15 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         table.scrollRowToVisible(place)
     }
 
+    /// #3441: an app with its helpers.
+    private func pickAll(_ ids: [ProcessIdentity]) {
+        let wanted = Set(ids), places = IndexSet(shown.indices.filter { wanted.contains(shown[$0].id) && !isEnded($0) })
+        guard let first = places.first else { return }
+        takeKeys(pick: false)
+        table.selectRowIndexes(places, byExtendingSelection: false)
+        table.scrollRowToVisible(ids.first.flatMap { id in shown.firstIndex { $0.id == id } } ?? first)
+    }
+
     // MARK: new programs (#3124)
 
     @objc private func scrollBegins() { isScrolling = true; model.touch() }
@@ -648,7 +659,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     ]
 
     /// #3122: the menu of the row, and of Options in the program's own window, where only End and Force End stand.
-    static func rowMenu(_ ids: [ProcessIdentity], _ actions: ProcessActions, inOwnWindow: Bool = false, isEnded: Bool = false) -> NSMenu {
+    static func rowMenu(_ ids: [ProcessIdentity], _ actions: ProcessActions, inOwnWindow: Bool = false, isEnded: Bool = false, hasDetails: Bool = true) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         if inOwnWindow {
@@ -687,6 +698,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         menu.addItem(priorityItem(ids, actions))
         menu.addItem(backgroundItem(ids, actions))
         if let items = actions.noteItems?(ids) { items.forEach(menu.addItem) }      // #3095
+        guard hasDetails else { return menu }       // #3441: that window has no card
         menu.addItem(.separator())
         menu.addItem(ProcessMenuItem(title: actions.isCardOpen ? "Hide Details" : "Show Details") { [weak actions] in
             actions?.toggleCard()

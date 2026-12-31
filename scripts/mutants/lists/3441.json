@@ -1,0 +1,30 @@
+{
+ "entry": 3441,
+ "filter": "ProcessSmallWindowTests",
+ "mutants": [
+  {"name": "the-order-moves-under-the-pointer", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessSmallWindowModel.swift",
+   "old": "rows: isStill ? ProcessSmallGroups.still(content.rows, all) : ProcessSmallGroups.top(all),", "new": "rows: ProcessSmallGroups.top(all),",
+   "filter": "ProcessSmallWindowTests/testTheOrderStandsStillUnderThePointer", "expect": "killed", "note": "a click hits another program than the one aimed at"},
+  {"name": "a-helper-of-an-ended-app-joins-another", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessSmallWindowGroups.swift",
+   "old": "              (app.id.startSeconds, app.id.startMicroseconds) <= (row.id.startSeconds, row.id.startMicroseconds),\n", "new": "",
+   "filter": "ProcessSmallGroupsTests/testAHelperOfAnAppThatHasEnded", "expect": "killed", "note": "a number given out again takes the helpers of the old app"},
+  {"name": "closed-and-still-reading", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessSmallWindow.swift",
+   "old": "        model?.stop()\n", "new": "",
+   "filter": "ProcessSmallWindowTests/testClosedInAPauseItReadsNoMore", "expect": "killed", "note": "a closed window goes on reading"},
+  {"name": "a-section-that-is-not-shown-is-read", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessSmallWindowReader.swift",
+   "old": "        case .graphs, .cpu, .memory, .disk, .gpu: break\n", "new": "        case .graphs, .cpu, .memory, .disk, .gpu: new.gpuMemory = graphics()\n",
+   "filter": "ProcessSmallGroupsTests/testTheReaderReadsOnlyTheSection", "expect": "killed", "note": "the GPU is read for the list of the memory"},
+  {"name": "esc-closes-a-pinned-window", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessSmallWindow.swift",
+   "old": "if !model.layout.isPinned, !event.isARepeat { close() }", "new": "if !event.isARepeat { close() }",
+   "filter": "ProcessSmallWindowTests/testWhatClosesIt", "expect": "killed", "note": "the pin does not keep it open"},
+  {"name": "another-start-time-is-taken", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessSmallWindowGroups.swift",
+   "old": "if let new = now[old.id] { return new }", "new": "if let new = now[old.id] ?? all.first(where: { $0.id.pid == old.id.pid }) { return new }",
+   "filter": "ProcessSmallGroupsTests/testStandingStillOnlyTheNumbersChange", "expect": "killed", "note": "End meets a stranger that has the number now"},
+  {"name": "a-refused-value-is-a-zero", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessSmallWindowGroups.swift",
+   "old": "return isRefused || row.rates != nil ? .refused : .late", "new": "return isRefused || row.rates != nil ? .given(0) : .late",
+   "filter": "ProcessSmallGroupsTests/testARefusedValueIsNoZero", "expect": "killed", "note": "a program that macOS tells nothing of seems idle"},
+  {"name": "more-than-fifteen-rows", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessSmallWindowGroups.swift",
+   "old": "return Array(used.prefix(most))", "new": "return used",
+   "filter": "ProcessSmallGroupsTests/testAtMostFifteenTheBusiestFirst", "expect": "killed", "note": "the small window has a list without an end"}
+ ]
+}

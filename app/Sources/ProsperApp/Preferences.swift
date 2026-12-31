@@ -268,6 +268,7 @@ enum Preferences {
         static let processInspectorOpacity = "processInspectorOpacity"
         static let processInspectorColoursOff = "processInspectorColoursOff"
         static let processInspectorSaveKind = "processInspectorSaveKind"
+        static let processInspectorSmall = "processInspectorSmall"
         static let processInspectorSystemPage = "processInspectorSystemPage"
         static let processInspectorSystemCores = "processInspectorSystemCores"
         static let processInspectorSystemOrder = "processInspectorSystemOrder"
@@ -2050,6 +2051,12 @@ enum Preferences {
     static var processInspectorPage: ProcessPage {
         get { ProcessPage(stored: defaults.object(forKey: Keys.processInspectorPage)) }
         set { defaults.set(newValue.rawValue, forKey: Keys.processInspectorPage) }
+    }
+
+    /// #3441: the small window of the menu bar item: its section, size, place, pin and "Refresh Automatically". No Settings pane has it.
+    static var processInspectorSmall: ProcessSmallLayout {
+        get { ProcessSmallLayout(stored: defaults.object(forKey: Keys.processInspectorSmall)) }
+        set { defaults.set(newValue.kept, forKey: Keys.processInspectorSmall) }
     }
 
     /// #3100: the name of the section shown last in System Information; "": the summary. No Settings pane has it.

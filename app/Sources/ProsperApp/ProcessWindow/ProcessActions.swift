@@ -275,6 +275,8 @@ final class ProcessActions: ObservableObject {
     var windows: ProcessWindowAccess?
     /// The table sets both: the keys go back to it, and it selects a row.
     var giveKeys: (() -> Void)?, pick: ((ProcessIdentity) -> Void)?
+    /// #3441: several rows at once.
+    var pickAll: (([ProcessIdentity]) -> Void)?
     /// #3231: to a row that may be hidden; and what hides it goes, then it is chosen. The model sets both.
     var goTo: ((ProcessIdentity) -> Void)?, showHidden: ((ProcessIdentity) -> Void)?
     var announce: (String) -> Void = { _ in }
@@ -321,6 +323,7 @@ final class ProcessActions: ObservableObject {
         for wait in waits.values { wait.cancel() }
         waits = [:]
         (giveKeys, pick, goTo, showHidden) = (nil, nil, nil, nil)
+        pickAll = nil
         question = nil
         notes = []
         card = nil

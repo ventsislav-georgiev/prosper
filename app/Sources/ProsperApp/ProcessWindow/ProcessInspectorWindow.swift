@@ -49,6 +49,7 @@ final class ProcessInspectorWindow {
             pings.extLive = extLive
             traces.extLive = extLive
             whois.extLive = extLive
+            small.extLive = extLive          // #3441
             stacks.extLive = extLive
             if !extLive { window?.close() }
             details.allFacts.setLive(extLive)
@@ -88,6 +89,8 @@ final class ProcessInspectorWindow {
         case .whois: whois.open(.address(found.used))
         }
     }
+    /// #3441: the small window of the menu bar item. It stays when this one closes, and reads for itself then.
+    let small = ProcessSmallWindow()
     /// #3210: for "Open in Process Lab". nil, as in a row's own window: there is no such entry.
     var lab: ProcessLabGate?
     /// #3100: held while this window can be seen, so that System Information opens with full graphs. nil, as in a row's own window: none.
@@ -113,6 +116,7 @@ final class ProcessInspectorWindow {
         details.allFacts.tell = { [weak self] in self?.model?.announce($0) }
         details.allFacts.isWanted = { [weak self] in self.map { $0.window != nil || $0.details.count > 0 } ?? false }
         details.hasMain = { [weak self] in self?.model != nil }
+        small.join(self)            // #3441
         system.leaders = leaders
         system.openLeader = { [weak self] in self?.open($0) }
         details.services.book.tab = { [weak self] in self?.model?.frame.services }
@@ -148,6 +152,23 @@ final class ProcessInspectorWindow {
         guard show() else { return "the Process Inspector is off" }
         awaited = (pid, tell)
         return nil
+    }
+    /// #3441: from the small window: an app with its helpers. All of them are chosen, those that are still there.
+    func goToPrograms(_ ids: [ProcessIdentity]) -> String? {
+        if let model, let window {
+            if let why = model.goToPrograms(ids) { return why }
+            present(window)
+            return nil
+        }
+        guard show() else { return "the Process Inspector is off" }
+        awaitedGroup = ids
+        return nil
+    }
+    private var awaitedGroup: [ProcessIdentity]?
+    private func goToAwaitedGroup() {
+        guard let ids = awaitedGroup else { return }
+        awaitedGroup = nil
+        DispatchQueue.main.async { [weak self] in _ = self?.model?.goToPrograms(ids) }
     }
     private func goToAwaited() {
         guard let (pid, tell) = awaited else { return }
@@ -253,7 +274,9 @@ final class ProcessInspectorWindow {
             if let model { self?.windowBook.serve(model) }      // #3369
             self?.notes.model?.take($0)
             self?.log.book.take($0)        // #3430
+            if let model { self?.small.take($0, model.totals) }     // #3441
             self?.goToAwaited()
+            self?.goToAwaitedGroup()        // #3441
         }
         model.actions.service = { [weak self] in self?.serviceItem($0) }
         model.backgroundRefusal = { [weak self] row in self.flatMap { $0.background.refusal(row) } }        // #3183
@@ -268,6 +291,7 @@ final class ProcessInspectorWindow {
         model.alsoReads = { [weak self] in
             var reads: ProcessReads = self?.details.showsGPU == true ? .gpu : []
             if self?.details.showsSession == true { reads.insert(.sessions) }
+            reads.formUnion(self?.small.wanted ?? [])       // #3441
             return reads
         }
         model.frame.system = { [weak self] in self?.reading() }
@@ -340,6 +364,7 @@ final class ProcessInspectorWindow {
                 self.window = nil
                 self.log.follow(isMainOpen: false)
                 self.awaited = nil
+                self.awaitedGroup = nil
                 self.details.services.book.rest()
                 self.details.sessions.settle()
                 self.details.history.freeAllNotHeld()
