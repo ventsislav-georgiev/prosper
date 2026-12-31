@@ -36,6 +36,9 @@ final class ScanWork: @unchecked Sendable {
     let oldWidths: [Int], widths: [Int]
     /// The most bytes looked at from one place on.
     let readWidth: Int
+    /// #3435: what the hits of the scan before were found with, and those of this one.
+    let heldBits: ScanBits?, heldTogether: ScanTogether?
+    private let newBits: ScanBits?, newTogether: ScanTogether?
     private let step: Int
     /// Where the first place of each range lies; `step` leads from there to the next. Nil: where the range begins.
     private let ending: ScanEnding?
@@ -60,6 +63,8 @@ final class ScanWork: @unchecked Sendable {
     private var file: OldValueFile?
     private var count = 0
     private var usedMemory = 0
+    /// Room asked for by lists that still grow.
+    private var growing = 0
     private var usedDisk: UInt64 = 0
     /// Given out and not written yet, so the disk does not know of it.
     private var pendingDisk: UInt64 = 0
@@ -74,10 +79,13 @@ final class ScanWork: @unchecked Sendable {
         self.base = base
         self.memory = memory
         self.settings = settings
-        let typed = rule.patterns.map(\.count)
-        oldWidths = base?.widths ?? (rule.subject.isNumber ? [rule.type.size] : typed)
+        let typed = rule.together.map { [$0.stretch] } ?? rule.patterns.map(\.count)
+        oldWidths = base?.widths ?? (rule.subject.isNumber ? [rule.type.size] : rule.subject == .allNumbers ? [8] : typed)
         // What no longer is a text keeps the bytes it was held with.
         widths = typed.isEmpty || rule.isNot ? oldWidths : typed
+        (heldBits, heldTogether) = (base?.bits, base?.together)
+        newBits = rule.isNot ? base?.bits : rule.bits ?? base?.bits
+        newTogether = rule.isNot ? base?.together : rule.together ?? base?.together
         readWidth = (oldWidths + typed).max() ?? 1
         beyond = step < readWidth ? readWidth - 1 : 0
         isFirst = base == nil
@@ -105,7 +113,7 @@ final class ScanWork: @unchecked Sendable {
             if reason != nil { return nil }
             return ScanResult(type: rule.type, kind: rule.kind, step: step, subject: rule.subject, widths: widths,
                               blocks: blocks.sorted { $0.address < $1.address }, file: file, diskBytes: usedDisk,
-                              memoryBytes: usedMemory, notReadBytes: notRead, droppedCount: dropped)
+                              memoryBytes: usedMemory, notReadBytes: notRead, droppedCount: dropped, bits: newBits, together: newTogether)
         }
     }
 
@@ -136,15 +144,28 @@ final class ScanWork: @unchecked Sendable {
         return found.reduce(0) { $0 + Int($1.size / piece) + 1 }
     }
 
-    private func check() throws(ScanStop) {
+    func check() throws(ScanStop) {
         if let reason = stopped { throw reason }
     }
 
     private func work() {
         let now = Buffer(settings)
         var old: Buffer?
+        let finder = rule.together.map(TogetherFinder.init)
         do throws(ScanStop) {
             while let piece = try nextPiece() {
+                if rule.subject == .allNumbers || rule.subject == .together {
+                    switch (piece.held, rule.together, finder) {
+                    case (nil, let line?, let finder?): try firstTogether(piece, now, finder, line)
+                    case (nil, _, _): try firstAll(piece, now)
+                    case (let held?, _, let finder):
+                        if case .together(let hits) = held.form { try nextTogether(piece, hits, now, finder); break }
+                        if case .typedDense = held.form, old == nil, rule.needsOldBytes { old = Buffer(settings) }
+                        try nextAll(piece, held, now, old)
+                    }
+                    lock.withLock { doneBytes += UInt64(piece.starts) }
+                    continue
+                }
                 if !rule.subject.isNumber {
                     if case .dense? = piece.held?.form, old == nil, rule.needsOldBytes { old = Buffer(settings) }
                     if let held = piece.held { try nextPattern(piece, held, now, old) } else { try firstPattern(piece, now) }
@@ -157,6 +178,7 @@ final class ScanWork: @unchecked Sendable {
                 case .dense(let hits, let copy)?:
                     if old == nil, rule.needsOldBytes { old = Buffer(settings) }
                     try dense(piece, hits, copy, now, old)
+                case .typed?, .typedDense?, .together?: preconditionFailure("another search")
                 }
                 lock.withLock { doneBytes += UInt64(piece.starts) }
             }
@@ -196,8 +218,8 @@ final class ScanWork: @unchecked Sendable {
     private func first(_ piece: Piece, _ buffer: Buffer) throws(ScanStop) {
         let now = buffer.first(piece.length)
         let bad = try read(0..<piece.length, of: piece, into: now)
-        var hits = compare(UnsafeRawBufferPointer(now), nil, starts: piece.starts, step: step)
-        for range in bad { hits.remove(slots(touching: range, of: hits.slots)) }
+        var hits = compare(rule, UnsafeRawBufferPointer(now), nil, starts: piece.starts, step: step)
+        for range in bad { hits.remove(slots(touching: range, of: hits.slots, size: rule.type.size, step: step)) }
         try keep(piece, hits, UnsafeRawBufferPointer(now))
     }
 
@@ -207,7 +229,7 @@ final class ScanWork: @unchecked Sendable {
         var held = before
         var lost = 0
         for range in try read(0..<piece.length, of: piece, into: now) {
-            lost += held.remove(slots(touching: range, of: held.slots))
+            lost += held.remove(slots(touching: range, of: held.slots, size: rule.type.size, step: step))
         }
         countDropped(lost)
         guard held.count > 0 else { return }
@@ -215,7 +237,7 @@ final class ScanWork: @unchecked Sendable {
         if let old {
             try loadOld(copy, into: old)
         }
-        var hits = compare(UnsafeRawBufferPointer(now), old.map { UnsafeRawBufferPointer($0) }, starts: piece.starts,
+        var hits = compare(rule, UnsafeRawBufferPointer(now), old.map { UnsafeRawBufferPointer($0) }, starts: piece.starts,
                            step: step)
         hits.keep(in: held)
         try keep(piece, hits, UnsafeRawBufferPointer(now))
@@ -243,7 +265,7 @@ final class ScanWork: @unchecked Sendable {
         countDropped(offsets.count - places.count)
 
         let hits = new.withUnsafeBytes { new in
-            old.withUnsafeBytes { compare(new, $0, starts: new.count, step: size) }
+            old.withUnsafeBytes { compare(rule, new, $0, starts: new.count, step: size) }
         }
         guard hits.count > 0 else { return }
         var foundPlaces: [UInt32] = [], foundValues: [UInt8] = []
@@ -256,8 +278,8 @@ final class ScanWork: @unchecked Sendable {
         try add(piece, .sparse(offsets: foundPlaces, values: foundValues))
     }
 
-    private func compare(_ now: UnsafeRawBufferPointer, _ old: UnsafeRawBufferPointer?, starts: Int,
-                         step: Int) -> PieceHits {
+    func compare(_ rule: ScanRule, _ now: UnsafeRawBufferPointer, _ old: UnsafeRawBufferPointer?, starts: Int,
+                 step: Int) -> PieceHits {
         var hits = PieceHits()
         do { try PieceCompare.run(rule, piece: now, old: old, starts: starts, step: step, into: &hits) } catch {
             // The session checked the step, and old bytes are always as long as the new ones.
@@ -334,8 +356,7 @@ final class ScanWork: @unchecked Sendable {
     }
 
     /// The slots whose value lies in `range`, with one byte or more.
-    private func slots(touching range: Range<Int>, of slots: Int) -> Range<Int> {
-        let size = rule.type.size
+    func slots(touching range: Range<Int>, of slots: Int, size: Int, step: Int) -> Range<Int> {
         let low = range.lowerBound < size ? 0 : (range.lowerBound - size) / step + 1
         let high = (range.upperBound - 1) / step + 1
         return min(low, slots)..<max(min(low, slots), min(high, slots))
@@ -391,6 +412,22 @@ final class ScanWork: @unchecked Sendable {
         do { try copy.write(now, to: file) } catch { throw .file(error) }
         lock.withLock { pendingDisk -= bytes }
     }
+
+    /// Asked by a list before it grows, so that the limit counts for one piece too. Gives room for `least` bytes or more.
+    func grow(_ least: Int) throws(ScanStop) -> Int {
+        let limits = settings.limits
+        let got: Int? = lock.withLock {
+            let free = limits.memory - baseMemory - usedMemory - growing
+            guard least <= free else { return nil }
+            let got = min(max(least, 1 << 16), free)
+            growing += got
+            return got
+        }
+        guard let got else { throw .memory(limit: limits.memory) }
+        return got
+    }
+
+    func shrink(_ room: Int) { lock.withLock { growing -= room } }
 
     func add(_ piece: Piece, _ form: ScanBlock.Form) throws(ScanStop) {
         let block = ScanBlock(address: piece.address, starts: piece.starts, length: piece.length, form: form)

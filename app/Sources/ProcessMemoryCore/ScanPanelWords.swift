@@ -201,6 +201,7 @@ public enum ScanWords {
             let seen = shown(String(char))
             return "Character \(number(at, locale))\(seen.isEmpty ? "" : ", \u{201C}\(seen)\u{201D},") is not part of a byte: "
                 + "use 0 to 9, A to F, and ? or * for a gap."
+        case .notBit(_, let at): return "Character \(number(at, locale)) is no bit. Use 0, 1, and ? or * for one that does not matter."
         case .halfByte(let at):
             return "Character \(number(at, locale)) is only half a byte. Type two for each byte, such as 0A or ?A."
         case .onlyGaps: return "These are only gaps. Type at least one half of a byte."
@@ -324,7 +325,12 @@ public enum ScanWords {
         case .needsEarlierScan: "There is no earlier search to compare with."
         case .firstScanOnly: "\u{201C}Not known yet\u{201D} only works as a first search."
         case .otherType(let type): "The results are of another kind: \(name(type))."
-        case .otherSubject(let subject): "The results are of another kind: \(subject == .text ? name(ValueShape.text) : name(ValueShape.bytes))."
+        case .otherSubject(let subject):
+            switch subject {
+            case .text: "The results are of another kind: \(name(ValueShape.text))."
+            case .bytes: "The results are of another kind: \(name(ValueShape.bytes))."
+            case .number, .allNumbers, .bits, .together: "The results are of another kind than this search."
+            }
         case .badRule: "These choices do not go together."
         }
     }

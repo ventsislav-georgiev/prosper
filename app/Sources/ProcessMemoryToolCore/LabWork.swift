@@ -83,7 +83,7 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
             // As many whole rows as fit, and always one: it takes 2 KB at most. The caller goes on behind them.
             var rows: [LabRow] = [], room = LabWire.mostBytes
             for place in places {
-                let row = LabRow(address: place.address, old: place.bytes, now: try bytes(place.address, place.bytes.count), form: place.form)
+                let row = LabRow(address: place.address, old: place.bytes, now: try now(place), form: place.form, detail: place.detail)
                 room -= LabWire.size(row)
                 guard room >= 0 else { break }
                 rows.append(row)
@@ -112,6 +112,13 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
         }
     }
 
+    /// Several values have room between them: read in one go, at most as far as a line reaches, then cut out.
+    private func now(_ place: ScanPlace) throws(ReadFault) -> [UInt8]? {
+        guard case .parts(let parts)? = place.detail else { return try bytes(place.address, place.bytes.count) }
+        let all = try bytes(place.address, parts.map { $0.distance + $0.count }.max() ?? 0)
+        return all.map { all in parts.flatMap { all[$0.distance..<$0.distance + $0.count] } }
+    }
+
     /// nil: a part of it cannot be read.
     private func bytes(_ address: UInt64, _ count: Int) throws(ReadFault) -> [UInt8]? {
         var bytes = [UInt8](repeating: 0, count: count), fault: ReadFault?, got = 0
@@ -131,6 +138,11 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
                                  rounding: rule.rounding, locale: Locale(identifier: rule.locale))
         case .text: return try? ScanRule(rule.kind, searchText: rule.first, ignoresCase: rule.ignoresCase, isNot: rule.isNot)
         case .bytes: return try? ScanRule(rule.kind, searchBytes: rule.first, isNot: rule.isNot)
+        case .allNumbers:
+            return try? ScanRule(rule.kind, allNumbers: rule.first, secondText: rule.second, isNot: rule.isNot, isPercent: rule.isPercent,
+                                 rounding: rule.rounding, locale: Locale(identifier: rule.locale))
+        case .bits: return try? ScanRule(rule.kind, searchBits: rule.first, isNot: rule.isNot)
+        case .together: return try? ScanRule(rule.kind, searchLine: rule.first, isNot: rule.isNot)
         }
     }
 

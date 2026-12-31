@@ -34,6 +34,13 @@ public struct PieceHits: Equatable, Sendable {
         return result
     }
 
+    /// Whether the slot that starts at this byte is a hit.
+    func has(offset: Int) -> Bool {
+        let slot = offset / step
+        guard offset % step == 0, slot < slots else { return false }
+        return isAll || words[slot / 64] & 1 << UInt64(slot % 64) != 0
+    }
+
     /// Takes the hits in `range` out and gives how many there were.
     @discardableResult
     mutating func remove(_ range: Range<Int>) -> Int {

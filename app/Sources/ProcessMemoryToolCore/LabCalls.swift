@@ -71,14 +71,14 @@ package struct LabPiece: Equatable, Sendable {
 }
 
 /// What a rule looks for.
-package enum LabSubject: UInt8, Sendable, CaseIterable { case number = 1, text, bytes }
+package enum LabSubject: UInt8, Sendable, CaseIterable { case number = 1, text, bytes, allNumbers, bits, together }
 
 /// A rule as typed. The texts travel, never a Double or a pattern: ScanRule reads them in the tool, digit by digit.
 package struct LabRule: Equatable, Sendable {
     package let kind: RuleKind, subject: LabSubject
-    /// Beside a text or bytes always `patternType`.
+    /// Beside all but a number of one type always `patternType`.
     package let type: ValueType
-    /// The number, the text or the bytes in hex.
+    /// The number, the text, the bytes in hex, the bits, or the line of several values (ScanTogether.line).
     package let first: String
     package let second: String
     package let ignoresCase: Bool, isNot: Bool, isPercent: Bool
@@ -87,7 +87,7 @@ package struct LabRule: Equatable, Sendable {
     /// `rounded` beside all but a decimal.
     package let rounding: DecimalRounding
 
-    /// What ScanRule says for a text and for bytes: they are looked for at every byte.
+    /// What ScanRule says for all but a number of one type.
     package static let patternType = ValueType.uint8
 
     /// Any parts, also ones that contradict each other (`makesSense`).
@@ -103,6 +103,17 @@ package struct LabRule: Equatable, Sendable {
         self.init(kind, Self.patternType, subject: .bytes, first: searchBytes, isNot: isNot, locale: "")
     }
 
+    package init(_ kind: RuleKind, allNumbers first: String, second: String = "", isNot: Bool = false, isPercent: Bool = false,
+                 rounding: DecimalRounding = .rounded, locale: String) {
+        self.init(kind, Self.patternType, subject: .allNumbers, first: first, second: second, isNot: isNot, isPercent: isPercent, rounding: rounding, locale: locale)
+    }
+    package init(_ kind: RuleKind, searchBits: String, isNot: Bool = false) {
+        self.init(kind, Self.patternType, subject: .bits, first: searchBits, isNot: isNot, locale: "")
+    }
+    package init(_ kind: RuleKind, searchLine: String, isNot: Bool = false) {
+        self.init(kind, Self.patternType, subject: .together, first: searchLine, isNot: isNot, locale: "")
+    }
+
     /// No text is longer than the wire takes.
     var fits: Bool {
         first.utf8.count <= LabWire.longestFirst(subject) && second.utf8.count <= LabWire.longestTyped && locale.utf8.count <= LabWire.longestTyped
@@ -112,7 +123,8 @@ package struct LabRule: Equatable, Sendable {
     /// does not send such a rule, and the tool answers it with badRule.
     package var makesSense: Bool {
         guard !isNot || kind.takesNot, !isPercent || kind.takesPercent, !ignoresCase || subject == .text,
-              rounding == .rounded || subject == .number && type.isDecimal && kind.takesRounding && !isPercent else { return false }
+              rounding == .rounded || (subject == .number && type.isDecimal || subject == .allNumbers) && kind.takesRounding && !isPercent else { return false }
+        if subject == .allNumbers { return type == Self.patternType }
         return subject == .number || type == Self.patternType && kind.takesPattern && !isPercent
     }
 }
@@ -188,8 +200,10 @@ package struct LabRow: Equatable, Sendable {
     package let now: [UInt8]?
     /// How a text lies there; nil for all else.
     package let form: TextForm?
-    package init(address: UInt64, old: [UInt8], now: [UInt8]?, form: TextForm? = nil) {
-        (self.address, self.old, self.now, self.form) = (address, old, now, form)
+    /// Of all number types, single bits and several values. Never beside a form.
+    package let detail: ScanDetail?
+    package init(address: UInt64, old: [UInt8], now: [UInt8]?, form: TextForm? = nil, detail: ScanDetail? = nil) {
+        (self.address, self.old, self.now, self.form, self.detail) = (address, old, now, form, detail)
     }
 }
 
@@ -202,7 +216,7 @@ package enum LabNo: UInt8, Sendable, CaseIterable {
     case badRule = 1, badStep, needsEarlierScan, firstScanOnly, otherType, alreadyScanning, nothingToUndo, unreadable
     /// The file of old values failed.
     case file
-    /// The results are places of a text or of bytes, and the rule looks for something else.
+    /// The results are not those of a number of one type, and the rule looks for something else.
     case otherSubject
     /// The person allowed reading only.
     case onlyReading

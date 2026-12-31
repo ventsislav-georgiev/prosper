@@ -29,9 +29,10 @@ package enum LabMessage: Equatable, Sendable {
 }
 
 package enum LabWire {
-    /// Stays 1 while no tool has shipped. From the first signed one on (#3363) every change of what goes over the wire raises
+    /// No tool has shipped. From the first signed one on (#3363) every change of what goes over the wire raises
     /// it: a new call or answer, another field, another limit.
-    package static let version: UInt8 = 1
+    /// #3435 raised it before that: three new kinds of a rule, and what their hits say.
+    package static let version: UInt8 = 2
     package static let mostPieces = 1000, mostBytes = 1 << 20, mostRows = 1000, mostRegions = 1000
     /// Calls without an answer yet.
     /// Four for the hits, their list and what the person presses, and one that the names of the program use (ProgramToolSource).
@@ -39,7 +40,7 @@ package enum LabWire {
     /// A number and a locale.
     package static let longestTyped = 64
     /// A text of 256 characters with four bytes each, or 256 bytes in hex with a space between them, which are 767. And the
-    /// longest hit, which is such a text in either form (ScanPattern.mostBytes).
+    /// longest hit, which is such a text in either form (ScanPattern.mostBytes), or several values (ScanTogether.mostStretch).
     package static let longestPattern = 1024, longestHit = 1024
     package static let longestAsker = 512
     /// The longest frame to the tool: changes of 256 KB in all with as many expected bytes, 12 bytes before each of the 256,
@@ -51,13 +52,13 @@ package enum LabWire {
 
     static func longestFirst(_ subject: LabSubject) -> Int {
         switch subject {
-        case .number: longestTyped
-        case .text, .bytes: longestPattern
+        case .number, .allNumbers: longestTyped
+        case .text, .bytes, .bits, .together: longestPattern
         }
     }
 
     /// What a row takes in the frame.
-    static func size(_ row: LabRow) -> Int { 8 + 1 + 1 + 4 + row.old.count + 1 + (row.now.map { 4 + $0.count } ?? 0) }
+    static func size(_ row: LabRow) -> Int { 8 + says(row).count + 1 + 4 + row.old.count + 1 + (row.now.map { 4 + $0.count } ?? 0) }
 
     package static func frame(_ message: LabMessage) -> [UInt8] {
         let (kind, rest): (UInt8, [UInt8]) = switch message {
@@ -180,7 +181,7 @@ package enum LabWire {
             out = [5] + bytes(UInt32(clamping: rows.count))
             for row in rows {
                 out += bytes(row.address)
-                out.append(form(row.form))
+                out += says(row)
                 out += part(row.old)
                 out += part(row.now)
             }
@@ -227,11 +228,16 @@ package enum LabWire {
         for part in [r.kind.rawValue, r.type.rawValue, r.first, r.second, r.locale] { out += text(part) }
         return out
     }
-    private static func form(_ form: TextForm?) -> UInt8 {
-        switch form {
-        case nil: 0
-        case .utf8: 1
-        case .utf16: 2
+    /// The form of a text, or a detail: one byte says which, and what it needs follows.
+    private static func says(_ row: LabRow) -> [UInt8] {
+        switch (row.form, row.detail) {
+        case (.utf8, _): [1]
+        case (.utf16, _): [2]
+        case (nil, nil): [0]
+        case (nil, .bit(let bit)): [3, UInt8(clamping: bit)]
+        case (nil, .types(let types)): [4] + bytes(types.bits)
+        case (nil, .parts(let parts)):
+            [5] + bytes(UInt32(clamping: parts.count)) + parts.flatMap { bytes(UInt16(clamping: $0.distance)) + bytes(UInt16(clamping: $0.count)) }
         }
     }
     /// Two bits for each kind of page, then two marks.
@@ -367,11 +373,27 @@ private struct LabParts: SizesOnly {
         return LabRule(kind, type, subject: subject, first: try text(LabWire.longestFirst(subject)), second: try text(most),
                        ignoresCase: marks & 1 != 0, isNot: marks & 2 != 0, isPercent: marks & 4 != 0, rounding: rounding, locale: try text(most))
     }
-    mutating func form() throws(Problem) -> TextForm? {
+    /// What a row says beside its bytes. Values only that a scan can give.
+    mutating func says() throws(Problem) -> (form: TextForm?, detail: ScanDetail?) {
         switch try byte() {
-        case 0: nil
-        case 1: .utf8
-        case 2: .utf16
+        case 0: return (nil, nil)
+        case 1: return (.utf8, nil)
+        case 2: return (.utf16, nil)
+        case 3:
+            let bit = try byte()
+            guard bit < 8 else { throw .payload }
+            return (nil, .bit(Int(bit)))
+        case 4:
+            guard let types = ScanTypes(bits: try number(UInt16.self)) else { throw .payload }
+            return (nil, .types(types))
+        case 5:
+            var parts: [ScanPart] = []
+            for _ in 0..<(try count(ScanTogether.mostValues)) {
+                let part = ScanPart(distance: Int(try number(UInt16.self)), count: Int(try number(UInt16.self)))
+                guard part.distance + part.count <= ScanTogether.mostStretch else { throw .payload }
+                parts.append(part)
+            }
+            return (nil, .parts(parts))
         default: throw .payload
         }
     }
@@ -463,9 +485,9 @@ private struct LabParts: SizesOnly {
         case 5:
             var rows: [LabRow] = []
             for _ in 0..<(try count(LabWire.mostRows)) {
-                let address = try number(UInt64.self), form = try form()
+                let address = try number(UInt64.self), (form, detail) = try says()
                 guard let old = try part(LabWire.longestHit) else { throw .payload }
-                rows.append(LabRow(address: address, old: old, now: try part(LabWire.longestHit), form: form))
+                rows.append(LabRow(address: address, old: old, now: try part(LabWire.longestHit), form: form, detail: detail))
             }
             return .results(rows)
         case 6: return .refused(try named(LabNo.self))

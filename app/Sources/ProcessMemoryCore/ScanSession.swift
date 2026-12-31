@@ -107,7 +107,8 @@ public final class ScanSession: @unchecked Sendable {
     public var progress: ScanProgress? { lock.withLock { running }?.progress }
 
     /// Starts a new search. When it is done everything of the search before is freed; when it stops early that stays.
-    /// `step` nil means the size of the type. A text and bytes are looked for at every byte. An ending takes the place of
+    /// `step` nil means the size of the type. All but a number of one type is
+    /// looked for at every byte, or says its steps itself. An ending takes the place of
     /// the step, for numbers: only such addresses are visited.
     public func first(_ rule: ScanRule, step: Int? = nil, ending: ScanEnding? = nil,
                       done: @escaping @Sendable (ScanEnd) -> Void) throws(ScanRefusal) {

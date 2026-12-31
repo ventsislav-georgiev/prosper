@@ -52,7 +52,7 @@ package struct MemorySearch: Equatable, Sendable {
         func text(_ number: TypedValue?, _ typed: String, _ place: Int) -> String {
             guard rule.kind.typedValues > place else { return "" }
             if case .whole(let whole)? = number?.number { return "\(whole)" }   // typed in hex or as a sum
-            return rule.subject.isNumber ? String(typed.map { marks.contains($0) ? "." : $0 }) : typed
+            return rule.subject.isNumber || rule.subject == .allNumbers ? String(typed.map { marks.contains($0) ? "." : $0 }) : typed
         }
         (first, second) = (text(rule.first, fields.value, 0), text(rule.second, fields.secondValue, 1))
         ignoresCase = rule.subject == .text && rule.kind.typedValues > 0 && fields.ignoresCase
@@ -88,16 +88,23 @@ package struct MemoryRow: Equatable, Sendable {
     /// nil: cannot be read.
     package var now: [UInt8]?
     package let form: TextForm?
-    package init(address: UInt64, old: [UInt8], now: [UInt8]?, form: TextForm? = nil) {
-        (self.address, self.old, self.now, self.form) = (address, old, now, form)
+    /// #3435: of all number types, single bits and several values.
+    package let detail: ScanDetail?
+    package init(address: UInt64, old: [UInt8], now: [UInt8]?, form: TextForm? = nil, detail: ScanDetail? = nil) {
+        (self.address, self.old, self.now, self.form, self.detail) = (address, old, now, form, detail)
     }
 
     /// Bytes of it as text. Those of a text are the other program's: clean them before they are shown.
     package func text(_ bytes: [UInt8], _ subject: ScanSubject, hex: Bool, locale: Locale) -> String? {
         switch subject {
         case .number(let type): KeptValue.text(bytes, kind: type, hex: hex, locale: locale)
+        // As the first type it can be. The panel has no words for bits and for several values yet: their bytes.
+        case .allNumbers:
+            if case .types(let types)? = detail, let type = types.types.first, bytes.count >= type.size {
+                KeptValue.text(Array(bytes.prefix(type.size)), kind: type, hex: hex, locale: locale)
+            } else { nil }
         case .text: ScanWords.text(ScanPlace(address: address, bytes: bytes, form: form))
-        case .bytes: bytes.compactMap { KeptValue.text([$0], kind: .uint8, hex: true, locale: locale)?.dropFirst(2) }.joined(separator: " ")
+        case .bytes, .bits, .together: bytes.compactMap { KeptValue.text([$0], kind: .uint8, hex: true, locale: locale)?.dropFirst(2) }.joined(separator: " ")
         }
     }
 }

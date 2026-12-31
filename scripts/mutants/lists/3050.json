@@ -6,7 +6,7 @@
      "old": "at.address += UInt64(starts)", "new": "at.address += UInt64(starts) - (at.address + UInt64(starts) < range.end ? 8 : 0)",
      "expect": "killed", "filter": "ProcessMemoryScanTests/testAValueOverTheBorderOfTwoPiecesIsFoundOnce", "note": "the next piece starts 8 bytes too early"},
     {"name": "m2_hits_on_a_lost_page_are_kept", "file": "app/Sources/ProcessMemoryCore/ScanWork.swift",
-     "old": "lost += held.remove(slots(touching: range, of: held.slots))", "new": "lost += slots(touching: range, of: held.slots).count",
+     "old": "lost += held.remove(slots(touching: range, of: held.slots, size: rule.type.size, step: step))", "new": "lost += slots(touching: range, of: held.slots, size: rule.type.size, step: step).count",
      "expect": "killed", "filter": "ProcessMemoryScanTests/testPagesGoneBeforeTheNextScanDropOutAndAreCounted", "note": "zeros of an unread page count as a change"},
     {"name": "m3_undo_keeps_the_new_list", "file": "app/Sources/ProcessMemoryCore/ScanSession.swift",
      "old": "            current = back\n", "new": "            current = freed ?? back\n",

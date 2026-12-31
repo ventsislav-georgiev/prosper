@@ -131,11 +131,27 @@ final class ProcessMemoryToolWireTests: XCTestCase {
         }
     }
 
+    func testARowSaysTypesBitAndPlaces() {
+        let parts = [ScanPart(distance: 0, count: 4), ScanPart(distance: 1016, count: 8)]
+        let details = [ScanDetail.bit(0), .bit(7), .parts([]), .parts(parts)] + (0..<10).compactMap { ScanTypes(bits: 1 << $0).map(ScanDetail.types) }
+        let none = LabWire.frame(.reply(1, .results([]))).count
+        for detail in details {
+            let row = LabRow(address: 5, old: [1, 2], now: [3, 4], detail: detail), frame = LabWire.frame(.reply(1, .results([row, row])))
+            XCTAssertEqual(decoded(frame), .success(.reply(1, .results([row, row]))))
+            XCTAssertEqual(frame.count, none + 2 * LabWire.size(row))
+        }
+        for wrong in [ScanDetail.bit(8), .parts([ScanPart(distance: 1017, count: 8)]), .parts([ScanPart](repeating: parts[0], count: 17))] {
+            XCTAssertEqual(decoded(LabWire.frame(.reply(1, .results([LabRow(address: 5, old: [1], now: nil, detail: wrong)])))), .failure(.payload))
+        }
+    }
+
     // MARK: limits
 
     func testTheLongestTypedTexts() throws {
         XCTAssertEqual(LabWire.longestPattern, ScanPattern.longestText * 4)
         XCTAssertEqual(LabWire.longestHit, ScanPattern.mostBytes)
+        XCTAssertEqual(LabWire.longestHit, ScanTogether.mostStretch)
+        XCTAssertEqual(LabWire.longestPattern, ScanTogether.longestLine)
         let text = String(repeating: "😀", count: ScanPattern.longestText), hex = Array(repeating: "4F", count: ScanPattern.longestBytes).joined(separator: " ")
         for rule in [LabRule(.exact, searchText: text), LabRule(.exact, searchBytes: hex)] {
             XCTAssertTrue(LabCall.scanNext(rule).fits)
@@ -151,6 +167,8 @@ final class ProcessMemoryToolWireTests: XCTestCase {
             (rule(.number, 64, 64, 64), true), (rule(.number, 65), false), (rule(.number, 1, 65), false), (rule(.number, 1, 1, 65), false),
             (rule(.text, 1024, 64, 64), true), (rule(.text, 1025), false), (rule(.text, 1, 65), false), (rule(.text, 1, 0, 65), false),
             (rule(.bytes, 1024), true), (rule(.bytes, 1025), false),
+            (rule(.allNumbers, 64, 64, 64), true), (rule(.allNumbers, 65), false), (rule(.bits, 1024), true), (rule(.bits, 1025), false),
+            (rule(.together, 1024), true), (rule(.together, 1025), false),
         ]
         for (rule, fits) in rows {
             let what = "\(rule.subject) \(rule.first.count) \(rule.second.count) \(rule.locale.count)"
@@ -189,6 +207,10 @@ final class ProcessMemoryToolWireTests: XCTestCase {
                 core = rule.ignoresCase ? nil : try ScanRule(rule.kind, type: rule.type, text: "11", secondText: "12", isNot: rule.isNot, isPercent: rule.isPercent, rounding: rule.rounding)
             case .text: core = rule.isPercent || rule.rounding != .rounded ? nil : try ScanRule(rule.kind, searchText: "11", ignoresCase: rule.ignoresCase, isNot: rule.isNot)
             case .bytes: core = rule.isPercent || rule.ignoresCase || rule.rounding != .rounded ? nil : try ScanRule(rule.kind, searchBytes: "11", isNot: rule.isNot)
+            case .allNumbers:
+                core = rule.ignoresCase ? nil : try ScanRule(rule.kind, allNumbers: "11", secondText: "12", isNot: rule.isNot, isPercent: rule.isPercent, rounding: rule.rounding)
+            case .bits: core = rule.isPercent || rule.ignoresCase || rule.rounding != .rounded ? nil : try ScanRule(rule.kind, searchBits: "11", isNot: rule.isNot)
+            case .together: core = rule.isPercent || rule.ignoresCase || rule.rounding != .rounded ? nil : try ScanRule(rule.kind, searchLine: "1:1 1:2", isNot: rule.isNot)
             }
             XCTAssertEqual(rule.makesSense, core?.makesSense == true && core?.type == rule.type, rule.told)
             XCTAssertEqual(LabCall.scanNext(rule).makesSense, rule.makesSense)
@@ -268,6 +290,31 @@ final class ProcessMemoryToolWireTests: XCTestCase {
                 throw MemoryPracticeTests.Trouble(description: "not written at \(from)")
             }
         }
+    }
+
+    func testAllTypesBitsAndSeveralValuesThroughTheRealTool() throws {
+        let practice = try PracticeRig(), tool = LabRealTool(), events = tool.events
+        defer { practice.end() }
+        let page = try practice.made("region 1"), writer = try practice.writer(), at = page + 64
+        // 40,000 as four bytes, then after a gap of 4 a mark, and a run of bits no other byte has.
+        try put([0x40, 0x9C, 0, 0, 1, 1, 1, 1, 0xA7, 0x5B, 0xC3, 0x1D, 0, 0, 0, 0], writer, at: at)
+        let client = try tool.client("yes", on: practice, folder: tempDir()), here = ScanRange(start: page, end: page + 4096)
+        client.start()
+        try tool.opened()
+        func start(_ rule: LabRule) -> UInt64? { scan(client, events, .scanStart(rule, step: 0, RegionFilter(), range: here))?.count }
+
+        XCTAssertEqual(start(LabRule(.exact, allNumbers: "40000", locale: Self.locale)), 1)
+        let types = try XCTUnwrap(ScanTypes(bits: 0b11_1000))
+        XCTAssertEqual(rows(client), [LabRow(address: at, old: [0x40, 0x9C, 0, 0], now: [0x40, 0x9C, 0, 0], detail: .types(types))], "eight bytes are another number")
+        XCTAssertEqual(start(LabRule(.exact, searchBits: "0001 1101 1100 0011 0101 1011 1010 011")), 1)
+        XCTAssertEqual(rows(client), [LabRow(address: at + 8, old: [0xA7, 0x5B, 0xC3, 0x1D], now: [0xA7, 0x5B, 0xC3, 0x1D], detail: .bit(1))])
+        XCTAssertEqual(start(LabRule(.exact, searchLine: "4P:40000 W:4 B:'A7 5B'")), 1)
+        try put([0xA8], writer, at: at + 8)
+        let parts = ScanDetail.parts([ScanPart(distance: 0, count: 4), ScanPart(distance: 8, count: 2)])
+        XCTAssertEqual(rows(client), [LabRow(address: at, old: [0x40, 0x9C, 0, 0, 0xA7, 0x5B], now: [0x40, 0x9C, 0, 0, 0xA8, 0x5B], detail: parts)])
+        XCTAssertEqual(scan(client, events, .scanNext(LabRule(.changed, searchLine: "")))?.count, 1)
+        XCTAssertEqual(client.answer(.scanNext(LabRule(.exact, searchBits: "1"))), .success(.refused(.otherSubject)))
+        XCTAssertEqual(client.answer(.scanStart(LabRule(.exact, searchLine: "4:"), step: 0, RegionFilter())), .success(.refused(.badRule)))
     }
 
     func testTextsBytesPercentAndNotThroughTheRealTool() throws {

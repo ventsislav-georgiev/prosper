@@ -54,6 +54,11 @@ extension LabRule {
                       rounding: rule.rounding, locale: MemorySearch.locale)
         case .text: self.init(rule.kind, searchText: search.first, ignoresCase: search.ignoresCase, isNot: rule.isNot)
         case .bytes: self.init(rule.kind, searchBytes: search.first, isNot: rule.isNot)
+        case .allNumbers:
+            self.init(rule.kind, allNumbers: search.first, second: search.second, isNot: rule.isNot, isPercent: rule.isPercent, rounding: rule.rounding,
+                      locale: MemorySearch.locale)
+        case .bits: self.init(rule.kind, searchBits: search.first, isNot: rule.isNot)
+        case .together: self.init(rule.kind, searchLine: search.first, isNot: rule.isNot)
         }
     }
 }
@@ -64,7 +69,7 @@ extension MemoryAnswer {
         case .success(.started): .success(.started)
         case .success(.undone(let hits)): .success(.undone(found: Int(clamping: hits.count)))
         case .success(.forgotten): .success(.forgotten)
-        case .success(.results(let rows)): .success(.rows(rows.map { MemoryRow(address: $0.address, old: $0.old, now: $0.now, form: $0.form) }))
+        case .success(.results(let rows)): .success(.rows(rows.map { MemoryRow(address: $0.address, old: $0.old, now: $0.now, form: $0.form, detail: $0.detail) }))
         case .success(.pieces(let pieces)): .success(.values(pieces))
         case .success(.asking): .success(.asking)
         case .success(.takenBack): .success(.takenBack)

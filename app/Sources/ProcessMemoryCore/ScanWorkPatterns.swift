@@ -29,7 +29,7 @@ extension ScanWork {
                 // Cut at the end of the piece: the address space may end there.
                 Int($0) / forms..<min(Int($0) / forms + self.readWidth, piece.length)
             }, piece, into: now)
-            var test = HeldTest(rule: rule, oldWidths: oldWidths, now: UnsafeRawBufferPointer(now), bad: bad)
+            var test = HeldTest(rule: rule, oldWidths: oldWidths, bits: heldBits, now: UnsafeRawBufferPointer(now), bad: bad)
             var found: [UInt32] = [], kept: [UInt8] = []
             values.withUnsafeBytes { values in
                 var at = 0
@@ -45,7 +45,7 @@ extension ScanWork {
             countDropped(test.lost)
             if !found.isEmpty { try add(piece, .sparse(offsets: found, values: kept)) }
         case .dense(let hits, let copy):
-            var test = HeldTest(rule: rule, oldWidths: oldWidths, now: UnsafeRawBufferPointer(now),
+            var test = HeldTest(rule: rule, oldWidths: oldWidths, bits: heldBits, now: UnsafeRawBufferPointer(now),
                                 bad: try read(0..<piece.length, of: piece, into: now))
             if let old { try loadOld(copy, into: old) }
             var bits = SlotBits(piece.starts * forms)
@@ -55,6 +55,7 @@ extension ScanWork {
             }
             countDropped(test.lost)
             try keepPattern(piece, bits.hits, UnsafeRawBufferPointer(now))
+        case .typed, .typedDense, .together: preconditionFailure("another search")
         }
     }
 
@@ -83,6 +84,8 @@ private struct HeldTest {
     let rule: ScanRule
     /// Bytes held for each form.
     let oldWidths: [Int]
+    /// Of a run of bits, for each form the bits that matter.
+    let masks: [[UInt8]]?
     let now: UnsafeRawBufferPointer
     /// What could not be read, lowest first.
     let bad: [Range<Int>]
@@ -90,8 +93,9 @@ private struct HeldTest {
     /// Held places that could not be read.
     private(set) var lost = 0
 
-    init(rule: ScanRule, oldWidths: [Int], now: UnsafeRawBufferPointer, bad: [Range<Int>]) {
+    init(rule: ScanRule, oldWidths: [Int], bits: ScanBits?, now: UnsafeRawBufferPointer, bad: [Range<Int>]) {
         (self.rule, self.oldWidths, self.now, self.bad) = (rule, oldWidths, now, bad)
+        masks = bits.map { bits in (0..<8).map(bits.masks) }
     }
 
     /// `old`: the bytes held for this place; there when the rule needs them.
@@ -106,6 +110,10 @@ private struct HeldTest {
         switch rule.kind {
         case .same, .changed:
             guard let old else { return false }
+            if let mask = masks?[form] {
+                let isSame = mask.indices.allSatisfy { (now[place + $0] ^ old.load(fromByteOffset: $0, as: UInt8.self)) & mask[$0] == 0 }
+                return isSame == (rule.kind == .same)
+            }
             return (memcmp(base + place, old, width) == 0) == (rule.kind == .same)
         default:
             // Another text may be longer than the one before. Where the memory ends before it does, it is not there.

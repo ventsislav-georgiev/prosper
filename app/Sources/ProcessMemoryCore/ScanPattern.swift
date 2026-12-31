@@ -4,6 +4,11 @@ import Foundation
 public enum ScanSubject: Equatable, Hashable, Sendable {
     case number(ValueType)
     case text, bytes
+    /// #3435: a number as each of the types at once.
+    case allNumbers
+    case bits
+    /// Several values near each other.
+    case together
 
     public var isNumber: Bool { if case .number = self { true } else { false } }
 }
@@ -39,6 +44,8 @@ public enum PatternRefusal: Error, Equatable, Sendable {
     case tooLong(limit: Int)
     /// This character stands for no half of a byte. The first character is number 1.
     case notHex(Character, at: Int)
+    /// This character stands for no bit.
+    case notBit(Character, at: Int)
     /// Only one half of a byte stands here.
     case halfByte(at: Int)
     /// It would be found everywhere.
@@ -71,7 +78,7 @@ struct ScanPattern: Equatable, Sendable {
         case none
     }
 
-    private init(ways: [[UInt8]], masks: [UInt8], cuts: [Int]) {
+    init(ways: [[UInt8]], masks: [UInt8], cuts: [Int]) {
         count = masks.count
         self.masks = masks
         self.ways = Array(ways.joined())
@@ -184,6 +191,14 @@ struct ScanPattern: Equatable, Sendable {
         if bytes.isEmpty { throw .empty }
         if masks.allSatisfy({ $0 == 0 }) { throw .onlyGaps }
         return ScanPattern(ways: [bytes], masks: masks, cuts: [])
+    }
+
+    /// Bytes with gaps, as `bytes` reads them.
+    var hex: String {
+        zip(ways, masks).map { byte, mask in
+            func half(_ shift: UInt8) -> String { mask >> shift & 0xF == 0 ? "?" : String(byte >> shift & 0xF, radix: 16, uppercase: true) }
+            return half(4) + half(0)
+        }.joined(separator: " ")
     }
 
     // MARK: Finding

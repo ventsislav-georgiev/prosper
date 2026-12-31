@@ -40,6 +40,25 @@ extension ScanLook: SizesOnly { public var sizes: String { "\(title.count) chara
 extension ScanArea: SizesOnly { public var sizes: String { "a range" + (ending == nil ? "" : " with an ending") } }
 extension ScanShare: SizesOnly { public var sizes: String { "\(high == nil ? 1 : 2) parts" } }
 extension ScanShare.Part: SizesOnly { public var sizes: String { "a part" } }
+extension ScanBits: SizesOnly { public var sizes: String { "\(count) bits" } }
+extension ScanTogether: SizesOnly { public var sizes: String { "\(values.count) values in \(stretch) bytes" } }
+extension ScanTogether.Value: SizesOnly { public var sizes: String { what.sizes } }
+extension ScanTogether.What: SizesOnly {
+    public var sizes: String {
+        switch self {
+        case .number(let kind, let text): "\(kind), \(text.count) characters"
+        case .range(let kind, let low, let high): "\(kind), \(low.count) characters and \(high.count)"
+        case .any(let kind): "any \(kind)"
+        case .same(let kind, _): "the same \(kind)"
+        case .text(let text, let form, _): "text, \(form.rawValue), \(text.count) characters"
+        case .bytes(let text): "bytes, \(text.count) characters"
+        case .gap: "a gap"
+        }
+    }
+}
+extension ScanTogether.Test: SizesOnly { public var sizes: String { "a test" } }
+extension ScanTogether.Part: SizesOnly { public var sizes: String { "\(size) bytes" } }
+extension TogetherHits: SizesOnly { public var sizes: String { "\(places.count) places, \(values.count) bytes" } }
 extension ScanPlace: SizesOnly { public var sizes: String { "\(bytes.count) bytes" + (form.map { ", \($0.rawValue)" } ?? "") } }
 extension ScanPattern: SizesOnly { public var sizes: String { "\(count) bytes" } }
 extension ScanBlock: SizesOnly { public var sizes: String { "\(starts) starts, \(length) bytes, \(form.sizes)" } }
@@ -48,6 +67,9 @@ extension ScanBlock.Form: SizesOnly {
         switch self {
         case .sparse(let offsets, let values): "sparse, \(offsets.count) places, \(values.count) bytes"
         case .dense(let hits, let old): "dense, \(hits.count) places, \(old.length) bytes"
+        case .typed(let offsets, _, let values): "sparse, \(offsets.count) places, \(values.count) bytes"
+        case .typedDense(let places, let groups, let old): "dense, \(places.count) places, \(groups.count) kinds, \(old.length) bytes"
+        case .together(let hits): hits.sizes
         }
     }
 }
@@ -72,6 +94,7 @@ extension PatternRefusal: SizesOnly {
         case .empty: "empty"
         case .tooLong(let limit): "longer than \(limit)"
         case .notHex: "not hex"
+        case .notBit: "no bit"
         case .halfByte: "half a byte"
         case .onlyGaps: "only gaps"
         }

@@ -61,6 +61,10 @@ public struct ScanRule: Equatable, Sendable {
     let share: ScanShare?
     /// What to find, one for each form of a text, in the order of `TextForm`; empty where nothing is typed.
     let patterns: [ScanPattern]
+    /// #3435, all number types: a rule for each type that can hold what was typed.
+    let parts: [ScanRule]
+    let bits: ScanBits?
+    let together: ScanTogether?
 
     /// Texts the rule does not take are not looked at.
     public init(_ kind: RuleKind, type: ValueType, text: String = "", secondText: String = "", isNot: Bool = false,
@@ -76,6 +80,7 @@ public struct ScanRule: Equatable, Sendable {
         self.isPercent = isPercent
         self.rounding = rounding
         patterns = []
+        (parts, bits, together) = ([], nil, nil)
         if isPercent, kind.takesPercent {
             let part = { (text: String) throws(TypedValueRefusal) in try ScanShare.part(text, locale: locale) }
             let low = try read(.first, part), high = try read(.second, part)
@@ -104,20 +109,51 @@ public struct ScanRule: Equatable, Sendable {
         self.init(kind, .bytes, kind.typedValues > 0 ? [try .bytes(searchBytes)] : [], isNot)
     }
 
-    private init(_ kind: RuleKind, _ subject: ScanSubject, _ patterns: [ScanPattern], _ isNot: Bool) {
+    /// #3435: a number as each type at once. A type that cannot hold a typed number is left out, with "not" too; it is
+    /// refused when none is left. A whole number counts with a sign and without, so 200 is looked for in one byte too.
+    public init(_ kind: RuleKind, allNumbers text: String, secondText: String = "", isNot: Bool = false, isPercent: Bool = false,
+                rounding: DecimalRounding = .rounded, locale: Locale = .current) throws(RuleRefusal) {
+        var parts: [ScanRule] = [], refusal: RuleRefusal?
+        for type in ValueType.allCases {
+            do throws(RuleRefusal) {
+                parts.append(try ScanRule(kind, type: type, text: text, secondText: secondText, isNot: isNot, isPercent: isPercent,
+                                          rounding: type.isDecimal ? rounding : .rounded, locale: locale))
+            } catch { refusal = error }
+        }
+        // The last one is that of the type that takes the most.
+        if parts.isEmpty, let refusal { throw refusal }
+        self.init(kind, .allNumbers, [], isNot, isPercent: isPercent, rounding: rounding, parts: parts)
+    }
+
+    /// #3435: a run of bits, "1?0"; see `ScanBits`.
+    public init(_ kind: RuleKind, searchBits: String, isNot: Bool = false) throws(PatternRefusal) {
+        let bits = kind.typedValues > 0 ? try ScanBits(searchBits) : nil
+        self.init(kind, .bits, bits?.patterns ?? [], isNot, bits: bits)
+    }
+
+    /// #3435: several values that stand together, as `ScanTogether.line` writes them.
+    public init(_ kind: RuleKind, searchLine: String, isNot: Bool = false) throws(TogetherFault) {
+        self.init(kind, .together, [], isNot, together: kind.typedValues > 0 ? try ScanTogether(line: searchLine) : nil)
+    }
+
+    private init(_ kind: RuleKind, _ subject: ScanSubject, _ patterns: [ScanPattern], _ isNot: Bool, isPercent: Bool = false,
+                 rounding: DecimalRounding = .rounded, parts: [ScanRule] = [], bits: ScanBits? = nil, together: ScanTogether? = nil) {
         self.subject = subject
         type = .uint8
         self.kind = kind
-        (first, second, share, isPercent, rounding) = (nil, nil, nil, false, .rounded)
+        (first, second, share, self.isPercent, self.rounding) = (nil, nil, nil, isPercent, rounding)
+        (self.parts, self.bits, self.together) = (parts, bits, together)
         self.isNot = isNot
         self.patterns = patterns
     }
 
     public var needsOldBytes: Bool { kind.needsOldBytes || isPercent }
 
+    private var takesNumbers: Bool { subject.isNumber || subject == .allNumbers }
+
     /// False when its parts contradict each other. The session refuses such a rule.
     public var makesSense: Bool {
-        (!isNot || kind.takesNot) && (!isPercent || kind.takesPercent) && (subject.isNumber || kind.takesPattern)
-            && (rounding == .rounded || type.isDecimal && kind.takesRounding && !isPercent)
+        (!isNot || kind.takesNot) && (!isPercent || kind.takesPercent) && (!isPercent || takesNumbers) && (takesNumbers || kind.takesPattern)
+            && (rounding == .rounded || (type.isDecimal || subject == .allNumbers) && kind.takesRounding && !isPercent)
     }
 }

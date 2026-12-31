@@ -1,0 +1,33 @@
+{
+  "entry": 3435,
+  "filter": "ProcessMemoryScanAllTests|ProcessMemoryScanTogetherTests",
+  "mutants": [
+    {"name": "m1_a_type_at_a_wrong_step", "file": "app/Sources/ProcessMemoryCore/ScanWorkAll.swift",
+     "old": "var hits = compare(test.rule, UnsafeRawBufferPointer(now), nil, starts: piece.starts, step: size)", "new": "var hits = compare(test.rule, UnsafeRawBufferPointer(now), nil, starts: piece.starts, step: 1)",
+     "expect": "killed", "filter": "ProcessMemoryScanAllTests/testAllTypesFindWhatASlowSearchFinds", "note": "each type lies at multiples of its own size"},
+    {"name": "m2_a_hit_over_a_border_is_lost", "file": "app/Sources/ProcessMemoryCore/ScanWorkTogether.swift",
+     "old": "before: bad.first?.lowerBound ?? now.count)", "new": "before: bad.first?.lowerBound ?? piece.starts)",
+     "expect": "killed", "filter": "ProcessMemoryScanTogetherTests/testBordersTheSameTwiceAndTheStretch", "note": "the second value lies in the next piece"},
+    {"name": "m3_a_hit_behind_the_border_is_there_twice", "file": "app/Sources/ProcessMemoryCore/ScanWorkTogether.swift",
+     "old": "for word in 0..<(piece.starts + 63) / 64 {\n            var left = finder.starts(word)\n            while left != 0 {\n                let place = word * 64 + left.trailingZeroBitCount\n                left &= left - 1\n                if place >= piece.starts { break }\n", "new": "for word in 0..<(now.count + 63) / 64 {\n            var left = finder.starts(word)\n            while left != 0 {\n                let place = word * 64 + left.trailingZeroBitCount\n                left &= left - 1\n",
+     "expect": "killed", "filter": "ProcessMemoryScanTogetherTests/testBordersTheSameTwiceAndTheStretch", "note": "a place belongs to the piece it starts in"},
+    {"name": "m4_any_order_is_the_order_typed", "file": "app/Sources/ProcessMemoryCore/TogetherFinder.swift",
+     "old": "return line.order == .given ? inOrder(place, end) : anyOrder(place, end)", "new": "return inOrder(place, end)",
+     "expect": "killed", "filter": "ProcessMemoryScanTogetherTests/testBordersTheSameTwiceAndTheStretch", "note": "9 before 7"},
+    {"name": "m5_a_bit_counted_from_the_other_end", "file": "app/Sources/ProcessMemoryCore/ScanBlock.swift",
+     "old": "detail: subject == .bits ? .bit(form) : nil))", "new": "detail: subject == .bits ? .bit(7 - form) : nil))",
+     "expect": "killed", "filter": "ProcessMemoryScanAllTests/testBitsAreFoundAsASlowSearchFindsThem", "note": "bit 0 is the lowest"},
+    {"name": "m6_a_type_that_no_longer_fits_is_kept", "file": "app/Sources/ProcessMemoryCore/ScanWorkAll.swift",
+     "old": "fits[$0 / room] |= held[$0 / room] & test.types", "new": "fits[$0 / room] |= held[$0 / room]",
+     "expect": "killed", "filter": "ProcessMemoryScanAllTests/testATypeThatNoLongerFitsIsGone", "note": "200 is no signed byte"},
+    {"name": "m7_the_stretch_is_one_byte_too_wide", "file": "app/Sources/ProcessMemoryCore/TogetherFinder.swift",
+     "old": "min(place + line.stretch, good, bytes.count)", "new": "min(place + line.stretch + 1, good, bytes.count)",
+     "expect": "killed", "filter": "ProcessMemoryScanTogetherTests/testBordersTheSameTwiceAndTheStretch", "note": "24 bytes do not lie within 23"},
+    {"name": "m8_the_widest_stretch_is_not_asked", "file": "app/Sources/ProcessMemoryCore/ScanTogether.swift",
+     "old": "if stretch > Self.mostStretch {", "new": "if stretch < 0 {",
+     "expect": "killed", "filter": "ProcessMemoryScanTogetherTests/testEveryLimitAndEveryFault", "note": "1,025 bytes"},
+    {"name": "m9_stop_is_not_heard_in_a_piece", "file": "app/Sources/ProcessMemoryCore/ScanWorkTogether.swift",
+     "old": "                try check()\n                guard finder.isFound", "new": "                guard finder.isFound",
+     "expect": "killed", "filter": "ProcessMemoryScanTogetherTests/testStopIsHeardInTheMiddleOfAPiece", "note": "the piece would be finished first"}
+  ]
+}
