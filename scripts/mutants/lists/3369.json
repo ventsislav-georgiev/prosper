@@ -25,6 +25,9 @@
      "expect": "killed", "filter": "ProcessWindowTitleTests/testTheSearchFindsItAndFollows"},
     {"name": "m8_a_new_answer_does_not_reach_the_table", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowBook.swift",
      "old": "for follower in followers.values { follower.hear() }", "new": "",
-     "expect": "killed", "filter": "ProcessWindowTitleWindowTests/testNotRespondingInTheMainListTheLegendAndTheListOfWindows"}
+     "expect": "killed", "filter": "ProcessWindowTitleWindowTests/testNotRespondingInTheMainListTheLegendAndTheListOfWindows"},
+    {"name": "m9_an_app_that_is_none_is_asked_about", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowBook.swift",
+     "old": "guard let serial = find(\"GetProcessForPID\"),", "new": "guard let serial = find(\"GetProcessForPID\") ?? UnsafeMutableRawPointer(bitPattern: 8),",
+     "expect": "killed", "filter": "ProcessWindowTitleTests/testWithNobodyWhoTellsNothingIsSaid"}
   ]
 }

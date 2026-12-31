@@ -24,11 +24,11 @@ extension MacWindowReading {
     }
 }
 
-/// Which apps take no events. No public function of macOS tells it for all apps, so the app has no `isHung` yet (OQ-2850).
+/// Which apps take no events, by what the window server itself says. No app is asked anything: one that hangs would not answer.
 struct ProcessHangReader: Sendable {
     /// The apps that have a place in the window server.
     var apps: @MainActor @Sendable () -> [Int32] = { [] }
-    /// nil: nobody tells, and then nothing is said anywhere. Not called on the main thread.
+    /// nil: this version of macOS does not tell, and then nothing is said anywhere. Not called on the main thread.
     var isHung: (@Sendable (Int32) -> Bool)?
     /// The program that has this number now.
     var identity: @Sendable (Int32) -> ProcessIdentity? = { _ in nil }
@@ -37,6 +37,30 @@ struct ProcessHangReader: Sendable {
         guard let isHung else { return [] }
         // Who it is comes first: a number that is given out again right after it is another program's.
         return Set(apps.compactMap { pid in identity(pid).flatMap { isHung(pid) ? $0 : nil } })
+    }
+
+    static func live() -> Self {
+        Self(apps: { NSWorkspace.shared.runningApplications.filter { $0.activationPolicy != .prohibited && !$0.isTerminated }.map(\.processIdentifier) },
+             isHung: call { dlsym(UnsafeMutableRawPointer(bitPattern: -2) /* RTLD_DEFAULT */, $0) }, identity: ProcessIdentity.now)
+    }
+
+    /// Declared in no public header, used by the word of the operator (OQ-2850) and only here: bool …EventIsAppUnresponsive(int connection, const ProcessSerialNumber *app). Looked up by name;
+    /// with one of the three missing there is no answer at all.
+    static func call(_ find: (String) -> UnsafeMutableRawPointer?) -> (@Sendable (Int32) -> Bool)? {
+        typealias Connection = @convention(c) () -> Int32
+        typealias Serial = @convention(c) (Int32, UnsafeMutableRawPointer) -> Int32
+        typealias Ask = @convention(c) (Int32, UnsafeRawPointer) -> Bool
+        guard let serial = find("GetProcessForPID"),
+              let (connection, ask) = ["SLS", "CGS"].compactMap({ kind in
+                  find(kind + "MainConnectionID").flatMap { main in find(kind + "EventIsAppUnresponsive").map { (main, $0) } }
+              }).first else { return nil }
+        let toSerial = unsafeBitCast(serial, to: Serial.self), main = unsafeBitCast(connection, to: Connection.self), isStuck = unsafeBitCast(ask, to: Ask.self)
+        return { pid in
+            var number: (UInt32, UInt32) = (0, 0)       // a ProcessSerialNumber
+            // Not an app, or gone: the window server has nothing to say about it.
+            guard toSerial(pid, &number) == 0, number != (0, 0) else { return false }
+            return isStuck(main(), &number)
+        }
     }
 }
 
@@ -85,7 +109,7 @@ final class ProcessWindowBook {
     }
 
     /// The app's own: this Mac.
-    func goLive() { reader = .live() }
+    func goLive() { (reader, hangs) = (.live(), .live()) }
 
     /// Whether this macOS says which apps take no events.
     var tellsHangs: Bool { hangs.isHung != nil }

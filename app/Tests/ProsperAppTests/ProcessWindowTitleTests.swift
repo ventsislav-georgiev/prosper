@@ -195,6 +195,19 @@ final class ProcessWindowTitleTests: XCTestCase {
     }
 
     func testWithNobodyWhoTellsNothingIsSaid() async throws {
+        let all = ["GetProcessForPID", "SLSMainConnectionID", "SLSEventIsAppUnresponsive", "CGSMainConnectionID", "CGSEventIsAppUnresponsive"]
+        func has(_ names: [String]) -> Bool { ProcessHangReader.call { names.contains($0) ? UnsafeMutableRawPointer(bitPattern: 8) : nil } != nil }       // never called
+        XCTAssertTrue(has(all) && has(Array(all.prefix(3))) && has([all[0]] + all.suffix(2)))
+        XCTAssertFalse(has([]) || has(Array(all.dropFirst())) || has(Array(all.prefix(2))) || has([all[0], all[1], all[4]]), "one of the three is missing")
+        // This Mac's own, about a program of this row that is no app.
+        if let isHung = ProcessHangReader.call({ dlsym(UnsafeMutableRawPointer(bitPattern: -2), $0) }) {
+            let child = Process()
+            child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+            child.arguments = ["60"]
+            try child.run()
+            XCTAssertFalse(isHung(child.processIdentifier))
+            kill(child.processIdentifier, SIGTERM)
+        }
         let mac = MadeUpMac(), book = mac.book(tellsHangs: false), model = ProcessFeed().model()
         model.windowBook = book
         mac.hung = [7]
