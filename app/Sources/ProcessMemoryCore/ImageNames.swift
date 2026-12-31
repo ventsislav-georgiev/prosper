@@ -19,6 +19,8 @@ struct ImageEntry {
         /// A start of a function that no name was found for.
         static let nameless = Marks(rawValue: 32)
         static let placeless = Marks(rawValue: 64)
+        /// Not from a table of names but from a class.
+        static let method = Marks(rawValue: 128)
     }
 }
 

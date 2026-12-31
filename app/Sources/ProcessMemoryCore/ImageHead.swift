@@ -178,6 +178,7 @@ public struct ImageHead: Equatable, Sendable, PointerMapPrivate {
     }
 
     public var isInSharedCache: Bool { flags & 0x8000_0000 != 0 }
+    var isFile: Bool { part != nil }
 
     /// A part of a file, one of `ImagePart.all`.
     public init(file: any ImageSource, part: ImagePart, isWanted: @escaping () -> Bool = { true }) throws(ImageFault) {

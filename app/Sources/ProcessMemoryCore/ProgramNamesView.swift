@@ -110,12 +110,14 @@ public struct ProgramNamesView: Sendable, PointerMapPrivate {
     let list: ProgramModules?
     let isChanging: Bool
     let slots: [ProgramModule.ID: ProgramNames.Slot]
-    /// Those whose table is still to come, and those whose readable forms are.
-    let loading: Set<ProgramModule.ID>, unfolded: Set<ProgramModule.ID>
+    /// Those whose table is still to come, those whose readable forms are, and those whose methods are.
+    let loading: Set<ProgramModule.ID>, unfolded: Set<ProgramModule.ID>, unclassed: Set<ProgramModule.ID>
 
-    private func answer<Value>(_ value: Value, _ asked: [ProgramModule], needsReadable: Bool = false) -> ProgramAnswer<Value> {
-        let layer = needsReadable ? ProgramNames.Layer.readable : .whole, coming = needsReadable ? unfolded : loading
-        let open = asked.filter { ($0.head != nil) && (slots[$0.id]?.layer ?? .none) < layer }, waiting = open.count { coming.contains($0.id) }
+    private func answer<Value>(_ value: Value, _ asked: [ProgramModule], needs layer: ProgramNames.Layer = .whole) -> ProgramAnswer<Value> {
+        let coming = layer == .classes ? unclassed : layer == .readable ? unfolded : loading
+        let open = asked.filter { one in
+            one.head != nil && (slots[one.id]?.layer ?? .none) < (layer == .classes && !one.hasClasses ? .readable : layer)
+        }, waiting = open.count { coming.contains($0.id) }
         return ProgramAnswer(number: list?.number ?? 0, value: value, loaded: asked.count - open.count, loading: waiting,
                              missing: open.count - waiting, isChanging: isChanging, used: asked.map(\.id).filter { slots[$0]?.table != nil })
     }
@@ -207,7 +209,9 @@ public struct ProgramNamesView: Sendable, PointerMapPrivate {
                 result.append(ProgramNamePlace(module: module.id, address: place, isStub: isStub))
             }
         }
-        return answer(result.filter { !$0.isStub } + result.filter(\.isStub), asked, needsReadable: true)
+        // Only the name of a method can still come out of the classes.
+        let isMethod = name.hasPrefix("-[") || name.hasPrefix("+[")
+        return answer(result.filter { !$0.isStub } + result.filter(\.isStub), asked, needs: isMethod ? .classes : .readable)
     }
 
     /// The names that hold a text. Nil when it was no longer wanted. It goes through all names, so not on the main thread.

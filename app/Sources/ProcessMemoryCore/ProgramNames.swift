@@ -26,18 +26,21 @@ public struct ProgramNamesProgress: Equatable, Sendable {
     public let of: Int
     /// The one being read now.
     public let current: ProgramModule.ID?
+    /// Counted are the names of methods from the classes, which come when all tables are there.
+    public var isClasses = false
 }
 
 /// The names of a program's modules, read while somebody asks for them.
 ///
-/// Three layers, each of use at once: the exported names and starts of functions, the whole table, the readable forms.
+/// Four layers, each of use at once: the exported names and starts of functions, the whole table, the readable forms, and
+/// for a module with Objective-C classes the names of their methods.
 /// One module is read at a time: each layer for all modules asked for, those in view first, then the main file, then the
 /// others. Without `follow` or `ask` nothing is read and nothing runs; there is no timer in it.
 ///
 /// Every call but `look` returns at once. What was read for a module that is gone or no longer wanted is thrown away.
 public final class ProgramNames: @unchecked Sendable {
     enum Layer: Int, CaseIterable, Comparable {
-        case none, exports, whole, readable
+        case none, exports, whole, readable, classes
         static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
     }
 
@@ -225,10 +228,10 @@ public final class ProgramNames: @unchecked Sendable {
     }
 
     /// Locked. Whether anything is still to be read of it.
-    private func isOpen(_ module: ProgramModule, below layer: Layer = .readable) -> Bool {
+    private func isOpen(_ module: ProgramModule, below layer: Layer = .classes) -> Bool {
         guard module.head != nil else { return false }
         guard let slot = state.slots[module.id] else { return true }
-        return slot.mark == nil && slot.layer < layer
+        return slot.mark == nil && slot.layer < min(layer, module.hasClasses ? .classes : .readable)
     }
 
     /// Locked. The first one is asked for most.
@@ -249,7 +252,7 @@ public final class ProgramNames: @unchecked Sendable {
 
     /// Starts the next piece of work when none is running. One that is no longer wanted runs until it notices.
     private func pump() {
-        let next: (job: Job, table: ImageTable?, cache: ProgramSharedCache?)? = lock.withLock {
+        let next: (job: Job, slot: Slot, cache: ProgramSharedCache?)? = lock.withLock {
             guard state.running == nil, let list = state.list, state.listState != .gone else { return nil }
             let wished = wished()
             for layer in Layer.allCases.dropFirst() {
@@ -257,30 +260,36 @@ public final class ProgramNames: @unchecked Sendable {
                 state.jobs += 1
                 let job = Job(id: state.jobs, module: module, layer: layer, number: list.number)
                 state.running = job
-                return (job, state.slots[module.id]?.table, state.cache)
+                return (job, state.slots[module.id] ?? Slot(), state.cache)
             }
             return nil
         }
-        guard let (job, table, cache) = next else { return }
+        guard let (job, slot, cache) = next else { return }
         let (id, memory, own) = (job.id, memory, own)
         run { [weak self] in
             let isWanted: @Sendable () -> Bool = { [weak self] in self?.isWanted(id) ?? false }
             guard isWanted() else { self?.finish(id, .failure(.stopped)); return }
-            let result = Self.read(job, table, memory, own, cache, isWanted)
+            let result = Self.read(job, slot, memory, own, cache, isWanted)
             self?.finish(id, result)
         }
     }
 
     private func isWanted(_ id: UInt64) -> Bool { lock.withLock { state.running.map { $0.id == id && $0.isWanted } ?? false } }
 
-    private static func read(_ job: Job, _ table: ImageTable?, _ memory: any ImageSource, _ own: ProgramOwnCache?,
+    private static func read(_ job: Job, _ slot: Slot, _ memory: any ImageSource, _ own: ProgramOwnCache?,
                              _ cache: ProgramSharedCache?, _ isWanted: @escaping @Sendable () -> Bool) -> Result<Slot, ImageFault> {
         do throws(ImageFault) {
             guard let head = job.module.head else { throw .unreadable }
-            if job.layer == .readable, let table {
+            if job.layer == .readable, let table = slot.table {
                 return .success(Slot(layer: .readable, table: table, readable: try ProgramReadableIndex(table, isWanted: isWanted)))
             }
-            let source = own.flatMap { $0.holds(job.module, of: cache) ? $0.memory : nil } ?? memory
+            let ours = own.flatMap { $0.holds(job.module, of: cache) ? $0 : nil }, source = ours?.memory ?? memory
+            if job.layer == .classes, let table = slot.table {
+                let work = ImageWork(isWanted)
+                let found = try ImageClasses(head, ImageReader(source: source, work: work), selectors: ours?.selectors)
+                let (joined, moved) = try table.joined(found, work)
+                return .success(Slot(layer: .classes, table: joined, readable: slot.readable.map { ProgramReadableIndex($0, moved: moved) }))
+            }
             let isFirst = job.layer == .exports
             let made = try ImageTable(head, from: isFirst ? ProgramExportsSource(source, head) : source, isWanted: isWanted)
             return .success(Slot(layer: isFirst ? .exports : .whole, table: made))
@@ -343,9 +352,9 @@ public final class ProgramNames: @unchecked Sendable {
         lock.withLock {
             let wished = wished()
             guard !wished.isEmpty else { return nil }
-            let open = wished.count { isOpen($0, below: .whole) }
-            return ProgramNamesProgress(done: wished.count - open, of: wished.count,
-                                        current: state.running.flatMap { $0.isWanted ? $0.module.id : nil })
+            let job = state.running.flatMap { $0.isWanted ? $0 : nil }, isClasses = job?.layer == .classes
+            let open = wished.count { isOpen($0, below: isClasses ? .classes : .whole) }
+            return ProgramNamesProgress(done: wished.count - open, of: wished.count, current: job?.module.id, isClasses: isClasses)
         }
     }
 
@@ -373,7 +382,8 @@ public final class ProgramNames: @unchecked Sendable {
             let wished = wished()
             return ProgramNamesView(list: state.list, isChanging: state.listState == .changing, slots: state.slots,
                                     loading: Set(wished.filter { isOpen($0, below: .whole) }.map(\.id)),
-                                    unfolded: Set(wished.filter { isOpen($0) }.map(\.id)))
+                                    unfolded: Set(wished.filter { isOpen($0, below: .readable) }.map(\.id)),
+                                    unclassed: Set(wished.filter { isOpen($0) }.map(\.id)))
         }
     }
 

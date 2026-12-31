@@ -6,7 +6,12 @@ public struct ProgramOwnCache: Sendable, PointerMapPrivate {
     public let cache: ProgramSharedCache
     let memory: any ImageSource
 
-    init(cache: ProgramSharedCache, memory: any ImageSource) { (self.cache, self.memory) = (cache, memory) }
+    /// From where the names of its methods count; nil when that is not certain.
+    let selectors: UInt64?
+
+    init(cache: ProgramSharedCache, memory: any ImageSource, selectors: UInt64? = nil) {
+        (self.cache, self.memory, self.selectors) = (cache, memory, selectors)
+    }
 
     /// Nil when the system does not say which cache we have.
     public static func ours() -> ProgramOwnCache? {
@@ -19,7 +24,7 @@ public struct ProgramOwnCache: Sendable, PointerMapPrivate {
         for number in 0..<_dyld_image_count() {
             guard let head = _dyld_get_image_header(number), head.pointee.flags & 0x8000_0000 != 0 else { continue }
             let slide = UInt64(bitPattern: Int64(_dyld_get_image_vmaddr_slide(number)))
-            return ProgramOwnCache(cache: ProgramSharedCache(id: id, slide: slide), memory: OwnMemory())
+            return ProgramOwnCache(cache: ProgramSharedCache(id: id, slide: slide), memory: OwnMemory(), selectors: ImageSelectorBase.ours)
         }
         return nil
     }
@@ -31,7 +36,7 @@ public struct ProgramOwnCache: Sendable, PointerMapPrivate {
     }
 
     /// Through the kernel, so that an address without memory is an answer and not a crash.
-    private struct OwnMemory: ImageSource {
+    struct OwnMemory: ImageSource {
         func read(_ offset: UInt64, into buffer: UnsafeMutableRawBufferPointer) throws(ReadFault) -> Int {
             let (rc, count) = MachCalls().read(mach_task_self_, offset, buffer)
             guard rc == KERN_SUCCESS else { throw .unreadable }

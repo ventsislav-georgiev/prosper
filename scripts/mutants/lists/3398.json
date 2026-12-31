@@ -21,7 +21,7 @@
      "old": "min(end, starts[after])", "new": "end",
      "expect": "killed", "filter": "ProcessMemoryImageTests/testAFunctionReachesUpToTheNextStartOrTheEndOfItsSection", "note": "the distance to the next start"},
     {"name": "m7_a_name_from_another_section", "file": "app/Sources/ProcessMemoryCore/ImageTable.swift",
-     "old": "other.segment == spot.segment,\n              other.section == spot.section else { return nil }\n        // Of", "new": "other.segment == spot.segment else { return nil }\n        // Of",
+     "old": "other.segment == spot.segment,\n              other.section == spot.section else { return nil }\n        if entries", "new": "other.segment == spot.segment else { return nil }\n        if entries",
      "expect": "killed", "filter": "ProcessMemoryImageTests/testANameNearAnAddress", "note": "data would be called by the last function"},
     {"name": "m8_a_longer_name_for_the_system", "file": "app/Sources/ProcessMemoryCore/ImageReadable.swift",
      "old": "static let longestName = 2_048", "new": "static let longestName = 4_096",

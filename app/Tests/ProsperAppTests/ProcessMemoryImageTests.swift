@@ -275,7 +275,7 @@ final class ProcessMemoryImageTests: XCTestCase {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/ProcessMemoryCore")
         let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasPrefix("Image") }
-        XCTAssertEqual(files.count, 5)
+        XCTAssertEqual(files.count, 8)
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)
             XCTAssertEqual(ImportScan.modules(in: text), ["Foundation"], file.lastPathComponent)

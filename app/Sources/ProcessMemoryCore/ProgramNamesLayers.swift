@@ -44,6 +44,11 @@ struct ProgramReadableIndex: Sendable, PointerMapPrivate {
         entries = found
     }
 
+    /// The same names in a table whose rows were moved, in the same order.
+    init(_ other: ProgramReadableIndex, moved: [UInt32]) {
+        entries = other.entries.map { Entry(hash: $0.hash, row: moved[Int($0.row)]) }
+    }
+
     var bytes: Int { entries.count * MemoryLayout<Entry>.stride }
 
     func addresses(of text: String, in table: ImageTable) -> [UInt64] {

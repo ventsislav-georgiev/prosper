@@ -70,6 +70,94 @@ public struct ImageTable: Sendable, PointerMapPrivate {
         placed = Self.first(entries.count) { entries[$0].marks.contains(.placeless) }
     }
 
+    private init(_ old: ImageTable, _ entries: [ImageEntry], _ block: [UInt8], _ byName: [UInt32], placed: Int, damage: [ImageDamage]) {
+        (head, starts, self.entries, self.block, self.byName) = (old.head, old.starts, entries, block, byName)
+        (self.placed, self.damage) = (placed, damage)
+    }
+
+    /// #3424: with the methods of its classes. At each address the names of the tables come first, then those of methods that
+    /// the tables do not have; only a row without a name goes where a method has one. `moved`: the new number of each old
+    /// row, or of the row that stands in its place.
+    func joined(_ classes: ImageClasses, _ work: ImageWork) throws(ImageFault) -> (table: ImageTable, moved: [UInt32]) {
+        let new = classes.entries
+        var rows: [ImageEntry] = [], names = block, moved: [UInt32] = [], added: [UInt32] = [], next = 0
+        rows.reserveCapacity(entries.count + new.count)
+        moved.reserveCapacity(entries.count)
+        func add() {
+            var entry = new[next]
+            let from = Int(entry.start)
+            // Both blocks are under 257 MB.
+            entry.start = UInt32(names.count)
+            names.append(contentsOf: classes.block[from..<from + Int(entry.length)])
+            added.append(UInt32(rows.count))
+            rows.append(entry)
+            next += 1
+        }
+        var row = 0
+        while row < placed {
+            let address = entries[row].address
+            while next < new.count, new[next].address < address {
+                try work.step()
+                add()
+            }
+            var end = row + 1
+            while end < placed, entries[end].address == address { end += 1 }
+            try work.step(end - row)
+            let isFilled = entries[row].marks.contains(.nameless) && next < new.count && new[next].address == address
+            for number in row..<end {
+                moved.append(UInt32(rows.count))
+                if !isFilled { rows.append(entries[number]) }
+            }
+            // Both are in the order of their letters.
+            while next < new.count, new[next].address == address {
+                try work.step()
+                var order: Int32 = -1
+                while row < end {
+                    order = Self.compare(letters(entries[row]), classes.block[Int(new[next].start)..<Int(new[next].start) + Int(new[next].length)])
+                    if order >= 0 { break }
+                    row += 1
+                }
+                if order == 0 { next += 1 } else { add() }
+            }
+            row = end
+        }
+        while next < new.count {
+            try work.step()
+            add()
+        }
+        let placed = rows.count
+        for number in self.placed..<entries.count {
+            moved.append(UInt32(rows.count))
+            rows.append(entries[number])
+        }
+        // The old rows are in the order of their names already, and stay in it.
+        var byName: [UInt32] = []
+        byName.reserveCapacity(self.byName.count + added.count)
+        try names.withUnsafeBufferPointer { names throws(ImageFault) in
+            func isBefore(_ a: UInt32, _ b: UInt32) -> Bool {
+                let order = Self.compare(names, rows[Int(a)], rows[Int(b)])
+                return order == 0 ? a < b : order < 0
+            }
+            try ImageSort.sort(&added, work, by: isBefore)
+            var next = 0
+            for old in self.byName {
+                try work.step()
+                let own = moved[Int(old)]
+                while next < added.count, isBefore(added[next], own) {
+                    byName.append(added[next])
+                    next += 1
+                }
+                byName.append(own)
+            }
+            byName += added[next...]
+        }
+        return (ImageTable(self, rows, names, byName, placed: placed, damage: damage + classes.damage), moved)
+    }
+
+    private static func compare(_ a: ArraySlice<UInt8>, _ b: ArraySlice<UInt8>) -> Int32 {
+        a.withUnsafeBytes { a in b.withUnsafeBytes { compare(a, $0) } }
+    }
+
     /// What it holds in memory, about.
     public var bytes: Int { entries.count * MemoryLayout<ImageEntry>.stride + block.count + byName.count * 4 + starts.count * 8 }
 
@@ -100,11 +188,19 @@ public struct ImageTable: Sendable, PointerMapPrivate {
     /// The nearest name at or before the address, in the same section and no further off than `within`.
     public func near(_ address: UInt64, within: UInt64 = 1 << 20) -> ImageNear? {
         guard let spot = head.spot(of: address) else { return nil }
-        let after = Self.first(placed) { entries[$0].address > address }
+        var after = Self.first(placed) { entries[$0].address > address }
         guard after > 0 else { return nil }
         let place = entries[after - 1].address
         guard address - place <= within, let other = head.spot(of: place), other.segment == spot.segment,
               other.section == spot.section else { return nil }
+        if entries[after - 1].marks.contains(.method) {
+            // Those of the tables come before the methods, and one of them is the name. Of methods alone it is the first.
+            let methods = Self.first(placed) { entries[$0].address > place || (entries[$0].address == place && entries[$0].marks.contains(.method)) }
+            guard methods > 0, entries[methods - 1].address == place else {
+                return name(methods).map { ImageNear(name: $0, offset: address - place) }
+            }
+            after = methods
+        }
         // Of several names, one that others may use; a file can give one place any number of them.
         var best = after - 1
         for number in stride(from: after - 1, through: max(0, after - 64), by: -1) {

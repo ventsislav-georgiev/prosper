@@ -39,7 +39,7 @@ public enum ProgramNamesWords {
     }
 
     public static func progress(_ progress: ProgramNamesProgress, locale: Locale) -> String {
-        "Loading names: \(number(progress.done, locale)) of \(number(progress.of, locale))"
+        "Loading names\(progress.isClasses ? " of methods" : ""): \(number(progress.done, locale)) of \(number(progress.of, locale))"
     }
 
     /// Under a field, while the answer may still change; nil when it is the last word.

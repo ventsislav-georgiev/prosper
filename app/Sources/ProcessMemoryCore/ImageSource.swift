@@ -40,7 +40,7 @@ public enum ImageFault: Error, Equatable, CaseIterable, Sendable {
 
 /// A part that could not be read whole. What was read of it before stays; the other parts are not touched by it.
 public struct ImageDamage: Hashable, Sendable {
-    public enum Part: CaseIterable, Sendable { case commands, segments, names, exports, stubs, starts }
+    public enum Part: CaseIterable, Sendable { case commands, segments, names, exports, stubs, starts, classes }
     public enum Reason: CaseIterable, Sendable {
         /// The bytes end before the part does.
         case cutOff
@@ -52,6 +52,12 @@ public struct ImageDamage: Hashable, Sendable {
         case circle
         /// Its own numbers do not fit together.
         case contradiction
+        /// #3424: names that count from a place which nothing here tells.
+        case unknownBase
+        /// Of a kind that is not known, or that could mean more than one thing.
+        case notCertain
+        /// A file does not have it in a form that can be read.
+        case onlyInMemory
     }
     public let part: Part
     public let reason: Reason
@@ -82,6 +88,7 @@ public enum ImageWords {
         case .exports: "The list of exported names"
         case .stubs: "The list of imported functions"
         case .starts: "The list of function starts"
+        case .classes: "The list of classes"
         }
         let reason = switch damage.reason {
         case .cutOff: " ends too early."
@@ -89,6 +96,9 @@ public enum ImageWords {
         case .overLimit: " is larger than the limit."
         case .circle: " leads in a circle."
         case .contradiction: " contradicts itself."
+        case .unknownBase: " has names that count from an unknown place."
+        case .notCertain: " has parts that cannot be told for certain."
+        case .onlyInMemory: " can only be read while the program runs."
         }
         return part + reason
     }

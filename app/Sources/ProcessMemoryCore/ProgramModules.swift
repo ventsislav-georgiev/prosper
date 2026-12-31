@@ -57,6 +57,8 @@ public struct ProgramModule: Equatable, Sendable, PointerMapPrivate {
     public let group: ProgramGroup
     /// Of the sections with instructions.
     public let codeSize: UInt64
+    /// It has classes or categories, so methods can have names of their own.
+    let hasClasses: Bool
 
     init(_ found: ProgramModuleFound, _ head: Result<ImageHead, ImageFault>, bundle: String?) {
         (path, header, isMain) = (found.path, found.header, found.isMain)
@@ -64,6 +66,7 @@ public struct ProgramModule: Equatable, Sendable, PointerMapPrivate {
         case .success(let head): (self.head, fault) = (head, nil)
         case .failure(let why): (self.head, fault) = (nil, why)
         }
+        hasClasses = self.head.map(ImageClasses.areIn) ?? false
         let isInside = bundle.map { found.path.hasPrefix($0) } ?? false
         let isSystem = self.head?.isInSharedCache == true || ["/System/", "/usr/lib/"].contains { found.path.hasPrefix($0) }
         group = found.isMain || isInside ? .program : isSystem ? .system : .others

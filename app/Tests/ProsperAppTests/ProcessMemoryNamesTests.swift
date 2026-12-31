@@ -471,7 +471,7 @@ final class ProcessMemoryNamesTests: XCTestCase {
         try XCTSkipUnless(wanted.count == 3 && wanted.allSatisfy(\.isInSharedCache), "this system has them as files")
         queue.set(isBusy: true)          // from here on a read of the cache over the program's memory is a mistake
         names.ask(for: wanted.map(\.id))
-        let loading = clock.measure { XCTAssertEqual(queue.all(), 9) }
+        let loading = clock.measure { XCTAssertEqual(queue.all(), 10, "one of them has classes") }
         for name in ["malloc", "calloc", "malloc_size", "qsort", "strtol", "objc_getClass", "class_getName"] {
             let place = UInt64(UInt(bitPattern: try XCTUnwrap(dlsym(UnsafeMutableRawPointer(bitPattern: -2), name)))) & 0x7F_FFFF_FFFF
             let found = names.answer { $0.addresses(of: name) }.value.filter { !$0.isStub }

@@ -1,0 +1,30 @@
+{
+  "entry": 3424,
+  "filter": "ProcessMemoryClassesTests|ProcessMemoryClassesDamageTests|ProcessMemoryClassesNamesTests",
+  "mutants": [
+    {"name": "m1_the_short_lists_code_counts_from_the_method", "file": "app/Sources/ProcessMemoryCore/ImageClassesReader.swift",
+     "old": "(name, code) = (place(word), here &+ 8 &+ distance(8))", "new": "(name, code) = (place(word), here &+ distance(8))",
+     "expect": "killed", "filter": "ProcessMemoryClassesTests/testClassesAndCategoriesInEachForm", "note": "each number counts from where it stands"},
+    {"name": "m2_a_class_method_as_one_of_an_instance", "file": "app/Sources/ProcessMemoryCore/ImageClassesReader.swift",
+     "old": "try readMethods(other.methods, Array(\"+[\".utf8) + name)", "new": "try readMethods(other.methods, Array(\"-[\".utf8) + name)",
+     "expect": "killed", "filter": "ProcessMemoryClassesTests/testClassesAndCategoriesInEachForm", "note": "the metaclass has the methods of the class itself"},
+    {"name": "m3_the_category_is_not_named", "file": "app/Sources/ProcessMemoryCore/ImageClassesReader.swift",
+     "old": "let whole = name + [40] + added + [41]", "new": "let whole = name",
+     "expect": "killed", "filter": "ProcessMemoryClassesTests/testClassesAndCategoriesInEachForm", "note": "-[Name(Category) selector]"},
+    {"name": "m4_a_class_in_use_as_one_that_is_not", "file": "app/Sources/ProcessMemoryCore/ImageClassesReader.swift",
+     "old": "isInUse = marks & 0x8000_0000 != 0", "new": "isInUse = false",
+     "expect": "killed", "filter": "ProcessMemoryClassesTests/testClassesAndCategoriesInEachForm", "note": "the system's record is no part of the image"},
+    {"name": "m5_a_method_before_the_name_of_the_table", "file": "app/Sources/ProcessMemoryCore/ImageTable.swift",
+     "old": "            after = methods\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryClassesNamesTests/testANameOfTheTableStaysTheFirst", "note": "many methods with the same code"},
+    {"name": "m6_no_limit_for_the_whole_image", "file": "app/Sources/ProcessMemoryCore/ImageClassesReader.swift",
+     "old": "looked > ImageClassLimit.all || memory", "new": "memory",
+     "expect": "killed", "filter": "ProcessMemoryClassesDamageTests/testTheWholeImageHasALimitToo", "note": "many classes that lead to one long list; it still ends, later"},
+    {"name": "m7_a_list_that_names_itself", "file": "app/Sources/ProcessMemoryCore/ImageClassesReader.swift",
+     "old": "guard list != at else { return note(.circle) }", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryClassesDamageTests/testListsThatNameEachOther", "note": "it still ends, and calls it something else"},
+    {"name": "m8_the_signature_stays", "file": "app/Sources/ProcessMemoryCore/ImageClassesReader.swift",
+     "old": "head.processor == .x86_64 ? word : word & Self.places", "new": "word",
+     "expect": "killed", "filter": "ProcessMemoryClassesTests/testSignaturesAreTakenOffWhereThereAreSome", "note": "the high bits are no part of the address"}
+  ]
+}

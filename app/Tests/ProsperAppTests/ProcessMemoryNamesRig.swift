@@ -9,6 +9,8 @@ final class NamesRig: ProgramModuleSource, ImageSource, @unchecked Sendable {
         var path: String, slide: UInt64, isMain = false, id: UInt8 = 1, isCached = false
         var maker = ImageMaker()
         var damage: @Sendable ([UInt8]) -> [UInt8] = { $0 }
+        /// #3424: more memory of its own, with the slide.
+        var extra: [(start: UInt64, bytes: [UInt8])] = []
 
         var header: UInt64 { ImageMaker.base + slide }
 
@@ -43,7 +45,7 @@ final class NamesRig: ProgramModuleSource, ImageSource, @unchecked Sendable {
             let file = one.build()
             return [(one.header, Array(file.prefix(ImageMaker.textSize))),
                     (ImageMaker.data + one.slide, Array(file.dropFirst(ImageMaker.textSize).prefix(ImageMaker.dataSize))),
-                    (ImageMaker.tables + one.slide, Array(file.dropFirst(from)))]
+                    (ImageMaker.tables + one.slide, Array(file.dropFirst(from)))] + one.extra
         }
         lock.withLock {
             found = modules.map { ProgramModuleFound(path: $0.path, header: $0.header, isMain: $0.isMain) }
