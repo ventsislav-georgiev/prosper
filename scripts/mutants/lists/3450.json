@@ -1,0 +1,33 @@
+{
+  "entry": 3450,
+  "filter": "ProcessLabHotkeysTests",
+  "mutants": [
+    {"name": "m1_a_bare_key_works_while_another_program_is_in_front", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHotkeys.swift",
+     "old": "good.filter { !Self.isPlain($0.keys) || front == session.program?.id.pid }", "new": "good.filter { !Self.isPlain($0.keys) || front != nil }",
+     "expect": "killed", "filter": "ProcessLabHotkeysTests/testABareKeyWorksOnlyWhileTheProgramIsInFront", "note": "typing elsewhere would be lost"},
+    {"name": "m2_keys_stay_when_the_lab_closes", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHotkeys.swift",
+     "old": "let mayWork = isOpen && !isClosed", "new": "let mayWork = isOpen",
+     "expect": "killed", "filter": "ProcessLabHotkeysTests/testClosingGivesTheKeysBackAndPutsTheHeldValueBackFirst"},
+    {"name": "m3_raise_goes_around_the_limit", "file": "app/Sources/ProcessMemoryCore/KeptValue.swift",
+     "old": "let end = other > 0 ? limits.upperBound : limits.lowerBound", "new": "let end = other > 0 ? limits.lowerBound : limits.upperBound",
+     "expect": "killed", "filter": "ProcessLabHotkeysTests/testRaiseAndLowerStopAtTheLimits"},
+    {"name": "m4_letting_go_does_not_put_the_old_value_back", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "if let back = press.back { return await putBack(press, back.address, back.old) }", "new": "if press.back != nil { return }",
+     "expect": "killed", "filter": "ProcessLabHotkeysTests/testLettingGoPutsTheOldValueBack"},
+    {"name": "m5_a_front_change_leaves_the_value_held", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHotkeys.swift",
+     "old": "        // The key-up may go to another program now.\n        letAllGo()\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabHotkeysTests/testAFrontChangeEndsWhatAKeyHolds"},
+    {"name": "m6_the_write_skips_the_right_to_change", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHotkeys.swift",
+     "old": "guard line.act == .letGo || session.changing == .yes else {", "new": "guard line.act == .letGo || session.changing != .stopping else {",
+     "expect": "killed", "filter": "ProcessLabHotkeysTests/testWithoutTheRightNothingIsAskedAndThePanelSaysSo", "note": "a press would put the question on the screen"},
+    {"name": "m7_two_writes_wait", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHotkeys.swift",
+     "old": "going[line.id] ?? 0 < 2", "new": "going[line.id] ?? 0 < 3",
+     "expect": "killed", "filter": "ProcessLabHotkeysTests/testWhileTheKeysRepeatOneWriteWaits"},
+    {"name": "m8_a_taken_key_is_told_as_free", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHotkeys.swift",
+     "old": "return hands.owner(keys).map { \"Prosper uses these keys already: \\($0).\" }", "new": "return nil",
+     "expect": "killed", "filter": "ProcessLabHotkeysTests/testATakenKeyIsSaidInItsLine"},
+    {"name": "m9_a_switched_off_line_still_works", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHotkeys.swift",
+     "old": "for (place, line) in all where line.isOn {", "new": "for (place, line) in all {",
+     "expect": "killed", "filter": "ProcessLabHotkeysTests/testASwitchedOffLineTakesNoKeys"}
+  ]
+}

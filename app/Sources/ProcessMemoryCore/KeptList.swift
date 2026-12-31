@@ -153,6 +153,8 @@ public struct KeptList: Sendable {
     private struct Step: Sendable {
         let act: KeptAct
         let work: Work
+        /// #3450: of a new act; 0 for one that came back.
+        var number = 0
 
         var isValue: Bool { if case .values = work { true } else { false } }
     }
@@ -516,14 +518,14 @@ public struct KeptList: Sendable {
 
     /// What to write so that the chosen rows take the typed text; see `KeptValue.change`. Rows below a chosen one are
     /// not meant. With `writes` empty there is nothing to finish.
-    public mutating func plan(_ text: String, for ids: Set<KeptID>, locale: Locale) throws(KeptRefusal) -> KeptPlan {
+    public mutating func plan(_ text: String, for ids: Set<KeptID>, locale: Locale, stops: Bool = false) throws(KeptRefusal) -> KeptPlan {
         let chosen = tree.chosen(ids)
         guard !chosen.isEmpty else { throw .nothingChosen }
         var writes: [KeptWrite] = [], missed: [KeptMissed] = []
         var taken = KeptTaken()
         for id in chosen {
             do throws(KeptMiss) {
-                let write = try self.write(text, id, locale)
+                let write = try self.write(text, id, locale, stops)
                 guard taken.insert(write.address, count: write.bytes.count) else { throw .sameBytes }
                 writes.append(write)
             } catch {
@@ -578,9 +580,9 @@ public struct KeptList: Sendable {
     }
 
     /// #3434: the same write once more, over what lies there by now: "+5" calculates with that. As long as before.
-    package func again(_ write: KeptWrite, typed text: String, over now: [UInt8], locale: Locale) throws(KeptMiss) -> KeptWrite {
+    package func again(_ write: KeptWrite, typed text: String, over now: [UInt8], locale: Locale, stops: Bool = false) throws(KeptMiss) -> KeptWrite {
         guard case .number = write.kind, let data = self[write.row]?.data else { return write.over(now) }
-        let bytes = try KeptValue.change(text, own: now, kind: write.kind, show: data.show, locale: locale)
+        let bytes = try KeptValue.change(text, own: now, kind: write.kind, show: data.show, locale: locale, stops: stops)
         return KeptWrite(row: write.row, address: write.address, kind: write.kind, bytes: bytes, seen: now)
     }
 
@@ -597,6 +599,26 @@ public struct KeptList: Sendable {
             }
         }
         return newPlan(.change, new, missed)
+    }
+
+    /// #3450: why the row cannot take this text, whatever its value is now. True: it can, and nought would stay nought.
+    package static func tries(_ text: String, for data: KeptData, locale: Locale) throws(KeptMiss) -> Bool {
+        let zero = [UInt8](repeating: 0, count: data.kind.size)
+        do throws(KeptMiss) {
+            return try KeptValue.change(text, own: zero, kind: data.kind, show: data.show, locale: locale, stops: true) == zero
+        } catch {
+            guard error == .atLimit else { throw error }
+            return false
+        }
+    }
+
+    /// #3450: the newest step, as long as it is that of a new act.
+    package var stepNumber: Int? { undoSteps.last.flatMap { $0.number > 0 ? $0.number : nil } }
+    /// #3450: takes one step away whose values were put back. false: it is not there any more.
+    package mutating func dropStep(_ number: Int) -> Bool {
+        guard goingBack == nil, let index = undoSteps.lastIndex(where: { $0.number == number }) else { return false }
+        undoSteps.remove(at: index)
+        return true
     }
 
     // MARK: Undo
@@ -801,6 +823,8 @@ public struct KeptList: Sendable {
     private mutating func push(_ step: Step) {
         acts += 1
         redoSteps = []
+        var step = step
+        step.number = acts
         pushBack(step)
     }
 
@@ -830,7 +854,7 @@ public struct KeptList: Sendable {
                         libraries: libraries?.number)
     }
 
-    private func write(_ text: String, _ id: KeptID, _ locale: Locale) throws(KeptMiss) -> KeptWrite {
+    private func write(_ text: String, _ id: KeptID, _ locale: Locale, _ stops: Bool) throws(KeptMiss) -> KeptWrite {
         guard let data = self[id]?.data, let place = placed[id] else { throw .group }
         let address: UInt64
         switch place {
@@ -844,7 +868,7 @@ public struct KeptList: Sendable {
         case .cannotBeRead: throw .cannotBeRead
         case .bytes(let bytes): seen = bytes
         }
-        let bytes = try KeptValue.change(text, own: seen, kind: data.kind, show: data.show, locale: locale)
+        let bytes = try KeptValue.change(text, own: seen, kind: data.kind, show: data.show, locale: locale, stops: stops)
         return KeptWrite(row: id, address: address, kind: data.kind, bytes: bytes, seen: seen.map { Array($0.prefix(bytes.count)) })
     }
 

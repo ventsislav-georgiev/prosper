@@ -115,11 +115,11 @@ public extension KeptValue {
         return (0..<kind.size).map { UInt8(truncatingIfNeeded: bits >> (8 * UInt64($0))) }
     }
 
-    static func change(_ text: String, own: [UInt8]?, kind: ValueType, show: KeptShow, locale: Locale) throws(KeptMiss) -> [UInt8] {
+    static func change(_ text: String, own: [UInt8]?, kind: ValueType, show: KeptShow, locale: Locale, stops: Bool = false) throws(KeptMiss) -> [UInt8] {
         if show == .binary, text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("0b") {
             return try bytes(text, kind: kind, show: show, locale: locale)
         }
-        return try change(text, own: own, kind: show.kind(for: kind), hex: show == .hex, locale: locale)
+        return try change(text, own: own, kind: show.kind(for: kind), hex: show == .hex, locale: locale, stops: stops)
     }
 }
 

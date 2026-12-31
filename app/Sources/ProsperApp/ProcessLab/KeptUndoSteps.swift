@@ -30,7 +30,10 @@ final class KeptUndoSteps {
     var isWaiting: Bool { isGoing || !queue.isEmpty }
 
     /// Each act of the list once.
-    func register(_ act: KeptAct, back: Bool = true) { _ = link(act, back) }
+    @discardableResult
+    func register(_ act: KeptAct, back: Bool = true) -> AnyObject? { link(act, back) }
+    /// #3450: the list has dropped this step, and so does the window.
+    func forget(_ step: AnyObject?) { if let step { manager()?.removeAllActions(withTarget: step) } }
 
     private func link(_ act: KeptAct, _ back: Bool) -> Link? {
         guard let manager = manager() else { return nil }

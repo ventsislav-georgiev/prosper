@@ -21,7 +21,7 @@
      "old": "        mark(Set(todo.map(\\.row)), in: box)\n", "new": "        mark(Set(todo.map(\\.row)), in: box)\n        box.wrote(Dictionary(todo.map { ($0.address, $0.bytes) }) { $1 })\n",
      "expect": "killed", "filter": "ProcessLabWindowTests/testAResultIsTypedOver", "note": "before the tool has answered"},
     {"name": "m7_one_undo_step_per_row", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
-     "old": "over: now, locale: locale) }\n            if report?.changed ?? 0 > 0, let act = box.list.undoAct { box.steps.register(act) }", "new": "over: now, locale: locale) }\n            if report?.changed ?? 0 > 0, let act = box.list.undoAct { for _ in ids { box.steps.register(act) } }",
+     "old": "                let link = box.steps.register(act)\n                press?.step", "new": "                let link = box.steps.register(act)\n                for _ in ids.dropFirst() { box.steps.register(act) }\n                press?.step",
      "expect": "killed", "filter": "ProcessLabHandTests/testManyRowsAreOneStepOfTheUndo", "note": "three presses for one act"},
     {"name": "m8_written_as_another_type", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
      "old": "KeptData(place: .address($0), kind: kind, isHex: isHex)", "new": "KeptData(place: .address($0), kind: kind == .int32 ? .float : kind, isHex: isHex)",

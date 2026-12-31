@@ -184,7 +184,7 @@ final class KeptTableNode: NSObject {
 
 final class KeptOutlineView: NSOutlineView {
     var onMenu: ((_ row: Int) -> NSMenu?)?
-    var onCopy: (() -> Void)?, onPaste: (() -> Void)?, onDelete: (() -> Void)?, onRename: (() -> Void)?, onFind: (() -> Void)?, onHold: (() -> Void)?
+    var onCopy: (() -> Void)?, onPaste: (() -> Void)?, onDelete: (() -> Void)?, onRename: (() -> Void)?, onFind: (() -> Void)?, onHold: (() -> Void)?, onKeys: (() -> Void)?
 
     override func menu(for event: NSEvent) -> NSMenu? { onMenu?(row(at: convert(event.locationInWindow, from: nil))) }
 
@@ -212,6 +212,7 @@ final class KeptOutlineView: NSOutlineView {
         case 36 where held.isEmpty, 76 where held.isEmpty: if !event.isARepeat { onRename?() }
         case 51 where held.isEmpty, 117 where held.isEmpty: if !event.isARepeat { onDelete?() }
         case 49 where held.isEmpty: if !event.isARepeat { onHold?() }
+        case _ where held == .control && event.charactersIgnoringModifiers?.lowercased() == "h": if !event.isARepeat { onKeys?() }      // #3450
         default: super.keyDown(with: event)
         }
     }
@@ -273,6 +274,7 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         outline.onDelete = { [weak self] in self.map { if !$0.selected.isEmpty { $0.model.delete($0.selected) } } }
         outline.onRename = { [weak self] in self.map { $0.beginRename($0.selected) } }
         outline.onHold = { [weak self] in self.map { if !$0.selected.isEmpty { $0.model.switchHold($0.selected) } } }
+        outline.onKeys = { [weak self] in self.map { $0.editKeys($0.selected) } }
         scroll.documentView = outline
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
@@ -593,6 +595,8 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         // #3445: the address as it was last worked out.
         let address: UInt64? = if ids.count == 1, let id = ids.first, case .at(let at)? = model.list.address(of: id) { at } else { nil }
         add("Show Bytes", to: menu, isEnabled: address != nil && model.onShowBytes != nil && !model.isGone) { if let address { $0.model.onShowBytes?(address) } }
+        add("Hotkeys\u{2026}", to: menu, isEnabled: ids.count == 1 && !data.isEmpty && model.hotkeys != nil) { $0.editKeys(ids) }
+        menu.items.last?.toolTip = "Keys that change or hold this value while the program is open (\u{2303}H)"
         // #3443
         menu.addItem(processLabNameItem(address, isOn: model.nameSheet != nil) { [weak self] in
             if let self, let window = outline.window, let sheet = model.nameSheet?($0, rows.first?.name ?? "") { present(sheet, window) }
@@ -637,6 +641,12 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
             menu.addItem(item)
         }
         return menu
+    }
+
+    /// #3450: of one row.
+    func editKeys(_ ids: Set<KeptID>) {
+        guard ids.count == 1, let id = ids.first, model.list[id]?.data != nil, let window = outline.window, let hotkeys = model.hotkeys else { return }
+        present(hotkeys.sheet(for: .row(id)), window)
     }
 
     func editChoices(_ ids: Set<KeptID>) {

@@ -152,6 +152,12 @@ extension KeyCombo {
         return words.joined(separator: " ")
     }
 
+    /// #3450: no keys yet, where the A key alone (code 0) is a choice too.
+    package static let none = KeyCombo(keyCode: .max, carbonModifiers: 0, display: "")
+    /// `label` and `spokenLabel` where a key alone can be chosen.
+    package var anyLabel: String { self == .none ? "Unset" : self.chord == unsetKeyCombo.chord ? KeyCombo.keyGlyph(0) : label }
+    package var anySpokenLabel: String { self == .none ? "Unset" : self.chord == unsetKeyCombo.chord ? KeyCombo.keyGlyph(0) : spokenLabel }
+
     /// Glyph/name for a bare key code, layout-independent — no NSEvent chars
     /// needed, unlike the old `RecorderView.keyName`. Special keys get their
     /// macOS glyph; everything else falls back to `codeToName` (already covers

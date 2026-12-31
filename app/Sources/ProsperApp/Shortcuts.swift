@@ -116,6 +116,9 @@ enum ShortcutStore {
         Set(results.filter { $0.isRegistered }.map(\.action))
     }
 
+    /// #3450: what the hotkeys are for that the system gave to `registerHotKeys` on its last run, by their keys.
+    @MainActor static var takenKeys: [KeyCombo: String] = [:]
+
     static func combo(for action: ShortcutAction) -> KeyCombo {
         savedCombo(for: action) ?? action.defaultCombo
     }

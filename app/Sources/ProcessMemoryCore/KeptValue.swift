@@ -34,6 +34,8 @@ public enum KeptMiss: Error, Equatable, Sendable {
     case nothingThere, readOnly, stopped
     /// Written, and then something else lay there.
     case notConfirmed
+    /// #3450: a raise or a lowering that stops there has nothing left to do.
+    case atLimit
 }
 
 /// The bytes of one value (lowest byte first, as in the memory of a Mac) as text, and typed text as bytes.
@@ -73,8 +75,9 @@ public enum KeptValue {
 
     /// What a typed change makes of a row's own value `own`. "+5", "*2" and "/2" at the start calculate; everything
     /// else is the new value, "-5" too, since the list shows minus five that way. "+-5" takes five away.
+    /// `stops` (#3450): "+" ends at the limit of the kind instead of being refused; it never goes around it.
     public static func change(_ text: String, own: [UInt8]?, kind: ValueType, hex: Bool,
-                              locale: Locale) throws(KeptMiss) -> [UInt8] {
+                              locale: Locale, stops: Bool = false) throws(KeptMiss) -> [UInt8] {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let sign = trimmed.first, "+*/".contains(sign) else {
             return try bytes(trimmed, kind: kind, hex: hex, locale: locale)
@@ -84,8 +87,8 @@ public enum KeptValue {
         guard let own else { throw .notRead }
         guard let mine = number(own, kind) else { throw .cannotBeRead }
         switch mine {
-        case .whole(let value): return bytes(of: .whole(try whole(value, sign, rest, kind, locale)), kind)
-        case .decimal(let value): return bytes(of: .decimal(try decimal(value, sign, rest, kind, locale)), kind)
+        case .whole(let value): return bytes(of: .whole(try whole(value, sign, rest, kind, locale, stops)), kind)
+        case .decimal(let value): return bytes(of: .decimal(try decimal(value, sign, rest, kind, locale, stops)), kind)
         }
     }
 
@@ -101,7 +104,7 @@ public enum KeptValue {
     // MARK: Arithmetic
 
     private static func whole(_ own: Int128, _ sign: Character, _ rest: String, _ kind: ValueType,
-                              _ locale: Locale) throws(KeptMiss) -> Int128 {
+                              _ locale: Locale, _ stops: Bool) throws(KeptMiss) -> Int128 {
         // The other number may lie outside the row's own kind: "+-1" for one without a sign.
         let other: Int128
         do throws(KeptMiss) {
@@ -120,6 +123,11 @@ public enum KeptValue {
         default: result = own.addingReportingOverflow(other)
         }
         guard !result.overflow, let limits = kind.wholeLimits, limits.contains(result.partialValue) else {
+            if stops, sign == "+", let limits = kind.wholeLimits {
+                let end = other > 0 ? limits.upperBound : limits.lowerBound
+                guard own != end else { throw .atLimit }
+                return end
+            }
             throw .typed(.tooLarge)
         }
         return result.partialValue
@@ -131,7 +139,7 @@ public enum KeptValue {
     }
 
     private static func decimal(_ own: Double, _ sign: Character, _ rest: String, _ kind: ValueType,
-                                _ locale: Locale) throws(KeptMiss) -> Double {
+                                _ locale: Locale, _ stops: Bool) throws(KeptMiss) -> Double {
         guard case .decimal(let other) = try number(rest, .double, locale) else { throw .typed(.notANumber) }
         guard own.isFinite else { throw .noNumberThere }
         let exact: Double
@@ -143,6 +151,11 @@ public enum KeptValue {
         default: exact = own + other
         }
         let result = kind == .float ? Double(Float(exact)) : exact
+        if stops, sign == "+", other.isFinite, !result.isFinite {
+            let most = kind == .float ? Double(Float.greatestFiniteMagnitude) : .greatestFiniteMagnitude, end = other > 0 ? most : -most
+            guard own != end else { throw .atLimit }
+            return end
+        }
         guard result.isFinite else { throw .typed(.tooLarge) }
         let isProduct = sign != "+"
         if result == 0, exact != 0 || (isProduct && own != 0 && other != 0) { throw .typed(.tooSmall) }

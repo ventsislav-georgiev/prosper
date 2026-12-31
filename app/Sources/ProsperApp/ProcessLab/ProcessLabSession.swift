@@ -353,6 +353,9 @@ final class ProcessLabSession: ObservableObject {
         publish()
     }
 
+    /// #3450: what a hotkey did not do, until the next act in the panel.
+    func say(_ text: String) { words = text }
+
     // MARK: the panel
 
     /// What the person does in the panel.

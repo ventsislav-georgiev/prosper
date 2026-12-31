@@ -1152,6 +1152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if spotlightConflict { SpotlightShortcutConflict.presentIfNeeded() }
         reportHotKeyConflicts(hotKeyRegistry.failedLabels)
+        ShortcutStore.takenKeys = Dictionary(hotKeyRegistry.bindings.filter(\.handle.isRegistered).map { ($0.combo.chord, $0.label) }, uniquingKeysWith: { first, _ in first })
 
         // Reserve every successfully-registered native chord so an extension key
         // rule (hammerspoon-compat) on the same chord yields to the dedicated Carbon

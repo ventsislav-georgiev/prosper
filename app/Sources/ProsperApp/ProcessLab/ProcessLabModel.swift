@@ -45,6 +45,9 @@ final class ProcessLabModel: ObservableObject {
     var showRegions: () -> Void = {}
     /// #3445: opens the window of the bytes, at this address if there is one.
     var showBytes: (UInt64?) -> Void = { _ in }
+    /// #3450: those of the rows and of the search, and the sheet for the latter.
+    let hotkeys: ProcessLabHotkeys
+    var showHotkeys: () -> Void = {}
 
     private let readLibraries: Libraries, keepHeight: (Double) -> Void
     private var watches: Set<AnyCancellable> = [], reading: Task<Void, Never>?, copying: Task<Void, Never>?, libraryNumber: UInt64 = 0
@@ -52,15 +55,17 @@ final class ProcessLabModel: ObservableObject {
 
     init(session: ProcessLabSession, picker: ProcessLabPicker, kept: KeptTableModel? = nil, icons: ProcessIcons = ProcessIcons(),
          libraries: @escaping Libraries = ProcessLabLibraries.live, keptHeight: Double? = nil, keepHeight: @escaping (Double) -> Void = { _ in },
-         saved: ProcessLabSavedHands = ProcessLabSavedHands(), own: ProcessLabOwnNames? = nil) {
+         saved: ProcessLabSavedHands = ProcessLabSavedHands(), own: ProcessLabOwnNames? = nil,
+         keys: ProcessLabKeyHands = .none) {
         (self.session, self.picker, self.icons, readLibraries, self.keepHeight) = (session, picker, icons, libraries, keepHeight)
         self.kept = kept ?? KeptTableModel(locale: session.panel.locale)
         hand = ProcessLabHand(session, self.kept)
+        hotkeys = ProcessLabHotkeys(session, self.kept, hand, keys)
         self.saved = ProcessLabSaved(self.kept, saved)
         self.own = own ?? ProcessLabOwnNames(session: session)
         amount = ProcessLabAmount(session)
         self.keptHeight = keptHeight ?? ProcessLabSplit.usual
-        self.kept.hand = hand
+        (self.kept.hand, self.kept.hotkeys) = (hand, hotkeys)
         hand.onResults = { [weak self] in self?.objectWillChange.send() }
         hand.sayOfResults = { [weak self] in self?.note = $0 }
         self.saved.program = { [weak session] in session?.program.map { KeptFileProgram(name: $0.name, bundleID: $0.bundleID) } }
@@ -105,6 +110,7 @@ final class ProcessLabModel: ObservableObject {
             hand.forget()
             kept.onChoose = nil
         }
+        hotkeys.follow(state)
         switch state {
         case .open:
             kept.setTarget(ProcessLabKeptSource(session))
@@ -122,7 +128,7 @@ final class ProcessLabModel: ObservableObject {
         if let sheet { close(sheet) }
         own.close()
         isVisible = false
-        session.close()
+        hotkeys.close { [session] in session.close() }
         picker.stop()
         reading?.cancel()
         kept.setTarget(nil)

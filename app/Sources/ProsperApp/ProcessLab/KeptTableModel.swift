@@ -65,6 +65,8 @@ final class KeptTableModel {
     var clipboard = KeptTableClipboard.general
     /// #3434: writes and holds. Nil: nothing here does.
     weak var hand: ProcessLabHand?
+    /// #3450: the hotkeys of the rows, and the sheet for those of one. Nil: nothing here has any.
+    weak var hotkeys: ProcessLabHotkeys?
     /// #3443: the own name of an address, and the sheet that gives it one. Nil: nothing here has names.
     var ownName: ((UInt64) -> String?)?, nameSheet: ((UInt64, _ wish: String) -> NSWindow?)?
     /// Selects the row. False: it is not among those shown.
@@ -242,6 +244,7 @@ final class KeptTableModel {
         _ = add(below: nil)
         (children, self.dimmed) = (shown, dimmed)
         hand?.listChanged()
+        hotkeys?.refresh()
         onRows?()
     }
 

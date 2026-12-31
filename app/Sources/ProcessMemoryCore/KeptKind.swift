@@ -96,9 +96,9 @@ public extension KeptValue {
     }
 
     /// Only numbers calculate: "+5" is a text like any other.
-    static func change(_ text: String, own: [UInt8]?, kind: KeptKind, show: KeptShow, locale: Locale) throws(KeptMiss) -> [UInt8] {
+    static func change(_ text: String, own: [UInt8]?, kind: KeptKind, show: KeptShow, locale: Locale, stops: Bool = false) throws(KeptMiss) -> [UInt8] {
         guard case .number(let type) = kind else { return try bytes(text, kind: kind, show: show, locale: locale) }
-        return try change(text, own: own, kind: type, show: show, locale: locale)
+        return try change(text, own: own, kind: type, show: show, locale: locale, stops: stops)
     }
 
     /// "0A 1B".

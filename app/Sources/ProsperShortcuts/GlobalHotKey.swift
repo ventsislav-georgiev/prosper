@@ -26,6 +26,7 @@ package final class GlobalHotKey {
     ///   300+     extension commands (`extensionIdBase`) — manifest keybindings
     ///            AND user-bound extension shortcuts, numbered by one registrar
     ///            (`ExtensionShortcuts.registrations`) so they cannot collide
+    ///   32768+   Process Lab (`labIdBase`, #3450): the keys of its rows and of its search
     ///   65536+   the public `Shortcuts` API (`hostIdBase`, #2706): a host's own
     ///            chords, numbered once per process so two instances never meet
     ///
@@ -34,12 +35,15 @@ package final class GlobalHotKey {
     package static let customIdBase: UInt32 = 100
     package static let customMaxRegistered = 100
     package static let extensionIdBase: UInt32 = 300
+    package static let labIdBase: UInt32 = 32768
     package static let hostIdBase: UInt32 = 65536
 
     // Process-wide dispatch state. Touched only on the main thread (registration
     // happens on the main actor; the Carbon callback is pumped by the main run
     // loop), so unsynchronized access is safe.
     nonisolated(unsafe) private static var handlers: [UInt32: () -> Void] = [:]
+    /// #3450: what runs when the keys are let go, for the few hotkeys that ask for it.
+    nonisolated(unsafe) private static var releases: [UInt32: () -> Void] = [:]
     nonisolated(unsafe) private static var sharedHandler: EventHandlerRef?
 
     private var hotKeyRef: EventHotKeyRef?
@@ -58,10 +62,13 @@ package final class GlobalHotKey {
 
     /// Creates the hotkey for the given keycode + Carbon modifier mask.
     /// Defaults to Option+L (kVK_ANSI_L = 37, optionKey). `id` must be unique
-    /// across concurrently registered hotkeys.
+    /// across concurrently registered hotkeys. `released` (#3450) runs when the keys are let go. `isPrivate`: the log
+    /// says only that a hotkey was refused, not which keys.
     package init(keyCode: UInt32 = UInt32(kVK_ANSI_L),
          modifiers: UInt32 = UInt32(optionKey),
          id: UInt32 = 1,
+         isPrivate: Bool = false,
+         released: (() -> Void)? = nil,
          handler: @escaping () -> Void) {
         self.hotKeyID = id
         self.keyCode = keyCode
@@ -77,21 +84,27 @@ package final class GlobalHotKey {
             assertionFailure("duplicate global hotkey id \(id) — see GlobalHotKey's id ranges")
         }
         Self.handlers[id] = handler
-        register(keyCode: keyCode, modifiers: modifiers)
+        Self.releases[id] = released
+        register(keyCode: keyCode, modifiers: modifiers, isPrivate: isPrivate)
     }
 
     deinit {
         unregister()
     }
 
+    /// #3450: what an event of the shared handler runs: a press its handler, as ever, and the key-up only what asked for
+    /// it. nil for a key-up nobody asked for: the event goes on as if it was not looked at.
+    package static func action(_ kind: UInt32, _ id: UInt32, handlers: [UInt32: () -> Void], releases: [UInt32: () -> Void]) -> (() -> Void)? {
+        kind == UInt32(kEventHotKeyReleased) ? releases[id] : handlers[id] ?? {}
+    }
+
     /// Installs the one process-wide Carbon event handler that dispatches every
     /// hotkey press to the registered closure for that id. Idempotent.
     private static func installSharedHandlerIfNeeded() {
         guard sharedHandler == nil else { return }
-        var eventType = EventTypeSpec(
-            eventClass: OSType(kEventClassKeyboard),
-            eventKind: UInt32(kEventHotKeyPressed)
-        )
+        let eventTypes = [kEventHotKeyPressed, kEventHotKeyReleased].map {
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
+        }
         let status = InstallEventHandler(
             GetApplicationEventTarget(),
             { (_, eventRef, _) -> OSStatus in
@@ -108,11 +121,13 @@ package final class GlobalHotKey {
                 )
                 guard s == noErr, hkID.signature == GlobalHotKey.signature else { return noErr }
                 // Pumped by the main run loop → already on the main thread.
-                GlobalHotKey.handlers[hkID.id]?()
+                guard let run = GlobalHotKey.action(GetEventKind(eventRef), hkID.id, handlers: GlobalHotKey.handlers,
+                                                    releases: GlobalHotKey.releases) else { return OSStatus(eventNotHandledErr) }
+                run()
                 return noErr
             },
-            1,
-            &eventType,
+            eventTypes.count,
+            eventTypes,
             nil,
             &sharedHandler
         )
@@ -121,7 +136,7 @@ package final class GlobalHotKey {
         }
     }
 
-    private func register(keyCode: UInt32, modifiers: UInt32) {
+    private func register(keyCode: UInt32, modifiers: UInt32, isPrivate: Bool) {
         let hkID = EventHotKeyID(signature: Self.signature, id: hotKeyID)
         let registerStatus = RegisterEventHotKey(
             keyCode,
@@ -136,6 +151,7 @@ package final class GlobalHotKey {
         } else {
             // eventHotKeyExistsErr (-9878) → another running app already claimed
             // this combo. Leave isRegistered false so the caller can report it.
+            guard !isPrivate else { return NSLog("prosper: a hotkey was refused (status \(registerStatus))") }
             NSLog("prosper: failed to register hotkey id=\(hotKeyID) keyCode=\(keyCode) modifiers=\(modifiers) (status \(registerStatus))")
         }
     }
@@ -146,5 +162,6 @@ package final class GlobalHotKey {
             self.hotKeyRef = nil
         }
         GlobalHotKey.handlers[hotKeyID] = nil
+        GlobalHotKey.releases[hotKeyID] = nil
     }
 }

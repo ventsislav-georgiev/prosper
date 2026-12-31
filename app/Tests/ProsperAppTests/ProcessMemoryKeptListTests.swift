@@ -463,7 +463,7 @@ final class ProcessMemoryKeptListTests: XCTestCase {
         let misses: [KeptMiss] = TypedValueRefusal.allCases.map { .typed($0) } + [
             .dividedByZero, .leavesRest, .noNumberThere, .notRead, .cannotBeRead, .group, .sameBytes, .refused,
             .otherValueThere, .noAnswer, .longerThanRow, .brokenText, .notHex(at: 1), .halfByte(at: 1),
-            .nothingThere, .readOnly, .stopped, .notConfirmed,
+            .nothingThere, .readOnly, .stopped, .notConfirmed, .atLimit,
         ]
         let refusals: [KeptRefusal] = [.nothingChosen, .noSuchRow, .intoItself, .tooManyRows(limit: 5),
                                        .tooDeep(limit: 5), .groupsOnly, .notesTooLong(limit: 5), .tooManyNames(limit: 5)]

@@ -679,7 +679,8 @@ final class ProcessLabSessionTests: XCTestCase {
                      "ProcessMemoryToolAppSide/MemoryToolClient+Session.swift", "ProcessMemoryToolAppSide/MemoryToolStart.swift",
                      "ProsperApp/ProcessLab/ProcessLabTool.swift", "ProsperApp/ProcessLab/ProcessLabModel.swift", "ProsperApp/ProcessLab/ProcessLabPanel.swift",
                      "ProsperApp/ProcessLab/ProcessLabView.swift", "ProsperApp/ProcessLab/ProcessLabHand.swift", "ProsperApp/ProcessLab/KeptUndoSteps.swift",
-                     "ProsperApp/ProcessLab/KeptHoldCell.swift", "ProcessMemoryCore/ProgramToolSource.swift", "ProcessMemoryCore/ProgramModuleReader.swift"] {
+                     "ProsperApp/ProcessLab/KeptHoldCell.swift", "ProsperApp/ProcessLab/ProcessLabHotkeys.swift", "ProsperApp/ProcessLab/ProcessLabHotkeysSheet.swift",
+                     "ProcessMemoryCore/ProgramToolSource.swift", "ProcessMemoryCore/ProgramModuleReader.swift"] {
             // #3417: a copy of hits looks how often the clipboard changed, never at what is on it.
             let text = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
                 .replacingOccurrences(of: "Pasteboard.general.changeCount", with: "")

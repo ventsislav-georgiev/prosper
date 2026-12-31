@@ -9,7 +9,7 @@
      "old": "        guard path(pid) == choice.path else { return nil }\n", "new": "",
      "expect": "killed", "filter": "ProcessLabWindowTests/testTheToolIsMadeForTheChosenProgramOnly", "note": "sec-1, W1: another file under the same pid"},
     {"name": "m3_the_window_goes_the_tool_stays", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabModel.swift",
-     "old": "        isVisible = false\n        session.close()\n", "new": "        isVisible = false\n",
+     "old": "        isVisible = false\n        hotkeys.close { [session] in session.close() }\n", "new": "        isVisible = false\n",
      "expect": "killed", "filter": "ProcessLabWindowTests/testTheToolIsStoppedWheneverTheSessionIsLetGo", "note": "sec-1, W2"},
     {"name": "m4_quitting_stops_nothing", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabWindow.swift",
      "old": "{ [weak self] in self?.model?.close() }", "new": "{ [weak self] in _ = self?.model }",

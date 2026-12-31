@@ -71,6 +71,7 @@ public enum KeptWords {
         case .readOnly: "This place in memory can only be read."
         case .stopped: "Changing was stopped before it was written."
         case .notConfirmed: "It was written, but something else is there now."
+        case .atLimit: "The value is already at the limit of what this kind can hold."
         }
     }
 

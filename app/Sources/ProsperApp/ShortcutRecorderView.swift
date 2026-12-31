@@ -11,10 +11,13 @@ struct ShortcutRecorder: NSViewRepresentable {
     let combo: KeyCombo
     /// #1093: what the shortcut is for, spoken before the combination ("Open Runner, Command R"). nil: the combination alone.
     var actionName: String? = nil
+    /// #3450: also a key alone or with Shift only; `KeyCombo.none` stands for no keys.
+    var takesAnyKey = false
     let onChange: (KeyCombo) -> Void
 
     func makeNSView(context: Context) -> RecorderView {
         let view = RecorderView()
+        view.takesAnyKey = takesAnyKey
         view.onChange = onChange
         view.combo = combo
         view.actionName = actionName
@@ -43,6 +46,9 @@ final class RecorderView: NSView {
     var onChange: ((KeyCombo) -> Void)?
     /// #1093: see ShortcutRecorder.actionName.
     var actionName: String?
+    /// #3450: see ShortcutRecorder.takesAnyKey.
+    var takesAnyKey = false { didSet { if takesAnyKey != oldValue { refreshTitle() } } }
+    private var spoken: String { takesAnyKey ? combo.anySpokenLabel : combo.spokenLabel }
     /// #1093: how VoiceOver is told; rows swap it for a recorder. The default posts a high-priority announcement,
     /// heard wherever the VoiceOver cursor is (a value change is re-read only on the focused element, and the
     /// combination lives in the label, which no notification re-reads).
@@ -115,7 +121,7 @@ final class RecorderView: NSView {
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
     /// The combo in words ("Shift Command K"), not the glyph string "⇧⌘K".
-    override func accessibilityLabel() -> String? { actionName.map { "\($0), \(combo.spokenLabel)" } ?? combo.spokenLabel }
+    override func accessibilityLabel() -> String? { actionName.map { "\($0), \(spoken)" } ?? spoken }
     override func accessibilityValue() -> Any? { recording ? "Waiting for keys" : nil }
     /// VoiceOver's press is the click: arms the field like `mouseDown`.
     override func accessibilityPerformPress() -> Bool {
@@ -124,7 +130,7 @@ final class RecorderView: NSView {
     }
 
     func refreshTitle() {
-        label.stringValue = recording ? "Press keys…" : combo.label
+        label.stringValue = recording ? "Press keys…" : takesAnyKey ? combo.anyLabel : combo.label
         needsLayout = true
         label.textColor = recording ? .secondaryLabelColor : .labelColor
         layer?.borderColor = (recording ? NSColor.controlAccentColor : NSColor.separatorColor).cgColor
@@ -168,14 +174,14 @@ final class RecorderView: NSView {
             let carbon = Self.carbonModifiers(from: event.modifierFlags)
             // Require at least one non-shift modifier so combos don't collide
             // with ordinary typing.
-            guard carbon != 0, carbon != UInt32(shiftKey) else {
+            guard takesAnyKey || (carbon != 0 && carbon != UInt32(shiftKey)) else {
                 NSSound.beep()
                 return nil
             }
             let newCombo = KeyCombo(keyCode: UInt32(event.keyCode), carbonModifiers: carbon, display: "")
             self.combo = newCombo
             self.stopRecording()
-            Self.announce(newCombo.spokenLabel)
+            Self.announce(spoken)
             self.onChange?(newCombo)
             return nil  // swallow so it doesn't type
         }

@@ -161,28 +161,39 @@ final class ProcessLabHand {
     /// Nothing is asked and nothing written when no row can take the text.
     func change(_ ids: Set<KeptID>, to text: String, locale: Locale? = nil) { change(ids, to: text, locale: locale ?? kept.locale, in: kept) }
 
-    private func change(_ ids: Set<KeptID>, to text: String, locale: Locale, in box: any ProcessLabWritten) {
+    private func change(_ ids: Set<KeptID>, to text: String, locale: Locale, in box: any ProcessLabWritten, press: ProcessLabPress? = nil) {
         (left, lost) = (nil, lost.filter { !ids.contains($0.key) })
+        let stops = press != nil
         var trial = box.list
         do throws(KeptRefusal) {
-            let plan = try trial.plan(text, for: ids, locale: locale)
-            // A value that was not read yet is read before it is written.
-            if plan.writes.isEmpty, let why = plan.missed.map(\.reason).first(where: { $0 != .notRead }) { return box.say(KeptWords.miss(why)) }
-        } catch { return box.say(KeptWords.refusal(error, locale: kept.locale)) }
+            let plan = try trial.plan(text, for: ids, locale: locale, stops: stops)
+            // A value that was not read yet is read before it is written; a hotkey never counts from the one on screen, which may be old.
+            if press == nil, plan.writes.isEmpty, let why = plan.missed.map(\.reason).first(where: { $0 != .notRead }) { return box.say(KeptWords.miss(why)) }
+        } catch {
+            box.say(KeptWords.refusal(error, locale: kept.locale))
+            press?.end(false)
+            return
+        }
         // A row that becomes another one while the question stands does not take what was typed for it.
         let typed = Dictionary(uniqueKeysWithValues: ids.compactMap { id in box.list[id]?.data.map { (id, $0) } })
         box.say(nil)
         act { [weak self] isAllowed in
+            var isDone = false
+            defer { press?.end(isDone) }
             guard let self, isAllowed else { return }
             let ids = ids.filter { typed[$0] == box.list[$0]?.data }
             mark(ids, in: box)
             guard await read(ids, in: box) else { return }
-            guard let plan = box.edit({ try? $0.plan(text, for: ids, locale: locale) }) else {
+            guard let plan = box.edit({ try? $0.plan(text, for: ids, locale: locale, stops: stops) }) else {
                 mark([], in: box)
                 return box.say("These rows are others by now, so nothing was changed.")
             }
-            let report = await carryOut(plan, in: box) { write, now throws(KeptMiss) in try box.list.again(write, typed: text, over: now, locale: locale) }
-            if report?.changed ?? 0 > 0, let act = box.list.undoAct { box.steps.register(act) }
+            let report = await carryOut(plan, in: box, press: press) { write, now throws(KeptMiss) in try box.list.again(write, typed: text, over: now, locale: locale, stops: stops) }
+            isDone = report?.changed ?? 0 > 0
+            if isDone, let act = box.list.undoAct {
+                let link = box.steps.register(act)
+                press?.step = (box.list.stepNumber, link)
+            }
         }
     }
 
@@ -229,7 +240,7 @@ final class ProcessLabHand {
 
     /// The writes of one plan, and what became of them. `over`: what a typed value is over another one than was seen; nil: an undo,
     /// which writes only over what we wrote.
-    private func carryOut(_ plan: KeptPlan, in box: any ProcessLabWritten, isAllowed: Bool = true,
+    private func carryOut(_ plan: KeptPlan, in box: any ProcessLabWritten, isAllowed: Bool = true, press: ProcessLabPress? = nil,
                           over: ((KeptWrite, [UInt8]) throws(KeptMiss) -> KeptWrite)? = nil) async -> KeptReport? {
         let mine = turn
         var answers: [KeptID: KeptAnswer] = [:], todo: [KeptWrite] = [], written: [KeptID: KeptWrite] = [:]
@@ -260,6 +271,7 @@ final class ProcessLabHand {
             todo = again
         }
         guard turn == mine else { return nil }
+        for (row, write) in written { if case .done(let old)? = answers[row] { press?.back = (write.address, old) } }
         let plan = plan.with(Array(written.values))
         let report = box.edit { $0.finish(plan, answers) }
         mark([], in: box)
@@ -322,6 +334,57 @@ final class ProcessLabHand {
         box.say(text.joined(separator: " "))
     }
 
+    // MARK: hotkeys (#3450). Without the yes of the person nothing comes here: ProcessLabHotkeys asks no question
+
+    /// As a typed text, and a "+" stops at the limits of the type.
+    func press(_ press: ProcessLabPress, _ text: String) { change([press.row], to: text, locale: kept.locale, in: kept, press: press) }
+
+    /// The keys are let go: what the press did ends, after all that is under way.
+    func release(_ press: ProcessLabPress) {
+        enqueue { [weak self] in
+            guard let self else { return }
+            if let back = press.back { return await putBack(press, back.address, back.old) }
+            // A value that was held before the press stays held.
+            guard press.isHold, !press.wasHeld, let hold = holds[press.row] else { return }
+            await letGo([hold.number])
+            kept.show()
+        }
+    }
+
+    /// After all that is under way.
+    func after(_ run: @escaping @MainActor () -> Void) { enqueue { run() } }
+
+    /// Over whatever lies there by now, also when the row was deleted meanwhile. Then the act of the press has done nothing any
+    /// more, and its step goes.
+    private func putBack(_ press: ProcessLabPress, _ address: UInt64, _ old: [UInt8]) async {
+        let mine = turn, hold = holds[press.row]
+        // The tool would put the held value back over the old one.
+        if let hold { await letGo([hold.number]) }
+        guard turn == mine, let values = await session.values([MemorySpot(address: address, count: old.count)]), turn == mine else { return }
+        var now = values.first ?? nil, why: KeptMiss? = now == nil ? .cannotBeRead : .otherValueThere
+        for _ in 0..<Self.tries {
+            guard let there = now, why == .otherValueThere else { break }
+            guard let answer = await session.change([MemoryChange(address: address, new: old, expected: there)]), turn == mine else { return }
+            switch answer {
+            case .failure(let no): why = no == .onlyReading ? .stopped : .refused
+            case .success(let all):
+                switch all.first {
+                case .otherBytes(let other)?: now = other
+                case .written?: why = nil
+                case let one?: if case .missed(let miss) = Self.answer(one) { why = miss }
+                case nil: why = .noAnswer
+                }
+            }
+        }
+        if let why { kept.say("The value from before the hotkey was not put back. " + KeptWords.miss(why)) }
+        else if let number = press.step?.number, kept.edit({ $0.dropStep(number) }) { kept.steps.forget(press.step?.link) }
+        if kept.list[press.row]?.data != nil {
+            guard await read([press.row], in: kept) else { return }
+            if let hold, session.changing == .yes, case .bytes(let bytes)? = kept.list.state(of: press.row) { await start([press.row: (bytes, hold.way)]) }
+        }
+        kept.show()
+    }
+
     // MARK: results
 
     /// The places are those that the person saw when the value was typed, not what a later search finds.
@@ -338,24 +401,33 @@ final class ProcessLabHand {
     // MARK: holding
 
     /// For all of these rows. nil: let go.
-    func hold(_ ids: Set<KeptID>, _ way: KeptHoldWay?) {
+    func hold(_ ids: Set<KeptID>, _ way: KeptHoldWay?, press: ProcessLabPress? = nil) {
+        func no(_ text: String?) {
+            kept.say(text)
+            press?.end(false)
+        }
         let ids = ids.filter { kept.list[$0]?.data != nil }
         lost = lost.filter { !ids.contains($0.key) }
-        guard let way else { return letGo(rows: ids) }
-        guard !ids.isEmpty else { return kept.say(KeptWords.miss(.group)) }
-        if ids.contains(where: { kept.list[$0]?.data.flatMap { way.way($0.kind) } == nil }) { return kept.say("Only a number can be held so that it may go up or down.") }
+        guard let way else { return letGo(rows: ids, press: press) }
+        guard !ids.isEmpty else { return no(KeptWords.miss(.group)) }
+        if ids.contains(where: { kept.list[$0]?.data.flatMap { way.way($0.kind) } == nil }) { return no("Only a number can be held so that it may go up or down.") }
         if ids.contains(where: { kept.list[$0]?.data?.kind.size ?? 0 > MemoryHold.longest }) {
-            return kept.say("A value of more than \(MemoryHold.longest.formatted(.number.locale(kept.locale))) bytes cannot be held.")
+            return no("A value of more than \(MemoryHold.longest.formatted(.number.locale(kept.locale))) bytes cannot be held.")
         }
-        guard Set(holds.keys).union(ids).count <= MemoryHold.most else { return kept.say(MemoryNo.tooManyHolds.words) }
+        guard Set(holds.keys).union(ids).count <= MemoryHold.most else { return no(MemoryNo.tooManyHolds.words) }
         kept.say(nil)
         pressed.formUnion(ids)
         kept.show()
         act { [weak self] isAllowed in
             guard let self else { return }
-            defer { pressed.subtract(ids); kept.show() }
+            defer {
+                pressed.subtract(ids)
+                kept.show()
+                if let press { press.end(holds[press.row]?.isOnItsWay == false) }
+            }
             guard isAllowed, await read(ids, in: kept) else { return }
             let old = ids.compactMap { self.holds[$0]?.number }
+            press?.wasHeld = !old.isEmpty
             await letGo(old)
             var rows: [KeptID: ([UInt8], KeptHoldWay)] = [:], isMissing = false
             for id in ids { if case .bytes(let bytes)? = kept.list.state(of: id) { rows[id] = (bytes, way) } else { isMissing = true } }
@@ -372,8 +444,11 @@ final class ProcessLabHand {
     func letAllGo() { letGo(rows: Set(holds.keys)) }
 
     /// Needs no yes.
-    private func letGo(rows ids: Set<KeptID>) {
-        guard !ids.isEmpty else { return }
+    private func letGo(rows ids: Set<KeptID>, press: ProcessLabPress? = nil) {
+        guard !ids.isEmpty else {
+            press?.end(false)
+            return
+        }
         pressed.formUnion(ids)
         kept.show()
         enqueue { [weak self] in
@@ -381,6 +456,7 @@ final class ProcessLabHand {
             await letGo(ids.compactMap { self.holds[$0]?.number })
             pressed.subtract(ids)
             kept.show()
+            press?.end(true)
         }
     }
 
@@ -447,6 +523,24 @@ final class ProcessLabHand {
         guard let id = holds.first(where: { $0.value.number == number })?.key else { return }
         (holds[id], lost[id]) = (nil, why)
         kept.say(lost.count == 1 ? "1 value is not held any more. " + KeptWords.miss(Self.miss(why)) : "\(lost.count) values are not held any more.")
+    }
+}
+
+/// #3450: one press of a hotkey, from its keys down until they are let go.
+@MainActor
+final class ProcessLabPress {
+    let row: KeptID, isHold: Bool
+    /// What lay there before; nil: nothing was written.
+    var back: (address: UInt64, old: [UInt8])?
+    var step: (number: Int?, link: AnyObject?)?
+    var wasHeld = false
+    /// Hears once whether it was done. Never when the program goes first.
+    private var onEnd: ((Bool) -> Void)?
+
+    init(_ row: KeptID, isHold: Bool, onEnd: @escaping (Bool) -> Void) { (self.row, self.isHold, self.onEnd) = (row, isHold, onEnd) }
+    func end(_ isDone: Bool) {
+        onEnd?(isDone)
+        onEnd = nil
     }
 }
 
