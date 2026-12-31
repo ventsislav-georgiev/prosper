@@ -23,7 +23,15 @@ package enum MemoryToolStart {
                              _ news: @escaping @Sendable (MemoryNews) -> Void) -> any MemoryTool {
         let target = LabTarget(pid: pid, unique: numbers.unique, version: numbers.version, path: path)
         return MemoryToolClient(LabOpen(target: target, asker: asker, session: session), spawner: StageProcess.spawner(executable: program)) { event in
-            news(MemoryNews(event))
+            news(said(event, session))
         }
     }
+
+    /// #3426: the tool has one word for all that it could not find out. With this session it is the session, and there the person can
+    /// do something about it.
+    static func said(_ event: MemoryToolEvent, _ session: Session) -> MemoryNews {
+        guard session == .unknown, event == .ended(.failed(.unreadable)) else { return MemoryNews(event) }
+        return .over(MemoryOver(.refused, sessionUnknown))
+    }
+    static let sessionUnknown = "Prosper cannot tell whether this program was started from an agent session. Quit it, open it from the Dock, Finder or Launchpad, and choose it again."
 }

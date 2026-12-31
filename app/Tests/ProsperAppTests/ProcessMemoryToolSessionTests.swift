@@ -99,6 +99,22 @@ final class ProcessMemoryToolSessionTests: XCTestCase {
         XCTAssertEqual(Set(rows.dropFirst(LabFailure.allCases.count).map(\.0.over.words)).count, 6, "each its own")
     }
 
+    /// #3426: what the person can do when Prosper does not know the session. A program that cannot be opened for another reason has
+    /// that one's words.
+    func testAnUnknownSessionIsSaidWithWhatToDo() throws {
+        for session in LabSession.allCases {
+            for why in LabFailure.allCases {
+                let end = MemoryToolEnd.failed(why), isIt = session == .unknown && why == .unreadable
+                XCTAssertEqual(MemoryToolStart.said(.ended(end), session), .over(isIt ? MemoryOver(.refused, MemoryToolStart.sessionUnknown) : end.over), "\(session), \(why)")
+            }
+            XCTAssertEqual(MemoryToolStart.said(.opened(pageSize: 16_384), session), .opened)
+        }
+        for word in ["cannot tell", "started from an agent session", "Quit it", "Dock, Finder or Launchpad"] { XCTAssertTrue(MemoryToolStart.sessionUnknown.contains(word), word) }
+        // The window has two lines for it; at its smallest (760) each has about 550 beside the picture and the button.
+        let wide = (MemoryToolStart.sessionUnknown as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11)]).width
+        XCTAssertLessThan(wide, 2 * 480)
+    }
+
     func testEveryRefusalAndEveryStopIsSaid() {
         for no in LabNo.allCases {
             let got = MemoryNo(no)

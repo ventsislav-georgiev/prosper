@@ -237,10 +237,22 @@ public struct LiveProcessFacts: ProcessFactReader {
     @Sendable static func uniqueID(_ pid: Int32) -> UInt64? { number(pid, 17, size: 56, at: 16) }
     @Sendable static func coalition(_ pid: Int32) -> UInt64? { number(pid, 20, size: 40, at: 0) }
 
+    /// #3426: PROC_PIDUNIQIDENTIFIERINFO as the kernel gave it, for who needs its pid versions; nil: an error. 56 bytes:
+    /// `struct proc_uniqidentifierinfo` in bsd/sys/proc_info_private.h of xnu-11417.101.15 (macOS 15.4). At 32 `p_idversion`, the
+    /// version of the program itself, a new one at each start and exec; at 36 `p_orig_ppidversion`, the one its parent had when it
+    /// started it, which stays. Before macOS 15.4 there is a 0 at 36.
+    @Sendable package static func startInfo(_ pid: Int32) -> [UInt8]? { info(pid, 17) }
+
     private static func number(_ pid: Int32, _ flavor: Int32, size: Int, at place: Int) -> UInt64? {
-        var info = [UInt8](repeating: 0, count: 128)
-        guard proc_pidinfo(pid, flavor, 0, &info, Int32(info.count)) == size else { return nil }
+        guard let info = info(pid, flavor), info.count == size else { return nil }
         return info.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: place, as: UInt64.self) }
+    }
+
+    /// As long as the kernel says it is.
+    private static func info(_ pid: Int32, _ flavor: Int32) -> [UInt8]? {
+        var info = [UInt8](repeating: 0, count: 128)   // more than either struct, so that a longer answer shows
+        let size = proc_pidinfo(pid, flavor, 0, &info, Int32(info.count))
+        return size > 0 ? Array(info.prefix(Int(size))) : nil
     }
 
     public func bundle(around program: String) -> ProcessBundle { ProcessBundle.read(around: program, file: file) }

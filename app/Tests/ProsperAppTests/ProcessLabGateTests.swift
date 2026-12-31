@@ -356,18 +356,35 @@ final class ProcessLabSessionAnswerTests: XCTestCase {
         func dch(_ pid: Int32) -> ProcessRow { fakeProcess(pid, parent: 1, name: "dch", path: "/opt/example/dch") }
         return [fakeProcess(1), dch(10), fakeProcess(11, parent: 10), fakeProcess(12, parent: 11), dch(20), fakeProcess(21, parent: 20),
                 fakeProcess(30, parent: 1), fakeProcess(31, parent: 30), fakeProcess(40, parent: 1), fakeProcess(41, parent: 40), fakeProcess(50, parent: 49), dch(60),
-                fakeProcess(70, parent: 1, start: 99), fakeProcess(71, parent: 70)]
+                fakeProcess(70, parent: 1, start: 99), fakeProcess(71, parent: 70),
+                fakeProcess(80, parent: 1, path: "/usr/libexec/example"), fakeProcess(81, parent: 1, path: "/System/Library/example")]
     }
-    private func tools(_ rows: @escaping @Sendable () -> [ProcessRow]? = { ProcessLabSessionAnswerTests.programs() }) -> ProcessSessionBook.Tools {
+
+    /// #3426: what the kernel would say. 40 and 80 are left over: another program started them.
+    nonisolated private static func startInfo(_ pid: Int32) -> [UInt8]? {
+        info(own: pid == 1 ? launchd : 1000 + UInt32(pid), starter: [40, 80].contains(pid) ? 900 : launchd)
+    }
+    nonisolated private static let launchd: UInt32 = 77
+    /// At 24, where the unique id of the parent is, always launchd's number: an orphan can have it.
+    nonisolated private static func info(own: UInt32, starter: UInt32, size: Int = 56) -> [UInt8] {
+        var info = [UInt8](repeating: 0, count: 64)
+        for (place, number) in [(24, launchd), (32, own), (36, starter)] { withUnsafeBytes(of: number) { info.replaceSubrange(place..<place + 4, with: $0) } }
+        return Array(info.prefix(size))
+    }
+
+    /// Every program has a login session of its own: that says nothing.
+    private func tools(_ rows: @escaping @Sendable () -> [ProcessRow]? = { ProcessLabSessionAnswerTests.programs() },
+                       entry: @escaping @Sendable (Int32) -> CallerSession.Entry? = { ProcessLabSessionAnswerTests.entry($0) },
+                       startInfo: @escaping @Sendable (Int32) -> [UInt8]? = { ProcessLabSessionAnswerTests.startInfo($0) }) -> ProcessSessionBook.Tools {
         let sessions = ProcessSessions(calls: CallerSession(
-            caller: { _ in nil }, isRunning: { _ in false },
-            entry: { pid in
-                Self.programs().first { $0.id.pid == pid }.map { .init(seconds: $0.id.startSeconds, microseconds: $0.id.startMicroseconds, parent: $0.parentPID, isOurs: true) }
-            },
+            caller: { _ in nil }, isRunning: { _ in false }, entry: entry,
             arguments: { ["dch", "--master-of", "/Users/example/.dch/s\($0).sock", "--", "claude"] },
             owner: { $0.hasSuffix("/s10.sock") ? 10 : nil }, plain: { $0 }),
-            label: { _ in nil }, leader: { $0 == 40 ? 40 : 1 }, user: 501, patience: 5)
+            label: { _ in nil }, leader: { $0 }, startInfo: startInfo, user: 501, patience: 5)
         return ProcessSessionBook.Tools(sessions: sessions, folders: { ["/Users/example/.dch"] }, rows: rows, known: { [] })
+    }
+    nonisolated private static func entry(_ pid: Int32) -> CallerSession.Entry? {
+        programs().first { $0.id.pid == pid }.map { .init(seconds: $0.id.startSeconds, microseconds: $0.id.startMicroseconds, parent: $0.parentPID, isOurs: true) }
     }
     private func id(_ pid: Int32, start: Int = 10) -> ProcessIdentity { ProcessIdentity(pid: pid, startSeconds: start, startMicroseconds: 0) }
 
@@ -377,6 +394,7 @@ final class ProcessLabSessionAnswerTests: XCTestCase {
             (10, .master, "the master"), (20, .master, "one without an answer"), (21, .agent, "below it"), (40, .unknown, "its parent has ended"),
             (41, .unknown, "below such a one"), (50, .unknown, "its parent is not in the list"), (60, .unknown, "a dch that says nothing"), (99, .unknown, "not in the list"),
             (71, .unknown, "its parent started later: another one with that pid"),
+            (80, .unknown, "one of macOS is asked too, and another program started it"), (81, .none, "one of macOS that launchd started"),
         ]
         for (pid, session, why) in all {
             let answer = await ProcessLabToolCalls.session(of: id(pid), tools())
@@ -386,6 +404,133 @@ final class ProcessLabSessionAnswerTests: XCTestCase {
         XCTAssertEqual(another, .unknown, "another start under the same pid")
         let fault = await ProcessLabToolCalls.session(of: id(30), tools { nil })
         XCTAssertEqual(fault, .unknown, "the list could not be read")
+    }
+
+    // MARK: #3426: what launchd started itself
+
+    private final class Asked: @unchecked Sendable {
+        private let lock = NSLock()
+        private var pids: [Int32] = []
+        var all: [Int32] { lock.withLock { pids } }
+        func add(_ pid: Int32) { lock.withLock { pids.append(pid) } }
+    }
+
+    func testOnlyTheKernelsOwnNumberOfLaunchdCounts() async {
+        typealias Info = [UInt8]?
+        let good = Self.info(own: 1030, starter: Self.launchd), launchd = Self.info(own: Self.launchd, starter: 0)
+        let all: [(program: Info, launchd: Info, Session, String)] = [
+            (good, launchd, .none, "control"),
+            (Self.info(own: 1030, starter: 0), Self.info(own: 0, starter: 0), .unknown, "0 is no number, also when both are"),
+            (Self.info(own: 1030, starter: 0), launchd, .unknown, "macOS before 15.4"),
+            (Self.info(own: 1030, starter: Self.launchd + 1), launchd, .unknown, "not equal"),
+            (Self.info(own: Self.launchd, starter: 900), launchd, .unknown, "its own version is not its starter's"),
+            (nil, launchd, .unknown, "an error"), (good, nil, .unknown, "launchd cannot be read"), (nil, nil, .unknown, "neither can be"),
+            ([], launchd, .unknown, "nothing"), (Array(good.prefix(55)), launchd, .unknown, "shorter"), (good + [0], launchd, .unknown, "longer"),
+            (good, Array(launchd.prefix(55)), .unknown, "launchd's is shorter"), (good, launchd + [0], .unknown, "launchd's is longer"),
+        ]
+        for (program, launchd, session, why) in all {
+            for pid: Int32 in [30, 31] {
+                let answer = await ProcessLabToolCalls.session(of: id(pid), tools(startInfo: { $0 == 1 ? launchd : program }))
+                XCTAssertEqual(answer, session, "\(pid): \(why)")
+            }
+        }
+    }
+
+    /// The numbers are read by the pid alone.
+    func testAnotherStartUnderThePidAfterTheReadIsUnknown() async {
+        typealias Entry = CallerSession.Entry
+        let all: [(Entry?, Session, String)] = [
+            (Entry(seconds: 10, microseconds: 0, parent: 1, isOurs: true), .none, "control"),
+            (Entry(seconds: 10, microseconds: 0, parent: 1, isOurs: false), .none, "one of root can be at the top"),
+            (Entry(seconds: 11, microseconds: 0, parent: 1, isOurs: true), .unknown, "another second"),
+            (Entry(seconds: 10, microseconds: 1, parent: 1, isOurs: true), .unknown, "the same second"),
+            (nil, .unknown, "it has ended"),
+        ]
+        for (now, session, why) in all {
+            let asked = Asked()
+            let answer = await ProcessLabToolCalls.session(of: id(31), tools(entry: { $0 == 30 && asked.all.contains(30) ? now : Self.entry($0) },
+                                                                             startInfo: { asked.add($0); return Self.startInfo($0) }))
+            XCTAssertEqual(answer, session, why)
+        }
+    }
+
+    func testOnlyTheTopAndLaunchdAreRead() async {
+        for (pid, want): (Int32, [Int32]) in [(31, [1, 30]), (30, [1, 30]), (10, []), (12, []), (21, []), (50, []), (60, []), (99, [])] {
+            let asked = Asked()
+            _ = await ProcessLabToolCalls.session(of: id(pid), tools(startInfo: { asked.add($0); return Self.startInfo($0) }))
+            XCTAssertEqual(asked.all.sorted(), want, "\(pid)")
+        }
+    }
+
+    // MARK: with the real kernel: programs that the row starts itself, the ones above the tests, and launchd
+
+    private func number(_ pid: Int32, at place: Int) throws -> UInt32 {
+        let info = try XCTUnwrap(LiveProcessFacts.startInfo(pid), "\(pid)")
+        XCTAssertEqual(info.count, 56)
+        return info.count == 56 ? info.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: place, as: UInt32.self) } : 0
+    }
+    private func row(_ pid: Int32, _ entry: CallerSession.Entry) -> ProcessRow {
+        ProcessRow(id: ProcessIdentity(pid: pid, startSeconds: entry.seconds, startMicroseconds: entry.microseconds), parentPID: entry.parent, userID: 501, user: nil,
+                   state: .running, nice: 0, name: "p\(pid)", path: nil, numbers: nil, rates: nil)
+    }
+
+    /// A shell starts another one and ends. The other one becomes /bin/sleep before that, or after it.
+    func testARealOrphanIsUnknown() async throws {
+        for isAfter in [false, true] {
+            let shell = Process(), hold = Pipe(), said = Pipe()
+            shell.executableURL = URL(fileURLWithPath: "/bin/sh")
+            let wait = isAfter ? "while kill -0 $PPID 2>/dev/null; do /bin/sleep 0.05; done; " : ""
+            shell.arguments = ["-c", "/bin/sh -c \"$1\" >/dev/null 2>&1 & echo $!; read x", "sh", wait + "exec /bin/sleep 120"]
+            (shell.standardInput, shell.standardOutput) = (hold, said)
+            try shell.run()
+            var line = Data()
+            while !line.contains(10) {
+                let more = said.fileHandleForReading.availableData
+                if more.isEmpty { break }
+                line += more
+            }
+            let orphan = try XCTUnwrap(Int32(String(decoding: line, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)))
+            let start = try XCTUnwrap(CallerSession.live.entry(orphan)), id = row(orphan, start).id
+            XCTAssertEqual(start.parent, shell.processIdentifier)
+            defer { if CallerSession.live.entry(orphan).map({ row(orphan, $0).id }) == id { kill(orphan, SIGTERM) } }
+            func isSleep() -> Bool { ProcessStanding.path(orphan) == "/bin/sleep" }
+            if !isAfter { await eventually("it is /bin/sleep") { isSleep() } }
+            let parent = try number(shell.processIdentifier, at: 32)
+            XCTAssertEqual(isSleep(), !isAfter)
+            try hold.fileHandleForWriting.close()
+            while shell.isRunning { try await Task.sleep(for: .milliseconds(5)) }
+            await eventually("it is /bin/sleep, and launchd's") { isSleep() && CallerSession.live.entry(orphan)?.parent == 1 }
+            let now = try XCTUnwrap(CallerSession.live.entry(orphan)), top = row(orphan, now)
+            XCTAssertEqual(top.id, id)
+            let starter = try number(orphan, at: 36), launchd = try number(1, at: 32)
+            XCTAssertNotEqual(starter, launchd)
+            XCTAssertTrue([0, parent].contains(starter), "the shell's, or 0 before macOS 15.4")
+            XCTAssertEqual(ProcessSessions().place(of: top.id, in: [fakeProcess(1), top], .init()), .unknown, isAfter ? "exec after the end" : "exec before the end")
+        }
+    }
+
+    func testTheRealNumbersOfLaunchdAndOfTheTests() throws {
+        let launchd = try number(1, at: 32), own = try number(getpid(), at: 32)
+        XCTAssertNotEqual(launchd, 0)
+        XCTAssertNotEqual(own, 0)
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        child.arguments = ["60"]
+        try child.run()
+        defer { child.terminate() }
+        XCTAssertTrue([0, own].contains(try number(child.processIdentifier, at: 36)), "ours, or 0 before macOS 15.4")
+
+        var rows = [fakeProcess(1)], pid = getpid()
+        while pid > 1, rows.count < 100 {
+            let entry = try XCTUnwrap(CallerSession.live.entry(pid), "\(pid)")
+            rows.append(row(pid, entry))
+            pid = entry.parent
+        }
+        XCTAssertEqual(pid, 1)
+        let top = try XCTUnwrap(rows.last), starter = try number(top.id.pid, at: 36)
+        for one in [top, try XCTUnwrap(rows.dropFirst().first)] {
+            XCTAssertEqual(ProcessSessions().place(of: one.id, in: rows, .init()), starter == launchd ? .none : .unknown)
+        }
     }
 
     // MARK: the wait

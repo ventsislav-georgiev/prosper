@@ -33,6 +33,8 @@ struct ProcessSessions: Sendable {
     var label: @Sendable (Int32) -> String? = ProcessSessionLabel.read
     /// The leader of its login session (getsid): 1 for what launchd started; -1: not told.
     var leader: @Sendable (Int32) -> Int32 = { getsid($0) }
+    /// #3426: for `place` alone, of the one program at the top and of launchd.
+    var startInfo: @Sendable (Int32) -> [UInt8]? = LiveProcessFacts.startInfo
     var user = getuid()
     /// For all masters together.
     var patience: TimeInterval = 1

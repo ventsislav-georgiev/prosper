@@ -184,6 +184,8 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
         XCTAssertEqual(Set(ImportScan.modules(in: door)), ["Foundation", "ProcessMemoryCore", "ProcessMemoryToolAppSide", "ProsperEngineKernel", "StatsCore"])
         XCTAssertEqual(count("MemoryToolStart.make(", door), 1)
         XCTAssertFalse(door.contains("MemoryToolClient"))
+        let start = try XCTUnwrap(sources("ProcessMemoryToolAppSide")["MemoryToolStart.swift"])
+        XCTAssertEqual(count("            news(said(event, session))\n", start), 1, "#3426: every word of the tool goes through it")
         for (file, text) in app where !["ProcessLabWindow.swift", "ProcessLabGate.swift"].contains(file) {
             XCTAssertEqual(count("ProcessLabWindow", text), file == "AppDelegate.swift" ? count("ProcessLabWindow.themedIdentifier", text) : 0, "\(file) opens the window")
         }

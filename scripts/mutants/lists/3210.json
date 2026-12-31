@@ -6,7 +6,7 @@
      "old": "        if found.masterOf[id] != nil { return .agent }\n", "new": "        if found.masterOf[id] != nil { return .none }\n",
      "expect": "killed", "filter": "ProcessLabSessionAnswerTests/testWhereAProgramStands", "note": "sec-1: an agent's own program"},
     {"name": "m2_an_orphan_is_none", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessSessionPlace.swift",
-     "old": "return Self.mayBeLeftOver(row) && leader(row.id.pid) != 1 ? .unknown : .none", "new": "return .none",
+     "old": "return isLaunchds(row.id) ? .none : .unknown", "new": "return .none",
      "expect": "killed", "filter": "ProcessLabSessionAnswerTests/testWhereAProgramStands", "note": "sec-1: a session's program whose parent has ended"},
     {"name": "m3_another_start_under_the_pid", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessSessionPlace.swift",
      "old": "guard var row = programs[id.pid], row.id == id, row.state", "new": "guard var row = programs[id.pid], row.state",
