@@ -33,5 +33,5 @@ package enum MemoryToolStart {
         guard session == .unknown, event == .ended(.failed(.unreadable)) else { return MemoryNews(event) }
         return .over(MemoryOver(.refused, sessionUnknown))
     }
-    static let sessionUnknown = "Prosper cannot tell whether this program was started from an agent session. Quit it, open it from the Dock, Finder or Launchpad, and choose it again."
+    static let sessionUnknown = "Prosper cannot tell whether this program was started from an agent session. Choose it again. If that does not help, quit it, open it from the Dock, Finder or Launchpad, and choose it then."
 }
