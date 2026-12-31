@@ -1,0 +1,30 @@
+{
+  "entry": 3404,
+  "filter": "ProcessMemoryStructureGuessTests",
+  "mutants": [
+    {"name": "m1_a_missing_piece_votes", "file": "app/Sources/ProcessMemoryCore/StructureGuess.swift",
+     "old": "if gone.eight(place) == 0 {", "new": "if place >= 0 {",
+     "expect": "killed", "filter": "ProcessMemoryStructureGuessTests/testAnObjectWithAMissingPieceHasNoVoteThere", "note": "all loads stay inside the padded row"},
+    {"name": "m2_signing_bits_stay_on_the_question", "file": "app/Sources/ProcessMemoryCore/StructureGuess.swift",
+     "old": "let number = value & StructurePlausible.addressMask", "new": "let number = value",
+     "expect": "killed", "filter": "ProcessMemoryStructureGuessTests/testSigningBitsAreTakenOffToAsk", "note": "pure values"},
+    {"name": "m3_a_number_is_asked_again", "file": "app/Sources/ProcessMemoryCore/StructureGuess.swift",
+     "old": "if seen.insert(number).inserted { numbers.append(number) }", "new": "numbers.append(number)",
+     "expect": "killed", "filter": "ProcessMemoryStructureGuessTests/testSigningBitsAreTakenOffToAsk", "note": "pure values"},
+    {"name": "m4_tiny_leftovers_are_decimals", "file": "app/Sources/ProcessMemoryCore/StructureGuess.swift",
+     "old": "static let floats: ClosedRange<Float> = 0.001...1_000_000", "new": "static let floats: ClosedRange<Float> = 0.00000001...1_000_000",
+     "expect": "killed", "filter": "ProcessMemoryStructureGuessTests/testDecimals", "note": "pure values"},
+    {"name": "m5_a_guess_lies_over_a_field", "file": "app/Sources/ProcessMemoryCore/StructureListGuess.swift",
+     "old": "at == there.count || there[at].lowerBound >= range.upperBound else { continue }", "new": "true else { continue }",
+     "expect": "killed", "filter": "ProcessMemoryStructureGuessTests/testOldGuessesNeverLieOverAField", "note": "a plain value, no program's memory"},
+    {"name": "m6_gaps_are_filled_behind_the_last_field", "file": "app/Sources/ProcessMemoryCore/StructureListGuess.swift",
+     "old": "if let gaps {", "new": "if let gaps, gaps.isEmpty {",
+     "expect": "killed", "filter": "ProcessMemoryStructureGuessTests/testFillingGapsStaysBetweenTheFields", "note": "pure values"},
+    {"name": "m7_a_pointer_and_a_number_are_two_numbers", "file": "app/Sources/ProcessMemoryCore/StructureGuess.swift",
+     "old": "return leading && other", "new": "return false",
+     "expect": "killed", "filter": "ProcessMemoryStructureGuessTests/testObjectsThatContradict", "note": "pure values"},
+    {"name": "m8_a_field_is_guessed_over", "file": "app/Sources/ProcessMemoryCore/StructureGuess.swift",
+     "old": "if used[at] != 0 { at += 1; continue }", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryStructureGuessTests/testGuessingAgainKeepsWhatIsThere", "note": "every step still goes on by a byte or more"}
+  ]
+}
