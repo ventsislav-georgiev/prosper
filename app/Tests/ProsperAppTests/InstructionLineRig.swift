@@ -84,7 +84,7 @@ enum LineRig {
             XCTFail("a gap or an overlap behind \(String(one.address, radix: 16))", file: file, line: line)
             return
         }
-        for one in lines where one.kind != .hole && one.last != one.address + UInt64(one.bytes.count) - 1 {
+        for one in lines where one.kind != .hole && one.bytes.isEmpty || one.last != one.address + (UInt64(one.bytes.count) - 1) {
             XCTFail("the length of \(String(one.address, radix: 16))", file: file, line: line)
             return
         }
