@@ -1,12 +1,13 @@
 import Foundation
 
 /// #3186: what a pointer map holds. All of it is private (addresses, paths, a person's names), so none of these types
-/// says more than its own name when it lands in a text.
-public protocol PointerMapPrivate: CustomStringConvertible, CustomDebugStringConvertible {}
+/// says more than its own name when it lands in a text, or in a debugger, which asks the mirror.
+public protocol PointerMapPrivate: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {}
 
 public extension PointerMapPrivate {
     var description: String { "\(Self.self)" }
     var debugDescription: String { description }
+    var customMirror: Mirror { Mirror(self, children: []) }
 }
 
 /// One place that held an address: where it stands and where it points, without signature bits.

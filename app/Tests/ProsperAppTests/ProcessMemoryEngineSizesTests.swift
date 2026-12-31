@@ -111,7 +111,7 @@ final class ProcessMemoryEngineSizesTests: XCTestCase {
             PointerKey(first: number, second: number), PointerMapBytes(bytes: bytes),
             AddressToken.Kind.word(text), AddressToken(kind: .word(text), range: 0..<4), AddressPointer.value(number), AddressRegister.value(number), AddressStop(.value(number)),
             mark, MarkState.bytes(bytes), slot, registers, part, markChange, MarkToolWord.note(1, [mark]),
-            question, hit,
+            question, hit, PointerPair(place: number, value: number),
         ]
     }
 
