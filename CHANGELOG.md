@@ -187,6 +187,10 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: the column "Signed by" shows the name of the developer beside the team, such as "Google LLC
   (EQHXZ8M8AV)", and a search such as signer:google finds programs by that name. The names are read in the background,
   and only while the column or the search needs them. (#3402)
+- Process Inspector: two new columns, Arguments (what a program was started with) and Working Folder, both off at
+  first. "Arguments in the Tip" in the View menu adds them to the tip of a program's name. Arguments may hold
+  passwords, so they are read only while they are shown, only for your own programs, and never saved by Prosper.
+  (#3233)
 
 ## v2.215.0
 

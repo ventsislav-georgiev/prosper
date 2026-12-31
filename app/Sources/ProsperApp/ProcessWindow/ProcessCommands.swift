@@ -38,13 +38,15 @@ enum ProcessCommand: Hashable {
     case ping, trace, whois
     /// #3238: the search box stands there; the window starts in it; and what Command-F does.
     case searchBox, startInSearch, find
+    /// #3233
+    case tipArguments
     /// #3202: only in a build that has the helper.
     case allFacts
 
     /// #3148: these are about the programs, columns, colours, rules and search of the tab Processes.
     private var isOfProcesses: Bool {
         switch self {
-        case .columns, .colours, .mode, .hide, .collapse, .expand, .tree, .scrollToNew, .end, .forceEnd, .details, .stuck, .stacks: true
+        case .columns, .colours, .mode, .hide, .collapse, .expand, .tree, .scrollToNew, .tipArguments, .end, .forceEnd, .details, .stuck, .stacks: true
         default: false
         }
     }
@@ -134,6 +136,8 @@ enum ProcessCommand: Hashable {
         case .tree(let option): return Look(title: option.title, tip: option.tip, isOn: frame[keyPath: option.path])
         case .scrollToNew:
             return Look(title: "Scroll to New Processes", tip: "Show the row of a program that has just started, while you do nothing in the list", isOn: frame.scrollsToNew)
+        case .tipArguments:
+            return Look(title: "Arguments in the Tip", tip: "Point at a name to see what the program was started with. " + ProcessArgumentWords.secret, isOn: frame.tipsArguments)
         case .field(let field): return Look(title: field.title, tip: field.tip, isOn: frame.fields.contains(field))
         case .statusBar: return Look(title: "Show Status Bar", tip: "The Mac's own numbers at the bottom", isOn: frame.showsStatusBar)
         case .onTop: return Look(title: "Keep on Top", tip: "Keep this window above the windows of other apps", symbol: "pin", isOn: frame.isOnTop)
@@ -203,6 +207,9 @@ enum ProcessCommand: Hashable {
             model.treeOptionsChanged()
             model.announce("\(option.title), \(frame.settings[keyPath: option.path] ? "on" : "off")")
         case .scrollToNew: frame.change { $0.scrollsToNew.toggle() }
+        case .tipArguments:
+            frame.change { $0.tipsArguments.toggle() }
+            model.point(at: nil)
         case .field(let field):
             frame.change { $0.fields.formSymmetricDifference([field]) }
             model.fieldsChanged()
@@ -281,7 +288,7 @@ struct ProcessMenu {
 
     /// #3124: of the list; and the right-click menu of the status bar.
     static let list = ProcessHideRule.allCases.map { Entry.command(.hide($0)) } + [.command(.collapse), .command(.expand)]
-        + ProcessTreeOption.allCases.map { .command(.tree($0)) } + [.command(.scrollToNew)]
+        + ProcessTreeOption.allCases.map { .command(.tree($0)) } + [.command(.scrollToNew), .command(.tipArguments)]
     static let fields = ProcessStatusField.allCases.map { Entry.command(.field($0)) }
 
     static let all = [

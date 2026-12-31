@@ -19,6 +19,8 @@ enum ProcessColumn: String, CaseIterable, Sendable {
     case signer, team, sandboxed, hardened, protected, architecture
     case appName, version, bundleID, responsible
     case session, service, windowTitle
+    /// #3233
+    case arguments, folder
 
     private static let specs = Dictionary(uniqueKeysWithValues: allCases.map { ($0, $0.made) })
     var spec: ProcessColumnSpec { Self.specs[self] ?? made }
@@ -32,7 +34,7 @@ enum ProcessColumn: String, CaseIterable, Sendable {
              .threads, .switches, .faults, .wakeups, .openFiles, .power, .energy, .cycles: true
         case .name, .pid, .parentPID, .children, .cpuHistory, .cpuAverage, .cpuTime, .gpuTime, .gpuHistory, .memoryHistory, .peakMemory,
              .diskHistory, .user, .root, .nice, .background, .state, .fastCores, .appCPU, .appMemory, .appPower, .started, .age, .path, .comment,
-             .signer, .team, .sandboxed, .hardened, .protected, .architecture, .appName, .version, .bundleID, .responsible, .session, .service, .windowTitle: false
+             .signer, .team, .sandboxed, .hardened, .protected, .architecture, .appName, .version, .bundleID, .responsible, .session, .service, .windowTitle, .arguments, .folder: false
         }
     }
 
@@ -229,6 +231,15 @@ enum ProcessColumn: String, CaseIterable, Sendable {
                           text: { ($0.service?.label).map(ProcessText.shown) }, key: { ($0.service?.label).map { F.folded(ProcessText.shown($0)) } })
                 .saying("The label under which macOS (launchd) started the program. The tab Services has more about it.")
         case .windowTitle: return .windowTitle
+        case .arguments:       // #3233
+            return .words("Arguments", "Arguments (command line)", width: 320, reads: .arguments, lacking: ProcessArgumentWords.lacking,
+                          text: { ($0.commandLine?.text).flatMap { $0.isEmpty ? nil : $0 } },
+                          key: { ($0.commandLine?.text).flatMap { $0.isEmpty ? nil : F.folded(String($0.prefix(256))) } })
+                .saying("What the program was started with, behind its own name. " + ProcessArgumentWords.secret)
+        case .folder:          // #3233
+            return .words("Working Folder", "Working folder", width: 260, reads: .folders, lacking: F.lackingFolder,
+                          text: { ($0.workingFolder?.value).map(F.folder) }, key: { ($0.workingFolder?.value).map { F.folded(F.folder($0)) } })
+                .saying("The folder that the program stands in now. ~ is your home folder.")
         }
     }
 }
@@ -550,6 +561,14 @@ enum ProcessFormat {
     }
 
     @Sendable static func whole(_ value: Double) -> String? { Int(exactly: value.rounded()).map { String($0) } }
+
+    /// #3233: a path with the home folder as "~". Only its text is looked at.
+    @Sendable static func folder(_ path: String) -> String { ProcessText.shown((path as NSString).abbreviatingWithTildeInPath) }
+    @Sendable static func lackingFolder(_ row: ProcessRow) -> String? {
+        guard case .not(let why) = row.workingFolder else { return ProcessColumnSpec.tooEarly }
+        return ProcessGeneralContent.text(why)
+    }
+
     /// With a tenth.
     @Sendable static func percent(_ share: Double) -> String? { String(format: "%.1f%%", share * 100) }
 

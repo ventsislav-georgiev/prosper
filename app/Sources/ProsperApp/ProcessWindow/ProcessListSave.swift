@@ -189,8 +189,10 @@ extension ProcessInspectorModel {
     /// The rows of the tree with the branches that are open, or of the sorted list. A graph is written as its value of now.
     func shot() -> ProcessListShot {
         let columns = columns, rows = rows, chosen = Set(actions.selected)
+        let warnings = [columns.contains(.windowTitle) ? ProcessWindowList.privateTitles : nil,                 // #3369
+                        columns.contains(.arguments) ? ProcessArgumentWords.secret : nil].compactMap { $0 }     // #3233
         return ProcessListShot(list: ProcessTab.processes.name, program: nil, count: rows.count, chosen: rows.count { chosen.contains($0.id) },
-                               warning: columns.contains(.windowTitle) ? ProcessWindowList.privateTitles : nil) { onlyChosen in      // #3369
+                               warning: warnings.isEmpty ? nil : warnings.joined(separator: " ")) { onlyChosen in
             ProcessListTable(titles: columns.map(\.spec.title), tree: columns.firstIndex(of: .name), rows: rows.lazy.filter { !onlyChosen || chosen.contains($0.id) }.map { item in
                 .init(cells: columns.map { item.text($0) ?? $0.spec.none }, depth: item.depth)
             })

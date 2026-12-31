@@ -310,7 +310,8 @@ struct ProcessRowPaint {
     }
 }
 
-/// #3091: the tooltip of the name. Texts of foreign programs are one line each; arguments are never shown.
+/// #3091: the tooltip of the name. Texts of foreign programs are one line each. Arguments are not in it: the cell puts them under
+/// it when it is about to be shown, while "Arguments in the Tip" is on (#3233).
 enum ProcessNameTip {
     static func text(_ row: ProcessRow, _ kind: ProcessRowKind?, service: String? = nil) -> String {
         func line(_ name: String, _ text: String) -> String { "\(name): \(ProcessText.shown(String(text.prefix(1_024))))" }

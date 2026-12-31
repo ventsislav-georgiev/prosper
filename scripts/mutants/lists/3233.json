@@ -1,0 +1,30 @@
+{
+  "entry": 3233,
+  "filter": "ProcessArgument",
+  "mutants": [
+    {"name": "m1_the_environment_is_read_too", "file": "app/Sources/StatsCore/ProcessCommandLine.swift",
+     "old": "if let first { rest.removeSubrange(first...) }", "new": "",
+     "expect": "killed", "filter": "ProcessArgumentTests/testNoVariableIsEverAmongTheArguments"},
+    {"name": "m2_read_with_the_column_off", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+     "old": "follow(arguments: !isStopped && reads.contains(.arguments),", "new": "follow(arguments: !isStopped,",
+     "expect": "killed", "filter": "ProcessArgumentBookTests/testTheyAreReadOnlyWhileAColumnThatCanBeSeenIsThere"},
+    {"name": "m3_in_the_saved_file_with_the_column_off", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessListSave.swift",
+     "old": "let columns = columns, rows = rows, chosen = Set(actions.selected)", "new": "let columns = columns + (columns.contains(.arguments) ? [] : [.arguments]), rows = rows, chosen = Set(actions.selected)",
+     "expect": "killed", "filter": "ProcessArgumentBookTests/testCopyAndSaveHaveThemOnlyWhileTheColumnIsShown"},
+    {"name": "m4_in_the_answer_to_ctl", "file": "app/Sources/ProsperApp/Control/ControlProcesses.swift",
+     "old": "o[\"startedBySays\"] = Self.text(found.startedBySays[row.id])", "new": "o[\"startedBySays\"] = Self.text(found.startedBySays[row.id] ?? row.commandLine?.text)",
+     "expect": "killed", "filter": "ProcessArgumentTests/testTheAnswerToCtlAndAgentsHasNone"},
+    {"name": "m5_copied_without_the_concealed_mark", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+     "old": "PlainListController.put(shown.filter { ids.contains($0.id) }.map { Self.line($0, columns) }, isSecret: columns.contains(.arguments))", "new": "PlainListController.put(shown.filter { ids.contains($0.id) }.map { Self.line($0, columns) })",
+     "expect": "killed", "filter": "ProcessArgumentBookTests/testCopyAndSaveHaveThemOnlyWhileTheColumnIsShown"},
+    {"name": "m6_kept_after_the_last_list", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessArgumentBook.swift",
+     "old": "if !arguments { self.arguments = [:] }", "new": "",
+     "expect": "killed", "filter": "ProcessArgumentBookTests/testOnceForEachProgramAndAgainAfterAnExec"},
+    {"name": "m7_not_read_again_after_an_exec", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessArgumentBook.swift",
+     "old": "mine.filter { arguments[$0.id]?.program != $0.program }", "new": "mine.filter { arguments[$0.id] == nil }",
+     "expect": "killed", "filter": "ProcessArgumentBookTests/testOnceForEachProgramAndAgainAfterAnExec"},
+    {"name": "m8_the_tip_without_its_switch", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+     "old": "guard frame.settings.tipsArguments, !isStopped, let argumentBook else { return nil }", "new": "guard !isStopped, let argumentBook else { return nil }",
+     "expect": "killed", "filter": "ProcessArgumentBookTests/testTheTipHasThemWhileItsSwitchIsOn"}
+  ]
+}

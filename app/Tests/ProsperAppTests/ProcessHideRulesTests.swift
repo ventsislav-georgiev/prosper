@@ -626,7 +626,7 @@ final class ProcessStatusFieldsTests: XCTestCase {
         s.model.actions.ask(force: false, s.model.actions.selected)
         XCTAssertTrue(view.menu(for: try event(.rightMouseDown)) == nil, "not under a question")
         s.model.actions.answer(false)
-        for entry in ProcessHideRule.allCases.map({ ProcessCommand.hide($0) }) + [.collapse, .expand, .scrollToNew] {
+        for entry in ProcessHideRule.allCases.map({ ProcessCommand.hide($0) }) + [.collapse, .expand, .scrollToNew, .tipArguments] {
             XCTAssertFalse(entry.look(in: s.model).tip.isEmpty)
             XCTAssertNotEqual(entry.look(in: s.model).isOn, true, "all off at first")
         }

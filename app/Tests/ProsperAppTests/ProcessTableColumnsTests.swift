@@ -199,6 +199,7 @@ final class ProcessTableColumnsTests: XCTestCase {
         row.comment = "note \(k)"
         (row.isBackground, row.service) = (k == 1, .label("com.example.\(k)"))
         row.window = .title("Window \(k)", more: 0)
+        (row.commandLine, row.workingFolder) = (.line("--number \(k)"), .given("/opt/work\(k)"))        // #3233
         row.session = ProcessRowSession(name: "s\(k)", master: ProcessIdentity(pid: 50, startSeconds: 1, startMicroseconds: 0))
         return row
     }
@@ -220,6 +221,7 @@ final class ProcessTableColumnsTests: XCTestCase {
             switchRate: 250, openFiles: .given(11))
         (row.architecture, row.isBackground, row.service) = (.rosetta, true, .label("com.example\n.tool\u{202E}"))
         row.window = .title("Orders\n\u{202E}2026", more: 2)
+        (row.commandLine, row.workingFolder) = (.line("--all \"a b\""), .given("/opt/a\n\u{202E}b"))     // #3233
         row.gpu = .given(ProcessGPU(clients: 2, seconds: 75.5, share: 0.12345))
         row.comment = "Keep\n[this](https://example.com)\u{202E}"
         row.session = ProcessRowSession(name: "api\u{202E}", master: row.id)
@@ -244,6 +246,7 @@ final class ProcessTableColumnsTests: XCTestCase {
             .signer: "Developer (ABCDE12345)", .team: "ABCDE12345", .sandboxed: "No", .hardened: "No", .protected: "No", .architecture: "Intel (Rosetta)",
             .appName: "Example App", .version: "1.2", .bundleID: "com.example.app", .responsible: "Example (5)",
             .comment: "Keep [this](https://example.com)", .session: "api", .service: "com.example .tool", .windowTitle: "Orders 2026 +2",
+            .arguments: "--all \"a b\"", .folder: "/opt/a b",
         ]
         for column in ProcessColumn.allCases {
             let content = ProcessCellContent(FlatRow(row: row, depth: 0, hasChildren: false, isOpen: false), column)
@@ -307,7 +310,7 @@ final class ProcessTableColumnsTests: XCTestCase {
         let calls = ProcessColumn.allCases.filter { !$0.spec.reads.isEmpty }
         XCTAssertEqual(calls, [.children, .cpuOfMac, .cpuHistory, .cpu, .cpuAverage, .cpuTime, .gpu, .gpuTime, .gpuHistory, .memory, .memoryHistory, .virtualSize, .disk, .diskHistory, .diskRead, .diskWrite, .diskReadTotal, .diskWrittenTotal, .diskTotal,
                                .state, .threads, .switches, .faults, .openFiles, .power, .energy, .appCPU, .appMemory, .appPower,
-                               .signer, .team, .sandboxed, .hardened, .protected, .appName, .version, .bundleID, .responsible, .session, .service, .windowTitle])
+                               .signer, .team, .sandboxed, .hardened, .protected, .appName, .version, .bundleID, .responsible, .session, .service, .windowTitle, .arguments, .folder])
     }
 
     @MainActor

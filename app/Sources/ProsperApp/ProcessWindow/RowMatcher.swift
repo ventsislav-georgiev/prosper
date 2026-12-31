@@ -84,7 +84,10 @@ struct RowMatcher: Sendable {
         let session: String?
         /// #3231: as in the column "Signed by"; nil while no search asks for it, or macOS does not say.
         let signer: String?
+        /// #3233: as in its column; nil while that is not shown.
+        let arguments: String?
         init(_ row: ProcessRow, _ form: Form, signer: String? = nil) {
+            arguments = (row.commandLine?.text).map(form.of)
             self.signer = signer.map((form == .exact ? Form.exact : .folded).of)
             name = form.of(row.name)
             shown = row.listedName == row.name ? nil : form.of(row.listedName)
@@ -163,14 +166,15 @@ struct RowMatcher: Sendable {
         case .signer(let words): found = texts.signer.map { signer in words.allSatisfy { signer.range(of: $0, options: .literal) != nil } } ?? false
         case _ where pid == number: found = true
         case .text(let needle):
-            found = [texts.name, texts.shown, texts.path, texts.user, texts.comment, texts.session].contains { $0?.range(of: needle, options: .literal) != nil }
+            found = [texts.name, texts.shown, texts.path, texts.user, texts.comment, texts.session, texts.arguments].contains { $0?.range(of: needle, options: .literal) != nil }
         case .fuzzy(let needle):
+            let words = [texts.comment, texts.arguments].flatMap { $0?.split(separator: " ").map(String.init) ?? [] }
             // Each folder of a path by itself: over a whole path nearly every short text would fit.
             found = ([texts.name, texts.shown ?? texts.name, texts.user] + (texts.path?.split(separator: "/").map(String.init) ?? [])
-                + (texts.comment?.split(separator: " ").map(String.init) ?? []) + [texts.session].compactMap { $0 })
+                + words + [texts.session].compactMap { $0 })
                 .contains { SearchScore.isSubsequence(needle, of: $0) }
         case .regex(let regex):
-            found = Self.first(regex, in: [texts.name, texts.shown, texts.path, texts.user, texts.comment, texts.session], isLate)
+            found = Self.first(regex, in: [texts.name, texts.shown, texts.path, texts.user, texts.comment, texts.session, texts.arguments], isLate)
         }
         return found.map { $0 != excludes }
     }
@@ -228,6 +232,7 @@ struct RowFinder: Sendable {
 
     private struct Known: Sendable {
         let row: (name: String, path: String?, user: String?, comment: String?, session: String?, signer: String?)
+        let arguments: String?      // #3233
         let texts: RowMatcher.Texts
         var fits: Bool?
     }
@@ -269,11 +274,11 @@ struct RowFinder: Sendable {
             let signer = matcher.asksSigner ? ProcessFormat.signerSearched(row) : nil
             // A program that starts another one in its place keeps its identity and gets a new name.
             let name = row.isNotResponding ? row.name + ProcessRow.hungMark : row.name       // #3369
-            if let old = known[row.id], old.row == (name, row.path, row.user, row.comment, row.session?.text, signer) {
+            if let old = known[row.id], old.row == (name, row.path, row.user, row.comment, row.session?.text, signer), old.arguments == row.commandLine?.text {
                 item = old
             } else {
                 folded += 1
-                item = Known(row: (name, row.path, row.user, row.comment, row.session?.text, signer), texts: .init(row, matcher.form, signer: signer))
+                item = Known(row: (name, row.path, row.user, row.comment, row.session?.text, signer), arguments: row.commandLine?.text, texts: .init(row, matcher.form, signer: signer))
             }
             if item.fits == nil {
                 asked += 1

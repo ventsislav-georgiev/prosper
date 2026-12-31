@@ -192,6 +192,7 @@ final class ProcessInspectorWindow {
                               coloursOff: Preferences.processInspectorColoursOff, keepColours: { Preferences.processInspectorColoursOff = $0 })
         model.frame.goLive()
         model.takeKeptLook()
+        model.argumentBook = ProcessArgumentBook(.live)     // #3233
         model.actions.windows = .live()
         model.actions.engine = { Preferences.processInspectorSearchEngine }
         return model

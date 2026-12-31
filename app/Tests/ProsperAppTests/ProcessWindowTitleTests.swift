@@ -416,7 +416,7 @@ final class ProcessWindowTitleWindowTests: XCTestCase {
         let row = try XCTUnwrap(ProcessPickRow.all(model.columns, filter: "", about: { model.choice.whyEmpty($0) }).first { $0.id == "windowTitle" })
         XCTAssertEqual(row.hint, ProcessWindowList.noTitles)
         XCTAssertTrue(row.spoken.hasSuffix(ProcessWindowList.noTitles))
-        XCTAssertEqual(ProcessPickRow.all(model.columns, filter: "", about: { model.choice.whyEmpty($0) }).filter { $0.hint != nil }.count, 1)
+        XCTAssertEqual(ProcessPickRow.all(model.columns, filter: "", about: { model.choice.whyEmpty($0) }).filter { $0.hint != nil }.map(\.id), ["windowTitle", "arguments"])        // #3233
         // Given meanwhile.
         r.mac.may = true
         await r.next()

@@ -179,7 +179,7 @@ struct ProcessPickRow: Equatable {
             }
             guard !fitting.isEmpty else { return [] }
             return [ProcessPickRow(text: group.rawValue, spoken: group.rawValue)] + fitting.map {
-                let isShown = shown.contains($0), why = about($0)
+                let isShown = shown.contains($0), why = about($0) ?? ($0 == .arguments ? ProcessArgumentWords.secret : nil)      // #3233
                 return ProcessPickRow(id: $0.rawValue, text: $0.spec.name, isShown: isShown, isFixed: $0 == .name,
                                       spoken: "\($0.spec.name), \(isShown ? "shown" : "hidden")" + (why.map { ". \($0)" } ?? ""), hint: why)
             }

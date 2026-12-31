@@ -39,6 +39,8 @@ final class ProcessFrame: ObservableObject {
         var hasClassicGraphs = false
         /// #3238: the search box stands in its row; and the window opens with the keys in it.
         var hasSearchBox = true, startsInSearch = false
+        /// #3233: the tip of a name has the arguments of its program.
+        var tipsArguments = false
 
         static let opaque = 100, opacities = [100, 90, 80, 70, 60, 50, 40, 30, 20, 10]
         /// To the nearest one of the menu. What is not from 10 to 100 is opaque.

@@ -77,6 +77,9 @@ struct ProcessCellContent: Equatable {
             text = value
             hint = spec.unsure?(row)
             if hint == nil { note = item.note(column) }
+            if column == .arguments, value.count > ProcessArgumentWords.inCell {       // #3233: the whole line is in the tip
+                (text, note) = (String(value.prefix(ProcessArgumentWords.inCell)), value)
+            }
         } else {
             text = spec.none
             if !text.isEmpty {
@@ -618,12 +621,12 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     /// The text of now, in the order of the list. A program that has left it is left out; with none left the clipboard stays.
     private func copy(_ ids: Set<ProcessIdentity>, _ only: [ProcessColumn]? = nil) {
         let columns = only ?? columns
-        PlainListController.put(shown.filter { ids.contains($0.id) }.map { Self.line($0, columns) })
+        PlainListController.put(shown.filter { ids.contains($0.id) }.map { Self.line($0, columns) }, isSecret: columns.contains(.arguments))      // #3233
     }
     private func copyAll() {
         guard !shown.isEmpty else { return }
         let columns = columns
-        PlainListController.put([PlainListController.line(columns.map(\.spec.title))] + shown.map { Self.line($0, columns) })
+        PlainListController.put([PlainListController.line(columns.map(\.spec.title))] + shown.map { Self.line($0, columns) }, isSecret: columns.contains(.arguments))
     }
     /// As in the cells, without the indent. A graph is its value of now; without one its place is empty.
     private static func line(_ item: FlatRow, _ columns: [ProcessColumn]) -> String {
@@ -834,6 +837,14 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         return content
     }
 
+    // #3233: the arguments in the tip: asked for when the pointer comes to the name, so that they are there when the tip is.
+    private func row(under cell: NSView?) -> ProcessRow? {
+        let place = cell.map(table.row(for:)) ?? -1
+        return shown.indices.contains(place) ? shown[place].row : nil
+    }
+    private func point(_ cell: NSView?, _ isOn: Bool) { model.point(at: isOn ? row(under: cell) : nil) }
+    private func argumentTip(_ cell: NSView?) -> String? { row(under: cell).flatMap(model.argumentTip) }
+
     private func fill(_ view: ProcessRowView?, _ item: FlatRow) {
         let kind = model.kind(of: item.id)
         view?.show(ProcessCellContent.spoken(item, kind, model.numbers), look, item.fits ? kind : nil)
@@ -867,6 +878,10 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         }
         let cell = tableView.makeView(withIdentifier: id, owner: nil) as? ProcessCell ?? ProcessCell(column) { [weak self] cell in
             self?.triangle(cell)
+        }
+        if column == .name, cell.label.onPoint == nil {        // #3233
+            cell.label.onPoint = { [weak self, weak cell] isOn in self?.point(cell, isOn) }
+            cell.label.more = { [weak self, weak cell] in self?.argumentTip(cell) }
         }
         _ = cell.show(content(shown[row], column), look)
         if column == .name { cell.held = held }
@@ -1350,10 +1365,21 @@ final class ProcessCellLabel: NSTextField, NSViewToolTipOwner {
 
     var isCut: Bool { intrinsicContentSize.width > bounds.width }
 
+    /// #3233: the pointer comes and goes; and what stands under the tip, asked for when it is about to come.
+    var onPoint: ((Bool) -> Void)? {
+        didSet {
+            guard onPoint != nil, trackingAreas.isEmpty else { return }
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+        }
+    }
+    var more: (() -> String?)?
+    override func mouseEntered(with event: NSEvent) { onPoint?(true) }
+    override func mouseExited(with event: NSEvent) { onPoint?(false) }
+
     func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData: UnsafeMutableRawPointer?) -> String {
         guard let said else { return "" }
         let whole = String(stringValue.prefix(1_024))
-        return isCut && !said.hasPrefix(whole) ? whole + "\n" + said : said
+        return (isCut && !said.hasPrefix(whole) ? whole + "\n" + said : said) + (more?().map { "\n" + $0 } ?? "")
     }
 }
 
@@ -1385,7 +1411,7 @@ final class ProcessCell: NSView {
         super.init(frame: .zero)
         identifier = .init(column.rawValue)
         label.alignment = column.spec.isText ? .left : .right
-        label.lineBreakMode = column == .path ? .byTruncatingMiddle : .byTruncatingTail
+        label.lineBreakMode = column == .path || column == .folder ? .byTruncatingMiddle : .byTruncatingTail
         label.allowsExpansionToolTips = true        // #3230: AppKit shows the whole text of a cell where it does not fit
         if column == .name {
             let ground = ProcessNameGround()

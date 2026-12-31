@@ -27,6 +27,8 @@ actor ProcessReader {
         var windows: Int?
         /// #3402: the edition of the names of teams that its rows have.
         var makers: Int?
+        /// #3233: the answer about arguments and folders that its rows have.
+        var arguments: Int?
     }
 
     private var table: ProcessTable
@@ -77,7 +79,7 @@ actor ProcessReader {
     /// `names`: #3402: nil: nobody wants the names of the teams; true: those that are not known are asked for.
     func read(_ tree: FlatTree, _ search: RowSearch, _ reads: ProcessReads, mac: ProcessReads = [], first: Set<ProcessIdentity> = [],
               past: ProcessRowPast = ProcessRowPast(), notes: ProcessNoteLook = ProcessNoteLook(), sessions: ProcessSessionLook? = nil,
-              services: ProcessServiceLook? = nil, windows: ProcessWindowNews? = nil, isSeen: Bool = false, names: Bool? = nil) async -> Reading? {
+              services: ProcessServiceLook? = nil, windows: ProcessWindowNews? = nil, arguments: ProcessArgumentLook? = nil, isSeen: Bool = false, names: Bool? = nil) async -> Reading? {
         async let ofMac = totals?.read(reads.union(mac))
         let read: [ProcessRow]?
         let reading = Perf.begin("process.read"), helped = helper.next(isSeen: isSeen)
@@ -104,6 +106,7 @@ actor ProcessReader {
         ProcessSessionLook.fill(sessions, &rows)
         services?.fill(&rows)
         ProcessWindowNews.fill(windows, &rows)      // #3369
+        ProcessArgumentLook.fill(arguments, &rows)  // #3233
         // #3091: a row that has just ended is searched and put in order like the others, so it stays where it was.
         let marks = past.marks(for: rows), listed = rows + marks.endedRows
         let found = finder.find(search, in: listed)
@@ -111,7 +114,7 @@ actor ProcessReader {
         let flat = tree.rows(of: listed, fitting: found.fitting, hidden: found.hidden, ended: Set(marks.endedRows.lazy.map(\.id)))
         return Reading(reads: reads, rows: rows, found: found, flat: flat, tree: tree, totals: all,
                        traits: ProcessRowTraits.of(rows), marks: marks, leaders: leaders, noted: noted, edition: notes.edition, sessions: sessions?.edition,
-                       services: services?.at, windows: windows?.edition, makers: named)
+                       services: services?.at, windows: windows?.edition, makers: named, arguments: arguments?.edition)
     }
 
     /// A text typed between two readings. nil: another one was typed before this one's turn came.
@@ -366,6 +369,8 @@ final class ProcessInspectorModel: ObservableObject {
         (onWidths, keepWidths) = (nil, { _ in })
         (onChange, onColumns, onNew, onScreen, focusField, focusTable) = (nil, nil, nil, nil, nil, nil)
         (onReading, history, leaders, alsoReads, sessions, services) = (nil, nil, nil, { [] }, nil, { nil })
+        argumentBook?.stop()        // #3233
+        argumentBook = nil
         windowBook?.leave(self)
         windowBook = nil
         actions.stop()
@@ -433,9 +438,9 @@ final class ProcessInspectorModel: ObservableObject {
         rest()
         let reader = reader, pause = pause
         task = Task { [weak self] in
-            while let (tree, search, reads, mac, first, past, notes, sessions, services, windows, isSeen, names) = self?.beginReading() {
+            while let (tree, search, reads, mac, first, past, notes, sessions, services, windows, arguments, isSeen, names) = self?.beginReading() {
                 let reading = await reader.read(tree, search, reads, mac: mac, first: first, past: past, notes: notes, sessions: sessions,
-                                                services: services, windows: windows, isSeen: isSeen, names: names)
+                                                services: services, windows: windows, arguments: arguments, isSeen: isSeen, names: names)
                 if Task.isCancelled { return }              // closed meanwhile: the reading is dropped
                 guard let next = self?.endReading(reading, startedWith: tree, search) else { return }
                 switch next {
@@ -452,7 +457,7 @@ final class ProcessInspectorModel: ObservableObject {
 
     private enum Next { case read, wait(Duration), rest }
 
-    private func beginReading() -> (FlatTree, RowSearch, ProcessReads, ProcessReads, Set<ProcessIdentity>, ProcessRowPast, ProcessNoteLook, ProcessSessionLook?, ProcessServiceLook?, ProcessWindowNews?, Bool, Bool?) {
+    private func beginReading() -> (FlatTree, RowSearch, ProcessReads, ProcessReads, Set<ProcessIdentity>, ProcessRowPast, ProcessNoteLook, ProcessSessionLook?, ProcessServiceLook?, ProcessWindowNews?, ProcessArgumentLook?, Bool, Bool?) {
         followNames()
         isReading = true
         begun = now()
@@ -463,7 +468,7 @@ final class ProcessInspectorModel: ObservableObject {
         let reads = (isCovered ? reads.subtracting([.gpu, .sessions, .services, .windows, .signing]) : reads).union(alsoReads()).union(statusReads.intersection(.coalitions))
         lastStatusReads = statusReads
         return (tree, query, reads, statusReads, reads.isDisjoint(with: .facts) ? [] : onScreen?() ?? [],
-                ProcessRowPast(last: last, marks: marks, isGap: isGap, round: round, off: coloursOff, isListSeen: !isCovered && frame.otherList == nil), noteLook, sessionLook, serviceLook, windowLook, !isCovered, wantsNames ? naming != nil : nil)
+                ProcessRowPast(last: last, marks: marks, isGap: isGap, round: round, off: coloursOff, isListSeen: !isCovered && frame.otherList == nil), noteLook, sessionLook, serviceLook, windowLook, argumentLook, !isCovered, wantsNames ? naming != nil : nil)
     }
 
     /// nil reading: the list could not be read; the old rows stay until the next try.
@@ -481,14 +486,17 @@ final class ProcessInspectorModel: ObservableObject {
             // #3198: an answer that came during the reading, or the column went: these rows, what is known now.
             // #3402: the names of the teams likewise.
             let isAnswered = reading.sessions == sessionLook?.edition && reading.services == serviceLook?.at && reading.windows == windowLook?.edition
+                && reading.arguments == argumentLook?.edition
                 && (!wantsNames || reading.makers == makers?.edition)
             if !isAnswered {
                 if wantsNames { makers?.fill(&last) }
                 ProcessSessionLook.fill(sessionLook, &last)
                 serviceLook?.fill(&last)
                 ProcessWindowNews.fill(windowLook, &last)
+                ProcessArgumentLook.fill(argumentLook, &last)
             }
             if reading.reads.contains(.sessions) { sessions?.ask(last) }
+            if !isCovered, frame.otherList == nil { argumentBook?.ask(last) }       // #3233
             if isToFold {                                   // #3196: before the entries, which can also close launchd
                 isToFold = false
                 tree.setAllOpen(false, in: last)
@@ -503,7 +511,7 @@ final class ProcessInspectorModel: ObservableObject {
             frame.numbers.take(processes: Set(last.lazy.map(\.id)).count)
             hasRead = true
             keepGraphs(of: Set(reading.marks.ended.keys))   // before the history hears that they are gone
-            onReading?(last)
+            onReading?(bare(last))
             leaders?.take(reading.leaders)
             takeMarks(of: reading)
             if !isAnswered { traits = ProcessRowTraits.of(last) }       // #3369
@@ -933,6 +941,27 @@ final class ProcessInspectorModel: ObservableObject {
     var windowBook: ProcessWindowBook?
     var wantsTitles: Bool { !isStopped && reads.contains(.windows) }
     private var windowLook: ProcessWindowNews? { isStopped ? nil : windowBook?.look(titles: wantsTitles) }
+
+    /// #3233: the arguments and the working folders. nil: neither is read.
+    var argumentBook: ProcessArgumentBook? { didSet { argumentBook?.hear = { [weak self] in self?.windowsChanged() }; followArguments() } }
+    private var showsArguments: Bool { !isStopped && !reads.isDisjoint(with: [.arguments, .folders]) }
+    private func followArguments() { argumentBook?.follow(arguments: !isStopped && reads.contains(.arguments), folders: !isStopped && reads.contains(.folders)) }
+    private var argumentLook: ProcessArgumentLook? { showsArguments ? argumentBook?.look : nil }
+    /// Rows for those who do not show arguments.
+    private func bare(_ rows: [ProcessRow]) -> [ProcessRow] {
+        guard showsArguments else { return rows }
+        var rows = rows
+        ProcessArgumentLook.fill(nil, &rows)
+        return rows
+    }
+    /// The pointer is on the name of this program; nil: on none.
+    func point(at row: ProcessRow?) { argumentBook?.point(at: frame.settings.tipsArguments && !isStopped ? row : nil) }
+    /// What stands under the tip of its name.
+    func argumentTip(_ row: ProcessRow) -> String? {
+        guard frame.settings.tipsArguments, !isStopped, let argumentBook else { return nil }
+        return ProcessArgumentWords.tip(argumentBook.pointed(row))
+    }
+
     /// Another reading of the windows. Seen again, the list is read at once and has it then.
     func windowsChanged() { if !isCovered { sessionsChanged() } }
     /// The colours that this Mac can give: without an answer of macOS there is no line for it in the legend.
@@ -952,6 +981,7 @@ final class ProcessInspectorModel: ObservableObject {
         ProcessSessionLook.fill(sessionLook, &last)
         serviceLook?.fill(&last)
         ProcessWindowNews.fill(windowLook, &last)
+        ProcessArgumentLook.fill(argumentLook, &last)
         guard last != before else { return }
         traits = ProcessRowTraits.of(last)
         reorder()
@@ -1026,6 +1056,11 @@ final class ProcessInspectorModel: ObservableObject {
             sessionsChanged()
         }
         if came.contains(.services) { sessionsChanged() }       // #3232: they are there already, also while it is paused
+        // #3233: what a column showed goes with it.
+        if ([.arguments, .folder] as [ProcessColumn]).contains(where: { old.contains($0) != new.contains($0) }) {
+            followArguments()
+            sessionsChanged()
+        }
         // #3198: what was found for a column that went is not kept.
         if !refresh.isPaused, !lastReads.isSuperset(of: came) || came.contains(.sessions) { refreshNow() }
     }
@@ -1152,7 +1187,7 @@ final class ProcessInspectorModel: ObservableObject {
             (now.isEmpty, now.isRuled, now.total) = (true, true, Set(last.lazy.map(\.id)).count)
         }
         if status != now { status = now }
-        actions.take(last, new)
+        actions.take(bare(last), new)
         onChange?()
         dropRuledOut()
         actions.dropHidden { isFilteredOut($0) }

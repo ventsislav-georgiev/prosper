@@ -109,6 +109,10 @@ public struct ProcessReads: OptionSet, Sendable, Hashable {
 
     /// #3369: no call: the titles of the windows, by ProcessWindowBook, which a reading never waits for.
     public static let windows = ProcessReads(rawValue: 524_288)
+
+    /// #3233: by ProcessArgumentBook, which a reading never waits for.
+    public static let arguments = ProcessReads(rawValue: 1_048_576)
+    public static let folders = ProcessReads(rawValue: 2_097_152)
 }
 
 /// What came of a call that is made only when asked for.
@@ -206,7 +210,7 @@ public struct ProcessRow: Sendable, Equatable, Identifiable {
     public internal(set) var switchRate: Double?
     public internal(set) var openFiles = ProcessAnswer<Int>.notAsked
     /// #3088: how often this process has become another program (exec) since it was first listed.
-    var program = 0
+    package internal(set) var program = 0
     public internal(set) var architecture: ProcessArchitecture?     // nil: not known
     var box: ProcessFactBox?                                        // `facts`; nil: nothing asked yet
     public internal(set) var group: ProcessGroup?                   // #3089: nil: not asked for, or its group is not known
@@ -219,6 +223,9 @@ public struct ProcessRow: Sendable, Equatable, Identifiable {
     public var window: ProcessRowWindow?                            // #3369: nil: not asked for, or the windows are not read yet
     public var isNotResponding = false                              // #3369: an app that takes no events; false also where nobody told
     public internal(set) var maker: ProcessRowMaker?                // #3402: nil: not asked for, or it has no team
+    // #3233: nil: not asked for. ProcessTable never fills them.
+    public var commandLine: ProcessRowCommandLine?
+    public var workingFolder: ProcessDetailAnswer<String>?
     /// #3303: also when the list does not ask for `task`, for the program's own window. nil: macOS tells it, or nobody did.
     package internal(set) var told: ProcessToldTask?
 }

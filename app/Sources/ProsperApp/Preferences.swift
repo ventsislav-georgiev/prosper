@@ -260,6 +260,7 @@ enum Preferences {
         static let processInspectorStatusFields = "processInspectorStatusFields"
         static let processInspectorSearchBox = "processInspectorSearchBox"
         static let processInspectorStartsInSearch = "processInspectorStartsInSearch"
+        static let processInspectorTipsArguments = "processInspectorTipsArguments"
         static let processInspectorListSets = "processInspectorListSets"
         static let processInspectorTools = "processInspectorTools"
         static let processInspectorToolLabels = "processInspectorToolLabels"
@@ -2114,7 +2115,8 @@ enum Preferences {
                                   sumsClosed: defaults.object(forKey: Keys.processInspectorSumsClosed) as? Bool ?? true,
                                   hasClassicGraphs: defaults.object(forKey: Keys.processInspectorClassicGraphs) as? Bool ?? false,
                                   hasSearchBox: defaults.object(forKey: Keys.processInspectorSearchBox) as? Bool ?? true,
-                                  startsInSearch: defaults.object(forKey: Keys.processInspectorStartsInSearch) as? Bool ?? false)
+                                  startsInSearch: defaults.object(forKey: Keys.processInspectorStartsInSearch) as? Bool ?? false,
+                                  tipsArguments: defaults.object(forKey: Keys.processInspectorTipsArguments) as? Bool ?? false)
         }
         set {
             defaults.set(newValue.showsToolbar, forKey: Keys.processInspectorToolbar)
@@ -2139,6 +2141,7 @@ enum Preferences {
             defaults.set(newValue.hasClassicGraphs, forKey: Keys.processInspectorClassicGraphs)
             defaults.set(newValue.hasSearchBox, forKey: Keys.processInspectorSearchBox)
             defaults.set(newValue.startsInSearch, forKey: Keys.processInspectorStartsInSearch)
+            defaults.set(newValue.tipsArguments, forKey: Keys.processInspectorTipsArguments)
         }
     }
 
