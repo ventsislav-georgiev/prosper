@@ -93,6 +93,15 @@ package enum WebSignInState: String, Sendable, CaseIterable {
     package nonisolated var sizes: KeyValuePairs<String, Int> { ["requests": 1] }
 }
 
+/// #3255: what Settings shows of a request or a login: nothing of the target but its name, and nothing of the question.
+package struct WebSignInRow: Equatable, Identifiable, Sendable {
+    package let id: String, target: String, session: String, state: WebSignInState
+    /// Of a login: since when, and when it ends unless a command uses it.
+    package let since: Date?, ends: Date?
+
+    package var isLogin: Bool { since != nil }
+}
+
 /// #3253: the sign-ins agents asked for: one after the other, with their states and limits, and the logins they became.
 ///
 /// The agent only names a target. Its hosts come from the phone, with `open`. #3254 (the phone) and #3255 (Settings) use
@@ -119,8 +128,22 @@ package enum WebSignInState: String, Sendable, CaseIterable {
     /// An ended request answers this long.
     static let kept: Duration = .seconds(3600), mostKept = 32
 
+    /// #3255: the longest a request can last once the phone has rung.
+    package static let longest = untilOpen + untilQuestion + forQuestion + untilLanding
+    /// #3255: whether the frames to the phone (#3254) are in this build. Without them nobody can answer, so Settings shows nothing
+    /// of sign-ins.
+    package static let hasPhoneFrames = false
+    /// #3255: the Mac is not told of a confirmed iPhone yet, as only the phone knows what it confirmed (#2945). What tells it
+    /// (#3254) answers here, and calls AgentWebPages.shared.signIns.phoneChanged() at each change. Until then: no.
+    package static let phoneIsConfirmed: @MainActor @Sendable () -> Bool = { false }
+
     package var seams = WebSignInSeams()
-    var isOn: @MainActor () -> Bool = { EngineSettings.current.phoneSignIn }
+    /// #3255: what the person chose, and whether an iPhone is paired with this Mac and confirmed. Both are read each time.
+    var isChosen: @MainActor () -> Bool = { EngineSettings.current.phoneSignIn }
+    package var isConfirmed: @MainActor () -> Bool = WebSignIns.phoneIsConfirmed
+    lazy var isOn: @MainActor () -> Bool = { [unowned self] in isChosen() && isConfirmed() }
+    /// #3255: a request or a login came, went or changed.
+    package var changed: @MainActor () -> Void = {}
     var hasEnded: @MainActor (_ session: String) -> Bool = { _ in false }
     var isLive: @MainActor (_ session: String) -> Bool = { _ in true }
     var note: @MainActor (String) -> Void = { _ in }
@@ -205,7 +228,10 @@ package enum WebSignInState: String, Sendable, CaseIterable {
 
     /// A command names the block: its login is in use.
     func uses(_ block: String) {
-        if let login = holder(of: block), login.state == .signedIn { login.used = clock() }
+        if let login = holder(of: block), login.state == .signedIn {
+            login.used = clock()
+            changed()
+        }
     }
 
     /// It could not be closed when its sign-in ended. It has no way out, and no command reads it any more.
@@ -237,7 +263,7 @@ package enum WebSignInState: String, Sendable, CaseIterable {
     func closed(_ block: String) {
         let request = holder(of: block)
         for one in requests where one.block == block { one.block = nil }
-        guard let request else { return }
+        guard let request else { return changed() }
         finish(request, request.state == .signedIn ? .gone : .failed)
     }
 
@@ -322,9 +348,41 @@ package enum WebSignInState: String, Sendable, CaseIterable {
     /// "End". False: its block could not be closed; it has no way out, the state is `failed`, and End tries again.
     package func end(login: String) -> Bool {
         guard let request = requests.first(where: { $0.login == login }) else { return true }
-        if request.state.isOver { return closes(request) }
+        if request.state.isOver {
+            defer { changed() }
+            return closes(request)
+        }
         finish(request, .gone)
         return request.block == nil
+    }
+
+    // #3255: Settings.
+
+    /// What is open and what is signed in, and a login whose block could not be closed: End tries again.
+    package var rows: [WebSignInRow] {
+        requests.compactMap { request in
+            guard !request.state.isOver || request.login != nil && request.block != nil else { return nil }
+            let left = request.state == .signedIn ? (Self.unused - (clock() - request.used)) / .seconds(1) : nil
+            return WebSignInRow(id: request.id, target: request.name, session: request.session, state: request.state, since: request.since,
+                                ends: left.map { date().addingTimeInterval($0) })
+        }
+    }
+    /// A request is open, from the asking to the landing.
+    package var hasOpen: Bool { current != nil }
+    /// The id of the row whose login has `block`.
+    package func login(of block: String) -> String? { logins.first { $0.block == block }?.id }
+
+    /// "End" on a row. False: as end(login:).
+    @discardableResult package func end(row id: String) -> Bool {
+        guard let login = requests.first(where: { $0.id == id })?.login else { return true }
+        return end(login: login)
+    }
+
+    /// "Refuse" on a row, in line or open. One that has become a login meanwhile stays: its row says End now.
+    package func refuse(row id: String) {
+        guard let request = requests.first(where: { $0.id == id }), !request.state.isOver, request.state != .signedIn else { return }
+        request.quiet = .short
+        end(request, .refused)
     }
 
     /// The switch goes off, or every page is closed: requests and logins.
@@ -356,6 +414,7 @@ package enum WebSignInState: String, Sendable, CaseIterable {
         }
         request.changes += 1
         wakeAll()
+        changed()
     }
 
     private func asks(_ request: WebSignInRequest, _ question: WebPasskeyQuestion) {
@@ -378,7 +437,10 @@ package enum WebSignInState: String, Sendable, CaseIterable {
             arm()
         case .refused: finish(request, request.no)
         case .stopped, .left:   // the page may ask anew
-            if request.answered == nil { return turn(request, .page) }
+            if request.answered == nil {
+                turn(request, .page)
+                return changed()
+            }
             // It has a signature already: for the agent this is not the page before the answer.
             request.until = clock() + Self.untilLanding
             turn(request, .sent)
@@ -473,6 +535,7 @@ package enum WebSignInState: String, Sendable, CaseIterable {
 
     /// Nothing runs while there is no request and no login.
     private func arm() {
+        defer { changed() }   // each step from one state to the next ends here
         timer?.cancel()
         timer = nil
         let now = clock(), open = requests.filter { !$0.state.isOver }

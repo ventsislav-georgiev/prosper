@@ -16,6 +16,8 @@ import ProsperWebBlock
     func setStrict(_ on: Bool, for id: String)
     func close(_ id: String)
     func closeAll()
+    /// #3255: the sign-ins from the phone; nil: it has none.
+    var signIns: WebSignIns? { get }
     // #2853: the person's own way to pages (WebPerson.swift).
     func openForPerson(beside session: String, address: String) async -> WebPersonAnswer
     func go(_ id: String, to address: String) async -> WebPersonAnswer
@@ -49,6 +51,10 @@ import ProsperWebBlock
     func openAgain(_ id: String, beside session: String, address: String, strict: Bool) async -> WebPersonAnswer
 }
 
+extension AgentWebEngine {
+    var signIns: WebSignIns? { nil }
+}
+
 /// The engine itself.
 @MainActor final class AgentWebBlocks: AgentWebEngine {
     let blocks: WebBlocks
@@ -71,6 +77,7 @@ import ProsperWebBlock
     func setStrict(_ on: Bool, for id: String) { commands.setStrict(on, for: id) }
     func close(_ id: String) { blocks.close(id) }
     func closeAll() { blocks.closeAll() }
+    var signIns: WebSignIns? { commands.signIns }
     func openForPerson(beside session: String, address: String) async -> WebPersonAnswer { await commands.openForPerson(beside: session, address: address) }
     func go(_ id: String, to address: String) async -> WebPersonAnswer { await commands.go(id, to: address) }
     func reload(_ id: String) async -> WebPersonAnswer { await commands.reload(id) }
@@ -152,6 +159,8 @@ import ProsperWebBlock
         var asks = 0
         /// #2796: the engine has no block of it until the person opens it again.
         var unloaded: Unloaded?
+        /// #3255: the row of its login from the phone (AgentSignIns); nil: none.
+        var login: String?
 
         /// The person opened it and has not shared it; not known counts as not shared.
         var isUnshared: Bool { field != nil && sharing != .shared }
@@ -215,6 +224,8 @@ import ProsperWebBlock
     private var late: Set<AgentSessionKey> = []
     private var formClosed: AnyCancellable?
     private(set) var engine: (any AgentWebEngine)?
+    /// #3255: the sign-ins from the phone, for Settings and the updater.
+    let signIns = AgentSignIns()
     /// #3352: where the pages are that a session uses and the person does not see.
     private(set) lazy var holder = AgentWebHolder(self)
     /// #2849: inside the person's own close of a tab or a pane: only that hands the keyboard on to another pane.
@@ -276,8 +287,11 @@ import ProsperWebBlock
     }
 
     private func ready() -> any AgentWebEngine {
-        let engine = self.engine ?? makeEngine(self)
+        if let engine { return engine }
+        let engine = makeEngine(self)
         self.engine = engine
+        signIns.onChange = { [weak self] in self?.refresh() }
+        signIns.follow(engine.signIns)
         return engine
     }
 
@@ -711,6 +725,7 @@ import ProsperWebBlock
         case .strict: setStrict(!item.on, for: id)
         case .share: share(!item.on, for: id)
         case .giveBack: giveBack(id)
+        case .endSignIn: if let login = signIns.login(of: id) { signIns.end(login) }
         case .ask:   // the bar shows, and its field gets the keyboard, only under the page in front
             if let key = key(of: id), front(key)?.id != id { select(id) }
             ask(id)
@@ -741,6 +756,7 @@ import ProsperWebBlock
         self.engine = nil
         (pages, opened, late) = ([:], [:], [])
         engine?.closeAll()
+        signIns.follow(nil)
         guard let m else { return }   // no window: attach
         late = m.layouts?.webOwners ?? []
         closeLate(m)
@@ -879,6 +895,7 @@ import ProsperWebBlock
                 now[key]?.tabs[i].notice = notice
                 let act = now[key]?.tabs[i].isUsed == true ? engine?.acting(of: id) : nil
                 now[key]?.tabs[i].act = act
+                now[key]?.tabs[i].login = signIns.login(of: id)
                 guard let was = now[key]?.tabs[i] else { continue }
                 if was.field == nil {
                     // #3223: what the last reload of Claude's page said is old once a page is there or Claude opens one.

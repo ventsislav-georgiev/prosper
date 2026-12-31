@@ -1,4 +1,5 @@
 import AppKit
+import ProsperWebBlock
 
 /// #1108 P3c: the Text Viewer windows with unsaved edits, which hold Quit and an unattended update.
 /// Each window's model reports here (#1544, TextViewerModel.setDirty), and so does each live terminal edit session (#1599);
@@ -10,6 +11,9 @@ final class TextViewerDirty {
     static let updateWaiting = "An update is waiting: save or close this file"
     /// #1604: what the menu's version row and the About pane say while an update is held.
     static let updateHeld = "Update waits on an open editor"
+    /// #3255: the same while only a sign-in from the phone holds it.
+    static let updateHeldBySignIn = "Update waits for a sign-in from iPhone"
+    static let loginsEnd = "The restart ends what is signed in from iPhone."
 
     /// The dirty viewers, each with how it shows a notice and whether it is a terminal edit session (#1604: its
     /// buffer is not seen). A viewer reports clean before it goes away.
@@ -18,12 +22,52 @@ final class TextViewerDirty {
     private var held: [@MainActor () -> Void] = []
     var isDirty: Bool { !owners.isEmpty }
     /// #1606: the About pane's update note; a held update says it waits (#1604), not that it installs on its own.
-    static func updateNote(downloading: Bool, held: Bool) -> String? {
-        held ? updateHeld : downloading ? "Downloading the new version — it will install and relaunch automatically." : nil
+    /// #3255: `logins`: pages are signed in from the phone, and the restart ends them.
+    static func updateNote(downloading: Bool, held: Bool, by reason: String = updateHeld, logins: Bool = false) -> String? {
+        let note = held ? reason : downloading ? "Downloading the new version — it will install and relaunch automatically." : nil
+        return note.map { logins ? "\($0)\(held ? ". " : " ")\(loginsEnd)" : $0 }
     }
 
     /// #1604: an update waits on a dirty viewer.
     var isHoldingUpdate: Bool { !held.isEmpty }
+    var holdReason: String { isDirty ? Self.updateHeld : Self.updateHeldBySignIn }
+
+    /// #3255: a sign-in from the phone is open, from the asking to the landing. It holds an update, never Quit.
+    private var signInIsOpen = false
+    /// An update waited so long for sign-ins that they hold it no more: one after the other could hold it for good.
+    private var signInsHadTheirTime = false
+    private var limit: Task<Void, Never>?
+    var signInNap: @MainActor () async -> Void = { try? await Task.sleep(for: WebSignIns.longest, tolerance: .seconds(5), clock: .continuous) }
+    private var holds: Bool { isDirty || signInIsOpen && !signInsHadTheirTime }
+
+    func signIn(isOpen: Bool) {
+        guard isOpen != signInIsOpen else { return }
+        signInIsOpen = isOpen
+        limits()
+        release()
+    }
+
+    /// Runs only while an update waits and a sign-in is open.
+    private func limits() {
+        guard limit == nil, signInIsOpen, !held.isEmpty else { return }
+        limit = Task { [weak self, signInNap] in
+            await signInNap()
+            guard !Task.isCancelled, let self else { return }
+            signInsHadTheirTime = true
+            release()
+        }
+    }
+
+    private func release() {
+        guard !holds, !held.isEmpty else { return }
+        take().forEach { $0() }
+    }
+
+    private func take() -> [@MainActor () -> Void] {
+        limit?.cancel()
+        defer { (held, limit, signInsHadTheirTime) = ([], nil, false) }
+        return held
+    }
 
     /// Quit's prompt while a viewer is dirty: the dirty files, the live terminal edit sessions, then true to quit without
     /// saving, false to cancel. Tests hand in a fake; under XCTest the live one cancels and shows nothing.
@@ -35,16 +79,14 @@ final class TextViewerDirty {
             if owners.updateValue((say, owner is TextViewerTerminalEdit), forKey: id) == nil, !held.isEmpty { say(Self.updateWaiting) }
             return
         }
-        guard owners.removeValue(forKey: id) != nil, owners.isEmpty, !held.isEmpty else { return }
-        let run = held
-        held = []
-        run.forEach { $0() }
+        if owners.removeValue(forKey: id) != nil { release() }
     }
 
-    /// AppUpdater.showReady: installs now when clean, else once when the last dirty viewer goes clean.
+    /// AppUpdater.showReady: installs now when clean, else once when the last dirty viewer goes clean and no sign-in is open (#3255).
     func holdUpdate(_ install: @escaping @MainActor () -> Void) {
-        guard isDirty else { return install() }
+        guard holds else { return install() }
         held.append(install)
+        limits()
         if held.count == 1 { owners.values.forEach { $0.say(Self.updateWaiting) } }
     }
 
@@ -53,13 +95,14 @@ final class TextViewerDirty {
     func terminateReply(endSessions: @escaping @MainActor () -> Void,
                         reply: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply {
         guard isDirty else {
+            _ = take()   // #3255: a sign-in that ends with the app must not start the held install in the middle of the quit
             endSessions()
             return .terminateNow
         }
         let sessions = owners.values.filter(\.session).count
         prompt(owners.count - sessions, sessions) { [self] quit in
             if quit {
-                held = []   // #1599: an ended session reports clean; a held install must not fire into this quit
+                _ = take()   // #1599: an ended session reports clean; a held install must not fire into this quit
                 endSessions()
             }
             reply(quit)

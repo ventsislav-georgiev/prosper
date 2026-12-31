@@ -12,6 +12,7 @@ import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 import ProsperShortcuts
+import ProsperWebBlock
 
 /// Hosts the SwiftUI Settings window, toggled from the menu bar (⌘,). The
 /// window is built on open and torn down on close (a closed-but-alive hosting
@@ -1819,6 +1820,7 @@ private struct GeneralPane: View {
                         set: { browserPane = $0; AgentWebPages.shared.switched(on: $0) }))
                         .labelsHidden()
                 }
+                if WebSignIns.hasPhoneFrames { AgentSignInRows(signIns: AgentWebPages.shared.signIns, browserPane: browserPane) }   // #3255
             }
 
             NeonSection("Diagnostics",
@@ -3749,7 +3751,8 @@ private struct AboutPane: View {
                     if downloading {
                         NeonProgressBar(progress: AppUpdater.shared.downloadProgress)
                     }
-                    if let note = TextViewerDirty.updateNote(downloading: downloading, held: TextViewerDirty.shared.isHoldingUpdate) {
+                    if let note = TextViewerDirty.updateNote(downloading: downloading, held: TextViewerDirty.shared.isHoldingUpdate,
+                                                                by: TextViewerDirty.shared.holdReason, logins: AgentWebPages.shared.signIns.hasLogins) {
                         Text(note)
                             .font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary)
                     }

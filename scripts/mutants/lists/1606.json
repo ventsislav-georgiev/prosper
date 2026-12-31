@@ -5,7 +5,7 @@
   {
    "name": "note-ignores-held",
    "file": "app/Sources/ProsperApp/TextViewer/TextViewerDirty.swift",
-   "old": "held ? updateHeld : downloading",
+   "old": "held ? reason : downloading",
    "new": "downloading",
    "expect": "killed"
   }

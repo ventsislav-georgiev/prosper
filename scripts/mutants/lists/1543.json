@@ -5,15 +5,15 @@
   {
    "name": "r6-not-now",
    "file": "app/Sources/ProsperApp/TextViewer/TextViewerDirty.swift",
-   "old": "        guard isDirty else {\n            endSessions()",
-   "new": "        guard !isDirty else {\n            endSessions()",
+   "old": "        guard isDirty else {\n            _ = take()",
+   "new": "        guard !isDirty else {\n            _ = take()",
    "expect": "killed"
   },
   {
    "name": "cancel-ends-sessions",
    "file": "app/Sources/ProsperApp/TextViewer/TextViewerDirty.swift",
-   "old": "            if quit {\n                held = []   // #1599: an ended session reports clean; a held install must not fire into this quit\n                endSessions()\n            }",
-   "new": "            if quit { held = [] }\n            endSessions()",
+   "old": "            if quit {\n                _ = take()   // #1599: an ended session reports clean; a held install must not fire into this quit\n                endSessions()\n            }",
+   "new": "            if quit { _ = take() }\n            endSessions()",
    "expect": "killed"
   },
   {
@@ -26,7 +26,7 @@
   {
    "name": "update-never-held",
    "file": "app/Sources/ProsperApp/TextViewer/TextViewerDirty.swift",
-   "old": "        guard isDirty else { return install() }",
+   "old": "        guard holds else { return install() }",
    "new": "        install(); return",
    "expect": "killed"
   },
@@ -40,15 +40,15 @@
   {
    "name": "held-not-cleared",
    "file": "app/Sources/ProsperApp/TextViewer/TextViewerDirty.swift",
-   "old": "        let run = held\n        held = []",
-   "new": "        let run = held",
+   "old": "defer { (held, limit, signInsHadTheirTime) = ([], nil, false) }",
+   "new": "defer { (limit, signInsHadTheirTime) = (nil, false) }",
    "expect": "killed"
   },
   {
    "name": "release-while-dirty",
    "file": "app/Sources/ProsperApp/TextViewer/TextViewerDirty.swift",
-   "old": "owners.isEmpty, !held.isEmpty else",
-   "new": "!held.isEmpty else",
+   "old": "removeValue(forKey: id) != nil { release() }",
+   "new": "removeValue(forKey: id) != nil { take().forEach { $0() } }",
    "expect": "killed"
   },
   {

@@ -45,7 +45,7 @@
      "old": "        signIns.uses(owner.id)\n", "new": "",
      "expect": "killed", "filter": "WebSignInCommandTests/testTheBlockOfALogin"},
     {"name": "m15_the_page_again_after_an_answer", "file": "app/Sources/ProsperWebBlock/WebSignIns.swift",
-     "old": "if request.answered == nil { return turn(request, .page) }", "new": "if request.answered == nil || true { return turn(request, .page) }",
+     "old": "if request.answered == nil {\n                turn(request, .page)", "new": "if request.answered == nil || true {\n                turn(request, .page)",
      "expect": "killed", "filter": "WebSignInsTests/testAQuestionThePageTookBack"},
     {"name": "m16_the_agent_opens_a_sign_in_host", "file": "app/Sources/ProsperWebBlock/WebSignIns.swift",
      "old": "(again ? target.asking : target.sites)", "new": "target.asking",

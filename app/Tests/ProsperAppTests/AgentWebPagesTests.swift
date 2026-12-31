@@ -11,6 +11,7 @@ import XCTest
 /// Stands for ProsperWebBlock: it asks the host for a place and tells it of a close, as WebBlockCommands does.
 @MainActor final class StubEngine: AgentWebEngine {
     weak var host: (any WebBlockHost)?
+    var signIns: WebSignIns?   // #3255
     var states: [String: WebBlockState] = [:], views: [String: NSView] = [:], closed: [String] = [], all = 0
     /// Runs in the middle of a command.
     var during: (@MainActor () -> Void)?

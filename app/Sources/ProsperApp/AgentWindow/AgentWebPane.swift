@@ -186,7 +186,7 @@ struct AgentWebPane: View {
             ForEach(es) { e in
                 switch e.verb {
                 case .strict: Toggle(e.title, isOn: Binding(get: { e.on }, set: { _ in run(e) }))   // the check mark
-                case .share, .ask, .giveBack: Button(e.title) { run(e) }.disabled(!e.isEnabled)
+                case .share, .ask, .giveBack, .endSignIn: Button(e.title) { run(e) }.disabled(!e.isEnabled)
                 }
             }
         }
@@ -229,7 +229,7 @@ struct AgentWebPane: View {
 /// #2862: an item of a page's tab menu: Strict, which a narrow pane has no switch for, the bar to ask about the page (#2888), the
 /// way back of a page the person has (#2952), and the sharing of a page the person opened.
 struct AgentWebTabItem: Equatable, Identifiable {
-    enum Verb { case strict, ask, share, giveBack }
+    enum Verb { case strict, ask, share, giveBack, endSignIn }
     let title: String
     let verb: Verb
     /// As it is now; a choice turns it over.
@@ -240,12 +240,14 @@ struct AgentWebTabItem: Equatable, Identifiable {
     static let strict = "Strict", ask = AgentsDrawerChord.ask.title + "\u{2026}", share = "Share with Claude", stop = "Stop Sharing"
     static let shareHelp = "Claude can read this page and act on it, wherever it goes, until you stop sharing"
     static let stopHelp = "Claude cannot see this page any more; a command that runs on it ends"
+    static let endSignIn = "End Sign-in"   // #3255
     static let back = "Give Back to Claude", backHelp = "Give Back to Claude: it can read this page and act on it again"
 
     static func of(_ tab: AgentWebPages.Tab) -> [AgentWebTabItem] {
         let strict = tab.opensStrict.map { AgentWebTabItem(title: Self.strict, verb: .strict, on: $0) }
         return [strict, AgentWebTabItem(title: ask, verb: .ask, on: false, isEnabled: tab.phase == .page),
-                tab.isTaken ? AgentWebTabItem(title: back, verb: .giveBack, on: false) : nil, sharing(tab)].compactMap { $0 }
+                tab.isTaken ? AgentWebTabItem(title: back, verb: .giveBack, on: false) : nil, sharing(tab),
+                tab.login == nil ? nil : AgentWebTabItem(title: endSignIn, verb: .endSignIn, on: false)].compactMap { $0 }
     }
 
     /// nil: an agent's page, or the engine does not have it yet.

@@ -183,7 +183,7 @@ extension EngineSettings {
     /// #2646: here (a Bool read) so ProsperControl's registry checks it without the app.
     package var agentControlEnabled: Bool { store.object(forKey: Key.agentControlEnabled) as? Bool ?? true }
 
-    /// #3253: whether an agent may ask the phone for a sign-in. Off unless set, and nothing sets it yet: its switch is #3255.
+    /// #3253: whether an agent may ask the phone for a sign-in. Off unless set. It counts only with a confirmed iPhone (#3255).
     /// Here so ProsperWebBlock reads it without the app.
     package var phoneSignIn: Bool { store.bool(forKey: Key.phoneSignIn) }
 

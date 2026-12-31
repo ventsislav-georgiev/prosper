@@ -33,8 +33,8 @@
   {
    "name": "title-ignores-held",
    "file": "app/Sources/ProsperApp/MenuBarController.swift",
-   "old": "        held ? \"\\(base) \u2014 \\(TextViewerDirty.updateHeld)\" : downloading",
-   "new": "        false ? \"\\(base) \u2014 \\(TextViewerDirty.updateHeld)\" : downloading",
+   "old": "        held ? \"\\(base) \u2014 \\(reason)\" : downloading",
+   "new": "        false ? \"\\(base) \u2014 \\(reason)\" : downloading",
    "expect": "killed"
   },
   {

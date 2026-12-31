@@ -137,6 +137,7 @@ enum ControlSettings {
         "Number alignment": "a per-stat layout list, edited in Settings",
         "Let agents control Prosper": "the agent-control switch itself (#1808): a person changes it in Settings",
         "Show a card for each change": "what the person sees of the agents' changes (#3353): only a person turns it off, in Settings",
+        AgentSignIns.setting: "lets agents ask the iPhone for a sign-in (#3255): only a person turns it on, in Settings, and no command reads or writes it",
         "Prosper Remote messages": "lets messages from the phone into sessions (#2776): a person changes it in Settings",
         "Default session": "a free-text session name for those messages: changed in Settings or on the phone",
     ]
