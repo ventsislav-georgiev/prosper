@@ -325,8 +325,8 @@ final class ProcessMemoryScanAreaTests: XCTestCase {
         for call in [LabCall.scanStart(Self.fives, step: 0, .usual, range: empty), .scanStart(Self.fives, step: 0, .usual, range: ScanRange(start: 9, end: 8)),
                      .scanStart(Self.fives, step: 4, .usual, ending: eight), .scanStart(LabRule(.exact, searchText: "a"), step: 0, .usual, ending: eight),
                      .scanStart(LabRule(.exact, .int32, first: "5", rounding: .cut, locale: ""), step: 0, .usual), .scanNext(LabRule(.more, .double, first: "5", rounding: .near, locale: ""))] {
-            XCTAssertFalse(call.makesSense, "\(call)")
-            XCTAssertEqual(try work.answer(call), .refused(.badRule), "\(call)")
+            XCTAssertFalse(call.makesSense, call.told)
+            XCTAssertEqual(try work.answer(call), .refused(.badRule), call.told)
         }
     }
 

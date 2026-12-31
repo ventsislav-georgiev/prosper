@@ -230,8 +230,15 @@ final class ProcessLabSession: ObservableObject {
                 if answer != .failure(.over) { session.disagree() }
             }
         case .forget:
-            // The tool has no call for it: it holds these hits until the next first search is done, or until it ends.
-            break
+            // The panel orders it only while no search runs, and calls are done in their order, so it cannot meet the hits of a
+            // later search. Of a tool that was dropped nobody asks it: that one ends. After a no the tool still holds hits that
+            // nobody sees, until the next first search is done.
+            ask(.forget) { session, answer in
+                switch answer {
+                case .success(.forgotten), .failure: break
+                case .success: session.disagree()
+                }
+            }
         }
     }
 

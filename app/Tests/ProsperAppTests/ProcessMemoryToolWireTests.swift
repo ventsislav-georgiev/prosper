@@ -39,7 +39,7 @@ final class ProcessMemoryToolWireTests: XCTestCase {
         }
         for rule in rules {
             for call in [LabCall.scanNext(rule), .scanStart(rule, step: 1, RegionFilter())] {
-                guard case .success(.call(7, let back)?) = decoded(LabWire.frame(.call(7, call)), LabWire.longestCall) else { return XCTFail("\(call)") }
+                guard case .success(.call(7, let back)?) = decoded(LabWire.frame(.call(7, call)), LabWire.longestCall) else { return XCTFail(call.told) }
                 XCTAssertEqual(back, call)
                 switch back {
                 case .scanNext(let got), .scanStart(let got, _, _, _, _):
@@ -101,7 +101,7 @@ final class ProcessMemoryToolWireTests: XCTestCase {
             .call(6, .scanStart(LabRule(.upBy, .float, first: "1.5", rounding: .near, locale: "bg"), step: 0, .all, range: ScanRange(start: 5, end: 1 << 40), ending: ScanEnding(0x4A0, digits: 3))),
             .call(3, .scanNext(LabRule(.between, .int8, first: "1", second: "2", isNot: true, isPercent: true, locale: "bg"))),
             .reply(4, .results([LabRow(address: 1, old: [1, 2], now: nil, form: .utf16), LabRow(address: 2, old: [3], now: [4], form: .utf8), LabRow(address: 3, old: [], now: [])])),
-            .reply(5, .refused(.otherSubject)),
+            .reply(5, .refused(.otherSubject)), .call(8, .forget), .reply(9, .forgotten),
         ]
         for message in messages {
             let bytes = LabWire.frame(message), body = Array(bytes.dropFirst(4))
@@ -187,7 +187,7 @@ final class ProcessMemoryToolWireTests: XCTestCase {
             case .text: core = rule.isPercent || rule.rounding != .rounded ? nil : try ScanRule(rule.kind, searchText: "11", ignoresCase: rule.ignoresCase, isNot: rule.isNot)
             case .bytes: core = rule.isPercent || rule.ignoresCase || rule.rounding != .rounded ? nil : try ScanRule(rule.kind, searchBytes: "11", isNot: rule.isNot)
             }
-            XCTAssertEqual(rule.makesSense, core?.makesSense == true && core?.type == rule.type, "\(rule)")
+            XCTAssertEqual(rule.makesSense, core?.makesSense == true && core?.type == rule.type, rule.told)
             XCTAssertEqual(LabCall.scanNext(rule).makesSense, rule.makesSense)
             XCTAssertEqual(LabCall.scanStart(rule, step: 0, RegionFilter()).makesSense, rule.makesSense)
             if rule.makesSense { senses += 1 }
@@ -217,19 +217,19 @@ final class ProcessMemoryToolWireTests: XCTestCase {
         for rule in allRules where !rule.makesSense {
             for call in [LabCall.scanStart(rule, step: 0, RegionFilter()), .scanNext(rule)] {
                 let got = try answer(call)
-                guard got == .reply(number, .refused(.badRule)) else { return XCTFail("\(call): \(String(describing: got))") }
+                guard got == .reply(number, .refused(.badRule)) else { return XCTFail("\(call.told): \(String(describing: got))") }
             }
         }
         // Typed wrong.
         for rule in [LabRule(.exact, searchText: ""), LabRule(.exact, searchText: String(repeating: "a", count: 257)), LabRule(.exact, searchBytes: "4"),
                      LabRule(.exact, searchBytes: "??"), LabRule(.exact, searchText: "a", isNot: true)] {
-            XCTAssertEqual(try answer(.scanStart(rule, step: 0, RegionFilter())), .reply(number, .refused(.badRule)), "\(rule)")
+            XCTAssertEqual(try answer(.scanStart(rule, step: 0, RegionFilter())), .reply(number, .refused(.badRule)), rule.told)
         }
         XCTAssertEqual(try answer(.scanStart(LabRule(.exact, searchText: "a"), step: 2, RegionFilter())), .reply(number, .refused(.badStep)))
         let five = LabRule(.exact, .int32, first: "5", locale: Self.locale), eight = try ScanEnding("8")
         for call in [LabCall.scanStart(five, step: 0, .usual, range: ScanRange(start: 8, end: 8)), .scanStart(five, step: 4, .usual, ending: eight),
                      .scanStart(LabRule(.exact, searchText: "a"), step: 0, .usual, ending: eight)] {
-            XCTAssertEqual(try answer(call), .reply(number, .refused(.badRule)), "\(call)")
+            XCTAssertEqual(try answer(call), .reply(number, .refused(.badRule)), call.told)
         }
         XCTAssertEqual(try answer(.scanUndo), .reply(number, .refused(.nothingToUndo)))
     }

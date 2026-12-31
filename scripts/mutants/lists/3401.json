@@ -1,0 +1,24 @@
+{
+  "entry": 3401,
+  "filter": "ProcessMemoryToolForgetTests|ProcessMemoryToolSizesTests|ProcessLabSessionTests",
+  "mutants": [
+    {"name": "m1_forget_is_not_sent", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+     "old": "            ask(.forget) { session, answer in", "new": "            if turn >= 0 { return }\n            ask(.forget) { session, answer in",
+     "expect": "killed", "filter": "ProcessLabSessionTests/testNewSearchCanBeTakenBackForAWhile", "note": "20 GB of hits nobody sees"},
+    {"name": "m2_the_step_back_stays", "file": "app/Sources/ProcessMemoryCore/ScanSession.swift",
+     "old": "            (current, earlier) = (nil, nil)", "new": "            current = nil",
+     "expect": "killed", "filter": "ProcessMemoryToolForgetTests/testTheHitsAndTheStepBackGoWithTheirFiles", "note": "its file keeps the room"},
+    {"name": "m3_a_late_forget_takes_the_new_hits", "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
+     "old": "            if session.progress != nil { return .refused(.alreadyScanning) }\n            session.clear()", "new": "            session.clear()",
+     "expect": "killed", "filter": "ProcessMemoryToolForgetTests/testDuringASearchItIsRefusedAndTheNewHitsStay", "note": "clear ends the running search"},
+    {"name": "m4_a_rule_prints_its_text", "file": "app/Sources/ProcessMemoryCore/SizesOnly.swift",
+     "old": "\\(what), \\(first.count) characters\"", "new": "\\(what), \\(first) characters\"",
+     "expect": "killed", "filter": "ProcessMemoryToolSizesTests/testNoWayToWriteOneOutShowsWhatItHolds", "note": "a password in a red row"},
+    {"name": "m5_the_mirror_shows_the_fields", "file": "app/Sources/ProcessMemoryCore/SizesOnly.swift",
+     "old": "package protocol SizesOnly: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {", "new": "package protocol SizesOnly: CustomStringConvertible, CustomDebugStringConvertible {",
+     "expect": "killed", "filter": "ProcessMemoryToolSizesTests/testNoWayToWriteOneOutShowsWhatItHolds", "note": "only dump and a debugger see it"},
+    {"name": "m6_any_answer_fits_a_forget", "file": "app/Sources/ProcessMemoryToolAppSide/MemoryToolClient.swift",
+     "old": "(.scanUndo, .undone), (.forget, .forgotten): true", "new": "(.scanUndo, .undone), (.forget, _): true",
+     "expect": "killed", "filter": "ProcessMemoryToolClientTests/testAnAnswerThatDoesNotFitItsCallEndsTheTool", "note": "sec-1, K2"}
+  ]
+}

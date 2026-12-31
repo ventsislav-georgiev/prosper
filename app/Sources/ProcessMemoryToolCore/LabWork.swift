@@ -68,6 +68,12 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
         case .scanUndo:
             guard session.undo() else { return .refused(session.progress == nil ? .nothingToUndo : .alreadyScanning) }
             return .undone(Self.hits(session.result))
+        case .forget:
+            // Calls come one after the other, so no scan starts between these two lines. One that runs was asked for before
+            // this call: its hits are not those meant.
+            if session.progress != nil { return .refused(.alreadyScanning) }
+            session.clear()
+            return .forgotten
         case .results(let from, let count):
             guard let result = session.result, let from = Int(exactly: from) else { return .results([]) }
             let places: [ScanPlace]
@@ -108,7 +114,10 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
 
     private func start(_ scan: (@escaping @Sendable (ScanEnd) -> Void) throws(ScanRefusal) -> Void) -> LabReply {
         do throws(ScanRefusal) {
-            try scan { [weak self, onScanEnd] end in onScanEnd(Self.news(end, self?.session.result)) }
+            try scan { [weak self, onScanEnd] end in
+                let news = Self.news(end, self?.session.result)   // a line of its own: who hears of the end holds no result by it
+                onScanEnd(news)
+            }
             return .started
         } catch {
             let no: LabNo = switch error {

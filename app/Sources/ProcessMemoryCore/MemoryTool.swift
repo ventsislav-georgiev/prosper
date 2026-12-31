@@ -17,6 +17,8 @@ package protocol MemoryTool: AnyObject, Sendable {
 package enum MemoryAsk: Equatable, Sendable {
     /// `rows`: `MemorySearch.most` at most. The answer may have fewer: go on behind them. None is the end.
     case first(MemorySearch), next(MemorySearch), undo, rows(from: Int, count: Int), values([MemorySpot])
+    /// All hits and the step back are of no more use. Not while a search runs: cancel it first.
+    case forget
 }
 
 package struct MemorySpot: Equatable, Sendable {
@@ -53,6 +55,8 @@ package enum MemoryAnswer: Equatable, Sendable {
     /// The end comes as `MemoryNews`.
     case started
     case undone(found: Int)
+    /// Its disk is free again.
+    case forgotten
     case rows([MemoryRow])
     /// In the order asked for; nil: cannot be read.
     case values([[UInt8]?])

@@ -95,6 +95,10 @@ final class ProcessMemoryToolClientTests: XCTestCase {
         XCTAssertNotNil(scan(.scanNext(LabRule(.upBy, .int32, first: "111111", locale: Self.locale))))
         XCTAssertEqual(try practice.child.ask("set i32 555555"), "ok i32 555555")
         XCTAssertTrue(rows().contains(row(444_444, 555_555)), "only 333333, out of the file, makes it one that rose by so much")
+        XCTAssertEqual(client.answer(.forget), .success(.forgotten))
+        XCTAssertEqual(rows(), [])
+        XCTAssertEqual(client.answer(.scanUndo), .success(.refused(.nothingToUndo)), "the step back went too")
+        XCTAssertNotNil(scan(.scanStart(exact("555555"), step: 0, RegionFilter())), "a new search as ever")
 
         client.stop()
         XCTAssertEqual(events.end, .ended(.stopped))
@@ -284,6 +288,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
         let wrong: [(String, LabCall, LabReply)] = [
             ("another kind", .scanUndo, .started), ("another kind", start, .undone(hits)), ("another kind", next, .results([])), ("another kind", list, .pieces([])),
             ("another kind", read, .regions(regions)), ("another kind", rows, .pieces([])),
+            ("another kind", .forget, .undone(hits)), ("another kind", .forget, .started), ("another kind", .scanUndo, .forgotten),
             ("too few pieces", read, .pieces([[1, 2]])), ("too many pieces", read, .pieces([[1, 2], [1], [1]])), ("a short piece", read, .pieces([[1], [1]])),
             ("a long piece", read, .pieces([[1, 2], [1, 2]])), ("an empty piece", read, .pieces([[], [1]])),
             ("too many rows", rows, .results([row(nil), row(nil)])), ("a short value", rows, .results([row([1])])), ("a long value", rows, .results([row([1, 2, 3])])),
@@ -299,9 +304,9 @@ final class ProcessMemoryToolClientTests: XCTestCase {
             tool.close()
         }
         let right: [(LabCall, LabReply)] = [
-            (.scanUndo, .undone(hits)), (start, .started), (next, .started), (list, .regions(regions)), (read, .pieces([[1, 2], nil])), (rows, .results([])),
+            (.scanUndo, .undone(hits)), (.forget, .forgotten), (start, .started), (next, .started), (list, .regions(regions)), (read, .pieces([[1, 2], nil])), (rows, .results([])),
             (rows, .results([row(nil)])), (rows, .results([row([3, 4])])),
-        ] + [LabCall.scanUndo, start, next, list, read, rows].map { ($0, .refused(.unreadable)) }
+        ] + [LabCall.scanUndo, .forget, start, next, list, read, rows].map { ($0, .refused(.unreadable)) }
         let tool = MadeUp()
         try tool.open()
         for (index, (call, reply)) in right.enumerated() {
@@ -399,9 +404,9 @@ final class ProcessMemoryToolClientTests: XCTestCase {
         filter.sharedCache = true
         let region = MachRegion(memory: MemoryRegion(start: 1 << 40, size: .max >> 1), protection: 3, tag: 7), hits = LabHits(count: .max, notReadBytes: 2, dropped: 3)
         let calls: [LabCall] = [.regions(filter, from: 5), .readMany([LabPiece(address: .max, count: 1), LabPiece(address: 2, count: 3)]),
-                                .scanStart(LabRule(.between, .double, first: "1,5", second: "2,5", locale: "bg_BG"), step: 4, filter), .scanNext(exact("7")), .scanUndo,
+                                .scanStart(LabRule(.between, .double, first: "1,5", second: "2,5", locale: "bg_BG"), step: 4, filter), .scanNext(exact("7")), .scanUndo, .forget,
                                 .results(from: .max, count: 1000)]
-        let replies: [LabReply] = [.regions(LabRegions(count: 9, bytes: .max, isWhole: false, regions: [region, region])), .pieces([[1, 2], nil, []]), .started, .undone(hits),
+        let replies: [LabReply] = [.regions(LabRegions(count: 9, bytes: .max, isWhole: false, regions: [region, region])), .pieces([[1, 2], nil, []]), .started, .undone(hits), .forgotten,
                                    .results([LabRow(address: 1, old: [1], now: nil), LabRow(address: 2, old: [1, 2], now: [3, 4])])] + LabNo.allCases.map(LabReply.refused)
         let news: [LabNews] = [.progress(done: 1, all: .max), .scanDone(hits)] + LabStop.allCases.map { .scanStopped($0, limit: .max) }
         let open = LabSession.allCases.map { LabMessage.open(LabOpen(target: LabTarget(pid: -1, unique: .max, version: .max, path: "/ä"), asker: "ö", session: $0)) }

@@ -1,0 +1,42 @@
+import ProcessMemoryCore
+
+// #3401: what the wire carries, written out as kinds and sizes (SizesOnly). LabMessage needs none of its own: it shows its
+// parts, and each part is one of these or has nothing to hide.
+
+extension LabTarget: SizesOnly { package var sizes: String { "path of \(path.count) characters" } }
+extension LabOpen: SizesOnly { package var sizes: String { "\(session), asker of \(asker.count) characters, \(target.sizes)" } }
+extension LabPiece: SizesOnly { package var sizes: String { "\(count) bytes" } }
+extension LabRow: SizesOnly { package var sizes: String { Self.hit(old, now, form) } }
+extension LabRegions: SizesOnly { package var sizes: String { "\(regions.count) of \(count), \(bytes) bytes" } }
+
+extension LabRule: SizesOnly {
+    package var sizes: String { Self.typed(kind, subject == .number ? type.rawValue : "\(subject)", first, second) }
+}
+
+extension LabCall: SizesOnly {
+    package var sizes: String {
+        switch self {
+        case .regions(_, let from): "regions from \(from)"
+        case .readMany(let pieces): "readMany, \(pieces.count) pieces"
+        case .scanStart(let rule, let step, _, _, _): "scanStart, \(rule.sizes), step \(step)"
+        case .scanNext(let rule): "scanNext, \(rule.sizes)"
+        case .scanUndo: "scanUndo"
+        case .forget: "forget"
+        case .results(let from, let count): "results, \(count) from \(from)"
+        }
+    }
+}
+
+extension LabReply: SizesOnly {
+    package var sizes: String {
+        switch self {
+        case .regions(let regions): "regions, \(regions.sizes)"
+        case .pieces(let pieces): Self.pieces(pieces)
+        case .started: "started"
+        case .undone(let hits): "undone, \(hits.count) hits"
+        case .forgotten: "forgotten"
+        case .results(let rows): "results, \(rows.count) rows"
+        case .refused(let why): "refused, \(why)"
+        }
+    }
+}

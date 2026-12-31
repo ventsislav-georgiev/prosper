@@ -29,6 +29,8 @@ package enum LabMessage: Equatable, Sendable {
 }
 
 package enum LabWire {
+    /// Stays 1 while no tool has shipped. From the first signed one on (#3363) every change of what goes over the wire raises
+    /// it: a new call or answer, another field, another limit.
     package static let version: UInt8 = 1
     package static let mostPieces = 1000, mostBytes = 1 << 20, mostRows = 1000, mostRegions = 1000
     /// Calls without an answer yet.
@@ -99,6 +101,7 @@ package enum LabWire {
         case .scanNext(let rule): [4] + self.rule(rule)
         case .scanUndo: [5]
         case .results(let from, let count): [6] + bytes(from) + bytes(UInt32(count))
+        case .forget: [7]
         }
     }
 
@@ -129,6 +132,7 @@ package enum LabWire {
                 out += part(row.now)
             }
         case .refused(let why): out = [6, why.rawValue]
+        case .forgotten: out = [7]
         }
         return out
     }
@@ -167,7 +171,7 @@ package enum LabWire {
 }
 
 /// Takes any bytes in any pieces. After the first problem it stays broken, as StageDecoder.
-package struct LabDecoder: StageTaking, Sendable {
+package struct LabDecoder: StageTaking, Sendable, SizesOnly {
     private var kept: [UInt8] = []
     private var problem: StageDecoder.Problem?
     private let longest: Int
@@ -177,6 +181,7 @@ package struct LabDecoder: StageTaking, Sendable {
     package init(longest: Int) { self.longest = longest }
 
     package var isEmpty: Bool { kept.isEmpty }
+    package var sizes: String { "\(kept.count) bytes" }
     package mutating func push(_ bytes: [UInt8]) { if problem == nil { kept += bytes } }
 
     package mutating func next() throws(StageDecoder.Problem) -> LabMessage? {
@@ -224,11 +229,12 @@ package struct LabDecoder: StageTaking, Sendable {
 }
 
 /// The fields of one frame, from the front. Never reads past its end.
-private struct LabParts {
+private struct LabParts: SizesOnly {
     typealias Problem = StageDecoder.Problem
     let bytes: [UInt8]
     var at: Int
     var isEmpty: Bool { at == bytes.count }
+    var sizes: String { "\(bytes.count) bytes" }
 
     mutating func take(_ count: Int) throws(Problem) -> ArraySlice<UInt8> {
         guard count >= 0, count <= bytes.count - at else { throw .payload }
@@ -315,6 +321,7 @@ private struct LabParts {
             let from = try number(UInt64.self)
             guard let count = UInt16(exactly: try number(UInt32.self)) else { throw .payload }
             return .results(from: from, count: count)
+        case 7: return .forget
         default: throw .payload
         }
     }
@@ -344,6 +351,7 @@ private struct LabParts {
             }
             return .results(rows)
         case 6: return .refused(try named(LabNo.self))
+        case 7: return .forgotten
         default: throw .payload
         }
     }
@@ -359,12 +367,13 @@ private struct LabParts {
 }
 
 /// What waits to go out, in order. Nobody waits in here: `push` sends what fits and comes back. On one queue only.
-package final class LabOutbox {
+package final class LabOutbox: SizesOnly {
     private var bytes: [UInt8] = []
     private var sent = 0
 
     package init() {}
     package var isEmpty: Bool { bytes.isEmpty }
+    package var sizes: String { "\(bytes.count) bytes" }
 
     /// false: the pipe is broken.
     package func send(_ message: LabMessage, to pipe: Int32) -> Bool {

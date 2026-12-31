@@ -46,6 +46,8 @@ final class ProcessMemoryToolSessionTests: XCTestCase {
             XCTAssertEqual(got?.fits, true, what)
         }
         XCTAssertEqual(try? LabCall.of(.undo), .scanUndo)
+        XCTAssertEqual(try? LabCall.of(.forget), .forget)
+        XCTAssertEqual(MemoryAnswer.of(.success(.forgotten)), .success(.forgotten))
         XCTAssertEqual(try? LabCall.of(.rows(from: 7, count: 1000)), .results(from: 7, count: 1000))
         XCTAssertEqual(try? LabCall.of(.values([MemorySpot(address: 9, count: 4)])), .readMany([LabPiece(address: 9, count: 4)]))
         XCTAssertEqual(no(.rows(from: -1, count: 1)), .tooLong)

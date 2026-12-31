@@ -221,7 +221,73 @@ final class ProcessLabSessionTests: XCTestCase {
         XCTAssertEqual(rig.alarms.count, 0)
         session.send(.undo)
         XCTAssertEqual(session.count, 0, "too late")
-        XCTAssertEqual(rig.tool.said, ["start"], "forget has no call")
+        XCTAssertEqual(rig.tool.asked.last, .forget)
+        await rig.answer(.success(.forgotten))
+        XCTAssertEqual(rig.tool.said, ["start"])
+        XCTAssertEqual(session.state, .open)
+    }
+
+    /// #3401: the tool does its calls in their order. So a forget is asked before the first search after it, or not at all.
+    func testAForgetNeverMeetsTheHitsOfALaterSearch() async {
+        func kinds(_ rig: LabSessionRig) -> [String] {
+            rig.tool.asked.map { switch $0 { case .first: "first"; case .next: "next"; case .undo: "undo"; case .forget: "forget"; case .rows: "rows"; case .values: "values" } }
+        }
+        // The time runs out, and a new search starts before the answer.
+        let rig = Rig()
+        await rig.open()
+        await rig.search(3)
+        rig.session.send(.search)
+        rig.alarms.first?.body()
+        rig.session.send(.search)
+        XCTAssertEqual(kinds(rig), ["first", "forget", "first"])
+        await rig.answer(.success(.forgotten))
+        await rig.answer(.success(.started))
+        await rig.say(.done(found: 4))
+        XCTAssertEqual(rig.session.count, 4)
+        XCTAssertEqual(rig.session.state, .open)
+
+        // It runs out during the new search: asked once that one has stopped, and never when it is done, which frees the hits.
+        for (news, want) in [(MemoryNews.stopped(.cancelled), ["first", "first", "forget"]), (.done(found: 5), ["first", "first"])] {
+            let rig = Rig()
+            await rig.open()
+            await rig.search(3)
+            rig.session.send(.search)
+            let alarm = rig.alarms.first
+            rig.session.send(.search)
+            await rig.answer(.success(.started))
+            alarm?.body()
+            rig.session.send(.cancel)
+            XCTAssertEqual(kinds(rig), ["first", "first"], "not while a search runs")
+            await rig.say(news)
+            XCTAssertEqual(kinds(rig), want)
+            XCTAssertEqual(rig.session.count, news == .done(found: 5) ? 5 : 0)
+        }
+    }
+
+    /// Nothing on screen hangs on a forget, so a no changes nothing. An answer to something else is another matter.
+    func testWhatAForgetIsAnswered() async {
+        let rows: [(LabMadeUpTool.Answer, ProcessLabSession.State)] = [
+            (.success(.forgotten), .open), (.failure(.scan(.alreadyScanning)), .open), (.failure(.busy), .open), (.failure(.over), .open), (.success(.undone(found: 3)), .over),
+        ]
+        for (answer, state) in rows {
+            let rig = Rig()
+            await rig.open()
+            await rig.search(3)
+            rig.session.send(.search)
+            rig.alarms.first?.body()
+            await rig.answer(answer)
+            XCTAssertEqual(rig.session.state, state, "\(answer)")
+        }
+    }
+
+    /// The tool before it ends, and all it held with it.
+    func testAnotherProgramNeedsNoForget() async {
+        let rig = Rig()
+        await rig.open()
+        await rig.search(3)
+        await rig.open(Rig.program(8))
+        XCTAssertEqual(rig.tools.map(\.said), [["start", "stop"], ["start"]])
+        XCTAssertFalse(rig.tools.contains { $0.asked.contains(.forget) })
     }
 
     // MARK: the hits

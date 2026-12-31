@@ -272,3 +272,20 @@ extension MemoryToolClient {
         return got.value
     }
 }
+
+/// #3401: a rule writes sizes only (SizesOnly). Those of a test are made up, so a red row says all of it.
+extension LabRule {
+    var told: String {
+        "\(kind) \(type) \(subject) [\(first)] [\(second)] ignoresCase \(ignoresCase) isNot \(isNot) isPercent \(isPercent) \(rounding) [\(locale)]"
+    }
+}
+
+extension LabCall {
+    var told: String {
+        switch self {
+        case .scanStart(let rule, let step, _, let range, let ending): "scanStart \(rule.told) step \(step) \(range) \(String(describing: ending))"
+        case .scanNext(let rule): "scanNext \(rule.told)"
+        case .regions, .readMany, .scanUndo, .forget, .results: "\(self)"
+        }
+    }
+}

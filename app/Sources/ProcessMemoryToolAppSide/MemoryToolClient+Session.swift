@@ -21,6 +21,7 @@ extension LabCall {
         case .next(let search):
             return .scanNext(LabRule(search))
         case .undo: return .scanUndo
+        case .forget: return .forget
         case .rows(let from, let count):
             guard let from = UInt64(exactly: from), let count = UInt16(exactly: count) else { throw .tooLong }
             return .results(from: from, count: count)
@@ -53,6 +54,7 @@ extension MemoryAnswer {
         switch reply {
         case .success(.started): .success(.started)
         case .success(.undone(let hits)): .success(.undone(found: Int(clamping: hits.count)))
+        case .success(.forgotten): .success(.forgotten)
         case .success(.results(let rows)): .success(.rows(rows.map { MemoryRow(address: $0.address, old: $0.old, now: $0.now, form: $0.form) }))
         case .success(.pieces(let pieces)): .success(.values(pieces))
         case .success(.regions): .failure(.unreadable)   // never asked for here

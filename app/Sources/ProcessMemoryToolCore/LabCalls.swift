@@ -125,6 +125,8 @@ package enum LabCall: Equatable, Sendable {
     case scanStart(LabRule, step: UInt16, RegionFilter, range: ScanRange = .all, ending: ScanEnding? = nil)
     case scanNext(LabRule)
     case scanUndo
+    /// Frees all hits with their files, the step back too. While a scan runs it is refused (alreadyScanning): cancel that first.
+    case forget
     /// The answer may have fewer rows than asked for, when they are long: go on at `from` and the rows that came. Without a
     /// row it is the end, always.
     case results(from: UInt64, count: UInt16)
@@ -132,7 +134,7 @@ package enum LabCall: Equatable, Sendable {
     /// Both ends ask it: Prosper before it sends, the tool of whatever came.
     package var fits: Bool {
         switch self {
-        case .regions, .scanUndo: true
+        case .regions, .scanUndo, .forget: true
         case .readMany(let pieces):
             (1...LabWire.mostPieces).contains(pieces.count) && pieces.allSatisfy { $0.count > 0 }
                 && pieces.reduce(UInt64(0)) { $0 + UInt64($1.count) } <= UInt64(LabWire.mostBytes)   // 1,000 times 4 GB at most
@@ -148,7 +150,7 @@ package enum LabCall: Equatable, Sendable {
         case .scanStart(let rule, let step, _, let range, let ending):
             rule.makesSense && range.start < range.end && (ending == nil || step == 0 && rule.subject == .number)
         case .scanNext(let rule): rule.makesSense
-        case .regions, .readMany, .scanUndo, .results: true
+        case .regions, .readMany, .scanUndo, .forget, .results: true
         }
     }
 }
@@ -194,6 +196,8 @@ package enum LabReply: Equatable, Sendable {
     case started
     /// The result that counts again.
     case undone(LabHits)
+    /// Nothing is held any more, and the disk is free.
+    case forgotten
     case results([LabRow])
     case refused(LabNo)
 }
