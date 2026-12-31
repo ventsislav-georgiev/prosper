@@ -208,9 +208,9 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: an item of its own in the menu bar, off at first. It shows small graphs, bars or numbers of the
   processor, memory, disk, network, GPU, memory pressure or temperature, and a right-click lists the busiest programs.
   (#3440)
-- Process Inspector: a notice when a program starts or ends, or when an agent or a daemon is added or removed, with
-  rules -   for what to tell. Everything is off until you turn it on in Settings › Process Inspector; a click on a
-  notice shows what -   it is about. (#3442)
+- Process Inspector: a notice when a program starts or ends, or when an agent or a daemon is added or removed, with rules
+  for what to tell. Everything is off until you turn it on in Settings › Process Inspector; a click on a notice shows what
+  it is about. (#3442)
 
 ## v2.215.0
 
