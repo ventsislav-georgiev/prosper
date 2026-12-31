@@ -252,20 +252,21 @@ extension ByteViewModel {
         let range = start...start + UInt64(bytes.count - 1)
         guard !going.contains(where: { $0.range?.overlaps(range) == true }) else { return problem = "The bytes before are still being written." }
         if seen.covers(range) { return put(bytes, over: seen.over(range)) }
-        let source = source
+        // #3477: the person may be in another field by the time it is read; the keys stay there then.
+        let source = source, isStillThere = watchKeys()
         putting?.cancel()
         putting = Task { [weak self] in
             let found = await Self.away { await source.read(range) }
             guard let self, !Task.isCancelled else { return }
             putting = nil
             guard let found else { return }      // the program ended: the next reading says so
-            put(bytes, over: found.over(range))
+            put(bytes, over: found.over(range), takesKeys: isStillThere())
         }
     }
-    private func put(_ bytes: [UInt8], over old: SeenBytes) {
+    private func put(_ bytes: [UInt8], over old: SeenBytes, takesKeys: Bool = true) {
         let known = old.bytes.compactMap { $0 }
         guard known.count == bytes.count else { return problem = "Not all of these \(count(bytes.count)) can be read, so they cannot be changed." }
         take(ByteTyped(start: old.start, bytes: bytes, seen: known))
-        takeKeys()
+        if takesKeys { takeKeys() }
     }
 }

@@ -78,6 +78,8 @@ final class ByteViewModel: ObservableObject {
     var write: ((ByteTyped, @escaping @MainActor (ByteTyped.End) -> Void) -> Void)?, onFill: () -> Void = {}
     /// #3461: scrolled by a person; other bytes are known or on screen; the view got the keys; it has to get them.
     var onScroll: () -> Void = {}, onSeen: () -> Void = {}, onKeys: () -> Void = {}, takeKeys: () -> Void = {}
+    /// #3477: asked at a press; what it gives says later whether the keys are still where they were then.
+    var watchKeys: () -> @MainActor () -> Bool = { { false } }
     var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     var isOnScreen: () -> Bool = { false }
     /// #3453: opens the window of structures at an address. Nil until a window shows this view: then the menu has it.

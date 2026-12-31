@@ -14,7 +14,7 @@ final class ProcessLabBytesWrite: ProcessLabWritten {
         guard let self, let hand else { return done(false) }
         others = nil
         hand.goBack(self, back) { [weak self] isDone in
-            if isDone, let self { tell("\(back ? "Took back" : "Wrote again") \(size) at \(PlaceText.hex(typed.start)).") }
+            if isDone, let self { tell("\(back ? "Took back" : "Wrote again") \(size) at \(PlaceText.hex(typed.start)).\(heldWords.map { " " + $0 } ?? "")") }
             done(isDone)
         }
     })
@@ -24,6 +24,8 @@ final class ProcessLabBytesWrite: ProcessLabWritten {
     /// What lies there instead of the bytes that were seen.
     private var others: [UInt8]?, isTakenBack = false, isOver = false
     private var size: String { typed.bytes.count == 1 ? "1 byte" : "\(typed.bytes.count.formatted(.number.locale(locale))) bytes" }
+    /// #3477: the tool writes a held value again a moment later. nil: the kept list holds none there.
+    private var heldWords: String? { typed.range.flatMap { hand?.heldWords(in: $0) } }
 
     /// nil: that many cannot be written at once.
     init?(_ typed: ByteTyped, _ hand: ProcessLabHand, locale: Locale, manager: @escaping () -> UndoManager?, isWritten: @escaping ([UInt8], UInt64) -> Void, tell: @escaping (String?) -> Void) {
@@ -43,7 +45,10 @@ final class ProcessLabBytesWrite: ProcessLabWritten {
         hand.overwrite(row, with: ByteTyped.text(typed.bytes), in: self) { [weak self] report in
             guard let self, !isOver else { return }
             isTakenBack = true          // from now on only the undo and the redo come here
-            if report?.changed ?? 0 > 0 { return done(.written) }
+            if report?.changed ?? 0 > 0 {
+                if let heldWords { tell("Wrote \(size) at \(PlaceText.hex(typed.start)). \(heldWords)") }
+                return done(.written)
+            }
             if let others { return done(.again(over: others)) }
             if report == nil { tell("Nothing was written: changing is not allowed any more.") }
             done(report == nil ? .again(over: typed.seen) : .refused)

@@ -106,6 +106,16 @@ final class ProcessLabHand {
     func isGoing(_ id: KeptID, in box: any ProcessLabWritten) -> Bool { going[ObjectIdentifier(box)]?.contains(id) == true }
     var held: Int { holds.values.filter { !$0.isOnItsWay }.count }
 
+    /// #3477: what becomes of bytes written here from elsewhere; nil: no held value has one of them. One that may go up or down is put
+    /// back only when it went the other way.
+    func heldWords(in range: ClosedRange<UInt64>) -> String? {
+        let there = holds.values.filter { hold in
+            hold.address <= range.upperBound && (hold.address >= range.lowerBound || range.lowerBound - hold.address < UInt64(hold.kind.size))
+        }
+        if there.isEmpty { return nil }
+        return there.contains { $0.way == .still } ? "The list holds a value there and puts it back." : "The list holds a value there and may put it back."
+    }
+
     /// The program ended, was closed, or is another one. The tool lets go of all by itself.
     func forget() {
         turn += 1

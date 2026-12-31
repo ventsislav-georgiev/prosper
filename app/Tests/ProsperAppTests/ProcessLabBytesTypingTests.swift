@@ -15,7 +15,7 @@ final class ProcessLabBytesTypingTests: XCTestCase {
         var asked: [String] = []
     }
     private struct Stage {
-        let rig: LabSessionRig, program: BytesProgram, hand: ProcessLabHand, own: ProcessLabOwnNames, held: ProcessLabBytesWindow, window: NSWindow, undo: UndoManager, hands: Hands
+        let rig: LabSessionRig, program: BytesProgram, kept: KeptTableModel, hand: ProcessLabHand, own: ProcessLabOwnNames, held: ProcessLabBytesWindow, window: NSWindow, undo: UndoManager, hands: Hands
         @MainActor var model: ProcessLabBytes { held.model }
         @MainActor func view() throws -> ByteViewModel { try XCTUnwrap(held.model.view) }
         @MainActor func pane(second: Bool = false) throws -> ByteView {
@@ -51,7 +51,7 @@ final class ProcessLabBytesTypingTests: XCTestCase {
         held.show()
         let window = try XCTUnwrap(held.window)
         window.setContentSize(size ?? ProcessLabBytesView.usualSize(scale: ThemeRuntime.scale))
-        let s = Stage(rig: rig, program: program, hand: hand, own: own, held: held, window: window, undo: try XCTUnwrap(window.undoManager), hands: hands)
+        let s = Stage(rig: rig, program: program, kept: kept, hand: hand, own: own, held: held, window: window, undo: try XCTUnwrap(window.undoManager), hands: hands)
         Pasteboard.general.clearContents()
         addTeardownBlock { @MainActor in
             program.go()
@@ -121,6 +121,7 @@ final class ProcessLabBytesTypingTests: XCTestCase {
             s.hands.asked.append("take back")
             return .success(.takenBack)
         case .letGo: return .success(.holding(0))
+        case .hold(let rows): return .success(.holding(rows.count))
         default:
             s.hands.asked.append("other")
             return .failure(.unreadable)
@@ -260,6 +261,58 @@ final class ProcessLabBytesTypingTests: XCTestCase {
         }
     }
 
+    /// #3477
+    func testARightClickLeavesWhatIsTypedAlone() async throws {
+        let s = try await stage(), view = try s.view(), pane = try s.pane(), old = there(s, 2)
+        func far() -> NSPoint { NSPoint(x: pane.look.pad + (CGFloat(view.layout.column(number: 3)) + 0.5) * pane.look.advance, y: pane.room.minY + 6.5 * pane.look.rowHeight) }
+        func all(_ menu: NSMenu) -> [NSMenuItem] { menu.items.flatMap { [$0] + ($0.submenu.map(all) ?? []) } }
+        let other = pane.address(at: far())
+        XCTAssertFalse((Self.start...Self.start + 2).contains(other))
+        try type(s, "1F2")
+        let typed = view.typed, chosen = view.selection
+        XCTAssertEqual(typed?.bytes.count, 2)
+        _ = pane.menu(at: far())
+        XCTAssertEqual(view.typed, typed)
+        XCTAssertEqual(view.selection, chosen, "the caret stays")
+        let place = pane.convert(far(), to: nil)
+        for kind in [NSEvent.EventType.leftMouseDown, .leftMouseDragged] {
+            let click = try XCTUnwrap(NSEvent.mouseEvent(with: kind, location: place, modifierFlags: .control, timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            if kind == .leftMouseDown { pane.mouseDown(with: click) } else { pane.mouseDragged(with: click) }
+            XCTAssertEqual(view.typed, typed, "\(kind.rawValue)")
+            XCTAssertEqual(view.selection, chosen, "\(kind.rawValue)")
+        }
+        await serve(s)
+        XCTAssertEqual(s.hands.changes, [], "a look at the menu writes nothing")
+        // The rest of the digit goes where it belongs.
+        try type(s, "0")
+        XCTAssertEqual(view.typed?.bytes, [0x1F, 0x20])
+        // And no item of the menu writes it.
+        let count = all(pane.menu(at: far())).count
+        XCTAssertGreaterThan(count, 20)
+        for number in 0..<count {
+            (view.way, view.length, view.start, view.isText, s.model.filling) = (.hex1, nil, nil, false, nil)
+            view.dropTyped()
+            view.go(to: Self.start...Self.start)
+            await draw(s)
+            try type(s, "1F20")
+            XCTAssertEqual(view.typed?.bytes, [0x1F, 0x20])
+            let item = all(pane.menu(at: far())).dropFirst(number).first
+            if let item = item as? ProcessMenuItem, item.isEnabled { item.press() }
+            await serve(s)
+            XCTAssertEqual(s.hands.changes, [], item?.title ?? "")
+        }
+        XCTAssertEqual(there(s, 2), old)
+        // Nothing typed: it chooses what is under it, as ever.
+        (view.way, view.length, view.start) = (.hex1, nil, nil)
+        view.dropTyped()
+        view.go(to: Self.start...Self.start)
+        await draw(s)
+        let under = pane.address(at: far())
+        _ = pane.menu(at: far())
+        XCTAssertEqual(view.selection?.range, under...under)
+        await serve(s)
+    }
+
     func testAnotherPlaceSaysThatNothingWasWritten() async throws {
         let s = try await stage(), view = try s.view()
         try type(s, "1F20")
@@ -389,6 +442,49 @@ final class ProcessLabBytesTypingTests: XCTestCase {
         XCTAssertTrue(try s.view().typed == nil)
         XCTAssertEqual(s.hands.changes.count, changes)
         XCTAssertFalse(s.model.key(try event("z", 6, .command), isTyping: true), "a field has its own")
+    }
+
+    /// #3477: the tool puts a held value back a moment later, and the window says so.
+    func testBytesOverAHeldValueSayThatTheListPutsItBack() async throws {
+        let ways: [(KeptHoldWay, String)] = [(.still, "The list holds a value there and puts it back."), (.up, "The list holds a value there and may put it back.")]
+        for (way, words) in ways {
+            let s = try await stage(), view = try s.view()
+            func write(_ text: String, at address: UInt64) async throws {
+                view.go(to: address...address)
+                try type(s, text)
+                try enter(s)
+                await serve(s)
+            }
+            // Four bytes from 0x104 on.
+            let ids = s.kept.add([KeptTableRig.row("health", Self.start + 4, .int32)])
+            end(s)
+            s.hand.hold(Set(ids), way)
+            await serve(s)
+            XCTAssertEqual(s.hand.held, 1)
+            try await write("1F", at: Self.start + 3)
+            XCTAssertEqual(there(s, 1, Self.start + 3), [0x1F])
+            XCTAssertNil(s.model.message, "before it")
+            try await write("1F", at: Self.start + 8)
+            XCTAssertEqual(there(s, 1, Self.start + 8), [0x1F])
+            XCTAssertNil(s.model.message, "behind it")
+            try await write("1F20", at: Self.start + 3)
+            XCTAssertEqual(s.model.message, "Wrote 2 bytes at 600000000103. \(words)", "its first byte")
+            try await write("1F20", at: Self.start + 7)
+            XCTAssertEqual(s.model.message, "Wrote 2 bytes at 600000000107. \(words)", "its last byte")
+            XCTAssertTrue(try undo(s))
+            await serve(s)
+            XCTAssertEqual(s.model.message, "Took back 2 bytes at 600000000107. \(words)")
+            XCTAssertTrue(try redo(s))
+            await serve(s)
+            XCTAssertEqual(s.model.message, "Wrote again 2 bytes at 600000000107. \(words)")
+            s.hand.letAllGo()
+            await serve(s)
+            XCTAssertEqual(s.hand.held, 0)
+            try await write("21", at: Self.start + 4)
+            XCTAssertEqual(there(s, 1, Self.start + 4), [0x21])
+            XCTAssertNil(s.model.message, "let go")
+            s.held.close()
+        }
     }
 
     func testTheUndoIsGoneWithTheProgram() async throws {
@@ -526,6 +622,85 @@ final class ProcessLabBytesTypingTests: XCTestCase {
         await serve(s)
         XCTAssertEqual(there(s, 0x8000), [UInt8](repeating: 0, count: 0x8000))
         XCTAssertEqual(s.program.readsOnMain, 0)
+    }
+
+    /// #3477: the field with the keys, if one has them: all fields share one editor.
+    private func keyField(_ s: Stage) -> NSTextField? { (s.window.firstResponder as? NSTextView)?.delegate as? NSTextField }
+    private func fillField(_ s: Stage) -> NSTextField? {
+        s.window.contentView?.layoutSubtreeIfNeeded()
+        return Self.views(NSTextField.self, in: s.window.contentView).first { $0.accessibilityLabel() == ProcessLabBytesView.fillVoice }
+    }
+
+    /// #3477: what lies below a long paste or fill is read first. Who is in another field by then keeps the keys.
+    func testALatePasteLeavesTheKeysWhereThePersonIs() async throws {
+        enum Press: CaseIterable { case paste, pasteAll, fill }
+        enum Then: CaseIterable { case stays, find, goTo }
+        let count = 0x4000, text = [String](repeating: "90", count: 0x4000).joined(separator: " ")
+        for press in Press.allCases {
+            for then in Then.allCases {
+                let name = "\(press), \(then)", s = try await stage(), view = try s.view(), pane = try s.pane(), old = there(s, count)
+                let find = try XCTUnwrap(s.model.findField?.view), goTo = try XCTUnwrap(s.model.goTo.field?.view)
+                Pasteboard.general.setString(text, forType: .string)
+                if press != .pasteAll { view.select(Self.start + UInt64(count) - 1, extending: true) }
+                await draw(s)
+                XCTAssertTrue(s.window.firstResponder === pane, name)
+                switch press {
+                case .paste:
+                    s.program.hold()
+                    view.paste()
+                case .pasteAll:
+                    view.paste()
+                    XCTAssertTrue(view.question != nil, name)
+                    // The keys are in a field when the button is pressed: they come to the view all the same.
+                    s.window.makeFirstResponder(goTo)
+                    XCTAssertTrue(keyField(s) === goTo, name)
+                    s.program.hold()
+                    view.answer(true)
+                case .fill:
+                    view.onFill()
+                    await eventually("\(name): the field has the keys") { self.fillField(s).map { $0 === self.keyField(s) } ?? false }
+                    s.model.filling = "90"
+                    s.program.hold()
+                    s.model.endFilling(true)
+                    if then == .stays { await eventually("\(name): the field is gone") { self.fillField(s) == nil } }
+                }
+                await eventually("\(name): reads") { s.program.waiting > 0 }
+                XCTAssertTrue(view.typed == nil, name)
+                let field: NSTextField? = switch then {
+                case .stays: nil
+                case .find: find
+                // Paste All was pressed with the keys in Go To already.
+                case .goTo: press == .pasteAll ? find : goTo
+                }
+                if let field {
+                    s.window.makeFirstResponder(field)
+                    XCTAssertTrue(keyField(s) === field, name)
+                }
+                s.program.go()
+                await eventually("\(name): typed") { view.typed != nil }
+                XCTAssertEqual(view.typed?.bytes.count, count, name)
+                guard let field else {
+                    XCTAssertTrue(s.window.firstResponder === pane, "\(name): the view has the keys")
+                    s.held.close()
+                    continue
+                }
+                XCTAssertTrue(keyField(s) === field, "\(name): the keys stay")
+                await serve(s)
+                XCTAssertEqual(s.hands.changes, [], name)
+                // Return there is for that field.
+                if field === goTo { s.model.goTo.type("600000003000") } else { (s.model.find.kind, s.model.find.text) = (.bytes, "01 02 03") }
+                await serve(s)
+                s.window.contentView?.layoutSubtreeIfNeeded()
+                (s.window.firstResponder as? NSTextView)?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+                for _ in 0..<4 { await serve(s) }
+                await eventually("\(name): Return did its own") { view.typed == nil }
+                await serve(s)
+                XCTAssertEqual(s.hands.changes, [], name)
+                XCTAssertEqual(there(s, count), old, name)
+                XCTAssertEqual(view.problem, "16,384 bytes typed were not written.", name)
+                s.held.close()
+            }
+        }
     }
 
     // MARK: two views

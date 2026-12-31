@@ -88,6 +88,7 @@ final class ByteView: NSView {
         let model = model
         model.isOnScreen = { [weak self, weak model] in self.map { $0.model === model && $0.isOnScreen } ?? false }
         model.takeKeys = { [weak self] in _ = self?.window?.makeFirstResponder(self) }
+        model.watchKeys = { [weak self] in self?.watchKeys() ?? { false } }
         model.onChange = { [weak self, weak model] in if let self, self.model === model { renew() } }
         place()
     }
@@ -223,6 +224,22 @@ final class ByteView: NSView {
     override func becomeFirstResponder() -> Bool { needsDisplay = true; model.onKeys(); return super.becomeFirstResponder() }
     override func resignFirstResponder() -> Bool { needsDisplay = true; return super.resignFirstResponder() }
 
+    /// #3477: who has the keys. All fields of a window share one editor, so it is the field that counts.
+    private var keyHolder: NSResponder? {
+        let first = window?.firstResponder
+        if let editor = first as? NSTextView, editor.isFieldEditor, let field = editor.delegate as? NSResponder { return field }
+        return first
+    }
+    /// #3477: whether the keys are still where they are now. A field that went meanwhile, as that of Fill does, leaves them to the window.
+    private func watchKeys() -> @MainActor () -> Bool {
+        let isField = keyHolder is NSTextField
+        return { [weak self, weak before = keyHolder] in
+            guard let self, let window, let now = keyHolder else { return false }
+            if isField, (before as? NSView)?.window !== window { return now === window }
+            return now === before
+        }
+    }
+
     private func column(at point: NSPoint) -> Int { Int(min(max((point.x + left - look.pad) / look.advance, 0), 10_000)) }
     /// The byte under a point, the nearest one beside the rows.
     func address(at point: NSPoint) -> UInt64 {
@@ -231,7 +248,11 @@ final class ByteView: NSView {
         return model.layout.address(row: row, place: model.layout.place(atColumn: column))
     }
 
+    /// #3477: a click with Control is one for the menu, and that leaves what is typed alone.
+    private func isForMenu(_ event: NSEvent) -> Bool { model.typed != nil && event.modifierFlags.contains(.control) }
+
     override func mouseDown(with event: NSEvent) {
+        if isForMenu(event) { return }
         window?.makeFirstResponder(self)
         if event.modifierFlags.contains(.command), model.onFollow != nil { return follow(convert(event.locationInWindow, from: nil)) }
         press(convert(event.locationInWindow, from: nil), extending: event.modifierFlags.contains(.shift))
@@ -243,7 +264,10 @@ final class ByteView: NSView {
         if !extending { model.isText = column(at: point) >= model.layout.column(text: 0) }
     }
 
-    override func mouseDragged(with event: NSEvent) { drag(to: convert(event.locationInWindow, from: nil)) }
+    override func mouseDragged(with event: NSEvent) {
+        if isForMenu(event) { return }
+        drag(to: convert(event.locationInWindow, from: nil))
+    }
     /// Beyond the rows each move of the mouse goes one row on.
     func drag(to point: NSPoint) {
         if point.y < room.minY { model.scroll(by: -1) } else if point.y >= room.maxY { model.scroll(by: 1) }
@@ -252,10 +276,11 @@ final class ByteView: NSView {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? { menu(at: convert(event.locationInWindow, from: nil)) }
-    /// A right click beside the selection chooses what is under it.
+    /// A right click beside the selection chooses what is under it. #3477: not while something is typed, since that would write it: then
+    /// the menu is of the place of the caret.
     func menu(at point: NSPoint) -> NSMenu {
         let address = address(at: point)
-        if model.selection?.range.contains(address) != true { model.select(address) }
+        if model.typed == nil, model.selection?.range.contains(address) != true { model.select(address) }
         return ByteViewMenu.menu(model)
     }
 

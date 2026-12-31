@@ -1,0 +1,62 @@
+{
+ "entry": 3477,
+ "filter": "ProcessLabBytesTypingTests",
+ "mutants": [
+  {
+   "name": "m1_a_right_click_writes",
+   "file": "app/Sources/ProsperApp/ProcessLab/ByteView.swift",
+   "old": "if model.typed == nil, model.selection?.range.contains(address) != true",
+   "new": "if model.selection?.range.contains(address) != true",
+   "filter": "ProcessLabBytesTypingTests/testARightClickLeavesWhatIsTypedAlone",
+   "expect": "killed"
+  },
+  {
+   "name": "m2_a_click_with_control_writes",
+   "file": "app/Sources/ProsperApp/ProcessLab/ByteView.swift",
+   "old": "        if isForMenu(event) { return }\n        window?.makeFirstResponder(self)\n",
+   "new": "        window?.makeFirstResponder(self)\n",
+   "filter": "ProcessLabBytesTypingTests/testARightClickLeavesWhatIsTypedAlone",
+   "expect": "killed"
+  },
+  {
+   "name": "m3_a_late_paste_takes_the_keys",
+   "file": "app/Sources/ProsperApp/ProcessLab/ByteViewTyping.swift",
+   "old": "takesKeys: isStillThere())",
+   "new": "takesKeys: true)",
+   "filter": "ProcessLabBytesTypingTests/testALatePasteLeavesTheKeysWhereThePersonIs",
+   "expect": "killed"
+  },
+  {
+   "name": "m4_the_shared_editor_counts_as_the_field",
+   "file": "app/Sources/ProsperApp/ProcessLab/ByteView.swift",
+   "old": "        if let editor = first as? NSTextView, editor.isFieldEditor, let field = editor.delegate as? NSResponder { return field }\n",
+   "new": "",
+   "filter": "ProcessLabBytesTypingTests/testALatePasteLeavesTheKeysWhereThePersonIs",
+   "expect": "killed"
+  },
+  {
+   "name": "m5_a_late_fill_never_gets_the_keys",
+   "file": "app/Sources/ProsperApp/ProcessLab/ByteView.swift",
+   "old": "{ return now === window }",
+   "new": "{ return false }",
+   "filter": "ProcessLabBytesTypingTests/testALatePasteLeavesTheKeysWhereThePersonIs",
+   "expect": "killed"
+  },
+  {
+   "name": "m6_the_held_value_is_not_told",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabBytesWrite.swift",
+   "old": "                if let heldWords { tell(",
+   "new": "                if false, let heldWords { tell(",
+   "filter": "ProcessLabBytesTypingTests/testBytesOverAHeldValueSayThatTheListPutsItBack",
+   "expect": "killed"
+  },
+  {
+   "name": "m7_only_the_first_byte_of_a_held_value_counts",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+   "old": "(hold.address >= range.lowerBound || range.lowerBound - hold.address < UInt64(hold.kind.size))",
+   "new": "hold.address >= range.lowerBound",
+   "filter": "ProcessLabBytesTypingTests/testBytesOverAHeldValueSayThatTheListPutsItBack",
+   "expect": "killed"
+  }
+ ]
+}
