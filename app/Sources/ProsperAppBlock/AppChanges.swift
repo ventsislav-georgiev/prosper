@@ -8,6 +8,8 @@ package struct AppEntry<Element: Hashable & Sendable>: Equatable, Sendable {
     /// In the system's words.
     package var role: String?
     package var isSecret: Bool
+    /// The scroll areas around it, from the outside in: what lies outside of one is not seen.
+    package var areas: [Element]
 }
 
 /// What one snapshot told, node by node with its element.

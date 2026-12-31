@@ -1,0 +1,33 @@
+{
+  "entry": 3448,
+  "filter": "AppBlockPictureTests",
+  "mutants": [
+    {"name": "m1_a_number_on_a_covered_field", "file": "app/Sources/ProsperAppBlock/AppPictures.swift",
+     "old": "part.height >= 1, !covers.contains(where: { $0.contains(part) }) else", "new": "part.height >= 1 else",
+     "expect": "killed", "filter": "AppBlockPictureTests/testCoversFirstThenNumbersAndNoneOnACoveredField", "note": "a made-up program and image"},
+    {"name": "m2_numbers_before_covers", "file": "app/Sources/ProsperAppBlock/AppPicture.swift",
+     "old": "            marked = drawn\n", "new": "            marked = drawn\n            context.concatenate(context.ctm.inverted())\n            context.setFillColor(CGColor(gray: 0, alpha: 1))\n            for layer in layers { for cover in layer.covers { context.fill(whole(cover, in: layer.rect.frame.offsetBy(dx: -page.minX, dy: -page.minY), place)) } }\n",
+     "expect": "killed", "filter": "AppBlockPictureTests/testCoversFirstThenNumbersAndNoneOnACoveredField", "note": "the covers painted last, over a number beside them"},
+    {"name": "m3_an_element_that_moved_keeps_its_number", "file": "app/Sources/ProsperAppBlock/AppPictures.swift",
+     "old": "$0.window == number && first.marks.contains($0)", "new": "$0.window == number",
+     "expect": "killed", "filter": "AppBlockPictureTests/testAnElementThatMovedMeanwhileHasNoNumber", "note": "a made-up program and image"},
+    {"name": "m4_the_scale_is_that_of_before", "file": "app/Sources/ProsperAppBlock/AppPicture.swift",
+     "old": "scale: Double(factor), marked", "new": "scale: Double(scale), marked",
+     "expect": "killed", "filter": "AppBlockPictureTests/testThePictureIsMadeSmallerAndAPlaceInItLeadsBackToTheWindow", "note": "a made-up image"},
+    {"name": "m5_a_small_picture_is_made_larger", "file": "app/Sources/ProsperAppBlock/AppPicture.swift",
+     "old": "min(CGFloat(scale), CGFloat(BlockMarks.longest) / max(page.width, page.height))", "new": "CGFloat(BlockMarks.longest) / max(page.width, page.height)",
+     "expect": "killed", "filter": "AppBlockPictureTests/testASmallPictureIsNeverMadeLarger", "note": "a made-up image"},
+    {"name": "m6_no_limit_on_the_area", "file": "app/Sources/ProsperAppBlock/AppPicture.swift",
+     "old": "high <= most, wide * high <= mostArea, let", "new": "high <= most, let",
+     "expect": "killed", "filter": "AppBlockPictureTests/testATooLargeOneIsRefusedBeforeItIsMade", "note": "nothing large is made: the picture itself has at most 1,568 pixels on a side"},
+    {"name": "m7_the_cover_shrinks_when_scaled", "file": "app/Sources/ProsperAppBlock/AppPicture.swift",
+     "old": "height: cover.height)).integral", "new": "height: cover.height)).insetBy(dx: 1, dy: 1)",
+     "expect": "killed", "filter": "AppBlockPictureTests/testThePictureIsMadeSmallerAndAPlaceInItLeadsBackToTheWindow", "note": "a made-up image; what lies below is covered at full size already"},
+    {"name": "m8_the_sheet_is_not_named", "file": "app/Sources/ProsperAppBlock/AppPictures.swift",
+     "old": "out.sheets += sheets.map", "new": "out.sheets += [].map",
+     "expect": "killed", "filter": "AppBlockPictureTests/testASheetIsNamedAndShownAtItsPlace", "note": "a made-up program and image"},
+    {"name": "m9_an_old_ref_is_drawn", "file": "app/Sources/ProsperAppBlock/AppReader.swift",
+     "old": "guard let last, snapshot == nil || snapshot == last.number,", "new": "guard let last,",
+     "expect": "killed", "filter": "AppBlockPictureTests/testWithoutGoodRefsANewSnapshotIsTakenFirst", "note": "another snapshot came while the picture was taken"}
+  ]
+}

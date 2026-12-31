@@ -87,7 +87,7 @@ package struct AppWindows: Codable, Equatable, Sendable {
 }
 
 /// The places that a picture of the window must cover. When one is unknown or not all of the window was read, there is no picture.
-/// Two looks for covers agree when these are equal (#3111): the window, its size, the places, the completeness and whether a sheet is open, nothing else.
+/// Two looks for covers agree when these are equal (#3111): the window, its size, the places, the completeness and which sheets are open, nothing else.
 package struct AppSecrets: Equatable, Sendable {
     package enum Place: Equatable, Sendable { case at(CGRect), unknown }
     /// The number of the window in `windows`.
@@ -100,6 +100,8 @@ package struct AppSecrets: Equatable, Sendable {
     package var isComplete = true
     /// Another window of the program is attached to this one (AXSheet). Seen on the way, so it is only sure in a complete look.
     package var hasSheet = false
+    /// Their numbers in `windows`, as far as they have one.
+    package var sheets: [Int] = []
     package var isEnough: Bool { isComplete && !places.contains(.unknown) }
 
     mutating func sort() {
@@ -109,6 +111,21 @@ package struct AppSecrets: Equatable, Sendable {
         }
         places.sort { key($0).lexicographicallyPrecedes(key($1)) }
     }
+}
+
+/// #3448: `number` is that of the ref: 12 of snapshot 7 is s7:e12.
+package struct AppMarks: Equatable, Sendable {
+    package struct Mark: Equatable, Sendable {
+        package var number: Int
+        /// In `windows`.
+        package var window: Int
+        /// What is in view of it, in points from the upper left corner of the window; it can reach out of the window.
+        package var box: CGRect
+    }
+    /// As on the picture of a page.
+    package static let most = 150
+    package var snapshot: Int
+    package var marks: [Mark]
 }
 
 package enum AppReadFailure: Error, Equatable, Sendable {
@@ -200,6 +217,9 @@ enum AppRole {
                              "AXIncrementArrow", "AXDecrementArrow", "AXIncrementPage", "AXDecrementPage"]
     /// The buttons of a window have no words of their own.
     static let names = ["AXCloseButton": "Close", "AXMinimizeButton": "Minimize", "AXZoomButton": "Zoom", "AXFullScreenButton": "Full Screen"]
+    /// #3448: what can be pressed or typed into, in the words of a node: these get a number on a picture.
+    static let marked: Set = ["button", "link", "textbox", "searchbox", "combobox", "checkbox", "radio", "switch", "slider", "spinbutton", "date", "color", "tab",
+                              "menuitem", "menu button", "disclosure", "clickable"]
     static let homes: Set = ["AXWindow", "AXSheet", "AXDrawer", "AXPopover"]
 
     static func word(_ facts: AppFacts) -> String {

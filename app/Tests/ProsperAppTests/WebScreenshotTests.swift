@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import ProsperBlockCore
 import ProsperControl
 import ProsperEngineKernel
 import WebKit
@@ -550,7 +551,7 @@ private struct Dots {
             let context = try canvas(400, 300)
             context.setFillColor(CGColor(gray: 0, alpha: 1))
             draw(context)
-            return try XCTUnwrap(WebShot.labels(for: ([link] + others).map { ($0, size) }, in: all, frame: 4, on: XCTUnwrap(WebGround(context))).first)
+            return try XCTUnwrap(BlockMarks.labels(for: ([link] + others).map { ($0, size) }, in: all, frame: 4, on: XCTUnwrap(BlockGround(context))).first)
         }
         let left = CGRect(x: 176, y: 100, width: 20, height: 14), above = CGRect(x: 200, y: 82, width: 20, height: 14)
         XCTAssertEqual(try label { _ in }, left)
@@ -587,8 +588,8 @@ private struct Dots {
         let all = CGRect(x: 0, y: 0, width: 1568, height: 1176)
         let marks = (0..<150).map { (CGRect(x: 30 + ($0 % 10) * 150, y: 40 + ($0 / 10) * 72, width: 60, height: 30), CGSize(width: 45, height: 28)) }
         for (name, context) in [("empty", try canvas(1568, 1176)), ("full", try noise(1568, 1176))] {
-            let ground = try XCTUnwrap(WebGround(context)), began = ContinuousClock.now
-            let labels = WebShot.labels(for: marks, in: all, frame: 4, on: ground)
+            let ground = try XCTUnwrap(BlockGround(context)), began = ContinuousClock.now
+            let labels = BlockMarks.labels(for: marks, in: all, frame: 4, on: ground)
             print("labels, \(name) picture: \(ContinuousClock.now - began)")
             XCTAssertEqual(labels.count, 150)
         }
@@ -598,13 +599,13 @@ private struct Dots {
         let all = CGRect(x: 0, y: 0, width: 400, height: 300), size = CGSize(width: 20, height: 14)
         let marks = [CGRect(x: 0, y: 0, width: 50, height: 20), CGRect(x: 2, y: 1, width: 50, height: 20), CGRect(x: 200, y: 100, width: 50, height: 20), CGRect(x: 202, y: 100, width: 50, height: 20),
                      CGRect(x: 390, y: 290, width: 10, height: 10), CGRect(x: 100, y: 0, width: 50, height: 20)].map { ($0, size) }
-        let ground = try XCTUnwrap(WebGround(canvas(400, 300))), labels = WebShot.labels(for: marks, in: all, frame: 4, on: ground)
+        let ground = try XCTUnwrap(BlockGround(canvas(400, 300))), labels = BlockMarks.labels(for: marks, in: all, frame: 4, on: ground)
         XCTAssertEqual(labels.count, marks.count)
         for (i, label) in labels.enumerated() {
             XCTAssertTrue(all.contains(label), "\(i): \(label)")
             for other in labels.dropFirst(i + 1) { XCTAssertFalse(label.intersects(other), "\(i): \(label) \(other)") }
         }
-        XCTAssertEqual(WebShot.labels(for: Array(repeating: (all, size), count: 150), in: all, frame: 4, on: ground).count, 150, "over another one when no place is free")
+        XCTAssertEqual(BlockMarks.labels(for: Array(repeating: (all, size), count: 150), in: all, frame: 4, on: ground).count, 150, "over another one when no place is free")
     }
 
     // MARK: the files

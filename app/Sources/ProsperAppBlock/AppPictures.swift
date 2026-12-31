@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ProsperAppStageCore
+import ProsperBlockCore
 
 /// What AppPictures needs of StageClient; tests have a made-up one.
 package protocol AppPictureStage: Sendable {
@@ -20,10 +21,12 @@ package actor AppPictures<Tree: AppTree> {
     /// Tries, each with two looks.
     package static var tries: Int { 3 }
 
-    private enum Verdict: Equatable { case show(StageCovers), left(AppPictureReason) }
+    private enum Verdict: Equatable { case show(StageCovers, sheets: [Int?]), left(AppPictureReason) }
     /// `windows`: from the front to the back. `numbers`: those of AppReader.
-    private struct Look { var windows: [StageWindow] = [], more = 0, verdicts: [UInt32: Verdict] = [:], numbers: [UInt32: Int] = [:] }
-    private struct Joined { var layers: [AppPictureJoiner.Layer], page: CGRect, scale: Int, windows: [AppPicture.Shown], left: [AppPicture.Left], more: Int }
+    private struct Look { var windows: [StageWindow] = [], more = 0, verdicts: [UInt32: Verdict] = [:], numbers: [UInt32: Int] = [:], marks: AppMarks? }
+    /// Of which snapshot a look wants the marks. `any`: of the last one, or of a new one when there is none with good refs.
+    private enum Wanted { case none, any, of(Int) }
+    private struct Joined { var layers: [AppPictureJoiner.Layer], page: CGRect, scale: Int, windows: [AppPicture.Shown], left: [AppPicture.Left], sheets: [AppPicture.Sheet], more: Int, snapshot: Int?, marks: [BlockMark] }
 
     /// The windows that the person lets an agent see although Prosper cannot check them. Always empty: whether a person may
     /// allow that, per program and block, is not decided (#3125). Never for an agent to fill.
@@ -70,22 +73,26 @@ package actor AppPictures<Tree: AppTree> {
 
     // MARK: a picture
 
-    package func take() async throws(AppPictureFailure) -> AppPicture {
+    /// `marks`: with the numbers of the last snapshot at its elements; when there is none, or its refs are over, it takes a new one. An element
+    /// has none when it moved while the picture was taken, or when nothing of it is to be seen. A program that gives no snapshot
+    /// has a picture without numbers.
+    package func take(marks: Bool = false) async throws(AppPictureFailure) -> AppPicture {
         let mine = try turn.begin()
         guard !isTaking else { throw .busy }
         isTaking = true
         defer { isTaking = false }
         try start()
         for number in 1...Self.tries {
-            guard let joined = try await round(mine, isLast: number == Self.tries) else { continue }
-            guard let (png, width, height) = AppPictureJoiner.png(joined.layers, page: joined.page, scale: joined.scale) else { throw .tooLarge }
+            guard let joined = try await round(mine, marks: marks, isLast: number == Self.tries) else { continue }
+            guard let made = AppPictureJoiner.png(joined.layers, page: joined.page, scale: joined.scale, marks: joined.marks) else { throw .tooLarge }
             try check(mine)
-            let file = try folder.save(png)
+            let file = try folder.save(made.png)
             do { try check(mine) } catch {   // the end came while it was written
                 folder.dropLast()
                 throw error
             }
-            return AppPicture(png: png, file: file, width: width, height: height, scale: joined.scale, windows: joined.windows, left: joined.left, more: joined.more)
+            return AppPicture(png: made.png, file: file, width: made.width, height: made.height, scale: made.scale, snapshot: joined.snapshot, marked: made.marked,
+                              windows: joined.windows, left: joined.left, sheets: joined.sheets, more: joined.more)
         }
         throw .changing
     }
@@ -97,11 +104,11 @@ package actor AppPictures<Tree: AppTree> {
     }
 
     /// nil: something changed meanwhile.
-    private func round(_ mine: Int, isLast: Bool) async throws(AppPictureFailure) -> Joined? {
-        let first = try await look(mine)
+    private func round(_ mine: Int, marks: Bool, isLast: Bool) async throws(AppPictureFailure) -> Joined? {
+        let first = try await look(mine, marks ? .any : .none)
         var images: [UInt32: CGImage] = [:], scale = 1
         for window in first.windows.reversed() {
-            guard case .show(let covers)? = first.verdicts[window.id] else { continue }
+            guard case .show(let covers, _)? = first.verdicts[window.id] else { continue }
             let answer = await stage.picture(StageHand(app: app, window: window.id, rect: window.rect), covers: covers)
             try check(mine)
             switch answer {
@@ -116,7 +123,7 @@ package actor AppPictures<Tree: AppTree> {
             }
         }
         guard !images.isEmpty else { return try nothing(first) }
-        let second = try await look(mine)
+        let second = try await look(mine, first.marks.map { .of($0.snapshot) } ?? .none)
         guard agree(first, second, isLast: isLast) else { return nil }
         return join(first, second, images, scale)
     }
@@ -128,6 +135,7 @@ package actor AppPictures<Tree: AppTree> {
     /// Whether what was taken after `first` is still right. Where a window is does not count, nor what a window that is left out
     /// both times is like. One that could not be checked and now can is worth another try, but not a refusal of the others.
     private func agree(_ first: Look, _ second: Look, isLast: Bool) -> Bool {
+        guard isLast || (first.marks == nil) == (second.marks == nil) else { return false }   // its refs are over: another snapshot came
         let before = Dictionary(first.windows.map { ($0.id, $0.rect) }, uniquingKeysWith: { a, _ in a })
         guard before.count == second.windows.count else { return false }
         return second.windows.allSatisfy { window in
@@ -144,11 +152,19 @@ package actor AppPictures<Tree: AppTree> {
     private func join(_ first: Look, _ second: Look, _ images: [UInt32: CGImage], _ scale: Int) -> Joined {
         let page = second.windows.filter(\.isInside).map(\.rect.frame).reduce(CGRect.null) { $0.union($1) }
         let corner = page.isNull ? CGPoint.zero : page.origin
-        var out = Joined(layers: [], page: page.isNull ? .zero : page, scale: scale, windows: [], left: [], more: second.more)
+        var out = Joined(layers: [], page: page.isNull ? .zero : page, scale: scale, windows: [], left: [], sheets: [], more: second.more, snapshot: second.marks?.snapshot, marks: [])
         for window in second.windows.reversed() {
             let box = window.rect.frame.offsetBy(dx: -corner.x, dy: -corner.y), number = second.numbers[window.id], image = images[window.id]
-            out.layers.append(.init(rect: window.rect, image: image))
+            var covers: [StageCover] = [], sheets: [Int?] = []
+            if case .show(let all, let open)? = second.verdicts[window.id] {
+                sheets = open
+                if case .places(let places) = all { covers = places }
+            }
+            out.layers.append(.init(rect: window.rect, image: image, covers: image == nil ? [] : covers))
             if image != nil, let number {
+                out.sheets += sheets.map { .init(parent: number, window: $0, isShown: false) }
+                out.marks += seen(first.marks, second.marks, in: window, number, covers, below: second.windows.prefix { $0.id != window.id }.map(\.rect.frame))
+                    .map { BlockMark(number: $0.number, rect: $0.rect.offsetBy(dx: box.minX, dy: box.minY)) }
                 out.windows.append(.init(window: number, hand: StageHand(app: app, window: window.id, rect: window.rect), box: box))
                 continue
             }
@@ -157,12 +173,35 @@ package actor AppPictures<Tree: AppTree> {
             if case .left(let why)? = second.verdicts[window.id] { reason = why }
             out.left.append(.init(id: window.id, window: number, reason: reason, box: box))
         }
+        out.sheets = out.sheets.map { sheet in .init(parent: sheet.parent, window: sheet.window, isShown: out.windows.contains { $0.window == sheet.window }) }
         return out
+    }
+
+    /// The numbers for one window, in points from its corner: of the elements that both looks found at the same place, each where some of it is to
+    /// be seen. `below`: the windows in front of this one.
+    private func seen(_ first: AppMarks?, _ second: AppMarks?, in window: StageWindow, _ number: Int, _ covers: [StageCover], below: [CGRect]) -> [BlockMark] {
+        guard let first, let second else { return [] }
+        let above = below.map { $0.offsetBy(dx: -window.rect.frame.minX, dy: -window.rect.frame.minY) }, covers = covers.map { CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
+        return second.marks.filter { $0.window == number && first.marks.contains($0) }.compactMap { mark in
+            var part = mark.box.intersection(CGRect(x: 0, y: 0, width: window.rect.width, height: window.rect.height))
+            for other in above { part = Self.rest(of: part, under: other) }
+            guard !part.isNull, part.width >= 1, part.height >= 1, !covers.contains(where: { $0.contains(part) }) else { return nil }
+            return BlockMark(number: mark.number, rect: part)
+        }
+    }
+
+    /// The largest part beside `other`; null: there is none.
+    private static func rest(of part: CGRect, under other: CGRect) -> CGRect {
+        guard part.intersects(other) else { return part }
+        let far = CGFloat(StageRect.far)
+        return [CGRect(x: -far, y: -far, width: other.minX + far, height: 2 * far), CGRect(x: other.maxX, y: -far, width: far, height: 2 * far),
+                CGRect(x: -far, y: -far, width: 2 * far, height: other.minY + far), CGRect(x: -far, y: other.maxY, width: 2 * far, height: far)]
+            .map(part.intersection).filter { !$0.isEmpty }.max { $0.width * $0.height < $1.width * $1.height } ?? .null
     }
 
     // MARK: a look
 
-    private func look(_ mine: Int) async throws(AppPictureFailure) -> Look {
+    private func look(_ mine: Int, _ wanted: Wanted) async throws(AppPictureFailure) -> Look {
         var look = Look()
         let answer = await stage.windows()
         try check(mine)
@@ -179,7 +218,34 @@ package actor AppPictures<Tree: AppTree> {
             look.numbers[window.id] = known[window.id]?.first
             try check(mine)
         }
+        look.marks = try await marks(wanted)
+        try check(mine)
         return look
+    }
+
+    /// nil: no numbers.
+    private func marks(_ wanted: Wanted) async throws(AppPictureFailure) -> AppMarks? {
+        var marks: AppMarks?
+        do {
+            switch wanted {
+            case .none: break
+            case .of(let snapshot): marks = try await reader.marks(of: snapshot)
+            case .any:
+                marks = try await reader.marks()
+                if marks == nil {
+                    let new = try await reader.snapshot()
+                    marks = try await reader.marks(of: new.snapshot)
+                }
+            }
+        } catch {
+            switch error {
+            case .ended, .cancelled, .denied: throw failure(error)
+            default: return nil   // it hangs or has no window for a snapshot; what can be seen is still shown
+            }
+        }
+        return marks.map { found in
+            AppMarks(snapshot: found.snapshot, marks: found.marks.map { .init(number: $0.number, window: $0.window, box: Self.eighths($0.box)) })
+        }
     }
 
     private func failure(_ why: AppReadFailure) -> AppPictureFailure {
@@ -206,8 +272,6 @@ package actor AppPictures<Tree: AppTree> {
     }
 
     private func verdict(_ window: StageWindow, _ secrets: AppSecrets) -> Verdict {
-        // Take this line away once a real try has shown that macOS keeps a sheet out of the picture of its window (#3120).
-        if secrets.hasSheet { return .left(.sheet) }
         guard secrets.isEnough || allowedUnchecked.contains(window.id) else { return .left(.cannotCheck) }
         // The helper's numbers are whole ones, the program's need not be. More than that is another window or another size.
         guard let size = secrets.size, abs(size.width - CGFloat(window.rect.width)) < 1, abs(size.height - CGFloat(window.rect.height)) < 1 else { return .left(.cannotCheck) }
@@ -216,20 +280,20 @@ package actor AppPictures<Tree: AppTree> {
         for case .at(let place) in secrets.places {
             guard place.width > 0, place.height > 0 else { return .left(.cannotCheck) }   // a field is there, and this is no place
             // A point more on each side, for what was rounded. In eighths, or a window that only moved would have other places.
-            let seen = CGRect(x: Self.eighth(place.minX) - 1, y: Self.eighth(place.minY) - 1, width: Self.eighth(place.width) + 2, height: Self.eighth(place.height) + 2).intersection(inside)
+            let seen = Self.eighths(place).insetBy(dx: -1, dy: -1).intersection(inside)
             guard !seen.isNull, seen.width > 0, seen.height > 0 else { continue }   // scrolled out of the window
             guard let cover = StageCover(x: seen.minX, y: seen.minY, width: seen.width, height: seen.height) else { return .left(.cannotCheck) }
             covers.append(cover)
         }
         guard covers.count <= StageCovers.most else { return .left(.tooMany) }
-        return .show(covers.isEmpty ? .nothing : .places(covers))
+        // The fields of a sheet are covered at their places here too, should macOS ever draw it into this window.
+        return .show(covers.isEmpty ? .nothing : .places(covers), sheets: secrets.hasSheet && secrets.sheets.isEmpty ? [nil] : secrets.sheets)
     }
 
-    private static func eighth(_ number: CGFloat) -> CGFloat { (number * 8).rounded() / 8 }
-}
-
-private extension StageRect {
-    var frame: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+    private static func eighths(_ rect: CGRect) -> CGRect {
+        func eighth(_ number: CGFloat) -> CGFloat { (number * 8).rounded() / 8 }
+        return CGRect(x: eighth(rect.minX), y: eighth(rect.minY), width: eighth(rect.width), height: eighth(rect.height))
+    }
 }
 
 /// Whether a picture may still be given. Asked and told from everywhere, so that an end never waits for the picture it ends.

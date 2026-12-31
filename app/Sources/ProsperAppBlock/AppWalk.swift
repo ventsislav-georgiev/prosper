@@ -31,9 +31,9 @@ struct AppWalk<Tree: AppTree> {
     enum Aim { case nodes(max: Int, find: String?), secrets }
 
     /// `above`: the place in `links` of the one it was found in. `isBeside`: a child of a table that is no row.
-    private struct Step { var element: Element, depth: Int, home: Element, above: Int?, isBeside = false }
+    private struct Step { var element: Element, depth: Int, home: Element, above: Int?, isBeside = false, areas: [Element] = [] }
     /// A list of which not all is looked at. `next`: where `find` goes on.
-    private struct Rows { var element: Element, list: AppList, total: Int, taken: Int, next: Int, depth: Int, home: Element, node: Int?, link: Int }
+    private struct Rows { var element: Element, list: AppList, total: Int, taken: Int, next: Int, depth: Int, home: Element, node: Int?, link: Int, areas: [Element] }
     /// One that was looked into. `isMute`: its words may be put together from a field below that is secret only to us.
     private struct Link { var above: Int?, node: Int?, isCounted: Bool, hasOwnWords: Bool, isMute = false }
     /// A text field or a remembered element. `isTold`: as a plain one.
@@ -55,6 +55,7 @@ struct AppWalk<Tree: AppTree> {
     private(set) var nodes: [AppNode] = [], entries: [AppEntry<Element>] = []
     private(set) var left = AppLeftOut()
     var secrets = AppSecrets(), title = ""
+    private(set) var sheets: [Element] = []
 
     init(_ tree: Tree, _ limits: AppReadLimits, _ aim: Aim, window: Element, frame: CGRect?, memory: AppMemory<Element>, now: @escaping () -> ContinuousClock.Instant) {
         (self.tree, self.limits, self.aim, self.memory, self.now) = (tree, limits, aim, memory, now)
@@ -70,9 +71,10 @@ struct AppWalk<Tree: AppTree> {
         }
     }
 
-    mutating func run(from element: Element, home: Element) throws(AppReadFailure) {
+    /// `areas`: the scroll areas around `element`.
+    mutating func run(from element: Element, home: Element, areas: [Element]) throws(AppReadFailure) {
         known.insert(element)
-        stack = [Step(element: element, depth: 0, home: home, above: nil)]
+        stack = [Step(element: element, depth: 0, home: home, above: nil, areas: areas)]
         while left.stopped == nil {
             if Task.isCancelled { throw .cancelled }
             guard let step = stack.popLast() else {
@@ -122,7 +124,10 @@ struct AppWalk<Tree: AppTree> {
         let isHome = facts.role.map(AppRole.homes.contains) == true, home = isHome ? element : step.home
         if isHome || element == step.home { whole.insert(home) }
         if isHome { open(home, facts.box) }
-        if facts.role == "AXSheet", step.above != nil { secrets.hasSheet = true }   // not the one the look began at
+        if facts.role == "AXSheet", step.above != nil {   // not the one the look began at
+            secrets.hasSheet = true
+            sheets.append(element)
+        }
         // Before anything else is asked of it: its value may be a password.
         let isSecret = try judge(element, facts, home)
         if isSecret { secrets.places.append(place(facts.box).map { .at($0) } ?? .unknown) }
@@ -141,7 +146,7 @@ struct AppWalk<Tree: AppTree> {
         }
         if isField { return }
         links.append(Link(above: step.above, node: node, isCounted: left.nodes > counted, hasOwnWords: isHome || facts.role == "AXWebArea"))
-        try enter(element, facts, node: node, depth: step.depth + (node == nil ? 0 : 1), home: home)
+        try enter(element, facts, node: node, depth: step.depth + (node == nil ? 0 : 1), home: home, areas: (isHome ? [] : step.areas) + (facts.role == "AXScrollArea" ? [element] : []))
     }
 
     private func place(_ box: CGRect?) -> CGRect? {
@@ -255,7 +260,7 @@ struct AppWalk<Tree: AppTree> {
 
     // MARK: what is below
 
-    private mutating func enter(_ element: Element, _ facts: AppFacts, node: Int?, depth: Int, home: Element) throws(AppReadFailure) {
+    private mutating func enter(_ element: Element, _ facts: AppFacts, node: Int?, depth: Int, home: Element, areas: [Element]) throws(AppReadFailure) {
         var below: [Element] = [], beside: [Element] = []
         let lists: (seen: AppList, all: AppList)? = switch facts.role {
         case "AXTable", "AXOutline": (.visibleRows, .rows)
@@ -275,7 +280,7 @@ struct AppWalk<Tree: AppTree> {
             let shown = seen?.elements ?? []
             if shown.isEmpty { secrets.isComplete = false }   // it has some, so some may be in view
             if shown.count < all.total {
-                rows.append(Rows(element: element, list: lists.all, total: all.total, taken: shown.count, next: 0, depth: depth, home: home, node: node, link: link))
+                rows.append(Rows(element: element, list: lists.all, total: all.total, taken: shown.count, next: 0, depth: depth, home: home, node: node, link: link, areas: areas))
             }
             below += shown
             if lists.all == .rows { beside = try others(in: element, isAllShown: shown.count >= all.total) }
@@ -289,8 +294,8 @@ struct AppWalk<Tree: AppTree> {
         if left.unread > failed || left.stopped != nil { secrets.isComplete = false }
         if left.unread > failed || left.stopped != nil || left.elements > unseen, memory.guards(home) { mute(link) }
         let taken = Set(below)
-        push(beside.filter { !taken.contains($0) }, depth: depth, home: home, link: link, isBeside: true)
-        push(below, depth: depth, home: home, link: link)
+        push(beside.filter { !taken.contains($0) }, depth: depth, home: home, link: link, areas: areas, isBeside: true)
+        push(below, depth: depth, home: home, link: link, areas: areas)
     }
 
     /// The children of a table that are no rows, as a field laid over the cell that is edited. Rows and children are compared at
@@ -316,9 +321,9 @@ struct AppWalk<Tree: AppTree> {
     private var room: Int { max(1, maxElements - known.count + 1) }
 
     /// How many of them were not known yet.
-    @discardableResult private mutating func push(_ elements: [Element], depth: Int, home: Element, link: Int, isBeside: Bool = false) -> Int {
+    @discardableResult private mutating func push(_ elements: [Element], depth: Int, home: Element, link: Int, areas: [Element], isBeside: Bool = false) -> Int {
         let fresh = elements.filter { known.insert($0).inserted }
-        stack += fresh.reversed().map { Step(element: $0, depth: depth, home: home, above: link, isBeside: isBeside) }
+        stack += fresh.reversed().map { Step(element: $0, depth: depth, home: home, above: link, isBeside: isBeside, areas: areas) }
         return fresh.count
     }
 
@@ -329,7 +334,7 @@ struct AppWalk<Tree: AppTree> {
         let page = try ask { () throws(AppAskFailure) in try tree.list(list.list, of: list.element, from: list.next, limit: count) }
         guard let page, !page.elements.isEmpty else { rows[i].next = list.total; return left.stopped == nil }
         rows[i].next += page.elements.count
-        rows[i].taken = min(list.total, list.taken + push(page.elements, depth: list.depth, home: list.home, link: list.link))
+        rows[i].taken = min(list.total, list.taken + push(page.elements, depth: list.depth, home: list.home, link: list.link, areas: list.areas))
         return true
     }
 
@@ -370,7 +375,7 @@ struct AppWalk<Tree: AppTree> {
         node.expanded = facts.expanded ?? node.expanded
         node.box = place(facts.box).flatMap { AppBox($0) }
         nodes.append(node)
-        entries.append(AppEntry(element: element, home: home, role: facts.role, isSecret: isSecret))
+        entries.append(AppEntry(element: element, home: home, role: facts.role, isSecret: isSecret, areas: step.areas))
         return nodes.count - 1
     }
 

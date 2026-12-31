@@ -15,7 +15,7 @@
      "old": "isComplete && !places.contains(.unknown)", "new": "isComplete",
      "expect": "killed", "filter": "AppBlockReaderTests/testThePlacesOfPasswordFields", "note": "the picture would show it"},
     {"name": "m5_the_window_of_a_ref_is_not_checked", "file": "app/Sources/ProsperAppBlock/AppReader.swift",
-     "old": "guard facts.role == entry.role, try isIn(entry, last.window),", "new": "guard facts.role == entry.role,",
+     "old": "guard facts.role == entry.role, try isIn(entry, window) else", "new": "guard facts.role == entry.role else",
      "expect": "killed", "filter": "AppBlockReaderTests/testARefIsGoodOnlyWithTheSameRoleInTheSameWindow", "note": "an element moved to another window"},
     {"name": "m6_the_role_of_a_ref_is_not_checked", "file": "app/Sources/ProsperAppBlock/AppReader.swift",
      "old": "guard facts.role == entry.role, try", "new": "guard try",

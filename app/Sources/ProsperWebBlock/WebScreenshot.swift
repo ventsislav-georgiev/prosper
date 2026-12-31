@@ -101,7 +101,7 @@ struct WebPlaces: Equatable, Sendable {
     }
     /// `id`: one for each thing that is covered; it can have several.
     struct Cover: Equatable, Sendable { let id: Int, rect: CGRect }
-    struct Mark: Equatable, Sendable { let number: Int, rect: CGRect }
+    typealias Mark = BlockMark
 
     /// Another one for every document.
     let page: String
@@ -134,7 +134,7 @@ struct WebRawPicture: @unchecked Sendable {   // a CGImage never changes
         let size = view.bounds.size, longer = max(size.width, size.height)
         guard longer > 0, min(size.width, size.height) > 0 else { return .failure(.failed) }
         let set = WKSnapshotConfiguration(), dots = longer * max(view.realWindow?.backingScaleFactor ?? 1, 1)
-        if dots > CGFloat(WebShot.longest) { set.snapshotWidth = NSNumber(value: Double(size.width * CGFloat(WebShot.longest) / dots)) }
+        if dots > CGFloat(BlockMarks.longest) { set.snapshotWidth = NSNumber(value: Double(size.width * CGFloat(BlockMarks.longest) / dots)) }
         return await withCheckedContinuation { waiting in
             let first = First(waiting)
             let clock = Task { [weak view] in
@@ -165,8 +165,6 @@ struct WebRawPicture: @unchecked Sendable {   // a CGImage never changes
 
 /// The picture an agent gets: covered first, then the numbers.
 struct WebShot: Sendable {
-    static let longest = 1568
-
     let png: Data, width: Int, height: Int
     /// Picture dots for each point of the page's view.
     let scale: Double
@@ -175,7 +173,7 @@ struct WebShot: Sendable {
     init?(_ raw: WebRawPicture, of view: CGSize, covers: [CGRect], marks: [WebPlaces.Mark]) {
         let from = CGSize(width: raw.image.width, height: raw.image.height), longer = max(from.width, from.height)
         guard min(from.width, from.height) >= 1, min(view.width, view.height) > 0 else { return nil }
-        let shrink = min(1, CGFloat(Self.longest) / longer)
+        let shrink = min(1, CGFloat(BlockMarks.longest) / longer)
         (width, height) = (max(1, Int(from.width * shrink)), max(1, Int(from.height * shrink)))
         let all = CGRect(x: 0, y: 0, width: width, height: height), sx = all.width / view.width, sy = all.height / view.height
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
@@ -192,132 +190,9 @@ struct WebShot: Sendable {
         // Wider than the thing: its edge is mixed into the dots around it.
         for r in covers { context.fill(place(r).insetBy(dx: -3, dy: -3).integral.intersection(all)) }
 
-        // Whole dots around all that a dot of the element is in; cut at the edge of the picture.
-        let shown = marks.compactMap { mark -> WebPlaces.Mark? in
-            let seen = place(mark.rect).intersection(all)
-            return seen.isEmpty ? nil : WebPlaces.Mark(number: mark.number, rect: seen.integral.intersection(all))
-        }
-        let unit = max(1, sx), line = unit.rounded()
-        let words = shown.map { NSAttributedString(string: String($0.number), attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 11 * unit, weight: .bold), .foregroundColor: NSColor.black]) }
-        // Before anything is drawn over the page: the places depend on what is there.
-        guard let ground = WebGround(context) else { return nil }
-        let labels = Self.labels(for: zip(shown, words).map { mark, text in
-            let size = text.size()
-            return (mark.rect, CGSize(width: ceil(size.width + 5 * unit), height: ceil(size.height + unit)))
-        }, in: all, frame: 2 * line, on: ground)
-        for mark in shown { Self.frame(mark.rect, line: line, beside: shown.map(\.rect), all, context) }
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-        for (label, text) in zip(labels, words) {
-            context.setFillColor(CGColor(gray: 0, alpha: 1))
-            context.fill(label)
-            context.setFillColor(CGColor(srgbRed: 1, green: 0.95, blue: 0.5, alpha: 1))
-            context.fill(label.insetBy(dx: unit, dy: unit))
-            text.draw(at: CGPoint(x: label.minX + 2.5 * unit, y: label.minY + unit / 2))
-        }
-        NSGraphicsContext.restoreGraphicsState()
-        guard let made = context.makeImage(), let png = NSBitmapImageRep(cgImage: made).representation(using: .png, properties: [:]) else { return nil }
-        (self.png, scale, marked) = (png, Double(sx), shown.count)
-    }
-
-    /// White and black lines around `r`, never on it, and not on an element right beside it either.
-    private static func frame(_ r: CGRect, line: CGFloat, beside marks: [CGRect], _ all: CGRect, _ context: CGContext) {
-        func out(_ by: CGFloat) -> CGRect { r.insetBy(dx: -by, dy: -by) }
-        context.saveGState()
-        defer { context.restoreGState() }
-        // Two that touch can share a dot, because both were made whole dots.
-        for other in marks where other.intersects(out(2 * line)) && !other.insetBy(dx: 1, dy: 1).intersects(r) {
-            context.addRects([all, other])
-            context.clip(using: .evenOdd)
-        }
-        for (gray, inner) in [(1.0, 0), (0.0, line)] {
-            context.setFillColor(CGColor(gray: gray, alpha: 1))
-            context.addRects([out(inner + line), out(inner)])
-            context.fillPath(using: .evenOdd)
-        }
-    }
-
-    /// A place for each label, inside `all` and near the top left corner of its element or right of it, never on its frame. The first that no label has yet,
-    /// that is close, on no other element and where the page shows nothing; else the one with the least text of those no label has; else over another label.
-    /// `marks`: in whole dots. `frame`: how wide the frame around each is.
-    static func labels(for marks: [(CGRect, CGSize)], in all: CGRect, frame: CGFloat, on ground: WebGround) -> [CGRect] {
-        let rects = marks.map(\.0)
-        var out: [CGRect] = []
-        for (r, size) in marks {
-            let w = size.width, h = size.height, o = r.insetBy(dx: -frame, dy: -frame)
-            func spots(_ corners: [(CGFloat, CGFloat)]) -> [CGRect] { corners.map { CGRect(x: $0.0, y: $0.1, width: w, height: h) } }
-            let beside = spots([(o.minX - w, r.minY), (r.minX, o.minY - h), (o.minX - w, o.minY - h), (r.minX + w, o.minY - h), (o.minX - w, r.minY + h), (o.maxX, r.minY), (o.minX - 2 * w, r.minY)]
-                + (r.height < 2 * h ? [(r.minX, max(r.minY + h, o.maxY))] : []))
-            // On the element itself last: it can be a field or a colour that looks empty.
-            let within = spots([(r.minX, r.minY), (r.minX + w, r.minY), (r.minX, r.minY + h)]).filter(r.contains)
-            let reach = o.insetBy(dx: -2 * w, dy: -2 * h), taken = out.filter(reach.intersects)
-            // Not those it lies in, such as a card that is a link as a whole.
-            let others = rects.filter { $0.intersects(reach) && !$0.contains(r) }
-            let free = (beside + within).filter { spot in all.contains(spot) && !taken.contains(where: spot.intersects) }
-            func isOnOther(_ spot: CGRect) -> Bool { others.contains(where: spot.intersects) }
-            // The place far left only when each near one hides text: away from its element a number reads as part of the page.
-            var best = free.first { $0.minX > o.minX - 2 * w && !isOnOther($0) && ground.isPlain($0) }
-            if best == nil {
-                var least = Int.max / 4   // twice that must fit
-                for spot in free where least > 0 {
-                    // Text decides; without a difference in it, rather over a line of a table than on another element.
-                    let text = ground.corners(spot, atMost: least / 2 + 1), cost = 2 * text + (isOnOther(spot) ? 1 : 0)
-                    if cost < least { (best, least) = (spot, cost) }
-                }
-            }
-            out.append(best ?? CGRect(x: max(all.minX, min(r.minX, all.maxX - w)), y: max(all.minY, min(r.minY, all.maxY - h)), width: w, height: h))
-        }
-        return out
-    }
-}
-
-/// The dots of the picture while it is drawn, first row on top. Each `spot` is in whole dots and inside the picture.
-struct WebGround {
-    private let context: CGContext, dots: UnsafePointer<UInt8>, row: Int
-
-    /// nil: not four bytes for each dot, with red, green and blue first.
-    init?(_ context: CGContext) {
-        guard context.bitsPerPixel == 32, context.bitmapInfo.rawValue == CGImageAlphaInfo.noneSkipLast.rawValue, let data = context.data else { return nil }
-        (self.context, dots, row) = (context, UnsafePointer(data.assumingMemoryBound(to: UInt8.self)), context.bytesPerRow)
-    }
-
-    private func start(_ spot: CGRect) -> (UnsafePointer<UInt8>, Int, Int)? {
-        guard spot.width >= 2, spot.height >= 2, CGRect(x: 0, y: 0, width: context.width, height: context.height).contains(spot) else { return nil }
-        return (dots + Int(spot.minY) * row + Int(spot.minX) * 4, Int(spot.width), Int(spot.height))
-    }
-
-    @inline(__always) private static func isNear(_ a: UnsafePointer<UInt8>, _ b: UnsafePointer<UInt8>) -> Bool {
-        abs(Int(a[0]) - Int(b[0])) <= 8 && abs(Int(a[1]) - Int(b[1])) <= 8 && abs(Int(a[2]) - Int(b[2])) <= 8
-    }
-
-    /// All dots have nearly the same colour.
-    func isPlain(_ spot: CGRect) -> Bool {
-        guard let (first, width, height) = start(spot) else { return false }
-        for y in 0..<height {
-            let line = first + y * row
-            if !Self.isNear(line, first) { return false }
-            if memcmp(line, line + 4, (width - 1) * 4) == 0 { continue }   // all the same: most rows of most pages
-            for x in 1..<width where !Self.isNear(line + 4 * x, first) { return false }
-        }
-        return true
-    }
-
-    /// How often four dots together are neither two equal rows nor two equal columns. Text is full of that; a straight line has none.
-    func corners(_ spot: CGRect, atMost most: Int) -> Int {
-        guard let (first, width, height) = start(spot) else { return most }
-        var n = 0
-        for y in 0..<(height - 1) {
-            let line = first + y * row, under = line + row
-            if memcmp(line, under, width * 4) == 0 { continue }
-            for x in 0..<(width - 1) {
-                let a = line + 4 * x, b = under + 4 * x
-                if Self.isNear(a, b) && Self.isNear(a + 4, b + 4) { continue }
-                if Self.isNear(a, a + 4) && Self.isNear(b, b + 4) { continue }
-                n += 1
-                if n >= most { return n }
-            }
-        }
-        return n
+        guard let drawn = BlockMarks.draw(marks.map { BlockMark(number: $0.number, rect: place($0.rect)) }, on: context, unit: max(1, sx)),
+              let made = context.makeImage(), let png = NSBitmapImageRep(cgImage: made).representation(using: .png, properties: [:]) else { return nil }
+        (self.png, scale, marked) = (png, Double(sx), drawn)
     }
 }
 

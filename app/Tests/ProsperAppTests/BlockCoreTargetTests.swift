@@ -12,10 +12,10 @@ final class BlockCoreTargetTests: XCTestCase {
     func testTheTargetsImportsAndNoPublicName() throws {
         let dir = Self.appDir.appendingPathComponent("Sources/ProsperBlockCore")
         let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil).filter { $0.pathExtension == "swift" }
-        XCTAssertEqual(files.map(\.lastPathComponent).sorted(), ["BlockReplies.swift", "BlockRuns.swift", "BlockTaking.swift", "BlockWords.swift"])
+        XCTAssertEqual(files.map(\.lastPathComponent).sorted(), ["BlockMarks.swift", "BlockReplies.swift", "BlockRuns.swift", "BlockTaking.swift", "BlockWords.swift"])
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8).replacing(#/(?m)(^|\s)\/\/[^\n]*/#, with: "")
-            XCTAssertEqual(Set(ImportScan.modules(in: text)).subtracting(["ProsperControl", "ProsperEngineKernel"]), [], file.lastPathComponent)
+            XCTAssertEqual(Set(ImportScan.modules(in: text)).subtracting(["ProsperControl", "ProsperEngineKernel"]), file.lastPathComponent == "BlockMarks.swift" ? ["AppKit"] : [], "\(file.lastPathComponent): #3448: only a number on a picture is text")
             XCTAssertFalse(text.contains(/\b(?:public|open)\s/), "\(file.lastPathComponent) has a public name")
             // The page's text goes through here too: nothing of it may reach a log (WebBlockTargetTests has the same words).
             for word in ["logger", "Logger", "OSLog", "os_log", "NSLog", "print(", ".log.", "signpost"] {
