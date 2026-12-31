@@ -41,8 +41,9 @@ package enum LabWire {
     /// longest hit, which is such a text in either form (ScanPattern.mostBytes).
     package static let longestPattern = 1024, longestHit = 1024
     package static let longestAsker = 512
-    /// The longest frame to the tool: 1,000 pieces of 12 bytes and what is around them.
-    package static let longestCall = 16_384
+    /// The longest frame to the tool: changes of 256 KB in all with as many expected bytes, 12 bytes before each of the 256,
+    /// and what is around them.
+    package static let longestCall = 2 * MemoryChange.mostBytes + 8192
     /// The longest from it: 1 MB in 1,000 pieces, each with 5 bytes before it, and what is around them. Or 1 MB of rows
     /// (LabWork.answer).
     package static let longestReply = mostBytes + 8192
@@ -102,7 +103,56 @@ package enum LabWire {
         case .scanUndo: [5]
         case .results(let from, let count): [6] + bytes(from) + bytes(UInt32(count))
         case .forget: [7]
+        case .askToChange: [8]
+        case .takeBack: [9]
+        case .change(let list): [10] + changes(list)
+        case .hold(let rows): [11] + holds(rows)
+        case .letGo(let ids): [12] + bytes(UInt32(clamping: ids.count)) + ids.flatMap { bytes($0) }
         }
+    }
+
+    /// One length for the new bytes and the expected ones; LabCall.fits says they have the same.
+    private static func changes(_ list: [MemoryChange]) -> [UInt8] {
+        var out = bytes(UInt32(clamping: list.count))
+        for change in list {
+            out += bytes(change.address)
+            out += bytes(UInt32(clamping: change.new.count))
+            out += change.new
+            out += change.expected
+        }
+        return out
+    }
+
+    /// The way, then the type of a number; an empty one beside `exactly`.
+    private static func holds(_ rows: [MemoryHold]) -> [UInt8] {
+        var out = bytes(UInt32(clamping: rows.count))
+        for row in rows {
+            let (way, type): (UInt8, String) = switch row.way {
+            case .exactly: (1, "")
+            case .onlyGrows(let type): (2, type.rawValue)
+            case .onlyFalls(let type): (3, type.rawValue)
+            }
+            out += bytes(row.id)
+            out += bytes(row.address)
+            out.append(way)
+            out += text(type)
+            out += bytes(UInt32(clamping: row.bytes.count))
+            out += row.bytes
+        }
+        return out
+    }
+
+    private static func changed(_ list: [MemoryChanged]) -> [UInt8] {
+        var out = bytes(UInt32(clamping: list.count))
+        for one in list {
+            switch one {
+            case .written(let old): out += [1] + part(old)
+            case .otherBytes(let now): out += [2] + part(now)
+            case .notWritable(let why): out += [3, why.rawValue]
+            case .notConfirmed(let now): out += [4] + part(now)
+            }
+        }
+        return out
     }
 
     private static func reply(_ reply: LabReply) -> [UInt8] {
@@ -133,6 +183,10 @@ package enum LabWire {
             }
         case .refused(let why): out = [6, why.rawValue]
         case .forgotten: out = [7]
+        case .asking: out = [8]
+        case .takenBack: out = [9]
+        case .changed(let list): out = [10] + changed(list)
+        case .holding(let count): out = [11] + bytes(count)
         }
         return out
     }
@@ -142,6 +196,8 @@ package enum LabWire {
         case .progress(let done, let all): [1] + bytes(done) + bytes(all)
         case .scanDone(let hits): [2] + self.hits(hits)
         case .scanStopped(let why, let limit): [3, why.rawValue] + bytes(limit)
+        case .mayChange(let how): [4, how.rawValue]
+        case .letGo(let id, let why): [5] + bytes(id) + [why.rawValue]
         }
     }
 
@@ -303,6 +359,25 @@ private struct LabParts: SizesOnly {
         LabHits(count: try number(UInt64.self), notReadBytes: try number(UInt64.self), dropped: try number(UInt64.self))
     }
 
+    mutating func way() throws(Problem) -> MemoryHold.Way {
+        let way = try byte(), name = try text(LabWire.longestTyped)
+        if way == 1, name.isEmpty { return .exactly }
+        guard way == 2 || way == 3, let type = ValueType(rawValue: name) else { throw .payload }
+        return way == 2 ? .onlyGrows(type) : .onlyFalls(type)
+    }
+    /// What became of one change.
+    mutating func changed() throws(Problem) -> MemoryChanged {
+        let kind = try byte()
+        if kind == 3 { return .notWritable(try named(MemoryObstacle.self)) }
+        let bytes = try part(MemoryChange.longest)
+        switch (kind, bytes) {
+        case (1, let old?): return .written(old: old)
+        case (2, let now?): return .otherBytes(now)
+        case (4, let now): return .notConfirmed(now: now)
+        default: throw .payload
+        }
+    }
+
     mutating func call() throws(Problem) -> LabCall {
         switch try byte() {
         case 1: return .regions(try filter(), from: try number(UInt32.self))
@@ -322,6 +397,27 @@ private struct LabParts: SizesOnly {
             guard let count = UInt16(exactly: try number(UInt32.self)) else { throw .payload }
             return .results(from: from, count: count)
         case 7: return .forget
+        case 8: return .askToChange
+        case 9: return .takeBack
+        case 10:
+            var list: [MemoryChange] = []
+            for _ in 0..<(try count(MemoryChange.most)) {
+                let address = try number(UInt64.self), length = try count(MemoryChange.longest)
+                let new = Array(try take(length)), expected = Array(try take(length))
+                list.append(MemoryChange(address: address, new: new, expected: expected))
+            }
+            return .change(list)
+        case 11:
+            var rows: [MemoryHold] = []
+            for _ in 0..<(try count(MemoryHold.most)) {
+                let id = try number(UInt32.self), address = try number(UInt64.self), way = try way()
+                rows.append(MemoryHold(id: id, address: address, bytes: Array(try take(try count(MemoryHold.longest))), way: way))
+            }
+            return .hold(rows)
+        case 12:
+            var ids: [UInt32] = []
+            for _ in 0..<(try count(MemoryHold.most)) { ids.append(try number(UInt32.self)) }
+            return .letGo(ids)
         default: throw .payload
         }
     }
@@ -352,6 +448,13 @@ private struct LabParts: SizesOnly {
             return .results(rows)
         case 6: return .refused(try named(LabNo.self))
         case 7: return .forgotten
+        case 8: return .asking
+        case 9: return .takenBack
+        case 10:
+            var list: [MemoryChanged] = []
+            for _ in 0..<(try count(MemoryChange.most)) { list.append(try changed()) }
+            return .changed(list)
+        case 11: return .holding(try number(UInt32.self))
         default: throw .payload
         }
     }
@@ -361,6 +464,8 @@ private struct LabParts: SizesOnly {
         case 1: .progress(done: try number(UInt64.self), all: try number(UInt64.self))
         case 2: .scanDone(try hits())
         case 3: .scanStopped(try named(LabStop.self), limit: try number(UInt64.self))
+        case 4: .mayChange(try named(MemoryMayChange.self))
+        case 5: .letGo(id: try number(UInt32.self), try named(MemoryObstacle.self))
         default: throw .payload
         }
     }

@@ -42,7 +42,17 @@ package struct LabSystem: Sendable {
     /// The one call that may make macOS ask the person, and wait for the answer. Never on the tool's queue, only after a yes.
     package var readPort: @Sendable (LabYes) -> (kern_return_t, mach_port_t)
 
-    package init(readPort: @escaping @Sendable (LabYes) -> (kern_return_t, mach_port_t) = LabPort.system) { self.readPort = readPort }
+    /// The same for the port that can change the program, when the first change comes.
+    package var controlPort: @Sendable (LabYes) -> (kern_return_t, mach_port_t)
+    /// Takes over the port and gives it back when it is another program's.
+    package var writer: @Sendable (mach_port_t, TargetIdentity) throws(TargetRefusal) -> any LabWriting = { port, target throws(TargetRefusal) in
+        try MachWriter(port: port, expecting: target)
+    }
+
+    package init(readPort: @escaping @Sendable (LabYes) -> (kern_return_t, mach_port_t) = LabPort.system,
+                 controlPort: @escaping @Sendable (LabYes) -> (kern_return_t, mach_port_t) = LabPort.control) {
+        (self.readPort, self.controlPort) = (readPort, controlPort)
+    }
 
     /// Before any question; nil: nothing against it so far.
     package func refusal(_ target: LabTarget) -> LabFailure? {

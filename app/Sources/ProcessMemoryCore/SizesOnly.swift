@@ -42,6 +42,11 @@ extension MemoryAsk: SizesOnly {
         case .forget: "forget"
         case .rows(let from, let count): "rows, \(count) from \(from)"
         case .values(let spots): "values, \(spots.count) spots"
+        case .askToChange: "askToChange"
+        case .takeBack: "takeBack"
+        case .change(let list): "change, \(list.count) values"
+        case .hold(let rows): "hold, \(rows.count) rows"
+        case .letGo(let ids): "letGo, \(ids.count) rows"
         }
     }
 }
@@ -54,6 +59,10 @@ extension MemoryAnswer: SizesOnly {
         case .forgotten: "forgotten"
         case .rows(let rows): "rows, \(rows.count)"
         case .values(let values): "values, \(Self.pieces(values))"
+        case .asking: "asking"
+        case .takenBack: "takenBack"
+        case .changed(let list): "changed, \(list.count) answers"
+        case .holding(let count): "holding, \(count) rows"
         }
     }
 }

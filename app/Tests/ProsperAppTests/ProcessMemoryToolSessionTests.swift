@@ -50,6 +50,13 @@ final class ProcessMemoryToolSessionTests: XCTestCase {
         XCTAssertEqual(MemoryAnswer.of(.success(.forgotten)), .success(.forgotten))
         XCTAssertEqual(try? LabCall.of(.rows(from: 7, count: 1000)), .results(from: 7, count: 1000))
         XCTAssertEqual(try? LabCall.of(.values([MemorySpot(address: 9, count: 4)])), .readMany([LabPiece(address: 9, count: 4)]))
+        // #3411: what changes goes through as it is.
+        let change = [MemoryChange(address: 9, new: [1], expected: [2])], hold = [MemoryHold(id: 3, address: 9, bytes: [1])]
+        XCTAssertEqual([MemoryAsk.askToChange, .takeBack, .change(change), .hold(hold), .letGo([3])].map { call($0) }, [.askToChange, .takeBack, .change(change), .hold(hold), .letGo([3])])
+        XCTAssertEqual([LabReply.asking, .takenBack, .changed([.written(old: [2])]), .holding(1)].map { MemoryAnswer.of(.success($0)) },
+                       [.success(.asking), .success(.takenBack), .success(.changed([.written(old: [2])])), .success(.holding(1))])
+        XCTAssertEqual(MemoryNews(.news(.mayChange(.takenBack))), .mayChange(.takenBack))
+        XCTAssertEqual(MemoryNews(.news(.letGo(id: 3, .protected))), .letGo(id: 3, .protected))
         XCTAssertEqual(no(.rows(from: -1, count: 1)), .tooLong)
         XCTAssertEqual(no(.rows(from: 0, count: 70_000)), .tooLong)
         XCTAssertEqual(no(.values([MemorySpot(address: 9, count: -1)])), .tooLong)

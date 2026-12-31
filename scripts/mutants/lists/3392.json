@@ -3,7 +3,7 @@
   "filter": "ProcessMemoryToolQuestionTests|ProcessMemoryToolServerTests|ProcessMemoryToolTargetTests",
   "mutants": [
     {"name": "m1_a_yes_to_another_question_counts", "file": "app/Sources/ProcessMemoryToolCore/LabServer.swift",
-     "old": "guard case .yes(let yes) = answer, yes == LabYes(about, .read) else {", "new": "guard case .yes(let yes) = answer else {",
+     "old": "guard case .yes(let yes) = answer, yes.about == about else {", "new": "guard case .yes(let yes) = answer else {",
      "expect": "killed", "filter": "ProcessMemoryToolServerTests/testAYesToAnotherQuestionIsANo", "note": "sec-1 M8; the port call is made up"},
     {"name": "m2_the_question_outlives_the_program", "file": "app/Sources/ProcessMemoryToolCore/LabServer.swift",
      "old": "        asker?.withdraw()\n", "new": "",

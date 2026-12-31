@@ -87,6 +87,7 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
                 rows.append(row)
             }
             return .results(rows)
+        case .askToChange, .takeBack, .change, .hold, .letGo: return .refused(.onlyReading)   // LabServer's and LabHand's; none comes here
         }
     }
 

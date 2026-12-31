@@ -32,6 +32,11 @@ extension LabCall {
                 pieces.append(LabPiece(address: spot.address, count: count))
             }
             return .readMany(pieces)
+        case .askToChange: return .askToChange
+        case .takeBack: return .takeBack
+        case .change(let list): return .change(list)
+        case .hold(let rows): return .hold(rows)
+        case .letGo(let ids): return .letGo(ids)
         }
     }
 }
@@ -57,6 +62,10 @@ extension MemoryAnswer {
         case .success(.forgotten): .success(.forgotten)
         case .success(.results(let rows)): .success(.rows(rows.map { MemoryRow(address: $0.address, old: $0.old, now: $0.now, form: $0.form) }))
         case .success(.pieces(let pieces)): .success(.values(pieces))
+        case .success(.asking): .success(.asking)
+        case .success(.takenBack): .success(.takenBack)
+        case .success(.changed(let list)): .success(.changed(list))
+        case .success(.holding(let count)): .success(.holding(Int(count)))
         case .success(.regions): .failure(.unreadable)   // never asked for here
         case .success(.refused(let no)): .failure(MemoryNo(no))
         case .failure(.tooMuch): .failure(.tooLong)
@@ -80,6 +89,12 @@ extension MemoryNo {
         case .nothingToUndo: .nothingToUndo
         case .unreadable: .unreadable
         case .file: .file
+        case .onlyReading: .onlyReading
+        case .changeNotAllowed: .changeNotAllowed
+        case .alreadyAsking: .alreadyAsking
+        case .mayChangeAlready: .mayChangeAlready
+        case .noQuestion: .noQuestion
+        case .tooManyHolds: .tooManyHolds
         }
     }
 }
@@ -100,6 +115,8 @@ extension MemoryNews {
             case .freeSpace: .stopped(.freeSpace(mustStay: limit))
             case .file: .stopped(.someFile, words: "The search stopped: its values could not be kept on the disk.")
             }
+        case .news(.mayChange(let how)): .mayChange(how)
+        case .news(.letGo(let id, let why)): .letGo(id: id, why)
         case .ended(let end): .over(end.over)
         }
     }

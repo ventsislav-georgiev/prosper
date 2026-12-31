@@ -14,6 +14,10 @@ package struct LabServerLimits: Sendable {
     /// The same for the last word.
     package var leave = 1.0
     package var piece = 0.002
+    /// Between two looks at the values that are held.
+    package var hold = 0.1
+    /// The control port goes back once nothing was changed or held for so long.
+    package var idle = 60.0
     package init() {}
 }
 
@@ -21,6 +25,7 @@ package struct LabServerLimits: Sendable {
 /// proven, was asked and has named a program (#3068: StagePeer says why in this order), the program passed every refusal,
 /// the person said yes and macOS gave the port. Everything runs on `queue` but the port call and the reads; `onEnd` comes
 /// once, on it, and then the process must end: that frees whatever still waits.
+/// #3411: it changes the program only after a yes that says so, by LabHand. Every end stops that first.
 package final class LabServer: @unchecked Sendable {
     private enum State { case new, waiting, judging, asking, opening, open, leaving, ended }
 
@@ -42,6 +47,13 @@ package final class LabServer: @unchecked Sendable {
     private var target: LabTarget?
     private var watch: LabWatch?
     private var work: LabWork?
+    private(set) var hand: LabHand?
+    /// What the person was asked at the opening, to ask it again with another wish.
+    private var question: LabQuestion?
+    /// The yes that says the program may be changed.
+    private var mayChange: LabYes?
+    /// Whether the question for that stands, and which it is: an answer to one before it does not count.
+    private var isAsking = false, asked = 0
     /// Numbers of calls without an answer.
     private var calls: Set<UInt32> = []
     private var isScanning = false
@@ -115,10 +127,20 @@ package final class LabServer: @unchecked Sendable {
             case .new, .waiting, .leaving, .ended: break
             }
         case .call(let number, let call):
-            guard state == .open, let work, calls.count < LabWire.mostOpen, calls.insert(number).inserted else { return finish(.broken) }
-            reads.async { [weak self] in
-                let reply = try? work.answer(call)   // nil: the target is gone
-                self?.later { $0.answered(number, reply) }
+            guard state == .open, let work, let hand, calls.count < LabWire.mostOpen, calls.insert(number).inserted else { return finish(.broken) }
+            let reply: @Sendable (LabReply?) -> Void = { [weak self] reply in self?.later { $0.answered(number, reply) } }
+            switch call {
+            case .askToChange: askToChange(number)
+            case .takeBack: takeBack(number)
+            case .change(let list):
+                guard let mayChange else { return answered(number, .refused(.onlyReading)) }
+                hand.change(list, mayChange, reply)
+            case .hold(let rows):
+                guard let mayChange else { return answered(number, .refused(.onlyReading)) }
+                hand.hold(rows, mayChange, reply)
+            case .letGo(let ids): hand.letGo(ids, reply)
+            case .regions, .readMany, .scanStart, .scanNext, .scanUndo, .forget, .results:
+                reads.async { reply(try? work.answer(call)) }   // nil: the target is gone
             }
         case .stop: leave(.stopped)
         case .ask, .opened, .reply, .news, .stopped, .failed: finish(.broken)
@@ -152,15 +174,17 @@ package final class LabServer: @unchecked Sendable {
         let path = LabText.clean(open.target.path, most: StageWire.longestPath)
         let name = LabText.clean((open.target.path as NSString).lastPathComponent, most: 64)
         let question = LabQuestion(asker: LabText.clean(open.asker, most: 64), program: name, path: path, maker: maker.map { LabText.clean($0, most: 64) }, lines: lines, ownBuildBox: box, about: about)
+        self.question = question
         asker.ask(question) { [weak self] answer in self?.later { $0.allowed(answer, about) } }
     }
 
     /// The person's answer. A second one, or one after the end, does not count, and a yes to another question is a no.
     private func allowed(_ answer: LabAnswer, _ about: LabAbout) {
         guard state == .asking, let target else { return }
-        guard case .yes(let yes) = answer, yes == LabYes(about, .read) else { return leave(.failed(.no)) }
+        guard case .yes(let yes) = answer, yes.about == about else { return leave(.failed(.no)) }
         if let no = system.refusal(target) { return leave(.failed(no)) }
         state = .opening
+        if yes.right == .change { mayChange = yes }
         // A thread of its own: macOS may ask the person now, and the call waits for that.
         Thread.detachNewThread { [weak self, system] in
             let (answer, port) = system.readPort(yes)
@@ -186,10 +210,45 @@ package final class LabServer: @unchecked Sendable {
             guard let self else { return }
             reads.async { self.later { $0.scanEnded(news) } }
         }
+        hand = LabHand(TargetIdentity(pid: target.pid, version: target.version), system: system, limits: limits,
+                       onNews: { [weak self] news in self?.later { if $0.state == .open { $0.say(.news(news)) } } },
+                       onFailure: { [weak self] why in self?.later { $0.leave(.failed(why)) } })
         say(.opened(pageSize: UInt32(clamping: reader.pageSize)))
+        if mayChange != nil { say(.news(.mayChange(.yes))) }
     }
 
     private func targetEnded() { if state != .leaving { leave(.failed(.targetEnded)) } }
+
+    // MARK: asking later
+
+    /// The same question about the same start of the program, while it is read.
+    private func askToChange(_ number: UInt32) {
+        guard mayChange == nil else { return answered(number, .refused(.mayChangeAlready)) }
+        guard !isAsking, let asker, var question else { return answered(number, .refused(.alreadyAsking)) }
+        isAsking = true
+        asked += 1
+        question.wish = .change
+        answered(number, .asking)
+        asker.ask(question) { [weak self, asked] answer in self?.later { $0.allowedToChange(answer, asked) } }
+    }
+
+    private func takeBack(_ number: UInt32) {
+        guard isAsking, let asker else { return answered(number, .refused(.noQuestion)) }
+        isAsking = false
+        asker.withdraw()
+        answered(number, .takenBack)
+        say(.news(.mayChange(.takenBack)))
+    }
+
+    /// Anything but a yes to just this is a no, which leaves the program open for reading.
+    private func allowedToChange(_ answer: LabAnswer, _ number: Int) {
+        guard state == .open, isAsking, number == asked, let question else { return }
+        isAsking = false
+        guard case .yes(let yes) = answer, yes.about == question.about, yes.right == .change else { say(.news(.mayChange(.no))); return }
+        if let no = system.refusal(question.about.target) { return leave(.failed(no)) }
+        mayChange = yes
+        say(.news(.mayChange(.yes)))
+    }
 
     // MARK: open
 
@@ -247,16 +306,34 @@ package final class LabServer: @unchecked Sendable {
         }
     }
 
+    /// No change from here on; `then` comes when the one under way is finished, or at the latest after `leave`.
+    private func endChanges(_ then: @escaping @Sendable () -> Void) {
+        guard let hand else { return then() }
+        // On `queue` only.
+        final class Once: @unchecked Sendable { var isDone = false }
+        let once = Once()
+        let end: @Sendable () -> Void = {
+            guard !once.isDone else { return }
+            once.isDone = true
+            then()
+        }
+        hand.end { [queue] in queue.async(execute: end) }
+        queue.asyncAfter(deadline: .now() + limits.leave, execute: end)
+    }
+
     /// The last word; the end comes when it is out.
     private func leave(_ last: LabMessage) {
         guard state != .leaving, state != .ended else { return }
         state = .leaving
         asker?.withdraw()
-        watch = nil
-        work?.clear()
-        guard say(last) else { return }
-        if out.isEmpty { return finish(.done) }
-        after(limits.leave) { $0.finish(.done) }
+        endChanges { [self] in
+            guard state == .leaving else { return }
+            watch = nil
+            work?.clear()
+            guard say(last) else { return }
+            if out.isEmpty { return finish(.done) }
+            after(limits.leave) { $0.finish(.done) }
+        }
     }
 
     private func finish(_ exit: StageExit) {
@@ -267,6 +344,7 @@ package final class LabServer: @unchecked Sendable {
         work = nil
         if let source { source.cancel() } else { close(pipe) }
         source = nil
-        onEnd(exit)
+        endChanges { [onEnd] in onEnd(exit) }
+        hand = nil
     }
 }

@@ -303,6 +303,7 @@ final class ProcessLabSession: ObservableObject {
             self.running = nil
             words = own
             handle(.finished(running.number, .stopped(why)))
+        case .mayChange, .letGo: break   // #3411: nothing in the window asks for a change yet
         case .over(let over):
             tool = nil   // it has ended by itself
             end(over)

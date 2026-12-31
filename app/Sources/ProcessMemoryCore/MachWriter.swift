@@ -4,7 +4,8 @@ public enum WriteAnswer: Equatable, Sendable {
     /// The new bytes were read back. `old` is what lay there before.
     case written(old: [UInt8])
     /// Other bytes lie there than expected. `wrote` false: not the old ones the caller gave, nothing was written.
-    /// True: written, but something outside the program, such as shared memory, put others there at once.
+    /// True: written, but not all of it lies there: the kernel took a part of a long value only, or something outside the
+    /// program, such as shared memory, put other bytes there at once.
     case changed(now: [UInt8], wrote: Bool)
     /// Nothing was written.
     case notWritable(WriteObstacle)
@@ -30,7 +31,7 @@ public enum WriteObstacle: Equatable, Sendable {
 /// Safe from any thread; writes of one writer go one after the other. Two writers of one program do not know of each
 /// other. No call has a time limit: a hold waits until the program's threads stand still, a write may wait for the disk.
 public final class MachWriter: Sendable {
-    public static let mostBytes = 64
+    public static let mostBytes = 65_536
 
     private let task: MachTask
     private let lock = NSLock()
@@ -45,26 +46,46 @@ public final class MachWriter: Sendable {
     }
 
     /// Holds the program, writes, reads back and lets it go. With `old`, only when these bytes still lie there.
-    /// A program someone else holds stays held by them.
+    /// A program someone else holds stays held by them. Bytes that cross pages are refused whole when one page is not writable.
+    /// The kernel does not promise that it takes a long value whole; when it did not, the answer is `changed`, wrote true.
     public func write(_ bytes: [UInt8], at address: UInt64, expecting old: [UInt8]? = nil) -> WriteAnswer {
-        guard (1...Self.mostBytes).contains(bytes.count), old == nil || old?.count == bytes.count else {
-            return .notWritable(.badLength)
+        guard old == nil || old?.count == bytes.count else { return .notWritable(.badLength) }
+        var others: [UInt8] = []
+        let answer = held(address, bytes.count) { before in
+            if let old, old != before { others = before; return nil }
+            return bytes
         }
-        let (end, over) = address.addingReportingOverflow(UInt64(bytes.count))
+        return answer ?? .changed(now: others, wrote: false)
+    }
+
+    /// #3411: writes what `wanted` makes of the bytes that lie there; nil from it: they are right. It is asked first while the
+    /// program runs, and only when something is to be written once more while it is held, so that nothing comes in between.
+    /// Nil: nothing was to be written.
+    public func keep(at address: UInt64, count: Int, _ wanted: ([UInt8]) -> [UInt8]?) -> WriteAnswer? {
+        let (end, over) = address.addingReportingOverflow(UInt64(clamping: count))
+        // What cannot be read now is judged while it is held.
+        if (1...Self.mostBytes).contains(count), !over, let now = read(address..<end), wanted(now) == nil { return nil }
+        return held(address, count, wanted)
+    }
+
+    private func held(_ address: UInt64, _ count: Int, _ wanted: ([UInt8]) -> [UInt8]?) -> WriteAnswer? {
+        guard (1...Self.mostBytes).contains(count) else { return .notWritable(.badLength) }
+        let (end, over) = address.addingReportingOverflow(UInt64(count))
         guard !over else { return .notWritable(.nothingThere) }
         return lock.withLock {
             let (rc, hold) = task.calls.hold(task.port)
             guard rc == KERN_SUCCESS else { return task.isGone ? .gone : .notWritable(.refused(rc)) }
             // The only way out from here on.
             defer { task.calls.letGo(hold) }
-            return writeHeld(bytes, address..<end, old)
+            return writeHeld(address..<end, wanted)
         }
     }
 
-    private func writeHeld(_ bytes: [UInt8], _ range: Range<UInt64>, _ old: [UInt8]?) -> WriteAnswer {
+    /// `wanted` nil: what lies there stays.
+    private func writeHeld(_ range: Range<UInt64>, _ wanted: ([UInt8]) -> [UInt8]?) -> WriteAnswer? {
         if let obstacle = obstacle(in: range) { return task.isGone ? .gone : .notWritable(obstacle) }
         guard let before = read(range) else { return task.isGone ? .gone : .notWritable(.cannotBeRead) }
-        if let old, old != before { return .changed(now: before, wrote: false) }
+        guard let bytes = wanted(before) else { return nil }
         let rc = task.calls.write(task.port, range.lowerBound, bytes)
         guard let after = read(range) else { return task.isGone ? .gone : .notConfirmed }
         if rc != KERN_SUCCESS, after == before { return .notWritable(.refused(rc)) }

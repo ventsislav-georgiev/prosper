@@ -1,0 +1,188 @@
+import Darwin
+import Foundation
+import ProcessMemoryCore
+
+/// What writes to the opened program. A seam: MachWriter, or a test's own that counts.
+package protocol LabWriting: AnyObject, Sendable {
+    func write(_ bytes: [UInt8], at address: UInt64, expecting old: [UInt8]?) -> WriteAnswer
+    func keep(at address: UInt64, count: Int, _ wanted: ([UInt8]) -> [UInt8]?) -> WriteAnswer?
+}
+extension MachWriter: LabWriting {}
+
+/// #3411: the hand that changes and holds values of the opened program, through one writer, one write after the other, on a
+/// queue of its own: neither a search nor the question for the port waits for it or lets it wait. The control port is asked
+/// for when the first change comes, and given back at the end and once it was not needed for `idle`.
+final class LabHand: @unchecked Sendable, SizesOnly {   // all but `isOver` on `queue` only
+    typealias Reply = @Sendable (LabReply) -> Void
+    /// Gets nil when macOS declined.
+    private typealias Work = ((any LabWriting)?) -> Void
+
+    private let target: TargetIdentity, system: LabSystem, limits: LabServerLimits
+    private let onNews: @Sendable (LabNews) -> Void
+    /// The program ended, or the port is another program's.
+    private let onFailure: @Sendable (LabFailure) -> Void
+    private let queue = DispatchQueue(label: "eu.illegible.prosper.memory-tool.hand", qos: .userInitiated)
+    private let lock = NSLock()
+    private var ended = false
+
+    private var writer: (any LabWriting)?
+    /// macOS is asked for the port now, and these wait for it, in their order.
+    private var isAsking = false, waiting: [Work] = []
+    private var rows: [UInt32: MemoryHold] = [:]
+    private var timer: (any DispatchSourceTimer)?
+    /// Goes up with each use of the writer.
+    private var uses = 0
+
+    init(_ target: TargetIdentity, system: LabSystem, limits: LabServerLimits, onNews: @escaping @Sendable (LabNews) -> Void,
+         onFailure: @escaping @Sendable (LabFailure) -> Void) {
+        (self.target, self.system, self.limits, self.onNews, self.onFailure) = (target, system, limits, onNews, onFailure)
+    }
+    deinit { timer?.cancel() }
+
+    var sizes: String { "" }
+    var isOver: Bool { lock.withLock { ended } }
+
+    /// One after the other. An answer for each, unless the end comes in between: then nobody waits for it.
+    func change(_ list: [MemoryChange], _ yes: LabYes, _ reply: @escaping Reply) {
+        queue.async {
+            self.withWriter(yes) { [weak self] writer in
+                guard let self else { return }
+                guard let writer else { return reply(.refused(.changeNotAllowed)) }
+                var answers: [MemoryChanged] = []
+                for change in list {
+                    if isOver { return }
+                    guard let answer = MemoryChanged(writer.write(change.new, at: change.address, expecting: change.expected)) else { return fail(.targetEnded) }
+                    answers.append(answer)
+                }
+                rest()
+                reply(.changed(answers))
+            }
+        }
+    }
+
+    /// Adds these rows, or takes them in the place of those with the same number. All or none.
+    func hold(_ new: [MemoryHold], _ yes: LabYes, _ reply: @escaping Reply) {
+        queue.async {
+            self.withWriter(yes) { [weak self] writer in
+                guard let self else { return }
+                guard writer != nil else { return reply(.refused(.changeNotAllowed)) }
+                let all = rows.merging(new.map { ($0.id, $0) }) { _, new in new }
+                if all.count <= MemoryHold.most { rows = all }
+                run()
+                reply(all.count <= MemoryHold.most ? .holding(UInt32(clamping: rows.count)) : .refused(.tooManyHolds))
+            }
+        }
+    }
+
+    /// Behind the calls before it, also behind those that wait for macOS. A row that is not held any more is no fault.
+    func letGo(_ ids: [UInt32], _ reply: @escaping Reply) {
+        queue.async {
+            let work: Work = { [weak self] _ in
+                guard let self else { return }
+                ids.forEach { self.rows[$0] = nil }
+                run()
+                reply(.holding(UInt32(clamping: rows.count)))
+            }
+            if self.isAsking { self.waiting.append(work) } else { work(nil) }
+        }
+    }
+
+    /// Nothing is written once `done` comes, and no write begins from now on: the one under way is finished, the rows are let go
+    /// and the port is given back. One that macOS still gives is given back when it comes.
+    func end(_ done: @escaping @Sendable () -> Void) {
+        lock.withLock { ended = true }
+        queue.async {
+            self.letAllGo()
+            self.writer = nil
+            done()
+        }
+    }
+
+    // MARK: on the queue
+
+    private func letAllGo() {
+        (rows, waiting) = ([:], [])
+        run()
+    }
+
+    private func fail(_ why: LabFailure) {
+        letAllGo()
+        writer = nil
+        onFailure(why)
+    }
+
+    private func withWriter(_ yes: LabYes, _ work: @escaping Work) {
+        guard !isOver else { return }
+        if let writer { return work(writer) }
+        waiting.append(work)
+        guard !isAsking else { return }
+        isAsking = true
+        // A thread of its own: macOS may ask the person now, and the call waits for that.
+        Thread.detachNewThread { [weak self, system, queue] in
+            let (answer, port) = system.controlPort(yes)
+            queue.async {
+                guard let self else { return LabPort.giveBack(port) }
+                self.got(answer, port)
+            }
+        }
+    }
+
+    private func got(_ answer: kern_return_t, _ port: mach_port_t) {
+        isAsking = false
+        guard !isOver else { return LabPort.giveBack(port) }
+        if answer == KERN_SUCCESS, port != MACH_PORT_NULL {
+            // Asks the port in hand whose it is, and gives it back when it is another's.
+            do throws(TargetRefusal) { writer = try system.writer(port, target) } catch { return fail(error == .gone ? .targetEnded : .anotherProgram) }
+        } else {
+            LabPort.giveBack(port)
+        }
+        let all = waiting
+        waiting = []
+        for work in all where !isOver { work(writer) }
+    }
+
+    /// The timer runs while there are rows. It counts the time the Mac is awake, and turns that were missed are not made up for.
+    private func run() {
+        if rows.isEmpty {
+            timer?.cancel()
+            timer = nil
+            return rest()
+        }
+        guard timer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: limits.hold, leeway: .milliseconds(10))
+        timer.setEventHandler { [weak self] in self?.turn() }
+        timer.resume()
+        self.timer = timer
+    }
+
+    private func turn() {
+        for id in rows.keys.sorted() {
+            guard !isOver, let writer, var row = rows[id] else { return }
+            let answer = writer.keep(at: row.address, count: row.bytes.count) { row.wanted(over: $0) }
+            rows[id] = row
+            switch answer {
+            case nil, .written: continue
+            case .gone: return fail(.targetEnded)
+            case .notWritable(let why): lost(id, MemoryObstacle(why))
+            case .changed, .notConfirmed: lost(id, .notConfirmed)
+            }
+        }
+    }
+
+    private func lost(_ id: UInt32, _ why: MemoryObstacle) {
+        rows[id] = nil
+        onNews(.letGo(id: id, why))
+        run()
+    }
+
+    /// Gives the port back unless something needs it before.
+    private func rest() {
+        uses += 1
+        guard writer != nil, rows.isEmpty else { return }
+        queue.asyncAfter(deadline: .now() + limits.idle) { [weak self, uses] in
+            guard let self, self.uses == uses, rows.isEmpty else { return }
+            writer = nil
+        }
+    }
+}

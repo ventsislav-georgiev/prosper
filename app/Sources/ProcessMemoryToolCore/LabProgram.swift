@@ -20,12 +20,12 @@ package struct LabProgram: Sendable {
         var arguments = arguments
         let isAnyParent = arguments.last == "--any-parent"
         if isAnyParent { arguments.removeLast() }
-        if arguments.count == 3, arguments[0] == "--made-up-memory-asker", ["yes", "no", "nobody"].contains(arguments[1]), StageWire.isPath(arguments[2]) {
+        if arguments.count == 3, arguments[0] == "--made-up-memory-asker", ["yes", "change", "no", "nobody"].contains(arguments[1]), StageWire.isPath(arguments[2]) {
             var parent = StagePeer.parent()
             parent.skipsSignature = isAnyParent
-            let asker = arguments[1] == "nobody" ? nil : LabMadeUpAsker(isYes: arguments[1] == "yes")
+            let asker = arguments[1] == "nobody" ? nil : LabMadeUpAsker(right: arguments[1] == "yes" ? .read : arguments[1] == "change" ? .change : nil)
             let settings = ScanSettings(folder: URL(fileURLWithPath: arguments[2], isDirectory: true), freeSpace: { 1 << 50 })
-            return LabProgram(peer: parent, system: LabSystem(readPort: LabPort.gift), asker: asker, settings: settings)
+            return LabProgram(peer: parent, system: LabSystem(readPort: LabPort.gift, controlPort: LabPort.controlGift), asker: asker, settings: settings)
         }
         #endif
         return nil
@@ -43,8 +43,9 @@ package struct LabProgram: Sendable {
 #if DEBUG
 /// Asks nobody. Only in a debug build, and only with a port a test handed over (LabProgram).
 package struct LabMadeUpAsker: LabAsking {
-    let isYes: Bool
-    package func ask(_ question: LabQuestion, answer: @escaping @Sendable (LabAnswer) -> Void) { answer(isYes ? .yes(LabYes(question.about, .read)) : .no) }
+    /// nil: a no.
+    let right: LabYes.Right?
+    package func ask(_ question: LabQuestion, answer: @escaping @Sendable (LabAnswer) -> Void) { answer(right.map { .yes(LabYes(question.about, $0)) } ?? .no) }
     package func withdraw() {}
 }
 #endif

@@ -130,11 +130,23 @@ package enum LabCall: Equatable, Sendable {
     /// The answer may have fewer rows than asked for, when they are long: go on at `from` and the rows that came. Without a
     /// row it is the end, always.
     case results(from: UInt64, count: UInt16)
+    /// #3411: the person is asked whether the program may be changed too. Reading goes on; the end comes as LabNews.mayChange.
+    case askToChange
+    /// The question goes away.
+    case takeBack
+    /// One after the other, each only while the expected bytes lie there. Nothing makes a page writable.
+    case change([MemoryChange])
+    /// These rows beside those held already.
+    case hold([MemoryHold])
+    case letGo([UInt32])
 
     /// Both ends ask it: Prosper before it sends, the tool of whatever came.
     package var fits: Bool {
         switch self {
-        case .regions, .scanUndo, .forget: true
+        case .regions, .scanUndo, .forget, .askToChange, .takeBack: true
+        case .change(let list): MemoryChange.fits(list)
+        case .hold(let rows): MemoryHold.fits(rows)
+        case .letGo(let ids): (1...MemoryHold.most).contains(ids.count)
         case .readMany(let pieces):
             (1...LabWire.mostPieces).contains(pieces.count) && pieces.allSatisfy { $0.count > 0 }
                 && pieces.reduce(UInt64(0)) { $0 + UInt64($1.count) } <= UInt64(LabWire.mostBytes)   // 1,000 times 4 GB at most
@@ -150,7 +162,7 @@ package enum LabCall: Equatable, Sendable {
         case .scanStart(let rule, let step, _, let range, let ending):
             rule.makesSense && range.start < range.end && (ending == nil || step == 0 && rule.subject == .number)
         case .scanNext(let rule): rule.makesSense
-        case .regions, .readMany, .scanUndo, .forget, .results: true
+        case .regions, .readMany, .scanUndo, .forget, .results, .askToChange, .takeBack, .change, .hold, .letGo: true
         }
     }
 }
@@ -187,6 +199,17 @@ package enum LabNo: UInt8, Sendable, CaseIterable {
     case file
     /// The results are places of a text or of bytes, and the rule looks for something else.
     case otherSubject
+    /// The person allowed reading only.
+    case onlyReading
+    /// macOS did not give the port that can change. The next change asks it anew.
+    case changeNotAllowed
+    /// One question at a time.
+    case alreadyAsking
+    case mayChangeAlready
+    /// No question stands.
+    case noQuestion
+    /// Over MemoryHold.most, with those that are held. None was taken.
+    case tooManyHolds
 }
 
 package enum LabReply: Equatable, Sendable {
@@ -199,6 +222,13 @@ package enum LabReply: Equatable, Sendable {
     /// Nothing is held any more, and the disk is free.
     case forgotten
     case results([LabRow])
+    /// The question stands.
+    case asking
+    case takenBack
+    /// In the order asked for.
+    case changed([MemoryChanged])
+    /// How many rows are held now.
+    case holding(UInt32)
     case refused(LabNo)
 }
 
@@ -210,4 +240,8 @@ package enum LabNews: Equatable, Sendable {
     case scanDone(LabHits)
     /// `limit`: of what it ran into; 0 without one.
     case scanStopped(LabStop, limit: UInt64)
+    /// Also right after the opening, when the person allowed both at once.
+    case mayChange(MemoryMayChange)
+    /// This row is not held any more; the others are.
+    case letGo(id: UInt32, MemoryObstacle)
 }

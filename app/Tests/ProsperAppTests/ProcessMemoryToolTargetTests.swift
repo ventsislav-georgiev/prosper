@@ -49,15 +49,17 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
         }
     }
 
-    /// The control port is never asked for, and the read port in one place, reached by one call after the yes.
-    func testOnlyTheReadPortIsAskedForAndInOnePlace() throws {
+    /// Each port is asked for in one place, reached by one call: the read port after the yes, the control port (#3411) by the hand that
+    /// changes values. One writer is made, of the port in hand.
+    func testEachPortIsAskedForInOnePlace() throws {
         var all = ""
         for target in Self.targets {
             for (file, text) in try sources(target) {
-                for word in ["task_for_pid", "processor_set", "TASK_KERNEL_PORT", "mach_vm_", "MachWriter", "ptrace", "task_suspend", "thread_"] {
+                for word in ["processor_set", "TASK_KERNEL_PORT", "mach_vm_", "mach_vm_protect", "vm_protect", "ptrace", "task_suspend", "thread_"] {
                     XCTAssertFalse(text.contains(word), "\(file): \(word)")
                 }
-                if file != "LabPort.swift" { XCTAssertFalse(text.contains("_for_pid") || text.contains("LabPort.system("), file) }
+                if file != "LabPort.swift" { XCTAssertFalse(text.contains("_for_pid") || text.contains("LabPort.system(") || text.contains("LabPort.control("), file) }
+                if file != "LabHand.swift" { XCTAssertFalse(text.contains(".controlPort("), file) }
                 all += text
             }
         }
@@ -67,13 +69,19 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
         XCTAssertEqual(count("task_get_special_port(whole, TASK_READ_PORT, &port)", all), 1)
         XCTAssertEqual(count("LabPort.system", all), 1, "the default of LabSystem")
         XCTAssertEqual(count(".readPort(", all), 1, "one call, not repeated")
+        XCTAssertEqual(count("task_for_pid(", all), 1)
+        XCTAssertEqual(count("LabPort.control)", all), 1, "the default of LabSystem")
+        XCTAssertEqual(count(".controlPort(", all), 1)
+        XCTAssertEqual(count("MachWriter(", all), 1)
+        XCTAssertEqual(count("LabHand(", all), 1)
         let server = try XCTUnwrap(sources("ProcessMemoryToolCore")["LabServer.swift"])
-        let yes = try XCTUnwrap(server.range(of: "guard case .yes(let yes) = answer, yes == LabYes(about, .read) else { return leave(.failed(.no)) }")), call = try XCTUnwrap(server.range(of: "system.readPort(yes)"))
+        let yes = try XCTUnwrap(server.range(of: "guard case .yes(let yes) = answer, yes.about == about else { return leave(.failed(.no)) }")), call = try XCTUnwrap(server.range(of: "system.readPort(yes)"))
         XCTAssertLessThan(yes.lowerBound, call.lowerBound)
     }
 
     /// sec-1, M8: no way to a port without the yes of the button. What asks macOS takes a LabYes; a release makes one in the
-    /// handler of Allow Reading alone, and that is run by the button alone.
+    /// handler of Allow Reading alone, and that is run by the button alone. #3411: this yes is for reading, and nothing in a release makes
+    /// one for changing yet, so a release cannot change anything yet. The button that does goes into this list.
     func testOnlyTheButtonsHandlerMakesAYes() throws {
         var made: [String] = [], answered: [String] = []
         for target in Self.targets {
@@ -84,13 +92,15 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(made.sorted(), ["LabQuestionWindow.swift: end(.yes(LabYes(panel.about, .read)))",
-                                       "LabServer.swift: guard case .yes(let yes) = answer, yes == LabYes(about, .read) else { return leave(.failed(.no)) }"], "the second only compares")
-        XCTAssertEqual(answered.sorted(), ["LabQuestionWindow.swift", "LabServer.swift"])
+        XCTAssertEqual(made.sorted(), ["LabQuestionWindow.swift: end(.yes(LabYes(panel.about, .read)))"])
+        XCTAssertEqual(answered.sorted(), ["LabQuestionWindow.swift", "LabServer.swift", "LabServer.swift"], "the server only looks at them")
 
         let port = try XCTUnwrap(sources("ProcessMemoryToolCore")["LabPort.swift"]), system = try XCTUnwrap(sources("ProcessMemoryToolCore")["LabSystem.swift"])
         XCTAssertTrue(port.contains("static func system(_ yes: LabYes) -> (kern_return_t, mach_port_t) {"))
         XCTAssertTrue(port.contains("call(mach_task_self_, yes.about.target.pid, &port)"))
+        XCTAssertTrue(port.contains("static func control(_ yes: LabYes) -> (kern_return_t, mach_port_t) {\n        guard yes.right == .change else { return (KERN_NO_ACCESS, 0) }\n"))
+        XCTAssertTrue(port.contains("task_for_pid(mach_task_self_, yes.about.target.pid, &port)"))
+        XCTAssertTrue(system.contains("var controlPort: @Sendable (LabYes) -> (kern_return_t, mach_port_t)"))
         XCTAssertTrue(system.contains("var readPort: @Sendable (LabYes) -> (kern_return_t, mach_port_t)"))
 
         let window = try XCTUnwrap(sources("ProcessMemoryToolQuestion")["LabQuestionWindow.swift"])
@@ -135,7 +145,7 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
         for target in Self.targets {
             for (file, text) in try sources(target) {
                 let code = release(text, file)
-                for word in ["struct LabMadeUpAsker", "LabMadeUpAsker", "skipsSignature", "LabPort.gift", "func gift", "giftWord", "task_get_special_port", "TASK_READ_PORT",
+                for word in ["struct LabMadeUpAsker", "LabMadeUpAsker", "skipsSignature", "LabPort.gift", "func gift", "controlGift", "whole()", "giftWord", "task_get_special_port", "TASK_READ_PORT",
                              "mach_msg(", "mach_msg_header_t", "mach_ports_", "mach_port_allocate", "--"] {
                     let found = code.split(separator: "\n").filter { $0.contains(word) && !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
                     XCTAssertEqual(found, [], "\(file): \(word)")

@@ -142,9 +142,10 @@ final class ProcessMemoryMachAnswerTests: XCTestCase {
 
     // MARK: the writer
 
-    /// Two regions of memory made of an array, held and let go by counting.
+    /// Two regions of memory made of an array, held and let go by counting. The second is as long as asked for.
     private final class Made: Sendable {
-        let bytes = Shared([UInt8](repeating: 0, count: 0x8000))
+        let bytes: Shared<[UInt8]>, end: UInt64
+        init(second: Int = 0x4000) { (bytes, end) = (Shared([UInt8](repeating: 0, count: 0x4000 + second)), UInt64(0x4000 + second)) }
         let holds = Shared((taken: 0, open: 0))
         let secondProtection = Shared(VM_PROT_READ | VM_PROT_WRITE)
         let writes = Shared(0)
@@ -154,9 +155,9 @@ final class ProcessMemoryMachAnswerTests: XCTestCase {
             calls.hold = { _ in self.holds.change { $0.taken += 1; $0.open += 1 }; return (KERN_SUCCESS, 0) }
             calls.letGo = { _ in self.holds.change { $0.open -= 1 } }
             calls.region = { _, address, _ in
-                if address >= 0x8000 { return (KERN_INVALID_ADDRESS, MapEntry(start: 0, size: 0)) }
+                if address >= self.end { return (KERN_INVALID_ADDRESS, MapEntry(start: 0, size: 0)) }
                 let isSecond = address >= 0x4000
-                return (KERN_SUCCESS, MapEntry(start: isSecond ? 0x4000 : 0, size: 0x4000,
+                return (KERN_SUCCESS, MapEntry(start: isSecond ? 0x4000 : 0, size: isSecond ? self.end - 0x4000 : 0x4000,
                                                protection: isSecond ? self.secondProtection.value : VM_PROT_READ | VM_PROT_WRITE))
             }
             calls.read = { _, address, buffer in
@@ -205,6 +206,41 @@ final class ProcessMemoryMachAnswerTests: XCTestCase {
         XCTAssertEqual([made.holds.value.taken, made.holds.value.open], [3, 0])
     }
 
+    /// #3411: a long value the kernel took a part of only. It is said, with what lies there, and nothing is called written.
+    func testAPartOfALongWriteIsNotCalledWritten() throws {
+        let made = Made(), short = Shared(true)
+        var calls = made.calls(calls())
+        let write = calls.write
+        calls.write = { port, address, bytes in
+            _ = write(port, address, Array(bytes.prefix(short.value ? 0x3F00 : 0)))
+            return KERN_FAILURE
+        }
+        let writer = try writer(calls), new = [UInt8](repeating: 7, count: 0x5000)
+        XCTAssertEqual(writer.write(new, at: 0x100, expecting: [UInt8](repeating: 0, count: 0x5000)),
+                       .changed(now: [UInt8](repeating: 7, count: 0x3F00) + [UInt8](repeating: 0, count: 0x1100), wrote: true))
+        short.value = false
+        XCTAssertEqual(writer.write([1], at: 0x7000), .notWritable(.refused(KERN_FAILURE)))
+        XCTAssertEqual(made.holds.value.open, 0)
+    }
+
+    /// #3411: a value that is right costs one read and no hold. One that is not is looked at once more while the program is held.
+    func testKeepHoldsTheProgramOnlyToWrite() throws {
+        let made = Made(), writer = try writer(made.calls(calls()))
+        XCTAssertEqual(writer.keep(at: 0x100, count: 2) { $0 == [0, 0] ? nil : [0, 0] }, nil)
+        XCTAssertEqual([made.holds.value.taken, made.writes.value], [0, 0])
+        XCTAssertEqual(writer.keep(at: 0x100, count: 2) { _ in [5, 6] }, .written(old: [0, 0]))
+        XCTAssertEqual(Array(made.bytes.value[0x100..<0x102]), [5, 6])
+        var asked = 0
+        XCTAssertEqual(writer.keep(at: 0x100, count: 2) { _ in asked += 1; return asked == 1 ? [1, 1] : nil }, nil, "it became right in between")
+        XCTAssertEqual([asked, made.holds.value.taken, made.holds.value.open, made.writes.value], [2, 2, 0, 1])
+        made.secondProtection.value = VM_PROT_READ
+        XCTAssertEqual(writer.keep(at: 0x4000, count: 1) { _ in [1] }, .notWritable(.protected))
+        for (address, count, want) in [(UInt64(1), 0, WriteObstacle.badLength), (1, -1, .badLength), (1, MachWriter.mostBytes + 1, .badLength), (.max, 2, .nothingThere)] {
+            XCTAssertEqual(writer.keep(at: address, count: count) { _ in [1] }, .notWritable(want))
+        }
+        XCTAssertEqual(made.holds.value.open, 0)
+    }
+
     func testFailuresWhileHeldLetGoOnEveryWay() throws {
         let made = Made(), isGone = Shared(false), reads = Shared(0), good = Shared(0)
         var calls = made.calls(calls(isGone))
@@ -224,7 +260,7 @@ final class ProcessMemoryMachAnswerTests: XCTestCase {
     }
 
     func testAWriteThatCannotBeRightNeverHoldsTheProgram() throws {
-        let made = Made(), writer = try writer(made.calls(calls()))
+        let made = Made(second: 0x1_0000), writer = try writer(made.calls(calls()))
         XCTAssertEqual(writer.write([], at: 0x100), .notWritable(.badLength))
         XCTAssertEqual(writer.write([UInt8](repeating: 1, count: MachWriter.mostBytes + 1), at: 0x100), .notWritable(.badLength))
         XCTAssertEqual(writer.write([1, 2], at: 0x100, expecting: [0]), .notWritable(.badLength))

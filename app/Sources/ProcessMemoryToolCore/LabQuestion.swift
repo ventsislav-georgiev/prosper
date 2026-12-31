@@ -14,6 +14,9 @@ package struct LabQuestion: Equatable, Sendable {
     package let ownBuildBox: Bool
     /// What a yes to it is for.
     package let about: LabAbout
+    /// #3411: what Prosper wishes for: to read, or while it reads, to change too. Then only a yes to that counts, and a no
+    /// leaves the program open for reading.
+    package var wish = LabYes.Right.read
 }
 
 /// #3392: one start of one program (LabTarget: the number and version of its audit token, and the number the kernel never
@@ -27,8 +30,8 @@ package struct LabAbout: Equatable, Sendable {
 /// #3392 (sec-1, M8): the yes of the person. What asks macOS for a port takes nothing else, so there is no way to one without it. In
 /// a release only the handler of the button in LabQuestionWindow makes it; ProcessMemoryToolTargetTests holds that.
 package struct LabYes: Equatable, Sendable {
-    /// Reading and changing comes with the calls that change (#3363).
-    package enum Right: Sendable { case read }
+    /// Reading is in `change`.
+    package enum Right: Sendable { case read, change }
     package let about: LabAbout
     package let right: Right
     package init(_ about: LabAbout, _ right: Right) { (self.about, self.right) = (about, right) }

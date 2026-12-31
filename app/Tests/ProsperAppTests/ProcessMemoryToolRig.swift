@@ -18,7 +18,7 @@ final class LabToolRig: @unchecked Sendable {
         let asked = Shared<[LabQuestion]>([])
         /// How often the question was taken back.
         let withdrawn = Shared(0)
-        enum Answer { case no, read, other(LabAbout) }
+        enum Answer { case no, read, change, other(LabAbout) }
         let answer: Answer?
         /// Before the answer.
         let before: @Sendable () -> Void
@@ -31,6 +31,7 @@ final class LabToolRig: @unchecked Sendable {
             case nil: return
             case .no: mine = .no
             case .read: mine = .yes(LabYes(question.about, .read))
+            case .change: mine = .yes(LabYes(question.about, .change))
             case .other(let about): mine = .yes(LabYes(about, .read))
             }
             before()
@@ -41,14 +42,16 @@ final class LabToolRig: @unchecked Sendable {
 
     let prosper: Int32
     let ports = Shared(0)
+    /// How often the port that can change was asked for (#3411).
+    let controls = Shared(0)
     let exit = Shared<StageExit?>(nil)
-    private let server: LabServer
+    let server: LabServer
     private var decoder = LabDecoder(longest: LabWire.longestReply)
     private var isClosed = false
 
     /// A system that knows one made-up program and gives no port.
     static func system(_ port: @escaping @Sendable (LabYes) -> (kern_return_t, mach_port_t) = { _ in (KERN_FAILURE, 0) }) -> LabSystem {
-        var system = LabSystem(readPort: port)
+        var system = LabSystem(readPort: port, controlPort: { _ in (KERN_FAILURE, 0) })
         system.home = nil
         system.look = { $0 == LabToolRig.target.pid ? LabToolRig.facts : nil }
         system.judge = { _, _ in .ask(maker: "TEAM123456", lines: [.runsCommands], ownBuildBox: false) }
@@ -56,7 +59,8 @@ final class LabToolRig: @unchecked Sendable {
         return system
     }
 
-    init(_ system: LabSystem, asker: (any LabAsking)?, folder: URL, open: Double = 60, progress: Double = 0.25, first: [UInt8] = [], peer change: (inout StagePeer) -> Void = { _ in }) throws {
+    init(_ system: LabSystem, asker: (any LabAsking)?, folder: URL, open: Double = 60, progress: Double = 0.25, first: [UInt8] = [],
+         peer change: (inout StagePeer) -> Void = { _ in }, limits alter: (inout LabServerLimits) -> Void = { _ in }) throws {
         let ends = try XCTUnwrap(StagePipe.pair())
         prosper = ends.prosper
         var peer = StagePeer(identifier: "org.example.right") { getpid() }
@@ -64,11 +68,17 @@ final class LabToolRig: @unchecked Sendable {
         change(&peer)
         var limits = LabServerLimits()
         (limits.open, limits.progress) = (open, progress)
+        alter(&limits)
         var system = system
         let ports = ports, exit = exit, real = system.readPort
         system.readPort = { yes in
             ports.change { $0 += 1 }
             return real(yes)
+        }
+        let controls = controls, control = system.controlPort
+        system.controlPort = { yes in
+            controls.change { $0 += 1 }
+            return control(yes)
         }
         if !first.isEmpty { XCTAssertEqual(Darwin.send(prosper, first, first.count, 0), first.count) }
         server = LabServer(pipe: ends.helper, queue: DispatchQueue(label: "lab-rig"), peer: peer, system: system, asker: asker,
@@ -84,7 +94,16 @@ final class LabToolRig: @unchecked Sendable {
     }
 
     func say(_ message: LabMessage) { say(raw: LabWire.frame(message)) }
-    func say(raw: [UInt8]) { XCTAssertEqual(Darwin.send(prosper, raw, raw.count, 0), raw.count) }
+    /// In pieces, when it is more than the pipe holds.
+    func say(raw: [UInt8]) {
+        var rest = raw[...]
+        let end = Date(timeIntervalSinceNow: 60)
+        while !rest.isEmpty, Date() < end {
+            let sent = rest.withUnsafeBytes { Darwin.send(prosper, $0.baseAddress, $0.count, 0) }
+            if sent > 0 { rest = rest.dropFirst(sent) } else { usleep(1000) }
+        }
+        XCTAssertTrue(rest.isEmpty, "not all of it went out")
+    }
 
     /// The next word of the tool; nil: it ended, or said nothing for a minute.
     func next() throws -> LabMessage? {
@@ -131,8 +150,8 @@ final class LabRealTool: Sendable {
     /// What the hand-over met, with the kernel's answers.
     let notes = Shared<[String]>([])
 
-    /// `gives`: false throws the tool's question away.
-    func client(_ answer: String, on practice: PracticeRig, folder: URL, asker: String = "", isAnyParent: Bool = true, gives: Bool = true) throws -> MemoryToolClient {
+    /// `gives`: false throws the tool's question away. `ports`: how many questions are answered.
+    func client(_ answer: String, on practice: PracticeRig, folder: URL, asker: String = "", isAnyParent: Bool = true, gives: Bool = true, ports: Int = 1) throws -> MemoryToolClient {
         let facts = try XCTUnwrap(LabSystem.systemLook(practice.child.pid))
         let target = LabTarget(pid: facts.pid, unique: facts.unique, version: facts.version, path: try XCTUnwrap(facts.path))
         let url = Bundle(for: LabToolRig.self).bundleURL.deletingLastPathComponent().appendingPathComponent("ProsperMemoryTool")
@@ -140,7 +159,7 @@ final class LabRealTool: Sendable {
         let base = StageProcess.spawner(executable: url.path, arguments: [Self.word, answer, folder.path] + (isAnyParent ? ["--any-parent"] : []),
                                         testWord: Self.word)
         return MemoryToolClient(LabOpen(target: target, asker: asker, session: .none), spawner: { [self] pipe, onExit in
-            withService(of: practice, gives) {
+            withService(of: practice, gives, ports) {
                 base(pipe) { [exit] code in
                     exit.value = code
                     onExit(code)
@@ -169,7 +188,7 @@ final class LabRealTool: Sendable {
     }
 
     /// A child started in `body` finds a service port of this test in its third registered slot; the slots are put back.
-    private func withService(of practice: PracticeRig, _ gives: Bool, _ body: () -> StageChild?) -> StageChild? {
+    private func withService(of practice: PracticeRig, _ gives: Bool, _ ports: Int, _ body: () -> StageChild?) -> StageChild? {
         func failed(_ what: String, _ answer: kern_return_t) -> StageChild? {
             notes.change { $0.append("\(what): \(answer)") }
             return nil
@@ -186,7 +205,7 @@ final class LabRealTool: Sendable {
         // It answers, and then takes the port away, also when no child came.
         defer {
             let isStarted = child != nil, task = practice.controlPort(), port = service
-            Thread.detachNewThread { [self] in serve(port, task, isStarted, gives) }
+            Thread.detachNewThread { [self] in serve(port, task, isStarted, gives, ports) }
         }
         var list: mach_port_array_t?
         var count: mach_msg_type_number_t = 0
@@ -201,8 +220,9 @@ final class LabRealTool: Sendable {
         return child ?? failed("the program did not start", KERN_FAILURE)
     }
 
-    /// Answers one question with the control port, waits for it 10 s at most, and gives all three rights back.
-    private func serve(_ service: mach_port_t, _ task: mach_port_t, _ isStarted: Bool, _ gives: Bool) {
+    /// Answers this many questions with the control port, waits for the first 10 s at most and for others until the tool ends, and
+    /// gives all three rights back.
+    private func serve(_ service: mach_port_t, _ task: mach_port_t, _ isStarted: Bool, _ gives: Bool, _ ports: Int) {
         let room = UnsafeMutableRawPointer.allocate(byteCount: 256, alignment: 8)
         defer {
             room.deallocate()
@@ -211,21 +231,28 @@ final class LabRealTool: Sendable {
             mach_port_mod_refs(mach_task_self_, service, MACH_PORT_RIGHT_RECEIVE, -1)
         }
         guard isStarted else { return }
+        for number in 0..<ports where number == 0 || exit.value == nil {
+            guard serveOne(room, service, task, gives, within: number == 0 ? 10 : 100) else { return }
+        }
+    }
+
+    /// false: no more are answered.
+    private func serveOne(_ room: UnsafeMutableRawPointer, _ service: mach_port_t, _ task: mach_port_t, _ gives: Bool, within seconds: Double) -> Bool {
         let none = mach_port_name_t(MACH_PORT_NULL), head = room.assumingMemoryBound(to: mach_msg_header_t.self)
         memset(room, 0, 256)
-        let end = Date(timeIntervalSinceNow: 10)
+        let end = Date(timeIntervalSinceNow: seconds)
         var got = MACH_RCV_TIMED_OUT
         while got == MACH_RCV_TIMED_OUT, exit.value == nil, Date() < end { got = mach_msg(head, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, 256, service, 50, none) }
         guard got == MACH_MSG_SUCCESS, head.pointee.msgh_id == LabPort.giftWord else {
             notes.change { $0.append("the tool did not ask: \(got)") }
-            return
+            return false
         }
         asked.change { $0 += 1 }
         let reply = head.pointee.msgh_remote_port
         guard gives else {
             notes.change { $0.append("thrown away") }
             mach_port_deallocate(mach_task_self_, reply)
-            return
+            return false
         }
         memset(room, 0, 256)
         head.pointee.msgh_bits = MACH_MSGH_BITS_COMPLEX | mach_msg_bits_t(MACH_MSG_TYPE_MOVE_SEND_ONCE)
@@ -239,6 +266,7 @@ final class LabRealTool: Sendable {
         let sent = mach_msg(head, MACH_SEND_MSG | MACH_SEND_TIMEOUT, 40, 0, none, 10_000, none)
         notes.change { $0.append("answered: \(sent)") }
         if sent != MACH_MSG_SUCCESS { mach_port_deallocate(mach_task_self_, reply) }   // so that the tool hears of it
+        return sent == MACH_MSG_SUCCESS
     }
 }
 
@@ -285,7 +313,7 @@ extension LabCall {
         switch self {
         case .scanStart(let rule, let step, _, let range, let ending): "scanStart \(rule.told) step \(step) \(range) \(String(describing: ending))"
         case .scanNext(let rule): "scanNext \(rule.told)"
-        case .regions, .readMany, .scanUndo, .forget, .results: "\(self)"
+        case .regions, .readMany, .scanUndo, .forget, .results, .askToChange, .takeBack, .change, .hold, .letGo: "\(self)"
         }
     }
 }

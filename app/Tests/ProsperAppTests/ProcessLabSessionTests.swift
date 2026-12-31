@@ -230,7 +230,7 @@ final class ProcessLabSessionTests: XCTestCase {
     /// #3401: the tool does its calls in their order. So a forget is asked before the first search after it, or not at all.
     func testAForgetNeverMeetsTheHitsOfALaterSearch() async {
         func kinds(_ rig: LabSessionRig) -> [String] {
-            rig.tool.asked.map { switch $0 { case .first: "first"; case .next: "next"; case .undo: "undo"; case .forget: "forget"; case .rows: "rows"; case .values: "values" } }
+            rig.tool.asked.map { switch $0 { case .first: "first"; case .next: "next"; case .undo: "undo"; case .forget: "forget"; case .rows: "rows"; case .values: "values"; case .askToChange, .takeBack, .change, .hold, .letGo: "change" } }
         }
         // The time runs out, and a new search starts before the answer.
         let rig = Rig()
@@ -511,7 +511,7 @@ final class ProcessLabSessionTests: XCTestCase {
     /// sec-1, K3: it may be a password.
     func testWhatIsSearchedForIsInNoWords() async {
         let secret = "hunter2-correct-horse"
-        let noes: [MemoryNo] = [.scan(.badRule), .otherKind, .nothingToUndo, .unreadable, .file, .tooLong, .busy, .notOpen]
+        let noes: [MemoryNo] = [.scan(.badRule), .otherKind, .nothingToUndo, .unreadable, .file, .tooLong, .busy, .notOpen, .onlyReading, .changeNotAllowed, .alreadyAsking, .mayChangeAlready, .noQuestion, .tooManyHolds]
         for no in noes {
             let rig = Rig()
             await rig.open()

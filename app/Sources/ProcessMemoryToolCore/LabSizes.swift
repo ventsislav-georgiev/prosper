@@ -23,6 +23,11 @@ extension LabCall: SizesOnly {
         case .scanUndo: "scanUndo"
         case .forget: "forget"
         case .results(let from, let count): "results, \(count) from \(from)"
+        case .askToChange: "askToChange"
+        case .takeBack: "takeBack"
+        case .change(let list): "change, \(list.count) values"
+        case .hold(let rows): "hold, \(rows.count) rows"
+        case .letGo(let ids): "letGo, \(ids.count) rows"
         }
     }
 }
@@ -36,6 +41,10 @@ extension LabReply: SizesOnly {
         case .undone(let hits): "undone, \(hits.count) hits"
         case .forgotten: "forgotten"
         case .results(let rows): "results, \(rows.count) rows"
+        case .asking: "asking"
+        case .takenBack: "takenBack"
+        case .changed(let list): "changed, \(list.count) answers"
+        case .holding(let count): "holding, \(count) rows"
         case .refused(let why): "refused, \(why)"
         }
     }

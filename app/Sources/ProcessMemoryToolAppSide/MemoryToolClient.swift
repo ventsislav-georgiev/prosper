@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import ProcessMemoryCore
 import ProcessMemoryToolCore
 import ProsperAppBlock
 import ProsperAppStageCore
@@ -206,6 +207,11 @@ package final class MemoryToolClient: @unchecked Sendable {
             got.count == asked.count && zip(asked, got).allSatisfy { piece, bytes in bytes.map { $0.count == Int(piece.count) } ?? true }
         case (.results(_, let count), .results(let rows)):
             rows.count <= Int(count) && rows.allSatisfy { row in row.now.map { $0.count == row.old.count } ?? true }
+        case (.askToChange, .asking), (.takeBack, .takenBack): true
+        case (.change(let asked), .changed(let got)): got.count == asked.count && zip(got, asked).allSatisfy { $0.fits($1) }
+        case (.hold(let rows), .holding(let count)): (rows.count...MemoryHold.most).contains(Int(count))
+        case (.letGo, .holding(let count)): count <= MemoryHold.most
+        case (.askToChange, _), (.takeBack, _), (.change, _), (.hold, _), (.letGo, _): false
         case (.regions, _), (.readMany, _), (.scanStart, _), (.scanNext, _), (.scanUndo, _), (.forget, _), (.results, _): false
         }
     }

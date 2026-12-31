@@ -19,6 +19,11 @@ package enum MemoryAsk: Equatable, Sendable {
     case first(MemorySearch), next(MemorySearch), undo, rows(from: Int, count: Int), values([MemorySpot])
     /// All hits and the step back are of no more use. Not while a search runs: cancel it first.
     case forget
+    /// #3411: whether the program may be changed too. The answer is `asking`; MemoryNews.mayChange says how it ended.
+    case askToChange, takeBack
+    /// `MemoryChange.most` at most. A change is taken back by the same one with new and expected bytes changed round.
+    case change([MemoryChange])
+    case hold([MemoryHold]), letGo([UInt32])
 }
 
 package struct MemorySpot: Equatable, Sendable {
@@ -60,6 +65,11 @@ package enum MemoryAnswer: Equatable, Sendable {
     case rows([MemoryRow])
     /// In the order asked for; nil: cannot be read.
     case values([[UInt8]?])
+    case asking, takenBack
+    /// In the order asked for.
+    case changed([MemoryChanged])
+    /// How many rows are held now.
+    case holding(Int)
 }
 
 /// A hit.
@@ -90,6 +100,7 @@ package enum MemoryNo: Error, Equatable, Sendable {
     /// The hits are of another kind than the rule.
     case otherKind
     case nothingToUndo, unreadable, file, tooLong, busy, notOpen
+    case onlyReading, changeNotAllowed, alreadyAsking, mayChangeAlready, noQuestion, tooManyHolds
     /// `MemoryNews.over` says why.
     case over
 
@@ -104,6 +115,12 @@ package enum MemoryNo: Error, Equatable, Sendable {
         case .tooLong: "This is too long to search for."
         case .busy: "Prosper is still waiting for earlier answers. Try again in a moment."
         case .notOpen: "The program is not open yet."
+        case .onlyReading: "You allowed Prosper to read this program, not to change it."
+        case .changeNotAllowed: "macOS did not allow Prosper to change this program."
+        case .alreadyAsking: "Prosper is asking you already."
+        case .mayChangeAlready: "Prosper may change this program already."
+        case .noQuestion: "Prosper is not asking you anything now."
+        case .tooManyHolds: "Prosper holds \(MemoryHold.most) values at most."
         }
     }
 }
@@ -114,6 +131,9 @@ package enum MemoryNews: Equatable, Sendable {
     case progress(done: UInt64, all: UInt64), done(found: Int)
     /// `words`: said instead of those of ScanWords.
     case stopped(ScanStop, words: String? = nil)
+    case mayChange(MemoryMayChange)
+    /// This row is not held any more; the others are.
+    case letGo(id: UInt32, MemoryObstacle)
     /// Once, and the last one.
     case over(MemoryOver)
 }
