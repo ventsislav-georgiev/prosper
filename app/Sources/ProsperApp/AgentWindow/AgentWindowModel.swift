@@ -826,12 +826,12 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// empty (it takes the pick); every change of it is saved at once (autosave); the single-pane view never is.
     var layoutMade: Bool {
         guard AgentPaneLayout.splitsEnabled, let s = layouts else { return false }
-        return parked != nil || layout.panes.count >= 2 || s.layouts.count >= 2 || Self.isLoneWeb(layout)
+        return parked != nil || layout.panes.count >= 2 || s.layouts.count >= 2 || Self.keepsPages(layout)
     }
 
     /// #2791: a browser pane alone in its layout. The only layout too is then set aside by a pick (layoutMade), so its pages
-    /// go on, and the Layouts section shows, the way back to it.
-    private static func isLoneWeb(_ l: PaneLayout) -> Bool { l.panes.count == 1 && l.panes.first?.target?.webOwner != nil }
+    /// go on, and the Layouts section shows, the way back to it. #2792: so with a hidden one.
+    private static func keepsPages(_ l: PaneLayout) -> Bool { !l.hidden.isEmpty || l.panes.count == 1 && l.panes.first?.target?.webOwner != nil }
 
     /// #901 B3 step 2 (decision c): the pane bind(nil) emptied in memory and the target it had; nil while the island is on.
     private var offEmptied: (layout: UUID, pane: UUID, target: PaneTarget?)?
@@ -1188,7 +1188,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     private func closedToOne() {
         guard AgentPaneLayout.splitsEnabled, parked == nil, layout.panes.count == 1 else { return }
         let left = layout.panes.first?.target
-        if left?.webOwner != nil { return }   // #2848: a browser pane left alone keeps its layout, and so its pages
+        if Self.keepsPages(layout) { return }   // #2848: a browser pane left alone keeps its layout, and so its pages
         guard deleteLayout(layout.id) == nil, let id = Self.rowID(left) else { return }
         if case let .success(l) = layoutMade ? lockedShowing(id) : showing(id), l != layout { adopt(l); autosave() }   // #1895 (R1894 i2): saved at once
     }
@@ -2728,7 +2728,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// `sections` for the titles): a refresh that changes none of them gives the same rows.
     var layoutRows: [LayoutRow]? {
         guard AgentPaneLayout.splitsEnabled, let s = layouts, (parked ?? layout).panes.count >= 2 || s.layouts.count >= 2
-                || Self.isLoneWeb(parked ?? layout)
+                || Self.keepsPages(parked ?? layout)
         else { return nil }
         let counts = attention?.layouts ?? [:]   // step 5: inactive layouts only (the map skips the active one)
         let busy = working ?? []
@@ -3773,6 +3773,31 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         openPane(.web(dir: key.dir, name: key.name), beside: layout.pane(showing: target(.live(key))), byAgent: byAgent)
     }
 
+    /// #2792: the person hid the browser pane of `key`: here, or in another layout while this one has none.
+    func hidesWebPane(of key: AgentSessionKey) -> Bool {
+        let t = PaneTarget.web(dir: key.dir, name: key.name)
+        return layout.pane(showing: t) == nil && (layout.hides(t) || layouts?.layouts.contains { $0.hides(t) } == true)
+    }
+
+    /// #2792: `key`'s browser pane out of sight, its pages kept; saved as a close is. False: it is not here, or its session is not.
+    @discardableResult
+    func hideWebPane(of key: AgentSessionKey) -> Bool {
+        let t = PaneTarget.web(dir: key.dir, name: key.name), shown = layout.focused
+        guard !closed, let pane = layout.pane(showing: t), let l = layout.hiding(t) else { return false }
+        keyFocus = .pane
+        adopt(l)
+        autosave()
+        cancelFormOfClosed(pane, shown: shown)
+        return true
+    }
+
+    /// A new browser pane is here: one that is hidden in a layout its session has left would keep the pages after a Close Pane.
+    private func forgetHidden(_ t: PaneTarget) {
+        guard let key = t.webOwner, var s = layouts else { return }
+        for i in s.layouts.indices where s.layouts[i].sessionPane(key) == nil { s.layouts[i].hidden.removeAll { $0.pane.target == t } }
+        autosave(s)   // no change writes nothing
+    }
+
     /// #2853: why the person's browser pane did not open, over `pane`, where they clicked.
     func refuseWebPane(_ words: String, at pane: UUID?) {
         if let pane { focusPane(pane) }
@@ -3780,9 +3805,18 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     }
 
     private func openPane(_ t: PaneTarget, beside other: UUID?, byAgent: Bool = false) -> Result<BesidePane?, BesideRefusal> {
+        if byAgent, !closed, AgentPaneLayout.splitsEnabled, let key = t.webOwner, hidesWebPane(of: key) { return .success(nil) }   // #2792: only the person shows it
         guard AgentPaneLayout.splitsEnabled else { return .failure(.splitsOff) }
         guard !closed else { return .failure(.windowClosed) }
         guard newSession == nil else { return .failure(.formOpen) }
+        if layout.hides(t) {
+            switch layout.showing(t, minimum: paneMinimum, in: CGRect(origin: .zero, size: paneArea.size)) {
+            case .failure(let why): return .failure(why == .cap ? .paneCap : .noRoom)
+            case let .success(l):
+                adopt(l)
+                return .success(nil)
+            }
+        }
         guard layout.zoomed == nil else { return .failure(.zoomed) }
         // In the layout but not drawn: the window is too small for its panes (3.4), so there is no room for it.
         if let p = layout.pane(showing: t) { return shownPanes.contains(p) ? .success(nil) : .failure(.noRoom) }
@@ -3807,6 +3841,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
             } else {
                 adopt(l)
             }
+            forgetHidden(t)
             return .success(BesidePane(pane: made, view: home.map { (layout, $0) }))
         }
     }
@@ -3858,7 +3893,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
             }
             return true
         }
-        if AgentPaneLayout.splitsEnabled, store != nil, parked == nil, layoutRenaming != l.id, l.panes.count == 1,
+        if AgentPaneLayout.splitsEnabled, store != nil, parked == nil, layoutRenaming != l.id, l.panes.count == 1, l.hidden.isEmpty,
            Self.rowID(l.panes.first?.target) != nil, case let .success(out)? = layouts?.deleting(l.id), let home = out.activeLayout {
             parked = home   // before the save, which tells webPaneGone
             autosave(out)

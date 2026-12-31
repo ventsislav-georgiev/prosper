@@ -99,6 +99,7 @@ final class AgentGoMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
         ]
         if AgentsNSWindow.isLive(.web) { e.append(drawerEntry(AgentsDrawerChord.web.title, .web)) }   // #2862
         if AgentsNSWindow.isLive(.ask) { e.append(drawerEntry(AgentsDrawerChord.ask.title, .ask)) }   // #2888
+        if AgentsNSWindow.isLive(.webToggle) { e.append(drawerEntry(AgentsDrawerChord.webToggle.title, .webToggle)) }   // #2792
         e += [
             nil,
             Entry("Find\u{2026}", "f", c, .key(.find)),
@@ -232,6 +233,7 @@ extension AgentsNSWindow {
                 if case .key(.xrayBoth) = a { return !renaming && !form }
                 if case .key(.web) = a { return !renaming && !form && Self.isLive(.web) }
                 if case .key(.ask) = a { return !renaming && !form && Self.isLive(.ask) }
+                if case .key(.webToggle) = a { return !renaming && !form && Self.isLive(.webToggle) }
                 return false
             }
             return Self.route(e, responder: .other, sidebarFocused: sidebarFocused, terminalMode: model.paneHasTerminal,

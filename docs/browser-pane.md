@@ -12,6 +12,12 @@ A page opens only when there is a place for it: Agent Sessions is open, the sess
 
 No card comes up for the pages Claude opens or reloads, because you see them in the pane. `ProsperApp ctl log` lists each of them. The cards for other changes have a switch in the same place, **Show a card for each change**.
 
+## Hide the browser pane
+
+Press the globe in the header of the session, press Option-Command-L, or choose **Hide Browser Pane** in the "⋯" menu of either pane. The pages stay open as they are, and Claude goes on using them. The same press shows the pane again, at the same place and size, or beside the session when that place is gone. **Close Pane** still closes the pane and its pages.
+
+Only you show a hidden pane: a command of Claude never does. A blue dot on the globe says that Claude uses a page you do not see. A larger amber dot says that a page there waits for you: you have taken it over, or Claude points at something on it. A hidden pane is still hidden after Prosper starts again.
+
 ## Open a page yourself
 
 Press the globe in the header of a running session, choose **Open Browser Pane** in the "⋯" menu of its pane, or press Command-L. The session's browser pane opens beside it with an empty address field, and nothing is loaded yet. The plus after the last tab does the same in an open pane.

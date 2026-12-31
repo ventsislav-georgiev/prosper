@@ -375,8 +375,10 @@ enum AgentsDrawerChord: String, CaseIterable, Sendable {
     /// #2862: no drawer, but a key of the same window, kept, shown and refused as those: Open Browser Pane, Command-L. After
     /// them: a drawer chord the person put on its key before wins.
     case web
-    /// #2888: the same for the bar under a page, Shift-Command-L. Last, for the same reason.
+    /// #2888: the same for the bar under a page, Shift-Command-L. After them for the same reason.
     case ask
+    /// #2792: the globe's press: hides the browser pane of the focused session, shows it again, or opens one. After them too.
+    case webToggle
 
     var title: String {
         switch self {
@@ -385,6 +387,7 @@ enum AgentsDrawerChord: String, CaseIterable, Sendable {
         case .both: return "Toggle Context and Activity"
         case .web: return "Open Browser Pane"
         case .ask: return "Ask About This Page"
+        case .webToggle: return "Hide or Show Browser Pane"
         }
     }
 
@@ -396,6 +399,7 @@ enum AgentsDrawerChord: String, CaseIterable, Sendable {
         case .both: return KeyCombo(keyCode: UInt32(kVK_ANSI_Grave), carbonModifiers: mods, display: "\u{21E7}\u{2318}`")
         case .web: return KeyCombo(keyCode: UInt32(kVK_ANSI_L), carbonModifiers: UInt32(cmdKey), display: "\u{2318}L")
         case .ask: return KeyCombo(keyCode: UInt32(kVK_ANSI_L), carbonModifiers: mods, display: "\u{21E7}\u{2318}L")
+        case .webToggle: return KeyCombo(keyCode: UInt32(kVK_ANSI_L), carbonModifiers: UInt32(cmdKey | optionKey), display: "\u{2325}\u{2318}L")
         }
     }
 

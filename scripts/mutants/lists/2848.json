@@ -6,7 +6,7 @@
      "old": "case let .web(d, n): .web(dir: d, name: n)\n", "new": "case let .web(d, n): .local(dir: d, name: n)\n",
      "expect": "killed", "filter": "AgentWebPaneTests/testASessionAndItsBrowserPaneAreTwo", "note": "the two could not be in one layout"},
     {"name": "m2_a_lone_browser_pane_loses_its_layout", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-     "old": "        if left?.webOwner != nil { return }", "new": "        if false { return }",
+     "old": "        if Self.keepsPages(layout) { return }", "new": "        if false { return }",
      "expect": "killed", "filter": "AgentWebPaneTests/testOnePaneLeft", "note": "Close Pane on the session would close the pages"},
     {"name": "m3_told_on_every_save", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
      "old": "s.webOwners.subtracting(n.webOwners).forEach(webPaneGone)", "new": "s.webOwners.forEach(webPaneGone)",

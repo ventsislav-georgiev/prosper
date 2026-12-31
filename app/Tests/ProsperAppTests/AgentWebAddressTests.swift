@@ -139,7 +139,7 @@ import XCTest
         let item = AgentWindowMenuEntry.pane("Open Browser Pane", enabled: true, verb: .web)
         func there(_ i: Int) -> Bool {
             let menu = AgentWindowControls.paneMenu(m, pane: m.layout.panes[i].id), has = menu.contains(item)
-            XCTAssertEqual(AgentWebButton.of(menu) { _ in } != nil, has)
+            XCTAssertEqual(AgentWebButton.of(menu) { _ in } != nil, has || menu.contains { if case .pane(_, _, .webShow) = $0 { true } else { false } })   // #2792
             return has
         }
         XCTAssertEqual([there(0), there(1), there(2)], [true, false, false], "runs, does not run, a browser pane")
@@ -526,6 +526,22 @@ import XCTest
         XCTAssertTrue(there, "no \(label)", line: line)
         guard let o = pressable(view, label) else { return }
         if let p = o as? NSAccessibilityProtocol { _ = p.accessibilityPerformPress() } else { _ = o.perform(NSSelectorFromString("accessibilityPerformPress")) }
+    }
+
+    /// #2792: hidden while the person types: the keyboard goes, and what they typed is there when it is shown again.
+    func testATypedAddressSurvivesHideAndShow() async throws {
+        let r = try rig(), e = try await draft(r)
+        type("site.example/typed", e)
+        let id = try XCTUnwrap(pages.drafts[key]?.id)
+        AgentWindowControls.runPane(.webHide, pane: r.api, in: r.m)
+        XCTAssertTrue(webPane(r) == nil)
+        XCTAssertEqual(r.m.layout.focused, r.api)
+        let gone = await shows(r) { r.editor == nil }
+        XCTAssertTrue(gone, "the address gave the keyboard up")
+        AgentWindowControls.runPane(.webShow, pane: r.api, in: r.m)
+        XCTAssertTrue(webPane(r) != nil)
+        XCTAssertEqual(pages.drafts[key]?.id, id)
+        XCTAssertEqual(pages.shownAddress(id), "site.example/typed")
     }
 
     /// The globe in the header and the plus after the tabs each put a draft in front with the keyboard in its address.

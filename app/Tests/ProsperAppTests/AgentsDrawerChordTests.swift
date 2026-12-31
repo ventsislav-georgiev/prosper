@@ -163,7 +163,7 @@ final class AgentsDrawerChordTests: XCTestCase {
         AgentWebPages.shared.isOn = { on }
         func inMenu() -> AgentGoMenu.Entry? { AgentGoMenu.entries(splits: true).compactMap { $0 }.first { $0.title == "Ask About This Page" } }
         let l = try key("l", Self.sc, 37), combo = AgentsDrawerChord.ask.defaultCombo, w = AgentsNSWindow.windowChords
-        XCTAssertEqual(AgentsDrawerChord.allCases.last, .ask, "every other chord is asked first")
+        XCTAssertEqual(AgentsDrawerChord.allCases.suffix(2), [.ask, .webToggle], "every drawer chord is asked first")
         XCTAssertTrue(ShortcutStore.drawerRefusal(combo, for: .ask, windowChords: w, menuChords: []) == nil, "no key of the window or of the defaults has it")
         for r in [AgentsNSWindow.ResponderKind.text, .terminal, .page, .other] { XCTAssertEqual(route(l, r), .ask, "\(r)") }
         XCTAssertEqual(route(try key("l", Self.sc, 35)), .ask, "by its letter (Dvorak)")
@@ -310,7 +310,7 @@ final class AgentsDrawerChordTests: XCTestCase {
         let none = ShortcutCatalog.build(prosperActions: [], combos: [:])
         XCTAssertFalse(none.contains { $0.kind == .agentsWindow })
         let rows = ShortcutCatalog.build(prosperActions: [], combos: [:], drawerCombos: [:]).filter { $0.kind == .agentsWindow }
-        XCTAssertEqual(rows.map(\.title), ["Toggle Context", "Toggle Activity", "Toggle Context and Activity", "Open Browser Pane", "Ask About This Page"])
+        XCTAssertEqual(rows.map(\.title), ["Toggle Context", "Toggle Activity", "Toggle Context and Activity", "Open Browser Pane", "Ask About This Page", "Hide or Show Browser Pane"])
         XCTAssertTrue(rows.allSatisfy { $0.defaultCombo == $0.combo && !$0.isUserCreated && $0.category == "Agents Window" })
     }
 

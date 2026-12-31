@@ -2,36 +2,52 @@ import AppKit
 import ProsperDCH
 import SwiftUI
 
-/// #2853: the globe in the header of a session's pane; there with the menu's Open Browser Pane, and it runs the same.
-/// #3352: with a dot while Claude uses a page of the session that is in no pane on screen; the press then brings that pane back.
+/// #2853: the globe in the header of a session's pane; there with the menu's items for the browser pane, and it runs the same.
+/// #2792: one press opens the pane, shows it or hides it. #3352: with a dot while Claude uses a page of the session that is in no
+/// pane on screen; a larger one, amber, when a page there waits for the person.
 struct AgentWebButton: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var holder = AgentWebPages.shared.holder
     @Environment(\.agentPaneID) private var pane
     @Environment(\.agentPaneModel) private var model
-    let open: () -> Void
+    let press: AgentWebPages.Press
+    let run: (AgentPaneVerb) -> Void
 
-    static let help = "Open a browser pane"
-    static let awayHelp = "Claude is using a page you do not see"
+    static let help = "Open a browser pane", showHelp = "Show the browser pane", hideHelp = "Hide the browser pane"
+    static let awayHelp = "Show the browser pane. Claude is using a page you do not see"
+    static let waitsHelp = "Show the browser pane. A page there waits for you"
     static var width: CGFloat { sz(22) }
 
     static func of(_ panes: [AgentWindowMenuEntry], _ run: @escaping (AgentPaneVerb) -> Void) -> AgentWebButton? {
-        panes.contains { if case .pane(_, _, .web) = $0 { true } else { false } } ? AgentWebButton { run(.web) } : nil
+        func has(_ verb: AgentPaneVerb) -> Bool { panes.contains { if case .pane(_, _, verb) = $0 { true } else { false } } }
+        let press: AgentWebPages.Press? = if has(.webHide) { .hide } else if has(.webShow) { .show } else if has(.web) { .open } else { nil }
+        return press.map { AgentWebButton(press: $0, run: run) }
     }
 
-    /// The session of the pane, while the mark is on.
-    private var away: (key: AgentSessionKey, pane: UUID, model: AgentWindowModel)? {
-        guard !holder.away.isEmpty, let pane, let model, case let .session(dir, name)? = model.layout.panes.first(where: { $0.id == pane })?.target else { return nil }
-        let key = AgentSessionKey(dir: dir, name: name)
-        return holder.away.contains(key) ? (key, pane, model) : nil
+    enum Mark { case none, away, waits }
+
+    private var mark: Mark {
+        guard press != .hide, !holder.away.isEmpty || !holder.waiting.isEmpty, let pane, let model, let key = AgentWindowControls.webKey(model, pane: pane) else { return .none }
+        return press == .show && holder.waiting.contains(key) ? .waits : holder.away.contains(key) ? .away : .none
+    }
+
+    static func words(_ press: AgentWebPages.Press, _ mark: Mark) -> String {
+        switch (press, mark) {
+        case (.hide, _): hideHelp
+        case (_, .waits): waitsHelp
+        case (_, .away): awayHelp
+        case (.show, .none): showHelp
+        case (.open, .none): help
+        }
     }
 
     var body: some View {
-        let away = away, help = away == nil ? Self.help : Self.awayHelp
-        Button { if let away { AgentWebPages.shared.bringBack(away.key, in: away.model, from: away.pane) } else { open() } } label: {
-            Image(systemName: AgentMenuSymbol.web).font(Neon.font(11, weight: .medium)).foregroundStyle(away == nil ? Neon.textSecondary : Neon.blue)
+        let mark = mark, help = Self.words(press, mark), side = sz(mark == .waits ? 7 : 5)
+        let colour = mark == .none ? Neon.textSecondary : mark == .away ? Neon.blue : AgentSidebarRowView.amberInk
+        Button { run(press == .hide ? .webHide : press == .show || mark != .none ? .webShow : .web) } label: {
+            Image(systemName: AgentMenuSymbol.web).font(Neon.font(11, weight: .medium)).foregroundStyle(colour)
                 .frame(width: Self.width, height: sz(18))
-                .overlay(alignment: .topTrailing) { if away != nil { Circle().fill(Neon.blue).frame(width: sz(5), height: sz(5)).padding(sz(2)) } }
+                .overlay(alignment: .topTrailing) { if mark != .none { Circle().fill(colour).frame(width: side, height: side).padding(sz(1)) } }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

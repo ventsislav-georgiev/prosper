@@ -193,6 +193,7 @@ import XCTest
             (18, "1", .command, .jump(1)), (25, "9", .command, .jump(9)), (18, "1", [.command, .option], .jump(10)),
             (37, "l", .command, .web),   // #2862: Open Browser Pane
             (37, "l", [.command, .shift], .ask),   // #2888: Ask About This Page
+            (37, "l", [.command, .option], .webToggle),   // #2792
         ]
         for sidebar in [false, true] {
             for (code, text, mods) in passes {

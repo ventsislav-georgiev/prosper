@@ -608,6 +608,8 @@ final class AgentsNSWindow: NSWindow {
         case web
         /// #2888: Shift-Command-L (rebindable, as those), while the browser pane is on (AgentWebPages.ask(in:)).
         case ask
+        /// #2792: Option-Command-L (rebindable, as those), while the browser pane is on (AgentWebPages.toggle).
+        case webToggle
         /// The window's, doing nothing here (a chord under the New session form, a held Command-N).
         case swallow
         case pass
@@ -639,7 +641,7 @@ final class AgentsNSWindow: NSWindow {
         let r = paneRoute(event, responder: responder, sidebarFocused: sidebarFocused, terminalMode: terminalMode,
                           renaming: renaming)
         switch r {
-        case .session, .jump, .find, .findNext, .font, .stopOrRemove, .xray, .xrayBoth, .web, .ask:
+        case .session, .jump, .find, .findNext, .font, .stopOrRemove, .xray, .xrayBoth, .web, .ask, .webToggle:
             return form ? .swallow : r
         case .card: return form ? .pass : r
         default: return r
@@ -846,6 +848,7 @@ final class AgentsNSWindow: NSWindow {
             AgentWebPages.shared.openAddress(in: model)
         case .ask:   // #2888: with no page nothing happens, and the key stops here, as Command-L's
             AgentWebPages.shared.ask(in: model)
+        case .webToggle: AgentWebPages.shared.toggle(in: model)   // #2792
         case .swallow: break
         case .sidebar, .pass: return false
         }
@@ -885,12 +888,13 @@ final class AgentsNSWindow: NSWindow {
         case .both: return .xrayBoth
         case .web: return .web
         case .ask: return .ask
+        case .webToggle: return .webToggle
         }
     }
 
-    /// #2862: Open Browser Pane and Ask About This Page are no chords while the browser pane is off: a key goes where it went without them.
+    /// #2862: Open Browser Pane, Ask About This Page and Hide or Show Browser Pane are no chords while the browser pane is off: a key goes where it went without them.
     static func isLive(_ chord: AgentsDrawerChord) -> Bool {
-        chord != .web && chord != .ask || AgentPaneLayout.splitsEnabled && AgentWebPages.shared.isOn()
+        chord != .web && chord != .ask && chord != .webToggle || AgentPaneLayout.splitsEnabled && AgentWebPages.shared.isOn()
     }
 
     /// #2522: a drawer chord's table row from its stored combo; nil while it is cleared (no key), its key has no
@@ -923,7 +927,9 @@ final class AgentsNSWindow: NSWindow {
     }
 
     static func drawerKeyMatches(_ c: KeyCombo, _ chord: AgentsDrawerChord, _ event: NSEvent, _ key: String?) -> Bool {
-        if chord == .activity || chord == .web || chord == .ask, let letter = KeyCombo.codeToName[Int(c.keyCode)], letter.count == 1,
+        // #2792: with Option a layout without Latin letters gives its own one, so there the key itself counts.
+        let isLetter = chord == .activity || chord == .web || chord == .ask || chord == .webToggle && key?.allSatisfy(\.isASCII) == true
+        if isLetter, let letter = KeyCombo.codeToName[Int(c.keyCode)], letter.count == 1,
            letter.unicodeScalars.allSatisfy({ (0x61...0x7a).contains($0.value) }) {
             return key == letter
         }

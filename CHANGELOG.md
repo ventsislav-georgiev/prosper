@@ -146,6 +146,9 @@ tag from the now-released section and put it on the new top draft.
   fails with "That group no longer exists". (#3379)
 - Browser pane: reloading a page now works even when the page moves within itself at that moment; if the reload still
   cannot start, you are told so instead of waiting for ever. (#3371)
+- Hide the browser pane of a session and show it again at the same place, with the globe in the session's header, the
+  "⋯" menu or Option-Command-L. The pages stay open and Claude goes on using them; the globe is marked when one of
+  them waits for you. (#2792)
 
 ## v2.215.0
 

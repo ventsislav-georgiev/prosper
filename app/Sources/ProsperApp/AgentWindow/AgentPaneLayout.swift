@@ -87,18 +87,20 @@ struct PaneLayout: Hashable, Codable, Identifiable {
     var focused: UUID
     /// A pane id, or nil.
     var zoomed: UUID?
+    /// #2792: the browser panes the person hid, each with its place; none of them is in the tree.
+    var hidden: [HiddenPane] = []
     /// Pane ids, most recently focused first: `neighbour` ties and the focus after a close (QA D3).
     /// Runtime only: not saved, not compared.
     var recent: [UUID] = []
 
-    private enum CodingKeys: String, CodingKey { case id, name, tree, focused, zoomed }
+    private enum CodingKeys: String, CodingKey { case id, name, tree, focused, zoomed, hidden }
 
     static func == (a: PaneLayout, b: PaneLayout) -> Bool {
-        a.id == b.id && a.name == b.name && a.tree == b.tree && a.focused == b.focused && a.zoomed == b.zoomed
+        a.id == b.id && a.name == b.name && a.tree == b.tree && a.focused == b.focused && a.zoomed == b.zoomed && a.hidden == b.hidden
     }
 
     func hash(into h: inout Hasher) {
-        h.combine(id); h.combine(name); h.combine(tree); h.combine(focused); h.combine(zoomed)
+        h.combine(id); h.combine(name); h.combine(tree); h.combine(focused); h.combine(zoomed); h.combine(hidden)
     }
 
     /// One pane, focused: the default layout (8.1) and a New Layout.
@@ -124,7 +126,46 @@ struct PaneLayout: Hashable, Codable, Identifiable {
         var out = PaneLayout(id: UUID(), name: name, tree: copy(tree), focused: focused, zoomed: nil)
         out.focused = fresh[focused] ?? out.order.first ?? out.focused
         out.zoomed = zoomed.flatMap { fresh[$0] }
+        out.hidden = hidden.map { h in
+            var h = h
+            (h.pane, h.beside) = (Pane(id: UUID(), target: h.pane.target), h.beside.compactMap { fresh[$0] })
+            return h
+        }
         return out
+    }
+}
+
+/// #2792: a browser pane out of the tree, and the split it was in: which side it had, and the panes of the other one.
+struct HiddenPane: Hashable, Codable {
+    var pane: Pane
+    var axis: PaneNode.Axis
+    var ratio: Double
+    var isFirst: Bool
+    var beside: [UUID]
+}
+
+extension PaneLayout {
+    /// As the compiler writes them, but for `hidden`: no key without a hidden pane, and an entry that does not read costs only itself.
+    init(from decoder: Decoder) throws {
+        struct Entry: Decodable {
+            let value: HiddenPane?
+            init(from decoder: Decoder) throws { value = try? HiddenPane(from: decoder) }
+        }
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try c.decode(UUID.self, forKey: .id), name: try c.decodeIfPresent(String.self, forKey: .name),
+                  tree: try c.decode(PaneNode.self, forKey: .tree), focused: try c.decode(UUID.self, forKey: .focused),
+                  zoomed: try c.decodeIfPresent(UUID.self, forKey: .zoomed),
+                  hidden: ((try? c.decode([Entry].self, forKey: .hidden)) ?? []).compactMap(\.value))
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encodeIfPresent(name, forKey: .name)
+        try c.encode(tree, forKey: .tree)
+        try c.encode(focused, forKey: .focused)
+        try c.encodeIfPresent(zoomed, forKey: .zoomed)
+        if !hidden.isEmpty { try c.encode(hidden, forKey: .hidden) }
     }
 }
 
@@ -313,6 +354,22 @@ extension PaneNode {
         return a.sibling(of: id) ?? b.sibling(of: id)
     }
 
+    /// #2792: the split the leaf `id` is a side of, for `inserting`.
+    func place(of id: UUID) -> (axis: Axis, ratio: Double, isFirst: Bool, beside: [UUID])? {
+        guard case let .split(axis, ratio, a, b) = self else { return nil }
+        if case let .leaf(p) = a, p.id == id { return (axis, ratio, true, b.panes.map(\.id)) }
+        if case let .leaf(p) = b, p.id == id { return (axis, ratio, false, a.panes.map(\.id)) }
+        return a.place(of: id) ?? b.place(of: id)
+    }
+
+    /// `h` back at the side of the part of the tree that has the panes `ids` and no other; nil: there is none.
+    func inserting(_ h: HiddenPane, beside ids: Set<UUID>) -> PaneNode? {
+        if Set(panes.map(\.id)) == ids { return .split(h.axis, ratio: h.ratio, h.isFirst ? .leaf(h.pane) : self, h.isFirst ? self : .leaf(h.pane)) }
+        guard case let .split(axis, ratio, a, b) = self else { return nil }
+        if let a2 = a.inserting(h, beside: ids) { return .split(axis, ratio: ratio, a2, b) }
+        return b.inserting(h, beside: ids).map { .split(axis, ratio: ratio, a, $0) }
+    }
+
     /// The node at `path` (0 = first, 1 = second, from the root) and its rect in `r`.
     func locate(_ path: ArraySlice<Int>, in r: CGRect) -> (node: PaneNode, rect: CGRect)? {
         guard let i = path.first else { return (self, r) }
@@ -432,10 +489,53 @@ extension PaneLayout {
     /// #2848: the layout without the pane that shows `target`, a zoom on another pane kept (as closeBeside, #2807); the
     /// only pane goes empty instead. nil: no pane shows it.
     func without(_ target: PaneTarget) -> PaneLayout? {
+        if hides(target) {   // #2792
+            var out = self
+            out.hidden.removeAll { $0.pane.target == target }
+            return out
+        }
         guard let id = pane(showing: target) else { return nil }
         guard case var .success(l) = close(id) else { return try? replace(id, target: nil).get() }
         if l.panes.count > 1, zoomed == l.focused { l.zoomed = l.focused }
         return l
+    }
+
+    // MARK: a hidden browser pane (#2792)
+
+    func hides(_ target: PaneTarget) -> Bool { hidden.contains { $0.pane.target == target } }
+
+    /// The pane of session `key` itself, or of its own record.
+    func sessionPane(_ key: AgentSessionKey) -> UUID? { pane(showing: .session(dir: key.dir, name: key.name)) }
+
+    /// `web` out of the tree, its place kept, and the focus on its session. A zoom on another pane stays, with the focus there.
+    /// nil: it is not here, or without its session it would be out of reach. So the only pane never hides.
+    func hiding(_ web: PaneTarget) -> PaneLayout? {
+        guard let key = web.webOwner, let id = pane(showing: web), let session = sessionPane(key), let place = tree.place(of: id),
+              case var .success(out) = close(id) else { return nil }
+        if let zoomed, zoomed != id { out.zoomed = zoomed } else { out.setFocus(session) }
+        out.hidden.append(HiddenPane(pane: Pane(id: id, target: web), axis: place.axis, ratio: place.ratio, isFirst: place.isFirst, beside: place.beside))
+        return out
+    }
+
+    /// Back where it was, beside what is left of the panes it was beside; else beside its session, as a new one. The same pane, any
+    /// zoom ended, the focus on the session. Refused as `split` is.
+    func showing(_ web: PaneTarget, minimum: CGSize, in area: CGRect) -> Result<PaneLayout, PaneRefusal> {
+        guard let key = web.webOwner, let h = hidden.first(where: { $0.pane.target == web }), let session = sessionPane(key) else { return .failure(.noSuchPane) }
+        if panes.count >= Self.maxPanes { return .failure(.cap) }
+        var out = self
+        out.hidden.removeAll { $0.pane.target == web }
+        out.zoomed = nil
+        out.setFocus(session)
+        if let back = tree.inserting(h, beside: Set(h.beside).intersection(order)) {
+            var there = out
+            there.tree = back
+            if case .tiled = there.frames(in: area, minimum: minimum, splitsEnabled: true) { return .success(there) }
+        }
+        return out.beside(session, target: web, minimum: minimum, in: area).map {
+            var l = $0
+            l.tree = l.tree.mapPanes { $0.target == web ? h.pane : $0 }
+            return l
+        }
     }
 
     /// Focuses a pane. While zoomed the zoom moves to it (7.4, OQ-2).
@@ -583,6 +683,8 @@ enum PaneRepair: Equatable {
     case corruptBlob, noLayouts, tooManyLayouts, duplicateLayoutID, danglingActive, mru
     /// #901 B3 step 2 (R901-s1-a): a stored layout name that `PaneLayoutStore.cleanName` changes.
     case layoutName
+    /// #2792: a hidden pane that is no browser pane, doubled, in the tree too or without its session here, or a bad place.
+    case hiddenPane
 }
 
 extension PaneLayout {
@@ -635,6 +737,19 @@ extension PaneLayout {
             repairs.append(.zoomNotFocused)
         }
         out.recent = out.recent.filter(leaves.contains)
+        var taken = Set(leaves), owners = Set<AgentSessionKey>()   // #2792
+        let kept = out.hidden.compactMap { h -> HiddenPane? in
+            guard let t = h.pane.target, let key = t.webOwner, out.sessionPane(key) != nil, out.pane(showing: t) == nil,
+                  owners.insert(key).inserted, taken.insert(h.pane.id).inserted else { return nil }
+            var h = h
+            h.ratio = Self.clampRatio(h.ratio)
+            h.beside = Array(h.beside.prefix(Self.maxPanes))
+            return h
+        }
+        if kept != out.hidden {
+            out.hidden = kept
+            repairs.append(.hiddenPane)
+        }
         return (out, repairs)
     }
 }
@@ -969,8 +1084,8 @@ struct PaneLayoutStore: Hashable {
     /// The active layout (decode() and every operation keep `active` among `layouts`; the first as a fallback).
     var activeLayout: PaneLayout? { layouts.first { $0.id == active } ?? layouts.first }
 
-    /// #2848: the sessions with a browser pane in any layout.
-    var webOwners: Set<AgentSessionKey> { Set(layouts.flatMap(\.panes).compactMap { $0.target?.webOwner }) }
+    /// #2848: the sessions with a browser pane in any layout; #2792: hidden or not.
+    var webOwners: Set<AgentSessionKey> { Set(layouts.flatMap { $0.panes + $0.hidden.map(\.pane) }.compactMap { $0.target?.webOwner }) }
 
     /// #901 B3 step 1: the longest layout name, in characters (8.1 is silent; a Layouts row and the band show it).
     static let maxNameLength = 64
@@ -1114,7 +1229,7 @@ struct PaneLayoutStore: Hashable {
                 repairs.append(.layoutName)
             }
             if !ids.insert(l.id).inserted {
-                l = PaneLayout(id: UUID(), name: l.name, tree: l.tree, focused: l.focused, zoomed: l.zoomed)
+                l = PaneLayout(id: UUID(), name: l.name, tree: l.tree, focused: l.focused, zoomed: l.zoomed, hidden: l.hidden)
                 ids.insert(l.id)
                 repairs.append(.duplicateLayoutID)
             }

@@ -301,8 +301,10 @@ import ProsperWebBlock
         guard let key = key(of: id) ?? live(session)?.key else { return .notShown(reason: Refusal.besideNotShown.rawValue) }
         guard let m = ControlSessions.model(), ControlSessions.windowOpen() else { return .notShown(reason: Refusal.windowClosed.rawValue) }
         let before = Set(m.layout.order)
-        var isUnseen = false
-        switch m.openWebPane(of: key, byAgent: Self.persons == nil) {
+        // #2792: hidden by the person, also right after their Return in a draft: it stays so.
+        let isHidden = m.hidesWebPane(of: key)
+        var isUnseen = isHidden
+        switch m.openWebPane(of: key, byAgent: Self.persons == nil || isHidden) {
         case .failure(let why):
             guard Self.persons == nil, holder.isOn, why != .splitsOff, why != .windowClosed, hasPane(key, m) else { return .notShown(reason: why.rawValue) }
             isUnseen = true
@@ -473,8 +475,9 @@ import ProsperWebBlock
 
     /// #3352: the mark on the globe of `pane`: the browser pane of `key` is drawn again. Its zoom ends for that; a pane that is only
     /// in another layout opens here.
+    /// #2792: or the person hid it.
     func bringBack(_ key: AgentSessionKey, in m: AgentWindowModel, from pane: UUID) {
-        if m.layout.zoomed != nil { AgentWindowControls.runPane(.action(.zoom), pane: pane, in: m) }
+        if m.layout.zoomed != nil, !m.layout.hides(.web(dir: key.dir, name: key.name)) { AgentWindowControls.runPane(.action(.zoom), pane: pane, in: m) }
         let before = Set(m.layout.order)
         switch m.openWebPane(of: key) {
         case .failure(let why): m.refuseWebPane(why.words, at: pane)
@@ -482,6 +485,42 @@ import ProsperWebBlock
         }
         holder.soon()
     }
+
+    // MARK: hide and show (#2792)
+
+    /// What a press of the globe in the header of the session `key` does in `m`.
+    enum Press { case open, show, hide }
+
+    func press(_ key: AgentSessionKey, in m: AgentWindowModel) -> Press {
+        let web = PaneTarget.web(dir: key.dir, name: key.name)
+        if let pane = m.layout.pane(showing: web) { return !m.shownPanes.contains(pane) ? .show : m.layout.hiding(web) == nil ? .open : .hide }
+        return m.hidesWebPane(of: key) ? .show : .open
+    }
+
+    /// The pane goes, its pages and a draft stay.
+    func hide(_ key: AgentSessionKey, in m: AgentWindowModel) {
+        m.webKeys?.leaveAddress()
+        m.webKeys?.leaveAsk()
+        m.hideWebPane(of: key)
+        holder.soon()
+    }
+
+    /// The shortcut: the globe's press, for the session of the focused pane; in the browser pane it hides that.
+    func toggle(in m: AgentWindowModel) {
+        let pane = m.layout.focused
+        guard let key = AgentWindowControls.webKey(m, pane: pane) else { return }
+        switch press(key, in: m) {
+        case .hide: AgentWindowControls.runPane(.webHide, pane: pane, in: m)
+        case .show: AgentWindowControls.runPane(.webShow, pane: pane, in: m)
+        case .open:
+            if m.webOwner(pane) != nil { return }
+            if holder.away.contains(key) { AgentWindowControls.runPane(.webShow, pane: pane, in: m) } else { openAddress(in: m) }
+        }
+    }
+
+    /// The page waits for the person, which the globe says while its pane is hidden: they have it, or Claude points at something
+    /// on it. #3253: a sign-in the session asks for goes here too.
+    func waitsForPerson(_ tab: Tab) -> Bool { has(tab.id) || engine?.pointing(of: tab.id) != nil }
 
     /// The person moved to the pane of a draft: the keyboard goes into its address. False: no draft is in front.
     @discardableResult func askDraft(_ key: AgentSessionKey) -> Bool {

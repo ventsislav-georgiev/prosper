@@ -578,6 +578,62 @@ import XCTest
         return true
     }
 
+    // MARK: - Hidden by the person (#2792)
+
+    /// The same view, never closed, with its scroll; a command works on it, a page Claude opens stays there, and the marks.
+    func testHiddenByThePersonItGoesOnAndNoCommandShowsIt() async throws {
+        let r = try rig(), (id, view) = try await open(r)
+        var there = await shows(r) { self.isInPane(view) }
+        XCTAssertTrue(there)
+        _ = await js(view, "(scrollTo(0,700),1)")
+        let tree = r.m.layout.tree
+        AgentWindowControls.runPane(.webHide, pane: r.api, in: r.m)
+        let hidden = r.m.layout
+        XCTAssertEqual(hidden.panes.map(\.id), [r.api])
+        there = await shows(r) { !self.isInPane(view) }
+        XCTAssertTrue(there)
+        var place = await js(view, "scrollY")
+        XCTAssertEqual(place, "700", "hidden")
+        try await click(id)   // the button is at the top, so the page scrolls to it
+        there = await shows(r) { self.pages.holder.away == [self.key] }
+        XCTAssertTrue(there, "the blue dot")
+        XCTAssertTrue(pages.holder.waiting.isEmpty)
+        let other = try await reply("web.open", ["url": .string(r.server.url("/b"))])
+        XCTAssertEqual(other["hidden"], .bool(true), "\(other)")
+        let pointed = try await reply("web.point", ["block": .string(id), "ref": try await ref("Greet", id), "note": .string("here")])
+        XCTAssertEqual(pointed["shown"], .bool(false), "\(pointed)")
+        there = await shows(r) { self.pages.holder.waiting == [self.key] }
+        XCTAssertTrue(there, "it waits for the person")
+        XCTAssertEqual(r.m.layout, hidden, "no command shows it")
+        _ = await js(view, "(scrollTo(0,700),1)")
+        AgentWindowControls.runPane(.webShow, pane: r.api, in: r.m)
+        XCTAssertEqual(r.m.layout.tree, tree)
+        XCTAssertEqual(r.m.layout.focused, r.api)
+        pages.select(id)
+        there = await shows(r) { self.isInPane(view) && self.pages.holder.away.isEmpty }
+        XCTAssertTrue(there, "back, the mark gone")
+        XCTAssertTrue(pages.engine?.view(for: id) === view)
+        place = await js(view, "scrollY")
+        XCTAssertEqual(place, "700", "shown")
+    }
+
+    /// The page the person has waits for them; given back it does not.
+    func testATakenPageMarksTheGlobe() async throws {
+        let r = try rig(), (id, view) = try await open(r)
+        let press = try XCTUnwrap(NSEvent.mouseEvent(with: .otherMouseDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                     windowNumber: r.win.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        var there = await shows(r) { self.isInPane(view) }
+        XCTAssertTrue(there)
+        view.input.noted(press)
+        XCTAssertTrue(pages.engine?.taking(of: id) != nil)
+        AgentWindowControls.runPane(.webHide, pane: r.api, in: r.m)
+        there = await shows(r) { self.pages.holder.waiting == [self.key] }
+        XCTAssertTrue(there)
+        pages.giveBack(id)
+        there = await shows(r) { self.pages.holder.waiting.isEmpty }
+        XCTAssertTrue(there)
+    }
+
     /// Not async: XCTest ends the process of an async row that turns accessibility on ("freed pointer was not the last allocation").
     func testTheMarkOnTheGlobeEndsTheZoom() throws {
         let off = AXTreeSupport.axOn()
@@ -599,7 +655,7 @@ import XCTest
         defer { opening.cancel() }
         XCTAssertTrue(met { opened != nil }, "the page opens")
         let view = try XCTUnwrap(opened).get()
-        XCTAssertTrue(met { self.pressable(r.host, AgentWebButton.help) != nil })
+        XCTAssertTrue(met { self.pressable(r.host, AgentWebButton.hideHelp) != nil })
         XCTAssertTrue(pressable(r.host, AgentWebButton.awayHelp) == nil, "the pane is there")
         XCTAssertTrue(met { self.isInPane(view) }, "not in its pane")
         zoom(r)

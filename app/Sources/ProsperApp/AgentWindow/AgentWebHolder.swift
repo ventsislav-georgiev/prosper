@@ -18,6 +18,8 @@ import ProsperWebBlock
 
     /// The sessions with a page in here whose browser pane is not drawn: the mark on the globe.
     @Published private(set) var away: Set<AgentSessionKey> = []
+    /// #2792: the sessions with a page that waits for the person; the globe says so while the pane is not drawn.
+    @Published private(set) var waiting: Set<AgentSessionKey> = []
     private(set) var window: WebHolderWindow?
     private(set) var timer: Task<Void, Never>?
     private var armed: ContinuousClock.Instant?
@@ -173,6 +175,7 @@ import ProsperWebBlock
     }
 
     private func marks() {
+        defer { waits() }
         guard let pages else { return }
         let m = ControlSessions.model(), drawn = m?.shownPanes ?? []
         let now = Set(pages.pages.filter { key, mine in
@@ -180,5 +183,11 @@ import ProsperWebBlock
             return mine.tabs.contains { pages.engine?.view(for: $0.id).map(has) == true }
         }.keys)
         if now != away { away = now }
+    }
+
+    private func waits() {
+        guard let pages else { return }
+        let now = Set(pages.pages.filter { $0.value.tabs.contains(where: pages.waitsForPerson) }.keys)
+        if now != waiting { waiting = now }
     }
 }

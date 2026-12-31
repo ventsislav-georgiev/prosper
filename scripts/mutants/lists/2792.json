@@ -1,0 +1,30 @@
+{
+  "entry": 2792,
+  "filter": "AgentWebHideTests",
+  "mutants": [
+    {"name": "m1_a_command_shows_a_hidden_pane", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "if byAgent, !closed, AgentPaneLayout.splitsEnabled, let key = t.webOwner, hidesWebPane(of: key) { return .success(nil) }", "new": "",
+     "expect": "killed", "filter": "AgentWebHideTests/testNoAgentShowsIt"},
+    {"name": "m2_the_pages_of_a_hidden_pane_end", "file": "app/Sources/ProsperApp/AgentWindow/AgentPaneLayout.swift",
+     "old": "layouts.flatMap { $0.panes + $0.hidden.map(\\.pane) }", "new": "layouts.flatMap { $0.panes }",
+     "expect": "killed", "filter": "AgentWebHideTests/testHiddenInTheWindowAndAfterARestart"},
+    {"name": "m3_always_beside_the_session", "file": "app/Sources/ProsperApp/AgentWindow/AgentPaneLayout.swift",
+     "old": "if case .tiled = there.frames(in: area, minimum: minimum, splitsEnabled: true) { return .success(there) }", "new": "",
+     "expect": "killed", "filter": "AgentWebHideTests/testHideAndShowGiveTheSameTreeBack", "note": "the place and the ratio would be lost"},
+    {"name": "m4_back_where_there_is_no_room", "file": "app/Sources/ProsperApp/AgentWindow/AgentPaneLayout.swift",
+     "old": "if case .tiled = there.frames(in: area, minimum: minimum, splitsEnabled: true) { return .success(there) }", "new": "return .success(there)",
+     "expect": "killed", "filter": "AgentWebHideTests/testShownAgainAfterItsNeighbourChanged"},
+    {"name": "m5_the_zoom_of_another_pane_ends", "file": "app/Sources/ProsperApp/AgentWindow/AgentPaneLayout.swift",
+     "old": "if let zoomed, zoomed != id { out.zoomed = zoomed } else { out.setFocus(session) }", "new": "out.setFocus(session)",
+     "expect": "killed", "filter": "AgentWebHideTests/testTheZoom"},
+    {"name": "m6_a_doubled_entry_stays", "file": "app/Sources/ProsperApp/AgentWindow/AgentPaneLayout.swift",
+     "old": "owners.insert(key).inserted, taken.insert(h.pane.id).inserted", "new": "taken.insert(h.pane.id).inserted",
+     "expect": "killed", "filter": "AgentWebHideTests/testRepaired"},
+    {"name": "m7_a_page_claude_points_at_marks_nothing", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "has(tab.id) || engine?.pointing(of: tab.id) != nil }", "new": "has(tab.id) }",
+     "expect": "killed", "filter": "AgentWebHolderTests/testHiddenByThePersonItGoesOnAndNoCommandShowsIt"},
+    {"name": "m8_the_option_letter_of_another_alphabet", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "chord == .webToggle && key?.allSatisfy(\\.isASCII) == true", "new": "chord == .webToggle",
+     "expect": "killed", "filter": "AgentWebHideTests/testTheKeyIsFreeAndRefusedWhenTaken"}
+  ]
+}

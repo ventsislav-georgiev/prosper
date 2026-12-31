@@ -65,7 +65,7 @@ struct AgentWebPane: View {
     var body: some View {
         VStack(spacing: 0) {
             if headed {
-                AgentCompactHeader(title: ended ? "\(title), \(Self.endedText)" : title).modifier(AgentPaneProbe(kind: "header"))
+                AgentCompactHeader(title: ended ? "\(title), \(Self.endedText)" : title, menu: menu).modifier(AgentPaneProbe(kind: "header"))
                     .modifier(AgentRowDrag(token: model.paneDragToken(pane)))
                 Rectangle().fill(Neon.stroke).frame(height: 1)
             }
@@ -78,6 +78,12 @@ struct AgentWebPane: View {
                 if focused { AgentDetailView(model: model, transcript: model.transcript, compact: compact).paneRefusalLine }
             }
         }
+    }
+
+    /// #2792: the pane's own items, as a session of another Mac has them.
+    private var menu: AgentSessionMenuButton {
+        AgentSessionMenuButton(store: nil, session: nil, ask: { _ in }, panes: AgentWindowControls.paneMenu(model, pane: pane),
+                               pane: { [model, pane] in AgentWindowControls.runPane($0, pane: pane, in: model) }, keyPanes: focused ? model.layout.panes.count : nil)
     }
 
     private var empty: some View {

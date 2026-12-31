@@ -61,6 +61,8 @@ enum AgentPaneVerb: Equatable {
     case swap
     /// #2853: Open Browser Pane: a draft in the session's browser pane (AgentWebPages.draft).
     case web
+    /// #2792: Hide Browser Pane and Show Browser Pane (AgentWebPages.hide, bringBack).
+    case webHide, webShow
 }
 
 /// #901 B3 step 4b (8.1): what a Layouts row's context menu entry runs.
@@ -144,7 +146,7 @@ extension AgentWindowMenuEntry {
             switch verb {
             case .equalize: AgentMenuSymbol.equalize
             case .swap: AgentMenuSymbol.swap
-            case .web: AgentMenuSymbol.web
+            case .web, .webHide, .webShow: AgentMenuSymbol.web
             case .action(.split(.columns)): AgentMenuSymbol.splitRight
             case .action(.split(.rows)): AgentMenuSymbol.splitDown
             case .action(.zoom): AgentMenuSymbol.zoom
@@ -385,6 +387,7 @@ enum AgentWindowControls {
     static let closePaneLabel = "Close Pane"   // #1817 (operator 2026-11-21): the short label
     static let swapLabel = "Swap Session\u{2026}"   // #1895 (operator 2026-11-23)
     static let webLabel = "Open Browser Pane"   // #2853
+    static let webHideLabel = "Hide Browser Pane", webShowLabel = "Show Browser Pane"   // #2792
     /// #1351: the "..." item of the X-ray panel. #1916: no typed chord; the item shows its key as a menu shortcut (keyHint).
     static let xrayLabel = "X-ray\u{2026}"
     /// #1916: the Go menu's words; a bare "Zoom" drew the Window menu's Command-M beside it.
@@ -441,12 +444,29 @@ enum AgentWindowControls {
                         down: refusal(.rows)) + webMenu(m, pane: pane)
     }
 
-    /// #2853: Open Browser Pane, for a session of this Mac that runs, while the setting is on.
+    /// #2853: Open Browser Pane, for a session of this Mac that runs, while the setting is on. #2792: Hide or Show Browser Pane while
+    /// it has one, also when it ended, and in the browser pane too.
     @MainActor
     static func webMenu(_ m: AgentWindowModel, pane: UUID) -> [AgentWindowMenuEntry] {
-        guard case let .session(dir, name)? = m.layout.panes.first(where: { $0.id == pane })?.target,
-              AgentWebPages.shared.offers(AgentSessionKey(dir: dir, name: name)) else { return [] }
-        return [.pane(webLabel, enabled: true, verb: .web)]
+        guard AgentPaneLayout.splitsEnabled, let key = webKey(m, pane: pane) else { return [] }
+        let pages = AgentWebPages.shared
+        var out: [AgentWindowMenuEntry] = []
+        if case .session? = m.layout.panes.first(where: { $0.id == pane })?.target, pages.offers(key) { out.append(.pane(webLabel, enabled: true, verb: .web)) }
+        switch pages.press(key, in: m) {
+        case .open: break
+        case .show: out.append(.pane(webShowLabel, enabled: true, verb: .webShow))
+        case .hide: out.append(.pane(webHideLabel, enabled: true, verb: .webHide))
+        }
+        return out
+    }
+
+    /// #2792: the session of this Mac that `pane` shows, itself, its record or its browser pane.
+    @MainActor
+    static func webKey(_ m: AgentWindowModel, pane: UUID) -> AgentSessionKey? {
+        switch m.layout.panes.first(where: { $0.id == pane })?.target?.identity {
+        case let .local(dir, name)?, let .web(dir, name)?: AgentSessionKey(dir: dir, name: name)
+        case .remote?, nil: nil
+        }
     }
 
     /// #1895 (operator 2026-11-23): Swap Session…, after the pane items, for a pane that shows a session with the split gate
@@ -482,6 +502,8 @@ enum AgentWindowControls {
         case .web:
             guard case let .session(dir, name)? = m.layout.panes.first(where: { $0.id == pane })?.target else { return }
             AgentWebPages.shared.draft(for: AgentSessionKey(dir: dir, name: name), in: m, from: pane)
+        case .webHide: if let key = webKey(m, pane: pane) { AgentWebPages.shared.hide(key, in: m) }
+        case .webShow: if let key = webKey(m, pane: pane) { AgentWebPages.shared.bringBack(key, in: m, from: pane) }
         }
     }
 

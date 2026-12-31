@@ -21,7 +21,7 @@
      "old": "        late.insert(key)   // it may be in other layouts too\n        if let m { closeLate(m) }", "new": "        if let m { late.insert(key); closeLate(m) }",
      "expect": "killed", "filter": "AgentWebPagesTests/testThePaneOfPagesThatEndedWithNoWindowGoesWithTheNext", "note": "pages that ended without a window would leave an empty pane"},
     {"name": "m7_a_lone_browser_pane_loses_its_layout", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-     "old": "s.layouts.count >= 2 || Self.isLoneWeb(layout)", "new": "s.layouts.count >= 2",
+     "old": "s.layouts.count >= 2 || Self.keepsPages(layout)", "new": "s.layouts.count >= 2",
      "expect": "killed", "filter": "AgentWebPagesTests/testABrowserPaneAloneOutlivesASidebarPick", "note": "a pick would replace the pane and end its pages"},
     {"name": "m8_the_poll_runs_off_screen", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPane.swift",
      "old": "guard refresh != nil, let window, Self.onScreen(window) else {", "new": "guard refresh != nil, window != nil else {",
