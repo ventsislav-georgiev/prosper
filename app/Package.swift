@@ -492,7 +492,7 @@ let package = Package(
             ]
         ),
         // #3405: the Swift cover: bytes in, instructions as plain values out. No other program, no window, so that the memory tool
-        // (search for code) and the app's window can both link it. Nothing but the tests does yet. App-only.
+        // (search for code) and the app's window can both link it. ImageUsesCore does. App-only.
         .target(
             name: "InstructionCore",
             dependencies: ["CCapstone"]
@@ -508,6 +508,12 @@ let package = Package(
         .target(
             name: "InstructionEncoderCore",
             dependencies: ["InstructionCore"]
+        ),
+        // #3414: who uses a text, a function or an address of a library: pure code over bytes that are handed in, as the two it links.
+        // InstructionCore is for Intel alone; ARM needs only whole words. Nothing but the tests links it yet. App-only.
+        .target(
+            name: "ImageUsesCore",
+            dependencies: ["ProcessMemoryCore", "InstructionCore"]
         ),
         // #3072: the programs an agent may never touch, and how a program is recognised, for Process Lab, app blocks and the
         // process helper. Foundation and Security only, so that the root helper can link it. The root Package.swift declares
@@ -570,7 +576,7 @@ let package = Package(
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
             name: "ProsperAppTests",
-            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "ProsperExtensions", "ProsperExtensionsMac", "ProsperBlockCore", "ProsperWebBlock", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore", "ProcessMemoryCore", "InstructionCore", "InstructionLines", "InstructionEncoderCore", "ProcessMemoryToolCore", "ProcessMemoryToolQuestion", "ProcessMemoryToolAppSide", "ProcessMemoryRestore", "ProcessHelperCore", "ProcessHelperAppSide", "ProcessHelperService", "ProtectedPrograms", "ProsperAppStageCore", "ProsperAppBlock",
+            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "ProsperExtensions", "ProsperExtensionsMac", "ProsperBlockCore", "ProsperWebBlock", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore", "ProcessMemoryCore", "InstructionCore", "ImageUsesCore", "InstructionLines", "InstructionEncoderCore", "ProcessMemoryToolCore", "ProcessMemoryToolQuestion", "ProcessMemoryToolAppSide", "ProcessMemoryRestore", "ProcessHelperCore", "ProcessHelperAppSide", "ProcessHelperService", "ProtectedPrograms", "ProsperAppStageCore", "ProsperAppBlock",
                            .product(name: "ProsperExtensionKit", package: "ExtensionKit"),
                            .product(name: "ProsperCore", package: "Core")]
         ),
