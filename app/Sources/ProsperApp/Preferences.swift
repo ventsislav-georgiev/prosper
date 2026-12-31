@@ -239,6 +239,8 @@ enum Preferences {
         static let fanTripHeld = "fanTripHeld"
         static let processInspectorInterval = "processInspectorInterval"
         static let processLabKeptHeight = "processLabKeptHeight"
+        // #3444: paths of this Mac, so not in SyncedKeys.
+        static let processLabRecentLists = "processLabRecentLists"
         static let processInspectorColumns = "processInspectorColumns"
         static let processInspectorColumnSets = "processInspectorColumnSets"
         static let processInspectorColumnWidths = "processInspectorColumnWidths"
@@ -2008,6 +2010,12 @@ enum Preferences {
     static var processLabKeptHeight: Double? {
         get { (defaults.object(forKey: Keys.processLabKeptHeight) as? Double).flatMap { $0.isFinite && $0 > 0 ? $0 : nil } }
         set { defaults.set(newValue, forKey: Keys.processLabKeptHeight) }
+    }
+
+    /// #3444: the paths of the lists of Process Lab opened or saved last, the newest first. Of this Mac only; no Settings pane has it.
+    static var processLabRecentLists: [String] {
+        get { defaults.stringArray(forKey: Keys.processLabRecentLists) ?? [] }
+        set { defaults.set(newValue, forKey: Keys.processLabRecentLists) }
     }
 
     /// #3025: the Process Inspector's refresh interval, chosen in its window; milliseconds. No Settings pane has it.

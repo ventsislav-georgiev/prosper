@@ -1,0 +1,213 @@
+import AppKit
+import ProcessMemoryCore
+import UniformTypeIdentifiers
+
+// #3444: the disk, the panels and the questions of the kept list.
+
+/// What tells one state of a file from another. Its tags are none of it.
+struct ProcessLabSavedStamp: Equatable, Sendable {
+    let node: UInt64, size: Int64, seconds: Int, nanoseconds: Int
+
+    /// nil: nothing is there.
+    init?(_ url: URL) {
+        var info = stat()
+        guard stat(url.path, &info) == 0 else { return nil }
+        (node, size, seconds, nanoseconds) = (info.st_ino, info.st_size, info.st_mtimespec.tv_sec, info.st_mtimespec.tv_nsec)
+    }
+}
+
+enum ProcessLabSavedEnd: Sendable {
+    case done(ProcessLabSavedStamp?), failed(SavedListFault)
+    /// It is not the file any more that was opened or saved here.
+    case other(isGone: Bool)
+}
+
+/// A file as it was read, off the main thread.
+enum ProcessLabSavedRead: Sendable {
+    case ours(KeptFile)
+    case foreign(KeptFile, lines: [String])
+    case refused(String, isGone: Bool)
+
+    init(_ url: URL, _ locale: Locale) {
+        do throws(SavedListFault) {
+            let bytes = try SavedListFile.bytes(url)
+            let first = bytes.first { !" \n\r\t".utf8.contains($0) }
+            if first == UInt8(ascii: "{") || url.pathExtension.lowercased() == SavedListFile.ending {
+                do { self = .ours(try KeptFile(reading: bytes)) } catch { throw .content(error) }
+            } else { self = Self.foreign(bytes, locale) }
+        } catch { self = .refused(KeptWords.file(error, locale: locale), isGone: error == .missing) }
+    }
+
+    private static func foreign(_ bytes: [UInt8], _ locale: Locale) -> ProcessLabSavedRead {
+        let list: ForeignList
+        do throws(ForeignListFault) { list = try ForeignList(reading: bytes) } catch { return .refused(ForeignListWords.fault(error, locale: locale), isGone: false) }
+        let file = list.file()
+        // Said now, not after the person has taken it.
+        var trial = KeptList()
+        do throws(KeptRefusal) { try trial.open(file) } catch { return .refused(KeptWords.refusal(error, locale: locale), isGone: false) }
+        return .foreign(file, lines: ForeignListWords.lines(list.summary, locale: locale))
+    }
+}
+
+/// The one file for a list that was not saved. One act after the other, so a late write never comes after its removal.
+final class ProcessLabSavedCopy: Sendable {
+    let url: URL
+    private let queue = DispatchQueue(label: "eu.illegible.prosper.process-lab-copy", qos: .utility)
+
+    /// - Parameter folder: Prosper's own; made when it is missing.
+    init(folder: URL) { url = folder.appendingPathComponent("Not Saved." + SavedListFile.ending) }
+
+    /// A copy that cannot be written is no reason to disturb the person: the list is still there.
+    func keep(_ file: KeptFile) { queue.async { [url] in try? SavedListFile.keep(file, as: url) } }
+    func drop() { queue.async { [url] in _ = unlink(url.path) } }
+    func isThere() async -> Bool { await ask { url in SavedListFile.kept(url) } }
+    func read() async -> Result<KeptFile, SavedListFault> {
+        await ask { Self.whole($0) }
+    }
+    private static func whole(_ url: URL) -> Result<KeptFile, SavedListFault> {
+        do throws(SavedListFault) { return .success(try SavedListFile.readKept(url)) } catch { return .failure(error) }
+    }
+    /// All that was asked for is done. For the end of the window: Prosper can be gone a moment later.
+    func finish() { queue.sync {} }
+
+    private func ask<Value: Sendable>(_ body: @escaping @Sendable (URL) -> Value) async -> Value {
+        await withCheckedContinuation { done in queue.async { [url] in done.resume(returning: body(url)) } }
+    }
+}
+
+struct ProcessLabSavedQuestion: Equatable {
+    enum Why: Equatable { case closing, program, opening }
+    enum Answer: Equatable { case save, dontSave, cancel, saveAs, open, delete }
+    struct Button: Equatable { let title: String, answer: Answer }
+    let title: String, text: String
+    /// The first is the one for Return.
+    let buttons: [Button]
+
+    static func changes(_ why: Why) -> Self {
+        let text = switch why {
+        case .closing: "If you don\u{2019}t save, the changes are lost."
+        case .program: "The list stays in the window, but its addresses are those of the program that is open now."
+        case .opening: "The other list takes its place."
+        }
+        return Self(title: "Save the changes of the kept list?", text: text,
+                    buttons: [.init(title: "Save", answer: .save), .init(title: "Cancel", answer: .cancel), .init(title: "Don\u{2019}t Save", answer: .dontSave)])
+    }
+    /// The name is cleaned already.
+    static func otherFile(name: String, isGone: Bool) -> Self {
+        Self(title: isGone ? "\u{201C}\(name)\u{201D} is no longer there." : "\u{201C}\(name)\u{201D} was changed by someone else.",
+             text: isGone ? "It was moved, renamed or deleted. Nothing was saved yet." : "Saving now replaces what is in the file. Nothing was saved yet.",
+             buttons: [.init(title: "Save As\u{2026}", answer: .saveAs), .init(title: "Cancel", answer: .cancel),
+                       .init(title: isGone ? "Save It There Again" : "Replace", answer: .save)])
+    }
+    static let left = Self(title: "A list was not saved.", text: "Prosper kept a copy of it, without values.",
+                           buttons: [.init(title: "Open", answer: .open), .init(title: "Delete", answer: .delete)])
+}
+
+/// Seams: a row shows no panel, asks nobody, and writes in its own folder only. As it stands here nothing outlives the window.
+@MainActor
+struct ProcessLabSavedHands {
+    struct Place: Equatable { let url: URL, values: KeptFileValues }
+    static let mostRecents = 20, pause = 30.0
+
+    var ask: (NSWindow?, ProcessLabSavedQuestion, @escaping (ProcessLabSavedQuestion.Answer) -> Void) -> Void = { $2(.cancel) }
+    var askWhere: (NSWindow?, _ name: String, @escaping (Place?) -> Void) -> Void = { $2(nil) }
+    var askWhich: (NSWindow?, _ isAdding: Bool, @escaping (URL?) -> Void) -> Void = { $2(nil) }
+    var write: @Sendable (KeptFile, URL) -> SavedListFault? = { file, url in
+        do throws(SavedListFault) { try SavedListFile.write(file, to: url) } catch { return error }
+        return nil
+    }
+    var copy: ProcessLabSavedCopy?
+    /// Once, after this many seconds. What it gives back stops it.
+    var later: (Double, @escaping @MainActor () -> Void) -> () -> Void = { seconds, run in
+        let task = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(seconds))
+            if !Task.isCancelled { run() }
+        }
+        return { task.cancel() }
+    }
+    var loadRecents: () -> [String] = { [] }, saveRecents: ([String]) -> Void = { _ in }
+    var announce: (String) -> Void = { _ in }
+
+    static func live() -> Self {
+        var hands = Self()
+        (hands.ask, hands.askWhere, hands.askWhich) = (ProcessLabSavedPanels.ask, ProcessLabSavedPanels.askWhere, ProcessLabSavedPanels.askWhich)
+        hands.copy = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            .map { ProcessLabSavedCopy(folder: $0.appendingPathComponent("Prosper/Process Lab", isDirectory: true)) }
+        (hands.loadRecents, hands.saveRecents) = ({ Preferences.processLabRecentLists }, { Preferences.processLabRecentLists = $0 })
+        hands.announce = { ProcessListSaver.shared.announce($0) }
+        return hands
+    }
+}
+
+// MARK: - The panels of macOS
+
+@MainActor
+enum ProcessLabSavedPanels {
+    // Each only on a window that is on screen: a sheet would bring it there.
+    static func ask(_ window: NSWindow?, _ question: ProcessLabSavedQuestion, _ answer: @escaping (ProcessLabSavedQuestion.Answer) -> Void) {
+        guard let window, window.isVisible else { return answer(.cancel) }
+        let alert = NSAlert()
+        (alert.messageText, alert.informativeText) = (question.title, question.text)
+        for button in question.buttons { alert.addButton(withTitle: button.title).hasDestructiveAction = button.answer == .delete }
+        alert.beginSheetModal(for: window) { response in
+            let at = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+            answer(question.buttons.indices.contains(at) ? question.buttons[at].answer : .cancel)
+        }
+    }
+
+    static func askWhere(_ window: NSWindow?, _ name: String, _ answer: @escaping (ProcessLabSavedHands.Place?) -> Void) {
+        guard let window, window.isVisible else { return answer(nil) }
+        let panel = NSSavePanel(), row = ProcessLabSavedPanelRow()
+        panel.isExtensionHidden = false
+        panel.canSelectHiddenExtension = false
+        panel.accessoryView = row
+        if let type = UTType(filenameExtension: SavedListFile.ending) { panel.allowedContentTypes = [type] }
+        panel.nameFieldStringValue = name
+        panel.beginSheetModal(for: window) { [row] result in
+            answer(result == .OK ? panel.url.map { .init(url: $0, values: row.values) } : nil)
+        }
+    }
+
+    /// Every file can be chosen: what it is, its content says.
+    static func askWhich(_ window: NSWindow?, _ isAdding: Bool, _ answer: @escaping (URL?) -> Void) {
+        guard let window, window.isVisible else { return answer(nil) }
+        let panel = NSOpenPanel()
+        (panel.canChooseDirectories, panel.allowsMultipleSelection) = (false, false)
+        panel.prompt = isAdding ? "Add" : "Open"
+        panel.beginSheetModal(for: window) { result in answer(result == .OK ? panel.url : nil) }
+    }
+}
+
+/// Which values go into the file: none, each time anew.
+final class ProcessLabSavedPanelRow: NSView {
+    static let warning = "Values can be private. Without them the list has only names, addresses and types."
+    let numbers = NSButton(checkboxWithTitle: "Save the values last read too", target: nil, action: nil)
+    let texts = NSButton(checkboxWithTitle: "Also texts and bytes", target: nil, action: nil)
+
+    var values: KeptFileValues { numbers.state != .on ? .none : texts.state == .on ? .all : .numbers }
+
+    init() {
+        super.init(frame: .zero)
+        (numbers.target, numbers.action) = (self, #selector(turned))
+        let warning = NSTextField(wrappingLabelWithString: Self.warning)
+        warning.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        warning.isSelectable = false
+        warning.preferredMaxLayoutWidth = 380
+        let all = NSStackView(views: [numbers, texts, warning])
+        (all.orientation, all.alignment, all.spacing) = (.vertical, .leading, 8)
+        all.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(all)
+        NSLayoutConstraint.activate([
+            all.topAnchor.constraint(equalTo: topAnchor, constant: 12), bottomAnchor.constraint(equalTo: all.bottomAnchor, constant: 12),
+            all.centerXAnchor.constraint(equalTo: centerXAnchor), all.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 20),
+        ])
+        turned()
+        frame.size = fittingSize
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+    @objc func turned() {
+        texts.isEnabled = numbers.state == .on
+        if !texts.isEnabled { texts.state = .off }
+    }
+}

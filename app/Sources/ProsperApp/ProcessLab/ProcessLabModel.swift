@@ -7,7 +7,7 @@ import StatsCore
 /// anywhere but the height of the kept list.
 @MainActor
 final class ProcessLabModel: ObservableObject {
-    enum Sheet { case picker, add }
+    enum Sheet { case picker, add, saved }
     typealias Libraries = @Sendable (ProcessLabChoice, _ number: UInt64) async -> PlaceLibraries?
     struct Field {
         weak var view: NSTextField?
@@ -17,6 +17,8 @@ final class ProcessLabModel: ObservableObject {
     let session: ProcessLabSession, kept: KeptTableModel, picker: ProcessLabPicker, icons: ProcessIcons
     /// #3434
     let hand: ProcessLabHand
+    /// #3444: the kept list as a file.
+    let saved: ProcessLabSaved
     @Published private(set) var libraries: PlaceLibraries?
     @Published var libraryText = "" { didSet { if libraryText != oldValue { libraryFault = nil } } }
     @Published private(set) var libraryFault: LibraryRangeFault?
@@ -39,14 +41,18 @@ final class ProcessLabModel: ObservableObject {
     private var last = ProcessLabSession.State.none
 
     init(session: ProcessLabSession, picker: ProcessLabPicker, kept: KeptTableModel? = nil, icons: ProcessIcons = ProcessIcons(),
-         libraries: @escaping Libraries = ProcessLabLibraries.live, keptHeight: Double? = nil, keepHeight: @escaping (Double) -> Void = { _ in }) {
+         libraries: @escaping Libraries = ProcessLabLibraries.live, keptHeight: Double? = nil, keepHeight: @escaping (Double) -> Void = { _ in },
+         saved: ProcessLabSavedHands = ProcessLabSavedHands()) {
         (self.session, self.picker, self.icons, readLibraries, self.keepHeight) = (session, picker, icons, libraries, keepHeight)
         self.kept = kept ?? KeptTableModel(locale: session.panel.locale)
         hand = ProcessLabHand(session, self.kept)
+        self.saved = ProcessLabSaved(self.kept, saved)
         self.keptHeight = keptHeight ?? ProcessLabSplit.usual
         self.kept.hand = hand
         hand.onResults = { [weak self] in self?.objectWillChange.send() }
         hand.sayOfResults = { [weak self] in self?.note = $0 }
+        self.saved.program = { [weak session] in session?.program.map { KeptFileProgram(name: $0.name, bundleID: $0.bundleID) } }
+        (self.saved.showSheet, self.saved.hideSheet) = ({ [weak self] in self?.open(.saved) }, { [weak self] in self?.close(.saved) })
         picker.onPick = { [weak self] in self?.pick($0) }
         picker.onLeave = { [weak self] in self?.close(.picker) }
         icons.onCome = { [weak self] in self?.objectWillChange.send() }
@@ -61,14 +67,18 @@ final class ProcessLabModel: ObservableObject {
     // MARK: the program
 
     /// The window can be seen. Hidden, nothing is read.
-    var isVisible = false { didSet { if isVisible != oldValue { watchPrograms() } } }
+    var isVisible = false { didSet { if isVisible != oldValue {
+        saved.isVisible = isVisible
+        watchPrograms()
+    } } }
 
     /// The list is read while a person picks, and while the same program may start again.
     private func watchPrograms(_ state: ProcessLabSession.State? = nil) { picker.isSeen = isVisible && (sheet == .picker || (state ?? session.state) == .over) }
 
     private func pick(_ choice: ProcessLabChoice) {
         close(.picker)
-        session.open(choice)
+        guard let old = session.program, old.path != choice.path else { return session.open(choice) }
+        saved.asked(.program) { [weak session] in session?.open(choice) }
     }
 
     private func follow(_ state: ProcessLabSession.State) {
@@ -93,6 +103,7 @@ final class ProcessLabModel: ObservableObject {
 
     /// The window is closed, or Prosper quits.
     func close() {
+        saved.leave()
         if let sheet { close(sheet) }
         isVisible = false
         session.close()
@@ -116,6 +127,8 @@ final class ProcessLabModel: ObservableObject {
         if old == .picker { picker.search = "" }        // the programs for "Open Again" are those of its rows
         hideSheet()
         watchPrograms()
+        // One that came while this was on.
+        if old != .saved, saved.sheet != nil { open(.saved) }
     }
 
     // MARK: libraries
@@ -295,6 +308,7 @@ final class ProcessLabModel: ObservableObject {
 
     /// Those of the panel that work wherever the keys are. By its letter, not its key.
     func key(_ event: NSEvent) -> Bool {
+        if saved.key(event) { return true }
         guard event.type == .keyDown, event.modifierFlags.intersection([.command, .option, .control, .shift]) == [.command, .option] else { return false }
         let letter = event.typedWithoutOption ?? event.charactersIgnoringModifiers?.lowercased()
         if letter == "l", session.state == .open {

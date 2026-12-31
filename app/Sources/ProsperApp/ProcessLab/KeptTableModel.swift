@@ -54,6 +54,10 @@ final class KeptTableModel {
     /// The rows on screen now.
     var onScreen: () -> [KeptID] = { [] }
     var undoManager: () -> UndoManager? = { nil }
+    /// #3444: after each act of the list, and each step back or forth (`back`).
+    var onStep: ((KeptAct, _ back: Bool?) -> Void)?
+    /// #3444: a file was let go on the table.
+    var onFile: ((URL) -> Void)?
     /// #3214 fills it: writes the value of the choice to these rows. Nil: the choices can be read and not chosen.
     var onChoose: ((Set<KeptID>, KeptChoice) -> Void)? { didSet { onValues?() } }
     var clipboard = KeptTableClipboard.general
@@ -264,6 +268,7 @@ final class KeptTableModel {
         }
         if list.acts != before, let act = list.undoAct { steps.register(act) }
         rebuild()
+        if let onStep, list.acts != before, let act = list.undoAct { onStep(act, nil) }
         return result
     }
 
@@ -281,6 +286,7 @@ final class KeptTableModel {
         }
         guard case .done = back ? list.undo() : list.redo() else { return done(false) }
         rebuild()
+        onStep?(act, back)
         done(true)
     }
 
@@ -300,6 +306,14 @@ final class KeptTableModel {
             ids.isEmpty ? try list.add([KeptContent(data: nil)]).first : try list.group(ids, name: "")
         } ?? nil
     }
+
+    // MARK: files (#3444). false: the list says why
+
+    func open(_ file: KeptFile) -> Bool { act { list throws(KeptRefusal) in try list.open(file) } != nil }
+    func merge(_ plan: KeptMerge, _ choice: KeptMerge.Choice) -> Bool { act { list throws(KeptRefusal) in try list.merge(plan, choice) } != nil }
+    func setNotes(_ notes: String) -> Bool { act { list throws(KeptRefusal) in try list.setNotes(notes) } != nil }
+    /// All rows. The notes and the file stay.
+    func clear() { if list.count > 0 { delete(Set(list.children(of: nil))) } }
 
     // MARK: choices
 

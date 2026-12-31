@@ -8,8 +8,14 @@ struct KeptTableView: NSViewRepresentable {
     let model: KeptTableModel
     /// ThemeStore.generation
     let generation: Int
+    /// #3444: gives the list its menu.
+    var saved: ProcessLabSaved?
 
-    func makeNSView(context: Context) -> KeptTablePane { KeptTablePane(model: model) }
+    func makeNSView(context: Context) -> KeptTablePane {
+        let pane = KeptTablePane(model: model)
+        pane.files = saved.map { saved in NSHostingView(rootView: AnyView(Themed(keepsViews: true) { ProcessLabSavedMenu(saved: saved) })) }
+        return pane
+    }
     func updateNSView(_ view: KeptTablePane, context: Context) { view.look(at: generation) }
 }
 
@@ -21,6 +27,14 @@ final class KeptTablePane: NSView, NSSearchFieldDelegate {
     let field = NSSearchField(), message = NSTextField(labelWithString: "")
     let held = NSTextField(labelWithString: ""), letAllGo = NSButton(title: "Let All Go", target: nil, action: nil)
     let anyway = NSButton(title: "Put Back Anyway", target: nil, action: nil)
+    /// #3444: the menu for saving and opening, beside the filter.
+    var files: NSView? {
+        didSet {
+            oldValue?.removeFromSuperview()
+            if let files { addSubview(files) }
+            needsLayout = true
+        }
+    }
     /// Whether the person can see something of the window.
     var isSeen: (NSWindow) -> Bool = { $0.occlusionState.contains(.visible) } { didSet { checkScreen() } }
 
@@ -102,7 +116,13 @@ final class KeptTablePane: NSView, NSSearchFieldDelegate {
             held.frame = NSRect(x: letAllGo.frame.minX - gap - text, y: gap + ((high - tall) / 2).rounded(), width: text, height: tall)
             right = held.frame.minX - gap
         }
-        field.frame = NSRect(x: gap, y: gap, width: max(min(right - gap, sz(260)), 0), height: high)
+        var left = gap
+        if let files {
+            let size = files.fittingSize, wide = ceil(size.width) + 1, tall = min(ceil(size.height), high)
+            files.frame = NSRect(x: left, y: gap + ((high - tall) / 2).rounded(), width: wide, height: tall)
+            left = files.frame.maxX + gap
+        }
+        field.frame = NSRect(x: left, y: gap, width: max(min(right - left, sz(260)), 0), height: high)
         var top = field.frame.maxY + gap
         if !message.stringValue.isEmpty {
             let button = anyway.isHidden ? 0 : ceil(anyway.intrinsicContentSize.width) + 1, line = anyway.isHidden ? sz(18) : high
@@ -244,7 +264,7 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         outline.setAccessibilityLabel("Kept values")
         outline.dataSource = self
         outline.delegate = self
-        outline.registerForDraggedTypes([Self.dragged])
+        outline.registerForDraggedTypes([Self.dragged, .fileURL])
         outline.setDraggingSourceOperationMask(.move, forLocal: true)
         outline.setDraggingSourceOperationMask([], forLocal: false)
         outline.onMenu = { [weak self] in self?.menu(at: $0) }
@@ -635,12 +655,26 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
     }
 
     func outlineView(_ outlineView: NSOutlineView, validateDrop info: any NSDraggingInfo, proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
-        info.draggingSource as? NSOutlineView === outline && spot(item, index) != nil ? .move : []
+        if info.draggingSource as? NSOutlineView !== outline, model.onFile != nil, Self.file(info.draggingPasteboard) != nil {
+            outlineView.setDropItem(nil, dropChildIndex: NSOutlineViewDropOnItemIndex)
+            return .copy
+        }
+        return info.draggingSource as? NSOutlineView === outline && spot(item, index) != nil ? .move : []
     }
 
     func outlineView(_ outlineView: NSOutlineView, acceptDrop info: any NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
-        guard info.draggingSource as? NSOutlineView === outline else { return false }
+        guard info.draggingSource as? NSOutlineView === outline else {
+            guard let file = Self.file(info.draggingPasteboard), let onFile = model.onFile else { return false }
+            onFile(file)
+            return true
+        }
         return drop(on: item, index)
+    }
+
+    /// #3444: one file and no more, on this Mac.
+    static func file(_ board: NSPasteboard) -> URL? {
+        let all = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        return all.count == 1 ? all.first : nil
     }
 
     func drop(on item: Any?, _ index: Int) -> Bool {

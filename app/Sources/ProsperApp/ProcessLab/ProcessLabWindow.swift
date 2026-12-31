@@ -35,7 +35,8 @@ final class ProcessLabWindow {
     static func liveModel() -> ProcessLabModel {
         ProcessLabModel(session: ProcessLabSession(make: ProcessLabToolCalls.maker()),
                         picker: ProcessLabPicker(recents: ProcessLabRecents(load: { recents }, save: { recents = $0 })),
-                        keptHeight: Preferences.processLabKeptHeight, keepHeight: { Preferences.processLabKeptHeight = $0 })
+                        keptHeight: Preferences.processLabKeptHeight, keepHeight: { Preferences.processLabKeptHeight = $0 },
+                        saved: .live())
     }
 
     /// Opens the window, or brings the open one to the front.
@@ -48,6 +49,7 @@ final class ProcessLabWindow {
         model.showSheet = { [weak self] in self?.show(sheet: $0) }
         model.hideSheet = { [weak self] in self?.endSheet() }
         model.showFiles = { [weak self] in self?.showFiles() }
+        connect(model.saved, window)
         func watch(_ center: NotificationCenter, _ name: Notification.Name, _ object: AnyObject?, _ run: @escaping @MainActor () -> Void) {
             observers.append(center.addObserver(forName: name, object: object, queue: .main) { _ in MainActor.assumeIsolated { run() } })
         }
@@ -56,6 +58,7 @@ final class ProcessLabWindow {
         watch(quitting, NSApplication.willTerminateNotification, nil) { [weak self] in self?.model?.close() }
         present(window)
         look()
+        model.saved.offer()
     }
 
     func close() { window?.close() }
@@ -78,6 +81,19 @@ final class ProcessLabWindow {
         DispatchQueue.main.async { window.contentViewController = nil }
     }
 
+    /// #3444: the title says which file it is, and that it is not saved.
+    private func connect(_ saved: ProcessLabSaved, _ window: NSWindow) {
+        saved.window = { [weak window] in window }
+        saved.closeWindow = { [weak window] in window?.close() }
+        saved.onTitle = { [weak saved, weak window] in
+            guard let saved, let window else { return }
+            let title = saved.title(Self.title)
+            if window.title != title { window.title = title }
+            window.isDocumentEdited = saved.isEdited
+        }
+        (window as? ProcessLabNSWindow)?.mayClose = { [weak saved] in saved?.mayClose() ?? true }
+    }
+
     private func showFiles() {
         guard let model else { return }
         if let files { return files.show() }
@@ -92,6 +108,7 @@ final class ProcessLabWindow {
         let s = ThemeRuntime.scale, controller: NSViewController, size: NSSize
         switch kind {
         case .picker: (controller, size) = (Self.host { ProcessLabPickerSheet(model: model) }, ProcessLabPickerView.usualSize(scale: s))
+        case .saved: (controller, size) = (Self.host { ProcessLabSavedSheet(saved: model.saved) }, ProcessLabSavedSheet.size(model.saved.sheet, scale: s))
         case .add: (controller, size) = (Self.host { ProcessLabAddSheet(add: ProcessLabAdd(model)) }, ProcessLabAddSheet.size(scale: s))
         }
         let sheet = NSWindow(contentViewController: controller)
@@ -141,6 +158,10 @@ final class ProcessLabWindow {
 /// The keys of the panel, wherever the keys are in the window: a field or a table that uses one has it first.
 final class ProcessLabNSWindow: MarketplaceClosableWindow {
     var onKey: ((NSEvent) -> Bool)?, onReturn: (() -> Void)?, onEscape: (() -> Void)?
+    /// #3444: asked by the button and by Command-W, not by `close()`.
+    var mayClose: () -> Bool = { true }
+
+    @objc func windowShouldClose(_ sender: NSWindow) -> Bool { mayClose() }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool { onKey?(event) == true || super.performKeyEquivalent(with: event) }
     override func keyDown(with event: NSEvent) {

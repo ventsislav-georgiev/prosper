@@ -16,6 +16,7 @@ final class StableMenuGuardTests: XCTestCase {
         "ProsperApp/StableMenu.swift": (1, "the shared piece's own Menu"),
         "ProsperApp/AgentWindow/AgentWindowControls.swift":
             (2, "Model/Effort (AgentSwitchMenus) and the sidebar's submenus (AgentSidebarMenuEntries): submenus drawn inside a StableMenu's content"),
+        "ProsperApp/ProcessLab/ProcessLabSavedView.swift": (1, "Open Recent: a submenu drawn inside a StableMenu's content"),
         "ProsperApp/Clipboard/ClipboardPanel.swift":
             (2, "type filter and Actions: the clipboard store and panel model publish on a copy or on input, no timer"),
         "ProsperApp/RunnerPanel.swift": (1, "Actions (Cmd-K): the runner model publishes on typing and its results, no timer"),

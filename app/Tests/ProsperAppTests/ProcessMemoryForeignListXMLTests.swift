@@ -4,7 +4,8 @@ import XCTest
 
 /// #3399: which files are read at all, and that a broken or hostile one ends in a plain sentence.
 final class ProcessMemoryForeignListXMLTests: XCTestCase {
-    private let sample = """
+    /// Also for the window that opens it (#3444).
+    static let sample = """
         <?xml version="1.0" encoding="utf-8"?>
         <!-- made by hand -->
         <CheatTable CheatEngineTableVersion="45">
@@ -22,6 +23,8 @@ final class ProcessMemoryForeignListXMLTests: XCTestCase {
           <Comments>Note</Comments>
         </CheatTable>
         """
+
+    private var sample: String { Self.sample }
 
     private func fault(_ bytes: [UInt8], _ limits: ForeignListLimits = ForeignListLimits()) -> ForeignListFault? {
         do throws(ForeignListFault) { _ = try ForeignList(reading: bytes, limits: limits) } catch { return error }

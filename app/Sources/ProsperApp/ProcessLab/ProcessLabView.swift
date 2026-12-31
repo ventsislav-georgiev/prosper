@@ -18,6 +18,7 @@ struct ProcessLabView: View {
         VStack(spacing: 0) {
             top
             if isBusy { progress }
+            ProcessLabSavedLine(saved: model.saved)
             border
             GeometryReader { space in
                 let scale = Double(ThemeRuntime.scale), high = ProcessLabSplit.shown(model.keptHeight, in: Double(space.size.height) / scale - 1)
@@ -29,7 +30,7 @@ struct ProcessLabView: View {
                     }
                     .frame(maxHeight: .infinity)
                     border.overlay { handle(high, scale) }.zIndex(1)
-                    KeptTableView(model: model.kept, generation: liveTheme.generation).frame(height: (high * scale).rounded())
+                    KeptTableView(model: model.kept, generation: liveTheme.generation, saved: model.saved).frame(height: (high * scale).rounded())
                 }
             }
         }
