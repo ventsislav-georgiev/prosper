@@ -20,11 +20,13 @@ final class InstructionTargetTests: XCTestCase {
         let app = try text(Self.appDir.appendingPathComponent("Package.swift"))
         XCTAssertNotNil(app.firstMatch(of: #/\.target\(\s*name:\s*"InstructionCore",\s*dependencies:\s*\["CCapstone"\]\s*\)/#))
         XCTAssertEqual(app.components(separatedBy: #""CCapstone""#).count - 1, 2, "its own name and the cover's one dependency")
-        XCTAssertEqual(app.components(separatedBy: #""InstructionCore""#).count - 1, 3, "its own name, the tests and the list of lines (#3412)")
+        XCTAssertEqual(app.components(separatedBy: #""InstructionCore""#).count - 1, 4, "its own name, the encoder, the list of lines (#3412) and the tests")
+        XCTAssertNotNil(app.firstMatch(of: #/\.target\(\s*name:\s*"InstructionEncoderCore",\s*dependencies:\s*\["InstructionCore"\]\s*\)/#))
+        XCTAssertEqual(app.components(separatedBy: #""InstructionEncoderCore""#).count - 1, 2, "its own name and the tests")
         for word in ["CAPSTONE_HAS_ARM64", "CAPSTONE_HAS_X86", "NDEBUG"] { XCTAssertTrue(app.contains(".define(\"\(word)\")"), word) }
         let root = try text(Self.repo.appendingPathComponent("Package.swift"))
         XCTAssertTrue(root.contains("ProsperEngineKernel"), "the root manifest was read")
-        XCTAssertFalse(root.contains("CCapstone") || root.contains("InstructionCore"))
+        XCTAssertFalse(root.contains("CCapstone") || root.contains("InstructionCore") || root.contains("InstructionEncoderCore"))
     }
 
     /// `internal import`: with it the compiler lets no C type out of the cover.
@@ -43,6 +45,20 @@ final class InstructionTargetTests: XCTestCase {
         XCTAssertGreaterThan(swift.count, 100)
         let users = try swift.filter { try text($0).contains("import CCapstone") }.map(\.lastPathComponent).sorted()
         XCTAssertEqual(users, ["InstructionParts.swift", "InstructionReader.swift"])
+    }
+
+    /// #3413
+    func testTheEncoderIsPure() throws {
+        let own = try files(Self.appDir.appendingPathComponent("Sources/InstructionEncoderCore"))
+        XCTAssertEqual(own.map(\.lastPathComponent).sorted(), ["ArmForms.swift", "ArmOrder.swift", "InstructionEncoder.swift", "InstructionFault.swift",
+                                                               "InstructionLine.swift", "InstructionOverwrite.swift"])
+        for file in own {
+            let code = try text(file)
+            XCTAssertTrue([["Foundation"], ["Foundation", "InstructionCore"]].contains(ImportScan.modules(in: code)), file.lastPathComponent)
+            for word in ["_for_pid", "mach_vm_", "Process(", "FileHandle", "Logger", "print(", "fatalError", "precondition", "try!"] {
+                XCTAssertFalse(code.contains(word), "\(file.lastPathComponent): \(word)")
+            }
+        }
     }
 
     func testEachFileIsTheOneInTheList() throws {

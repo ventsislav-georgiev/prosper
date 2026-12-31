@@ -1,0 +1,30 @@
+{
+  "entry": 3413,
+  "filter": "InstructionEncoderTests|InstructionOverwriteTests",
+  "mutants": [
+    {"name": "m1_nobody_reads_the_bytes_back", "file": "app/Sources/InstructionEncoderCore/InstructionEncoder.swift",
+     "old": "return read.order == made.order && (one.target", "new": "return (one.target",
+     "expect": "killed", "filter": "InstructionEncoderTests/testBytesThatSaySomethingElseAreFound", "note": "another register or constant is let through"},
+    {"name": "m2_the_name_is_not_compared", "file": "app/Sources/InstructionEncoderCore/InstructionEncoder.swift",
+     "old": "one.bytes == bytes, made.names.contains(one.mnemonic),", "new": "one.bytes == bytes,",
+     "expect": "killed", "filter": "InstructionEncoderTests/testTheNameIsPartOfTheCheck", "note": "cmn typed, cmp made"},
+    {"name": "m3_a_jump_one_too_far", "file": "app/Sources/InstructionEncoderCore/ArmOrder.swift",
+     "old": "try reach(target, from: address, -half, half - 4, place)", "new": "try reach(target, from: address, -half, half, place)",
+     "expect": "killed", "filter": "InstructionEncoderTests/testTooFarSaysHowFar", "note": "it would go backwards"},
+    {"name": "m4_a_number_beside_a_target_is_ignored", "file": "app/Sources/InstructionEncoderCore/InstructionLine.swift",
+     "old": "if words.isDigitNext {", "new": "if false {",
+     "expect": "killed", "filter": "InstructionEncoderTests/testATargetHandedOver", "note": "the text says one address, the caller another"},
+    {"name": "m5_the_run_of_ones_is_not_turned", "file": "app/Sources/InstructionEncoderCore/ArmForms.swift",
+     "old": "for turn in 0 ..< size {", "new": "for turn in 0 ..< 1 as Range<UInt64> {",
+     "expect": "killed", "filter": "InstructionEncoderTests/testEachLogicalConstant", "note": "most patterns are refused"},
+    {"name": "m6_less_a_negative_one_is_less", "file": "app/Sources/InstructionEncoderCore/ArmOrder.swift",
+     "old": "let adds = isPlus != number.isNegative", "new": "let adds = isPlus",
+     "expect": "killed", "filter": "InstructionEncoderTests/testEachFormHasItsKnownBytes", "note": "add #-5 adds 5"},
+    {"name": "m7_the_rest_is_left_broken", "file": "app/Sources/InstructionEncoderCore/InstructionOverwrite.swift",
+     "old": "bytes = new + rest", "new": "bytes = new",
+     "expect": "killed", "filter": "InstructionOverwriteTests/testWholeCutAndFilledOnIntel", "note": "half an instruction stays behind the new one"},
+    {"name": "m8_a_jump_into_the_middle_is_not_seen", "file": "app/Sources/InstructionEncoderCore/InstructionOverwrite.swift",
+     "old": "if (0 ..< one.length).contains(where: { targets.contains(one.address &+ UInt64($0)) })", "new": "if targets.contains(one.address)",
+     "expect": "killed", "filter": "InstructionOverwriteTests/testWarnings", "note": "Intel code may jump there"}
+  ]
+}
