@@ -119,7 +119,10 @@ public final class ProcessLeaderHistory {
         let all = ring.snapshot()
         var at = all.count - 1
         for place in samples.indices.reversed() {
-            let middle = samples[place].steady - MacHistory.interval / 2
+            // #3429: at a slow pace it is about more than a second; beyond the slowest pace it is a gap.
+            let step = place > 0 ? samples[place].steady - samples[place - 1].steady : 0, usual = MacHistory.interval
+            let isLong = step > 1.5 * usual && step <= MacHistory.longest(every: 10)
+            let middle = samples[place].steady - (isLong ? step : usual) / 2
             while at >= 0, all[at].from >= middle { at -= 1 }
             guard at >= 0 else { break }
             if middle <= all[at].leaders.steady { found[place] = all[at].leaders }

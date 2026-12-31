@@ -26,6 +26,8 @@ final class ProcessFrame: ObservableObject {
         var tab = ""
         /// #3133: the small graphs of the toolbar that are switched off, by name.
         var graphsOff: Set<String> = []
+        /// #3429: those of `ProcessToolGraph.extras` that are switched on.
+        var graphsOn: Set<String> = []
         /// #3124: the rules of the View menu for the list, and what the status bar shows.
         var hides: Set<ProcessHideRule> = [], scrollsToNew = false
         var fields = ProcessStatusField.usual
@@ -52,7 +54,7 @@ final class ProcessFrame: ObservableObject {
     /// Where Tab stops: the toolbar, or the menu row while the toolbar is hidden; the search field; the table.
     enum Stop: CaseIterable { case bar, search, table }
 
-    @Published private(set) var settings = Settings()
+    @Published private(set) var settings = Settings() { didSet { if settings.showsToolbar != oldValue.showsToolbar { onGraphs?() } } }
     /// #3238: Command-F has brought the box, which is switched off.
     @Published fileprivate(set) var isSearchBrought = false
     var showsSearch: Bool { settings.hasSearchBox || isSearchBrought }
@@ -93,7 +95,11 @@ final class ProcessFrame: ObservableObject {
     /// #3133: the history has a new sample; the toolbar sets it.
     var onSample: (() -> Void)?
     /// #3160: the small graphs that have a place on screen, by name; the toolbar sets it.
-    var graphsShown: Set<String> = []
+    var graphsShown: Set<String> = [] { didSet { if graphsShown != oldValue { onGraphs?() } } }
+    /// #3429: other graphs have a place on screen, or the toolbar came or went. The window sets it.
+    var onGraphs: (() -> Void)?
+    /// #3429: what the history has to read for them beside the usual.
+    var graphParts: Set<MacPart> { settings.showsToolbar && graphsShown.contains(ProcessToolGraph.gpu) ? [.gpu] : [] }
     let hover = ProcessHover()
     /// #3202: the facts of all programs. The window sets the one of the app before its views are made; without it there is none.
     var helper = ProcessHelperSwitch()
@@ -146,7 +152,7 @@ final class ProcessFrame: ObservableObject {
         layOut = {}
         (setOnTop, focusMenus, focusTools) = (nil, nil, nil)
         (setOpacity, openActivityMonitor, toolsAreIdle) = (nil, { _ in }, { false })
-        (system, onSample, graphsShown) = ({ nil }, nil, [])
+        (system, onSample, onGraphs, graphsShown) = ({ nil }, nil, nil, [])
         hover.clear()
         numbers.take(ProcessTotals())
         numbers.take(processes: nil)

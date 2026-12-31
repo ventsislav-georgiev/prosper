@@ -7,7 +7,10 @@ enum ProcessInterval: Int, CaseIterable, Sendable {
     static let usual = two
 
     /// A value that is none of these, or no number at all, is the usual one.
-    init(stored: Any?) { self = (stored as? Int).flatMap(Self.init(rawValue:)) ?? .usual }
+    init(stored: Any?, usual: ProcessInterval = .usual) { self = (stored as? Int).flatMap(Self.init(rawValue:)) ?? usual }
+
+    /// #3429
+    var seconds: Double { Double(rawValue) / 1_000 }
 
     var time: Duration { .milliseconds(rawValue) }
     var title: String {

@@ -319,6 +319,12 @@ struct SystemPageGraph: View {
     let label: String, data: ProcessGraphData
     /// #3142: what the colours mean, at the right of the name.
     var legend: [ProcessGraphData.Series] = []
+    /// #3429: at the bottom it says how much time it shows.
+    private var spanned: ProcessGraphData {
+        var data = data
+        data.showsSpan = true
+        return data
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: sz(2)) {
@@ -330,7 +336,7 @@ struct SystemPageGraph: View {
                 }
                 .font(Neon.font(12)).foregroundStyle(Neon.textPrimary).accessibilityHidden(true)
             }
-            ProcessGraph(data: data).frame(maxWidth: .infinity, maxHeight: .infinity)
+            ProcessGraph(data: spanned).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }
@@ -418,7 +424,8 @@ struct SystemMemoryPage: View {
     static func graphs(_ reading: SystemReading) -> (used: ProcessGraphData, swap: ProcessGraphData) {
         var used = SystemSection.memory.series(reading)
         used.corner = "\(SystemText.used(reading))  \(SystemText.share(reading))"
-        var swap = reading.graph("Swap used", .init(name: "Swap used", color: .swap), \.swapUsed, unit: .bytes, scale: .peak(floor: 1_073_741_824))
+        var swap = SystemSection.swap.series(reading)
+        swap.title = "Swap used"
         swap.corner = SystemText.text(reading.newest?.swapUsed, .bytes)
         return (used, swap)
     }
@@ -431,6 +438,7 @@ struct SystemMemoryPage: View {
         } numbers: {
             SystemMemoryBar(parts: SystemMemoryBar.parts(reading.detail.memory))
             SystemFigureBoxes(groups: SystemFigures.memory(reading))
+            SystemGrid.paging(reading.latest.paging)
         }
     }
 }
@@ -455,6 +463,7 @@ struct SystemDiskPage: View {
             SystemPageGraph(label: "Write:", data: graphs.write)
         } numbers: {
             SystemFigureBoxes(groups: SystemFigures.disk(reading))
+            if !reading.latest.disks.isEmpty { SystemGrid.disks(reading.latest.disks) }
             SystemHealthBox(health: reading.health)
         }
     }
@@ -508,8 +517,8 @@ struct SystemAdapterTable: View {
     static let columns = [
         Column(id: "Link state", tip: "Up: connected. Down: not connected", width: 34, value: \.state),
         Column(id: "Link speed", tip: "How fast the connection can be, in bits per second", width: 72, value: \.speed),
-        Column(id: "Receive", tip: "Received in the last second, in bits", width: 67, value: \.receive),
-        Column(id: "Send", tip: "Sent in the last second, in bits", width: 67, value: \.send),
+        Column(id: "Receive", tip: "Received per second since the reading before, in bits", width: 67, value: \.receive),
+        Column(id: "Send", tip: "Sent per second since the reading before, in bits", width: 67, value: \.send),
         Column(id: "Bytes received", tip: "Received while this window could be seen", width: 56, value: \.received),
         Column(id: "Bytes sent", tip: "Sent while this window could be seen", width: 56, value: \.sent),
     ]

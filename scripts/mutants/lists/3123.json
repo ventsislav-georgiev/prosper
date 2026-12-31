@@ -45,7 +45,7 @@
   {
    "name": "the-first-holder-that-goes-stops-it",
    "file": "app/Sources/StatsCore/MacHistory.swift",
-   "old": "guard holders.isEmpty else { return gone }\n",
+   "old": "guard holders.isEmpty else {\n                follow()\n                return gone\n            }\n",
    "new": "",
    "filter": "MacHistoryTests/testTwoHoldersAreOneTimerAndOneMayGo",
    "expect": "killed"

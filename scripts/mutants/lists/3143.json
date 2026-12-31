@@ -6,8 +6,8 @@
   {
    "name": "the-sensors-are-read-each-second",
    "file": "app/Sources/StatsCore/MacHistory.swift",
-   "old": "heatWait = Self.heatEvery - 1",
-   "new": "heatWait = 0",
+   "old": "        heatWait = most\n",
+   "new": "        heatWait = 0\n",
    "filter": "SystemInfoTemperatureTests/testReadAtEachFifthTickAndEverySensorOnlyWhileAskedFor",
    "expect": "killed"
   },

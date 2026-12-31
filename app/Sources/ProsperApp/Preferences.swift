@@ -250,6 +250,7 @@ enum Preferences {
         static let processInspectorOnTop = "processInspectorOnTop"
         static let processInspectorTab = "processInspectorTab"
         static let processInspectorGraphsOff = "processInspectorGraphsOff"
+        static let processInspectorGraphsOn = "processInspectorGraphsOn"
         static let processInspectorHides = "processInspectorHides"
         static let processInspectorScrollsToNew = "processInspectorScrollsToNew"
         static let processInspectorSortsChildren = "processInspectorSortsChildren"
@@ -270,6 +271,7 @@ enum Preferences {
         static let processInspectorSystemPage = "processInspectorSystemPage"
         static let processInspectorSystemCores = "processInspectorSystemCores"
         static let processInspectorSystemOrder = "processInspectorSystemOrder"
+        static let processInspectorSystemInterval = "processInspectorSystemInterval"
         static let processInspectorHelper = "processInspectorHelper"
         static let processInspectorSearchEngine = EngineSettings.Key.processInspectorSearchEngine
         static let statsRefreshInterval = EngineSettings.Key.statsRefreshInterval
@@ -2062,6 +2064,12 @@ enum Preferences {
         set { defaults.set(newValue, forKey: Keys.processInspectorSystemOrder) }
     }
 
+    /// #3429: how often System Information reads the Mac. No Settings pane has it.
+    static var processInspectorSystemInterval: ProcessInterval {
+        get { ProcessInterval(stored: defaults.object(forKey: Keys.processInspectorSystemInterval), usual: SystemRefresh.usual) }
+        set { defaults.set(newValue.rawValue, forKey: Keys.processInspectorSystemInterval) }
+    }
+
     /// #3138: one graph per core on the CPU page of System Information. No Settings pane has it.
     static var processInspectorSystemCores: Bool {
         get { defaults.object(forKey: Keys.processInspectorSystemCores) as? Bool ?? false }
@@ -2103,6 +2111,7 @@ enum Preferences {
                                   isOnTop: defaults.object(forKey: Keys.processInspectorOnTop) as? Bool ?? false,
                                   tab: defaults.object(forKey: Keys.processInspectorTab) as? String ?? "",
                                   graphsOff: ProcessToolGraph.off(stored: defaults.object(forKey: Keys.processInspectorGraphsOff)),
+                                  graphsOn: ProcessToolGraph.on(stored: defaults.object(forKey: Keys.processInspectorGraphsOn)),
                                   hides: ProcessHideRule.on(stored: defaults.object(forKey: Keys.processInspectorHides)),
                                   scrollsToNew: defaults.object(forKey: Keys.processInspectorScrollsToNew) as? Bool ?? false,
                                   fields: ProcessStatusField.on(stored: defaults.object(forKey: Keys.processInspectorStatusFields)),
@@ -2124,6 +2133,7 @@ enum Preferences {
             defaults.set(newValue.isOnTop, forKey: Keys.processInspectorOnTop)
             defaults.set(newValue.tab, forKey: Keys.processInspectorTab)
             defaults.set(newValue.graphsOff.sorted(), forKey: Keys.processInspectorGraphsOff)
+            defaults.set(newValue.graphsOn.sorted(), forKey: Keys.processInspectorGraphsOn)
             defaults.set(newValue.hides.map(\.rawValue).sorted(), forKey: Keys.processInspectorHides)
             defaults.set(newValue.scrollsToNew, forKey: Keys.processInspectorScrollsToNew)
             defaults.set(newValue.fields.map(\.rawValue).sorted(), forKey: Keys.processInspectorStatusFields)

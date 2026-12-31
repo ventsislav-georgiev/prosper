@@ -334,7 +334,7 @@ final class ProcessToolGraphsTests: XCTestCase {
             XCTAssertEqual(r.names, others)
             XCTAssertTrue(r.seen.contains { $0 === stays }, "one that stays is the same view")
             XCTAssertEqual(r.kept.last?.graphsOff, [name])
-            let said = try both(), wanted = ProcessToolGraph.names.map { "\($0) \($0 != name)" }
+            let said = try both(), wanted = ProcessToolGraph.names.map { "\($0) \($0 != name)" } + ["Swap false", "GPU false"]
             XCTAssertEqual(said, [wanted, wanted])
             (below(r.menus.first).first { $0.title == name } as? ProcessMenuItem)?.press()
             await r.settle()
@@ -344,7 +344,7 @@ final class ProcessToolGraphsTests: XCTestCase {
         await r.settle()
         XCTAssertEqual(strip.graphs.count, 0)
         XCTAssertTrue(strip.hiddenItems.isEmpty)
-        XCTAssertEqual(try both().last?.count, 3, "the menu is still there to switch them on")
+        XCTAssertEqual(try both().last?.count, 5, "the menu is still there to switch them on")
         await r.tick()
         model.choice.openChooser()
         await r.settle()
@@ -361,6 +361,73 @@ final class ProcessToolGraphsTests: XCTestCase {
         }
         Preferences.processInspectorFrame = .init(graphsOff: ["Memory"])
         XCTAssertEqual(Preferences.defaults.stringArray(forKey: key), ["Memory"])
+    }
+
+    // MARK: #3429, Swap and GPU
+
+    func testSwapAndGPUAreOffUntilSwitchedOnAndTheGPUIsReadOnlyWhileItsGraphIsSeen() async throws {
+        let r = await rig(1_600), model = try XCTUnwrap(r.model)
+        await r.tick()
+        XCTAssertEqual(r.names, ProcessToolGraph.names)
+        XCTAssertEqual(r.mac.gpuReads, 0, "nobody looks at it")
+        ProcessCommand.graph("Swap").run(in: model)
+        await r.settle()
+        await r.tick()
+        XCTAssertEqual(r.names, ProcessToolGraph.names + ["Swap"])
+        XCTAssertEqual(r.kept.last?.graphsOn, ["Swap"])
+        XCTAssertEqual(r.kept.last?.graphsOff, [])
+        XCTAssertEqual(r.mac.gpuReads, 0, "Swap is no reason to read it")
+        ProcessCommand.graph("GPU").run(in: model)
+        await r.settle()
+        let taken = r.history.samples().taken
+        await r.tick()
+        await r.tick()
+        XCTAssertEqual(r.names, ProcessToolGraph.names + ["Swap", "GPU"])
+        XCTAssertEqual(r.mac.gpuReads, 2)
+        XCTAssertEqual(r.history.samples().taken, taken + 2)
+        XCTAssertTrue(r.history.samples().samples.last?.cpuSystem != nil, "no gap by the change")
+        XCTAssertEqual([r.mac.starts, r.mac.stops], [1, 0], "still the one timer")
+        XCTAssertEqual(try r.graph("GPU").accessibilityValue() as? String, "40.0%, 2.0 GB / 16 GB")
+        XCTAssertEqual(try r.graph("Swap").accessibilityValue() as? String, "0 KB used")
+        XCTAssertEqual(try r.graph("GPU").data.samples.last?.first, 0.4)
+        model.frame.change { $0.showsToolbar = false }
+        await r.settle()
+        await r.tick()
+        XCTAssertEqual(r.mac.gpuReads, 2, "no toolbar, no graph")
+        model.frame.change { $0.showsToolbar = true }
+        await r.settle()
+        await r.tick()
+        XCTAssertEqual(r.mac.gpuReads, 3)
+        ProcessCommand.graph("GPU").run(in: model)
+        await r.settle()
+        await r.tick()
+        XCTAssertEqual(r.names, ProcessToolGraph.names + ["Swap"])
+        XCTAssertEqual(r.mac.gpuReads, 3)
+        r.window?.close()
+        XCTAssertEqual([r.mac.starts, r.mac.stops], [1, 1])
+    }
+
+    func testAPressOpensThePageThatHasTheGraph() async throws {
+        let r = await rig(1_600), model = try XCTUnwrap(r.model)
+        model.frame.change { $0.graphsOn = ["Swap", "GPU"] }
+        await r.settle()
+        for (name, page) in [("Swap", "Memory"), ("GPU", "GPU"), ("CPU", "CPU")] {
+            let graph = try r.graph(name)
+            graph.mouseDown(with: try mouse(.leftMouseDown, graph, x: 5))
+            XCTAssertEqual(r.system.model?.page, page)
+            XCTAssertEqual(graph.accessibilityLabel(), name)
+        }
+    }
+
+    func testSwapAndGPUAreKeptByName() {
+        let key = "processInspectorGraphsOn", before = Preferences.defaults.object(forKey: key)
+        defer { Preferences.defaults.set(before, forKey: key) }
+        for (stored, on) in [(nil, []), (5, []), (["from-the-future", "CPU", "GPU"], ["GPU"])] as [(Any?, Set<String>)] {
+            Preferences.defaults.set(stored, forKey: key)
+            XCTAssertEqual(Preferences.processInspectorFrame.graphsOn, on)
+        }
+        Preferences.processInspectorFrame = .init(graphsOn: ["Swap"])
+        XCTAssertEqual(Preferences.defaults.stringArray(forKey: key), ["Swap"])
     }
 
     // MARK: the hover text

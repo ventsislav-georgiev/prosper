@@ -6,6 +6,10 @@ import SwiftUI
 enum ProcessToolGraph {
     /// Left to right. In a narrow window the last one goes first.
     static let names = ["CPU", "Memory", "Disk"]
+    /// #3429: those that are off until somebody switches them on; they stand right of the others.
+    static let swap = "Swap", gpu = "GPU"
+    static let extras = [swap, gpu]
+    static let all = names + extras
     /// #3160: those that say which program led.
     static let led: Set<String> = ["CPU", "Disk"]
     /// One graph is between these wide.
@@ -20,6 +24,18 @@ enum ProcessToolGraph {
 
     /// The names that are switched off, as they were stored. A name that is not known is ignored.
     static func off(stored: Any?) -> Set<String> { Set(stored as? [String] ?? []).intersection(names) }
+
+    /// #3429: the extras that are switched on, as they were stored.
+    static func on(stored: Any?) -> Set<String> { Set(stored as? [String] ?? []).intersection(extras) }
+    static func isOn(_ name: String, _ settings: ProcessFrame.Settings) -> Bool {
+        extras.contains(name) ? settings.graphsOn.contains(name) : !settings.graphsOff.contains(name)
+    }
+    static func turn(_ name: String, _ settings: inout ProcessFrame.Settings) {
+        if extras.contains(name) { settings.graphsOn.formSymmetricDifference([name]) } else { settings.graphsOff.formSymmetricDifference([name]) }
+    }
+    /// #3429: what it shows. Swap is no section of its own: a press opens the page that has its graph.
+    @MainActor static func section(_ name: String) -> SystemSection? { name == swap ? .swap : SystemSection.all.first { $0.name == name } }
+    @MainActor static func page(_ name: String) -> String { name == swap ? SystemSection.memory.name : name }
 
     /// How many whole ones have room.
     static func fitting(_ count: Int, room: CGFloat) -> Int {
@@ -47,7 +63,7 @@ final class ProcessToolGraphView: ProcessGraphView, ProcessStripStop {
 
     init(_ item: ProcessStripItem) {
         self.item = item
-        section = SystemSection.all.first { $0.name == item.title }
+        section = ProcessToolGraph.section(item.title)
         super.init(section?.series(SystemReading()) ?? ProcessGraphData(title: item.title, first: .init(name: item.title, color: .memory)), style: .tool)
         isHidden = true                 // until it has its place
     }

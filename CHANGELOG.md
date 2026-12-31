@@ -191,6 +191,10 @@ tag from the now-released section and put it on the new top draft.
   first. "Arguments in the Tip" in the View menu adds them to the tip of a program's name. Arguments may hold
   passwords, so they are read only while they are shown, only for your own programs, and never saved by Prosper.
   (#3233)
+- System Information can be paused (⌘P), read at once (⌘R) and set to read every 0.5, 1, 2, 5 or 10 seconds. It also
+  shows the number of threads, page-ins, page-outs, swap-ins and swap-outs, and the active time and response time of
+  each disk; its graphs say how much time they show. The toolbar of the Process Inspector can show graphs of Swap and
+  GPU too: switch them on under Toolbar Graphs. (#3429)
 
 ## v2.215.0
 

@@ -47,8 +47,8 @@ struct ProcessToolbar: View {
         ProcessBarLayout(graphs: graphs.count, isNamed: frame.otherList == nil && !model.search.modes.isEmpty,
                          isEmpty: ProcessToolList.shown(frame.settings.tools).isEmpty) {
             ProcessStrip(kind: .tools, items: Self.items(model), graphs: graphs, generation: liveTheme.generation, model: model) { [weak model] id, _ in
-                let all = ProcessTool.allCases.map(\.command) + ProcessToolGraph.names.map { .systemInfo($0) }
-                if let model, let command = all.first(where: { Self.id($0) == id }) { command.run(in: model) }
+                let graph = ProcessToolGraph.all.first { Self.id(.systemInfo($0)) == id }.map { ProcessCommand.systemInfo(ProcessToolGraph.page($0)) }
+                if let model, let command = graph ?? ProcessTool.allCases.map(\.command).first(where: { Self.id($0) == id }) { command.run(in: model) }
             }
             if frame.showsSearch {
                 if let list = frame.otherList { ServiceSearchStatus(list: list) } else { ProcessSearchStatus(model: model) }
@@ -63,7 +63,7 @@ struct ProcessToolbar: View {
 
     /// #3133: those that are switched on.
     static func graphs(_ settings: ProcessFrame.Settings) -> [ProcessStripItem] {
-        ProcessToolGraph.names.filter { !settings.graphsOff.contains($0) }.map {
+        ProcessToolGraph.all.filter { ProcessToolGraph.isOn($0, settings) }.map {
             ProcessStripItem(id: id(.systemInfo($0)), title: $0, tip: "Opens System Information")
         }
     }

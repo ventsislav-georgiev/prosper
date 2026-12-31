@@ -120,7 +120,7 @@ enum ProcessCommand: Hashable {
         case .classicGraphs:
             return Look(title: "Classic Graph Colours", tip: "All graphs in bright colours on a black ground, or on a light one in a light theme", isOn: frame.hasClassicGraphs)
         case .graph(let name):
-            return Look(title: name, tip: "A small graph in the toolbar, where there is room for it", isOn: !frame.graphsOff.contains(name))
+            return Look(title: name, tip: "A small graph in the toolbar, where there is room for it", isOn: ProcessToolGraph.isOn(name, frame))
         case .services(let option):
             let one = ServiceOption.all.first { $0.id == option.rawValue }
             return Look(title: one?.title ?? "", tip: one?.hint ?? "", isOn: model.frame.services.list.isOn(option.rawValue))
@@ -195,7 +195,7 @@ enum ProcessCommand: Hashable {
         case .startInSearch: frame.change { $0.startsInSearch.toggle() }
         case .find: model.find()
         case .classicGraphs: frame.change { $0.hasClassicGraphs.toggle() }
-        case .graph(let name): frame.change { $0.graphsOff.formSymmetricDifference([name]) }
+        case .graph(let name): frame.change { ProcessToolGraph.turn(name, &$0) }
         case .hide(let rule):
             frame.change { $0.hides.formSymmetricDifference([rule]) }
             model.hidesChanged()
@@ -283,7 +283,7 @@ struct ProcessMenu {
     static let groupings = Entry.below("Group by", ServiceGrouping.allCases.map { .command(.grouping($0)) })
 
     /// #3133: also in the right-click menu of the toolbar.
-    static let graphs = ProcessToolGraph.names.map { Entry.command(.graph($0)) }
+    static let graphs = ProcessToolGraph.all.map { Entry.command(.graph($0)) }
     static let ofToolbar = graphs + [.line, .command(.classicGraphs), .command(.customize)]
 
     /// #3124: of the list; and the right-click menu of the status bar.

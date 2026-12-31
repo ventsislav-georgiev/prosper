@@ -18,11 +18,13 @@ final class SystemInfoWindow {
 
     // Seams: a row orders no window front, touches no saved frame and reads nothing of this Mac.
     var makeModel: () -> SystemInfoModel = {
-        SystemInfoModel(history: .shared, machine: SystemMachine(.current), page: Preferences.processInspectorSystemPage,
+        let speed = CPUSpeedReader()
+        return SystemInfoModel(history: .shared, machine: SystemMachine(.current), read: SystemDetail.live(speed), page: Preferences.processInspectorSystemPage,
                         keep: { Preferences.processInspectorSystemPage = $0 }, isPerCore: Preferences.processInspectorSystemCores,
                         keepPerCore: { Preferences.processInspectorSystemCores = $0 },
                         order: Preferences.processInspectorSystemOrder, keepOrder: { Preferences.processInspectorSystemOrder = $0 },
-                        health: NVMeSMART.readStartDisk)
+                        health: NVMeSMART.readStartDisk, interval: Preferences.processInspectorSystemInterval,
+                        keepInterval: { Preferences.processInspectorSystemInterval = $0 }, paced: { speed.expect(every: $0) })
     }
     var isCovered: (NSWindow) -> Bool = { !$0.occlusionState.contains(.visible) || $0.isMiniaturized }
     var present: (NSWindow) -> Void = { DockPolicy.present($0) }
@@ -74,7 +76,10 @@ final class SystemInfoWindow {
         (self.window, model) = (nil, nil)
         DockPolicy.windowDidHide(window)
         window.setFrameAutosaveName("")         // frees the name for a window opened before this one is gone
-        DispatchQueue.main.async { window.contentViewController = nil }
+        DispatchQueue.main.async {
+            window.contentViewController = nil
+            if !window.titlebarAccessoryViewControllers.isEmpty { window.removeTitlebarAccessoryViewController(at: 0) }
+        }
     }
 
     private static func build(_ model: SystemInfoModel) -> SystemInfoNSWindow {
@@ -92,6 +97,7 @@ final class SystemInfoWindow {
         window.contentMinSize = contentMinSize(scale: s)
         SettingsWindow.applyWindowOpacity(window)
         window.isReleasedWhenClosed = false
+        window.addTitlebarAccessoryViewController(SystemRefreshBar.accessory(model))
         return window
     }
 }
@@ -104,7 +110,7 @@ protocol SystemStop: NSView {
 
 /// #3100: the window's keys. Escape and Command-W close it, 1 to 9 open a section, Command-[ and Backspace go back, up and
 /// down go through the sections, Tab through every graph. #3138: S turns the graphs of the cores on and off, up and down go
-/// from one of them to the next; #3141: for Tab they are one stop.
+/// from one of them to the next; #3141: for Tab they are one stop. #3429: Command-R and Command-P, as in the main window.
 final class SystemInfoNSWindow: MarketplaceClosableWindow {
     weak var model: SystemInfoModel?
     /// The keys 1 to 9 of the upper row, also on a keyboard whose digits need Shift.
@@ -120,6 +126,15 @@ final class SystemInfoNSWindow: MarketplaceClosableWindow {
            event.keyCode == 126 || event.keyCode == 125, moveChosen(by: event.keyCode == 126 ? -1 : 1) { return true }
         if event.type == .keyDown, event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
            event.keyCode == 33 || event.charactersIgnoringModifiers == "[" { return back() }
+        // Held down each counts once.
+        if ProcessNSTableView.isCommand("r", event), let model {
+            if !event.isARepeat { model.refreshNow() }
+            return true
+        }
+        if ProcessNSTableView.isCommand("p", event), let model {
+            if !event.isARepeat { model.togglePause() }
+            return true
+        }
         return super.performKeyEquivalent(with: event)
     }
 

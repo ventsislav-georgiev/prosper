@@ -14,8 +14,8 @@
   {
    "name": "the-battery-is-read-at-every-tick",
    "file": "app/Sources/StatsCore/MacHistory.swift",
-   "old": "batteryWait = Self.batteryEvery - 1",
-   "new": "batteryWait = 0",
+   "old": "        batteryWait = most\n",
+   "new": "        batteryWait = 0\n",
    "filter": "SystemInfoPowerTests/testNothingIsReadWhileNobodyAsksAndTheBatteryAtEachTenthTick",
    "expect": "killed"
   },

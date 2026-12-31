@@ -88,10 +88,14 @@ final class ProcessInspectorWindow {
     var history: MacHistory?
     /// #3133: who led at each reading of the list. It stays when the window closes; only a reading of the list adds to it.
     let leaders = ProcessLeaderHistory()
-    private var token: MacHistory.Token?
+    private var token: MacHistory.Token?, heldParts: Set<MacPart> = []
     private func holdHistory(_ isSeen: Bool) {
         if !isSeen { token?.release() }
-        token = isSeen ? token ?? history?.hold { [weak self] in self?.model?.frame.onSample?() } : nil
+        // #3429: the GPU is read only while its graph is on screen. The new token is there before the old one goes: no gap.
+        let parts = model?.frame.graphParts ?? []
+        token = !isSeen ? nil : token != nil && parts == heldParts ? token
+            : history?.hold(parts) { [weak self] in self?.model?.frame.onSample?() }
+        heldParts = parts
         if !isSeen { model?.frame.hover.clear() }
     }
 
@@ -241,6 +245,7 @@ final class ProcessInspectorWindow {
             return reads
         }
         model.frame.system = { [weak self] in self?.reading() }
+        model.frame.onGraphs = { [weak self] in if let self, token != nil { holdHistory(true) } }
         model.actions.properties = { [weak self] in self?.details.open($0, $1) }
         model.actions.stuck = { [weak self] in self?.details.stuck.open($0) }
         model.actions.stacks = { [weak self] in self?.stacks.open($0) }

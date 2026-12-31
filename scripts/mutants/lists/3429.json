@@ -1,0 +1,71 @@
+{
+ "entry": "3429",
+ "suite": "app",
+ "filter": "SystemInfoPaceTests",
+ "mutants": [
+  {
+   "name": "the-pause-stops-the-toolbar",
+   "file": "app/Sources/StatsCore/MacHistory.swift",
+   "old": "guard let gone = holders.removeValue(forKey: id) else { return nil }",
+   "new": "guard let gone = holders.removeValue(forKey: id) else { return nil }; holders.removeAll()",
+   "filter": "SystemInfoPaceTests/testAPauseLeavesTheToolbarItsPaceAndShowsItsSamplesAfterwards",
+   "expect": "killed"
+  },
+  {
+   "name": "a-gap-counts-as-one-second",
+   "file": "app/Sources/StatsCore/MacHistory.swift",
+   "old": "MacPaging($0, after: lastPaging, seconds: follows ? steady : nil)",
+   "new": "MacPaging($0, after: lastPaging, seconds: follows ? steady : 1)",
+   "filter": "SystemInfoPaceTests/testThePagesPerSecondAreOverTheTrueTimeAndAGapHasNone",
+   "expect": "killed"
+  },
+  {
+   "name": "two-samplers",
+   "file": "app/Sources/StatsCore/MacHistory.swift",
+   "old": "        let mine = run\n        stop?()\n",
+   "new": "        let mine = run\n",
+   "filter": "SystemInfoPaceTests/testTheFastestOfThemGivesThePaceOfTheOneTimer",
+   "expect": "killed"
+  },
+  {
+   "name": "a-disk-is-active-above-100-percent",
+   "file": "app/Sources/StatsCore/DiskReader.swift",
+   "old": "active = min(1, (reading + writing) / 1e9 / seconds)",
+   "new": "active = (reading + writing) / 1e9 / seconds",
+   "filter": "SystemInfoPaceTests/testTheTimesOfADiskAreNeverMoreThanAllOfItAndNoOperationIsNoResponse",
+   "expect": "killed"
+  },
+  {
+   "name": "no-operation-has-a-response-time",
+   "file": "app/Sources/StatsCore/DiskReader.swift",
+   "old": "{ count > 0 ? time / 1e6 / Double(count) : nil }",
+   "new": "{ time / 1e6 / Double(max(1, count)) }",
+   "filter": "SystemInfoPaceTests/testTheTimesOfADiskAreNeverMoreThanAllOfItAndNoOperationIsNoResponse",
+   "expect": "killed"
+  },
+  {
+   "name": "page-outs-are-page-ins",
+   "file": "app/Sources/StatsCore/MacHistory.swift",
+   "old": "pageOuts: each(\\.pageOuts)",
+   "new": "pageOuts: each(\\.pageIns)",
+   "filter": "SystemInfoPaceTests/testThePagesPerSecondAreOverTheTrueTimeAndAGapHasNone",
+   "expect": "killed"
+  },
+  {
+   "name": "read-while-nobody-looks",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoModel.swift",
+   "old": "        guard isSeen else { return }\n        if let token { return token.refresh() }",
+   "new": "        if let token { return token.refresh() }",
+   "filter": "SystemInfoPaceTests/testRefreshNowReadsAtOnceAlsoWhilePausedAndNotWhileNobodyLooks",
+   "expect": "killed"
+  },
+  {
+   "name": "the-interval-is-not-kept",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoModel.swift",
+   "old": "        keepInterval(interval)\n",
+   "new": "",
+   "filter": "SystemInfoPaceTests/testTheIntervalCountsAtOnceAndIsKept",
+   "expect": "killed"
+  }
+ ]
+}

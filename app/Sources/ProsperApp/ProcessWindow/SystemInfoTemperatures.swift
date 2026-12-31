@@ -118,7 +118,7 @@ struct SystemSensorTable: View {
         let id: String, tip: String, width: CGFloat, value: (SystemSensor) -> String
     }
     static let columns = [
-        Column(id: "Now", tip: "The temperature now, read every 5 seconds", width: 48, value: \.now),
+        Column(id: "Now", tip: "The temperature now, read every 5 seconds at most", width: 48, value: \.now),
         Column(id: "Highest", tip: "The highest since this window has read it", width: 48, value: \.highest),
     ]
 

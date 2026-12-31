@@ -390,7 +390,7 @@ final class ProcessFrameTests: XCTestCase {
     func testTheSettingsAreKeptAndRubbishIsTheUsual() {
         let keys = ["processInspectorToolbar", "processInspectorStatusBar", "processInspectorOnTop", "processInspectorTab", "processInspectorGraphsOff",
                     "processInspectorHides", "processInspectorScrollsToNew", "processInspectorStatusFields", "processInspectorToolLabels", "processInspectorOpacity",
-                    "processInspectorSortsChildren", "processInspectorSortsRoots", "processInspectorFoldsAtStart", "processInspectorSumsClosed", "processInspectorClassicGraphs", "processInspectorSearchBox", "processInspectorStartsInSearch",
+                    "processInspectorSortsChildren", "processInspectorSortsRoots", "processInspectorFoldsAtStart", "processInspectorSumsClosed", "processInspectorClassicGraphs", "processInspectorGraphsOn", "processInspectorSearchBox", "processInspectorStartsInSearch",
                     "processInspectorTipsArguments"]
         let before = keys.map { Preferences.defaults.object(forKey: $0) }
         defer { for (key, value) in zip(keys, before) { Preferences.defaults.set(value, forKey: key) } }
@@ -398,7 +398,7 @@ final class ProcessFrameTests: XCTestCase {
         XCTAssertEqual(Preferences.processInspectorFrame, .init())
         for key in keys { Preferences.defaults.set(["x"], forKey: key) }
         XCTAssertEqual(Preferences.processInspectorFrame, .init())
-        let other = ProcessFrame.Settings(showsToolbar: false, showsStatusBar: false, isOnTop: true, tab: "Second", graphsOff: ["Disk"],
+        let other = ProcessFrame.Settings(showsToolbar: false, showsStatusBar: false, isOnTop: true, tab: "Second", graphsOff: ["Disk"], graphsOn: ["GPU"],
                                           hides: [.others], scrollsToNew: true, fields: [], toolLabels: .all, opacity: 40,
                                           sortsChildren: true, sortsRoots: true, foldsAtStart: true, sumsClosed: false, hasClassicGraphs: true, hasSearchBox: false, startsInSearch: true, tipsArguments: true)
         defer { ProcessGraphStyle.set(isClassic: false) }

@@ -27,20 +27,19 @@ struct SystemDetail: Equatable, Sendable {
     var links: [String: NetworkLink]?
     /// #3138: nil: not read yet.
     var speed: CPUSpeed?
+    /// #3429: of all programs.
+    var threads: Int?
 
     /// Asked off the main thread, once for each new sample and only for the open page. #3138: each window has its own, for
     /// the speed is measured from one reading to the next.
-    static func live() -> @Sendable (SystemNeed) -> SystemDetail {
-        let speed = CPUSpeedReader()
-        return { read($0, speed) }
-    }
+    static func live(_ speed: CPUSpeedReader = CPUSpeedReader()) -> @Sendable (SystemNeed) -> SystemDetail { { read($0, speed) } }
     private static func read(_ need: SystemNeed, _ speed: CPUSpeedReader) -> SystemDetail {
         switch need {
         case .load:
             var reader = CPUReader(frequency: false)
             let cpu = try? reader.read()
             return SystemDetail(load: cpu?.loadAverage ?? [], uptime: cpu.flatMap { $0.uptimeSeconds > 0 ? $0.uptimeSeconds : nil },
-                                processes: ProcessTable.count(), speed: speed.read())
+                                processes: ProcessTable.count(), speed: speed.read(), threads: ThreadCount.read())     // #3429: about 0.02 ms
         case .memory:
             var reader = MemoryReader()
             return SystemDetail(memory: try? reader.read())
@@ -109,8 +108,8 @@ struct SystemReading: Equatable {
         }
         return seconds > 0 ? (sum, seconds) : nil
     }
-    /// The history has a gap where more seconds passed.
-    private static let longest: Double = 7
+    /// The history has a gap where more seconds passed. #3429: it reads every 10 s at the slowest.
+    private static let longest: Double = 27
 }
 
 /// #3100: numbers as text. nil, and what is no number, is a dash.
@@ -196,6 +195,11 @@ struct SystemSection {
         ["R: \(SystemText.text($0.newest?.diskRead, .bytesPerSecond))", "W: \(SystemText.text($0.newest?.diskWrite, .bytesPerSecond))"]
     }, page: { AnyView(SystemDiskPage(reading: $0)) })
 
+    /// #3429: only a small graph of the toolbar, no section: the page Memory has it.
+    static let swap = SystemSection(name: "Swap", series: {
+        $0.graph("Swap", .init(name: "Swap used", color: .swap), \.swapUsed, unit: .bytes, scale: .peak(floor: 1_073_741_824))
+    }, values: { ["\(SystemText.text($0.newest?.swapUsed, .bytes)) used"] }, page: memory.page)
+
     /// #3137: bytes, as in the menu bar; the page gives the same rates in bits below its graphs.
     static let network = SystemSection(name: "Network", needs: .links, series: {
         $0.graph("Network", .init(name: "Receive", color: .read), \.netReceived, .init(name: "Send", color: .write), \.netSent,
@@ -268,6 +272,7 @@ struct SystemFigures: Equatable, Identifiable {
         return [
             SystemFigures(title: "System", rows: [
                 Row(name: "Processes", value: detail.processes.map { $0.formatted() } ?? ProcessCellContent.dash, tip: "All processes of this Mac"),
+                Row(name: "Threads", value: detail.threads.map { $0.formatted() } ?? ProcessCellContent.dash, tip: "The threads of all processes of this Mac"),
                 Row(name: "Uptime", value: SystemText.uptime(detail.uptime), tip: "Time since this Mac was started"),
             ]),
             SystemFigures(title: "CPU", rows: [
@@ -307,8 +312,8 @@ struct SystemFigures: Equatable, Identifiable {
         let now = reading.newest, since = reading.samples.first.map { SystemText.since($0.time, now: now?.time ?? Date()) } ?? "Since the start"
         return [
             SystemFigures(title: "Now", rows: [
-                Row(name: "Read", value: SystemText.text(now?.diskRead, .bytesPerSecond), tip: "Read from all disks in the last second"),
-                Row(name: "Write", value: SystemText.text(now?.diskWrite, .bytesPerSecond), tip: "Written to all disks in the last second"),
+                Row(name: "Read", value: SystemText.text(now?.diskRead, .bytesPerSecond), tip: "Read from all disks, on average since the reading before"),
+                Row(name: "Write", value: SystemText.text(now?.diskWrite, .bytesPerSecond), tip: "Written to all disks, on average since the reading before"),
             ]),
             SystemFigures(title: since, rows: [
                 Row(name: "Bytes read", value: SystemText.text(reading.moved(\.diskRead), .bytes), tip: "Read since the graphs begin"),
@@ -322,7 +327,7 @@ struct SystemFigures: Equatable, Identifiable {
         let now = reading.newest, all = reading.latest.network
         let since = reading.latest.networkSince.map { SystemText.since($0, now: now?.time ?? Date()) } ?? "Since the start"
         func row(_ name: String, _ rate: Double?, _ tip: String) -> Row {
-            Row(name: name, value: SystemText.bits(bytes: rate), tip: "\(tip) in the last second: \(SystemText.text(rate, .bytesPerSecond))")
+            Row(name: name, value: SystemText.bits(bytes: rate), tip: "\(tip), on average since the reading before: \(SystemText.text(rate, .bytesPerSecond))")
         }
         return [
             SystemFigures(title: "Now", rows: [
@@ -395,12 +400,23 @@ final class SystemInfoModel: ObservableObject {
     static let healthEvery: Double = 60
     let readHealth: @Sendable () -> DiskSMART?
     private let clock: () -> Double, usual: [SystemSection], keepOrder: ([String]) -> Void
+    /// #3429: of its own, so that a new sample does not draw the bar again.
+    let refreshing: SystemRefresh
+    var refresh: ProcessRefreshState { refreshing.state }
+    private let keepInterval: (ProcessInterval) -> Void, paced: (Double) -> Void
+    /// #3429: only during a refresh while it is paused, and the readings it has seen.
+    private var once: MacHistory.Token?, onceSeen = 0
+    private var isSeen: Bool { isStarted && !isStopped && !isCovered }
     private var healthAt: Double?, isHealthReading = false
 
     init(history: MacHistory, machine: SystemMachine, read: @escaping @Sendable (SystemNeed) -> SystemDetail = SystemDetail.live(),
          page: String = "", keep: @escaping (String) -> Void = { _ in }, isPerCore: Bool = false, keepPerCore: @escaping (Bool) -> Void = { _ in },
          sections: [SystemSection]? = nil, order: [String] = [], keepOrder: @escaping ([String]) -> Void = { _ in },
-         health: @escaping @Sendable () -> DiskSMART? = { nil }, clock: @escaping () -> Double = NetworkReader.monotonicSeconds) {
+         health: @escaping @Sendable () -> DiskSMART? = { nil }, clock: @escaping () -> Double = NetworkReader.monotonicSeconds,
+         interval: ProcessInterval = SystemRefresh.usual, keepInterval: @escaping (ProcessInterval) -> Void = { _ in }, paced: @escaping (Double) -> Void = { _ in }) {
+        refreshing = SystemRefresh(interval)
+        (self.keepInterval, self.paced) = (keepInterval, paced)
+        paced(interval.seconds)
         (self.history, self.read, self.keep, self.keepPerCore) = (history, read, keep, keepPerCore)
         let sections = sections ?? SystemSection.all
         (readHealth, self.clock, usual, self.keepOrder) = (health, clock, sections, keepOrder)
@@ -441,7 +457,7 @@ final class SystemInfoModel: ObservableObject {
 
     /// When the page is opened, then each minute while it can be seen. One that never answers is not asked twice.
     private func askHealth() {
-        guard token != nil, section?.hasHealth == true, !isHealthReading else { return }
+        guard isSeen, section?.hasHealth == true, !isHealthReading else { return }
         let now = clock()
         guard healthAt.map({ now - $0 >= Self.healthEvery }) ?? true else { return }
         (healthAt, isHealthReading) = (now, true)
@@ -482,6 +498,65 @@ final class SystemInfoModel: ObservableObject {
         forget()
         ask()
         askHealth()
+        // #3429: paused, a page that has more than the graphs gets one reading.
+        if refresh.isPaused, section?.parts.isEmpty == false {
+            endOnce()       // it was for the page before
+            refreshNow()
+        }
+    }
+
+    // MARK: #3429, the pace
+
+    /// The toolbar and its graphs go on: they hold the history for themselves. What it read for them meanwhile is in the graphs
+    /// afterwards; if nobody looked there is a gap.
+    func togglePause() {
+        guard isStarted, !isStopped else { return }
+        refreshing.state.isPaused.toggle()
+        announce(refresh.spoken)
+        if refresh.isPaused { letGo() } else {
+            endOnce()
+            wake()
+        }
+    }
+
+    /// Counts at once, and is kept.
+    func choose(_ interval: ProcessInterval) {
+        guard interval != refresh.interval, !isStopped else { return }
+        refreshing.state.interval = interval
+        keepInterval(interval)
+        paced(interval.seconds)
+        announce("Every \(interval.title)" + (refresh.isPaused ? ", paused" : ""))
+        // The new one is there before the old one goes: no gap.
+        if token != nil { token = hold(interval.seconds) { [weak self] in self?.take() } }
+    }
+
+    /// One reading, also while paused: then two of them half a second apart, for a rate needs one to compare with.
+    func refreshNow() {
+        guard isSeen else { return }
+        if let token { return token.refresh() }
+        guard once == nil else { return }
+        (onceSeen, askedFor) = (0, nil)
+        once = hold(ProcessInterval.half.seconds, section?.parts ?? []) { [weak self] in self?.takeOnce() }
+        once?.refresh()
+    }
+    private func takeOnce() {
+        guard once != nil else { return }
+        onceSeen += 1
+        // The first one counts for what is measured from one reading of the page to the next.
+        guard onceSeen > 1 else { return ask() }
+        take()
+        endOnce()
+    }
+    private func endOnce() {
+        once?.release()
+        once = nil
+    }
+
+    // #3137: every page has all the graphs, so all of it is read while this window can be seen; the main window asks for less.
+    // #3138: so are the cores, on every page: the reader has their numbers anyway, and the graphs are full when they are turned on.
+    // #3143: of the temperatures only the hottest, for the graphs.
+    private func hold(_ every: Double, _ more: Set<MacPart> = [], _ told: @escaping @MainActor @Sendable () -> Void) -> MacHistory.Token {
+        history.hold(more.union([.network, .gpu, .cores, .power, .battery, .temperatures]), every: every, told: told)
     }
 
     /// #3138: one graph for the processor, or one per core. false: this Mac has a single one.
@@ -494,11 +569,8 @@ final class SystemInfoModel: ObservableObject {
     }
 
     private func wake() {
-        guard isStarted, !isStopped, !isCovered, token == nil else { return }
-        // #3137: every page has all the graphs, so all of it is read while this window can be seen; the main window asks for less.
-        // #3138: so are the cores, on every page: the reader has their numbers anyway, and the graphs are full when they are turned on.
-        // #3143: of the temperatures only the hottest, for the graphs.
-        token = history.hold([.network, .gpu, .cores, .power, .battery, .temperatures]) { [weak self] in self?.take() }
+        guard isSeen, !refresh.isPaused, token == nil else { return }
+        token = hold(refresh.interval.seconds) { [weak self] in self?.take() }
         holdPage()
         take()
     }
@@ -506,15 +578,20 @@ final class SystemInfoModel: ObservableObject {
     /// #3143: while the window can be seen.
     private func holdPage() {
         let parts = token == nil ? [] : section?.parts ?? []
-        pageToken = parts.isEmpty ? nil : history.hold(parts)
+        pageToken = parts.isEmpty ? nil : history.hold(parts, every: .infinity)
     }
 
     private func rest() {
+        letGo()
+        endOnce()
+        cancelDrag()
+        // #3429: paused, what is shown stays as it was.
+        if !refresh.isPaused || isStopped { forget() }
+    }
+    private func letGo() {
         token?.release()
         token = nil
-        cancelDrag()
         holdPage()
-        forget()
     }
 
     private func forget() {
@@ -524,7 +601,7 @@ final class SystemInfoModel: ObservableObject {
     }
 
     private func take() {
-        guard token != nil else { return }
+        guard token != nil || once != nil else { return }
         let now = history.samples()
         // #3143: the battery also comes between two samples, when the Mac is plugged in or unplugged.
         if now.taken != reading.taken || now.latest.battery != reading.latest.battery {
@@ -537,7 +614,7 @@ final class SystemInfoModel: ObservableObject {
     }
 
     private func ask() {
-        guard token != nil, let needs = section?.needs, !isReading, askedFor != reading.taken else { return }
+        guard isSeen, let needs = section?.needs, !isReading, askedFor != reading.taken else { return }
         askedFor = reading.taken
         isReading = true
         let mine = turn, read = read

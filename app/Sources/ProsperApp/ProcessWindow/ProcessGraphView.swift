@@ -87,6 +87,8 @@ struct ProcessGraphData: Equatable {
     var corner = ""
     /// #3100: how far from its left edge a large graph fades into the background, for a text of the caller. 0: not at all.
     var fade: CGFloat = 0
+    /// #3429: a large graph says at its lower left how much time is on screen: its samples are not always a second apart.
+    var showsSpan = false
     /// #3180: samples with `lost` are marks of this colour over the full height; nil: they are gaps like any other.
     var lost: ProcessGraphColor?
 
@@ -113,6 +115,12 @@ struct ProcessGraphData: Equatable {
         if let third, isTriple, point.third < point.second { return third }
         if let second, point.second < point.first { return second }
         return first
+    }
+
+    /// #3429: "4 min 10 s", from the first sample on screen to the last, gaps and all. nil: less than two.
+    func span(_ visible: Range<Int>) -> String? {
+        guard visible.count > 1, samples.indices.contains(visible.lowerBound), samples.indices.contains(visible.upperBound - 1) else { return nil }
+        return ProcessFormat.span(samples[visible.upperBound - 1].time.timeIntervalSince(samples[visible.lowerBound].time).rounded())
     }
 
     /// #3133: the program that led at a sample. A gap has none.
@@ -390,7 +398,8 @@ class ProcessGraphView: NSView, NSViewToolTipOwner {
         guard let last = plot.visible.last else { return "No reading yet" }
         var parts = data.lines(last).map(\.text)
         if let low = plot.lowest, let high = plot.highest, let first = plot.visible.first {
-            parts.append("lowest \(data.unit.text(low.value)), highest \(data.unit.text(high.value)) since \(ProcessGraphData.clock.string(from: data.samples[first].time))")
+            parts.append("lowest \(data.unit.text(low.value)), highest \(data.unit.text(high.value)) since \(ProcessGraphData.clock.string(from: data.samples[first].time))"
+                         + (data.showsSpan ? data.span(plot.visible).map { ", \($0) shown" } ?? "" : ""))
         }
         return parts.joined(separator: ", ")
     }
@@ -444,6 +453,7 @@ class ProcessGraphView: NSView, NSViewToolTipOwner {
         drawFade(in: context)
         look.line.setFill()
         bounds.frame(withWidth: 1, using: .sourceOver)
+        drawSpan(plot)
         let corner = drawCorner()
         drawPeak(plot, under: corner)
     }
@@ -499,6 +509,16 @@ class ProcessGraphView: NSView, NSViewToolTipOwner {
         context.clip(to: bounds)
         context.drawLinearGradient(cover, start: .zero, end: CGPoint(x: data.fade, y: 0), options: [])
         context.restoreGState()
+    }
+
+    private func drawSpan(_ plot: ProcessGraphPlot) {
+        guard data.showsSpan, bounds.height >= sz(54), let span = data.span(plot.visible) else { return }
+        let text = NSAttributedString(string: span, attributes: [.font: look.font, .foregroundColor: look.text])
+        let size = text.size(), height = size.height.rounded(.up) + 2
+        let frame = CGRect(x: 5, y: bounds.height - height - 4, width: size.width.rounded(.up) + 10, height: height)
+        look.background.withAlphaComponent(0.88).setFill()
+        NSBezierPath(roundedRect: frame, xRadius: 4, yRadius: 4).fill()
+        text.draw(at: CGPoint(x: frame.minX + 5, y: frame.minY + 1))
     }
 
     private func drawCorner() -> CGRect {

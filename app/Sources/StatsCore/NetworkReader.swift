@@ -62,7 +62,9 @@ public struct NetworkReader: StatsReader {
     private var seeded = false
     private var cumIn: UInt64 = 0
     private var cumOut: UInt64 = 0
-    private let now: () -> Double, counters: () -> [NetworkCounter]?, longest: Double
+    private let now: () -> Double, counters: () -> [NetworkCounter]?
+    /// #3429: it changes with the pace of the readings.
+    var longest: Double
     // Held once, not rebuilt each tick: the dynamic-store session and the CoreWLAN
     // client are designed to persist. Link identity (interface/IP/SSID) is resolved
     // on a coarse cadence — it changes on the order of seconds-to-never, not 1 Hz.

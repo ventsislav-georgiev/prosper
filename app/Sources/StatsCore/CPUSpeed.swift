@@ -33,7 +33,9 @@ public final class CPUSpeedReader: @unchecked Sendable {
     }
 
     private let lock = NSLock(), now: () -> Double, make: () -> Source
-    private var source: Source?, last: Double?
+    private var source: Source?, last: Double?, longest = MacHistory.longest
+    /// #3429: it will be asked about this often, in seconds.
+    public func expect(every pace: Double) { lock.withLock { longest = MacHistory.longest(every: pace) } }
 
     public convenience init() { self.init(now: NetworkReader.monotonicSeconds, make: Source.real) }
     init(now: @escaping () -> Double, make: @escaping () -> Source) { (self.now, self.make) = (now, make) }
@@ -42,7 +44,7 @@ public final class CPUSpeedReader: @unchecked Sendable {
         lock.withLock {
             let time = now()
             // The page was away, or the Mac slept: the clocks would be those of the whole time between.
-            let follows = last.map { time > $0 && time - $0 <= MacHistory.longest } ?? false
+            let follows = last.map { time > $0 && time - $0 <= longest } ?? false
             let source = follows ? source ?? make() : make()
             self.source = source
             last = time

@@ -33,7 +33,7 @@ final class FakeMac: @unchecked Sendable {
                 return FakeMac.memory(used: self.used, swap: self.swap)
             }, disk: {
                 if self.fails { throw Broken() }
-                return DiskSample(readBytesPerSec: self.read, writeBytesPerSec: self.written, totalRead: 0, totalWritten: 0, volumes: [])
+                return DiskSample(readBytesPerSec: self.read, writeBytesPerSec: self.written, totalRead: 0, totalWritten: 0, volumes: [], disks: self.disks)
             }, network: {
                 self.networkReads += 1
                 if self.fails || self.networkFails { throw Broken() }
@@ -59,6 +59,8 @@ final class FakeMac: @unchecked Sendable {
             })
         })
     }
+    // #3429
+    var disks: [DiskTimes] = []
     // #3138: as the reader gives them, the cores that save power first
     var cores: [Double] = (0..<12).map { Double($0) / 20 }, isLoadKnown = true
     /// #3141: nil: a quarter of each.
@@ -532,7 +534,7 @@ final class ProcessSystemInfoTests: XCTestCase {
         let dash = ProcessCellContent.dash
         var reading = SystemReading(machine: FakeMac.machine)
         func rows(_ title: String) -> [String] { SystemFigures.cpu(reading).first { $0.title == title }?.rows.map(\.name) ?? [] }
-        XCTAssertEqual(SystemFigures.cpu(reading).prefix(2).flatMap(\.rows).map(\.value), Array(repeating: dash, count: 6))
+        XCTAssertEqual(SystemFigures.cpu(reading).prefix(2).flatMap(\.rows).map(\.value), Array(repeating: dash, count: 7))
         XCTAssertEqual(rows("Topology"), ["Performance", "Efficiency", "Logical"])
         reading.machine.efficiency = 0
         XCTAssertEqual(rows("Topology"), ["Performance", "Logical"], "one kind of core")
@@ -638,6 +640,7 @@ final class ProcessSystemInfoTests: XCTestCase {
             window.contentView = host
             defer { model.stop(); window.contentView = nil }
             model.start()
+            mac.disks = [DiskTimes(id: 1, name: "Example HD", active: 1, readResponse: 0.25, writeResponse: 12)]
             mac.adapters += (5...12).map { NetworkAdapter(name: "utun\($0)", receive: 1, send: 1) }
             for _ in 0..<4 { mac.tick() }
             let room = least.width - SystemRowView.width - 2 * sz(3) - 2 - 2 * sz(7)

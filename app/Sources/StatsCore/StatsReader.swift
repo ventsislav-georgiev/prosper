@@ -58,6 +58,14 @@ public struct CPUSample: Sendable, Equatable {
     }
 }
 
+/// #3429: pages since this Mac was started, as the kernel counts them.
+public struct MemoryPaging: Sendable, Equatable {
+    public var pageIns: UInt64, pageOuts: UInt64, swapIns: UInt64, swapOuts: UInt64
+    public init(pageIns: UInt64, pageOuts: UInt64, swapIns: UInt64, swapOuts: UInt64) {
+        (self.pageIns, self.pageOuts, self.swapIns, self.swapOuts) = (pageIns, pageOuts, swapIns, swapOuts)
+    }
+}
+
 public struct MemorySample: Sendable, Equatable {
     public let total: UInt64
     public let used: UInt64           // app + wired + compressed (matches Activity Monitor)
@@ -73,9 +81,12 @@ public struct MemorySample: Sendable, Equatable {
     /// 1=normal, 2=warning, 4=critical (0 if unread). The true signal, unlike the
     /// `pressure` fraction above which is only a used/total approximation.
     public let pressureLevel: Int
+    /// #3429: nil: not told.
+    public let paging: MemoryPaging?
     public init(total: UInt64, used: UInt64, app: UInt64, wired: UInt64,
                 compressed: UInt64, free: UInt64, pressure: Double, swapUsed: UInt64,
-                cached: UInt64 = 0, swapTotal: UInt64 = 0, pressureLevel: Int = 0) {
+                cached: UInt64 = 0, swapTotal: UInt64 = 0, pressureLevel: Int = 0, paging: MemoryPaging? = nil) {
+        self.paging = paging
         self.total = total; self.used = used; self.app = app; self.wired = wired
         self.compressed = compressed; self.cached = cached; self.free = free
         self.pressure = pressure

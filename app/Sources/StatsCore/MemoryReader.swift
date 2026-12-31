@@ -40,7 +40,8 @@ public struct MemoryReader: StatsReader {
             compressed: compressed, free: free,
             pressure: total > 0 ? min(1, Double(used) / Double(total)) : 0,
             swapUsed: swap.used, cached: cached, swapTotal: swap.total,
-            pressureLevel: Self.pressureLevel())
+            pressureLevel: Self.pressureLevel(),
+            paging: MemoryPaging(pageIns: stats.pageins, pageOuts: stats.pageouts, swapIns: stats.swapins, swapOuts: stats.swapouts))
     }
 
     static func swapUsage() -> (used: UInt64, total: UInt64) {

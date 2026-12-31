@@ -14,8 +14,8 @@
   {
    "name": "the-health-is-read-on-every-page",
    "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoModel.swift",
-   "old": "guard token != nil, section?.hasHealth == true, !isHealthReading else",
-   "new": "guard token != nil, !isHealthReading else",
+   "old": "guard isSeen, section?.hasHealth == true, !isHealthReading else",
+   "new": "guard isSeen, !isHealthReading else",
    "filter": "SystemInfoDiskTests/testReadOnOpeningAndThenEachMinuteWhileSeen",
    "expect": "killed"
   },

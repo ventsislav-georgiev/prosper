@@ -30,7 +30,7 @@
   {
    "name": "a-speed-of-the-time-the-page-was-away",
    "file": "app/Sources/StatsCore/CPUSpeed.swift",
-   "old": "time > $0 && time - $0 <= MacHistory.longest",
+   "old": "time > $0 && time - $0 <= longest",
    "new": "time > $0",
    "filter": "SystemInfoCoresTests/testASpeedNeedsAReadingShortlyBefore",
    "expect": "killed"
