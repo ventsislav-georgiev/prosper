@@ -33,6 +33,7 @@ final class ProcessWindowListWindow {
     func goLive() {
         makeModel = {
             let model = ProcessWindowList(reader: .live(), layout: Preferences.processInspectorList("windows"), keep: { Preferences.keepProcessInspectorList("windows", $0) })
+            model.list.sets.use(.live("windows"))       // #3238
             model.access = .live()
             // The same as the button in Settings: only when it is pressed.
             model.openPermission = {
@@ -95,6 +96,7 @@ final class ProcessWindowListWindow {
         let hosting = NSHostingController(rootView: Themed(keepsViews: true) { ProcessWindowListView(model: model) })
         hosting.sizingOptions = []
         let window = ProcessDetailNSWindow(contentViewController: hosting)
+        window.isAsking = { [weak model] in model.map { $0.list.sets.panel != nil } ?? false }       // #3238
         window.onEscape = { [weak model] in model?.list.clearFilter() ?? false }
         window.onRefresh = { [weak model] in model?.refresh() }
         window.title = title
@@ -125,6 +127,7 @@ struct ProcessWindowListView: View {
             }
             if let said = model.said { line(said) { EmptyView() } }
         }
+        .overlay { ProcessSetLayers(lists: [model.list]) }
         .background(SettingsBackground())
     }
 

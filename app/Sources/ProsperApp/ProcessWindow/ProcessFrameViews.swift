@@ -13,7 +13,7 @@ struct ProcessMenuRow: View {
                 guard let model, let menu = ProcessMenu.all.first(where: { $0.name == id }) else { return }
                 model.frame.popUp(ProcessMenu.menu(menu.entries(in: model), in: model), view)
             }
-            if !frame.settings.showsToolbar {
+            if !frame.settings.showsToolbar, frame.showsSearch {
                 if let list = frame.otherList { ServiceSearchStatus(list: list) } else { ProcessSearchStatus(model: model) }
                 if let list = frame.otherList { ServiceSearchField(model: model, list: list, words: frame.isOnNetwork ? .network : .services).id(frame.tab.name) } else { ProcessSearchField(model: model) }
             }
@@ -50,8 +50,10 @@ struct ProcessToolbar: View {
                 let all = ProcessTool.allCases.map(\.command) + ProcessToolGraph.names.map { .systemInfo($0) }
                 if let model, let command = all.first(where: { Self.id($0) == id }) { command.run(in: model) }
             }
-            if let list = frame.otherList { ServiceSearchStatus(list: list) } else { ProcessSearchStatus(model: model) }
-            if let list = frame.otherList { ServiceSearchField(model: model, list: list, words: frame.isOnNetwork ? .network : .services).id(frame.tab.name) } else { ProcessSearchField(model: model) }
+            if frame.showsSearch {
+                if let list = frame.otherList { ServiceSearchStatus(list: list) } else { ProcessSearchStatus(model: model) }
+                if let list = frame.otherList { ServiceSearchField(model: model, list: list, words: frame.isOnNetwork ? .network : .services).id(frame.tab.name) } else { ProcessSearchField(model: model) }
+            }
         }
         .padding(.horizontal, sz(4))
         .background(Neon.card)

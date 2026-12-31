@@ -7,6 +7,8 @@ struct ProcessNetTools {
     var ping: (NetAddress, @escaping @MainActor (NetPing.Event) -> Void) -> () -> Void = { _, _ in {} }
     /// #3181: one for each window; it stops when nobody has it any more.
     var trace: () -> ProcessTracer = { ProcessTracer() }
+    /// #3238: the kept sets of columns for its list.
+    var hopSets: (@MainActor () -> ProcessSetBook)?
     /// #3184
     var whois: (NetTarget, @escaping @MainActor (NetWhoisStep) -> Void) -> () -> Void = { _, _ in {} }
 
@@ -19,7 +21,7 @@ struct ProcessNetTools {
             let ping = NetPing()
             ping.start(address) { event in MainActor.assumeIsolated { onEvent(event) } }
             return { ping.stop() }
-        }, trace: { ProcessTracer(NetTrace()) }, whois: { target, onStep in
+        }, trace: { ProcessTracer(NetTrace()) }, hopSets: { .live("hops") }, whois: { target, onStep in
             let whois = NetWhois()
             whois.start(target) { step in MainActor.assumeIsolated { onStep(step) } }
             return { whois.stop() }

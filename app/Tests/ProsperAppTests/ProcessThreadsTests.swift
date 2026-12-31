@@ -491,7 +491,7 @@ final class ProcessThreadsPageTests: XCTestCase {
         XCTAssertEqual(table.tableColumns.last?.width, sz(90).rounded())
         XCTAssertTrue((table.rowView(atRow: 0, makeIfNecessary: true) as? ProcessRowView)?.kind == nil, "row colours are off")
         let menu = controller.columnMenu()
-        XCTAssertEqual(menu.items.map(\.title), ProcessThreadColumn.all.map(\.title) + ["", "Usual Columns"])
+        XCTAssertEqual(menu.items.map(\.title), ProcessThreadColumn.all.map(\.title) + ["", "Column Sets", "Usual Columns"])
         XCTAssertEqual(menu.items.filter { $0.state == .on }.map(\.title), ["TID", "Name"])
         (menu.items.first { $0.title == "State" } as? ProcessMenuItem)?.press()
         await settle(window)

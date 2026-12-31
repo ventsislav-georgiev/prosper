@@ -9,13 +9,13 @@ extension ProcessLeader {
 
 /// #3124: what the status bar can show, in its order. The raw value is what is stored.
 enum ProcessStatusField: String, CaseIterable, Sendable {
-    case cpu, used, free, count, threads, visible, selected, diskRead, diskWritten, topCPU, topDisk, selectedMemory
+    case cpu, used, free, count, threads, openFiles, visible, selected, diskRead, diskWritten, topCPU, topDisk, selectedMemory, selectedResident
 
     static let usual: Set<ProcessStatusField> = [.cpu, .used, .free, .count, .selected]
     /// About the list of the tab Processes: not shown on another tab.
-    static let ofTheList: Set<ProcessStatusField> = [.count, .visible, .selected, .selectedMemory]
+    static let ofTheList: Set<ProcessStatusField> = [.count, .visible, .selected, .selectedMemory, .selectedResident]
     /// Which goes first where there is no room; the others stay.
-    static let going: [ProcessStatusField] = [.free, .count, .selectedMemory, .topDisk, .topCPU, .diskWritten, .diskRead, .visible, .threads]
+    static let going: [ProcessStatusField] = [.free, .count, .selectedResident, .selectedMemory, .topDisk, .topCPU, .diskWritten, .diskRead, .visible, .openFiles, .threads]
 
     var title: String {
         switch self {
@@ -31,6 +31,8 @@ enum ProcessStatusField: String, CaseIterable, Sendable {
         case .topCPU: "Highest CPU"
         case .topDisk: "Highest Disk"
         case .selectedMemory: "Selected Memory"
+        case .openFiles: "Open Files"
+        case .selectedResident: "Selected Resident"
         }
     }
 
@@ -48,6 +50,8 @@ enum ProcessStatusField: String, CaseIterable, Sendable {
         case .topCPU: "The program that uses most of the CPU now. 100% is all cores of this Mac"
         case .topDisk: "The program that reads and writes most now"
         case .selectedMemory: "The memory of the selected programs together"
+        case .openFiles: "How many files are open on this Mac, as macOS itself counts them"
+        case .selectedResident: "The resident memory of the selected programs together. What they share is counted for each of them"
         }
     }
 
@@ -57,9 +61,10 @@ enum ProcessStatusField: String, CaseIterable, Sendable {
         case .cpu: .cpuTotal
         case .used, .free: .memoryTotal
         case .threads: .threadTotal
+        case .openFiles: .openFileTotal
         case .diskRead, .diskWritten: .diskTotal
         case .topCPU, .topDisk: .coalitions         // without them only the person's own programs can lead
-        case .count, .visible, .selected, .selectedMemory: []
+        case .count, .visible, .selected, .selectedMemory, .selectedResident: []
         }
     }
 
@@ -86,6 +91,8 @@ struct ProcessListNumbers: Equatable {
     var selectedMemory: Double?
     /// How many of the selected ones macOS does not tell.
     var untold = 0
+    /// #3238: likewise.
+    var selectedResident: Double?, untoldResident = 0
     /// #3198: all the selected ones belong to this one.
     var selectedSession: ProcessRowSession?
 }
@@ -115,6 +122,8 @@ extension ProcessStatusBar {
             let hidden = more.isEmpty || numbers.processes == nil ? "" : " (\(more.joined(separator: ", ")))"
             return "Processes: \(numbers.processes.map { $0.formatted() } ?? dash)\(hidden)"
         case .threads: return "Threads: \(mac.threads.map { $0.formatted() } ?? dash)"
+        case .openFiles: return "Open files: \(mac.openFiles.map { $0.formatted() } ?? dash)"
+        case .selectedResident: return "Selected resident: \(list.selectedResident.map { dress(StatsFormat.bytes($0)) } ?? dash)"
         case .visible: return "Visible: \(list.visible.map { $0.formatted() } ?? dash)"
         case .selected: return "Selected: \(selected.formatted())"
         case .diskRead: return "Disk read: \(rate(mac.diskRead))"
@@ -141,6 +150,8 @@ extension ProcessStatusBar {
             "\(field.tip). \(list.hidden.formatted()) hidden by \(ProcessHideRule.names(list.rules)), in the View menu"
         case .selectedMemory where list.untold > 0:
             "\(field.tip). macOS does not tell that of \(list.untold.formatted()) of them"
+        case .selectedResident where list.untoldResident > 0:
+            "\(field.tip). macOS does not tell that of \(list.untoldResident.formatted()) of them"
         default: field.tip
         }
     }

@@ -35,6 +35,9 @@ final class FakeTotals: @unchecked Sendable {
     private var _gate: DispatchSemaphore?, _threadsAsked = 0
     /// #3124
     var threadsAsked: Int { locked { _threadsAsked } }
+    /// #3238
+    var filesAsked: Int { locked { _filesAsked } }
+    private var _filesAsked = 0
 
     private func ask(_ place: Int) throws {
         let fails = lock.withLock { _asked[place] += 1; return _fails }
@@ -50,7 +53,7 @@ final class FakeTotals: @unchecked Sendable {
                 let load = isFirst ? 0 : self.load
                 return CPUSample(total: load, performance: 0, efficiency: 0, system: 0, user: 0, idle: 1 - load, perCore: [], isLoadKnown: !isFirst)
             }
-        }, threads: { self.lock.withLock { self._threadsAsked += 1 }; return 4_872 }, memory: {
+        }, threads: { self.lock.withLock { self._threadsAsked += 1 }; return 4_872 }, files: { self.lock.withLock { self._filesAsked += 1 }; return 9_587 }, memory: {
             return {
                 try self.ask(1)
                 return MemorySample(total: 16 << 30, used: self.used, app: 0, wired: 0, compressed: 0, free: (16 << 30) - self.used, pressure: 0, swapUsed: 0)

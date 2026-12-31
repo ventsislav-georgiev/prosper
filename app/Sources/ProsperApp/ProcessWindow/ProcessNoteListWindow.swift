@@ -42,6 +42,7 @@ final class ProcessNoteWindow {
                     return table.read()
                 }
             }, arguments: details.arguments)
+            model.list.sets.use(.live("notes"))         // #3238
             model.reveal = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
             model.announce = {
                 NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
@@ -98,6 +99,7 @@ final class ProcessNoteWindow {
         let hosting = NSHostingController(rootView: Themed(keepsViews: true) { ProcessNoteListView(model: model) })
         hosting.sizingOptions = []
         let window = ProcessNoteNSWindow(contentViewController: hosting)
+        window.isAsking = { [weak model] in model.map { $0.list.sets.panel != nil } ?? false }       // #3238
         window.onEscape = { [weak model] in model?.list.clearFilter() ?? false }
         window.onUndo = { [weak model] in model?.undo() ?? false }
         window.mayClose = { [weak model] in model?.mayClose() ?? true }            // #3171
@@ -145,6 +147,7 @@ struct ProcessNoteListView: View {
                 line(undo, canUndo: true)
             }
         }
+        .overlay { ProcessSetLayers(lists: [model.list]) }
         .background(SettingsBackground())
     }
 

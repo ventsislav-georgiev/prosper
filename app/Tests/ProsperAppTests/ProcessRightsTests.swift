@@ -281,7 +281,7 @@ final class ProcessRightsPageTests: XCTestCase {
         await Files.settle(window)
         let table = try XCTUnwrap(Files.views(PlainListTable.self, in: window.contentView).first?.delegate as? PlainListController)
         table.update()
-        XCTAssertEqual(table.columnMenu().items.map(\.title), ["Name", "Meaning", "Value", "Kind", "", "Usual Columns"])
+        XCTAssertEqual(table.columnMenu().items.map(\.title), ["Name", "Meaning", "Value", "Kind", "", "Column Sets", "Usual Columns"])
         XCTAssertEqual(table.columnMenu().items.prefix(4).map(\.state), [.on, .on, .on, .off])
         XCTAssertTrue(list.columns.allSatisfy { !$0.hint.isEmpty } && PlainListView.options(list).items.allSatisfy { $0.toolTip?.isEmpty == false })
         XCTAssertEqual(PlainListView.options(list).items.map(\.title), ["Hide Groups", "Hide Entitlements of the System", "Highlight What Widens Its Reach", "Highlight Protections"])

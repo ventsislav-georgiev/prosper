@@ -4,17 +4,15 @@ import Foundation
 /// the columns; it publishes nothing at a refresh.
 @MainActor
 final class ProcessColumnChoice: ObservableObject {
-    enum Panel { case chooser, naming, colours, toolbar, address, helper }
+    enum Panel { case chooser, naming, sets, colours, toolbar, address, helper }
 
     @Published private(set) var panel: Panel?
-    @Published private(set) var sets: [ProcessColumnSet]
     @Published var filter = ""
     /// The one that Up and Down move.
     @Published private(set) var picked: ProcessColumn?
-    @Published private(set) var name = ""
-    /// Why the set was not saved, or what the next press will do.
-    @Published private(set) var note: String?
-    @Published private(set) var isReplacing = false
+    /// #3238: the sets of the list of the processes, and those that the open panel is about: also of the list of another tab.
+    let ownSets: ProcessSetEditor
+    private(set) var editor: ProcessSetEditor
 
     weak var model: ProcessInspectorModel? { didSet { toolbar.model = model } }
     /// #3180
@@ -26,12 +24,28 @@ final class ProcessColumnChoice: ObservableObject {
     /// What was shown when the chooser was opened.
     private var before: [ProcessColumn] = [], widthsBefore: [String: Double] = [:]
     private var isStopped = false
-    private let keep: ([ProcessColumnSet]) -> Void
 
     init(sets: [ProcessColumnSet], keep: @escaping ([ProcessColumnSet]) -> Void) {
-        self.sets = sets
-        self.keep = keep
+        ownSets = ProcessSetEditor(ProcessSetBook(sets, keep: keep))
+        editor = ownSets
         address.choice = self
+        ownSets.now = { [weak self] in
+            self?.model.map { ProcessColumnSet(name: "", stored: $0.columns.map(\.rawValue), look: ProcessColumnSetLook($0)) }
+        }
+        ownSets.announce = { [weak self] in self?.model?.announce($0) }
+        host(ownSets)
+    }
+
+    /// #3238: the panels of this list are shown over the whole window.
+    func host(_ sets: ProcessSetEditor) {
+        sets.onOpen = { [weak self, weak sets] in
+            guard let self, let sets else { return false }
+            open($0 == .naming ? .naming : .sets)
+            guard panel == .naming || panel == .sets else { return false }
+            editor = sets
+            return true
+        }
+        sets.onClose = { [weak self] in self?.close() }
     }
 
     var columns: [ProcessColumn] { model?.columns ?? [.name] }
@@ -39,20 +53,27 @@ final class ProcessColumnChoice: ObservableObject {
     func stop() {
         isStopped = true
         address.forget()
+        ownSets.stop()
+        editor.end()
         panel = nil
         quietField = nil
     }
 
     private func open(_ new: Panel) {
         guard let model, !isStopped, !model.isAsking else { return }
-        (filter, picked, name, note, isReplacing) = ("", nil, "", nil, false)
+        (filter, picked) = ("", nil)
         (before, widthsBefore) = (model.columns, model.widths)
         panel = new
         quietField?(true)
     }
 
     func openChooser() { open(.chooser) }
-    func askName() { open(.naming) }
+    func askName() { ownSets.open(.naming) }
+    /// #3238: from the chooser, whose place it takes.
+    func editSets() {
+        if panel == .chooser { close() }
+        ownSets.open(.sets)
+    }
     /// #3091: the legend of the row colours.
     func openColours() { open(.colours) }
     /// #3170
@@ -76,6 +97,7 @@ final class ProcessColumnChoice: ObservableObject {
         address.forget()
         if panel == .helper { model?.frame.helper.forgetTrouble() }
         panel = nil
+        editor.end()
         quietField?(false)
         model?.focusTable?(false)
     }
@@ -126,43 +148,11 @@ final class ProcessColumnChoice: ObservableObject {
 
     // MARK: sets
 
-    func type(_ text: String) {
-        guard text != name else { return }
-        (name, note, isReplacing) = (text, nil, false)
-    }
-
-    /// The same name takes a second press, and typing in between takes the first one back.
-    func save() {
-        guard panel == .naming else { return }
-        let clean = ProcessColumnSet.clean(name)
-        guard !clean.isEmpty else { return say("A set needs a name.") }
-        guard clean.count <= ProcessColumnSet.longestName else {
-            return say("A name has at most \(ProcessColumnSet.longestName) characters.")
-        }
-        let same = sets.firstIndex { $0.isNamed(clean) }
-        if let same, !isReplacing {
-            isReplacing = true
-            return say("There is a set \u{201C}\(sets[same].name)\u{201D} already. Replace it?")
-        }
-        guard same != nil || sets.count < ProcessColumnSet.most else {
-            return say("There are \(ProcessColumnSet.most) sets already. Remove one first.")
-        }
-        let new = ProcessColumnSet(name: clean, stored: columns.map(\.rawValue), look: model.map { ProcessColumnSetLook($0) })
-        if let same { sets[same] = new } else { sets.append(new) }
-        keep(sets)
-        close()
-        model?.announce("Set saved")
-    }
-
-    func remove(_ set: ProcessColumnSet) {
-        guard !isStopped, let place = sets.firstIndex(where: { $0.isNamed(set.name) }) else { return }
-        sets.remove(at: place)
-        keep(sets)
-        model?.announce("Set removed")
-    }
-
-    private func say(_ text: String) {
-        note = text
-        model?.announce(text)
-    }
+    var sets: [ProcessColumnSet] { ownSets.sets }
+    var name: String { ownSets.name }
+    var note: String? { ownSets.note }
+    var isReplacing: Bool { ownSets.isReplacing }
+    func type(_ text: String) { ownSets.type(text) }
+    func save() { ownSets.save() }
+    func remove(_ set: ProcessColumnSet) { ownSets.remove(set) }
 }

@@ -539,7 +539,7 @@ final class ProcessLibrariesPageTests: XCTestCase {
         await Files.settle(window)
         let table = try XCTUnwrap(Files.views(PlainListTable.self, in: window.contentView).first), controller = try XCTUnwrap(table.delegate as? PlainListController), list = model.libraries
         XCTAssertEqual(table.tableColumns.map(\.headerCell.stringValue), ["Name \u{2191}", "Base address", "Size", "Description"])
-        XCTAssertEqual(controller.columnMenu().items.map(\.title), ["Name", "Base address", "Size", "Description", "Version", "File name", "Type", "Signed by", "Architecture", "File modified", "File size", "", "Usual Columns"])
+        XCTAssertEqual(controller.columnMenu().items.map(\.title), ["Name", "Base address", "Size", "Description", "Version", "File name", "Type", "Signed by", "Architecture", "File modified", "File size", "", "Column Sets", "Usual Columns"])
         XCTAssertTrue(list.columns.allSatisfy { !$0.hint.isEmpty })
         XCTAssertEqual((table.rowView(atRow: 1, makeIfNecessary: true) as? ProcessRowView)?.accessibilityLabel(), "liba.dylib, library, \(StatsFormat.bytes(16_384))")
         let bold = try (0..<2).map { try XCTUnwrap((table.view(atColumn: 0, row: $0, makeIfNecessary: true) as? PlainListCellView)?.label.font) }

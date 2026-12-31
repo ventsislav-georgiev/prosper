@@ -431,10 +431,10 @@ final class ProcessServicesTabTests: XCTestCase {
         let s = try await stage(), all = Set(ProcessStatusField.allCases)
         func ids(_ on: Set<ProcessStatusField>, _ less: Int = 0) -> [String] { ProcessStatusBar.fields(s.model.frame.numbers, s.live, on: on, less: less).map(\.id) }
         XCTAssertEqual(ids(ProcessStatusField.usual), ["cpu", "used", "free", "services"])
-        XCTAssertEqual(ids(all), ["cpu", "used", "free", "threads", "diskRead", "diskWritten", "topCPU", "topDisk", "services"])
+        XCTAssertEqual(ids(all), ["cpu", "used", "free", "threads", "openFiles", "diskRead", "diskWritten", "topCPU", "topDisk", "services"])
         XCTAssertEqual(ids([.threads, .selected, .visible]), ["threads"], "the services stand where the processes would")
-        XCTAssertEqual(ids(all, 3), ["cpu", "used", "threads", "diskRead", "diskWritten", "topCPU", "topDisk", "services"], "then its words get shorter")
-        XCTAssertEqual(ids(all, 4), ["cpu", "used", "threads", "diskRead", "diskWritten", "topCPU", "services"])
+        XCTAssertEqual(ids(all, 3), ["cpu", "used", "threads", "openFiles", "diskRead", "diskWritten", "topCPU", "topDisk", "services"], "then its words get shorter")
+        XCTAssertEqual(ids(all, 4), ["cpu", "used", "threads", "openFiles", "diskRead", "diskWritten", "topCPU", "services"])
         XCTAssertEqual(ids(all, ProcessStatusBar.going(all.subtracting(ProcessStatusField.ofTheList)).count + 2), ["cpu", "used", "services"])
         XCTAssertEqual(ids([.count, .threads], 2), ["threads", "services"], "no free memory to give away first")
     }

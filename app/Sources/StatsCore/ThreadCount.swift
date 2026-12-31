@@ -16,3 +16,12 @@ public enum ThreadCount {
         return result == KERN_SUCCESS && info.thread_count > 0 ? Int(info.thread_count) : nil
     }
 }
+
+/// #3238: the open files of the whole Mac, as the kernel counts them; no program is asked, and it needs no rights.
+public enum OpenFileCount {
+    public static func read() -> Int? {
+        var count: Int32 = 0, size = MemoryLayout<Int32>.size
+        guard sysctlbyname("kern.num_files", &count, &size, nil, 0) == 0, size == MemoryLayout<Int32>.size, count > 0 else { return nil }
+        return Int(count)
+    }
+}

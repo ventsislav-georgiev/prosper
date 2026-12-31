@@ -34,6 +34,7 @@ final class ProcessFileFinderWindow {
     func goLive() {
         makeModel = {
             let model = ProcessFileFinder(source: .live, layout: Preferences.processInspectorList("open-files-search"), keep: { Preferences.keepProcessInspectorList("open-files-search", $0) })
+            model.list.sets.use(.live("open-files-search"))     // #3238
             model.reveal = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
             model.announce = {
                 NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
@@ -93,6 +94,7 @@ final class ProcessFileFinderWindow {
         let hosting = NSHostingController(rootView: Themed(keepsViews: true) { ProcessFileFinderView(model: model) })
         hosting.sizingOptions = []
         let window = ProcessFileFinderNSWindow(contentViewController: hosting)
+        window.isAsking = { [weak model] in model.map { $0.list.sets.panel != nil } ?? false }       // #3238
         window.onEscape = { [weak model] in model?.escape() ?? false }
         window.onRefresh = { [weak model] in model?.start() }
         window.title = title
@@ -157,6 +159,7 @@ struct ProcessFileFinderView: View {
             if let said = model.said { line(said, lines: 3) }
             line(model.status, lines: 1).monospacedDigit()
         }
+        .overlay { ProcessSetLayers(lists: [model.list]) }
         .background(SettingsBackground())
         .dropDestination(for: URL.self) { [weak model] urls, _ in model?.drop(urls) ?? false }
     }

@@ -1,0 +1,30 @@
+{
+  "entry": 3238,
+  "filter": "ProcessSearchBoxTests|ProcessColumnSetEditorTests",
+  "mutants": [
+    {"name": "m1_the_search_stays_in_the_hidden_box", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFrame.swift",
+     "old": "        type(\"\")\n        (frame.services.list.filter, frame.network.list.filter) = (\"\", \"\")\n", "new": "",
+     "expect": "killed", "filter": "ProcessSearchBoxTests/testSwitchedOffItClearsTheSearchAndItsRoomIsTheButtons", "note": "rows hidden by a search that nobody sees"},
+    {"name": "m2_the_box_comes_too_late", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFrame.swift",
+     "old": "        if !frame.showsSearch { frame.isSearchBrought = true }\n        frame.layOut()\n", "new": "        if !frame.showsSearch { frame.isSearchBrought = true }\n",
+     "expect": "killed", "filter": "ProcessSearchBoxTests/testFindBringsItForThisTimeAndEscapeTakesItAway", "note": "the first keys are lost"},
+    {"name": "m3_the_start_option_does_nothing", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorWindow.swift",
+     "old": "if model.frame.settings.startsInSearch { model.find() }", "new": "",
+     "expect": "killed", "filter": "ProcessSearchBoxTests/testTheWindowStartsWithTheKeysInTheBox", "note": "the option"},
+    {"name": "m4_files_read_for_a_hidden_field", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTotals.swift",
+     "old": "reads.contains(.openFileTotal) ? files() : nil", "new": "files()",
+     "expect": "killed", "filter": "ProcessSearchBoxTests/testTheOpenFilesAreReadOnlyWhileTheyAreShown", "note": "a reading that nobody asked for"},
+    {"name": "m5_a_taken_name_is_accepted", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessColumnSetEditor.swift",
+     "old": "if let same = book.place(of: clean), same != place {", "new": "if let same = book.place(of: clean), same != place, same < 0 {",
+     "expect": "killed", "filter": "ProcessColumnSetEditorTests/testANameIsChangedOrRefusedWithTheSentenceOfAdding", "note": "two sets of one name"},
+    {"name": "m6_undo_over_another_window", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessColumnSetEditor.swift",
+     "old": "panel == .sets && sets == after && before != after", "new": "panel == .sets && before != after",
+     "expect": "killed", "filter": "ProcessColumnSetEditorTests/testTwoWindowsHaveTheSameSetsAndUndoLeavesThoseOfTheOther", "note": "the other window's change is lost"},
+    {"name": "m7_all_lists_share_their_sets", "file": "app/Sources/ProsperApp/Preferences.swift",
+     "old": "all[list] = sets.isEmpty ? nil : sets.map(\\.kept)", "new": "for name in [list, \"test.b\"] { all[name] = sets.isEmpty ? nil : sets.map(\\.kept) }",
+     "expect": "killed", "filter": "ProcessColumnSetEditorTests/testEachListKeepsItsOwnAndADamagedOneIsNone", "note": "scratch defaults only"},
+    {"name": "m8_the_order_of_a_set_is_forgotten", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift",
+     "old": "$0.sort = look.sort.flatMap { ids.contains($0) ? Sort(column: $0, ascending: look.ascending) : nil }", "new": "$0.sort = nil",
+     "expect": "killed", "filter": "ProcessColumnSetEditorTests/testASetOfAnotherListHasItsColumnsWidthsAndOrder", "note": "a set without its sort"}
+  ]
+}

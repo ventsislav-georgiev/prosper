@@ -36,7 +36,7 @@
   },
   {
    "name": "replaced-without-a-question",
-   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessColumnChoice.swift",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessColumnSetEditor.swift",
    "old": "if let same, !isReplacing {",
    "new": "if let same, false {",
    "filter": "ProcessColumnSetTests/testTheSameNameReplacesAfterASecondPress",

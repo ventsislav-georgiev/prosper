@@ -15,6 +15,8 @@ struct ProcessTotals: Sendable, Equatable {
     var gpu: Double?
     /// #3124: of all processes.
     var threads: Int?
+    /// #3238: of the whole Mac.
+    var openFiles: Int?
 }
 
 /// Which of them a column has, in the column's own unit.
@@ -50,6 +52,8 @@ struct ProcessTotalSources: Sendable {
     }
     /// #3124: one call, with nothing to compare.
     var threads: @Sendable () -> Int? = { ThreadCount.read() }
+    /// #3238: likewise.
+    var files: @Sendable () -> Int? = { OpenFileCount.read() }
     var memory: @Sendable () -> () throws -> MemorySample = {
         var reader = MemoryReader()
         return { try reader.read() }
@@ -68,7 +72,7 @@ final class ProcessTotalsBook: @unchecked Sendable {        // everything mutabl
     private let cpu: ProcessTotalCounter<CPUSample>
     private let memory: ProcessTotalCounter<MemorySample>
     private let disk: ProcessTotalCounter<DiskSample>
-    private let threads: @Sendable () -> Int?
+    private let threads: @Sendable () -> Int?, files: @Sendable () -> Int?
     private let limit: Double
     private let now: @Sendable () -> Double
     private let lock = NSLock()
@@ -80,6 +84,7 @@ final class ProcessTotalsBook: @unchecked Sendable {        // everything mutabl
         memory = ProcessTotalCounter(sources.memory)
         disk = ProcessTotalCounter(sources.disk)
         threads = sources.threads
+        files = sources.files
         self.limit = limit
         self.now = now
     }
@@ -97,7 +102,8 @@ final class ProcessTotalsBook: @unchecked Sendable {        // everything mutabl
                              memoryFree: memory.map { Double($0.free) }, memorySize: memory.map { Double($0.total) },
                              diskRead: disk.flatMap { $0.isReadKnown ? $0.readBytesPerSec : nil },
                              diskWritten: disk.flatMap { $0.isWriteKnown ? $0.writeBytesPerSec : nil },
-                             threads: reads.contains(.threadTotal) ? threads() : nil)
+                             threads: reads.contains(.threadTotal) ? threads() : nil,
+                             openFiles: reads.contains(.openFileTotal) ? files() : nil)
     }
 }
 

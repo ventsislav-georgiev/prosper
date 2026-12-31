@@ -172,6 +172,11 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: with scroll bars that are always shown, a column in the lists of services, threads, files and
   statistics can be made wider than the window and keeps its width, and the list of processes ends exactly at the edge
   of the window. (#3395)
+- Process Inspector: the search box can be switched off or have the keys when the window opens, there is a Find button
+  for the toolbar, and the status bar can show the open files of the Mac and the resident memory of the selection.
+  (#3238)
+- Process Inspector: sets of columns can be renamed and put in order, and the lists of services, connections, threads,
+  files and the others have sets of their own. (#3238)
 
 ## v2.215.0
 

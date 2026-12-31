@@ -329,7 +329,10 @@ final class ProcessStuckWindows {
     // Seams: a row orders no window front, touches no saved frame, opens no panel and looks at no program of the person.
     lazy var sampler = ProcessStuckSampler.live()
     lazy var makeModel: (ProcessRow) -> ProcessStuckModel = { [unowned self] row in
-        ProcessStuckModel(id: row.id, name: row.shownName, sampler: sampler, line: line, list: Preferences.processInspectorList, keepList: Preferences.keepProcessInspectorList)
+        let model = ProcessStuckModel(id: row.id, name: row.shownName, sampler: sampler, line: line, list: Preferences.processInspectorList, keepList: Preferences.keepProcessInspectorList)
+        model.threads.sets.use(.live("stuck.threads"))      // #3238
+        model.calls.sets.use(.live("stuck.stack"))
+        return model
     }
     var ownPID = getpid()
     /// #3235: shows a library in the Finder; the app sets it.
@@ -410,6 +413,7 @@ final class ProcessStuckWindows {
         let window = ProcessStuckNSWindow(contentViewController: hosting)
         window.field = place
         window.onRefresh = { [weak model] in model?.look() }
+        window.isAsking = { [weak model] in model.map { $0.threads.sets.panel != nil || $0.calls.sets.panel != nil } ?? false }       // #3238
         window.onEscape = { [weak model] in model?.escape() ?? false }
         window.onStep = { [weak model] in model?.step($0) }
         window.title = model.title
@@ -497,6 +501,7 @@ struct ProcessStuckView: View {
             if model.result != nil { ProcessStuckLists(model: model) } else { Spacer(minLength: 0) }
             ProcessStuckBar(model: model)
         }
+        .overlay { ProcessSetLayers(lists: [model.threads, model.calls]) }
         .background(SettingsBackground())
     }
 

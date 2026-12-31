@@ -14,7 +14,7 @@ final class ProcessTraceWindows: ProcessAddressWindows<ProcessTraceModel> {
 
     init() {
         super.init(Kind(identifier: Self.themedIdentifier, full: Self.full, frameName: "ProsperProcessTraceWindow", minSize: { ProcessTraceWindows.contentMinSize(scale: $0) }, usualSize: { ProcessTraceWindows.usualSize(scale: $0) },
-                        make: { ProcessTraceModel($0, tracer: $1.trace()) }, view: { AnyView(ProcessTraceView(model: $0)) }))
+                        make: { ProcessTraceModel($0, tracer: $1.trace(), sets: $1.hopSets?()) }, view: { AnyView(ProcessTraceView(model: $0)) }))
     }
 
     override func prepare(_ window: ProcessDetailNSWindow, _ model: ProcessTraceModel) {
@@ -35,6 +35,7 @@ struct ProcessTraceView: View {
             PlainListView(list: model.list, instead: model.instead, status: "", isBare: true)
             ProcessTraceBar(model: model)
         }
+        .overlay { ProcessSetLayers(lists: [model.list]) }
         .background(SettingsBackground())
     }
 }

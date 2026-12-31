@@ -355,6 +355,7 @@ final class ProcessServicesLive: ObservableObject, ProcessTabField {
     /// This Mac, the kept columns, and Finder.
     func goLive() {
         list = Self.list(Preferences.processInspectorList("services")) { Preferences.keepProcessInspectorList("services", $0) }
+        list.sets.use(.live("services"))        // #3238
         dress()
         reveal = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
         let (reader, doer) = Self.live()
@@ -400,7 +401,7 @@ final class ProcessServicesLive: ObservableObject, ProcessTabField {
             self?.isOwed = true
             self?.ask(isFull: false)
         }
-        list.focusField = { [weak model] in if model?.isAsking == false { model?.focusField?() } }
+        list.focusField = { [weak model] in model?.find() }
         var main = PlainList.Main(iconColumn: ServiceColumn.name.rawValue, icons: ProcessIcons())
         main.onRefresh = { [weak self, weak model] in if model?.isAsking == false { self?.ask(isFull: true) } }
         main.onPause = { [weak model] in if model?.isAsking == false { model?.togglePause() } }
@@ -415,6 +416,7 @@ final class ProcessServicesLive: ObservableObject, ProcessTabField {
         main.acts = [("Show Plist in Finder", "The property list that describes the service", { [weak self] in self?.files[$0.id]?.plist != nil }, { [weak self] in self?.show($0, \.plist) }),
                      ("Show Program in Finder", "The file that runs", { [weak self] in self?.files[$0.id]?.program != nil }, { [weak self] in self?.show($0, \.program) })]
         list.main = main
+        model?.choice.host(list.sets)       // #3238
     }
 
     func start() {
@@ -476,6 +478,7 @@ final class ProcessServicesLive: ObservableObject, ProcessTabField {
         for running in [reading, waiting] { running?.cancel() }
         (reading, waiting, watch, model, reader) = (nil, nil, nil, nil, nil)
         (list.main, list.focusField, list.focusTable, list.onOption, list.opening) = (nil, nil, nil, nil, nil)
+        list.sets.stop()
         (onAnswer, openProperties, onUnseen, known, wanted) = (nil, { _ in nil }, {}, { _ in nil }, nil)
         list.empty()
         (files, jobs, reveal, wasOn, wasChosen, isStarted, owed) = ([:], [:], { _ in }, false, false, false, 0)
@@ -658,7 +661,7 @@ struct ServiceSearchField: View {
         HStack(spacing: sz(5)) {
             Image(systemName: "magnifyingglass").font(Neon.font(11)).foregroundStyle(Neon.textSecondary).accessibilityHidden(true)
             ScaledTextField(placeholder: words.placeholder, text: Binding(get: { list.filter }, set: { list.filter = $0 }), fontSize: 12, plain: true, ground: Neon.cardHi,
-                            onCancel: { if !list.clearFilter() { model.focusTable?(false) } }, onDown: { model.focusTable?(true) },
+                            onCancel: { if !list.clearFilter() { model.leaveSearch() } }, onDown: { model.focusTable?(true) },
                             onTab: { model.tab(from: .search, back: $0) },
                             onMake: { [weak model = model] field in
                                 field.setAccessibilityLabel(words.spoken)

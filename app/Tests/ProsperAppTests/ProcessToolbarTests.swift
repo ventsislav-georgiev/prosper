@@ -79,9 +79,9 @@ final class ProcessToolbarTests: XCTestCase {
 
     func testEachButtonHasASymbolThatFitsAndAnIDOfItsOwn() async throws {
         let s = try await stage()
-        XCTAssertEqual(ProcessTool.allCases.count, 17)
-        XCTAssertEqual(Set(ProcessTool.allCases.map(\.command)).count, 17)
-        XCTAssertEqual(Set(ProcessTool.allCases.map { ProcessToolbar.id($0.command) }).count, 17)
+        XCTAssertEqual(ProcessTool.allCases.count, 18)
+        XCTAssertEqual(Set(ProcessTool.allCases.map(\.command)).count, 18)
+        XCTAssertEqual(Set(ProcessTool.allCases.map { ProcessToolbar.id($0.command) }).count, 18)
         for tool in ProcessTool.allCases {
             let name = try XCTUnwrap(tool.command.look(in: s.model).symbol, tool.rawValue)
             let image = try XCTUnwrap(NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 12.5, weight: .regular)), name)
@@ -131,7 +131,7 @@ final class ProcessToolbarTests: XCTestCase {
         XCTAssertTrue(s.model.choice.panel == .toolbar && s.model.isAsking)
         await s.settle()
         XCTAssertEqual(editor.available.map(ProcessToolList.title), ["Separator", "Keep on Top", "Why Is It Stuck", "Comments and Highlights", "Columns", "Row Colours",
-                                                                    "Save", "Collapse All", "Expand All", "Find Open Files"])
+                                                                    "Save", "Collapse All", "Expand All", "Find Open Files", "Find"])
         XCTAssertEqual(editor.offered, "keep-on-top")
         XCTAssertTrue(editor.picked == nil && !editor.canRemove && editor.step(1) == nil && !editor.canReset)
         editor.add()
@@ -317,11 +317,11 @@ final class ProcessToolbarTests: XCTestCase {
         s.model.choice.openToolbar()
         for tool in ProcessTool.allCases { s.model.choice.toolbar.add(tool.rawValue) }
         await s.settle()
-        XCTAssertEqual(strip.items.count, 17)
+        XCTAssertEqual(strip.items.count, 18)
         XCTAssertFalse(strip.hiddenItems.isEmpty)
         XCTAssertFalse(strip.more.isHidden)
-        XCTAssertEqual(strip.buttons.filter { !$0.isHidden }.count + strip.hiddenItems.count, 17)
-        XCTAssertEqual(strip.moreMenu().items.last?.title, "Find Open Files\u{2026}")
+        XCTAssertEqual(strip.buttons.filter { !$0.isHidden }.count + strip.hiddenItems.count, 18)
+        XCTAssertEqual(strip.moreMenu().items.last?.title, "Find")
         s.model.choice.close()
         await s.settle()
         func grey() -> [String] { strip.items.filter { !$0.isEnabled }.map(\.id) }

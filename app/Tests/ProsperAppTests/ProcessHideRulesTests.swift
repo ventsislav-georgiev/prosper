@@ -481,11 +481,11 @@ final class ProcessStatusFieldsTests: XCTestCase {
     private func numbers(name: String = "compiler") -> ProcessStatusNumbers {
         let numbers = ProcessStatusNumbers()
         numbers.take(ProcessTotals(cpu: 0.0421, memory: Double(9 << 30), memoryFree: Double(7 << 30), memorySize: Double(16 << 30),
-                                   diskRead: 2_000_000, diskWritten: 1_000_000, threads: 12), disk: true)
+                                   diskRead: 2_000_000, diskWritten: 1_000_000, threads: 12, openFiles: 9_587), disk: true)
         numbers.take(processes: 612)
         let id = ProcessIdentity(pid: 42, startSeconds: 1, startMicroseconds: 0)
         numbers.take(ProcessListNumbers(hidden: 418, rules: [.macOS], visible: 194, topCPU: ProcessLeader(id: id, name: name, value: 0.125),
-                                        topDisk: ProcessLeader(id: id, name: name, value: 3_000_000), selectedMemory: Double(3 << 30), untold: 1))
+                                        topDisk: ProcessLeader(id: id, name: name, value: 3_000_000), selectedMemory: Double(3 << 30), untold: 1, selectedResident: Double(2 << 30), untoldResident: 2))
         return numbers
     }
 
@@ -494,11 +494,12 @@ final class ProcessStatusFieldsTests: XCTestCase {
         let texts: [(ProcessStatusField, String, String)] = [
             (.cpu, "CPU usage: 4.21%", "CPU usage: \(dash)"), (.used, "Physical memory: 9.0 GB (56.25%)", "Physical memory: \(dash)"),
             (.free, "Free memory: 7.0 GB (43.75%)", "Free memory: \(dash)"), (.count, "Processes: 612 (418 hidden)", "Processes: \(dash)"),
-            (.threads, "Threads: 12", "Threads: \(dash)"), (.visible, "Visible: 194", "Visible: \(dash)"), (.selected, "Selected: 2", "Selected: 2"),
+            (.threads, "Threads: 12", "Threads: \(dash)"), (.openFiles, "Open files: \(9_587.formatted())", "Open files: \(dash)"), (.visible, "Visible: 194", "Visible: \(dash)"), (.selected, "Selected: 2", "Selected: 2"),
             (.diskRead, "Disk read: 2.0 MB/s", "Disk read: \(dash)"), (.diskWritten, "Disk written: 1.0 MB/s", "Disk written: \(dash)"),
             (.topCPU, "Highest CPU: compiler (42): 12.50%", "Highest CPU: \(dash)"),
             (.topDisk, "Highest disk: compiler (42): 3.0 MB/s", "Highest disk: \(dash)"),
             (.selectedMemory, "Selected memory: 3.0 GB", "Selected memory: \(dash)"),
+            (.selectedResident, "Selected resident: 2.0 GB", "Selected resident: \(dash)"),
         ]
         XCTAssertEqual(texts.map(\.0), ProcessStatusField.allCases)
         for (field, text, none) in texts {
@@ -508,10 +509,12 @@ final class ProcessStatusFieldsTests: XCTestCase {
         }
         let all = Set(ProcessStatusField.allCases)
         XCTAssertEqual(ProcessStatusBar.fields(numbers, selected: 2, on: all).map(\.text), texts.map(\.1), "always in this order")
-        XCTAssertEqual(ProcessStatusBar.fields(numbers, selected: 0, on: all).count, 11, "nothing selected, no such field")
+        XCTAssertEqual(ProcessStatusBar.fields(numbers, selected: 0, on: all).count, 13, "nothing selected, no such field")
         XCTAssertEqual(ProcessStatusBar.fields(numbers, selected: 2, on: []), [])
         XCTAssertEqual(ProcessStatusBar.fields(numbers, selected: 2, on: [.selectedMemory]).first?.tip,
                        "The memory of the selected programs together. macOS does not tell that of 1 of them")
+        XCTAssertEqual(ProcessStatusBar.fields(numbers, selected: 2, on: [.selectedResident]).first?.tip,
+                       "The resident memory of the selected programs together. What they share is counted for each of them. macOS does not tell that of 2 of them")
         let long = self.numbers(name: "An Extremely Long Name of a Program")
         XCTAssertEqual(ProcessStatusBar.fields(long, selected: 0, on: [.topCPU]).first?.text, "Highest CPU: An Extremely Long Name \u{2026} (42): 12.50%", "the number is never cut")
     }
@@ -520,7 +523,7 @@ final class ProcessStatusFieldsTests: XCTestCase {
         let numbers = numbers(), all = Set(ProcessStatusField.allCases)
         func ids(_ on: Set<ProcessStatusField>, _ less: Int) -> [String] { ProcessStatusBar.fields(numbers, selected: 1, on: on, less: less).map(\.id) }
         XCTAssertEqual([ids(ProcessStatusField.usual, 1), ids(ProcessStatusField.usual, 2)], [["cpu", "used", "count", "selected"], ["cpu", "used", "selected"]], "as before")
-        XCTAssertEqual(ids(all, 2), ["cpu", "used", "threads", "visible", "selected", "diskRead", "diskWritten", "topCPU", "topDisk", "selectedMemory"])
+        XCTAssertEqual(ids(all, 3), ["cpu", "used", "threads", "openFiles", "visible", "selected", "diskRead", "diskWritten", "topCPU", "topDisk", "selectedMemory"])
         XCTAssertEqual(ids(all, ProcessStatusBar.going(all).count), ["cpu", "used", "selected"])
         XCTAssertEqual(ids([.free, .threads], 1), ["threads"])
     }

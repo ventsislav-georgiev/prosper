@@ -300,6 +300,8 @@ final class ProcessInspectorWindow {
                 DispatchQueue.main.async { win.contentViewController = nil }
             }
         }
+        model.frame.layOut = { [weak win] in win?.contentView?.layoutSubtreeIfNeeded() }        // #3238
+        if model.frame.settings.startsInSearch { model.find() }      // before the window can be seen: the first key typed is for it
         present(win)
         self.model?.start()
         holdHistory(true)

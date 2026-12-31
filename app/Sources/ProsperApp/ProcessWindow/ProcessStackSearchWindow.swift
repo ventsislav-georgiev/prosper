@@ -28,8 +28,10 @@ final class ProcessStackSearchWindow {
 
     // Seams: a row orders no window front and touches no saved frame.
     lazy var makeModel: () -> ProcessStackSearch = { [unowned self] in
-        ProcessStackSearch(sampler: stuck.sampler, line: stuck.line, ownPID: stuck.ownPID,
-                           layout: Preferences.processInspectorList("stacks"), keep: { Preferences.keepProcessInspectorList("stacks", $0) })
+        let model = ProcessStackSearch(sampler: stuck.sampler, line: stuck.line, ownPID: stuck.ownPID,
+                                       layout: Preferences.processInspectorList("stacks"), keep: { Preferences.keepProcessInspectorList("stacks", $0) })
+        model.list.sets.use(.live("stacks"))        // #3238
+        return model
     }
     var present: (NSWindow) -> Void = { DockPolicy.present($0) }
     var isCovered: (NSWindow) -> Bool = { !$0.occlusionState.contains(.visible) }
@@ -101,6 +103,7 @@ final class ProcessStackSearchWindow {
         let window = ProcessStuckNSWindow(contentViewController: hosting)
         window.field = place
         window.onRefresh = { [weak model] in model?.again() }
+        window.isAsking = { [weak model] in model.map { $0.list.sets.panel != nil } ?? false }       // #3238
         window.onEscape = { [weak model] in model?.escape() ?? false }
         window.title = title
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
@@ -151,6 +154,7 @@ struct ProcessStackSearchView: View {
             if let notice = model.notice { line(notice) }
             bar
         }
+        .overlay { ProcessSetLayers(lists: [model.list]) }
         .background(SettingsBackground())
     }
 

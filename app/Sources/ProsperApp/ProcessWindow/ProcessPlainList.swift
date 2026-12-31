@@ -432,6 +432,9 @@ final class PlainList: ObservableObject {
     private(set) var isArranging = false
     private var isArrangeWanted = false
 
+    /// #3238: the sets of its columns; the window gives it the kept ones.
+    let sets = ProcessSetEditor()
+
     init(name: String, columns: [PlainListColumn], usual: Sort? = nil, then: Sort? = nil, canHideUnnamed: Bool = false, isMarking: Bool = false,
          options: [PlainListOption] = [], layout: PlainListLayout = .init(), keep: @escaping (PlainListLayout) -> Void = { _ in },
          highlighting: @escaping ProcessInspectorModel.Pause = { try await Task.sleep(for: $0) }) {
@@ -439,6 +442,12 @@ final class PlainList: ObservableObject {
         (self.canHideUnnamed, self.isMarking, self.highlighting, self.options) = (canHideUnnamed, isMarking, highlighting, options)
         places = Dictionary(uniqueKeysWithValues: columns.enumerated().map { ($1.id, $0) })
         if let sort = layout.sort, places[sort.column] == nil { self.layout.sort = nil }
+        sets.now = { [weak self] in self?.setNow }
+        sets.onClose = { [weak self] in self?.focusTable?() }
+        sets.announce = {
+            NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                                 userInfo: [.announcement: $0, .priority: NSAccessibilityPriorityLevel.low.rawValue])
+        }
     }
 
     deinit { for wait in waits.values { wait.cancel() } }
@@ -662,6 +671,34 @@ final class PlainList: ObservableObject {
         change { ($0.shown, $0.widths) = ([], [:]) }
         if let sort = layout.sort, !shownColumns.contains(where: { $0.id == sort.column }) { set(sort: nil) }
     }
+
+    // #3238: the columns with their widths and the order of the rows, as a set of the main list has them.
+    private var setNow: ProcessColumnSet {
+        let shown = shownColumns.map(\.id)
+        var look = ProcessColumnSetLook()
+        look.widths = layout.widths.filter { shown.contains($0.key) }
+        if let sort = layout.sort { (look.sort, look.ascending) = (sort.column, sort.ascending) }
+        return ProcessColumnSet(name: "", stored: shown, look: look)
+    }
+    /// What is left of it here: a column that this list does not have is passed over, and without any the usual ones are shown.
+    private func columns(of set: ProcessColumnSet) -> [String] {
+        var layout = PlainListLayout()
+        layout.shown = set.stored
+        return layout.columns(of: columns).map(\.id)
+    }
+    func isShown(_ set: ProcessColumnSet) -> Bool { columns(of: set) == shownColumns.map(\.id) }
+    func show(_ set: ProcessColumnSet) {
+        let ids = columns(of: set)
+        change {
+            $0.shown = set.stored
+            if let look = set.look {
+                for id in ids { $0.widths[id] = look.widths[id] }
+                $0.sort = look.sort.flatMap { ids.contains($0) ? Sort(column: $0, ascending: look.ascending) : nil }
+            } else if let sort = $0.sort, !ids.contains(sort.column) { $0.sort = nil }
+        }
+        arrange()
+    }
+
     func move(to order: [String]) { change { $0.shown = order } }
     func widen(_ column: String, to width: Double) { change { $0.widths[column] = min(max(width, 1), PlainListLayout.widest) } }
 
@@ -861,7 +898,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         table.dataSource = self
         table.delegate = self
         table.onCopy = { [weak self] in self?.copySelected() }
-        table.onFind = { [weak list] in list?.focusField?() }
+        table.onFind = { [weak list] in if list?.sets.panel == nil { list?.focusField?() } }
         table.onMenu = { [weak self] in self?.isHead($0) == true ? nil : self?.menu(row: $0, column: $1) }
         table.onOpen = { [weak self] in self?.open(row: $0) ?? false }
         if list.treeColumn != nil { table.onBranchKey = { [weak self] in self?.branchKey(open: $0) ?? false } }
@@ -1222,6 +1259,11 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
             menu.items.last?.toolTip = column.hint
         }
         menu.addItem(.separator())
+        menu.addItem(list.sets.menu(isOn: list.isShown) { [weak self] in
+            self?.list.show($0)
+            self?.update()
+            self?.share()
+        })
         add("Usual Columns", to: menu) { [weak self] in
             self?.list.usualColumns()
             self?.update()

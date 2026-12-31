@@ -99,10 +99,11 @@ final class ProcessTraceModel: ObservableObject, ProcessAddressModel {
     private let tracer: ProcessTracer
     private var isStarted = false, isStopped = false
 
-    init(_ found: NetFound, tracer: ProcessTracer) {
+    init(_ found: NetFound, tracer: ProcessTracer, sets: ProcessSetBook? = nil) {
         (self.found, self.tracer) = (found, tracer)
         list = PlainList(name: "hops", columns: ProcessTraceColumn.all(isV6: found.used.isV6), usual: .init(column: ProcessTraceColumn.hop.rawValue, ascending: true))
         list.entries = { [weak self] in self?.entries($0) ?? [] }
+        if let sets { list.sets.use(sets) }         // #3238
     }
 
     var title: String { "Traceroute \(found.name ?? found.used.text)" }

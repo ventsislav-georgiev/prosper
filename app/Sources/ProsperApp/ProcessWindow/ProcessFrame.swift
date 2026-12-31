@@ -37,6 +37,8 @@ final class ProcessFrame: ObservableObject {
         var sortsChildren = false, sortsRoots = false, foldsAtStart = false, sumsClosed = true
         /// #3361: see `ProcessGraphStyle`.
         var hasClassicGraphs = false
+        /// #3238: the search box stands in its row; and the window opens with the keys in it.
+        var hasSearchBox = true, startsInSearch = false
 
         static let opaque = 100, opacities = [100, 90, 80, 70, 60, 50, 40, 30, 20, 10]
         /// To the nearest one of the menu. What is not from 10 to 100 is opaque.
@@ -49,6 +51,11 @@ final class ProcessFrame: ObservableObject {
     enum Stop: CaseIterable { case bar, search, table }
 
     @Published private(set) var settings = Settings()
+    /// #3238: Command-F has brought the box, which is switched off.
+    @Published fileprivate(set) var isSearchBrought = false
+    var showsSearch: Bool { settings.hasSearchBox || isSearchBrought }
+    /// Makes the views of what has just changed; the window sets it.
+    var layOut: () -> Void = {}
     let numbers = ProcessStatusNumbers()
     var tabs: [ProcessTab] = ProcessTab.all
     /// #3148: what the tab Services shows, and whether it is the open one: then nothing acts on the programs of the hidden tab.
@@ -134,6 +141,7 @@ final class ProcessFrame: ObservableObject {
         (openSystem, openNotes, openWindows, openFindFiles, openNet, openWhois) = ({ _ in }, {}, {}, {}, { _, _ in nil }, { _ in nil })
         popUp = { _, _ in }
         close = {}
+        layOut = {}
         (setOnTop, focusMenus, focusTools) = (nil, nil, nil)
         (setOpacity, openActivityMonitor, toolsAreIdle) = (nil, { _ in }, { false })
         (system, onSample, graphsShown) = ({ nil }, nil, [])
@@ -171,12 +179,48 @@ extension ProcessInspectorModel {
     /// Tab in one of the stops. false: the system has the order.
     func tab(from stop: ProcessFrame.Stop, back: Bool) -> Bool {
         guard !frame.systemHasTab(), !isAsking else { return false }
-        switch (stop, back) {
-        case (.bar, false), (.table, true): focusField?()
-        case (.search, false), (.bar, true): focusTable?(false)
-        case (.table, false), (.search, true): if frame.settings.showsToolbar, !frame.toolsAreIdle() { frame.focusTools?() } else { frame.focusMenus?() }
+        let stops: [ProcessFrame.Stop] = frame.showsSearch ? [.bar, .search, .table] : [.bar, .table]       // #3238
+        guard let place = stops.firstIndex(of: stop) else { return false }
+        switch stops[(place + (back ? stops.count - 1 : 1)) % stops.count] {
+        case .search: focusField?()
+        case .table: focusTable?(false)
+        case .bar: if frame.settings.showsToolbar, !frame.toolsAreIdle() { frame.focusTools?() } else { frame.focusMenus?() }
         }
         return true
+    }
+
+    // MARK: the search box (#3238)
+
+    /// Command-F: the box gets the keys, and comes for this time when it is switched off.
+    func find() {
+        guard !isAsking else { return }
+        if !frame.showsSearch { frame.isSearchBrought = true }
+        frame.layOut()
+        if let focusField { return focusField() }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !isAsking, frame.showsSearch else { return }
+            frame.layOut()
+            focusField?()
+        }
+    }
+
+    /// Escape in the empty box: the keys go back to the table, and a box that is switched off goes away.
+    func leaveSearch() { if frame.settings.hasSearchBox { focusTable?(false) } else { putSearchAway() } }
+
+    /// The box is the same on every tab, so none keeps a search that nobody can see.
+    private func putSearchAway() {
+        focusTable?(false)
+        type("")
+        (frame.services.list.filter, frame.network.list.filter) = ("", "")
+        frame.isSearchBrought = false
+        if !frame.showsSearch { focusField = nil }
+    }
+
+    func turnSearchBox() {
+        let isOn = !frame.settings.hasSearchBox
+        frame.change { $0.hasSearchBox = isOn }
+        if isOn { frame.isSearchBrought = false } else { putSearchAway() }
+        announce("Search Box, \(isOn ? "on" : "off")")
     }
 }
 

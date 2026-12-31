@@ -428,7 +428,7 @@ final class ProcessConnectionsPageTests: XCTestCase {
         let table = try XCTUnwrap(Files.views(PlainListTable.self, in: window.contentView).first), controller = try XCTUnwrap(table.delegate as? PlainListController), list = model.connections
         XCTAssertEqual(table.tableColumns.map(\.headerCell.stringValue), ["Local address", "Local port \u{2191}", "Remote address", "Remote port", "Protocol", "State"])
         XCTAssertTrue(table.tableColumns.allSatisfy { $0.headerToolTip?.isEmpty == false })
-        XCTAssertEqual(controller.columnMenu().items.map(\.title), ["Local address", "Local port", "Remote address", "Remote port", "Protocol", "State", "Local service", "Remote service", "Family", "First seen", "Number", "",
+        XCTAssertEqual(controller.columnMenu().items.map(\.title), ["Local address", "Local port", "Remote address", "Remote port", "Protocol", "State", "Local service", "Remote service", "Family", "First seen", "Number", "", "Column Sets",
                                                                     "Usual Columns"])
         XCTAssertEqual((table.rowView(atRow: 1, makeIfNecessary: true) as? ProcessRowView)?.accessibilityLabel(), "TCP, 192.0.2.4 port 443, established")
         func menu(_ row: Int) throws -> ProcessMenuItem {

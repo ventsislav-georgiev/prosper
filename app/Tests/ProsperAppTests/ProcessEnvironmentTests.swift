@@ -387,7 +387,7 @@ final class ProcessEnvironmentPageTests: XCTestCase {
         XCTAssertEqual([list.counts.unnamed, list.rows.count], [2, 3])
         XCTAssertTrue(PlainListView.options(list).items.allSatisfy { $0.toolTip?.isEmpty == false })
         let table = try await controller(window)
-        XCTAssertEqual(table.columnMenu().items.map(\.title), ["Name", "Value", "Group", "", "Usual Columns"])
+        XCTAssertEqual(table.columnMenu().items.map(\.title), ["Name", "Value", "Group", "", "Column Sets", "Usual Columns"])
         XCTAssertEqual(table.columnMenu().items.prefix(3).map(\.state), [.on, .on, .off])
         XCTAssertTrue(list.columns.allSatisfy { !$0.hint.isEmpty })
 

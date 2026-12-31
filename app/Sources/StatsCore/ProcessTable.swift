@@ -103,6 +103,9 @@ public struct ProcessReads: OptionSet, Sendable, Hashable {
 
     /// #3232: no call: which service each program is, from the list of services that the window has.
     public static let services = ProcessReads(rawValue: 131_072)
+
+    /// #3238: how many files are open on the whole Mac: one call, by ProcessTotalsBook.
+    public static let openFileTotal = ProcessReads(rawValue: 262_144)
 }
 
 /// What came of a call that is made only when asked for.

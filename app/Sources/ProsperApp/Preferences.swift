@@ -258,6 +258,9 @@ enum Preferences {
         static let processInspectorSumsClosed = "processInspectorSumsClosed"
         static let processInspectorClassicGraphs = "processInspectorClassicGraphs"
         static let processInspectorStatusFields = "processInspectorStatusFields"
+        static let processInspectorSearchBox = "processInspectorSearchBox"
+        static let processInspectorStartsInSearch = "processInspectorStartsInSearch"
+        static let processInspectorListSets = "processInspectorListSets"
         static let processInspectorTools = "processInspectorTools"
         static let processInspectorToolLabels = "processInspectorToolLabels"
         static let processInspectorOpacity = "processInspectorOpacity"
@@ -2080,6 +2083,17 @@ enum Preferences {
         defaults.set(all, forKey: Keys.processInspectorLists)
     }
 
+    /// #3238: the sets of columns of the other lists, by the name of the list. Beside `processInspectorLists`, which an older
+    /// Prosper writes anew without what it does not know. No Settings pane has it.
+    static func processInspectorSets(of list: String) -> [ProcessColumnSet] {
+        ProcessColumnSet.sets(stored: defaults.dictionary(forKey: Keys.processInspectorListSets)?[list])
+    }
+    static func keepProcessInspectorSets(of list: String, _ sets: [ProcessColumnSet]) {
+        var all = defaults.dictionary(forKey: Keys.processInspectorListSets) ?? [:]
+        all[list] = sets.isEmpty ? nil : sets.map(\.kept)
+        defaults.set(all, forKey: Keys.processInspectorListSets)
+    }
+
     /// #3094: what the Process Inspector shows around its table, chosen in its View menu. No Settings pane has it.
     static var processInspectorFrame: ProcessFrame.Settings {
         get {
@@ -2098,7 +2112,9 @@ enum Preferences {
                                   sortsRoots: defaults.object(forKey: Keys.processInspectorSortsRoots) as? Bool ?? false,
                                   foldsAtStart: defaults.object(forKey: Keys.processInspectorFoldsAtStart) as? Bool ?? false,
                                   sumsClosed: defaults.object(forKey: Keys.processInspectorSumsClosed) as? Bool ?? true,
-                                  hasClassicGraphs: defaults.object(forKey: Keys.processInspectorClassicGraphs) as? Bool ?? false)
+                                  hasClassicGraphs: defaults.object(forKey: Keys.processInspectorClassicGraphs) as? Bool ?? false,
+                                  hasSearchBox: defaults.object(forKey: Keys.processInspectorSearchBox) as? Bool ?? true,
+                                  startsInSearch: defaults.object(forKey: Keys.processInspectorStartsInSearch) as? Bool ?? false)
         }
         set {
             defaults.set(newValue.showsToolbar, forKey: Keys.processInspectorToolbar)
@@ -2121,6 +2137,8 @@ enum Preferences {
             defaults.set(newValue.foldsAtStart, forKey: Keys.processInspectorFoldsAtStart)
             defaults.set(newValue.sumsClosed, forKey: Keys.processInspectorSumsClosed)
             defaults.set(newValue.hasClassicGraphs, forKey: Keys.processInspectorClassicGraphs)
+            defaults.set(newValue.hasSearchBox, forKey: Keys.processInspectorSearchBox)
+            defaults.set(newValue.startsInSearch, forKey: Keys.processInspectorStartsInSearch)
         }
     }
 

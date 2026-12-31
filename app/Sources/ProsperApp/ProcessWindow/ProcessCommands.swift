@@ -36,6 +36,8 @@ enum ProcessCommand: Hashable {
     case customize, opacity(Int), activityMonitor
     /// #3180, #3181, #3184: asks for an address or a name.
     case ping, trace, whois
+    /// #3238: the search box stands there; the window starts in it; and what Command-F does.
+    case searchBox, startInSearch, find
     /// #3202: only in a build that has the helper.
     case allFacts
 
@@ -108,6 +110,11 @@ enum ProcessCommand: Hashable {
         case .mode(let mode):
             return Look(title: mode.rawValue, tip: "How the search text is read", isOn: model.search.modes.contains(mode))
         case .toolbar: return Look(title: "Show Toolbar", tip: "Without it the search field stands beside the menus", isOn: frame.showsToolbar)
+        case .searchBox:
+            return Look(title: "Search Box", tip: "Off: its room is for the buttons, and \u{2318}F brings it for one search", isOn: frame.hasSearchBox)
+        case .startInSearch:
+            return Look(title: "Start in the Search Box", tip: "This window opens with the keys in the search box, so you can type at once", isOn: frame.startsInSearch)
+        case .find: return Look(title: "Find", tip: "Type in the search box (\u{2318}F)", symbol: "magnifyingglass")
         case .classicGraphs:
             return Look(title: "Classic Graph Colours", tip: "All graphs in bright colours on a black ground, or on a light one in a light theme", isOn: frame.hasClassicGraphs)
         case .graph(let name):
@@ -180,6 +187,9 @@ enum ProcessCommand: Hashable {
         case .toolbar:
             model.focusTable?(false)            // the search field moves to another row, and would drop the keys
             frame.change { $0.showsToolbar.toggle() }
+        case .searchBox: model.turnSearchBox()
+        case .startInSearch: frame.change { $0.startsInSearch.toggle() }
+        case .find: model.find()
         case .classicGraphs: frame.change { $0.hasClassicGraphs.toggle() }
         case .graph(let name): frame.change { $0.graphsOff.formSymmetricDifference([name]) }
         case .hide(let rule):
@@ -278,7 +288,7 @@ struct ProcessMenu {
         ProcessMenu(name: "System", entries: [.command(.save), .line, .command(.settings), .line, .command(.close)]),
         ProcessMenu(name: "View", entries: [
             .command(.systemInfo(nil)), .line,
-            .command(.columns), .command(.colours), .below("Search Options", RowSearch.Mode.allCases.map { .command(.mode($0)) }), .line,
+            .command(.columns), .command(.colours), .below("Search Options", RowSearch.Mode.allCases.map { .command(.mode($0)) }), .command(.searchBox), .command(.startInSearch), .line,
         ] + list + [.line,
             .command(.refresh), .below("Refresh Interval", ProcessInterval.allCases.map { .command(.every($0)) }), .command(.automatic), .line,
             .command(.toolbar), .command(.customize), .below("Toolbar Graphs", graphs), .command(.classicGraphs), .command(.statusBar), .below("Status Bar Fields", fields), .command(.onTop),

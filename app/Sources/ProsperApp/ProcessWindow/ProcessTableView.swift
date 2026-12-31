@@ -158,7 +158,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         table.onBranchKey = { [weak self] open in self?.branchKey(open: open) ?? false }
         table.onRowKey = { [weak self] in self?.rowKey($0, extends: $1) ?? false }
         table.isQuiet = { [weak model] in model?.isAsking ?? false }
-        table.onFind = { [weak model] in if model?.isAsking == false { model?.focusField?() } }
+        table.onFind = { [weak model] in model?.find() }
         table.onRefresh = { [weak model] in if model?.isAsking == false { model?.refreshNow() } }
         table.onTab = { [weak model] in model?.tab(from: .table, back: $0) ?? false }
         table.onPause = { [weak model] in model?.togglePause() }
@@ -293,14 +293,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         }
         menu.addItem(.separator())
         add("Choose Columns\u{2026}", to: menu) { $0.choice.openChooser() }
-        let sets = model.choice.sets, below = addMenu("Column Sets", to: menu)
-        for set in sets { add(set.name, to: below, isOn: set.columns == shown) { $0.show(set) } }
-        if !sets.isEmpty { below.addItem(.separator()) }
-        add("Save as Set\u{2026}", to: below) { $0.choice.askName() }
-        if !sets.isEmpty {
-            let gone = addMenu("Remove Set", to: below)
-            for set in sets { add(set.name, to: gone) { $0.choice.remove(set) } }
-        }
+        menu.addItem(model.choice.ownSets.menu(isOn: { $0.columns == shown }) { [weak model] in model?.show($0) })
         add("Usual Columns", to: menu, isEnabled: shown != ProcessColumn.usual) { $0.show(ProcessColumn.usual) }
         menu.addItem(.separator())
         add("Row Colours\u{2026}", to: menu) { $0.choice.openColours() }

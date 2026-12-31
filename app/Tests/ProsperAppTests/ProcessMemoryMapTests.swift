@@ -340,7 +340,7 @@ final class ProcessMemoryMapPageTests: XCTestCase {
         await Files.settle(window)
         let table = try XCTUnwrap(Files.views(PlainListTable.self, in: window.contentView).first), controller = try XCTUnwrap(table.delegate as? PlainListController)
         XCTAssertEqual(table.tableColumns.map(\.headerCell.stringValue), ["Base address \u{2191}", "Type", "Size", "Protection", "Use", "Resident", "Private", "Shared"])
-        XCTAssertEqual(controller.columnMenu().items.map(\.title).suffix(5), ["Dirty", "Swapped", "Greatest protection", "", "Usual Columns"])
+        XCTAssertEqual(controller.columnMenu().items.map(\.title).suffix(6), ["Dirty", "Swapped", "Greatest protection", "", "Column Sets", "Usual Columns"])
         XCTAssertTrue(list.columns.allSatisfy { !$0.hint.isEmpty })
         XCTAssertEqual(seen(list), ["0xf000", "0x10000", "0x20000"], "by the number, not by the letters")
         list.click("address")

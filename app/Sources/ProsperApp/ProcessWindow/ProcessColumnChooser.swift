@@ -9,7 +9,7 @@ struct ProcessColumnLayer: View {
     var body: some View {
         switch choice.panel {
         case .chooser: ProcessColumnChooser(choice: choice)
-        case .naming: ProcessSetNameCard(choice: choice)
+        case .naming, .sets: ProcessSetLayer(editor: choice.editor)
         case .colours: ProcessColourLegend(choice: choice)
         case .toolbar: if let model = choice.model { ProcessToolbarEditorView(editor: choice.toolbar, frame: model.frame, close: { choice.close() }) }
         case .address: ProcessAddressCard(question: choice.address)
@@ -57,36 +57,6 @@ extension View {
         padding(.horizontal, sz(8)).padding(.vertical, sz(4))
             .background(RoundedRectangle(cornerRadius: sz(7)).fill(Neon.cardHi))
             .overlay(RoundedRectangle(cornerRadius: sz(7)).stroke(Neon.stroke, lineWidth: 1))
-    }
-}
-
-/// "Save as Set…"
-struct ProcessSetNameCard: View {
-    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
-    @ObservedObject var choice: ProcessColumnChoice
-    @State private var keys = ProcessChooserKeys()
-
-    var body: some View {
-        ProcessPanel(title: "Save the Columns as a Set", size: CGSize(width: sz(400), height: 0), close: { choice.close() },
-                     first: { [keys] in keys.field }) {
-            ScaledTextField(placeholder: "Name of the set", text: Binding(get: { choice.name }, set: { choice.type($0) }),
-                            onSubmit: { choice.save() }, fontSize: 12.5, plain: true, focusOnAppear: true, onCancel: { choice.close() },
-                            onTab: { [keys] in keys.turn(from: keys.field, back: $0) },
-                            onMake: { [keys] in
-                                $0.setAccessibilityLabel("Name of the set")
-                                keys.add($0, at: 0)
-                                keys.field = $0
-                            })
-                .processField()
-            if let note = choice.note {
-                Text(note).font(Neon.font(12)).foregroundStyle(Neon.textPrimary).fixedSize(horizontal: false, vertical: true)
-            }
-            HStack(spacing: sz(8)) {
-                Spacer(minLength: 0)
-                ProcessPanelButton(keys: keys, place: 1, title: "Cancel", cancel: { choice.close() }) { choice.close() }
-                ProcessPanelButton(keys: keys, place: 2, title: choice.isReplacing ? "Replace" : "Save", cancel: { choice.close() }) { choice.save() }
-            }
-        }
     }
 }
 
@@ -141,7 +111,9 @@ struct ProcessColumnChooser: View {
                 ProcessPanelButton(keys: keys, place: 7, title: "Reset Widths", isOn: choice.canResetWidths,
                                    hint: "Give every column its usual width", cancel: { choice.close() }) { choice.model?.resetWidths() }
                 Spacer(minLength: 0)
-                ProcessPanelButton(keys: keys, place: 8, title: "Done", cancel: { choice.close() }) { choice.close() }
+                ProcessPanelButton(keys: keys, place: 8, title: "Sets\u{2026}", isOn: !choice.sets.isEmpty,
+                                   hint: "Rename the sets of columns and change their order", cancel: { choice.close() }) { choice.editSets() }
+                ProcessPanelButton(keys: keys, place: 9, title: "Done", cancel: { choice.close() }) { choice.close() }
             }
         }
     }
@@ -229,6 +201,10 @@ struct ProcessPickList: NSViewRepresentable {
     var onCancel: () -> Void = {}
     var onMake: (NSView) -> Void = { _ in }
     var onTab: ((_ from: NSView, _ back: Bool) -> Bool)?
+    /// #3238: the row whose text is being changed; Return or a double click asks for it, and nil ends it. `onRename` false: refused.
+    var edited: String?
+    var onEdit: ((_ id: String?) -> Void)?
+    var onRename: ((_ id: String, _ text: String) -> Bool)?
 
     func makeCoordinator() -> ProcessPickController { ProcessPickController(self) }
     func makeNSView(context: Context) -> NSScrollView {
@@ -239,7 +215,7 @@ struct ProcessPickList: NSViewRepresentable {
 }
 
 @MainActor
-final class ProcessPickController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+final class ProcessPickController: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
     static let dragged = NSPasteboard.PasteboardType("com.prosper.processinspector.column")
     let scroll = ProcessScrollView()
     let table = ProcessPickTable()
@@ -270,7 +246,11 @@ final class ProcessPickController: NSObject, NSTableViewDataSource, NSTableViewD
         }
         table.onTab = { [weak self] back in self.flatMap { $0.list.onTab?($0.table, back) } ?? false }
         table.onKey = { [weak self] in self?.key($0) ?? false }
-        table.onStep = list.onStep == nil ? nil : { [weak self] in self?.list.onStep?($0) }
+        table.onStep = list.onStep == nil ? nil : { [weak self] in if self?.field == nil { self?.list.onStep?($0) } }
+        if list.onEdit != nil {
+            table.target = self
+            table.doubleAction = #selector(editClicked)
+        }
         scroll.documentView = table
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -289,8 +269,10 @@ final class ProcessPickController: NSObject, NSTableViewDataSource, NSTableViewD
             table.backgroundColor = look.background
             scroll.backgroundColor = look.background
         }
+        let typed = field?.stringValue, wasEdited = editedID
         let chosen = new.onPick == nil ? id(at: table.selectedRow, in: old) : new.picked
         if restyled || old.map(\.text) != rows.map(\.text) {
+            endEditing()
             table.reloadData()
         } else {
             for (n, row) in rows.enumerated() where old[n] != row {
@@ -299,9 +281,60 @@ final class ProcessPickController: NSObject, NSTableViewDataSource, NSTableViewD
             }
         }
         let place = chosen.flatMap { chosen in rows.firstIndex { $0.id == chosen } }
-        guard table.selectedRow != place ?? -1 else { return }
-        table.selectRowIndexes(place.map { [$0] } ?? [], byExtendingSelection: false)
-        if let place { table.scrollRowToVisible(place) }
+        if table.selectedRow != place ?? -1 {
+            table.selectRowIndexes(place.map { [$0] } ?? [], byExtendingSelection: false)
+            if let place { table.scrollRowToVisible(place) }
+        }
+        guard new.edited != editedID else { return }
+        endEditing()
+        if let id = new.edited { edit(id, typed: id == wasEdited ? typed : nil) }
+    }
+
+    // MARK: a name changed in its row (#3238)
+
+    private var field: NSTextField?, editedID: String?
+
+    private func edit(_ id: String, typed: String?) {
+        guard let row = rows.firstIndex(where: { $0.id == id }) else { return }
+        table.scrollRowToVisible(row)
+        guard let cell = table.view(atColumn: 0, row: row, makeIfNecessary: true) as? ProcessPickCell else { return }
+        (field, editedID) = (cell.label, id)
+        cell.isEdited = true
+        cell.label.delegate = self
+        if let typed { cell.label.stringValue = typed }
+        table.window?.makeFirstResponder(cell.label)
+    }
+    /// The row has its own text again, and the list the keys if the field had them.
+    private func endEditing() {
+        guard let field else { return }
+        let hadKeys = (field.window?.firstResponder as? NSTextView)?.delegate === field
+        (self.field, editedID) = (nil, nil)
+        field.delegate = nil
+        if hadKeys { table.window?.makeFirstResponder(table) }
+        (field.superview as? ProcessPickCell)?.isEdited = false
+    }
+    @objc private func editClicked() { if let id = id(at: table.clickedRow, in: rows) { list.onEdit?(id) } }
+
+    /// Return keeps the name, and stays in the field when it is refused; Escape leaves it as it was.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard let id = editedID, control === field else { return false }
+        switch selector {
+        case #selector(NSResponder.insertNewline(_:)): if list.onRename?(id, textView.string) == false { return true }
+        case #selector(NSResponder.cancelOperation(_:)): break
+        case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)): _ = list.onRename?(id, textView.string)
+        default: return false
+        }
+        endEditing()
+        list.onEdit?(nil)
+        return true
+    }
+    /// The keys went elsewhere: a good name is kept, and another one is not.
+    func controlTextDidEndEditing(_ notification: Notification) {
+        guard let field, let id = editedID, notification.object as? NSTextField === field else { return }
+        let text = field.stringValue
+        endEditing()
+        _ = list.onRename?(id, text)
+        list.onEdit?(nil)
     }
 
     private func id(at place: Int, in rows: [ProcessPickRow]) -> String? {
@@ -315,6 +348,9 @@ final class ProcessPickController: NSObject, NSTableViewDataSource, NSTableViewD
         case 49:
             guard let id = id(at: table.selectedRow, in: rows) else { return false }
             list.onToggle?(id)
+        case 36, 76:
+            guard let onEdit = list.onEdit, let id = id(at: table.selectedRow, in: rows) else { return false }
+            onEdit(id)
         case 125, 126:
             let now = table.selectedRow
             let next = code == 125 ? rows.indices.first { $0 > now && rows[$0].id != nil }
@@ -432,8 +468,22 @@ final class ProcessPickCell: NSView {
 
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
 
+    /// #3238
+    var isEdited = false {
+        didSet {
+            guard isEdited != oldValue else { return }
+            (label.isEditable, label.isSelectable, label.drawsBackground) = (isEdited, isEdited, isEdited)
+            label.backgroundColor = NSColor(Neon.cardHi)
+            label.lineBreakMode = isEdited ? .byClipping : .byTruncatingTail
+            label.cell?.isScrollable = isEdited
+            label.setAccessibilityLabel(isEdited ? "Name of the set" : nil)
+            if !isEdited { label.stringValue = row?.text ?? "" }
+        }
+    }
+
     func show(_ new: ProcessPickRow, _ look: ProcessTableLook) {
         row = new
+        guard !isEdited else { return }
         gap = look.gap
         tick.isHidden = new.isShown == nil
         label.isHidden = new.isShown != nil

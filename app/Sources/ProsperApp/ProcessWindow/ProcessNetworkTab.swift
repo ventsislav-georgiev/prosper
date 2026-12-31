@@ -223,6 +223,7 @@ final class ProcessNetworkLive: ObservableObject, ProcessTabField {
     /// This Mac, and the kept columns and choices.
     func goLive() {
         use(Preferences.processInspectorList("network"), keep: { Preferences.keepProcessInspectorList("network", $0) })
+        list.sets.use(.live("network"))         // #3238
         (reader, names, services) = (FlowReader(), FlowNames(), .live)
     }
 
@@ -236,7 +237,7 @@ final class ProcessNetworkLive: ObservableObject, ProcessTabField {
         wasNaming = isNaming
         list.onOption = { [weak self] in self?.chosen() }
         list.onColumns = { [weak self] in self?.remake() }
-        list.focusField = { [weak model] in if model?.isAsking == false { model?.focusField?() } }
+        list.focusField = { [weak model] in model?.find() }
         list.copying = [("Copy Remote Address", "Copy Remote Addresses", Self.remote)]
         list.opening = ("Go to Process", "Selects the program in the tab Processes (Return)", { [weak self] in self?.goToProcess($0) })
         list.openingHint = { [weak self] rows in rows.count == 1 ? rows.first.flatMap { self?.ended($0) } : "Go to Process: select one connection" }
@@ -252,6 +253,7 @@ final class ProcessNetworkLive: ObservableObject, ProcessTabField {
             }
         }
         list.main = main
+        model?.choice.host(list.sets)       // #3238
     }
 
     func start() {
@@ -269,6 +271,7 @@ final class ProcessNetworkLive: ObservableObject, ProcessTabField {
         (reading, waiting, watch, model, reader, names, services) = (nil, nil, nil, nil, nil, nil, nil)
         (list.main, list.focusField, list.focusTable, list.onOption, list.onColumns, list.opening, list.openingHint) = (nil, nil, nil, nil, nil, nil, nil)
         list.copying = []
+        list.sets.stop()
         list.empty()
         (answered, times, same, book, rates, programs) = (nil, ProcessSocketTimes(), FlowSame(), FlowRateBook(), [:], [:])
         (wasOn, wasSeen, isStarted, isAsked, isNewOwed) = (false, false, false, false, false)

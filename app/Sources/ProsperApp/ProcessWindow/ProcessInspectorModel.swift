@@ -547,6 +547,12 @@ final class ProcessInspectorModel: ObservableObject {
             }
             if of.count != 1 || of.contains(nil) { new.selectedSession = nil }
         }
+        if fields.contains(.selectedResident), !chosen.isEmpty {        // #3238
+            var once = Set<ProcessIdentity>()
+            for row in last where chosen.contains(row.id) && once.insert(row.id).inserted {
+                if let resident = row.numbers?.residentMemory { new.selectedResident = (new.selectedResident ?? 0) + Double(resident) } else { new.untoldResident += 1 }
+            }
+        }
         frame.numbers.take(new)
     }
 
@@ -990,7 +996,7 @@ final class ProcessInspectorModel: ObservableObject {
 
     /// Escape in the field: first the text goes, then the keys go back to the table.
     func escape() {
-        if search.text.isEmpty { focusTable?(false) } else { type("") }
+        if search.text.isEmpty { leaveSearch() } else { type("") }
     }
 
     private func change(to new: RowSearch) {

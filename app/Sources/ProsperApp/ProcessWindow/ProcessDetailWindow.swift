@@ -767,7 +767,13 @@ final class ProcessDetailModel: ObservableObject {
     /// Escape: true when it had something to empty, and the window stays.
     func escape() -> Bool { list?.clearFilter() == true || page == .services && services.actions.cancel() }
     /// A question has the keys.
-    var isAsking: Bool { actions.question != nil || services.actions.question != nil }
+    var isAsking: Bool { actions.question != nil || services.actions.question != nil || lists.contains { $0.list.sets.panel != nil } }
+    /// #3238: with the names under which their columns are kept.
+    var lists: [(page: String, list: PlainList)] {
+        [(ProcessPage.threads.rawValue, threads), (ProcessPage.files.rawValue, files), (ProcessPage.connections.rawValue, connections),
+         (ProcessPage.libraries.rawValue, libraries), (ProcessPage.memory.rawValue, memory), (ProcessPage.environment.rawValue, environment),
+         (ProcessPage.rights.rawValue, rights), (ServicePage.name, services.list)]
+    }
 
     /// One at a time: a folder on a stuck disk is not asked for again and again.
     private func askFolder() {
@@ -1006,7 +1012,7 @@ final class ProcessDetailWindows {
     var openNet: ProcessNetTool.Open = { _, _ in nil }
     // Seams: a row orders no window front, touches no saved frame and reads no real process.
     lazy var makeModel: (ProcessRow, [ProcessRow]) -> ProcessDetailModel = { [unowned self] row, reading in
-        ProcessDetailModel(row: row, reading: reading,
+        let model = ProcessDetailModel(row: row, reading: reading,
                            source: .live { try? BoundedFileRead.data(URL(fileURLWithPath: $0), maxBytes: $1) }, helper: helper,
                            interval: { Preferences.processInspectorInterval.time }, isFed: { [weak self] in self?.isFed() ?? false },
                            page: Preferences.processInspectorPage, keepPage: { Preferences.processInspectorPage = $0 },
@@ -1014,6 +1020,8 @@ final class ProcessDetailWindows {
                            keepLayout: { Preferences.processInspectorStatistics = $0 },
                            list: Preferences.processInspectorList, keepList: Preferences.keepProcessInspectorList,
                            notes: .live, coloursOff: { Preferences.processInspectorColoursOff })
+        for (page, list) in model.lists { list.sets.use(.live(page)) }      // #3238
+        return model
     }
     var isCovered: (NSWindow) -> Bool = { !$0.occlusionState.contains(.visible) }
     var isOnTop: () -> Bool = { Preferences.processInspectorFrame.isOnTop }
@@ -1200,6 +1208,7 @@ struct ProcessDetailView: View {
         }
         .overlay { ProcessQuestionLayer(actions: model.actions) }
         .overlay { ServiceQuestionLayer(actions: model.services.actions) }
+        .overlay { ProcessSetLayers(lists: model.lists.map(\.list)) }
         .background(SettingsBackground())
     }
 }
