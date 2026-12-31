@@ -749,7 +749,8 @@ private final class FragmentGate: @unchecked Sendable {
             XCTAssertEqual(answer, toEnd ? .loaded : nil, what)
             let there = await until { server.saw("/two") == 1 && self.isStill(block) && r.shown(id).hasSuffix("/two") }
             if there { left += 1 } else {
-                XCTAssertTrue(server.saw("/one") == before + 1 && server.saw("/two") == 0 && isStill(block) && r.shown(id).hasSuffix("/one"), "\(what) \(r.shown(id))")
+                XCTAssertTrue(server.saw("/one") == before + 1 && server.saw("/two") == 0 && isStill(block) && r.shown(id).hasSuffix("/one"),
+                              "\(what) \(r.shown(id)), one \(server.saw("/one") - before), two \(server.saw("/two")), loads \(mover.loads.count), \(block.isAsking) \(block.isMoving) \(block.view.isLoading)")
             }
             XCTAssertEqual(mover.loads.count, 1, what)
         } }
