@@ -56,6 +56,9 @@ extension MemoryAsk: SizesOnly {
         case .pause: "pause"
         case .goOn: "goOn"
         case .makeMap(let wish): "makeMap, step \(wish.step)"
+        case .findPaths(let wish): "findPaths, depth \(wish.settings.depth)"
+        case .answerPaths(let number, let goOn): "answerPaths, \(number), \(goOn)"
+        case .paths(let from, let count, let bytes): "paths, \(count) from \(from), \(bytes) bytes each"
         }
     }
 }
@@ -77,6 +80,8 @@ extension MemoryAnswer: SizesOnly {
         case .changing: "changing"
         case .regions(let map, let bytes, let count): "\(map.regions.count) of \(count) regions, \(bytes) bytes"
         case .paused(let isPaused): "paused, \(isPaused)"
+        case .heard: "heard"
+        case .paths(let page): "paths, \(page.rows.count) of \(page.count)"
         }
     }
 }

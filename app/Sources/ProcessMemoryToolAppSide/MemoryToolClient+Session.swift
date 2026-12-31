@@ -51,6 +51,13 @@ extension LabCall {
         case .makeMap(let wish):
             guard wish.makesSense else { throw .scan(.badStep) }
             return .mapStart(wish)
+        case .findPaths(let wish):
+            guard wish.makesSense else { throw .badPaths }
+            return .pathsStart(wish)
+        case .answerPaths(let number, let goOn): return .pathsAnswer(number, goOn: goOn)
+        case .paths(let from, let count, let bytes):
+            guard let from = UInt64(exactly: from), let count = UInt16(exactly: count), let bytes = UInt8(exactly: bytes) else { throw .tooLong }
+            return .paths(from: from, count: count, bytes: bytes)
         }
     }
 }
@@ -90,6 +97,8 @@ extension MemoryAnswer {
         case .success(.changing): .success(.changing)
         case .success(.regions(let page)): .success(.regions(MachMap(regions: page.regions, isWhole: page.isWhole), bytes: page.bytes, count: Int(clamping: page.count)))
         case .success(.paused(let isPaused)): .success(.paused(isPaused))
+        case .success(.heard): .success(.heard)
+        case .success(.paths(let page)): .success(.paths(page))
         case .success(.refused(let no)): .failure(MemoryNo(no))
         case .failure(.tooMuch): .failure(.tooLong)
         case .failure(.badRule): .failure(.scan(.badRule))
@@ -123,6 +132,10 @@ extension MemoryNo {
         case .neverPaused: .neverPaused
         case .mapRuns: .mapRuns
         case .baseGone: .scan(.baseGone)
+        case .pathsRun: .pathsRun
+        case .noMap: .noMap
+        case .noLimit: .noLimit
+        case .badPaths: .badPaths
         }
     }
 }
@@ -150,6 +163,10 @@ extension MemoryNews {
         case .news(.mapStopped(let why, let limit)): .mapStopped(words: why.words(limit: limit))
         case .news(.repeated(let hits)): .repeated(found: Int(clamping: hits.count))
         case .news(.forgot(let numbers)): .forgot(numbers.map(Int.init))
+        case .news(.pathsProgress(let now)): .pathsProgress(now)
+        case .news(.pathsAsk(let ask)): .pathsAsk(ask)
+        case .news(.pathsFound(let found)): .pathsFound(found)
+        case .news(.pathsStopped(let why, let limit)): .pathsStopped(words: why.words(limit: limit))
         case .ended(let end): .over(end.over)
         }
     }

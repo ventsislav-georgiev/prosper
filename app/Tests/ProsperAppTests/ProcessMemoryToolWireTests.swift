@@ -106,6 +106,12 @@ final class ProcessMemoryToolWireTests: XCTestCase {
             .news(.mapProgress(MemoryMapProgress(done: 5, all: 9, pointers: 3))), .news(.mapMade(MemoryMapMade(pointers: 5, size: 1 << 40, hasGaps: true, hasLoaded: false))),
             .call(24, .scanNext(LabRule(.up, .int8, locale: "bg"), base: 0x01020304, repeats: true)), .call(25, .results(from: 1, count: 2, base: 3)), .reply(26, .refused(.baseGone)),
             .news(.repeated(LabHits(count: 1, notReadBytes: 2, dropped: 3))), .news(.forgot([1, 0x01020304])),
+            .call(23, .pathsStart(MemoryPathsWish(target: 7, settings: SearchRig.settings { ($0.offsetsPerStep, $0.lastOffsets) = (nil, [-8]) }))), .call(24, .pathsStart(MemoryPathsWish(target: 7))),
+            .call(25, .pathsAnswer(2, goOn: true)), .call(26, .paths(from: 3, count: 4, bytes: 5)), .reply(27, .heard),
+            .reply(28, .paths(MemoryPathsPage(count: 9, libraries: [MemoryPathsLibrary(name: "Zoë", isProgram: true)], rows: [
+                MemoryPath(library: 0, distance: 5, offsets: [-8, 16], now: .at(6, [1, 2])), MemoryPath(library: 0, distance: 5, offsets: [1], now: .at(6, nil)), MemoryPath(library: 0, distance: 5, offsets: [1, 2], now: .broken(step: 1))]))),
+            .news(.pathsProgress(MemoryPathsProgress(addresses: 5, paths: 3, share: 500))), .news(.pathsAsk(MemoryPathsAsk(number: 1, why: .size, limit: 5, paths: 3))),
+            .news(.pathsFound(MemoryPathsFound(count: 5, end: .cancelled))), .news(.pathsStopped(.freeSpace, limit: 5)),
             .reply(5, .refused(.otherSubject)), .call(8, .forget), .reply(9, .forgotten),
             .call(10, .modulesStamp), .call(11, .modules(from: 3)), .reply(12, .modulesStamp(5)), .reply(13, .changing),
             .reply(14, .modules(ProgramModulePage(stamp: 5, count: 2, cache: ProgramSharedCache(id: UUID(), slide: 1), files: [ProgramModuleFound(path: "/Zoë", header: 9, isMain: true), ProgramModuleFound(path: "", header: 1)]))),

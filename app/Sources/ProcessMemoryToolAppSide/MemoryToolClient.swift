@@ -209,7 +209,7 @@ package final class MemoryToolClient: @unchecked Sendable {
     /// sec-1, K2: whether it can be the answer to this call at all. A refusal always can.
     private static func fits(_ reply: LabReply, _ call: LabCall) -> Bool {
         switch (call, reply) {
-        case (_, .refused), (.regions, .regions), (.scanStart, .started), (.scanNext, .started), (.mapStart, .started), (.scanUndo, .undone), (.forget, .forgotten): true
+        case (_, .refused), (.regions, .regions), (.scanStart, .started), (.scanNext, .started), (.mapStart, .started), (.pathsStart, .started), (.pathsAnswer, .heard), (.scanUndo, .undone), (.forget, .forgotten): true
         case (.readMany(let asked), .pieces(let got)):
             got.count == asked.count && zip(asked, got).allSatisfy { piece, bytes in bytes.map { $0.count == Int(piece.count) } ?? true }
         case (.results(_, let count, _), .results(let rows)):
@@ -222,6 +222,7 @@ package final class MemoryToolClient: @unchecked Sendable {
         case (.pause, .paused(let isPaused)): isPaused
         case (.goOn, .paused(let isPaused)): !isPaused
         case (.modules(let from), .modules(let page)): page.fits(from: Int(from))
+        case (.paths(let from, let count, let bytes), .paths(let page)): page.fits(from: Int(clamping: from), count: Int(count), bytes: Int(bytes))
         default: false   // the compiler cannot go through all pairs any more; one that is missing above ends the tool
         }
     }

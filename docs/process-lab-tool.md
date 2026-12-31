@@ -35,9 +35,21 @@ The tool never pauses what is in `LabBrakes`. Whoever adds a program to Prosper 
 ## The map of pointers (#3467)
 
 `LabCall.mapStart` makes a map of the pointers of the opened program (`PointerMapJob`), never beside a search: whichever comes second is
-refused. `cancel` ends either. The map stays open in the tool (`LabMap`), which will also search it: Prosper hears numbers, never a path. Its
-file loses its name as soon as it is open, so it goes with the tool, also in a crash. What a crash leaves before that is taken away at the
+refused. `cancel` ends either. The map stays open in the tool (`LabMap`), which also searches it (below): of the map itself Prosper hears
+numbers only. Its file loses its name as soon as it is open, so it goes with the tool, also in a crash. What a crash leaves before that is taken away at the
 next start, once it is a minute old. Nothing in Prosper asks for a map yet.
+
+## The paths in it (#3478)
+
+`LabCall.pathsStart` searches that map for the ways to an address (`LabPaths`, `PointerPathsJob`), never beside a search or a map, and never
+asks the program for anything. At a limit (paths, size of the file, free space) it stands and asks (`LabNews.pathsAsk`) until
+`pathsAnswer` says to go on, with twice as much, or that it is enough. Free space is not lowered: it looks again. No search keeps more
+than 2^26 paths. `cancel` ends it, also while it asks, and what was found stays. The file of the paths follows the rules of the map's.
+
+`LabCall.paths` gives a page in this order: the main program first, then fewer steps, then the smaller sum of the offsets. The order is a
+list in the tool, 4 MB for a million paths and 16 MB more while it is made; the file stays as it is. Each path is followed when the page
+is asked for, with the map's mask, and says where it leads and what is there, or at which step it is broken. Nothing in Prosper asks for
+paths yet.
 
 ## Whether the person pressed (#3425, #3475)
 
@@ -75,7 +87,7 @@ next one waits until the process before it is gone; one that hangs is ended afte
 In this order. The switch is set only when every line is done.
 
 1. These planted faults are killed (`scripts/mutants/lists`): #3053 m11 and m12, #3210, #3390, #3392, #3396, #3397, #3401,
-   #3407, #3411, #3418, #3419, #3400, #3416, #3420, #3421, #3422, #3425, #3426, #3432, #3433, #3434, #3438, #3439, #3451, #3458, #3467, #3363 and #3475.
+   #3407, #3411, #3418, #3419, #3400, #3416, #3420, #3421, #3422, #3425, #3426, #3432, #3433, #3434, #3438, #3439, #3451, #3458, #3467, #3478, #3363 and #3475.
 2. #3420 has landed (done), with its row that starts a real program.
 3. #3210's last round, R1 to R3, and who pressed the button of the question (#3425: P3, whether a program can make up a click or key
    of the person) are settled. R2 of #3210 by hand: a program below a session's master, one whose parent has ended, one from `open`.

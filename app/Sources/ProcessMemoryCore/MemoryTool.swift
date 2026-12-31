@@ -9,7 +9,7 @@ package protocol MemoryTool: AnyObject, Sendable {
     func start()
     /// `.over` follows.
     func stop()
-    /// Ends the opening, or the search or map that is being made.
+    /// Ends the opening, or the search or map that is being made. What a search for paths has found stays.
     func cancel()
     func ask(_ question: MemoryAsk, _ answer: @escaping @Sendable (Result<MemoryAnswer, MemoryNo>) -> Void)
 }
@@ -33,6 +33,11 @@ package enum MemoryAsk: Equatable, Sendable {
     case pause, goOn
     /// #3467: a map of the pointers, kept open in the tool. The one before it goes. Never beside a search.
     case makeMap(MemoryMapWish)
+    /// #3478: the ways to an address, on the map that is there. The end comes as MemoryNews.pathsFound or pathsStopped; at a limit
+    /// `pathsAsk` comes, and the search waits for `answerPaths` with its number.
+    case findPaths(MemoryPathsWish), answerPaths(number: UInt32, goOn: Bool)
+    /// `MemoryPathsPage.most` at most, each followed now, with so many bytes from where it leads.
+    case paths(from: Int, count: Int, bytes: Int)
 }
 
 package struct MemorySpot: Equatable, Sendable {
@@ -91,6 +96,9 @@ package enum MemoryAnswer: Equatable, Sendable {
     case regions(MachMap, bytes: UInt64, count: Int)
     /// #3451: whether the tool holds the program now.
     case paused(Bool)
+    /// #3478: the answer to the question was heard.
+    case heard
+    case paths(MemoryPathsPage)
 }
 
 /// A hit.
@@ -134,6 +142,8 @@ package enum MemoryNo: Error, Equatable, Sendable {
     case getsInputFirst, inputUnknown
     /// #3467: a map is being made.
     case mapRuns
+    /// #3478: paths are being searched for; there is no map to search; the search stands at no such question; settings with a fault.
+    case pathsRun, noMap, noLimit, badPaths
     /// `MemoryNews.over` says why.
     case over
 
@@ -159,6 +169,10 @@ package enum MemoryNo: Error, Equatable, Sendable {
         case .getsInputFirst: "This program gets your keys and clicks before other programs do. Paused, it would hold them up, so it is not paused."
         case .inputUnknown: "macOS does not say whether this program gets your keys and clicks before other programs do, so it is not paused."
         case .mapRuns: "Prosper is making a map of the pointers. Wait until it is done, or cancel it."
+        case .pathsRun: "Prosper is searching for paths. Wait until it is done, or cancel it."
+        case .noMap: "There is no map of the pointers to search. Make one first."
+        case .noLimit: "The search is not waiting for an answer now."
+        case .badPaths: "This search for paths cannot be done with these settings."
         case .tooManyModules: "This program names more loaded files than Prosper can list."
         }
     }
@@ -179,6 +193,8 @@ package enum MemoryNews: Equatable, Sendable {
     case letGo(id: UInt32, MemoryObstacle)
     /// #3467: `words` nil: the person cancelled it.
     case mapProgress(MemoryMapProgress), mapMade(MemoryMapMade), mapStopped(words: String?)
+    /// #3478
+    case pathsProgress(MemoryPathsProgress), pathsAsk(MemoryPathsAsk), pathsFound(MemoryPathsFound), pathsStopped(words: String)
     /// Once, and the last one.
     case over(MemoryOver)
 }

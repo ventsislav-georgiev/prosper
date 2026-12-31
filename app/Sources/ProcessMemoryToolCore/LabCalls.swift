@@ -165,11 +165,19 @@ package enum LabCall: Equatable, Sendable {
     case goOn
     /// #3467: the end comes as LabNews.mapMade or mapStopped. The map before it goes; `cancel` ends it as it ends a scan.
     case mapStart(MemoryMapWish)
+    /// #3478: on the map that is there. The end comes as LabNews.pathsFound or pathsStopped; the paths before it go. `cancel` ends it, and
+    /// what was found stays. At a limit LabNews.pathsAsk comes and it waits for `pathsAnswer` with that number.
+    case pathsStart(MemoryPathsWish)
+    case pathsAnswer(UInt32, goOn: Bool)
+    /// As `results`: the answer may have fewer rows, and none is the end. Each path is followed now, and `bytes` read where it leads.
+    case paths(from: UInt64, count: UInt16, bytes: UInt8)
 
     /// Both ends ask it: Prosper before it sends, the tool of whatever came.
     package var fits: Bool {
         switch self {
-        case .regions, .scanUndo, .forget, .askToChange, .takeBack, .modulesStamp, .pause, .goOn, .mapStart: true
+        case .regions, .scanUndo, .forget, .askToChange, .takeBack, .modulesStamp, .pause, .goOn, .mapStart, .pathsAnswer: true
+        case .pathsStart(let wish): wish.settings.lastOffsets.count <= PointerSearchSettings.depths.upperBound
+        case .paths(_, let count, let bytes): (1...MemoryPathsPage.most).contains(Int(count)) && (1...MemoryPathsPage.mostBytes).contains(Int(bytes))
         case .modules(let from): from <= UInt32(ProgramModulePage.mostFiles)
         case .change(let list): MemoryChange.fits(list)
         case .hold(let rows): MemoryHold.fits(rows)
@@ -190,7 +198,8 @@ package enum LabCall: Equatable, Sendable {
             rule.makesSense && range.start < range.end && (ending == nil || step == 0 && rule.subject == .number)
         case .scanNext(let rule, _, _): rule.makesSense
         case .mapStart(let wish): wish.makesSense
-        case .regions, .readMany, .scanUndo, .forget, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn: true
+        case .pathsStart(let wish): wish.makesSense
+        case .regions, .readMany, .scanUndo, .forget, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn, .pathsAnswer, .paths: true
         }
     }
 }
@@ -250,6 +259,14 @@ package enum LabNo: UInt8, Sendable, CaseIterable {
     case mapRuns
     /// #3458: the search to compare with is not kept any more, or never was.
     case baseGone
+    /// #3478: the same of a search for paths.
+    case pathsRun
+    /// There is none to search.
+    case noMap
+    /// The search does not wait, or not for the answer to this question.
+    case noLimit
+    /// PointerSearchSettings.faults, or more paths than any search keeps.
+    case badPaths
 }
 
 package enum LabReply: Equatable, Sendable {
@@ -275,6 +292,9 @@ package enum LabReply: Equatable, Sendable {
     case changing
     /// #3451: whether this tool holds the program now.
     case paused(Bool)
+    /// #3478: of `pathsAnswer`.
+    case heard
+    case paths(MemoryPathsPage)
     case refused(LabNo)
 }
 
@@ -298,4 +318,11 @@ package enum LabNews: Equatable, Sendable {
     case repeated(LabHits)
     /// The numbers of earlier searches that made room. Said before the end of the search that needed it.
     case forgot([UInt32])
+    /// #3478: as often as mapProgress; none while it waits for an answer.
+    case pathsProgress(MemoryPathsProgress), pathsAsk(MemoryPathsAsk), pathsFound(MemoryPathsFound)
+    case pathsStopped(MemoryPathsStop, limit: UInt64)
+
+    /// Of a scan, a map or a search for paths. false: it goes on after a question and after each run of a repeated search (#3458), or
+    /// its end comes next.
+    var isEnd: Bool { switch self { case .pathsAsk, .repeated, .forgot: false; default: true } }
 }

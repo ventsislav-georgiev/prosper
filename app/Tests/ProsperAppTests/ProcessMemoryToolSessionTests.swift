@@ -79,6 +79,15 @@ final class ProcessMemoryToolSessionTests: XCTestCase {
             guard case .mapStopped(let words) = MemoryNews(.news(.mapStopped(why, limit: .max))) else { return XCTFail("\(why)") }
             XCTAssertEqual(words?.hasSuffix("."), why == .cancelled ? nil : true, "\(why)")
         }
+        // #3478: the paths in it.
+        let ways = MemoryPathsWish(target: 9), some = MemoryPathsPage(count: 0, libraries: [], rows: []), ask = MemoryPathsAsk(number: 1, why: .size, limit: 2, paths: 3), found = MemoryPathsFound(count: 1, end: .done)
+        XCTAssertEqual([MemoryAsk.findPaths(ways), .answerPaths(number: 3, goOn: true), .paths(from: 4, count: 5, bytes: 6)].map { call($0) }, [.pathsStart(ways), .pathsAnswer(3, goOn: true), .paths(from: 4, count: 5, bytes: 6)])
+        XCTAssertEqual(no(.findPaths(MemoryPathsWish(target: 9, settings: SearchRig.settings { $0.depth = 0 }))), .badPaths)
+        for (from, count, bytes) in [(-1, 1, 1), (0, 70_000, 1), (0, 1, 256), (0, -1, 1)] { XCTAssertEqual(no(.paths(from: from, count: count, bytes: bytes)), .tooLong) }
+        XCTAssertEqual([LabReply.heard, .paths(some)].map { MemoryAnswer.of(.success($0)) }, [.success(.heard), .success(.paths(some))])
+        XCTAssertEqual([LabNews.pathsProgress(MemoryPathsProgress(addresses: 1, paths: 2, share: 3)), .pathsAsk(ask), .pathsFound(found), .pathsStopped(.file, limit: 0)].map { MemoryNews(.news($0)) },
+                       [.pathsProgress(MemoryPathsProgress(addresses: 1, paths: 2, share: 3)), .pathsAsk(ask), .pathsFound(found), .pathsStopped(words: MemoryPathsStop.file.words(limit: 0))])
+        XCTAssertEqual([LabNo.pathsRun, .noMap, .noLimit, .badPaths].map { MemoryNo($0) }, [.pathsRun, .noMap, .noLimit, .badPaths])
         // #3422: the loaded files.
         let page = ProgramModulePage(stamp: 1, count: 1, cache: nil, files: [ProgramModuleFound(path: "/a", header: 2)])
         XCTAssertEqual([MemoryAsk.modulesStamp, .modules(from: 7)].map { call($0) }, [.modulesStamp, .modules(from: 7)])

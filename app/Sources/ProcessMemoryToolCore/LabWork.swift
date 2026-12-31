@@ -25,31 +25,40 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
     private let session: ScanSession
     /// #3467
     let map: LabMap
+    /// #3478
+    let paths: LabPaths
     private let onScanEnd: @Sendable (LabNews?) -> Void
     /// Of the last `regions` from 0 on.
     private var list = MachMap(regions: [], isWhole: false)
     /// Of the last `modules` from 0 on; nil: it gave none.
     private var modules: ProgramModuleReader.List?
 
-    /// `onScanEnd`, on a thread of the scan or the map: how it ended; nil: the target is gone. #3458: before that `repeated` after each run
-    /// of a repeated search, and `forgot` when there was no more room for earlier ones.
-    init(_ reader: MachReader, settings: ScanSettings, mapSource: PointerMapJob.Source? = nil, onScanEnd: @escaping @Sendable (LabNews?) -> Void) {
+    /// `onScanEnd`, on a thread of the scan, the map or the search for paths: how it ended; nil: the target is gone. Also what is no end
+    /// (LabNews.isEnd): #3458 `repeated` after each run of a repeated search, and `forgot` when there was no more room for earlier ones;
+    /// #3478 each question of the search for paths.
+    init(_ reader: MachReader, settings: ScanSettings, mapSource: PointerMapJob.Source? = nil, pathLimits: PointerResultsWriter.Limits = .init(), onScanEnd: @escaping @Sendable (LabNews?) -> Void) {
         memory = Memory(reader)
         ranged = RangedMemory(memory)
         session = ScanSession(memory: ranged, settings: settings)
         map = LabMap(mapSource ?? PointerMapJob.Source(reader), settings: settings)
+        paths = LabPaths(settings, limits: pathLimits)
         self.onScanEnd = onScanEnd
     }
 
-    /// How far the scan or the map is; nil: neither runs.
-    var telling: LabNews? { map.news ?? session.progress.map { .progress(done: $0.done, all: $0.all) } }
+    /// What runs instead of a scan, which then does not begin.
+    private var other: LabNo? { map.isRunning ? .mapRuns : paths.isRunning ? .pathsRun : nil }
+
+    /// How far the scan, the map or the search for paths is; nil: none runs.
+    var telling: LabNews? { map.news ?? paths.news ?? session.progress.map { .progress(done: $0.done, all: $0.all) } }
     func cancel() {
         session.cancel()
         map.cancel()
+        paths.cancel()
     }
     func clear() {
         session.clear()
         map.clear()
+        paths.clear()
     }
 
     /// Throws only `.targetGone`.
@@ -73,6 +82,7 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
         case .scanStart(let rule, let step, let filter, let range, let ending):
             guard call.makesSense, let rule = Self.rule(rule) else { return .refused(.badRule) }
             if session.progress != nil { return .refused(.alreadyScanning) }   // before the filter: the running one may still ask for it
+            if let other { return .refused(other) }
             (memory.filter, ranged.range) = (filter, range)
             return start { done throws(ScanRefusal) in try self.session.first(rule, step: step == 0 ? nil : Int(step), ending: ending, done: done) }
         case .scanNext(let rule, let base, let repeats):
@@ -118,8 +128,19 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
             }
         case .mapStart(let wish):
             guard call.makesSense else { return .refused(.badStep) }
+            if paths.isRunning { return .refused(.pathsRun) }
             if session.progress != nil { return .refused(.alreadyScanning) }
             return map.start(wish, onEnd: onScanEnd) ? .started : .refused(.mapRuns)
+        case .pathsStart(let wish):
+            guard call.makesSense else { return .refused(.badPaths) }
+            if session.progress != nil { return .refused(.alreadyScanning) }
+            if let other { return .refused(other) }
+            guard let made = map.made else { return .refused(.noMap) }
+            return paths.start(wish, on: made, onNews: onScanEnd) ? .started : .refused(.pathsRun)
+        case .pathsAnswer(let number, let goOn):
+            return paths.answer(number, goOn: goOn) ? .heard : .refused(.noLimit)
+        case .paths(let from, let count, let size):
+            return try paths.page(from: from, count: Int(count), bytes: Int(size)) { address, count throws(ReadFault) in try bytes(address, count) }
         case .askToChange, .takeBack, .change, .hold, .letGo, .pause, .goOn: return .refused(.onlyReading)   // LabServer's and LabHand's; none comes here
         }
     }
@@ -170,7 +191,7 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
     }
 
     private func start(_ scan: (@escaping @Sendable (ScanEnd) -> Void) throws(ScanRefusal) -> Void) -> LabReply {
-        if map.isRunning { return .refused(.mapRuns) }
+        if let other { return .refused(other) }
         do throws(ScanRefusal) {
             try scan { [weak self, onScanEnd] end in
                 self?.tellForgotten()

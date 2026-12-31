@@ -246,6 +246,128 @@ final class ProcessLabSessionTests: XCTestCase {
         XCTAssertEqual(session.pointersMap, .none, "of a tool that was left")
     }
 
+    // MARK: the paths in it
+
+    /// #3478: a program with a map.
+    private func mapped() async -> Rig {
+        let rig = Rig()
+        await rig.open()
+        rig.session.makeMap()
+        await rig.answer(.success(.started))
+        await rig.say(.mapMade(MemoryMapMade(pointers: 1, size: 1 << 20, hasGaps: false, hasLoaded: false)))
+        return rig
+    }
+
+    /// Until the page that another task asks for is asked. A row behind it says so when it never is.
+    private func asked(_ ask: MemoryAsk, of tool: LabMadeUpTool) async {
+        for _ in 0..<100_000 where tool.asked.last != ask { await Task.yield() }
+        XCTAssertEqual(tool.asked.last, ask)
+    }
+
+    func testPathsAreSearchedForAskedAboutAndShown() async {
+        let rig = await mapped(), session = rig.session, tool = rig.tool, wish = MemoryPathsWish(target: 77), now = MemoryPathsProgress(addresses: 5, paths: 1, share: 9)
+        let question = MemoryPathsAsk(number: 4, why: .paths, limit: 2, paths: 2), found = MemoryPathsFound(count: 3, end: .cancelled), page = MemoryPathsPage(count: 3, libraries: [], rows: [])
+        let none = await session.paths(from: 0, count: 1, bytes: 1)
+        XCTAssertTrue(none == nil)
+        session.findPaths(to: 77)
+        XCTAssertEqual(tool.asked.last, .findPaths(wish))
+        XCTAssertEqual(session.pointerPaths, .running(nil))
+        await rig.answer(.success(.started))
+        await rig.say(.pathsProgress(now))
+        XCTAssertEqual(session.pointerPaths, .running(now))
+        let asked = tool.asked.count
+        session.findPaths(to: 78)
+        session.makeMap()
+        XCTAssertEqual(session.words, MemoryNo.pathsRun.words)
+        session.send(.value("5"))
+        session.send(.search)
+        XCTAssertEqual(tool.asked.count, asked, "one long job at a time")
+        if case .searching = session.panel.phase { XCTFail("the panel searches") }
+
+        session.answerPaths(goOn: true)
+        XCTAssertEqual(tool.asked.count, asked, "nothing was asked")
+        await rig.say(.pathsAsk(question))
+        XCTAssertEqual(session.pointerPaths, .asks(question))
+        await rig.say(.pathsProgress(now))
+        XCTAssertEqual(session.pointerPaths, .asks(question), "from before the question")
+        session.answerPaths(goOn: true)
+        session.answerPaths(goOn: true)
+        XCTAssertEqual(tool.asked.count, asked + 1, "once")
+        XCTAssertEqual(tool.asked.last, .answerPaths(number: 4, goOn: true))
+        await rig.answer(.failure(.busy))
+        XCTAssertEqual(session.pointerPaths, .asks(question), "it was not heard")
+        session.answerPaths(goOn: false)
+        XCTAssertEqual(tool.asked.last, .answerPaths(number: 4, goOn: false))
+        await rig.answer(.success(.heard))
+        session.cancelPaths()
+        XCTAssertEqual(tool.said.last, "cancel")
+        await rig.say(.pathsFound(found))
+        XCTAssertEqual(session.pointerPaths, .there(found))
+        let said = tool.said.count
+        session.cancelPaths()
+        XCTAssertEqual(tool.said.count, said, "nothing to cancel")
+        for late in [MemoryNews.pathsProgress(now), .pathsAsk(question), .pathsFound(MemoryPathsFound(count: 9, end: .done)), .pathsStopped(words: "Late.")] {
+            await rig.say(late)
+            XCTAssertEqual(session.pointerPaths, .there(found), "late words")
+        }
+
+        // A page, and one of a search that is no longer the last.
+        async let first = session.paths(from: 1, count: 2, bytes: 4)
+        await self.asked(.paths(from: 1, count: 2, bytes: 4), of: tool)
+        await rig.answer(.success(.paths(page)))
+        let shown = await first
+        XCTAssertTrue(shown == .success(page))
+        async let old = session.paths(from: 2, count: 2, bytes: 4)
+        await self.asked(.paths(from: 2, count: 2, bytes: 4), of: tool)
+        session.findPaths(to: 79)
+        await rig.answer(.success(.paths(page)))
+        await rig.answer(.success(.started))
+        await rig.say(.pathsFound(found))
+        let gone = await old
+        XCTAssertTrue(gone == nil)
+        XCTAssertEqual(session.pointerPaths, .there(found))
+        session.close()
+        XCTAssertEqual(session.pointerPaths, .none)
+        await rig.say(.pathsFound(found), tool)
+        XCTAssertEqual(session.pointerPaths, .none, "of a tool that was left")
+    }
+
+    func testARefusedSearchForPathsSaysWhyAndTakesNothingAway() async {
+        let bare = Rig()
+        bare.session.findPaths(to: 1)
+        XCTAssertEqual(bare.tools.count, 0, "no program is open")
+        await bare.open()
+        bare.session.findPaths(to: 1)
+        XCTAssertEqual(bare.session.pointerPaths, .failed(MemoryNo.noMap.words ?? ""))
+        bare.session.makeMap()
+        bare.session.findPaths(to: 1)
+        XCTAssertEqual(bare.session.pointerPaths, .failed(MemoryNo.mapRuns.words ?? ""))
+        XCTAssertEqual(bare.tool.asked.count, 1)
+
+        let rig = await mapped(), session = rig.session, found = MemoryPathsFound(count: 3, end: .done)
+        let wrong = SearchRig.settings { $0.depth = 0 }
+        session.findPaths(to: 1, wrong)
+        XCTAssertEqual(session.pointerPaths, .failed(wrong.faults.first.map { PointerSearchWords.fault($0) } ?? ""))
+        session.findPaths(to: 1)
+        await rig.answer(.success(.started))
+        await rig.say(.pathsStopped(words: "The disk."))
+        XCTAssertEqual(session.pointerPaths, .failed("The disk."))
+        session.findPaths(to: 1)
+        await rig.answer(.success(.started))
+        await rig.say(.pathsFound(found))
+        session.findPaths(to: 1)
+        await rig.answer(.failure(.busy))
+        XCTAssertEqual(session.pointerPaths, .there(found))
+        XCTAssertEqual(session.words, MemoryNo.busy.words)
+        session.send(.value("5"))
+        session.send(.search)
+        let asked = rig.tool.asked.count
+        session.findPaths(to: 1)
+        XCTAssertEqual(rig.tool.asked.count, asked, "a search runs")
+        XCTAssertEqual(session.words, ProcessLabSession.searchRuns)
+        XCTAssertEqual(session.pointerPaths, .there(found))
+    }
+
     // MARK: orders and answers
 
     func testEachOrderIsAskedOnceAndEachAnswerReachesThePanel() async {
@@ -376,7 +498,7 @@ final class ProcessLabSessionTests: XCTestCase {
     /// #3401: the tool does its calls in their order. So a forget is asked before the first search after it, or not at all.
     func testAForgetNeverMeetsTheHitsOfALaterSearch() async {
         func kinds(_ rig: LabSessionRig) -> [String] {
-            rig.tool.asked.map { switch $0 { case .first: "first"; case .next: "next"; case .undo: "undo"; case .forget: "forget"; case .rows: "rows"; case .values: "values"; case .modulesStamp, .modules: "modules"; case .regions: "regions"; case .pause: "pause"; case .goOn: "go on"; case .makeMap: "map"; case .askToChange, .takeBack, .change, .hold, .letGo: "change" } }
+            rig.tool.asked.map { switch $0 { case .first: "first"; case .next: "next"; case .undo: "undo"; case .forget: "forget"; case .rows: "rows"; case .values: "values"; case .modulesStamp, .modules: "modules"; case .regions: "regions"; case .pause: "pause"; case .goOn: "go on"; case .makeMap: "map"; case .findPaths, .answerPaths, .paths: "paths"; case .askToChange, .takeBack, .change, .hold, .letGo: "change" } }
         }
         // The time runs out, and a new search starts before the answer.
         let rig = Rig()

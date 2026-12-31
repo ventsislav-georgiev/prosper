@@ -92,7 +92,10 @@ package final class LabServer: @unchecked Sendable {
         case .foreign: return finish(.foreign)
         case .oldMacOS: return finish(.oldMacOS)
         }
-        reads.async { [settings, system] in LabMap.room(settings).sweep(now: system.date()) }
+        reads.async { [settings, system] in
+            LabMap.room(settings).sweep(now: system.date())
+            LabPaths.room(settings).sweep(now: system.date())
+        }
         StagePipe.prepare(pipe)
         state = .waiting
         let source = DispatchSource.makeReadSource(fileDescriptor: pipe, queue: queue)
@@ -150,7 +153,7 @@ package final class LabServer: @unchecked Sendable {
                 guard let target, !LabBrakes.hold(target.path) else { return answered(number, .refused(.neverPaused)) }
                 hand.pause(mayChange, reply)
             case .goOn: hand.goOn(reply)
-            case .regions, .readMany, .scanStart, .scanNext, .scanUndo, .forget, .results, .modulesStamp, .modules, .mapStart:
+            case .regions, .readMany, .scanStart, .scanNext, .scanUndo, .forget, .results, .modulesStamp, .modules, .mapStart, .pathsStart, .pathsAnswer, .paths:
                 reads.async { reply(try? work.answer(call)) }   // nil: the target is gone
             }
         case .stop: leave(.stopped)
@@ -297,29 +300,25 @@ package final class LabServer: @unchecked Sendable {
         guard state == .open, calls.remove(number) != nil else { return }
         guard let reply else { return targetEnded() }
         say(.reply(number, reply))
-        if reply == .started {
-            running += 1
-            tellProgress()
-        }
+        if reply == .started { running += 1 }
+        if reply == .started || reply == .heard { tellProgress() }
     }
 
     private func scanEnded(_ news: LabNews?) {
         guard state == .open else { return }
-        switch news {
-        case .repeated?, .forgot?: break        // #3458: it goes on, or its end comes next
-        default: running -= 1
-        }
+        if news?.isEnd ?? true { running -= 1 }
         guard let news else { return targetEnded() }
         say(.news(news))
     }
 
-    /// One at a time, however many scans end and start in between. Of a map at most as often as LabMap says.
+    /// One at a time, however many scans end and start in between. Of a map at most as often as LabMap says, and so of the search for
+    /// paths. While that waits for an answer nothing asks how far it is: `answered` begins again.
     private func tellProgress() {
         guard !isTelling else { return }
         isTelling = true
-        after(work?.map.isRunning == true ? max(limits.progress, LabMap.pace) : limits.progress) {
+        after(work?.map.isRunning == true || work?.paths.isRunning == true ? max(limits.progress, LabMap.pace) : limits.progress) {
             $0.isTelling = false
-            guard $0.state == .open, $0.running > 0 else { return }
+            guard $0.state == .open, $0.running > 0, $0.work?.paths.isWaiting != true else { return }
             if let news = $0.work?.telling, $0.out.isEmpty { $0.say(.news(news)) }
             $0.tellProgress()
         }
@@ -385,13 +384,14 @@ package final class LabServer: @unchecked Sendable {
         state = .ended
         watch = nil
         work?.clear()
-        let map = work?.map
+        let map = work?.map, paths = work?.paths
         work = nil
         if let source { source.cancel() } else { close(pipe) }
         source = nil
         endChanges { [onEnd, queue, limits] in
-            guard let map else { return onEnd(exit) }
-            map.whenOver(within: limits.leave, on: queue) { onEnd(exit) }
+            guard let map, let paths else { return onEnd(exit) }
+            // One of them runs at most.
+            map.whenOver(within: limits.leave, on: queue) { paths.whenOver(within: limits.leave, on: queue) { onEnd(exit) } }
         }
         hand = nil
     }

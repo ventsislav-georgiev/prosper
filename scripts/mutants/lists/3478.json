@@ -1,0 +1,70 @@
+{
+ "entry": 3478,
+ "filter": "ProcessMemoryPointerPathsToolTests",
+ "mutants": [
+  {
+   "name": "a-search-runs-beside-the-search-for-paths",
+   "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
+   "old": "map.isRunning ? .mapRuns : paths.isRunning ? .pathsRun : nil }",
+   "new": "map.isRunning ? .mapRuns : nil }",
+   "filter": "ProcessMemoryPointerPathsToolTests/testOneLongJobAtATime",
+   "expect": "killed"
+  },
+  {
+   "name": "enough-loses-what-was-found",
+   "file": "app/Sources/ProcessMemoryToolCore/LabPaths.swift",
+   "old": "            held = done.held\n",
+   "new": "",
+   "filter": "ProcessMemoryPointerPathsToolTests/testItAsksAtEachLimitAndGoesOnFromThere",
+   "expect": "killed"
+  },
+  {
+   "name": "each-page-is-the-first",
+   "file": "app/Sources/ProcessMemoryToolCore/LabPaths.swift",
+   "old": "found.page(from: from, count: count",
+   "new": "found.page(from: 0, count: count",
+   "filter": "ProcessMemoryPointerPathsToolTests/testKnownPathsAreFoundInOrderAndFollowed",
+   "expect": "killed"
+  },
+  {
+   "name": "a-signed-pointer-is-followed-as-it-is",
+   "file": "app/Sources/ProcessMemoryCore/PointerPathsHeld.swift",
+   "old": "UInt64($1) } & mask",
+   "new": "UInt64($1) }",
+   "filter": "ProcessMemoryPointerPathsToolTests/testKnownPathsAreFoundInOrderAndFollowed",
+   "expect": "killed"
+  },
+  {
+   "name": "the-address-is-in-a-word-for-the-log",
+   "file": "app/Sources/ProcessMemoryCore/SizesOnly.swift",
+   "old": "\"findPaths, depth \\(wish.settings.depth)\"",
+   "new": "\"findPaths, to \\(wish.target)\"",
+   "filter": "ProcessMemoryToolSizesTests/testNoWayToWriteOneOutShowsWhatItHolds",
+   "expect": "killed"
+  },
+  {
+   "name": "the-file-says-the-limit-from-before",
+   "file": "app/Sources/ProcessMemoryCore/PointerResultsWriter.swift",
+   "old": "        settings.mostPaths = mostPaths\n",
+   "new": "",
+   "filter": "ProcessMemoryPointerPathsToolTests/testTheFileIsTheSameAsWithoutThePause",
+   "expect": "killed"
+  },
+  {
+   "name": "an-answer-counts-for-any-question",
+   "file": "app/Sources/ProcessMemoryCore/PointerPathsJob.swift",
+   "old": "guard waiting?.number == number, !isCancelled",
+   "new": "guard waiting != nil, !isCancelled",
+   "filter": "ProcessMemoryPointerPathsToolTests/testItAsksAtEachLimitAndGoesOnFromThere",
+   "expect": "killed"
+  },
+  {
+   "name": "a-page-of-the-search-before-is-shown",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+   "old": "guard case .there = pointerPaths, mine == pathsTurn else",
+   "new": "guard case .there = pointerPaths else",
+   "filter": "ProcessLabSessionTests/testPathsAreSearchedForAskedAboutAndShown",
+   "expect": "killed"
+  }
+ ]
+}

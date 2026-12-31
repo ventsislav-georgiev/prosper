@@ -24,7 +24,6 @@ public final class PointerResultsWriter: @unchecked Sendable, PointerMapPrivate 
     private let map: PointerMap
     private let depth: Int
     private let rowSize: UInt64
-    private let limits: Limits
     private let block: Int
     private let calls: PointerMapCalls
 
@@ -32,6 +31,7 @@ public final class PointerResultsWriter: @unchecked Sendable, PointerMapPrivate 
     private let stop = NSLock()
     private var isStopped = false
     // All below under `lock`, or by `finish` alone once the phase is no longer open.
+    private var limits: Limits
     private var phase = Phase.open
     private var new: PointerMapPassingFile?
     private var head = PointerResultsHead()
@@ -44,7 +44,13 @@ public final class PointerResultsWriter: @unchecked Sendable, PointerMapPrivate 
     private var at = UInt64(PointerMapHead.size)
     /// What may still be written, as of the beginning of this block.
     private var room: UInt64?
-    private var isFull = false
+    private var full: Lack?
+    private var isFull: Bool { full != nil }
+
+    /// #3478: what a path had no room in.
+    enum Lack: Sendable { case file, free }
+    /// Not nil: `add` takes no more until `goOn`.
+    var lack: Lack? { lock.withLock { full } }
 
     /// Paths taken so far.
     public var count: Int { counted {} }
@@ -131,7 +137,7 @@ public final class PointerResultsWriter: @unchecked Sendable, PointerMapPrivate 
         // The head and the tables are written last, so their room is still to be taken.
         let unwritten = UInt64(PointerMapHead.size) + tableSize + UInt64(rows.bytes.count)
         guard at - UInt64(PointerMapHead.size) + unwritten + more <= limits.file, unwritten + more <= room else {
-            isFull = true
+            full = unwritten + more <= room ? .file : .free
             return
         }
         tableSize += more - rowSize
@@ -141,6 +147,24 @@ public final class PointerResultsWriter: @unchecked Sendable, PointerMapPrivate 
         for index in 0..<depth { put(index < path.offsets.count ? UInt64(bitPattern: path.offsets[index]) : 0) }
         head.count += 1
         if rows.bytes.count + Int(rowSize) > block { try layDown() }
+    }
+
+    /// #3478: takes paths again, with these limits. The free space is asked for anew. The file will say `mostPaths`, so it is the one a
+    /// search with these limits from the start would have made.
+    func goOn(limits: Limits, mostPaths: Int) throws(PointerMapFault) {
+        lock.lock()
+        // As in `add`.
+        defer {
+            lock.unlock()
+            if stop.withLock({ isStopped }) { letGo() }
+        }
+        try isOpen()
+        var settings = tables.settings
+        settings.mostPaths = mostPaths
+        guard settings.faults.isEmpty else { throw .notWhole }
+        let before = UInt64(try PointerResultsTables.encoded(tables.settings).count), after = UInt64(try PointerResultsTables.encoded(settings).count)
+        tableSize = tableSize - before + after
+        (tables.settings, self.limits, room, full) = (settings, limits, nil, nil)
     }
 
     /// Gives a segment that was not met before its number, and its library if need be.

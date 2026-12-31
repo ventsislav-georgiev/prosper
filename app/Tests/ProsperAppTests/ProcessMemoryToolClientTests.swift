@@ -290,6 +290,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
         func page(_ all: Int, _ files: Int) -> ProgramModulePage {
             ProgramModulePage(stamp: 1, count: all, cache: nil, files: Array(repeating: ProgramModuleFound(path: "/a", header: 1), count: files))
         }
+        let onePath = MemoryPath(library: 0, distance: 1, offsets: [1], now: .at(1, [1]))
         let wrong: [(String, LabCall, LabReply)] = [
             ("another kind", .scanUndo, .started), ("another kind", start, .undone(hits)), ("another kind", next, .results([])), ("another kind", list, .pieces([])),
             ("another kind", read, .regions(regions)), ("another kind", rows, .pieces([])),
@@ -300,6 +301,8 @@ final class ProcessMemoryToolClientTests: XCTestCase {
             ("others of another length", change, .changed([.otherBytes([3])])), ("a part that is too short", change, .changed([.notConfirmed(now: [3])])),
             ("a reason of a held row", change, .changed([.notWritable(.notConfirmed)])),
             ("fewer rows than were set", hold, .holding(0)), ("more rows than there can be", hold, .holding(101)), ("more rows than there can be", .letGo([1]), .holding(101)),
+            ("too many paths", .paths(from: 0, count: 1, bytes: 1), .paths(MemoryPathsPage(count: 3, libraries: [], rows: [onePath, onePath]))), ("behind the last", .paths(from: 2, count: 2, bytes: 1), .paths(MemoryPathsPage(count: 3, libraries: [], rows: [onePath, onePath]))),
+            ("other bytes", .paths(from: 0, count: 1, bytes: 2), .paths(MemoryPathsPage(count: 1, libraries: [], rows: [onePath]))), ("another kind", .pathsAnswer(1, goOn: true), .started),
             ("not paused", .pause, .paused(false)), ("still paused", .goOn, .paused(true)), ("another kind", .pause, .holding(0)), ("another kind", .letGo([1]), .paused(false)),
             ("another kind", .modulesStamp, .changing), ("another kind", modules, .modulesStamp(1)), ("a page too short", modules, .modules(page(2, 1))), ("a page too long", modules, .modules(page(0, 1))),
             ("a page behind the end", .modules(from: 1), .modules(page(1, 1))),
@@ -322,7 +325,8 @@ final class ProcessMemoryToolClientTests: XCTestCase {
             (rows, .results([row(nil)])), (rows, .results([row([3, 4])])),
             (.askToChange, .asking), (.takeBack, .takenBack), (change, .changed([.written(old: [3, 4])])), (change, .changed([.otherBytes([3, 5])])), (change, .changed([.notWritable(.protected)])),
             (change, .changed([.notConfirmed(now: [1, 9])])), (change, .changed([.notConfirmed(now: nil)])), (hold, .holding(1)), (hold, .holding(100)), (.letGo([1]), .holding(0)), (.letGo([1]), .holding(100)),
-            (.pause, .paused(true)), (.goOn, .paused(false)),
+            (.pause, .paused(true)), (.goOn, .paused(false)), (.pathsAnswer(1, goOn: true), .heard), (.pathsStart(MemoryPathsWish(target: 1)), .started),
+            (.paths(from: 1, count: 2, bytes: 1), .paths(MemoryPathsPage(count: 3, libraries: [MemoryPathsLibrary(name: "a", isProgram: true)], rows: [onePath, onePath]))),
             (.modulesStamp, .modulesStamp(1)), (modules, .modules(page(1, 1))), (modules, .changing), (.modules(from: 1), .modules(page(1, 0))),
         ] + [LabCall.scanUndo, .forget, start, next, list, read, rows, .askToChange, .takeBack, change, hold, .letGo([1]), .modulesStamp, modules, .pause, .goOn].map { ($0, .refused(.unreadable)) }
         let tool = MadeUp()
@@ -421,9 +425,12 @@ final class ProcessMemoryToolClientTests: XCTestCase {
         var filter = RegionFilter()
         filter.sharedCache = true
         let region = MachRegion(memory: MemoryRegion(start: 1 << 40, size: .max >> 1), protection: 3, tag: 7), hits = LabHits(count: .max, notReadBytes: 2, dropped: 3)
+        var everyOther = PointerResultsRig.settings(10)
+        (everyOther.offsetsPerStep, everyOther.startsInProgram, everyOther.startsInOwnLibraries) = (9, false, false)
         let calls: [LabCall] = [.regions(filter, from: 5), .readMany([LabPiece(address: .max, count: 1), LabPiece(address: 2, count: 3)]),
                                 .scanStart(LabRule(.between, .double, first: "1,5", second: "2,5", locale: "bg_BG"), step: 4, filter), .scanNext(exact("7")), .scanUndo, .forget,
                                 .results(from: .max, count: 1000), .askToChange, .takeBack, .letGo([0, .max]), .pause, .goOn, .mapStart(MemoryMapWish()), .mapStart(MemoryMapWish(step: 4, readOnlyToo: true, mappedFiles: true, systemLibraries: true)),
+                                .pathsStart(MemoryPathsWish(target: .max)), .pathsStart(MemoryPathsWish(target: 1, settings: everyOther)), .pathsAnswer(.max, goOn: false), .paths(from: .max, count: 1000, bytes: 64),
                                 .change([MemoryChange(address: .max, new: [1, 2], expected: [3, 4]), MemoryChange(address: 0, new: [5], expected: [5])]),
                                 .hold([MemoryHold(id: .max, address: .max, bytes: [1, 2, 3])] + ValueType.allCases.enumerated().flatMap { at, type in
                                     [MemoryHold(id: UInt32(at), address: 1, bytes: [UInt8](repeating: 7, count: type.size), way: .onlyGrows(type)),
@@ -431,11 +438,15 @@ final class ProcessMemoryToolClientTests: XCTestCase {
                                 })]
         let replies: [LabReply] = [.regions(LabRegions(count: 9, bytes: .max, isWhole: false, regions: [region, region])), .pieces([[1, 2], nil, []]), .started, .undone(hits), .forgotten,
                                    .results([LabRow(address: 1, old: [1], now: nil), LabRow(address: 2, old: [1, 2], now: [3, 4])])] + LabNo.allCases.map(LabReply.refused)
+            + [.heard, .paths(MemoryPathsPage(count: 0, libraries: [], rows: [])), .paths(MemoryPathsPage(count: MemoryPathsWish.mostPaths, libraries: [MemoryPathsLibrary(name: "ä", isProgram: false), MemoryPathsLibrary(name: "", isProgram: true)], rows: [
+                MemoryPath(library: 1, distance: .max, offsets: [.min, .max, 0], now: .at(.max, [UInt8](repeating: 7, count: 64))), MemoryPath(library: 0, distance: 0, offsets: [1], now: .at(1, nil)), MemoryPath(library: 0, distance: 0, offsets: [1], now: .broken(step: 0))]))]
             + [.asking, .takenBack, .paused(true), .paused(false), .holding(.max), .changed([.written(old: [1]), .otherBytes([2, 3]), .notConfirmed(now: [4]), .notConfirmed(now: nil)] + MemoryObstacle.allCases.map(MemoryChanged.notWritable))]
         let news: [LabNews] = [.progress(done: 1, all: .max), .scanDone(hits)] + LabStop.allCases.map { .scanStopped($0, limit: .max) }
             + MemoryMayChange.allCases.map(LabNews.mayChange) + MemoryObstacle.allCases.map { .letGo(id: .max, $0) }
             + [.mapProgress(MemoryMapProgress(done: 1, all: .max, pointers: 2)), .mapMade(MemoryMapMade(pointers: 1, size: .max, hasGaps: true, hasLoaded: false)),
                .mapMade(MemoryMapMade(pointers: 0, size: PointerMap.size(ofPairs: 0), hasGaps: false, hasLoaded: true))] + MemoryMapStop.allCases.map { .mapStopped($0, limit: .max) }
+            + [.pathsProgress(MemoryPathsProgress(addresses: .max, paths: 5, share: 1000))] + MemoryPathsAsk.Why.allCases.map { .pathsAsk(MemoryPathsAsk(number: .max, why: $0, limit: 7, paths: 7)) }
+            + MemoryPathsFound.End.allCases.map { .pathsFound(MemoryPathsFound(count: 5, end: $0)) } + MemoryPathsStop.allCases.map { .pathsStopped($0, limit: .max) }
         let open = LabSession.allCases.map { LabMessage.open(LabOpen(target: LabTarget(pid: -1, unique: .max, version: .max, path: "/ä"), asker: "ö", session: $0)) }
         let all: [LabMessage] = open + [.ask, .opened(pageSize: 16_384), .cancel, .stop, .stopped] + calls.map { .call(.max, $0) } + replies.map { .reply(1, $0) }
             + news.map(LabMessage.news) + LabFailure.allCases.map(LabMessage.failed)

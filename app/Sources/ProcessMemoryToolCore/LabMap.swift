@@ -2,7 +2,7 @@ import Foundation
 import ProcessMemoryCore
 
 /// #3467: the one map of pointers of the opened program. It stays open in here, and nobody hears where its file was: the
-/// search for paths will ask it here. It works on a queue of its own, so that calls are answered meanwhile; all here is
+/// search for paths (LabPaths) asks it here. It works on a queue of its own, so that calls are answered meanwhile; all here is
 /// for any thread.
 final class LabMap: @unchecked Sendable {   // all that changes under `lock`
     /// The least time between two words on how far it is, in seconds.

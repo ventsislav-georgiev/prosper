@@ -33,8 +33,9 @@ package enum LabWire {
     /// it: a new call or answer, another field, another limit.
     /// #3435 raised it before that: three new kinds of a rule, and what their hits say.
     /// #3451: pausing. #3467: the map of pointers.
-    /// #3458: the search to compare with, repeating, and what made room; #3457: a held value that is only some bits of its bytes.
-    package static let version: UInt8 = 6
+    /// #3458: the search to compare with, repeating, and what made room; #3457: a held value that is only some bits of its bytes;
+    /// #3478: the paths in the map.
+    package static let version: UInt8 = 7
     /// Of one search: no more are kept at a time (ScanShelf).
     package static let mostForgotten = 1000
     package static let mostPieces = 1000, mostBytes = 1 << 20, mostRows = 1000, mostRegions = 1000
@@ -120,7 +121,37 @@ package enum LabWire {
         case .pause: [15]
         case .goOn: [16]
         case .mapStart(let wish): [17, UInt8(clamping: wish.step), (wish.readOnlyToo ? 1 : 0) | (wish.mappedFiles ? 2 : 0) | (wish.systemLibraries ? 4 : 0)]
+        case .pathsStart(let wish): [18] + bytes(wish.target) + settings(wish.settings)
+        case .pathsAnswer(let number, let goOn): [19] + bytes(number) + [goOn ? 1 : 0]
+        case .paths(let from, let count, let size): [20] + bytes(from) + bytes(count) + [size]
         }
+    }
+
+    /// #3478: a number a search cannot have goes over as another one it cannot have.
+    private static func settings(_ s: PointerSearchSettings) -> [UInt8] {
+        func whole(_ number: Int) -> [UInt8] { bytes(UInt64(clamping: number)) }
+        let marks: [Bool] = [s.stopsAtStart, s.startsInProgram, s.startsInOwnLibraries, s.startsInAppleLibraries, s.negativeOffsets, s.offsetsPerStep != nil]
+        var out: [UInt8] = [marks.enumerated().reduce(0) { $0 | ($1.element ? 1 << UInt8($1.offset) : 0) }]
+        out += [UInt8(clamping: s.depth), UInt8(clamping: s.step)] + bytes(s.largestOffset)
+        if let most = s.offsetsPerStep { out += whole(most) }
+        out += [UInt8(clamping: s.lastOffsets.count)] + s.lastOffsets.flatMap { bytes($0) }
+        out += bytes(s.lastOffsetDifference) + bytes(s.lowestStart) + bytes(s.highestStart)
+        return out + whole(s.mostPaths)
+    }
+
+    private static func paths(_ page: MemoryPathsPage) -> [UInt8] {
+        var out = bytes(UInt32(clamping: page.count)) + bytes(UInt32(clamping: page.libraries.count))
+        for library in page.libraries { out += text(library.name) + [library.isProgram ? 1 : 0] }
+        out += bytes(UInt32(clamping: page.rows.count))
+        for row in page.rows {
+            out += bytes(UInt32(clamping: row.library)) + bytes(row.distance)
+            out += [UInt8(clamping: row.offsets.count)] + row.offsets.flatMap { bytes($0) }
+            switch row.now {
+            case .at(let address, let read): out += [1] + bytes(address) + part(read)
+            case .broken(let step): out += [2, UInt8(clamping: step)]
+            }
+        }
+        return out
     }
 
     /// One length for the new bytes and the expected ones; LabCall.fits says they have the same.
@@ -205,6 +236,8 @@ package enum LabWire {
         case .modules(let page): out = [13] + modules(page)
         case .changing: out = [14]
         case .paused(let isPaused): out = [15, isPaused ? 1 : 0]
+        case .heard: out = [16]
+        case .paths(let page): out = [17] + paths(page)
         }
         return out
     }
@@ -235,6 +268,10 @@ package enum LabWire {
         case .mapStopped(let why, let limit): [8, why.rawValue] + bytes(limit)
         case .repeated(let hits): [9] + self.hits(hits)
         case .forgot(let numbers): [10] + bytes(UInt32(clamping: numbers.count)) + numbers.flatMap { bytes($0) }
+        case .pathsProgress(let p): [11] + bytes(p.addresses) + bytes(p.paths) + bytes(p.share)
+        case .pathsAsk(let ask): [12] + bytes(ask.number) + [ask.why.rawValue] + bytes(ask.limit) + bytes(ask.paths)
+        case .pathsFound(let found): [13] + bytes(found.count) + [found.end.rawValue]
+        case .pathsStopped(let why, let limit): [14, why.rawValue] + bytes(limit)
         }
     }
 
@@ -489,8 +526,61 @@ private struct LabParts: SizesOnly {
             let step = Int(try byte()), marks = try byte()
             guard marks < 8 else { throw .payload }
             return .mapStart(MemoryMapWish(step: step, readOnlyToo: marks & 1 != 0, mappedFiles: marks & 2 != 0, systemLibraries: marks & 4 != 0))
+        case 18: return .pathsStart(MemoryPathsWish(target: try number(UInt64.self), settings: try settings()))
+        case 19: return .pathsAnswer(try number(UInt32.self), goOn: try flag())
+        case 20: return .paths(from: try number(UInt64.self), count: try number(UInt16.self), bytes: try byte())
         default: throw .payload
         }
+    }
+
+    mutating func wholeNumber() throws(Problem) -> Int {
+        guard let number = Int(exactly: try number(UInt64.self)) else { throw .payload }
+        return number
+    }
+    /// #3478: whether a search can have them is for LabWork to say (makesSense); no more known offsets than any has.
+    mutating func settings() throws(Problem) -> PointerSearchSettings {
+        var settings = PointerSearchSettings()
+        let marks = try byte()
+        guard marks < 64 else { throw .payload }
+        (settings.stopsAtStart, settings.startsInProgram, settings.startsInOwnLibraries) = (marks & 1 != 0, marks & 2 != 0, marks & 4 != 0)
+        (settings.startsInAppleLibraries, settings.negativeOffsets) = (marks & 8 != 0, marks & 16 != 0)
+        settings.depth = Int(try byte())
+        settings.step = Int(try byte())
+        settings.largestOffset = try number(UInt64.self)
+        settings.offsetsPerStep = marks & 32 != 0 ? try wholeNumber() : nil
+        settings.lastOffsets = try offsets()
+        settings.lastOffsetDifference = try number(UInt64.self)
+        settings.lowestStart = try number(UInt64.self)
+        settings.highestStart = try number(UInt64.self)
+        settings.mostPaths = try wholeNumber()
+        return settings
+    }
+    mutating func offsets() throws(Problem) -> [Int64] {
+        let count = Int(try byte())
+        guard count <= PointerSearchSettings.depths.upperBound else { throw .payload }
+        var offsets: [Int64] = []
+        for _ in 0..<count { offsets.append(Int64(bitPattern: try number(UInt64.self))) }
+        return offsets
+    }
+    /// Each row names a library that is there and has as many steps as a path can have.
+    mutating func paths() throws(Problem) -> MemoryPathsPage {
+        let all = try count(MemoryPathsWish.mostPaths)
+        var libraries: [MemoryPathsLibrary] = [], rows: [MemoryPath] = []
+        for _ in 0..<(try count(MemoryPathsPage.most)) {
+            libraries.append(MemoryPathsLibrary(name: try text(MemoryPathsPage.longestName), isProgram: try flag()))
+        }
+        for _ in 0..<(try count(MemoryPathsPage.most)) {
+            let library = Int(try number(UInt32.self)), distance = try number(UInt64.self), offsets = try offsets(), now: MemoryPath.Now
+            switch try byte() {
+            case 1: now = .at(try number(UInt64.self), try part(MemoryPathsPage.mostBytes))
+            case 2: now = .broken(step: Int(try byte()))
+            default: throw .payload
+            }
+            let row = MemoryPath(library: library, distance: distance, offsets: offsets, now: now)
+            guard row.fits(libraries.count) else { throw .payload }
+            rows.append(row)
+        }
+        return MemoryPathsPage(count: all, libraries: libraries, rows: rows)
     }
 
     mutating func reply() throws(Problem) -> LabReply {
@@ -530,6 +620,8 @@ private struct LabParts: SizesOnly {
         case 13: return .modules(try modules())
         case 14: return .changing
         case 15: return .paused(try flag())
+        case 16: return .heard
+        case 17: return .paths(try paths())
         default: throw .payload
         }
     }
@@ -564,6 +656,10 @@ private struct LabParts: SizesOnly {
             var numbers: [UInt32] = []
             for _ in 0..<(try count(LabWire.mostForgotten)) { numbers.append(try number(UInt32.self)) }
             return .forgot(numbers)
+        case 11: return .pathsProgress(try pathsProgress())
+        case 12: return .pathsAsk(try pathsAsk())
+        case 13: return .pathsFound(try pathsFound())
+        case 14: return .pathsStopped(try named(MemoryPathsStop.self), limit: try number(UInt64.self))
         default: throw .payload
         }
     }
@@ -578,6 +674,22 @@ private struct LabParts: SizesOnly {
         let made = MemoryMapMade(pointers: try number(UInt64.self), size: try number(UInt64.self), hasGaps: try flag(), hasLoaded: try flag())
         guard made.fits else { throw .payload }
         return made
+    }
+    /// #3478
+    mutating func pathsProgress() throws(Problem) -> MemoryPathsProgress {
+        let now = MemoryPathsProgress(addresses: try number(UInt64.self), paths: try number(UInt64.self), share: try number(UInt16.self))
+        guard now.fits else { throw .payload }
+        return now
+    }
+    mutating func pathsAsk() throws(Problem) -> MemoryPathsAsk {
+        let ask = MemoryPathsAsk(number: try number(UInt32.self), why: try named(MemoryPathsAsk.Why.self), limit: try number(UInt64.self), paths: try number(UInt64.self))
+        guard ask.fits else { throw .payload }
+        return ask
+    }
+    mutating func pathsFound() throws(Problem) -> MemoryPathsFound {
+        let found = MemoryPathsFound(count: try number(UInt64.self), end: try named(MemoryPathsFound.End.self))
+        guard found.fits else { throw .payload }
+        return found
     }
 }
 

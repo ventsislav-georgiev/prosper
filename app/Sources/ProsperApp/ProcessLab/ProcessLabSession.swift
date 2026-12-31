@@ -82,6 +82,17 @@ final class ProcessLabSession: ObservableObject {
         /// In words for a person.
         case failed(String)
     }
+    /// #3478: the search for paths on that map, and what it found. As the map it lies in the tool; `paths` gives a page of it.
+    enum PointerPaths: Equatable {
+        case none
+        /// nil: the tool has said nothing yet, or nothing since the person said to go on.
+        case running(MemoryPathsProgress?)
+        /// It stands at a limit until `answerPaths` or `cancelPaths`.
+        case asks(MemoryPathsAsk)
+        case there(MemoryPathsFound)
+        /// In words for a person.
+        case failed(String)
+    }
     typealias Maker = @MainActor (ProcessLabChoice, _ news: @escaping @Sendable (MemoryNews) -> Void) -> (any MemoryTool)?
 
     /// How long New Search can be taken back.
@@ -95,6 +106,7 @@ final class ProcessLabSession: ObservableObject {
     static let stillAsks = "If macOS still asks for your password, press Cancel."
     static let searchRuns = "A search is running. Wait until it ends, or cancel it."
     static let noMap = "The map could not be made."
+    static let noPaths = "The search for paths could not be started."
     static let onlyReading = "You did not allow Prosper to change this program. It stays open for reading."
 
     @Published private(set) var panel: ScanPanel
@@ -108,6 +120,9 @@ final class ProcessLabSession: ObservableObject {
         }
     }
     @Published private(set) var pointersMap = PointersMap.none
+    @Published private(set) var pointerPaths = PointerPaths.none
+    /// Goes up with each search for paths: a page of those before it does not count.
+    private var pathsTurn = 0
     /// #3451
     let pause: ProcessLabPause
     /// What is awaited or went wrong, where the panel has no words for it.
@@ -277,6 +292,7 @@ final class ProcessLabSession: ObservableObject {
         (running, isAsking, isDue) = (nil, false, false)
         if changing != .no { changing = .no }
         if pointersMap != .none { pointersMap = .none }
+        if pointerPaths != .none { pointerPaths = .none }
     }
 
     private func end(_ over: MemoryOver) {
@@ -455,8 +471,8 @@ final class ProcessLabSession: ObservableObject {
 
     /// #3451: with the tick, once the program stands still.
     private func search(_ number: Int, isFirst: Bool, _ question: MemoryAsk, _ rule: ScanRule) {
-        if isMapping {
-            words = MemoryNo.mapRuns.words
+        if isMapping || isFinding {
+            words = (isMapping ? MemoryNo.mapRuns : .pathsRun).words
             return handle(.refused(number, .badRule))
         }
         pause.search(begin: { [weak self] in self?.begin(number, isFirst: isFirst, question, rule) }, refuse: { [weak self] no in
@@ -489,6 +505,7 @@ final class ProcessLabSession: ObservableObject {
     func makeMap(_ wish: MemoryMapWish = MemoryMapWish()) {
         guard state == .open, !isMapping else { return }
         if case .searching = panel.phase { return refuseMap(Self.searchRuns, pointersMap) }
+        if isFinding { return refuseMap(MemoryNo.pathsRun.words ?? Self.noMap, pointersMap) }
         let before = pointersMap
         pointersMap = .running(nil)
         ask(.makeMap(wish)) { session, answer in
@@ -508,6 +525,78 @@ final class ProcessLabSession: ObservableObject {
 
     /// No search runs beside a map, so this ends no search.
     func cancelMap() { if isMapping { tool?.cancel() } }
+
+    // MARK: the paths in it
+
+    private var isFinding: Bool {
+        switch pointerPaths {
+        case .running, .asks: true
+        case .none, .there, .failed: false
+        }
+    }
+
+    /// #3478: has the tool search the map that is there for the ways to this address; the paths before go. One long job at a time: after a
+    /// refusal those that are there stay.
+    func findPaths(to target: UInt64, _ settings: PointerSearchSettings = PointerSearchSettings()) {
+        guard state == .open, !isFinding else { return }
+        let before = pointerPaths, wish = MemoryPathsWish(target: target, settings: settings)
+        if isMapping { return refusePaths(MemoryNo.mapRuns.words, before) }
+        if case .searching = panel.phase { return refusePaths(Self.searchRuns, before) }
+        guard case .there = pointersMap else { return refusePaths(MemoryNo.noMap.words, before) }
+        if let fault = settings.faults.first { return refusePaths(PointerSearchWords.fault(fault), before) }
+        // Now, not with the answer: a short search may be done before that comes.
+        pathsTurn += 1
+        pointerPaths = .running(nil)
+        ask(.findPaths(wish)) { session, answer in
+            switch answer {
+            case .success(.started), .failure(.over): break
+            case .success: session.disagree()
+            case .failure(.scan(.alreadyScanning)): session.refusePaths(Self.searchRuns, before)
+            case .failure(let no): session.refusePaths(no.words, before)
+            }
+        }
+    }
+
+    private func refusePaths(_ text: String?, _ before: PointerPaths) {
+        let text = text ?? Self.noPaths
+        if case .there = before { (pointerPaths, words) = (before, text) } else { pointerPaths = .failed(text) }
+    }
+
+    /// At a limit: go on with twice as much, or what there is is enough. The end comes as news.
+    func answerPaths(goOn: Bool) {
+        guard case .asks(let question) = pointerPaths else { return }
+        pointerPaths = .running(nil)
+        ask(.answerPaths(number: question.number, goOn: goOn)) { session, answer in
+            switch answer {
+            // Without such a question the search has ended or was cancelled, and says so itself.
+            case .success(.heard), .failure(.noLimit), .failure(.over): break
+            case .success: session.disagree()
+            case .failure(let no):
+                // The tool did not hear it and still waits.
+                guard case .running(nil) = session.pointerPaths else { return }
+                (session.pointerPaths, session.words) = (.asks(question), no.words)
+            }
+        }
+    }
+
+    /// What was found stays.
+    func cancelPaths() { if isFinding { tool?.cancel() } }
+
+    /// `count` paths from this place in their order on, `MemoryPathsPage.most` at most, with `bytes` from where each leads now. nil: there
+    /// are none, or the program or the search is another one by now.
+    func paths(from: Int, count: Int, bytes: Int) async -> Result<MemoryPathsPage, MemoryNo>? {
+        guard case .there = pointerPaths else { return nil }
+        let mine = pathsTurn, answer = await reply(.paths(from: from, count: count, bytes: bytes))
+        guard case .there = pointerPaths, mine == pathsTurn else { return nil }
+        switch answer {
+        case .success(.paths(let page))?: return .success(page)
+        case .failure(let no)? where no != .over: return .failure(no)
+        case .success?:
+            disagree()
+            return nil
+        default: return nil
+        }
+    }
 
     /// The answer comes back here, unless the tool is another one by then.
     private func ask(_ question: MemoryAsk, _ answer: @escaping @MainActor (ProcessLabSession, Result<MemoryAnswer, MemoryNo>) -> Void) {
@@ -560,6 +649,10 @@ final class ProcessLabSession: ObservableObject {
         case .mapProgress(let now): if isMapping { pointersMap = .running(now) }
         case .mapMade(let made): if isMapping { pointersMap = .there(made) }
         case .mapStopped(let why): if isMapping { pointersMap = why.map(PointersMap.failed) ?? .none }
+        case .pathsProgress(let now): if case .running = pointerPaths { pointerPaths = .running(now) }
+        case .pathsAsk(let question): if isFinding { pointerPaths = .asks(question) }
+        case .pathsFound(let found): if isFinding { pointerPaths = .there(found) }
+        case .pathsStopped(let why): if isFinding { pointerPaths = .failed(why) }
         case .over(let over):
             tool = nil   // it has ended by itself
             end(over)
