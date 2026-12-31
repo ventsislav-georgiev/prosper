@@ -12,6 +12,9 @@ public enum ScanWords {
         case .double: "Decimal, 8 bytes (Double)"
         case .text: "Text"
         case .bytes: "Byte pattern"
+        case .allNumbers: "All Numbers"
+        case .bits: "Bits"
+        case .together: "Several Values"
         }
     }
 
@@ -43,6 +46,8 @@ public enum ScanWords {
         switch (rule, shape) {
         case (.exact, .text): "This text"
         case (.exact, .bytes): "These bytes"
+        case (.exact, .bits): "These bits"
+        case (.exact, .together): "These values"
         case (.upBy, _) where isPercent: "Went up by at least"
         case (.downBy, _) where isPercent: "Went down by at least"
         case (.between, _) where isPercent: "Changed by between"
@@ -141,6 +146,12 @@ public enum ScanWords {
         case .copied: ("Copied", "Pages of a library or file, copied when the program changes them")
         case .usualPages: ("Usual", "Usual pages")
         case .allPages: ("All", "All pages that can be read")
+        case .asNumber: ("As a number", "Type the bits as a number")
+        case .bitCount: ("Bits", "How many bits the number has")
+        case .table: ("Values", "Values that stand together")
+        case .order: ("Order", "Order in which the values stand")
+        case .stretch: ("Within", "How many bytes all the values stand in")
+        case .spacing: ("Step", "The first value stands at a multiple of so many bytes")
         }
     }
 
@@ -150,7 +161,7 @@ public enum ScanWords {
         IntegerFormatStyle<T>(locale: locale).format(value)
     }
 
-    private static func bytes(_ count: UInt64, _ style: ByteCountFormatStyle.Style, _ locale: Locale) -> String {
+    static func bytes(_ count: UInt64, _ style: ByteCountFormatStyle.Style, _ locale: Locale) -> String {
         Int64(clamping: count).formatted(.byteCount(style: style).locale(locale))
     }
 
@@ -191,8 +202,12 @@ public enum ScanWords {
         }
     }
 
-    static func pattern(_ why: PatternRefusal, isText: Bool, locale: Locale) -> String {
+    static func pattern(_ why: PatternRefusal, _ shape: ValueShape, locale: Locale) -> String {
+        let isText = shape == .text
         switch why {
+        case .empty where shape == .bits: return "Type bits, the highest first, such as 1?0 1101."
+        case .tooLong(let limit) where shape == .bits: return "These are too many bits: \(number(limit, locale)) is the most."
+        case .onlyGaps where shape == .bits: return "None of these bits matters. Type at least one 0 or 1."
         case .empty: return isText ? "Type the text to look for." : "Type bytes in hex, such as 48 8B ?? 05."
         case .tooLong(let limit):
             return isText ? "This text is too long: \(number(limit, locale)) characters is the most."
@@ -256,6 +271,7 @@ public enum ScanWords {
                       locale: Locale) -> String {
         if found < 1 {
             if isNot { return "Nothing found. \(isFirst ? "Start a new search" : "Undo, then try it") without Not." }
+            if rule == .exact, let advice = kindAdvice(shape, isFirst: isFirst) { return "Nothing found. \(advice)" }
             if rule == .exact, !shape.isNumber { return "Nothing found. \(patternAdvice(isFirst: isFirst, isText: shape == .text))" }
             return "Nothing found. \(advice(rule, isFirst: isFirst, isDecimal: shape == .float || shape == .double))"
         }
@@ -329,7 +345,10 @@ public enum ScanWords {
             switch subject {
             case .text: "The results are of another kind: \(name(ValueShape.text))."
             case .bytes: "The results are of another kind: \(name(ValueShape.bytes))."
-            case .number, .allNumbers, .bits, .together: "The results are of another kind than this search."
+            case .allNumbers: "The results are of another kind: \(name(ValueShape.allNumbers))."
+            case .bits: "The results are of another kind: \(name(ValueShape.bits))."
+            case .together: "The results are of another kind: \(name(ValueShape.together))."
+            case .number: "The results are of another kind than this search."
             }
         case .badRule: "These choices do not go together."
         }

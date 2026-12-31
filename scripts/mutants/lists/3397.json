@@ -24,7 +24,7 @@
      "old": "contains(digits), Int(value) < 1 << (4 * digits) else", "new": "contains(digits) else",
      "expect": "killed", "filter": "ProcessMemoryToolWireTests/testWhereToLookComesBackAsItWasAndNothingUnknownIsTaken", "note": "over the wire"},
     {"name": "m8_a_rounding_that_is_grey_is_sent", "file": "app/Sources/ProcessMemoryCore/ScanPanelFields.swift",
-     "old": "rounding: takesRounding ? rounding : .rounded", "new": "rounding: rounding",
+     "old": "                         secondText: isHex ? Self.hexed(secondValue) : secondValue, isNot: isNot, isPercent: isPercent,\n                         rounding: takesRounding ? rounding : .rounded", "new": "                         secondText: isHex ? Self.hexed(secondValue) : secondValue, isNot: isNot, isPercent: isPercent,\n                         rounding: rounding",
      "expect": "killed", "filter": "ProcessMemoryScanAreaTests/testRoundingInThePanel", "note": "the engine refuses the rule"}
   ]
 }

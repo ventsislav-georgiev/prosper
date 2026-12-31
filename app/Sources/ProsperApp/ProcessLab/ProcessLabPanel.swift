@@ -13,6 +13,8 @@ struct ProcessLabItem {
         case field(String, (String) -> ScanEvent)
         case tick(Bool, (Bool) -> ScanEvent)
         case choice([Option])
+        /// #3447: the lines of several values.
+        case table
     }
     let control: ScanControl, look: ScanLook, note: ScanNote?, form: Form
     /// What a field takes.
@@ -32,7 +34,9 @@ struct ProcessLabItem {
         case .next: form = .button(.next, isChosen: false)
         case .undo: form = .button(.undo, isChosen: false)
         case .cancel: form = .button(.cancel, isChosen: false)
-        case .value: form = .field(fields.value, ScanEvent.value)
+        case .value:
+            form = .field(fields.shape == .together ? fields.table.line : fields.value, ScanEvent.value)
+            prompt = fields.shape == .together ? "4:100 F:1.5" : fields.shape == .bits && !fields.asNumber ? "1?0 1101" : ""
         case .secondValue: form = .field(fields.secondValue, ScanEvent.secondValue)
         case .hex: form = .tick(fields.isHex, ScanEvent.hex)
         case .rule:
@@ -42,7 +46,7 @@ struct ProcessLabItem {
         case .ignoreCase: form = .tick(fields.ignoresCase, ScanEvent.ignoreCase)
         case .kind: form = .choice(ValueShape.allCases.map { Option(title: ScanWords.name($0), isOn: $0 == fields.shape, event: .shape($0)) })
         case .sign: form = .choice([true, false].map { Option(title: ScanWords.sign($0), isOn: $0 == fields.withSign, event: .sign($0)) })
-        case .step: form = .choice([false, true].map { Option(title: ScanWords.step(everyByte: $0, type: fields.type), isOn: $0 == fields.everyByte, event: .everyByte($0)) })
+        case .step: form = .choice([false, true].map { Option(title: fields.shape.setsStep ? "Set by the kind" : ScanWords.step(everyByte: $0, type: fields.type), isOn: $0 == fields.everyByte, event: .everyByte($0)) })
         case .start: (form, prompt) = (.field(fields.start, ScanEvent.start), "first address")
         case .end: (form, prompt) = (.field(fields.end, ScanEvent.end), "last address")
         case .allMemory: form = .button(.allMemory, isChosen: panel.isAllMemory)
@@ -53,6 +57,12 @@ struct ProcessLabItem {
         case .copied: form = pages(fields.pages.copied, ScanEvent.copied)
         case .usualPages: form = .button(.usualPages, isChosen: panel.isUsualPages)
         case .allPages: form = .button(.allPages, isChosen: panel.isAllPages)
+        case .asNumber: form = .tick(fields.asNumber, ScanEvent.asNumber)
+        case .bitCount: form = .field(fields.bitCount, ScanEvent.bitCount)
+        case .table: form = .table
+        case .order: form = .choice(ScanTogether.Order.allCases.map { Option(title: ScanWords.name($0), isOn: $0 == fields.table.order, event: .order($0)) })
+        case .stretch: (form, prompt) = (.field(fields.table.stretch, ScanEvent.stretch), fields.table.order == .given ? "right behind each other" : "bytes")
+        case .spacing: (form, prompt) = (.field(fields.table.spacing, ScanEvent.spacing), "4")
         }
     }
 
@@ -82,8 +92,12 @@ struct ProcessLabPanelView: View {
                     Spacer(minLength: 0)
                 }
                 .padding(.bottom, sz(2))
+                ProcessLabAmountLine(model: model, session: session, amount: model.amount)
                 row(.rule)
                 row(.value)
+                ProcessLabValues(model: model, session: session)
+                row(.bitCount)
+                ticks([.asNumber])
                 row(.secondValue)
                 ticks([.hex, .not, .percent])
                 ticks([.ignoreCase])
@@ -124,20 +138,7 @@ struct ProcessLabPanelView: View {
         }
     }
 
-    /// The name at the left, the control, and under it what is wrong with it.
-    @ViewBuilder private func row(_ control: ScanControl) -> some View {
-        let item = item(control)
-        if item.look.isThere {
-            ProcessLabLabelled(item.look.title, isOn: item.look.isOn) { ProcessLabControl(item: item, model: model) }
-            if let wrong = item.note {
-                HStack(alignment: .firstTextBaseline, spacing: sz(6)) {
-                    ProcessLabWrong(text: wrong.text)
-                    if let title = wrong.offer, let offer = item.offer { ProcessButton(title: title) { [weak model] in model?.session.send(offer) } }
-                }
-                .padding(.leading, sz(Self.labels) + sz(8))
-            }
-        }
-    }
+    private func row(_ control: ScanControl) -> some View { ProcessLabLine(item: item(control), model: model) }
 
     @ViewBuilder private func ticks(_ controls: [ScanControl]) -> some View {
         if controls.contains(where: { item($0).look.isThere }) {
@@ -147,6 +148,25 @@ struct ProcessLabPanelView: View {
 
     private func note(_ text: String) -> some View {
         Text(text).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).fixedSize(horizontal: false, vertical: true).padding(.leading, sz(Self.labels) + sz(8))
+    }
+}
+
+/// The name at the left, the control, and under it what is wrong with it.
+struct ProcessLabLine: View {
+    let item: ProcessLabItem
+    let model: ProcessLabModel
+
+    var body: some View {
+        if item.look.isThere {
+            ProcessLabLabelled(item.look.title, isOn: item.look.isOn) { ProcessLabControl(item: item, model: model) }
+            if let wrong = item.note {
+                HStack(alignment: .firstTextBaseline, spacing: sz(6)) {
+                    ProcessLabWrong(text: wrong.text)
+                    if let title = wrong.offer, let offer = item.offer { ProcessButton(title: title) { [weak model] in model?.session.send(offer) } }
+                }
+                .padding(.leading, sz(ProcessLabPanelView.labels) + sz(8))
+            }
+        }
     }
 }
 
@@ -202,6 +222,7 @@ struct ProcessLabControl: View {
                 Text(item.look.title).font(Neon.font(12)).foregroundStyle(item.look.isOn ? Neon.textPrimary : Neon.textSecondary).lineLimit(1).fixedSize()
             }
             .toggleStyle(.checkbox)
+        case .table: ProcessLabTableRows(model: model, session: model.session)
         case .choice(let options):
             Picker("", selection: Binding(get: { options.firstIndex(where: \.isOn) ?? 0 }, set: { if options.indices.contains($0) { send(options[$0].event) } })) {
                 ForEach(options.indices, id: \.self) { Text(options[$0].title).tag($0) }

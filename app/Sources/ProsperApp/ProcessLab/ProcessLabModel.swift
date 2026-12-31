@@ -21,6 +21,8 @@ final class ProcessLabModel: ObservableObject {
     let saved: ProcessLabSaved
     /// #3443
     let own: ProcessLabOwnNames
+    /// #3447
+    let amount: ProcessLabAmount
     @Published private(set) var libraries: PlaceLibraries?
     @Published var libraryText = "" { didSet { if libraryText != oldValue { libraryFault = nil } } }
     @Published private(set) var libraryFault: LibraryRangeFault?
@@ -52,6 +54,7 @@ final class ProcessLabModel: ObservableObject {
         hand = ProcessLabHand(session, self.kept)
         self.saved = ProcessLabSaved(self.kept, saved)
         self.own = own ?? ProcessLabOwnNames(session: session)
+        amount = ProcessLabAmount(session)
         self.keptHeight = keptHeight ?? ProcessLabSplit.usual
         self.kept.hand = hand
         hand.onResults = { [weak self] in self?.objectWillChange.send() }
@@ -77,6 +80,7 @@ final class ProcessLabModel: ObservableObject {
         saved.isVisible = isVisible
         watchPrograms()
         own.set(.lab, isVisible: isVisible)
+        amount.isSeen = isVisible
     } } }
 
     /// The list is read while a person picks, and while the same program may start again.
@@ -191,8 +195,9 @@ final class ProcessLabModel: ObservableObject {
         return libraryRange.map { $0.start == fields.start && $0.end == fields.end } == true && fields.pages.writable == .must
     }
 
-    func address(_ hit: ProcessLabHit) -> String {
-        guard let place = libraries?.place(of: hit.at), case .library = place.base else { return hit.address }
+    func address(_ hit: ProcessLabHit) -> String { address(hit.at) }
+    func address(_ at: UInt64) -> String {
+        guard let place = libraries?.place(of: at), case .library = place.base else { return "0x" + PlaceText.hex(at) }
         return PlaceText.short(place)
     }
 
@@ -204,7 +209,7 @@ final class ProcessLabModel: ObservableObject {
     /// Why the hits cannot go into the kept list; nil: they can.
     var whyNotKeep: String? {
         if let why = session.whyNotTake { return why }
-        guard case .number = session.subject else { return "The kept list holds numbers only." }
+        if let why = Self.whyNotKept(session.subject) { return why }
         return chosen.isEmpty ? "Select results first." : nil
     }
 
@@ -233,13 +238,13 @@ final class ProcessLabModel: ObservableObject {
 
     /// Into the kept list, with kind and form, as many as it still takes.
     @discardableResult
-    func keep(_ places: IndexSet) -> Task<Void, Never>? {
+    func keep(_ places: IndexSet, as type: ValueType? = nil) -> Task<Void, Never>? {
         guard !places.isEmpty else { return nil }
-        guard session.whyNotTake == nil, case .number(let kind) = session.subject else {
+        guard session.whyNotTake == nil, Self.whyNotKept(session.subject) == nil else {
             note = whyNotKeep
             return nil
         }
-        let room = kept.list.limits.rows - kept.list.count, isHex = session.panel.fields.isHex
+        let room = (kept.list.limits.rows - kept.list.count) / rowsOfOne, isHex = session.panel.fields.isHex
         guard room > 0 else {
             note = "The kept list is full: \(count(kept.list.limits.rows)) rows is the most."
             return nil
@@ -247,7 +252,9 @@ final class ProcessLabModel: ObservableObject {
         let part = IndexSet(places.prefix(room))
         return Task {
             guard let hits = await session.take(part), !hits.isEmpty else { return }
-            let rows = kept.add(hits.map { KeptContent(data: KeptData(place: libraries?.place(of: $0.at) ?? .address($0.at), kind: kind, isHex: isHex)) })
+            let lines = hits.compactMap { lines($0, as: type, isHex: isHex) }
+            guard !lines.isEmpty else { return note = "None was kept: another type is at these places now." }
+            let rows = kept.add(lines.flatMap { $0 })
             guard !rows.isEmpty else { return }       // the kept list says why
             note = rows.count < places.count ? "Kept \(count(rows.count)) of \(count(places.count))." + (part.count < places.count ? " The kept list is full." : "") : "Kept \(count(rows.count))."
         }
@@ -259,7 +266,11 @@ final class ProcessLabModel: ObservableObject {
     var whyNotChange: String? {
         guard session.state == .open else { return KeptTableWords.gone }
         if let why = session.whyNotTake { return why }
-        guard case .number = session.subject else { return "Only numbers can be changed here." }
+        switch session.subject {
+        case .number: break
+        case .allNumbers, .together: return "Keep it first: its value can be changed in the list below."
+        case .text, .bytes, .bits: return "Only numbers can be changed here."
+        }
         return nil
     }
 

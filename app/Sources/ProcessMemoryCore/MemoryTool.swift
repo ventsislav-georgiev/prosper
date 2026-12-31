@@ -27,6 +27,8 @@ package enum MemoryAsk: Equatable, Sendable {
     case hold([MemoryHold]), letGo([UInt32])
     /// #3422: whether the loaded files are still the same ones, and the files from this place in the list on. 0 looks anew.
     case modulesStamp, modules(from: Int)
+    /// #3447: the memory a first search with these pages looks through, from this place in the list on.
+    case regions(RegionFilter, from: Int)
 }
 
 package struct MemorySpot: Equatable, Sendable {
@@ -54,7 +56,7 @@ package struct MemorySearch: Equatable, Sendable {
             if case .whole(let whole)? = number?.number { return "\(whole)" }   // typed in hex or as a sum
             return rule.subject.isNumber || rule.subject == .allNumbers ? String(typed.map { marks.contains($0) ? "." : $0 }) : typed
         }
-        (first, second) = (text(rule.first, fields.value, 0), text(rule.second, fields.secondValue, 1))
+        (first, second) = (text(rule.first, fields.searched(fields.value, locale: locale), 0), text(rule.second, fields.secondValue, 1))
         ignoresCase = rule.subject == .text && rule.kind.typedValues > 0 && fields.ignoresCase
     }
 }
@@ -76,6 +78,8 @@ package enum MemoryAnswer: Equatable, Sendable {
     /// Another number whenever the program loaded or unloaded something.
     case modulesStamp(UInt64)
     case modules(ProgramModulePage)
+    /// `bytes` and `count` of all of them, whatever part is in the list.
+    case regions(bytes: UInt64, count: Int, [MemoryRegion])
     /// Of `modules`: the program is just changing its list. Ask again later.
     case changing
 }
@@ -98,9 +102,9 @@ package struct MemoryRow: Equatable, Sendable {
     package func text(_ bytes: [UInt8], _ subject: ScanSubject, hex: Bool, locale: Locale) -> String? {
         switch subject {
         case .number(let type): KeptValue.text(bytes, kind: type, hex: hex, locale: locale)
-        // As the first type it can be. The panel has no words for bits and for several values yet: their bytes.
+        // As the likeliest type. Bits and several values without what was searched for (ScanSought): their bytes.
         case .allNumbers:
-            if case .types(let types)? = detail, let type = types.types.first, bytes.count >= type.size {
+            if case .types(let types)? = detail, let type = types.likeliest, bytes.count >= type.size {
                 KeptValue.text(Array(bytes.prefix(type.size)), kind: type, hex: hex, locale: locale)
             } else { nil }
         case .text: ScanWords.text(ScanPlace(address: address, bytes: bytes, form: form))

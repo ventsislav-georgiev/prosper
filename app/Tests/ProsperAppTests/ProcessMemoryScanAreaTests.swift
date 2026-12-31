@@ -348,15 +348,15 @@ final class ProcessMemoryScanAreaTests: XCTestCase {
         let all = Self.places.union([.rounding])
         for shape in ValueShape.allCases {
             let isDecimal = shape == .float || shape == .double
-            let there = all.filter { ($0 != .rounding || isDecimal) && ($0 != .ending || shape.isNumber) }
-            var panel = opened(.shape(shape), .value("41"))
+            let there = all.filter { ($0 != .rounding || isDecimal || shape == .allNumbers) && ($0 != .ending || shape != .text && shape != .bytes) }
+            var panel = opened(.shape(shape), .value(shape == .together ? "4:41" : shape == .bits ? "101001" : "41"))
             XCTAssertEqual(new(panel, \.isThere), there, "\(shape)")
-            XCTAssertEqual(new(panel, \.isOn), there, "\(shape), before")
+            XCTAssertEqual(new(panel, \.isOn), shape.isNumber ? there : there.subtracting([.ending]), "\(shape), before")
             guard case .first(let number, _, _, _)? = panel.handle(.search) else { return XCTFail("no search") }
             XCTAssertEqual(new(panel, \.isThere), there, "\(shape)")
             XCTAssertEqual(new(panel, \.isOn), [], "\(shape), searching")
             XCTAssertNil(panel.handle(.finished(number, .done(found: 5))))
-            XCTAssertEqual(new(panel, \.isOn), isDecimal ? [.rounding] : [], "\(shape), between")
+            XCTAssertEqual(new(panel, \.isOn), isDecimal || shape == .allNumbers ? [.rounding] : [], "\(shape), between")
             let fields = panel.fields
             for event in [ScanEvent.ending("8"), .writable(.mustNot), .executable(.must), .copied(.must), .allPages] { XCTAssertNil(panel.handle(event)) }
             XCTAssertEqual(panel.fields, fields, "fixed between searches")

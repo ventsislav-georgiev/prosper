@@ -48,6 +48,9 @@ public enum ScanEvent: Equatable, Sendable {
     case start(String), end(String), allMemory, everyByte(Bool)
     case rounding(DecimalRounding), ending(String)
     case writable(PageNeed), executable(PageNeed), copied(PageNeed), usualPages, allPages
+    /// #3447: bits as a number and how many; the table of several values.
+    case asNumber(Bool), bitCount(String)
+    case row(ScanTableEdit), order(ScanTogether.Order), stretch(String), spacing(String)
     /// The way out beside a field.
     case takeOffer(RuleRefusal.Field)
 
@@ -144,7 +147,7 @@ public struct ScanPanel: Equatable, Sendable {
 
     /// What can be looked for now, in the order of the list.
     public var rules: [RuleKind] {
-        if !fields.shape.isNumber { return isNext ? [.exact, .same, .changed] : [.exact] }
+        if !fields.shape.takesNumbers { return isNext ? [.exact, .same, .changed] : [.exact] }
         return isNext ? [.exact, .more, .less, .between, .same, .changed, .up, .down, .upBy, .downBy]
             : [.exact, .more, .less, .between, .unknown]
     }
@@ -169,7 +172,7 @@ public struct ScanPanel: Equatable, Sendable {
         // A switch that is not there is never on.
         if !fields.takesNot(isNext: isNext) { fields.isNot = false }
         if !fields.takesPercent(isNext: isNext) { fields.isPercent = false }
-        if !fields.type.isDecimal { fields.rounding = .rounded }
+        if !fields.hasDecimals { fields.rounding = .rounded }
         if !fields.shape.isNumber { fields.ending = "" }
         return order
     }
@@ -200,6 +203,12 @@ public struct ScanPanel: Equatable, Sendable {
         case .copied: .copied
         case .usualPages: .usualPages
         case .allPages: .allPages
+        case .asNumber: .asNumber
+        case .bitCount: .bitCount
+        case .row: .table
+        case .order: .order
+        case .stretch: .stretch
+        case .spacing: .spacing
         case .program, .enter, .progress, .finished, .refused, .newSearchIsFinal: nil
         }
     }
@@ -218,7 +227,9 @@ public struct ScanPanel: Equatable, Sendable {
             search.isStopping = true
             phase = .searching(search)
             return .cancel(number: search.number)
-        case .value(let text): (fields.value, isPressed) = (text, false)
+        case .value(let text):
+            if fields.shape == .together { fields.table.type(line: text, locale: locale) } else { fields.value = text }
+            isPressed = false
         case .secondValue(let text): (fields.secondValue, isPressed) = (text, false)
         case .shape(let shape): fields.choose(shape, locale: locale)
         case .sign(let on): fields.withSign = on
@@ -242,6 +253,14 @@ public struct ScanPanel: Equatable, Sendable {
         case .copied(let need): fields.pages.copied = need
         case .usualPages: fields.pages = .usual
         case .allPages: fields.pages = .all
+        case .asNumber(let on): fields.setAsNumber(on, locale: locale)
+        case .bitCount(let text): (fields.bitCount, isPressed) = (text, false)
+        case .row(let edit):
+            fields.table.edit(edit, locale: locale)
+            isPressed = false
+        case .order(let order): fields.table.set(order: order, locale: locale)
+        case .stretch(let text): fields.table.set(stretch: text, locale: locale)
+        case .spacing(let text): fields.table.set(spacing: text, locale: locale)
         case .takeOffer(let field):
             if let type = fields.offer(field, locale: locale) { fields.choose(type, locale: locale) }
         case .progress(let number, let progress):

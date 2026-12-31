@@ -15,7 +15,16 @@ final class LabMadeUpTool: MemoryTool, @unchecked Sendable {
     func start() { said.append("start") }
     func stop() { said.append("stop") }
     func cancel() { said.append("cancel") }
+    /// #3447: what the program has. Asked for whenever a search can begin, so it is answered at once and kept apart.
+    var memory = [MemoryRegion(start: 0x1000, size: 0x3000), MemoryRegion(start: 0x8000, size: 0x1000)]
+    private(set) var counted: [MemoryAsk] = []
+
     func ask(_ question: MemoryAsk, _ answer: @escaping @Sendable (Answer) -> Void) {
+        if case .regions(_, let from) = question {
+            counted.append(question)
+            // One in each answer.
+            return answer(.success(.regions(bytes: memory.reduce(0) { $0 + $1.size }, count: memory.count, Array(memory.dropFirst(from).prefix(1)))))
+        }
         asked.append(question)
         open.append((question, answer))
         mostOpen = max(mostOpen, open.count)

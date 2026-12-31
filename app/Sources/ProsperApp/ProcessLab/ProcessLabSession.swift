@@ -33,18 +33,24 @@ struct ProcessLabHit: Identifiable, Equatable, Sendable {
     let canBeRead: Bool
     /// Another value than at the search.
     let hasChanged: Bool
+    /// #3447
+    let more: ProcessLabMore
 
     static let unreadable = "cannot be read"
 
-    init(_ id: Int, _ row: MemoryRow, _ subject: ScanSubject, hex: Bool, locale: Locale) {
-        func text(_ bytes: [UInt8]?) -> String? { bytes.flatMap { row.text($0, subject, hex: hex, locale: locale) }.map(ProcessText.shown) }
+    init(_ id: Int, _ row: MemoryRow, _ subject: ScanSubject, sought: ScanSought? = nil, hex: Bool, locale: Locale) {
+        let more = ProcessLabMore(row, sought, hex: hex, locale: locale)
+        func text(_ bytes: [UInt8]?, isOld: Bool = false) -> String? {
+            bytes.flatMap { more.text($0, isOld: isOld, sought) ?? row.text($0, subject, hex: hex, locale: locale) }.map { ProcessText.shown($0) }
+        }
+        self.more = more
         let now = text(row.now)
         (self.id, at) = (id, row.address)
         address = "0x" + PlaceText.hex(row.address)
-        old = text(row.old) ?? Self.unreadable
+        old = text(row.old, isOld: true) ?? Self.unreadable
         self.now = now ?? Self.unreadable
         canBeRead = now != nil
-        hasChanged = now != nil && row.now != row.old
+        hasChanged = now != nil && more.hasChanged(row.old, row.now ?? [], sought)
     }
 }
 
@@ -107,7 +113,7 @@ final class ProcessLabSession: ObservableObject {
     private var leaving: [Int: any MemoryTool] = [:]
 
     private struct Running {
-        let number: Int, subject: ScanSubject
+        let number: Int, subject: ScanSubject, isFirst: Bool, sought: ScanSought?
         /// The tool said so. News before it belong to no search.
         var hasStarted = false
     }
@@ -119,6 +125,9 @@ final class ProcessLabSession: ObservableObject {
     private var edition = 0
     /// What the hits are.
     private(set) var subject = ScanSubject.number(.int32)
+    /// #3447: of bits and several values: what was searched for last, and one step back.
+    private(set) var sought: ScanSought?
+    private var soughtBefore: ScanSought?
     private var listed: Listed?
     /// Goes up with each other list: rows and values asked for before do not count.
     @Published private(set) var listTurn = 0
@@ -356,13 +365,14 @@ final class ProcessLabSession: ObservableObject {
     private func carryOut(_ order: ScanOrder) {
         switch order {
         case .first(let number, let rule, let step, let area):
-            search(number, .first(MemorySearch(rule, step: step, area: area, fields: panel.fields, locale: panel.locale)), rule.subject)
+            search(number, isFirst: true, .first(MemorySearch(rule, step: step, area: area, fields: panel.fields, locale: panel.locale)), rule)
         case .next(let number, let rule, let step, let area):
-            search(number, .next(MemorySearch(rule, step: step, area: area, fields: panel.fields, locale: panel.locale)), rule.subject)
+            search(number, isFirst: false, .next(MemorySearch(rule, step: step, area: area, fields: panel.fields, locale: panel.locale)), rule)
         case .cancel(let number):
             if running?.number == number { tool?.cancel() }
         case .undo:
             edition += 1
+            sought = soughtBefore
             let want = panel.found
             ask(.undo) { session, answer in
                 if case .success(.undone(let found)) = answer, found == want { return }
@@ -381,8 +391,8 @@ final class ProcessLabSession: ObservableObject {
         }
     }
 
-    private func search(_ number: Int, _ question: MemoryAsk, _ subject: ScanSubject) {
-        running = Running(number: number, subject: subject)
+    private func search(_ number: Int, isFirst: Bool, _ question: MemoryAsk, _ rule: ScanRule) {
+        running = Running(number: number, subject: rule.subject, isFirst: isFirst, sought: ScanSought(rule))
         ask(question) { session, answer in
             guard session.running?.number == number else { return }
             switch answer {
@@ -430,6 +440,9 @@ final class ProcessLabSession: ObservableObject {
             self.running = nil
             edition += 1
             subject = running.subject
+            soughtBefore = sought
+            // Changed and Not changed say nothing new of them.
+            if let new = running.sought { sought = new } else if running.isFirst { sought = nil }
             handle(.finished(running.number, .done(found: found)))
         case .stopped(let why, let own):
             guard let running, running.hasStarted else { return }
@@ -485,7 +498,7 @@ final class ProcessLabSession: ObservableObject {
         let isHex = panel.fields.isHex
         // Until other rows are read, those from before stay. Each says by itself which it is.
         if rows.isEmpty, !onScreen.isEmpty, !page.isWhole { return }
-        let new = rows.map { ProcessLabHit($0, page.rows[$0 - page.wanted.lowerBound], subject, hex: isHex, locale: panel.locale) }
+        let new = rows.map { ProcessLabHit($0, page.rows[$0 - page.wanted.lowerBound], subject, sought: sought, hex: isHex, locale: panel.locale) }
         if new != hits { hits = new }
     }
 
@@ -548,8 +561,8 @@ final class ProcessLabSession: ObservableObject {
     /// when the program has ended. nil: the hits are others by now.
     func take(_ places: IndexSet) async -> [ProcessLabHit]? {
         guard whyNotTake == nil else { return nil }
-        let list = listTurn, subject = subject, isHex = panel.fields.isHex
-        func hit(_ place: Int, _ row: MemoryRow) -> ProcessLabHit { ProcessLabHit(place, row, subject, hex: isHex, locale: panel.locale) }
+        let list = listTurn, subject = subject, sought = sought, isHex = panel.fields.isHex
+        func hit(_ place: Int, _ row: MemoryRow) -> ProcessLabHit { ProcessLabHit(place, row, subject, sought: sought, hex: isHex, locale: panel.locale) }
         guard state == .open else { return places.intersection(IndexSet(integersIn: page.held)).map { hit($0, page.rows[$0 - page.wanted.lowerBound]) } }
         var taken: [ProcessLabHit] = [], next = places.first
         while let from = next, from < count {
@@ -575,6 +588,12 @@ final class ProcessLabSession: ObservableObject {
             }
         }
         return all
+    }
+
+    /// #3447: the memory these pages have, in parts; nil: not now.
+    func regions(_ pages: RegionFilter, from: Int) async -> (bytes: UInt64, count: Int, list: [ProcessMemoryCore.MemoryRegion])? {
+        guard state == .open, case .success(.regions(let bytes, let count, let list))? = await reply(.regions(pages, from: from)) else { return nil }
+        return (bytes, count, list)
     }
 
     /// Unlike `ask` this always comes back: whoever waits is let go with the tool, which answers every question before it ends.

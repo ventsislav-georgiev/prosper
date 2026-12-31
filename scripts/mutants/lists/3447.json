@@ -1,0 +1,33 @@
+{
+  "entry": 3447,
+  "filter": "ProcessMemoryPanelKindTests|ProcessLabKindsTests",
+  "mutants": [
+    {"name": "m1_a_kind_offers_what_is_refused", "file": "app/Sources/ProcessMemoryCore/ScanPanelControls.swift",
+     "old": "        case (.allNumbers, .not), (.bits, .not), (.together, .not):\n", "new": "        case (.allNumbers, .not):\n",
+     "expect": "killed", "filter": "ProcessMemoryPanelKindTests/testWhatAKindCannotDoIsGreyWithItsReason|ProcessMemoryPanelKindTests/testAKindOffersOnlyWhatTheEngineTakes", "note": "the engine refuses Not of bits and of several values"},
+    {"name": "m2_the_bit_is_counted_from_the_top", "file": "app/Sources/ProcessMemoryCore/ScanTable.swift",
+     "old": ">> UInt128(bit)\n", "new": ">> UInt128(bytes.count * 8 - count - bit)\n",
+     "expect": "killed", "filter": "ProcessMemoryPanelKindTests/testABitIsCountedFromTheLowest", "note": "bit 0 is the lowest"},
+    {"name": "m3_the_table_does_not_follow_the_line", "file": "app/Sources/ProcessMemoryCore/ScanTable.swift",
+     "old": "            (row.kind, row.text) = Self.shown(value.what, mark)\n", "new": "            (row.kind, row.text) = (rows.last?.kind ?? .whole4, rows.last?.text ?? \"\")\n",
+     "expect": "killed", "filter": "ProcessMemoryPanelKindTests/testTheTableAndTheLineSayTheSame", "note": "what is searched for is not what the table shows"},
+    {"name": "m4_an_empty_line_is_sent", "file": "app/Sources/ProcessMemoryCore/ScanTable.swift",
+     "old": "        let sent = rows.indices.filter { !rows[$0].isEmpty }\n", "new": "        let sent = Array(rows.indices)\n",
+     "expect": "killed", "filter": "ProcessMemoryPanelKindTests/testAnEmptyLineOfTheTableIsNotSent", "note": "\"4:\" is any value"},
+    {"name": "m5_a_kept_group_loses_a_value", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabKinds.swift",
+     "old": "            let rows = hit.more.parts.compactMap {", "new": "            let rows = hit.more.parts.dropLast().compactMap {",
+     "expect": "killed", "filter": "ProcessLabKindsTests/testAResultOfSeveralValuesOpensAndIsKeptAsAGroup", "note": "one row for each value"},
+    {"name": "m6_a_type_that_does_not_fit_is_kept", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabKinds.swift",
+     "old": "        return types.types.contains(chosen) ? chosen : nil\n", "new": "        return chosen\n",
+     "expect": "killed", "filter": "ProcessLabKindsTests/testATypeThatDoesNotFitIsNotKept", "note": "the row would show another number than was found"},
+    {"name": "m7_a_wide_search_is_not_said", "file": "app/Sources/ProcessMemoryCore/ScanPanelControls.swift",
+     "old": "        return ScanWords.fewBits(few)\n", "new": "        _ = few\n        return nil\n",
+     "expect": "killed", "filter": "ProcessMemoryPanelKindTests/testOneOrTwoBitsAreSaidBefore", "note": "one or two bits are nearly everywhere"},
+    {"name": "m8_a_stretch_over_the_limit_is_taken", "file": "app/Sources/ProcessMemoryCore/ScanTogether.swift",
+     "old": "        if stretch > Self.mostStretch { throw TogetherFault(.stretchTooLong(limit: Self.mostStretch)) }\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryPanelKindTests/testAMistakeStandsAtItsPlace", "note": "1,024 bytes"},
+    {"name": "m9_another_kind_wipes_the_value", "file": "app/Sources/ProcessMemoryCore/ScanPanelFields.swift",
+     "old": "        if shape == .together, let kind = tableKind {", "new": "        defer { value = \"\" }\n        if shape == .together, let kind = tableKind {",
+     "expect": "killed", "filter": "ProcessMemoryPanelKindTests/testAnotherKindKeepsWhatWasTyped", "note": "what was typed stays where it makes sense"}
+  ]
+}

@@ -52,6 +52,7 @@ extension MemoryAsk: SizesOnly {
         case .letGo(let ids): "letGo, \(ids.count) rows"
         case .modulesStamp: "modulesStamp"
         case .modules(let from): "modules from \(from)"
+        case .regions(_, let from): "regions from \(from)"
         }
     }
 }
@@ -70,6 +71,7 @@ extension MemoryAnswer: SizesOnly {
         case .holding(let count): "holding, \(count) rows"
         case .modulesStamp: "modulesStamp"
         case .modules(let page): "modules, \(page.sizes)"
+        case .regions(let bytes, let count, let part): "\(part.count) of \(count) regions, \(bytes) bytes"
         case .changing: "changing"
         }
     }

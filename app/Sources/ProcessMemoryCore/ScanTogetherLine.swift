@@ -40,7 +40,7 @@ extension ScanTogether {
     }
 
     // By scalars: a quote with an accent behind it is one character, and still a quote.
-    private static func quoted(_ text: String) -> String {
+    static func quoted(_ text: String) -> String {
         var out = String.UnicodeScalarView("'".unicodeScalars)
         for scalar in text.unicodeScalars {
             out.append(scalar)

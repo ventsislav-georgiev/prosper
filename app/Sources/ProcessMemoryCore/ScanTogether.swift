@@ -73,7 +73,7 @@ public struct ScanTogether: Equatable, Sendable {
             }
         }
 
-        fileprivate var signed: ValueType {
+        var signed: ValueType {
             switch self {
             case .whole1: .int8
             case .whole2: .int16
@@ -84,7 +84,7 @@ public struct ScanTogether: Equatable, Sendable {
             }
         }
 
-        fileprivate var unsigned: ValueType {
+        var unsigned: ValueType {
             switch self {
             case .whole1: .uint8
             case .whole2: .uint16

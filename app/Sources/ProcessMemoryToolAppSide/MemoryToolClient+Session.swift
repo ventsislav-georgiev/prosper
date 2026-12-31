@@ -41,6 +41,9 @@ extension LabCall {
         case .modules(let from):
             guard let from = UInt32(exactly: from) else { throw .tooLong }
             return .modules(from: from)
+        case .regions(let pages, let from):
+            guard let from = UInt32(exactly: from) else { throw .tooLong }
+            return .regions(pages, from: from)
         }
     }
 }
@@ -78,7 +81,7 @@ extension MemoryAnswer {
         case .success(.modulesStamp(let stamp)): .success(.modulesStamp(stamp))
         case .success(.modules(let page)): .success(.modules(page))
         case .success(.changing): .success(.changing)
-        case .success(.regions): .failure(.unreadable)   // never asked for here
+        case .success(.regions(let list)): .success(.regions(bytes: list.bytes, count: Int(list.count), list.regions.map(\.memory)))
         case .success(.refused(let no)): .failure(MemoryNo(no))
         case .failure(.tooMuch): .failure(.tooLong)
         case .failure(.badRule): .failure(.scan(.badRule))

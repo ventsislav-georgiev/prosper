@@ -25,6 +25,10 @@ extension ScanEvent: SizesOnly {
         case .start(let text): "start, \(text.count) characters"
         case .end(let text): "end, \(text.count) characters"
         case .ending(let text): "ending, \(text.count) characters"
+        case .bitCount(let text): "bits, \(text.count) characters"
+        case .row(let edit): "row, \(edit.sizes)"
+        case .stretch(let text): "stretch, \(text.count) characters"
+        case .spacing(let text): "spacing, \(text.count) characters"
         case .finished(_, .done(let found)): "finished, \(found) found"
         default: "another event"
         }
@@ -33,6 +37,19 @@ extension ScanEvent: SizesOnly {
 extension ScanFields: SizesOnly {
     public var sizes: String { "\(rule.rawValue), \(value.count) characters and \(secondValue.count)" }
 }
+extension ScanTable: SizesOnly { public var sizes: String { "\(rows.count) rows, \(line.count) characters" } }
+extension ScanTableRow: SizesOnly { public var sizes: String { "\(kind), \(text.count) characters" } }
+extension ScanTableEdit: SizesOnly {
+    public var sizes: String {
+        switch self {
+        case .add: "add"
+        case .remove: "remove"
+        case .kind(_, let kind): "\(kind)"
+        case .text(_, let text): "\(text.count) characters"
+        }
+    }
+}
+extension ScanSought: SizesOnly { public var sizes: String { "\(bits) bits, \(count) values" } }
 extension ScanPanel: SizesOnly { public var sizes: String { "found \(found ?? 0), \(fields.sizes)" } }
 extension ScanPanel.Kept: SizesOnly { public var sizes: String { "found \(held.found), \(fields.sizes)" } }
 extension ScanNote: SizesOnly { public var sizes: String { "\(text.count) characters" } }
@@ -106,6 +123,9 @@ extension ValueFault: SizesOnly {
         case .number(let why): "number, \(why)"
         case .percent(let why): "percent, \(why)"
         case .pattern(let why): "pattern, \(why.sizes)"
+        case .bits(.number(let why)): "bits, \(why)"
+        case .bits: "bits, another count"
+        case .together: "several values"
         }
     }
 }

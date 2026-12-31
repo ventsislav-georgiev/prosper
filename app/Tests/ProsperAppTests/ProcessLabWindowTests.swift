@@ -153,7 +153,7 @@ final class ProcessLabWindowTests: XCTestCase {
         var panel = ScanPanel(locale: Self.locale)
         _ = panel.handle(.program(.opened))
         _ = panel.handle(.shape(shape))
-        _ = panel.handle(.value(shape == .bytes ? "48 8B" : "5"))
+        _ = panel.handle(.value(shape == .bytes ? "48 8B" : shape == .bits ? "1?0" : shape == .together ? "4:5 F:1.5" : "5"))
         switch phase {
         case "none": _ = panel.handle(.program(.closed))
         case "refused": _ = panel.handle(.program(.refused))
@@ -169,12 +169,13 @@ final class ProcessLabWindowTests: XCTestCase {
 
     func testEachControlSendsItsEventAndShowsHowItStands() {
         let buttons: [ScanControl: ScanEvent] = [.search: .search, .next: .next, .undo: .undo, .cancel: .cancel, .allMemory: .allMemory, .usualPages: .usualPages, .allPages: .allPages]
-        let fields: [ScanControl: ScanEvent] = [.value: .value("7"), .secondValue: .secondValue("7"), .start: .start("7"), .end: .end("7"), .ending: .ending("7")]
-        let ticks: [ScanControl: (Bool) -> ScanEvent] = [.hex: { .hex($0) }, .not: { .not($0) }, .percent: { .percent($0) }, .ignoreCase: { .ignoreCase($0) }]
+        let fields: [ScanControl: ScanEvent] = [.value: .value("7"), .secondValue: .secondValue("7"), .start: .start("7"), .end: .end("7"), .ending: .ending("7"),
+                                                  .bitCount: .bitCount("7"), .stretch: .stretch("7"), .spacing: .spacing("7")]
+        let ticks: [ScanControl: (Bool) -> ScanEvent] = [.hex: { .hex($0) }, .not: { .not($0) }, .percent: { .percent($0) }, .ignoreCase: { .ignoreCase($0) }, .asNumber: { .asNumber($0) }]
         let pages: [ScanControl: (PageNeed) -> ScanEvent] = [.writable: { .writable($0) }, .executable: { .executable($0) }, .copied: { .copied($0) }]
         let model = ProcessLabModel(session: Rig().session, picker: LabRig().picker, libraries: { _, _ in nil })
         for phase in Self.phases {
-            for shape in [ValueShape.whole4, .double, .text, .bytes] {
+            for shape in [ValueShape.whole4, .double, .text, .bytes, .allNumbers, .bits, .together] {
                 let panel = panel(phase, shape)
                 for control in ScanControl.allCases {
                     let item = ProcessLabItem(control, panel), name = "\(control), \(phase), \(shape)"
@@ -187,6 +188,7 @@ final class ProcessLabWindowTests: XCTestCase {
                     case .button(let event, _): XCTAssertEqual(event, buttons[control], name)
                     case .field(_, let event): XCTAssertEqual(event("7"), fields[control], name)
                     case .tick(_, let event): XCTAssertEqual([event(true), event(false)], ticks[control].map { [$0(true), $0(false)] }, name)
+                    case .table: XCTAssertEqual(control, .table, name)
                     case .choice(let options):
                         XCTAssertEqual(options.filter(\.isOn).count, 1, name)
                         let wanted: [ScanEvent] = switch control {
@@ -195,6 +197,7 @@ final class ProcessLabWindowTests: XCTestCase {
                         case .sign: [.sign(true), .sign(false)]
                         case .step: [.everyByte(false), .everyByte(true)]
                         case .rounding: DecimalRounding.allCases.map { .rounding($0) }
+                        case .order: ScanTogether.Order.allCases.map { .order($0) }
                         default: pages[control].map { PageNeed.allCases.map($0) } ?? []
                         }
                         XCTAssertEqual(options.map(\.event), wanted, name)

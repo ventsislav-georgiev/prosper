@@ -301,6 +301,8 @@ final class KeptTableModel {
     func delete(_ ids: Set<KeptID>) { act { list throws(KeptRefusal) in try list.delete(ids) } }
     func move(_ ids: Set<KeptID>, to spot: KeptSpot) { act { list throws(KeptRefusal) in try list.move(ids, to: spot) } }
     @discardableResult
+    func add(_ lines: [KeptLine]) -> [KeptID] { act { list throws(KeptRefusal) in try list.add(lines) } ?? [] }
+    @discardableResult
     func add(_ rows: [KeptContent], at spot: KeptSpot = .end) -> [KeptID] { act { list throws(KeptRefusal) in try list.add(rows, at: spot) } ?? [] }
 
     /// Around the rows, or an empty one at the end when there are none.

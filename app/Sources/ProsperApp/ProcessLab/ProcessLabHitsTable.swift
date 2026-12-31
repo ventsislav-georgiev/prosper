@@ -19,22 +19,36 @@ struct ProcessLabHitsView: NSViewRepresentable {
 final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
     enum Column: String, CaseIterable {
         case address, now, old
+        /// #3447: what fits at its place, its bit or how many values it has. Only where there is one.
+        case more
         var title: String {
             switch self {
             case .address: "Address"
             case .now: "Value now"
             case .old: "Value at the search"
+            case .more: "Fits as"
             }
         }
-        var width: (least: CGFloat, usual: CGFloat) { self == .address ? (110, 170) : (90, 130) }
+        var width: (least: CGFloat, usual: CGFloat) { self == .address ? (110, 170) : self == .more ? (84, 120) : (90, 130) }
+        static func more(_ subject: ScanSubject) -> String? {
+            switch subject {
+            case .allNumbers: "Fits as"
+            case .bits: "Bit"
+            case .together: "Type"
+            case .number, .text, .bytes: nil
+            }
+        }
     }
     static let most = 10_000_000
+    private static let mostAsked = 1_000
 
     let scroll = ProcessScrollView(), table = PlainListTable()
     private weak var model: ProcessLabModel?
     private var look = ProcessTableLook(generation: -1)
     private var listed: (turn: Int, count: Int) = (-1, 0), hits: [Int: ProcessLabHit] = [:]
     /// #3434: the result whose value is typed over, and the value as it was.
+    /// #3447: the results that show their values.
+    private(set) var opened = ProcessLabOpened()
     private var typing: (hit: ProcessLabHit, was: String, cell: ProcessLabHitCell)?
     /// Shows the sheet for several values; a test takes it instead.
     var present: (_ sheet: NSWindow, _ over: NSWindow) -> Void = { $1.beginSheet($0) }
@@ -52,6 +66,7 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
             let one = NSTableColumn(identifier: .init(column.rawValue))
             one.headerCell = ProcessHeaderCell(textCell: column.title)
             (one.minWidth, one.width) = (sz(column.width.least), sz(column.width.usual))
+            one.isHidden = column == .more
             table.addTableColumn(one)
         }
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
@@ -65,12 +80,14 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         table.setAccessibilityLabel("Results")
         (table.dataSource, table.delegate, table.target) = (self, self, self)
         table.doubleAction = #selector(doubleClicked)
-        table.onCopy = { [weak self] in self.map { $0.model?.copy($0.table.selectedRowIndexes) } }
+        table.onCopy = { [weak self] in self.map { $0.model?.copy($0.chosen) } }
         table.onOpen = { [weak self] _ in
             guard let self, !table.selectedRowIndexes.isEmpty else { return false }
-            model.keep(table.selectedRowIndexes)
+            model.keep(chosen)
             return true
         }
+        table.onBranchKey = { [weak self] isOpen in self?.branch(isOpen) ?? false }
+        table.action = #selector(clicked)
         table.onMenu = { [weak self] row, _ in self?.menu(at: row) }
         table.onEscape = { [weak self] in self?.model?.escape() ?? false }
         model.own.showHit = { [weak self] in self?.choose($0) }       // #3443
@@ -115,6 +132,8 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         let new = (turn: session.listTurn, count: min(max(session.count, 0), Self.most))
         if new != listed {
             let isOther = new.turn != listed.turn
+            opened = ProcessLabOpened(each: session.subject == .together ? session.sought?.count ?? 0 : 0)
+            showMore(session.count > 0 ? Column.more(session.subject) : nil)
             typing = nil
             listed = new
             table.reloadData()
@@ -129,6 +148,40 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         } else { fill() }
     }
 
+    private var chosen: IndexSet { opened.results(table.selectedRowIndexes) }
+
+    private func showMore(_ title: String?) {
+        guard let column = table.tableColumn(withIdentifier: .init(Column.more.rawValue)), column.isHidden != (title == nil) || title.map({ $0 != column.title }) == true else { return }
+        if let title { column.title = title }
+        column.isHidden = title == nil
+        table.sizeToFit()
+        table.headerView?.needsDisplay = true
+    }
+
+    /// Its values below it, or none.
+    func open(_ hit: Int, _ isOpen: Bool) {
+        let selected = chosen
+        guard opened.set(hit, isOpen) else { return }
+        typing = nil
+        table.reloadData()
+        table.selectRowIndexes(IndexSet(selected.map(opened.row)), byExtendingSelection: false)
+        DispatchQueue.main.async { [weak self] in self?.tell() }
+    }
+
+    /// The arrow keys, as in every tree.
+    private func branch(_ isOpen: Bool) -> Bool {
+        guard opened.each > 0, chosen.count == 1, let hit = chosen.first else { return false }
+        open(hit, isOpen)
+        return true
+    }
+
+    @objc private func clicked() {
+        guard opened.each > 0, table.clickedColumn == 0, table.clickedRow >= 0, let event = NSApp.currentEvent, event.window === window else { return }
+        let spot = opened.spot(table.clickedRow)
+        guard spot.part == nil, table.convert(event.locationInWindow, from: nil).x < sz(22) else { return }
+        open(spot.hit, !opened.hits.contains(spot.hit))
+    }
+
     private func fill() {
         table.enumerateAvailableRowViews { view, row in
             (view as? ProcessRowView)?.show(spoken(row), look)
@@ -141,25 +194,48 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
     // MARK: what a row says
 
     func text(_ row: Int, _ column: Column) -> ProcessLabHitCell.Text {
-        guard let hit = hits[row], let model else { return .init(text: KeptTableWords.unknown, isDim: true) }
+        let spot = opened.spot(row)
+        guard let hit = hits[spot.hit], let model else { return .init(text: KeptTableWords.unknown, isDim: true) }
         let isOld = model.session.isOld
+        if let index = spot.part { return value(hit, index, column, model) }
         switch column {
+        case .more: return .init(text: hit.more.words, isDim: isOld)
         case .address:
             // #3443: an own name stands in its place.
-            let name = model.own.shown(at: hit.at)
-            return .init(text: name ?? model.address(hit), isDim: isOld, hint: name.map { "\($0)\n\(model.address(hit))\n\(PlaceText.hex(hit.at))" })
+            let name = model.own.shown(at: hit.at), arrow = opened.each > 0 ? (opened.hits.contains(spot.hit) ? Self.down : Self.right) : ""
+            return .init(text: arrow + (name ?? model.address(hit)), isDim: isOld, hint: name.map { "\($0)\n\(model.address(hit))\n\(PlaceText.hex(hit.at))" })
         case .now where model.hand.addresses.contains(hit.at): return .init(text: hit.now + KeptTableWords.going, isDim: true)
         case .now: return .init(text: hit.now, isDim: isOld || !hit.canBeRead, isChanged: hit.hasChanged)
         case .old: return .init(text: hit.old, isDim: isOld)
         }
     }
 
-    func spoken(_ row: Int) -> String {
-        guard let hit = hits[row], let model else { return "" }
-        return "\(model.own.shown(at: hit.at) ?? model.address(hit)), \(hit.now)" + (hit.hasChanged ? ", changed" : "") + ", at the search \(hit.old)"
+    static let right = "\u{25B8} ", down = "\u{25BE} "
+
+    private func value(_ hit: ProcessLabHit, _ index: Int, _ column: Column, _ model: ProcessLabModel) -> ProcessLabHitCell.Text {
+        let isOld = model.session.isOld
+        guard hit.more.parts.indices.contains(index) else { return .init(text: KeptTableWords.unknown, isDim: true) }
+        let part = hit.more.parts[index]
+        return switch column {
+        case .address: .init(text: "      " + (model.own.shown(at: part.at) ?? model.address(part.at)), isDim: isOld)
+        case .now: .init(text: part.now, isDim: isOld || !part.canBeRead, isChanged: part.hasChanged)
+        case .old: .init(text: part.old, isDim: isOld)
+        case .more: .init(text: part.kind.map(ScanWords.short) ?? "", isDim: isOld)
+        }
     }
 
-    func numberOfRows(in tableView: NSTableView) -> Int { listed.count }
+    func spoken(_ row: Int) -> String {
+        let spot = opened.spot(row)
+        guard let hit = hits[spot.hit], let model else { return "" }
+        if let index = spot.part {
+            guard hit.more.parts.indices.contains(index) else { return "" }
+            let part = hit.more.parts[index]
+            return "Value \(index + 1), \(model.own.shown(at: part.at) ?? model.address(part.at)), \(part.now)" + (part.hasChanged ? ", changed" : "") + ", at the search \(part.old)"
+        }
+        return "\(model.own.shown(at: hit.at) ?? model.address(hit)), " + (hit.more.words.isEmpty ? "" : hit.more.words + ", ") + hit.now + (hit.hasChanged ? ", changed" : "") + ", at the search \(hit.old)"
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { listed.count + opened.more }
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         made += 1
         let view = ProcessRowView()
@@ -172,12 +248,12 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         cell.show(text(row, column), look)
         return cell
     }
-    func tableViewSelectionDidChange(_ notification: Notification) { model?.chosen = table.selectedRowIndexes }
+    func tableViewSelectionDidChange(_ notification: Notification) { model?.chosen = chosen }
 
     @objc private func doubleClicked() {
         guard table.clickedRow >= 0 else { return }
         if table.clickedColumn == Column.allCases.firstIndex(of: .now), model?.whyNotChange == nil { return beginChange([table.clickedRow]) }
-        model?.keep(table.selectedRowIndexes)
+        model?.keep(chosen)
     }
 
     // MARK: a value typed over (#3434)
@@ -185,16 +261,25 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
     func menu(at row: Int) -> NSMenu? {
         guard row >= 0, let model else { return nil }
         if !table.selectedRowIndexes.contains(row) { table.selectRowIndexes([row], byExtendingSelection: false) }
-        let rows = table.selectedRowIndexes, menu = NSMenu(), why = model.whyNotChange
+        let rows = chosen, menu = NSMenu(), why = model.whyNotChange
         menu.autoenablesItems = false
         let change = ProcessMenuItem(title: "Change Value\u{2026}") { [weak self] in self?.beginChange(rows) }
         (change.isEnabled, change.toolTip) = (why == nil, why)
         let keep = ProcessMenuItem(title: "Keep") { [weak model] in model?.keep(rows) }
         keep.isEnabled = model.whyNotKeep == nil
         let address = rows.count == 1 ? rows.first.flatMap { hits[$0]?.at } : nil
-        menu.items = [change, keep, processLabNameItem(address) { [weak self] in
+        menu.items = [change, keep]
+        // All that fit at all of these places, as far as they are on screen.
+        for type in ProcessLabModel.types(rows.prefix(Self.mostAsked).compactMap { hits[$0] }) where keep.isEnabled {
+            menu.addItem(ProcessMenuItem(title: "Keep as \(ScanWords.name(type))") { [weak model] in model?.keep(rows, as: type) })
+        }
+        if opened.each > 0, rows.count == 1, let hit = rows.first {
+            let isOpen = opened.hits.contains(hit)
+            menu.addItem(ProcessMenuItem(title: isOpen ? "Hide Values" : "Show Values") { [weak self] in self?.open(hit, !isOpen) })
+        }
+        menu.addItem(processLabNameItem(address) { [weak self] in
             if let self, let window, let model = self.model { present(model.own.sheet(for: $0, ""), window) }
-        }]
+        })
         return menu
     }
 
@@ -248,7 +333,7 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         guard let session = model?.session else { return }
         guard let window, !isHiddenOrHasHiddenAncestor, isSeen(window) else { return session.show(nil) }
         let seen = table.rows(in: table.visibleRect)
-        session.show(seen.length > 0 ? seen.location..<seen.location + seen.length : nil)
+        session.show(seen.length > 0 ? opened.spot(seen.location).hit..<opened.spot(seen.location + seen.length - 1).hit + 1 : nil)
     }
 
     override func viewWillMove(toWindow new: NSWindow?) {

@@ -18,6 +18,10 @@ public enum ScanControl: CaseIterable, Sendable {
     case ending
     /// Kinds of pages, and the two presets for them.
     case writable, executable, copied, usualPages, allPages
+    /// #3447: bits typed as a number, and how many bits it has.
+    case asNumber, bitCount
+    /// Several values: the lines, their order, the bytes they all stand in, and what the first place is a multiple of.
+    case table, order, stretch, spacing
 }
 
 public enum ScanKey: String, Sendable {
@@ -73,13 +77,32 @@ extension ScanPanel {
         case .undo: .optionCommandZ
         case .cancel: .escape
         case .value, .secondValue, .hex, .rule, .not, .percent, .ignoreCase, .kind, .sign, .step, .start, .end, .allMemory,
-             .rounding, .ending, .writable, .executable, .copied, .usualPages, .allPages: nil
+             .rounding, .ending, .writable, .executable, .copied, .usualPages, .allPages,
+             .asNumber, .bitCount, .table, .order, .stretch, .spacing: nil
+        }
+    }
+
+    /// #3447: why a control that the kinds with one number type have is of no use to this one. It stands there, grey.
+    private func cannot(_ control: ScanControl) -> String? {
+        switch (fields.shape, control) {
+        case (.allNumbers, .not), (.bits, .not), (.together, .not):
+            fields.rule.takesNot && !isNext ? "The first search looks for what fits. Not works from the next search on." : nil
+        case (.allNumbers, .step): "Each type is looked for at multiples of its own size."
+        case (.bits, .step): "Bits are looked for at every byte."
+        case (.together, .step): "The step beside the values says which places to look at."
+        case (.allNumbers, .ending), (.bits, .ending), (.together, .ending):
+            "Only a search for one type of number can look at the last digits of an address."
+        case (.allNumbers, .hex): "Type 0x before a number in hex, such as 0x1F."
+        case (.allNumbers, .sign): "All Numbers finds numbers with minus and without."
+        default: nil
         }
     }
 
     private func standing(_ control: ScanControl) -> Standing {
+        let cannot = cannot(control)
         // Not there at all, whatever the state.
         switch control {
+        case _ where cannot != nil: break
         case .cancel:
             guard case .searching(let search) = phase else { return .hidden }
             return search.isStopping ? .grey("The search is being stopped.") : .on
@@ -87,7 +110,10 @@ extension ScanPanel {
              .hex where !fields.hasHex, .sign where fields.type.isDecimal || !fields.shape.isNumber,
              .step where fields.type.size == 1, .not where !fields.takesNot(isNext: isNext),
              .percent where !fields.takesPercent(isNext: isNext), .ignoreCase where fields.shape != .text || fields.rule != .exact,
-             .rounding where !fields.type.isDecimal, .ending where !fields.shape.isNumber:
+             .rounding where !fields.hasDecimals, .ending where !fields.shape.isNumber,
+             .asNumber where fields.shape != .bits || fields.rule.typedValues < 1,
+             .bitCount where fields.shape != .bits || fields.rule.typedValues < 1 || !fields.asNumber,
+             .table where !hasTable, .order where !hasTable, .stretch where !hasTable, .spacing where !hasTable:
             return .hidden
         default: break
         }
@@ -96,10 +122,12 @@ extension ScanPanel {
         case .programRefused: return .grey("Prosper may not read this program. Choose another one.")
         case .programEnded: return .grey("The program has ended. Choose a program to search again.")
         case .searching: return .grey("Wait until the search ends, or cancel it.")
-        case .before: return standingBefore(control)
-        case .between: return standingBetween(control)
+        case .before: return cannot.map(Standing.grey) ?? standingBefore(control)
+        case .between: return cannot.map(Standing.grey) ?? standingBetween(control)
         }
     }
+
+    private var hasTable: Bool { fields.shape == .together && fields.rule.typedValues > 0 }
 
     private func standingBefore(_ control: ScanControl) -> Standing {
         switch control {
@@ -118,7 +146,8 @@ extension ScanPanel {
             if held?.found == 0 { return .grey("There are no results left to search in.") }
             return missing.map(Standing.grey) ?? .on
         case .undo: return held?.before == nil ? .grey("There is no step to go back to.") : .on
-        case .kind, .sign, .step, .start, .end, .allMemory, .ending, .writable, .executable, .copied, .usualPages, .allPages:
+        case .kind, .sign, .step, .start, .end, .allMemory, .ending, .writable, .executable, .copied, .usualPages, .allPages,
+             .spacing:
             return .grey("Start a new search to change this.")
         case .rounding: return rounding
         default: return .on
@@ -132,7 +161,7 @@ extension ScanPanel {
 
     /// The first thing that keeps a search from starting.
     private var missing: String? {
-        for control in [ScanControl.value, .secondValue, .start, .end, .ending] {
+        for control in [ScanControl.value, .secondValue, .bitCount, .start, .end, .ending] {
             if let text = problem(control) { return text }
         }
         return nil
@@ -146,18 +175,59 @@ extension ScanPanel {
                 switch $0 {
                 case .number(let why): ScanWords.refusal(why, type: fields.type, isHex: fields.isHex, locale: locale)
                 case .percent(let why): ScanWords.percent(why)
-                case .pattern(let why): ScanWords.pattern(why, isText: fields.shape == .text, locale: locale)
+                case .pattern(let why): ScanWords.pattern(why, fields.shape, locale: locale)
+                case .bits(let why): ScanWords.bits(why, locale: locale)
+                case .together(let why): ScanWords.together(why, place: place(of: why), locale: locale)
                 }
             }
         case .start: return fields.startFault.map(ScanWords.address)
         case .end: return fields.endFault.map(ScanWords.address)
         case .ending: return fields.endingFault.map(ScanWords.ending)
+        case .bitCount: return fields.countFault.map { ScanWords.bits($0, locale: locale) }
         default: return nil
+        }
+    }
+
+    /// "Value 2" of the table or "Word 3" of a typed line, for where only one line of text is shown.
+    private func place(of fault: TogetherFault) -> String? {
+        if case .row(let id)? = fields.table.spot, let index = fields.table.rows.firstIndex(where: { $0.id == id }) {
+            return "Value \(ScanWords.number(index + 1, locale))"
+        }
+        guard fields.table.spot == .line else { return nil }
+        return fault.at.map { "Word \(ScanWords.number($0, locale))" }
+    }
+
+    /// #3447: what is wrong in this line of the table.
+    public func note(row id: Int) -> ScanNote? { note(at: .row(id), .table) }
+
+    private func note(at spot: ScanTable.Spot, _ control: ScanControl) -> ScanNote? {
+        guard look(control).isOn, let fault = fields.table.fault, fields.table.spot == spot, isPressed || fault.reason != .empty else { return nil }
+        return ScanNote(text: ScanWords.together(fault, place: spot == .line ? place(of: fault) : nil, locale: locale), offer: nil)
+    }
+
+    /// #3447: said before a search that finds nearly every byte. Nil when there is no such search to start.
+    public var warning: String? {
+        guard phase == .before, let few = fields.fewBits else { return nil }
+        return ScanWords.fewBits(few)
+    }
+
+    /// #3447: what the next press looks through. `bytes`: of a first search, as last counted; nil: not known.
+    public func amount(_ bytes: UInt64?) -> String? {
+        switch phase {
+        case .noProgram, .programRefused, .programEnded, .searching: nil
+        case .before: ScanWords.amount(bytes, locale: locale)
+        case .between: held.map { "The next search looks at \(ScanWords.count($0.found, locale: locale))." }
         }
     }
 
     /// What stands beside a field that can be typed in now. An empty value says nothing until Enter was pressed.
     public func note(_ control: ScanControl) -> ScanNote? {
+        switch control {
+        case .value where fields.shape == .together: return note(at: .line, control)
+        case .stretch: return note(at: .stretch, control)
+        case .spacing: return note(at: .spacing, control)
+        default: break
+        }
         guard look(control).isOn, let text = problem(control) else { return nil }
         let field: RuleRefusal.Field
         switch control {

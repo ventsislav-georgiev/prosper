@@ -139,7 +139,7 @@ final class ProcessMemoryPanelFieldTests: XCTestCase {
             + [OldValueFault.Step.folder, .create, .write, .read].map { .file(OldValueFault(step: $0, code: EIO)) }
             + [.file(OldValueFault(step: .write, code: ENOSPC))]
         let refusals: [ScanRefusal] = [.alreadyScanning, .badStep, .needsEarlierScan, .firstScanOnly, .otherType(.float), .otherSubject(.text), .otherSubject(.bytes), .badRule]
-        let texts = [PatternRefusal.empty, .tooLong(limit: 5), .notHex("g", at: 1), .halfByte(at: 1), .onlyGaps].map { ScanWords.pattern($0, isText: false, locale: Self.us) }
+        let texts = [PatternRefusal.empty, .tooLong(limit: 5), .notHex("g", at: 1), .halfByte(at: 1), .onlyGaps].map { ScanWords.pattern($0, .bytes, locale: Self.us) }
             + TypedValueRefusal.allCases.filter { $0 != .notWhole }.map(ScanWords.percent) + stops.map { ScanWords.stop($0, locale: Self.us) } + refusals.map(ScanWords.refusal)
         XCTAssertEqual(Set(texts).count, texts.count)
         XCTAssertGreaterThan(texts.count, stops.count + refusals.count)
