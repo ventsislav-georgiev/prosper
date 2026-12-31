@@ -407,6 +407,9 @@ final class ProcessLabWindowTests: XCTestCase {
     func testTheWindowIsNotSavedByMacOS() async throws {
         let s = try await stage()
         XCTAssertFalse(s.window.isRestorable)
+        await s.rig.open()
+        s.model.open(.add)
+        XCTAssertEqual(s.hands.sheets.last?.isRestorable, false)
     }
 
     func testTheAddSheetOpensWithTheAddressFieldAndItsKeys() async throws {

@@ -83,6 +83,7 @@ final class ProcessLabWindow {
         let sheet = NSWindow(contentViewController: controller)
         sheet.styleMask = [.titled]
         sheet.isReleasedWhenClosed = false
+        sheet.isRestorable = false          // as the window: it holds an address
         sheet.setContentSize(size)
         self.sheet = sheet
         begin(sheet, window)
