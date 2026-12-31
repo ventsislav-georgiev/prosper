@@ -54,6 +54,8 @@ package final class LabServer: @unchecked Sendable {
     private var mayChange: LabYes?
     /// #3418: the yes was taken back, and the hand is not done with what came before that.
     private var isStopping = false
+    /// #3425: questions taken back meanwhile, before anybody saw them. Their answers wait too: "taken back" is said when nothing is written.
+    private var takenBackMeanwhile: [UInt32] = []
     /// Whether the question for that stands, and which it is: an answer to one before it does not count.
     private var isAsking = false, asked = 0
     /// Numbers of calls without an answer.
@@ -242,7 +244,10 @@ package final class LabServer: @unchecked Sendable {
     /// The question that stands goes, or (#3418) the yes that was given: no change is taken from here on, and the answer comes when the
     /// hand writes and holds nothing any more. Reading goes on.
     private func takeBack(_ number: UInt32) {
-        if isAsking, let asker {
+        if isAsking, isStopping {
+            isAsking = false
+            takenBackMeanwhile.append(number)
+        } else if isAsking, let asker {
             isAsking = false
             asker.withdraw()
             takenBack(number)
@@ -258,7 +263,9 @@ package final class LabServer: @unchecked Sendable {
     private func stopped(_ number: UInt32) {
         guard state == .open else { return }
         isStopping = false
-        takenBack(number)
+        let meanwhile = takenBackMeanwhile
+        takenBackMeanwhile = []
+        for one in [number] + meanwhile { takenBack(one) }
         if isAsking { putToThePerson() }   // asked for meanwhile
     }
 

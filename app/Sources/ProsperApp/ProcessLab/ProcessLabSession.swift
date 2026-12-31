@@ -76,6 +76,8 @@ final class ProcessLabSession: ObservableObject {
 
     /// No tool was made (sec-1, W1).
     static let notTheChosen = "This is no longer the program you chose: it has ended, or another one has taken its place. Choose it again."
+    /// #3425: from Stop Changing until the person does something else: macOS' question can stand longer than the stop takes.
+    static let stillAsks = "If macOS still asks for your password, press Cancel."
     static let onlyReading = "You did not allow Prosper to change this program. It stays open for reading."
 
     @Published private(set) var panel: ScanPanel
@@ -270,11 +272,11 @@ final class ProcessLabSession: ObservableObject {
     }
 
     private func stopChanging() {
-        (changing, words) = (.stopping, nil)
+        (changing, words) = (.stopping, Self.stillAsks)
         ask(.takeBack) { session, answer in
             switch answer {
             case .success(.takenBack), .failure(.over): break
-            case .failure(.noQuestion): session.changing = .no      // there is no yes any more
+            case .failure(.noQuestion): (session.changing, session.words) = (.no, nil)      // there is no yes any more
             case .failure(let no): (session.changing, session.words) = (.yes, no.words)
             case .success: session.disagree()
             }

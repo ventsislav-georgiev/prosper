@@ -26,6 +26,8 @@ private final class ChangeRig: @unchecked Sendable {
         let made = Shared(0), dropped = Shared(0), writes = Shared(0), looks = Shared(0), putBack = Shared(0)
         /// Before each write, and as a writer is made.
         let before = Shared<@Sendable () -> Void>({}), making = Shared<@Sendable () -> Void>({})
+        /// Before each look at a held value.
+        let keeping = Shared<@Sendable () -> Void>({})
         var all: Int { writes.value + looks.value }
     }
     private final class Writer: LabWriting {
@@ -43,6 +45,7 @@ private final class ChangeRig: @unchecked Sendable {
         }
         func keep(at address: UInt64, count: Int, _ wanted: ([UInt8]) -> [UInt8]?) -> WriteAnswer? {
             seam.looks.change { $0 += 1 }
+            seam.keeping.value()
             let answer = real.keep(at: address, count: count, wanted)
             if case .written = answer { seam.putBack.change { $0 += 1 } }
             return answer
@@ -442,11 +445,31 @@ final class ProcessMemoryToolChangeTests: XCTestCase {
         XCTAssertTrue(it.rig.waitFor { it.seam.writes.value == 1 })
         let stop = it.say(.takeBack)
         XCTAssertEqual(try it.ask(.askToChange), .asking)
-        XCTAssertEqual(try it.ask(.takeBack), .takenBack)
+        let back = it.say(.takeBack), late = it.say(.takeBack)
+        XCTAssertEqual(try it.reply(late), .refused(.noQuestion))
+        XCTAssertFalse(it.order.contains(back) || it.order.contains(stop), "the write still runs")
         wait.signal()
         XCTAssertEqual(try it.reply(stop), .takenBack)
+        XCTAssertEqual(try it.reply(back), .takenBack)
+        XCTAssertEqual(it.order.suffix(2), [stop, back])
         XCTAssertEqual(try it.ask(.takeBack), .refused(.noQuestion))
         XCTAssertEqual(it.asker.asked.value.count, 1)
+    }
+
+    /// #3425: the pass over the held values ends with the write under way.
+    func testStopBetweenTwoHeldValuesWritesNoOther() throws {
+        let it = try ChangeRig(folder: tempDir()), wait = DispatchSemaphore(value: 0)
+        defer { it.end() }
+        let place = try it.practice.address("i32"), other = try it.practice.address("i64")
+        it.seam.keeping.value = { wait.wait() }
+        it.say(.hold([MemoryHold(id: 1, address: place, bytes: littleEndian(Int32(5))), MemoryHold(id: 2, address: other, bytes: littleEndian(Int64(9)))]))
+        XCTAssertTrue(it.rig.waitFor { it.seam.looks.value == 1 })
+        let stop = it.say(.takeBack)
+        XCTAssertEqual(try it.ask(it.change(place, 6, over: 111_111)), .refused(.onlyReading), "the tool has read of the stop")
+        for _ in 0..<3 { wait.signal() }
+        XCTAssertEqual(try it.reply(stop), .takenBack)
+        XCTAssertEqual([it.seam.looks.value, it.seam.putBack.value], [1, 1])
+        XCTAssertEqual([try it.say("i32"), try it.say("i64")], ["5", "1111111111111"])
     }
 
     /// The yes of macOS and Stop Changing meet: the writer is just made.

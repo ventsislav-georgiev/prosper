@@ -32,7 +32,7 @@ package struct LabQuestionWords: Equatable, Sendable {
                 "Memory can hold passwords, keys and messages.",
                 "If you allow changing too: \(risk)",
                 "This lasts until the program ends, or until Process Lab is done with it.",
-                "macOS may ask for your password next. After a yes to macOS, other programs with the same right can open your unprotected programs until you log out.",
+                "macOS may ask for your password next. If you allow changing too, it may ask twice: again at the first change. After a yes to macOS, other programs with the same right can open your unprotected programs until you log out.",
             ]
         case .change:
             title = "Allow changing the memory of this program?"
@@ -56,6 +56,17 @@ package struct LabQuestionWords: Equatable, Sendable {
             return "A window of \(name) lies over this question. Move this window or quit \(first == nil ? "that program" : name) to go on."
         }
         return "Windows of \(name) and \(names.count - 1) more lie over this question. Move this window or quit them to go on."
+    }
+
+    // #3425: a press that did not come from the mouse or the keyboard. Two lines at most, in the place of the line about a cover.
+    package static let checking = "This press did not come from your mouse or keyboard. macOS now asks for Touch ID or your password, to make sure that it is you."
+    package static let notConfirmed = "macOS did not confirm that it is you, so nothing is allowed yet. Press again, or use your mouse or keyboard."
+    package static let cannotAsk = "macOS cannot ask for Touch ID or your password now, so nothing is allowed. Use your mouse or keyboard to press the button."
+    package static let changed = "The question was moved, changed or covered while macOS asked, so nothing is allowed yet. Press again."
+
+    /// macOS writes it behind "is trying to". `program` has its quotes.
+    package static func reason(_ right: LabYes.Right, _ program: String) -> String {
+        "make sure that it is you who allows \(right == .change ? "reading and changing" : "reading") the memory of \(program). The button was not pressed with your mouse or keyboard"
     }
 
     /// The quotes around a name are ours: none inside it can end them.

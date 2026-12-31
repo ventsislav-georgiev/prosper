@@ -135,9 +135,13 @@ final class ProcessLabSessionTests: XCTestCase {
         session.pressChanging()
         XCTAssertEqual(rig.tool.asked, [.askToChange, .askToChange, .takeBack])
         XCTAssertEqual(session.changing, .stopping)
+        XCTAssertEqual(session.status, "If macOS still asks for your password, press Cancel.")
         await rig.answer(.success(.takenBack))
         await rig.say(.mayChange(.takenBack))
         XCTAssertEqual(session.changing, .no)
+        XCTAssertEqual(session.status, ProcessLabSession.stillAsks, "macOS' question can stand longer than the stop takes")
+        session.send(.value("5"))
+        XCTAssertNotEqual(session.status, ProcessLabSession.stillAsks, "until something else is done")
         XCTAssertEqual(rig.tool.said, ["start"], "it is read on")
     }
 

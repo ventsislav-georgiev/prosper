@@ -3,11 +3,14 @@ import ProcessMemoryToolCore
 
 /// #3392: asks the person in a window of the memory tool's own, one question at a time. It comes to the front and leaves the
 /// keyboard where it is. Only a press on a button that allows something is a yes, and to just that (#3418: reading, or changing too);
-/// everything else that ends the question is a no.
+/// everything else that ends the question is a no. #3425: a press that did not come from the person's mouse or keyboard counts only
+/// once macOS has asked the person.
 @MainActor
 package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
     /// sec-1, N5: so long the question must have stood as it is before a press counts.
     package static let wait = 0.5
+    /// #3425: so long after macOS' yes its own window, or any other, may still lie over the question.
+    package static let leave = 5.0
 
     /// Stands still while the Mac sleeps.
     package var clock: () -> Double = { ProcessInfo.processInfo.systemUptime }
@@ -25,6 +28,8 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
         NSAccessibility.post(element: panel.accessibilityParent() ?? panel, notification: .announcementRequested,
                              userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
+    /// Asks macOS whether it is the person, with the reason; gives back what takes that question away.
+    package var confirm: @MainActor (String, @escaping @Sendable (LabPresence) -> Void) -> () -> Void = LabPresence.system
     package var icon: (String) -> NSImage = { NSWorkspace.shared.icon(forFile: $0) }
 
     /// The question that stands.
@@ -38,6 +43,16 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
     /// Asked once for each window and kept while that window is in the list: a program's number can be used again, but not with the
     /// same window.
     private var owners: [LabWindowAbove.ID: LabWindowOwner] = [:]
+    /// #3425: a press that macOS asks the person about.
+    private struct Check {
+        let number: Int, right: LabYes.Right, look: LabQuestionPanel.Look
+        var cancel: () -> Void = {}
+        /// When macOS said yes.
+        var confirmed: Double?
+    }
+    private var check: Check?
+    /// Goes up with each: an answer to one before it does not count.
+    private var checks = 0
     /// Looks at them ten times a second, only while a question stands: macOS tells nobody of a window over a part of another.
     private(set) var timer: Timer?
 
@@ -88,6 +103,7 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
 
     /// Says why there is no yes. Spoken when it appears, not when another stranger joins.
     private func tell(_ panel: LabQuestionPanel, _ strangers: [String?]) {
+        guard check == nil else { return }   // macOS' own question may be what lies there
         let why = LabQuestionWords.cover(strangers), isNew = panel.why == nil
         guard why != panel.why else { return }
         panel.why = why
@@ -119,6 +135,7 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
     /// While a stranger's lies there, no wait runs.
     private func lookAbove() {
         if let panel, over(panel) != covers { startAnew() }
+        settle()
     }
 
     /// Whether a press counts now. What no notice told of shows here, and then the wait starts with this press.
@@ -142,10 +159,61 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
         startAnew()
     }
 
-    /// The only place where a yes is made, for every button that says one: what it allows is all that is different.
-    @objc private func allow(_ sender: NSButton) {
-        guard let panel, let right = panel.right(of: sender), panel.isBoxTicked, hasStood(panel) else { return }
+    /// For every button that says yes: what it allows is all that is different.
+    @objc private func allow(_ sender: LabYesButton) {
+        guard check == nil, let panel, let right = panel.right(of: sender), panel.isBoxTicked, hasStood(panel) else { return }
+        if sender.isByHand { allowed(panel, right) } else { askMacOS(panel, right) }
+    }
+
+    /// The only place where a yes is made.
+    private func allowed(_ panel: LabQuestionPanel, _ right: LabYes.Right) {
         end(.yes(LabYes(panel.about, right)))
+    }
+
+    // MARK: a press that no hand made (#3425)
+
+    private func askMacOS(_ panel: LabQuestionPanel, _ right: LabYes.Right) {
+        checks += 1
+        let mine = checks
+        check = Check(number: mine, right: right, look: panel.look)
+        panel.isChecking = true
+        note(panel, LabQuestionWords.checking)
+        check?.cancel = confirm(LabQuestionWords.reason(right, panel.words.program)) { [weak self] said in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.confirmed(said, mine) } }
+        }
+    }
+
+    private func confirmed(_ said: LabPresence, _ number: Int) {
+        guard check?.number == number, check?.confirmed == nil else { return }
+        switch said {
+        case .yes:
+            check?.confirmed = clock()
+            settle()
+        case .no: drop(LabQuestionWords.notConfirmed)
+        case .cannotAsk: drop(LabQuestionWords.cannotAsk)
+        }
+    }
+
+    /// After macOS' yes all that a press needs is asked again. Its window may still be going, so this is looked at until then.
+    private func settle() {
+        guard let panel, let check, let since = check.confirmed else { return }
+        guard panel.isBoxTicked, panel.look == check.look else { return drop(LabQuestionWords.changed) }
+        guard clock() - since <= Self.leave else { return drop(LabQuestionWords.changed) }
+        if hasStood(panel) { allowed(panel, check.right) }
+    }
+
+    /// No yes comes of this press. The question stays.
+    private func drop(_ why: String) {
+        check = nil
+        guard let panel else { return }
+        panel.isChecking = false
+        note(panel, why)
+        startAnew()
+    }
+
+    private func note(_ panel: LabQuestionPanel, _ text: String) {
+        panel.note = text
+        say(panel, text)
     }
 
     @objc private func refuse() { end(.no) }
@@ -156,6 +224,8 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
     private func end(_ said: LabAnswer?) {
         guard let panel else { return }
         let answer = answer
+        check?.cancel()
+        check = nil
         timer?.invalidate()
         (self.panel, self.answer, since, look, covers, timer, owners) = (nil, nil, nil, nil, nil, nil, [:])
         panel.delegate = nil
@@ -206,9 +276,9 @@ package final class LabQuestionPanel: NSPanel {
     package let about: LabAbout
     package let words: LabQuestionWords
     /// `read` and `change` stand in the window only when they are in `yeses`.
-    package let no = LabQuestionButton(), read = LabQuestionButton(), change = LabQuestionButton()
+    package let no = LabQuestionButton(), read = LabYesButton(), change = LabYesButton()
     /// The answers of this question that allow something, in their order, each with what it allows.
-    let yeses: [(button: LabQuestionButton, right: LabYes.Right)]
+    let yeses: [(button: LabYesButton, right: LabYes.Right)]
     /// nil: the question needs none.
     package let box: LabQuestionButton?
     var onEscape: () -> Void = {}
@@ -219,12 +289,15 @@ package final class LabQuestionPanel: NSPanel {
     /// Why there is no yes now. Its two lines are kept free for it, so that nothing jumps under the person's hand.
     let cover = NSTextField(wrappingLabelWithString: "")
     /// nil: nothing stands in the way.
-    var why: String? {
-        didSet {
-            cover.stringValue = why ?? ""
-            dim()
-            order()
-        }
+    var why: String? { didSet { showLine() } }
+    /// #3425: what became of a press, in the same line, while nothing stands in the way.
+    var note: String? { didSet { showLine() } }
+    /// macOS asks the person about a press: no other counts.
+    var isChecking = false { didSet { dim() } }
+    private func showLine() {
+        cover.stringValue = why ?? note ?? ""
+        dim()
+        order()
     }
 
     /// Room for three buttons in a row (#3363).
@@ -234,7 +307,7 @@ package final class LabQuestionPanel: NSPanel {
     package static let height = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1)
 
     package var isBoxTicked: Bool { box.map { $0.state == .on } ?? true }
-    func dim() { for yes in yeses { yes.button.isEnabled = isBoxTicked && why == nil } }
+    func dim() { for yes in yeses { yes.button.isEnabled = isBoxTicked && why == nil && !isChecking } }
     /// nil: this button allows nothing here.
     func right(of button: NSButton) -> LabYes.Right? { yeses.first { $0.button === button }?.right }
     /// In the order of reading, for the eyes, for Tab and for VoiceOver.
@@ -331,11 +404,12 @@ package final class LabQuestionPanel: NSPanel {
         order()
     }
 
-    /// The line about a cover is there for VoiceOver only while it says something.
+    /// The line is there for VoiceOver only while it says something.
     private func order() {
-        cover.setAccessibilityElement(why != nil)
-        cover.cell?.setAccessibilityElement(why != nil)
-        contentView?.setAccessibilityChildrenInNavigationOrder(labels + [box, why == nil ? nil : cover].compactMap { $0 } + buttons)
+        let isSaying = !cover.stringValue.isEmpty
+        cover.setAccessibilityElement(isSaying)
+        cover.cell?.setAccessibilityElement(isSaying)
+        contentView?.setAccessibilityChildrenInNavigationOrder(labels + [box, isSaying ? cover : nil].compactMap { $0 } + buttons)
     }
 
     private func column(_ views: [NSView], _ spacing: CGFloat) -> NSStackView {
@@ -383,7 +457,7 @@ package final class LabQuestionPanel: NSPanel {
 
 /// Takes the keyboard by Tab whatever macOS' setting for that is, and never by a click: Space after a click that came too
 /// early must not press it.
-package final class LabQuestionButton: NSButton {
+package class LabQuestionButton: NSButton {
     package override var acceptsFirstResponder: Bool { isEnabled }
     package override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
     package override func becomeFirstResponder() -> Bool {

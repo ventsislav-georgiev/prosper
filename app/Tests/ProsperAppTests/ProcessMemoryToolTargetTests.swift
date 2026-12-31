@@ -41,7 +41,7 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
     func testTheImportsHaveWindowCodeOnlyInTheQuestion() throws {
         let allowed: [String: Set<String>] = [
             "ProcessMemoryToolCore": ["CCPoolKeeperCore", "Darwin", "Foundation", "ProcessMemoryCore", "ProsperAppStageCore", "ProtectedPrograms"],
-            "ProcessMemoryToolQuestion": ["AppKit", "Foundation", "ProcessMemoryToolCore", "ProtectedPrograms"],
+            "ProcessMemoryToolQuestion": ["AppKit", "Foundation", "LocalAuthentication", "ProcessMemoryToolCore", "ProtectedPrograms"],
             "ProsperMemoryTool": ["AppKit", "Darwin", "Foundation", "ProcessMemoryToolCore", "ProcessMemoryToolQuestion", "ProsperAppStageCore"],
             "ProcessMemoryToolAppSide": ["Darwin", "Foundation", "ProcessMemoryCore", "ProcessMemoryToolCore", "ProsperAppBlock", "ProsperAppStageCore"],
         ]
@@ -108,8 +108,19 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
         XCTAssertEqual(count("#selector(allow)", window), 1, "one handler for all buttons")
         XCTAssertEqual(count("for yes in panel.yeses { (yes.button.target, yes.button.action) = (self, #selector(allow)) }", window), 1)
         XCTAssertEqual(count("func right(of button: NSButton) -> LabYes.Right? { yeses.first { $0.button === button }?.right }", window), 1)
-        let handler = try XCTUnwrap(window.firstMatch(of: /@objc private func allow\(_ sender: NSButton\) \{\n(.*)\n(.*)\n    \}/)), lines = [handler.1, handler.2].map { $0.trimmingCharacters(in: .whitespaces) }
-        XCTAssertEqual(lines, ["guard let panel, let right = panel.right(of: sender), panel.isBoxTicked, hasStood(panel) else { return }", "end(.yes(LabYes(panel.about, right)))"])
+        let handler = try XCTUnwrap(window.firstMatch(of: /@objc private func allow\(_ sender: LabYesButton\) \{\n(.*)\n(.*)\n    \}/)), lines = [handler.1, handler.2].map { $0.trimmingCharacters(in: .whitespaces) }
+        XCTAssertEqual(lines, ["guard check == nil, let panel, let right = panel.right(of: sender), panel.isBoxTicked, hasStood(panel) else { return }",
+                               "if sender.isByHand { allowed(panel, right) } else { askMacOS(panel, right) }"])
+        // #3425: the other way there is behind macOS' yes, with the same guards.
+        XCTAssertEqual(count("allowed(panel, ", window), 2)
+        XCTAssertEqual(count("        if hasStood(panel) { allowed(panel, check.right) }\n", window), 1)
+        XCTAssertEqual(count("confirmed = clock()", window), 1)
+        let press = try XCTUnwrap(sources("ProcessMemoryToolQuestion")["LabPress.swift"])
+        XCTAssertEqual(count("isByHand = ", press) - count("var isByHand = false", press), 2, "set and taken back around one action")
+        XCTAssertEqual(count("press(byHand: ", press), 3, "the function, the mouse and Space")
+        XCTAssertEqual(count("evaluatePolicy(.deviceOwnerAuthentication", press), 1)
+        XCTAssertFalse(press.contains("ReuseDuration"), "no success is used twice")
+        for (file, text) in try sources("ProcessMemoryToolQuestion") { XCTAssertFalse(text.contains("currentEvent"), "\(file): the event is the one the button was given") }
         for word in ["performClick", "sendAction", "makeKey", "NSApp", "addGlobalMonitor", "addLocalMonitor", "asyncAfter"] { XCTAssertFalse(window.contains(word), word) }
     }
 

@@ -34,7 +34,8 @@ final class LabHand: @unchecked Sendable, SizesOnly {   // all but `isOver` on `
     private var isForOldYes = false
     /// Of the last call that wanted the writer.
     private var yes: LabYes?
-    private var rows: [UInt32: MemoryHold] = [:]
+    /// #3425: each with the stop number it came under.
+    private var rows: [UInt32: (stop: Int, hold: MemoryHold)] = [:]
     private var timer: (any DispatchSourceTimer)?
     /// Goes up with each use of the writer.
     private var uses = 0
@@ -79,7 +80,7 @@ final class LabHand: @unchecked Sendable, SizesOnly {   // all but `isOver` on `
             self.withWriter(yes, stop) { [weak self] writer, no in
                 guard let self else { return }
                 guard writer != nil else { return reply(.refused(no)) }
-                let all = rows.merging(new.map { ($0.id, $0) }) { _, new in new }
+                let all = rows.merging(new.map { ($0.id, (stop, $0)) }) { _, new in new }
                 if all.count <= MemoryHold.most { rows = all }
                 run()
                 reply(all.count <= MemoryHold.most ? .holding(UInt32(clamping: rows.count)) : .refused(.tooManyHolds))
@@ -209,9 +210,11 @@ final class LabHand: @unchecked Sendable, SizesOnly {   // all but `isOver` on `
 
     private func turn() {
         for id in rows.keys.sorted() {
-            guard !isOver, let writer, var row = rows[id] else { return }
+            // A stop lets all rows go, behind this pass: none of them is begun any more.
+            guard !isOver, let writer, let (stop, hold) = rows[id], stop == lastStop else { return }
+            var row = hold
             let answer = writer.keep(at: row.address, count: row.bytes.count) { row.wanted(over: $0) }
-            rows[id] = row
+            rows[id] = (stop, row)
             switch answer {
             case nil, .written: continue
             case .gone: return fail(.targetEnded)

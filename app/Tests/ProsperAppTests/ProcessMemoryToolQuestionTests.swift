@@ -1,4 +1,5 @@
 import AppKit
+import LocalAuthentication
 @testable import ProcessMemoryToolCore
 @testable import ProcessMemoryToolQuestion
 import ProtectedPrograms
@@ -20,6 +21,10 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
         /// For which numbers it was asked.
         var askedFor: [pid_t] = []
         var said: [String] = []
+        /// What macOS was asked about the person, and how often that was taken away. Never the real question.
+        var reasons: [String] = [], cancelled = 0
+        /// Says what macOS answers, for each question in turn.
+        var tells: [@Sendable (LabPresence) -> Void] = []
 
         /// Of this row: each question ends with it, and its timer too.
         static var made: [Rig] = []
@@ -35,6 +40,11 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
             }
             window.say = { [unowned self] _, text in said.append(text) }
             window.show = { [unowned self] _ in shown += 1 }
+            window.confirm = { [unowned self] reason, answer in
+                reasons.append(reason)
+                tells.append(answer)
+                return { [weak self] in self?.cancelled += 1 }
+            }
             window.icon = { _ in NSImage(size: NSSize(width: 32, height: 32)) }
         }
 
@@ -50,10 +60,23 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
             XCTAssertEqual(XCTWaiter().wait(for: [done], timeout: 60), .completed)
         }
 
-        /// The button's own action, past what its look allows.
+        /// The button's own action, past what its look allows. By the person's hand, where that makes a difference.
         func press(_ button: LabQuestionButton?) {
             guard let button else { return XCTFail("no button") }
+            if let yes = button as? LabYesButton { yes.press(byHand: true) } else { button.sendAction(button.action, to: button.target) }
+        }
+
+        /// As another program presses it, or help by voice.
+        func pressFromOutside(_ button: LabQuestionButton?) {
+            guard let button else { return XCTFail("no button") }
             button.sendAction(button.action, to: button.target)
+        }
+
+        /// macOS' answer to its last question about the person.
+        func macOS(_ says: LabPresence) {
+            guard let tell = tells.last else { return XCTFail("macOS was not asked") }
+            tell(says)
+            drain()
         }
 
         func pressAllow() { press(window.panel?.read) }
@@ -199,7 +222,7 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
 
     /// What is asked, and the button that is pressed.
     private static let ways: [(name: String, wish: LabYes.Right, right: LabYes.Right)] = [("reading", .read, .read), ("both at once", .read, .change), ("changing too", .change, .change)]
-    private static func button(_ panel: LabQuestionPanel, _ right: LabYes.Right) -> LabQuestionButton { right == .change ? panel.change : panel.read }
+    private static func button(_ panel: LabQuestionPanel, _ right: LabYes.Right) -> LabYesButton { right == .change ? panel.change : panel.read }
     private static func titles(_ panel: LabQuestionPanel) -> [String] {
         func all(_ view: NSView) -> [LabQuestionButton] { (view as? LabQuestionButton).map { [$0] } ?? view.subviews.flatMap(all) }
         return panel.contentView.map(all)?.map(\.title) ?? []
@@ -287,6 +310,263 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
             XCTAssertTrue(panel.firstResponder === panel.change, "only by the person's own Tab")
             _ = panel.performKeyEquivalent(with: enter)
             XCTAssertEqual(rig.answers.value, [.no], "Return is a no there too")
+        }
+    }
+
+    // MARK: who pressed it (#3425)
+
+    /// As macOS made them in the measurement: a sender's number is in what it sends, and 0 in what a device sends. Made here, sent nowhere.
+    private static func event(_ type: CGEventType, pid: Int64 = 0, state: CGEventSourceStateID = .hidSystemState, at place: NSPoint = .zero, key: CGKeyCode = 49, repeats: Bool = false) throws -> NSEvent {
+        func made(_ point: CGPoint) throws -> CGEvent {
+            let event = type == .keyDown ? CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true)
+                : CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+            return try XCTUnwrap(event)
+        }
+        var made1 = try made(.zero)
+        if type != .keyDown {   // macOS counts down from the top of the screen
+            let top = try XCTUnwrap(NSEvent(cgEvent: made1)).locationInWindow
+            made1 = try made(CGPoint(x: place.x - top.x, y: top.y - place.y))
+        }
+        made1.setIntegerValueField(.eventSourceUnixProcessID, value: pid)
+        made1.setIntegerValueField(.eventSourceStateID, value: Int64(state.rawValue))
+        if repeats { made1.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
+        return try XCTUnwrap(NSEvent(cgEvent: made1))
+    }
+
+    func testWhichEventsComeFromTheHand() throws {
+        for type in [CGEventType.keyDown, .leftMouseDown] {
+            XCTAssertTrue(LabYesButton.isByHand(try Self.event(type)))
+            XCTAssertFalse(LabYesButton.isByHand(try Self.event(type, pid: 4711)), "sent, and it says it is a device")
+            XCTAssertFalse(LabYesButton.isByHand(try Self.event(type, state: .combinedSessionState)))
+            XCTAssertFalse(LabYesButton.isByHand(try Self.event(type, pid: 4711, state: .privateState)))
+        }
+        XCTAssertFalse(LabYesButton.isByHand(try key(" ", 49)), "one that no device made")
+    }
+
+    /// The button's own mouse and keyboard, with events that were made up here and sent nowhere.
+    func testOnlyAPressByTheHandCountsAtOnce() throws {
+        let sender: Int64 = 4711
+        for way in Self.ways {
+            for (what, down, up, isYes) in [("a click", Int64(0), Int64(0), true), ("a click that was sent", sender, sender, false), ("sent down", sender, 0, false), ("sent up", 0, sender, false)] {
+                let rig = Rig(), question = Self.question(wish: way.wish)
+                rig.ask(question)
+                rig.now += 1
+                let panel = try XCTUnwrap(rig.window.panel), button = Self.button(panel, way.right)
+                panel.contentView?.layoutSubtreeIfNeeded()
+                let place = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+                var rest = [try Self.event(.leftMouseDragged, at: place), try Self.event(.leftMouseUp, pid: up, at: place)]
+                button.next = { _ in rest.isEmpty ? nil : rest.removeFirst() }
+                button.mouseDown(with: try Self.event(.leftMouseDown, pid: down, at: place))
+                XCTAssertEqual(rig.answers.value, isYes ? [.yes(LabYes(question.about, way.right))] : [], "\(way.name): \(what)")
+                XCTAssertEqual(rig.reasons.count, isYes ? 0 : 1, "\(way.name): \(what)")
+            }
+            for (what, pid, isYes) in [("Space", Int64(0), true), ("Space that was sent", sender, false)] {
+                let rig = Rig(), question = Self.question(wish: way.wish)
+                rig.ask(question)
+                rig.now += 1
+                let button = Self.button(try XCTUnwrap(rig.window.panel), way.right)
+                button.keyDown(with: try Self.event(.keyDown, repeats: true))
+                XCTAssertEqual([rig.answers.value.count, rig.reasons.count], [0, 0], "one that is held down")
+                button.keyDown(with: try Self.event(.keyDown, pid: pid))
+                XCTAssertEqual(rig.answers.value, isYes ? [.yes(LabYes(question.about, way.right))] : [], "\(way.name): \(what)")
+                XCTAssertEqual(rig.reasons.count, isYes ? 0 : 1, "\(way.name): \(what)")
+            }
+        }
+    }
+
+    /// Let go beside the button, the question gone while the mouse is held, and a press by another program while it is held.
+    func testTheMouseThatIsHeld() throws {
+        for what in ["beside", "gone", "pressed by another"] {
+            let rig = Rig()
+            rig.ask(Self.question())
+            rig.now += 1
+            let panel = try XCTUnwrap(rig.window.panel), button = panel.read
+            panel.contentView?.layoutSubtreeIfNeeded()
+            let place = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+            var ups = [try Self.event(.leftMouseUp, at: what == "beside" ? NSPoint(x: place.x, y: place.y + 200) : place)]
+            button.next = { [unowned button] _ in
+                if what == "gone" { panel.performClose(nil) }
+                if what == "pressed by another" {
+                    XCTAssertTrue(ups.count == 1)
+                    rig.pressFromOutside(button)
+                    XCTAssertEqual(rig.answers.value, [], "it came inside of the person's own press")
+                    ups = []
+                }
+                return ups.popLast()
+            }
+            button.mouseDown(with: try Self.event(.leftMouseDown, at: place))
+            XCTAssertEqual(rig.answers.value, what == "gone" ? [.no] : [], what)
+            XCTAssertEqual(rig.reasons.count, what == "pressed by another" ? 1 : 0, what)
+        }
+    }
+
+    func testAnyOtherPressIsAYesOnlyOnceMacOSSaysSo() throws {
+        for way in Self.ways {
+            let presses: [(String, (LabYesButton) -> Void)] = [("performClick", { $0.performClick(nil) }), ("an accessibility press", { _ = $0.accessibilityPerformPress() })]
+            for (what, press) in presses {
+                let rig = Rig(), question = Self.question(wish: way.wish)
+                rig.ask(question)
+                rig.now += 1
+                let panel = try XCTUnwrap(rig.window.panel), button = Self.button(panel, way.right)
+                press(button)
+                XCTAssertEqual(rig.answers.value, [], "\(way.name): \(what)")
+                XCTAssertEqual(rig.reasons, [LabQuestionWords.reason(way.right, "“Practice”")])
+                XCTAssertEqual(panel.cover.stringValue, LabQuestionWords.checking, "it says why macOS asks")
+                XCTAssertEqual(rig.said, [LabQuestionWords.checking])
+                XCTAssertTrue(panel.no.isEnabled && !panel.yeses.contains { $0.button.isEnabled })
+                rig.press(button)
+                rig.pressFromOutside(button)
+                XCTAssertEqual([rig.answers.value.count, rig.reasons.count], [0, 1], "one question at a time")
+                rig.macOS(.yes)
+                rig.macOS(.yes)
+                XCTAssertEqual(rig.answers.value, [.yes(LabYes(question.about, way.right))], "\(way.name): \(what)")
+            }
+        }
+    }
+
+    func testMacOSIsNotAskedWhereAPressWouldNotCount() throws {
+        let rig = Rig()
+        rig.ask(Self.question(box: true))
+        let panel = try XCTUnwrap(rig.window.panel)
+        rig.now += 1
+        rig.pressFromOutside(panel.read)
+        panel.box?.state = .on
+        rig.press(panel.box)
+        rig.pressFromOutside(panel.read)
+        rig.now += 1
+        rig.isSeen = false
+        rig.pressFromOutside(panel.read)
+        XCTAssertEqual(rig.reasons, [], "no box, too early, not seen")
+    }
+
+    /// The question stays, says why nothing came of the press, and a press by the hand still counts.
+    func testWithoutMacOSYesNothingIsAllowed() throws {
+        for (says, words) in [(LabPresence.no, LabQuestionWords.notConfirmed), (.cannotAsk, LabQuestionWords.cannotAsk)] {
+            let rig = Rig(), question = Self.question()
+            rig.ask(question)
+            rig.now += 1
+            let panel = try XCTUnwrap(rig.window.panel)
+            rig.pressFromOutside(panel.read)
+            rig.macOS(says)
+            XCTAssertEqual(rig.answers.value, [], words)
+            XCTAssertEqual(panel.cover.stringValue, words)
+            XCTAssertEqual(rig.said, [LabQuestionWords.checking, words])
+            XCTAssertTrue(panel.read.isEnabled)
+            rig.macOS(.yes)
+            XCTAssertEqual(rig.answers.value, [], "a second answer")
+            rig.now += 1
+            rig.press(panel.read)
+            XCTAssertEqual(rig.answers.value, [Self.yes(question)])
+        }
+    }
+
+    func testAfterMacOSYesAllGuardsAreAskedAgain() throws {
+        let changes: [(String, (Rig, LabQuestionPanel) -> Void)] = [
+            ("moved", { $1.setFrameOrigin(NSPoint(x: $1.frame.minX + 40, y: $1.frame.minY)) }),
+            ("other words", { $1.read.title = "Other" }),
+            ("the box", { rig, panel in
+                panel.box?.state = .off
+                rig.press(panel.box)
+            }),
+            ("a stranger's window", { $0.look([LabWindowAbove(number: 1, owner: ProcessMemoryToolQuestionTests.painter, frame: $1.frame)]) }),
+            ("not seen", { rig, _ in rig.isSeen = false }),
+        ]
+        for (what, change) in changes {
+            let rig = Rig()
+            rig.ask(Self.question(box: true))
+            let panel = try XCTUnwrap(rig.window.panel)
+            panel.box?.state = .on
+            rig.press(panel.box)
+            rig.now += 1
+            rig.pressFromOutside(panel.read)
+            XCTAssertEqual(rig.reasons.count, 1, what)
+            change(rig, panel)
+            rig.now += 1
+            rig.macOS(.yes)
+            XCTAssertEqual(rig.answers.value, [], what)
+            rig.now += LabQuestionWindow.leave + 1
+            rig.look(rig.above)
+            XCTAssertEqual(rig.answers.value, [], "\(what): and it does not wait for ever")
+            XCTAssertFalse(panel.isChecking, what)
+            rig.isSeen = true
+            rig.look([])
+            rig.now += 1
+            rig.look([])
+            XCTAssertEqual(rig.answers.value, [], "\(what): the old yes of macOS is used up")
+        }
+    }
+
+    /// macOS' own window lies over the question while it asks, and a moment longer.
+    func testMacOSOwnWindowMayStillBeGoing() throws {
+        let rig = Rig(), question = Self.question()
+        rig.ask(question)
+        rig.now += 1
+        let panel = try XCTUnwrap(rig.window.panel)
+        rig.pressFromOutside(panel.read)
+        rig.look([LabWindowAbove(number: 9, owner: Self.unknown, frame: panel.frame)])
+        XCTAssertEqual(panel.cover.stringValue, LabQuestionWords.checking, "nobody is told to quit macOS' own")
+        rig.now += 20
+        rig.macOS(.yes)
+        XCTAssertEqual(rig.answers.value, [], "it still lies there")
+        rig.look([])
+        XCTAssertEqual(rig.answers.value, [])
+        rig.now += LabQuestionWindow.wait
+        rig.look([])
+        XCTAssertEqual(rig.answers.value, [Self.yes(question)])
+    }
+
+    /// No, Escape, closing and the end of the question ask macOS nothing, and take its question away.
+    func testANoNeedsNoCheckAndEndsMacOSQuestion() throws {
+        let ways: [(String, (LabQuestionPanel) -> Void)] = [
+            ("the button", { $0.no.performClick(nil) }), ("an accessibility press", { _ = $0.no.accessibilityPerformPress() }),
+            ("Escape", { $0.cancelOperation(nil) }), ("closing", { $0.performClose(nil) }),
+        ]
+        for isAsked in [false, true] {
+            for (what, act) in ways {
+                let rig = Rig()
+                rig.ask(Self.question())
+                rig.now += 1
+                let panel = try XCTUnwrap(rig.window.panel)
+                if isAsked { rig.pressFromOutside(panel.read) }
+                act(panel)
+                XCTAssertEqual(rig.answers.value, [.no], what)
+                XCTAssertEqual([rig.reasons.count, rig.cancelled], isAsked ? [1, 1] : [0, 0], what)
+                guard isAsked else { continue }
+                // macOS' yes comes late, when another question stands.
+                rig.ask(Self.question(program: "Other"))
+                rig.now += 1
+                rig.macOS(.yes)
+                XCTAssertEqual(rig.answers.value, [.no], "\(what): it was for the question before")
+            }
+        }
+        let rig = Rig()
+        rig.ask(Self.question())
+        rig.now += 1
+        rig.pressFromOutside(rig.window.panel?.read)
+        rig.window.withdraw()
+        rig.drain()
+        rig.macOS(.yes)
+        XCTAssertEqual(rig.answers.value, [])
+        XCTAssertEqual(rig.cancelled, 1, "taken back")
+    }
+
+    func testWhatMacOSErrorsMean() {
+        for code in [LAError.Code.userCancel, .appCancel, .systemCancel, .authenticationFailed, .userFallback] { XCTAssertEqual(LabPresence.of(LAError(code)), .no, "\(code.rawValue)") }
+        for code in [LAError.Code.passcodeNotSet, .notInteractive, .invalidContext] { XCTAssertEqual(LabPresence.of(LAError(code)), .cannotAsk, "\(code.rawValue)") }
+        XCTAssertEqual(LabPresence.of(nil), .cannotAsk)
+    }
+
+    /// Each fits its two lines, also with one pixel for each point.
+    func testTheLinesAboutAPressHaveRoom() throws {
+        let rig = Rig()
+        rig.ask(Self.question())
+        let panel = try XCTUnwrap(rig.window.panel)
+        for text in [LabQuestionWords.checking, LabQuestionWords.notConfirmed, LabQuestionWords.cannotAsk, LabQuestionWords.changed] {
+            panel.note = text
+            let width = LabQuestionPanel.width - 2 * LabQuestionPanel.margin - 4
+            let needs = try XCTUnwrap(panel.cover.cell).cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 10_000)).height
+            XCTAssertLessThanOrEqual(needs, 30, text)
+            XCTAssertTrue(panel.contentView?.accessibilityChildrenInNavigationOrder()?.contains { $0 as? NSTextField === panel.cover } ?? false, "VoiceOver finds it")
         }
     }
 
@@ -731,7 +1011,7 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
                                "It is signed by its maker, the team “TEAM123456”.", "It can run commands without the agent's own checks.", "It holds secret keys.",
                                "Memory can hold passwords, keys and messages.",
                                "If you allow changing too: Prosper can change values in the memory of this program. The program can crash or lose what is not saved.", "This lasts until the program ends, or until Process Lab is done with it.",
-                               "macOS may ask for your password next. After a yes to macOS, other programs with the same right can open your unprotected programs until you log out.",
+                               "macOS may ask for your password next. If you allow changing too, it may ask twice: again at the first change. After a yes to macOS, other programs with the same right can open your unprotected programs until you log out.",
                                ""], "the last line is for a cover")
         for question in [Self.question(maker: nil, lines: [.noMaker]), Self.question(maker: nil), Self.question(lines: [.noMaker])] {
             let first = LabQuestionWords(question).sentences.first
