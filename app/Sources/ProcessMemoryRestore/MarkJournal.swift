@@ -15,6 +15,10 @@ package enum MarkRefusal: Error, Equatable, Sendable {
     case notRunnable
     case sharedLibrary
     case badProtection
+    /// Writing, where the page had none: it may belong to a file that others read.
+    case addsWriting
+    /// Code that lies at two addresses, one to write and one to run it. Opened, it would be cut off from the other one.
+    case twoAddresses
     case noSuchSlot
     case slotInUse
     case overlaps
@@ -29,6 +33,15 @@ package enum MarkRefusal: Error, Equatable, Sendable {
     case noCleaner
     /// The old state could not be read, or the target not be held.
     case failed(MarkFault)
+
+    /// One sentence for the person, for a refusal that needs a reason.
+    package var words: String? {
+        switch self {
+        case .addsWriting: "This page cannot be written to, and opening it could change a file that other programs use."
+        case .twoAddresses: "This code lies at two addresses, and a change here would cut them apart. Use a hardware stop instead."
+        default: nil
+        }
+    }
 }
 
 /// One change of the tool, at one place or at several.
@@ -91,6 +104,7 @@ package struct MarkJournal {
             let region = try asked { () throws(MarkFault) in try target.region(at: at) }
             guard !region.isShared else { throw .sharedLibrary }
             guard region.protection & MarkProtection.run != 0 else { throw .notRunnable }
+            guard !region.hasSecondAddress else { throw .twoAddresses }
             let old = try asked { () throws(MarkFault) in try target.read(at: at, count: ours.count) }
             guard old.count == ours.count else { throw .failed(.notConfirmed) }
             guard !Self.hasBreakpoint(old) else { throw .breakpointThere }
@@ -100,6 +114,7 @@ package struct MarkJournal {
             let region = try asked { () throws(MarkFault) in try target.region(at: page) }
             guard !region.isShared else { throw .sharedLibrary }
             guard region.protection != ours else { throw .nothingToChange }
+            guard ours & ~region.protection & MarkProtection.write == 0 else { throw .addsWriting }
             return MarkPart(place: place, old: .protection(region.protection), ours: .protection(ours))
         case .register(let thread, let slot, let ours):
             return try slotPart(place, slot, ours, now: .thread(thread), others: threads, new, target)

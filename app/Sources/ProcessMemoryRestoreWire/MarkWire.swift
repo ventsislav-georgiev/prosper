@@ -221,6 +221,8 @@ extension MarkRefusal {
         case .failed(.nothingThere): 25
         case .failed(.refused): 26
         case .failed(.notConfirmed): 27
+        case .addsWriting: 28
+        case .twoAddresses: 29
         }
     }
 
@@ -229,6 +231,7 @@ extension MarkRefusal {
         .notReady, .takenAlready, .wrongTarget, .badNumber, .nothingToChange, .notAligned, .tooLong, .crossesPage, .notRunnable, .sharedLibrary,
         .badProtection, .noSuchSlot, .slotInUse, .overlaps, .breakpointThere, .noThread, .tooManyLines, .tooManyBytes, .tooManyThreads, .tooManyOpen,
         .takingBack, .noCleaner, .failed(.gone), .failed(.noThread), .failed(.nothingThere), .failed(.refused(0)), .failed(.notConfirmed),
+        .addsWriting, .twoAddresses,
     ]
 }
 

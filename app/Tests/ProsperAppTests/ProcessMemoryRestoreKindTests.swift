@@ -272,6 +272,22 @@ final class ProcessMemoryRestoreKindTests: XCTestCase {
         XCTAssertEqual(try refusal([code]), .failed(.gone))
     }
 
+    /// #3432
+    func testAPageThatWouldBecomeWritableAndCodeAtTwoAddressesAreRefused() throws {
+        for ours in [Int32(2), 3, 7] { XCTAssertEqual(try refusal([.protection(page: M.page, ours: ours)]), .addsWriting, "\(ours)") }
+        for ours in [Int32(0), 1, 4] { XCTAssertNil(try refusal([.protection(page: M.page, ours: ours)]), "\(ours)") }
+        for ours in [Int32(0), 2, 7] { XCTAssertNil(try refusal([.protection(page: M.data, ours: ours)]), "it can be written already: \(ours)") }
+        XCTAssertNil(try refusal([.code(at: M.second, ours: M.brk)]))
+        for page in [M.second, M.data, M.library] { program.pages[page]?.hasSecondAddress = true }
+        XCTAssertEqual(try refusal([.code(at: M.second, ours: M.brk)]), .twoAddresses)
+        XCTAssertEqual(try refusal([.code(at: M.data, ours: M.brk)]), .notRunnable)
+        XCTAssertEqual(try refusal([.code(at: M.library, ours: M.brk)]), .sharedLibrary)
+        XCTAssertNil(try refusal([.protection(page: M.data, ours: 1)]))
+        XCTAssertEqual(MarkRefusal.twoAddresses.words?.contains("hardware stop"), true)
+        XCTAssertEqual(MarkRefusal.addsWriting.words?.contains("file"), true)
+        XCTAssertNil(MarkRefusal.notRunnable.words)
+    }
+
     func testAnOverlapIsRefusedUntilTheFirstIsGone() throws {
         let first: [Mark] = [.code(at: at, ours: M.brk + M.brk), .register(thread: 1, slot: M.watch, ours: M.slot), .step(thread: 1), .threadHandler(thread: 1, ours: nil),
                              .newThreads(slot: M.watch, ours: M.slot), .protection(page: M.data, ours: 1)]

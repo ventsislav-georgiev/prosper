@@ -12,7 +12,7 @@ enum MadeUp {
 }
 
 final class MadeUpProgram {
-    struct Page { var bytes: [UInt8], protection: Int32, isShared = false }
+    struct Page { var bytes: [UInt8], protection: Int32, isShared = false, hasSecondAddress = false }
     struct Thread: Equatable { var registers: MarkRegisters, handler = MarkHandler.none }
     let number: UInt64
     var pages: [UInt64: Page], threads: [UInt64: Thread], unborn: MarkRegisters, handler = MarkHandler.none
@@ -164,7 +164,7 @@ final class MadeUpCalls: MarkTarget {
     func region(at address: UInt64) throws(MarkFault) -> MarkRegion {
         try enter(.region)
         let page = try page(address)
-        return MarkRegion(protection: page.protection, isShared: page.isShared)
+        return MarkRegion(protection: page.protection, isShared: page.isShared, hasSecondAddress: page.hasSecondAddress)
     }
     func read(at address: UInt64, count: Int) throws(MarkFault) -> [UInt8] {
         try enter(.read)

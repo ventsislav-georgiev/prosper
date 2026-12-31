@@ -66,7 +66,9 @@ enum MachPorts {
 
 /// The two messages, byte by byte: the macros of mach/message.h are not seen by Swift.
 enum MachMarkMessage {
-    static let question: mach_msg_id_t = 3421, answer: mach_msg_id_t = 3422
+    /// Far above every number of macOS's own calls (200 to about 3 million). Nobody else writes them down: the practice program is
+    /// told them at its start.
+    static let question: mach_msg_id_t = 0x5052_4D31, answer: mach_msg_id_t = question + 1
     static let head = 24, answerSize = 40
     /// More than both with their trailers. A larger message is destroyed by the kernel.
     static let room = 256

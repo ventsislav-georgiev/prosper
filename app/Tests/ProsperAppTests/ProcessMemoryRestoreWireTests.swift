@@ -45,7 +45,7 @@ final class ProcessMemoryRestoreWireTests: XCTestCase {
         try check(WireWords.tool)
         try check(WireWords.cleaner)
         XCTAssertEqual(try decoded(XCTUnwrap(MarkToolWord.note(1, [.threadHandler(thread: 4, ours: MadeUp.tool)]).frame)), [MarkToolWord.note(1, [.threadHandler(thread: 4, ours: nil)])], "a port means nothing there")
-        XCTAssertEqual(Set(MarkRefusal.onWire.map(\.wireByte)), Set(1...27), "one byte each")
+        XCTAssertEqual(Set(MarkRefusal.onWire.map(\.wireByte)), Set(1...29), "one byte each")
     }
 
     func testAnUnknownWordOrTheOthersOwnIsBroken() throws {
@@ -59,7 +59,7 @@ final class ProcessMemoryRestoreWireTests: XCTestCase {
         for word in WireWords.tool { XCTAssertThrowsError(try decoded(XCTUnwrap(word.frame), MarkCleanerWord.self)) }
         for word in WireWords.cleaner { XCTAssertThrowsError(try decoded(XCTUnwrap(word.frame), MarkToolWord.self)) }
         XCTAssertThrowsError(try decoded(MarkWire.ask, MarkCleanerWord.self), "asked once only")
-        for byte: UInt8 in [0, 28, 255] { XCTAssertThrowsError(try decoded(StageFrame.wrap([1, 34, 0, 0, 0, 1, byte]), MarkCleanerWord.self)) }
+        for byte: UInt8 in [0, 30, 255] { XCTAssertThrowsError(try decoded(StageFrame.wrap([1, 34, 0, 0, 0, 1, byte]), MarkCleanerWord.self)) }
         XCTAssertThrowsError(try decoded(StageFrame.wrap([1, 42, 4]), MarkCleanerWord.self))
     }
 

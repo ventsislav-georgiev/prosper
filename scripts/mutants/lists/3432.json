@@ -1,0 +1,24 @@
+{
+  "entry": 3432,
+  "filter": "ProcessMemoryRestoreMachTests/testAPageOfASharedFileThatIsGivenBackStillReachesTheFile",
+  "mutants": [
+    {"name": "m1_a_copy_without_asking_for_run", "file": "app/Sources/ProcessMemoryRestoreMach/MachMarkTarget.swift",
+     "old": "let isOpened = entry.protection & MarkProtection.run != 0 && protection", "new": "let isOpened = protection",
+     "expect": "killed", "filter": "ProcessMemoryRestoreMachTests/testAPageOfASharedFileThatIsGivenBackStillReachesTheFile", "note": "the program is cut off from its file; a file of the row's own folder"},
+    {"name": "m2_the_share_mode_is_asked_again", "file": "app/Sources/ProcessMemoryRestoreMach/MachMarkTarget.swift",
+     "old": "let isOpened = entry.protection & MarkProtection.run != 0 &&", "new": "let isOpened = ![SM_SHARED, SM_TRUESHARED, SM_SHARED_ALIASED].contains(entry.share) &&",
+     "expect": "killed", "filter": "ProcessMemoryRestoreMachTests/testAPageOfASharedFileThatIsGivenBackStillReachesTheFile", "note": "macOS calls a shared file page with one user private"},
+    {"name": "m3_a_page_mark_that_adds_writing_is_taken", "file": "app/Sources/ProcessMemoryRestore/MarkJournal.swift",
+     "old": "            guard ours & ~region.protection & MarkProtection.write == 0 else { throw .addsWriting }\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryRestoreKindTests/testAPageThatWouldBecomeWritableAndCodeAtTwoAddressesAreRefused", "note": "a made-up program"},
+    {"name": "m4_code_at_two_addresses_is_taken", "file": "app/Sources/ProcessMemoryRestoreMach/MachMarkTarget.swift",
+     "old": "let hasSecondAddress = [SM_SHARED, SM_TRUESHARED, SM_SHARED_ALIASED]", "new": "let hasSecondAddress = [SM_SHARED, SM_SHARED_ALIASED]",
+     "expect": "killed", "filter": "ProcessMemoryRestoreMachTests/testCodeAtTwoAddressesIsRefused", "note": "TRUESHARED; the practice program only, nothing is written"},
+    {"name": "m5_private_code_is_refused", "file": "app/Sources/ProcessMemoryRestoreMach/MachMarkTarget.swift",
+     "old": "let hasSecondAddress = [SM_SHARED, SM_TRUESHARED, SM_SHARED_ALIASED]", "new": "let hasSecondAddress = [SM_SHARED, SM_TRUESHARED, SM_SHARED_ALIASED, SM_PRIVATE_ALIASED]",
+     "expect": "killed", "filter": "ProcessMemoryRestoreMachTests/testOwnCodeALibraryAndPrivateCodeAreTakenAlsoASecondTime", "note": "one page of private memory that runs, beside others that do not"},
+    {"name": "m6_the_journal_takes_code_at_two_addresses", "file": "app/Sources/ProcessMemoryRestore/MarkJournal.swift",
+     "old": "            guard !region.hasSecondAddress else { throw .twoAddresses }\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryRestoreKindTests/testAPageThatWouldBecomeWritableAndCodeAtTwoAddressesAreRefused", "note": "a made-up program"}
+  ]
+}

@@ -22,7 +22,11 @@ package struct MarkRegion: Equatable, Sendable {
     package var protection: Int32
     /// Of the libraries all programs share.
     package var isShared: Bool
-    package init(protection: Int32, isShared: Bool = false) { (self.protection, self.isShared) = (protection, isShared) }
+    /// The same memory lies at one more address, here or in another program, and a change at one is seen at the other.
+    package var hasSecondAddress: Bool
+    package init(protection: Int32, isShared: Bool = false, hasSecondAddress: Bool = false) {
+        (self.protection, self.isShared, self.hasSecondAddress) = (protection, isShared, hasSecondAddress)
+    }
 }
 
 package enum MarkThreads: Equatable, Sendable {
@@ -74,7 +78,8 @@ package protocol MarkTarget: AnyObject {
     func region(at address: UInt64) throws(MarkFault) -> MarkRegion
     func read(at address: UInt64, count: Int) throws(MarkFault) -> [UInt8]
     func write(_ bytes: [UInt8], at address: UInt64) throws(MarkFault)
-    /// Of this page only; the page becomes the target's own copy.
+    /// Of this page only. Code that is opened for writing becomes the target's own copy; every other page stays what it is, so
+    /// that a page of a shared file still reaches its file.
     func setProtection(_ protection: Int32, page: UInt64) throws(MarkFault)
     /// Empties the instruction cache there.
     func flush(at address: UInt64, count: Int) throws(MarkFault)

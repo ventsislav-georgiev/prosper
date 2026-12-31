@@ -130,7 +130,8 @@ package final class MachMarkTarget: MarkTarget {
     package func region(at address: UInt64) throws(MarkFault) -> MarkRegion {
         let entry = try entry(at: address)
         let isShared = entry.depth > 0 || [VM_MEMORY_SHARED_PMAP, VM_MEMORY_UNSHARED_PMAP].contains(Int32(bitPattern: entry.tag))
-        return MarkRegion(protection: entry.protection, isShared: isShared)
+        let hasSecondAddress = [SM_SHARED, SM_TRUESHARED, SM_SHARED_ALIASED].contains(entry.share)
+        return MarkRegion(protection: entry.protection, isShared: isShared, hasSecondAddress: hasSecondAddress)
     }
 
     package func read(at address: UInt64, count: Int) throws(MarkFault) -> [UInt8] {
@@ -152,11 +153,10 @@ package final class MachMarkTarget: MarkTarget {
         let all = MarkProtection.read | MarkProtection.write | MarkProtection.run
         guard page % MarkLimits.page == 0, protection & ~all == 0 else { throw .refused(KERN_INVALID_ARGUMENT) }
         let entry = try entry(at: page)
-        // Where writing is new, the page becomes the target's own copy, so that no other program and no file gets our bytes.
-        // Data it shares with other programs on purpose stays shared.
-        let isSharedData = entry.protection & MarkProtection.run == 0 && [SM_SHARED, SM_TRUESHARED, SM_SHARED_ALIASED].contains(entry.share)
-        let isCopied = protection & ~entry.protection & MarkProtection.write != 0 && !isSharedData
-        let rc = mach_vm_protect(task.port, page, MarkLimits.page, 0, protection | (isCopied ? Self.copy : 0))
+        // Code that is opened becomes the target's own copy, so that no other program and no file gets our bytes. No other page
+        // does: a copy would cut the program off from its file, and macOS calls a shared page with one user private.
+        let isOpened = entry.protection & MarkProtection.run != 0 && protection & ~entry.protection & MarkProtection.write != 0
+        let rc = mach_vm_protect(task.port, page, MarkLimits.page, 0, protection | (isOpened ? Self.copy : 0))
         guard rc == KERN_SUCCESS else { throw memoryFault(rc, at: page) }
     }
 

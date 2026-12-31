@@ -84,6 +84,62 @@ final class ProcessMemoryRestoreMachTests: XCTestCase {
         XCTAssertEqual(try target.read(at: two, count: 4), [1, 2, 3, 4])
     }
 
+    /// #3432: with one user macOS calls such a page private, so only the file tells whether the program still writes to it.
+    func testAPageOfASharedFileThatIsGivenBackStillReachesTheFile() throws {
+        let (rig, target) = try start(), file = tempDir().appendingPathComponent("shared")
+        try Data(count: Int(MarkLimits.page)).write(to: file)
+        let page = try rig.made("file \(file.path)")
+        XCTAssertEqual(try rig.child.ask("write 7"), "ok write 7")
+        XCTAssertEqual(Array(try Data(contentsOf: file).prefix(8)), littleEndian(Int64(7)), "the page is the file")
+        var journal = MarkJournal()
+        try journal.note(1, [.protection(page: page, ours: 0)], on: target)
+        try target.setProtection(0, page: page)
+        XCTAssertEqual(try rig.child.ask("write 8"), "error the page of the file stays as it is")
+        var part = try XCTUnwrap(journal.marks.last?.parts.last)
+        XCTAssertEqual(try part.putBack(on: target), .back)
+        XCTAssertEqual(try target.region(at: page).protection, 3)
+        XCTAssertEqual(try rig.child.ask("write 77"), "ok write 77")
+        XCTAssertEqual(Array(try Data(contentsOf: file).prefix(8)), littleEndian(Int64(77)), "written after the page was given back")
+    }
+
+    private func refusal(_ mark: Mark, on target: MachMarkTarget) -> MarkRefusal? {
+        var journal = MarkJournal()
+        do throws(MarkRefusal) { try journal.note(1, [mark], on: target) } catch { return error }
+        return nil
+    }
+
+    func testCodeAtTwoAddressesIsRefused() throws {
+        let (rig, target) = try start()
+        let line = try rig.child.ask("twin"), places = line.split(separator: " ").compactMap(PracticeRig.hex)
+        guard places.count == 2, let writes = places.first, let runs = places.last else { throw Trouble(description: line) }
+        XCTAssertEqual(try target.region(at: writes), MarkRegion(protection: 3, hasSecondAddress: true))
+        XCTAssertEqual(try target.region(at: runs), MarkRegion(protection: 5, hasSecondAddress: true))
+        XCTAssertEqual(refusal(.code(at: runs, ours: MadeUp.brk), on: target), .twoAddresses)
+        XCTAssertEqual(refusal(.code(at: writes, ours: MadeUp.brk), on: target), .notRunnable)
+        XCTAssertNil(refusal(.protection(page: runs, ours: 1), on: target), "closing it cuts nothing")
+        XCTAssertEqual(refusal(.protection(page: runs, ours: 7), on: target), .addsWriting)
+    }
+
+    func testOwnCodeALibraryAndPrivateCodeAreTakenAlsoASecondTime() throws {
+        let (rig, target) = try start()
+        for name in ["answer", "library"] {
+            let at = try rig.made(name) & ~3, page = at - at % MarkLimits.page
+            XCTAssertNil(refusal(.code(at: at, ours: MadeUp.brk), on: target), name)
+            let old = try target.read(at: at, count: 4)
+            try target.hold()
+            try target.setProtection(MarkProtection.writing, page: page)
+            try target.write(old, at: at)
+            try target.flush(at: at, count: 4)
+            try target.setProtection(5, page: page)
+            try target.letGo()
+            XCTAssertNil(refusal(.code(at: at, ours: MadeUp.brk), on: target), "\(name), its own copy by now")
+        }
+        // Private memory of which one page in the middle runs.
+        let page = try rig.made("region 3") + MarkLimits.page
+        try target.setProtection(5, page: page)
+        XCTAssertNil(refusal(.code(at: page, ours: MadeUp.brk), on: target))
+    }
+
     func testMemoryThatIsNotThereAndTheSharedLibraries() throws {
         let (_, target) = try start()
         XCTAssertEqual(fault { _ = try target.region(at: 0x4000) }, .nothingThere)
@@ -260,6 +316,7 @@ final class ProcessMemoryRestoreMachTests: XCTestCase {
 
     /// A practice program that asks, with a socket pair as its input and output, as the clean-up process will have.
     private final class Asker: @unchecked Sendable {   // used by one test, on its own thread
+        static let asks = ["--ask-port", String(MachMarkMessage.question), String(MachMarkMessage.answer)]
         let process = Process(), pipe: Int32
         private(set) var ready = ""
 
@@ -315,7 +372,7 @@ final class ProcessMemoryRestoreMachTests: XCTestCase {
     private func handOver(_ rig: PracticeRig) throws -> Asker {
         let giver = MarkPortGiver(control: rig.task, ports: MachServicePorts())
         XCTAssertTrue(giver.lay())
-        let asker = try Asker(["--ask-port"])
+        let asker = try Asker(Asker.asks)
         addTeardownBlock { asker.end() }
         XCTAssertTrue(giver.started())
         XCTAssertTrue(asker.ready.hasSuffix(" port asked"), asker.ready)
@@ -333,12 +390,18 @@ final class ProcessMemoryRestoreMachTests: XCTestCase {
         XCTAssertEqual(try target.region(at: try rig.made("answer")).protection, 5)
     }
 
+    /// The numbers of macOS's own calls end at about 3 million.
+    func testTheNumbersOfOurMessagesAreNoneOfMacOSsOwn() {
+        XCTAssertGreaterThan(min(MachMarkMessage.question, MachMarkMessage.answer), 100_000_000)
+        XCTAssertNotEqual(MachMarkMessage.question, MachMarkMessage.answer)
+    }
+
     /// Q1 of the security session: macOS writes the same 32 bytes into a Mach message and at the end of a socket pair.
     func testTheTokenOfAMessageIsTheTokenOfTheSocketPair() throws {
         let ports = MachServicePorts(), service = ports.make()
         XCTAssertTrue(ports.setSlot(service))
         defer { _ = ports.setSlot(0) }
-        let asker = try Asker(["--ask-port"])
+        let asker = try Asker(Asker.asks)
         defer { asker.end() }
         let token = try XCTUnwrap(ports.question())
         XCTAssertEqual(token.count, 32)

@@ -10,7 +10,11 @@
 //   region PAGES            once: every 8 bytes hold REGION_MARK plus their own offset
 //   hide K | lock K | drop K | page K    page K: no access, read only, given back; what the kernel says of it now
 //   share                   one page at two addresses, both read-write
+//   twin                    one page at two addresses, the first read-write, the second to read and run
+//   file PATH               once: maps the first page of this file of the parent, shared, read-write; where it lies
+//   write NUMBER            an ordinary store of 8 bytes at the start of that page
 //   answer                  what the function `answer` returns, and where its code lies
+//   library                 opens a library of the system that lies in a file of its own; where a function of it lies
 //   room                    one page at ROOM_AT, the same address in every start; what its first 8 bytes hold now
 //   again                   an exec of this program's own file: same pid, all values new, the room made anew. Answered by the
 //                           `ready` line of the new start
@@ -20,15 +24,17 @@
 //   quit
 //
 // `beat` belongs to a second thread, which adds 1 every 50 ms. The program ends on `quit`, when standard input ends, and
-// in any case after --limit seconds (120), by the kernel's alarm. It writes no file and opens no window and no network.
+// in any case after --limit seconds (120), by the kernel's alarm. It writes no file but the one of `file`, and opens no window and
+// no network.
 // With --hand-port it sends its own task port, once, to the port its parent put in the third registered slot
 // (mach_ports_register, SERVICE_SLOT) before the start, so nobody has to ask macOS for it. Never to the first slot:
 // launchd's bootstrap port lies there. Without the switch nothing is handed out.
-// #3421: with --ask-port it sends a question there instead, as Process Lab's clean-up process will (MachMarkPorts.swift), and
-// may be answered with the port of another practice program.
+// #3421: with --ask-port QUESTION ANSWER (the numbers of the two messages) it sends a question there instead, as Process
+// Lab's clean-up process will (MachMarkPorts.swift), and may be answered with the port of another practice program.
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <locale.h>
 #include <mach-o/dyld.h>
 #include <mach/mach.h>
@@ -43,6 +49,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -277,16 +284,41 @@ static void again(void) {
     say("error no new start (%d)", errno);
 }
 
-static void share_page(void) {
+static void share_page(bool runs) {
     mach_vm_address_t one = 0, two = 0;
     vm_prot_t now = 0, most = 0;
     kern_return_t rc = mach_vm_allocate(mach_task_self(), &one, vm_page_size, VM_FLAGS_ANYWHERE);
     if (rc == KERN_SUCCESS) *(volatile uint64_t *)one = REGION_MARK;
     if (rc == KERN_SUCCESS) rc = mach_vm_remap(mach_task_self(), &two, vm_page_size, 0, VM_FLAGS_ANYWHERE, mach_task_self(), one, FALSE, &now, &most, VM_INHERIT_SHARE);
-    if (rc == KERN_SUCCESS) say("ok share 0x%llx 0x%llx", one, two); else say("error no memory (%d)", rc);
+    if (rc == KERN_SUCCESS && runs) rc = mach_vm_protect(mach_task_self(), two, vm_page_size, FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
+    if (rc == KERN_SUCCESS) say("ok %s 0x%llx 0x%llx", runs ? "twin" : "share", one, two); else say("error no memory (%d)", rc);
+}
+
+// ---------------------------------------------------------------- a shared file
+static mach_vm_address_t file_page = 0;
+
+static void map_file(const char *path) {
+    if (file_page) { say("error there is a file already"); return; }
+    int file = open(path, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+    void *at = file < 0 ? MAP_FAILED : mmap(NULL, vm_page_size, PROT_READ | PROT_WRITE, MAP_SHARED, file, 0);
+    int why = errno;
+    if (file >= 0) close(file);
+    if (at == MAP_FAILED) { say("error no file (%d)", why); return; }
+    file_page = (mach_vm_address_t)at;
+    say("ok file 0x%llx", file_page);
+}
+
+static void write_file(const char *number) {
+    int64_t n;
+    if (!whole(number, INT64_MIN, INT64_MAX, &n)) { say("error a whole number is written"); return; }
+    int now = file_page ? protection(file_page) : -1;
+    if (now < 0 || !(now & VM_PROT_WRITE)) { say("error the page of the file stays as it is"); return; }
+    *(volatile int64_t *)file_page = n;
+    say("ok write %lld", (long long)n);
 }
 
 // ---------------------------------------------------------------- the asking side
+static int64_t question_number = 0, answer_number = 0;   // told at the start, so that they stand in one place only
 static mach_port_t asked = MACH_PORT_NULL, given = MACH_PORT_NULL, held = MACH_PORT_NULL;
 
 /// The port the parent registered before the start, or none.
@@ -301,7 +333,7 @@ static bool ask_port(void) {
     mach_port_t service = service_port();
     if (service == MACH_PORT_NULL || mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &asked) != KERN_SUCCESS) return false;
     mach_msg_header_t m = {.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE), .msgh_size = sizeof m,
-                           .msgh_remote_port = service, .msgh_local_port = asked, .msgh_id = 3421};
+                           .msgh_remote_port = service, .msgh_local_port = asked, .msgh_id = (mach_msg_id_t)question_number};
     return mach_msg(&m, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof m, 0, MACH_PORT_NULL, 500, MACH_PORT_NULL) == MACH_MSG_SUCCESS;
 }
 
@@ -311,7 +343,7 @@ static void take_port(void) {
     int pid = 0;
     if (asked == MACH_PORT_NULL || given != MACH_PORT_NULL) say("error nothing was asked");
     else if (mach_msg(&m.head, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof m, asked, 5000, MACH_PORT_NULL) != MACH_MSG_SUCCESS) say("error no answer");
-    else if (m.head.msgh_id != 3422 || m.body.msgh_descriptor_count != 1 || pid_for_task(m.port.name, &pid) != KERN_SUCCESS) say("error a wrong answer %d", m.head.msgh_id);
+    else if (m.head.msgh_id != answer_number || m.body.msgh_descriptor_count != 1 || pid_for_task(m.port.name, &pid) != KERN_SUCCESS) say("error a wrong answer %d", m.head.msgh_id);
     else { given = m.port.name; say("ok taken %d", pid); }
 }
 
@@ -372,7 +404,8 @@ static bool obey(char *line) {
     else if (more == 0 && !strcmp(c, "room")) say_room();
     else if (more == 0 && !strcmp(c, "again")) again();
     else if (more == 0 && !strcmp(c, "stop")) { rising = NULL; say("ok stop"); }
-    else if (more == 0 && !strcmp(c, "share")) share_page();
+    else if (more == 0 && !strcmp(c, "share")) share_page(false);
+    else if (more == 0 && !strcmp(c, "twin")) share_page(true);
     else if (more == 0 && !strcmp(c, "thread")) add_thread();
     else if (more == 0 && !strcmp(c, "taken")) take_port();
     else if (more == 0 && !strcmp(c, "hold")) hold_given();
@@ -382,6 +415,13 @@ static bool obey(char *line) {
         if (dlopen(library, RTLD_NOLOAD)) say("error it is loaded already");
         else say(dlopen(library, RTLD_NOW) ? "ok load %s" : "error no %s", library);
     }
+    else if (more == 0 && !strcmp(c, "library")) {
+        // One of the few that the shared cache of all programs does not hold.
+        void *library = dlopen("/usr/lib/libobjc-trampolines.dylib", RTLD_NOW), *function = library ? dlsym(library, "_objc_blockTrampolineImpl") : NULL;
+        if (function) say("ok library 0x%llx", (mach_vm_address_t)function); else say("error no library");
+    }
+    else if (more == 1 && !strcmp(c, "file")) map_file(words[1]);
+    else if (more == 1 && !strcmp(c, "write")) write_file(words[1]);
     else if (more == 1 && !strcmp(c, "region")) make_region(words[1]);
     else if (more == 1 && (!strcmp(c, "hide") || !strcmp(c, "lock") || !strcmp(c, "drop") || !strcmp(c, "page"))) page(c, words[1]);
     else if (more == 1 && !strcmp(c, "say")) {
@@ -444,9 +484,10 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--hand-port")) hand = true;
         else if (!strcmp(argv[i], "--room")) wants_room = true;
-        else if (!strcmp(argv[i], "--ask-port")) ask = true;
+        else if (!strcmp(argv[i], "--ask-port") && i + 2 < argc && whole(argv[i + 1], 1, INT32_MAX, &question_number)
+                 && whole(argv[i + 2], 1, INT32_MAX, &answer_number)) { ask = true; i += 2; }
         else if (!strcmp(argv[i], "--limit") && i + 1 < argc && whole(argv[i + 1], 1, MOST_LIMIT, &limit)) i++;
-        else { say("error start with --limit SECONDS (1 to %d), --hand-port, --ask-port or --room", MOST_LIMIT); return 2; }
+        else { say("error start with --limit SECONDS (1 to %d), --hand-port, --ask-port QUESTION ANSWER or --room", MOST_LIMIT); return 2; }
     }
     alarm((unsigned)limit);
 
