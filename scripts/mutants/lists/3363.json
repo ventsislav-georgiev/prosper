@@ -25,6 +25,9 @@
      "expect": "killed", "filter": "ProcessLabTurnsTests/testOneThatWasClosedDoesNotBeginWithItsTurn", "note": "the sessions are asked for nobody"},
     {"name": "m8_a_place_without_sizes", "file": "app/Sources/ProcessMemoryRestore/SizesOnlyPlaces.swift",
      "old": "extension MarkTrap: MarkSizesOnly { package var sizes: String { \"a trap\" } }\n", "new": "",
-     "expect": "killed", "filter": "ProcessMemoryEngineSizesTests/testNoWayToWriteOneOutShowsWhatItHolds", "note": "an address of another program in a text"}
+     "expect": "killed", "filter": "ProcessMemoryEngineSizesTests/testNoWayToWriteOneOutShowsWhatItHolds", "note": "an address of another program in a text"},
+    {"name": "m9_nobody_hears_that_none_was_started", "file": "app/Sources/ProcessMemoryToolAppSide/MemoryToolClient.swift",
+     "old": "        if !asksSpawner { neverStarted() }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabTurnsTests/testGoneIsAlsoToldWhenNothingWasEverStarted", "note": "the turn stays taken until Prosper starts again"}
   ]
 }

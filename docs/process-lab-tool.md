@@ -1,0 +1,52 @@
+# The memory tool of Process Lab
+
+`ProsperMemoryTool` is the only program of Prosper that may read or change the memory of another program. Prosper starts
+it as a child, one for each program a person opens, and talks to it over a pipe. No bundle has it yet: `bundle.sh` takes
+it along only with `PROSPER_MEMORY_TOOL=1`, and nothing sets that. Without it Process Lab is not in the list of extensions.
+
+## How the two prove each other
+
+`StagePeer` has the whole order. In short:
+
+1. The tool looks at its parent first: the process that started it, the same user, signed as `eu.illegible.prosper` with the
+   tool's own team. Before macOS 15.4 it cannot tell who started it, and ends.
+2. Prosper then looks at the tool: the pid it started, the same user, signed as `ProsperMemoryTool` with Prosper's own team
+   (`PortKeeper.systemSigned`). The tool hears of no program before that.
+3. After each read both look again whether the other end is still the same process.
+
+A build without a team (self-signed, ad hoc) trusts nobody, so there Process Lab opens nothing.
+
+## What is checked where
+
+| Where | What |
+| --- | --- |
+| `nested-entitlements.sh sign` | gives the tool its one right, `com.apple.security.cs.debugger` |
+| `nested-entitlements.sh check` | that right and no other; no other program has it; no word of a debug build; the seal |
+| `bundle.sh`, `check_memory_tool` | after the last signature: the rule of step 2, word for word, and the hardened runtime |
+| `release.yml`, before Apple gets it | once more: the name, the hardened runtime, exactly the one right |
+| `scripts/ci/nested_entitlements_test.py` | all of these on made-up programs, and that nothing sets the switch |
+
+## One question at a time
+
+The question is a window of the tool, so two tools could ask at the same place. `ProcessLabTurns` gives one tool the turn. The
+next one waits until the process before it is gone; one that hangs is ended after about four seconds.
+
+## The list before the switch
+
+In this order. The switch is set only when every line is done.
+
+1. The security session has read the whole and said yes.
+2. These planted faults are killed (`scripts/mutants/lists`): #3053 m11 and m12, #3210, #3390, #3392, #3396, #3397, #3401,
+   #3407, #3411, #3418, #3419, #3400, #3416, #3420, #3421, #3422, #3425, #3426, #3432, #3433, #3434, #3438, #3439 and #3363.
+3. #3420 has landed (done), with its row that starts a real program.
+4. #3210's last round, R1 to R3, and who pressed the button of the question (#3425: P3, whether a program can make up a click or key
+   of the person) are settled. R2 of #3210 by hand: a program below a session's master, one whose parent has ended, one from `open`.
+   Before an agent may cause a question (#3073): the session's master is on the wire, and the tool ends with the session.
+   #3434: the sheet for several results refuses when the results have changed meanwhile (R1), and its rows of R2.
+   By hand: the lists of #3392, #3400, #3407, #3425 and #3438.
+5. A real release build of the tool has neither word of a debug build, and the debug build beside it has both.
+6. The looks after the last signature and before Apple gets it are there (done, #3363).
+7. The step that sets the switch sets it for `bundle.sh` in `release.yml`, takes the `if` around the look there away, so that a
+   missing tool is an error, and changes the row that forbids the switch.
+8. A signed beta shows that both ends prove each other, before anybody opens a program with it.
+9. Before the clean-up program is in a bundle (#3211): R2 of #3432 and the conditions of #3211, #3433 and #3439.

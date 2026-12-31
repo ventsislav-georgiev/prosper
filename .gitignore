@@ -45,6 +45,7 @@ app/*.log
 docs/*
 !docs/protocol/
 !docs/session-backend.md
+!docs/process-lab-tool.md
 !docs/dch-shims.md
 !docs/windows-app-design.md
 app/docs/

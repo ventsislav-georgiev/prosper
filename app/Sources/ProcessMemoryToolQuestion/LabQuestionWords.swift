@@ -60,8 +60,8 @@ package struct LabQuestionWords: Equatable, Sendable {
 
     // #3425: a press that did not come from the mouse or the keyboard. Two lines at most, in the place of the line about a cover.
     package static let checking = "This press may not have come from your mouse or keyboard. macOS now asks for Touch ID or your password, to make sure that it is you."
-    package static let notConfirmed = "macOS did not confirm that it is you, so nothing is allowed. Use your mouse or keyboard, or close this question and ask again."
-    package static let cannotAsk = "macOS cannot ask for Touch ID or your password now, so nothing is allowed. Use your mouse or keyboard to press the button."
+    package static let notConfirmed = "macOS did not confirm that it is you, so nothing is allowed. Click the button, or go to it with Tab and press Space."
+    package static let cannotAsk = "macOS cannot ask for Touch ID or your password now, so nothing is allowed. Click the button, or go to it with Tab and press Space."
     package static let changed = "The question was moved, changed or covered while macOS asked, so nothing is allowed yet. Press again."
 
     /// macOS writes it behind "is trying to". `program` has its quotes.

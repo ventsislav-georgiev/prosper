@@ -457,6 +457,7 @@ final class ProcessWindowTitleWindowTests: XCTestCase {
 
     func testTheGeneralPageSaysItAlsoWithoutTheMainWindow() async throws {
         let (r, _) = try await rig()
+        await r.book.read(titles: false)       // the look of the main list is over: one under way would count for the pages
         r.main.window?.close()
         XCTAssertTrue(r.book.hung.isEmpty)
         r.mac.hung = [7]

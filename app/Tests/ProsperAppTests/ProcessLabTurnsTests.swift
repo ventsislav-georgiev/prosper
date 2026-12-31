@@ -169,6 +169,29 @@ final class ProcessLabTurnsTests: XCTestCase {
         XCTAssertEqual(heard.all, ["exit 9", "gone", "none"])
     }
 
+    /// Else the turn stays taken until Prosper starts again, and Process Lab opens nothing more.
+    func testGoneIsAlsoToldWhenNothingWasEverStarted() {
+        final class Heard: @unchecked Sendable {
+            private let lock = NSLock()
+            private var said: [String] = []
+            var all: [String] { lock.withLock { said } }
+            func add(_ word: String) { lock.withLock { said.append(word) } }
+        }
+        for isStarted in [true, false] {
+            let heard = Heard(), told = expectation(description: "gone")
+            // macOS has no pipe for it, or it is closed before its start. This program is never asked for.
+            let tool = MemoryToolStart.make(pid: 1, .init(unique: 1, version: 1), path: "/nowhere/Made Up", asker: "", session: .none, program: "/nowhere/tool",
+                                            pair: { nil }, { _ in heard.add("over") }, gone: {
+                                                heard.add("gone")
+                                                told.fulfill()
+                                            })
+            if isStarted { tool.start() }
+            tool.stop()
+            wait(for: [told], timeout: 30)
+            XCTAssertEqual(heard.all, ["over", "gone"], "once, after the last word")
+        }
+    }
+
     func testEveryToolOfProsperStandsInTheOneRow() throws {
         let text = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/ProsperApp/ProcessLab/ProcessLabTool.swift"), encoding: .utf8)

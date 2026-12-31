@@ -2,6 +2,7 @@ import Darwin
 import ProcessMemoryCore
 import ProcessMemoryToolCore
 import ProsperAppBlock
+import ProsperAppStageCore
 
 /// #3400: the one door through which the app makes a tool. The app itself names nothing of the wire.
 package enum MemoryToolStart {
@@ -20,9 +21,11 @@ package enum MemoryToolStart {
 
     /// Not started. The tool looks at the program once more by itself, with these numbers and this path.
     package static func make(pid: Int32, _ numbers: Numbers, path: String, asker: String, session: Session, program: String,
+                             pair: @escaping @Sendable () -> (prosper: Int32, helper: Int32)? = StagePipe.pair,
                              _ news: @escaping @Sendable (MemoryNews) -> Void, gone: @escaping @Sendable () -> Void) -> any MemoryTool {
         let target = LabTarget(pid: pid, unique: numbers.unique, version: numbers.version, path: path)
-        return MemoryToolClient(LabOpen(target: target, asker: asker, session: session), spawner: telling(gone, StageProcess.spawner(executable: program))) { event in
+        return MemoryToolClient(LabOpen(target: target, asker: asker, session: session), spawner: telling(gone, StageProcess.spawner(executable: program)),
+                                pair: pair, neverStarted: gone) { event in
             news(said(event, session))
         }
     }

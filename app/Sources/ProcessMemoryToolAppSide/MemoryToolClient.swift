@@ -57,7 +57,11 @@ package final class MemoryToolClient: @unchecked Sendable {
     private let spawner: StageSpawner
     private let proof: @Sendable (pid_t) -> StagePeer
     private let limits: MemoryToolLimits
+    private let pair: @Sendable () -> (prosper: Int32, helper: Int32)?
     private let onEvent: @Sendable (MemoryToolEvent) -> Void
+    /// Its end came before the spawner was asked, which would tell of the process.
+    private let neverStarted: @Sendable () -> Void
+    private var asksSpawner = false
 
     private var phase = Phase.new
     private var end: MemoryToolEnd?
@@ -78,8 +82,10 @@ package final class MemoryToolClient: @unchecked Sendable {
 
     package init(_ open: LabOpen, spawner: @escaping StageSpawner, limits: MemoryToolLimits = MemoryToolLimits(),
                  proof: @escaping @Sendable (pid_t) -> StagePeer = { StagePeer.child($0, identifier: MemoryToolClient.identifier) },
-                 onEvent: @escaping @Sendable (MemoryToolEvent) -> Void) {
+                 pair: @escaping @Sendable () -> (prosper: Int32, helper: Int32)? = StagePipe.pair,
+                 neverStarted: @escaping @Sendable () -> Void = {}, onEvent: @escaping @Sendable (MemoryToolEvent) -> Void) {
         (self.open, self.spawner, self.limits, self.proof, self.onEvent) = (open, spawner, limits, proof, onEvent)
+        (self.pair, self.neverStarted) = (pair, neverStarted)
     }
 
     deinit { source?.cancel() }
@@ -112,7 +118,8 @@ package final class MemoryToolClient: @unchecked Sendable {
     private func launch() {
         guard phase == .new else { return }
         phase = .starting
-        guard let ends = StagePipe.pair() else { return finish(.notStarted) }
+        guard let ends = pair() else { return finish(.notStarted) }
+        asksSpawner = true
         child = spawner(ends.helper) { [weak self] code in
             guard let self else { return }
             queue.async { self.exited(code) }
@@ -255,5 +262,6 @@ package final class MemoryToolClient: @unchecked Sendable {
         calls = [:]
         waiting.forEach { $0.reply(.failure(.ended(why))) }
         onEvent(.ended(why))
+        if !asksSpawner { neverStarted() }
     }
 }
