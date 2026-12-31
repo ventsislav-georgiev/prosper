@@ -136,6 +136,19 @@ final class ProcessStackRowsTests: XCTestCase {
     }
 
     /// `sample` writes a folder of a person as "/Users/*/".
+    /// #3381: "Not found" only where nothing is.
+    func testWhatWasNotCountedOrIsHiddenIsSaid() throws {
+        let both = [try looked(api), try looked(db)]
+        func results(_ how: ProcessStackRows.How, most: Int = ProcessStackRows.most) -> [String?] { made(both, how, most: most).rows.filter { $0.parent == nil }.map { $0.cell(4)?.text } }
+        XCTAssertEqual(results(.init(text: "poll"), most: 1), ["1 found", "Not counted: over the limit"])
+        XCTAssertEqual(results(.init(text: "poll"), most: 2), ["1 found", "1 found"])
+        XCTAssertEqual(results(.init(text: "read"), most: 1), ["2+ found", "1+ found"], "a function and the name of a thread, then the name alone")
+        XCTAssertEqual(results(.init(text: "poll", hidesMacOS: true)), ["1 hidden", "1 hidden"])
+        XCTAssertEqual(results(.init(text: "load_rows", hidesOwn: true)), ["1 hidden", "1 hidden"])
+        XCTAssertEqual(results(.init(text: "nowhere", hidesMacOS: true)), ["Not found", "Not found"])
+        XCTAssertEqual(made(both, .init(text: "poll", hidesMacOS: true)).hidden, 2, "all together, for the line below the list")
+    }
+
     func testTheFileOfALibrary() throws {
         func paths(_ data: Data, _ row: ProcessRow) throws -> [String?] { made([try looked(row, data)], .init(text: "a")).rows.filter { $0.cell(3)?.text.isEmpty == false }.map(\.path) }
         XCTAssertEqual(try paths(report("api"), api), ["/usr/lib/dyld", "/opt/example/api", "/opt/example/api", "/opt/example/Engine.framework/Engine", "/usr/lib/system/libsystem_kernel.dylib"])

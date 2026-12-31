@@ -212,7 +212,7 @@ enum ProcessColumn: String, CaseIterable, Sendable {
             return .fact("Hardened", "Hardened runtime", width: 90, reads: .signing, \.signing, isYesNo: true) { F.yesNo($0.isHardened) }
         case .protected:       // #3232
             return .fact("Protected", "Protected by macOS", width: 90, reads: .signing, \.signing, isYesNo: true) { F.yesNo($0.isRestricted) }
-                .saying("Yes: macOS lets nobody load other code into the program when it is started.")
+                .saying("Yes: variables at its start cannot load libraries into it.")
         case .architecture:
             return .words("Architecture", "Architecture it runs as", width: 110, lacking: { _ in ProcessColumnSpec.refused },
                           text: { $0.architecture.map(F.architecture) }, key: { $0.architecture.map(F.architecture) })
@@ -252,7 +252,7 @@ struct ProcessColumnSpec: Sendable {
     // #3232
     static let noRole = "macOS tells this only of your own programs."
     static let noCycles = "This Mac does not count the cycles of its cores."
-    static let broken = "The program was signed, and it is not as it was signed any more: its code in memory was changed, by a debugger or by something else."
+    static let broken = "The program was signed, and it is not as it was signed any more: its code is not what was signed."
     static let noService = "This program is not in the list of services that macOS gives."
     static let untoldService = "macOS did not tell all of its services."
 
@@ -591,9 +591,9 @@ enum ProcessFormat {
         }
     }
 
-    /// #3232: numbers too long to be read whole.
+    /// #3232: numbers too long to be read whole. #3381: what the smaller unit would round up to 1000 has the larger one.
     @Sendable static func count(_ value: Double) -> String? {
-        for (size, unit) in [(1e12, "T"), (1e9, "G"), (1e6, "M")] where value >= size { return String(format: "%.2f %@", value / size, unit) }
+        for (size, unit, rounded) in [(1e12, "T", 5e6), (1e9, "G", 5e3), (1e6, "M", 0.5)] where value >= size - rounded { return String(format: "%.2f %@", value / size, unit) }
         return whole(value)
     }
 

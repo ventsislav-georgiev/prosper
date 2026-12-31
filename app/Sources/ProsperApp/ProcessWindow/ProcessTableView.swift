@@ -395,13 +395,18 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         if let above = table.headerView?.superview as? NSClipView, above.bounds.minX != clip.bounds.minX {
             above.scroll(to: NSPoint(x: clip.bounds.minX, y: above.bounds.minY))
         }
-        let width = table.rect(ofColumn: n).width
-        let now = min(max(clip.bounds.minX + clip.contentInsets.left, 0), max(table.bounds.width - width, 0))
-        (table.headerView as? ProcessHeaderView)?.hold(table.tableColumns[n].headerCell, at: now, width: width)
+        let width = table.rect(ofColumn: n).width, header = table.headerView as? ProcessHeaderView
+        // #3381: a name that would cover all others moves with them. Not while the mouse has its edge: it would run away from it.
+        let isHeld = width <= clip.bounds.width - clip.contentInsets.left - clip.contentInsets.right - sz(Self.leastBesideName) || header?.name.isGripped == true
+        let now = isHeld ? min(max(clip.bounds.minX + clip.contentInsets.left, 0), max(table.bounds.width - width, 0)) : 0
+        header?.hold(table.tableColumns[n].headerCell, at: now, width: width)
         guard now != held else { return }
         held = now
         table.enumerateAvailableRowViews { view, _ in (view.view(atColumn: n) as? ProcessCell)?.held = now }
     }
+
+    /// What a held name leaves of the others at least.
+    static let leastBesideName: CGFloat = 100
 
     // MARK: widths (#3230)
 
@@ -413,11 +418,13 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         guard isDragged() else { return edgeLetGo() }
         guard !isWaiting else { return }
         isWaiting = true
-        // The default mode of the run loop comes back when the edge is let go.
+        // The default mode of the run loop comes back when the edge is let go. #3381: with the edge of the held name it never
+        // went away; `edgeLetGo` saves that one.
         RunLoop.main.perform(inModes: [.default]) { [weak self, model] in
             MainActor.assumeIsolated {
-                model.saveWidths()
                 self?.isWaiting = false
+                guard self?.isDragged() != true else { return }
+                model.saveWidths()
                 self?.shareName()
             }
         }
@@ -431,6 +438,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     private func edgeLetGo() {
         model.saveWidths()
         shareName()
+        holdName()          // it may be too wide for that now
     }
 
     /// The name has what the others leave, until the person gives it a width. Not under the mouse: an edge would run away from it.
@@ -452,6 +460,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     /// (`tableViewColumnDidResize`): a width that is not ours is left alone, or the person's would be gone before it is kept.
     @objc private func roomChanged() {
         if let name = table.tableColumn(withIdentifier: .init(ProcessColumn.name.rawValue)), room.isKnown([name]) { shareName() }
+        holdName()
     }
 
     /// A double click on an edge: the widest text of the header and of the rows in view, which have their cells.

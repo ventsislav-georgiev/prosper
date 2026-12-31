@@ -41,6 +41,12 @@ enum ProcessHideRule: String, CaseIterable, Sendable {
 }
 
 extension Set<ProcessHideRule> {
+    /// #3381: those that would come back if their signature broke: no other rule hides them.
+    func hiddenBySigner(in rows: [ProcessRow]) -> Set<ProcessIdentity> {
+        guard contains(.signed) else { return [] }
+        let others = subtracting([.signed])
+        return Set<ProcessIdentity>(rows.lazy.filter { row in ProcessHideRule.signed.hides(row) && !others.contains { $0.hides(row) } }.map(\.id))
+    }
     /// The programs of a reading that at least one of the rules hides.
     func hidden(in rows: [ProcessRow]) -> Set<ProcessIdentity> {
         isEmpty ? [] : Set<ProcessIdentity>(rows.lazy.filter { row in contains { $0.hides(row) } }.map(\.id))

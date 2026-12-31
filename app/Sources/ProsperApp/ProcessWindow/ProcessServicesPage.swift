@@ -64,12 +64,21 @@ final class ServicePage: ObservableObject {
             isOn = true
             book.dress(actions) { ServiceBook.say($0) }
             actions.onChange = { [weak book] in book?.changed() }
-            book.follow(self) { [weak self] in self?.take($0) }
+            book.follow(self) { [weak self] in
+                self?.take($0)
+                self?.standStill()
+            }
         }
         if let last = book.last { take(last) }
         book.read(isFull: isDue)
         isDue = false
+        standStill()
     }
+
+    /// #3381: the window is paused. It is asked once all the same: by Command-R, for a page that is turned to, or before the pause.
+    var isPaused: () -> Bool = { false }
+    /// With the last answer to that the page follows the readings of the others no longer.
+    private func standStill() { if isPaused(), book?.isComing != true { rest() } }
 
     /// Another page, covered, or the program ended: the rows stay. An action that is at work goes on, and tells its outcome.
     func rest() {

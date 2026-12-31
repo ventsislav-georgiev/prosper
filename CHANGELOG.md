@@ -177,6 +177,11 @@ tag from the now-released section and put it on the new top draft.
   (#3238)
 - Process Inspector: sets of columns can be renamed and put in order, and the lists of services, connections, threads,
   files and the others have sets of their own. (#3238)
+- Process Inspector: a program whose signature breaks while it runs now says so, and "Hide Signed Processes" shows it
+  again; a very wide name no longer covers the other columns; and the Services page of one program stands still while
+  its window is paused. (#3381)
+- Search Stacks no longer says "Not found" for a program whose functions are hidden or over the limit: it says which
+  of the two it is. (#3381)
 
 ## v2.215.0
 

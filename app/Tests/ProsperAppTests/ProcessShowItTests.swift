@@ -13,6 +13,9 @@ private final class FakeSigners: ProcessFactReader, @unchecked Sendable {
     private let lock = NSLock()
     private var _asked: [Int32] = [], _hung: Set<Int32> = [], _signings: [Int32: ProcessAnswer<ProcessSigning>] = [:]
     var asked: [Int32] { lock.withLock { _asked } }
+    /// #3381: stands still until a row moves it.
+    private var _now = ContinuousClock.now
+    var now: ContinuousClock.Instant { get { lock.withLock { _now } } set { lock.withLock { _now = newValue } } }
     var hung: Set<Int32> { get { lock.withLock { _hung } } set { lock.withLock { _hung = newValue } } }
     var signings: [Int32: ProcessAnswer<ProcessSigning>] { get { lock.withLock { _signings } } set { lock.withLock { _signings = newValue } } }
 
@@ -152,6 +155,39 @@ final class ProcessShowItTests: XCTestCase {
         XCTAssertEqual(s.count, "Processes: 6 (2 hidden)")
         for (before, after) in zip(s.past, s.past.dropFirst()) { XCTAssertTrue(Set(after).isSubset(of: before), "a row came back: \(s.past)") }
         XCTAssertEqual(s.facts.asked.filter { $0 == 12 }.count, 1)
+    }
+
+    /// #3381
+    @MainActor func testASignatureThatBreaksBringsTheProgramBack() async throws {
+        let s = try await SignerStage(setting: { $0.hides = [.signed] })
+        defer { s.close() }
+        await s.shows([13, 14, 15, 16], "from the start")
+        s.facts.signings[12] = .given(FakeSigners.broken)
+        s.facts.signings[13] = .given(FakeSigners.broken)
+        await s.next()
+        XCTAssertEqual(s.facts.asked.count, 6, "not so soon")
+        s.facts.now += .seconds(31)
+        await s.next()
+        await s.shows([12, 13, 14, 15, 16], "the hidden one is back")
+        XCTAssertEqual(s.model.rows.first { $0.id.pid == 13 }?.row.facts.signing.value?.isBroken, true, "and the one on screen says it")
+        // Nobody is asked while it is covered or paused, or once nothing needs it.
+        var asked = s.facts.asked.count
+        s.model.isCovered = true
+        s.facts.now += .seconds(31)
+        await s.next()
+        XCTAssertEqual(s.facts.asked.count, asked, "covered")
+        let waits = s.feed.waits.count
+        s.model.isCovered = false
+        await eventually("seen again") { s.facts.asked.count > asked && s.feed.waits.count > waits }
+        asked = s.facts.asked.count
+        s.model.togglePause()
+        s.facts.now += .seconds(31)
+        ProcessCommand.hide(.signed).run(in: s.model)
+        await s.shows([11, 12, 13, 14, 15, 16], "the rule is off")
+        XCTAssertEqual(s.facts.asked.count, asked, "paused")
+        s.model.togglePause()
+        await eventually("reads again") { s.feed.waits.count > waits + 1 }
+        XCTAssertEqual(s.facts.asked.count, asked, "nothing needs it")
     }
 
     @MainActor func testPausedItNeedsNoReading() async throws {

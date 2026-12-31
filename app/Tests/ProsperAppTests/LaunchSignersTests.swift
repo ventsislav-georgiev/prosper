@@ -31,6 +31,21 @@ final class LaunchSignersTests: XCTestCase {
         XCTAssertEqual(reads.paths.count, 2)
     }
 
+    /// #3381: the signature of the main program covers the property list too.
+    func testAChangedListOfItsBundleIsReadAgain() throws {
+        let dir = tempDir(), reads = Reads(), store = reads.store(), inside = dir.appendingPathComponent("Example.app/Contents")
+        try FileManager.default.createDirectory(at: inside.appendingPathComponent("MacOS"), withIntermediateDirectories: true)
+        let tool = try file("tool", in: inside.appendingPathComponent("MacOS")), list = try file("Info.plist", in: inside)
+        XCTAssertEqual([store.signer(tool), store.signer(tool)], [.signed(.apple), .signed(.apple)])
+        XCTAssertEqual(reads.paths.count, 1)
+        _ = try file("Info.plist", in: inside, "MADE UP")
+        reads.answer = .notSigned
+        XCTAssertEqual(store.signer(tool), .signed(.notSigned))
+        try FileManager.default.removeItem(atPath: list)
+        _ = [store.signer(tool), store.signer(tool)]
+        XCTAssertEqual(reads.paths.count, 3, "once for each state")
+    }
+
     func testWhatCouldNotBeReadIsAskedAgain() throws {
         let reads = Reads(), store = reads.store(), one = try file("one", in: tempDir())
         reads.answer = .notRead("busy")

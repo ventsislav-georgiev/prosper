@@ -391,6 +391,59 @@ final class ProcessServiceWindowTests: XCTestCase {
         XCTAssertEqual(running.list.visible.first?.cells[1].text, "Running", "left as it was")
     }
 
+    // #3381: paused, the page takes one answer and no other.
+
+    private func sync(_ page: ServicePage) -> String? { page.list.rows.first { $0.cells.first?.text == "com.example.sync" }?.cell(1)?.text }
+    /// Others read the services again: the paused page stays as it is.
+    private func staysStill(_ r: ServiceStage, _ page: ServicePage, _ loaded: [LaunchLoaded], line: UInt = #line) async {
+        await eventually("nothing comes any more", line: line) { !r.book.isComing }
+        let at = r.book.last?.at, before = sync(page)
+        r.feed.loaded[.user] = loaded
+        r.book.read(isFull: true)
+        await eventually("read by others", line: line) { r.book.last?.at != at && !r.book.isComing }
+        XCTAssertTrue(before != nil && sync(page) == before, "\(before ?? "nothing"), then \(sync(page) ?? "nothing")", line: line)
+    }
+
+    func testRefreshOfAPausedPage() async throws {
+        let r = try await stage(.processes)
+        await eventually("services") { r.book.last != nil }
+        let page = try await page(r, ServiceStage.rows[2]), detail = try XCTUnwrap(r.s.w.details.model(ServiceStage.rows[2].id))
+        await eventually("settled") { !r.book.isComing }
+        XCTAssertEqual(sync(page), "Running")
+        detail.togglePause()
+        r.feed.loaded[.user] = []
+        detail.refreshNow()
+        await eventually("the new answer") { self.sync(page) != "Running" }
+        await staysStill(r, page, [LaunchLoaded(label: "com.example.sync", pid: 412)])
+        detail.togglePause()
+        await eventually("it goes on") { self.sync(page) == "Running" }
+    }
+
+    func testAPageThatIsTurnedToWhilePaused() async throws {
+        let r = try await stage(.processes), row = ServiceStage.rows[2]
+        await eventually("services") { r.book.last != nil }
+        XCTAssertTrue(r.s.w.details.open(row, [row]) == nil)
+        let detail = try XCTUnwrap(r.s.w.details.model(row.id))
+        await eventually("its first step is over: that one asks too") { r.detail.waits > 0 }
+        detail.togglePause()
+        detail.turn(to: .services)
+        await eventually("one answer") { detail.services.state != .late }
+        await staysStill(r, detail.services, [])
+    }
+
+    func testAPauseBeforeTheFirstAnswer() async throws {
+        let r = try await stage(.processes) { try $0.fill(); $0.held = true }, row = ServiceStage.rows[2]
+        XCTAssertTrue(r.s.w.details.open(row, [row]) == nil)
+        let detail = try XCTUnwrap(r.s.w.details.model(row.id))
+        await eventually("its first step is over: that one asks too") { r.detail.waits > 0 }
+        detail.turn(to: .services)
+        detail.togglePause()
+        XCTAssertTrue(detail.services.state == .late)
+        r.feed.held = false
+        await eventually("the answer still counts") { detail.services.state != .late }
+        await staysStill(r, detail.services, [])
+    }
+
     func testANumberGivenAgainIsAnotherProgram() async throws {
         let later = fakeProcess(412, start: Int(Date().timeIntervalSince1970) + 5_000, name: "stranger", path: "/opt/example/stranger")
         let r = try await stage(rows: [later, fakeProcess(412, name: "syncer")])

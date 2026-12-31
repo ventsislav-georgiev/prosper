@@ -16,6 +16,9 @@ private final class FakeFacts: ProcessFactReader, @unchecked Sendable {
     var isFirstOnly: Bool { get { lock.withLock { _isFirstOnly } } set { lock.withLock { _isFirstOnly = newValue } } }
 
     init(slow: Double = 0) { self.slow = slow }
+    /// #3381: stands still until a row moves it.
+    private var _now = ContinuousClock.now
+    var now: ContinuousClock.Instant { get { lock.withLock { _now } } set { lock.withLock { _now = newValue } } }
 
     var calls: [String] { lock.withLock { _calls } }
     var hung: Set<Int32> { get { lock.withLock { _hung } } set { lock.withLock { _hung = newValue } } }
@@ -223,6 +226,75 @@ final class ProcessFactBookTests: XCTestCase {
         _ = await book.fill(all, .signing)
         XCTAssertEqual(fake.calls.count, 1)
         XCTAssertEqual(book.knownCount, 0)
+    }
+
+    // MARK: asked again (#3381)
+
+    private let broken = ProcessAnswer.given(ProcessSigning(flags: 0x2000_0000, team: nil))
+
+    func testASignatureThatBreaksIsSeen() async {
+        let fake = FakeFacts(), book = ProcessFactBook(fake, limit: 10), all = rows(1...3), seen = Set(all.prefix(1).map(\.id)), hidden = Set(all.dropFirst().prefix(1).map(\.id))
+        _ = await book.fill(all, .signing, first: seen, hidden: hidden)
+        fake.signings = [1: broken, 2: broken, 3: broken]
+        fake.now += .seconds(29)
+        var got = await book.fill(all, .signing, first: seen, hidden: hidden)
+        XCTAssertEqual(got.map(team), ["T1", "T2", "T3"])
+        XCTAssertEqual(fake.calls.count, 3, "not so soon")
+        fake.now += .seconds(1)
+        got = await book.fill(all, .signing, first: seen)
+        XCTAssertEqual(fake.calls.count, 3, "nobody sees them")
+        got = await book.fill(all, .sandbox, first: seen, hidden: hidden)
+        XCTAssertEqual(fake.calls.filter { $0.hasPrefix("signing") }.count, 3, "nothing shown needs them")
+        got = await book.fill(all, .signing, first: seen, hidden: hidden)
+        XCTAssertEqual(got.map { $0.facts.signing.value?.isBroken }, [true, true, false], "the one on screen, the hidden one, and not the one further down")
+        XCTAssertEqual(fake.calls.filter { $0.hasPrefix("signing") }.suffix(2), ["signing 1", "signing 2"])
+        fake.signings[1] = .refused
+        fake.now += .seconds(30)
+        got = await book.fill(all, .signing, first: seen, hidden: [])
+        XCTAssertEqual(fake.calls.last, "signing 1")
+        XCTAssertEqual(got.first?.facts.signing, broken, "no answer changes nothing")
+    }
+
+    func testTheOldAnswerStaysUntilTheNewOneIsThere() async {
+        let fake = FakeFacts(), book = ProcessFactBook(fake, limit: 0.2), all = rows(1...1), seen = Set(all.map(\.id))
+        var got = await book.fill(all, .signing, first: seen, hidden: [])
+        for _ in 0..<200 where team(got.first) == nil { got = await book.fill(all, .signing, first: seen, hidden: []) }
+        (fake.hung, fake.signings) = ([1], [1: broken])
+        defer { fake.hung = [] }
+        fake.now += .seconds(30)
+        for _ in 0..<200 where fake.calls.count < 2 { got = await book.fill(all, .signing, first: seen, hidden: []) }
+        for _ in 0..<3 {
+            fake.now += .seconds(30)
+            got = await book.fill(all, .signing, first: seen, hidden: [])
+            XCTAssertEqual(team(got.first), "T1", "not late")
+        }
+        XCTAssertEqual(fake.calls.count, 2, "one that hangs is not asked a third time")
+        fake.hung = []
+        for _ in 0..<200 where got.first?.facts.signing != broken {
+            got = await book.fill(all, .signing, first: seen, hidden: [])
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(got.first?.facts.signing, broken)
+    }
+
+    func testAFewInEachRound() async {
+        let fake = FakeFacts(), book = ProcessFactBook(fake, limit: 10), all = rows(1...800), seen = Set(all.prefix(40).map(\.id)), hidden = Set(all.dropFirst(100).map(\.id))
+        _ = await book.fill(all, .signing, first: seen, hidden: hidden)
+        fake.now += .seconds(30)
+        let begun = ContinuousClock.now
+        _ = await book.fill(all, .signing, first: seen, hidden: hidden)
+        let round = ContinuousClock.now - begun, still = ContinuousClock.now
+        _ = await book.fill(all, .signing, first: seen)
+        print("3381: a round with 800 programs \(round), one that asks nothing \(ContinuousClock.now - still)")
+        let own = LiveProcessFacts { _, _ in nil }, asked = ContinuousClock.now
+        for _ in 0..<1_600 { _ = own.signing(getpid()) }
+        print("3381: 16 questions to the kernel \((ContinuousClock.now - asked) / 100)")
+        let first = fake.calls.dropFirst(800).compactMap { Int32($0.dropFirst(8)) }
+        XCTAssertEqual(first, Array(1...8) + Array(101...108), "by turns")
+        for _ in 0..<60 { _ = await book.fill(all, .signing, first: seen, hidden: hidden) }
+        let again = fake.calls.dropFirst(800)
+        XCTAssertEqual(again.count, 740, "each once in this time")
+        XCTAssertEqual(Set(again).count, 740)
     }
 
     // MARK: exec, as the list and the numbers show it

@@ -254,6 +254,7 @@ final class ProcessDetailModel: ObservableObject {
         note = notes.map { ProcessNoteEditor(store: $0, path: row.path, quitting: quitting) { await ProcessDetailWork.files { read(id) } } }
         (self.source, fetchIcon, self.interval, self.isFed, self.now) = (source, icon, interval, isFed, now)
         (self.keepPage, self.pause, self.helper) = (keepPage, pause, helper)
+        services.isPaused = { [weak self] in self?.isPaused ?? false }
         files.copying = [("Copy Path", "Copy Paths", { $0.path })]
         connections.copying = [("Copy Remote Address", "Copy Remote Addresses", ProcessConnectionColumn.remoteAddress)]
         connections.entries = { [weak self] rows in

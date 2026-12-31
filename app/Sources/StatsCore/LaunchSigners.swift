@@ -35,10 +35,22 @@ public final class LaunchSignerStore: Sendable {
 
     private struct Key: Hashable, Sendable {
         let path: String, disk: dev_t, object: ino_t, size: off_t, modified: [Int], changed: [Int]
+        /// #3381: the same of the property list of its bundle: the signature of a bundle's main program covers that too.
+        let list: [Int]
         init(_ path: String, _ about: stat) {
             (self.path, disk, object, size) = (path, about.st_dev, about.st_ino, about.st_size)
             modified = [about.st_mtimespec.tv_sec, about.st_mtimespec.tv_nsec]
             changed = [about.st_ctimespec.tv_sec, about.st_ctimespec.tv_nsec]
+            list = Self.list(beside: path)
+        }
+
+        /// Empty: no bundle, no list, or a link that leads out of the bundle. `program` is without links.
+        private static func list(beside program: String) -> [Int] {
+            var about = stat()
+            guard let folder = ProcessBundle.folder(around: program),
+                  let list = ProcessBundle.lists(in: folder).lazy.compactMap(ProcessBundle.real).first, list.hasPrefix(folder + "/"),
+                  stat(list, &about) == 0 else { return [] }
+            return [Int(clamping: about.st_size), about.st_mtimespec.tv_sec, about.st_mtimespec.tv_nsec, about.st_ctimespec.tv_sec, about.st_ctimespec.tv_nsec]
         }
     }
     private let known = OSAllocatedUnfairLock<[Key: ProcessSignature]>(initialState: [:])

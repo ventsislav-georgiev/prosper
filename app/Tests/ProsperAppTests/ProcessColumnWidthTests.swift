@@ -114,20 +114,46 @@ final class ProcessColumnWidthTests: XCTestCase {
             default: name.mouseUp(with: event)
             }
         }
-        let before = s.width(.name), edge = name.bounds.maxX - 2
+        let before = s.width(.name), edge = name.bounds.maxX - 2, writes = s.saved.count
         try send(.leftMouseDown, edge)
         XCTAssertTrue(s.controller.isDragged())
         try send(.leftMouseDragged, edge + 30)
         XCTAssertEqual(s.width(.name), before + 30, accuracy: 1)
         XCTAssertEqual(name.frame.width, s.width(.name), "the header with it")
+        // #3381: the run loop turns in its default mode between two steps, as nothing tracks the mouse here.
+        for step in [10, 30] as [CGFloat] {
+            try send(.leftMouseDragged, edge + step)
+            await withCheckedContinuation { turned in RunLoop.main.perform(inModes: [.default]) { turned.resume() } }
+        }
+        XCTAssertEqual(s.saved.count, writes, "not at each step")
         try send(.leftMouseUp, edge + 30)
         XCTAssertFalse(s.controller.isDragged())
+        XCTAssertEqual(s.saved.count, writes + 1)
         XCTAssertEqual(s.saved.last?["name"] ?? 0, Double((before + 30) / ThemeRuntime.scale), accuracy: 1)
         XCTAssertTrue(s.model.tree.sort == nil, "an edge sorts nothing")
         try send(.leftMouseDown, name.bounds.maxX - 2, clicks: 2)
         try send(.leftMouseUp, name.bounds.maxX - 2, clicks: 2)
         XCTAssertEqual(s.width(.name), s.fit(.name), accuracy: 1)
         XCTAssertTrue(s.model.tree.sort == nil)
+    }
+
+    /// #3381: held, it would cover all other columns.
+    func testANameAsWideAsTheWindowIsNotHeld() async throws {
+        let s = await stage(width: 560), name = try XCTUnwrap((s.table.headerView as? ProcessHeaderView)?.name)
+        func left() -> CGFloat? { s.layout(); return s.cell(.name)?.frame.minX }
+        let most = s.clip.bounds.width - sz(ProcessTableController.leastBesideName)
+        s.column(.name)?.width = most
+        s.layout()
+        s.clip.scroll(to: NSPoint(x: 100, y: s.clip.bounds.minY))
+        s.controller.scroll.reflectScrolledClipView(s.clip)
+        XCTAssertFalse(name.isHidden)
+        XCTAssertEqual(left(), 100)
+        s.column(.name)?.width = most + 1
+        XCTAssertEqual(left(), 0, "it moves with the others")
+        XCTAssertTrue(name.isHidden)
+        s.window.setContentSize(NSSize(width: 600, height: 404))
+        XCTAssertEqual(left(), 100, "a wider window has room for it")
+        XCTAssertFalse(name.isHidden)
     }
 
     // MARK: the fit

@@ -226,6 +226,8 @@ final class ServiceBook {
     private var own: (reader: LaunchJobReader, doer: LaunchDoer)?
     private var followers: [ObjectIdentifier: (Reading) -> Void] = [:]
     private var isReading = false, isWanted = false
+    /// #3381: whoever follows hears of one more reading.
+    var isComing: Bool { isReading || isWanted }
     /// The main window has just opened, and nobody has read the services for it yet.
     var isDue = false { didSet { if isDue { opened = .now } } }
     private var opened = ContinuousClock.now
@@ -249,7 +251,7 @@ final class ServiceBook {
     func rest() {
         guard followers.isEmpty else { return }
         own = nil
-        if tab() == nil { (last, turn, isDue) = (nil, turn + 1, false) }
+        if tab() == nil { (last, made, turn, isDue) = (nil, nil, turn + 1, false) }
     }
 
     /// Once for each opening of the main window, after its first reading of the programs: so the menu of a process has its
@@ -338,7 +340,7 @@ final class ServiceBook {
         if made?.at != last.at { made = ProcessServiceLook(last) }
         return made
     }
-    private var made: ProcessServiceLook?
+    private(set) var made: ProcessServiceLook?
 
     /// #3232: after each reading of the programs. While the column is shown the table hears of each reading of the services, and
     /// they are read again, but no more often than `least`, when launchd has started a program since.

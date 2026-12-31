@@ -39,6 +39,9 @@ final class ProcessMoreColumnsTests: XCTestCase {
             content(program(ProcessNumbers(cpuSeconds: 1, memory: 1, diskRead: 1, diskWritten: 1, peakMemory: peak, cycles: cycles)), .cycles)
         }
         XCTAssertEqual([1, 999_999, 1_500_000, 2_340_000_000, 7_000_000_000_000].map { shown($0).text }, ["1", "999999", "1.50 M", "2.34 G", "7.00 T"])
+        // #3381: the unit after the rounding.
+        XCTAssertEqual([999_994_999, 999_995_000, 999_994_999_999, 999_995_000_000].map { shown($0).text }, ["999.99 M", "1.00 G", "999.99 G", "1.00 T"])
+        XCTAssertEqual([999_999.4, 999_999.5, 1_000_000].map { ProcessFormat.count($0) }, ["999999", "1.00 M", "1.00 M"])
         XCTAssertEqual([shown(nil).text, shown(nil).hint], [ProcessCellContent.dash, ProcessColumnSpec.noCycles], "a Mac that does not count is not 0")
         XCTAssertEqual(shown(nil, peak: nil).hint, ProcessColumnSpec.refused, "from the root helper")
         XCTAssertEqual(content(program(nil, user: 0), .cycles).hint, ProcessColumnSpec.refusedOther)
@@ -114,8 +117,9 @@ final class ProcessMoreColumnsTests: XCTestCase {
         await eventually("another label") { service() == .label("com.example.moved") }
 
         model.setShown(.service, false)
+        XCTAssertTrue(r.book.made != nil)
         r.s.window.close()
-        XCTAssertTrue(r.book.last == nil && r.book.programs == nil, "nothing is kept for a closed window")
+        XCTAssertTrue(r.book.last == nil && r.book.made == nil, "nothing is kept for a closed window")
     }
 
     func testTheServicesAreReadAgainOnlyWhenLaunchdStartedAProgram() async throws {

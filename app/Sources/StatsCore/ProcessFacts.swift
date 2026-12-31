@@ -102,7 +102,7 @@ public struct ProcessBundle: Sendable, Equatable {
     static func read(around program: String, real: (String) -> String? = Self.real, file: (_ path: String, _ limit: Int) -> Data?) -> ProcessBundle {
         guard let folder = folder(around: program) else { return ProcessBundle(problem: .noBundle) }
         guard !isGuarded(folder) else { return ProcessBundle(problem: .guarded) }
-        let lists = ["Contents/Info.plist", "Resources/Info.plist", "Info.plist"].map { folder + "/" + $0 }
+        let lists = lists(in: folder)
         // A link may lead to another place of the bundle (a framework's do), not out of it.
         guard let home = real(folder) else { return ProcessBundle(problem: .unreadable) }
         guard !isGuarded(home) else { return ProcessBundle(problem: .guarded) }     // #3306: a link in place of a folder
@@ -117,7 +117,10 @@ public struct ProcessBundle: Sendable, Equatable {
                              version: text("CFBundleShortVersionString", "CFBundleVersion"), identifier: text("CFBundleIdentifier"))
     }
 
-    private static func real(_ path: String) -> String? {
+    /// Where a bundle can have its property list, the usual place first.
+    static func lists(in folder: String) -> [String] { ["Contents/Info.plist", "Resources/Info.plist", "Info.plist"].map { folder + "/" + $0 } }
+
+    static func real(_ path: String) -> String? {
         guard let found = realpath(path, nil) else { return nil }
         defer { free(found) }
         return String(cString: found)
@@ -158,6 +161,11 @@ public protocol ProcessFactReader: Sendable {
     func responsible(_ pid: Int32) -> ProcessAnswer<Int32>
     func ids(_ pid: Int32) -> ProcessAnswer<ProcessIDs>
     func bundle(around program: String) -> ProcessBundle
+    /// #3381: the clock by which a signature is old enough to be asked for again.
+    var now: ContinuousClock.Instant { get }
+}
+public extension ProcessFactReader {
+    var now: ContinuousClock.Instant { .now }
 }
 
 /// This Mac. The calls that are not in the public SDK are looked up when first used; one that is not there is `missing`.
@@ -246,9 +254,13 @@ public struct LiveProcessFacts: ProcessFactReader {
 ///
 /// A call that hangs keeps its thread. The next `fill` goes on past it with another one, up to `mostHung` for the
 /// kernel's calls and as many for files.
+///
+/// #3381: a signature can break while the program runs. So those that somebody sees, or that a rule hides for their signature,
+/// are asked for again: each after `again`, `mostAgain` in one `fill`. The old answer stays until the new one is there.
 public final class ProcessFactBook: @unchecked Sendable {       // everything mutable only under the lock
     public static let usualLimit = 0.05
     static let mostHung = 4
+    static let again = Duration.seconds(30), mostAgain = 16
 
     private struct Entry {
         let program: Int
@@ -257,9 +269,13 @@ public final class ProcessFactBook: @unchecked Sendable {       // everything mu
         /// so a No from then is asked again.
         var isYoungNo = false
         var box = ProcessFactBox(ProcessFacts())
+        /// #3381: when its signature was last asked for, and whether an answer to a further question is on its way.
+        var signed: ContinuousClock.Instant?, isAskedAgain = false
     }
     private struct Job {
         let id: ProcessIdentity, program: Int, path: String?, fact: ProcessReads
+        /// When the answer is from that this one is to replace. nil: there is none.
+        var old: ContinuousClock.Instant?
     }
     private enum Lane: CaseIterable { case kernel, files }
 
@@ -287,9 +303,10 @@ public final class ProcessFactBook: @unchecked Sendable {       // everything mu
     }
 
     /// The rows with what is known of them; `first`: the ones on screen, asked before the others.
-    public func fill(_ rows: [ProcessRow], _ reads: ProcessReads, first: Set<ProcessIdentity> = []) async -> [ProcessRow] {
+    /// `hidden`: #3381: those that a rule hides for their signature. nil: no signature is asked for a second time.
+    public func fill(_ rows: [ProcessRow], _ reads: ProcessReads, first: Set<ProcessIdentity> = [], hidden: Set<ProcessIdentity>? = nil) async -> [ProcessRow] {
         let wanted = reads.intersection(.facts)
-        let jobs = lock.withLock { plan(rows, wanted, first) }
+        let jobs = lock.withLock { plan(rows, wanted, first, hidden) }
         if !jobs.isEmpty {
             let names = wanted.contains(.responsible) ? Dictionary(rows.map { ($0.id.pid, $0.name) }, uniquingKeysWith: { a, _ in a }) : [:]
             await run(jobs, names)
@@ -306,8 +323,10 @@ public final class ProcessFactBook: @unchecked Sendable {       // everything mu
     }
 
     /// Forgets what is not in the list or runs another program now, and says what is still to be asked.
-    private func plan(_ rows: [ProcessRow], _ wanted: ProcessReads, _ first: Set<ProcessIdentity>) -> [Lane: [Job]] {
+    private func plan(_ rows: [ProcessRow], _ wanted: ProcessReads, _ first: Set<ProcessIdentity>, _ hidden: Set<ProcessIdentity>?) -> [Lane: [Job]] {
         guard !isClosed, !(wanted.isEmpty && entries.isEmpty) else { return [:] }
+        let due = hidden != nil && wanted.contains(.signing) ? reader.now - Self.again : nil
+        var seen: [Job] = [], unseen: [Job] = []
         var next: [ProcessIdentity: Entry] = [:]
         next.reserveCapacity(rows.count)
         var early: [Lane: [Job]] = [:], late: [Lane: [Job]] = [:]
@@ -318,6 +337,10 @@ public final class ProcessFactBook: @unchecked Sendable {       // everything mu
             if entry.isYoungNo, entry.box.facts.isSandboxed == .given(false) { entry.asked.remove(.sandbox) }
             if wanted.contains(.sandbox), !entry.asked.contains(.sandbox) { entry.isYoungNo = row.age.map { $0 < 10 } ?? false }
             next[row.id] = entry
+            if let due, let old = entry.signed, old <= due, !entry.isAskedAgain, entry.box.facts.signing.value != nil {
+                let job = Job(id: row.id, program: row.program, path: row.path, fact: .signing, old: old)
+                if first.contains(row.id) { seen.append(job) } else if hidden?.contains(row.id) == true { unseen.append(job) }
+            }
             // One that is just being made still is its parent's copy.
             guard row.state != .starting, !entry.asked.isSuperset(of: wanted) else { continue }
             for fact in ProcessReads.eachFact where wanted.contains(fact) && !entry.asked.contains(fact) {
@@ -327,7 +350,19 @@ public final class ProcessFactBook: @unchecked Sendable {       // everything mu
             }
         }
         entries = next
-        return early.merging(late) { $0 + $1 }
+        var jobs = early.merging(late) { $0 + $1 }
+        let again = Self.turn(seen, unseen)
+        if !again.isEmpty { jobs[.kernel, default: []] += again }          // after what is not known at all
+        return jobs
+    }
+
+    /// The oldest answers first; half of the places for each kind, and what one does not need is the other's.
+    private static func turn(_ seen: [Job], _ unseen: [Job]) -> [Job] {
+        func oldest(_ jobs: [Job], _ count: Int) -> [Job] {
+            Array(jobs.sorted { ($0.old ?? .now, $0.id.pid) < ($1.old ?? .now, $1.id.pid) }.prefix(count))
+        }
+        let own = min(seen.count, max(mostAgain / 2, mostAgain - unseen.count))
+        return oldest(seen, own) + oldest(unseen, mostAgain - own)
     }
 
     private func run(_ jobs: [Lane: [Job]], _ names: [Int32: String]) async {
@@ -366,6 +401,7 @@ public final class ProcessFactBook: @unchecked Sendable {       // everything mu
             isFirst = false
             let pid = job.id.pid
             switch job.fact {
+            case .signing where job.old != nil: renew(job, reader.signing(pid))
             case .signing: put(job, \.signing, reader.signing(pid))
             case .sandbox: put(job, \.isSandboxed, reader.isSandboxed(pid))
             case .responsible:
@@ -379,7 +415,15 @@ public final class ProcessFactBook: @unchecked Sendable {       // everything mu
     /// false: another `fill` has asked it, the process is gone or runs another program, or the window is closed.
     private func take(_ job: Job) -> Bool {
         lock.withLock {
-            guard var entry = entries[job.id], entry.program == job.program, !entry.asked.contains(job.fact) else { return false }
+            guard var entry = entries[job.id], entry.program == job.program else { return false }
+            if let old = job.old {
+                guard entry.signed == old, !entry.isAskedAgain else { return false }
+                (entry.signed, entry.isAskedAgain) = (reader.now, true)
+                entries[job.id] = entry
+                return true
+            }
+            guard !entry.asked.contains(job.fact) else { return false }
+            if job.fact == .signing { entry.signed = reader.now }
             entry.asked.formUnion(job.fact)
             var facts = entry.box.facts
             switch job.fact {
@@ -392,6 +436,20 @@ public final class ProcessFactBook: @unchecked Sendable {       // everything mu
             entry.box = ProcessFactBox(facts)
             entries[job.id] = entry
             return true
+        }
+    }
+
+    /// Where the kernel does not say it this time (a program that ends), what it said before stays.
+    private func renew(_ job: Job, _ answer: ProcessAnswer<ProcessSigning>) {
+        lock.withLock {
+            guard var entry = entries[job.id], entry.program == job.program else { return }
+            entry.isAskedAgain = false
+            var facts = entry.box.facts
+            if answer.value != nil, facts.signing != answer {
+                facts.signing = answer
+                entry.box = ProcessFactBox(facts)
+            }
+            entries[job.id] = entry
         }
     }
 

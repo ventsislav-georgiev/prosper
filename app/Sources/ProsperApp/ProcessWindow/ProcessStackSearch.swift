@@ -50,12 +50,13 @@ struct ProcessStackRows: Sendable {
         let isSearch = !how.text.allSatisfy(\.isWhitespace)
         for (number, program) in all.enumerated() {
             let name = program.row.shownName, before = count, start = rows.count
-            if isSearch, let last = program.last { find(how, in: last, number, program.key, program.row, most, locale) }
+            var left = Left()
+            if isSearch, let last = program.last { left = find(how, in: last, number, program.key, program.row, most, locale) }
             let found = count - before
             if found > 0 { programs += 1 }
             var cell = PlainListCell(name)
             cell.isBold = true
-            let result = Self.result(program, isSearch ? found : nil)
+            let result = Self.result(program, isSearch ? found : nil, left, most)
             var row = PlainListRow(id: program.key, cells: [
                 cell, PlainListCell(String(program.row.id.pid), Double(program.row.id.pid)), Self.none, Self.none, result, Self.none, PlainListCell(name), Self.none,
             ], spoken: "\(name), \(result.text)")
@@ -67,10 +68,18 @@ struct ProcessStackRows: Sendable {
 
     private static let none = PlainListCell(none: "Only the rows below it have one.")
 
-    private static func result(_ program: ProcessStackProgram, _ found: Int?) -> PlainListCell {
+    /// #3381: what one program has and the rows do not: too many in all, or hidden.
+    private struct Left { var isCut = false, hidden = 0 }
+
+    private static func result(_ program: ProcessStackProgram, _ found: Int?, _ left: Left, _ most: Int) -> PlainListCell {
         func number(_ last: ProcessStackReport) -> PlainListCell {
             let threads = last.report.threads.count
-            let text = found.map { $0 == 0 ? "Not found" : "\($0.formatted()) found" } ?? (threads == 1 ? "1 thread" : "\(threads.formatted()) threads")
+            if let found, left.isCut {
+                let why = "No more than \(most.formatted()) functions are listed, in all programs together. Search for a longer text."
+                return PlainListCell(found == 0 ? "Not counted: over the limit" : "\(found.formatted())+ found", Double(found), hint: why)
+            }
+            let none = left.hidden == 0 ? "Not found" : "\(left.hidden.formatted()) hidden"
+            let text = found.map { $0 == 0 ? none : "\($0.formatted()) found" } ?? (threads == 1 ? "1 thread" : "\(threads.formatted()) threads")
             return last.report.isCut ? PlainListCell(text + ", not complete", Double(found ?? threads), hint: "The report about this program is not complete.") : PlainListCell(text, Double(found ?? threads))
         }
         switch program.step {
@@ -83,7 +92,9 @@ struct ProcessStackRows: Sendable {
         }
     }
 
-    private mutating func find(_ how: How, in last: ProcessStackReport, _ number: Int, _ parent: String, _ row: ProcessRow, _ most: Int, _ locale: Locale) {
+    private mutating func find(_ how: How, in last: ProcessStackReport, _ number: Int, _ parent: String, _ row: ProcessRow, _ most: Int, _ locale: Locale) -> Left {
+        var left = Left()
+        defer { (hidden, isCut) = (hidden + left.hidden, isCut || left.isCut) }
         let program = row.shownName, file = row.path
         let report = last.report, owner = report.owner, hits = Dictionary(grouping: report.hits(how.text), by: \.thread)
         for place in last.order {
@@ -93,8 +104,8 @@ struct ProcessStackRows: Sendable {
             var below: [PlainListRow] = []
             for case let at? in hits.map(\.call) {
                 let call = thread.calls[at], isOwn = owner.isOwn(call), isOfMacOS = !isOwn && call.library != nil
-                if isOwn && how.hidesOwn || isOfMacOS && how.hidesMacOS { hidden += 1; continue }
-                guard functions < most else { isCut = true; break }
+                if isOwn && how.hidesOwn || isOfMacOS && how.hidesMacOS { left.hidden += 1; continue }
+                guard functions < most else { left.isCut = true; break }
                 functions += 1
                 let isDim = isOfMacOS && !how.highlights
                 func quiet(_ text: String?, _ number: Double?, _ why: String) -> PlainListCell { text.map { PlainListCell($0, number, isDim: isDim) } ?? PlainListCell(none: why) }
@@ -130,6 +141,7 @@ struct ProcessStackRows: Sendable {
             rows.append(row)
             rows += below
         }
+        return left
     }
     private static let ofThread = PlainListCell(none: "The thread above it has one.")
 }
