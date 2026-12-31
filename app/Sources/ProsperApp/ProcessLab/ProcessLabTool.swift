@@ -36,12 +36,13 @@ struct ProcessLabToolCalls: Sendable {
     }
 
     /// The program is checked twice: at the press, and when the word about the sessions is there, right before the tool is made.
-    @MainActor static func maker(_ calls: ProcessLabToolCalls = ProcessLabToolCalls(), clock: ProcessLabClock = .live, program: String = ProcessLabToolCalls.program) -> ProcessLabSession.Maker {
+    @MainActor static func maker(_ calls: ProcessLabToolCalls = ProcessLabToolCalls(), clock: ProcessLabClock = .live, turns: ProcessLabTurns = .shared,
+                                 program: String = ProcessLabToolCalls.program) -> ProcessLabSession.Maker {
         { choice, news in
             guard calls.check(choice) != nil else { return nil }
-            return ProcessLabOpening(ask: { await calls.session(choice.id) }, clock: clock, news: news) { session in
+            return ProcessLabOpening(ask: { await calls.session(choice.id) }, clock: clock, turns: turns, news: news) { session, gone in
                 calls.check(choice).map {
-                    MemoryToolStart.make(pid: choice.id.pid, $0, path: choice.path, asker: "Prosper", session: session, program: program, news)
+                    MemoryToolStart.make(pid: choice.id.pid, $0, path: choice.path, asker: "Prosper", session: session, program: program, news, gone: gone)
                 }
             }
         }
@@ -53,7 +54,7 @@ struct ProcessLabToolCalls: Sendable {
 }
 
 /// #3210: the tool until there is one: it asks where the program stands in the sessions, waits so long and no longer, and then makes the
-/// tool with the answer. Whoever has it knows no difference.
+/// tool with the answer. Whoever has it knows no difference. #3363: before all that it waits for its turn (ProcessLabTurns).
 final class ProcessLabOpening: MemoryTool, @unchecked Sendable {       // on the main thread only, as ProcessLabSession has it
     typealias Session = MemoryToolStart.Session
     /// Seconds. The masters have one of them to answer (ProcessSessions.patience).
@@ -61,24 +62,34 @@ final class ProcessLabOpening: MemoryTool, @unchecked Sendable {       // on the
 
     private enum State { case new, waiting, made(any MemoryTool), over }
     private var state = State.new, asking: Task<Void, Never>?, alarm: AnyObject?
-    private let ask: @MainActor () async -> Session, clock: ProcessLabClock, news: @Sendable (MemoryNews) -> Void
-    private let make: @MainActor (Session) -> (any MemoryTool)?
+    private let ask: @MainActor () async -> Session, clock: ProcessLabClock, turns: ProcessLabTurns, news: @Sendable (MemoryNews) -> Void
+    private let make: Make
+    private var turn: ProcessLabTurn?, isLeaving = false
 
-    /// `make`: nil: it is not the program that was chosen any more.
-    @MainActor init(ask: @escaping @MainActor () async -> Session, clock: ProcessLabClock, news: @escaping @Sendable (MemoryNews) -> Void,
-                    make: @escaping @MainActor (Session) -> (any MemoryTool)?) {
-        (self.ask, self.clock, self.news, self.make) = (ask, clock, news, make)
+    /// nil: it is not the program that was chosen any more. `gone`: the tool's process has ended, or there never was one.
+    typealias Make = @MainActor (_ session: Session, _ gone: @escaping @Sendable () -> Void) -> (any MemoryTool)?
+
+    @MainActor init(ask: @escaping @MainActor () async -> Session, clock: ProcessLabClock, turns: ProcessLabTurns, news: @escaping @Sendable (MemoryNews) -> Void,
+                    make: @escaping Make) {
+        (self.ask, self.clock, self.turns, self.news, self.make) = (ask, clock, turns, news, make)
     }
 
     func start() {
         MainActor.assumeIsolated {
             guard case .new = state else { return }
             state = .waiting
-            alarm = clock.once(Self.patience) { [weak self] in self?.heard(.unknown) }
-            asking = Task { @MainActor [weak self, ask] in
-                let answer = await ask()
-                self?.heard(answer)
-            }
+            turns.take(leave: { [weak self] in self?.stop() }, begin: { [weak self] in self?.begin($0) })
+        }
+    }
+
+    /// Dropped while it waited: the turn ends with this call.
+    @MainActor private func begin(_ turn: ProcessLabTurn) {
+        guard case .waiting = state else { return }
+        self.turn = turn
+        alarm = clock.once(Self.patience) { [weak self] in self?.heard(.unknown) }
+        asking = Task { @MainActor [weak self, ask] in
+            let answer = await ask()
+            self?.heard(answer)
         }
     }
 
@@ -86,7 +97,7 @@ final class ProcessLabOpening: MemoryTool, @unchecked Sendable {       // on the
     @MainActor private func heard(_ session: Session) {
         guard case .waiting = state else { return }
         rest()
-        guard let tool = make(session) else { return end(MemoryOver(.ended, ProcessLabSession.notTheChosen)) }
+        guard let turn, let tool = make(session, { turn.end() }) else { return end(MemoryOver(.ended, ProcessLabSession.notTheChosen)) }
         state = .made(tool)
         tool.start()
     }
@@ -98,6 +109,7 @@ final class ProcessLabOpening: MemoryTool, @unchecked Sendable {       // on the
     private func end(_ over: MemoryOver) {
         rest()
         state = .over
+        turn?.end()
         news(.over(over))
     }
 
@@ -110,7 +122,11 @@ final class ProcessLabOpening: MemoryTool, @unchecked Sendable {       // on the
     }
     func stop() {
         switch state {
-        case .made(let tool): tool.stop()
+        case .made(let tool):
+            guard !isLeaving else { return }
+            isLeaving = true
+            turn?.keep(self)
+            tool.stop()
         case .new, .waiting: end(MemoryOver(.stopped, "The program was closed here."))
         case .over: break
         }

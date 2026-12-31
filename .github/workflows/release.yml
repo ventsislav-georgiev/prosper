@@ -438,6 +438,23 @@ jobs:
           if [[ "$(/usr/libexec/PlistBuddy -c 'Print :Label' "$HELPERJOB" 2>/dev/null || true)" != "$HELPERLABEL" ]]; then
             echo "::error::$HELPERJOB is missing or its label is not $HELPERLABEL."; exit 1
           fi
+          # #3363: the memory tool of Process Lab, only when it is in the bundle: under the name Prosper asks for, hardened, and
+          # with the debugger right alone. The step that turns on the switch of bundle.sh in this workflow also takes away this
+          # `if`, so that a bundle without the tool is an error from then on.
+          MEMORYTOOL="$APP/Contents/MacOS/ProsperMemoryTool"
+          if [[ -e "$MEMORYTOOL" ]]; then
+            MEMORYINFO=$(codesign -dv "$MEMORYTOOL" 2>&1 || true)
+            if ! grep -qxF "Identifier=ProsperMemoryTool" <<< "$MEMORYINFO"; then
+              echo "::error::ProsperMemoryTool is not signed as ProsperMemoryTool: $(grep '^Identifier=' <<< "$MEMORYINFO")"; exit 1
+            fi
+            if ! grep -q "flags=.*runtime" <<< "$MEMORYINFO"; then
+              echo "::error::ProsperMemoryTool lacks the Hardened Runtime."; exit 1
+            fi
+            MEMORYRIGHTS=$(codesign -d --entitlements - --xml "$MEMORYTOOL" 2>/dev/null | plutil -convert json -o - - 2>/dev/null || true)
+            if [[ "$MEMORYRIGHTS" != '{"com.apple.security.cs.debugger":true}' ]]; then
+              echo "::error::ProsperMemoryTool must carry the debugger right and no other: $MEMORYRIGHTS"; exit 1
+            fi
+          fi
           KEYFILE="$RUNNER_TEMP/notary_key.p8"
           echo "${KEY_P8}" | base64 --decode > "$KEYFILE"
           ZIP="$RUNNER_TEMP/notarize.zip"

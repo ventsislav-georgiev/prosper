@@ -551,7 +551,7 @@ final class ProcessLabSessionAnswerTests: XCTestCase {
             (hands.alarm, hands.beat) = (body, beat)
             return beat
         })
-        let tool = ProcessLabOpening(ask: { await withCheckedContinuation { hands.waiting.append($0) } }, clock: clock, news: { news.all.append($0) }) { session in
+        let tool = ProcessLabOpening(ask: { await withCheckedContinuation { hands.waiting.append($0) } }, clock: clock, turns: ProcessLabTurns(), news: { news.all.append($0) }) { session, _ in
             hands.made.append(session)
             guard hands.isThere else { return nil }
             let tool = LabMadeUpTool { _ in }
@@ -642,7 +642,7 @@ final class ProcessLabSessionAnswerTests: XCTestCase {
     func testTheSessionEndsTheWait() async {
         let hands = Hands(), clock = ProcessLabClock(every: { _, _ in NSObject() }, once: { _, _ in NSObject() })
         let session = ProcessLabSession(clock: clock) { _, news in
-            ProcessLabOpening(ask: { await withCheckedContinuation { hands.waiting.append($0) } }, clock: clock, news: news) { hands.made.append($0); return nil }
+            ProcessLabOpening(ask: { await withCheckedContinuation { hands.waiting.append($0) } }, clock: clock, turns: ProcessLabTurns(), news: news) { session, _ in hands.made.append(session); return nil }
         }
         for isCancel in [true, false] {
             session.open(LabSessionRig.program(7))

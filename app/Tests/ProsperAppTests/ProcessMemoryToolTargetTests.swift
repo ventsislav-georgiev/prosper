@@ -228,8 +228,86 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
         XCTAssertTrue(block.contains("codesign \"${SIGN_FLAGS[@]}\" --identifier \(MemoryToolClient.identifier) \"$APP/Contents/MacOS/ProsperMemoryTool\""))
         XCTAssertTrue(block.hasSuffix("\n    exit 1\n  fi"))
         XCTAssertFalse(block.contains("warn"))
-        XCTAssertEqual(count("/ProsperMemoryTool\"", bundle), count("/ProsperMemoryTool\"", block))
+        XCTAssertEqual(count("/ProsperMemoryTool\"", bundle), count("/ProsperMemoryTool\"", block) + 1, "the other one: the look after the last signature")
         XCTAssertTrue(try script("build.sh").contains(" ProsperMemoryTool; do\n"))
+    }
+
+    /// #3363: the look at the finished bundle, by the very rule of the app, and the one before a release goes to Apple. The parts of the
+    /// scripts themselves, with a made-up codesign (its words as macOS prints them); no file is signed here. With real ad hoc
+    /// signatures they run in scripts/ci/nested_entitlements_test.py.
+    func testTheFinishedToolIsCheckedAsProsperProvesIt() throws {
+        let bundle = try script("bundle.sh"), app = tempDir().appendingPathComponent("Prosper.app"), tool = app.appendingPathComponent("Contents/MacOS/ProsperMemoryTool")
+        let from = try XCTUnwrap(bundle.range(of: "check_memory_tool() {")), to = try XCTUnwrap(bundle.range(of: "\n}\n", range: from.upperBound..<bundle.endIndex))
+        let keeper = try String(contentsOf: Self.appDir.appendingPathComponent("Sources/CCPoolKeeperCore/PortKeeper.swift"), encoding: .utf8)
+        let text = try XCTUnwrap(keeper.firstMatch(of: /let text = "(anchor apple generic .*)"\n/)).1
+        let rule = String(text).replacing("\\\"", with: "\"").replacing("\\(team)", with: "TEAM123456").replacing("\\(identifier)", with: MemoryToolClient.identifier)
+        func check(flags: String = "0x10000(runtime)", meets: String? = nil, switched: String = "") throws -> (status: Int32, said: String) {
+            try bash("""
+                set -euo pipefail
+                APP='\(app.path)'; TEAM_ID=TEAM123456; PROSPER_MEMORY_TOOL=\(switched)
+                codesign() {
+                  if [[ "$1" == --verify ]]; then [[ "$2" == '-R=\(meets ?? rule)' && -e "$3" ]]; return; fi
+                  [[ "$1 $2" == "-dv $APP/Contents/MacOS/ProsperMemoryTool" ]] || return 1
+                  echo 'CodeDirectory v=20500 size=280 flags=\(flags) hashes=3+2 location=embedded' >&2; echo 'Runtime Version=26.0.0' >&2
+                }
+                \(bundle[from.lowerBound..<to.upperBound])
+                check_memory_tool release || exit 1
+                """)
+        }
+        XCTAssertEqual(try check().status, 0, "it is not there")
+        XCTAssertEqual(try check(switched: "1").status, 1, "asked for and not there")
+        try FileManager.default.createDirectory(at: tool.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: tool)
+        let good = try check(), foreign = try check(meets: "another rule"), soft = try check(flags: "0x2000(library-validation)")
+        XCTAssertEqual(good.status, 0, good.said)
+        XCTAssertEqual(foreign.status, 1)
+        XCTAssertTrue(foreign.said.contains("error: ProsperMemoryTool does not meet the rule"), foreign.said)
+        XCTAssertEqual(soft.status, 1)
+        XCTAssertTrue(soft.said.contains("error: ProsperMemoryTool lacks the hardened runtime."), soft.said)
+        XCTAssertEqual(count("\n  check_memory_tool release || exit 1\n", bundle), 1)
+        XCTAssertEqual(count("\n  check_memory_tool plain || exit 1\n", bundle), 1)
+    }
+
+    func testThePreflightOfAReleaseLooksAtTheTool() throws {
+        let release = try String(contentsOf: Self.appDir.deletingLastPathComponent().appendingPathComponent(".github/workflows/release.yml"), encoding: .utf8)
+        let from = try XCTUnwrap(release.range(of: "          # #3363: the memory tool")), to = try XCTUnwrap(release.range(of: "          KEYFILE=\"$RUNNER_TEMP"))
+        let app = tempDir().appendingPathComponent("Prosper.app"), tool = app.appendingPathComponent("Contents/MacOS/ProsperMemoryTool")
+        func look(_ rights: [String], name: String = "ProsperMemoryTool", flags: String = "0x10000(runtime)") throws -> (status: Int32, said: String) {
+            let keys = rights.map { "<key>\($0)</key><true/>" }.joined()
+            return try bash("""
+                set -e
+                APP='\(app.path)'
+                codesign() {
+                  if [[ "$1" == -dv ]]; then echo 'Identifier=\(name)' >&2; echo 'CodeDirectory v=20500 size=280 flags=\(flags) hashes=3+2 location=embedded' >&2; return; fi
+                  printf '%s' '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>\(keys)</dict></plist>'
+                }
+                \(release[from.lowerBound..<to.lowerBound])
+                """)
+        }
+        let debugger = "com.apple.security.cs.debugger"
+        XCTAssertEqual(try look([], name: "none").status, 0, "nothing is asked while it is not there")
+        try FileManager.default.createDirectory(at: tool.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: tool)
+        let good = try look([debugger])
+        XCTAssertEqual(good.status, 0, good.said)
+        for rights in [[], [debugger, "com.apple.security.get-task-allow"], ["com.apple.security.cs.allow-jit", debugger], ["com.apple.security.cs.allow-jit"]] {
+            let red = try look(rights)
+            XCTAssertEqual(red.status, 1, "\(rights)")
+            XCTAssertTrue(red.said.contains("::error::ProsperMemoryTool must carry the debugger right and no other"), red.said)
+        }
+        XCTAssertEqual(try look([debugger], name: "other").status, 1)
+        XCTAssertEqual(try look([debugger], flags: "0x0(none)").status, 1)
+    }
+
+    private func bash(_ text: String) throws -> (status: Int32, said: String) {
+        let shell = Process(), out = Pipe()
+        shell.executableURL = URL(fileURLWithPath: "/bin/bash")
+        shell.arguments = ["-c", text]
+        (shell.standardOutput, shell.standardError) = (out, out)
+        try shell.run()
+        let said = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        shell.waitUntilExit()
+        return (shell.terminationStatus, said)
     }
 
     /// #3419: the check of a release on a made-up file, which is no program and is never started (as AppBlockTargetTests').

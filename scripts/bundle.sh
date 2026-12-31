@@ -464,6 +464,28 @@ if [[ -f "$APP/Contents/Resources/dch" ]]; then
     echo "warn: codesign dch failed." >&2
 fi
 
+# #3363: the memory tool as it lies in the finished bundle, after the last signature; nothing to do when it is not there. A
+# failure ends the bundling.
+#   release: it meets the rule by which Prosper proves its child (StagePeer.child asks PortKeeper.systemSigned; word for word:
+#            nested_entitlements_test.py compares them) and has the hardened runtime. Its rights: nested-entitlements.sh check.
+#   plain:   (self-signed, ad hoc) its identifier. Whose it is cannot be checked without a team, and it has no hardened runtime.
+#            It needs neither: without a team Prosper and the tool trust nobody, so no program is opened.
+check_memory_tool() {
+  local tool="$APP/Contents/MacOS/ProsperMemoryTool" team="$TEAM_ID" rule told
+  [[ -e "$tool" || "${PROSPER_MEMORY_TOOL:-}" == 1 ]] || return 0
+  if [[ "$1" == plain ]]; then
+    codesign --verify -R='identifier "ProsperMemoryTool"' "$tool" || {
+      echo "error: ProsperMemoryTool is not signed under the name ProsperMemoryTool." >&2; return 1; }
+    echo "Memory tool: signed under its name. Without a team nobody can tell whose it is, so Process Lab opens no program in this build."
+    return 0
+  fi
+  rule="anchor apple generic and certificate leaf[subject.OU] = \"$team\" and identifier \"ProsperMemoryTool\""
+  codesign --verify -R="$rule" "$tool" || {
+    echo "error: ProsperMemoryTool does not meet the rule by which Prosper proves it (PortKeeper.systemSigned)." >&2; return 1; }
+  told="$(codesign -dv "$tool" 2>&1)" && grep -qE '^CodeDirectory .* flags=0x[0-9a-f]+\(([^)]*,)?runtime[,)]' <<< "$told" || {
+    echo "error: ProsperMemoryTool lacks the hardened runtime." >&2; return 1; }
+}
+
 # Sign the app last (seals the whole bundle). A stable identity persists the TCC
 # grant; ad-hoc still works but resets permissions on each rebuild.
 if [[ "$NOTARIZE" == 1 ]]; then
@@ -582,6 +604,7 @@ PLIST
     echo "error: ProsperProcessHelper does not meet the rule the app asks of it (ProcessHelperSignature.swift)." >&2
     exit 1
   fi
+  check_memory_tool release || exit 1
   echo "Signed for notarization. Next: scripts/notarize.sh   (submits + staples)."
 else
   # --- Self-signed / ad-hoc path (unchanged) ----------------------------------
@@ -594,6 +617,7 @@ else
     echo "warn: codesign failed; permissions may not persist across rebuilds." >&2
   # No entitlements here, but a nested program without a row in the table fails now, not in the release.
   bash "$ROOT/scripts/nested-entitlements.sh" check-plain "$APP"
+  check_memory_tool plain || exit 1
 fi
 
 echo "Bundled: $APP"

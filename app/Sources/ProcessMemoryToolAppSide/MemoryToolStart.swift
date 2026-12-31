@@ -20,10 +20,23 @@ package enum MemoryToolStart {
 
     /// Not started. The tool looks at the program once more by itself, with these numbers and this path.
     package static func make(pid: Int32, _ numbers: Numbers, path: String, asker: String, session: Session, program: String,
-                             _ news: @escaping @Sendable (MemoryNews) -> Void) -> any MemoryTool {
+                             _ news: @escaping @Sendable (MemoryNews) -> Void, gone: @escaping @Sendable () -> Void) -> any MemoryTool {
         let target = LabTarget(pid: pid, unique: numbers.unique, version: numbers.version, path: path)
-        return MemoryToolClient(LabOpen(target: target, asker: asker, session: session), spawner: StageProcess.spawner(executable: program)) { event in
+        return MemoryToolClient(LabOpen(target: target, asker: asker, session: session), spawner: telling(gone, StageProcess.spawner(executable: program))) { event in
             news(said(event, session))
+        }
+    }
+
+    /// #3363: `gone` once the process has ended, or when none was started. The tool's last word comes before that, and its question can
+    /// still be on the screen then.
+    static func telling(_ gone: @escaping @Sendable () -> Void, _ spawner: @escaping StageSpawner) -> StageSpawner {
+        { pipe, onExit in
+            let child = spawner(pipe) { code in
+                onExit(code)
+                gone()
+            }
+            if child == nil { gone() }
+            return child
         }
     }
 

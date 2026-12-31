@@ -244,7 +244,7 @@ class NestedEntitlementsTests(unittest.TestCase):
             text = f.read()
         notarized, plain = text[text.index('if [[ "$NOTARIZE" == 1 ]]; then\n  # --- Developer ID'):].split("\nelse\n  # --- Self-signed", 1)
         self.assertEqual(text.count('-R="$PROCESS_HELPER_RULE"'), 1)
-        part = notarized[notarized.index("  # #3322: after the last"):notarized.index('  echo "Signed for notarization.')]
+        part = notarized[notarized.index("  # #3322: after the last"):notarized.index('  check_memory_tool release')]
         self.assertIn('-R="$PROCESS_HELPER_RULE"', part)
         signs = [m.start() for m in re.finditer(r'(?:codesign|" sign "\$APP") "\$\{SIGN_FLAGS', notarized)]
         self.assertEqual(len(signs), 4)
@@ -280,7 +280,7 @@ class NestedEntitlementsTests(unittest.TestCase):
         bundling = text[text.index("- name: Bundle Prosper.app\n"):text.index("- name: Notarize + staple\n")]
         self.assertIn('\n          PROSPER_PROCESS_HELPER: "1"\n        run: |\n          ./scripts/bundle.sh release\n', bundling)
         self.assertEqual(text.count("scripts/bundle.sh release"), 1)
-        part = text[text.index("          # #3322: the root helper of Process Inspector"):text.index('          KEYFILE="$RUNNER_TEMP')]
+        part = text[text.index("          # #3322: the root helper of Process Inspector"):text.index("          # #3363: the memory tool")]
         self.assertGreater(text.index(part), text.index("- name: Notarize + staple\n"))
         job = self.path(JOB)
 
@@ -392,8 +392,9 @@ class NestedEntitlementsTests(unittest.TestCase):
             text = f.read()
         fresh = text[text.index('APP="$ROOT/dist/Prosper.app"\n'):text.index('cp "$ROOT/scripts/Info.plist"')]
         block = text[text.index("# #3419:"):text.index("# #2625:")]
-        self.assertEqual(text.count("ProsperMemoryTool"), block.count("ProsperMemoryTool"))
-        self.assertEqual(text.count("PROSPER_MEMORY_TOOL"), block.count("PROSPER_MEMORY_TOOL"))
+        rest = text.replace(block, "").replace(text[text.index("# #3363: the memory tool"):text.index("# Sign the app last (seals")], "")
+        self.assertNotIn("ProsperMemoryTool", rest, "this block takes it along, and the check after the last signature looks at it")
+        self.assertNotIn("PROSPER_MEMORY_TOOL", rest)
         self.assertLess(text.index(block), text.index('if [[ "$NOTARIZE" == 1 ]]; then\n  # --- Developer ID'), "before the app is sealed")
         root = os.path.join(os.path.dirname(self.app), "checkout")
         built, there = os.path.join(root, "app/.build/release/ProsperMemoryTool"), os.path.join(root, "dist/Prosper.app", MEMORY_TOOL)
@@ -432,8 +433,10 @@ class NestedEntitlementsTests(unittest.TestCase):
         self.assertIn("  codesign(memory tool): ", r.stderr)
 
     def test_no_workflow_and_no_other_script_asks_for_the_memory_tool_yet(self):
-        """#3419. Before release.yml sets PROSPER_MEMORY_TOOL, in this order: sec-1's yes; the planted faults of #3390, #3392,
-        #3396, #3397, #3401, #3407, #3411 and #3419 killed; #3420 landed; and a look at the tool in the preflight, as at the process helper."""
+        """#3419. Before release.yml sets PROSPER_MEMORY_TOOL, in this order: sec-1's yes; the planted faults of #3053 (m11, m12), #3210,
+        #3390, #3392, #3396, #3397, #3401, #3407, #3411, #3418, #3419, #3420, #3422, #3425, #3426 and #3363 killed; the words of a debug
+        build looked for in a real release build, a debug build beside it. docs/process-lab-tool.md has the whole list. Done: #3420, and
+        the looks after the last signature and in the preflight (#3363)."""
         workflows, seen = os.path.join(os.path.dirname(SCRIPTS), ".github/workflows"), []
         for folder in [workflows, SCRIPTS]:
             for name in sorted(os.listdir(folder)):
@@ -443,6 +446,99 @@ class NestedEntitlementsTests(unittest.TestCase):
                             seen.append(name)
         self.assertIn("release.yml", os.listdir(workflows))
         self.assertEqual(seen, ["bundle.sh", "nested-entitlements.sh"], "the block that reads it, and a comment")
+
+    def check_tool(self, how, *before, team="TEAM123456", switch=None):
+        """#3363: check_memory_tool of bundle.sh itself. `before`: lines ahead of it, as a made-up codesign."""
+        with open(os.path.join(SCRIPTS, "bundle.sh"), encoding="utf-8") as f:
+            text = f.read()
+        function = text[text.index("check_memory_tool() {"):]
+        function = function[:function.index("\n}\n") + 3]
+        lines = ["set -euo pipefail", "APP=$1; TEAM_ID=$2", *before, function, f"check_memory_tool {how} || exit 1", "echo went on"]
+        env = {"PATH": "/usr/bin:/bin", **({} if switch is None else {"PROSPER_MEMORY_TOOL": switch})}
+        return subprocess.run(["/bin/bash", "-c", "\n".join(lines), "-", self.app, team], env=env, capture_output=True, text=True)
+
+    def assertToolEnds(self, r, said):
+        self.assertEqual((r.returncode, "went on" in r.stdout), (1, False), r.stderr)
+        self.assertIn(f"error: ProsperMemoryTool {said}\n", r.stderr)
+
+    def name_tool(self, *flags, identifier="ProsperMemoryTool", keys=None):
+        self.resign(MEMORY_TOOL, {DEBUGGER: True} if keys is None else keys, "--identifier", identifier, *(flags or ("--options", "runtime")))
+
+    def test_bundle_sh_checks_the_memory_tool_by_the_rule_prosper_proves_it_by(self):
+        no_rule, no_runtime = "does not meet the rule by which Prosper proves it (PortKeeper.systemSigned).", "lacks the hardened runtime."
+        self.name_tool()
+        self.assertToolEnds(self.check_tool("release"), no_rule)   # the name is right, the team is nobody's: signed ad hoc
+        self.assertToolEnds(self.check_tool("release", team=""), no_rule)
+        # A certificate of a team is not to be had here: a codesign that notes the rule and asks for its last part alone.
+        asked = os.path.join(os.path.dirname(self.app), "asked")
+        stub = f"""codesign() {{
+          if [[ "$2" == -R=* ]]; then printf '%s' "${{2#-R=}}" > '{asked}'; /usr/bin/codesign "$1" -R="${{2##* and }}" "$3"; else /usr/bin/codesign "$@"; fi; }}"""
+        r = self.check_tool("release", stub)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "went on\n", ""))
+        with open(asked, encoding="utf-8") as f:
+            rule = f.read()
+        self.assertEqual(run("/usr/bin/csreq", "-r=" + rule, "-t").returncode, 0, "macOS can read it")
+        with open(os.path.join(os.path.dirname(SCRIPTS), "app/Sources/CCPoolKeeperCore/PortKeeper.swift"), encoding="utf-8") as f:
+            theirs = re.findall(r'^        let text = "(anchor apple generic .*)"$', f.read(), re.M)
+        self.assertEqual(len(theirs), 1)
+        with open(os.path.join(os.path.dirname(SCRIPTS), "app/Sources/ProcessMemoryToolAppSide/MemoryToolClient.swift"), encoding="utf-8") as f:
+            name = re.search(r'static let identifier = "(\w+)"', f.read()).group(1)
+        self.assertEqual(rule, theirs[0].replace('\\"', '"').replace("\\(team)", "TEAM123456").replace("\\(identifier)", name))
+        self.name_tool(identifier="ProsperMemoryTool.other")
+        self.assertToolEnds(self.check_tool("release", stub), no_rule)
+        for flags in [("--options", "library"), ("--options", "0")]:
+            self.name_tool(*flags)
+            self.assertToolEnds(self.check_tool("release", stub), no_runtime)
+        self.name_tool("--options", "library,runtime")
+        self.assertEqual(self.check_tool("release", stub).returncode, 0)
+
+    def test_bundle_sh_says_what_it_cannot_check_without_a_team(self):
+        self.name_tool("--options", "0")
+        r = self.check_tool("plain", team="")
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertIn("Without a team nobody can tell whose it is", r.stdout)
+        self.name_tool(identifier="other")
+        self.assertToolEnds(self.check_tool("plain", team=""), "is not signed under the name ProsperMemoryTool.")
+
+    def test_bundle_sh_checks_the_memory_tool_only_when_it_is_there(self):
+        os.remove(self.path(MEMORY_TOOL))
+        for how in ["release", "plain"]:
+            for switch in [None, "", "0"]:
+                r = self.check_tool(how, switch=switch)
+                self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "went on\n", ""), how)
+            r = self.check_tool(how, switch="1")
+            self.assertEqual((r.returncode, r.stdout), (1, ""), "asked for and not there")
+
+    def test_the_preflight_of_a_release_looks_at_the_memory_tool_when_it_is_there(self):
+        """#3363: the part of release.yml itself, as its shell runs it."""
+        with open(os.path.join(os.path.dirname(SCRIPTS), ".github/workflows/release.yml"), encoding="utf-8") as f:
+            text = f.read()
+        part = text[text.index("          # #3363: the memory tool"):text.index('          KEYFILE="$RUNNER_TEMP')]
+        self.assertGreater(text.index(part), text.index("- name: Notarize + staple\n"))
+
+        def preflight(red=None):
+            r = subprocess.run(["/bin/bash", "-e", "-c", "APP=$1\n" + part + "echo passed\n", "-", self.app], capture_output=True, text=True)
+            if red is None:
+                self.assertEqual((r.returncode, r.stdout), (0, "passed\n"), r.stderr)
+            else:
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertTrue(r.stdout.startswith("::error::ProsperMemoryTool "), r.stdout)
+                self.assertIn(red, r.stdout)
+
+        self.name_tool()
+        preflight()
+        self.name_tool(identifier="ProsperMemoryTool.other")
+        preflight("is not signed as ProsperMemoryTool: Identifier=ProsperMemoryTool.other")
+        self.name_tool("--options", "library")
+        preflight("lacks the Hardened Runtime")
+        for keys in [{}, {DEBUGGER: False}, {JIT: True}, {DEBUGGER: True, JIT: True}, {DEBUGGER: True, "com.apple.security.get-task-allow": True},
+                     {DEBUGGER: True, GROUP: ["TEAM.x"]}, {DEBUGGER: "true"}]:
+            self.name_tool(keys=keys)
+            preflight("must carry the debugger right and no other")
+        codesign("--remove-signature", self.path(MEMORY_TOOL))
+        preflight("is not signed as")
+        os.remove(self.path(MEMORY_TOOL))
+        preflight()
 
     def test_build_sh_looks_at_the_sdk_of_the_memory_tool(self):
         with open(os.path.join(SCRIPTS, "build.sh"), encoding="utf-8") as f:
@@ -595,11 +691,12 @@ class NestedEntitlementsTests(unittest.TestCase):
                  'codesign "${SIGN_FLAGS[@]}" --entitlements "$BASE_ENT" "$APP"',
                  'if [[ -f "$PROFILE_SRC" ]]; then',
                  '--entitlements "$APP_ENT" "$APP"',
-                 '\n  bash "$ROOT/scripts/nested-entitlements.sh" check "$APP"\n']
+                 '\n  bash "$ROOT/scripts/nested-entitlements.sh" check "$APP"\n',
+                 '\n  check_memory_tool release || exit 1\n']
         at = [notarized.find(s) for s in order]
         self.assertNotIn(-1, at)
         self.assertEqual(at, sorted(at))
-        self.assertIn('\n  bash "$ROOT/scripts/nested-entitlements.sh" check-plain "$APP"\n', plain)
+        self.assertIn('\n  bash "$ROOT/scripts/nested-entitlements.sh" check-plain "$APP"\n  check_memory_tool plain || exit 1\n', plain)
 
 
 if __name__ == "__main__":

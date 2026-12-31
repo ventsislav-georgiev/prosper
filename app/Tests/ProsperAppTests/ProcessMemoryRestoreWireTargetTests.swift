@@ -18,7 +18,7 @@ final class ProcessMemoryRestoreWireTargetTests: XCTestCase {
     func testTheSourcesHaveNoWindowNoScanNoPortCallAndNoLog() throws {
         let dir = Self.appDir.appendingPathComponent("Sources/ProcessMemoryRestoreWire", isDirectory: true)
         let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil).filter { $0.pathExtension == "swift" }
-        XCTAssertEqual(Set(files.map(\.lastPathComponent)), ["MarkWire.swift", "MarkPipe.swift", "MarkHandOver.swift", "MarkEnds.swift", "MarkStart.swift"])
+        XCTAssertEqual(Set(files.map(\.lastPathComponent)), ["MarkWire.swift", "MarkPipe.swift", "MarkHandOver.swift", "MarkEnds.swift", "MarkSizes.swift", "MarkStart.swift"])
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8), name = file.lastPathComponent
             let allowed: Set<String> = ["Foundation", "ProcessMemoryRestore", "ProsperAppStageCore"]
