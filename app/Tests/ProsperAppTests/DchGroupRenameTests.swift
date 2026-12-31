@@ -70,7 +70,7 @@ final class DchGroupRenameTests: XCTestCase {
 
     private static let keys = ["agentIslandSidekickTabs", "agentIslandSessionGroups", "agentIslandSessionGroupsUpdated",
                                "agentIslandSidekickPattern", "agentIslandSidekickPatternUpdated", "agentIslandDchGroupsAdoptChecked",
-                               "agentIslandSessionGroupAutoColors", "agentIslandDchGroupNames"]
+                               "agentIslandSessionGroupAutoColors", "agentIslandDchGroupNames", "agentIslandDchGroupTried"]
     private static let home = DchCommand.defaultSocketDir
 
     override func setUp() {
@@ -550,6 +550,231 @@ final class DchGroupRenameTests: XCTestCase {
         for name in ["prosper-notes", "prosper-0123456G", "prosper-0123456", "prosper-012345678", "Prosper-01234567", ""] {
             XCTAssertFalse(DchGroupRename.isSpare(name), name)
         }
+    }
+
+    // MARK: - A swap that is cut short (#3384)
+
+    private var places: DchGroupRename.Places { Preferences.agentIslandDchGroupPlaces }
+    private static let faults: [FakeDch.Fault] = [.refuses, .half, .lost, .silent]
+
+    /// 1 "A" and 2 "B" change names, and step `step` goes wrong as `how` in the socket dir `bad`. The fault is over afterwards.
+    @MainActor private func halfSwapped(_ step: Int, _ how: FakeDch.Fault, dirs: [String] = [home], bad: String = home) -> (AgentIslandController, FakeDch) {
+        Self.keys.forEach(Preferences.defaults.removeObject(forKey:))
+        Preferences.agentIslandSidekickTabs = true
+        save(Self.g("1", "A"), Self.g("2", "B"))
+        let dch = FakeDch(file(), Dictionary(uniqueKeysWithValues: dirs.map { ($0, ["a": "A", "b": "B"]) })), c = controller(dch, dirs: dirs)
+        sync(c)
+        dch.lock.withLock {
+            dch.fault = { old, dir in dir == bad && (step == 2 ? DchGroupRename.isSpare(old) : old == ["A", "B"][step]) ? how : nil }
+        }
+        save(Self.g("1", "B"), Self.g("2", "A"))
+        sync(c)
+        XCTAssertTrue(places.isOpen, "control: step \(step), \(how): half way")
+        dch.lock.withLock { dch.fault = nil }
+        return (c, dch)
+    }
+
+    private static let two = [home, "/tmp/dch-test-two"]
+
+    /// Prosper ends before or right after any call of the swap (dch did it, nobody took the answer): the next start has what was
+    /// stored by then, dch's config and the sessions as they stood, and its first sync ends the swap; the one after asks nothing.
+    @MainActor func testASwapProsperEndsInIsFinishedAtTheNextStart() {
+        struct Stood { let at: DchGroupRename.Places, config: String, placed: [String: [String: String]] }
+        final class Moments: @unchecked Sendable { let lock = NSLock(); var all: [Stood] = [] }
+        for dirs in [[Self.home], Self.two] {
+            Self.keys.forEach(Preferences.defaults.removeObject(forKey:))
+            Preferences.agentIslandSidekickTabs = true
+            save(Self.g("1", "A"), Self.g("2", "B"))
+            let dch = FakeDch(file(), Dictionary(uniqueKeysWithValues: dirs.map { ($0, ["a": "A", "b": "B"]) }))
+            let c = controller(dch, dirs: dirs), moments = Moments(), run = c.runDch
+            sync(c)
+            c.runDch = { p, args, env in
+                func note() {
+                    let s = Stood(at: Preferences.agentIslandDchGroupPlaces, config: (try? String(contentsOfFile: dch.live, encoding: .utf8)) ?? "",
+                                  placed: dch.lock.withLock { dch.placed })
+                    moments.lock.withLock { moments.all.append(s) }
+                }
+                guard args.first == "--group-rename" else { return run(p, args, env) }
+                note()
+                let out = run(p, args, env)
+                note()
+                return out
+            }
+            save(Self.g("1", "B"), Self.g("2", "A"))
+            sync(c)
+            let all = moments.lock.withLock { moments.all }
+            XCTAssertEqual(all.count, 6 * dirs.count, "before and after each of the three steps in each dir")
+            for (i, m) in all.enumerated() {
+                Preferences.agentIslandDchGroupPlaces = m.at
+                XCTAssertTrue((try? m.config.write(toFile: dch.live, atomically: true, encoding: .utf8)) != nil)
+                dch.lock.withLock { dch.placed = m.placed }
+                let name = "\(dirs.count) dir(s), ended at \(i), \(m.at)", next = controller(dch, dirs: dirs)
+                sync(next)
+                for d in dirs { XCTAssertEqual(dch.groups(d), ["a": "B", "b": "A"], name) }
+                XCTAssertEqual(groupLines(dch), ["B =", "A ="], name)
+                XCTAssertEqual(places, .init(names: ["1": "B", "2": "A"]), name)
+                let calls = dch.renames.count
+                sync(next)
+                XCTAssertEqual(dch.renames.count, calls, "\(name): over")
+            }
+        }
+    }
+
+    /// The person renames the groups again after any step went wrong in any way, also done with no answer: back, one to a third
+    /// name, both to new ones. The next sync brings each group's session under the name its group has now.
+    @MainActor func testARenameAfterAFailedStepWins() {
+        for dirs in [[Self.home], Self.two] {
+            for step in 0..<3 {
+                for how in Self.faults {
+                    for (one, other) in [("A", "B"), ("C", "A"), ("B", "C"), ("C", "D")] {
+                        let name = "\(dirs.count) dir(s), step \(step), \(how), now \(one) and \(other)"
+                        let (_, dch) = halfSwapped(step, how, dirs: dirs, bad: dirs.last ?? Self.home)
+                        save(Self.g("1", one), Self.g("2", other))
+                        sync(controller(dch, dirs: dirs))
+                        for d in dirs { XCTAssertEqual(dch.groups(d), ["a": one, "b": other], "\(name): \(dch.renames)") }
+                        XCTAssertEqual(groupLines(dch), ["\(one) =", "\(other) ="], name)
+                        XCTAssertEqual(places, .init(names: ["1": one, "2": other]), name)
+                    }
+                }
+            }
+        }
+    }
+
+    /// One of the two groups is deleted while the swap is half way, and dch fails once more: the other group ends with its own
+    /// session alone, and the deleted one's is in none.
+    @MainActor func testADeletedGroupsSessionsDoNotComeIntoTheOther() {
+        for again in [false, true] {
+            for step in 0..<3 {
+                for how in Self.faults {
+                    for (left, session, name, gone) in [("1", "a", "B", "b"), ("2", "b", "A", "a")] {
+                        let what = "step \(step), \(how), \(left) is left, again: \(again)", (c, dch) = halfSwapped(step, how)
+                        save(Self.g(left, name))
+                        if again {
+                            dch.lock.withLock { dch.fault = { _, _ in .refuses } }
+                            sync(c)
+                            XCTAssertNotEqual(dch.groups()["a"], dch.groups()["b"], what)
+                            dch.lock.withLock { dch.fault = nil }
+                        }
+                        sync(c)
+                        XCTAssertEqual(dch.groups()[session], name, "\(what): \(dch.renames)")
+                        XCTAssertNotEqual(dch.groups()[gone], name, "\(what): \(dch.renames)")
+                        XCTAssertEqual(groupLines(dch), ["\(name) ="], what)
+                        XCTAssertEqual(places, .init(names: [left: name]), what)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The same from the start: A is deleted, B takes its name at once, and dch refuses the first step.
+    @MainActor func testADeletedGroupsNameTakenAtOnceIsTriedAgain() {
+        let (c, dch) = started(Self.g("1", "A"), Self.g("2", "B"), placed: ["a": "A", "b": "B"])
+        dch.lock.withLock { dch.fault = { _, _ in .refuses } }
+        save(Self.g("2", "A"))
+        sync(c)
+        XCTAssertEqual(dch.groups(), ["a": "A", "b": "B"], "control: refused")
+        dch.lock.withLock { dch.fault = nil }
+        sync(c)
+        XCTAssertEqual(dch.groups()["b"], "A", "\(dch.renames)")
+        XCTAssertNotEqual(dch.groups()["a"], "A", "in no group")
+        XCTAssertEqual(places, .init(names: ["2": "A"]))
+    }
+
+    /// `c` with a runner that gives each job to the fake: `--group-set` and `--spawn --group` put the session there.
+    @MainActor private func byHand(_ c: AgentIslandController, _ dch: FakeDch, _ args: Lines) {
+        c.controlEnv = { ["DCH_SOCKET_DIR": $0] }
+        c.listSessions = { _ in [] }
+        c.readHistory = { _, _ in [] }
+        c.historyDirs = { ["/tmp/dch-test"] }   // where a new one starts: no dir of a real dch is read
+        c.readLiveRecords = { _ in [] }
+        c.runner = DchActionRunner(bound: 60, launch: { _, argv, _, _, onPid, _ in
+            onPid(4242)
+            args.add(argv.joined(separator: " "))
+            let group = argv.first == "--group-set" ? argv.dropFirst(2).first : argv.firstIndex(of: "--group").flatMap { argv.dropFirst($0 + 1).first }
+            if let name = argv.dropFirst().first { dch.lock.withLock { dch.placed[Self.home]?[name] = group } }
+            return (0, Data())
+        }, signal: { _ in })
+    }
+
+    @MainActor private func until(_ what: String, _ done: () -> Bool) {
+        let end = Date().addingTimeInterval(30)
+        while !done(), Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertTrue(done(), what)
+    }
+
+    /// After a failed step the person puts sessions where they belong. The swap is ended first, and what dch still refuses is
+    /// forgotten: no later sync takes a session out of the group it was put into, nor one that was started there.
+    @MainActor func testASessionPlacedByHandAfterAFailedStepStays() {
+        for still in [false, true] {
+            for step in 0..<3 {
+                for way in ["moved", "started"] {
+                    let what = "step \(step), still failing: \(still), \(way)", (c, dch) = halfSwapped(step, .refuses), args = Lines()
+                    byHand(c, dch, args)
+                    c.store?.controlDch = c.controlDch()
+                    c.store?.sessions = way == "moved" ? [row("a", "", "")] : []
+                    c.store?.sessionGroups = Preferences.agentIslandSessionGroups
+                    if still { dch.lock.withLock { dch.fault = { _, _ in .refuses } } }
+                    if way == "moved" {
+                        XCTAssertTrue(c.setGroup(row("a", "", ""), group: "A"), what)
+                    } else {
+                        XCTAssertTrue(c.spawn(in: "/Users/example", command: ["claude"], name: "a", group: "A") != nil, what)
+                    }
+                    until(what) { args.all.count == 1 && [Self.home, "/tmp/dch-test"].allSatisfy { !c.runner.isBusy(AgentSessionKey(dir: $0, name: "a")) } }
+                    drain(c)
+                    XCTAssertFalse(places.isOpen, what)
+                    XCTAssertEqual(places.names, ["1": "B", "2": "A"], what)
+                    XCTAssertEqual(dch.groups()["a"], "A", "\(what): where the person put it")
+                    if !still { XCTAssertEqual(dch.groups()["b"], "A", "\(what): the swap was ended first") }
+                    dch.lock.withLock { dch.fault = nil }
+                    let calls = dch.renames.count
+                    sync(controller(dch))
+                    XCTAssertEqual(dch.renames.count, calls, "\(what): nothing goes on")
+                    XCTAssertEqual(dch.groups()["a"], "A", "\(what): and it stays there")
+                }
+            }
+        }
+    }
+
+    /// Another device puts a session into a group here: the same, before its dch runs.
+    @MainActor func testAnotherDevicesMoveEndsTheSwapFirst() {
+        let (c, dch) = halfSwapped(1, .refuses), shared = AgentIslandController.shared
+        let seams = (shared.dchConfigPath, shared.controlDch, shared.runDch, shared.autoAllowOn, shared.after, shared.seedDirs, shared.store)
+        defer { (shared.dchConfigPath, shared.controlDch, shared.runDch, shared.autoAllowOn, shared.after, shared.seedDirs, shared.store) = seams }
+        (shared.dchConfigPath, shared.controlDch, shared.runDch, shared.autoAllowOn, shared.after, shared.seedDirs, shared.store) =
+            (c.dchConfigPath, c.controlDch, c.runDch, c.autoAllowOn, c.after, c.seedDirs, nil)
+        for _ in 0..<2 {   // the second finds nothing half way
+            let byHand = DchGroupEdit.Host().byHand, back = expectation(description: "the swap was ended")
+            DispatchQueue.global().async { byHand(); back.fulfill() }
+            wait(for: [back], timeout: 30)
+            XCTAssertEqual(dch.groups(), ["a": "B", "b": "A"])
+            XCTAssertEqual(places, .init(names: ["1": "B", "2": "A"]))
+        }
+        drain(shared)
+        for argv in [["--group-set", "api", "Work", "--json"], ["--spawn", "api", "--group", "Work", "--", "claude"]] {
+            XCTAssertTrue(DchGroupEdit.placesByHand(argv), "\(argv)")
+        }
+        for argv in [["--spawn", "api", "--", "claude", "--group"], ["--spawn", "--group"], ["--restart", "api", "--group"], []] {
+            XCTAssertFalse(DchGroupEdit.placesByHand(argv), "\(argv)")
+        }
+    }
+
+    /// Nothing half way: a move by hand asks for no sync and waits for none.
+    @MainActor func testWithNothingHalfWayAMoveByHandWritesNoConfig() {
+        let (c, dch) = started(Self.g("1", "A"), Self.g("2", "B"), placed: ["a": "A"])
+        XCTAssertTrue(c.endOpenGroupSwap() == nil)
+        save(Self.g("1", "C"), Self.g("2", "B"))
+        XCTAssertTrue(c.endOpenGroupSwap() == nil, "a rename no sync began is none")
+        drain(c)
+        XCTAssertEqual(dch.renames, [])
+    }
+
+    /// A name dch does not take moved nothing: only the group's old name is remembered of that step.
+    func testARefusedNameIsNoSecondPlace() {
+        var at = DchGroupRename.Places(names: ["1": "A"])
+        at.begin(.init(old: "A", new: "B"))
+        XCTAssertEqual(at, .init(names: ["1": "A"], tried: ["1": "B"]))
+        at.end(.init(old: "A", new: "B"), .failed("bad_name"))
+        XCTAssertEqual(at, .init(names: ["1": "A"]))
     }
 
     // MARK: - One rename

@@ -231,10 +231,13 @@ final class DchCtlServedTests: XCTestCase {
 
     func testEachVerbReachesDchWordForWord() throws {
         for argv in Self.good {
-            let f = try fake(), r = rig(f.path, dch: Self.new)
+            let f = try fake(), r = rig(f.path, dch: Self.new), hands = DchGroupRenameTests.Lines()
+            let argvFile = URL(fileURLWithPath: f.path).deletingLastPathComponent().appendingPathComponent("argv").path
+            r.conn.groupHost.byHand = { hands.add(FileManager.default.fileExists(atPath: argvFile) ? "after dch" : "before dch") }
             r.queue.sync { r.conn.ingest(DchFrame.encode(DchFrame.ctl, json: ["argv": argv])) }
             XCTAssertTrue(wait(20) { r.box.all.last == DchCtl.exitFrame(0) }, argv[0])
             XCTAssertEqual(f.argv(), argv.joined(separator: "\n") + "\n")
+            XCTAssertEqual(hands.all, argv[0] == "--group-set" ? ["before dch"] : [], "#3384: \(argv[0])")
             XCTAssertEqual(r.box.closes, 0, "warm: \(argv[0])")
         }
     }

@@ -1,0 +1,28 @@
+{
+ "entry": 3384,
+ "filter": "DchGroupRenameTests",
+ "note": "#3384: a swap of two group names that is cut short, and the unsent first prompts. Every row works on fakes: no dch, no host, no window shown.",
+ "mutants": [
+  {"name": "a-step-is-not-stored", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "                        Self.storeGroupPlaces(places)\n", "new": "",
+   "expect": "killed", "filter": "DchGroupRenameTests/testASwapProsperEndsInIsFinishedAtTheNextStart"},
+  {"name": "a-begun-step-is-forgotten", "file": "app/Sources/ProsperApp/AgentIsland/DchGroupRename.swift",
+   "old": "guard let old = names[id], !same(old, new) else { continue }", "new": "guard let old = names[id], old.isEmpty else { continue }",
+   "expect": "killed", "filter": "DchGroupRenameTests/testARenameAfterAFailedStepWins"},
+  {"name": "a-deleted-groups-name-is-forgotten", "file": "app/Sources/ProsperApp/AgentIsland/DchGroupRename.swift",
+   "old": "for (id, name) in at.names where open.contains(SessionGroup.nameKey(name)) {", "new": "for (id, name) in at.names where out.names[id] != nil && open.contains(SessionGroup.nameKey(name)) {",
+   "expect": "killed", "filter": "DchGroupRenameTests/testADeletedGroupsNameTakenAtOnceIsTriedAgain"},
+  {"name": "a-swap-goes-on-over-a-move-by-hand", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "{ Self.storeGroupPlaces(.init(names: names)) } } }", "new": "{ _ = names } } }",
+   "expect": "killed", "filter": "DchGroupRenameTests/testASessionPlacedByHandAfterAFailedStepStays"},
+  {"name": "another-devices-move-ends-no-swap", "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "            if DchGroupEdit.placesByHand(argv) { byHand() }   // #3384\n", "new": "            _ = byHand\n",
+   "expect": "killed", "filter": "DchCtlServedTests/testEachVerbReachesDchWordForWord"},
+  {"name": "one-short-list-takes-a-draft", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteStart.swift",
+   "old": "if list > first { over.append(k) }", "new": "if list >= first { over.append(k) }",
+   "expect": "killed", "filter": "AgentRemoteStartTests/testAShortListTakesNoDraft"},
+  {"name": "an-old-draft-over-a-new-session", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "guard now.path.isEmpty, now != was else { return false }", "new": "guard now.path.isEmpty, now.dev != was.dev else { return false }",
+   "expect": "killed", "filter": "AgentWindowD1Tests/testUnsentFirstIsNotShownOverANewSessionOfTheName"}
+ ]
+}

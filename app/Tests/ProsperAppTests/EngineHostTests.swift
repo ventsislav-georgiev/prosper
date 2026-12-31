@@ -242,6 +242,7 @@ final class EngineHostTests: XCTestCase {
             (K.agentBlocks, "agentBlocks"),   // #2790
             (K.agentIslandDchGroupsAdoptChecked, "agentIslandDchGroupsAdoptChecked"),
             (K.agentIslandDchGroupNames, "agentIslandDchGroupNames"),   // #3312
+            (K.agentIslandDchGroupTried, "agentIslandDchGroupTried"),   // #3384
             (K.agentIslandNewSessionCommand, "agentIslandNewSessionCommand"), (K.agentIslandAutoAllow, "agentIslandAutoAllow"),
             (K.agentIslandFollowsTheme, "agentIslandFollowsTheme"), (K.agentIslandShowPlanUsage, "agentIslandShowPlanUsage"),
             (K.agentIslandOtherMacs, "agentIslandOtherMacs"), (K.agentIslandOtherMacListed, "agentIslandOtherMacListed"),   // #3300
@@ -1107,7 +1108,7 @@ final class EngineHostTests: XCTestCase {
         var listed: [String] = ["Server/DchConnection.swift adoptSessionGroups", "Server/DchConnection.swift adoptSidekickPattern",
                                 "Server/DchConnection.swift sessionGroupColors",
                                 "\(island) agentIslandDchGroupsAdoptChecked", "\(island) agentIslandNewSessionCommand",
-                                "\(island) agentIslandDchGroupNames",   // #3312: the names in the dch config just written
+                                "\(island) agentIslandDchGroupPlaces",   // #3312, #3384: the names in the dch config, and a rename on its way
                                 "\(island) editSessionGroups", "\(island) removeRetiredRowDetailKeys",
                                 "Server/DchGroupEdit.swift editSessionGroups"]   // #3311: another Mac's edit
         listed += Array(repeating: "\(island) sessionGroupColors", count: 4)

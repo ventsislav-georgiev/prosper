@@ -871,7 +871,7 @@ final class DchConnection: @unchecked Sendable {
             .map { DchCtlInput(count: $0, stall: ctl.inputStall, now: ctl.uptime, after: ctl.after) }
         let job = DchCtlJob(input: input)
         ctlJob = job
-        let follows = self.follows, log = self.log
+        let follows = self.follows, log = self.log, byHand = groupHost.byHand
         DispatchQueue.global(qos: .userInitiated).async { [device, leave] in
             defer { leave() }   // reaped, or never ran
             let (path, why) = vetted ?? vet()
@@ -902,6 +902,7 @@ final class DchConnection: @unchecked Sendable {
             }
             // #1680, serve's ctl_busy (serve.c:1538-1574@v1.99.0): a counted follow busy at its start (nothing out but
             // "dch: busy", exit 1) runs once more DchCtl.retryDelay later, nothing sent, its slot kept; never a third run.
+            if DchGroupEdit.placesByHand(argv) { byHand() }   // #3384
             for attempt in 1...2 {
                 let busy = job.run(path: path, argv: runArgv, env: env, cwd: cwd, follow: follow, cap: ctl.cap, stdin: run.stdin,
                                    holdBusy: counted && attempt == 1, afterReap: ctl.afterReap, timeout: timeout, grace: ctl.grace(for: argv),

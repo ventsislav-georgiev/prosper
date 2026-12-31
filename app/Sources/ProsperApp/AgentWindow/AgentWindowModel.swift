@@ -5333,6 +5333,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         if selectedOnly {
             guard visible, !closed, let f = focusedRuntime, f.ended == nil, case .live(let s)? = f.content, s.key == key else { return }
         }
+        if interaction.controller?.dropOldUnsentFirst(key) == true, unsentFirst?.key == key { unsentFirst = nil }   // #3384
         if let t = interaction.controller?.unsentFirst[key], unsentFirst != UnsentFirst(key: key, text: t) {
             unsentFirst = UnsentFirst(key: key, text: t)
         }
@@ -5345,11 +5346,13 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         if unsentFirst != u { unsentFirst = u }
     }
 
-    /// #3360: the drafts of sessions their Macs no longer list, with their notice. A Mac that does not answer ended nothing, nor
-    /// does a list that nobody keeps up now.
+    /// #3360: the drafts of sessions their Macs no longer list (#3384: in two lists), with their notice. A Mac that does not
+    /// answer ended nothing, nor does a list that nobody keeps up now.
     func dropEndedFarDrafts() {
         guard remotes.speaks else { return }
-        let over = farDrafts.took(lists: remotes.listsNow) { remotes.answers(String($0.dir.dropFirst())) == true }
+        let over = farDrafts.took(list: remotes.listsTaken, row: { k in
+            remotes.listsNow(k) ? remotes.remoteSessions.first { AgentSidebar.key($0) == k } : nil
+        }) { remotes.answers(String($0.dir.dropFirst())) == true }
         if let u = unsentFirst, over.contains(u.key) { unsentFirst = nil }
     }
 

@@ -22,6 +22,8 @@ enum DchGroupRename {
 
     /// No JSON line: a timeout, a usage error (exit 2), a dch that could not be run.
     static let noAnswer = "no_answer"
+    /// dch, or Prosper for it, does not take the name.
+    static let badName = "bad_name"
     /// Reasons that hold for every socket dir (the name, or the config's own groups): the other dirs are not asked.
     private static let reasonsOfTheGroup: Set<String> = ["bad_name", "no_group", "exists"]
     private static let maxMoved = 1_000_000
@@ -40,6 +42,43 @@ enum DchGroupRename {
     static func names(_ groups: [SessionGroup]) -> [String: String] {
         Dictionary(SessionGroup.normalized(groups).filter { !DchConfigWriter.groupValues([$0]).isEmpty }.map { ($0.id, $0.name) },
                    uniquingKeysWith: { a, _ in a })
+    }
+
+    /// #3384: where the sessions placed by hand are while a rename is on its way: under `names[id]`, the name the group's last
+    /// step that worked gave them, and, when a step has begun whose end is not known (it failed, dch did not answer, Prosper
+    /// ended), some or all of them under `tried[id]`. `runAll` runs no step into another group's name, so both are the group's own.
+    struct Places: Equatable, Sendable {
+        var names: [String: String]
+        var tried: [String: String] = [:]
+
+        /// A rename that is not through: the config may have other names than these, so no call may read it (`run`'s `own`).
+        var isOpen: Bool { !tried.isEmpty || goesOn(names) }
+
+        private func id(_ s: Step) -> String? { names.filter { same($0.value, s.old) }.keys.min() }
+
+        /// Stored before dch is asked.
+        mutating func begin(_ s: Step) {
+            if let id = id(s) { tried[id] = s.new }
+        }
+
+        /// Once dch has answered; stored with the next step, for until then `tried` says enough. A name dch does not take moved nothing, now or before.
+        mutating func end(_ s: Step, _ a: Answer) {
+            guard let id = id(s) else { return }
+            if a.isOK { names[id] = s.new }
+            if a.isOK || a.reason == badName { tried[id] = nil }
+        }
+    }
+
+    /// The renames that take `at` to `groups`: first each group with a step that was begun comes under one name again, by the same
+    /// step once more (what stands under the new name already stays there); then the plan as ever.
+    static func plan(_ at: Places, _ groups: [SessionGroup]) -> [Step] {
+        var names = at.names, first: [Step] = []
+        for (id, new) in at.tried.sorted(by: { $0.key < $1.key }) {
+            guard let old = names[id], !same(old, new) else { continue }
+            first.append(Step(old: old, new: new))
+            names[id] = new
+        }
+        return first + plan(names, groups)
     }
 
     /// The renames that take the config's names `had` (id to name) to `groups`, in an order where no step meets a name still
@@ -134,28 +173,27 @@ enum DchGroupRename {
         }
     }
 
-    /// The names to remember: the groups' own, but for a swap that is not through (its way out of the spare name failed or was
-    /// not run) the name each group's sessions left last, so the next sync's `plan` goes on from there; so too for a rename
-    /// that was not run beside it. Any other failure is not tried again.
+    /// What to remember of a sync: the groups' own names, but for a swap that is not through (its way into or out of the spare
+    /// name failed or was not run) where each group's sessions are (`at`, after the steps), so the next sync's `plan` goes on from
+    /// there; so too for a rename that was not run beside it. Any other failure is not tried again.
+    /// #3384: `had`, the places before the steps: a begun step that failed again is not through either; and a deleted group stays
+    /// remembered while its sessions stand under a name that is still to be freed.
     /// `answers` empty: no step ran, and what was left half way still is.
-    static func remember(_ had: [String: String], _ groups: [SessionGroup], _ steps: [Step], _ answers: [Answer]) -> [String: String] {
-        var out = names(groups)
-        guard !answers.isEmpty else {
-            for (id, name) in had where isSpare(name) && out[id] != nil { out[id] = name }
-            return out
-        }
+    static func remember(_ had: Places, _ at: Places, _ groups: [SessionGroup], _ steps: [Step], _ answers: [Answer]) -> Places {
+        var out = Places(names: names(groups))
+        guard !answers.isEmpty else { return had.isOpen && !steps.isEmpty ? had : out }
         var open: Set<String> = []   // the names of the swaps that are not through: back from each way out
         var isStuck = false
+        let begun = Set(had.tried.flatMap { [$0.value, had.names[$0.key] ?? $0.value] }.map(SessionGroup.nameKey))
         for (s, a) in zip(steps, answers).reversed() where !a.isOK {
-            let key = SessionGroup.nameKey(s.old)
-            isStuck = isStuck || isSpare(s.old)
-            if isSpare(s.old) || open.contains(key) || a.reason == notRun { open.formUnion([key, SessionGroup.nameKey(s.new)]) }
+            let key = SessionGroup.nameKey(s.old), again = begun.contains(key) && begun.contains(SessionGroup.nameKey(s.new))
+            isStuck = isStuck || isSpare(s.old) || isSpare(s.new) || again
+            if isSpare(s.old) || again || open.contains(key) || a.reason == notRun { open.formUnion([key, SessionGroup.nameKey(s.new)]) }
         }
         guard isStuck else { return out }
-        for id in out.keys {
-            guard var at = had[id] else { continue }
-            for (s, a) in zip(steps, answers) where a.isOK && same(s.old, at) { at = s.new }
-            if open.contains(SessionGroup.nameKey(at)) { out[id] = at }
+        for (id, name) in at.names where open.contains(SessionGroup.nameKey(name)) {
+            out.names[id] = name
+            out.tried[id] = at.tried[id]
         }
         return out
     }
@@ -177,7 +215,7 @@ enum DchGroupRename {
     /// `own` (#3360): `config` no longer has the old name, so the first dir gets one of its own too. A step of a swap is tried
     /// again at each sync, so there a dch that does not answer is asked in no further dir: one call's limit is the longest wait.
     static func run(_ step: Step, dch: String, config: String, dirs: [String], own ownFirst: Bool = false, call: Call) -> Answer {
-        guard let args = args(step) else { return .failed("bad_name") }
+        guard let args = args(step) else { return .failed(badName) }
         func one(_ dir: String, _ config: String) -> Answer {
             var env = AgentIsland.listEnv(dir: dir)
             env["DCH_CONFIG"] = config

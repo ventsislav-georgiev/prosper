@@ -131,6 +131,11 @@ enum DchGroupEdit: Equatable, Sendable {
         return (try? e.encode(s.utf8.count <= maxEchoBytes ? s : "")).map { String(decoding: $0, as: UTF8.self) } ?? "\"\""
     }
 
+    /// #3384: a call that puts a session into a group: `--group-set`, or a start with `--group` among its flags.
+    static func placesByHand(_ argv: [String]) -> Bool {
+        argv.first == "--group-set" || argv.first == "--spawn" && argv.dropFirst(2).prefix { $0 != "--" }.contains("--group")
+    }
+
     // MARK: - On this Mac
 
     /// Where the list is and how it is saved; tests give their own.
@@ -149,6 +154,11 @@ enum DchGroupEdit: Equatable, Sendable {
         /// #3379: told once dch's config was written with the groups stored by now.
         var written: @MainActor @Sendable (_ done: @escaping @Sendable () -> Void) -> Void = {
             AgentIslandController.shared.whenDchConfigWritten($0)
+        }
+        /// #3384: before another device puts a session into a group here; never on main.
+        var byHand: @Sendable () -> Void = {
+            guard EngineSettings.current.agentIslandDchGroupPlaces.isOpen else { return }
+            DispatchQueue.main.sync { MainActor.assumeIsolated { AgentIslandController.shared.endOpenGroupSwap() } }?()
         }
     }
 

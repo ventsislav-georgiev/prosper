@@ -393,6 +393,7 @@ enum Preferences {
         static let agentIslandSessionGroupsUpdated = EngineSettings.Key.agentIslandSessionGroupsUpdated   // #1756: ms, per Mac
         static let agentIslandDchGroupsAdoptChecked = EngineSettings.Key.agentIslandDchGroupsAdoptChecked   // #1788: Bool, per Mac
         static let agentIslandDchGroupNames = EngineSettings.Key.agentIslandDchGroupNames   // #3312: [id: name], per Mac
+        static let agentIslandDchGroupTried = EngineSettings.Key.agentIslandDchGroupTried   // #3384: [id: name], per Mac
         static let agentIslandSessionGroupAutoColors = EngineSettings.Key.agentIslandSessionGroupAutoColors   // #2061: [id: "#RRGGBB"], per Mac
         static let agentIslandNewSessionCommand = EngineSettings.Key.agentIslandNewSessionCommand   // #606
         static let agentIslandCodexCommand = EngineSettings.Key.agentIslandCodexCommand   // #1997; #2652: one name, the engine reader's
@@ -1368,6 +1369,18 @@ enum Preferences {
     static var agentIslandDchGroupNames: [String: String] {
         get { EngineSettings(store: defaults).agentIslandDchGroupNames }
         set { defaults.set(newValue, forKey: Keys.agentIslandDchGroupNames) }
+    }
+
+    /// #3384: those names with the step that was begun and has no known end, stored before each step (any thread). Per Mac.
+    static var agentIslandDchGroupPlaces: DchGroupRename.Places {
+        get { EngineSettings(store: defaults).agentIslandDchGroupPlaces }
+        set {
+            let had = agentIslandDchGroupPlaces
+            if newValue.names != had.names { agentIslandDchGroupNames = newValue.names }
+            guard newValue.tried != had.tried else { return }
+            if newValue.tried.isEmpty { defaults.removeObject(forKey: Keys.agentIslandDchGroupTried) }
+            else { defaults.set(newValue.tried, forKey: Keys.agentIslandDchGroupTried) }
+        }
     }
 
     /// #2069: the group 0x2d and the one-pattern field stand for: the first that is not manual-only. A blank Sidekicks

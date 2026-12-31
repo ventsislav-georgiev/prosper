@@ -280,22 +280,43 @@ enum AgentRemoteStart {
         struct Draft: Equatable { let text: String, why: String, unknown: Bool }
         static let shared = Drafts()
         private var kept: [AgentSessionKey: Draft] = [:]
-        /// #3360: those a list had since: only such a one can be gone from a list.
-        private var seen: Set<AgentSessionKey> = []
+        /// #3360: those a list had since, only such a one can be gone from a list; #3384: with what the list told of them.
+        private var seen: [AgentSessionKey: Mark] = [:]
+        /// #3384: the first list of those in a row that lacks it.
+        private var missing: [AgentSessionKey: Int] = [:]
         subscript(_ key: AgentSessionKey) -> Draft? {
             get { kept[key] }
             set {
                 kept[key] = newValue
-                if newValue == nil { seen.remove(key) }
+                if newValue == nil { (seen[key], missing[key]) = (nil, nil) }
             }
         }
 
-        /// #3360: a list came: the draft of a session that was in one and is gone goes too, or a later session of its name would
-        /// show it. What went.
-        func took(lists: (AgentSessionKey) -> Bool, gone: (AgentSessionKey) -> Bool) -> [AgentSessionKey] {
-            guard !kept.isEmpty else { return [] }
-            seen.formUnion(kept.keys.filter(lists))
-            let over = kept.keys.filter { seen.contains($0) && !lists($0) && gone($0) }
+        /// #3384: what tells a session of another Mac from a later one of its name, as SessionTalkFar.mark: that list has no start
+        /// and no id. Only what both said counts.
+        struct Mark: Equatable {
+            var agent: AgentSidebar.AgentKind?, folder: String?
+            func isAnother(_ m: Mark) -> Bool {
+                agent != nil && m.agent != nil && agent != m.agent || folder != nil && m.folder != nil && folder != m.folder
+            }
+        }
+
+        /// #3360: the draft of a session that was in a list and is gone goes too, or a later session of its name would show it.
+        /// #3384: gone is what two lists in a row lack (`list` counts those that came), as one can be short or late; and one that
+        /// has another agent or folder now is another session. What went.
+        func took(list: Int, row: (AgentSessionKey) -> AgentSidebar.Remote?, gone: (AgentSessionKey) -> Bool) -> [AgentSessionKey] {
+            var over: [AgentSessionKey] = []
+            for k in Array(kept.keys) {
+                if let r = row(k) {
+                    let was = seen[k], now = Mark(agent: r.agent ?? was?.agent, folder: r.cwd ?? was?.folder)
+                    (seen[k], missing[k]) = (now, nil)
+                    if was?.isAnother(now) == true { over.append(k) }
+                } else if seen[k] != nil, gone(k) {
+                    let first = missing[k] ?? list
+                    missing[k] = first
+                    if list > first { over.append(k) }
+                }
+            }
             for k in over { self[k] = nil }
             return over
         }

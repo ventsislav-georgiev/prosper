@@ -556,6 +556,10 @@ final class AgentRemoteStartTests: XCTestCase {
             take(r, ["web", "site"])
             XCTAssertEqual(r.m.farDrafts[Self.key]?.text, "old", "still there")
             take(r, ["web"])
+            r.m.refresh()
+            XCTAssertEqual(r.m.farDrafts[Self.key]?.text, "old", "one list can be short, and a refresh is none")
+            take(r, ["web"])
+            r.m.refresh()   // a list without news asks for no refresh of its own
             XCTAssertTrue(gone(r), "shown: \(shown)")
             take(r, ["web", "site"])
             r.m.select(Self.row)
@@ -570,7 +574,53 @@ final class AgentRemoteStartTests: XCTestCase {
         r.m.refresh()
         XCTAssertTrue(kept(r))
         take(r, ["web"])
+        XCTAssertTrue(kept(r), "#3384: the list of a Mac that did not answer is not the first of two")
+        r.lister.answer(Self.quiet(["web"]))
+        r.log.clock += AgentWindowModel.remoteIdleMax
+        r.m.refresh()
+        r.m.refresh()
+        XCTAssertTrue(kept(r), "nor the second")
+        take(r, ["web"])
         XCTAssertTrue(gone(r), "it answers, and the session is gone")
+    }
+
+    /// #3384: one list lacks the session and the next has it again; and a call that brought no list counts for nothing.
+    func testAShortListTakesNoDraft() throws {
+        let r = try undelivered()
+        for _ in 0..<2 {
+            take(r, ["web"])
+            r.lister.answer("no list")
+            r.log.clock += AgentWindowModel.remoteIdleMax
+            r.m.refresh()
+            r.m.refresh()
+            XCTAssertEqual(r.m.farDrafts[Self.key]?.text, "old", "no list came")
+            take(r, ["web", "site"])
+            XCTAssertEqual(r.m.farDrafts[Self.key]?.text, "old", "it is there again")
+        }
+    }
+
+    /// #3384: ended and started anew under its name while the window was hidden: no list lacked it, but this one runs elsewhere.
+    func testAnotherSessionOfTheNameAfterAHiddenWindowHasNoDraft() throws {
+        for folder in ["site", "other"] {
+            let r = try undelivered()
+            r.m.setVisible(false)
+            r.lister.answer(Self.list(["web", "site"]).replacingOccurrences(of: "/Users/example/site", with: "/Users/example/" + folder))
+            r.log.clock += AgentWindowModel.remoteIdleMax
+            r.m.setVisible(true)
+            r.m.refresh()
+            r.m.select(Self.row)
+            XCTAssertEqual(gone(r), folder == "other", folder)
+            XCTAssertEqual(kept(r), folder == "site", folder)
+        }
+    }
+
+    func testWhatTellsTwoSessionsOfAFarNameApart() {
+        typealias Mark = Start.Drafts.Mark
+        let a = Mark(agent: .claude, folder: "/a")
+        XCTAssertFalse(a.isAnother(a))
+        XCTAssertFalse(Mark().isAnother(a) || a.isAnother(Mark()), "not said is not another")
+        XCTAssertTrue(a.isAnother(Mark(agent: .codex, folder: "/a")))
+        XCTAssertTrue(a.isAnother(Mark(folder: "/b")))
     }
 
     /// The list that comes first can be from before the start.

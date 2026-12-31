@@ -216,6 +216,24 @@ extension AgentWindowD1Tests {
         }
     }
 
+    /// #3384: the session ends and a new one takes its name while the window is hidden: its socket is another one, so the old
+    /// first message is neither shown nor kept. The same socket, or none to compare: it stays.
+    @MainActor
+    func testUnsentFirstIsNotShownOverANewSessionOfTheName() throws {
+        typealias Socket = DchFollows.Key
+        let old = Socket(device: "", path: "", dev: 1, ino: 7), none = Socket(device: "", path: "/tmp/dch-test/api.sock", dev: 0, ino: 0)
+        for (was, now, stays) in [(old, Socket(device: "", path: "", dev: 1, ino: 8), false), (old, old, true), (old, none, true), (none, old, true)] {
+            try withUnsentFirst(terminalSetup: { m, _ in m.island().sessionSocket = { _ in was } }) { m, _, island, a, _ in
+                XCTAssertTrue(m.unsentFirst != nil, "control: shown")
+                m.setVisible(false)
+                island.sessionSocket = { _ in now }
+                m.setVisible(true)
+                XCTAssertEqual(m.unsentFirst?.text, stays ? Self.unsentRaw : nil, "\(was) then \(now)")
+                XCTAssertEqual(island.unsentFirst[a.key], stays ? Self.unsentRaw : nil, "\(was) then \(now)")
+            }
+        }
+    }
+
     /// The session ends in the pane: the notice goes with it, and the record (nothing can send it now).
     @MainActor
     func testUnsentFirstGoesWhenTheSessionEnds() throws {

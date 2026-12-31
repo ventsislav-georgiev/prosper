@@ -12,7 +12,7 @@ import XCTest
 final class DchGroupEditTests: XCTestCase {
     private static let keys = ["agentIslandSidekickTabs", "agentIslandSessionGroups", "agentIslandSessionGroupsUpdated",
                                "agentIslandSidekickPattern", "agentIslandSidekickPatternUpdated", "agentIslandDchGroupsAdoptChecked",
-                               "agentIslandSessionGroupAutoColors", "agentIslandDchGroupNames"]
+                               "agentIslandSessionGroupAutoColors", "agentIslandDchGroupNames", "agentIslandDchGroupTried"]
     private static let home = DchCommand.defaultSocketDir
 
     override func setUp() {

@@ -67,6 +67,7 @@ package struct EngineSettings {
         package static let agentBlocks = "agentBlocks"   // #2790
         package static let agentIslandDchGroupsAdoptChecked = "agentIslandDchGroupsAdoptChecked"   // #1788
         package static let agentIslandDchGroupNames = "agentIslandDchGroupNames"   // #3312
+        package static let agentIslandDchGroupTried = "agentIslandDchGroupTried"   // #3384
         package static let agentIslandNewSessionCommand = "agentIslandNewSessionCommand"   // #606
         package static let agentIslandAutoAllow = "agentIslandAutoAllow"   // #751
         package static let agentIslandFollowsTheme = "agentIslandFollowsTheme"   // #1452

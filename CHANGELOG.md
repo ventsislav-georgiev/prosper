@@ -164,6 +164,11 @@ tag from the now-released section and put it on the new top draft.
 - Browser pane: when a page moved within itself just as a new address was asked for, the address you typed now also
   opens when the old page's server fails or no longer answers, and a page you take over in that moment stays instead
   of being replaced by the one Claude was opening. (#3383)
+- When two session groups swap names and something cuts the swap short (dch refuses a step or does not answer, or
+  Prosper quits), it ends right the next time. A session you put into a group by hand meanwhile stays there, and names
+  you change again are the ones that count. (#3384)
+- The unsent first message of a session on another Mac no longer disappears when one list of that Mac comes back
+  incomplete. (#3384)
 
 ## v2.215.0
 

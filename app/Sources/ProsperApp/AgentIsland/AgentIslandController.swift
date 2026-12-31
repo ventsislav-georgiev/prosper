@@ -1125,7 +1125,10 @@ final class AgentIslandController {
             store.sessionGroups.contains { $0.isManual && SessionGroup.nameKey($0.name) == SessionGroup.nameKey(g) }
         } ?? false
         var prepare: (@Sendable () -> (args: [String]?, out: Data))?
-        if givesDchGroups(for: group) || configFirst {
+        let gives = givesDchGroups(for: group)
+        if let ended = endOpenGroupSwap() {   // #3384: it writes the config first too
+            prepare = { ended(); return (args, Data()) }
+        } else if gives || configFirst {
             dchConfigGen += 1   // the pending debounced write stands down: this one writes the same list
             syncDchConfig()
             prepare = { q.sync {}; return (args, Data()) }
@@ -1671,7 +1674,10 @@ final class AgentIslandController {
             return (viaShim ? AgentIsland.shimCreateArgs(key.name, command: argv, group: group, cwd: folder)
                 : AgentIsland.newSessionArgs(folder: folder, command: argv, taken: taken, name: key.name, group: group), Data())
         }
-        let started = run(key, dch: dch, args: args, running: nil, cwd: folder, spawn: command, prepare: prepare) { [weak self] r in
+        // #3384: a swap of group names that is half way ends before the session stands in one of them.
+        let ended = group == nil ? nil : endOpenGroupSwap()
+        let first = ended.map { e -> @Sendable () -> (args: [String]?, out: Data) in { e(); return prepare?() ?? (args, Data()) } } ?? prepare
+        let started = run(key, dch: dch, args: args, running: nil, cwd: folder, spawn: command, prepare: first) { [weak self] r in
             guard let store = self?.store else { return }
             // #2494: a shim's failure is its error object's message (else code, else exit), never the raw JSON.
             let failed = viaShim ? (r.status == 0 ? nil : "New session failed: " + DchShimBackend.failureText(r.text, status: r.status))
@@ -2112,8 +2118,20 @@ final class AgentIslandController {
     var firstClock: @Sendable () -> Date = { Date() }
     /// #847 D2.3: a first message that was not sent, for the window to seed as that session's draft. Never persisted.
     private(set) var unsentFirst: [AgentSessionKey: String] = [:]
+    /// #3384: the socket each was typed for: a session made anew under the name has another one (DchFollows.key).
+    private var unsentSocket: [AgentSessionKey: DchFollows.Key] = [:]
+    var sessionSocket: (AgentSessionKey) -> DchFollows.Key = { DchFollows.key(device: "", dir: $0.dir, name: $0.name) }
 
-    func dropUnsentFirst(_ key: AgentSessionKey) { unsentFirst[key] = nil }
+    func dropUnsentFirst(_ key: AgentSessionKey) { (unsentFirst[key], unsentSocket[key]) = (nil, nil) }
+
+    /// #3384: drops the message when another session has its name now; true: dropped. No socket to compare, then or now: kept.
+    func dropOldUnsentFirst(_ key: AgentSessionKey) -> Bool {
+        guard unsentFirst[key] != nil, let was = unsentSocket[key], was.path.isEmpty else { return false }
+        let now = sessionSocket(key)
+        guard now.path.isEmpty, now != was else { return false }
+        dropUnsentFirst(key)
+        return true
+    }
 
     /// #847 D2.1: types a new session's first message with `--say` (the window composer's verb, reply mapping and
     /// prompt check), off main, then runs `then` on main either way. Not through beginHuman (D2.2): no live row
@@ -2126,7 +2144,7 @@ final class AgentIslandController {
                   then: (@MainActor (_ notSent: String?) -> Void)? = nil) {
         guard let message = AgentWindowDriver.message(text) else { then?(nil); return }
         store?.actions[key] = AgentIsland.firstSendingText
-        let io = io, pause = firstPause, clock = firstClock
+        let io = io, pause = firstPause, clock = firstClock, socket = sessionSocket(key)
         // Called by firstRun's queue; main.sync is safe, main never waits on that queue (the Task awaits a continuation).
         let claim: @Sendable () -> Bool = { [weak self] in
             DispatchQueue.main.sync {
@@ -2150,7 +2168,7 @@ final class AgentIslandController {
             }
             if let self {
                 if let why {
-                    unsentFirst[key] = text
+                    (unsentFirst[key], unsentSocket[key]) = (text, socket)
                     store?.actions[key] = AgentWindowText.firstNotSent(why)
                 } else if store?.actions[key] == AgentIsland.firstSendingText {
                     store?.actions[key] = nil
@@ -2427,7 +2445,10 @@ final class AgentIslandController {
             defer { tell(moved) }
             // #3312: the groups renamed since the config was last written (read here: an earlier sync on this queue has
             // stored its names). An adopting sync has no stored list, so it renames none.
-            let renames = adopt ? [] : DchGroupRename.plan(EngineSettings.current.agentIslandDchGroupNames, groups)
+            // #3384: with the step an earlier sync began, when nobody knows how it ended.
+            let before = EngineSettings.current.agentIslandDchGroupPlaces
+            var places = before
+            let renames = adopt ? [] : DchGroupRename.plan(before, groups)
             var answers: [DchGroupRename.Answer] = []   // #3360: read by `wrote`
             // #1766: the lines this dch gets, after one read of the file's own group lines (only for a dch that reads
             // them). While the list is unstored, the file's valid lines are adopted on main and kept here (the next
@@ -2441,13 +2462,17 @@ final class AgentIslandController {
                 if !renames.isEmpty, let bin, DchCommand.isAtLeast(bin.version, DchGroupRename.minimum) {
                     guard owner(.dchConfig) else { return nil }
                     let socketDirs = dirs()
-                    let had = EngineSettings.current.agentIslandDchGroupNames   // stored after the write
-                    let own = DchGroupRename.goesOn(had)   // #3360: a swap that failed half way in an earlier sync
+                    let own = before.isOpen   // #3360: a swap that failed half way in an earlier sync
+                    // #3384: stored before each step, with what the one before came to: a Prosper that ends in between goes on there.
                     answers = DchGroupRename.runAll(renames, own: own) {
-                        DchGroupRename.run($0, dch: bin.path, config: path, dirs: socketDirs, own: own, call: run)
+                        places.begin($0)
+                        Self.storeGroupPlaces(places)
+                        let a = DchGroupRename.run($0, dch: bin.path, config: path, dirs: socketDirs, own: own, call: run)
+                        places.end($0, a)
+                        return a
                     }
                     if let line = DchGroupRename.failureLine(answers) { logRenames(line) }
-                    for a in asked { moved[a.id] = DchGroupRename.moved(renames, answers, of: had[a.id]) }
+                    for a in asked { moved[a.id] = DchGroupRename.moved(renames, answers, of: before.names[a.id]) }
                 }
                 let had = DchConfigWriter.fileGroupValues(path: path)
                 if adopt {
@@ -2468,9 +2493,8 @@ final class AgentIslandController {
             // #3360: but for a swap left half way: the names its sessions really have.
             let wrote: ([String]?) -> Void = { g in
                 guard g != nil else { return }
-                let names = DchGroupRename.names(groups), had = EngineSettings.current.agentIslandDchGroupNames
-                guard !renames.isEmpty || names != had else { return }
-                Preferences.agentIslandDchGroupNames = DchGroupRename.remember(had, groups, renames, answers)
+                let names = DchGroupRename.names(groups)
+                Self.storeGroupPlaces(DchGroupRename.remember(before, places, groups, renames, answers))
                 guard !renames.isEmpty else { return }
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.groupsRenamed(names) } }
             }
@@ -2498,6 +2522,20 @@ final class AgentIslandController {
             DchConfigWriter.write(path: path, autoAllow: allow, pattern: pattern, groups: g, colors: colors)
             wrote(g)
         }
+    }
+
+    /// #3384: the one place that stores them; on `queue`.
+    nonisolated private static func storeGroupPlaces(_ p: DchGroupRename.Places) { Preferences.agentIslandDchGroupPlaces = p }
+
+    /// #3384: a session is about to be put into a group by hand, or to start in one. A swap of names that is half way would take it
+    /// along later, so it is ended first: tried once more now, and what still fails is forgotten, for from here on what the person
+    /// chose counts. nil: none is half way. The returned one waits for that, on any thread but main.
+    func endOpenGroupSwap() -> (@Sendable () -> Void)? {
+        guard EngineSettings.current.agentIslandDchGroupPlaces.isOpen, engineOwner(.dchConfig) else { return nil }
+        dchConfigGen += 1   // the settle stands down: this one writes the same list
+        syncDchConfig()
+        let q = queue, names = DchGroupRename.names(dchGroups)
+        return { q.sync { if EngineSettings.current.agentIslandDchGroupPlaces.isOpen { Self.storeGroupPlaces(.init(names: names)) } } }
     }
 
     /// #1766 seam: the one log line of a stored list replacing different group lines (had, written); called on `queue`.

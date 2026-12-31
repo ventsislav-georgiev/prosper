@@ -127,6 +127,11 @@ extension EngineSettings {
         store.dictionary(forKey: Key.agentIslandDchGroupNames) as? [String: String] ?? [:]
     }
 
+    /// #3384: the same with the steps begun and not ended (any thread); unset reads none.
+    var agentIslandDchGroupPlaces: DchGroupRename.Places {
+        .init(names: agentIslandDchGroupNames, tried: store.dictionary(forKey: Key.agentIslandDchGroupTried) as? [String: String] ?? [:])
+    }
+
     // MARK: Agent Island (#2652 slice 3)
 
     /// #474: "Show sessions" raw value (AgentIslandSource); unset reads nil (all sessions).

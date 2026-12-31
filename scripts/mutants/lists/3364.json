@@ -19,7 +19,7 @@
    "old": "let sessions = byPatterns(listed)", "new": "let sessions = listed", "expect": "killed",
    "filter": "AgentFarGroupTabsTests/testANewListOfThisMacStandsByItsPatterns"},
   {"name": "a-move-before-dch-has-the-groups", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-   "old": "if givesDchGroups(for: group) || configFirst {", "new": "if configFirst {", "expect": "killed",
+   "old": "} else if gives || configFirst {", "new": "} else if configFirst {", "expect": "killed",
    "filter": "AgentFarGroupTabsTests/testAMoveHereGivesDchTheGroupsFirstAndTheyStay"},
   {"name": "the-row-does-not-say-why", "file": "app/Sources/ProsperApp/SettingsWindow.swift",
    "old": "let far = on || EngineSettings.current.agentIslandSidekickTabsStored ? nil : farGroupsText", "new": "let far = on ? nil : farGroupsText", "expect": "killed",

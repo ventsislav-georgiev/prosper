@@ -157,6 +157,7 @@ final class AgentRemoteSessions {
     private var remoteFlow = AgentRemoteFlow()
     /// #3190: counts the changes of `remoteSessions` other than of its times: what a refresh compares.
     private(set) var remoteContent = 0
+    private(set) var listsTaken = 0   // #3384: a list that did not come is none
     /// #3364: whose groups turn on the tabs of a Mac that never set them. `forget` leaves it: a window opened again would
     /// lose the groups until its first list.
     private var grouped = AgentRemoteGrouped()
@@ -354,6 +355,7 @@ final class AgentRemoteSessions {
 
     /// #3190: a list becomes the rows and hosts shown; what that asks of the readers.
     private func takeRemote(_ list: AgentRemoteList, first: Bool = false) -> AgentRemoteList.Change {
+        listsTaken += 1
         let shown = AgentRemoteList(rows: remoteSessions, hosts: remoteHosts)
         let next = remoteFlow.take(list, first: first, shown: shown)
         var change = next.change(from: shown)
