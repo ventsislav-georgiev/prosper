@@ -548,7 +548,7 @@ let package = Package(
         ),
         // #3053: the memory tool of Process Lab: its wire, refusals and calls. The program is main.swift alone, so tests reach the
         // rest. The proof of the other end and the frames are ProsperAppStageCore's. App-only, as the next three; nothing starts it
-        // yet, and bundle.sh does not take it along.
+        // yet, and bundle.sh takes it along only with PROSPER_MEMORY_TOOL=1.
         .target(
             name: "ProcessMemoryToolCore",
             dependencies: ["ProcessMemoryCore", "ProsperAppStageCore", "CCPoolKeeperCore", "ProtectedPrograms"]

@@ -383,7 +383,7 @@ fi
 #   Developer ID, release:  has its right: it may ask macOS for the memory of an unhardened program of the same person.
 #   Developer ID, debug:    the check refuses its debug words, so there is no bundle, as before for ProsperAppStage.
 #   self-signed and ad hoc: signed without any right, and without a team it trusts no parent: it ends before it opens
-#                           anything. macOS gives the right its meaning only with a real signature.
+#                           anything. What protects here is that the last pass takes every right away.
 # Asked for and not to be had ends the bundling. MemoryToolClient.swift asks for this identifier; an ad hoc signature
 # would by itself take another one than the file name.
 if [[ "${PROSPER_MEMORY_TOOL:-}" == 1 ]]; then

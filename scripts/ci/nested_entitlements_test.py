@@ -433,7 +433,7 @@ class NestedEntitlementsTests(unittest.TestCase):
 
     def test_no_workflow_and_no_other_script_asks_for_the_memory_tool_yet(self):
         """#3419. Before release.yml sets PROSPER_MEMORY_TOOL, in this order: sec-1's yes; the planted faults of #3390, #3392,
-        #3396, #3397, #3401, #3407 and #3411 killed; and a look at the tool in the preflight, as at the process helper."""
+        #3396, #3397, #3401, #3407, #3411 and #3419 killed; #3420 landed; and a look at the tool in the preflight, as at the process helper."""
         workflows, seen = os.path.join(os.path.dirname(SCRIPTS), ".github/workflows"), []
         for folder in [workflows, SCRIPTS]:
             for name in sorted(os.listdir(folder)):
