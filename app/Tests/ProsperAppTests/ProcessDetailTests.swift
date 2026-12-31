@@ -381,13 +381,17 @@ final class ProcessDetailWindowTests: XCTestCase {
         await eventually("shown") { model.arguments == .shown(["tool", "--password", "hunter2"], isCut: false) }
         model.hideArguments()
         XCTAssertEqual(model.arguments, .hidden)
+        // #3233: a title over all of them: the variables that follow are not shown. As the helper tells it.
+        r.fake.arguments = .given(ProcessArguments(["tool: worker 3 of 8", "x", "TOKEN=hunter2", "HOME=/"]))
+        model.showArguments()
+        await eventually("cut") { model.arguments == .shown(["tool: worker 3 of 8", "x"], isCut: true) }
         r.fake.arguments = .not(.belongsTo("root"))
         model.showArguments()
         await eventually("refused") { model.arguments == .not("Not told: it belongs to root") }
         r.fake.arguments = .given(ProcessArguments(["late"]))
         r.fake.held = true
         model.showArguments()
-        await eventually("asked") { r.fake.count("arguments") == 3 }
+        await eventually("asked") { r.fake.count("arguments") == 4 }
         window.close()
         r.fake.held = false
         try await Task.sleep(for: .milliseconds(60))

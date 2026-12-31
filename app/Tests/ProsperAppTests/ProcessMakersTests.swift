@@ -299,7 +299,8 @@ final class ProcessMakersTests: XCTestCase {
         await next(feed)
         XCTAssertEqual(files.read.count, 2, "the column is gone")
         model.show(model.columns + [.signer])
-        await eventually("named") { Set(self.signers(model)) == self.known }
+        // The last one has no name: the list looks the same before it is read.
+        await eventually("named, and all are read") { Set(self.signers(model)) == self.known && files.done == 3 }
         XCTAssertEqual(files.read.count, 3)
     }
 

@@ -52,7 +52,12 @@ final class ProcessArgumentTests: XCTestCase {
     private func read(_ count: Int32, _ texts: [String], path: String = "/opt/example/tool") -> (list: [String], isCut: Bool)? {
         let zeros = (path.utf8.count + 8) / 8 * 8 - path.utf8.count
         let bytes = withUnsafeBytes(of: count) { Array($0) } + Array(path.utf8) + Array(repeating: 0, count: zeros) + texts.flatMap { Array($0.utf8) + [0] }
-        return bytes.withUnsafeBytes { ProcessArguments.parse($0) }?.behindName(path: path)
+        let parsed = bytes.withUnsafeBytes { ProcessArguments.parse($0) }, split = bytes.withUnsafeBytes { ProcessArguments.split($0) }?.arguments
+        let found = parsed?.behindName(path: path), whole = split?.behindName(path: path)
+        XCTAssertEqual(found?.list, whole?.list)
+        XCTAssertEqual(found?.isCut, whole?.isCut)
+        XCTAssertEqual(parsed?.list, found.map { texts.prefix(1) + $0.list }, "whoever reads them gets no variable")
+        return found
     }
 
     func testNoVariableIsEverAmongTheArguments() {
@@ -379,6 +384,24 @@ final class ProcessArgumentBookTests: XCTestCase {
         await eventually("asked anew") { book.holdsArguments }
         s.model.stop()
         XCTAssertFalse(book.holdsArguments, "the window was closed")
+    }
+
+    /// A row that has just ended stays a while with its last values, but not with those of a column that went.
+    func testAnEndedRowLosesThemWithTheColumn() async throws {
+        let s = await stage([.name, .pid, .arguments, .folder])
+        await eventually("there") { s.text().first == self.line && s.text(.folder).first == "/opt/a" }
+        s.feed.rows = s.feed.rows?.filter { $0.id.pid != 7 }
+        await s.next()
+        XCTAssertEqual(s.text().first, line, "its last values")
+        s.model.type("hunter2")
+        await eventually("found") { s.model.status.shown == 1 }
+        s.model.setShown(.arguments, false)
+        XCTAssertFalse(s.model.marks.endedRows.isEmpty)
+        XCTAssertTrue(s.model.marks.endedRows.allSatisfy { $0.commandLine == nil && $0.workingFolder != nil })
+        XCTAssertFalse(s.model.rows.contains { $0.text(.arguments) != nil })
+        await eventually("no longer found") { s.model.status.shown == 0 }
+        s.model.setShown(.folder, false)
+        XCTAssertTrue(s.model.marks.endedRows.allSatisfy { $0.workingFolder == nil })
     }
 
     func testAnotherTabAsksForNone() async {

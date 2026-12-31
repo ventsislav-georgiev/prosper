@@ -80,10 +80,14 @@ public struct ProcessArguments: Sendable, Equatable {
     /// KERN_PROCARGS2: their count (4 bytes), the program's path and its 0, zeros up to a multiple of 8 counted from the
     /// path's start, the arguments with a 0 after each, then the environment. The environment is not wanted: a first
     /// argument may be empty, so the zeros are not simply skipped, or one variable would be taken for the last argument.
-    /// shortcut: a program that wrote one long title over all its arguments leaves fewer than `count`, and variables follow
-    /// as arguments, as in `ps`; the kernel does not say where the arguments end.
+    /// A program that wrote one long title over all its arguments leaves fewer than `count`, and variables follow: `split` has
+    /// them, as `ps` does, and `withoutVariables` takes them out as far as that can be seen.
     /// nil: this is not such an answer.
-    static func parse(_ bytes: UnsafeRawBufferPointer) -> ProcessArguments? { split(bytes)?.arguments }
+    static func parse(_ bytes: UnsafeRawBufferPointer) -> ProcessArguments? {
+        guard let found = split(bytes)?.arguments else { return nil }
+        let path = bytes.dropFirst(MemoryLayout<Int32>.size).prefix { $0 != 0 }
+        return found.withoutVariables(path: String(decoding: path, as: UTF8.self))
+    }
 
     /// #3132: `end`: behind the last argument, where the environment begins. It can be past the last byte.
     static func split(_ bytes: UnsafeRawBufferPointer) -> (arguments: ProcessArguments, end: Int)? {

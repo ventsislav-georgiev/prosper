@@ -1059,7 +1059,13 @@ final class ProcessInspectorModel: ObservableObject {
         // #3233: what a column showed goes with it.
         if ([.arguments, .folder] as [ProcessColumn]).contains(where: { old.contains($0) != new.contains($0) }) {
             followArguments()
+            let before = marks
+            marks.forget(arguments: !new.contains(.arguments), folders: !new.contains(.folder))
             sessionsChanged()
+            if marks != before {
+                reorder()
+                if query.isNeeded { match() }
+            }
         }
         // #3198: what was found for a column that went is not kept.
         if !refresh.isPaused, !lastReads.isSuperset(of: came) || came.contains(.sessions) { refreshNow() }

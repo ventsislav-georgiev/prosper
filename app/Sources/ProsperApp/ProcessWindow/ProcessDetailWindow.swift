@@ -872,7 +872,9 @@ final class ProcessDetailModel: ObservableObject {
             let own = await ProcessDetailWork.files { read(id) }, answer = await helper.arguments(id, own) { visit.isOn }
             guard let self, !isStopped, program == self.program, arguments == .late else { return }
             switch answer {
-            case .given(let found): arguments = .shown(found.list.map(ProcessGeneralContent.line), isCut: found.isCut)
+            case .given(let told):
+                let found = told.withoutVariables(path: state.row.path)     // #3233: also what the helper told
+                arguments = .shown(found.list.map(ProcessGeneralContent.line), isCut: found.isCut)
             case .not(let why): arguments = .not(ProcessGeneralContent.text(why))
             case .late, nil: arguments = .hidden        // nil: the page was left before the helper told them
             }

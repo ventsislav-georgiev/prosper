@@ -14,6 +14,12 @@ public enum ProcessRowCommandLine: Sendable, Equatable, CustomStringConvertible,
 }
 
 extension ProcessArguments {
+    /// The same with the program's own name. For an answer that `parse` did not read.
+    public func withoutVariables(path: String?) -> ProcessArguments {
+        let (rest, isCut) = behindName(path: path)
+        return ProcessArguments(list.prefix(1) + rest, isCut: isCut)
+    }
+
     /// The arguments behind the program's own name, and whether some are missing.
     ///
     /// macOS says how many texts there were at the start, and `split` stops there. A program that has written one title over all

@@ -207,7 +207,7 @@ struct ProcessRowTraits: OptionSet, Sendable {
 /// #3091: the rows that have just come and the ones that have just ended. A round is one reading; its marks end together.
 struct ProcessRowMarks: Equatable, Sendable {
     struct Ended: Equatable, Sendable {
-        let row: ProcessRow, round: Int         // with its last values
+        var row: ProcessRow, round: Int         // with its last values
     }
     private(set) var new: [ProcessIdentity: Int] = [:]
     private(set) var ended: [ProcessIdentity: Ended] = [:]
@@ -232,6 +232,12 @@ struct ProcessRowMarks: Equatable, Sendable {
     mutating func expire(through round: Int) {
         new = new.filter { $0.value > round }
         ended = ended.filter { $0.value.round > round }
+    }
+
+    /// #3233: what a column showed goes with it, here too. What an ended program had stays while its column does.
+    mutating func forget(arguments: Bool, folders: Bool) {
+        for id in ended.keys where arguments && ended[id]?.row.commandLine != nil { ended[id]?.row.commandLine = nil }
+        for id in ended.keys where folders && ended[id]?.row.workingFolder != nil { ended[id]?.row.workingFolder = nil }
     }
 
     mutating func drop(_ off: Set<ProcessRowKind>) {
