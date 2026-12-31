@@ -297,6 +297,21 @@ final class ProcessMemoryToolClientTests: XCTestCase {
         XCTAssertEqual(tool.events.end, .ended(.lost))
     }
 
+    /// The next word the tool hears is the call after them.
+    func testARuleThatIsTooLongOrContradictsItselfIsNotSent() throws {
+        let tool = MadeUp()
+        try tool.open()
+        XCTAssertEqual(tool.client.answer(.scanNext(LabRule(.exact, searchText: String(repeating: "a", count: 1025)))), .failure(.tooMuch))
+        for rule in [LabRule(.more, searchText: "a"), LabRule(.exact, .int32, subject: .bytes, first: "01", locale: ""),
+                     LabRule(.exact, .int32, first: "1", ignoresCase: true, locale: Self.locale)] {
+            XCTAssertEqual(tool.client.answer(.scanStart(rule, step: 0, RegionFilter())), .failure(.badRule))
+            XCTAssertEqual(tool.client.answer(.scanNext(rule)), .failure(.badRule))
+        }
+        tool.client.call(.scanUndo) { _ in }
+        XCTAssertEqual(try tool.next(), .call(1, .scanUndo))
+        tool.close()
+    }
+
     // MARK: the wire
 
     func testEveryMessageComesBackAsItWas() throws {

@@ -70,14 +70,47 @@ package struct LabPiece: Equatable, Sendable {
     package init(address: UInt64, count: UInt32) { (self.address, self.count) = (address, count) }
 }
 
-/// A rule as typed. The texts travel, never a Double: ScanRule reads them in the tool, digit by digit.
+/// What a rule looks for.
+package enum LabSubject: UInt8, Sendable, CaseIterable { case number = 1, text, bytes }
+
+/// A rule as typed. The texts travel, never a Double or a pattern: ScanRule reads them in the tool, digit by digit.
 package struct LabRule: Equatable, Sendable {
-    package let kind: RuleKind, type: ValueType
-    package let first: String, second: String
-    /// Whose decimal mark counts. The tool has no environment and does not know the person's.
+    package let kind: RuleKind, subject: LabSubject
+    /// Beside a text or bytes always `patternType`.
+    package let type: ValueType
+    /// The number, the text or the bytes in hex.
+    package let first: String
+    package let second: String
+    package let ignoresCase: Bool, isNot: Bool, isPercent: Bool
+    /// Whose decimal mark counts, for a number. The tool has no environment and does not know the person's.
     package let locale: String
-    package init(_ kind: RuleKind, _ type: ValueType, first: String = "", second: String = "", locale: String) {
-        (self.kind, self.type, self.first, self.second, self.locale) = (kind, type, first, second, locale)
+
+    /// What ScanRule says for a text and for bytes: they are looked for at every byte.
+    package static let patternType = ValueType.uint8
+
+    /// Any parts, also ones that contradict each other (`makesSense`).
+    package init(_ kind: RuleKind, _ type: ValueType, subject: LabSubject = .number, first: String = "", second: String = "", ignoresCase: Bool = false,
+                 isNot: Bool = false, isPercent: Bool = false, locale: String) {
+        (self.kind, self.type, self.subject, self.first, self.second) = (kind, type, subject, first, second)
+        (self.ignoresCase, self.isNot, self.isPercent, self.locale) = (ignoresCase, isNot, isPercent, locale)
+    }
+    package init(_ kind: RuleKind, searchText: String, ignoresCase: Bool = false, isNot: Bool = false) {
+        self.init(kind, Self.patternType, subject: .text, first: searchText, ignoresCase: ignoresCase, isNot: isNot, locale: "")
+    }
+    package init(_ kind: RuleKind, searchBytes: String, isNot: Bool = false) {
+        self.init(kind, Self.patternType, subject: .bytes, first: searchBytes, isNot: isNot, locale: "")
+    }
+
+    /// No text is longer than the wire takes.
+    var fits: Bool {
+        first.utf8.count <= LabWire.longestFirst(subject) && second.utf8.count <= LabWire.longestTyped && locale.utf8.count <= LabWire.longestTyped
+    }
+
+    /// False when its parts contradict each other: as ScanRule.makesSense, and what ScanRule cannot even be told. Prosper
+    /// does not send such a rule, and the tool answers it with badRule.
+    package var makesSense: Bool {
+        guard !isNot || kind.takesNot, !isPercent || kind.takesPercent, !ignoresCase || subject == .text else { return false }
+        return subject == .number || type == Self.patternType && kind.takesPattern && !isPercent
     }
 }
 
@@ -89,6 +122,8 @@ package enum LabCall: Equatable, Sendable {
     case scanStart(LabRule, step: UInt16, RegionFilter)
     case scanNext(LabRule)
     case scanUndo
+    /// The answer may have fewer rows than asked for, when they are long: go on at `from` and the rows that came. Without a
+    /// row it is the end, always.
     case results(from: UInt64, count: UInt16)
 
     /// Both ends ask it: Prosper before it sends, the tool of whatever came.
@@ -99,8 +134,16 @@ package enum LabCall: Equatable, Sendable {
             (1...LabWire.mostPieces).contains(pieces.count) && pieces.allSatisfy { $0.count > 0 }
                 && pieces.reduce(UInt64(0)) { $0 + UInt64($1.count) } <= UInt64(LabWire.mostBytes)   // 1,000 times 4 GB at most
         case .scanStart(let rule, _, _), .scanNext(let rule):
-            [rule.first, rule.second, rule.locale].allSatisfy { $0.utf8.count <= LabWire.longestTyped }
+            rule.fits
         case .results(_, let count): (1...LabWire.mostRows).contains(Int(count))
+        }
+    }
+
+    /// Prosper asks it before it sends. The tool does not end over it: it answers badRule.
+    package var makesSense: Bool {
+        switch self {
+        case .scanStart(let rule, _, _), .scanNext(let rule): rule.makesSense
+        case .regions, .readMany, .scanUndo, .results: true
         }
     }
 }
@@ -119,6 +162,11 @@ package struct LabRow: Equatable, Sendable {
     package let old: [UInt8]
     /// nil: gone.
     package let now: [UInt8]?
+    /// How a text lies there; nil for all else.
+    package let form: TextForm?
+    package init(address: UInt64, old: [UInt8], now: [UInt8]?, form: TextForm? = nil) {
+        (self.address, self.old, self.now, self.form) = (address, old, now, form)
+    }
 }
 
 package struct LabHits: Equatable, Sendable {
@@ -130,6 +178,8 @@ package enum LabNo: UInt8, Sendable, CaseIterable {
     case badRule = 1, badStep, needsEarlierScan, firstScanOnly, otherType, alreadyScanning, nothingToUndo, unreadable
     /// The file of old values failed.
     case file
+    /// The results are places of a text or of bytes, and the rule looks for something else.
+    case otherSubject
 }
 
 package enum LabReply: Equatable, Sendable {

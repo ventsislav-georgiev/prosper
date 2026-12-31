@@ -1,0 +1,312 @@
+import Darwin
+import Foundation
+@testable import ProcessMemoryCore
+import ProcessMemoryToolAppSide
+@testable import ProcessMemoryToolCore
+import ProsperAppStageCore
+import XCTest
+
+/// #3390: every search of the core over the memory tool's wire: a text, bytes, percent, not, and the form of a hit.
+final class ProcessMemoryToolWireTests: XCTestCase {
+    private static let locale = "en_US"
+
+    private func utf16(_ text: String) -> [UInt8] {
+        text.utf16.flatMap { [UInt8(truncatingIfNeeded: $0), UInt8(truncatingIfNeeded: $0 >> 8)] }
+    }
+
+    /// nil: more bytes are awaited.
+    private func decoded(_ bytes: [UInt8], _ longest: Int = LabWire.longestReply) -> Result<LabMessage?, StageDecoder.Problem> {
+        var decoder = LabDecoder(longest: longest)
+        decoder.push(bytes)
+        do throws(StageDecoder.Problem) { return .success(try decoder.next()) } catch { return .failure(error) }
+    }
+
+    // MARK: there and back
+
+    func testEachPartOfARuleComesBackByteForByte() throws {
+        // Letters that Swift holds for equal and memory does not, a mark some readers drop, a zero.
+        let texts = ["", "Zoë 漢😀", "e\u{301}", "\u{E9}", "\u{FEFF}a", "a\0b", " \n"]
+        var rules: [LabRule] = []
+        for subject in LabSubject.allCases {
+            for marks in 0..<8 {
+                rules.append(LabRule(.exact, .uint8, subject: subject, first: "1", ignoresCase: marks & 1 != 0, isNot: marks & 2 != 0, isPercent: marks & 4 != 0,
+                                     locale: Self.locale))
+            }
+            for kind in RuleKind.allCases { rules.append(LabRule(kind, .double, subject: subject, first: "1", second: "2", locale: "")) }
+            for type in ValueType.allCases { rules.append(LabRule(.same, type, subject: subject, locale: "")) }
+            for text in texts { rules.append(LabRule(.exact, .uint8, subject: subject, first: text, second: text, locale: text)) }
+        }
+        for rule in rules {
+            for call in [LabCall.scanNext(rule), .scanStart(rule, step: 1, RegionFilter())] {
+                guard case .success(.call(7, let back)?) = decoded(LabWire.frame(.call(7, call)), LabWire.longestCall) else { return XCTFail("\(call)") }
+                XCTAssertEqual(back, call)
+                switch back {
+                case .scanNext(let got), .scanStart(let got, _, _):
+                    for (now, was) in [(got.first, rule.first), (got.second, rule.second), (got.locale, rule.locale)] { XCTAssertEqual(Array(now.utf8), Array(was.utf8)) }
+                default: XCTFail("\(back)")
+                }
+            }
+        }
+    }
+
+    func testARowSaysTheFormAndItsSizeIsWhatItTakes() {
+        let bytes = [UInt8](repeating: 7, count: LabWire.longestHit), none = LabWire.frame(.reply(1, .results([]))).count
+        for form in [nil, .utf8, .utf16] as [TextForm?] {
+            for (old, now) in [([1], nil), ([], []), ([1, 2], [3, 4]), (bytes, bytes), (bytes, nil)] as [([UInt8], [UInt8]?)] {
+                let row = LabRow(address: .max, old: old, now: now, form: form), frame = LabWire.frame(.reply(1, .results([row, row])))
+                XCTAssertEqual(decoded(frame), .success(.reply(1, .results([row, row]))))
+                XCTAssertEqual(frame.count, none + 2 * LabWire.size(row))
+            }
+        }
+        for (old, now) in [(bytes + [7], bytes), (bytes, bytes + [7])] {
+            XCTAssertEqual(decoded(LabWire.frame(.reply(1, .results([LabRow(address: 1, old: old, now: now, form: .utf8)])))), .failure(.payload))
+        }
+    }
+
+    /// Each byte of each new frame as each other value: refused, still awaited, or a message that says just these bytes.
+    func testAnyByteChangedOrCutOffIsRefusedOrAnotherValue() {
+        let messages: [LabMessage] = [
+            .call(1, .scanStart(LabRule(.exact, searchText: "Zoë", ignoresCase: true), step: 1, RegionFilter())),
+            .call(2, .scanNext(LabRule(.exact, searchBytes: "4? 05", isNot: true))),
+            .call(3, .scanNext(LabRule(.between, .int8, first: "1", second: "2", isNot: true, isPercent: true, locale: "bg"))),
+            .reply(4, .results([LabRow(address: 1, old: [1, 2], now: nil, form: .utf16), LabRow(address: 2, old: [3], now: [4], form: .utf8), LabRow(address: 3, old: [], now: [])])),
+            .reply(5, .refused(.otherSubject)),
+        ]
+        for message in messages {
+            let bytes = LabWire.frame(message), body = Array(bytes.dropFirst(4))
+            var wrong: [String] = [], refused = 0, others = 0
+            for at in bytes.indices {
+                for value in UInt8.min...UInt8.max where value != bytes[at] {
+                    var changed = bytes
+                    changed[at] = value
+                    switch decoded(changed) {
+                    case .failure: refused += 1
+                    case .success(nil): if at >= 4 { wrong.append("\(at) as \(value): awaits more") }
+                    case .success(let other?):
+                        others += 1
+                        if LabWire.frame(other) != changed { wrong.append("\(at) as \(value): \(other)") }
+                    }
+                }
+                if decoded(Array(bytes.prefix(at))) != .success(nil) { wrong.append("\(at) bytes of the frame") }
+            }
+            for count in body.indices {
+                if case .success = decoded(StageFrame.wrap(Array(body.prefix(count)))) { wrong.append("a body of \(count) bytes") }
+            }
+            XCTAssertEqual(wrong.prefix(5), [], "\(wrong.count) of \(message)")
+            XCTAssertTrue(refused > 0 && others > 0, "\(message)")
+        }
+    }
+
+    // MARK: limits
+
+    func testTheLongestTypedTexts() throws {
+        XCTAssertEqual(LabWire.longestPattern, ScanPattern.longestText * 4)
+        XCTAssertEqual(LabWire.longestHit, ScanPattern.mostBytes)
+        let text = String(repeating: "😀", count: ScanPattern.longestText), hex = Array(repeating: "4F", count: ScanPattern.longestBytes).joined(separator: " ")
+        for rule in [LabRule(.exact, searchText: text), LabRule(.exact, searchBytes: hex)] {
+            XCTAssertTrue(LabCall.scanNext(rule).fits)
+            XCTAssertEqual(decoded(LabWire.frame(.call(1, .scanNext(rule))), LabWire.longestCall), .success(.call(1, .scanNext(rule))))
+        }
+        XCTAssertNoThrow(try ScanRule(.exact, searchText: text))
+        XCTAssertNoThrow(try ScanRule(.exact, searchBytes: hex))
+        func digits(_ count: Int) -> String { String(repeating: "1", count: count) }
+        func rule(_ subject: LabSubject, _ first: Int, _ second: Int = 0, _ locale: Int = 0) -> LabRule {
+            LabRule(.exact, .uint8, subject: subject, first: digits(first), second: digits(second), locale: digits(locale))
+        }
+        let rows: [(LabRule, Bool)] = [
+            (rule(.number, 64, 64, 64), true), (rule(.number, 65), false), (rule(.number, 1, 65), false), (rule(.number, 1, 1, 65), false),
+            (rule(.text, 1024, 64, 64), true), (rule(.text, 1025), false), (rule(.text, 1, 65), false), (rule(.text, 1, 0, 65), false),
+            (rule(.bytes, 1024), true), (rule(.bytes, 1025), false),
+        ]
+        for (rule, fits) in rows {
+            let what = "\(rule.subject) \(rule.first.count) \(rule.second.count) \(rule.locale.count)"
+            for call in [LabCall.scanNext(rule), .scanStart(rule, step: 0, RegionFilter())] {
+                XCTAssertEqual(call.fits, fits, what)
+                XCTAssertEqual(decoded(LabWire.frame(.call(1, call)), LabWire.longestCall), fits ? .success(.call(1, call)) : .failure(.payload), what)
+            }
+        }
+    }
+
+    // MARK: contradictions
+
+    /// Every rule the wire can say, also those no window makes.
+    private var allRules: [LabRule] {
+        var all: [LabRule] = []
+        for subject in LabSubject.allCases {
+            for kind in RuleKind.allCases {
+                for type in [ValueType.uint8, .int32] {
+                    for marks in 0..<8 {
+                        all.append(LabRule(kind, type, subject: subject, first: "11", second: "12", ignoresCase: marks & 1 != 0, isNot: marks & 2 != 0,
+                                           isPercent: marks & 4 != 0, locale: Self.locale))
+                    }
+                }
+            }
+        }
+        return all
+    }
+
+    /// The core is asked wherever it can be told the rule at all.
+    func testTheWireRefusesWhatTheCoreRefuses() throws {
+        var senses = 0
+        for rule in allRules {
+            let core: ScanRule?
+            switch rule.subject {
+            case .number:
+                core = rule.ignoresCase ? nil : try ScanRule(rule.kind, type: rule.type, text: "11", secondText: "12", isNot: rule.isNot, isPercent: rule.isPercent)
+            case .text: core = rule.isPercent ? nil : try ScanRule(rule.kind, searchText: "11", ignoresCase: rule.ignoresCase, isNot: rule.isNot)
+            case .bytes: core = rule.isPercent || rule.ignoresCase ? nil : try ScanRule(rule.kind, searchBytes: "11", isNot: rule.isNot)
+            }
+            XCTAssertEqual(rule.makesSense, core?.makesSense == true && core?.type == rule.type, "\(rule)")
+            XCTAssertEqual(LabCall.scanNext(rule).makesSense, rule.makesSense)
+            XCTAssertEqual(LabCall.scanStart(rule, step: 0, RegionFilter()).makesSense, rule.makesSense)
+            if rule.makesSense { senses += 1 }
+        }
+        XCTAssertGreaterThan(senses, 0)
+        XCTAssertLessThan(senses, allRules.count)
+    }
+
+    /// Past Prosper's own check: the tool says no to each one and goes on.
+    func testTheToolAnswersEachContradictionItself() throws {
+        let practice = try PracticeRig(), port = try practice.readPort()
+        defer { practice.end() }
+        var facts = LabToolRig.facts
+        (facts.pid, facts.version) = (practice.identity.pid, practice.identity.version)
+        let made = facts
+        var system = LabToolRig.system { _ in (KERN_SUCCESS, port) }
+        system.look = { _ in made }
+        let rig = try LabToolRig(system, asker: LabToolRig.Asker(.read), folder: tempDir())
+        try rig.open(LabTarget(pid: made.pid, unique: made.unique, version: made.version, path: LabToolRig.target.path))
+        guard case .opened = try rig.next() else { return XCTFail("not opened") }
+        var number: UInt32 = 0
+        func answer(_ call: LabCall) throws -> LabMessage? {
+            number += 1
+            rig.say(.call(number, call))
+            return try rig.next()
+        }
+        for rule in allRules where !rule.makesSense {
+            for call in [LabCall.scanStart(rule, step: 0, RegionFilter()), .scanNext(rule)] {
+                let got = try answer(call)
+                guard got == .reply(number, .refused(.badRule)) else { return XCTFail("\(call): \(String(describing: got))") }
+            }
+        }
+        // Typed wrong.
+        for rule in [LabRule(.exact, searchText: ""), LabRule(.exact, searchText: String(repeating: "a", count: 257)), LabRule(.exact, searchBytes: "4"),
+                     LabRule(.exact, searchBytes: "??"), LabRule(.exact, searchText: "a", isNot: true)] {
+            XCTAssertEqual(try answer(.scanStart(rule, step: 0, RegionFilter())), .reply(number, .refused(.badRule)), "\(rule)")
+        }
+        XCTAssertEqual(try answer(.scanStart(LabRule(.exact, searchText: "a"), step: 2, RegionFilter())), .reply(number, .refused(.badStep)))
+        XCTAssertEqual(try answer(.scanUndo), .reply(number, .refused(.nothingToUndo)))
+    }
+
+    // MARK: the real tool
+
+    /// How the scan ended; nil: not well, or not in a minute.
+    private func scan(_ client: MemoryToolClient, _ events: LabEvents, _ call: LabCall, line: UInt = #line) -> LabHits? {
+        let seen = events.all.value.count
+        XCTAssertEqual(client.answer(call), .success(.started), line: line)
+        let end = Date(timeIntervalSinceNow: 60)
+        while Date() < end {
+            for event in events.all.value.dropFirst(seen) {
+                if case .news(.scanDone(let hits)) = event { return hits }
+                if case .news(.progress) = event { continue }
+                XCTFail("\(event)", line: line)
+                return nil
+            }
+            usleep(1000)
+        }
+        return nil
+    }
+
+    private func rows(_ client: MemoryToolClient, from: UInt64 = 0) -> [LabRow]? {
+        guard case .success(.results(let rows))? = client.answer(.results(from: from, count: UInt16(LabWire.mostRows))) else { return nil }
+        return rows
+    }
+
+    /// Into the practice program's own memory, which this test started.
+    private func put(_ bytes: [UInt8], _ writer: MachWriter, at address: UInt64) throws {
+        for from in stride(from: 0, to: bytes.count, by: MachWriter.mostBytes) {
+            guard case .written = writer.write(Array(bytes[from...].prefix(MachWriter.mostBytes)), at: address + UInt64(from)) else {
+                throw MemoryPracticeTests.Trouble(description: "not written at \(from)")
+            }
+        }
+    }
+
+    func testTextsBytesPercentAndNotThroughTheRealTool() throws {
+        let practice = try PracticeRig(), tool = LabRealTool(), events = tool.events
+        defer { practice.end() }
+        let page = try practice.made("region 1"), writer = try practice.writer(), one = page + 7, two = page + 101, text = "Zoë 漢😀", later = "Zoé 漢😀"
+        try put(Array(text.utf8), writer, at: one)
+        try put(utf16(text), writer, at: two)
+        let client = try tool.client("yes", on: practice, folder: tempDir())
+        client.start()
+        try tool.opened()
+
+        let both = [LabRow(address: one, old: Array(text.utf8), now: Array(text.utf8), form: .utf8), LabRow(address: two, old: utf16(text), now: utf16(text), form: .utf16)]
+        XCTAssertEqual(scan(client, events, .scanStart(LabRule(.exact, searchText: text), step: 0, RegionFilter()))?.count, 2)
+        XCTAssertEqual(rows(client), both)
+        XCTAssertEqual(scan(client, events, .scanNext(LabRule(.exact, searchText: "zOË 漢😀")))?.count, 0)
+        guard case .success(.undone) = client.answer(.scanUndo) else { return XCTFail("no undo") }
+        XCTAssertEqual(scan(client, events, .scanNext(LabRule(.exact, searchText: "zOË 漢😀", ignoresCase: true)))?.count, 2)
+        XCTAssertEqual(rows(client), both)
+        try put(utf16(later), writer, at: two)
+        XCTAssertEqual(rows(client)?.last, LabRow(address: two, old: utf16(text), now: utf16(later), form: .utf16))
+        XCTAssertEqual(client.answer(.scanNext(LabRule(.exact, .uint8, first: "1", locale: Self.locale))), .success(.refused(.otherSubject)))
+        XCTAssertEqual(client.answer(.scanNext(LabRule(.exact, searchBytes: "01"))), .success(.refused(.otherSubject)))
+        XCTAssertEqual(scan(client, events, .scanNext(LabRule(.exact, searchText: text, isNot: true)))?.count, 1)
+        XCTAssertEqual(rows(client), [LabRow(address: two, old: utf16(later), now: utf16(later), form: .utf16)])
+
+        // "Zoë" with a gap: only the form of one byte a letter.
+        XCTAssertEqual(scan(client, events, .scanStart(LabRule(.exact, searchBytes: "5A 6F C3 ?? 20 E6"), step: 0, RegionFilter()))?.count, 1)
+        let start = Array(text.utf8.prefix(6))
+        XCTAssertEqual(rows(client), [LabRow(address: one, old: start, now: start)])
+
+        let place = try practice.address("i32")
+        XCTAssertEqual(try practice.child.ask("set i32 7654000"), "ok i32 7654000")
+        func number(_ kind: RuleKind, _ first: String, isNot: Bool = false, isPercent: Bool = false) -> LabRule {
+            LabRule(kind, .int32, first: first, isNot: isNot, isPercent: isPercent, locale: Self.locale)
+        }
+        func holdsPlace() -> Bool? { rows(client)?.contains { $0.address == place && $0.form == nil } }
+        XCTAssertNotNil(scan(client, events, .scanStart(number(.exact, "7654000"), step: 0, RegionFilter())))
+        XCTAssertEqual(holdsPlace(), true)
+        XCTAssertEqual(client.answer(.scanNext(LabRule(.exact, searchText: text))), .success(.refused(.otherType)))
+        XCTAssertEqual(try practice.child.ask("set i32 11481000"), "ok i32 11481000")
+        XCTAssertNotNil(scan(client, events, .scanNext(number(.upBy, "50 %", isPercent: true))), "half as much again; 50 would be far less")
+        XCTAssertEqual(holdsPlace(), true)
+        XCTAssertNotNil(scan(client, events, .scanNext(number(.exact, "11481000", isNot: true))))
+        XCTAssertEqual(holdsPlace(), false)
+        client.stop()
+        XCTAssertEqual(events.end, .ended(.stopped))
+    }
+
+    /// Hits of the longest text, more of them than one frame holds.
+    func testTheLargestAnswerIsCutBetweenRowsAndGoesOn() throws {
+        let practice = try PracticeRig(), tool = LabRealTool(), events = tool.events
+        defer { practice.end() }
+        let page = try practice.made("region 1"), size = Int(getpagesize()), sign = Array("😀".utf8)
+        try put(Array(repeating: sign, count: size / 4).flatMap { $0 }, try practice.writer(), at: page)
+        let client = try tool.client("yes", on: practice, folder: tempDir())
+        client.start()
+        try tool.opened()
+        let text = String(repeating: "😀", count: 256), all = (size - 1024) / 4 + 1
+        XCTAssertEqual(scan(client, events, .scanStart(LabRule(.exact, searchText: text), step: 0, RegionFilter()))?.count, UInt64(all))
+        func row(_ index: Int) -> LabRow { LabRow(address: page + UInt64(4 * index), old: Array(text.utf8), now: Array(text.utf8), form: .utf8) }
+        let most = LabWire.mostBytes / LabWire.size(row(0))
+        XCTAssertLessThan(most, LabWire.mostRows)
+        var got: [LabRow] = [], answers: [Int] = []
+        while answers.count < 100, let next = rows(client, from: UInt64(got.count)) {
+            answers.append(next.count)
+            if next.isEmpty { break }
+            got += next
+        }
+        XCTAssertEqual(answers, Array(repeating: most, count: all / most) + (all % most > 0 ? [all % most] : []) + [0], tool.story)
+        XCTAssertTrue(got == (0..<all).map(row), "each hit once, in order")
+        XCTAssertLessThanOrEqual(LabWire.frame(.reply(.max, .results(Array(got.prefix(most))))).count - 4, LabWire.longestReply)
+        // Without the bytes of now a row is shorter, so more of them fit.
+        XCTAssertTrue(try practice.child.ask("hide 0").hasPrefix("ok"))
+        let gone = rows(client) ?? []
+        XCTAssertEqual(gone.count, min(LabWire.mostRows, all))
+        XCTAssertTrue(gone.allSatisfy { $0.now == nil && $0.old.count == 1024 })
+        client.stop()
+        XCTAssertEqual(events.end, .ended(.stopped))
+    }
+}

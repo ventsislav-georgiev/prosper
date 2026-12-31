@@ -33,11 +33,27 @@ package enum LabWire {
     package static let mostPieces = 1000, mostBytes = 1 << 20, mostRows = 1000, mostRegions = 1000
     /// Calls without an answer yet.
     package static let mostOpen = 4
-    package static let longestTyped = 64, longestAsker = 512
+    /// A number and a locale.
+    package static let longestTyped = 64
+    /// A text of 256 characters with four bytes each, or 256 bytes in hex with a space between them, which are 767. And the
+    /// longest hit, which is such a text in either form (ScanPattern.mostBytes).
+    package static let longestPattern = 1024, longestHit = 1024
+    package static let longestAsker = 512
     /// The longest frame to the tool: 1,000 pieces of 12 bytes and what is around them.
     package static let longestCall = 16_384
-    /// The longest from it: 1 MB in 1,000 pieces, each with 5 bytes before it, and what is around them.
+    /// The longest from it: 1 MB in 1,000 pieces, each with 5 bytes before it, and what is around them. Or 1 MB of rows
+    /// (LabWork.answer).
     package static let longestReply = mostBytes + 8192
+
+    static func longestFirst(_ subject: LabSubject) -> Int {
+        switch subject {
+        case .number: longestTyped
+        case .text, .bytes: longestPattern
+        }
+    }
+
+    /// What a row takes in the frame.
+    static func size(_ row: LabRow) -> Int { 8 + 1 + 1 + 4 + row.old.count + 1 + (row.now.map { 4 + $0.count } ?? 0) }
 
     package static func frame(_ message: LabMessage) -> [UInt8] {
         let (kind, rest): (UInt8, [UInt8]) = switch message {
@@ -105,7 +121,12 @@ package enum LabWire {
         case .undone(let hits): out = [4] + self.hits(hits)
         case .results(let rows):
             out = [5] + bytes(UInt32(clamping: rows.count))
-            for row in rows { out += bytes(row.address) + part(row.old) + part(row.now) }
+            for row in rows {
+                out += bytes(row.address)
+                out.append(form(row.form))
+                out += part(row.old)
+                out += part(row.now)
+            }
         case .refused(let why): out = [6, why.rawValue]
         }
         return out
@@ -120,7 +141,18 @@ package enum LabWire {
     }
 
     private static func hits(_ h: LabHits) -> [UInt8] { bytes(h.count) + bytes(h.notReadBytes) + bytes(h.dropped) }
-    private static func rule(_ r: LabRule) -> [UInt8] { text(r.kind.rawValue) + text(r.type.rawValue) + text(r.first) + text(r.second) + text(r.locale) }
+    private static func rule(_ r: LabRule) -> [UInt8] {
+        var out: [UInt8] = [r.subject.rawValue, (r.ignoresCase ? 1 : 0) | (r.isNot ? 2 : 0) | (r.isPercent ? 4 : 0)]
+        for part in [r.kind.rawValue, r.type.rawValue, r.first, r.second, r.locale] { out += text(part) }
+        return out
+    }
+    private static func form(_ form: TextForm?) -> UInt8 {
+        switch form {
+        case nil: 0
+        case .utf8: 1
+        case .utf16: 2
+        }
+    }
     private static func flags(_ f: RegionFilter) -> UInt8 { (f.writableOnly ? 1 : 0) | (f.privateOnly ? 2 : 0) | (f.sharedCache ? 4 : 0) }
     /// A mark, then with 1 the length and the bytes.
     private static func part(_ part: [UInt8]?) -> [UInt8] { part.map { [1] + bytes(UInt32(clamping: $0.count)) + $0 } ?? [0] }
@@ -214,8 +246,10 @@ private struct LabParts {
         guard said <= UInt32(clamping: most) else { throw .payload }
         return Int(said)
     }
+    /// Exactly what was sent, or nothing: a scan looks for these very bytes.
     mutating func text(_ most: Int) throws(Problem) -> String {
-        guard let text = String(bytes: try take(try count(most)), encoding: .utf8) else { throw .payload }
+        let bytes = try take(try count(most)), text = String(decoding: bytes, as: UTF8.self)
+        guard text.utf8.elementsEqual(bytes) else { throw .payload }
         return text
     }
     mutating func named<T: RawRepresentable>(_: T.Type) throws(Problem) -> T where T.RawValue == UInt8 {
@@ -230,10 +264,20 @@ private struct LabParts {
         (filter.writableOnly, filter.privateOnly, filter.sharedCache) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0)
         return filter
     }
+    /// Known values only. Whether they go together is for LabWork to say (LabRule.makesSense).
     mutating func rule() throws(Problem) -> LabRule {
-        let most = LabWire.longestTyped
-        guard let kind = RuleKind(rawValue: try text(most)), let type = ValueType(rawValue: try text(most)) else { throw .payload }
-        return LabRule(kind, type, first: try text(most), second: try text(most), locale: try text(most))
+        let most = LabWire.longestTyped, subject = try named(LabSubject.self), marks = try byte()
+        guard marks < 8, let kind = RuleKind(rawValue: try text(most)), let type = ValueType(rawValue: try text(most)) else { throw .payload }
+        return LabRule(kind, type, subject: subject, first: try text(LabWire.longestFirst(subject)), second: try text(most),
+                       ignoresCase: marks & 1 != 0, isNot: marks & 2 != 0, isPercent: marks & 4 != 0, locale: try text(most))
+    }
+    mutating func form() throws(Problem) -> TextForm? {
+        switch try byte() {
+        case 0: nil
+        case 1: .utf8
+        case 2: .utf16
+        default: throw .payload
+        }
     }
     mutating func hits() throws(Problem) -> LabHits {
         LabHits(count: try number(UInt64.self), notReadBytes: try number(UInt64.self), dropped: try number(UInt64.self))
@@ -279,9 +323,9 @@ private struct LabParts {
         case 5:
             var rows: [LabRow] = []
             for _ in 0..<(try count(LabWire.mostRows)) {
-                let address = try number(UInt64.self)
-                guard let old = try part(8) else { throw .payload }
-                rows.append(LabRow(address: address, old: old, now: try part(8)))
+                let address = try number(UInt64.self), form = try form()
+                guard let old = try part(LabWire.longestHit) else { throw .payload }
+                rows.append(LabRow(address: address, old: old, now: try part(LabWire.longestHit), form: form))
             }
             return .results(rows)
         case 6: return .refused(try named(LabNo.self))

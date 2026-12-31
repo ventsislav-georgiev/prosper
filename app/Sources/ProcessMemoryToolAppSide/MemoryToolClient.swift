@@ -37,6 +37,8 @@ package enum MemoryToolEvent: Equatable, Sendable {
 package enum MemoryToolTrouble: Error, Equatable, Sendable {
     /// Over a limit of LabWire; not sent.
     case tooMuch
+    /// The parts of the rule contradict each other (LabRule.makesSense); not sent.
+    case badRule
     case tooManyCalls
     case notOpen
     case ended(MemoryToolEnd)
@@ -132,6 +134,7 @@ package final class MemoryToolClient: @unchecked Sendable {
         if let end { return reply(.failure(.ended(end))) }
         guard phase == .open else { return reply(.failure(.notOpen)) }
         guard call.fits else { return reply(.failure(.tooMuch)) }
+        guard call.makesSense else { return reply(.failure(.badRule)) }
         guard calls.count < LabWire.mostOpen else { return reply(.failure(.tooManyCalls)) }
         lastNumber &+= 1
         calls[lastNumber] = reply

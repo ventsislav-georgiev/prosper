@@ -69,8 +69,14 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
             guard let result = session.result, let from = Int(exactly: from) else { return .results([]) }
             let places: [ScanPlace]
             do { places = try result.places(from: from, limit: Int(count)) } catch { return .refused(.file) }
-            var rows: [LabRow] = []
-            for place in places { rows.append(LabRow(address: place.address, old: place.bytes, now: try bytes(place.address, place.bytes.count))) }
+            // As many whole rows as fit, and always one: it takes 2 KB at most. The caller goes on behind them.
+            var rows: [LabRow] = [], room = LabWire.mostBytes
+            for place in places {
+                let row = LabRow(address: place.address, old: place.bytes, now: try bytes(place.address, place.bytes.count), form: place.form)
+                room -= LabWire.size(row)
+                guard room >= 0 else { break }
+                rows.append(row)
+            }
             return .results(rows)
         }
     }
@@ -85,8 +91,16 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
         return fault == nil && got == count ? bytes : nil
     }
 
+    /// nil: its parts contradict each other, or ScanRule cannot read what was typed.
     private static func rule(_ rule: LabRule) -> ScanRule? {
-        try? ScanRule(rule.kind, type: rule.type, text: rule.first, secondText: rule.second, locale: Locale(identifier: rule.locale))
+        guard rule.makesSense else { return nil }
+        switch rule.subject {
+        case .number:
+            return try? ScanRule(rule.kind, type: rule.type, text: rule.first, secondText: rule.second, isNot: rule.isNot, isPercent: rule.isPercent,
+                                 locale: Locale(identifier: rule.locale))
+        case .text: return try? ScanRule(rule.kind, searchText: rule.first, ignoresCase: rule.ignoresCase, isNot: rule.isNot)
+        case .bytes: return try? ScanRule(rule.kind, searchBytes: rule.first, isNot: rule.isNot)
+        }
     }
 
     private func start(_ scan: (@escaping @Sendable (ScanEnd) -> Void) throws(ScanRefusal) -> Void) -> LabReply {
@@ -99,8 +113,8 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
             case .badStep: .badStep
             case .needsEarlierScan: .needsEarlierScan
             case .firstScanOnly: .firstScanOnly
-            // #3385: a rule of the wire is of a number yet, so another subject cannot be asked for.
-            case .otherType, .otherSubject: .otherType
+            case .otherType: .otherType
+            case .otherSubject: .otherSubject
             case .badRule: .badRule
             }
             return .refused(no)

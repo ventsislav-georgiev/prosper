@@ -1,0 +1,30 @@
+{
+  "entry": 3390,
+  "filter": "ProcessMemoryToolWireTests|ProcessMemoryToolClientTests",
+  "mutants": [
+    {"name": "m1_an_answer_longer_than_a_frame", "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
+     "old": "                guard room >= 0 else { break }\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryToolWireTests/testTheLargestAnswerIsCutBetweenRowsAndGoesOn", "note": "Prosper ends the tool over it"},
+    {"name": "m2_the_tool_takes_a_contradiction", "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
+     "old": "        guard rule.makesSense else { return nil }\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryToolWireTests/testTheToolAnswersEachContradictionItself", "note": "a type beside a text is dropped without a word"},
+    {"name": "m3_prosper_sends_a_contradiction", "file": "app/Sources/ProcessMemoryToolAppSide/MemoryToolClient.swift",
+     "old": "guard call.makesSense else {", "new": "guard call.fits else {",
+     "expect": "killed", "filter": "ProcessMemoryToolClientTests/testARuleThatIsTooLongOrContradictsItselfIsNotSent", "note": "a made-up tool hears it"},
+    {"name": "m4_a_hit_without_its_form", "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
+     "old": "form: place.form)", "new": "form: nil)",
+     "expect": "killed", "filter": "ProcessMemoryToolWireTests/testTextsBytesPercentAndNotThroughTheRealTool", "note": "nobody could read the text"},
+    {"name": "m5_the_other_subject_is_called_a_type", "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
+     "old": "case .otherSubject: .otherSubject", "new": "case .otherSubject: .otherType",
+     "expect": "killed", "filter": "ProcessMemoryToolWireTests/testTextsBytesPercentAndNotThroughTheRealTool", "note": "as before #3390"},
+    {"name": "m6_unknown_marks_are_taken", "file": "app/Sources/ProcessMemoryToolCore/LabWire.swift",
+     "old": "guard marks < 8, let kind", "new": "guard let kind",
+     "expect": "killed", "filter": "ProcessMemoryToolWireTests/testAnyByteChangedOrCutOffIsRefusedOrAnotherValue", "note": "a bit nobody knows"},
+    {"name": "m7_a_number_as_long_as_a_text", "file": "app/Sources/ProcessMemoryToolCore/LabWire.swift",
+     "old": "case .number: longestTyped\n", "new": "case .number: longestPattern\n",
+     "expect": "killed", "filter": "ProcessMemoryToolWireTests/testTheLongestTypedTexts", "note": "both ends ask it"},
+    {"name": "m8_broken_text_is_mended", "file": "app/Sources/ProcessMemoryToolCore/LabWire.swift",
+     "old": "        guard text.utf8.elementsEqual(bytes) else { throw .payload }\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryToolWireTests/testAnyByteChangedOrCutOffIsRefusedOrAnotherValue", "note": "a scan for other bytes than were sent"}
+  ]
+}
