@@ -1,0 +1,30 @@
+{
+  "entry": 3443,
+  "filter": "ProcessLabOwnNamesTests",
+  "mutants": [
+    {"name": "m1_a_name_that_is_not_here_writes", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabOwnNames.swift",
+     "old": "return names.mayBeWritten(id)", "new": "return names.mayBeWritten(id) ?? 1",
+     "expect": "killed", "filter": "ProcessLabOwnNamesTests/testAGoneNameLeadsNowhere"},
+    {"name": "m2_not_worked_out_again_before_a_write", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabOwnNames.swift",
+     "old": "await workOut(readsAgain: true)\n        return", "new": "await workOut()\n        return",
+     "expect": "killed", "filter": "ProcessLabOwnNamesTests/testPointersAreReadAgainRightBeforeAWrite"},
+    {"name": "m3_a_function_answers_for_a_gone_name", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabOwnNamesGoTo.swift",
+     "old": "if let absent = answer.absent {", "new": "if let absent = answer.absent, absent.name.isEmpty {",
+     "expect": "killed", "filter": "ProcessLabOwnNamesTests/testTheFieldSaysThatAnOwnNameIsGone"},
+    {"name": "m4_an_older_answer_replaces_the_newer", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabOwnNamesGoTo.swift",
+     "old": "guard let self, turn == mine else { return }", "new": "guard let self else { return }",
+     "expect": "killed", "filter": "ProcessLabOwnNamesTests/testAnOlderAnswerDoesNotReplaceTheNewer"},
+    {"name": "m5_undo_leaves_the_table", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabOwnNames.swift",
+     "old": "_ = back ? names.undo() : names.redo()", "new": "if !back { _ = names.redo() }",
+     "expect": "killed", "filter": "ProcessLabOwnNamesTests/testUndoAndRedoAreSeenInTheTable"},
+    {"name": "m6_this_run_only_outlives_the_run", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabOwnNames.swift",
+     "old": "start: started), namesOf(session))", "new": "start: started > 0 ? 1 : 0), namesOf(session))",
+     "expect": "killed", "filter": "ProcessLabOwnNamesTests/testANameOfThisRunGoesWithTheProgram"},
+    {"name": "m7_unread_entries_are_not_shown", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabOwnNames.swift",
+     "old": "return isUnreadSeen ? .names(names) : .sayFirst(unreadWords ?? \"\")", "new": "return .names(names)",
+     "expect": "killed", "filter": "ProcessLabOwnNamesTests/testUnreadEntriesAreShownBeforeASaveDropsThem"},
+    {"name": "m8_it_goes_with_a_text_that_does_not_parse", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabOwnNamesGoTo.swift",
+     "old": "guard let address else { return }", "new": "let address = address ?? 0",
+     "expect": "killed", "filter": "ProcessLabOwnNamesTests/testATextThatIsNoAddressGoesNowhere"}
+  ]
+}

@@ -13,6 +13,8 @@ final class ProcessLabWindow {
     private(set) var sheet: NSWindow?
     /// #3428: the window of the loaded files, one at a time.
     private(set) var files: ProcessLabFilesWindow?
+    /// #3443: the window of the own names, one at a time.
+    private(set) var names: ProcessLabOwnNamesWindow?
     private var observers: [any NSObjectProtocol] = []
 
     // Seams: a row orders no window front, touches no saved frame, reads no real process and starts no tool.
@@ -27,6 +29,7 @@ final class ProcessLabWindow {
     var end: (_ sheet: NSWindow, _ over: NSWindow) -> Void = { $1.endSheet($0) }
     var quitting = NotificationCenter.default
     var makeFiles: (ProcessLabSession) -> ProcessLabFilesWindow = { .live($0) }
+    var makeNames: (ProcessLabOwnNames) -> ProcessLabOwnNamesWindow = { ProcessLabOwnNamesWindow(ProcessLabOwnNamesList($0)) }
 
     init(makeModel: @escaping () -> ProcessLabModel = { ProcessLabWindow.liveModel() }) { self.makeModel = makeModel }
 
@@ -50,6 +53,8 @@ final class ProcessLabWindow {
         model.hideSheet = { [weak self] in self?.endSheet() }
         model.showFiles = { [weak self] in self?.showFiles() }
         connect(model.saved, window)
+        model.showNames = { [weak self] in self?.showNames() }
+        model.own.isReadElsewhere = { [weak self] in self?.files != nil }
         func watch(_ center: NotificationCenter, _ name: Notification.Name, _ object: AnyObject?, _ run: @escaping @MainActor () -> Void) {
             observers.append(center.addObserver(forName: name, object: object, queue: .main) { _ in MainActor.assumeIsolated { run() } })
         }
@@ -74,6 +79,7 @@ final class ProcessLabWindow {
         }
         observers = []
         files?.close()
+        names?.close()
         model?.close()
         (self.window, model) = (nil, nil)
         DockPolicy.windowDidHide(window)
@@ -100,7 +106,27 @@ final class ProcessLabWindow {
         let new = makeFiles(model.session)
         new.onClose = { [weak self] in self?.files = nil }
         files = new
+        // #3443
+        new.model.onGo = { [weak self] in self?.goTo($0) }
+        new.model.nameSheet = { [weak own = model.own] in own?.sheet(for: $0, $1) }
         new.show()
+    }
+
+    /// #3443
+    private func showNames() {
+        guard let model else { return }
+        if let names { return names.show() }
+        let new = makeNames(model.own)
+        new.onClose = { [weak self] in self?.names = nil }
+        new.list.onWent = { [weak self] in if let window = self?.window { self?.present(window) } }
+        names = new
+        new.show()
+    }
+    /// From another window: this one comes to the front.
+    private func goTo(_ address: UInt64) {
+        guard let model, let window else { return }
+        model.own.onGoTo(address)
+        present(window)
     }
 
     private func show(sheet kind: ProcessLabModel.Sheet) {

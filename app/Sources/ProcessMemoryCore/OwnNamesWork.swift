@@ -203,3 +203,15 @@ extension [OwnNameSpot] {
         return low
     }
 }
+
+public extension OwnNames {
+    /// The first own name in this text that has no address now, and why. #3443: a field says it, since something else of the same
+    /// spelling would answer in its place. One that is still loading is no such name.
+    func notHere(in text: AddressText) -> (name: String, state: OwnNameState)? {
+        for use in OwnNameUses(text).all.sorted(by: { $0.range.lowerBound < $1.range.lowerBound }) {
+            guard let id = byKey[use.key], let name = self[id]?.name, let state = state(of: id), state.writable == nil, state != .loading else { continue }
+            return (name, state)
+        }
+        return nil
+    }
+}

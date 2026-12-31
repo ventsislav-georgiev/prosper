@@ -73,6 +73,7 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         }
         table.onMenu = { [weak self] row, _ in self?.menu(at: row) }
         table.onEscape = { [weak self] in self?.model?.escape() ?? false }
+        model.own.showHit = { [weak self] in self?.choose($0) }       // #3443
         scroll.documentView = table
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
@@ -143,7 +144,10 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         guard let hit = hits[row], let model else { return .init(text: KeptTableWords.unknown, isDim: true) }
         let isOld = model.session.isOld
         switch column {
-        case .address: return .init(text: model.address(hit), isDim: isOld)
+        case .address:
+            // #3443: an own name stands in its place.
+            let name = model.own.shown(at: hit.at)
+            return .init(text: name ?? model.address(hit), isDim: isOld, hint: name.map { "\($0)\n\(model.address(hit))\n\(PlaceText.hex(hit.at))" })
         case .now where model.hand.addresses.contains(hit.at): return .init(text: hit.now + KeptTableWords.going, isDim: true)
         case .now: return .init(text: hit.now, isDim: isOld || !hit.canBeRead, isChanged: hit.hasChanged)
         case .old: return .init(text: hit.old, isDim: isOld)
@@ -152,7 +156,7 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
 
     func spoken(_ row: Int) -> String {
         guard let hit = hits[row], let model else { return "" }
-        return "\(model.address(hit)), \(hit.now)" + (hit.hasChanged ? ", changed" : "") + ", at the search \(hit.old)"
+        return "\(model.own.shown(at: hit.at) ?? model.address(hit)), \(hit.now)" + (hit.hasChanged ? ", changed" : "") + ", at the search \(hit.old)"
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { listed.count }
@@ -187,8 +191,18 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         (change.isEnabled, change.toolTip) = (why == nil, why)
         let keep = ProcessMenuItem(title: "Keep") { [weak model] in model?.keep(rows) }
         keep.isEnabled = model.whyNotKeep == nil
-        menu.items = [change, keep]
+        let address = rows.count == 1 ? rows.first.flatMap { hits[$0]?.at } : nil
+        menu.items = [change, keep, processLabNameItem(address) { [weak self] in
+            if let self, let window, let model = self.model { present(model.own.sheet(for: $0, ""), window) }
+        }]
         return menu
+    }
+
+    /// #3443: where a person went.
+    private func choose(_ row: Int) {
+        guard row >= 0, row < table.numberOfRows else { return }
+        table.selectRowIndexes([row], byExtendingSelection: false)
+        table.scrollRowToVisible(row)
     }
 
     /// One in its place, more of them in a sheet. Only Return writes.
@@ -252,7 +266,7 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
 
 /// One text. A changed one has a dot in the colour of marks before it, and is bold.
 final class ProcessLabHitCell: NSView {
-    struct Text: Equatable { var text: String, isDim = false, isChanged = false }
+    struct Text: Equatable { var text: String, isDim = false, isChanged = false, hint: String? = nil }
     static let name = NSUserInterfaceItemIdentifier("process-lab.hit"), mark = "\u{25CF} "
     let label = NSTextField(labelWithString: "")
     private var shown: Text?, generation: Int?
@@ -282,7 +296,7 @@ final class ProcessLabHitCell: NSView {
         let text = NSMutableAttributedString(string: new.isChanged ? Self.mark : "", attributes: [.font: font, .foregroundColor: look.mark, .paragraphStyle: style])
         text.append(NSAttributedString(string: new.text, attributes: [.font: font, .foregroundColor: new.isDim ? look.dim : look.text, .paragraphStyle: style]))
         label.attributedStringValue = text
-        label.toolTip = new.isChanged ? new.text + "\nChanged since the search" : new.text
+        label.toolTip = new.isChanged ? new.text + "\nChanged since the search" : new.hint ?? new.text
     }
 
     override func layout() {

@@ -490,7 +490,7 @@ final class ProcessLabFilesTests: XCTestCase {
             XCTAssertTrue(clipboard?.contains(isThere) == true || isThere.isEmpty)
             XCTAssertTrue(isConcealed)
         }
-        XCTAssertEqual(pane.menu(row: 0).items.map(\.title), ["Copy", "Copy Name", "Copy Address"])
+        XCTAssertEqual(pane.menu(row: 0).items.map(\.title), ["Copy", "Copy Name", "Copy Address", "Name This Address\u{2026}"])
     }
 
     func testOnlyAFileThatStandsOnTheDiskIsShownInFinder() async throws {

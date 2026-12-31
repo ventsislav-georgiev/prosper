@@ -19,6 +19,8 @@ final class ProcessLabModel: ObservableObject {
     let hand: ProcessLabHand
     /// #3444: the kept list as a file.
     let saved: ProcessLabSaved
+    /// #3443
+    let own: ProcessLabOwnNames
     @Published private(set) var libraries: PlaceLibraries?
     @Published var libraryText = "" { didSet { if libraryText != oldValue { libraryFault = nil } } }
     @Published private(set) var libraryFault: LibraryRangeFault?
@@ -35,6 +37,8 @@ final class ProcessLabModel: ObservableObject {
     var showSheet: (Sheet) -> Void = { _ in }, hideSheet: () -> Void = {}
     /// #3428: opens the window of the loaded files.
     var showFiles: () -> Void = {}
+    /// #3443: opens the window of the own names.
+    var showNames: () -> Void = {}
 
     private let readLibraries: Libraries, keepHeight: (Double) -> Void
     private var watches: Set<AnyCancellable> = [], reading: Task<Void, Never>?, copying: Task<Void, Never>?, libraryNumber: UInt64 = 0
@@ -42,11 +46,12 @@ final class ProcessLabModel: ObservableObject {
 
     init(session: ProcessLabSession, picker: ProcessLabPicker, kept: KeptTableModel? = nil, icons: ProcessIcons = ProcessIcons(),
          libraries: @escaping Libraries = ProcessLabLibraries.live, keptHeight: Double? = nil, keepHeight: @escaping (Double) -> Void = { _ in },
-         saved: ProcessLabSavedHands = ProcessLabSavedHands()) {
+         saved: ProcessLabSavedHands = ProcessLabSavedHands(), own: ProcessLabOwnNames? = nil) {
         (self.session, self.picker, self.icons, readLibraries, self.keepHeight) = (session, picker, icons, libraries, keepHeight)
         self.kept = kept ?? KeptTableModel(locale: session.panel.locale)
         hand = ProcessLabHand(session, self.kept)
         self.saved = ProcessLabSaved(self.kept, saved)
+        self.own = own ?? ProcessLabOwnNames(session: session)
         self.keptHeight = keptHeight ?? ProcessLabSplit.usual
         self.kept.hand = hand
         hand.onResults = { [weak self] in self?.objectWillChange.send() }
@@ -62,6 +67,7 @@ final class ProcessLabModel: ObservableObject {
         session.$panel.map(\.focusTurn).removeDuplicates().dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { self?.giveKeys() }        // the panel is drawn first
         }.store(in: &watches)
+        beginOwnNames()
     }
 
     // MARK: the program
@@ -70,6 +76,7 @@ final class ProcessLabModel: ObservableObject {
     var isVisible = false { didSet { if isVisible != oldValue {
         saved.isVisible = isVisible
         watchPrograms()
+        own.set(.lab, isVisible: isVisible)
     } } }
 
     /// The list is read while a person picks, and while the same program may start again.
@@ -105,6 +112,7 @@ final class ProcessLabModel: ObservableObject {
     func close() {
         saved.leave()
         if let sheet { close(sheet) }
+        own.close()
         isVisible = false
         session.close()
         picker.stop()
@@ -309,6 +317,7 @@ final class ProcessLabModel: ObservableObject {
     /// Those of the panel that work wherever the keys are. By its letter, not its key.
     func key(_ event: NSEvent) -> Bool {
         if saved.key(event) { return true }
+        if keyOfOwnNames(event) { return true }
         guard event.type == .keyDown, event.modifierFlags.intersection([.command, .option, .control, .shift]) == [.command, .option] else { return false }
         let letter = event.typedWithoutOption ?? event.charactersIgnoringModifiers?.lowercased()
         if letter == "l", session.state == .open {

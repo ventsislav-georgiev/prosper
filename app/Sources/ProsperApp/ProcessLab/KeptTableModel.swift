@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import ProcessMemoryCore
 import ProsperClipboard
 
@@ -63,6 +63,10 @@ final class KeptTableModel {
     var clipboard = KeptTableClipboard.general
     /// #3434: writes and holds. Nil: nothing here does.
     weak var hand: ProcessLabHand?
+    /// #3443: the own name of an address, and the sheet that gives it one. Nil: nothing here has names.
+    var ownName: ((UInt64) -> String?)?, nameSheet: ((UInt64, _ wish: String) -> NSWindow?)?
+    /// Selects the row. False: it is not among those shown.
+    var showRow: ((KeptID) -> Bool)?
     private(set) lazy var steps = KeptUndoSteps(locale: locale, has: { [weak self] in ($0 ? self?.list.undoAct : self?.list.redoAct) != nil },
                                                 go: { [weak self] in if let self { step(back: $0, $1) } else { $1(false) } })
 
@@ -469,6 +473,7 @@ extension KeptTableModel {
             case .nowhere(let fault)?: if !isGone { hint += "\n" + PlaceWords.fault(fault) }
             case nil: break
             }
+            if case .at(let address)? = list.address(of: id), let name = ownName?(address) { return KeptCellContent(text: name, hint: name + "\n" + hint, isDim: isDim) }
             return KeptCellContent(text: clean(PlaceText.short(data.place)), hint: hint, isDim: isDim)
         case .kind:
             let kind = KeptWords.kind(data.kind, locale: locale)

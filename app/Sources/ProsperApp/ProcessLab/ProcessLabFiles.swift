@@ -64,6 +64,8 @@ final class ProcessLabFiles: ObservableObject {
     @Published private(set) var note: String?
     /// #3428: set by the window that can go to an address; nil: a double click does nothing.
     var onGo: ((UInt64) -> Void)?
+    /// #3443: the sheet that gives an address a name.
+    var nameSheet: ((UInt64, _ wish: String) -> NSWindow?)?
     // Seams: no row asks for a real file or starts Finder.
     var isOnDisk: (String) -> Bool = { _ in false }, reveal: (URL) -> Void = { _ in }
 

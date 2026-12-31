@@ -890,6 +890,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case ProcessLabFilesWindow.themedIdentifier:   // #3428
                 SettingsWindow.applyWindowOpacity(win)
                 win.contentMinSize = ProcessLabFilesView.smallestSize(scale: scale)
+            case ProcessLabOwnNamesWindow.themedIdentifier:   // #3443
+                SettingsWindow.applyWindowOpacity(win)
+                win.contentMinSize = ProcessLabOwnNamesView.smallestSize(scale: scale)
             case ProcessDetailWindows.themedIdentifier:   // #3122
                 SettingsWindow.applyWindowOpacity(win)
                 win.contentMinSize = ProcessDetailWindows.contentMinSize(scale: scale)

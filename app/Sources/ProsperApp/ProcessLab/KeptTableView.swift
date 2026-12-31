@@ -279,6 +279,11 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         scroll.autohidesScrollers = true
         model.onScreen = { [weak self] in self?.onScreen ?? [] }
         model.onRows = { [weak self] in self?.reload() }
+        model.showRow = { [weak self] id in
+            guard let self, !rows([id]).isEmpty else { return false }
+            choose([id])
+            return true
+        }
         model.onValues = { [weak self] in self?.fillCells() }
         applyLook()
         reload()
@@ -585,6 +590,12 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         add("Change Value\u{2026}", to: menu, isEnabled: !data.isEmpty && model.choiceObstacle == nil) { $0.beginChange(ids) }
         addMenu("Hold", data.isEmpty || model.choiceObstacle != nil ? nil : holdMenu(ids))
         add("Names for Values\u{2026}", to: menu, isEnabled: !data.isEmpty) { $0.editChoices(ids) }
+        // #3443
+        var address: UInt64?
+        if ids.count == 1, let id = ids.first, case .at(let found)? = model.list.address(of: id) { address = found }
+        menu.addItem(processLabNameItem(address, isOn: model.nameSheet != nil) { [weak self] in
+            if let self, let window = outline.window, let sheet = model.nameSheet?($0, rows.first?.name ?? "") { present(sheet, window) }
+        })
         menu.addItem(.separator())
         add("Copy", to: menu, isEnabled: !ids.isEmpty) { $0.model.copy(ids) }
         add("Paste", to: menu) { $0.paste() }

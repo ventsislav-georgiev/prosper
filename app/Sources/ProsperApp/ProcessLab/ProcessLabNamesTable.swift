@@ -43,6 +43,8 @@ final class ProcessLabNamesPane: NSView, NSTableViewDataSource, NSTableViewDeleg
     private weak var model: ProcessLabFiles?
     private var look = ProcessTableLook(generation: -1)
     private var found: ProcessLabNames?, rows: [Int: ProcessLabNames.Row] = [:]
+    /// Shows a sheet (#3443); a test takes it instead.
+    var present: (_ sheet: NSWindow, _ over: NSWindow) -> Void = { $1.beginSheet($0) }
     /// For the test: rows that were made.
     private(set) var made = 0
 
@@ -182,6 +184,10 @@ final class ProcessLabNamesPane: NSView, NSTableViewDataSource, NSTableViewDeleg
             item.isEnabled = !places.isEmpty
             menu.addItem(item)
         }
+        let one = places.count == 1 ? places.first.flatMap { self.row($0) } : nil
+        menu.addItem(processLabNameItem(one?.address, isOn: model?.nameSheet != nil) { [weak self] in
+            if let self, let window, let sheet = model?.nameSheet?($0, one?.name ?? "") { present(sheet, window) }
+        })
         return menu
     }
 }

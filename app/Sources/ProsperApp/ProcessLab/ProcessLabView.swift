@@ -17,6 +17,7 @@ struct ProcessLabView: View {
     var body: some View {
         VStack(spacing: 0) {
             top
+            ProcessLabGoToView(model: model).zIndex(2)
             if isBusy { progress }
             ProcessLabSavedLine(saved: model.saved)
             border
@@ -63,19 +64,21 @@ struct ProcessLabView: View {
                 ProcessButton(title: Self.again) { [weak session] in session?.openItAgain() }.help("Opens the same program, which was started again. You are asked first.")
             }
             if session.state == .open {
-                ProcessButton(title: Self.files) { [weak model] in model?.showFiles() }
-                    .help("Shows the files this program has loaded and the names in them (\u{2325}\u{2318}L)")
+                ProcessLabNamesButtons(model: model) {
+                    ProcessButton(title: Self.files) { [weak model] in model?.showFiles() }
+                        .help("Shows the files this program has loaded and the names in them (\u{2325}\u{2318}L)")
+                }
             }
             ProcessButton(title: Self.pick) { [weak model] in model?.open(.picker) }.help("Choose the program to look into")
         }
         .padding(.horizontal, sz(10)).padding(.vertical, sz(6)).frame(minHeight: sz(44))
         .background(Neon.card)
         .contentShape(Rectangle())
-        .stableContextMenu("process-lab-bar", entries: ProcessLabChanging(session), run: { [weak session, weak model] (isChanging: Bool) in
-            if isChanging { session?.pressChanging() } else { model?.open(.picker) }
-        }) { look, run in
-            if let look { Button(look.title) { run(true) }.disabled(!look.isOn) }
-            Button(Self.pick) { run(false) }
+        .stableContextMenu("process-lab-bar", entries: ProcessLabBarMenu(session), run: { [weak model] (verb: ProcessLabBarMenu.Verb) in model?.run(verb) }) { look, run in
+            if let changing = look.changing { Button(changing.title) { run(.changing) }.disabled(!changing.isOn) }
+            Button(Self.pick) { run(.pick) }
+            Button(ProcessLabModel.names + "\u{2026}") { run(.names) }
+            Button(ProcessLabModel.goTo + "\u{2026}") { run(.goTo) }.disabled(!look.isOpen)
         }
     }
 
