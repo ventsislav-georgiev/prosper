@@ -12,9 +12,11 @@ import os
 // MARK: - An answer that says what it does not know
 
 /// A value that is not known is absent, and `unknown` names it and says why.
-private struct ProcessAnswerObject {
+struct ProcessAnswerObject {
     private var known: [String: ControlJSON] = [:], unknown: [ControlJSON] = []
 
+    /// #3437: of no single program.
+    init() {}
     init(_ id: ProcessIdentity) {
         known["pid"] = .number(Double(id.pid))
         known["started"] = .string(ProcessTarget.text(id))
@@ -40,12 +42,14 @@ private struct ProcessAnswerObject {
         known["leftOut"] = .number(Double(max(total - rows.count, 0)))
     }
     var json: ControlJSON { .object(known.merging(["unknown": .array(unknown)]) { first, _ in first }) }
+    /// #3437: as one row of many: `unknown` only where something is.
+    var row: ControlJSON { unknown.isEmpty ? .object(known) : json }
 }
 
 // MARK: - Which program
 
 /// Its number and when it started, as procs.list gives both. Every answer repeats both, so a number alone will do too.
-private struct ProcessTarget: Sendable {
+struct ProcessTarget: Sendable {
     let pid: Int32, started: String?
 
     @MainActor
@@ -101,13 +105,13 @@ extension ControlProcesses {
     /// For all that waits for a disk in one answer.
     static var fileTime: Duration = .seconds(10)
     nonisolated static let mostPoints = 120
-    nonisolated private static let notInTime = "the disk did not answer in time", diskIsBusy = "an earlier reading still waits for the disk"
+    nonisolated static let notInTime = "the disk did not answer in time", diskIsBusy = "an earlier reading still waits for the disk"
 
-    private enum Work<Value: Sendable>: Sendable { case given(Value), late, busy }
+    enum Work<Value: Sendable>: Sendable { case given(Value), late, busy }
     private static var isDiskAsked = false
 
     /// One at a time, so a disk that never answers keeps one thread and no more.
-    private static func disk<Value: Sendable>(_ read: @escaping @Sendable () -> Value) async -> Work<Value> {
+    static func disk<Value: Sendable>(_ read: @escaping @Sendable () -> Value) async -> Work<Value> {
         guard !isDiskAsked else { return .busy }
         isDiskAsked = true
         let limit = fileTime / .seconds(1), isTold = OSAllocatedUnfairLock(initialState: false)

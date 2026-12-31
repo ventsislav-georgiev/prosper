@@ -88,6 +88,8 @@ package struct ProcessLogRing: Sendable {
     }
 
     package mutating func clear() { (entries, dropped) = ([], 0) }
+    /// #3437: how many a Clear has taken away, since the log is on.
+    package var cleared: Int { max(next - dropped - entries.count, 0) }
 
     package func entry(_ number: Int) -> ProcessLogEntry? {
         guard let first = entries.first?.number, number >= first, number - first < entries.count else { return nil }

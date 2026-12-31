@@ -211,6 +211,9 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: a notice when a program starts or ends, or when an agent or a daemon is added or removed, with rules
   for what to tell. Everything is off until you turn it on in Settings › Process Inspector; a click on a notice shows what
   it is about. (#3442)
+- Process Inspector: agents can now also read (never change) the log of started and ended programs, the connections of
+  your own programs, background jobs and what starts at login, and the load, sensors, disks, kept past and disk health
+  of this Mac. Host names, serial numbers and the arguments and variables of jobs are left out. (#3437)
 
 ## v2.215.0
 

@@ -1,0 +1,33 @@
+{
+  "entry": 3437,
+  "filter": "ControlMacReadsTests",
+  "mutants": [
+    {"name": "m1_the_log_answers_while_the_extension_is_off", "file": "app/Sources/ProsperApp/Control/ControlMacReads.swift",
+     "old": "        guard isOn() else { throw ControlError(off) }\n        let log = macTools.log()\n", "new": "        let log = macTools.log()\n",
+     "expect": "killed", "filter": "ControlMacReadsTests/testOnlyWhileProcessInspectorIsOn", "note": "the log of the row is made up"},
+    {"name": "m2_the_arguments_of_a_job_are_told", "file": "app/Sources/ProsperApp/Control/ControlMacReads.swift",
+     "old": "        one.put(\"label\", shown(job.label))\n", "new": "        one.put(\"label\", shown(job.label))\n        one.put(\"arguments\", .array(job.arguments.map { shown($0) }))\n",
+     "expect": "killed", "filter": "ControlMacReadsTests/testTheJobs", "note": "the jobs of the row are made up"},
+    {"name": "m3_a_serial_number_in_the_health", "file": "app/Sources/ProsperApp/Control/ControlSystemReads.swift",
+     "old": "        answer.put(\"usedPercent\", shown(smart.percentUsed))\n", "new": "        answer.put(\"usedPercent\", shown(smart.percentUsed))\n        answer.put(\"serialNumber\", .string(\"made up\"))\n",
+     "expect": "killed", "filter": "ControlMacReadsTests/testTheHealthOfTheDisk"},
+    {"name": "m4_the_connection_of_another_user_is_a_row", "file": "app/Sources/ProsperApp/Control/ControlMacReads.swift",
+     "old": "if isOurs == true { own.append(flow) } else if", "new": "if isOurs != nil { own.append(flow) } else if",
+     "expect": "killed", "filter": "ControlMacReadsTests/testTheConnections", "note": "root's program of the row is made up"},
+    {"name": "m5_the_rest_is_not_counted", "file": "app/Sources/ProsperApp/Control/ControlMacReads.swift",
+     "old": "answer.list(\"rows\", matching.prefix(limit).map(row), of: matching.count)", "new": "answer.list(\"rows\", matching.prefix(limit).map(row), of: min(matching.count, limit))",
+     "expect": "killed", "filter": "ControlMacReadsTests/testTheConnectionsByPidStateAndLimit"},
+    {"name": "m6_not_known_is_0", "file": "app/Sources/ProsperApp/Control/ControlSystemReads.swift",
+     "old": "        answer.put(\"uptimeSeconds\", now.uptime.map { Double($0) }, \"macOS did not tell it\")", "new": "        answer.put(\"uptimeSeconds\", Double(now.uptime ?? 0), \"macOS did not tell it\")",
+     "expect": "killed", "filter": "ControlMacReadsTests/testTheMacWithNothingKnown"},
+    {"name": "m7_the_command_starts_a_history", "file": "app/Sources/ProsperApp/Control/ControlSystemReads.swift",
+     "old": "        let all = macTools.history().samples().samples,", "new": "        macTools.history().hold().release()\n        let all = macTools.history().samples().samples,",
+     "expect": "killed", "filter": "ControlMacReadsTests/testNoHistoryIsSaidAndNoneIsStarted", "note": "the history of the row is made up"},
+    {"name": "m8_a_cleared_log_is_silent", "file": "app/Sources/ProsperApp/Control/ControlMacReads.swift",
+     "old": "        if log.ring.cleared > 0 {", "new": "        if log.ring.cleared < 0 {",
+     "expect": "killed", "filter": "ControlMacReadsTests/testWhatTheLogMissedIsTold"},
+    {"name": "m9_the_name_of_a_program_as_it_came", "file": "app/Sources/ProsperApp/Control/ControlMacReads.swift",
+     "old": "\"name\": shown(flow.program.name),", "new": "\"name\": .string(flow.program.name),",
+     "expect": "killed", "filter": "ControlMacReadsTests/testTheConnections"}
+  ]
+}

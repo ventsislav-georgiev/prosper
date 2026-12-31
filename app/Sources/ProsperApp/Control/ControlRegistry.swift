@@ -41,6 +41,7 @@ extension ControlRegistry {
         ControlRegistry.registerAgentPool(&r)   // #2739: pool.* and ccpool.*, reads and hold/release, defined in ProsperEngine/Control
         ControlRegistry.registerInfo(&r)
         ControlRegistry.registerProcesses(&r)   // #3197: procs.list, while Process Inspector is on
+        ControlRegistry.registerMacReads(&r)    // #3437: the log, connections, jobs and the Mac itself, likewise
         ControlRegistry.registerSnippets(&r)
         ControlRegistry.registerNav(&r)
         ControlRegistry.registerClipboard(&r)
