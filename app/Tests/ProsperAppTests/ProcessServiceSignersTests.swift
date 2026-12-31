@@ -52,7 +52,10 @@ final class ProcessServiceSignersTests: XCTestCase {
     }
     private func row(_ s: Stage, _ name: String) -> PlainListRow? { s.list.rows.first { $0.cells.first?.text == "com.example.\(name)" } }
     private func signer(_ s: Stage, _ name: String) -> PlainListCell? { row(s, name)?.cells.last }
-    private func isDone(_ s: Stage) -> Bool { !s.live.signers.isChecking && signer(s, "d-nobody")?.order != .unknown }
+    /// All is read, and the rows show it: they are made again off the main thread, after the last reading.
+    private func isDone(_ s: Stage) -> Bool {
+        !s.live.signers.isChecking && signer(s, "d-nobody")?.order != .unknown && !s.list.visible.contains { $0.cells.last?.hint == "Not checked yet." }
+    }
 
     func testTheColumnAndTheRedRows() async throws {
         let signatures = Signatures(), s = try await stage(signatures)
