@@ -2,7 +2,7 @@ import Foundation
 
 /// Answers for one address text, and what it went through. It holds only the own names that are in the text: a word read as a number
 /// is asked for too, and must not count.
-final class OwnNamesAsk: AddressNames {
+final class OwnNamesAsk: AddressNames, PointerMapPrivate {
     private let own: [String: (name: String, state: OwnNameState)]
     private let others: any AddressNames
     private let ground: OwnNameGround
@@ -49,7 +49,7 @@ final class OwnNamesAsk: AddressNames {
 ///
 /// Only names that are surely here are given: a field may be used to write. For a word that nothing is called by, ask
 /// `OwnNames.state(of:)`: it says why an own name of that spelling has no address.
-public struct OwnNamesAnswers: AddressNames, Sendable {
+public struct OwnNamesAnswers: AddressNames, Sendable, PointerMapPrivate {
     private let names: OwnNames
     private let others: any AddressNames & Sendable
 
@@ -185,7 +185,7 @@ public extension OwnNames {
     }
 }
 
-struct OwnNameSpot: Comparable, Sendable {
+struct OwnNameSpot: Comparable, Sendable, PointerMapPrivate {
     let address: UInt64
     let id: OwnNameID
 

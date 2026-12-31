@@ -4,7 +4,7 @@ import Foundation
 public struct OwnNameLeft: Equatable, Sendable, PointerMapPrivate {
     public enum Part: String, CaseIterable, Sendable { case name, note, color, place, build, text, builds }
 
-    public enum Reason: Equatable, Sendable {
+    public enum Reason: Equatable, Sendable, PointerMapPrivate {
         case missing(Part)
         case wrong(Part)
         case refused(OwnNameRefusal)
@@ -99,7 +99,7 @@ public struct OwnNamesPart: Equatable, Sendable, PointerMapPrivate {
         }
     }
 
-    private struct Stop: Error {
+    private struct Stop: Error, PointerMapPrivate {
         let reason: OwnNameLeft.Reason
         init(_ reason: OwnNameLeft.Reason) { self.reason = reason }
     }
@@ -158,7 +158,7 @@ public struct OwnNamesMerge: Equatable, Sendable, PointerMapPrivate {
     /// For names that are there with another place. `both`: the file's one gets a number behind it.
     public enum Choice: CaseIterable, Sendable { case mine, theirs, both }
 
-    struct Meeting: Equatable, Sendable {
+    struct Meeting: Equatable, Sendable, PointerMapPrivate {
         let at: Int
         let id: OwnNameID
         let mine: OwnName

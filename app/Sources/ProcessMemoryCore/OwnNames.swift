@@ -144,7 +144,7 @@ public struct OwnNameRule: Equatable, Sendable, PointerMapPrivate {
 }
 
 /// The names inside an address text that can be own ones.
-struct OwnNameUses {
+struct OwnNameUses: PointerMapPrivate {
     private(set) var all: [(key: String, range: Range<Int>)] = []
     private(set) var hasPointer = false
     /// False: nothing but numbers lead there, and they mean something for one run only. By the writing, not by what is asked for: a

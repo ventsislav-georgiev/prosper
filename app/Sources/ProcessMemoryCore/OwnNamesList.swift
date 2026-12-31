@@ -15,7 +15,7 @@ public struct OwnNameAct: Equatable, Sendable {
 }
 
 /// A name with what is worked out of it once.
-struct OwnNameItem: Sendable {
+struct OwnNameItem: Sendable, PointerMapPrivate {
     let name: OwnName
     let key: String
     let count: Int
@@ -49,13 +49,13 @@ public struct OwnNames: Sendable, PointerMapPrivate {
     /// Names that name others, one behind the other.
     public static let depthLimit = 16
 
-    private struct Change: Sendable {
+    private struct Change: Sendable, PointerMapPrivate {
         let id: OwnNameID
         let before: OwnName?
         let after: OwnName?
     }
 
-    private struct Step: Sendable {
+    private struct Step: Sendable, PointerMapPrivate {
         let act: OwnNameAct
         let changes: [Change]
     }
@@ -497,7 +497,7 @@ public struct OwnNames: Sendable, PointerMapPrivate {
         if here.count > 64 { orderSpots() } else { for spot in here { spots.insert(spot, at: spots.partition(before: spot)) } }
     }
 
-    private struct Work {
+    private struct Work: PointerMapPrivate {
         let outcome: AddressOutcome
         let ask: OwnNamesAsk
 
