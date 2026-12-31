@@ -25,6 +25,7 @@
      "expect": "killed", "filter": "ProcessColumnSetEditorTests/testEachListKeepsItsOwnAndADamagedOneIsNone", "note": "scratch defaults only"},
     {"name": "m8_the_order_of_a_set_is_forgotten", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift",
      "old": "$0.sort = look.sort.flatMap { ids.contains($0) ? Sort(column: $0, ascending: look.ascending) : nil }", "new": "$0.sort = nil",
-     "expect": "killed", "filter": "ProcessColumnSetEditorTests/testASetOfAnotherListHasItsColumnsWidthsAndOrder", "note": "a set without its sort"}
+     "expect": "killed", "filter": "ProcessColumnSetEditorTests/testASetOfAnotherListHasItsColumnsWidthsAndOrder", "note": "a set without its sort"},
+    {"name": "m9_escape_closes_the_trace_under_an_open_panel", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTraceWindow.swift", "old": "        window.isAsking = { [weak model] in model.map { $0.list.sets.panel != nil } ?? false }       // #3238\n", "new": "", "expect": "killed", "filter": "ProcessTraceWindowTests/testEscapeWithAPanelOpenLeavesTheWindow", "note": "the trace and the typed name are gone"}
   ]
 }

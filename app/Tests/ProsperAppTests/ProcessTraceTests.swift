@@ -290,6 +290,22 @@ final class ProcessTraceWindowTests: XCTestCase {
         XCTAssertEqual(r.traces.count, 0)
     }
 
+    /// #3238: Escape belongs to an open panel of the sets; else it would close the window and the trace with it.
+    func testEscapeWithAPanelOpenLeavesTheWindow() async throws {
+        let r = try await stage(), (model, window, _) = try r.trace()
+        func escape() throws {
+            window.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                           characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)))
+        }
+        model.list.sets.open(.sets)
+        XCTAssertTrue(model.list.sets.panel == .sets)
+        try escape()
+        XCTAssertEqual(r.traces.count, 1, "the trace stays")
+        model.list.sets.close()
+        try escape()
+        XCTAssertEqual(r.traces.count, 0, "as ever")
+    }
+
     /// The end of the trace is on its way to the window when that closes.
     func testClosedWhileItEndsAndAfter() async throws {
         let r = try await stage(), (model, window, way) = try r.trace()

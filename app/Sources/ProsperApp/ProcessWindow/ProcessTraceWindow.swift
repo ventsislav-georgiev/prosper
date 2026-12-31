@@ -18,6 +18,7 @@ final class ProcessTraceWindows: ProcessAddressWindows<ProcessTraceModel> {
     }
 
     override func prepare(_ window: ProcessDetailNSWindow, _ model: ProcessTraceModel) {
+        window.isAsking = { [weak model] in model.map { $0.list.sets.panel != nil } ?? false }       // #3238
         window.onRefresh = { [weak model] in model?.refresh() }
         model.openNet = { [weak self] in self?.openNet($0, $1) }
     }
