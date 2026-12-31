@@ -1,5 +1,6 @@
 import AppKit
 import ProcessMemoryCore
+import ProsperExtensionsMac
 import SwiftUI
 
 /// #3451: which program is in front. A seam: a row asks macOS for nothing.
@@ -10,9 +11,24 @@ struct ProcessLabFront {
     var watch: @MainActor (_ changed: @escaping @MainActor () -> Void) -> AnyObject
     /// Seconds. Stands still while the Mac sleeps.
     var now: @MainActor () -> Double
+    /// #3469: who gets keys and clicks before other programs, or only hears them. nil: macOS does not say.
+    var taps: @MainActor () -> [CGEventTapInformation]?
 
     static let live = ProcessLabFront(pid: { NSWorkspace.shared.frontmostApplication?.processIdentifier }, watch: { Watch($0) },
-                                      now: { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 })
+                                      now: { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 },
+                                      taps: { listed(underXCTest: MacExtensionHostServices.underXCTest, CGGetEventTapList) })
+
+    typealias TapReader = (UInt32, UnsafeMutablePointer<CGEventTapInformation>?, UnsafeMutablePointer<UInt32>?) -> CGError
+    /// The whole list or nil. A list that fills its room may have been cut: read again with more. Under a test nothing is read.
+    static func listed(underXCTest: Bool, _ read: TapReader) -> [CGEventTapInformation]? {
+        guard !underXCTest else { return nil }
+        for room in [64, 512, 4096] {
+            var all = [CGEventTapInformation](repeating: CGEventTapInformation(), count: room), count: UInt32 = 0
+            guard read(UInt32(room), &all, &count) == .success else { return nil }
+            if count < room { return Array(all.prefix(Int(count))) }
+        }
+        return nil
+    }
 
     @MainActor private final class Watch: NSObject {
         private let changed: @MainActor () -> Void
@@ -125,8 +141,16 @@ final class ProcessLabPause {
             return
         }
         let want = isWanted
+        if want, let no = holdsUpInput() { return heard(.failure(no), want) }
         isAsking = true
         ask(want ? .pause : .goOn) { [weak self] in self?.heard($0, want) }
+    }
+
+    /// #3469: paused, a program that gets each key and click first would hold them up until macOS turns that off. Also when it gets
+    /// those of one other program only. nil: it may be paused.
+    private func holdsUpInput() -> MemoryNo? {
+        guard let taps = front.taps(), let pid = pid() else { return .inputUnknown }
+        return taps.contains { $0.tappingProcess == pid && $0.enabled && $0.options != .listenOnly } ? .getsInputFirst : nil
     }
 
     private func heard(_ answer: Result<MemoryAnswer, MemoryNo>, _ want: Bool) {

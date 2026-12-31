@@ -84,6 +84,83 @@ final class ProcessLabPauseTests: XCTestCase {
         XCTAssertEqual(rig.session.state, .over, "an answer to nothing that was asked")
     }
 
+    // MARK: #3469: a program that gets keys and clicks first
+
+    func testAProgramThatGetsKeysAndClicksFirstIsNotPaused() async {
+        XCTAssertTrue(MemoryNo.getsInputFirst.words?.contains("gets your keys and clicks before other programs do") == true)
+        for (what, taps, no) in [("of all", [Rig.tap(8), Rig.tap(7)], MemoryNo.getsInputFirst), ("of one other program", [Rig.tap(7, onlyOf: 9)], .getsInputFirst),
+                                 ("beside one that only listens", [Rig.tap(7, .listenOnly), Rig.tap(7)], .getsInputFirst), ("no list", nil, .inputUnknown)] {
+            let rig = await open()
+            rig.front.taps = taps
+            rig.session.pressPause()
+            XCTAssertEqual(kinds(rig), [], what)
+            XCTAssertEqual(rig.session.status, no.words, what)
+            XCTAssertFalse(rig.session.pause.isPaused || rig.session.pause.isAsking, what)
+            rig.front.taps = []
+            rig.session.pressPause()
+            XCTAssertEqual(kinds(rig), ["pause"], "\(what): the next press asks macOS anew")
+            XCTAssertNil(rig.session.words, what)
+        }
+    }
+
+    func testAProgramThatOnlyListensIsPaused() async { await isPaused([Rig.tap(7, .listenOnly)]) }
+    func testAProgramWhoseTapIsOffIsPaused() async { await isPaused([Rig.tap(7, isOn: false)]) }
+    func testATapOfAnotherProgramDoesNotCount() async { await isPaused([Rig.tap(8), Rig.tap(8, onlyOf: 7)]) }
+    private func isPaused(_ taps: [CGEventTapInformation], line: UInt = #line) async {
+        let rig = await open()
+        rig.front.taps = taps
+        rig.session.pressPause()
+        XCTAssertEqual(kinds(rig), ["pause"], line: line)
+    }
+
+    func testASearchThatWouldPauseSuchAProgramIsRefused() async {
+        let rig = await open()
+        rig.session.pause.whileSearching = true
+        rig.front.taps = [Rig.tap(7)]
+        search(rig)
+        XCTAssertEqual(kinds(rig), [])
+        XCTAssertEqual(rig.session.status, MemoryNo.getsInputFirst.words)
+        if case .searching = rig.session.panel.phase { XCTFail("still searching") }
+        rig.session.pause.whileSearching = false
+        search(rig)
+        XCTAssertEqual(kinds(rig), ["search"], "without the pause it searches")
+    }
+
+    func testGoingOnNeverAsks() async {
+        let rig = await paused()
+        XCTAssertEqual(rig.front.tapsAsked, 1)
+        rig.front.taps = [Rig.tap(7)]
+        rig.session.pressPause()
+        await rig.answer(.success(.paused(false)))
+        XCTAssertEqual(kinds(rig), ["pause", "go on"])
+        XCTAssertEqual(rig.front.tapsAsked, 1)
+    }
+
+    /// Over a made-up reader: the list of macOS is never read here.
+    func testTheListIsWholeOrNone() {
+        func listed(_ there: Int, _ answer: CGError = .success, underXCTest: Bool = false) -> (count: Int?, rooms: [UInt32]) {
+            var rooms: [UInt32] = []
+            let all = ProcessLabFront.listed(underXCTest: underXCTest) { room, list, count in
+                rooms.append(room)
+                for place in 0..<min(there, Int(room)) { list?[place] = Rig.tap(7) }
+                count?.pointee = UInt32(min(there, Int(room)))
+                return answer
+            }
+            XCTAssertTrue(all?.allSatisfy { $0.tappingProcess == 7 } ?? true)
+            return (all?.count, rooms)
+        }
+        for (there, rooms) in [(0, [64]), (63, [64]), (64, [64, 512]), (600, [64, 512, 4096])] as [(Int, [UInt32])] {
+            let it = listed(there)
+            XCTAssertEqual(it.count, there)
+            XCTAssertEqual(it.rooms, rooms)
+        }
+        XCTAssertNil(listed(5000).count, "more than can be true")
+        XCTAssertNil(listed(3, .failure).count)
+        let test = listed(3, underXCTest: true)
+        XCTAssertNil(test.count)
+        XCTAssertEqual(test.rooms, [], "under a test nothing is read")
+    }
+
     // MARK: it ends
 
     func testNothingOfItStaysAfterTheEnd() async {

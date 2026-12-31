@@ -352,7 +352,7 @@ final class ProcessLabHotkeys: ObservableObject {
             if session.pause.isAsking { return "The press before this one is still under way." }
             if !session.pause.isPaused, session.changing != .yes { return ProcessLabPause.needsRight }
             session.pressPause()
-            return nil
+            return session.pause.isAsking ? nil : session.words     // #3469: refused at once
         case .switchHold, .hold, .letGo, .set, .raise, .lower: return nil
         }
     }

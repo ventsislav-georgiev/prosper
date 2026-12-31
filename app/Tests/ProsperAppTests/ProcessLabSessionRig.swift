@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 @testable import ProcessMemoryCore
 @testable import ProsperApp
@@ -46,7 +47,11 @@ final class LabSessionRig {
         init(_ seconds: Double, _ repeats: Bool, _ body: @escaping @MainActor () -> Void) { (self.seconds, self.repeats, self.body) = (seconds, repeats, body) }
     }
     /// #3451: which program is in front, and the time.
-    final class Front { var pid: pid_t?, now = 0.0, watches: [() -> Beat?] = [] }
+    final class Front {
+        var pid: pid_t?, now = 0.0, watches: [() -> Beat?] = []
+        /// #3469: made up. nil: macOS gives no list.
+        var taps: [CGEventTapInformation]? = [], tapsAsked = 0
+    }
     let front = Front()
     func inFront(_ pid: pid_t?, at now: Double) {
         (front.pid, front.now) = (pid, now)
@@ -64,7 +69,10 @@ final class LabSessionRig {
             let watch = Beat(0, true, body)
             front.watches.append { [weak watch] in watch }
             return watch
-        }, now: { front.now })
+        }, now: { front.now }, taps: {
+            front.tapsAsked += 1
+            return front.taps
+        })
         func beat(_ repeats: Bool) -> @MainActor (Double, @escaping @MainActor () -> Void) -> AnyObject {
             { seconds, body in
                 let beat = Beat(seconds, repeats, body)
@@ -109,6 +117,13 @@ final class LabSessionRig {
         session.send(.search)
         await answer(.success(.started))
         await say(.done(found: found))
+    }
+
+    /// #3469: a made-up line of the list of macOS.
+    static func tap(_ pid: pid_t, _ options: CGEventTapOptions = .defaultTap, isOn: Bool = true, onlyOf other: pid_t = 0) -> CGEventTapInformation {
+        var tap = CGEventTapInformation()
+        (tap.tappingProcess, tap.options, tap.enabled, tap.processBeingTapped) = (pid, options, isOn, other)
+        return tap
     }
 
     static func bytes(_ number: Int32) -> [UInt8] { withUnsafeBytes(of: number.littleEndian) { Array($0) } }

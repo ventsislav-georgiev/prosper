@@ -125,6 +125,8 @@ package enum MemoryNo: Error, Equatable, Sendable {
     case nothingToUndo, unreadable, file, tooLong, busy, notOpen
     case onlyReading, changeNotAllowed, alreadyAsking, mayChangeAlready, noQuestion, tooManyHolds
     case noModuleList, tooManyModules, neverPaused
+    /// #3469: not paused, by the app itself; the tool never says these.
+    case getsInputFirst, inputUnknown
     /// `MemoryNews.over` says why.
     case over
 
@@ -147,6 +149,8 @@ package enum MemoryNo: Error, Equatable, Sendable {
         case .tooManyHolds: "Prosper holds \(MemoryHold.most) values at most."
         case .noModuleList: "This program does not say which files it has loaded."
         case .neverPaused: "Prosper never pauses this program: without it you could not go on."
+        case .getsInputFirst: "This program gets your keys and clicks before other programs do. Paused, it would hold them up, so it is not paused."
+        case .inputUnknown: "macOS does not say whether this program gets your keys and clicks before other programs do, so it is not paused."
         case .tooManyModules: "This program names more loaded files than Prosper can list."
         }
     }

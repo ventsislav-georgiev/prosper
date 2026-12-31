@@ -515,6 +515,18 @@ final class ProcessLabHotkeysTests: XCTestCase {
         XCTAssertEqual(ProcessLabKeyOwners.ofLab.first { $0.keys == "cmd+alt+p" }?.name, "Pause and Go On")
     }
 
+    /// #3469
+    func testAKeyDoesNotPauseAProgramThatGetsKeysFirstAndSoundsRefused() async {
+        let s = Rig(), lab = s.rig.lab
+        await s.open(allowed: true)
+        s.add(.search, .pause, Rig.k)
+        lab.front.taps = [LabSessionRig.tap(7)]
+        s.down()
+        XCTAssertFalse(lab.tool.asked.contains(.pause))
+        XCTAssertEqual(s.rig.session.words, MemoryNo.getsInputFirst.words)
+        XCTAssertEqual(s.world.sounds, [ProcessLabHotkeys.sounds.refused])
+    }
+
     // MARK: the shared handler and the recorder
 
     func testTheSharedHandlerRunsAPressAsEverAndAKeyUpOnlyForWhoAsked() {

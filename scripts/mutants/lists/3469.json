@@ -1,0 +1,18 @@
+{
+  "entry": 3469,
+  "filter": "ProcessLabPauseTests",
+  "mutants": [
+    {"name": "m1_the_list_is_not_asked", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPause.swift",
+     "old": "        if want, let no = holdsUpInput() { return heard(.failure(no), want) }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabPauseTests/testAProgramThatGetsKeysAndClicksFirstIsNotPaused", "note": "paused, it would hold up each key and click"},
+    {"name": "m2_one_that_only_listens_counts_too", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPause.swift",
+     "old": " && $0.enabled && $0.options != .listenOnly }", "new": " && $0.enabled }",
+     "expect": "killed", "filter": "ProcessLabPauseTests/testAProgramThatOnlyListensIsPaused", "note": "a program that holds nothing up could not be paused"},
+    {"name": "m3_one_that_is_off_counts", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPause.swift",
+     "old": " && $0.enabled && $0.options != .listenOnly }", "new": " && $0.options != .listenOnly }",
+     "expect": "killed", "filter": "ProcessLabPauseTests/testAProgramWhoseTapIsOffIsPaused", "note": "a program that holds nothing up could not be paused"},
+    {"name": "m4_a_search_pauses_without_asking", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPause.swift",
+     "old": "        if want, let no = holdsUpInput() {", "new": "        if want, byPerson, let no = holdsUpInput() {",
+     "expect": "killed", "filter": "ProcessLabPauseTests/testASearchThatWouldPauseSuchAProgramIsRefused", "note": "the tick would pause what the button does not"}
+  ]
+}
