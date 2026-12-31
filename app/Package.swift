@@ -334,6 +334,8 @@ let package = Package(
                 "ProcessMemoryCore",
                 // #3400: Prosper's end of the pipe to that tool, for the one file that makes it (ProcessMemoryToolTargetTests).
                 "ProcessMemoryToolAppSide",
+                // #3481: the lines of code in the window "Code" of Process Lab, and the names of the processors they are for.
+                "InstructionCore", "InstructionLines",
                 "CCPoolKeeperCore",
                 "StatsCore",
                 "SMCKit",
@@ -498,7 +500,7 @@ let package = Package(
             dependencies: ["CCapstone"]
         ),
         // #3412: the lines of the instruction list as plain values: parts with a meaning, pages both ways, hints, jump lines. It is
-        // handed memory and names, opens no program and has no window. Nothing but the tests links it yet. App-only.
+        // handed memory and names, opens no program and has no window. ProsperApp links it (#3481). App-only.
         .target(
             name: "InstructionLines",
             dependencies: ["InstructionCore", "ProcessMemoryCore"]

@@ -16,11 +16,11 @@ final class InstructionTargetTests: XCTestCase {
         return try all.compactMap { $0 as? URL }.filter { try $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true }
     }
 
-    func testOnlyTheCoverLinksTheCReaderAndOnlyItsThreeUsersTheCover() throws {
+    func testOnlyTheCoverLinksTheCReaderAndOnlyItsFourUsersTheCover() throws {
         let app = try text(Self.appDir.appendingPathComponent("Package.swift"))
         XCTAssertNotNil(app.firstMatch(of: #/\.target\(\s*name:\s*"InstructionCore",\s*dependencies:\s*\["CCapstone"\]\s*\)/#))
         XCTAssertEqual(app.components(separatedBy: #""CCapstone""#).count - 1, 2, "its own name and the cover's one dependency")
-        XCTAssertEqual(app.components(separatedBy: #""InstructionCore""#).count - 1, 5, "its own name, the encoder, the list of lines (#3412), the reader of uses (#3414) and the tests")
+        XCTAssertEqual(app.components(separatedBy: #""InstructionCore""#).count - 1, 6, "its own name, the encoder, the list of lines (#3412), the reader of uses (#3414), the app (#3481) and the tests")
         XCTAssertNotNil(app.firstMatch(of: #/\.target\(\s*name:\s*"InstructionEncoderCore",\s*dependencies:\s*\["InstructionCore"\]\s*\)/#))
         XCTAssertEqual(app.components(separatedBy: #""InstructionEncoderCore""#).count - 1, 2, "its own name and the tests")
         for word in ["CAPSTONE_HAS_ARM64", "CAPSTONE_HAS_X86", "NDEBUG"] { XCTAssertTrue(app.contains(".define(\"\(word)\")"), word) }

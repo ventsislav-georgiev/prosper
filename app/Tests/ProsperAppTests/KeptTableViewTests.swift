@@ -181,6 +181,11 @@ final class KeptTableViewTests: XCTestCase {
         let menu = s.controller.menu(at: 1)
         try (s.item("Show Bytes", in: menu) as? ProcessMenuItem)?.press()
         if case .at(let address)? = model.list.address(of: s.ids[1]) { XCTAssertEqual(shown, [address]) } else { XCTAssertEqual(shown, []) }
+        XCTAssertFalse(try s.item("Show Code Here", in: menu).isEnabled, "#3481: nobody can show it")
+        var code: [UInt64] = []
+        s.rig.model.onShowCode = { code.append($0) }
+        try (s.item("Show Code Here", in: s.controller.menu(at: 1)) as? ProcessMenuItem)?.press()
+        XCTAssertEqual(code, shown)
         XCTAssertEqual(s.controller.selected, [s.ids[1]], "the row under the pointer")
         try (s.item("Show Value", "Binary (0 and 1)", in: menu) as? ProcessMenuItem)?.press()
         XCTAssertEqual(model.list[s.ids[1]]?.data?.show, .binary)

@@ -6,10 +6,10 @@ final class InstructionLinesTargetTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
 
-    func testItLinksTheReaderAndTheMemoryCoreAndOnlyTheTestsLinkIt() throws {
+    func testItLinksTheReaderAndTheMemoryCoreAndOnlyTheAppAndTheTestsLinkIt() throws {
         let app = try String(contentsOf: Self.appDir.appendingPathComponent("Package.swift"), encoding: .utf8)
         XCTAssertNotNil(app.firstMatch(of: #/\.target\(\s*name:\s*"InstructionLines",\s*dependencies:\s*\["InstructionCore", "ProcessMemoryCore"\]\s*\)/#))
-        XCTAssertEqual(app.components(separatedBy: #""InstructionLines""#).count - 1, 2, "its own name and the tests")
+        XCTAssertEqual(app.components(separatedBy: #""InstructionLines""#).count - 1, 3, "its own name, the app and the tests")
         let root = try String(contentsOf: Self.appDir.deletingLastPathComponent().appendingPathComponent("Package.swift"), encoding: .utf8)
         XCTAssertTrue(root.contains("ProsperEngineKernel"), "the root manifest was read")
         XCTAssertFalse(root.contains("InstructionLines"))

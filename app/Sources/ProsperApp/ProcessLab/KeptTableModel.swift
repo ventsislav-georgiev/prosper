@@ -62,6 +62,8 @@ final class KeptTableModel {
     var onFile: ((URL) -> Void)?
     /// #3445: shows the bytes at an address; nil: nobody can.
     var onShowBytes: ((UInt64) -> Void)?
+    /// #3481: shows the code at an address; nil: nobody can.
+    var onShowCode: ((UInt64) -> Void)?
     /// #3214 fills it: writes the value of the choice to these rows. Nil: the choices can be read and not chosen.
     var onChoose: ((Set<KeptID>, KeptChoice) -> Void)? { didSet { tellValues() } }
     var clipboard = KeptTableClipboard.general

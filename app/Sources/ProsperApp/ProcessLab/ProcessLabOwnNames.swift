@@ -23,6 +23,8 @@ final class ProcessLabOwnNames: ObservableObject {
 
     /// #3461: the field of the window of the bytes.
     weak var goToOfBytes: ProcessLabGoTo?
+    /// #3481: that of the window of the code.
+    weak var goToOfCode: ProcessLabGoTo?
 
     /// Set by the window of Process Lab: where an address is shown.
     var onGoTo: (UInt64) -> Void = { _ in }
@@ -77,6 +79,7 @@ final class ProcessLabOwnNames: ObservableObject {
         settle()
         goTo.askAgain()
         goToOfBytes?.askAgain()
+        goToOfCode?.askAgain()
     }
 
     /// The window of Process Lab is closed, and all with it.
@@ -88,8 +91,8 @@ final class ProcessLabOwnNames: ObservableObject {
         goTo.leave()
     }
 
-    /// `bytes`: only while something stands in its field.
-    enum Window { case lab, names, bytes }
+    /// `bytes`, `code`: only while something stands in their fields.
+    enum Window { case lab, names, bytes, code }
     private var seen: Set<Window> = []
     var isVisible: Bool { !seen.isEmpty }
 
@@ -103,7 +106,7 @@ final class ProcessLabOwnNames: ObservableObject {
     }
 
     /// Who has no names and asks for none pays nothing: the tool has one queue.
-    private var isWanted: Bool { isVisible && (names.count > 0 || goTo.isShown || seen.contains(.names) || seen.contains(.bytes)) }
+    private var isWanted: Bool { isVisible && (names.count > 0 || goTo.isShown || seen.contains(.names) || seen.contains(.bytes) || seen.contains(.code)) }
 
     /// Asks the program for its files when the last answer is old. Never twice at once.
     func look() { if isWanted, looking == nil, now() - lastLook >= Self.rest { lookNow() } }
@@ -134,6 +137,7 @@ final class ProcessLabOwnNames: ObservableObject {
         // What a name meant can be another place now, also after an answer that seemed to be the last one.
         goTo.askAgain()
         goToOfBytes?.askAgain()
+        goToOfCode?.askAgain()
     }
 
     // MARK: one after the other

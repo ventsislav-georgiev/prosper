@@ -20,6 +20,9 @@ final class ProcessLabWindow {
     /// #3445: the window of the bytes, one at a time.
     private(set) var bytes: ProcessLabBytesWindow?
     var makeBytes: (ProcessLabModel) -> ProcessLabBytesWindow = { .live($0) }
+    /// #3481: the window of the code, one at a time.
+    private(set) var code: ProcessLabCodeWindow?
+    var makeCode: (ProcessLabModel) -> ProcessLabCodeWindow = { .live($0) }
     /// #3453: the window of structures, one at a time.
     private(set) var structures: ProcessLabStructuresWindow?
     /// #3468: the small panel, one at a time.
@@ -68,11 +71,13 @@ final class ProcessLabWindow {
         connect(model.saved, window)
         model.showNames = { [weak self] in self?.showNames() }
         model.showHotkeys = { [weak self, weak model, weak window] in if let model, let window { self?.begin(model.hotkeys.sheet(for: .search), window) } }      // #3450
-        model.own.isReadElsewhere = { [weak self] in self?.files != nil }
+        model.own.isReadElsewhere = { [weak self] in self?.files != nil || self?.code?.model.isVisible == true }
         model.showRegions = { [weak self] in self?.showRegions() }
         model.showSmallPanel = { [weak self] in self?.showSmallPanel() }
         model.showBytes = { [weak self] in self?.showBytes($0) }
         model.kept.onShowBytes = { [weak self] in self?.showBytes($0) }
+        model.showCode = { [weak self] in self?.showCode($0) }      // #3481
+        model.kept.onShowCode = { [weak self] in self?.showCode($0) }
         func watch(_ center: NotificationCenter, _ name: Notification.Name, _ object: AnyObject?, _ run: @escaping @MainActor () -> Void) {
             observers.append(center.addObserver(forName: name, object: object, queue: .main) { _ in MainActor.assumeIsolated { run() } })
         }
@@ -100,6 +105,7 @@ final class ProcessLabWindow {
         names?.close()
         regions?.close()
         bytes?.close()
+        code?.close()
         small?.close()
         structures?.end()
         structures = nil
@@ -160,6 +166,7 @@ final class ProcessLabWindow {
         let new = makeRegions(model.session)
         new.model.libraries = { [weak model] in model?.libraries }
         new.model.showBytes = { [weak self] in self?.showBytes($0) }
+        new.model.showCode = { [weak self] in self?.showCode($0) }      // #3481
         new.model.whyNotSearch = { [weak model] in model?.whyNotSearchOnly }
         new.model.search = { [weak self] region in
             guard let self, let model = self.model else { return nil }
@@ -179,11 +186,28 @@ final class ProcessLabWindow {
         if bytes == nil {
             window.model.showRegions = { [weak self] in self?.showRegions() }
             window.model.showStructure = { [weak self] in self?.showStructures([$0], adds: false) }
+            window.model.showCode = { [weak self] in self?.showCode($0) }      // #3481
             window.onClose = { [weak self] in self?.bytes = nil }
             bytes = window
         }
         if let address { window.model.show(address) }
         window.show()
+    }
+
+    /// #3481
+    private func showCode(_ address: UInt64?) {
+        guard let model else { return }
+        let held = code ?? makeCode(model)
+        if code == nil {
+            held.model.showBytes = { [weak self] in self?.showBytes($0) }
+            held.model.keep = { [weak model] in model?.keepAddress($0) ?? "" }
+            held.model.nameSheet = { [weak self, weak own = model.own, weak held] in if let self, let own, let window = held?.window { begin(own.sheet(for: $0, ""), window) } }
+            held.model.isReadElsewhere = { [weak self, weak own = model.own] in self?.files != nil || own?.isVisible == true }
+            held.onClose = { [weak self] in self?.code = nil }
+            code = held
+        }
+        if let address { held.model.show(address) }
+        held.show()
     }
 
     /// #3468

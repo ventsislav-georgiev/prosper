@@ -586,6 +586,9 @@ final class ProcessLabWindowTests: XCTestCase {
         s.model.showBytes = { shown.append($0) }     // #3445
         (pane.menu(at: 1)?.items.first { $0.title == "Show Bytes" } as? ProcessMenuItem)?.press()
         XCTAssertEqual(shown, [0x1004])
+        s.model.showCode = { shown.append($0) }      // #3481
+        (pane.menu(at: 1)?.items.first { $0.title == "Show Code Here" } as? ProcessMenuItem)?.press()
+        XCTAssertEqual(shown, [0x1004, 0x1004])
         pane.beginChange([1])
         let cell = try XCTUnwrap(pane.table.view(atColumn: now, row: 1, makeIfNecessary: true) as? ProcessLabHitCell)
         XCTAssertTrue(cell.label.isEditable)

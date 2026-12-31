@@ -276,7 +276,10 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
             item.isEnabled = model.session.state == .open && model.session.whyNotTake == nil
             return item
         }
-        menu.items = [change, keep, bytes] + structures
+        // #3481
+        let code = ProcessMenuItem(title: ProcessLabCodeWindow.showTitle) { [weak model] in if let address { model?.showCode(address) } }
+        code.isEnabled = bytes.isEnabled
+        menu.items = [change, keep, bytes, code] + structures
         // All that fit at all of these places, as far as they are on screen.
         for type in ProcessLabModel.types(rows.prefix(Self.mostAsked).compactMap { hits[$0] }) where keep.isEnabled {
             menu.addItem(ProcessMenuItem(title: "Keep as \(ScanWords.name(type))") { [weak model] in model?.keep(rows, as: type) })

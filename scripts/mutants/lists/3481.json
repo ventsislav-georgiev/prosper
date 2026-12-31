@@ -1,0 +1,21 @@
+{
+  "entry": 3481,
+  "filter": "ProcessLabCodeTests",
+  "mutants": [
+    {"name": "m1_it_reads_while_hidden", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabCode.swift",
+     "old": "guard isVisible, let source, reading == nil, copying == nil", "new": "guard let source, reading == nil, copying == nil",
+     "expect": "killed", "filter": "ProcessLabCodeTests/testNothingIsReadWhileHidden"},
+    {"name": "m2_what_only_waits_is_unreadable", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabCodeMemory.swift",
+     "old": "                missing.insert(number)\n                return nil\n", "new": "                missing.insert(number)\n                return SeenBytes(start: number * size, bytes: [UInt8?](repeating: nil, count: Self.piece))\n",
+     "expect": "killed", "filter": "ProcessLabCodeTests/testWhatIsNotHereYetWaitsAndWhatCannotBeReadIsShownSo"},
+    {"name": "m3_follow_goes_to_the_line_itself", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabCode.swift",
+     "old": "seek(goal, isByHand: false)", "new": "seek(goal == 0 ? goal : chosen.address, isByHand: false)",
+     "expect": "killed", "filter": "ProcessLabCodeTests/testFollowBackAndForward"},
+    {"name": "m4_a_line_out_of_the_page_goes_the_wrong_way", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabCodePane.swift",
+     "old": "case .below: return leaves(y(model.rows.count), -1)", "new": "case .below: return leaves(room.minY, 1)",
+     "expect": "killed", "filter": "ProcessLabCodeTests/testTheJumpLinesGoWhereTheJumpsGo"},
+    {"name": "m5_the_end_of_the_program_is_not_said", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabCode.swift",
+     "old": "isOld ? Self.ended : info", "new": "info",
+     "expect": "killed", "filter": "ProcessLabCodeTests/testTheProgramEndsAndTheLinesStay"}
+  ]
+}

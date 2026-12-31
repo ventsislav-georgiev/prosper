@@ -45,6 +45,8 @@ final class ProcessLabModel: ObservableObject {
     var showRegions: () -> Void = {}
     /// #3445: opens the window of the bytes, at this address if there is one.
     var showBytes: (UInt64?) -> Void = { _ in }
+    /// #3481: opens the window of the code, at this address if there is one.
+    var showCode: (UInt64?) -> Void = { _ in }
     /// #3450: those of the rows and of the search, and the sheet for the latter.
     let hotkeys: ProcessLabHotkeys
     var showHotkeys: () -> Void = {}

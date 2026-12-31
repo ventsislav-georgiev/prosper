@@ -197,6 +197,11 @@ final class ProcessLabRegionsPane: NSView, NSTableViewDataSource, NSTableViewDel
         if let showBytes = model?.showBytes {
             add("Show Bytes", one != nil, one == nil ? needsOne : "Shows the bytes from the first address on") { if let one { showBytes(one.start) } }
         }
+        // #3481
+        if let showCode = model?.showCode {
+            let canRun = one?.canRun == true
+            add(ProcessLabCodeWindow.showTitle, canRun, one == nil ? needsOne : canRun ? "Shows the code from the first address on" : "Nothing in this region can run as code") { if let one { showCode(one.start) } }
+        }
         let path = one?.file?.raw, isThere = path.map { $0.hasPrefix("/") && model?.isOnDisk($0) == true } ?? false
         add("Show in Finder", isThere, one == nil ? needsOne : one?.file == nil ? "No file lies in this region" : isThere ? "Shows this file in Finder" : "No file stands at this path") { [weak self] in
             if let path { self?.model?.reveal(URL(fileURLWithPath: path)) }

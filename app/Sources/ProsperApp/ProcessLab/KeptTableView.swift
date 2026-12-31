@@ -597,6 +597,7 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         // #3445: the address as it was last worked out.
         let address: UInt64? = if ids.count == 1, let id = ids.first, case .at(let at)? = model.list.address(of: id) { at } else { nil }
         add("Show Bytes", to: menu, isEnabled: address != nil && model.onShowBytes != nil && !model.isGone) { if let address { $0.model.onShowBytes?(address) } }
+        add(ProcessLabCodeWindow.showTitle, to: menu, isEnabled: address != nil && model.onShowCode != nil && !model.isGone) { if let address { $0.model.onShowCode?(address) } }      // #3481
         add("Hotkeys\u{2026}", to: menu, isEnabled: ids.count == 1 && !data.isEmpty && model.hotkeys != nil) { $0.editKeys(ids) }
         menu.items.last?.toolTip = "Keys that change or hold this value while the program is open (\u{2303}H)"
         if let show = model.onStructure {        // #3453

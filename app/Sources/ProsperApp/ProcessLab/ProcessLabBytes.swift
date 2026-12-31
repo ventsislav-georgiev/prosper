@@ -43,6 +43,8 @@ final class ProcessLabBytes: ObservableObject {
     @Published var showRegions: (() -> Void)?
     /// #3453: opens the window of structures at this address.
     var showStructure: ((UInt64) -> Void)?
+    /// #3481: opens the window of the code at this address.
+    var showCode: ((UInt64) -> Void)?
 
     // Seams.
     var popUp: (NSMenu, NSView) -> Void = { menu, view in menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY : 0), in: view) }
@@ -416,7 +418,9 @@ final class ProcessLabBytes: ObservableObject {
         follow.isEnabled = target != nil
         follow.toolTip = "Goes where the eight bytes at the selection point to, without the signature in their top bits (Command-click)"
         let add = ProcessMenuItem(title: "Add Bookmark") { [weak self] in self?.addBookmark() }
-        return [follow, add]
+        guard let showCode, let view = active else { return [follow, add] }
+        let at = view.selection?.range.lowerBound ?? view.place.top      // #3481
+        return [follow, ProcessMenuItem(title: ProcessLabCodeWindow.showTitle) { showCode(at) }, add]
     }
 
     /// For Command-F; Command-L has that of `goTo`.

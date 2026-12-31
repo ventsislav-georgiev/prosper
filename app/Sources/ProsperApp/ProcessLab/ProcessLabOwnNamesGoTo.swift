@@ -246,17 +246,21 @@ extension ProcessLabModel {
     }
 
     func addGoneTo() {
-        guard let address = own.goTo.offer else { return }
+        if let address = own.goTo.offer { own.goTo.say(keepAddress(address)) }
+    }
+
+    /// #3481: puts an address into the kept list; what became of it, in words.
+    func keepAddress(_ address: UInt64) -> String {
         let new = kept.add([KeptContent(data: KeptData(place: libraries?.place(of: address) ?? .address(address), kind: .int32))])
-        guard let id = new.first else { return own.goTo.say(kept.problem ?? "The list did not take it.") }
+        guard let id = new.first else { return kept.problem ?? "The list did not take it." }
         _ = kept.showRow?(id)
-        own.goTo.say("Added \(PlaceText.hex(address)) to the list.")
+        return "Added \(PlaceText.hex(address)) to the list."
     }
 }
 
 /// What the menu of the bar offers.
 struct ProcessLabBarMenu: Equatable {
-    enum Verb { case changing, pick, files, bytes, regions, structures, names, goTo, hotkeys, smallPanel }
+    enum Verb { case changing, pick, files, bytes, code, regions, structures, names, goTo, hotkeys, smallPanel }
     let changing: ProcessLabChanging?, isOpen: Bool
     @MainActor init(_ session: ProcessLabSession) { (changing, isOpen) = (ProcessLabChanging(session), session.state == .open) }
 }
@@ -267,6 +271,7 @@ extension ProcessLabModel {
         case .pick: open(.picker)
         case .files: showFiles()
         case .bytes: showBytes(nil)
+        case .code: showCode(nil)
         case .regions: showRegions()
         case .structures: showStructures([], false)
         case .names: showNames()
@@ -284,6 +289,7 @@ struct ProcessLabWindowButtons<Files: View>: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
+            HStack(spacing: sz(8)) { files; bytes; code; regions; names; goTo }
             HStack(spacing: sz(8)) { files; bytes; regions; names; goTo }
             HStack(spacing: sz(8)) { files; bytes; regions; names }
             HStack(spacing: sz(8)) { files; bytes; regions }
@@ -293,6 +299,7 @@ struct ProcessLabWindowButtons<Files: View>: View {
     }
 
     private var bytes: some View { ProcessButton(title: ProcessLabView.bytes) { [weak model] in model?.run(.bytes) }.help("Shows the bytes of this program (\u{2325}\u{2318}B)") }
+    private var code: some View { ProcessButton(title: ProcessLabCodeWindow.title) { [weak model] in model?.run(.code) }.help("Shows the code of this program") }
     private var regions: some View { ProcessButton(title: ProcessLabView.regions) { [weak model] in model?.run(.regions) }.help("Shows all regions of memory this program has (\u{2325}\u{2318}R)") }
     private var names: some View { ProcessButton(title: ProcessLabModel.names) { [weak model] in model?.run(.names) }.help("Shows your names for addresses") }
     private var goTo: some View { ProcessButton(title: "Go To") { [weak model] in model?.run(.goTo) }.help("Goes to an address that you type (\u{2318}L)") }

@@ -84,6 +84,7 @@ struct ProcessLabView: View {
             Button(Self.pick) { run(.pick) }
             Button(Self.files) { run(.files) }.disabled(!look.isOpen)
             Button(Self.bytes) { run(.bytes) }.disabled(!look.isOpen)
+            Button(ProcessLabCodeWindow.title) { run(.code) }.disabled(!look.isOpen)
             Button(Self.regions) { run(.regions) }.disabled(!look.isOpen)
             Button(ProcessLabStructuresWindow.title) { run(.structures) }
             Button(ProcessLabModel.names + "\u{2026}") { run(.names) }

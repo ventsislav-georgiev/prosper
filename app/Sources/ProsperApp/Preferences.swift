@@ -239,6 +239,7 @@ enum Preferences {
         static let fanTripHeld = "fanTripHeld"
         static let processInspectorInterval = "processInspectorInterval"
         static let processLabKeptHeight = "processLabKeptHeight"
+        static let processLabCodeWidths = "processLabCodeWidths"
         // #3444: paths of this Mac, so not in SyncedKeys.
         static let processLabRecentLists = "processLabRecentLists"
         static let processInspectorColumns = "processInspectorColumns"
@@ -2012,6 +2013,12 @@ enum Preferences {
     static var processLabKeptHeight: Double? {
         get { (defaults.object(forKey: Keys.processLabKeptHeight) as? Double).flatMap { $0.isFinite && $0 > 0 ? $0 : nil } }
         set { defaults.set(newValue, forKey: Keys.processLabKeptHeight) }
+    }
+
+    /// #3481: the widths of the columns in the window of the code, by dragging their edges. No Settings pane has them.
+    static var processLabCodeWidths: [String: Double] {
+        get { (defaults.dictionary(forKey: Keys.processLabCodeWidths) as? [String: Double] ?? [:]).filter { $0.value.isFinite && $0.value > 0 } }
+        set { defaults.set(newValue, forKey: Keys.processLabCodeWidths) }
     }
 
     /// #3444: the paths of the lists of Process Lab opened or saved last, the newest first. Of this Mac only; no Settings pane has it.
