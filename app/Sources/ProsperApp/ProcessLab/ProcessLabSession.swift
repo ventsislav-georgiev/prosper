@@ -58,6 +58,15 @@ final class ProcessLabSession: ObservableObject {
         /// The program ended or was not opened. `program` still says which it was.
         case over
     }
+    /// #3418: whether the open program may be changed too, as the tool last said.
+    enum Changing: Equatable {
+        case no
+        /// The question stands.
+        case asking
+        case yes
+        /// The yes is being taken back.
+        case stopping
+    }
     typealias Maker = @MainActor (ProcessLabChoice, _ news: @escaping @Sendable (MemoryNews) -> Void) -> (any MemoryTool)?
 
     /// How long New Search can be taken back.
@@ -67,10 +76,13 @@ final class ProcessLabSession: ObservableObject {
 
     /// No tool was made (sec-1, W1).
     static let notTheChosen = "This is no longer the program you chose: it has ended, or another one has taken its place. Choose it again."
+    static let onlyReading = "You did not allow Prosper to change this program. It stays open for reading."
 
     @Published private(set) var panel: ScanPanel
     @Published private(set) var state = State.none
     @Published private(set) var program: ProcessLabChoice?
+    /// Forgotten with the program.
+    @Published private(set) var changing = Changing.no
     /// What is awaited or went wrong, where the panel has no words for it.
     @Published private(set) var words: String?
     /// Those that are on screen and read. While others are read, some that are not on screen any more.
@@ -209,6 +221,7 @@ final class ProcessLabSession: ObservableObject {
         tool = nil
         turn += 1
         (running, isAsking, isDue) = (nil, false, false)
+        if changing != .no { changing = .no }
     }
 
     private func end(_ over: MemoryOver) {
@@ -229,6 +242,52 @@ final class ProcessLabSession: ObservableObject {
             handle(.program(wasOpen ? .ended : .refused))
         }
         offer()
+    }
+
+    // MARK: whether it may be changed
+
+    /// The one press there is for it: asks the person, or takes the yes back. Nothing else asks.
+    func pressChanging() {
+        guard state == .open else { return }
+        switch changing {
+        case .no: askToChange()
+        case .yes: stopChanging()
+        case .asking, .stopping: break
+        }
+    }
+
+    /// The answer of the person comes as news.
+    private func askToChange() {
+        (changing, words) = (.asking, nil)
+        ask(.askToChange) { session, answer in
+            switch answer {
+            case .success(.asking), .failure(.alreadyAsking), .failure(.over): break
+            case .failure(.mayChangeAlready): session.changing = .yes
+            case .failure(let no): (session.changing, session.words) = (.no, no.words)
+            case .success: session.disagree()
+            }
+        }
+    }
+
+    private func stopChanging() {
+        (changing, words) = (.stopping, nil)
+        ask(.takeBack) { session, answer in
+            switch answer {
+            case .success(.takenBack), .failure(.over): break
+            case .failure(.noQuestion): session.changing = .no      // there is no yes any more
+            case .failure(let no): (session.changing, session.words) = (.yes, no.words)
+            case .success: session.disagree()
+            }
+        }
+    }
+
+    private func hear(_ how: MemoryMayChange) {
+        guard state == .open else { return }
+        switch how {
+        case .yes: changing = .yes
+        case .no: (changing, words) = (.no, Self.onlyReading)
+        case .takenBack: changing = .no
+        }
     }
 
     // MARK: the panel
@@ -333,7 +392,8 @@ final class ProcessLabSession: ObservableObject {
             self.running = nil
             words = own
             handle(.finished(running.number, .stopped(why)))
-        case .mayChange, .letGo: break   // #3411: nothing in the window asks for a change yet
+        case .mayChange(let how): hear(how)
+        case .letGo: break   // #3411: nothing in the window holds a value yet
         case .over(let over):
             tool = nil   // it has ended by itself
             end(over)

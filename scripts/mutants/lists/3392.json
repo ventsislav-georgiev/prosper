@@ -18,7 +18,7 @@
      "old": "        if let panel, over(panel) != covers { startAnew() }\n", "new": "",
      "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testAWindowOverAPartThatComesGoesOrMovesStartsTheHalfSecondAnew", "note": "sec-1 N5: a window over the button alone"},
     {"name": "m6_the_box_is_not_needed", "file": "app/Sources/ProcessMemoryToolQuestion/LabQuestionWindow.swift",
-     "old": "sender === panel.read, panel.isBoxTicked, hasStood(panel)", "new": "sender === panel.read, hasStood(panel)",
+     "old": "let right = panel.right(of: sender), panel.isBoxTicked, hasStood(panel)", "new": "let right = panel.right(of: sender), hasStood(panel)",
      "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testTheBoxIsOffAndAllowNeedsIt", "note": "sec-1 row 5; the button is off too, the row calls its action"},
     {"name": "m7_a_second_question_takes_the_place", "file": "app/Sources/ProcessMemoryToolQuestion/LabQuestionWindow.swift",
      "old": "guard panel == nil else { return answer(.no) }", "new": "end(.no)",

@@ -2,7 +2,8 @@ import AppKit
 import ProcessMemoryToolCore
 
 /// #3392: asks the person in a window of the memory tool's own, one question at a time. It comes to the front and leaves the
-/// keyboard where it is. Only a press on Allow Reading is a yes; everything else that ends the question is a no.
+/// keyboard where it is. Only a press on a button that allows something is a yes, and to just that (#3418: reading, or changing too);
+/// everything else that ends the question is a no.
 @MainActor
 package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
     /// sec-1, N5: so long the question must have stood as it is before a press counts.
@@ -54,8 +55,7 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
         (self.panel, self.answer) = (panel, answer)
         panel.no.target = self
         panel.no.action = #selector(refuse)
-        panel.read.target = self
-        panel.read.action = #selector(allowReading)
+        for yes in panel.yeses { (yes.button.target, yes.button.action) = (self, #selector(allow)) }
         panel.box?.target = self
         panel.box?.action = #selector(tick)
         panel.onEscape = { [weak self] in self?.end(.no) }
@@ -142,10 +142,10 @@ package final class LabQuestionWindow: NSObject, LabAsking, NSWindowDelegate {
         startAnew()
     }
 
-    /// The only place where a yes is made.
-    @objc private func allowReading(_ sender: NSButton) {
-        guard let panel, sender === panel.read, panel.isBoxTicked, hasStood(panel) else { return }
-        end(.yes(LabYes(panel.about, .read)))
+    /// The only place where a yes is made, for every button that says one: what it allows is all that is different.
+    @objc private func allow(_ sender: NSButton) {
+        guard let panel, let right = panel.right(of: sender), panel.isBoxTicked, hasStood(panel) else { return }
+        end(.yes(LabYes(panel.about, right)))
     }
 
     @objc private func refuse() { end(.no) }
@@ -205,7 +205,10 @@ package final class LabQuestionPanel: NSPanel {
 
     package let about: LabAbout
     package let words: LabQuestionWords
-    package let no = LabQuestionButton(), read = LabQuestionButton()
+    /// `read` and `change` stand in the window only when they are in `yeses`.
+    package let no = LabQuestionButton(), read = LabQuestionButton(), change = LabQuestionButton()
+    /// The answers of this question that allow something, in their order, each with what it allows.
+    let yeses: [(button: LabQuestionButton, right: LabYes.Right)]
     /// nil: the question needs none.
     package let box: LabQuestionButton?
     var onEscape: () -> Void = {}
@@ -231,8 +234,12 @@ package final class LabQuestionPanel: NSPanel {
     package static let height = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1)
 
     package var isBoxTicked: Bool { box.map { $0.state == .on } ?? true }
-    func dim() { read.isEnabled = isBoxTicked && why == nil }
-    var look: Look { Look(frame: frame, texts: (labels + captions).map(\.stringValue) + [box, no, read].compactMap { $0?.title }) }
+    func dim() { for yes in yeses { yes.button.isEnabled = isBoxTicked && why == nil } }
+    /// nil: this button allows nothing here.
+    func right(of button: NSButton) -> LabYes.Right? { yeses.first { $0.button === button }?.right }
+    /// In the order of reading, for the eyes, for Tab and for VoiceOver.
+    private var buttons: [LabQuestionButton] { [no] + yeses.map(\.button) }
+    var look: Look { Look(frame: frame, texts: (labels + captions).map(\.stringValue) + ([box].compactMap { $0 } + buttons).map(\.title)) }
     package override var canBecomeKey: Bool { true }
     package override var canBecomeMain: Bool { false }
     package override func cancelOperation(_: Any?) { onEscape() }
@@ -244,6 +251,8 @@ package final class LabQuestionPanel: NSPanel {
     init(_ question: LabQuestion, icon: NSImage) {
         (about, words) = (question.about, LabQuestionWords(question))
         box = words.ownBuildBox.map { _ in LabQuestionButton() }
+        let (read, change) = (read, change)
+        yeses = words.answers.map { ($0.right == .change ? change : read, $0.right) }
         super.init(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 300), styleMask: [.titled, .closable, .nonactivatingPanel], backing: .buffered, defer: true)
         title = "Prosper Process Lab"
         isReleasedWhenClosed = false
@@ -271,12 +280,12 @@ package final class LabQuestionPanel: NSPanel {
         ]
         let sentences = words.sentences.map { label($0, nil, room, .systemFont(ofSize: 13)) }
 
-        for (button, title) in [(no, LabQuestionWords.no), (read, LabQuestionWords.read)] {
+        for (button, title) in zip(buttons, [LabQuestionWords.no] + words.answers.map(\.title)) {
             button.title = title
             button.bezelStyle = .push
             button.setAccessibilityLabel(title)
         }
-        // The default look, and Return is a no.
+        // The default look, and Return is a no. No other button has a key or a colour.
         no.keyEquivalent = "\r"
         if let box, let text = words.ownBuildBox {
             box.setButtonType(.switch)
@@ -300,10 +309,10 @@ package final class LabQuestionPanel: NSPanel {
         for after in [0, 2, 4] { left.setCustomSpacing(10, after: heads[after]) }
         let head = NSStackView(views: [picture, left])
         (head.alignment, head.spacing) = (.top, 12)
-        let buttons = NSStackView(views: [no, read])
-        buttons.spacing = 12
+        let row = NSStackView(views: buttons)
+        row.spacing = 12
         let bottom = NSStackView()
-        bottom.addView(buttons, in: .trailing)
+        bottom.addView(row, in: .trailing)
         let all = column([head] + sentences + [box, cover, bottom].compactMap { $0 }, 10)
         all.edgeInsets = NSEdgeInsets(top: Self.margin, left: Self.margin, bottom: Self.margin, right: Self.margin)
         all.setCustomSpacing(16, after: head)
@@ -315,8 +324,7 @@ package final class LabQuestionPanel: NSPanel {
         contentView = all
         setContentSize(all.fittingSize)
 
-        // The order of reading, for the eyes, for Tab and for VoiceOver.
-        let controls = [box, no, read].compactMap { $0 }
+        let controls = [box].compactMap { $0 } + buttons
         for (control, next) in zip(controls, controls.dropFirst() + controls.prefix(1)) { control.nextKeyView = next }
         initialFirstResponder = no
         dim()
@@ -327,7 +335,7 @@ package final class LabQuestionPanel: NSPanel {
     private func order() {
         cover.setAccessibilityElement(why != nil)
         cover.cell?.setAccessibilityElement(why != nil)
-        contentView?.setAccessibilityChildrenInNavigationOrder(labels + [box, why == nil ? nil : cover, no, read].compactMap { $0 })
+        contentView?.setAccessibilityChildrenInNavigationOrder(labels + [box, why == nil ? nil : cover].compactMap { $0 } + buttons)
     }
 
     private func column(_ views: [NSView], _ spacing: CGFloat) -> NSStackView {
@@ -346,7 +354,7 @@ package final class LabQuestionPanel: NSPanel {
         label.widthAnchor.constraint(equalToConstant: width).isActive = true
         if isName {
             label.lineBreakMode = .byCharWrapping
-            label.maximumNumberOfLines = 20
+            label.maximumNumberOfLines = 12
             label.cell?.truncatesLastVisibleLine = true
             label.baseWritingDirection = .leftToRight
             label.alignment = .left

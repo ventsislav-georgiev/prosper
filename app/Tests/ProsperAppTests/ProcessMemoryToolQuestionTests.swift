@@ -92,9 +92,9 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
     }
 
     private static func question(asker: String = "Claude in session \"api\"", program: String = "Practice", path: String = LabToolRig.target.path, maker: String? = "TEAM123456",
-                                 lines: [ProgramVerdict.Line] = [], box: Bool = false, session: LabSession = .none) -> LabQuestion {
+                                 lines: [ProgramVerdict.Line] = [], box: Bool = false, session: LabSession = .none, wish: LabYes.Right = .read) -> LabQuestion {
         LabQuestion(asker: LabText.clean(asker, most: 64), program: LabText.clean(program, most: 64), path: LabText.clean(path, most: 4096), maker: maker, lines: lines,
-                    ownBuildBox: box, about: LabAbout(target: LabToolRig.target, session: session))
+                    ownBuildBox: box, about: LabAbout(target: LabToolRig.target, session: session), wish: wish)
     }
 
     private static func yes(_ question: LabQuestion) -> LabAnswer { .yes(LabYes(question.about, .read)) }
@@ -192,6 +192,101 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
             rig.drain()
             XCTAssertTrue(rig.window.panel == nil)
             XCTAssertEqual(opened.value, isPressed ? [LabYes(LabAbout(target: LabToolRig.target, session: .none), .read)] : [])
+        }
+    }
+
+    // MARK: reading, and changing too (#3418)
+
+    /// What is asked, and the button that is pressed.
+    private static let ways: [(name: String, wish: LabYes.Right, right: LabYes.Right)] = [("reading", .read, .read), ("both at once", .read, .change), ("changing too", .change, .change)]
+    private static func button(_ panel: LabQuestionPanel, _ right: LabYes.Right) -> LabQuestionButton { right == .change ? panel.change : panel.read }
+    private static func titles(_ panel: LabQuestionPanel) -> [String] {
+        func all(_ view: NSView) -> [LabQuestionButton] { (view as? LabQuestionButton).map { [$0] } ?? view.subviews.flatMap(all) }
+        return panel.contentView.map(all)?.map(\.title) ?? []
+    }
+
+    func testEachWishHasItsAnswersAndEachSaysWhatItCarries() throws {
+        for (wish, titles) in [(LabYes.Right.read, ["Don't Allow", "Allow Reading", "Allow Reading and Changing"]), (.change, ["Don't Allow", "Allow Changing"])] {
+            let rig = Rig()
+            rig.ask(Self.question(wish: wish))
+            let panel = try XCTUnwrap(rig.window.panel)
+            XCTAssertEqual(Self.titles(panel), titles)
+            XCTAssertEqual(panel.right(of: panel.read), wish == .read ? .read : nil)
+            XCTAssertEqual(panel.right(of: panel.change), .change)
+            XCTAssertTrue(panel.right(of: panel.no) == nil)
+        }
+        let words = LabQuestionWords(Self.question(wish: .change))
+        XCTAssertEqual(words.title, "Allow changing the memory of this program?")
+        XCTAssertEqual(words.sentences, ["It is signed by its maker, the team “TEAM123456”.",
+                                         "Prosper can change values in the memory of this program. The program can crash or lose what is not saved.",
+                                         "If you don't allow it, the program stays open for reading.",
+                                         "This lasts until the program ends, until you press Stop Changing, or until Process Lab is done with it.",
+                                         "macOS may ask for your password at the first change."])
+    }
+
+    /// One way for all: the half second, a cover, a window that is not seen, the box, the question taken back, and one answer.
+    func testEveryWayToAYesHasTheSameGuards() throws {
+        for way in Self.ways {
+            let rig = Rig(), question = Self.question(box: true, wish: way.wish)
+            rig.ask(question)
+            let panel = try XCTUnwrap(rig.window.panel), button = Self.button(panel, way.right)
+            func refused(_ what: String) { rig.press(button); XCTAssertEqual(rig.answers.value, [], "\(way.name): \(what)") }
+            rig.now = 110
+            XCTAssertFalse(button.isEnabled, way.name)
+            refused("without the box")
+            panel.box?.state = .on
+            rig.press(panel.box)
+            XCTAssertTrue(button.isEnabled, way.name)
+            refused("at once")
+            rig.now += 0.25
+            refused("too early")
+            rig.look([LabWindowAbove(number: 1, owner: Self.painter, frame: panel.frame)])
+            XCTAssertFalse(button.isEnabled, way.name)
+            rig.now += 10
+            refused("under a stranger's window")
+            rig.look([])
+            rig.isSeen = false
+            rig.now += 10
+            refused("not seen")
+            rig.isSeen = true
+            refused("seen again just now")
+            rig.now += 0.5
+            rig.press(button)
+            rig.press(button)
+            XCTAssertEqual(rig.answers.value, [.yes(LabYes(question.about, way.right))], way.name)
+
+            let back = Rig()
+            back.ask(Self.question(wish: way.wish))
+            let gone = try XCTUnwrap(back.window.panel)
+            back.now += 10
+            back.window.withdraw()
+            back.drain()
+            back.press(Self.button(gone, way.right))
+            XCTAssertEqual(back.answers.value, [], "\(way.name): taken back")
+        }
+    }
+
+    func testNoKeyByItselfAllowsChanging() throws {
+        let enter = try key("\r", 36)
+        for (wish, tabs) in [(LabYes.Right.read, 2), (.change, 1)] {
+            let rig = Rig()
+            rig.ask(Self.question(wish: wish))
+            rig.now += 10
+            let panel = try XCTUnwrap(rig.window.panel)
+            XCTAssertEqual(panel.no.keyEquivalent, "\r")
+            for yes in panel.yeses {
+                XCTAssertEqual(yes.button.keyEquivalent, "")
+                XCTAssertTrue(yes.button.bezelColor == nil && yes.button.contentTintColor == nil, "no more inviting than the others")
+            }
+            XCTAssertTrue(panel.initialFirstResponder === panel.no)
+            panel.makeFirstResponder(panel.no)
+            panel.makeFirstResponder(panel.change)   // as a click does
+            XCTAssertFalse(panel.firstResponder === panel.change, "Space would press it")
+            panel.makeFirstResponder(panel.no)
+            for _ in 0..<tabs { panel.selectNextKeyView(nil) }
+            XCTAssertTrue(panel.firstResponder === panel.change, "only by the person's own Tab")
+            _ = panel.performKeyEquivalent(with: enter)
+            XCTAssertEqual(rig.answers.value, [.no], "Return is a no there too")
         }
     }
 
@@ -539,7 +634,7 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
         rig.look([window(1, Self.painter), window(2, Self.painter), window(3, Self.dock)])
         XCTAssertEqual(panel.cover.stringValue, one)
         XCTAssertEqual(places(), before)
-        XCTAssertEqual(order().suffix(4).map(ObjectIdentifier.init), [box, panel.cover, panel.no, panel.read].map(ObjectIdentifier.init))
+        XCTAssertEqual(order().suffix(5).map(ObjectIdentifier.init), [box, panel.cover, panel.no, panel.read, panel.change].map(ObjectIdentifier.init))
         XCTAssertEqual(panel.cover.accessibilityValue(), one)
         box.state = .on
         rig.press(box)
@@ -634,7 +729,8 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
         let texts = Self.labels(try XCTUnwrap(rig.window.panel)).map(\.stringValue)
         XCTAssertEqual(texts, ["Allow reading the memory of this program?", "Asked for by", "“Claude in session 'api'”", "Program", "“Practice”", "Where it is", LabToolRig.target.path,
                                "It is signed by its maker, the team “TEAM123456”.", "It can run commands without the agent's own checks.", "It holds secret keys.",
-                               "Memory can hold passwords, keys and messages.", "This lasts until the program ends, or until Process Lab is done with it.",
+                               "Memory can hold passwords, keys and messages.",
+                               "If you allow changing too: Prosper can change values in the memory of this program. The program can crash or lose what is not saved.", "This lasts until the program ends, or until Process Lab is done with it.",
                                "macOS may ask for your password next. After a yes to macOS, other programs with the same right can open your unprotected programs until you log out.",
                                ""], "the last line is for a cover")
         for question in [Self.question(maker: nil, lines: [.noMaker]), Self.question(maker: nil), Self.question(lines: [.noMaker])] {
@@ -680,7 +776,7 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
         panel.makeFirstResponder(panel.read)   // as a click does
         XCTAssertFalse(panel.firstResponder === panel.read, "Space would press it")
         XCTAssertTrue(panel.makeFirstResponder(panel.no))
-        for next in [panel.read, box, panel.no] {
+        for next in [panel.read, panel.change, box, panel.no] {
             panel.selectNextKeyView(nil)
             XCTAssertTrue(panel.firstResponder === next, "\(next.title): \(String(describing: panel.firstResponder))")
         }
@@ -694,8 +790,8 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
         let panel = try XCTUnwrap(rig.window.panel)
         let children = try XCTUnwrap(panel.contentView?.accessibilityChildrenInNavigationOrder()).compactMap { $0 as? NSControl }
         XCTAssertEqual(children.prefix(4).map { $0.accessibilityLabel() }, ["Question", "Asked for by", "Program", "Where it is"])
-        XCTAssertEqual(children.suffix(3).map { $0.accessibilityLabel() }, ["This is my own build of “Practice”", "Don't Allow", "Allow Reading"])
-        XCTAssertEqual(children.count, 4 + panel.words.sentences.count + 3)
+        XCTAssertEqual(children.suffix(4).map { $0.accessibilityLabel() }, ["This is my own build of “Practice”", "Don't Allow", "Allow Reading", "Allow Reading and Changing"])
+        XCTAssertEqual(children.count, 4 + panel.words.sentences.count + 4)
         for child in children { XCTAssertTrue(child.isAccessibilityElement() || (child.cell?.isAccessibilityElement() ?? false), child.stringValue) }
     }
 
@@ -718,11 +814,14 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
             ("cover", Self.question(lines: [.runsCommands])),
             ("cover-wide", Self.question(maker: nil, lines: [.noMaker], box: true)),
             ("nobody", Self.question(maker: nil, lines: [.noMaker])),
+            ("change", Self.question(lines: [.runsCommands], wish: .change)),
+            ("change-box", Self.question(maker: nil, lines: [.noMaker], box: true, wish: .change)),
             ("box", Self.question(path: "/Users/example/Games/Practice.app/Contents/MacOS/Practice", maker: nil, lines: [.noMaker, .runsCommands], box: true)),
             ("long", Self.question(asker: String(repeating: "Wide Names ", count: 90), program: String(repeating: "W", count: 10_000), path: long, maker: nil, lines: [.noMaker], box: true)),
+            ("change-long", Self.question(asker: String(repeating: "Wide Names ", count: 90), program: String(repeating: "W", count: 10_000), path: long, maker: nil, lines: [.noMaker], box: true, wish: .change)),
         ]
         for (name, question) in looks {
-            for (look, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            for (look, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua), ("light-contrast", .accessibilityHighContrastAqua), ("dark-contrast", .accessibilityHighContrastDarkAqua)] {
                 let isCovered = name.hasPrefix("cover")
                 let rig = Rig()
                 rig.window.icon = { _ in NSWorkspace.shared.icon(for: .application) }
@@ -736,7 +835,7 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
                 }
                 XCTAssertEqual(panel.why != nil, isCovered)
                 content.layoutSubtreeIfNeeded()
-                for view in Self.labels(panel) + [panel.box, panel.no, panel.read].compactMap({ $0 }) {
+                for view in Self.labels(panel) + [panel.box, panel.no].compactMap({ $0 }) + panel.yeses.map(\.button) {
                     let place = view.convert(view.bounds, to: content)
                     XCTAssertTrue(content.bounds.contains(place), "\(name): \(view.stringValue) \(place)")
                     if let cell = view.cell, view is NSTextField {
@@ -745,6 +844,10 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
                     }
                 }
                 XCTAssertLessThan(panel.frame.height, 720, name)
+                let row = ([panel.no] + panel.yeses.map(\.button)).map { $0.convert($0.bounds, to: content) }
+                XCTAssertEqual(Set(row.map(\.midY)).count, 1, "\(name): one row")
+                XCTAssertTrue(zip(row, row.dropFirst()).allSatisfy { $0.maxX < $1.minX }, "\(name): \(row)")
+                for button in [panel.no] + panel.yeses.map(\.button) { XCTAssertGreaterThanOrEqual(button.bounds.width + 0.5, button.intrinsicContentSize.width, "\(name): \(button.title)") }
                 let rep = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
                 content.cacheDisplay(in: content.bounds, to: rep)
                 guard let folder = AgentWindowD1Tests.renderDir else { continue }

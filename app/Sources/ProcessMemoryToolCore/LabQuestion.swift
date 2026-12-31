@@ -29,7 +29,7 @@ package struct LabAbout: Equatable, Sendable {
 }
 
 /// #3392 (sec-1, M8): the yes of the person. What asks macOS for a port takes nothing else, so there is no way to one without it. In
-/// a release only the handler of the button in LabQuestionWindow makes it; ProcessMemoryToolTargetTests holds that.
+/// a release only the one handler of the buttons in LabQuestionWindow makes it; ProcessMemoryToolTargetTests holds that.
 package struct LabYes: Equatable, Sendable {
     /// Reading is in `change`.
     package enum Right: Sendable { case read, change }

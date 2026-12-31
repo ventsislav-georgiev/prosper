@@ -54,6 +54,10 @@ struct ProcessLabView: View {
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: sz(8))
+            if let look = ProcessLabChanging(session) {
+                if look.isAllowed { Text(ProcessLabChanging.allowed).font(Neon.font(11, weight: .semibold)).foregroundStyle(Neon.textPrimary).lineLimit(1).fixedSize() }
+                ProcessButton(title: look.title, isOn: look.isOn) { [weak session] in session?.pressChanging() }.help(look.hint).accessibilityHint(look.hint)
+            }
             if session.openAgain != nil {
                 ProcessButton(title: Self.again) { [weak session] in session?.openItAgain() }.help("Opens the same program, which was started again. You are asked first.")
             }
@@ -61,6 +65,11 @@ struct ProcessLabView: View {
         }
         .padding(.horizontal, sz(10)).padding(.vertical, sz(6)).frame(minHeight: sz(44))
         .background(Neon.card)
+        .contentShape(Rectangle())
+        .contextMenu {
+            if let look = ProcessLabChanging(session) { Button(look.title) { [weak session] in session?.pressChanging() }.disabled(!look.isOn) }
+            Button(Self.pick) { [weak model] in model?.open(.picker) }
+        }
     }
 
     private var name: String {
@@ -157,6 +166,23 @@ struct ProcessLabView: View {
             .accessibilityElement()
             .accessibilityLabel("Border between the results and the kept list")
             .accessibilityAdjustableAction { way in model.move(kept: now + (way == .increment ? 20 : -20), isDone: true) }
+    }
+}
+
+/// #3418: how the button and the menu item stand that ask whether the program may be changed, or take that back.
+struct ProcessLabChanging: Equatable {
+    static let ask = "Allow Changing\u{2026}", asking = "Waiting for Your Answer", stop = "Stop Changing", allowed = "Changing allowed"
+    let title: String, hint: String, isOn: Bool, isAllowed: Bool
+
+    /// nil: no program is open.
+    @MainActor init?(_ session: ProcessLabSession) {
+        guard session.state == .open else { return nil }
+        (title, hint, isOn, isAllowed) = switch session.changing {
+        case .no: (Self.ask, "Asks you whether Prosper may change values in this program", true, false)
+        case .asking: (Self.asking, "The question whether Prosper may change this program is open. Answer it there.", false, false)
+        case .yes: (Self.stop, "Prosper may then only read this program, until you allow changing again", true, true)
+        case .stopping: (Self.stop, "Changing is being stopped", false, true)
+        }
     }
 }
 

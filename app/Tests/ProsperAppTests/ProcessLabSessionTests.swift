@@ -100,6 +100,84 @@ final class ProcessLabSessionTests: XCTestCase {
         XCTAssertTrue(held.tool == nil)
     }
 
+    // MARK: whether it may be changed (#3418)
+
+    func testChangingIsAskedForShownAndTakenBack() async {
+        let rig = Rig(), session = rig.session
+        XCTAssertNil(ProcessLabChanging(session), "no program")
+        session.pressChanging()
+        await rig.open()
+        XCTAssertEqual(session.changing, .no)
+        XCTAssertEqual(rig.tool.asked, [], "nothing asks by itself")
+        XCTAssertEqual(ProcessLabChanging(session)?.title, "Allow Changing\u{2026}")
+
+        session.pressChanging()
+        session.pressChanging()
+        XCTAssertEqual(rig.tool.asked, [.askToChange], "one question")
+        await rig.answer(.success(.asking))
+        XCTAssertEqual(session.changing, .asking)
+        XCTAssertEqual(ProcessLabChanging(session)?.isOn, false)
+        XCTAssertEqual(ProcessLabChanging(session)?.title, "Waiting for Your Answer")
+        await rig.say(.mayChange(.no))
+        XCTAssertEqual(session.changing, .no)
+        XCTAssertEqual(session.state, .open)
+        XCTAssertEqual(session.status, ProcessLabSession.onlyReading)
+        XCTAssertEqual(rig.tool.asked.count, 1, "only the next press asks again")
+
+        session.pressChanging()
+        await rig.answer(.success(.asking))
+        await rig.say(.mayChange(.yes))
+        XCTAssertEqual(session.changing, .yes)
+        XCTAssertNil(session.status)
+        XCTAssertEqual(ProcessLabChanging(session)?.title, "Stop Changing")
+        XCTAssertEqual(ProcessLabChanging(session)?.isAllowed, true)
+        session.pressChanging()
+        session.pressChanging()
+        XCTAssertEqual(rig.tool.asked, [.askToChange, .askToChange, .takeBack])
+        XCTAssertEqual(session.changing, .stopping)
+        await rig.answer(.success(.takenBack))
+        await rig.say(.mayChange(.takenBack))
+        XCTAssertEqual(session.changing, .no)
+        XCTAssertEqual(rig.tool.said, ["start"], "it is read on")
+    }
+
+    func testTheYesIsForgottenWithTheProgram() async {
+        let rig = Rig(), session = rig.session
+        await rig.open()
+        await rig.say(.mayChange(.yes))
+        XCTAssertEqual(session.changing, .yes, "both allowed at once")
+        let old = rig.tool
+        session.open(Rig.program(8))
+        XCTAssertEqual(session.changing, .no)
+        await rig.say(.mayChange(.yes), old)
+        await rig.say(.opened)
+        XCTAssertEqual(session.changing, .no, "the yes was for the one before")
+        await rig.say(.mayChange(.yes))
+        await rig.say(.over(MemoryOver(.ended, "The program has ended.")))
+        XCTAssertEqual(session.changing, .no)
+        XCTAssertNil(ProcessLabChanging(session))
+    }
+
+    func testARefusedPressSaysWhy() async {
+        let asks: [(MemoryNo, ProcessLabSession.Changing)] = [(.busy, .no), (.notOpen, .no), (.mayChangeAlready, .yes), (.alreadyAsking, .asking)]
+        for (no, want) in asks {
+            let rig = Rig()
+            await rig.open()
+            rig.session.pressChanging()
+            await rig.answer(.failure(no))
+            XCTAssertEqual(rig.session.changing, want, "\(no)")
+            if want == .no { XCTAssertEqual(rig.session.status, no.words, "\(no)") }
+        }
+        for (no, want) in [(MemoryNo.busy, ProcessLabSession.Changing.yes), (.noQuestion, .no)] {
+            let rig = Rig()
+            await rig.open()
+            await rig.say(.mayChange(.yes))
+            rig.session.pressChanging()
+            await rig.answer(.failure(no))
+            XCTAssertEqual(rig.session.changing, want, "\(no)")
+        }
+    }
+
     // MARK: orders and answers
 
     func testEachOrderIsAskedOnceAndEachAnswerReachesThePanel() async {

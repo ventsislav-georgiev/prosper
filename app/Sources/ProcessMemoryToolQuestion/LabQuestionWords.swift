@@ -4,15 +4,17 @@ import ProtectedPrograms
 
 /// #3392: the texts of the question. Both names and the path came through LabText.clean; they stand on lines of their own.
 package struct LabQuestionWords: Equatable, Sendable {
-    package let title = "Allow reading the memory of this program?"
+    package struct Answer: Equatable, Sendable { package let title: String, right: LabYes.Right }
+
+    package let title: String
     package let asker: String, program: String, path: String
     /// Who made it, then one sentence for each line of the verdict, then what a yes means.
     package let sentences: [String]
     /// nil: there is no box.
     package let ownBuildBox: String?
-    package static let no = "Don't Allow", read = "Allow Reading"
-    /// #3363: not shown yet; the window has room for it.
-    package static let change = "Allow Reading and Changing"
+    /// The answers that allow something, beside `no`. #3418: while the program is read already, changing alone is asked for.
+    package let answers: [Answer]
+    package static let no = "Don't Allow", read = "Allow Reading", change = "Allow Reading and Changing", changeToo = "Allow Changing"
 
     package init(_ question: LabQuestion) {
         asker = Self.quoted(question.asker)
@@ -20,11 +22,29 @@ package struct LabQuestionWords: Equatable, Sendable {
         path = question.path
         let isVouchedFor = question.maker != nil && !question.lines.contains(.noMaker)
         let maker = isVouchedFor ? "It is signed by its maker, the team \(Self.quoted(question.maker ?? ""))." : "Nobody vouches for this program: it has no maker's signature."
-        sentences = [maker] + question.lines.compactMap(Self.sentence) + [
-            "Memory can hold passwords, keys and messages.",
-            "This lasts until the program ends, or until Process Lab is done with it.",
-            "macOS may ask for your password next. After a yes to macOS, other programs with the same right can open your unprotected programs until you log out.",
-        ]
+        let risk = "Prosper can change values in the memory of this program. The program can crash or lose what is not saved."
+        let means: [String]
+        switch question.wish {
+        case .read:
+            title = "Allow reading the memory of this program?"
+            answers = [Answer(title: Self.read, right: .read), Answer(title: Self.change, right: .change)]
+            means = [
+                "Memory can hold passwords, keys and messages.",
+                "If you allow changing too: \(risk)",
+                "This lasts until the program ends, or until Process Lab is done with it.",
+                "macOS may ask for your password next. After a yes to macOS, other programs with the same right can open your unprotected programs until you log out.",
+            ]
+        case .change:
+            title = "Allow changing the memory of this program?"
+            answers = [Answer(title: Self.changeToo, right: .change)]
+            means = [
+                risk,
+                "If you don't allow it, the program stays open for reading.",
+                "This lasts until the program ends, until you press Stop Changing, or until Process Lab is done with it.",
+                "macOS may ask for your password at the first change.",
+            ]
+        }
+        sentences = [maker] + question.lines.compactMap(Self.sentence) + means
         ownBuildBox = question.ownBuildBox ? "This is my own build of \(program)" : nil
     }
 

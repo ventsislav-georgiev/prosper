@@ -93,7 +93,7 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(made.sorted(), ["LabQuestionWindow.swift: end(.yes(LabYes(panel.about, .read)))"])
+        XCTAssertEqual(made.sorted(), ["LabQuestionWindow.swift: end(.yes(LabYes(panel.about, right)))"])
         XCTAssertEqual(answered.sorted(), ["LabQuestionWindow.swift", "LabServer.swift", "LabServer.swift"], "the server only looks at them")
 
         let port = try XCTUnwrap(sources("ProcessMemoryToolCore")["LabPort.swift"]), system = try XCTUnwrap(sources("ProcessMemoryToolCore")["LabSystem.swift"])
@@ -105,10 +105,11 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
         XCTAssertTrue(system.contains("var readPort: @Sendable (LabYes) -> (kern_return_t, mach_port_t)"))
 
         let window = try XCTUnwrap(sources("ProcessMemoryToolQuestion")["LabQuestionWindow.swift"])
-        XCTAssertEqual(count("allowReading", window), 2, "the handler, and the button it belongs to")
-        XCTAssertEqual(count("panel.read.action = #selector(allowReading)", window), 1)
-        let handler = try XCTUnwrap(window.firstMatch(of: /@objc private func allowReading\(_ sender: NSButton\) \{\n(.*)\n(.*)\n    \}/)), lines = [handler.1, handler.2].map { $0.trimmingCharacters(in: .whitespaces) }
-        XCTAssertEqual(lines, ["guard let panel, sender === panel.read, panel.isBoxTicked, hasStood(panel) else { return }", "end(.yes(LabYes(panel.about, .read)))"])
+        XCTAssertEqual(count("#selector(allow)", window), 1, "one handler for all buttons")
+        XCTAssertEqual(count("for yes in panel.yeses { (yes.button.target, yes.button.action) = (self, #selector(allow)) }", window), 1)
+        XCTAssertEqual(count("func right(of button: NSButton) -> LabYes.Right? { yeses.first { $0.button === button }?.right }", window), 1)
+        let handler = try XCTUnwrap(window.firstMatch(of: /@objc private func allow\(_ sender: NSButton\) \{\n(.*)\n(.*)\n    \}/)), lines = [handler.1, handler.2].map { $0.trimmingCharacters(in: .whitespaces) }
+        XCTAssertEqual(lines, ["guard let panel, let right = panel.right(of: sender), panel.isBoxTicked, hasStood(panel) else { return }", "end(.yes(LabYes(panel.about, right)))"])
         for word in ["performClick", "sendAction", "makeKey", "NSApp", "addGlobalMonitor", "addLocalMonitor", "asyncAfter"] { XCTAssertFalse(window.contains(word), word) }
     }
 

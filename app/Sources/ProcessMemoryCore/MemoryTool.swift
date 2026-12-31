@@ -20,6 +20,7 @@ package enum MemoryAsk: Equatable, Sendable {
     /// All hits and the step back are of no more use. Not while a search runs: cancel it first.
     case forget
     /// #3411: whether the program may be changed too. The answer is `asking`; MemoryNews.mayChange says how it ended.
+    /// `takeBack`: the question that stands, or the yes.
     case askToChange, takeBack
     /// `MemoryChange.most` at most. A change is taken back by the same one with new and expected bytes changed round.
     case change([MemoryChange])

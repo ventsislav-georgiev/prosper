@@ -24,8 +24,8 @@ private final class ChangeRig: @unchecked Sendable {
     /// What went through the writers.
     final class Seam: Sendable {
         let made = Shared(0), dropped = Shared(0), writes = Shared(0), looks = Shared(0), putBack = Shared(0)
-        /// Before each write.
-        let before = Shared<@Sendable () -> Void>({})
+        /// Before each write, and as a writer is made.
+        let before = Shared<@Sendable () -> Void>({}), making = Shared<@Sendable () -> Void>({})
         var all: Int { writes.value + looks.value }
     }
     private final class Writer: LabWriting {
@@ -33,6 +33,7 @@ private final class ChangeRig: @unchecked Sendable {
         init(_ real: MachWriter, _ seam: Seam) {
             (self.real, self.seam) = (real, seam)
             seam.made.change { $0 += 1 }
+            seam.making.value()
         }
         deinit { seam.dropped.change { $0 += 1 } }
         func write(_ bytes: [UInt8], at address: UInt64, expecting old: [UInt8]?) -> WriteAnswer {
@@ -302,6 +303,185 @@ final class ProcessMemoryToolChangeTests: XCTestCase {
         XCTAssertEqual(it.rig.controls.value, 0, "the yes asks macOS for nothing")
         XCTAssertEqual(try it.ask(it.change(place, 5, over: 111_111)), .changed([.written(old: littleEndian(Int32(111_111)))]))
         XCTAssertEqual([it.rig.controls.value, it.rig.ports.value], [1, 1])
+    }
+
+    /// #3418: Stop Changing. What was held is let go, the program is still read, and only a new yes allows changing again.
+    func testTheYesIsTakenBackAndTheRowsWithIt() throws {
+        let it = try ChangeRig(folder: tempDir())
+        defer { it.end() }
+        let place = try it.practice.address("i32"), hold = LabCall.hold([MemoryHold(id: 1, address: place, bytes: littleEndian(Int32(5)))])
+        XCTAssertEqual(try it.ask(hold), .holding(1))
+        XCTAssertTrue(try it.until("i32", "5"))
+        XCTAssertEqual(try it.ask(.takeBack), .takenBack)
+        XCTAssertEqual(try it.nextNews(), .mayChange(.takenBack))
+        XCTAssertEqual(it.asker.withdrawn.value, 0, "no question stood")
+        XCTAssertEqual(it.seam.dropped.value, 1, "the port is back with the answer")
+        XCTAssertEqual(PracticeRig.rights(it.practice.task), it.rights)
+        XCTAssertEqual(try it.ask(.letGo([1])), .holding(0))
+        let count = it.seam.all
+        XCTAssertEqual(try it.ask(it.change(place, 6, over: 5)), .refused(.onlyReading))
+        XCTAssertEqual(try it.ask(hold), .refused(.onlyReading))
+        XCTAssertEqual(try it.ask(.takeBack), .refused(.noQuestion))
+        XCTAssertEqual(try it.ask(.readMany([LabPiece(address: place, count: 4)])), .pieces([littleEndian(Int32(5))]), "reading goes on")
+        XCTAssertEqual(it.seam.all, count, "nothing looks or writes any more")
+
+        XCTAssertEqual(try it.ask(.askToChange), .asking)
+        XCTAssertTrue(it.rig.waitFor { it.asker.asked.value.count == 2 })
+        it.asker.asked.value.last?.answer(.yes(LabYes(LabAbout(target: it.target, session: .none), .change)))
+        XCTAssertEqual(try it.nextNews(), .mayChange(.yes))
+        XCTAssertEqual(try it.ask(it.change(place, 6, over: 5)), .changed([.written(old: littleEndian(Int32(5)))]))
+        XCTAssertEqual(it.rig.controls.value, 2, "a new question to macOS")
+        XCTAssertTrue(it.rig.waitFor { it.seam.all == count + 1 }, "the row of before is not held again")
+    }
+
+    /// Asks the person anew, who says yes.
+    private func allowAnew(_ it: ChangeRig) throws {
+        let count = it.asker.asked.value.count
+        XCTAssertEqual(try it.ask(.askToChange), .asking)
+        XCTAssertTrue(it.rig.waitFor { it.asker.asked.value.count == count + 1 })
+        it.asker.asked.value.last?.answer(.yes(LabYes(LabAbout(target: it.target, session: .none), .change)))
+        XCTAssertEqual(try it.nextNews(), .mayChange(.yes))
+    }
+
+    /// The person says yes to macOS after Stop Changing, or no: nothing that waited is written or held, each has one answer.
+    func testStopWhileMacOSAsksAnswersAllThatWaitedAndGivesTheLatePortBack() throws {
+        for isGiven in [true, false] {
+            let wait = DispatchSemaphore(value: 0), given = Shared(0)
+            let it = try ChangeRig(folder: tempDir()) { practice in
+                wait.wait()
+                defer { given.change { $0 += 1 } }
+                return isGiven ? (KERN_SUCCESS, practice.controlPort()) : (KERN_FAILURE, 0)
+            }
+            defer { it.end() }
+            let place = try it.practice.address("i32")
+            let calls = [it.say(it.change(place, 5, over: 111_111)), it.say(.hold([MemoryHold(id: 1, address: place, bytes: littleEndian(Int32(5)))])), it.say(.letGo([1]))]
+            XCTAssertTrue(it.rig.waitFor { it.rig.controls.value == 1 })
+            let stop = it.say(.takeBack)
+            XCTAssertEqual(try it.reply(stop), .takenBack, "it does not wait for macOS")
+            XCTAssertEqual(it.order, calls + [stop])
+            XCTAssertEqual(try calls.map { try it.reply($0) }, [.refused(.onlyReading), .refused(.onlyReading), .holding(0)])
+            XCTAssertEqual(try it.nextNews(), .mayChange(.takenBack))
+            wait.signal()
+            XCTAssertTrue(it.rig.waitFor { given.value == 1 })
+            // `rights` may be read before the port has come: the hand is behind it once this has its answer.
+            XCTAssertEqual(try it.ask(.letGo([1])), .holding(0))
+            XCTAssertTrue(it.rig.waitFor { PracticeRig.rights(it.practice.task) == it.rights })
+            XCTAssertEqual(it.order.count, calls.count + 2, "no answer twice")
+            XCTAssertEqual([it.seam.made.value, it.seam.all, it.rig.controls.value], [0, 0, 1])
+            XCTAssertEqual(try it.say("i32"), "111111")
+            XCTAssertEqual(try it.ask(.readMany([LabPiece(address: place, count: 4)])), .pieces([littleEndian(Int32(111_111))]), "reading goes on")
+        }
+    }
+
+    /// The old question of macOS still stands: what comes with the new yes waits behind it and gets a port of its own, also when the
+    /// old question is answered with a no. macOS never asks two things at once.
+    func testANewYesWhileMacOSStillAsksForTheOldOneAsksAnewBehindIt() throws {
+        for isGiven in [true, false] {
+            let first = DispatchSemaphore(value: 0), second = DispatchSemaphore(value: 0), asked = Shared(0)
+            let it = try ChangeRig(folder: tempDir()) { practice in
+                let isFirst = asked.change { $0 += 1; return $0 } == 1
+                (isFirst ? first : second).wait()
+                return isGiven || !isFirst ? (KERN_SUCCESS, practice.controlPort()) : (KERN_FAILURE, 0)
+            }
+            defer { it.end() }
+            let place = try it.practice.address("i32"), old = it.say(it.change(place, 5, over: 111_111))
+            XCTAssertTrue(it.rig.waitFor { asked.value == 1 })
+            XCTAssertEqual(try it.ask(.takeBack), .takenBack)
+            XCTAssertEqual(try it.nextNews(), .mayChange(.takenBack))
+            try allowAnew(it)
+            let new = it.say(it.change(place, 6, over: 111_111))
+            XCTAssertEqual(try it.ask(.readMany([LabPiece(address: place, count: 4)])), .pieces([littleEndian(Int32(111_111))]))
+            XCTAssertEqual(asked.value, 1, "one question of macOS at a time")
+            first.signal()
+            XCTAssertTrue(it.rig.waitFor { asked.value == 2 })
+            XCTAssertEqual([it.seam.made.value, it.seam.all], [0, 0], "the old port changes nothing")
+            XCTAssertTrue(it.rig.waitFor { PracticeRig.rights(it.practice.task) == it.rights }, "and is back")
+            second.signal()
+            XCTAssertEqual(try it.reply(new), .changed([.written(old: littleEndian(Int32(111_111)))]))
+            XCTAssertEqual(try it.reply(old), .refused(.onlyReading))
+            XCTAssertEqual(try it.say("i32"), "6")
+            XCTAssertEqual([it.rig.controls.value, it.seam.made.value, it.seam.writes.value], [2, 1, 1])
+        }
+    }
+
+    /// The write under way is finished, the rest of its list and the row behind it are not begun, and Stop Changing is answered after that.
+    /// A question for a new yes comes only then.
+    func testStopBetweenTwoChangesWritesNoOther() throws {
+        let it = try ChangeRig(folder: tempDir()), wait = DispatchSemaphore(value: 0)
+        defer { it.end() }
+        let place = try it.practice.address("i32"), other = try it.practice.address("i64"), before = littleEndian(Int64(1_111_111_111_111))
+        it.seam.before.value = { wait.wait() }
+        let list = it.say(.change([MemoryChange(address: place, new: littleEndian(Int32(5)), expected: littleEndian(Int32(111_111)))]
+                + [Int64(7), 8].map { MemoryChange(address: other, new: littleEndian($0), expected: before) }))
+        let hold = it.say(.hold([MemoryHold(id: 1, address: other, bytes: littleEndian(Int64(9)))]))
+        XCTAssertTrue(it.rig.waitFor { it.seam.writes.value == 1 })
+        let stop = it.say(.takeBack), ask = it.say(.askToChange)
+        XCTAssertEqual(try it.reply(ask), .asking)
+        XCTAssertEqual(it.order, [ask], "Stop Changing waits for the write")
+        XCTAssertEqual(it.asker.asked.value.count, 1, "nobody is asked before that")
+        for _ in 0..<3 { wait.signal() }
+        XCTAssertEqual(try it.reply(stop), .takenBack)
+        XCTAssertEqual(it.order, [ask, list, hold, stop])
+        XCTAssertEqual(try it.reply(list), .changed([.written(old: littleEndian(Int32(111_111))), .notWritable(.stopped), .notWritable(.stopped)]))
+        XCTAssertEqual(try it.reply(hold), .refused(.onlyReading))
+        XCTAssertEqual(try it.nextNews(), .mayChange(.takenBack))
+        XCTAssertEqual([it.seam.writes.value, it.seam.looks.value, it.seam.dropped.value], [1, 0, 1])
+        XCTAssertEqual([try it.say("i32"), try it.say("i64")], ["5", "1111111111111"])
+        XCTAssertTrue(it.rig.waitFor { it.asker.asked.value.count == 2 })
+        it.asker.asked.value.last?.answer(.yes(LabYes(LabAbout(target: it.target, session: .none), .change)))
+        XCTAssertEqual(try it.nextNews(), .mayChange(.yes))
+        XCTAssertEqual(try it.ask(.change([MemoryChange(address: other, new: littleEndian(Int64(7)), expected: before)])), .changed([.written(old: before)]))
+    }
+
+    /// The question that was asked for in between is taken back too, before anybody saw it.
+    func testAQuestionTakenBackBeforeTheStopIsDoneIsNeverPut() throws {
+        let it = try ChangeRig(folder: tempDir()), wait = DispatchSemaphore(value: 0)
+        defer { it.end() }
+        it.seam.before.value = { wait.wait() }
+        it.say(it.change(try it.practice.address("i32"), 5, over: 111_111))
+        XCTAssertTrue(it.rig.waitFor { it.seam.writes.value == 1 })
+        let stop = it.say(.takeBack)
+        XCTAssertEqual(try it.ask(.askToChange), .asking)
+        XCTAssertEqual(try it.ask(.takeBack), .takenBack)
+        wait.signal()
+        XCTAssertEqual(try it.reply(stop), .takenBack)
+        XCTAssertEqual(try it.ask(.takeBack), .refused(.noQuestion))
+        XCTAssertEqual(it.asker.asked.value.count, 1)
+    }
+
+    /// The yes of macOS and Stop Changing meet: the writer is just made.
+    func testStopWhileTheWriterIsMadeHoldsNothing() throws {
+        let it = try ChangeRig(folder: tempDir()), wait = DispatchSemaphore(value: 0)
+        defer { it.end() }
+        it.seam.making.value = { wait.wait() }
+        let place = try it.practice.address("i32"), hold = it.say(.hold([MemoryHold(id: 1, address: place, bytes: littleEndian(Int32(5)))]))
+        XCTAssertTrue(it.rig.waitFor { it.seam.made.value == 1 })
+        let stop = it.say(.takeBack)
+        XCTAssertEqual(try it.ask(it.change(place, 6, over: 111_111)), .refused(.onlyReading), "the tool has read of the stop")
+        wait.signal()
+        XCTAssertEqual(try it.reply(stop), .takenBack)
+        XCTAssertEqual(try it.reply(hold), .refused(.onlyReading))
+        XCTAssertEqual([it.seam.all, it.seam.dropped.value], [0, 1])
+        XCTAssertEqual(try it.say("i32"), "111111")
+    }
+
+    /// The end of all comes while Stop Changing waits for a write: one last word, and nothing after it.
+    func testAnEndWhileStopWaitsForAWrite() throws {
+        for how in End.allCases {
+            let it = try ChangeRig(folder: tempDir()), wait = DispatchSemaphore(value: 0)
+            defer { it.end() }
+            it.seam.before.value = { wait.wait() }
+            it.say(it.change(try it.practice.address("i32"), 5, over: 111_111))
+            XCTAssertTrue(it.rig.waitFor { it.seam.writes.value == 1 })
+            it.say(.takeBack)
+            XCTAssertEqual(try it.ask(.askToChange), .asking)
+            end(it, how)
+            wait.signal()
+            try assertLastWord(it, how)
+            it.assertOver("\(how)")
+            XCTAssertEqual(it.asker.asked.value.count, 1)
+            XCTAssertEqual(it.seam.writes.value, 1)
+        }
     }
 
     func testTheProgramIsLookedAtAgainAfterTheLaterYesAndItsEndTakesTheQuestionBack() throws {

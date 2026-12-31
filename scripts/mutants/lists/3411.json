@@ -18,7 +18,7 @@
      "old": "        rows[id] = nil\n        onNews(", "new": "        onNews(",
      "expect": "killed", "filter": "ProcessMemoryToolChangeTests/testTheFirstFailureLetsARowGoAndTheOthersGoOn", "note": "told ten times a second"},
     {"name": "m6_the_port_stays_after_the_end", "file": "app/Sources/ProcessMemoryToolCore/LabHand.swift",
-     "old": "            self.letAllGo()\n            self.writer = nil\n", "new": "            self.letAllGo()\n",
+     "old": "            self.letAllGo()\n            self.writer = nil\n            done()\n", "new": "            self.letAllGo()\n            done()\n",
      "expect": "killed", "filter": "ProcessMemoryToolChangeTests/testAnEndWhileRowsAreHeldLetsThemGo", "note": "the control port is given back first"},
     {"name": "m7_the_port_stays_when_nothing_needs_it", "file": "app/Sources/ProcessMemoryToolCore/LabHand.swift",
      "old": "rows.isEmpty else { return }\n            writer = nil\n", "new": "rows.isEmpty else { return }\n",

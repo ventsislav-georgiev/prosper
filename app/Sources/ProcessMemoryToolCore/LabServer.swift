@@ -52,6 +52,8 @@ package final class LabServer: @unchecked Sendable {
     private var question: LabQuestion?
     /// The yes that says the program may be changed.
     private var mayChange: LabYes?
+    /// #3418: the yes was taken back, and the hand is not done with what came before that.
+    private var isStopping = false
     /// Whether the question for that stands, and which it is: an answer to one before it does not count.
     private var isAsking = false, asked = 0
     /// Numbers of calls without an answer.
@@ -224,18 +226,43 @@ package final class LabServer: @unchecked Sendable {
     /// The same question about the same start of the program, while it is read.
     private func askToChange(_ number: UInt32) {
         guard mayChange == nil else { return answered(number, .refused(.mayChangeAlready)) }
-        guard !isAsking, let asker, var question else { return answered(number, .refused(.alreadyAsking)) }
+        guard !isAsking, asker != nil, question != nil else { return answered(number, .refused(.alreadyAsking)) }
         isAsking = true
         asked += 1
-        question.wish = .change
         answered(number, .asking)
+        if !isStopping { putToThePerson() }   // else `stopped` does
+    }
+
+    private func putToThePerson() {
+        guard let asker, var question else { return }
+        question.wish = .change
         asker.ask(question) { [weak self, asked] answer in self?.later { $0.allowedToChange(answer, asked) } }
     }
 
+    /// The question that stands goes, or (#3418) the yes that was given: no change is taken from here on, and the answer comes when the
+    /// hand writes and holds nothing any more. Reading goes on.
     private func takeBack(_ number: UInt32) {
-        guard isAsking, let asker else { return answered(number, .refused(.noQuestion)) }
-        isAsking = false
-        asker.withdraw()
+        if isAsking, let asker {
+            isAsking = false
+            asker.withdraw()
+            takenBack(number)
+        } else if mayChange != nil, let hand {
+            mayChange = nil
+            isStopping = true
+            hand.stop { [weak self] in self?.later { $0.stopped(number) } }
+        } else {
+            answered(number, .refused(.noQuestion))
+        }
+    }
+
+    private func stopped(_ number: UInt32) {
+        guard state == .open else { return }
+        isStopping = false
+        takenBack(number)
+        if isAsking { putToThePerson() }   // asked for meanwhile
+    }
+
+    private func takenBack(_ number: UInt32) {
         answered(number, .takenBack)
         say(.news(.mayChange(.takenBack)))
     }

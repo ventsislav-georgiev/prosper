@@ -532,13 +532,42 @@ final class ProcessLabWindowTests: XCTestCase {
         }
     }
 
+    /// #3418: the bar at its narrowest, where the name is cut to nothing. A name and what is said beside it keep a good room, so the
+    /// words "Changing allowed" never have to go for the button.
+    func testTheProgramBarFitsTheSmallestWindowInEachTextSize() async throws {
+        _ = ThemeStore.shared
+        let scale = ThemeRuntime.scale
+        defer { ThemeRuntime.scale = scale }
+        for size in [0.85, 1, 1.15] {
+            ThemeRuntime.scale = size
+            let smallest = ProcessLabView.smallestSize(scale: size), s = try await stage(smallest)
+            await s.rig.open()
+            func narrowest(_ what: String) async -> CGFloat {
+                await draw(s)
+                let wide = NSHostingController(rootView: ProcessLabView(model: s.model)).sizeThatFits(in: NSSize(width: 1, height: smallest.height)).width
+                XCTAssertLessThanOrEqual(wide, smallest.width - 240 * size, "\(what) at \(size)")
+                return wide
+            }
+            let before = await narrowest("before")
+            s.session.pressChanging()
+            _ = await narrowest("asked")
+            await s.rig.answer(.success(.asking))
+            await s.rig.say(.mayChange(.yes))
+            XCTAssertEqual(ProcessLabChanging(s.session)?.isAllowed, true)
+            let allowed = await narrowest("allowed")
+            XCTAssertGreaterThan(allowed, before + 40 * size, "the words are in it")
+            s.lab.close()
+        }
+    }
+
     func testPictures() async throws {
         let dir = ProcessInfo.processInfo.environment["PROSPER_RENDER_DIR"]
         guard let dir else { throw XCTSkip("no folder") }
-        let saved = (ThemeRuntime.palette, NSApp?.appearance)
-        defer { ThemeRuntime.palette = saved.0; NSApp?.appearance = saved.1 }
-        for isDark in [true, false] {
+        let saved = (ThemeRuntime.palette, NSApp?.appearance, ThemeRuntime.increaseContrast)
+        defer { ThemeRuntime.palette = saved.0; NSApp?.appearance = saved.1; ThemeRuntime.increaseContrast = saved.2 }
+        for (isDark, isStrong) in [(true, false), (false, false), (true, true), (false, true)] {
             ThemeRuntime.palette = try isDark ? saved.0 : ProcessThreadsPageTests.theme("daylight")
+            ThemeRuntime.increaseContrast = isStrong
             let look = NSAppearance(named: isDark ? .darkAqua : .aqua)
             NSApp?.appearance = look
             for isSmall in [true, false] {
@@ -567,12 +596,18 @@ final class ProcessLabWindowTests: XCTestCase {
                     try write("views-" + name, picture)
                 }
                 func write(_ name: String, _ picture: NSBitmapImageRep) throws {
-                    let png = try XCTUnwrap(picture.representation(using: .png, properties: [:])), file = "\(name)-\(isDark ? "dark" : "light")-\(isSmall ? "small" : "usual").png"
+                    let png = try XCTUnwrap(picture.representation(using: .png, properties: [:])), file = "\(name)-\(isDark ? "dark" : "light")\(isStrong ? "-contrast" : "")-\(isSmall ? "small" : "usual").png"
                     try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent(file))
                 }
                 try await take("1-none")
                 await s.rig.open()
                 try await take("2-before")
+                s.session.pressChanging()
+                await s.rig.answer(.success(.asking))
+                try await take("2-asking")
+                await s.rig.say(.mayChange(.yes))
+                try await take("2-changing")
+                await s.rig.say(.mayChange(.takenBack))
                 for (sheet, name) in [(ProcessLabModel.Sheet.picker, "7-picker"), (.add, "8-add")] {
                     s.model.open(sheet)
                     let window = try XCTUnwrap(s.hands.sheets.last)

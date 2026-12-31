@@ -64,6 +64,8 @@ package enum MemoryObstacle: UInt8, Sendable, CaseIterable {
     case refused
     /// Of a held value: written, but other bytes lay there at once.
     case notConfirmed
+    /// Its turn had not come when the person stopped changing.
+    case stopped
 
     package init(_ obstacle: WriteObstacle) {
         self = switch obstacle {

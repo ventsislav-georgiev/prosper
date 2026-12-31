@@ -132,7 +132,7 @@ package enum LabCall: Equatable, Sendable {
     case results(from: UInt64, count: UInt16)
     /// #3411: the person is asked whether the program may be changed too. Reading goes on; the end comes as LabNews.mayChange.
     case askToChange
-    /// The question goes away.
+    /// The question goes away, or the yes that was given: then nothing is changed or held any more.
     case takeBack
     /// One after the other, each only while the expected bytes lie there. Nothing makes a page writable.
     case change([MemoryChange])
@@ -211,7 +211,7 @@ package enum LabNo: UInt8, Sendable, CaseIterable {
     /// One question at a time.
     case alreadyAsking
     case mayChangeAlready
-    /// No question stands.
+    /// No question stands, and there is no yes to take back.
     case noQuestion
     /// Over MemoryHold.most, with those that are held. None was taken.
     case tooManyHolds
