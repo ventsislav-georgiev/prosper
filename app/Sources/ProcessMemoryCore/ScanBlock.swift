@@ -140,8 +140,9 @@ public final class ScanResult: Sendable {
         count = sum
     }
 
-    /// Up to `limit` places from the hit number `from` on, in order of address; none beyond the end.
-    public func places(from: Int, limit: Int) throws(OldValueFault) -> [ScanPlace] {
+    /// Up to `limit` places from the hit number `from` on, in order of address; none beyond the end. #3458: with `base`, an earlier
+    /// result of the same search, the values are those it holds for these places.
+    public func places(from: Int, limit: Int, base: ScanResult? = nil) throws(OldValueFault) -> [ScanPlace] {
         guard from >= 0, from < count, limit > 0 else { return [] }
         // The last block that starts at or before `from`.
         var low = 0, high = blocks.count - 1
@@ -153,7 +154,10 @@ public final class ScanResult: Sendable {
         var skip = from - before[low]
         for block in blocks[low...] {
             if result.count >= limit { break }
-            try add(block, skip: skip, limit: limit - result.count, to: &result)
+            if let base, base !== self {
+                guard let old = base.block(at: block.address) else { throw OldValueFault(step: .read, code: EINVAL) }
+                try base.add(old.narrowed(to: block, widths: base.widths), skip: skip, limit: limit - result.count, to: &result)
+            } else { try add(block, skip: skip, limit: limit - result.count, to: &result) }
             skip = 0
         }
         return result

@@ -22,6 +22,8 @@ public enum ScanControl: CaseIterable, Sendable {
     case asNumber, bitCount
     /// Several values: the lines, their order, the bytes they all stand in, and what the first place is a multiple of.
     case table, order, stretch, spacing
+    /// #3458: which search the next one compares with, and the tick to go on until it is stopped.
+    case base, repeats
 }
 
 public enum ScanKey: String, Sendable {
@@ -59,7 +61,7 @@ extension ScanPanel {
 
     public func look(_ control: ScanControl) -> ScanLook {
         let standing = standing(control)
-        let words = ScanWords.name(control, isNew: held != nil, takesBackNew: kept != nil && phase == .before)
+        let words = control == .cancel && isRepeating ? (title: "Stop", voice: "Stop repeating") : ScanWords.name(control, isNew: held != nil, takesBackNew: kept != nil && phase == .before)
         var (isThere, isOn, reason) = (true, true, String?.none)
         switch standing {
         case .on: break
@@ -78,7 +80,7 @@ extension ScanPanel {
         case .cancel: .escape
         case .value, .secondValue, .hex, .rule, .not, .percent, .ignoreCase, .kind, .sign, .step, .start, .end, .allMemory,
              .rounding, .ending, .writable, .executable, .copied, .usualPages, .allPages,
-             .asNumber, .bitCount, .table, .order, .stretch, .spacing: nil
+             .asNumber, .bitCount, .table, .order, .stretch, .spacing, .base, .repeats: nil
         }
     }
 
@@ -121,6 +123,7 @@ extension ScanPanel {
         case .noProgram: return .grey("Choose a program first.")
         case .programRefused: return .grey("Prosper may not read this program. Choose another one.")
         case .programEnded: return .grey("The program has ended. Choose a program to search again.")
+        case .searching(let search) where control == .repeats && search.repeats && !search.isStopping: return .on
         case .searching: return .grey("Wait until the search ends, or cancel it.")
         case .before: return cannot.map(Standing.grey) ?? standingBefore(control)
         case .between: return cannot.map(Standing.grey) ?? standingBetween(control)
@@ -132,7 +135,7 @@ extension ScanPanel {
     private func standingBefore(_ control: ScanControl) -> Standing {
         switch control {
         case .search: missing.map(Standing.grey) ?? .on
-        case .next: .grey("Do a first search before this.")
+        case .next, .base, .repeats: .grey("Do a first search before this.")
         case .undo: kept == nil ? .grey("There is nothing to go back to.") : .on
         case .step where fields.hasEnding: .grey("The last digits of the address say which places to look at.")
         case .rounding: rounding
@@ -145,6 +148,11 @@ extension ScanPanel {
         case .next:
             if held?.found == 0 { return .grey("There are no results left to search in.") }
             return missing.map(Standing.grey) ?? .on
+        case .base:
+            return needsOld ? .on : .grey("\u{201C}\(ScanWords.name(fields.rule, shape: fields.shape, isPercent: false))\u{201D} looks only at the values of now.")
+        case .repeats:
+            if let still { return .grey(ScanWords.still(still)) }
+            return held?.found == 0 ? .grey("There are no results left to search in.") : .on
         case .undo: return held?.before == nil ? .grey("There is no step to go back to.") : .on
         case .kind, .sign, .step, .start, .end, .allMemory, .ending, .writable, .executable, .copied, .usualPages, .allPages,
              .spacing:
@@ -226,6 +234,7 @@ extension ScanPanel {
         case .value where fields.shape == .together: return note(at: .line, control)
         case .stretch: return note(at: .stretch, control)
         case .spacing: return note(at: .spacing, control)
+        case .base: return baseNote
         default: break
         }
         guard look(control).isOn, let text = problem(control) else { return nil }
@@ -251,7 +260,9 @@ extension ScanPanel {
         case .noProgram: return nil
         case .programRefused: return "macOS does not let Prosper read this program."
         case .programEnded: return "The program has ended, and its results are gone. What you typed is still here."
-        case .searching(let search): return ScanWords.progress(search, locale: locale)
+        case .searching(let search):
+            if search.runs > 0, !search.isStopping, let held { return "Repeating until you press Stop: \(ScanWords.count(held.found, locale: locale))" }
+            return ScanWords.progress(search, locale: locale)
         case .before, .between: break
         }
         switch news {

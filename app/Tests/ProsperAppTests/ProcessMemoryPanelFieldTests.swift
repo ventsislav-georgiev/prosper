@@ -162,7 +162,7 @@ final class ProcessMemoryPanelFieldTests: XCTestCase {
             guard case .first(let two, _, _, _)? = panel.handle(.search) else { return XCTFail("no search") }
             XCTAssertNil(panel.handle(.finished(two, .done(found: 214))))
             XCTAssertEqual(panel.status, "214 found")
-            guard case .next(let three, _, _, _)? = panel.handle(.next) else { return XCTFail("no search") }
+            guard case .next(let three, _, _, _, _, _)? = panel.handle(.next) else { return XCTFail("no search") }
             XCTAssertNil(panel.handle(.finished(three, .stopped(stop))))
             XCTAssertEqual(panel.status, words + " Your 214 results are still here.")
         }

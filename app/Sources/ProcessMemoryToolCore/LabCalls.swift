@@ -135,13 +135,16 @@ package enum LabCall: Equatable, Sendable {
     case readMany([LabPiece])
     /// `step` 0: the size of the type, or what the ending says: with one there is no step.
     case scanStart(LabRule, step: UInt16, RegionFilter, range: ScanRange = .all, ending: ScanEnding? = nil)
-    case scanNext(LabRule)
+    /// #3458. `base`: the number of the finished search of this tool to compare with, from 1 on; 0: the last one. `repeats`: again and
+    /// again until it is cancelled or nothing is left, as one step back.
+    case scanNext(LabRule, base: UInt32 = 0, repeats: Bool = false)
     case scanUndo
     /// Frees all hits with their files, the step back too. While a scan runs it is refused (alreadyScanning): cancel that first.
     case forget
     /// The answer may have fewer rows than asked for, when they are long: go on at `from` and the rows that came. Without a
     /// row it is the end, always.
-    case results(from: UInt64, count: UInt16)
+    /// #3458. `base`: as in scanNext: of which search the old values are.
+    case results(from: UInt64, count: UInt16, base: UInt32 = 0)
     /// #3411: the person is asked whether the program may be changed too. Reading goes on; the end comes as LabNews.mayChange.
     case askToChange
     /// The question goes away, or the yes that was given: then nothing is changed or held any more.
@@ -174,9 +177,9 @@ package enum LabCall: Equatable, Sendable {
         case .readMany(let pieces):
             (1...LabWire.mostPieces).contains(pieces.count) && pieces.allSatisfy { $0.count > 0 }
                 && pieces.reduce(UInt64(0)) { $0 + UInt64($1.count) } <= UInt64(LabWire.mostBytes)   // 1,000 times 4 GB at most
-        case .scanStart(let rule, _, _, _, _), .scanNext(let rule):
+        case .scanStart(let rule, _, _, _, _), .scanNext(let rule, _, _):
             rule.fits
-        case .results(_, let count): (1...LabWire.mostRows).contains(Int(count))
+        case .results(_, let count, _): (1...LabWire.mostRows).contains(Int(count))
         }
     }
 
@@ -185,7 +188,7 @@ package enum LabCall: Equatable, Sendable {
         switch self {
         case .scanStart(let rule, let step, _, let range, let ending):
             rule.makesSense && range.start < range.end && (ending == nil || step == 0 && rule.subject == .number)
-        case .scanNext(let rule): rule.makesSense
+        case .scanNext(let rule, _, _): rule.makesSense
         case .mapStart(let wish): wish.makesSense
         case .regions, .readMany, .scanUndo, .forget, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn: true
         }
@@ -245,6 +248,8 @@ package enum LabNo: UInt8, Sendable, CaseIterable {
     case neverPaused
     /// #3467: a map is being made: no search meanwhile, and no second one.
     case mapRuns
+    /// #3458: the search to compare with is not kept any more, or never was.
+    case baseGone
 }
 
 package enum LabReply: Equatable, Sendable {
@@ -289,4 +294,8 @@ package enum LabNews: Equatable, Sendable {
     case mapProgress(MemoryMapProgress), mapMade(MemoryMapMade)
     /// `limit` as in scanStopped.
     case mapStopped(MemoryMapStop, limit: UInt64)
+    /// #3458: one run of a repeated search is over, and it goes on.
+    case repeated(LabHits)
+    /// The numbers of earlier searches that made room. Said before the end of the search that needed it.
+    case forgot([UInt32])
 }

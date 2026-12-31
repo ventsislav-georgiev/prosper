@@ -43,7 +43,7 @@ extension MemoryAsk: SizesOnly {
         case .next(let search): "next, \(search.sizes)"
         case .undo: "undo"
         case .forget: "forget"
-        case .rows(let from, let count): "rows, \(count) from \(from)"
+        case .rows(let from, let count, _): "rows, \(count) from \(from)"
         case .values(let spots): "values, \(spots.count) spots"
         case .askToChange: "askToChange"
         case .takeBack: "takeBack"

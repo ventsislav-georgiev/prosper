@@ -10,7 +10,7 @@ extension ScanOrder: SizesOnly {
     public var sizes: String {
         switch self {
         case .first(_, let rule, _, _): "first, \(rule.sizes)"
-        case .next(_, let rule, _, _): "next, \(rule.sizes)"
+        case .next(_, let rule, _, _, _, _): "next, \(rule.sizes)"
         case .cancel: "cancel"
         case .undo: "undo"
         case .forget: "forget"
@@ -51,6 +51,9 @@ extension ScanTableEdit: SizesOnly {
 }
 extension ScanSought: SizesOnly { public var sizes: String { "\(bits) bits, \(count) values" } }
 extension ScanPanel: SizesOnly { public var sizes: String { "found \(found ?? 0), \(fields.sizes)" } }
+extension ScanCompared: SizesOnly { public var sizes: String { "\(kept.count) kept" } }
+extension ScanKept: SizesOnly { public var sizes: String { "number \(number), \(rule.rawValue)" } }
+extension ScanSearch: SizesOnly { public var sizes: String { "number \(number), \(runs) runs" } }
 extension ScanPanel.Kept: SizesOnly { public var sizes: String { "found \(held.found), \(fields.sizes)" } }
 extension ScanNote: SizesOnly { public var sizes: String { "\(text.count) characters" } }
 extension ScanLook: SizesOnly { public var sizes: String { "\(title.count) characters, \(isOn ? "on" : "off")" } }
@@ -92,6 +95,7 @@ extension ScanBlock.Form: SizesOnly {
 }
 extension ScanResult: SizesOnly { public var sizes: String { "\(count) found, \(blocks.count) blocks" } }
 extension ScanSession: SizesOnly { public var sizes: String { "found \(result?.count ?? 0)" } }
+extension ScanShelf: SizesOnly { public var sizes: String { "\(numbers.count) kept" } }
 extension ScanWork: SizesOnly { public var sizes: String { "\(isFirst ? "first" : "next"), \(rule.sizes)" } }
 extension ScanWork.Piece: SizesOnly { public var sizes: String { "\(length) bytes" } }
 extension SeenBytes: SizesOnly { public var sizes: String { "\(bytes.count) bytes" } }

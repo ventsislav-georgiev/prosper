@@ -101,7 +101,12 @@ final class ProcessLabSession: ObservableObject {
     @Published private(set) var state = State.none
     @Published private(set) var program: ProcessLabChoice?
     /// Forgotten with the program.
-    @Published private(set) var changing = Changing.no { didSet { if changing == .no { pause.rightEnded() } } }
+    @Published private(set) var changing = Changing.no {
+        didSet {
+            if changing == .no { pause.rightEnded() }
+            standStill()
+        }
+    }
     @Published private(set) var pointersMap = PointersMap.none
     /// #3451
     let pause: ProcessLabPause
@@ -119,7 +124,7 @@ final class ProcessLabSession: ObservableObject {
     /// The line of text of the window.
     var status: String? { words ?? panel.status }
 
-    private let make: Maker, clock: ProcessLabClock
+    private let make: Maker, clock: ProcessLabClock, now: @MainActor () -> Date
     private var tool: (any MemoryTool)?
     /// Goes up with each tool: what an older one still says does not count.
     private var turn = 0
@@ -130,18 +135,22 @@ final class ProcessLabSession: ObservableObject {
         let number: Int, subject: ScanSubject, isFirst: Bool, sought: ScanSought?
         /// The tool said so. News before it belong to no search.
         var hasStarted = false
+        /// #3458: of a repeated one, at least one run is over: the hits are those of the last.
+        var hasRun = false
     }
     /// The wire has no numbers: whatever the tool says of a search is said of this one.
     private var running: Running? { didSet { if running == nil, oldValue != nil { pause.searchEnded() } } }
 
     /// Which hits these are: another edition after each search and each step back.
-    private struct Listed: Equatable { let edition: Int, count: Int }
+    private struct Listed: Equatable { let edition: Int, count: Int, base: Int }
     private var edition = 0
     /// What the hits are.
     private(set) var subject = ScanSubject.number(.int32)
     /// #3447: of bits and several values: what was searched for last, and one step back.
     private(set) var sought: ScanSought?
     private var soughtBefore: ScanSought?
+    /// #3458: of the search whose old values are shown.
+    private var shownSought: ScanSought? { panel.base == .last ? sought : panel.baseSought }
     private var listed: Listed?
     /// Goes up with each other list: rows and values asked for before do not count.
     @Published private(set) var listTurn = 0
@@ -172,10 +181,12 @@ final class ProcessLabSession: ObservableObject {
     /// Goes up whenever `names` has something new.
     @Published private(set) var namesTurn = 0
 
-    init(locale: Locale = .current, clock: ProcessLabClock = .live, front: ProcessLabFront = .live, make: @escaping Maker) {
-        (panel, self.clock, self.make) = (ScanPanel(locale: locale), clock, make)
+    init(locale: Locale = .current, clock: ProcessLabClock = .live, front: ProcessLabFront = .live, now: @escaping @MainActor () -> Date = { Date() },
+         make: @escaping Maker) {
+        (panel, self.clock, self.now, self.make) = (ScanPanel(locale: locale), clock, now, make)
         pause = ProcessLabPause(clock: clock, front: front)
         pause.onChange = { [weak self] in self?.objectWillChange.send() }
+        pause.onStill = { [weak self] in self?.standStill() }
         pause.ask = { [weak self] question, answer in self?.ask(question) { answer($1) } }
         pause.say = { [weak self] in self?.words = $0 }
         pause.disagree = { [weak self] in self?.disagree() }
@@ -381,6 +392,14 @@ final class ProcessLabSession: ObservableObject {
 
     // MARK: the panel
 
+    /// #3458: a program that stands still gives a repeated search nothing: one that runs ends, and the tick is grey.
+    private func standStill() {
+        let still: ScanStill? = pause.isPaused ? .paused : pause.whileSearching && changing == .yes ? .whileSearching : nil
+        guard still != panel.still else { return }
+        panel.still = still
+        if still != nil, panel.isRepeating { handle(.cancel) }
+    }
+
     /// What the person does in the panel.
     func send(_ event: ScanEvent) {
         if state == .open, words != nil { words = nil }
@@ -389,6 +408,10 @@ final class ProcessLabSession: ObservableObject {
 
     private func handle(_ event: ScanEvent) {
         var next = panel
+        switch event {
+        case .finished, .repeated: next.moment = now()
+        default: break
+        }
         let order = next.handle(event)
         if next != panel { panel = next }
         if let order { carryOut(order) }
@@ -402,8 +425,10 @@ final class ProcessLabSession: ObservableObject {
         switch order {
         case .first(let number, let rule, let step, let area):
             search(number, isFirst: true, .first(MemorySearch(rule, step: step, area: area, fields: panel.fields, locale: panel.locale)), rule)
-        case .next(let number, let rule, let step, let area):
-            search(number, isFirst: false, .next(MemorySearch(rule, step: step, area: area, fields: panel.fields, locale: panel.locale)), rule)
+        case .next(let number, let rule, let step, let area, let base, let repeats):
+            var next = MemorySearch(rule, step: step, area: area, fields: panel.fields, locale: panel.locale)
+            (next.base, next.repeats) = (base, repeats)
+            search(number, isFirst: false, .next(next), rule)
         case .cancel(let number):
             if pause.cancelWaiting() { handle(.finished(number, .stopped(.cancelled))) }      // it had not begun
             else if running?.number == number { tool?.cancel() }
@@ -515,12 +540,16 @@ final class ProcessLabSession: ObservableObject {
         case .done(let found):
             guard let running, running.hasStarted else { return }
             self.running = nil
+            if !running.hasRun { land(running) }
             edition += 1
-            subject = running.subject
-            soughtBefore = sought
-            // Changed and Not changed say nothing new of them.
-            if let new = running.sought { sought = new } else if running.isFirst { sought = nil }
             handle(.finished(running.number, .done(found: found)))
+        case .repeated(let found):
+            guard let running, running.hasStarted else { return }
+            if !running.hasRun { land(running) }
+            self.running?.hasRun = true
+            edition += 1
+            handle(.repeated(running.number, found: found))
+        case .forgot(let numbers): handle(.forgot(numbers))
         case .stopped(let why, let own):
             guard let running, running.hasStarted else { return }
             self.running = nil
@@ -535,6 +564,14 @@ final class ProcessLabSession: ObservableObject {
             tool = nil   // it has ended by itself
             end(over)
         }
+    }
+
+    /// Other hits than before.
+    private func land(_ running: Running) {
+        subject = running.subject
+        soughtBefore = sought
+        // Changed and Not changed say nothing new of them.
+        if let new = running.sought { sought = new } else if running.isFirst { sought = nil }
     }
 
     private func timeNewSearch() {
@@ -564,7 +601,7 @@ final class ProcessLabSession: ObservableObject {
     /// Whether these are still the hits that were listed. Those of a program that ended stay.
     private func list() {
         guard !isOld else { return }
-        let new = panel.found.map { Listed(edition: edition, count: max(0, $0)) }
+        let new = panel.found.map { Listed(edition: edition, count: max(0, $0), base: panel.baseNumber) }
         guard new != listed else { return }
         listed = new
         listTurn += 1
@@ -578,7 +615,7 @@ final class ProcessLabSession: ObservableObject {
         let isHex = panel.fields.isHex
         // Until other rows are read, those from before stay. Each says by itself which it is.
         if rows.isEmpty, !onScreen.isEmpty, !page.isWhole { return }
-        let new = rows.map { ProcessLabHit($0, page.rows[$0 - page.wanted.lowerBound], subject, sought: sought, hex: isHex, locale: panel.locale) }
+        let new = rows.map { ProcessLabHit($0, page.rows[$0 - page.wanted.lowerBound], subject, sought: shownSought, hex: isHex, locale: panel.locale) }
         if new != hits { hits = new }
     }
 
@@ -592,8 +629,9 @@ final class ProcessLabSession: ObservableObject {
             }
         }
         guard isLive, !isAsking else { return }
-        // During a search the tool may already hold the next hits, before it says so.
-        if running == nil, askRows() { return }
+        // During a search the tool may already hold the next hits, before it says so. Between two runs of a repeated one (#3458)
+        // that is so for a moment, and the news of it lists them anew.
+        if running == nil || running?.hasRun == true, askRows() { return }
         if isDue {
             isDue = false
             askValues()
@@ -612,7 +650,7 @@ final class ProcessLabSession: ObservableObject {
         }
         isAsking = true
         let list = listTurn
-        ask(.rows(from: from, count: wanted.upperBound - from)) { session, answer in
+        ask(.rows(from: from, count: wanted.upperBound - from, base: panel.baseNumber)) { session, answer in
             session.isAsking = false
             guard session.listTurn == list else { return session.pump() }
             if from == wanted.lowerBound { session.page = Page(wanted: wanted) }
@@ -641,13 +679,13 @@ final class ProcessLabSession: ObservableObject {
     /// when the program has ended. nil: the hits are others by now.
     func take(_ places: IndexSet) async -> [ProcessLabHit]? {
         guard whyNotTake == nil else { return nil }
-        let list = listTurn, subject = subject, sought = sought, isHex = panel.fields.isHex
+        let list = listTurn, subject = subject, sought = shownSought, base = panel.baseNumber, isHex = panel.fields.isHex
         func hit(_ place: Int, _ row: MemoryRow) -> ProcessLabHit { ProcessLabHit(place, row, subject, sought: sought, hex: isHex, locale: panel.locale) }
         guard state == .open else { return places.intersection(IndexSet(integersIn: page.held)).map { hit($0, page.rows[$0 - page.wanted.lowerBound]) } }
         var taken: [ProcessLabHit] = [], next = places.first
         while let from = next, from < count {
             let last = places.integerLessThanOrEqualTo(from + min(count - from, MemorySearch.most) - 1) ?? from
-            guard case .success(.rows(let rows))? = await reply(.rows(from: from, count: last - from + 1)), !rows.isEmpty else { break }
+            guard case .success(.rows(let rows))? = await reply(.rows(from: from, count: last - from + 1, base: base)), !rows.isEmpty else { break }
             guard list == listTurn else { return nil }
             for (index, row) in rows.prefix(last - from + 1).enumerated() where places.contains(from + index) { taken.append(hit(from + index, row)) }
             next = places.integerGreaterThan(from + rows.count - 1)

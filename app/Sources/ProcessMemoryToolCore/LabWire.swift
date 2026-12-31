@@ -33,7 +33,10 @@ package enum LabWire {
     /// it: a new call or answer, another field, another limit.
     /// #3435 raised it before that: three new kinds of a rule, and what their hits say.
     /// #3451: pausing. #3467: the map of pointers.
-    package static let version: UInt8 = 4
+    /// #3458: the search to compare with, repeating, and what made room.
+    package static let version: UInt8 = 5
+    /// Of one search: no more are kept at a time (ScanShelf).
+    package static let mostForgotten = 1000
     package static let mostPieces = 1000, mostBytes = 1 << 20, mostRows = 1000, mostRegions = 1000
     /// Calls without an answer yet.
     /// Four for the hits, their list and what the person presses, and one that the names of the program use (ProgramToolSource).
@@ -103,9 +106,9 @@ package enum LabWire {
         case .readMany(let pieces): [2] + self.pieces(pieces)
         case .scanStart(let rule, let step, let filter, let range, let ending):
             [3, flags(filter)] + bytes(UInt32(step)) + bytes(range.start) + bytes(range.end) + self.ending(ending) + self.rule(rule)
-        case .scanNext(let rule): [4] + self.rule(rule)
+        case .scanNext(let rule, let base, let repeats): [4] + bytes(base) + [repeats ? 1 : 0] + self.rule(rule)
         case .scanUndo: [5]
-        case .results(let from, let count): [6] + bytes(from) + bytes(UInt32(count))
+        case .results(let from, let count, let base): [6] + bytes(from) + bytes(UInt32(count)) + bytes(base)
         case .forget: [7]
         case .askToChange: [8]
         case .takeBack: [9]
@@ -228,6 +231,8 @@ package enum LabWire {
         case .mapProgress(let p): [6] + bytes(p.done) + bytes(p.all) + bytes(p.pointers)
         case .mapMade(let made): [7] + bytes(made.pointers) + bytes(made.size) + [made.hasGaps ? 1 : 0, made.hasLoaded ? 1 : 0]
         case .mapStopped(let why, let limit): [8, why.rawValue] + bytes(limit)
+        case .repeated(let hits): [9] + self.hits(hits)
+        case .forgot(let numbers): [10] + bytes(UInt32(clamping: numbers.count)) + numbers.flatMap { bytes($0) }
         }
     }
 
@@ -441,12 +446,14 @@ private struct LabParts: SizesOnly {
             guard let step = UInt16(exactly: try number(UInt32.self)) else { throw .payload }
             let range = ScanRange(start: try number(UInt64.self), end: try number(UInt64.self)), ending = try ending()
             return .scanStart(try rule(), step: step, filter, range: range, ending: ending)
-        case 4: return .scanNext(try rule())
+        case 4:
+            let base = try number(UInt32.self), repeats = try flag()
+            return .scanNext(try rule(), base: base, repeats: repeats)
         case 5: return .scanUndo
         case 6:
             let from = try number(UInt64.self)
             guard let count = UInt16(exactly: try number(UInt32.self)) else { throw .payload }
-            return .results(from: from, count: count)
+            return .results(from: from, count: count, base: try number(UInt32.self))
         case 7: return .forget
         case 8: return .askToChange
         case 9: return .takeBack
@@ -540,14 +547,19 @@ private struct LabParts: SizesOnly {
 
     mutating func news() throws(Problem) -> LabNews {
         switch try byte() {
-        case 1: .progress(done: try number(UInt64.self), all: try number(UInt64.self))
-        case 2: .scanDone(try hits())
-        case 3: .scanStopped(try named(LabStop.self), limit: try number(UInt64.self))
-        case 4: .mayChange(try named(MemoryMayChange.self))
-        case 5: .letGo(id: try number(UInt32.self), try named(MemoryObstacle.self))
-        case 6: .mapProgress(try mapProgress())
-        case 7: .mapMade(try mapMade())
-        case 8: .mapStopped(try named(MemoryMapStop.self), limit: try number(UInt64.self))
+        case 1: return .progress(done: try number(UInt64.self), all: try number(UInt64.self))
+        case 2: return .scanDone(try hits())
+        case 3: return .scanStopped(try named(LabStop.self), limit: try number(UInt64.self))
+        case 4: return .mayChange(try named(MemoryMayChange.self))
+        case 5: return .letGo(id: try number(UInt32.self), try named(MemoryObstacle.self))
+        case 6: return .mapProgress(try mapProgress())
+        case 7: return .mapMade(try mapMade())
+        case 8: return .mapStopped(try named(MemoryMapStop.self), limit: try number(UInt64.self))
+        case 9: return .repeated(try hits())
+        case 10:
+            var numbers: [UInt32] = []
+            for _ in 0..<(try count(LabWire.mostForgotten)) { numbers.append(try number(UInt32.self)) }
+            return .forgot(numbers)
         default: throw .payload
         }
     }

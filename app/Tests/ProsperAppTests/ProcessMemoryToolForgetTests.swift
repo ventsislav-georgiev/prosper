@@ -98,6 +98,33 @@ final class ProcessMemoryToolForgetTests: XCTestCase {
         XCTAssertGreaterThan(try rig.rows(), 0, "a new search as ever")
     }
 
+    /// #3458: another base, by its number, and one that is not kept.
+    func testTheToolTakesOnlyABaseItKeeps() throws {
+        let rig = try Rig(tempDir()), same = LabRule(.same, .int32, locale: "en_US")
+        try rig.scan(Self.first(Self.fives))
+        try rig.scan(.scanNext(same, base: 1))
+        XCTAssertEqual(try rig.work.answer(.scanNext(same, base: 3)), .refused(.baseGone))
+        XCTAssertEqual(try rig.work.answer(.scanNext(same, base: .max)), .refused(.baseGone))
+        XCTAssertEqual(try rig.work.answer(.results(from: 0, count: 2, base: 3)), .refused(.baseGone))
+        guard case .results(let rows) = try rig.work.answer(.results(from: 0, count: 2, base: 1)) else { return XCTFail("no rows") }
+        XCTAssertEqual(rows.map(\.old), [[5, 5, 5, 5], [5, 5, 5, 5]])
+        XCTAssertGreaterThan(try rig.rows(), 0, "and the hits are still there")
+    }
+
+    func testARepeatedSearchSaysEachRunUntilItIsCancelled() throws {
+        let rig = try Rig(tempDir())
+        try rig.scan(Self.first(Self.fives))
+        XCTAssertEqual(try rig.work.answer(.scanNext(Self.fives, repeats: true)), .started)
+        guard case .repeated(let hits)? = rig.end() else { return XCTFail("no word of the first run") }
+        XCTAssertGreaterThan(hits.count, 0)
+        rig.work.cancel()
+        var end = rig.end()
+        while case .repeated? = end { end = rig.end() }
+        XCTAssertEqual(end, .scanDone(hits))
+        guard case .undone = try rig.work.answer(.scanUndo) else { return XCTFail("no step back") }
+        XCTAssertEqual(try rig.work.answer(.scanUndo), .refused(.nothingToUndo), "one step for the whole run")
+    }
+
     /// One that comes late: the running search was asked for before it, so its hits are not those meant.
     func testDuringASearchItIsRefusedAndTheNewHitsStay() throws {
         let rig = try Rig(tempDir())

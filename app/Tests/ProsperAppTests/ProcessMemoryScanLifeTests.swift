@@ -84,14 +84,21 @@ final class ProcessMemoryScanLifeTests: XCTestCase {
         XCTAssertEqual(try first(XCTUnwrap(session), scanRule(.exact, "7")), .done)
         weak var gone = session
         let reads = target.reads
+        let atTheEnd = Shared(-1)
         // At the second read the scan has a file of its own beside that of the result.
-        let end = try whileHeld(target, read: 2, { try session?.next(scanRule(.same), done: $0) }) {
+        let end = try whileHeld(target, read: 2, { done in
+            try session?.next(scanRule(.same)) { end in
+                atTheEnd.value = settings.files.live
+                done(end)
+            }
+        }) {
             XCTAssertEqual(settings.files.live, 2)
             session = nil
             XCTAssertTrue(gone == nil, "a running scan does not hold the session")
         }
         XCTAssertEqual(end, .stopped(.cancelled))
         XCTAssertEqual(target.reads - reads, 2)
+        XCTAssertEqual(atTheEnd.value, 0, "nothing is held any more when it says so")
         XCTAssertEqual([settings.buffers.live, settings.files.live], [0, 0])
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
     }

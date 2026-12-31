@@ -91,7 +91,7 @@ final class LabHandRig {
             return .success(.holding(held.count))
         case .askToChange: return .success(.asking)
         case .takeBack: held = [:]; return .success(.takenBack)
-        case .rows(let from, let count): return LabSessionRig.rows(from..<from + count)
+        case .rows(let from, let count, _): return LabSessionRig.rows(from..<from + count)
         default: return .failure(.unreadable)
         }
     }

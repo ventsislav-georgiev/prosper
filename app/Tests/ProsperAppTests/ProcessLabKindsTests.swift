@@ -57,7 +57,7 @@ final class ProcessLabKindsTests: XCTestCase {
     /// Answers the questions for rows that stand open.
     private func answer(_ s: Stage, _ rows: [MemoryRow]) async {
         for _ in 0..<8 {
-            guard case .rows(let from, let count)? = s.rig.tool.open.first?.ask else { return }
+            guard case .rows(let from, let count, _)? = s.rig.tool.open.first?.ask else { return }
             await s.rig.answer(.success(.rows(Array(rows.dropFirst(from).prefix(count)))))
         }
     }
@@ -221,6 +221,43 @@ final class ProcessLabKindsTests: XCTestCase {
                     XCTAssertTrue(frame.minX >= left && frame.maxX <= right, "\(shape) at \(size): \(field.accessibilityLabel() ?? "")")
                     XCTAssertGreaterThan(frame.width, 60 * size, "\(shape) at \(size): \(field.accessibilityLabel() ?? "")")
                 }
+                s.lab.close()
+            }
+        }
+    }
+
+    /// #3458: in the narrowest window, in two text sizes and both themes; drawn to a folder when there is one, for the eye.
+    func testCompareAndRepeatFitThePanel() async throws {
+        _ = ThemeStore.shared
+        let dir = ProcessInfo.processInfo.environment["PROSPER_RENDER_DIR"], saved = (ThemeRuntime.palette, NSApp?.appearance, ThemeRuntime.scale)
+        defer { ThemeRuntime.palette = saved.0; NSApp?.appearance = saved.1; ThemeRuntime.scale = saved.2 }
+        for isDark in [true, false] {
+            ThemeRuntime.palette = try isDark ? saved.0 : ProcessThreadsPageTests.theme("daylight")
+            NSApp?.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+            for size in [1, 1.15] {
+                ThemeRuntime.scale = size
+                let s = try await stage(ProcessLabView.smallestSize(scale: size))
+                s.window.appearance = NSApp?.appearance
+                await s.rig.open()
+                await s.rig.search(3)
+                for _ in 0..<2 {
+                    s.session.show(nil)
+                    s.session.send(.rule(.changed))
+                    s.session.send(.next)
+                    while case .rows? = s.rig.tool.open.first?.ask { await s.rig.answer(Rig.rows(0..<3)) }
+                    await s.rig.answer(.success(.started))
+                    await s.rig.say(.done(found: 3))
+                }
+                for event in [ScanEvent.base(.number(2)), .repeats(true)] { s.session.send(event) }
+                await draw(s)
+                XCTAssertEqual(s.session.panel.base, .number(2))
+                for control in [ScanControl.base, .repeats] {
+                    let drawn = NSHostingView(rootView: ProcessLabControl(item: ProcessLabItem(control, s.session.panel), model: s.model)).fittingSize
+                    XCTAssertGreaterThan(drawn.height, 0, "\(control) at \(size)")
+                    XCTAssertLessThan(drawn.width, ProcessLabPanelView.width * size, "\(control) at \(size)")
+                }
+                XCTAssertEqual(try XCTUnwrap(s.window.contentView).bounds.width, ProcessLabView.smallestSize(scale: size).width, accuracy: 0.5)
+                if let dir { try await save("\(dir)/compare-\(size)-\(isDark ? "dark" : "light").png", s) }
                 s.lab.close()
             }
         }

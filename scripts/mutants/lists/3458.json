@@ -1,0 +1,33 @@
+{
+  "entry": 3458,
+  "filter": "ProcessMemoryScanBaseTests|ProcessLabRepeatTests",
+  "mutants": [
+    {"name": "m1_first_means_last", "file": "app/Sources/ProcessMemoryCore/ScanPanelCompare.swift",
+     "old": "    public var baseNumber: Int { compared.meant(compared.base)?.number ?? 0 }", "new": "    public var baseNumber: Int { compared.base == .first ? 0 : compared.meant(compared.base)?.number ?? 0 }",
+     "expect": "killed", "filter": "ProcessLabRepeatTests/testTheChoiceNamesTheKeptSearchesAndGoesWithTheQuestions", "note": "First search compares with the last one"},
+    {"name": "m2_a_base_that_is_gone_is_the_last_one", "file": "app/Sources/ProcessMemoryCore/ScanSession.swift",
+     "old": "            guard let old = shelf.result(chosen) else { throw .baseGone }\n            base = old", "new": "            base = shelf.result(chosen) ?? last",
+     "expect": "killed", "filter": "ProcessMemoryScanBaseTests/testABaseThatIsNotKeptIsRefusedAndNeverTheLastOne", "note": "a silent other base"},
+    {"name": "m3_undo_leaves_the_base", "file": "app/Sources/ProcessMemoryCore/ScanPanelCompare.swift",
+     "old": "        (base, before) = (bases.contains(before) ? before : .last, .last)", "new": "        before = .last",
+     "expect": "killed", "filter": "ProcessLabRepeatTests/testTheChoiceNamesTheKeptSearchesAndGoesWithTheQuestions", "note": "after a step back the next search compares with something else than before it"},
+    {"name": "m4_each_run_is_a_step_back", "file": "app/Sources/ProcessMemoryCore/ScanSession.swift",
+     "old": "runs > 0 ? .again : .next", "new": ".next",
+     "expect": "killed", "filter": "ProcessMemoryScanBaseTests/testARepeatedScanIsOneStepUntilItIsCancelled", "note": "One step back goes back one run"},
+    {"name": "m5_it_goes_on_after_stop", "file": "app/Sources/ProcessMemoryCore/ScanSession.swift",
+     "old": "            if let why = work.stopped { return session.ended(why) }\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryScanBaseTests/testARepeatedScanIsOneStepUntilItIsCancelled", "note": "a Stop between two runs is lost; the row's hits run out, so it ends"},
+    {"name": "m6_it_goes_on_after_the_window_closed", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+     "old": "    func close() {\n        dropTool()\n", "new": "    func close() {\n",
+     "expect": "killed", "filter": "ProcessLabRepeatTests/testItNeverGoesOnWithoutItsWindowOrItsProgram", "note": "the tool searches on for nobody"},
+    {"name": "m7_the_first_search_is_forgotten_silently", "file": "app/Sources/ProcessMemoryCore/ScanPanelCompare.swift",
+     "old": "        if numbers.contains(first) { isFirstGone = true }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabRepeatTests/testASearchThatMadeRoomIsSaidAndNeverReplacedSilently", "note": "First search is not in the list any more and nothing says why"},
+    {"name": "m8_the_old_value_shown_is_of_another_base", "file": "app/Sources/ProcessMemoryCore/ScanSession.swift",
+     "old": "try result.places(from: from, limit: limit, base: old)", "new": "try result.places(from: from, limit: limit)",
+     "expect": "killed", "filter": "ProcessMemoryScanBaseTests/testANextScanComparesWithTheOneThatIsMeant", "note": "the row shows the value of the last search beside a comparison with the first"},
+    {"name": "m9_the_tick_works_while_paused", "file": "app/Sources/ProcessMemoryCore/ScanPanel.swift",
+     "old": "!isFirst && repeats && still == nil", "new": "!isFirst && repeats",
+     "expect": "killed", "filter": "ProcessLabRepeatTests/testAProgramThatStandsStillIsNotSearchedAgainAndAgain", "note": "a program that stands still is searched again and again for nothing"}
+  ]
+}

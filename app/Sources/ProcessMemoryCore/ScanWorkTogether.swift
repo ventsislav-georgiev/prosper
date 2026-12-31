@@ -28,6 +28,15 @@ struct TogetherHits: Sendable {
     func found(_ index: Int) -> [Int] { distances[index * parts..<(index + 1) * parts].map { Int(places[index]) + Int($0) } }
 
     func bytes(_ index: Int) -> ArraySlice<UInt8> { values[index * width..<(index + 1) * width] }
+
+    /// #3458: only these, by their places in the list.
+    func kept(_ indices: [Int]) -> TogetherHits {
+        var kept = self
+        kept.places = indices.map { places[$0] }
+        kept.distances = indices.flatMap { distances[$0 * parts..<($0 + 1) * parts] }
+        kept.values = indices.flatMap { bytes($0) }
+        return kept
+    }
 }
 
 extension ScanWork {

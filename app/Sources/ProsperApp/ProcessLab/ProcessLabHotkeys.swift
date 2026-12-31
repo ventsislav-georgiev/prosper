@@ -341,6 +341,7 @@ final class ProcessLabHotkeys: ObservableObject {
         case .newSearch:
             if trial.phase == .before { return "There is no search yet that a new one could follow." }
             return send(.search, [.search], or: "")
+        case .next where trial.isRepeating: return send(.cancel, [.cancel], or: "")      // #3458: ends it, as the button Stop
         case .next: return send(.next, [.next], or: "Do a first search before this.")
         case .increased: return compare(.up)
         case .decreased: return compare(.down)

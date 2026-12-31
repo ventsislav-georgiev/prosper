@@ -152,6 +152,8 @@ public enum ScanWords {
         case .order: ("Order", "Order in which the values stand")
         case .stretch: ("Within", "How many bytes all the values stand in")
         case .spacing: ("Step", "The first value stands at a multiple of so many bytes")
+        case .base: ("Compare with", "Which search to compare with")
+        case .repeats: ("Repeat until stopped", "Repeat the next search until you stop it")
         }
     }
 
@@ -351,6 +353,7 @@ public enum ScanWords {
             case .number: "The results are of another kind than this search."
             }
         case .badRule: "These choices do not go together."
+        case .baseGone: "The search to compare with is not kept any more. Choose another one."
         }
     }
 }

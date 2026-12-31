@@ -305,7 +305,10 @@ package final class LabServer: @unchecked Sendable {
 
     private func scanEnded(_ news: LabNews?) {
         guard state == .open else { return }
-        running -= 1
+        switch news {
+        case .repeated?, .forgot?: break        // #3458: it goes on, or its end comes next
+        default: running -= 1
+        }
         guard let news else { return targetEnded() }
         say(.news(news))
     }

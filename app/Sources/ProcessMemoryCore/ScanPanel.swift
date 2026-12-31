@@ -5,7 +5,8 @@ public enum ScanOrder: Equatable, Sendable {
     /// Set the range on `RangedMemory` and the pages on the reader, then `ScanSession.first`. `step` is nil with an ending.
     case first(number: Int, rule: ScanRule, step: Int?, area: ScanArea)
     /// `ScanSession.next`. Step and area are those of the first search; the session keeps to them by itself.
-    case next(number: Int, rule: ScanRule, step: Int?, area: ScanArea)
+    /// #3458: `base`: the number of the finished search to compare with; 0: the last one. `repeats`: until it is cancelled.
+    case next(number: Int, rule: ScanRule, step: Int?, area: ScanArea, base: Int = 0, repeats: Bool = false)
     case cancel(number: Int)
     case undo
     /// `ScanSession.clear`: the hits are of no more use to anyone.
@@ -60,6 +61,12 @@ public enum ScanEvent: Equatable, Sendable {
     case refused(Int, ScanRefusal)
     /// The time to take New Search back is over; with `ScanPanel.newSearch`.
     case newSearchIsFinal(Int)
+    /// #3458: what the next search compares with, and whether it goes on until it is stopped.
+    case base(ScanBase), repeats(Bool)
+    /// One run of the repeated search is over, and it goes on.
+    case repeated(Int, found: Int)
+    /// The engine keeps these finished searches no more: there was no room.
+    case forgot([Int])
 }
 
 public struct ScanSearch: Equatable, Sendable {
@@ -68,6 +75,9 @@ public struct ScanSearch: Equatable, Sendable {
     public internal(set) var progress: ScanProgress?
     /// Cancel was pressed; the engine still ends its piece.
     public internal(set) var isStopping = false
+    /// #3458: it goes on until it is stopped, and so many runs are over.
+    var repeats = false, runs = 0
+    var sought: ScanSought?
 }
 
 /// The search panel of one tab as a plain value. The window sends every event to `handle`, does the one order it gets
@@ -116,6 +126,7 @@ public struct ScanPanel: Equatable, Sendable {
         let news: News?
         /// Its time ran out during a search. The hits go when that search stops.
         var isFinal = false
+        var compared = ScanCompared(), repeats = false
     }
 
     public private(set) var phase = Phase.noProgram
@@ -126,7 +137,15 @@ public struct ScanPanel: Equatable, Sendable {
     public private(set) var focusTurn = 0
 
     private(set) var news: News?
-    private(set) var held: Held?
+    var held: Held?
+    /// #3458: the finished searches that can be compared with, and the choice. How many this engine has finished in all.
+    var compared = ScanCompared(), finished = 0
+    /// The tick. It counts only while the program does not stand `still`.
+    public internal(set) var repeats = false
+    /// Said by the window: the program stands still, now or during a search.
+    public var still: ScanStill?
+    /// Said by the window before a search ends: the time.
+    public var moment: Date?
     private(set) var kept: Kept?
     /// Enter was pressed with something missing: from now on an empty field says so.
     private(set) var isPressed = false
@@ -209,7 +228,9 @@ public struct ScanPanel: Equatable, Sendable {
         case .order: .order
         case .stretch: .stretch
         case .spacing: .spacing
-        case .program, .enter, .progress, .finished, .refused, .newSearchIsFinal: nil
+        case .base: .base
+        case .repeats: .repeats
+        case .program, .enter, .progress, .finished, .refused, .newSearchIsFinal, .repeated, .forgot: nil
         }
     }
 
@@ -283,6 +304,17 @@ public struct ScanPanel: Equatable, Sendable {
             }
             kept = nil
             return .forget
+        case .base(let base):
+            if compared.bases.contains(base) { (compared.base, compared.isChosenGone) = (base, false) }
+        case .repeats(let on):
+            repeats = on
+            if !on, isRepeating { return change(.cancel) }
+        case .repeated(let number, let found):
+            guard case .searching(var search) = phase, search.number == number, search.repeats else { return nil }
+            if search.runs == 0 { land(search, found) } else { landAgain(found) }
+            search.runs += 1
+            phase = .searching(search)
+        case .forgot(let numbers): compared.forget(numbers)
         }
         return nil
     }
@@ -291,6 +323,7 @@ public struct ScanPanel: Equatable, Sendable {
         var hasWork = held != nil || kept != nil
         if case .searching = phase { hasWork = true }
         (held, kept, news, isPressed) = (nil, nil, nil, false)
+        (compared, finished, repeats) = (ScanCompared(), 0, false)
         phase = switch what {
         case .opened: .before
         case .refused: .programRefused
@@ -312,17 +345,18 @@ public struct ScanPanel: Equatable, Sendable {
         guard let rule = try? fields.scanRule(locale: locale), let area = try? fields.area() else { return nil }
         let step = area.ending == nil ? fields.step : nil
         lastNumber += 1
-        (news, isPressed) = (nil, false)
-        phase = .searching(ScanSearch(number: lastNumber, isFirst: isFirst))
+        (news, isPressed, compared.isChosenGone) = (nil, false, false)
+        let repeats = !isFirst && repeats && still == nil
+        phase = .searching(ScanSearch(number: lastNumber, isFirst: isFirst, repeats: repeats, sought: ScanSought(rule)))
         return isFirst ? .first(number: lastNumber, rule: rule, step: step, area: area)
-            : .next(number: lastNumber, rule: rule, step: step, area: area)
+            : .next(number: lastNumber, rule: rule, step: step, area: area, base: rule.needsOldBytes ? baseNumber : 0, repeats: repeats)
     }
 
     private mutating func startOver() {
         guard let held else { return }
         lastNumber += 1
-        kept = Kept(number: lastNumber, held: held, fields: fields, news: news)
-        self.held = nil
+        kept = Kept(number: lastNumber, held: held, fields: fields, news: news, compared: compared, repeats: repeats)
+        (self.held, compared, repeats) = (nil, ScanCompared(), false)
         (phase, news, isPressed) = (.before, .newSearch, false)
     }
 
@@ -330,11 +364,13 @@ public struct ScanPanel: Equatable, Sendable {
         isPressed = false
         if let kept {
             (phase, held, fields, news) = (.between, kept.held, kept.fields, kept.news)
+            (compared, repeats) = (kept.compared, kept.repeats)
             self.kept = nil
             return nil
         }
         guard let before = held?.before else { return nil }
         (held, news) = (Held(found: before), .wentBack)
+        compared.undo()
         return .undo
     }
 
@@ -347,7 +383,7 @@ public struct ScanPanel: Equatable, Sendable {
             return goBack(.stopped(why))
         case .done(let found):
             focusTurn += 1
-            held = Held(found: found, before: search.isFirst ? nil : held?.found)
+            if search.runs == 0 { land(search, found) } else { landAgain(found) }
             // A first search that is done frees the search before it.
             kept = nil
             (phase, news) = (.between, .found(fields.rule, isNot: fields.isNot, isFirst: search.isFirst))

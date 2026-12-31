@@ -8,8 +8,8 @@
     {"name": "m2_hits_on_a_lost_page_are_kept", "file": "app/Sources/ProcessMemoryCore/ScanWork.swift",
      "old": "lost += held.remove(slots(touching: range, of: held.slots, size: rule.type.size, step: step))", "new": "lost += slots(touching: range, of: held.slots, size: rule.type.size, step: step).count",
      "expect": "killed", "filter": "ProcessMemoryScanTests/testPagesGoneBeforeTheNextScanDropOutAndAreCounted", "note": "zeros of an unread page count as a change"},
-    {"name": "m3_undo_keeps_the_new_list", "file": "app/Sources/ProcessMemoryCore/ScanSession.swift",
-     "old": "            current = back\n", "new": "            current = freed ?? back\n",
+    {"name": "m3_undo_keeps_the_new_list", "file": "app/Sources/ProcessMemoryCore/ScanShelf.swift",
+     "old": "return entries.removeLast().result", "new": "return entries.last?.result",
      "expect": "killed", "filter": "ProcessMemoryScanTests/testUndoGoesOneStepBackWithTheOldValues", "note": "undo says true and changes nothing"},
     {"name": "m4_a_failed_write_keeps_the_new_list", "file": "app/Sources/ProcessMemoryCore/ScanWork.swift",
      "old": "do { try copy.write(now, to: file) } catch { throw .file(error) }", "new": "do { try copy.write(now, to: file) } catch {}",
@@ -21,10 +21,10 @@
      "old": "if let reason = stopped { throw reason }", "new": "if let reason = stopped, reason != .cancelled { throw reason }",
      "expect": "killed", "filter": "ProcessMemoryScanLifeTests/testCancelDuringTheFirstMiddleAndLastPieceKeepsTheResultBefore", "note": "the pieces after the cancel are still read"},
     {"name": "m7_the_two_results_do_not_count_together", "file": "app/Sources/ProcessMemoryCore/ScanWork.swift",
-     "old": "used: baseDisk + usedDisk", "new": "used: usedDisk",
+     "old": "used: others.disk + usedDisk", "new": "used: usedDisk",
      "expect": "killed", "filter": "ProcessMemoryScanTests/testLimitsOfANextScanKeepTheResultBefore", "note": "the disk limit is met by each result alone"},
-    {"name": "m8_a_first_scan_keeps_the_search_before", "file": "app/Sources/ProcessMemoryCore/ScanSession.swift",
-     "old": "earlier = work.isFirst ? nil : current", "new": "earlier = current",
-     "expect": "killed", "filter": "ProcessMemoryScanTests/testUndoGoesOneStepBackWithTheOldValues", "note": "undo after a new first scan goes to another search"}
+    {"name": "m8_a_first_scan_keeps_the_search_before", "file": "app/Sources/ProcessMemoryCore/ScanShelf.swift",
+     "old": "(freed, entries, dropped) = (entries.map(\\.result), [], [])", "new": "(freed, dropped) = ([], [])",
+     "expect": "killed", "filter": "ProcessMemoryScanTests/testUndoGoesOneStepBackWithTheOldValues", "note": "the search before keeps its files, and a next scan could compare with it"}
   ]
 }

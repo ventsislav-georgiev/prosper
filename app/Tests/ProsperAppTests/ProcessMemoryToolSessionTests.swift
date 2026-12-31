@@ -12,7 +12,10 @@ final class ProcessMemoryToolSessionTests: XCTestCase {
         for event in [.program(.opened)] + events { order = panel.handle(event) }
         switch order {
         case .first(_, let rule, let step, let area): return .first(MemorySearch(rule, step: step, area: area, fields: panel.fields, locale: panel.locale))
-        case .next(_, let rule, let step, let area): return .next(MemorySearch(rule, step: step, area: area, fields: panel.fields, locale: panel.locale))
+        case .next(_, let rule, let step, let area, let base, let repeats):
+            var search = MemorySearch(rule, step: step, area: area, fields: panel.fields, locale: panel.locale)
+            (search.base, search.repeats) = (base, repeats)
+            return .next(search)
         default: return nil
         }
     }
@@ -37,6 +40,10 @@ final class ProcessMemoryToolSessionTests: XCTestCase {
             ("percent", "bg_BG", [.value("5")] + done + [.rule(.upBy), .percent(true), .value("2,5"), .next],
              .scanNext(LabRule(.upBy, .int32, first: "2.5", isPercent: true, locale: point))),
             ("nothing typed", "en_US", [.value("5")] + done + [.rule(.changed), .next], .scanNext(LabRule(.changed, .int32, locale: point))),
+            // #3458
+            ("again and again, as before the first", "en_US", [.value("5")] + done + [.next, .finished(2, .done(found: 2)), .rule(.up), .base(.first), .repeats(true), .next],
+             .scanNext(LabRule(.up, .int32, locale: point), base: 1, repeats: true)),
+            ("a rule that needs no old value", "en_US", [.value("5")] + done + [.next, .finished(2, .done(found: 2)), .base(.first), .next], .scanNext(LabRule(.exact, .int32, first: "5", locale: point))),
             ("a text again", "en_US", [.shape(.text), .ignoreCase(true), .value("a")] + done + [.rule(.changed), .next], .scanNext(LabRule(.changed, searchText: ""))),
         ]
         for (what, locale, events, want) in rows {
@@ -49,6 +56,9 @@ final class ProcessMemoryToolSessionTests: XCTestCase {
         XCTAssertEqual(try? LabCall.of(.forget), .forget)
         XCTAssertEqual(MemoryAnswer.of(.success(.forgotten)), .success(.forgotten))
         XCTAssertEqual(try? LabCall.of(.rows(from: 7, count: 1000)), .results(from: 7, count: 1000))
+        XCTAssertEqual(try? LabCall.of(.rows(from: 7, count: 1, base: 3)), .results(from: 7, count: 1, base: 3))
+        XCTAssertEqual(no(.rows(from: 7, count: 1, base: -1)), .scan(.baseGone))
+        XCTAssertEqual(MemoryNo(.baseGone), .scan(.baseGone))
         XCTAssertEqual(try? LabCall.of(.values([MemorySpot(address: 9, count: 4)])), .readMany([LabPiece(address: 9, count: 4)]))
         // #3411: what changes goes through as it is.
         let change = [MemoryChange(address: 9, new: [1], expected: [2])], hold = [MemoryHold(id: 3, address: 9, bytes: [1])]

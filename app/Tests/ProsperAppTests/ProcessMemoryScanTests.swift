@@ -149,7 +149,7 @@ final class ProcessMemoryScanTests: XCTestCase {
         XCTAssertEqual(try values(session), [3])
 
         XCTAssertEqual(try next(session, scanRule(.exact, "3")), .done)
-        XCTAssertEqual(settings.files.live, 0, "the file of a result two steps back is closed")
+        XCTAssertEqual(settings.files.live, 1, "that of the first scan stays: a next one can compare with it")
         XCTAssertEqual(try first(session, scanRule(.unknown)), .done)
         XCTAssertFalse(session.undo(), "a new first scan frees the search before")
         XCTAssertEqual(settings.files.live, 1)

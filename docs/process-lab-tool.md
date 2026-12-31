@@ -55,6 +55,16 @@ Limits, which nothing here sees:
   taps that are added or removed, not of ones that are switched.
 - After a no to macOS only a press by the hand counts. With such a tap there is none, so the question has to be refused and asked anew.
 
+## Comparing with an earlier search, and repeating (#3458)
+
+A finished search never changes, so an earlier one is kept by holding on to it. The tool counts them from 1 on and never gives a number
+twice; the panel counts the same way, and `scanNext` and `results` name one by its number (0: the last). One that is not kept is refused,
+`baseGone`. The limits on disk and memory hold for all kept ones together: the oldest goes first, the first search only when no other is
+left, and the news `forgot` says which. All of them go with `forget`, a new first search and the end of the tool.
+
+A repeated search runs in the tool, with 0.4 seconds between two runs, as one step back. It ends with a cancel, with nothing left to
+search in, and with the tool; so also when the window closes or another program is opened. A covered window does not end it.
+
 ## One question at a time
 
 The question is a window of the tool, so two tools could ask at the same place. `ProcessLabTurns` gives one tool the turn. The
@@ -65,7 +75,7 @@ next one waits until the process before it is gone; one that hangs is ended afte
 In this order. The switch is set only when every line is done.
 
 1. These planted faults are killed (`scripts/mutants/lists`): #3053 m11 and m12, #3210, #3390, #3392, #3396, #3397, #3401,
-   #3407, #3411, #3418, #3419, #3400, #3416, #3420, #3421, #3422, #3425, #3426, #3432, #3433, #3434, #3438, #3439, #3451, #3467, #3363 and #3475.
+   #3407, #3411, #3418, #3419, #3400, #3416, #3420, #3421, #3422, #3425, #3426, #3432, #3433, #3434, #3438, #3439, #3451, #3458, #3467, #3363 and #3475.
 2. #3420 has landed (done), with its row that starts a real program.
 3. #3210's last round, R1 to R3, and who pressed the button of the question (#3425: P3, whether a program can make up a click or key
    of the person) are settled. R2 of #3210 by hand: a program below a session's master, one whose parent has ended, one from `open`.

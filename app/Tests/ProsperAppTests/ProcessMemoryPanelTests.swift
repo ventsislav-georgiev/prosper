@@ -60,7 +60,7 @@ final class ProcessMemoryPanelTests: XCTestCase {
                     memory.range = area.range
                     let end = try test.ending { try session.first(rule, step: step, ending: area.ending, done: $0) }
                     take(number, end)
-                case .next(let number, let rule, let step, let area):
+                case .next(let number, let rule, let step, let area, _, _):
                     XCTAssertEqual(step ?? area.ending?.step, session.result?.step, file: file, line: line)
                     let end = try test.ending { try session.next(rule, done: $0) }
                     take(number, end)
@@ -178,8 +178,8 @@ final class ProcessMemoryPanelTests: XCTestCase {
             "before, typed": fields.union(fixed).union([.search]), "first stopped": fields.union(fixed).union([.search]),
             "first": [.cancel], "next": [.cancel], "first after new search": [.cancel], "first after new search, final": [.cancel],
             "first, stopping": [], "next, stopping": [],
-            "between": fields.union([.search]), "between, a step": fields.union([.search, .next, .undo]),
-            "next stopped": fields.union([.search, .next]), "nothing left": fields.union([.search, .undo]),
+            "between": fields.union([.search, .repeats]), "between, a step": fields.union([.search, .next, .undo, .repeats]),
+            "next stopped": fields.union([.search, .next, .repeats]), "nothing left": fields.union([.search, .undo]),
             "new search": fields.union(fixed).union([.search, .undo]),
         ]
         let states = states()
@@ -258,7 +258,7 @@ final class ProcessMemoryPanelTests: XCTestCase {
         // Cancelled while the engine really reads.
         let stop = ReadStop()
         rig.target.onRead = { _ in stop.hold() }
-        guard case .next(let number, let rule, _, _)? = rig.panel.handle(.next) else { return XCTFail("no order") }
+        guard case .next(let number, let rule, _, _, _, _)? = rig.panel.handle(.next) else { return XCTFail("no order") }
         let end = try ending { done in
             try rig.session.next(rule, done: done)
             XCTAssertTrue(stop.waitUntilHeld())

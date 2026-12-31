@@ -4,9 +4,9 @@ import Foundation
 public struct ScanLimits: Equatable, Sendable {
     /// Hits of one scan. "Unknown" is not counted: it holds everything and lists nothing.
     public var results = Int.max
-    /// Bytes of memory for the hits of two results, the one now and the one before. The buffers come on top.
+    /// Bytes of memory for the hits of all results that are kept (#3458). The buffers come on top.
     public var memory = 512 << 20
-    /// Bytes in the files of two results. While a next scan runs the step for undo may still lie beside them.
+    /// Bytes in the files of all of them. While a next scan runs the step for undo may still lie beside them.
     public var disk: UInt64 = 20_000_000_000
     /// Bytes of the disk no scan touches.
     public var mustStayFree: UInt64 = 10_000_000_000
@@ -49,6 +49,8 @@ public enum ScanRefusal: Error, Equatable, Sendable {
     case otherSubject(ScanSubject)
     /// The parts of the rule contradict each other (`ScanRule.makesSense`), or it would hold nearly every byte there is.
     case badRule
+    /// #3458: the search to compare with is not kept any more, or never was.
+    case baseGone
 }
 
 public struct ScanProgress: Equatable, Sendable {
@@ -65,6 +67,8 @@ public struct ScanSettings: Sendable {
     public var workers: Int
     /// Free bytes on the disk of `folder`, asked before each write.
     public var freeSpace: @Sendable () -> UInt64
+    /// Seconds between the end of one run of a repeated search and the next (#3458).
+    var repeatPause = 0.4
     var pieceSize = 4 << 20
     var calls = FileCalls()
     let buffers = LiveCount()
@@ -81,7 +85,8 @@ public struct ScanSettings: Sendable {
     }
 }
 
-/// One search: a first scan, next scans over what is left, and one step back. Safe from any thread.
+/// One search: a first scan, next scans over what is left, and one step back. Earlier results stay as long as there is room for
+/// them, so that a next scan can compare with each (#3458). Safe from any thread.
 ///
 /// `done` is called once for each scan that started, on a thread of the scan, after its buffers are gone. When the
 /// session is dropped the scan ends within one piece, says `cancelled`, and leaves no file.
@@ -89,9 +94,18 @@ public final class ScanSession: @unchecked Sendable {
     private let memory: any TargetMemory
     private let settings: ScanSettings
     private let lock = NSLock()
-    private var current: ScanResult?
-    private var earlier: ScanResult?
+    private let shelf = ScanShelf()
+    /// Between two runs of a repeated scan the one that is over, so that nothing else starts and `cancel` is heard.
     private var running: ScanWork?
+
+    /// #3458: a next scan that runs again and again.
+    private struct Repeat {
+        let rule: ScanRule, chosen: Int?
+        /// After each run, with its result.
+        let tell: @Sendable (ScanResult) -> Void
+        var runs = 0
+    }
+    private var repeated: Repeat?
 
     public init(memory: any TargetMemory, settings: ScanSettings) {
         self.memory = memory
@@ -100,9 +114,22 @@ public final class ScanSession: @unchecked Sendable {
 
     deinit { running?.stop(.cancelled) }
 
-    public var result: ScanResult? { lock.withLock { current } }
+    public var result: ScanResult? { shelf.current }
     /// What `undo` goes back to.
-    public var undoResult: ScanResult? { lock.withLock { earlier } }
+    public var undoResult: ScanResult? { shelf.back }
+    /// #3458: the finished scans whose results are kept, the present one last. Each has its number, from 1 on, and none comes twice.
+    /// All runs of a repeated scan are one.
+    public var kept: [Int] { shelf.numbers }
+    /// Those dropped for want of room since this was last asked.
+    public func takeDropped() -> [Int] { shelf.takeDropped() }
+
+    /// #3458: the places held now, with the values they had at the scan `base`; nil: at the last one.
+    public func places(from: Int, limit: Int, base: Int?) throws(OldValueFault) -> Result<[ScanPlace], ScanRefusal> {
+        guard let result else { return .success([]) }
+        guard let base else { return .success(try result.places(from: from, limit: limit)) }
+        guard let old = shelf.result(base) else { return .failure(.baseGone) }
+        return .success(try result.places(from: from, limit: limit, base: old))
+    }
     /// Nil when no scan runs.
     public var progress: ScanProgress? { lock.withLock { running }?.progress }
 
@@ -124,17 +151,29 @@ public final class ScanSession: @unchecked Sendable {
         }
     }
 
-    /// Looks again at the places still held. "Before" is always the last scan, or the one `undo` went back to.
-    public func next(_ rule: ScanRule, done: @escaping @Sendable (ScanEnd) -> Void) throws(ScanRefusal) {
+    /// Looks again at the places still held. "Before" is the last scan, or the one `undo` went back to; or with `base` the scan
+    /// with this number. With `again` it runs on and on, a few times a second at most, until `cancel`, or until nothing is left:
+    /// one step for `undo`, and one `done` at the end. "Before" is then the run before.
+    public func next(_ rule: ScanRule, base: Int? = nil, again: (@Sendable (ScanResult) -> Void)? = nil,
+                     done: @escaping @Sendable (ScanEnd) -> Void) throws(ScanRefusal) {
         guard rule.kind != .unknown else { throw .firstScanOnly }
         guard rule.makesSense else { throw .badRule }
-        try start(done) { base throws(ScanRefusal) in
-            guard let base else { throw .needsEarlierScan }
-            guard base.subject == rule.subject else {
-                throw base.subject.isNumber ? .otherType(base.type) : .otherSubject(base.subject)
+        try start(done, again.map { Repeat(rule: rule, chosen: base, tell: $0) }) { last throws(ScanRefusal) in
+            guard let last else { throw .needsEarlierScan }
+            guard last.subject == rule.subject else {
+                throw last.subject.isNumber ? .otherType(last.type) : .otherSubject(last.subject)
             }
-            return ScanWork(rule: rule, step: base.step, base: base, memory: memory, settings: settings)
+            return try work(rule, last, base)
         }
+    }
+
+    private func work(_ rule: ScanRule, _ last: ScanResult, _ chosen: Int?) throws(ScanRefusal) -> ScanWork {
+        var base = last
+        if let chosen {
+            guard let old = shelf.result(chosen) else { throw .baseGone }
+            base = old
+        }
+        return ScanWork(rule: rule, step: base.step, base: base, before: last, shelf: shelf, chosen: chosen, memory: memory, settings: settings)
     }
 
     /// Ends the running scan within one piece; `result` stays as it is. Nothing happens when none runs.
@@ -146,56 +185,91 @@ public final class ScanSession: @unchecked Sendable {
         var freed: ScanResult?
         defer { withExtendedLifetime(freed) {} }
         return lock.withLock {
-            guard running == nil, let back = earlier else { return false }
-            freed = current
-            current = back
-            earlier = nil
-            return true
+            guard running == nil else { return false }
+            freed = shelf.undo()
+            return freed != nil
         }
     }
 
     /// Frees all results and their files, and cancels a running scan. A new scan can start after that one's `done`.
     public func clear() {
-        var freed: [ScanResult?] = []
+        var freed: [ScanResult] = []
         lock.withLock {
             running?.stop(.cancelled)
-            freed = [current, earlier]
-            (current, earlier) = (nil, nil)
+            freed = shelf.clear()
         }
         withExtendedLifetime(freed) {}
     }
 
-    private func start(_ done: @escaping @Sendable (ScanEnd) -> Void,
+    private func start(_ done: @escaping @Sendable (ScanEnd) -> Void, _ again: Repeat? = nil,
                        _ make: (ScanResult?) throws(ScanRefusal) -> ScanWork) throws(ScanRefusal) {
         lock.lock()
         defer { lock.unlock() }
         guard running == nil else { throw .alreadyScanning }
-        let work = try make(current)
-        running = work
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            done(Self.run(work) { self })
+        let work = try make(shelf.current)
+        (running, repeated) = (work, again)
+        launch(work, done)
+    }
+
+    private enum Outcome { case over(ScanEnd), again(ScanResult, @Sendable (ScanResult) -> Void) }
+
+    private func launch(_ work: ScanWork, _ done: @escaping @Sendable (ScanEnd) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, pause = settings.repeatPause] in
+            switch Self.run(work, { self }) {
+            case .over(let end): done(end)
+            case .again(let result, let tell):
+                tell(result)
+                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + pause) { [weak self] in
+                    if let end = Self.goOn(done, { self }) { done(end) }
+                }
+            }
         }
     }
 
     /// Holds the session only after the scan, and lets go of everything the scan made before `done` is called.
-    private static func run(_ work: ScanWork, _ session: () -> ScanSession?) -> ScanEnd {
+    private static func run(_ work: ScanWork, _ session: () -> ScanSession?) -> Outcome {
         let made = work.run()
-        guard let session = session() else { return .stopped(.cancelled) }
+        guard let session = session() else { return .over(.stopped(.cancelled)) }
         return session.finish(work, made)
     }
 
-    private func finish(_ work: ScanWork, _ made: ScanResult?) -> ScanEnd {
+    /// The next run of a repeated scan; or how it ended meanwhile.
+    private static func goOn(_ done: @escaping @Sendable (ScanEnd) -> Void, _ session: () -> ScanSession?) -> ScanEnd? {
+        guard let session = session() else { return .stopped(.cancelled) }
+        return session.lock.withLock {
+            guard let work = session.running, let again = session.repeated else { return .stopped(.cancelled) }
+            if let why = work.stopped { return session.ended(why) }
+            guard let last = session.shelf.current, let next = try? session.work(again.rule, last, again.chosen) else { return session.ended(.cancelled) }
+            session.running = next
+            session.launch(next, done)
+            return nil
+        }
+    }
+
+    /// Under the lock. A repeated scan that was stopped after its first run is done: what it found is the result.
+    private func ended(_ why: ScanStop) -> ScanEnd {
+        let hasRun = (repeated?.runs ?? 0) > 0 && shelf.current != nil
+        (running, repeated) = (nil, nil)
+        return hasRun && why == .cancelled ? .done : .stopped(why)
+    }
+
+    private func finish(_ work: ScanWork, _ made: ScanResult?) -> Outcome {
         // Freed after the lock: closing a large file takes a moment.
-        var freed: [ScanResult?] = []
+        var freed: [ScanResult] = []
         defer { withExtendedLifetime(freed) {} }
         return lock.withLock {
-            running = nil
             // Asked again under the lock: a cancel that came before this line counts, one after it finds no scan.
-            guard let made, work.stopped == nil else { return .stopped(work.stopped ?? .cancelled) }
-            freed = [earlier, work.isFirst ? current : nil]
-            earlier = work.isFirst ? nil : current
-            current = made
-            return .done
+            guard let made, work.stopped == nil else { return .over(ended(work.stopped ?? .cancelled)) }
+            let runs = repeated?.runs ?? 0
+            freed = shelf.put(made, work.isFirst ? .first : runs > 0 ? .again : .next)
+            freed += shelf.trim(settings.limits, chosen: work.chosen)
+            // Without a hit no run finds anything any more.
+            if made.count > 0, let tell = repeated?.tell {
+                repeated?.runs = runs + 1
+                return .again(made, tell)
+            }
+            (running, repeated) = (nil, nil)
+            return .over(.done)
         }
     }
 }

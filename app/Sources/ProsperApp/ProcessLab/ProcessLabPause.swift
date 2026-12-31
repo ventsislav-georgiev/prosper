@@ -55,9 +55,9 @@ final class ProcessLabPause {
     static let needsRight = "Allow changing first: a program is paused only with your yes to change it."
 
     /// As the tool last said.
-    private(set) var isPaused = false { willSet { if newValue != isPaused { onChange() } } }
+    private(set) var isPaused = false { willSet { if newValue != isPaused { onChange() } } didSet { if isPaused != oldValue { onStill() } } }
     /// The tick. It counts only with the yes for changing.
-    var whileSearching = false { willSet { if newValue != whileSearching { onChange() } } }
+    var whileSearching = false { willSet { if newValue != whileSearching { onChange() } } didSet { if whileSearching != oldValue { onStill() } } }
     /// Paused, and in front for more than `long`.
     private(set) var isLong = false { willSet { if newValue != isLong { onChange() } } }
     /// The tool has not answered yet: macOS may be asking the person.
@@ -70,6 +70,8 @@ final class ProcessLabPause {
 
     // Set by the session.
     var onChange: @MainActor () -> Void = {}
+    /// #3458: after either of the two has changed.
+    var onStill: @MainActor () -> Void = {}
     var ask: @MainActor (MemoryAsk, @escaping Answer) -> Void = { _, _ in }
     var say: @MainActor (String?) -> Void = { _ in }
     var disagree: @MainActor () -> Void = {}

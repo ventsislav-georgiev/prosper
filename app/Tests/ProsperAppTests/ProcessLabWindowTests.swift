@@ -70,7 +70,7 @@ final class ProcessLabWindowTests: XCTestCase {
     /// Answers what is asked for rows, until nothing but values is.
     private func feed(_ s: Stage) async {
         for _ in 0..<8 {
-            guard case .rows(let from, let count)? = s.rig.tool.open.first?.ask else { break }
+            guard case .rows(let from, let count, _)? = s.rig.tool.open.first?.ask else { break }
             await s.rig.answer(Rig.rows(from..<from + count, now: from == 0 ? nil : 0))
             await draw(s)
         }
@@ -171,7 +171,7 @@ final class ProcessLabWindowTests: XCTestCase {
         let buttons: [ScanControl: ScanEvent] = [.search: .search, .next: .next, .undo: .undo, .cancel: .cancel, .allMemory: .allMemory, .usualPages: .usualPages, .allPages: .allPages]
         let fields: [ScanControl: ScanEvent] = [.value: .value("7"), .secondValue: .secondValue("7"), .start: .start("7"), .end: .end("7"), .ending: .ending("7"),
                                                   .bitCount: .bitCount("7"), .stretch: .stretch("7"), .spacing: .spacing("7")]
-        let ticks: [ScanControl: (Bool) -> ScanEvent] = [.hex: { .hex($0) }, .not: { .not($0) }, .percent: { .percent($0) }, .ignoreCase: { .ignoreCase($0) }, .asNumber: { .asNumber($0) }]
+        let ticks: [ScanControl: (Bool) -> ScanEvent] = [.hex: { .hex($0) }, .not: { .not($0) }, .percent: { .percent($0) }, .ignoreCase: { .ignoreCase($0) }, .asNumber: { .asNumber($0) }, .repeats: { .repeats($0) }]
         let pages: [ScanControl: (PageNeed) -> ScanEvent] = [.writable: { .writable($0) }, .executable: { .executable($0) }, .copied: { .copied($0) }]
         let model = ProcessLabModel(session: Rig().session, picker: LabRig().picker, libraries: { _, _ in nil })
         for phase in Self.phases {
@@ -197,6 +197,7 @@ final class ProcessLabWindowTests: XCTestCase {
                         case .sign: [.sign(true), .sign(false)]
                         case .step: [.everyByte(false), .everyByte(true)]
                         case .rounding: DecimalRounding.allCases.map { .rounding($0) }
+                        case .base: panel.bases.map { .base($0) }
                         case .order: ScanTogether.Order.allCases.map { .order($0) }
                         default: pages[control].map { PageNeed.allCases.map($0) } ?? []
                         }
@@ -304,7 +305,7 @@ final class ProcessLabWindowTests: XCTestCase {
         await feed(s)
         XCTAssertTrue(s.session.hits.contains { $0.id == 5_000_000 })
         XCTAssertLessThan(pane.made, 200)
-        for case .rows(_, let count) in s.rig.tool.asked { XCTAssertLessThanOrEqual(count, MemorySearch.most) }
+        for case .rows(_, let count, _) in s.rig.tool.asked { XCTAssertLessThanOrEqual(count, MemorySearch.most) }
         XCTAssertEqual(s.rig.ticks.count, 1)
         s.hands.isCovered = true
         NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: s.window)

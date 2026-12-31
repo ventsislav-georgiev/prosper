@@ -42,7 +42,7 @@ final class ProcessMemoryToolWireTests: XCTestCase {
                 guard case .success(.call(7, let back)?) = decoded(LabWire.frame(.call(7, call)), LabWire.longestCall) else { return XCTFail(call.told) }
                 XCTAssertEqual(back, call)
                 switch back {
-                case .scanNext(let got), .scanStart(let got, _, _, _, _):
+                case .scanNext(let got, _, _), .scanStart(let got, _, _, _, _):
                     for (now, was) in [(got.first, rule.first), (got.second, rule.second), (got.locale, rule.locale)] { XCTAssertEqual(Array(now.utf8), Array(was.utf8)) }
                 default: XCTFail("\(back)")
                 }
@@ -104,6 +104,8 @@ final class ProcessMemoryToolWireTests: XCTestCase {
             .call(16, .pause), .call(17, .goOn), .reply(18, .paused(true)), .reply(19, .paused(false)), .reply(20, .refused(.neverPaused)),
             .call(21, .mapStart(MemoryMapWish(step: 4, mappedFiles: true))), .reply(22, .refused(.mapRuns)), .news(.mapStopped(.freeSpace, limit: 5)),
             .news(.mapProgress(MemoryMapProgress(done: 5, all: 9, pointers: 3))), .news(.mapMade(MemoryMapMade(pointers: 5, size: 1 << 40, hasGaps: true, hasLoaded: false))),
+            .call(24, .scanNext(LabRule(.up, .int8, locale: "bg"), base: 0x01020304, repeats: true)), .call(25, .results(from: 1, count: 2, base: 3)), .reply(26, .refused(.baseGone)),
+            .news(.repeated(LabHits(count: 1, notReadBytes: 2, dropped: 3))), .news(.forgot([1, 0x01020304])),
             .reply(5, .refused(.otherSubject)), .call(8, .forget), .reply(9, .forgotten),
             .call(10, .modulesStamp), .call(11, .modules(from: 3)), .reply(12, .modulesStamp(5)), .reply(13, .changing),
             .reply(14, .modules(ProgramModulePage(stamp: 5, count: 2, cache: ProgramSharedCache(id: UUID(), slide: 1), files: [ProgramModuleFound(path: "/Zoë", header: 9, isMain: true), ProgramModuleFound(path: "", header: 1)]))),

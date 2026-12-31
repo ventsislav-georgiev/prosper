@@ -15,8 +15,8 @@ package protocol MemoryTool: AnyObject, Sendable {
 }
 
 package enum MemoryAsk: Equatable, Sendable {
-    /// `rows`: `MemorySearch.most` at most. The answer may have fewer: go on behind them. None is the end.
-    case first(MemorySearch), next(MemorySearch), undo, rows(from: Int, count: Int), values([MemorySpot])
+    /// `rows`: `base` as in MemorySearch: of which search the old values are. `MemorySearch.most` at most. The answer may have fewer: go on behind them. None is the end.
+    case first(MemorySearch), next(MemorySearch), undo, rows(from: Int, count: Int, base: Int = 0), values([MemorySpot])
     /// All hits and the step back are of no more use. Not while a search runs: cancel it first.
     case forget
     /// #3411: whether the program may be changed too. The answer is `asking`; MemoryNews.mayChange says how it ended.
@@ -50,6 +50,9 @@ package struct MemorySearch: Equatable, Sendable {
     /// `step` is nil with an ending in `area`.
     package let rule: ScanRule, step: Int?, area: ScanArea
     package let first: String, second: String, ignoresCase: Bool
+    /// #3458, for a next search: the number of the finished search to compare with; 0: the last one. And whether it goes on until it
+    /// is cancelled.
+    package var base = 0, repeats = false
 
     /// `fields`: those `rule` was read from.
     package init(_ rule: ScanRule, step: Int?, area: ScanArea, fields: ScanFields, locale: Locale) {
@@ -165,6 +168,10 @@ package enum MemoryNews: Equatable, Sendable {
     case opened
     /// Of the one search that runs.
     case progress(done: UInt64, all: UInt64), done(found: Int)
+    /// #3458: one run of a repeated search is over, and it goes on.
+    case repeated(found: Int)
+    /// Earlier searches that are not kept any more, by their numbers: there was no more room. Before the end of the search.
+    case forgot([Int])
     /// `words`: said instead of those of ScanWords.
     case stopped(ScanStop, words: String? = nil)
     case mayChange(MemoryMayChange)

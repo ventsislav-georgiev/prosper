@@ -63,6 +63,8 @@ struct ProcessLabItem {
         case .order: form = .choice(ScanTogether.Order.allCases.map { Option(title: ScanWords.name($0), isOn: $0 == fields.table.order, event: .order($0)) })
         case .stretch: (form, prompt) = (.field(fields.table.stretch, ScanEvent.stretch), fields.table.order == .given ? "right behind each other" : "bytes")
         case .spacing: (form, prompt) = (.field(fields.table.spacing, ScanEvent.spacing), "4")
+        case .base: form = .choice(panel.bases.map { Option(title: panel.title($0), isOn: $0 == panel.base, event: .base($0)) })
+        case .repeats: form = .tick(panel.repeats && panel.still == nil, ScanEvent.repeats)
         }
     }
 
@@ -94,6 +96,7 @@ struct ProcessLabPanelView: View {
                 .padding(.bottom, sz(2))
                 ProcessLabAmountLine(model: model, session: session, amount: model.amount)
                 row(.rule)
+                row(.base)
                 row(.value)
                 ProcessLabValues(model: model, session: session)
                 row(.bitCount)
@@ -105,6 +108,7 @@ struct ProcessLabPanelView: View {
                 row(.sign)
                 row(.rounding)
                 if item(.rounding).look.isThere { note(ScanWords.example(session.panel.fields.rounding, locale: session.panel.locale)) }
+                ticks([.repeats])
                 ProcessLabPauseTick(session: session)
                 line
                 head("Where to look", [.allMemory])

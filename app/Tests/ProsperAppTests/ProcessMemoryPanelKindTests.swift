@@ -29,7 +29,7 @@ final class ProcessMemoryPanelKindTests: XCTestCase {
                     searches += 1
                     switch order {
                     case .first(_, let rule, let step, let area)?: _ = try ending { try session.first(rule, step: step, ending: area.ending, done: $0) }
-                    case .next(_, let rule, _, _)?: _ = try ending { try session.next(rule, done: $0) }
+                    case .next(_, let rule, _, _, _, _)?: _ = try ending { try session.next(rule, done: $0) }
                     default: XCTFail("\(name): no search")
                     }
                 }

@@ -31,7 +31,8 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
     /// Of the last `modules` from 0 on; nil: it gave none.
     private var modules: ProgramModuleReader.List?
 
-    /// `onScanEnd`, on a thread of the scan or the map: how it ended; nil: the target is gone.
+    /// `onScanEnd`, on a thread of the scan or the map: how it ended; nil: the target is gone. #3458: before that `repeated` after each run
+    /// of a repeated search, and `forgot` when there was no more room for earlier ones.
     init(_ reader: MachReader, settings: ScanSettings, mapSource: PointerMapJob.Source? = nil, onScanEnd: @escaping @Sendable (LabNews?) -> Void) {
         memory = Memory(reader)
         ranged = RangedMemory(memory)
@@ -74,9 +75,14 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
             if session.progress != nil { return .refused(.alreadyScanning) }   // before the filter: the running one may still ask for it
             (memory.filter, ranged.range) = (filter, range)
             return start { done throws(ScanRefusal) in try self.session.first(rule, step: step == 0 ? nil : Int(step), ending: ending, done: done) }
-        case .scanNext(let rule):
+        case .scanNext(let rule, let base, let repeats):
             guard let rule = Self.rule(rule) else { return .refused(.badRule) }
-            return start { done throws(ScanRefusal) in try self.session.next(rule, done: done) }
+            let chosen = base == 0 ? nil : Int(base)
+            let tell: @Sendable (ScanResult) -> Void = { [weak self, onScanEnd] result in
+                self?.tellForgotten()
+                onScanEnd(.repeated(Self.hits(result)))
+            }
+            return start { done throws(ScanRefusal) in try self.session.next(rule, base: chosen, again: repeats ? tell : nil, done: done) }
         case .scanUndo:
             guard session.undo() else { return .refused(session.progress == nil ? .nothingToUndo : .alreadyScanning) }
             return .undone(Self.hits(session.result))
@@ -86,10 +92,13 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
             if session.progress != nil { return .refused(.alreadyScanning) }
             session.clear()
             return .forgotten
-        case .results(let from, let count):
-            guard let result = session.result, let from = Int(exactly: from) else { return .results([]) }
+        case .results(let from, let count, let base):
+            guard let from = Int(exactly: from) else { return .results([]) }
             let places: [ScanPlace]
-            do { places = try result.places(from: from, limit: Int(count)) } catch { return .refused(.file) }
+            do {
+                guard case .success(let found) = try session.places(from: from, limit: Int(count), base: base == 0 ? nil : Int(base)) else { return .refused(.baseGone) }
+                places = found
+            } catch { return .refused(.file) }
             // As many whole rows as fit, and always one: it takes 2 KB at most. The caller goes on behind them.
             var rows: [LabRow] = [], room = LabWire.mostBytes
             for place in places {
@@ -164,6 +173,7 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
         if map.isRunning { return .refused(.mapRuns) }
         do throws(ScanRefusal) {
             try scan { [weak self, onScanEnd] end in
+                self?.tellForgotten()
                 let news = Self.news(end, self?.session.result)   // a line of its own: who hears of the end holds no result by it
                 onScanEnd(news)
             }
@@ -177,9 +187,15 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
             case .otherType: .otherType
             case .otherSubject: .otherSubject
             case .badRule: .badRule
+            case .baseGone: .baseGone
             }
             return .refused(no)
         }
+    }
+
+    private func tellForgotten() {
+        let gone = session.takeDropped()
+        if !gone.isEmpty { onScanEnd(.forgot(gone.map { UInt32(clamping: $0) })) }
     }
 
     private static func hits(_ result: ScanResult?) -> LabHits {

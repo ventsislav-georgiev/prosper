@@ -19,12 +19,14 @@ extension LabCall {
             guard let step = UInt16(exactly: search.step ?? 0) else { throw .scan(.badStep) }
             return .scanStart(LabRule(search), step: step, search.area.pages, range: search.area.range, ending: search.area.ending)
         case .next(let search):
-            return .scanNext(LabRule(search))
+            guard let base = UInt32(exactly: search.base) else { throw .scan(.baseGone) }
+            return .scanNext(LabRule(search), base: base, repeats: search.repeats)
         case .undo: return .scanUndo
         case .forget: return .forget
-        case .rows(let from, let count):
+        case .rows(let from, let count, let base):
             guard let from = UInt64(exactly: from), let count = UInt16(exactly: count) else { throw .tooLong }
-            return .results(from: from, count: count)
+            guard let base = UInt32(exactly: base) else { throw .scan(.baseGone) }
+            return .results(from: from, count: count, base: base)
         case .values(let spots):
             var pieces: [LabPiece] = []
             for spot in spots {
@@ -120,6 +122,7 @@ extension MemoryNo {
         case .tooManyModules: .tooManyModules
         case .neverPaused: .neverPaused
         case .mapRuns: .mapRuns
+        case .baseGone: .scan(.baseGone)
         }
     }
 }
@@ -145,6 +148,8 @@ extension MemoryNews {
         case .news(.mapProgress(let now)): .mapProgress(now)
         case .news(.mapMade(let made)): .mapMade(made)
         case .news(.mapStopped(let why, let limit)): .mapStopped(words: why.words(limit: limit))
+        case .news(.repeated(let hits)): .repeated(found: Int(clamping: hits.count))
+        case .news(.forgot(let numbers)): .forgot(numbers.map(Int.init))
         case .ended(let end): .over(end.over)
         }
     }

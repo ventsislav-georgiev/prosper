@@ -8,6 +8,8 @@ final class ScanWork: @unchecked Sendable {
         let starts: Int
         let length: Int
         var held: ScanBlock?
+        /// #3458: the later block whose places alone count, when `held` is of an earlier result.
+        var among: ScanBlock?
     }
 
     /// Room for one piece and what is read beyond it. Counted, so a test can show how many live at once.
@@ -47,12 +49,16 @@ final class ScanWork: @unchecked Sendable {
     private let memory: any TargetMemory
     private let settings: ScanSettings
     private let pageSize: Int
-    private let baseDisk: UInt64
-    private let baseMemory: Int
+    /// #3458: what else is kept, and which of it is compared with when that is not the scan before. Nil for a first scan.
+    /// Weak: a session that goes takes its results along, also while the work of its last scan is still there.
+    private weak var shelf: ScanShelf?
+    let chosen: Int?
 
     private let lock = NSLock()
     // All below under the lock.
     private var base: ScanResult?
+    /// #3458: the scan before, whose places are looked at, when `base` is an earlier one.
+    private var before: ScanResult?
     private var reason: ScanStop?
     private var ranges: [AddressRange] = []
     /// The range or the held block that is next, and how far into the range.
@@ -71,8 +77,9 @@ final class ScanWork: @unchecked Sendable {
     private var notRead: UInt64 = 0
     private var dropped = 0
 
-    init(rule: ScanRule, step: Int, ending: ScanEnding? = nil, base: ScanResult?, memory: any TargetMemory,
-         settings: ScanSettings) {
+    init(rule: ScanRule, step: Int, ending: ScanEnding? = nil, base: ScanResult?, before: ScanResult? = nil, shelf: ScanShelf? = nil,
+         chosen: Int? = nil, memory: any TargetMemory, settings: ScanSettings) {
+        (self.before, self.shelf, self.chosen) = (before === base ? nil : before, shelf, chosen)
         self.rule = rule
         self.step = step
         self.ending = ending
@@ -89,8 +96,6 @@ final class ScanWork: @unchecked Sendable {
         readWidth = (oldWidths + typed).max() ?? 1
         beyond = step < readWidth ? readWidth - 1 : 0
         isFirst = base == nil
-        baseDisk = base?.diskBytes ?? 0
-        baseMemory = base?.memoryBytes ?? 0
         pageSize = min(max(1, memory.pageSize), 1 << 30)
     }
 
@@ -102,7 +107,7 @@ final class ScanWork: @unchecked Sendable {
 
     /// Runs the whole scan on this thread and helpers of the system. Nil when it was stopped. Holds nothing afterwards.
     func run() -> ScanResult? {
-        defer { lock.withLock { (blocks, file, base) = ([], nil, nil) } }
+        defer { lock.withLock { (blocks, file, base, before) = ([], nil, nil, nil) } }
         do throws(ScanStop) {
             let pieces = try prepare()
             if pieces > 0 {
@@ -120,7 +125,7 @@ final class ScanWork: @unchecked Sendable {
     /// Finds out what there is to read, and gives the number of pieces.
     private func prepare() throws(ScanStop) -> Int {
         try check()
-        if let base = lock.withLock({ base }) {
+        if let base = lock.withLock({ before ?? base }) {
             lock.withLock { allBytes = base.blocks.reduce(0) { $0 + UInt64($1.starts) } }
             return base.blocks.count
         }
@@ -153,7 +158,8 @@ final class ScanWork: @unchecked Sendable {
         var old: Buffer?
         let finder = rule.together.map(TogetherFinder.init)
         do throws(ScanStop) {
-            while let piece = try nextPiece() {
+            while var piece = try nextPiece() {
+                if let among = piece.among { piece.held = piece.held?.narrowed(to: among, widths: oldWidths) }
                 if rule.subject == .allNumbers || rule.subject == .together {
                     switch (piece.held, rule.together, finder) {
                     case (nil, let line?, let finder?): try firstTogether(piece, now, finder, line)
@@ -187,17 +193,21 @@ final class ScanWork: @unchecked Sendable {
 
     private func nextPiece() throws(ScanStop) -> Piece? {
         try check()
-        return lock.withLock {
+        let piece: Result<Piece?, ScanStop> = lock.withLock {
             if let base {
-                guard at.index < base.blocks.count else { return nil }
+                let last = before ?? base
+                guard at.index < last.blocks.count else { return .success(nil) }
                 defer { at.index += 1 }
-                let block = base.blocks[at.index]
+                let here = last.blocks[at.index]
+                guard let block = before == nil ? here : base.block(at: here.address) else {
+                    return .failure(.file(OldValueFault(step: .read, code: EINVAL)))
+                }
                 // Only a longer text than the one before looks further. The address space may end first.
                 let longer = min(UInt64(block.starts + beyond), .max - block.address)
                 let length = readWidth > (oldWidths.max() ?? 0) ? max(block.length, Int(longer)) : block.length
-                return Piece(address: block.address, starts: block.starts, length: length, held: block)
+                return .success(Piece(address: block.address, starts: block.starts, length: length, held: block, among: before == nil ? nil : here))
             }
-            guard at.index < ranges.count else { return nil }
+            guard at.index < ranges.count else { return .success(nil) }
             let range = ranges[at.index]
             let left = range.end - at.address
             let starts = Int(min(UInt64(settings.pieceSize), left))
@@ -209,8 +219,9 @@ final class ScanWork: @unchecked Sendable {
                 at.index += 1
                 if at.index < ranges.count { at.address = ranges[at.index].start }
             }
-            return piece
+            return .success(piece)
         }
+        return try piece.get()
     }
 
     // MARK: The three kinds of pieces
@@ -391,11 +402,21 @@ final class ScanWork: @unchecked Sendable {
         return over || overToo || settings.freeSpace() < sum ? .freeSpace(mustStay: limits.mustStayFree) : nil
     }
 
+    /// #3458: takes what is refused for want of room once more, with one kept result less each time. Under the lock.
+    private func withRoom(_ refusal: () -> ScanStop?) -> ScanStop? {
+        while let full = refusal() {
+            guard shelf?.drop(chosen: chosen) != nil else { return full }
+        }
+        return nil
+    }
+
+    private var others: (disk: UInt64, memory: Int) { shelf?.counted ?? (0, 0) }
+
     func write(_ copy: inout OldCopy, _ now: UnsafeRawBufferPointer) throws(ScanStop) {
         let bytes = UInt64(copy.stored)
         guard bytes > 0 else { return }
         let target: Result<OldValueFile, ScanStop> = lock.withLock {
-            if let full = refusal(of: bytes, pending: pendingDisk, used: baseDisk + usedDisk) { return .failure(full) }
+            if let full = withRoom({ refusal(of: bytes, pending: pendingDisk, used: others.disk + usedDisk) }) { return .failure(full) }
             do throws(OldValueFault) {
                 let file: OldValueFile
                 if let made = self.file { file = made } else {
@@ -417,9 +438,9 @@ final class ScanWork: @unchecked Sendable {
     func grow(_ least: Int) throws(ScanStop) -> Int {
         let limits = settings.limits
         let got: Int? = lock.withLock {
-            let free = limits.memory - baseMemory - usedMemory - growing
-            guard least <= free else { return nil }
-            let got = min(max(least, 1 << 16), free)
+            func free() -> Int { limits.memory - others.memory - usedMemory - growing }
+            guard withRoom({ least <= free() ? nil : .memory(limit: limits.memory) }) == nil else { return nil }
+            let got = min(max(least, 1 << 16), free())
             growing += got
             return got
         }
@@ -434,7 +455,7 @@ final class ScanWork: @unchecked Sendable {
         let limits = settings.limits
         let full: ScanStop? = lock.withLock {
             if rule.kind != .unknown, block.count > limits.results - count { return .results(limit: limits.results) }
-            if block.memory > limits.memory - baseMemory - usedMemory { return .memory(limit: limits.memory) }
+            if let full = withRoom({ block.memory > limits.memory - others.memory - usedMemory ? .memory(limit: limits.memory) : nil }) { return full }
             count += block.count
             usedMemory += block.memory
             blocks.append(block)

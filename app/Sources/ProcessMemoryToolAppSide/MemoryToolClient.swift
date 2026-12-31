@@ -212,7 +212,7 @@ package final class MemoryToolClient: @unchecked Sendable {
         case (_, .refused), (.regions, .regions), (.scanStart, .started), (.scanNext, .started), (.mapStart, .started), (.scanUndo, .undone), (.forget, .forgotten): true
         case (.readMany(let asked), .pieces(let got)):
             got.count == asked.count && zip(asked, got).allSatisfy { piece, bytes in bytes.map { $0.count == Int(piece.count) } ?? true }
-        case (.results(_, let count), .results(let rows)):
+        case (.results(_, let count, _), .results(let rows)):
             rows.count <= Int(count) && rows.allSatisfy { row in row.now.map { $0.count == row.old.count } ?? true }
         case (.askToChange, .asking), (.takeBack, .takenBack): true
         case (.change(let asked), .changed(let got)): got.count == asked.count && zip(got, asked).allSatisfy { $0.fits($1) }
