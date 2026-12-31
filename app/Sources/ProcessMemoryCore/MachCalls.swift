@@ -1,22 +1,24 @@
 import Foundation
 
 /// One entry of a program's memory map, as the kernel gives it.
-struct MapEntry: Equatable, Sendable {
-    var start: UInt64
-    var size: UInt64
-    var protection: vm_prot_t = VM_PROT_READ | VM_PROT_WRITE
-    var tag: UInt32 = 0
-    var share: Int32 = SM_PRIVATE
+package struct MapEntry: Equatable, Sendable {
+    package var start: UInt64
+    package var size: UInt64
+    package var protection: vm_prot_t = VM_PROT_READ | VM_PROT_WRITE
+    package var tag: UInt32 = 0
+    package var share: Int32 = SM_PRIVATE
     /// A map inside the map: the libraries all programs share.
     var isSubmap = false
-    var depth: UInt32 = 0
+    package var depth: UInt32 = 0
 }
 
 /// #3052: the kernel calls of the reader and the writer, and the only place that makes them. Each works on a port it is
 /// handed; none opens a program or changes a protection. A seam: a test replaces single calls.
-struct MachCalls: Sendable {
+package struct MachCalls: Sendable {
+    package init() {}
+
     /// Who the port belongs to, asked of the port itself. Nil when the program has ended.
-    var identity: @Sendable (mach_port_t) -> TargetIdentity? = { port in
+    package var identity: @Sendable (mach_port_t) -> TargetIdentity? = { port in
         var token = audit_token_t()
         let rc = MachCalls.info(port, TASK_AUDIT_TOKEN, &token)
         return rc == KERN_SUCCESS ? TargetIdentity(token) : nil
@@ -54,7 +56,7 @@ struct MachCalls: Sendable {
     }
 
     /// Copies into the buffer, and says how many bytes came.
-    var read: @Sendable (mach_port_t, UInt64, UnsafeMutableRawBufferPointer) -> (kern_return_t, UInt64) = {
+    package var read: @Sendable (mach_port_t, UInt64, UnsafeMutableRawBufferPointer) -> (kern_return_t, UInt64) = {
         port, address, buffer in
         var count: mach_vm_size_t = 0
         let rc = mach_vm_read_overwrite(port, address, mach_vm_size_t(buffer.count),
@@ -62,7 +64,7 @@ struct MachCalls: Sendable {
         return (rc, count)
     }
 
-    var write: @Sendable (mach_port_t, UInt64, [UInt8]) -> kern_return_t = { port, address, bytes in
+    package var write: @Sendable (mach_port_t, UInt64, [UInt8]) -> kern_return_t = { port, address, bytes in
         bytes.withUnsafeBytes {
             mach_vm_write(port, address, vm_offset_t(bitPattern: $0.baseAddress), mach_msg_type_number_t($0.count))
         }
@@ -70,21 +72,25 @@ struct MachCalls: Sendable {
 
     /// Stops all threads of the program. The hold is a right of this process: when that right goes, the kernel lets the
     /// program run again, also when this process crashes.
-    var hold: @Sendable (mach_port_t) -> (kern_return_t, mach_port_t) = { port in
+    package var hold: @Sendable (mach_port_t) -> (kern_return_t, mach_port_t) = { port in
         var hold = mach_port_t(MACH_PORT_NULL)
         let rc = task_suspend2(port, &hold)
         return (rc, hold)
     }
 
-    var letGo: @Sendable (mach_port_t) -> Void = { hold in
+    var letGo: @Sendable (mach_port_t) -> Void = { MachCalls.resume($0) }
+
+    /// Uses the right up or gives it back, whatever the answer is.
+    @discardableResult package static func resume(_ hold: mach_port_t) -> kern_return_t {
         let rc = task_resume2(hold)
         // A send error: the call never left, so the right is still here (a dead one when the program has ended). Giving
         // it back lets go as well. After any other answer the call has used it up, and its name may be another's.
-        if (0x1000_0001..<0x1000_4000).contains(rc) { MachCalls.giveBack(hold) }
+        if (0x1000_0001..<0x1000_4000).contains(rc) { giveBack(hold) }
+        return rc
     }
 
     /// Gives one right to the port back, also when the program has ended.
-    static func giveBack(_ port: mach_port_t) { mach_port_deallocate(mach_task_self_, port) }
+    package static func giveBack(_ port: mach_port_t) { mach_port_deallocate(mach_task_self_, port) }
 
     private static func info<T>(_ port: mach_port_t, _ flavor: Int32, _ value: inout T) -> kern_return_t {
         let words = MemoryLayout<T>.size / MemoryLayout<natural_t>.size

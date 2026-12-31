@@ -24,12 +24,12 @@ public enum TargetRefusal: Error, Equatable, Sendable {
 
 /// The port of one program and what both kinds need of it. Owns one right to the port and gives it back when dropped;
 /// a call that runs keeps it until it returns.
-final class MachTask: Sendable {
-    let port: mach_port_t
-    let calls: MachCalls
+package final class MachTask: Sendable {
+    package let port: mach_port_t
+    package let calls: MachCalls
     private let identity: TargetIdentity
 
-    static func take(_ port: mach_port_t, expecting identity: TargetIdentity,
+    package static func take(_ port: mach_port_t, expecting identity: TargetIdentity,
                      calls: MachCalls) throws(TargetRefusal) -> MachTask {
         // Asked of the port in hand, so the number cannot have gone to another program in between.
         let found = calls.identity(port)
@@ -48,7 +48,7 @@ final class MachTask: Sendable {
 
     /// Asked after a call failed: the kernel answers a call on an ended program as it answers a wrong address. MachWriter asks
     /// before each write too.
-    var isGone: Bool { calls.identity(port) != identity }
+    package var isGone: Bool { calls.identity(port) != identity }
 
     func read(_ address: UInt64, into buffer: UnsafeMutableRawBufferPointer) throws(ReadFault) -> Int {
         guard !buffer.isEmpty else { return 0 }
@@ -64,7 +64,7 @@ final class MachTask: Sendable {
     }
 
     /// The entry at the address, or the next one above it, inside the shared libraries too.
-    func entry(at address: UInt64) -> (kern_return_t, MapEntry) {
+    package func entry(at address: UInt64) -> (kern_return_t, MapEntry) {
         var answer = calls.region(port, address, 0)
         // Counted here, not by the depth the kernel gives back: MachWriter asks while it holds the program.
         for depth in 1...Self.deepest {

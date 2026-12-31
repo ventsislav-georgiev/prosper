@@ -1,0 +1,30 @@
+{
+  "entry": 3421,
+  "filter": "ProcessMemoryRestoreMachTests",
+  "mutants": [
+    {"name": "m1_the_size_of_the_trailer_is_not_checked", "file": "app/Sources/ProcessMemoryRestoreMach/MachMarkPorts.swift",
+     "old": "message.load(fromByteOffset: size + 4, as: UInt32.self) == trailer else", "new": "true else",
+     "expect": "killed", "filter": "ProcessMemoryRestoreMachTests/testAShortTrailerHasNoToken", "note": "what lies behind a short trailer counts as the token; messages of the test process only"},
+    {"name": "m2_a_question_with_a_port_in_it_is_taken", "file": "app/Sources/ProcessMemoryRestoreMach/MachMarkPorts.swift",
+     "old": "return head.msgh_bits == bits &&", "new": "return head.msgh_bits | MACH_MSGH_BITS_COMPLEX == bits | MACH_MSGH_BITS_COMPLEX &&",
+     "expect": "killed", "filter": "ProcessMemoryRestoreMachTests/testAQuestionWithAPortIsNoneWhateverItsSize", "note": "sec-1: no descriptor; no other process"},
+    {"name": "m3_the_answer_moves_the_port", "file": "app/Sources/ProcessMemoryRestoreMach/MachMarkPorts.swift",
+     "old": "(port, mach_msg_type_name_t(MACH_MSG_TYPE_COPY_SEND))", "new": "(port, mach_msg_type_name_t(MACH_MSG_TYPE_MOVE_SEND))",
+     "expect": "killed", "filter": "ProcessMemoryRestoreMachTests/testAnotherProgramAsksAndGetsThePort", "note": "the tool would lose its own right; practice programs only"},
+    {"name": "m4_whose_port_it_is_says_the_wire", "file": "app/Sources/ProcessMemoryRestoreWire/MarkHandOver.swift",
+     "old": "guard ports.identity(of: port) == identity else {", "new": "guard port != 0 else {",
+     "expect": "killed", "filter": "ProcessMemoryRestoreMachTests/testTheAskedSideTakesThePortAndAsksItWhoseItIs", "note": "the real port is asked; nothing is held"},
+    {"name": "m5_the_next_page_is_changed_too", "file": "app/Sources/ProcessMemoryRestoreMach/MachMarkTarget.swift",
+     "old": "mach_vm_protect(task.port, page, MarkLimits.page, 0,", "new": "mach_vm_protect(task.port, page, 2 * MarkLimits.page, 0,",
+     "expect": "killed", "filter": "ProcessMemoryRestoreMachTests/testTheProtectionOfOnePageAndBack", "note": "a region of the practice program"},
+    {"name": "m6_shared_data_becomes_a_copy", "file": "app/Sources/ProcessMemoryRestoreMach/MachMarkTarget.swift",
+     "old": "MarkProtection.write != 0 && !isSharedData", "new": "MarkProtection.write != 0 || isSharedData",
+     "expect": "killed", "filter": "ProcessMemoryRestoreMachTests/testDataAProgramSharesStaysShared", "note": "putting a protection back would cut the sharing"},
+    {"name": "m7_a_slot_that_is_off_keeps_the_bit_of_macOS", "file": "app/Sources/ProcessMemoryRestoreMach/MachMarkTarget.swift",
+     "old": "return slot.isOn ? slot : .off", "new": "return slot",
+     "expect": "killed", "filter": "ProcessMemoryRestoreMachTests/testARegisterOfOneThreadAndOfThoseBornLater", "note": "the journal would call a slot foreign that is only off; a waiting thread of the practice program"},
+    {"name": "m8_the_rights_to_the_threads_stay", "file": "app/Sources/ProcessMemoryRestoreMach/MachMarkTarget.swift",
+     "old": "    deinit {\n        if token != MACH_PORT_NULL { MachCalls.resume(token) }\n        for port in threadPorts.values { MachPorts.giveBack(port) }\n", "new": "    deinit {\n        if token != MACH_PORT_NULL { MachCalls.resume(token) }\n",
+     "expect": "killed", "filter": "ProcessMemoryRestoreMachTests/testOtherPortsAreRefusedAndEachRightGoesBack", "note": "rights in the test process only"}
+  ]
+}

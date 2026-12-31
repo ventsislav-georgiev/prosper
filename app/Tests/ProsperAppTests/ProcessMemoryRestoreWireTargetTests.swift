@@ -9,7 +9,7 @@ final class ProcessMemoryRestoreWireTargetTests: XCTestCase {
     func testTheAppDeclaresTheTargetAndOnlyTheTestsLinkIt() throws {
         let app = try String(contentsOf: Self.appDir.appendingPathComponent("Package.swift"), encoding: .utf8)
         XCTAssertNotNil(app.firstMatch(of: #/\.target\(\s*name:\s*"ProcessMemoryRestoreWire",\s*dependencies: \["ProcessMemoryRestore", "ProsperAppStageCore"\]\s*\)/#))
-        XCTAssertEqual(app.matches(of: #/"ProcessMemoryRestoreWire"/#).count, 2, "its own declaration and the tests")
+        XCTAssertEqual(app.matches(of: #/"ProcessMemoryRestoreWire"/#).count, 3, "its own declaration, the calls behind it and the tests")
         let root = try String(contentsOf: Self.appDir.deletingLastPathComponent().appendingPathComponent("Package.swift"), encoding: .utf8)
         XCTAssertTrue(root.contains("ProsperEngineKernel"), "the root manifest was read")
         XCTAssertFalse(root.contains("ProcessMemoryRestoreWire"))

@@ -9,11 +9,14 @@
 //   rise NAME MS | stop     +1 every MS milliseconds, one value at a time
 //   region PAGES            once: every 8 bytes hold REGION_MARK plus their own offset
 //   hide K | lock K | drop K | page K    page K: no access, read only, given back; what the kernel says of it now
+//   share                   one page at two addresses, both read-write
 //   answer                  what the function `answer` returns, and where its code lies
 //   room                    one page at ROOM_AT, the same address in every start; what its first 8 bytes hold now
 //   again                   an exec of this program's own file: same pid, all values new, the room made anew. Answered by the
 //                           `ready` line of the new start
 //   load                    opens a small library of the system that it does not have before
+//   thread                 one more thread, which only waits; its number
+//   taken | hold            with --ask-port: takes the answer, says whose port came; holds that program until this one ends
 //   quit
 //
 // `beat` belongs to a second thread, which adds 1 every 50 ms. The program ends on `quit`, when standard input ends, and
@@ -21,6 +24,9 @@
 // With --hand-port it sends its own task port, once, to the port its parent put in the third registered slot
 // (mach_ports_register, SERVICE_SLOT) before the start, so nobody has to ask macOS for it. Never to the first slot:
 // launchd's bootstrap port lies there. Without the switch nothing is handed out.
+// #3421: with --ask-port it sends a question there instead, as Process Lab's clean-up process will (MachMarkPorts.swift), and
+// may be answered with the port of another practice program.
+#include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <locale.h>
@@ -271,6 +277,66 @@ static void again(void) {
     say("error no new start (%d)", errno);
 }
 
+static void share_page(void) {
+    mach_vm_address_t one = 0, two = 0;
+    vm_prot_t now = 0, most = 0;
+    kern_return_t rc = mach_vm_allocate(mach_task_self(), &one, vm_page_size, VM_FLAGS_ANYWHERE);
+    if (rc == KERN_SUCCESS) *(volatile uint64_t *)one = REGION_MARK;
+    if (rc == KERN_SUCCESS) rc = mach_vm_remap(mach_task_self(), &two, vm_page_size, 0, VM_FLAGS_ANYWHERE, mach_task_self(), one, FALSE, &now, &most, VM_INHERIT_SHARE);
+    if (rc == KERN_SUCCESS) say("ok share 0x%llx 0x%llx", one, two); else say("error no memory (%d)", rc);
+}
+
+// ---------------------------------------------------------------- the asking side
+static mach_port_t asked = MACH_PORT_NULL, given = MACH_PORT_NULL, held = MACH_PORT_NULL;
+
+/// The port the parent registered before the start, or none.
+static mach_port_t service_port(void) {
+    mach_port_array_t ports = NULL;
+    mach_msg_type_number_t n = 0;
+    if (mach_ports_lookup(mach_task_self(), &ports, &n) != KERN_SUCCESS || n <= SERVICE_SLOT) return MACH_PORT_NULL;
+    return ports[SERVICE_SLOT] == bootstrap_port ? MACH_PORT_NULL : ports[SERVICE_SLOT];
+}
+
+static bool ask_port(void) {
+    mach_port_t service = service_port();
+    if (service == MACH_PORT_NULL || mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &asked) != KERN_SUCCESS) return false;
+    mach_msg_header_t m = {.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE), .msgh_size = sizeof m,
+                           .msgh_remote_port = service, .msgh_local_port = asked, .msgh_id = 3421};
+    return mach_msg(&m, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof m, 0, MACH_PORT_NULL, 500, MACH_PORT_NULL) == MACH_MSG_SUCCESS;
+}
+
+static void take_port(void) {
+    struct { mach_msg_header_t head; mach_msg_body_t body; mach_msg_port_descriptor_t port; mach_msg_max_trailer_t trailer; } m;
+    memset(&m, 0, sizeof m);
+    int pid = 0;
+    if (asked == MACH_PORT_NULL || given != MACH_PORT_NULL) say("error nothing was asked");
+    else if (mach_msg(&m.head, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof m, asked, 5000, MACH_PORT_NULL) != MACH_MSG_SUCCESS) say("error no answer");
+    else if (m.head.msgh_id != 3422 || m.body.msgh_descriptor_count != 1 || pid_for_task(m.port.name, &pid) != KERN_SUCCESS) say("error a wrong answer %d", m.head.msgh_id);
+    else { given = m.port.name; say("ok taken %d", pid); }
+}
+
+static void hold_given(void) {
+    if (given == MACH_PORT_NULL || held != MACH_PORT_NULL) { say("error nothing to hold"); return; }
+    kern_return_t rc = task_suspend2(given, &held);
+    if (rc == KERN_SUCCESS) say("ok hold"); else say("error not held (%d)", rc);
+}
+
+static void *waiting_thread(void *ready) {
+    dispatch_semaphore_signal((dispatch_semaphore_t)ready);
+    for (;;) pause();
+    return NULL;
+}
+
+/// Answers when the thread runs.
+static void add_thread(void) {
+    pthread_t thread;
+    uint64_t number = 0;
+    dispatch_semaphore_t ready = dispatch_semaphore_create(0);
+    if (pthread_create(&thread, NULL, waiting_thread, ready) != 0 || pthread_threadid_np(thread, &number) != 0) { say("error no thread"); return; }
+    dispatch_semaphore_wait(ready, DISPATCH_TIME_FOREVER);
+    say("ok thread %llu", number);
+}
+
 // ---------------------------------------------------------------- commands
 static const Value *rising = NULL;
 static uint64_t rise_every = 0, rise_due = 0;   // nanoseconds
@@ -306,6 +372,10 @@ static bool obey(char *line) {
     else if (more == 0 && !strcmp(c, "room")) say_room();
     else if (more == 0 && !strcmp(c, "again")) again();
     else if (more == 0 && !strcmp(c, "stop")) { rising = NULL; say("ok stop"); }
+    else if (more == 0 && !strcmp(c, "share")) share_page();
+    else if (more == 0 && !strcmp(c, "thread")) add_thread();
+    else if (more == 0 && !strcmp(c, "taken")) take_port();
+    else if (more == 0 && !strcmp(c, "hold")) hold_given();
     else if (more == 0 && !strcmp(c, "answer")) say("ok answer %d 0x%llx", ask_answer(), (mach_vm_address_t)answer);
     else if (more == 0 && !strcmp(c, "load")) {
         const char *const library = "/usr/lib/libbz2.1.0.dylib";
@@ -346,11 +416,8 @@ static void *second_thread(void *unused) {
 
 /// This program's own task port to the port the parent registered before the start, once (the way of #3017).
 static bool hand_port(void) {
-    mach_port_array_t ports = NULL;
-    mach_msg_type_number_t n = 0;
-    if (mach_ports_lookup(mach_task_self(), &ports, &n) != KERN_SUCCESS || n <= SERVICE_SLOT) return false;
-    mach_port_t parent = ports[SERVICE_SLOT];
-    if (parent == MACH_PORT_NULL || parent == bootstrap_port) return false;
+    mach_port_t parent = service_port();
+    if (parent == MACH_PORT_NULL) return false;
     struct { mach_msg_header_t head; mach_msg_body_t body; mach_msg_port_descriptor_t port; } m;
     memset(&m, 0, sizeof m);
     m.head.msgh_bits = MACH_MSGH_BITS_COMPLEX | MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
@@ -372,13 +439,14 @@ int main(int argc, char **argv) {
     signal(SIGALRM, SIG_DFL);
     sigprocmask(SIG_UNBLOCK, &alarms, NULL);
 
-    bool hand = false, wants_room = false;
+    bool hand = false, ask = false, wants_room = false;
     alarm((unsigned)limit);
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--hand-port")) hand = true;
         else if (!strcmp(argv[i], "--room")) wants_room = true;
+        else if (!strcmp(argv[i], "--ask-port")) ask = true;
         else if (!strcmp(argv[i], "--limit") && i + 1 < argc && whole(argv[i + 1], 1, MOST_LIMIT, &limit)) i++;
-        else { say("error start with --limit SECONDS (1 to %d), --hand-port or --room", MOST_LIMIT); return 2; }
+        else { say("error start with --limit SECONDS (1 to %d), --hand-port, --ask-port or --room", MOST_LIMIT); return 2; }
     }
     alarm((unsigned)limit);
 
@@ -391,7 +459,7 @@ int main(int argc, char **argv) {
     middle->last = last;
     base = middle;
     if (wants_room && !make_room()) { say("error no room"); return 1; }
-    const char *port = !hand ? "kept" : hand_port() ? "handed" : "not-taken";
+    const char *port = ask ? (ask_port() ? "asked" : "not-taken") : !hand ? "kept" : hand_port() ? "handed" : "not-taken";
     say("ready %d page %lu limit %lld port %s", getpid(), (unsigned long)vm_page_size, (long long)limit, port);
 
     char line[512], chunk[4096];
