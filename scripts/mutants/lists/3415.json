@@ -1,0 +1,33 @@
+{
+  "entry": 3415,
+  "filter": "ProcessMemoryModulesTests|ProcessMemoryNamesTests",
+  "mutants": [
+    {"name": "m1_the_common_tables_belong_to_one_library", "file": "app/Sources/ProcessMemoryCore/ProgramModules.swift",
+     "old": "if one.isInSharedCache, own.name == \"__LINKEDIT\" { continue }", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryModulesTests/testAnAddressBelongsToASegmentAndNotToStartAndSize", "note": "all libraries of the cache name them"},
+    {"name": "m2_a_late_table_is_taken", "file": "app/Sources/ProcessMemoryCore/ProgramNames.swift",
+     "old": "guard job.isWanted, job.number == state.list?.number, state.listState != .gone else { return }", "new": "guard state.listState != .gone else { return }",
+     "expect": "killed", "filter": "ProcessMemoryNamesTests/testStopAndStartAgain", "note": "stopped while it was read"},
+    {"name": "m3_a_new_list_forgets_all_names", "file": "app/Sources/ProcessMemoryCore/ProgramNames.swift",
+     "old": "state.slots = state.slots.filter { stayed($0.key) }", "new": "state.slots = [:]",
+     "expect": "killed", "filter": "ProcessMemoryNamesTests/testTheListChangesWhileAModuleLoads", "note": "modules that stayed keep theirs"},
+    {"name": "m4_the_older_look_counts", "file": "app/Sources/ProcessMemoryCore/ProgramNames.swift",
+     "old": "guard mine > state.lastLook, state.listState", "new": "guard state.listState",
+     "expect": "killed", "filter": "ProcessMemoryModulesTests/testOfTwoLooksTheOneThatBeganLaterCounts", "note": "two looks at once"},
+    {"name": "m5_the_newest_goes_first", "file": "app/Sources/ProcessMemoryCore/ProgramNames.swift",
+     "old": ".min(by: { $0.value.lastAsk", "new": ".max(by: { $0.value.lastAsk",
+     "expect": "killed", "filter": "ProcessMemoryNamesTests/testTheOneNotAskedForLongestGoesFirst", "note": "the limit"},
+    {"name": "m6_no_name_is_told_too_early", "file": "app/Sources/ProcessMemoryCore/ProgramNamesView.swift",
+     "old": "return near.name.isNameless || (table", "new": "return (table",
+     "expect": "killed", "filter": "ProcessMemoryNamesTests/testNamesComeInLayersAndEachCanBeUsed", "note": "the whole table may have its name"},
+    {"name": "m7_any_cache_is_ours", "file": "app/Sources/ProcessMemoryCore/ProgramOwnCache.swift",
+     "old": "guard module.isInSharedCache, theirs == cache, let", "new": "guard module.isInSharedCache, let",
+     "expect": "killed", "filter": "ProcessMemoryNamesTests/testALibraryOfTheSameCacheIsReadInOurOwnMemory", "note": "another cache, or the same one elsewhere"},
+    {"name": "m8_a_list_read_while_it_changed", "file": "app/Sources/ProcessMemoryCore/ProgramNames.swift",
+     "old": "try source.stamp() }) == before {", "new": "try source.stamp() }) >= before {",
+     "expect": "killed", "filter": "ProcessMemoryModulesTests/testAListThatIsJustBeingChangedIsAState", "note": "the stamp is looked at twice"},
+    {"name": "m9_the_function_itself_as_the_one_before", "file": "app/Sources/ProcessMemoryCore/ProgramNamesView.swift",
+     "old": "== nil ? 1 : 2)", "new": "== nil ? 1 : 1)",
+     "expect": "killed", "filter": "ProcessMemoryNamesTests/testFunctionsAroundAnAddress", "note": "from inside of a function"}
+  ]
+}
