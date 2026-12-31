@@ -268,7 +268,10 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         let keep = ProcessMenuItem(title: "Keep") { [weak model] in model?.keep(rows) }
         keep.isEnabled = model.whyNotKeep == nil
         let address = rows.count == 1 ? rows.first.flatMap { hits[$0]?.at } : nil
-        menu.items = [change, keep]
+        // #3445
+        let bytes = ProcessMenuItem(title: "Show Bytes") { [weak model] in if let address { model?.showBytes(address) } }
+        bytes.isEnabled = model.session.state == .open && address != nil
+        menu.items = [change, keep, bytes]
         // All that fit at all of these places, as far as they are on screen.
         for type in ProcessLabModel.types(rows.prefix(Self.mostAsked).compactMap { hits[$0] }) where keep.isEnabled {
             menu.addItem(ProcessMenuItem(title: "Keep as \(ScanWords.name(type))") { [weak model] in model?.keep(rows, as: type) })

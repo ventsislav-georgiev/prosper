@@ -437,7 +437,10 @@ final class ProcessLabFiles: ObservableObject {
         let paths = rows.compactMap { keys[$0.id]?.path }, path = paths.count == 1 && rows.count == 1 ? paths[0] : nil
         let isThere = path.map { $0.hasPrefix("/") && isOnDisk($0) } ?? false
         let hint = path == nil ? "Select one file" : isThere ? "Shows this file in Finder" : "No file stands at this path. Most libraries of macOS are in one file together."
-        return [nil, .init(title: "Show in Finder", hint: hint, isEnabled: isThere) { [weak self] in if let path { self?.reveal(URL(fileURLWithPath: path)) } }]
+        let start = rows.count == 1 && stand == .open && onGo != nil ? keys[rows[0].id]?.header : nil
+        return [nil, .init(title: "Show Bytes", hint: start == nil ? "Select one file of the open program" : "Shows the first bytes of this file in the program", isEnabled: start != nil) { [weak self] in
+            if let start { self?.onGo?(start) }     // #3445
+        }, .init(title: "Show in Finder", hint: hint, isEnabled: isThere) { [weak self] in if let path { self?.reveal(URL(fileURLWithPath: path)) } }]
     }
 
     // MARK: the names

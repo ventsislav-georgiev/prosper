@@ -17,6 +17,9 @@ final class ProcessLabWindow {
     private(set) var names: ProcessLabOwnNamesWindow?
     /// #3446: the window of the memory regions, one at a time.
     private(set) var regions: ProcessLabRegionsWindow?
+    /// #3445: the window of the bytes, one at a time.
+    private(set) var bytes: ProcessLabBytesWindow?
+    var makeBytes: (ProcessLabModel) -> ProcessLabBytesWindow = { .live($0) }
     private var observers: [any NSObjectProtocol] = []
 
     // Seams: a row orders no window front, touches no saved frame, reads no real process and starts no tool.
@@ -59,6 +62,8 @@ final class ProcessLabWindow {
         model.showNames = { [weak self] in self?.showNames() }
         model.own.isReadElsewhere = { [weak self] in self?.files != nil }
         model.showRegions = { [weak self] in self?.showRegions() }
+        model.showBytes = { [weak self] in self?.showBytes($0) }
+        model.kept.onShowBytes = { [weak self] in self?.showBytes($0) }
         func watch(_ center: NotificationCenter, _ name: Notification.Name, _ object: AnyObject?, _ run: @escaping @MainActor () -> Void) {
             observers.append(center.addObserver(forName: name, object: object, queue: .main) { _ in MainActor.assumeIsolated { run() } })
         }
@@ -85,6 +90,7 @@ final class ProcessLabWindow {
         files?.close()
         names?.close()
         regions?.close()
+        bytes?.close()
         model?.close()
         (self.window, model) = (nil, nil)
         DockPolicy.windowDidHide(window)
@@ -109,6 +115,7 @@ final class ProcessLabWindow {
         guard let model else { return }
         if let files { return files.show() }
         let new = makeFiles(model.session)
+        new.model.onGo = { [weak self] in self?.showBytes($0) }      // #3445
         new.onClose = { [weak self] in self?.files = nil }
         files = new
         // #3443
@@ -140,6 +147,7 @@ final class ProcessLabWindow {
         if let regions { return regions.show() }
         let new = makeRegions(model.session)
         new.model.libraries = { [weak model] in model?.libraries }
+        new.model.showBytes = { [weak self] in self?.showBytes($0) }
         new.model.whyNotSearch = { [weak model] in model?.whyNotSearchOnly }
         new.model.search = { [weak self] region in
             guard let self, let model = self.model else { return nil }
@@ -150,6 +158,19 @@ final class ProcessLabWindow {
         new.onClose = { [weak self] in self?.regions = nil }
         regions = new
         new.show()
+    }
+
+    /// #3445
+    private func showBytes(_ address: UInt64?) {
+        guard let model else { return }
+        let window = bytes ?? makeBytes(model)
+        if bytes == nil {
+            window.model.showRegions = { [weak self] in self?.showRegions() }
+            window.onClose = { [weak self] in self?.bytes = nil }
+            bytes = window
+        }
+        if let address { window.model.show(address) }
+        window.show()
     }
 
     private func show(sheet kind: ProcessLabModel.Sheet) {

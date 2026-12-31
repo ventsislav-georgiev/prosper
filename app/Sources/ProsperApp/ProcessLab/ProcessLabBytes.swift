@@ -1,0 +1,367 @@
+import AppKit
+import Combine
+import ProcessMemoryCore
+
+/// #3445: the window of the bytes: which place of the opened program it shows, and the ways to another one. The bytes go to the
+/// window and, by Copy, to the clipboard with the mark that nobody should keep them; nowhere else. They are let go with the program.
+@MainActor
+final class ProcessLabBytes: ObservableObject {
+    enum Stand: Equatable { case none, opening, open, over }
+    /// Places that Back knows at most.
+    static let mostPlaces = 100
+    static let nothing = "Nothing that can be read lies at"
+
+    let locale: Locale, find: ProcessLabBytesFind, marks: ProcessLabBytesMarks
+    @Published private(set) var stand = Stand.none
+    /// Cleaned. Empty: no program was opened.
+    @Published private(set) var program = ""
+    /// nil: there are no bytes to show; `instead` says why.
+    @Published private(set) var view: ByteViewModel?
+    @Published private(set) var instead = ProcessLabView.none
+    @Published var typed = "" { didSet { if typed != oldValue { say(nil) } } }
+    /// Below the field: a mistake, or what became of the last press.
+    @Published private(set) var message: String?
+    @Published private(set) var choices: [AddressChoice] = []
+    /// Of the chosen byte, or of the first one on screen.
+    @Published private(set) var info = ""
+    @Published private(set) var back: [ByteViewModel.Place] = []
+    @Published private(set) var forward: [ByteViewModel.Place] = []
+    /// #3446: opens the map of the regions; nil: there is none yet, and no button.
+    @Published var showRegions: (() -> Void)?
+
+    // Seams.
+    var popUp: (NSMenu, NSView) -> Void = { menu, view in menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY : 0), in: view) }
+    var made: (ByteViewModel) -> Void = { _ in }
+
+    private let session: ProcessLabSession, clock: ProcessLabClock, now: () -> Double
+    private let sourceOf: (ProcessLabSession) -> (any ProcessLabBytesMemory)?, libraries: () -> PlaceLibraries?, namesOf: (ProcessLabSession) -> ProgramNamesView?
+    private var source: (any ProcessLabBytesMemory)?, regions: ByteRegions?, watch: AnyCancellable?
+    /// Goes up with each program, and with each way to another place: what an older one still finds does not count.
+    private var turn = 0, jumpTurn = 0
+    private var pending: UInt64?, lastPath: String?
+    private var jumping: Task<Void, Never>?
+
+    init(session: ProcessLabSession, libraries: @escaping () -> PlaceLibraries?, locale: Locale? = nil, clock: ProcessLabClock = .live,
+         now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime },
+         source: @escaping (ProcessLabSession) -> (any ProcessLabBytesMemory)? = { $0.byteSource.map(ProcessLabBytesSource.init) },
+         names: @escaping (ProcessLabSession) -> ProgramNamesView? = { $0.names?.view }) {
+        (self.session, self.libraries, self.locale, self.clock, self.now, sourceOf, namesOf) = (session, libraries, locale ?? session.panel.locale, clock, now, source, names)
+        find = ProcessLabBytesFind(locale: self.locale, now: now)
+        marks = ProcessLabBytesMarks()
+        find.onHit = { [weak self] in self?.go(to: $0) }
+        find.onGone = { [weak self] in self?.gone() }
+        // Told a moment before it stands there.
+        watch = session.$state.removeDuplicates().sink { [weak self] state in
+            self?.follow(state)
+            DispatchQueue.main.async { [weak self] in self?.settle() }
+        }
+    }
+
+    // MARK: the program
+
+    private func follow(_ state: ProcessLabSession.State) {
+        if state != .open { leave() }
+        stand = switch state {
+        case .none: .none
+        case .opening: .opening
+        case .open: .open
+        case .over: .over
+        }
+    }
+
+    private func settle() {
+        switch stand {
+        case .open: begin()
+        case .opening: instead = session.words ?? "Prosper is opening the program."
+        case .over: instead = [session.words ?? "The program has ended.", "Its bytes are no longer shown here."].joined(separator: " ")
+        case .none: instead = session.words ?? ProcessLabView.none
+        }
+    }
+
+    private func begin() {
+        guard session.state == .open, source == nil, let new = sourceOf(session) else { return }
+        let name = ProcessText.shown(session.program?.name ?? ""), path = session.program?.path
+        // The bookmarks are of one program; started again it has the same files.
+        if path != lastPath { marks.forget() }
+        (source, program, lastPath, instead) = (new, name.isEmpty ? "Without a name" : name, path, "Reading\u{2026}")
+        let mine = turn
+        Task { [weak self] in
+            let found = await new.regions()
+            guard let self, turn == mine else { return }
+            guard let found else { return gone() }
+            regions = found
+            guard let first = found.all.first else { return instead = "Nothing of this program can be read." }
+            let view = ByteViewModel(span: 0...BytePointer.last, source: new, locale: locale, clock: clock, now: now)
+            view.onPlace = { [weak self] in self?.look() }
+            view.onGone = { [weak self] in self?.gone() }
+            view.more = { [weak self] in self?.entries() ?? [] }
+            view.onFollow = { [weak self] in self?.follow(at: $0 & ~7) }
+            made(view)
+            let start = libraries()?.entries.first(where: \.isProgram)?.start
+            view.go(to: ByteViewModel.Place(top: start.flatMap { found.region(at: $0) == nil ? nil : $0 } ?? first.memory.start, selection: nil))
+            self.view = view
+            find.begin(new)
+            look()
+            if let pending { show(pending) }
+            pending = nil
+        }
+    }
+
+    /// Without a word of the session yet: it says the reason a moment later.
+    private func gone() {
+        guard source != nil else { return }
+        leave()
+        (stand, instead) = (.over, "The program has ended. Its bytes are no longer shown here.")
+    }
+
+    /// The bytes, and all that was made of them.
+    private func leave() {
+        turn += 1
+        jumpTurn += 1
+        jumping?.cancel()
+        view?.endCopy()
+        find.end()
+        (source, regions, view, jumping, info, back, forward, pending) = (nil, nil, nil, nil, "", [], [], nil)
+        say(nil)
+    }
+
+    /// The window is closed.
+    func close() {
+        isVisible = false
+        watch = nil
+        leave()
+        marks.forget()
+    }
+
+    /// Something of the window can be seen. The view sees to itself; a find rests with it.
+    var isVisible = false { didSet { if isVisible != oldValue { find.isVisible = isVisible } } }
+
+    // MARK: go to
+
+    func say(_ text: String?, _ some: [AddressChoice] = []) {
+        if message != text { message = text }
+        if choices != some { choices = some }
+    }
+    func help() { say(message == AddressWords.hint ? nil : AddressWords.hint) }
+
+    /// From the other windows. Before the first bytes are there it waits for them.
+    func show(_ address: UInt64) {
+        guard view != nil else { return pending = address }
+        jump(to: address...address)
+    }
+
+    /// Reads the text of the field. Brackets are read from the program, one behind the other.
+    func goToTyped() {
+        guard let source, view != nil else { return }
+        let read = AddressText(typed), libraries = libraries(), names = namesOf(session)
+        jumpTurn += 1
+        let mine = jumpTurn
+        jumping?.cancel()
+        jumping = Task { [weak self] in
+            var pointers: [UInt64: AddressPointer] = [:]
+            while true {
+                let known = ProcessLabBytesNames(libraries: libraries, names: names, pointers: pointers)
+                let result = await Task.detached(priority: .userInitiated) { read.workedOut(with: known) }.value
+                let wanted = known.wanted.withLock { $0.sorted() }
+                if wanted.isEmpty {
+                    if let self, jumpTurn == mine { end(result, hasNames: names?.addresses(of: "").missing == 0) }
+                    return
+                }
+                guard let values = await source.values(wanted.map { MemorySpot(address: $0, count: 8) }), let self, jumpTurn == mine else { return }
+                for (address, value) in zip(wanted, values) { pointers[address] = value.flatMap(BytePointer.address).map { .value($0.address) } ?? .unreadable }
+            }
+        }
+    }
+
+    private func end(_ result: AddressResult, hasNames: Bool) {
+        let taken = result.taken.map(AddressWords.taken)
+        switch result.outcome {
+        case .value(let address):
+            jump(to: address...address, words: taken.first)
+        case .several(_, _, let choices, _):
+            say(AddressWords.sentence(result.outcome, locale: locale), choices)
+        case .unknown where !hasNames:
+            say(AddressWords.sentence(result.outcome, locale: locale) + " Names inside a file are known once the window \(ProcessLabFilesWindow.title) has read them.")
+        default: say(AddressWords.sentence(result.outcome, locale: locale))
+        }
+    }
+
+    /// The one way to another place: it remembers the old one, and does not go where nothing lies. The list of regions is read
+    /// again before it says no.
+    private func jump(to range: ClosedRange<UInt64>, words: String? = nil, otherwise: String? = nil) {
+        guard let source, let view else { return }
+        jumpTurn += 1
+        jumping?.cancel()
+        if regions?.region(at: range.lowerBound) != nil { return arrive(range, words) }
+        let mine = jumpTurn, before = turn
+        jumping = Task { [weak self, weak view] in
+            let found = await source.regions()
+            guard let self, turn == before else { return }
+            guard let found else { return gone() }
+            regions = found
+            guard jumpTurn == mine, view != nil else { return }
+            guard found.region(at: range.lowerBound) != nil else {
+                return say(otherwise ?? "\(Self.nothing) \(PlaceText.hex(range.lowerBound)). The view stays where it was.")
+            }
+            arrive(range, words)
+        }
+    }
+
+    private func arrive(_ range: ClosedRange<UInt64>, _ words: String?) {
+        guard let view else { return }
+        remember(view.place)
+        view.go(to: range)
+        say(words)
+    }
+
+    private func go(to hit: ClosedRange<UInt64>) {
+        guard let view else { return }
+        remember(view.place)
+        view.go(to: hit)
+    }
+
+    // MARK: back and forward
+
+    private func remember(_ place: ByteViewModel.Place) {
+        if back.last != place { back = (back + [place]).suffix(Self.mostPlaces) }
+        if !forward.isEmpty { forward = [] }
+    }
+
+    func goBack() {
+        guard let view, let place = back.last else { return }
+        back.removeLast()
+        forward.append(view.place)
+        step(view, place)
+    }
+    func goForward() {
+        guard let view, let place = forward.last else { return }
+        forward.removeLast()
+        back.append(view.place)
+        step(view, place)
+    }
+    private func step(_ view: ByteViewModel, _ place: ByteViewModel.Place) {
+        jumpTurn += 1       // a way that is still being looked for is no longer wanted
+        view.go(to: place)
+        say(nil)
+    }
+
+    // MARK: follow
+
+    private func pointer(at address: UInt64) -> (address: UInt64, isMarked: Bool)? {
+        guard let view, address <= BytePointer.last - 7 else { return nil }
+        return BytePointer.address((address..<address + 8).compactMap { if case .value(let byte) = view.seen[$0] { byte } else { nil } })
+    }
+    /// Where the eight bytes at the selection point to; nil: to no region that is known.
+    var target: UInt64? {
+        guard let at = view?.selection?.range.lowerBound, let found = pointer(at: at)?.address, regions?.region(at: found) != nil else { return nil }
+        return found
+    }
+    func follow() { if let at = view?.selection?.range.lowerBound { follow(at: at) } }
+
+    func follow(at address: UInt64) {
+        guard let view else { return }
+        guard let found = pointer(at: address) else { return say("There are no eight bytes that can be read at \(PlaceText.hex(address)).") }
+        if view.selection?.range.contains(address) != true { view.go(to: address...address) }
+        jump(to: found.address...found.address, words: found.isMarked ? "The signature in the top bits of this pointer was taken off." : nil,
+             otherwise: "The eight bytes at \(PlaceText.hex(address)) point to nothing that can be read.")
+    }
+
+    // MARK: the line about the place
+
+    private var spot: UInt64? { view.map { $0.selection?.range.lowerBound ?? $0.place.top } }
+
+    func look() {
+        let new = spot.map(words) ?? ""
+        if new != info { info = new }
+    }
+
+    private func words(_ address: UInt64) -> String {
+        var parts: [String] = []
+        if let region = regions?.region(at: address) {
+            let size = Int64(clamping: region.memory.size).formatted(.byteCount(style: .memory).locale(locale))
+            let rights = [(1, "read"), (2, "write"), (4, "run")].filter { region.protection & $0.0 != 0 }.map(\.1).joined(separator: ", ")
+            parts = ["Region \(PlaceText.hex(region.memory.start)) to \(PlaceText.hex(region.memory.start + region.memory.size - 1)), \(size)", rights]
+        } else {
+            parts = ["\(Self.nothing) \(PlaceText.hex(address))"]
+        }
+        if let place = libraries()?.place(of: address), case .library = place.base { parts.append(PlaceText.short(place)) }
+        return parts.joined(separator: " \u{B7} ")
+    }
+
+    // MARK: bookmarks
+
+    /// The place as the file has it, so it stands when the program starts again.
+    func addBookmark() {
+        guard let spot else { return }
+        let place = libraries()?.place(of: spot) ?? .address(spot)
+        marks.add(ProcessText.shown(PlaceText.short(place)), place)
+    }
+    func go(to mark: ProcessLabBytesMarks.Mark) {
+        switch mark.place.workedOut(in: libraries(), parent: nil) {
+        case .at(let address): show(address)
+        case .nowhere(let fault): say(PlaceWords.fault(fault))
+        }
+    }
+
+    // MARK: menus and keys
+
+    /// Before Copy in the right click.
+    private func entries() -> [NSMenuItem] {
+        let follow = ProcessMenuItem(title: "Follow Pointer") { [weak self] in self?.follow() }
+        follow.isEnabled = target != nil
+        follow.toolTip = "Goes where the eight bytes at the selection point to, without the signature in their top bits (Command-click)"
+        let add = ProcessMenuItem(title: "Add Bookmark") { [weak self] in self?.addBookmark() }
+        return [follow, add]
+    }
+
+    func choicesMenu() -> NSMenu {
+        let menu = NSMenu()
+        for one in choices { menu.addItem(ProcessMenuItem(title: ProcessText.shown(one.text)) { [weak self] in self?.show(one.value) }) }
+        return menu
+    }
+
+    /// The fields, for Command-L and Command-F.
+    var goField: ProcessLabModel.Field?, findField: ProcessLabModel.Field?
+
+    /// Wherever the keys are in the window. While a text is typed, Command-Z is the field's.
+    func key(_ event: NSEvent, isTyping: Bool) -> Bool {
+        guard event.type == .keyDown else { return false }
+        let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let letter = event.typedWithoutOption ?? event.charactersIgnoringModifiers?.lowercased()
+        let run: () -> Void
+        switch (letter, held) {
+        case ("[", .command): run = goBack
+        case ("]", .command): run = goForward
+        case ("l", .command): run = { [weak self] in self?.focus(self?.goField) }
+        case ("f", .command): run = { [weak self] in self?.focus(self?.findField) }
+        case ("g", .command): run = { [weak self] in self?.look(for: .next) }
+        case ("g", [.command, .shift]), ("G", [.command, .shift]): run = { [weak self] in self?.look(for: .back) }
+        case ("d", .command): run = addBookmark
+        case ("z", .command) where !isTyping && marks.canUndo: run = marks.undo
+        default: return false
+        }
+        if !event.isARepeat || letter == "[" || letter == "]" { run() }
+        return true
+    }
+    private func focus(_ field: ProcessLabModel.Field?) {
+        guard let field = field?.view else { return }
+        field.window?.makeFirstResponder(field)
+    }
+
+    // MARK: find
+
+    /// From the selection on, or from the first byte on screen, which then counts too.
+    func look(for way: ByteFind.Way) {
+        guard let view, let source else { return }
+        let top = view.place.top, chosen = view.selection?.range.lowerBound, mine = turn
+        find.prepare(way) { [weak self] in
+            // The regions of now: the program may have taken new memory since.
+            let found = await source.regions()
+            guard let self, turn == mine else { return nil }
+            guard let found else { gone(); return nil }
+            regions = found
+            look()
+            return (found, chosen ?? (way == .next && top > 0 ? top - 1 : top))
+        }
+    }
+}

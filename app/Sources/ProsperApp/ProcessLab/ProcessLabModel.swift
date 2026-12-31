@@ -43,6 +43,8 @@ final class ProcessLabModel: ObservableObject {
     var showNames: () -> Void = {}
     /// #3446: opens the window of the memory regions.
     var showRegions: () -> Void = {}
+    /// #3445: opens the window of the bytes, at this address if there is one.
+    var showBytes: (UInt64?) -> Void = { _ in }
 
     private let readLibraries: Libraries, keepHeight: (Double) -> Void
     private var watches: Set<AnyCancellable> = [], reading: Task<Void, Never>?, copying: Task<Void, Never>?, libraryNumber: UInt64 = 0
@@ -339,6 +341,10 @@ final class ProcessLabModel: ObservableObject {
         }
         if letter == "r", session.state == .open {      // #3446
             if !event.isARepeat { showRegions() }
+            return true
+        }
+        if letter == "b", session.state == .open {     // #3445
+            if !event.isARepeat { showBytes(nil) }
             return true
         }
         let control: ScanControl

@@ -33,6 +33,17 @@ public struct SeenBytes: Equatable, Sendable {
         return bytes[Int(address - start)].map(Byte.value) ?? .hole
     }
 
+    /// #3445: the same stretch, with what a later reading found in it.
+    public func renewed(by new: SeenBytes) -> SeenBytes {
+        guard !bytes.isEmpty, !new.bytes.isEmpty else { return self }
+        let low = max(start, new.start), high = min(start + UInt64(bytes.count - 1), new.start + UInt64(new.bytes.count - 1))
+        guard low <= high else { return self }
+        var all = bytes
+        let from = Int(low - new.start), count = Int(high - low) + 1
+        all.replaceSubrange(Int(low - start)..<Int(low - start) + count, with: new.bytes[from..<from + count])
+        return SeenBytes(start: start, bytes: all)
+    }
+
     public func covers(_ range: ClosedRange<UInt64>) -> Bool {
         range.lowerBound >= start && range.upperBound - start < UInt64(bytes.count)
     }

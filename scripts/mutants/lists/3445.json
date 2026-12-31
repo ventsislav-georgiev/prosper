@@ -1,0 +1,86 @@
+{
+ "entry": 3445,
+ "filter": "ByteFindTests|ByteViewLiveTests|ProcessLabBytesTests",
+ "mutants": [
+  {
+   "name": "m1_reads_while_covered",
+   "file": "app/Sources/ProsperApp/ProcessLab/ByteViewModel.swift",
+   "old": "guard let clock, !isGone, rows > 0, isOnScreen() else { return ticker = nil }",
+   "new": "guard let clock, !isGone, rows > 0 else { return ticker = nil }",
+   "filter": "ByteViewLiveTests/testCoveredItHasNoTimerAndReadsNothing",
+   "expect": "killed"
+  },
+  {
+   "name": "m2_two_reads_at_once",
+   "file": "app/Sources/ProsperApp/ProcessLab/ByteViewModel.swift",
+   "old": "guard reading == nil else { return }",
+   "new": "",
+   "filter": "ByteViewLiveTests/testOneReadingAtATime",
+   "expect": "killed"
+  },
+  {
+   "name": "m3_a_late_answer_is_shown",
+   "file": "app/Sources/ProsperApp/ProcessLab/ByteViewModel.swift",
+   "old": "if low > high { return }",
+   "new": "if low > high { seen = new; return onChange() }",
+   "filter": "ByteViewLiveTests/testAnAnswerForAPlaceTheViewHasLeftIsDropped",
+   "expect": "killed"
+  },
+  {
+   "name": "m4_an_unreadable_byte_is_00",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabBytesSource.swift",
+   "old": "bytes += [UInt8?](repeating: nil, count: spot.count)",
+   "new": "bytes += [UInt8?](repeating: 0, count: spot.count)",
+   "filter": "ProcessLabBytesTests/testTheSourceReadsPagesAndRegionsAndKnowsTheEnd",
+   "expect": "killed"
+  },
+  {
+   "name": "m5_follow_goes_to_where_nothing_lies",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabBytes.swift",
+   "old": "guard found.region(at: range.lowerBound) != nil else {",
+   "new": "guard turn == before else {",
+   "filter": "ProcessLabBytesTests/testFollowGoesOnlyWhereSomethingLies",
+   "expect": "killed"
+  },
+  {
+   "name": "m6_back_forgets_the_selection",
+   "file": "app/Sources/ProsperApp/ProcessLab/ByteViewModel.swift",
+   "old": "selection = place.selection?.fitted(to: layout)",
+   "new": "selection = nil",
+   "filter": "ProcessLabBytesTests/testBackAndForwardBringThePlaceAndTheSelection",
+   "expect": "killed"
+  },
+  {
+   "name": "m7_find_runs_past_its_limit",
+   "file": "app/Sources/ProcessMemoryCore/ByteFind.swift",
+   "old": "max(size, 1), max(limit, 1))",
+   "new": "max(size, 1), .max)",
+   "filter": "ByteFindTests/testItStopsAtItsLimitAndGoesOn",
+   "expect": "killed"
+  },
+  {
+   "name": "m8_find_misses_a_hit_over_a_border",
+   "file": "app/Sources/ProcessMemoryCore/ByteFind.swift",
+   "old": "more = UInt64(wanted.longest - 1)",
+   "new": "more = 0",
+   "filter": "ByteFindTests/testAHitOverTheBorderOfTwoPiecesAndOfTwoRegionsIsFound",
+   "expect": "killed"
+  },
+  {
+   "name": "m9_the_bytes_stay_after_the_end",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabBytes.swift",
+   "old": "if state != .open { leave() }",
+   "new": "if state == .none { leave() }",
+   "filter": "ProcessLabBytesTests/testTheBytesOfAnEndedProgramGoAway",
+   "expect": "killed"
+  },
+  {
+   "name": "m10_copy_without_the_mark",
+   "file": "app/Sources/ProsperApp/ProcessLab/ByteViewModel.swift",
+   "old": "layout: layout, seen: has, locale: locale)], isSecret: true)",
+   "new": "layout: layout, seen: has, locale: locale)], isSecret: false)",
+   "filter": "ByteViewTests/testCopyAndItsMenu",
+   "expect": "killed"
+  }
+ ]
+}

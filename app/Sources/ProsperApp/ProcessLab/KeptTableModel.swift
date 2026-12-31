@@ -58,6 +58,8 @@ final class KeptTableModel {
     var onStep: ((KeptAct, _ back: Bool?) -> Void)?
     /// #3444: a file was let go on the table.
     var onFile: ((URL) -> Void)?
+    /// #3445: shows the bytes at an address; nil: nobody can.
+    var onShowBytes: ((UInt64) -> Void)?
     /// #3214 fills it: writes the value of the choice to these rows. Nil: the choices can be read and not chosen.
     var onChoose: ((Set<KeptID>, KeptChoice) -> Void)? { didSet { onValues?() } }
     var clipboard = KeptTableClipboard.general

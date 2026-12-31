@@ -2,7 +2,7 @@ import AppKit
 import ProcessMemoryCore
 import SwiftUI
 
-/// #3376: the byte view with its bar above and one line below. Nobody shows it yet.
+/// #3376: the byte view with its bar above and one line below. #3445: the window of the bytes shows it.
 struct ByteViewPane: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var model: ByteViewModel
@@ -51,7 +51,8 @@ enum ByteViewMenu {
 
     /// The right click.
     static func menu(_ model: ByteViewModel) -> NSMenu {
-        let menu = empty(), canCopy = model.selection != nil
+        let menu = empty(), canCopy = model.selection != nil, more = model.more()
+        if !more.isEmpty { menu.items = more + [.separator()] }
         for (title, form) in [("Copy as Shown", ByteCopy.Form.numbers), ("Copy as Hex", .hex), ("Copy as Text", .text)] {
             let item = ProcessMenuItem(title: title) { [weak model] in model?.copy(form) }
             item.isEnabled = canCopy

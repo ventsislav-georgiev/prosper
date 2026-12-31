@@ -8,6 +8,8 @@ struct ByteViewLook {
     let text = NSColor(Neon.textPrimary), dim = NSColor(Neon.textSecondary), line = NSColor(Neon.stroke)
     let background = NSColor(Neon.card), raised = NSColor(Neon.cardHi)
     let mark = NSColor(ThemeRuntime.increaseContrast ? Neon.stroke : Neon.blue)
+    /// #3445: the ground of a changed byte, by how strong its mark still is.
+    func ground(_ strength: Double) -> NSColor { background.blended(withFraction: 0.45 * strength, of: mark) ?? raised }
     let font = NSFont.monospacedSystemFont(ofSize: sz(12), weight: .regular)
     let rowHeight = sz(18), pad = sz(8)
     /// Of every character.
@@ -42,6 +44,8 @@ final class ByteView: NSView {
     let upright = ByteViewBar(frame: NSRect(x: 0, y: 0, width: 16, height: 100)), level = ByteViewBar(frame: NSRect(x: 0, y: 0, width: 100, height: 16))
     /// For a hidden window in tests.
     var isCovered: (NSWindow) -> Bool = { !$0.occlusionState.contains(.visible) }
+    /// #3445: a changed byte then has a line below it too.
+    var differentiates: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldDifferentiateWithoutColor }
     private(set) var look = ByteViewLook(generation: -1)
     /// Rows drawn since it was made, for the test that no other row is.
     private(set) var drawnRows = 0
@@ -103,6 +107,10 @@ final class ByteView: NSView {
     override func viewDidUnhide() {
         super.viewDidUnhide()
         model.ask()
+    }
+    override func viewDidHide() {
+        super.viewDidHide()
+        model.ask()         // #3445: its timer ends
     }
     @objc private func seenAgain() { model.ask() }
 
@@ -220,8 +228,11 @@ final class ByteView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        if event.modifierFlags.contains(.command), model.onFollow != nil { return follow(convert(event.locationInWindow, from: nil)) }
         press(convert(event.locationInWindow, from: nil), extending: event.modifierFlags.contains(.shift))
     }
+    /// #3445
+    func follow(_ point: NSPoint) { model.onFollow?(address(at: point)) }
     func press(_ point: NSPoint, extending: Bool) { model.select(address(at: point), extending: extending) }
 
     override func mouseDragged(with event: NSEvent) { drag(to: convert(event.locationInWindow, from: nil)) }
@@ -291,6 +302,7 @@ final class ByteView: NSView {
             drawnRows += 1
             let row = layout.row(model.top + UInt64(index))
             drawSelection(row, layout, y: rect.minY)
+            drawMarks(row, layout, y: rect.minY)
             draw(pieces(row, layout), y: rect.minY)
         }
         look.raised.setFill()
@@ -369,6 +381,28 @@ final class ByteView: NSView {
             if to == range.upperBound { edges.append(NSRect(x: rect.minX, y: rect.maxY - edge, width: rect.width, height: edge)) }
             for part in edges { part.fill() }
         }
+    }
+
+    /// #3445: a changed byte in both columns. A number of several bytes is marked as its last changed one.
+    private func drawMarks(_ row: ByteRow, _ layout: ByteLayout, y: CGFloat) {
+        let size = layout.way.size, signs = differentiates()
+        var numbers: [Int: Double] = [:]
+        func fill(_ column: Int, _ width: Int, _ strength: Double) {
+            let rect = NSRect(x: x(column), y: y + 1, width: CGFloat(width) * look.advance, height: look.rowHeight - 2)
+            look.ground(strength).setFill()
+            rect.fill()
+            guard signs else { return }
+            let line = max(sz(1.5), 1)
+            look.text.setFill()
+            NSRect(x: rect.minX, y: rect.maxY - line, width: rect.width, height: line).fill()
+        }
+        for place in 0..<row.count {
+            guard let strength = model.mark(at: row.range.lowerBound + UInt64(place)) else { continue }
+            let column = row.lead + place
+            numbers[column / size] = max(numbers[column / size] ?? 0, strength)
+            fill(layout.column(text: column), 1, strength)
+        }
+        for (number, strength) in numbers { fill(layout.column(number: number), layout.way.width, strength) }
     }
 
     // MARK: VoiceOver

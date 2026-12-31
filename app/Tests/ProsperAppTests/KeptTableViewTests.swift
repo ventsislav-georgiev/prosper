@@ -175,7 +175,12 @@ final class KeptTableViewTests: XCTestCase {
 
     func testTheMenuOfARow() throws {
         let s = stage(), model = s.rig.model
+        XCTAssertFalse(try s.item("Show Bytes", in: s.controller.menu(at: 1)).isEnabled, "nobody can show them")
+        var shown: [UInt64] = []
+        s.rig.model.onShowBytes = { shown.append($0) }      // #3445
         let menu = s.controller.menu(at: 1)
+        try (s.item("Show Bytes", in: menu) as? ProcessMenuItem)?.press()
+        if case .at(let address)? = model.list.address(of: s.ids[1]) { XCTAssertEqual(shown, [address]) } else { XCTAssertEqual(shown, []) }
         XCTAssertEqual(s.controller.selected, [s.ids[1]], "the row under the pointer")
         try (s.item("Show Value", "Binary (0 and 1)", in: menu) as? ProcessMenuItem)?.press()
         XCTAssertEqual(model.list[s.ids[1]]?.data?.show, .binary)

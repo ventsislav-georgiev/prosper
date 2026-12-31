@@ -574,6 +574,10 @@ final class ProcessLabWindowTests: XCTestCase {
         await draw(s)
         let pane = try pane(s), now = try XCTUnwrap(ProcessLabHitsPane.Column.allCases.firstIndex(of: .now))
         XCTAssertEqual(pane.menu(at: 1)?.items.first?.isEnabled, true)
+        var shown: [UInt64?] = []
+        s.model.showBytes = { shown.append($0) }     // #3445
+        (pane.menu(at: 1)?.items.first { $0.title == "Show Bytes" } as? ProcessMenuItem)?.press()
+        XCTAssertEqual(shown, [0x1004])
         pane.beginChange([1])
         let cell = try XCTUnwrap(pane.table.view(atColumn: now, row: 1, makeIfNecessary: true) as? ProcessLabHitCell)
         XCTAssertTrue(cell.label.isEditable)

@@ -152,6 +152,9 @@ final class ProcessLabSession: ObservableObject {
         deinit { source.end() }
     }
     private var named: Named?
+    /// #3445: the way of the window of the bytes to the tool. Its own, so that a find waits for no table of names.
+    private final class ByteWayIn { let source: ProgramToolSource; init(_ source: ProgramToolSource) { self.source = source }; deinit { source.end() } }
+    private var byteWayIn: ByteWayIn?
     /// Goes up whenever `names` has something new.
     @Published private(set) var namesTurn = 0
 
@@ -223,8 +226,15 @@ final class ProcessLabSession: ObservableObject {
         return names
     }
 
+    /// #3445: for reading only; nil: no program is open. It is over with the program, and then says so.
+    var byteSource: ProgramToolSource? {
+        guard state == .open, let tool else { return nil }
+        if byteWayIn == nil { byteWayIn = ByteWayIn(ProgramToolSource(tool)) }
+        return byteWayIn?.source
+    }
+
     private func dropTool() {
-        named = nil
+        (named, byteWayIn) = (nil, nil)
         if let tool {
             leaving[turn] = tool
             tool.stop()

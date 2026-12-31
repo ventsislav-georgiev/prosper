@@ -590,9 +590,10 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         add("Change Value\u{2026}", to: menu, isEnabled: !data.isEmpty && model.choiceObstacle == nil) { $0.beginChange(ids) }
         addMenu("Hold", data.isEmpty || model.choiceObstacle != nil ? nil : holdMenu(ids))
         add("Names for Values\u{2026}", to: menu, isEnabled: !data.isEmpty) { $0.editChoices(ids) }
+        // #3445: the address as it was last worked out.
+        let address: UInt64? = if ids.count == 1, let id = ids.first, case .at(let at)? = model.list.address(of: id) { at } else { nil }
+        add("Show Bytes", to: menu, isEnabled: address != nil && model.onShowBytes != nil && !model.isGone) { if let address { $0.model.onShowBytes?(address) } }
         // #3443
-        var address: UInt64?
-        if ids.count == 1, let id = ids.first, case .at(let found)? = model.list.address(of: id) { address = found }
         menu.addItem(processLabNameItem(address, isOn: model.nameSheet != nil) { [weak self] in
             if let self, let window = outline.window, let sheet = model.nameSheet?($0, rows.first?.name ?? "") { present(sheet, window) }
         })

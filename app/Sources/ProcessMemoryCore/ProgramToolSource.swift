@@ -76,6 +76,27 @@ package final class ProgramToolSource: ProgramModuleSource, ImageSource, @unchec
         return done
     }
 
+    // MARK: the window of the bytes (#3445)
+
+    /// The most regions that are taken: a program with more has a list that is not whole.
+    static let mostRegions = 1 << 20
+
+    package func regions() throws(ReadFault) -> ByteRegions {
+        var all: [MachRegion] = []
+        while true {
+            guard case .regions(let part, _, let count) = try ask(.regions(.all, from: all.count)) else { throw .unreadable }
+            all += part.regions
+            if all.count >= count { return ByteRegions(all, isWhole: part.isWhole) }
+            if part.regions.isEmpty || all.count >= Self.mostRegions { return ByteRegions(all, isWhole: false) }
+        }
+    }
+
+    /// One question: `mostBytes` at most. One answer for each spot; nil: cannot be read.
+    package func values(_ spots: [MemorySpot]) throws(ReadFault) -> [[UInt8]?] {
+        guard case .values(let values) = try ask(.values(spots)), values.count == spots.count else { throw .unreadable }
+        return values
+    }
+
     /// The pieces of the next question; none past the end of all addresses.
     private static func spots(_ offset: UInt64, from done: Int, of all: Int) -> [MemorySpot] {
         var (at, isOver) = offset.addingReportingOverflow(UInt64(done))

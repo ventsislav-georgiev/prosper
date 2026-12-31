@@ -69,8 +69,8 @@
   {
    "name": "a-short-answer-is-taken-as-it-is",
    "file": "app/Sources/ProsperApp/ProcessLab/ByteViewModel.swift",
-   "old": "seen = answer.over(wanted) }",
-   "new": "seen = answer; if !answer.covers(wanted) { isGone = true } }",
+   "old": "take(answer.over(wanted)) }",
+   "new": "take(answer); if !answer.covers(wanted) { isGone = true } }",
    "filter": "ByteViewTests/testAnEndedProgramAndAShortAnswer",
    "expect": "killed"
   },

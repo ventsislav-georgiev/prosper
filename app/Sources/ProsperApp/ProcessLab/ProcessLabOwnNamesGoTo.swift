@@ -200,7 +200,7 @@ extension ProcessLabModel {
         return true
     }
 
-    /// #3443: until the bytes have a view (#3216): the row of this address, in the results or the list; else the list can take it.
+    /// #3443: the row of this address, in the results or the list; else its bytes can be seen, and the list can take it.
     func show(address: UInt64) {
         let turn = session.listTurn
         if let hit = session.hits.first(where: { $0.at == address }) { return show(hit: hit.id, address) }
@@ -253,7 +253,7 @@ extension ProcessLabModel {
 
 /// What the menu of the bar offers.
 struct ProcessLabBarMenu: Equatable {
-    enum Verb { case changing, pick, files, regions, names, goTo }
+    enum Verb { case changing, pick, files, bytes, regions, names, goTo }
     let changing: ProcessLabChanging?, isOpen: Bool
     @MainActor init(_ session: ProcessLabSession) { (changing, isOpen) = (ProcessLabChanging(session), session.state == .open) }
 }
@@ -263,6 +263,7 @@ extension ProcessLabModel {
         case .changing: session.pressChanging()
         case .pick: open(.picker)
         case .files: showFiles()
+        case .bytes: showBytes(nil)
         case .regions: showRegions()
         case .names: showNames()
         case .goTo: own.goTo.show()
@@ -277,13 +278,15 @@ struct ProcessLabWindowButtons<Files: View>: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: sz(8)) { files; regions; names; goTo }
-            HStack(spacing: sz(8)) { files; regions; names }
-            HStack(spacing: sz(8)) { files; regions }
+            HStack(spacing: sz(8)) { files; bytes; regions; names; goTo }
+            HStack(spacing: sz(8)) { files; bytes; regions; names }
+            HStack(spacing: sz(8)) { files; bytes; regions }
+            HStack(spacing: sz(8)) { files; bytes }
             files
         }
     }
 
+    private var bytes: some View { ProcessButton(title: ProcessLabView.bytes) { [weak model] in model?.run(.bytes) }.help("Shows the bytes of this program (\u{2325}\u{2318}B)") }
     private var regions: some View { ProcessButton(title: ProcessLabView.regions) { [weak model] in model?.run(.regions) }.help("Shows all regions of memory this program has (\u{2325}\u{2318}R)") }
     private var names: some View { ProcessButton(title: ProcessLabModel.names) { [weak model] in model?.run(.names) }.help("Shows your names for addresses") }
     private var goTo: some View { ProcessButton(title: "Go To") { [weak model] in model?.run(.goTo) }.help("Goes to an address that you type (\u{2318}L)") }
@@ -304,6 +307,7 @@ struct ProcessLabGoToView: View {
                 HStack(spacing: sz(8)) {
                     field
                     if goTo.offer != nil {
+                        ProcessButton(title: "Show Bytes") { [weak model] in if let at = model?.own.goTo.offer { model?.showBytes(at) } }.help("Shows what lies at this address")
                         ProcessButton(title: "Add to List") { [weak model] in model?.addGoneTo() }.help("Puts this address into the list below")
                     }
                     ProcessButton(title: "Go") { [weak goTo] in Task { await goTo?.enter() } }.help("Shows the row of this address (Return)")
