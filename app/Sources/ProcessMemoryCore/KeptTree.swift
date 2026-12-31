@@ -9,12 +9,20 @@ public struct KeptID: Hashable, Sendable {
 public struct KeptData: Equatable, Sendable {
     public var place: KeptPlace
     public var kind: ValueType
-    public var isHex: Bool
+    public var show: KeptShow
+    /// Names for some of its values; most rows have none.
+    public var choices: [KeptChoice]
+    public var isHex: Bool {
+        get { show == .hex }
+        set { if newValue { show = .hex } else if show == .hex { show = .usual } }
+    }
 
     public init(place: KeptPlace, kind: ValueType, isHex: Bool = false) {
-        self.place = place
-        self.kind = kind
-        self.isHex = isHex
+        self.init(place: place, kind: kind, show: isHex ? .hex : .usual)
+    }
+
+    public init(place: KeptPlace, kind: ValueType, show: KeptShow, choices: [KeptChoice] = []) {
+        (self.place, self.kind, self.show, self.choices) = (place, kind, show, choices)
     }
 }
 

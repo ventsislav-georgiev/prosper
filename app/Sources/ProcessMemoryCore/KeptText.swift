@@ -1,0 +1,256 @@
+import Foundation
+
+/// A row and how far it stands to the right; 0 for the topmost.
+public struct KeptLine: Equatable, Sendable {
+    public let depth: Int
+    public let content: KeptContent
+    public init(depth: Int, content: KeptContent) { (self.depth, self.content) = (depth, content) }
+}
+
+public struct KeptTextFault: Error, Equatable, Sendable {
+    public enum Reason: Equatable, Sendable {
+        case noRows, tooLong, otherVersion
+        case tooManyRows(limit: Int)
+        case indent, name, quote, missing
+        case address(PlaceRefusal.Reason)
+        case kind, word, twice, choice
+    }
+
+    /// 1 for the first line of the text; nil when it is about all of it.
+    public let line: Int?
+    public let reason: Reason
+}
+
+/// #3377: rows as text that a person can read, and back:
+///
+///     Process Lab rows, version 1
+///     "Player"; group; red
+///       "Health"; program+1A20; int32; hex; blue; "0" = "Dead", "100" = "Full"
+///
+/// Two blanks to the right for each row above. In quotes, `\"`, `\\` and `\u{...}` stand for signs that would not be seen or
+/// would end the text. No value is in it: only the name, the address, the type and how the row looks.
+public enum KeptText {
+    public static let title = "Process Lab rows, version "
+    static let version = "1"
+    static let lengthLimit = 8_000_000
+
+    public static func write(_ lines: [KeptLine]) -> String {
+        ([title + version] + lines.map { line in
+            let row = line.content
+            var parts = [quoted(row.name)]
+            if let data = row.data {
+                let place = PlaceText.whole(data.place)
+                let isPlain = place != "group" && !place.unicodeScalars.contains { "\";\\".unicodeScalars.contains($0) || isHidden($0) }
+                parts += [isPlain ? place : quoted(place), data.kind.rawValue]
+                if data.show != .usual { parts.append(data.show.rawValue) }
+            } else {
+                parts.append("group")
+            }
+            if let color = row.color { parts.append(color.rawValue) }
+            if let choices = row.data?.choices, !choices.isEmpty {
+                parts.append(choices.map { "\(quoted($0.value)) = \(quoted($0.name))" }.joined(separator: ", "))
+            }
+            return String(repeating: "  ", count: line.depth) + parts.joined(separator: "; ")
+        }).joined(separator: "\n") + "\n"
+    }
+
+    /// All rows or none.
+    public static func read(_ text: String, limits: KeptLimits = KeptLimits()) throws(KeptTextFault) -> [KeptLine] {
+        guard text.utf8.count <= lengthLimit else { throw KeptTextFault(line: nil, reason: .tooLong) }
+        let all = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated()
+            .filter { !$0.element.allSatisfy(\.isWhitespace) }
+        guard let first = all.first else { throw KeptTextFault(line: nil, reason: .noRows) }
+        let head = first.element.trimmingCharacters(in: .whitespaces)
+        guard head.hasPrefix(title) else { throw KeptTextFault(line: nil, reason: .noRows) }
+        guard head == title + version else { throw KeptTextFault(line: first.offset + 1, reason: .otherVersion) }
+        guard all.count > 1 else { throw KeptTextFault(line: nil, reason: .noRows) }
+        guard all.count - 1 <= limits.rows else { throw KeptTextFault(line: nil, reason: .tooManyRows(limit: limits.rows)) }
+        var result: [KeptLine] = []
+        for (at, line) in all.dropFirst() {
+            do throws(Stop) {
+                let blanks = line.prefix { $0 == " " }.count
+                guard blanks % 2 == 0, blanks / 2 <= (result.last?.depth ?? -1) + 1 else { throw Stop(.indent) }
+                var reader = LineReader(line.dropFirst(blanks))
+                result.append(KeptLine(depth: blanks / 2, content: try reader.row()))
+            } catch { throw KeptTextFault(line: at + 1, reason: error.reason) }
+        }
+        return result
+    }
+
+    static func quoted(_ text: String) -> String {
+        var out = "\""
+        for scalar in text.unicodeScalars {
+            if scalar == "\"" || scalar == "\\" {
+                out += "\\" + String(scalar)
+            } else if isHidden(scalar) {
+                out += "\\u{" + String(scalar.value, radix: 16, uppercase: true) + "}"
+            } else {
+                out.unicodeScalars.append(scalar)
+            }
+        }
+        return out + "\""
+    }
+
+    /// Signs without a picture. The one that joins the parts of an emoji stays.
+    private static func isHidden(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .control, .lineSeparator, .paragraphSeparator: true
+        case .format: scalar.value != 0x200D
+        default: false
+        }
+    }
+
+    struct Stop: Error {
+        let reason: KeptTextFault.Reason
+        init(_ reason: KeptTextFault.Reason) { self.reason = reason }
+    }
+
+    private struct LineReader {
+        private let scalars: [Unicode.Scalar]
+        private var at = 0
+
+        init(_ line: Substring) { scalars = Array(line.unicodeScalars) }
+
+        private var next: Unicode.Scalar? { at < scalars.count ? scalars[at] : nil }
+
+        private mutating func skipBlanks() { while let next, next.properties.isWhitespace { at += 1 } }
+
+        /// Passes over this sign and the blanks around it.
+        private mutating func take(_ sign: Unicode.Scalar) -> Bool {
+            skipBlanks()
+            guard next == sign else { return false }
+            at += 1
+            skipBlanks()
+            return true
+        }
+
+        mutating func row() throws(Stop) -> KeptContent {
+            guard next == "\"" else { throw Stop(.name) }
+            var row = KeptContent(name: try quoted(), data: nil)
+            guard take(";") else { throw Stop(.missing) }
+            if next == "\"" {
+                row.data = try data(place: try quoted())
+            } else {
+                let word = bare()
+                if word != "group" { row.data = try data(place: word) }
+            }
+            var hasShow = false
+            while true {
+                skipBlanks()
+                guard next != nil else { return row }
+                guard take(";") else { throw Stop(.word) }
+                if next == "\"" {
+                    guard row.data != nil else { throw Stop(.word) }
+                    guard row.data?.choices.isEmpty == true else { throw Stop(.twice) }
+                    row.data?.choices = try choices()
+                    continue
+                }
+                let word = bare()
+                if let color = KeptColor(rawValue: word) {
+                    guard row.color == nil else { throw Stop(.twice) }
+                    row.color = color
+                } else if let show = KeptShow(rawValue: word), let kind = row.data?.kind, show.fits(kind) {
+                    guard !hasShow else { throw Stop(.twice) }
+                    hasShow = true
+                    row.data?.show = show
+                } else {
+                    throw Stop(.word)
+                }
+            }
+        }
+
+        private mutating func data(place text: String) throws(Stop) -> KeptData {
+            let place = try KeptText.place(text)
+            guard take(";") else { throw Stop(.missing) }
+            guard let kind = ValueType(rawValue: bare()) else { throw Stop(.kind) }
+            return KeptData(place: place, kind: kind)
+        }
+
+        private mutating func choices() throws(Stop) -> [KeptChoice] {
+            var result: [KeptChoice] = []
+            repeat {
+                guard result.count < KeptChoice.limit, next == "\"" else { throw Stop(.choice) }
+                let value = try quoted()
+                guard take("="), next == "\"" else { throw Stop(.choice) }
+                let name = try quoted()
+                guard !value.isEmpty, !name.isEmpty else { throw Stop(.choice) }
+                result.append(KeptChoice(value: value, name: name))
+            } while take(",")
+            return result
+        }
+
+        private mutating func bare() -> String {
+            var word = String.UnicodeScalarView()
+            while let next, next != ";" {
+                word.append(next)
+                at += 1
+            }
+            return String(word).trimmingCharacters(in: .whitespaces)
+        }
+
+        private mutating func quoted() throws(Stop) -> String {
+            var text = String.UnicodeScalarView()
+            at += 1
+            while let sign = next {
+                at += 1
+                if sign == "\"" { return String(text) }
+                guard sign == "\\" else {
+                    text.append(sign)
+                    continue
+                }
+                guard let kind = next else { break }
+                at += 1
+                switch kind {
+                case "\"", "\\": text.append(kind)
+                case "u":
+                    guard next == "{", let end = scalars[at...].firstIndex(of: "}"), (2...7).contains(end - at),
+                          let code = UInt32(String(String.UnicodeScalarView(scalars[(at + 1)..<end])), radix: 16),
+                          let scalar = Unicode.Scalar(code) else { throw Stop(.quote) }
+                    text.append(scalar)
+                    at = end + 1
+                default: throw Stop(.quote)
+                }
+            }
+            throw Stop(.quote)
+        }
+    }
+
+    /// The program need not run here, so the name of a library is taken as it stands.
+    private static func place(_ text: String) throws(Stop) -> KeptPlace {
+        do throws(PlaceRefusal) {
+            return try PlaceReader(libraries: nil).read(text).place
+        } catch {
+            guard error.reason == .unknownName || error.reason == .notHere,
+                  let range = Range(NSRange(error.range), in: text) else { throw Stop(.address(error.reason)) }
+            var name = String(text[range])
+            if name.count > 1, name.hasPrefix("\""), name.hasSuffix("\"") {
+                name = String(name.dropFirst().dropLast()).replacingOccurrences(of: "\"\"", with: "\"")
+            }
+            do throws(PlaceRefusal) {
+                return try PlaceReader(libraries: nil, known: [.named(name)]).read(text).place
+            } catch { throw Stop(.address(error.reason)) }
+        }
+    }
+}
+
+public extension KeptWords {
+    /// Why nothing was pasted. Carries nothing of the text.
+    static func paste(_ fault: KeptTextFault, locale: Locale) -> String {
+        let why = switch fault.reason {
+        case .noRows: "The clipboard holds no rows of Process Lab."
+        case .tooLong: "The text is too long."
+        case .otherVersion: "These rows come from another version of Prosper."
+        case .tooManyRows(let limit): "The list can hold \(limit.formatted(.number.locale(locale))) rows at most."
+        case .indent: "The row begins too far to the right, or with an odd number of blanks."
+        case .name: "The row does not begin with a name in quotes."
+        case .quote: "A text in quotes does not end, or has a \\ that means nothing."
+        case .missing: "The address or the type is missing."
+        case .address(let reason): PlaceWords.refusal(reason, locale: locale)
+        case .kind: "There is no type with this name."
+        case .word: "There is a word here that means nothing."
+        case .twice: "The same thing is said twice."
+        case .choice: "The names for values are not written as \"1\" = \"On\"."
+        }
+        return "Nothing was pasted. " + (fault.line.map { "Line \($0.formatted(.number.locale(locale))): " } ?? "") + why
+    }
+}

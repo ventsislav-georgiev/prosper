@@ -1,0 +1,660 @@
+import AppKit
+import ProcessMemoryCore
+import ProsperEngineKernel
+import SwiftUI
+
+/// #3377: the table for a window in SwiftUI.
+struct KeptTableView: NSViewRepresentable {
+    let model: KeptTableModel
+    /// ThemeStore.generation
+    let generation: Int
+
+    func makeNSView(context: Context) -> KeptTablePane { KeptTablePane(model: model) }
+    func updateNSView(_ view: KeptTablePane, context: Context) { view.look(at: generation) }
+}
+
+/// The filter, a line for what has to be said, and the table. It alone knows whether anything of it is on screen.
+final class KeptTablePane: NSView, NSSearchFieldDelegate {
+    let model: KeptTableModel
+    let controller: KeptTableController
+    let field = NSSearchField(), message = NSTextField(labelWithString: "")
+    /// Whether the person can see something of the window.
+    var isSeen: (NSWindow) -> Bool = { $0.occlusionState.contains(.visible) } { didSet { checkScreen() } }
+
+    override var isFlipped: Bool { true }
+
+    init(model: KeptTableModel) {
+        self.model = model
+        controller = KeptTableController(model: model)
+        super.init(frame: NSRect(x: 0, y: 0, width: 700, height: 400))
+        field.placeholderString = "Filter"
+        field.setAccessibilityLabel("Filter by name, address or type")
+        field.toolTip = "Shows the rows with this text in their name, address or type"
+        field.delegate = self
+        field.focusRingType = .none
+        message.lineBreakMode = .byTruncatingTail
+        message.isHidden = true
+        for view in [field, message, controller.scroll] { addSubview(view) }
+        controller.outline.onFind = { [weak self] in self.map { _ = $0.window?.makeFirstResponder($0.field) } }
+        controller.onSay = { [weak self] in self?.say() }
+        model.undoManager = { [weak self] in self?.window?.undoManager }
+        applyLook()
+        say()
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    func look(at generation: Int) {
+        guard controller.look(at: generation) else { return }
+        applyLook()
+        say()
+    }
+
+    private func applyLook() {
+        field.font = .systemFont(ofSize: sz(12))
+        message.font = .systemFont(ofSize: sz(12))
+        needsLayout = true
+    }
+
+    /// The end of the program first: it lasts.
+    private func say() {
+        let text = model.isGone ? [KeptTableWords.gone + " The rows stay.", model.problem].compactMap { $0 }.joined(separator: " ") : model.problem ?? ""
+        message.textColor = NSColor(Neon.textPrimary)
+        guard message.stringValue != text else { return }
+        message.stringValue = text
+        message.toolTip = text.isEmpty ? nil : text
+        message.isHidden = text.isEmpty
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let gap = sz(6), high = max(sz(24), 22), width = max(bounds.width - 2 * gap, 0)
+        field.frame = NSRect(x: gap, y: gap, width: min(width, sz(260)), height: high)
+        var top = field.frame.maxY + gap
+        if !message.stringValue.isEmpty {
+            message.frame = NSRect(x: gap, y: top, width: width, height: sz(18))
+            top = message.frame.maxY + gap
+        }
+        controller.scroll.frame = NSRect(x: 0, y: top, width: bounds.width, height: max(bounds.height - top, 0))
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(Neon.card).setFill()
+        dirtyRect.fill()
+    }
+
+    func controlTextDidChange(_ notification: Notification) { model.setFilter(field.stringValue) }
+
+    /// Down and Return go into the table.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard selector == #selector(moveDown(_:)) || selector == #selector(insertNewline(_:)) else { return false }
+        window?.makeFirstResponder(controller.outline)
+        return true
+    }
+
+    // MARK: on screen
+
+    override func viewWillMove(toWindow new: NSWindow?) {
+        super.viewWillMove(toWindow: new)
+        if let window { NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: window) }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window {
+            NotificationCenter.default.addObserver(self, selector: #selector(checkScreen), name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        }
+        checkScreen()
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        checkScreen()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        checkScreen()
+    }
+
+    @objc private func checkScreen() { model.setOnScreen(window.map { !isHiddenOrHasHiddenAncestor && isSeen($0) } ?? false) }
+}
+
+// MARK: - The table
+
+final class KeptTableNode: NSObject {
+    let id: KeptID
+    init(_ id: KeptID) { self.id = id }
+}
+
+final class KeptOutlineView: NSOutlineView {
+    var onMenu: ((_ row: Int) -> NSMenu?)?
+    var onCopy: (() -> Void)?, onPaste: (() -> Void)?, onDelete: (() -> Void)?, onRename: (() -> Void)?, onFind: (() -> Void)?
+
+    override func menu(for event: NSEvent) -> NSMenu? { onMenu?(row(at: convert(event.locationInWindow, from: nil))) }
+
+    @objc func copy(_ sender: Any?) { onCopy?() }
+    @objc func paste(_ sender: Any?) { onPaste?() }
+
+    /// As in the Process Inspector: Command-F from anywhere in the window, the others only while the table has the keys.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if ProcessNSTableView.isCommand("f", event), let onFind {
+            onFind()
+            return true
+        }
+        if window?.firstResponder === self {
+            for (letter, run) in [("c", onCopy), ("v", onPaste)] where ProcessNSTableView.isCommand(letter, event) {
+                if !event.isARepeat { run?() }
+                return true
+            }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        switch event.keyCode {
+        case 36 where held.isEmpty, 76 where held.isEmpty: if !event.isARepeat { onRename?() }
+        case 51 where held.isEmpty, 117 where held.isEmpty: if !event.isARepeat { onDelete?() }
+        default: super.keyDown(with: event)
+        }
+    }
+}
+
+@MainActor
+final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTextFieldDelegate {
+    static let dragged = NSPasteboard.PasteboardType("com.prosper.processlab.rows")
+
+    let scroll = NSScrollView(), outline = KeptOutlineView()
+    let model: KeptTableModel
+    var onSay: (() -> Void)?
+    /// Shows the window for the names of values; a test takes it instead.
+    var present: (_ sheet: NSWindow, _ over: NSWindow) -> Void = { $1.beginSheet($0) }
+    /// Cells that were given another content, for the test that no other is touched.
+    private(set) var changedCells = 0
+    private var look = ProcessTableLook(generation: -1)
+    private var nodes: [KeptID: KeptTableNode] = [:]
+    private var isArranging = false
+    /// The rows that take the name being typed, and that name as it was.
+    private var renaming: (ids: Set<KeptID>, name: String, field: NSTextField)?
+    private var carried: Set<KeptID> = []
+
+    init(model: KeptTableModel) {
+        self.model = model
+        super.init()
+        for column in KeptColumn.allCases {
+            let c = NSTableColumn(identifier: Self.id(column))
+            c.headerCell = ProcessHeaderCell(textCell: KeptTableWords.title(column))
+            c.minWidth = sz(Self.width(column).least)
+            c.width = sz(Self.width(column).usual)
+            outline.addTableColumn(c)
+        }
+        outline.outlineTableColumn = outline.tableColumns.first
+        outline.autoresizesOutlineColumn = false
+        outline.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+        outline.allowsColumnReordering = false
+        outline.allowsMultipleSelection = true
+        outline.allowsEmptySelection = true
+        outline.style = .plain
+        outline.intercellSpacing = .zero
+        outline.focusRingType = .none
+        outline.cornerView = nil
+        outline.setAccessibilityLabel("Kept values")
+        outline.dataSource = self
+        outline.delegate = self
+        outline.registerForDraggedTypes([Self.dragged])
+        outline.setDraggingSourceOperationMask(.move, forLocal: true)
+        outline.setDraggingSourceOperationMask([], forLocal: false)
+        outline.onMenu = { [weak self] in self?.menu(at: $0) }
+        outline.onCopy = { [weak self] in self.map { $0.model.copy($0.selected) } }
+        outline.onPaste = { [weak self] in self?.paste() }
+        outline.onDelete = { [weak self] in self.map { if !$0.selected.isEmpty { $0.model.delete($0.selected) } } }
+        outline.onRename = { [weak self] in self.map { $0.beginRename($0.selected) } }
+        scroll.documentView = outline
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = true
+        model.onScreen = { [weak self] in self?.onScreen ?? [] }
+        model.onRows = { [weak self] in self?.reload() }
+        model.onValues = { [weak self] in self?.fillCells() }
+        applyLook()
+        reload()
+    }
+
+    private static func id(_ column: KeptColumn) -> NSUserInterfaceItemIdentifier { .init("\(column)") }
+    private static func column(_ c: NSTableColumn?) -> KeptColumn? { KeptColumn.allCases.first { id($0) == c?.identifier } }
+    private static func width(_ column: KeptColumn) -> (least: CGFloat, usual: CGFloat) {
+        switch column {
+        case .name: (140, 200)
+        case .address: (100, 160)
+        case .kind: (90, 250)
+        case .value: (100, 150)
+        }
+    }
+
+    // MARK: look
+
+    /// true: the look is another one.
+    func look(at generation: Int) -> Bool {
+        guard generation != look.generation else { return false }
+        look = ProcessTableLook(generation: generation)
+        applyLook()
+        reload()
+        return true
+    }
+
+    private func applyLook() {
+        outline.rowHeight = look.rowHeight
+        outline.indentationPerLevel = look.indent
+        outline.backgroundColor = look.background
+        scroll.backgroundColor = look.background
+        outline.headerView?.frame.size.height = look.headerHeight
+        for c in outline.tableColumns {
+            guard let column = Self.column(c) else { continue }
+            c.minWidth = sz(Self.width(column).least)
+            c.width = max(c.width, c.minWidth)
+        }
+        scroll.tile()
+        markHeader()
+    }
+
+    private func markHeader() {
+        for c in outline.tableColumns {
+            guard let column = Self.column(c) else { continue }
+            let title = KeptTableWords.title(column), sort = model.sort.flatMap { $0.column == column ? $0 : nil }
+            c.headerCell.stringValue = title + (sort.map { $0.isDescending ? " \u{2193}" : " \u{2191}" } ?? "")
+            c.headerCell.state = sort == nil ? .off : .on
+            c.headerCell.setAccessibilityLabel("\(title), " + (sort.map { $0.isDescending ? "sorted descending" : "sorted ascending" } ?? "not sorted"))
+            c.headerToolTip = column == .value ? "Sorts by the values known now. Rows that were not on screen yet come last." : nil
+        }
+        outline.headerView?.needsDisplay = true
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, didClick tableColumn: NSTableColumn) {
+        if let column = Self.column(tableColumn) { model.click(column) }
+    }
+
+    // MARK: rows
+
+    private func node(_ id: KeptID) -> KeptTableNode {
+        if let node = nodes[id] { return node }
+        let node = KeptTableNode(id)
+        nodes[id] = node
+        return node
+    }
+
+    private func id(at row: Int) -> KeptID? { row < 0 || row >= outline.numberOfRows ? nil : (outline.item(atRow: row) as? KeptTableNode)?.id }
+    private func rows(_ ids: Set<KeptID>) -> IndexSet { IndexSet((0..<outline.numberOfRows).filter { row in id(at: row).map(ids.contains) ?? false }) }
+    var selected: Set<KeptID> { Set(outline.selectedRowIndexes.compactMap(id(at:))) }
+    var shown: [KeptID] { (0..<outline.numberOfRows).compactMap(id(at:)) }
+
+    private var onScreen: [KeptID] {
+        let range = outline.rows(in: outline.visibleRect)
+        return (range.location..<range.location + range.length).compactMap(id(at:))
+    }
+
+    /// Selection and scroll place stay; a name that is being typed is given up, since its row may be gone.
+    private func reload() {
+        renaming = nil
+        let chosen = selected, place = scroll.contentView.bounds.origin
+        isArranging = true
+        nodes = nodes.filter { model.list[$0.key] != nil }
+        markHeader()
+        outline.reloadData()
+        func open(below parent: KeptID?) {
+            for id in model.children[parent] ?? [] where model.children[id] != nil {
+                // The outline itself keeps what a filter opened.
+                guard model.isFiltering || model.list.isOpen(id) else {
+                    outline.collapseItem(node(id))
+                    continue
+                }
+                outline.expandItem(node(id))
+                open(below: id)
+            }
+        }
+        open(below: nil)
+        outline.selectRowIndexes(rows(chosen), byExtendingSelection: false)
+        isArranging = false
+        let clip = scroll.contentView, back = clip.constrainBoundsRect(NSRect(origin: place, size: clip.bounds.size)).origin
+        if back != clip.bounds.origin {
+            clip.scroll(to: back)
+            scroll.reflectScrolledClipView(clip)
+        }
+        onSay?()
+    }
+
+    private func fillCells() {
+        outline.enumerateAvailableRowViews { view, row in
+            guard let id = self.id(at: row) else { return }
+            self.fill(view as? ProcessRowView, id)
+            for (n, column) in KeptColumn.allCases.enumerated() where n < view.numberOfColumns {
+                if let cell = view.view(atColumn: n) as? KeptCell, self.fill(cell, id, column) { self.changedCells += 1 }
+            }
+        }
+        onSay?()
+    }
+
+    private func fill(_ view: ProcessRowView?, _ id: KeptID) { view?.show(model.spoken(id), look, model.paint(id)) }
+
+    private func fill(_ cell: KeptCell, _ id: KeptID, _ column: KeptColumn) -> Bool {
+        guard renaming?.field !== cell.label else { return false }
+        return cell.show(model.content(id, column), look.paint(model.paint(id)), look, choiceObstacle: model.choiceObstacle)
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int { model.children[(item as? KeptTableNode)?.id]?.count ?? 0 }
+    func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool { (item as? KeptTableNode).map { model.children[$0.id] != nil } ?? false }
+    func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+        let rows = model.children[(item as? KeptTableNode)?.id] ?? []
+        return rows.indices.contains(index) ? node(rows[index]) : NSNull()
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
+        guard let node = item as? KeptTableNode else { return nil }
+        let view = ProcessRowView()
+        fill(view, node.id)
+        return view
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+        guard let node = item as? KeptTableNode, let column = Self.column(tableColumn) else { return nil }
+        let cell = KeptCell()
+        cell.onChoices = { [weak self, weak cell] in
+            guard let self, let cell, let menu = choiceMenu([node.id]) else { return }
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: cell.bounds.maxY), in: cell)
+        }
+        _ = fill(cell, node.id, column)
+        return cell
+    }
+
+    func outlineViewItemDidExpand(_ notification: Notification) { keepOpen(notification, true) }
+    func outlineViewItemDidCollapse(_ notification: Notification) { keepOpen(notification, false) }
+
+    /// While a filter opens all rows, opening and closing is not kept.
+    private func keepOpen(_ notification: Notification, _ isOpen: Bool) {
+        guard !isArranging, !model.isFiltering, let node = notification.userInfo?["NSObject"] as? KeptTableNode else { return }
+        model.setOpen(node.id, isOpen)
+    }
+
+    // MARK: name
+
+    /// In the first of these rows; the name goes to all of them.
+    func beginRename(_ ids: Set<KeptID>) {
+        guard let row = rows(ids).first, let id = id(at: row), let content = model.list[id] else { return }
+        outline.scrollRowToVisible(row)
+        guard let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: true) as? KeptCell else { return }
+        let name = KeptTableWords.clean(content.name)
+        cell.label.stringValue = name
+        cell.label.placeholderString = KeptWords.name(KeptContent(data: content.data))
+        cell.label.isEditable = true
+        cell.label.delegate = self
+        renaming = (ids, name, cell.label)
+        outline.window?.makeFirstResponder(cell.label)
+    }
+
+    /// By Return the keys go back to the table; by a click they go where the person clicked.
+    func controlTextDidEndEditing(_ notification: Notification) {
+        let isReturn = notification.userInfo?["NSTextMovement"] as? Int == NSTextMovement.return.rawValue
+        endRename(keeps: true, takesKeys: isReturn)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard renaming != nil, selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+        endRename(keeps: false, takesKeys: true)
+        return true
+    }
+
+    private func endRename(keeps: Bool, takesKeys: Bool) {
+        guard let now = renaming else { return }
+        renaming = nil
+        let typed = now.field.stringValue
+        if takesKeys { outline.window?.makeFirstResponder(outline) }
+        now.field.isEditable = false
+        now.field.placeholderString = nil
+        // One untouched name does not go to the other rows by a stray Return.
+        if keeps, typed != now.name { model.rename(now.ids, to: typed) } else { reload() }
+    }
+
+    func newGroup() {
+        guard let group = model.newGroup(selected) else { return }
+        // It can stand in a closed row, or not fit the filter.
+        choose([group])
+        beginRename([group])
+    }
+
+    private func paste() {
+        let new = model.paste(after: selected)
+        if !new.isEmpty { choose(Set(new)) }
+    }
+
+    private func choose(_ ids: Set<KeptID>) {
+        let rows = rows(ids)
+        outline.selectRowIndexes(rows, byExtendingSelection: false)
+        if let first = rows.first { outline.scrollRowToVisible(first) }
+    }
+
+    // MARK: menu
+
+    /// A row that is not selected is selected first, as Finder does.
+    func menu(at row: Int) -> NSMenu {
+        if id(at: row) == nil { outline.deselectAll(nil) }
+        else if !outline.selectedRowIndexes.contains(row) { outline.selectRowIndexes([row], byExtendingSelection: false) }
+        let ids = selected, rows = ids.compactMap { model.list[$0] }, data = rows.compactMap(\.data), menu = Self.menu()
+        func add(_ title: String, to menu: NSMenu, isOn: Bool = false, isEnabled: Bool = true, run: @escaping (KeptTableController) -> Void) {
+            let item = ProcessMenuItem(title: title) { [weak self] in if let self { run(self) } }
+            item.state = isOn ? .on : .off
+            item.isEnabled = isEnabled
+            menu.addItem(item)
+        }
+        func addMenu(_ title: String, _ below: NSMenu?) {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.submenu = below
+            item.isEnabled = below != nil
+            menu.addItem(item)
+        }
+        add("Rename\u{2026}", to: menu, isEnabled: !ids.isEmpty) { $0.beginRename(ids) }
+        add(ids.isEmpty ? "New Group" : "New Group from Selection", to: menu) { $0.newGroup() }
+        menu.addItem(.separator())
+
+        let colors = Self.menu()
+        add("None", to: colors, isOn: rows.allSatisfy { $0.color == nil }) { $0.model.setColor(ids, nil) }
+        for color in KeptColor.allCases {
+            add(color.rawValue.capitalized, to: colors, isOn: rows.allSatisfy { $0.color == color }) { $0.model.setColor(ids, color) }
+        }
+        addMenu("Color", ids.isEmpty ? nil : colors)
+        let kinds = Self.menu()
+        for kind in ValueType.allCases {
+            add(KeptWords.kind(kind), to: kinds, isOn: data.allSatisfy { $0.kind == kind }) { $0.model.setKind(ids, kind) }
+        }
+        addMenu("Type", data.isEmpty ? nil : kinds)
+        let shows = Self.menu()
+        for show in KeptShow.allCases {
+            add(KeptWords.show(show), to: shows, isOn: data.allSatisfy { $0.show == show }, isEnabled: data.allSatisfy { show.fits($0.kind) }) {
+                $0.model.setShow(ids, show)
+            }
+        }
+        addMenu("Show Value", data.isEmpty ? nil : shows)
+        addMenu("Set Value", choiceMenu(ids))
+        if let why = model.choiceObstacle { menu.items.last?.toolTip = why }
+        add("Names for Values\u{2026}", to: menu, isEnabled: !data.isEmpty) { $0.editChoices(ids) }
+        menu.addItem(.separator())
+        add("Copy", to: menu, isEnabled: !ids.isEmpty) { $0.model.copy(ids) }
+        add("Paste", to: menu) { $0.paste() }
+        add("Delete", to: menu, isEnabled: !ids.isEmpty) { $0.model.delete(ids) }
+        return menu
+    }
+
+    private static func menu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        return menu
+    }
+
+    /// The names of values; nil when there are none or nothing takes them.
+    func choiceMenu(_ ids: Set<KeptID>) -> NSMenu? {
+        let choices = model.choices(of: ids)
+        guard model.choiceObstacle == nil, !choices.isEmpty else { return nil }
+        let menu = Self.menu(), now = Set(ids.map { model.list.choice(of: $0) })
+        for choice in choices {
+            let item = ProcessMenuItem(title: KeptTableWords.clean("\(choice.name) (\(choice.value))")) { [weak model] in model?.choose(choice, for: ids) }
+            item.state = now == [choice] ? .on : .off
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    func editChoices(_ ids: Set<KeptID>) {
+        guard let window = outline.window else { return }
+        let text = Set(ids.compactMap { model.list[$0]?.data?.choicesText })
+        let sheet = KeptChoicesWindow(text: text.count == 1 ? text.first ?? "" : "") { [weak model] in model?.setChoices(ids, $0) }
+        present(sheet, window)
+    }
+
+    // MARK: drag
+
+    func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> (any NSPasteboardWriting)? {
+        let mark = NSPasteboardItem()
+        mark.setString("", forType: Self.dragged)       // which rows they are is kept here: nothing of them leaves the window
+        return mark
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint, forItems draggedItems: [Any]) {
+        carry(Set(draggedItems.compactMap { ($0 as? KeptTableNode)?.id }))
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) { carry([]) }
+
+    func carry(_ ids: Set<KeptID>) { carried = ids }
+
+    func spot(_ item: Any?, _ index: Int) -> KeptSpot? {
+        model.spot(for: carried, below: (item as? KeptTableNode)?.id, at: index == NSOutlineViewDropOnItemIndex ? nil : index)
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, validateDrop info: any NSDraggingInfo, proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
+        info.draggingSource as? NSOutlineView === outline && spot(item, index) != nil ? .move : []
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, acceptDrop info: any NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
+        guard info.draggingSource as? NSOutlineView === outline else { return false }
+        return drop(on: item, index)
+    }
+
+    func drop(on item: Any?, _ index: Int) -> Bool {
+        guard let spot = spot(item, index) else { return false }
+        model.move(carried, to: spot)
+        return true
+    }
+}
+
+// MARK: - A cell
+
+final class KeptCell: NSView {
+    let label = NSTextField(labelWithString: "")
+    /// Opens the names of the value.
+    let button = NSButton(title: "\u{25BE}", target: nil, action: nil)
+    var onChoices: (() -> Void)?
+    private(set) var content: KeptCellContent?
+    private var generation: Int?, fill: NSColor?, ink: NSColor?, mark: NSColor?
+
+    override var isFlipped: Bool { true }
+
+    init() {
+        super.init(frame: .zero)
+        label.lineBreakMode = .byTruncatingTail
+        label.cell?.usesSingleLineMode = true
+        label.drawsBackground = false
+        label.isBordered = false
+        label.focusRingType = .none
+        button.isBordered = false
+        button.isHidden = true
+        button.target = self
+        button.action = #selector(openChoices)
+        button.setAccessibilityLabel("Choose a value")
+        addSubview(label)
+        addSubview(button)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func openChoices() { onChoices?() }
+
+    /// false: it shows this already.
+    func show(_ new: KeptCellContent, _ paint: ProcessRowPaint?, _ look: ProcessTableLook, choiceObstacle: String?) -> Bool {
+        button.isEnabled = choiceObstacle == nil
+        button.toolTip = choiceObstacle ?? "Choose a value"
+        let mark = new.isChanged ? look.paint(.changed) : nil, on = mark ?? paint
+        let ink = new.isDim ? on?.dim ?? look.dim : on?.text ?? look.text
+        guard content != new || generation != look.generation || self.ink != ink || self.mark != mark?.fill else { return false }
+        (content, generation, self.ink, self.mark) = (new, look.generation, ink, mark?.fill)
+        label.stringValue = new.text
+        label.font = look.digits
+        label.textColor = ink
+        button.isHidden = !new.hasChoices
+        button.contentTintColor = ink
+        button.font = look.font
+        toolTip = new.hint.isEmpty ? nil : new.hint
+        needsLayout = true
+        needsDisplay = true
+        return true
+    }
+
+    override func layout() {
+        super.layout()
+        let wide = button.isHidden ? 0 : sz(18), high = min(ceil(label.intrinsicContentSize.height), bounds.height)
+        label.frame = NSRect(x: sz(4), y: ((bounds.height - high) / 2).rounded(), width: max(bounds.width - sz(8) - wide, 0), height: high)
+        button.frame = NSRect(x: bounds.width - wide - sz(2), y: 0, width: wide, height: bounds.height)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let mark else { return }
+        mark.setFill()
+        bounds.fill()
+    }
+}
+
+// MARK: - The names for values
+
+/// A sheet with one "value = name" a line. It stays open and says what is wrong until all of it can be taken.
+final class KeptChoicesWindow: NSWindow {
+    let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 360, height: 180)), fault = NSTextField(wrappingLabelWithString: "")
+    private let save: (String) -> String?
+
+    init(text now: String, save: @escaping (String) -> String?) {
+        self.save = save
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 400, height: 320), styleMask: [.titled], backing: .buffered, defer: true)
+        isReleasedWhenClosed = false
+        title = "Names for Values"
+        let hint = NSTextField(wrappingLabelWithString: "One value and its name a line, as in 1 = On.")
+        let scroll = NSScrollView()
+        text.string = now
+        text.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        text.isRichText = false
+        text.allowsUndo = true
+        text.isAutomaticQuoteSubstitutionEnabled = false
+        text.isAutomaticDashSubstitutionEnabled = false
+        text.autoresizingMask = [.width]
+        text.setAccessibilityLabel("Names for values")
+        scroll.documentView = text
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        fault.textColor = .systemRed
+        let cancel = NSButton(title: "Cancel", target: self, action: #selector(close(_:))), ok = NSButton(title: "Save", target: self, action: #selector(take))
+        cancel.keyEquivalent = "\u{1B}"
+        let content = NSView()
+        for (view, frame) in [(hint, NSRect(x: 20, y: 286, width: 360, height: 18)), (scroll, NSRect(x: 20, y: 96, width: 360, height: 182)),
+                              (fault, NSRect(x: 20, y: 54, width: 360, height: 36)), (cancel, NSRect(x: 200, y: 14, width: 90, height: 30)),
+                              (ok, NSRect(x: 292, y: 14, width: 90, height: 30))] as [(NSView, NSRect)] {
+            view.frame = frame
+            content.addSubview(view)
+        }
+        contentView = content
+        initialFirstResponder = text
+    }
+
+    @objc func take() {
+        guard let why = save(text.string) else { return close(nil) }
+        fault.stringValue = why
+    }
+
+    @objc private func close(_ sender: Any?) { if let sheetParent { sheetParent.endSheet(self) } else { orderOut(nil) } }
+}

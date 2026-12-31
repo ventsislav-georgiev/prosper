@@ -105,6 +105,8 @@ public enum KeptWords {
         case .value: "Change Value of \(rows)"
         case .place: "Change Address of \(rows)"
         case .shift: "Shift \(rows)"
+        case .show: "Change Format of \(rows)"
+        case .choices: "Change Value Names of \(rows)"
         }
     }
 
@@ -115,7 +117,8 @@ public enum KeptWords {
             let below = rows(list.children(of: id).count, locale)
             return row.name.isEmpty ? "Group, \(below)" : "\(row.name), group, \(below)"
         }
-        let value = list.text(of: id, locale: locale) ?? Self.state(state).map { String($0.dropLast()) } ?? ""
+        let read = list.text(of: id, locale: locale).map { text in list.choice(of: id).map { "\($0.name), \(text)" } ?? text }
+        let value = read ?? Self.state(state).map { String($0.dropLast()) } ?? ""
         let text = "\(name(row)), \(value), \(kind(data.kind))"
         return list.note(of: id).map { text + ". " + note($0) } ?? text
     }

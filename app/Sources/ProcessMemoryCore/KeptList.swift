@@ -37,6 +37,8 @@ public struct KeptReads: Equatable, Sendable {
     public internal(set) var pieces: [Piece] = []
     var rows: [Row] = []
     let run: Int
+    /// The rows that are asked for.
+    public var ids: [KeptID] { rows.map(\.id) }
 }
 
 /// One value to write.
@@ -92,7 +94,9 @@ public enum KeptNote: Equatable, Sendable {
 }
 
 public struct KeptAct: Equatable, Sendable {
-    public enum Kind: CaseIterable, Sendable { case add, delete, move, group, order, name, kind, hex, color, value, place, shift }
+    public enum Kind: CaseIterable, Sendable {
+        case add, delete, move, group, order, name, kind, hex, color, value, place, shift, show, choices
+    }
 
     public let kind: Kind
     public let rows: Int
@@ -152,7 +156,7 @@ public struct KeptList: Sendable {
     private var goingBack: Int?
     private var lastPlan = 0
     /// Counts new acts: a value put back after one can no longer be redone.
-    private var acts = 0
+    public private(set) var acts = 0
     /// Counts the programs: an answer from an ended one changes nothing.
     private var run = 0
 
@@ -179,7 +183,13 @@ public struct KeptList: Sendable {
     /// The value as the list shows it; nil when there is none, and then `state` says why.
     public func text(of id: KeptID, locale: Locale) -> String? {
         guard let data = self[id]?.data, case .bytes(let bytes)? = states[id] else { return nil }
-        return KeptValue.text(bytes, kind: data.kind, hex: data.isHex, locale: locale)
+        return KeptValue.text(bytes, kind: data.kind, show: data.show, locale: locale)
+    }
+
+    /// The name that the row has for the value it has now.
+    public func choice(of id: KeptID) -> KeptChoice? {
+        guard let data = self[id]?.data, !data.choices.isEmpty, case .bytes(let bytes)? = states[id] else { return nil }
+        return data.choice(for: bytes)
     }
 
     /// Opening and closing is no act: nothing to undo.
@@ -206,15 +216,62 @@ public struct KeptList: Sendable {
     }
 
     public mutating func move(_ ids: Set<KeptID>, to spot: KeptSpot) throws(KeptRefusal) {
+        let (tops, parent, index) = try moving(ids, to: spot)
+        tree.move(tops, below: parent, at: index)
+        keep(.move, tops.count)
+    }
+
+    /// Whether `move` would do it: asked again and again while rows are dragged.
+    public func canMove(_ ids: Set<KeptID>, to spot: KeptSpot) -> Bool { (try? moving(ids, to: spot)) != nil }
+
+    private func moving(_ ids: Set<KeptID>, to spot: KeptSpot) throws(KeptRefusal) -> (tops: [KeptID], parent: KeptID?, index: Int) {
         let tops = tree.chosenTops(ids)
         guard !tops.isEmpty else { throw .nothingChosen }
         let (parent, index) = try place(spot)
         let above = tree.path(to: parent)
         guard Set(above).isDisjoint(with: tops) else { throw .intoItself }
         try checkDepth(above.count, tops)
-        tree.move(tops, below: parent, at: index)
-        keep(.move, tops.count)
+        return (tops, parent, index)
     }
+
+    /// Rows with rows below them, as one act. Gives the topmost of the new ones.
+    @discardableResult
+    public mutating func add(_ lines: [KeptLine], at spot: KeptSpot = .end) throws(KeptRefusal) -> [KeptID] {
+        guard !lines.isEmpty else { throw .nothingChosen }
+        let (parent, index) = try place(spot)
+        guard lines.count <= limits.rows - count else { throw .tooManyRows(limit: limits.rows) }
+        guard (lines.map(\.depth).max() ?? 0) < limits.depth - tree.depth(of: parent) else { throw .tooDeep(limit: limits.depth) }
+        var above: [KeptID] = [], tops: [KeptID] = [], order: [KeptID] = [], items: [KeptID: KeptTree.Item] = [:]
+        for line in lines {
+            above.removeLast(max(0, above.count - max(0, line.depth)))
+            let id = newID()
+            items[id] = KeptTree.Item(content: line.content, parent: above.last ?? parent)
+            if let up = above.last { items[up]?.children.append(id) } else { tops.append(id) }
+            order.append(id)
+            above.append(id)
+        }
+        for id in order { tree.set(id, items[id]) }
+        var children = tree.children(of: parent)
+        children.insert(contentsOf: tops, at: index)
+        tree.setChildren(of: parent, children)
+        keep(.add, lines.count)
+        return tops
+    }
+
+    /// The chosen rows and all below them, in the order kept.
+    public func lines(of ids: Set<KeptID>) -> [KeptLine] {
+        tree.chosenTops(ids).flatMap { top in
+            var lines = self[top].map { [KeptLine(depth: 0, content: $0)] } ?? []
+            tree.walk(below: top) { id, depth in
+                if let row = self[id] { lines.append(KeptLine(depth: depth, content: row)) }
+                return true
+            }
+            return lines
+        }
+    }
+
+    /// The chosen rows without those that lie below another chosen one, in the order kept.
+    public func tops(of ids: Set<KeptID>) -> [KeptID] { tree.chosenTops(ids) }
 
     /// The new group stands where the first chosen row was.
     @discardableResult
@@ -255,24 +312,29 @@ public struct KeptList: Sendable {
         for parent in [nil] + tree.items.keys.map(Optional.some) {
             let children = tree.children(of: parent)
             guard children.count > 1 else { continue }
-            var keyed: [(id: KeptID, key: Key?, at: Int)] = []
-            for id in children { keyed.append((id, key(id, column), keyed.count)) }
-            keyed.sort { a, b in
-                guard let x = a.key, let y = b.key else {
-                    return (a.key == nil) == (b.key == nil) ? a.at < b.at : a.key != nil
-                }
-                switch x.compare(y, locale) {
-                case .orderedSame: return a.at < b.at
-                case .orderedAscending: return !descending
-                case .orderedDescending: return descending
-                }
-            }
-            let ordered = keyed.map(\.id)
+            let ordered = self.ordered(children, by: column, descending: descending, locale: locale)
             guard ordered != children else { continue }
             changed += children.count
             tree.setChildren(of: parent, ordered)
         }
         keep(.order, changed)
+    }
+
+    /// The same order for looking only: nothing in the list changes.
+    public func ordered(_ ids: [KeptID], by column: KeptColumn, descending: Bool = false, locale: Locale) -> [KeptID] {
+        var keyed: [(id: KeptID, key: Key?, at: Int)] = []
+        for id in ids { keyed.append((id, key(id, column), keyed.count)) }
+        keyed.sort { a, b in
+            guard let x = a.key, let y = b.key else {
+                return (a.key == nil) == (b.key == nil) ? a.at < b.at : a.key != nil
+            }
+            switch x.compare(y, locale) {
+            case .orderedSame: return a.at < b.at
+            case .orderedAscending: return !descending
+            case .orderedDescending: return descending
+            }
+        }
+        return keyed.map(\.id)
     }
 
     // MARK: Changes to many rows
@@ -292,6 +354,15 @@ public struct KeptList: Sendable {
 
     public mutating func setHex(_ ids: Set<KeptID>, _ isHex: Bool) throws(KeptRefusal) {
         try change(ids, .hex, valuesOnly: true) { $0.data?.isHex = isHex }
+    }
+
+    public mutating func setShow(_ ids: Set<KeptID>, _ show: KeptShow) throws(KeptRefusal) {
+        try change(ids, .show, valuesOnly: true) { $0.data?.show = show }
+    }
+
+    /// An empty list takes the names away.
+    public mutating func setChoices(_ ids: Set<KeptID>, _ choices: [KeptChoice]) throws(KeptRefusal) {
+        try change(ids, .choices, valuesOnly: true) { $0.data?.choices = choices }
     }
 
     // MARK: Addresses
@@ -452,10 +523,15 @@ public struct KeptList: Sendable {
 
     /// What to read for these rows of `shown`; numbers outside of it and rows without an address are left out.
     public func reads(for range: Range<Int>) -> KeptReads {
+        reads(for: shown[range.clamped(to: 0..<shown.count)].map(\.id))
+    }
+
+    /// The same for rows in an order of the window's own.
+    public func reads(for ids: [KeptID]) -> KeptReads {
         var reads = KeptReads(run: run)
         var known: [UInt64: Int] = [:]
-        for row in shown[range.clamped(to: 0..<shown.count)] {
-            guard let data = self[row.id]?.data, case .at(let address)? = placed[row.id] else { continue }
+        for id in ids {
+            guard let data = self[id]?.data, case .at(let address)? = placed[id] else { continue }
             let index = known[address] ?? reads.pieces.count
             if index == reads.pieces.count {
                 known[address] = index
@@ -463,7 +539,7 @@ public struct KeptList: Sendable {
             } else if reads.pieces[index].size < data.kind.size {
                 reads.pieces[index] = KeptReads.Piece(address: address, size: data.kind.size)
             }
-            reads.rows.append(KeptReads.Row(id: row.id, address: address, kind: data.kind, piece: index))
+            reads.rows.append(KeptReads.Row(id: id, address: address, kind: data.kind, piece: index))
         }
         return reads
     }
@@ -626,7 +702,7 @@ public struct KeptList: Sendable {
         case .cannotBeRead: throw .cannotBeRead
         case .bytes(let bytes): seen = bytes
         }
-        let bytes = try KeptValue.change(text, own: seen, kind: data.kind, hex: data.isHex, locale: locale)
+        let bytes = try KeptValue.change(text, own: seen, kind: data.kind, show: data.show, locale: locale)
         return KeptWrite(row: id, address: address, kind: data.kind, bytes: bytes, seen: seen)
     }
 
@@ -689,7 +765,7 @@ public struct KeptList: Sendable {
         case .kind: return row.data.flatMap { ValueType.allCases.firstIndex(of: $0.kind) }.map { .whole(Int128($0)) }
         case .value:
             guard let data = row.data, case .bytes(let bytes)? = states[id] else { return nil }
-            switch KeptValue.number(bytes, data.kind) {
+            switch KeptValue.number(bytes, data.show.kind(for: data.kind)) {
             case .whole(let value)?: return .whole(value)
             case .decimal(let value)? where !value.isNaN: return .decimal(value)
             default: return nil
