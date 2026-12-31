@@ -1,0 +1,34 @@
+{
+  "entry": 3398,
+  "filter": "ProcessMemoryImageTests|ProcessMemoryImageDamageTests",
+  "mutants": [
+    {"name": "m1_any_size_of_load_commands", "file": "app/Sources/ProcessMemoryCore/ImageHead.swift",
+     "old": "guard length <= ImageLimit.commandBytes, count", "new": "guard count",
+     "expect": "killed", "filter": "ProcessMemoryImageTests/testWhatIsRefusedAndWhy", "note": "a limit"},
+    {"name": "m2_the_tree_in_a_circle", "file": "app/Sources/ProcessMemoryCore/ImageNames.swift",
+     "old": "guard seen[word] & bit == 0 else {", "new": "guard seen[word] & bit <= bit else {",
+     "expect": "killed", "filter": "ProcessMemoryImageDamageTests/testATreeInACircle", "note": "it still ends, by the count of bytes used, and calls it something else"},
+    {"name": "m3_start_and_size_instead_of_segments", "file": "app/Sources/ProcessMemoryCore/ImageHead.swift",
+     "old": "guard segment.contains(address) else { return nil }", "new": "guard address - segment.address < 1 << 31 else { return nil }",
+     "expect": "killed", "filter": "ProcessMemoryImageTests/testAnAddressBelongsToASegmentAndNotToTheRoomBetween", "note": "another library lies between"},
+    {"name": "m4_segments_without_the_slide", "file": "app/Sources/ProcessMemoryCore/ImageHead.swift",
+     "old": "let address = isBarred ? linked : linked &+ slide", "new": "let address = linked",
+     "expect": "killed", "filter": "ProcessMemoryImageTests/testAnAddressBelongsToASegmentAndNotToTheRoomBetween", "note": "right for a file only"},
+    {"name": "m5_the_same_name_twice", "file": "app/Sources/ProcessMemoryCore/ImageNames.swift",
+     "old": "marks.formUnion(entry.marks)\n                continue\n", "new": "marks.formUnion(entry.marks)\n",
+     "expect": "killed", "filter": "ProcessMemoryImageTests/testNamesOfBothTablesAreJoined", "note": "the join of both tables"},
+    {"name": "m6_up_to_the_end_of_the_section", "file": "app/Sources/ProcessMemoryCore/ImageTable.swift",
+     "old": "min(end, starts[after])", "new": "end",
+     "expect": "killed", "filter": "ProcessMemoryImageTests/testAFunctionReachesUpToTheNextStartOrTheEndOfItsSection", "note": "the distance to the next start"},
+    {"name": "m7_a_name_from_another_section", "file": "app/Sources/ProcessMemoryCore/ImageTable.swift",
+     "old": "other.segment == spot.segment,\n              other.section == spot.section else { return nil }\n        // Of", "new": "other.segment == spot.segment else { return nil }\n        // Of",
+     "expect": "killed", "filter": "ProcessMemoryImageTests/testANameNearAnAddress", "note": "data would be called by the last function"},
+    {"name": "m8_a_longer_name_for_the_system", "file": "app/Sources/ProcessMemoryCore/ImageReadable.swift",
+     "old": "static let longestName = 2_048", "new": "static let longestName = 4_096",
+     "expect": "killed", "filter": "ProcessMemoryImageTests/testReadableNames", "note": "a limit"}
+  ],
+  "refused": [
+    {"name": "r1_no_bound_on_what_a_name_grows_to", "file": "app/Sources/ProcessMemoryCore/ImageReadable.swift",
+     "note": "the system's function would fill the Mac's memory; pinned by ProcessMemoryImageTests/testANameThatWouldGrowWithoutEndStaysAsItIs"}
+  ]
+}
