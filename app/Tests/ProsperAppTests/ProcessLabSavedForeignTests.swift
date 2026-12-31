@@ -164,7 +164,7 @@ final class ProcessLabSavedForeignTests: XCTestCase {
         f.keepsScripts = true
         XCTAssertEqual(try f.order(nil).file().get().frame.notes, "Their notes\n\nScripts, not run\n\nFly\nfirst line\n\tsecond\n\nScript\nwhole")
         f.turn(1)
-        XCTAssertEqual(try f.order(nil).file().get().frame.notes, "Scripts, not run\n\nFly\nfirst line\n\tsecond\n\nScript\nwhole")
+        XCTAssertEqual(try f.order(nil).file().get().frame.notes, "Scripts, not run\n\nFly\nfirst line\n\tsecond", "that of the whole list stays behind")
         f.turn(5)
         XCTAssertFalse(f.canKeepScripts, "no chosen row has one")
         XCTAssertEqual(try f.order(nil).file().get().frame.notes, "")
@@ -181,6 +181,24 @@ final class ProcessLabSavedForeignTests: XCTestCase {
         let notes = try f.order(nil).file().get().frame.notes
         XCTAssertTrue(notes.contains("One (Fly)\n") && !notes.contains("Two (Fly)\n") && notes.hasSuffix("Three (Fly)\nsmall"))
         XCTAssertLessThanOrEqual(notes.utf8.count, limit)
+    }
+
+    func testAPartNamesTheScriptsOfTheListThatStayBehind() throws {
+        let big = String(repeating: "x", count: KeptFrame.notesLimit), none = Self.foreign(Self.list(scripts: [ForeignText(row: 5, title: "Big", text: big)]))
+        XCTAssertEqual(none.staysWords, "Only a part is taken: the notes of the list stay behind.")
+        none.keepsScripts = true
+        none.turn(1)
+        XCTAssertEqual(none.leftWords, "1 script does not fit into the notes and stays behind.")
+        let f = Self.foreign(Self.list(scripts: [ForeignText(row: nil, title: "Main", text: big), ForeignText(row: 5, title: "Big", text: big)]))
+        XCTAssertEqual(f.staysWords, "Only a part is taken: the notes and 1 script of the whole list stay behind.")
+        XCTAssertEqual(ProcessLabForeignWords.stays(1_200, Self.english), "Only a part is taken: the notes and 1,200 scripts of the whole list stay behind.")
+        f.keepsScripts = true
+        XCTAssertEqual(f.leftWords, "2 scripts do not fit into the notes and stay behind.")
+        f.turn(1)
+        XCTAssertEqual(f.leftWords, "1 script of the chosen rows does not fit into the notes and stays behind.", "none is counted twice")
+        XCTAssertEqual(try f.order(nil).file().get().frame.notes, "")
+        f.turnAll(true)
+        XCTAssertEqual(f.left, 2, "with all rows it belongs to them again")
     }
 
     /// To the byte, with their notes and those that are there.
@@ -258,6 +276,9 @@ final class ProcessLabSavedForeignTests: XCTestCase {
         (list.rows[0].name, list.rows[1].kind) = ("n\u{202E}", .custom("c\u{202E}"))
         list.rows[3].place = .at(.library(.named("l\u{202E}ib"), .zero))
         list.keys = [ForeignKeys(row: 0, keys: ["k\u{202E}"], title: "w\u{202E}")]
+        list.notes = "o\u{202E}\n\tp"
+        XCTAssertEqual(ProcessLabForeignWords.text(0, list), "o\\u{202E}\n\tp")
+        XCTAssertFalse(ProcessLabForeignRows(list).text(of: [0]).unicodeScalars.contains("\u{202E}"), "a script in the notes")
         let f = Self.foreign(list), pane = ProcessLabForeignRowsPane(f)
         var all = (0..<f.textCount).flatMap { [f.textTitle($0).title, f.textTitle($0).owner, ProcessLabForeignWords.text($0, list)] }
         for row in 0..<f.rows.count { for column in ProcessLabForeignRowsPane.Column.allCases { all += [pane.content(row, column).text, pane.content(row, column).hint] } }

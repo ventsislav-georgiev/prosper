@@ -87,15 +87,27 @@ final class ProcessLabSavedForeignViewTests: XCTestCase {
         let (window, view, _) = await host(f)
         defer { window.close() }
         let text = try XCTUnwrap(all(ProcessLabForeignTextView.self, in: view).first), table = try XCTUnwrap(all(ProcessLabForeignTable.self, in: view).first)
+        await labUntil("the notes are first") { text.string == "Their notes" }
+        XCTAssertEqual(table.numberOfRows, 3)
+        table.selectRowIndexes([1], byExtendingSelection: false)
         await labUntil("the text is there") { text.string.hasPrefix("see https") }
         XCTAssertNil(text.textStorage?.attribute(.link, at: 6, effectiveRange: nil))
         XCTAssertTrue(!text.isEditable && text.isSelectable && !text.isAutomaticLinkDetectionEnabled && !text.isAutomaticDataDetectionEnabled)
         XCTAssertNil(text.validRequestor(forSendType: .string, returnType: nil))
         XCTAssertEqual(text.menu(for: try key(0))?.items.map(\.title), ["Copy", "Select All"])
+        XCTAssertEqual(text.writingToolsBehavior, NSWritingToolsBehavior.none)
+        text.selectAll(nil)
+        // What the menu bar asks before it offers something; nothing is run here.
+        for (action, isOffered) in [(#selector(NSText.copy(_:)), true), (#selector(NSText.selectAll(_:)), true), (#selector(NSTextView.startSpeaking(_:)), false),
+                                    (#selector(NSTextView.orderFrontSharingServicePicker(_:)), false), (Selector(("showWritingTools:")), false)] {
+            let item = NSMenuItem(title: "", action: action, keyEquivalent: "")
+            XCTAssertEqual(text.validateMenuItem(item), isOffered, "\(action)")
+            XCTAssertEqual(text.validateUserInterfaceItem(item), isOffered, "\(action)")
+        }
         let manager = try XCTUnwrap(text.layoutManager), container = try XCTUnwrap(text.textContainer)
         manager.ensureLayout(for: container)
         XCTAssertGreaterThan(manager.usedRect(for: container).width, 3_000, "a long line does not wrap")
-        table.selectRowIndexes([1], byExtendingSelection: false)
+        table.selectRowIndexes([2], byExtendingSelection: false)
         await labUntil("the keys are there") { text.string.hasPrefix("Control + F1\nSet to 100") }
     }
 
@@ -103,6 +115,11 @@ final class ProcessLabSavedForeignViewTests: XCTestCase {
         var list = Lists.list(scripts: [])
         XCTAssertEqual(Lists.foreign(list).parts, [.rows, .texts, .summary])
         list.keys = []
+        let f = Lists.foreign(list)
+        XCTAssertEqual(f.parts, [.rows, .texts, .summary], "its notes alone are enough")
+        XCTAssertTrue(f.textCount == 1 && f.textTitle(0) == ("Notes", "Of the whole list"))
+        XCTAssertEqual(ProcessLabForeignWords.text(0, list), "Their notes")
+        list.notes = ""
         XCTAssertEqual(Lists.foreign(list).parts, [.rows, .summary])
     }
 
@@ -127,7 +144,8 @@ final class ProcessLabSavedForeignViewTests: XCTestCase {
         defer { ThemeRuntime.scale = scale }
         for size in [0.85, 1, 1.15] {
             ThemeRuntime.scale = size
-            var list = Lists.list(scripts: [ForeignText(row: 5, title: "Big", text: String(repeating: "x", count: KeptFrame.notesLimit))])
+            var list = Lists.list(scripts: [ForeignText(row: 5, title: "Big", text: String(repeating: "x", count: KeptFrame.notesLimit)),
+                                             ForeignText(row: nil, title: "Main", text: "whole")])
             list.rows += (0..<99_992).map { Lists.row("Row \($0)", at: UInt64($0)) }
             let f = Lists.foreign(list), (window, view, _) = await host(f)
             defer { window.close() }

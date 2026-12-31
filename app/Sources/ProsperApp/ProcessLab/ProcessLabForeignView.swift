@@ -26,13 +26,13 @@ struct ProcessLabForeignView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        if foreign.isPart, foreign.ticks.count > 0 { line(ProcessLabForeignWords.notesStay) }
+        if foreign.isPart, foreign.ticks.count > 0 { line(foreign.staysWords) }
         if foreign.canKeepScripts {
             Toggle(isOn: $foreign.keepsScripts) {
                 Text("Keep the scripts as text in the notes").font(Neon.font(12)).foregroundStyle(Neon.textPrimary)
             }
             .toggleStyle(.checkbox).disabled(foreign.isTaking)
-            if foreign.left > 0 { ProcessLabWrong(text: ProcessLabForeignWords.left(foreign.left, foreign.locale)) }
+            if foreign.left > 0 { ProcessLabWrong(text: foreign.leftWords) }
         }
         if let problem = foreign.problem { ProcessLabWrong(text: problem + " Choose fewer rows, or cancel.") }
         HStack(spacing: sz(8)) {
@@ -449,6 +449,7 @@ final class ProcessLabForeignTextView: NSTextView {
         ProcessLabNotesText.plain(view)
         (view.isEditable, view.isSelectable, view.allowsUndo) = (false, true, false)
         view.isContinuousSpellCheckingEnabled = false
+        view.writingToolsBehavior = .none
         view.setAccessibilityLabel("Text, only to look at")
         return view
     }
@@ -461,6 +462,10 @@ final class ProcessLabForeignTextView: NSTextView {
         }
         return menu
     }
+    /// The menu bar too, with what macOS adds to it: sharing, speech, translation, Writing Tools.
+    private static func isOffered(_ action: Selector?) -> Bool { action == #selector(copy(_:)) || action == #selector(selectAll(_:)) }
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool { Self.isOffered(item.action) && super.validateMenuItem(item) }
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool { Self.isOffered(item.action) && super.validateUserInterfaceItem(item) }
     override func quickLook(with event: NSEvent) {}
     override func validRequestor(forSendType sendType: NSPasteboard.PasteboardType?, returnType: NSPasteboard.PasteboardType?) -> Any? { nil }
 }
@@ -483,7 +488,7 @@ final class ProcessLabForeignTextsPane: NSView, NSTableViewDataSource, NSTableVi
         table.style = .plain
         table.intercellSpacing = .zero
         table.focusRingType = .none
-        table.setAccessibilityLabel("Scripts and keys")
+        table.setAccessibilityLabel("Notes, scripts and keys")
         (table.dataSource, table.delegate) = (self, self)
         list.documentView = table
         scroll.documentView = text

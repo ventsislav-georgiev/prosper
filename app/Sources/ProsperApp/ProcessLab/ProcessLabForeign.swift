@@ -130,8 +130,11 @@ struct ProcessLabForeignRows: Sendable {
         return "\n\n" + title + (owner.isEmpty || owner == title ? "" : " (\(owner))") + "\n" + ProcessLabForeignText.script(script.text)
     }
 
-    /// Those of the chosen rows, and of the list.
-    func scripts(of chosen: [Bool]) -> [Int] { list.scripts.indices.filter { at in list.scripts[at].row.map { chosen[$0] } ?? true } }
+    /// How many belong to the whole list and to no row. With a part of the rows they stay behind, as the notes do.
+    var scriptsOfList: Int { list.scripts.count { $0.row == nil } }
+
+    /// Those of the chosen rows, and with all rows those of the list too.
+    func scripts(of chosen: [Bool], isPart: Bool) -> [Int] { list.scripts.indices.filter { at in list.scripts[at].row.map { chosen[$0] } ?? !isPart } }
 
     /// Whole ones only, in their order.
     func fitting(_ scripts: [Int], in room: Int) -> [Int] {
@@ -225,7 +228,7 @@ final class ProcessLabForeign: ObservableObject {
     /// Why the chosen rows cannot be taken.
     @Published private(set) var problem: String?
     @Published private(set) var isTaking = false
-    /// How many of the scripts for the notes are too long for them.
+    /// How many of the scripts for the notes are too long for them. Those that stay behind with a part are not among them.
     @Published private(set) var left = 0
     private var fitting: [Int] = []
 
@@ -319,11 +322,15 @@ final class ProcessLabForeign: ObservableObject {
             if left != 0 { left = 0 }
             return
         }
-        let all = rows.scripts(of: ticks.chosen), theirs = isPart ? 0 : rows.list.notes.utf8.count
+        let all = rows.scripts(of: ticks.chosen, isPart: isPart), theirs = isPart ? 0 : rows.list.notes.utf8.count
         // Two for the empty line between one part of the notes and the next.
         fitting = rows.fitting(all, in: KeptFrame.notesLimit - (theirs > 0 ? theirs + 2 : 0) - (mine > 0 ? mine + 2 : 0))
         if left != all.count - fitting.count { left = all.count - fitting.count }
     }
+
+    /// What a part leaves behind, whether scripts are kept or not.
+    var staysWords: String { ProcessLabForeignWords.stays(rows.scriptsOfList, locale) }
+    var leftWords: String { ProcessLabForeignWords.left(left, ofRows: isPart && rows.scriptsOfList > 0, locale) }
 
     // MARK: taking
 
@@ -338,14 +345,15 @@ final class ProcessLabForeign: ObservableObject {
     // MARK: texts
 
     var hasTexts: Bool { textCount > 0 }
-    /// The scripts first, then the keys.
-    var textCount: Int { rows.list.scripts.count + rows.list.keys.count }
+    /// The notes first, then the scripts and the keys.
+    var textCount: Int { (rows.list.notes.isEmpty ? 0 : 1) + rows.list.scripts.count + rows.list.keys.count }
 
     func textTitle(_ at: Int) -> (title: String, owner: String) {
-        let scripts = rows.list.scripts
-        if scripts.indices.contains(at) { return (ProcessLabForeignWords.title(scripts[at]), scripts[at].row.map(rows.name) ?? "Of the whole list") }
-        let keys = rows.list.keys[at - scripts.count]
-        return ("Keys: " + ProcessLabForeignWords.keys(keys), rows.name(keys.row))
+        switch ProcessLabForeignWords.entry(at, rows.list) {
+        case .notes: ("Notes", "Of the whole list")
+        case .script(let script): (ProcessLabForeignWords.title(script), script.row.map(rows.name) ?? "Of the whole list")
+        case .keys(let keys): ("Keys: " + ProcessLabForeignWords.keys(keys), rows.name(keys.row))
+        }
     }
 
     private var textTurn = 0
@@ -364,10 +372,22 @@ enum ProcessLabForeignWords {
     static func title(_ script: ForeignText) -> String { script.title.isEmpty ? "Script" : ProcessLabForeignText.line(script.title) }
     static func keys(_ keys: ForeignKeys) -> String { ProcessLabForeignText.line(keys.keys.joined(separator: " + ")) }
 
+    enum Entry { case notes, script(ForeignText), keys(ForeignKeys) }
+    /// - Parameter at: below `textCount`.
+    static func entry(_ at: Int, _ list: ForeignList) -> Entry {
+        let at = list.notes.isEmpty ? at : at - 1
+        if at < 0 { return .notes }
+        return list.scripts.indices.contains(at) ? .script(list.scripts[at]) : .keys(list.keys[at - list.scripts.count])
+    }
+
     static func text(_ at: Int, _ list: ForeignList) -> String {
-        if list.scripts.indices.contains(at) { return ProcessLabForeignText.script(list.scripts[at].text, lineMax: ProcessLabForeignText.longestLine) }
-        let keys = list.keys[at - list.scripts.count], title = ProcessLabForeignText.line(keys.title)
-        return self.keys(keys) + (title.isEmpty ? "" : "\n" + title) + "\n\nOnly to look at: these keys do nothing here."
+        switch entry(at, list) {
+        case .notes: return ProcessLabForeignText.script(list.notes, lineMax: ProcessLabForeignText.longestLine)
+        case .script(let script): return ProcessLabForeignText.script(script.text, lineMax: ProcessLabForeignText.longestLine)
+        case .keys(let keys):
+            let title = ProcessLabForeignText.line(keys.title)
+            return self.keys(keys) + (title.isEmpty ? "" : "\n" + title) + "\n\nOnly to look at: these keys do nothing here."
+        }
     }
 
     static func kind(_ row: ForeignRow, _ own: KeptKind?, locale: Locale) -> String {
@@ -410,9 +430,16 @@ enum ProcessLabForeignWords {
     static func chosen(_ count: Int, of all: Int, _ locale: Locale) -> String {
         "\(count.formatted(.number.locale(locale))) of \(all.formatted(.number.locale(locale))) chosen"
     }
-    static let notesStay = "Only a part is taken: the notes of the list stay behind."
-    static func left(_ count: Int, _ locale: Locale) -> String {
-        count == 1 ? "1 script does not fit into the notes and stays behind."
-            : "\(count.formatted(.number.locale(locale))) scripts do not fit into the notes and stay behind."
+    /// - Parameter scripts: how many belong to the whole list.
+    static func stays(_ scripts: Int, _ locale: Locale) -> String {
+        let what = scripts == 0 ? "the notes of the list" : scripts == 1 ? "the notes and 1 script of the whole list"
+            : "the notes and \(scripts.formatted(.number.locale(locale))) scripts of the whole list"
+        return "Only a part is taken: \(what) stay behind."
+    }
+    /// - Parameter ofRows: others stay behind for another reason, so it says which ones are counted.
+    static func left(_ count: Int, ofRows: Bool = false, _ locale: Locale) -> String {
+        let whose = ofRows ? " of the chosen rows" : ""
+        return count == 1 ? "1 script\(whose) does not fit into the notes and stays behind."
+            : "\(count.formatted(.number.locale(locale))) scripts\(whose) do not fit into the notes and stay behind."
     }
 }

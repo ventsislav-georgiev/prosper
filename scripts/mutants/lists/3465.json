@@ -1,0 +1,21 @@
+{
+  "entry": 3465,
+  "filter": "ProcessLabSavedForeignTests",
+  "mutants": [
+    {"name": "m1_writing_tools_are_left_on", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabForeignView.swift",
+     "old": "        view.writingToolsBehavior = .none\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabSavedForeignViewTests/testATextIsOnlyToLookAt", "note": "macOS may send a stranger's text away"},
+    {"name": "m2_the_notes_are_not_shown", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabForeign.swift",
+     "old": "(rows.list.notes.isEmpty ? 0 : 1) + rows.list.scripts.count", "new": "rows.list.scripts.count",
+     "expect": "killed", "filter": "ProcessLabSavedForeignViewTests/testTextsAreThereOnlyWhenTheListHasSome", "note": "they come and nobody has seen them"},
+    {"name": "m3_a_script_of_the_whole_list_comes_with_a_part", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabForeign.swift",
+     "old": "?? !isPart }", "new": "?? true }",
+     "expect": "killed", "filter": "ProcessLabSavedForeignTests/testScriptsGoIntoTheNotesOnlyWhenAskedFor", "note": "the sheet says that it stays behind"},
+    {"name": "m4_a_script_goes_into_the_notes_uncleaned", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabForeign.swift",
+     "old": "\"\\n\" + ProcessLabForeignText.script(script.text)", "new": "\"\\n\" + script.text",
+     "expect": "killed", "filter": "ProcessLabSavedForeignTests/testNoSignOfAStrangerTurnsOrHidesAText", "note": "a turning sign is kept in the notes"},
+    {"name": "m5_the_text_can_be_edited", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabForeignView.swift",
+     "old": "(view.isEditable, view.isSelectable, view.allowsUndo) = (false, true, false)", "new": "(view.isEditable, view.isSelectable, view.allowsUndo) = (true, true, false)",
+     "expect": "killed", "filter": "ProcessLabSavedForeignViewTests/testATextIsOnlyToLookAt", "note": "it is only to look at"}
+  ]
+}
