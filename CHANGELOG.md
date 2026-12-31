@@ -142,6 +142,8 @@ tag from the now-released section and put it on the new top draft.
   the label under which macOS started the program, which the name's tooltip says too. (#3232)
 - The column "Signed by" of Process Inspector now says when a program's signature is broken, which is not the same as
   not signed. (#3232)
+- A new group on another Mac is ready before it is used: moving a session into it, or starting one in it, no longer
+  fails with "That group no longer exists". (#3379)
 
 ## v2.215.0
 

@@ -297,7 +297,7 @@ enum AgentSidebar {
     /// #2106: the sidebar draws a section's header (Full mode) when it has rows, or for a group's (an empty one included).
     /// #2422: History while filtering too, with no match (its "No match" line sits under the header).
     static func drawsHeader(_ section: Section, items: Int) -> Bool {
-        items > 0 || groupSessions(section) != nil || section.total != nil
+        items > 0 || groupSessions(section) != nil || section.total != nil || isFarGroup(section.id)   // #3379: empty only while its field is open
     }
     /// #1759: what a header click folds: a fixed title above or any group's section.
     static func folds(_ id: String) -> Bool { collapsible.contains(id) || id.hasPrefix("group:") || isFarGroup(id) }
@@ -2276,6 +2276,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         let groupTabs: Bool   // #3191: a Settings flip rebuilds
         let farActions: Int   // #3283: AgentRemoteActions.version
         let farGroups: Int   // #3344: AgentRemoteGroups.version
+        let farEdit: String?   // #3379: the section of the open field for a group of another Mac: held, or let go
     }
     private var built: (sessions: [AgentSession], inputs: SidebarInputs)?
 
@@ -3020,7 +3021,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
                                    actions: actions.merging(remoteResumeText) { a, _ in a }, remote: remotes.remoteContent,
                                    remoteHosts: remoteHosts, remoteHistory: remoteHistory, hideEmptyGroups: store?.hideEmptyGroups ?? false,
                                    historyQuery: historyQuery, groupTabs: store?.groupTabs ?? true, farActions: farActions.version,
-                                   farGroups: farGroupEdits.version)
+                                   farGroups: farGroupEdits.version, farEdit: groupEdit.flatMap { $0.far == nil ? nil : $0.id })
         let t = now()
         let new: [AgentSidebar.Section]
         // #1634: the same sessions and titles, only activity or the clock moved (#2509: a reorder it made included): the
@@ -3037,10 +3038,11 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
             new = same ? sections : aged
         } else {
             sectionBuilds += 1
-            new = AgentSidebar.sections(sessions: sessions, history: history, sort: sort, groups: groups,
-                                        details: details, now: t, actions: inputs.actions, remote: remoteSessions,
-                                        remoteHosts: remoteHosts, remoteHistory: remoteHistory, hideEmptyGroups: inputs.hideEmptyGroups,
-                                        historyQuery: historyQuery, blocks: inputs.blocks, groupTabs: inputs.groupTabs, farActions: farActions.words)
+            new = holdingFarEdit(AgentSidebar.sections(
+                sessions: sessions, history: history, sort: sort, groups: groups,
+                details: details, now: t, actions: inputs.actions, remote: remoteSessions,
+                remoteHosts: remoteHosts, remoteHistory: remoteHistory, hideEmptyGroups: inputs.hideEmptyGroups,
+                historyQuery: historyQuery, blocks: inputs.blocks, groupTabs: inputs.groupTabs, farActions: farActions.words))
         }
         built = (sessions, inputs)
         if let map { map.update(mapRows()) }   // #2905: only while it is open

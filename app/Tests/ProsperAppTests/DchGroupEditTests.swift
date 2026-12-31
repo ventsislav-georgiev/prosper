@@ -413,6 +413,91 @@ final class DchGroupEditTests: XCTestCase {
         XCTAssertEqual(m.dch.renames.count, 2)
     }
 
+    // MARK: - #3379: an add
+
+    /// The controller's queue stands still until `open`.
+    @MainActor private func held(_ m: Mac) -> DispatchSemaphore {
+        let gate = DispatchSemaphore(value: 0)
+        m.c.queue.async { gate.wait() }
+        return gate
+    }
+    private static func added(_ name: String, _ reason: String = "") -> [String] {
+        [#"{"name":"\#(name)","edit":"add","result":"\#(reason.isEmpty ? "ok" : "failed")","reason":"\#(reason)"}"# + "\n", "exit \(reason.isEmpty ? 0 : 1)"]
+    }
+
+    /// The peer's dch asks for the group right after the answer, so dch's config has it by then; the settle time is not waited for.
+    @MainActor func testAnAddIsAnsweredOnceDchsConfigHasIt() {
+        let m = mac([Self.g("o", "Ops")]), p = peer(m), gate = held(m)
+        defer { gate.signal() }
+        ask(p, ["--group-edit", "Night", "--add", "--json"])
+        XCTAssertTrue(until { stored.map(\.name) == ["Ops", "Night"] })
+        quiet(p)
+        XCTAssertEqual(p.box.all, [], "nothing is told before the config is written")
+        XCTAssertEqual(p.box.waits, [60], "a rename's limit")
+        gate.signal()
+        XCTAssertTrue(until { p.box.all.count == 2 })
+        XCTAssertEqual(DchConfigWriter.fileGroupValues(path: m.dch.live), ["Ops =", "Night ="], "with no settle time over")
+        XCTAssertEqual(p.box.said, Self.added("Night"))
+        // The settle that waited stands down, and the limit finds it answered.
+        XCTAssertNoThrow(try FileManager.default.removeItem(atPath: m.dch.live))
+        m.settled()
+        drain(m.c)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: m.dch.live), "written once")
+        p.box.fire()
+        quiet(p)
+        XCTAssertEqual(p.box.all.count, 2)
+    }
+
+    @MainActor func testAnAddsLimit() {
+        let m = mac([Self.g("o", "Ops")]), p = peer(m), gate = held(m)
+        defer { gate.signal() }
+        ask(p, ["--group-edit", "Night", "--add", "--json"])
+        XCTAssertTrue(until { stored.count == 2 })
+        quiet(p)
+        p.box.fire()
+        XCTAssertTrue(until { p.box.all.count == 2 })
+        XCTAssertEqual(p.box.said, Self.added("Night"), "the list has it")
+        gate.signal()
+        drain(m.c)
+        quiet(p)
+        XCTAssertEqual(p.box.all.count, 2, "the late word changes nothing")
+        XCTAssertEqual(DchConfigWriter.fileGroupValues(path: m.dch.live), ["Ops =", "Night ="])
+    }
+
+    /// Two names, and the same name twice: "exists" says to a start that it can go on, so it waits too.
+    @MainActor func testTwoAddsAtOnce() {
+        let m = mac([Self.g("o", "Ops")]), a = peer(m), b = peer(m), c = peer(m), gate = held(m)
+        defer { gate.signal() }
+        ask(a, ["--group-edit", "Night", "--add", "--json"])
+        ask(b, ["--group-edit", "Day", "--add", "--json"])
+        ask(c, ["--group-edit", "night", "--add", "--json"])
+        XCTAssertTrue(until { stored.count == 3 && c.box.waits == [60] })
+        for p in [a, b, c] {
+            quiet(p)
+            XCTAssertEqual(p.box.all, [])
+        }
+        gate.signal()
+        XCTAssertTrue(until { [a, b, c].allSatisfy { $0.box.all.count == 2 } })
+        XCTAssertEqual(DchConfigWriter.fileGroupValues(path: m.dch.live), ["Ops =", "Night =", "Day ="])
+        XCTAssertEqual([a, b, c].map(\.box.said), [Self.added("Night"), Self.added("Day"), Self.added("night", "exists")])
+    }
+
+    /// No line can be written: ok all the same and without the limit, as a rename; the list has the group.
+    @MainActor func testAnAddWhoseConfigIsNotWritten() {
+        func added(_ what: String, version: [Int]? = [1, 313, 0], _ change: (Mac) -> Void = { _ in }) {
+            let m = mac([Self.g("o", "Ops")], version: version), p = peer(m)
+            change(m)
+            ask(p, ["--group-edit", "Night", "--add", "--json"])
+            XCTAssertTrue(until { p.box.all.count == 2 }, what)
+            XCTAssertEqual(p.box.said, Self.added("Night"), what)
+            XCTAssertEqual(stored.count, 2, what)
+        }
+        added("no dch", version: nil)
+        added("another Prosper has the config") { $0.c.engineOwner = { _ in false } }
+        added("no config file") { $0.c.dchConfigPath = { nil } }
+        added("a dch shim") { $0.c.actionShim = { DchShimBackend(path: "/x/shim", handshake: nil) } }
+    }
+
     // MARK: - The end of a connection
 
     @MainActor func testADroppedConnection() {

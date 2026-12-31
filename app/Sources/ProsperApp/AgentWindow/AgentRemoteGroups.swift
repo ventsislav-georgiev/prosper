@@ -92,8 +92,8 @@ final class AgentRemoteGroups {
     private var turn = 0
     /// Counts what changes in what is shown (the sidebar's build reads it).
     private(set) var version = 0
-    /// The line the last failure left under the list.
-    var said: String?
+    /// The line the last failure left under the list, and the group (its nameKey) of which Mac it is about.
+    var said: (text: String, host: String, key: String)?
 
     func busy(_ host: String, _ name: String) -> Bool {
         running.values.contains { $0.host == host && $0.keys.contains(SessionGroup.nameKey(name)) }
@@ -202,6 +202,7 @@ final class AgentRemoteGroups {
     static func busyText(_ name: String, _ mac: String) -> String { "Another change of \(name) on \(mac) is still running" }
     static let patternText = "A pattern is at most \(DchGroupEdit.maxPatternBytes) bytes, without control characters"
     static let nameText = "A name can't have control or text-direction characters"
+    static let longText = "The name is too long to send to another Mac"
     static let unknownPattern = "Pattern not known"
 
     /// The line for an edit that was not done, or may not have been; nil: done. `name`: the group's, as shown.
@@ -222,7 +223,13 @@ final class AgentRemoteGroups {
 
     /// Why `name` is not sent, by the local rules and dch's; `taken`: the groups of that Mac it must not be one of.
     static func nameRefusal(_ name: String, taken: [SessionGroup]) -> String? {
-        AgentWindowControls.newGroupRefusal(name, stored: taken) ?? (DchGroupEdit.nameOK(name) ? nil : nameText)
+        AgentWindowControls.newGroupRefusal(name, stored: taken) ?? (!DchGroupEdit.nameOK(name) ? nameText : fits(name) ? nil : longText)
+    }
+
+    /// #3379: Process hands an argument on decomposed ("й" is then two characters), and dch counts those bytes: both forms fit
+    /// (as RemoteFiles).
+    static func fits(_ name: String) -> Bool {
+        max(name.utf8.count, name.decomposedStringWithCanonicalMapping.utf8.count) <= SessionGroup.maxNameBytes
     }
 
     static func deleteQuestion(_ name: String, mac: String) -> String {
@@ -283,8 +290,14 @@ extension AgentWindowModel {
         return found.values.sorted { ($0.mac, $0.host) < ($1.mac, $1.host) }
     }
 
-    /// `g` as its Mac has it now, by its id, else its name; nil: gone, or nobody asks for the list.
-    func farGroupNow(_ g: FarGroup) -> FarGroup? { closed ? nil : sections.flatMap(farGroups).first(where: g.same) }
+    /// `g` as its Mac has it now, by its id, else its name; nil: gone, or nobody asks for the list. #3379: a listed group needs no
+    /// row in the sidebar.
+    func farGroupNow(_ g: FarGroup) -> FarGroup? { closed ? nil : listedNow(g) ?? sections.flatMap(farGroups).first(where: g.same) }
+
+    /// The same by its Mac's own list alone.
+    private func listedNow(_ g: FarGroup) -> FarGroup? {
+        groupsThere(g.host)?.lazy.map { FarGroup(host: g.host, mac: self.macName(g.host), name: $0.name, listed: $0) }.first(where: g.same)
+    }
 
     /// Why nothing can be sent for `g`; nil: it can. Whether its Prosper knows the verbs is asked by the use itself (exit 6).
     func farGroupOff(_ host: String, _ mac: String, name: String? = nil) -> String? {
@@ -292,7 +305,10 @@ extension AgentWindowModel {
         if store.shim != nil { return AgentIsland.shimRefusal }
         if let why = DchCommand.gate(store.controlDch, masters: [], minimum: AgentRemoteStart.groupMinimum).refusal { return why }
         if remotes.answers(host) == false { return AgentRemoteGroups.staleText(mac) }
-        return name.flatMap { DchGroupEdit.nameOK($0) ? nil : AgentIsland.passable($0) ? AgentRemoteGroups.nameText : AgentIsland.dashNameText }
+        return name.flatMap {
+            !AgentIsland.passable($0) ? AgentIsland.dashNameText : !DchGroupEdit.nameOK($0) ? AgentRemoteGroups.nameText
+                : AgentRemoteGroups.fits($0) ? nil : AgentRemoteGroups.longText
+        }
     }
 
     /// The menus of the headers of groups only other Macs have, by section.
@@ -322,7 +338,8 @@ extension AgentWindowModel {
     func runFarGroup(_ v: AgentSidebarVerb, section id: String) -> Bool {
         guard case let .far(host, verb) = v else { return false }
         guard let s = sections.first(where: { $0.id == id }), let g = farGroups(s).first(where: { $0.host == host }) else { return true }
-        if let why = farGroupOff(host, g.mac, name: g.name) { sayFar(why); return true }
+        if let why = farGroupOff(host, g.mac, name: g.name) { sayFar(why, host, g.name); return true }
+        defer { dropHeldHeader() }
         switch verb {
         case .newSessionInGroup:
             openNewSession()
@@ -334,7 +351,7 @@ extension AgentWindowModel {
                                   text: OutsideText.shown(g.listed?.pattern ?? "", max: DchGroupEdit.maxPatternBytes), far: g)
         case .deleteGroup: groupEdit = GroupEdit(id: id, kind: .delete, name: g.title, text: g.title, far: g)
         case .groupColor(let hex):
-            if hex == nil || hex != g.listed?.color, let why = sendFar(.color(g.name, hex ?? "none"), g) { sayFar(why) }
+            if hex == nil || hex != g.listed?.color, let why = sendFar(.color(g.name, hex ?? "none"), g) { sayFar(why, host, g.name) }
         default: break
         }
         return true
@@ -342,11 +359,12 @@ extension AgentWindowModel {
 
     /// The field's or the question's answer for a group of another Mac, everything checked anew.
     func answerFarEdit(_ ask: GroupEdit, _ far: FarGroup, _ text: String?) {
+        defer { dropHeldHeader() }
         guard let text, ask.kind == .delete || text != ask.text else { groupEdit = nil; return }   // as it was: nothing to send
         // Renamed there meanwhile: a delete was asked for under another name.
         guard let g = farGroupNow(far), ask.kind != .delete || g.name == far.name else {
             groupEdit = nil
-            return sayFar(AgentRemoteGroups.goneText(far.title, far.mac))
+            return sayFar(AgentRemoteGroups.goneText(far.title, far.mac), far.host, far.name)
         }
         let edit: DchGroupEdit
         var why: String?
@@ -363,7 +381,7 @@ extension AgentWindowModel {
         case .delete: edit = .delete(g.name)
         }
         if let why = why ?? sendFar(edit, g) {
-            if ask.kind != .delete { groupEdit?.refused = why } else { groupEdit = nil; sayFar(why) }
+            if ask.kind != .delete { groupEdit?.refused = why } else { groupEdit = nil; sayFar(why, g.host, g.name) }
         } else {
             groupEdit = nil
         }
@@ -374,8 +392,16 @@ extension AgentWindowModel {
         let name = typed.trimmingCharacters(in: .whitespaces), mac = macName(r.host)
         if let why = AgentRemoteGroups.nameRefusal(name, taken: sessionGroupsThere(r.host) ?? []) { return why }
         return sendFar(.add(name), FarGroup(host: r.host, mac: mac, name: name, listed: nil)) { [weak self] in
-            guard let self, let why = self.moveFar(name, r) else { return }
-            self.sayFar(why)
+            guard let self, let why = self.moveFar(name, r, then: { [weak self] res, shown in
+                // #3379: an older Prosper there (AgentRemoteStart.groupWait). Once: this one has no `then`.
+                guard shown, AgentRemoteActions.moveFailure(res, host: r.host) == AgentIsland.noGroupText else { return }
+                self?.remoteAfter(AgentRemoteStart.groupWait) {
+                    // Its word is gone or another: the person did something else with the session meanwhile.
+                    guard let self, !self.closed, self.farActions.words[AgentSidebar.key(r)] == AgentIsland.noGroupText else { return }
+                    _ = self.moveFar(name, r)   // not sent: that word stays
+                }
+            }) else { return }
+            self.sayFar(why, r.host, name)
         }
     }
 
@@ -390,9 +416,10 @@ extension AgentWindowModel {
         let back = undo
         farGroupEdits.run(edit, host: g.host, was: g.listed, mac: g.mac, dch: dch) { [weak self] end in
             guard let self, !self.closed else { return }
-            if self.dirLine?.text == self.farGroupEdits.said { self.clearDirLine() }
+            if let s = self.farGroupEdits.said, s.host == g.host, edit.names.contains(where: { SessionGroup.nameKey($0) == s.key }),
+               self.dirLine?.text == s.text { self.clearDirLine() }
             if end != .done { back?() }
-            if let why = AgentRemoteGroups.line(end, edit, name: title, mac: g.mac) { self.sayFar(why) }
+            if let why = AgentRemoteGroups.line(end, edit, name: title, mac: g.mac) { self.sayFar(why, g.host, g.name) }
             self.remotes.askAgain()
             self.refresh()
             if end == .done { done() }
@@ -413,13 +440,29 @@ extension AgentWindowModel {
         }
     }
 
-    private func sayFar(_ text: String) {
-        farGroupEdits.said = text
+    /// `name`: the group of `host` it is about.
+    private func sayFar(_ text: String, _ host: String, _ name: String) {
+        farGroupEdits.said = (text, host, SessionGroup.nameKey(name))
         sayOnDirLine(text)
     }
 
     /// The group of the open field is no longer listed: the field goes, so the keys come back.
     func dropGoneFarEdit() {
         if let far = groupEdit?.far, farGroupNow(far) == nil { groupEdit = nil }
+    }
+
+    /// #3379: `built` with the header of the open field's group, in its place, while its Mac lists the group and no row stands in
+    /// it: its last session may go to Needs you while the person types.
+    func holdingFarEdit(_ built: [AgentSidebar.Section]) -> [AgentSidebar.Section] {
+        guard let ask = groupEdit, let far = ask.far, let g = listedNow(far),
+              !built.contains(where: { $0.id == ask.id || $0.id == AgentSidebar.farGroupFold(g.name) }) else { return built }
+        let below = Set(sections.drop { $0.id != ask.id }.dropFirst().map(\.id))
+        let at = built.firstIndex { below.contains($0.id) } ?? built.firstIndex { $0.id == "History" } ?? built.endIndex
+        return built[..<at] + [AgentSidebar.Section(title: g.title, rows: [], id: ask.id, farColor: g.listed?.color)] + built[at...]
+    }
+
+    /// The field closed or went to another group: an empty header held for it goes.
+    private func dropHeldHeader() {
+        if sections.contains(where: { AgentSidebar.isFarGroup($0.id) && $0.rows.isEmpty && $0.id != groupEdit?.section }) { refresh() }
     }
 }

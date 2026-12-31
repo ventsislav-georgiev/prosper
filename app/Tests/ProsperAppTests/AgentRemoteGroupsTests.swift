@@ -39,6 +39,8 @@ final class AgentRemoteGroupsTests: XCTestCase {
         var args: [[String]] = []
         var dones: [@Sendable (Ran) -> Void] = []
         var moves: [[String]] = []
+        /// #3379: the groups dch there has in its config: a move into another is refused. nil: every move is taken, with no end.
+        var config: Set<String>?
     }
     private struct Rig { let m: AgentWindowModel, store: AgentIslandStore, calls: Calls, lister: Lister, log: AgentWindowRemoteRowsTests.Log }
 
@@ -67,7 +69,14 @@ final class AgentRemoteGroupsTests: XCTestCase {
             calls.args.append(args)
             calls.dones.append(done)
         }
-        m.farActions.start = { _, _, args, _, _, _ in calls.moves.append(args); return true }
+        m.farActions.start = { _, _, args, _, _, done in
+            calls.moves.append(args)
+            guard let config = calls.config else { return true }
+            let known = args.dropFirst(4).first.map(config.contains) == true
+            done(AgentIsland.actionResult(status: known ? 0 : 1, output: Data((known ? #"{"name":"api","group":"Day","result":"ok","reason":""}"#
+                : #"{"name":"api","group":null,"result":"failed","reason":"no_group"}"#).utf8)))
+            return true
+        }
         m.refresh()
         return Rig(m: m, store: store, calls: calls, lister: lister, log: log)
     }
@@ -80,6 +89,13 @@ final class AgentRemoteGroupsTests: XCTestCase {
 
     private func answer(_ r: Rig, _ i: Int, _ ran: Ran) throws {
         try XCTUnwrap(r.calls.dones.indices.contains(i) ? r.calls.dones[i] : nil, "call \(i)")(ran)
+        let e = expectation(description: "main queue")
+        DispatchQueue.main.async { e.fulfill() }
+        wait(for: [e], timeout: 5)
+    }
+
+    /// What waits on the main queue has run.
+    private func settle() {
         let e = expectation(description: "main queue")
         DispatchQueue.main.async { e.fulfill() }
         wait(for: [e], timeout: 5)
@@ -407,6 +423,123 @@ final class AgentRemoteGroupsTests: XCTestCase {
         XCTAssertEqual(r.calls.moves.count, 1)
         XCTAssertEqual(r.m.dirLine?.text, "Dawn was not made: studio has all 8 groups in use")
         XCTAssertFalse(r.m.groupsThere("studio.local")?.contains { $0.name == "Dawn" } ?? true)
+    }
+
+    /// #3379: an older Prosper there says ok before its dch's config has the group: one repeat, and only of that.
+    func testAMoveRightAfterTheOkIsAskedOnceMore() throws {
+        func rig(_ name: String) throws -> (Rig, () -> [@MainActor () -> Void]) {
+            let r = self.rig()
+            var waits: [@MainActor () -> Void] = []
+            r.m.remoteAfter = { d, f in if d == AgentRemoteStart.groupWait { waits.append(f) } }
+            r.calls.config = ["Night"]
+            r.m.runMove(.newGroup, far: try XCTUnwrap(r.m.row(.remote(host: "studio.local", name: "api"))?.remote))
+            r.m.newGroup?.name = name
+            r.m.answerNewGroup(true)
+            try answer(r, 0, Self.said("add"))
+            settle()
+            return (r, { waits })
+        }
+        let move = ["--host", "studio.local", "--group-set", "api", "Day", "--json"], key = AgentSessionKey(dir: "@studio.local", name: "api")
+        let (r, waits) = try rig("Day")
+        XCTAssertEqual(r.calls.moves, [move])
+        XCTAssertEqual(waits().count, 1)
+        r.calls.config?.insert("Day")
+        waits().last?()
+        settle()
+        XCTAssertEqual(r.calls.moves, [move, move])
+        XCTAssertTrue(r.m.farActions.words[key] == nil, "the first no goes with the move that worked")
+        let (s, again) = try rig("Day")
+        again().last?()
+        settle()
+        XCTAssertEqual(s.calls.moves.count, 2)
+        XCTAssertEqual(again().count, 1, "never a third")
+        XCTAssertEqual(s.m.farActions.words[key], AgentIsland.noGroupText)
+        let (t, late) = try rig("Day")
+        XCTAssertTrue(t.m.moveFar("Night", try XCTUnwrap(t.m.row(.remote(host: "studio.local", name: "api"))?.remote)) == nil)
+        settle()
+        late().last?()
+        XCTAssertEqual(t.calls.moves.map { $0[4] }, ["Day", "Night"], "the person moved it elsewhere meanwhile")
+        let (u, closed) = try rig("Day")
+        u.m.close()
+        closed().last?()
+        XCTAssertEqual(u.calls.moves.count, 1)
+        let (v, none) = try rig("Night shift")
+        v.calls.config = []
+        XCTAssertTrue(v.m.moveFar("Night", try XCTUnwrap(v.m.row(.remote(host: "studio.local", name: "api"))?.remote)) == nil)
+        settle()
+        XCTAssertEqual(none().count, 1, "a move with no new group before it is not repeated")
+    }
+
+    /// #3379: the agent finishes while the person types: its row goes to Needs you, the group has no row here.
+    func testTheFieldStaysWhenTheLastRowGoesToNeedsYou() throws {
+        let waiting = Self.list().replacingOccurrences(of: #""name":"api","alias":"","host":"studio.local","state":"idle""#,
+                                                       with: #""name":"api","alias":"","host":"studio.local","state":"done""#)
+        for verb in [AgentSidebarVerb.renameGroup, .groupPattern] {
+            let r = rig(), place = r.m.sections.map(\.id)
+            run(r, verb)
+            take(r, waiting)
+            XCTAssertEqual(r.m.sections.first { $0.id == AgentSidebar.needsYouTitle }?.rows.count, 1, "control: it went there")
+            XCTAssertTrue(r.m.groupEdit != nil)
+            XCTAssertEqual(r.m.sections.map(\.id).filter(place.contains), place, "its header, where it was")
+            XCTAssertEqual(section(r).map { AgentSidebar.drawsHeader($0, items: 0) }, true)
+            XCTAssertEqual(section(r)?.farColor, Self.blue)
+            try reply(r, "Late")
+            XCTAssertEqual(r.calls.args.last?.dropFirst(2).first, verb == .renameGroup ? "--group-rename" : "--group-edit")
+            XCTAssertTrue(r.m.groupEdit == nil)
+            XCTAssertFalse(r.m.sections.contains { AgentSidebar.isFarGroup($0.id) && $0.rows.isEmpty }, "the empty header goes with the field")
+        }
+        let r = rig()
+        run(r, .renameGroup)
+        take(r, waiting)
+        run(r, .renameGroup, in: Self.both)
+        XCTAssertTrue(section(r) == nil, "the field went to another group")
+        XCTAssertEqual(r.m.groupEdit?.id, Self.both)
+        try reply(r, nil)
+        let renamed = rig()
+        run(renamed, .renameGroup)
+        take(renamed, waiting)
+        take(renamed, waiting.replacingOccurrences(of: "Night", with: "Shift"), after: 2 * AgentWindowModel.remoteEvery)
+        XCTAssertTrue(renamed.m.groupEdit != nil, "the same group under another name")
+        XCTAssertEqual(section(renamed)?.title, "Shift")
+        let gone = rig()
+        run(gone, .renameGroup)
+        take(gone, waiting)
+        take(gone, waiting.replacingOccurrences(of: Self.nightNow + ",", with: ""), after: 2 * AgentWindowModel.remoteEvery)
+        XCTAssertTrue(gone.m.groupEdit == nil && section(gone) == nil, "its Mac no longer lists it")
+    }
+
+    /// #3379: 31 bytes as typed, 46 as Process hands them on.
+    func testANameIsMeasuredInBothForms() throws {
+        let typed = String(repeating: "\u{439}", count: 15) + "a"
+        XCTAssertEqual(typed.utf8.count, 31)
+        XCTAssertTrue(DchGroupEdit.nameOK(typed), "control")
+        XCTAssertEqual(Groups.nameRefusal(typed, taken: []), Groups.longText)
+        XCTAssertTrue(Groups.nameRefusal(String(repeating: "\u{439}", count: 8), taken: []) == nil, "32 decomposed")
+        XCTAssertTrue(Groups.nameRefusal(String(repeating: "a", count: 32), taken: []) == nil)
+        let r = rig()
+        XCTAssertEqual(r.m.farGroupOff("studio.local", "studio", name: typed), Groups.longText)
+        XCTAssertTrue(r.m.farGroupOff("studio.local", "studio", name: "Night") == nil)
+        run(r, .renameGroup)
+        try reply(r, typed)
+        XCTAssertEqual(r.m.groupEdit?.refused, Groups.longText)
+        XCTAssertEqual(r.calls.args, [])
+    }
+
+    /// #3379
+    func testAnEditClearsOnlyTheLineOfItsOwnGroup() throws {
+        let r = rig(), line = "The colour of Both was not changed: studio does not take this colour"
+        run(r, .groupColor(Self.red), in: Self.both)
+        try answer(r, 0, Self.said("color", "bad_color"))
+        XCTAssertEqual(r.m.dirLine?.text, line)
+        run(r, .groupColor(Self.red))
+        try answer(r, 1, Self.said("color"))
+        XCTAssertEqual(r.m.dirLine?.text, line, "another group")
+        run(r, .groupColor(Self.red), "mini.local", in: Self.both)
+        try answer(r, 2, Self.said("color"))
+        XCTAssertEqual(r.m.dirLine?.text, line, "the group of that name on another Mac")
+        run(r, .groupColor(Self.red), in: Self.both)
+        try answer(r, 3, Self.said("color"))
+        XCTAssertTrue(r.m.dirLine == nil)
     }
 
     // MARK: Drawn

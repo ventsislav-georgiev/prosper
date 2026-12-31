@@ -161,8 +161,8 @@ extension AgentWindowModel {
     }
 
     /// `--group-set` on its own Mac, everything checked anew; `group` nil: --auto. nil: it started, or there is nothing set by
-    /// hand to clear any more; else why not.
-    func moveFar(_ group: String?, _ r: AgentSidebar.Remote) -> String? {
+    /// hand to clear any more; else why not. `then`: the started move's end.
+    func moveFar(_ group: String?, _ r: AgentSidebar.Remote, then: AgentRemoteActions.Ended? = nil) -> String? {
         let key = AgentSidebar.key(r)
         guard let store, let now = farNow(key) else { return AgentRemoteActions.goneText(key) }
         if let why = AgentRemoteActions.moveOff(now, store: store) { return "Not run: " + why }
@@ -175,7 +175,7 @@ extension AgentWindowModel {
         }
         guard AgentSidebar.remoteOK(now.host), AgentSidebar.remoteOK(now.name), let dch = store.controlDch?.path,
               let args = AgentIsland.groupSetArgs(now.name, name) else { return "Not run: " + AgentWindowControls.unavailable }
-        return farActions.run(.move, now, dch: dch, args: args, says: nil, to: AgentRemoteActions.Place(moved: name)) ? nil : AgentIsland.groupSetBusyText
+        return farActions.run(.move, now, dch: dch, args: args, says: nil, to: AgentRemoteActions.Place(moved: name), then: then) ? nil : AgentIsland.groupSetBusyText
     }
 
     // MARK: The drag

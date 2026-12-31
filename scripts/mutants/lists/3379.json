@@ -1,0 +1,28 @@
+{
+ "entry": 3379,
+ "filter": "DchGroupEditTests|AgentRemoteGroupsTests",
+ "note": "#3379: a new group on another Mac is in dch's config before its ok; the open field of a group with no row; both forms of a name; whose line an edit clears.",
+ "mutants": [
+  {"name": "add-answered-before-the-config", "file": "app/Sources/ProsperApp/Server/DchGroupEdit.swift",
+   "old": "                host.written { done(answer(host: c.name)) }", "new": "                done(answer(host: c.name))", "expect": "killed",
+   "filter": "DchGroupEditTests/testAnAddIsAnsweredOnceDchsConfigHasIt"},
+  {"name": "waiting-write-not-made-at-once", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "        if dchConfigWaits {\n", "new": "        if dchConfigWaits, dchConfigGen < 0 {\n", "expect": "killed",
+   "filter": "DchGroupEditTests/testAnAddIsAnsweredOnceDchsConfigHasIt"},
+  {"name": "exists-does-not-wait", "file": "app/Sources/ProsperApp/Server/DchGroupEdit.swift",
+   "old": "guard case .add = self, f.reason == \"exists\" else {", "new": "guard case .add = self, f.reason == \"full\" else {", "expect": "killed",
+   "filter": "DchGroupEditTests/testTwoAddsAtOnce"},
+  {"name": "move-repeated-over-the-persons", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteGroups.swift",
+   "old": "!self.closed, self.farActions.words[AgentSidebar.key(r)] == AgentIsland.noGroupText else {", "new": "!self.closed else {", "expect": "killed",
+   "filter": "AgentRemoteGroupsTests/testAMoveRightAfterTheOkIsAskedOnceMore"},
+  {"name": "header-not-held-for-the-field", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "new = holdingFarEdit(AgentSidebar.sections(", "new": "new = (AgentSidebar.sections(", "expect": "killed",
+   "filter": "AgentRemoteGroupsTests/testTheFieldStaysWhenTheLastRowGoesToNeedsYou"},
+  {"name": "name-measured-as-typed", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteGroups.swift",
+   "old": "max(name.utf8.count, name.decomposedStringWithCanonicalMapping.utf8.count)", "new": "name.utf8.count", "expect": "killed",
+   "filter": "AgentRemoteGroupsTests/testANameIsMeasuredInBothForms"},
+  {"name": "line-of-another-mac-cleared", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteGroups.swift",
+   "old": "s.host == g.host, edit.names", "new": "!s.host.isEmpty, edit.names", "expect": "killed",
+   "filter": "AgentRemoteGroupsTests/testAnEditClearsOnlyTheLineOfItsOwnGroup"}
+ ]
+}

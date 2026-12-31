@@ -146,25 +146,40 @@ enum DchGroupEdit: Equatable, Sendable {
         var renamed: @MainActor @Sendable (_ id: String, _ moved: @escaping @Sendable (Int) -> Void) -> Void = {
             AgentIslandController.shared.whenGroupRenamed($0, $1)
         }
+        /// #3379: told once dch's config was written with the groups stored by now.
+        var written: @MainActor @Sendable (_ done: @escaping @Sendable () -> Void) -> Void = {
+            AgentIslandController.shared.whenDchConfigWritten($0)
+        }
     }
 
     /// The whole edit in one step on main, where every local edit runs too: the list is read, changed and saved with nothing in
-    /// between. `done` may be called twice for a rename (dch's count, then `wait`'s end): the first counts (DchCtlJob.endOwn).
+    /// between. `done` may be called twice for a rename or an add (dch's word, then `wait`'s end): the first counts
+    /// (DchCtlJob.endOwn). #3379: the peer's dch puts a session in the new group right after an add's ok, and dch here knows
+    /// only the groups in its config. Nothing dch does follows a pattern, a colour or a delete: those answer at once.
     @MainActor func run(_ host: Host, wait: TimeInterval, after: @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void,
                         done: @escaping @Sendable (Answer) -> Void) {
         if let bad = badWord { return done(answer(reason: bad)) }
         let stored = host.stored()
         switch change(stored) {
-        case .failure(let f): done(answer(reason: f.reason))
+        case .failure(let f):
+            let no = answer(reason: f.reason)
+            // To a start on the peer "exists" is as good as ok (AgentRemoteStart), and who made it may still wait for the config.
+            guard case .add = self, f.reason == "exists" else { return done(no) }
+            host.written { done(no) }
+            after(wait) { done(no) }
         case .success(let c):
             guard c.list != stored else { return done(answer(host: c.name)) }   // as it is already: nothing stored, as here
-            guard case .rename = self else {
+            switch self {
+            case .rename:   // asked before the save, whose config sync takes it along
+                host.renamed(c.id) { done(answer(host: c.name, moved: $0)) }
+                host.save(c.list)
+            case .add:
+                host.save(c.list)
+                host.written { done(answer(host: c.name)) }
+            case .pattern, .color, .delete:
                 host.save(c.list)
                 return done(answer(host: c.name))
             }
-            // Asked before the save, whose config sync takes it along.
-            host.renamed(c.id) { done(answer(host: c.name, moved: $0)) }
-            host.save(c.list)
             after(wait) { done(answer(host: c.name)) }   // the list has the new name, whatever dch still does
         }
     }

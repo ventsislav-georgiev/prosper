@@ -70,6 +70,48 @@ final class AgentRemoteStartTests: XCTestCase {
         XCTAssertEqual(there.args.count, 2, "made by a start before: it is used")
     }
 
+    /// #3379: an older Prosper there says ok before its dch's config has the group: the start is asked once more, and only then.
+    func testAStartRightAfterTheGroupsOkIsAskedOnceMore() {
+        let no = Start.Ran(status: 1, err: "dch: --group: no group Work in the config (no_group)\n"), refused = [Start.Event.refused(Start.noGroup)]
+        final class Log: @unchecked Sendable { var starts: [Data?] = [], pauses: [TimeInterval] = [], events: [Start.Event] = [] }
+        func go(_ prompt: String?, _ newGroup: String?, _ ends: [Start.Ran], group: Start.Ran = .init(status: 0)) -> Log {
+            let log = Log()
+            var io = Start.IO(files: { _, _, _, _ in .arrived([]) }, call: { _, args, stdin, output in
+                if args.contains("--group-edit") { return group }
+                let r = ends.indices.contains(log.starts.count) ? ends[log.starts.count] : no
+                log.starts.append(stdin)
+                output(r.out)
+                return r
+            })
+            io.pause = { log.pauses.append($0) }
+            Start.run(job(prompt, newGroup: newGroup), .init(), io: io) { log.events.append($0) }
+            return log
+        }
+        let ok = Start.Ran(status: 0, out: Data((Self.started + Self.said("ok")).utf8)), hi = Data("hi".utf8)
+        let text = go("hi", "Work", [no, ok])
+        XCTAssertEqual(text.starts, [hi, hi])
+        XCTAssertEqual(text.pauses, [2])
+        XCTAssertEqual(text.events, [.started, .ended(.delivered, text: "hi")])
+        let plain = go(nil, "Work", [no, .init(status: 0)])
+        XCTAssertEqual(plain.starts, [nil, nil])
+        XCTAssertEqual(plain.events, [.started, .ended(.delivered, text: "")])
+        for prompt in ["hi", nil] {
+            let twice = go(prompt, "Work", [no, no, ok])
+            XCTAssertEqual(twice.starts.count, 2, "never a third")
+            XCTAssertEqual(twice.events, refused)
+            let old = go(prompt, nil, [no, ok])
+            XCTAssertEqual(old.starts.count, 1, "no group was made")
+            XCTAssertEqual(old.events, refused)
+            let there = go(prompt, "Work", [no, ok], group: .init(status: 1, out: Data(#"{"name":"Work","edit":"add","result":"failed","reason":"exists"}"#.utf8)))
+            XCTAssertEqual(there.starts.count, 1, "not made by this start")
+            for end in [Start.Ran(status: 7), .init(status: 15, signalled: true), .init(status: 1, err: "dch: site: /Users/example/site: no such directory\n")] {
+                let other = go(prompt, "Work", [end, ok])
+                XCTAssertEqual(other.starts.count, 1, "it may run, or another reason")
+                XCTAssertEqual(other.pauses, [])
+            }
+        }
+    }
+
     func testAGroupThatIsNotMadeStartsNothing() {
         func why(_ r: Start.Ran) -> [Start.Event] {
             let c = run(job("hi", newGroup: "Work"), group: r)

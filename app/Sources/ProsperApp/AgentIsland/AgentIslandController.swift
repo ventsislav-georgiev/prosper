@@ -2373,6 +2373,7 @@ final class AgentIslandController {
         // #2641: the session owner only, the file and a shim's config-set alike (two writers overwrite each other's lines).
         let asked = renameAsks   // #3311: every edit they wait for is in the list read below
         renameAsks = []
+        dchConfigWaits = false   // #3379
         let tell: @Sendable ([String: Int]) -> Void = { moved in for a in asked { a.moved(moved[a.id] ?? 0) } }
         guard engineOwner(.dchConfig) else { return tell([:]) }
         // #2495: with a dch shim its `config-set` carries the same values, only the keys its `config_keys` lists (F3; no dch
@@ -2510,11 +2511,24 @@ final class AgentIslandController {
             return asked.forEach { $0.moved(0) }
         }
         dchConfigGen += 1
+        dchConfigWaits = true
         let gen = dchConfigGen
         after(Self.dchConfigSettle) { [weak self] in
             guard let self, self.dchConfigGen == gen else { return }
             self.syncDchConfig()
         }
+    }
+
+    /// #3379: a change is stored that no sync has read yet.
+    private var dchConfigWaits = false
+    /// #3379: `done` once dch's config was written with the groups stored by now, or could not be: a write that waits for its
+    /// settle time is made at once, and `queue` is serial, so what it still writes comes first.
+    func whenDchConfigWritten(_ done: @escaping @Sendable () -> Void) {
+        if dchConfigWaits {
+            dchConfigGen += 1   // the settle stands down: this one writes the same list
+            syncDchConfig()
+        }
+        queue.async(execute: done)
     }
 
     /// #3279: dch or the dch shim answered after a kept failure: the values that failure skipped go to its config and the

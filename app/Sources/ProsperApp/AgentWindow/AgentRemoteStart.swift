@@ -105,7 +105,12 @@ enum AgentRemoteStart {
         var files: @Sendable (_ host: String, _ files: [URL], _ stop: RemoteFiles.Stop, _ version: [Int]) -> RemoteFiles.End
             = { RemoteFiles.send($1, to: $0, stop: $2, version: $3) }
         var call: @Sendable (_ dch: String, _ args: [String], _ stdin: Data?, _ output: (Data) -> Void) -> Ran = AgentRemoteStart.call
+        var pause: @Sendable (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
     }
+
+    /// #3379: a Prosper there from before it says ok to a new group about a second before its dch knows the group. "No such
+    /// group" right after that ok is asked once more after this; dch did nothing the first time.
+    static let groupWait: TimeInterval = 2
 
     static func offMain(_ job: Job, _ stop: Stop, _ event: @escaping @Sendable (Event) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async { run(job, stop, event: event) }
@@ -133,22 +138,31 @@ enum AgentRemoteStart {
         case .refused(let why): return event(.refused(why))
         case .text(let t): text = t
         }
+        var made = false
         if let group = job.newGroup {
             guard !stop.isStopped else { return event(.refused("")) }
-            if let why = groupFailure(io.call(job.dch, groupArgs(job.host, .add(group)), nil, { _ in }), group, host: job.host) {
-                return event(.refused(why))
-            }
+            let r = io.call(job.dch, groupArgs(job.host, .add(group)), nil, { _ in })
+            if let why = groupFailure(r, group, host: job.host) { return event(.refused(why)) }
+            made = AgentRemoteGroupEnd(r, .add(group), mac: mac) == .done
         }
         guard stop.ask() else { return event(.refused("")) }
+        var answer = Answer(name: job.name)
+        func start() -> Ran {
+            if text.isEmpty { return io.call(job.dch, job.args, nil, { _ in }) }
+            answer = Answer(name: job.name)
+            return io.call(job.dch, promptArgs(job.args), Data(text.utf8)) { chunk in
+                if answer.add(chunk) { event(.started) }
+            }
+        }
+        var r = start()
+        if made, !answer.started, refusal(r, job) == noGroup {
+            io.pause(groupWait)
+            r = start()
+        }
         guard !text.isEmpty else {
-            let r = io.call(job.dch, job.args, nil, { _ in })
             if let why = refusal(r, job) { return event(.refused(why)) }
             event(.started)
             return event(.ended(.delivered, text: ""))
-        }
-        var answer = Answer(name: job.name)
-        let r = io.call(job.dch, promptArgs(job.args), Data(text.utf8)) { chunk in
-            if answer.add(chunk) { event(.started) }
         }
         if answer.flush() { event(.started) }
         guard answer.started else { return event(.refused(refusal(r, job) ?? silent(job))) }
@@ -199,6 +213,9 @@ enum AgentRemoteStart {
               let reply = AgentWindowDriver.sayReply(last), reply.result != "started" else { return .unknown }
         return AgentWindowDriver.sayFailure(reply, shell: shell).map { .failed(AgentWindowText.named($0, codex: codex)) } ?? .delivered
     }
+
+    /// `refusal`'s words for dch's no_group (AgentIsland.spawnText).
+    static let noGroup = "New session failed: " + AgentIsland.noGroupText
 
     /// Why nothing was started; nil: exit 0.
     static func refusal(_ r: Ran, _ job: Job) -> String? {
