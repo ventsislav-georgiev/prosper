@@ -968,7 +968,7 @@ final class ProcessDetailWindows {
     static let most = 20
     static let full = "\(most) windows are open for single programs. Close one first."
     /// The seven columns of the Statistics page, beside a permanent scroll bar.
-    static func contentMinSize(scale: CGFloat) -> NSSize { NSSize(width: 690 * scale, height: 420 * scale) }
+    static func contentMinSize(scale: CGFloat) -> NSSize { NSSize(width: 694 * scale, height: 420 * scale) }
     /// #3145: of a window without a stored frame: wide enough for the eleven tabs, also at the smallest text.
     static func usualSize(scale: CGFloat) -> NSSize { NSSize(width: 846 * scale, height: 560 * scale) }
 
