@@ -1043,7 +1043,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         addWindow(.agentSessions)
         addWindow(.agentIsland)   // #1536: off by default (no combo), so nothing registers until one is recorded
         addWindow(.sessionsMode)  // #2886: off by default too
-        addWindow(.processInspector)  // #3021: off by default too
+        addWindow(.processInspector)  // #3021, #3466: only while its extension is on
         addWindow(.processLab)  // #3210: off by default too
 
         // Built-in window management: snap the frontmost window to a screen edge,

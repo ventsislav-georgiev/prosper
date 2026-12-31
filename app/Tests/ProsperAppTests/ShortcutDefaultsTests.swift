@@ -57,10 +57,11 @@ final class ShortcutDefaultsTests: XCTestCase {
             Default(action: "windowMaximize", keyCode: kVK_Return, modifiers: ctrlOpt),
             Default(action: "windowCenter", keyCode: kVK_ANSI_C, modifiers: ctrlOpt),
             Default(action: "agentSessions", keyCode: kVK_ANSI_S, modifiers: optionKey | shiftKey),
+            Default(action: "processInspector", keyCode: kVK_Delete, modifiers: optionKey | shiftKey),
         ]
         let expectedUnset: Set<String> = ["runnerBackslash", "toggleAutocomplete", "menuBarToggleHidden",
                                           "calendarTogglePopup", "mixerCycleOutput", "mixerToggleMicMute",
-                                          "copyScreenText", "pickColor", "agentIsland", "sessionsMode", "processInspector", "processLab"]
+                                          "copyScreenText", "pickColor", "agentIsland", "sessionsMode", "processLab"]
 
         let code = ShortcutAction.allCases.map { a in
             Default(action: a.rawValue, keyCode: Int(a.defaultCombo.keyCode), modifiers: Int(a.defaultCombo.carbonModifiers))

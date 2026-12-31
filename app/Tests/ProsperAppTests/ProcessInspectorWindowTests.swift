@@ -87,15 +87,56 @@ final class ProcessInspectorWindowTests: XCTestCase {
 
     // MARK: the shortcut
 
-    func testTheShortcutHasNoDefaultKeyAndItsOwnId() {
+    func testTheShortcutHasItsDefaultKeyAndItsOwnId() {
         let a = ShortcutAction.processInspector
         XCTAssertEqual(a.title, "Open Process Inspector")
-        XCTAssertEqual(a.defaultCombo, unsetKeyCombo)
+        XCTAssertEqual(a.defaultCombo.chord, KeyCombo(keyCode: UInt32(kVK_Delete), carbonModifiers: UInt32(optionKey | shiftKey), display: "").chord, "#3466")
+        XCTAssertEqual(a.defaultCombo.display, "⇧⌥⌫")
+        XCTAssertEqual(a.defaultCombo.label, "⌥⇧⌫", "the sign of the app's other Backspace chords")
+        XCTAssertEqual(KeyCombo.parse("alt+shift+backspace")?.chord, a.defaultCombo.chord)
         XCTAssertEqual(a.owningExtensionID, Self.id)
         XCTAssertEqual(a.hotKeyId, 24)
         let ids = ShortcutAction.allCases.map(\.hotKeyId)
         XCTAssertEqual(Set(ids).count, ids.count, "each fixed action has its own id")
         XCTAssertTrue(ids.allSatisfy { $0 >= 1 && $0 < GlobalHotKey.customIdBase }, "below the custom shortcuts' range")
+    }
+
+    /// #3466: nobody chose the default, so it gives way to a binding of the person, and comes back when that is gone. No hotkey is made.
+    func testTheDefaultKeyOnlyWhileTheExtensionIsOnAndNeverOverAKeyOfThePerson() throws {
+        XCTAssertTrue(Preferences.defaults is XCTestDefaults, "never the app's or the operator's defaults")
+        guard Preferences.defaults is XCTestDefaults else { return }
+        let hooks = SettingsHooks.shared, kept = hooks.onShortcutsChanged, a = ShortcutAction.processInspector, key = a.defaultCombo
+        var reran = 0
+        hooks.onShortcutsChanged = { reran += 1 }
+        defer {
+            hooks.onShortcutsChanged = kept
+            ShortcutStore.reset(a)
+            Preferences.defaults.removeObject(forKey: ShortcutStore.appsKey)
+        }
+        ShortcutStore.reset(a)
+        Preferences.defaults.removeObject(forKey: ShortcutStore.appsKey)
+        let on = try registry(enabled: [Self.id]), off = try registry(enabled: nil)
+        func registered(_ r: ExtensionRegistry?) -> [KeyCombo] {
+            let held = ShortcutStore.heldChords(isAvailable: { $0.isAvailable(registry: r) }, appResolves: { _ in true }, extensionCombos: [], ruleTriggers: [])
+            return ShortcutStore.builtInRegistrations([(action: a, payload: 1)], isAvailable: { $0.isAvailable(registry: r) }, held: held).map(\.combo)
+        }
+        XCTAssertEqual(registered(on), [key])
+        XCTAssertEqual(registered(off), [], "the extension is off")
+        XCTAssertEqual(registered(nil), [])
+        ShortcutStore.setAppShortcuts([AppShortcut(target: "com.example.fake", combo: key, name: "Fake App")])
+        XCTAssertEqual(registered(on), [], "the person's own binding has the key")
+        ActionShortcutSection.save(key, for: a)
+        XCTAssertEqual(registered(on), [key], "chosen by the person, it is a choice")
+        ActionShortcutSection.reset(a)
+        XCTAssertTrue(ShortcutStore.savedCombo(for: a) == nil, "a reset forgets the choice")
+        XCTAssertEqual(registered(on), [])
+        ShortcutStore.setAppShortcuts([])
+        XCTAssertEqual(registered(on), [key], "the binding is gone")
+        ActionShortcutSection.save(unsetKeyCombo, for: a)
+        XCTAssertEqual(registered(on), [], "cleared stays cleared")
+        XCTAssertEqual(reran, 3, "each applies at once")
+        XCTAssertEqual(ShortcutCatalog.build(prosperActions: [a], combos: [:]).first?.defaultCombo, key, "the list of shortcuts has its reset")
+        XCTAssertTrue(ShortcutCatalog.keyRuleNote(a, saved: false, combo: key, keyRuleChords: [key.chord]) != nil, "and says why it is off")
     }
 
     /// Recorded in Settings, the key is registered while the extension is on, and only then.
@@ -112,7 +153,7 @@ final class ProcessInspectorWindowTests: XCTestCase {
                                                isAvailable: { $0.isAvailable(registry: r) }, held: []).map(\.combo)
         }
         ShortcutStore.reset(.processInspector)
-        XCTAssertEqual(registered(on), [], "nothing recorded: no key")
+        XCTAssertEqual(registered(on), [ShortcutAction.processInspector.defaultCombo], "nothing recorded: the default")
         let mine = KeyCombo(keyCode: UInt32(kVK_ANSI_P), carbonModifiers: UInt32(controlKey | optionKey), display: "⌃⌥P")
         ActionShortcutSection.save(mine, for: .processInspector)
         XCTAssertEqual(reran, 1, "a recorded key applies at once")

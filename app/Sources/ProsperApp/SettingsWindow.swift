@@ -1184,12 +1184,24 @@ struct ActionShortcutSection: View {
         SettingsHooks.shared.onShortcutsChanged?()
     }
 
+    /// #3466: forgets the choice, as the Shortcuts pane does, so that the default can also stand down again.
+    @MainActor static func reset(_ action: ShortcutAction) {
+        ShortcutStore.reset(action)
+        SettingsHooks.shared.onShortcutsChanged?()
+    }
+
     var body: some View {
         NeonSection("Shortcut") {
             NeonRow(action.title, subtitle: subtitle) {
                 HStack(spacing: sz(6)) {
                     ShortcutRecorder(combo: combo, actionName: action.title) { combo = $0; Self.save($0, for: action) }
                         .frame(width: sz(142), height: sz(24))
+                    if action.defaultCombo != unsetKeyCombo {
+                        Button { combo = action.defaultCombo; Self.reset(action) } label: { Image(systemName: "arrow.uturn.backward") }
+                            .buttonStyle(.borderless)
+                            .help("Reset to default")
+                            .accessibilityLabel("Reset \(action.title) shortcut to default")
+                    }
                     Button { combo = unsetKeyCombo; Self.save(unsetKeyCombo, for: action) } label: { Image(systemName: "xmark.circle") }
                         .buttonStyle(.borderless)
                         .help("Turn this shortcut off")

@@ -508,7 +508,7 @@ extension NSWindow {
 
 /// #3021: Settings › Process Inspector, under the manifest's header: the shortcut, and nothing more.
 struct ProcessInspectorPane: View {
-    static let subtitle = "Opens the window, or closes it when it is in front. Off until you record one."
+    static let subtitle = "Opens the window, or closes it when it is in front. The default key stays off while another shortcut of yours uses it."
     @State private var engine = Preferences.processInspectorSearchEngine
 
     var body: some View {

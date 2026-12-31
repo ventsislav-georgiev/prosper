@@ -204,9 +204,10 @@ final class ProcessHelperPanelTests: XCTestCase {
         for size in [0.85, 1, 1.45] as [CGFloat] {
             let font = NSFont.monospacedDigitSystemFont(ofSize: 11 * size, weight: .regular)
             func wide(_ text: String) -> CGFloat { NSAttributedString(string: text, attributes: [.font: font]).size().width.rounded(.up) + 14 * size + 1 }
+            let shield = try XCTUnwrap(NSImage(systemSymbolName: ProcessHelperSwitch.symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 11 * size, weight: .regular)))
             let least = ProcessStatusBar.going(ProcessStatusField.usual).count
             let others = ProcessStatusBar.fields(numbers, selected: 1_234, less: least).map(\.text) + [ProcessInterval.ten.short]
-            XCTAssertLessThan((others + ["All programs"]).map(wide).reduce(0, +), 560 * size, "the short word fits in the smallest window")
+            XCTAssertLessThan((others + ["All programs"]).map(wide).reduce(shield.size.width.rounded(.up) + 4 * size, +), 560 * size, "the short word fits in the smallest window")
         }
         for still in [false, true] {
             for width in [560, 980] as [CGFloat] {
@@ -222,6 +223,83 @@ final class ProcessHelperPanelTests: XCTestCase {
                 s.w.window?.close()
             }
         }
+    }
+
+    // MARK: #3466, the shield
+
+    func testTheMenuEntryHasTheShieldAndKeepsItsCheckMark() async throws {
+        let rig = SwitchRig(), s = try await stage(rig)
+        for isOn in [false, true] {
+            if isOn {
+                rig.model.turnOn()
+                await rig.reaches(.on(nil))
+            }
+            let item = try XCTUnwrap(try s.item()), image = try XCTUnwrap(item.image, "it has a symbol")
+            XCTAssertTrue(image.isTemplate, "macOS gives it the colour of the text")
+            XCTAssertTrue(image.tiffRepresentation == NSImage(systemSymbolName: "shield", accessibilityDescription: nil)?.tiffRepresentation)
+            XCTAssertFalse(image.tiffRepresentation == NSImage(systemSymbolName: "lock", accessibilityDescription: nil)?.tiffRepresentation, "control: another one is seen")
+            XCTAssertEqual(item.state, isOn ? .on : .off)
+            XCTAssertEqual(try s.items().filter { $0.image != nil }.count, 1, "the others have none, as before")
+        }
+    }
+
+    /// One pixel per point, as on CI, drawn into memory: the first `size` points of a view.
+    private func pixels(_ view: some View, width: CGFloat, of size: NSSize) throws -> Data {
+        let host = NSHostingView(rootView: view.environment(\.colorScheme, .dark).environment(\._accessibilityReduceMotion, true).frame(width: width))
+        host.appearance = NSAppearance(named: .darkAqua)
+        host.setFrameSize(NSSize(width: width, height: host.fittingSize.height))
+        host.layoutSubtreeIfNeeded()
+        let part = NSRect(x: 0, y: host.isFlipped ? 0 : host.bounds.maxY - size.height, width: size.width, height: size.height)
+        let picture = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height), bitsPerSample: 8, samplesPerPixel: 4,
+                                                     hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        picture.size = size
+        host.cacheDisplay(in: part, to: picture)
+        return try XCTUnwrap(picture.tiffRepresentation)
+    }
+
+    /// What the field has to look like, written out: the symbol and the words in one colour and size, then the line.
+    private func field(_ symbol: String, _ words: String) -> some View {
+        HStack(spacing: 0) {
+            HStack(spacing: sz(4)) {
+                Image(systemName: symbol)
+                Text(words).monospacedDigit().fixedSize()
+            }
+            .font(Neon.font(11)).foregroundStyle(Neon.textPrimary).padding(.horizontal, sz(7))
+            Rectangle().fill(Neon.stroke).frame(width: 1, height: sz(12))
+            Spacer(minLength: 0)
+        }
+        .frame(height: sz(20)).background(Neon.card).overlay(alignment: .top) { Rectangle().fill(Neon.stroke).frame(height: 1) }
+    }
+
+    /// Without the other fields it stands first, so its pixels can be compared.
+    func testTheFieldHasTheSameShieldInTheColourOfItsWords() async throws {
+        let rig = SwitchRig(), s = try await stage(rig)
+        s.model.frame.change { $0.fields = [] }
+        func same(_ symbol: String, _ words: String, width: CGFloat, line: UInt = #line) throws -> Bool {
+            let size = NSSize(width: 70, height: sz(20).rounded(.down))
+            return try pixels(ProcessStatusBar(model: s.model), width: width, of: size) == pixels(field(symbol, words), width: width, of: size)
+        }
+        rig.model.turnOn()
+        await rig.reaches(.on(nil))
+        XCTAssertTrue(try same("shield", "All programs", width: 980))
+        XCTAssertFalse(try same("lock", "All programs", width: 980), "control: another symbol is seen")
+        rig.far.isSilent = true
+        rig.model.look()
+        await rig.reaches(.on(.silent))
+        XCTAssertTrue(try same("shield", "All programs: no answer", width: 980), "something is wrong: the words say it, the symbol is the same")
+        let short = NSHostingView(rootView: field("shield", "All programs").fixedSize()).fittingSize.width
+        let rest = NSAttributedString(string: s.model.refresh.text, attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: sz(11), weight: .regular)]).size().width + sz(14)
+        XCTAssertTrue(try same("shield", "All programs", width: (short + rest + 8).rounded(.up)), "in a narrow window the words give way, the symbol stays")
+    }
+
+    func testThePanelHasTheShieldBeforeItsTitle() async throws {
+        let rig = SwitchRig(), s = try await stage(rig), size = NSSize(width: 464, height: 46)
+        func panel(_ symbol: String?) -> some View {
+            ProcessPanel(symbol: symbol, title: ProcessHelperCard.title, size: CGSize(width: sz(440), height: 0), close: {}, first: { nil }) { Color.clear.frame(height: 200) }
+        }
+        let card = try pixels(ProcessHelperCard(helper: rig.model, choice: s.model.choice), width: 464, of: size)
+        XCTAssertTrue(try card == pixels(panel("shield"), width: 464, of: size))
+        XCTAssertFalse(try card == pixels(panel(nil), width: 464, of: size), "control: without one it looks different")
     }
 
     func testThePanelFitsTheSmallestWindow() async throws {

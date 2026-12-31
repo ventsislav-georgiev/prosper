@@ -1,0 +1,21 @@
+{
+  "entry": 3466,
+  "filter": "ProcessHelperPanelTests",
+  "mutants": [
+    {"name": "m1_the_menu_entry_has_no_symbol", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessCommands.swift",
+     "old": "if command == .allFacts { item.image =", "new": "if command == .notes { item.image =",
+     "expect": "killed", "filter": "ProcessHelperPanelTests/testTheMenuEntryHasTheShieldAndKeepsItsCheckMark", "note": "a menu is made, none is opened"},
+    {"name": "m2_the_status_bar_uses_another_one", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFrameViews.swift",
+     "old": "text(words, symbol: ProcessHelperSwitch.symbol)", "new": "text(words, symbol: \"lock.shield\")",
+     "expect": "killed", "filter": "ProcessHelperPanelTests/testTheFieldHasTheSameShieldInTheColourOfItsWords", "note": "drawn into memory"},
+    {"name": "m3_the_default_is_missing", "file": "app/Sources/ProsperShortcuts/KeyCombo.swift",
+     "old": "carbonModifiers: UInt32(optionKey | shiftKey), display: \"⇧⌥⌫\")", "new": "carbonModifiers: 0, display: \"Unset\")",
+     "expect": "killed", "filter": "ProcessInspectorWindowTests/testTheShortcutHasItsDefaultKeyAndItsOwnId", "note": "values only; without a modifier a key is never registered"},
+    {"name": "m4_registered_while_the_extension_is_off", "file": "app/Sources/ProsperShortcuts/KeyCombo.swift",
+     "old": "        case .processInspector: return \"com.prosper.processinspector\"\n", "new": "",
+     "expect": "killed", "filter": "ProcessInspectorWindowTests/testTheDefaultKeyOnlyWhileTheExtensionIsOnAndNeverOverAKeyOfThePerson", "note": "values only: no hotkey is made"},
+    {"name": "m5_it_does_not_stand_down_for_a_key_of_the_person", "file": "app/Sources/ProsperShortcuts/KeyCombo.swift",
+     "old": "(action == .agentSessions || action == .processInspector) && !saved", "new": "action == .agentSessions && !saved",
+     "expect": "killed", "filter": "ProcessInspectorWindowTests/testTheDefaultKeyOnlyWhileTheExtensionIsOnAndNeverOverAKeyOfThePerson", "note": "values only: no hotkey is made"}
+  ]
+}

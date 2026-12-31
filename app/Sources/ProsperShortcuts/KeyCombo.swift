@@ -569,10 +569,10 @@ package enum ShortcutAction: String, CaseIterable, Sendable {
             // #1536 (OQ-95): opt-in; the launcher's Open Agent Island command is the always-available trigger.
             return unsetKeyCombo
         case .processInspector:
-            // #3021: opt-in; the launcher's Process Inspector entry is there without a key.
-            return unsetKeyCombo
+            // #3466: ⇧⌥⌫, registered only while the extension is on. A saved choice, cleared included, still wins.
+            return KeyCombo(keyCode: UInt32(kVK_Delete), carbonModifiers: UInt32(optionKey | shiftKey), display: "⇧⌥⌫")
         case .processLab:
-            // #3210: likewise.
+            // #3210: opt-in; the launcher's Process Lab entry is there without a key.
             return unsetKeyCombo
         }
     }
@@ -580,11 +580,11 @@ package enum ShortcutAction: String, CaseIterable, Sendable {
 
 extension ShortcutAction {
     /// #1177: a default nobody chose never takes a key from a binding the person made. Only
-    /// Open Agent Sessions stands down, and only with nothing saved (`saved` false) and its chord
+    /// Open Agent Sessions and Open Process Inspector (#3466) stand down, and only with nothing saved (`saved` false) and its chord
     /// in `held` (`ShortcutStore.heldChords`); then it is not registered and raises no notice.
     /// Every other action, and a saved choice, registers as before (first claim wins).
     package static func defaultStandsDown(_ action: ShortcutAction, saved: Bool, combo: KeyCombo,
                                   held: Set<KeyCombo>) -> Bool {
-        action == .agentSessions && !saved && held.contains(combo.chord)
+        (action == .agentSessions || action == .processInspector) && !saved && held.contains(combo.chord)
     }
 }

@@ -3,6 +3,9 @@ import SwiftUI
 /// #3202: the words of the switch for the facts of all programs, and its panel and field.
 extension ProcessHelperSwitch {
     static let title = "Show Facts of All Programs"
+    /// #3466: at the menu entry, in the field of the status bar and at the title of the panel, so that the three are seen as one
+    /// thing. Always in the colour of the text.
+    static let symbol = "shield"
     /// Never "every program": the helper tells nothing of launchd and of itself, and macOS keeps some.
     static let about = [
         "Shows CPU, memory, disk, energy, the working folder, open files, connections and libraries also for programs of other users and of macOS. Arguments only when you press for them. Some facts macOS keeps to itself.",
@@ -124,7 +127,7 @@ struct ProcessHelperCard: View {
     private func close() { choice.close() }
 
     var body: some View {
-        ProcessPanel(title: Self.title, size: CGSize(width: sz(440), height: 0), close: close, first: { [keys] in keys.stop(at: 1) }) {
+        ProcessPanel(symbol: ProcessHelperSwitch.symbol, title: Self.title, size: CGSize(width: sz(440), height: 0), close: close, first: { [keys] in keys.stop(at: 1) }) {
             ViewThatFits(in: .vertical) {
                 words
                 ScrollView { words }

@@ -299,7 +299,7 @@ enum ShortcutCatalog {
     }
 
     /// #1189: the row note while a built-in's default stands down for a key rule (native or an extension's) on its
-    /// chord: today only an unsaved Open Agent Sessions (`ShortcutAction.defaultStandsDown`). nil otherwise.
+    /// chord: today only an unsaved Open Agent Sessions or Open Process Inspector (`ShortcutAction.defaultStandsDown`). nil otherwise.
     static func keyRuleNote(_ action: ShortcutAction, saved: Bool, combo: KeyCombo,
                             keyRuleChords: Set<KeyCombo>) -> String? {
         ShortcutAction.defaultStandsDown(action, saved: saved, combo: combo, held: keyRuleChords)

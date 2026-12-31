@@ -27,6 +27,8 @@ struct ProcessBehindPanel: ViewModifier {
 
 struct ProcessPanel<Content: View>: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    /// #3466: before the title, in its colour.
+    var symbol: String?
     let title: String
     let size: CGSize
     let close: () -> Void
@@ -38,7 +40,11 @@ struct ProcessPanel<Content: View>: View {
         ZStack {
             QuestionKeys(spoken: title, cancel: close, turn: { if let view = first() { view.window?.makeFirstResponder(view) } }, press: {})
             VStack(alignment: .leading, spacing: sz(10)) {
-                Text(title).font(Neon.font(14, weight: .semibold)).foregroundStyle(Neon.textPrimary).accessibilityAddTraits(.isHeader)
+                HStack(spacing: sz(6)) {
+                    if let symbol { Image(systemName: symbol).accessibilityHidden(true) }
+                    Text(title).accessibilityAddTraits(.isHeader)
+                }
+                .font(Neon.font(14, weight: .semibold)).foregroundStyle(Neon.textPrimary)
                 content
             }
             .padding(sz(16))

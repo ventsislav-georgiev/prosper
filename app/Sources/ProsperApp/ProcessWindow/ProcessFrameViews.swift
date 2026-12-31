@@ -213,7 +213,7 @@ struct ProcessStatusBar: View {
                             line
                         }
                         if let words = Self.helperText(helper.state, less: less - own) {
-                            ProcessHelperField(state: helper.state, choice: model.choice) { text(words) }
+                            ProcessHelperField(state: helper.state, choice: model.choice) { text(words, symbol: ProcessHelperSwitch.symbol) }
                             line
                         }
                     }
@@ -241,9 +241,13 @@ struct ProcessStatusBar: View {
         return less <= 0 ? whole : ProcessHelperSwitch.State.shortField
     }
 
-    private func text(_ text: String) -> some View {
-        Text(text).font(Neon.font(11)).monospacedDigit().foregroundStyle(Neon.textPrimary).lineLimit(1).fixedSize()
-            .padding(.horizontal, sz(7))
+    private func text(_ text: String, symbol: String? = nil) -> some View {
+        HStack(spacing: sz(4)) {
+            if let symbol { Image(systemName: symbol).accessibilityHidden(true) }     // #3466
+            Text(text).monospacedDigit().lineLimit(1).fixedSize()
+        }
+        .font(Neon.font(11)).foregroundStyle(Neon.textPrimary)
+        .padding(.horizontal, sz(7))
     }
     private var line: some View { Rectangle().fill(Neon.stroke).frame(width: 1, height: sz(12)) }
 }

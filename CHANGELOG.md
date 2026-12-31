@@ -214,6 +214,10 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: agents can now also read (never change) the log of started and ended programs, the connections of
   your own programs, background jobs and what starts at login, and the load, sensors, disks, kept past and disk health
   of this Mac. Host names, serial numbers and the arguments and variables of jobs are left out. (#3437)
+- In Process Inspector, "Show Facts of All Programs" in the Tools menu, "All programs" in the status bar and the panel
+  that it opens now carry the same small shield, so you can see that they belong together. (#3466)
+- Option-Shift-Backspace now opens Process Inspector, only while the extension is on. It stays off when one of your
+  own shortcuts already uses that key, and you can change or clear it in Settings. (#3466)
 
 ## v2.215.0
 

@@ -155,7 +155,7 @@ enum ProcessCommand: Hashable {
         case .activityMonitor: return Look(title: "Open Activity Monitor", tip: "The program of macOS that shows what runs")
         case .allFacts:
             let state = model.frame.helper.state
-            return Look(title: ProcessHelperSwitch.title + (state.canTurnOff ? "" : "\u{2026}"), tip: state.tip, isEnabled: !state.isBusy, isOn: state.isOn)
+            return Look(title: ProcessHelperSwitch.title + (state.canTurnOff ? "" : "\u{2026}"), tip: state.tip, symbol: ProcessHelperSwitch.symbol, isEnabled: !state.isBusy, isOn: state.isOn)
         case .end: return ending("End", "ask the selected programs to quit (\u{2318}\u{232B})", "xmark.circle")
         case .forceEnd: return ending("Force End", "end the selected programs at once (\u{2325}\u{2318}\u{232B})", "exclamationmark.octagon")
         case .details:
@@ -330,6 +330,8 @@ struct ProcessMenu {
                 item.state = look.isOn == true ? .on : .off
                 item.toolTip = command == .findWindow ? ProcessWindowFinder.menuTip : look.tip
                 item.keyEquivalent = look.key
+                // #3466: the only entry with a symbol: the one of its field in the status bar.
+                if command == .allFacts { item.image = look.symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) } }
                 menu.addItem(item)
             }
         }
