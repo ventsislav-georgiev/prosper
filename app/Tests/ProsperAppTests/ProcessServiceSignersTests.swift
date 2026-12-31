@@ -31,12 +31,13 @@ final class ProcessServiceSignersTests: XCTestCase {
         return file.path
     }
 
-    /// Six services of others, and one of Apple's.
-    private func stage(_ signatures: Signatures, tab: ProcessTab = .services) async throws -> Stage {
+    /// Six services of others, and one of Apple's. `also`: more of others, in the folder for all users.
+    private func stage(_ signatures: Signatures, tab: ProcessTab = .services, also: [String] = []) async throws -> Stage {
         let dir = tempDir("3236"), feed = ServiceFeed(dir.appendingPathComponent("lists"))
         for name in ["a-good", "b-bare", "c-broken", "d-nobody", "e-unread"] { try feed.put("com.example.\(name)", .own, ["Program": try program(name, in: dir)]) }
         try feed.put("com.example.f-gone", .own, ["Program": "/nowhere/to/be/found"])
         try feed.put("com.apple.made-up", .appleAgents, ["Program": try program("z-apple", in: dir)])
+        for name in also { try feed.put("com.example.\(name)", .agents, ["Program": try program(name, in: dir)]) }
         feed.loaded = [.user: [], .system: []]
         signatures.answers = ["a-good": .developer(name: "Developer ID Application: Example (EXAMPLE123)", team: "EXAMPLE123"), "b-bare": .notSigned, "c-broken": .notValid("it was changed"),
                               "d-nobody": .adHoc, "e-unread": .notRead("busy")]
@@ -46,7 +47,7 @@ final class ProcessServiceSignersTests: XCTestCase {
         await eventually("processes") { s.processes.reads == 1 }
         if tab.name == ProcessTab.services.name {
             await s.open(.services)
-            await eventually("services") { s.list.rows.count == 7 }
+            await eventually("services") { s.list.rows.count == 7 + also.count }
         }
         return s
     }
@@ -105,6 +106,60 @@ final class ProcessServiceSignersTests: XCTestCase {
         XCTAssertFalse(signatures.asked.contains("z-apple"), "the View menu hides it")
         ProcessCommand.services(.hideApple).run(in: s.model)
         await eventually("and then not") { signatures.asked.contains("z-apple") }
+    }
+
+    /// #3489: two groups, and the one with the six is closed before more than its first signer is read.
+    private func closed(_ signatures: Signatures) async throws -> (stage: Stage, head: String) {
+        signatures.held = true
+        let s = try await stage(signatures, also: ["x-open", "y-open"])
+        await eventually("first") { signatures.asked == ["a-good"] }
+        s.list.set(group: "type")
+        let group = try XCTUnwrap(row(s, "a-good")?.cell(ServiceColumn.allCases.firstIndex(of: .type) ?? 0)?.text)
+        let head = try XCTUnwrap(s.list.lines.first { $0.isHead && $0.cells.first?.text == group }?.id)
+        s.list.setOpen(head, false)
+        XCTAssertEqual(s.labels, ["com.example.x-open", "com.example.y-open"])
+        return (s, head)
+    }
+
+    func testASearchFindsASignerInAClosedGroup() async throws {
+        let signatures = Signatures(), (s, head) = try await closed(signatures)
+        func count() -> String? { s.list.lines.first { $0.id == head }?.cells.last?.text }
+        signatures.held = false
+        await eventually("those in sight") { !s.live.signers.isChecking && signatures.asked.count >= 3 }
+        await s.settle()
+        XCTAssertEqual(signatures.asked, ["a-good", "x-open", "y-open"], "without a search nobody reads those in a closed group")
+        XCTAssertEqual(count(), "6")
+        for one in s.list.lines.filter(\.isHead) { s.list.setOpen(one.id, false) }       // also the one with the service that is hidden
+        s.list.filter = "particular"
+        await eventually("found") { count() == "1 of 6" }
+        XCTAssertEqual(s.labels, [], "a closed group stays closed, as for every other column")
+        XCTAssertEqual(s.list.count, "1 of 8")
+        await eventually("all of the group") { !s.live.signers.isChecking }
+        XCTAssertEqual(signatures.asked.sorted(), ["a-good", "b-bare", "c-broken", "d-nobody", "e-unread", "x-open", "y-open"], "and none that the View menu hides")
+        s.list.setOpen(head, true)
+        XCTAssertEqual(s.labels, ["com.example.d-nobody"])
+    }
+
+    func testClosedGroupsComeLastAndOnlyWhileTheTabIsSeen() async throws {
+        let signatures = Signatures(), (s, _) = try await closed(signatures)
+        s.list.filter = "example"
+        await s.open(.processes)
+        signatures.held = false
+        await eventually("over") { !s.live.signers.isChecking }
+        await s.settle()
+        XCTAssertEqual(signatures.asked, ["a-good"], "nothing is read behind another tab")
+        await s.open(.services)
+        await eventually("the others") { !s.live.signers.isChecking && signatures.asked.count >= 7 }
+        XCTAssertEqual(Array(signatures.asked.prefix(3)), ["a-good", "x-open", "y-open"], "first what is in sight")
+        XCTAssertEqual(signatures.asked.count, 7)
+
+        // The search is over before its turn came.
+        let other = Signatures(), (t, _) = try await closed(other)
+        t.list.filter = "particular"
+        t.list.filter = "  "
+        other.held = false
+        await eventually("those in sight") { !t.live.signers.isChecking && other.asked.count >= 3 }
+        XCTAssertEqual(other.asked, ["a-good", "x-open", "y-open"])
     }
 
     func testItEndsWhenTheTabIsLeft() async throws {

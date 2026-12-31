@@ -32,7 +32,7 @@ extension LaunchSigner {
 }
 
 /// Asks for the signers of the services in the list, from its top, one after another and behind all other work. Those that a
-/// search or the View menu hides are not asked for. It begins no new one once the tab is not seen.
+/// search or the View menu hides are not asked for; during a search those in closed groups are, after the others (#3489). It begins no new one once the tab is not seen.
 @MainActor
 final class ServiceSigners {
     /// How long new ones are gathered before the rows are made again.
@@ -40,7 +40,7 @@ final class ServiceSigners {
     /// nil: nothing is checked.
     var store: LaunchSignerStore?
     var isSeen: () -> Bool = { false }
-    /// The files of the rows in sight, from the top.
+    /// The files of the rows in sight, from the top, and then of others that are wanted.
     var paths: () -> [String] = { [] }
     var onNew: () -> Void = {}
     private(set) var known: [String: LaunchSigner] = [:]

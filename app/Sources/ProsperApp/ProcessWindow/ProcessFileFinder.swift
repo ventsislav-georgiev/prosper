@@ -36,12 +36,15 @@ final class ProcessFileFinder: ObservableObject {
     /// How long one program may take, and how long the list stands still between two changes.
     var patience: @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(10)) }
     var gap: @Sendable () async -> Void = { try? await Task.sleep(for: .milliseconds(100)) }
+    /// Follows the links of a dropped path; its disk may not answer.
+    var real: @Sendable (String) -> String? = { CleanupFinder.realPath($0) }
     private let source: ProcessFileSearchSource
 
     /// What was asked of one program: how long it may take, and whether its answer is still wanted.
     private struct Call { let clock: Task<Void, Never>, visit: ProcessWanted }
-    /// `visit`: of what comes before the first program.
-    private var visit = ProcessWanted(), run = 0, query = ProcessFileQuery(RowSearch())
+    /// The links of the dropped paths are being followed.
+    private var following: Call?
+    private var run = 0, query = ProcessFileQuery(RowSearch())
     private var waiting: [Program] = [], asked: [ProcessIdentity: Call] = [:], total = 0
     private var rows: [PlainListRow] = [], found = 0, owners: [String: Program] = [:]
     /// The list of the programs is there.
@@ -68,8 +71,8 @@ final class ProcessFileFinder: ObservableObject {
 
     func toggle(_ mode: RowSearch.Mode) {
         search.toggle(mode)
-        places = []
-        problem = ProcessFileQuery(search).matcher.problem
+        // #3489: the places that were dropped are no words: the mode is for the next ones.
+        if places.isEmpty { problem = ProcessFileQuery(search).matcher.problem }
     }
 
     /// Of files and folders that were dropped: their places are looked for, not their names. false: none is a file.
@@ -98,16 +101,38 @@ final class ProcessFileFinder: ObservableObject {
         guard canStart, !isStopped else { return }
         endCalls()
         run += 1
-        (visit, count, total, found) = (ProcessWanted(), ProcessFileSearchCount(), 0, 0)
+        (count, total, found) = (ProcessFileSearchCount(), 0, 0)
         (rows, owners, said, hasBegun) = ([], [:], nil, false)
         list.empty()
         (isRunning, instead, status) = (true, PlainListRefresh.searching, PlainListRefresh.searching)
-        let run = run, visit = visit, places = places, search = search, programs = source.programs
+        if places.isEmpty { ask(run, ProcessFileQuery(search)) } else { follow(places, run) }
+    }
+
+    /// #3489: a dropped path can lie on a disk that does not answer: after `patience` it is looked for as it was dropped.
+    private func follow(_ paths: [String], _ run: Int) {
+        let visit = ProcessWanted(), patience = patience, real = real
+        let clock = Task { [weak self] in
+            do { try await patience() } catch { return }
+            self?.followed(run, ProcessFileQuery(places: paths, real: { _ in nil }))
+        }
+        following = Call(clock: clock, visit: visit)
         Task { [weak self] in
-            // A dropped path can lie on a disk that does not answer.
-            let query = if places.isEmpty { ProcessFileQuery(search) }
-                else { await ProcessFileSearch.line.run(isWanted: { visit.isOn }) { ProcessFileQuery(places: places) } }
-            guard let query, self?.isOn(run) == true else { return }
+            let query = await ProcessFileSearch.links.run(isWanted: { visit.isOn }) { ProcessFileQuery(places: paths, real: { visit.isOn ? real($0) : nil }) }
+            if let query { self?.followed(run, query) }
+        }
+    }
+
+    /// The first answer counts: where the links lead, or that it took too long.
+    private func followed(_ run: Int, _ query: ProcessFileQuery) {
+        guard isOn(run), let call = following else { return }
+        following = nil
+        leave([call])
+        ask(run, query)
+    }
+
+    private func ask(_ run: Int, _ query: ProcessFileQuery) {
+        let programs = source.programs
+        Task { [weak self] in
             let all = await ProcessDetailWork.kernel { programs() }
             self?.begin(run, query, all)
         }
@@ -169,9 +194,8 @@ final class ProcessFileFinder: ObservableObject {
     func halt() { if isRunning { end(isWhole: false) } }
 
     private func endCalls() {
-        visit.stop()
-        leave(Array(asked.values))
-        (asked, waiting) = ([:], [])
+        leave(Array(asked.values) + (following.map { [$0] } ?? []))
+        (asked, waiting, following) = ([:], [], nil)
     }
 
     private func leave(_ calls: [Call]) {

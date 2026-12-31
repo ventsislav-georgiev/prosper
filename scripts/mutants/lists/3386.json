@@ -9,7 +9,7 @@
      "old": "let found = await line.run(isWanted:", "new": "let found = await ProcessDetailWork.line.run(isWanted:",
      "expect": "killed", "filter": "ProcessFileFinderTests/testTheSearchHasALineOfItsOwn", "note": "a dead disk makes the pages of every program window wait"},
     {"name": "m3_a_read_that_took_too_long_goes_on", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFileFinder.swift",
-     "old": "        leave([call])", "new": "        call.clock.cancel()",
+     "old": "        leave([call])       // #3386", "new": "        call.clock.cancel()       // #3386",
      "expect": "killed", "filter": "ProcessFileFinderTests/testAReadThatTookTooLongAsksNothingMore", "note": "more than four reads at once"},
     {"name": "m4_a_second_search_does_not_wait_for_the_first_call", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFileSearch.swift",
      "old": "guard out[program] != nil else {", "new": "guard out[program]?.isEmpty == false else {",

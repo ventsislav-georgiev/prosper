@@ -424,7 +424,9 @@ final class ProcessServicesLive: ObservableObject, ProcessTabField {
         signers.isSeen = { [weak self] in self?.isSeen == true }
         signers.paths = { [weak self] in
             guard let self else { return [] }
-            return list.visible.compactMap { self.jobs[$0.id] }.filter { $0.plist?.isProgramMissing != true }.compactMap(\.signedPath)
+            // #3489: a search can be for a signer, and nobody has read those in closed groups yet.
+            let rows = list.visible + (list.isFiltered ? list.inClosedGroups : [])
+            return rows.compactMap { self.jobs[$0.id] }.filter { $0.plist?.isProgramMissing != true }.compactMap(\.signedPath)
         }
         signers.onNew = { [weak self] in self?.remake() }
         inSight = list.$visible.sink { [weak self] _ in self?.signers.check() }

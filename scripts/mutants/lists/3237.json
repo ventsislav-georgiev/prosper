@@ -18,7 +18,7 @@
      "old": "guard let session, let opener, session.master?.pid == opener else", "new": "guard let session, opener != nil else",
      "expect": "killed", "filter": "ProcessDetailPauseTests/testTheTerminalInWords"},
     {"name": "m6_hide_verified_hides_nothing", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift",
-     "old": " && $0.otherOptions.isDisjoint(with: how.hides) }", "new": " }",
+     "old": " || !row.otherOptions.isDisjoint(with: hides)\n", "new": "\n",
      "expect": "killed", "filter": "ProcessLibraryChoicesTests/testTheChoicesAreKeptAndCounted"},
     {"name": "m7_an_ad_hoc_signature_is_verified", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessLibrariesPage.swift",
      "old": "        case .apple, .appStore, .developer: true\n        case .other, .adHoc, .notSigned", "new": "        case .apple, .appStore, .developer, .adHoc: true\n        case .other, .notSigned",

@@ -258,6 +258,22 @@ final class ProcessStatisticsTests: XCTestCase {
         for damaged in [nil, 5, "x", ["folded": 3, "sort": 9, "shares": [1.0]], ["folded": ["future", 1], "sort": "future", "shares": [0, 1, 1, 1, 1, 1, .nan]]] as [Any?] {
             XCTAssertEqual(ProcessStatisticsLayout(stored: damaged), ProcessStatisticsLayout())
         }
+        // #3489: a layout of a version before this has no word of it, and the sum of the shares tells it.
+        for (first, isWide) in [(0.4, false), (0.7, true)] {
+            layout.shares[0] = first
+            XCTAssertTrue(layout.kept["wide"] == nil)
+            for damaged in [nil, "x", 5] as [Any?] {
+                var stored = layout.kept
+                stored["wide"] = damaged
+                XCTAssertEqual(ProcessStatisticsLayout(stored: stored), layout)
+                XCTAssertEqual(ProcessStatisticsLayout(stored: stored).isWide, isWide)
+            }
+            layout.wasWide = !isWide
+            XCTAssertEqual(ProcessStatisticsLayout(stored: layout.kept), layout)
+            XCTAssertEqual(ProcessStatisticsLayout(stored: layout.kept).isWide, !isWide)
+            layout.wasWide = nil
+        }
+        XCTAssertEqual(ProcessStatisticsLayout(stored: ["shares": [1.0], "wide": true] as [String: Any]), ProcessStatisticsLayout(), "of no use without its shares")
         let least: [CGFloat] = [120, 60, 60, 60, 60, 60, 60]
         for width in [480, 545, 641, 1_203] as [CGFloat] {
             let widths = ProcessStatisticsLayout.widths(ProcessStatisticsLayout.usualShares, in: width, least: least)

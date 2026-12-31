@@ -368,6 +368,35 @@ final class ProcessColumnWidthTests: XCTestCase {
         }
     }
 
+    /// #3489: also a little wider: then the shares of the room and the bar are together less than one.
+    func testAStatisticsColumnDraggedALittleTooWideComesBackAsItWas() throws {
+        _ = ThemeStore.shared
+        for style in Self.styles {
+            for over in [1, 5] as [CGFloat] {
+                var kept: [ProcessStatisticsLayout] = []
+                func open(_ layout: ProcessStatisticsLayout) -> Lower {
+                    let controller = ProcessStatisticsController(layout: layout) { kept.append($0) }
+                    let view = Lower(controller, controller.scroll, controller.table, style, NSSize(width: sz(1_000), height: 300))
+                    view.size(sz(1_000), view.tight * 2 / 3)
+                    return view
+                }
+                let view = open(ProcessStatisticsLayout()), property = try XCTUnwrap(view.table.tableColumns.first), what = "\(style.rawValue) \(over)"
+                XCTAssertEqual(view.hasBar, style == .legacy, what)
+                XCTAssertEqual(view.sum, view.room, accuracy: 0.01, what)
+                property.width += over
+                view.layout()
+                let wide = view.widths
+                XCTAssertEqual(kept.last?.wasWide, true, what)
+                XCTAssertEqual(open(ProcessStatisticsLayout(stored: kept.last?.kept)).widths, wide, what)
+                property.width -= over + 20
+                view.layout()
+                XCTAssertEqual(kept.last?.wasWide, false, "\(what): and back")
+                let last = open(ProcessStatisticsLayout(stored: kept.last?.kept))
+                XCTAssertEqual(last.sum, last.room, accuracy: 0.01, "\(what): up to the edge")
+            }
+        }
+    }
+
     // MARK: kept
 
     func testWidthsAreKeptByName() async {

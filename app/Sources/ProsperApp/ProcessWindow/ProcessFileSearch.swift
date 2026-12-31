@@ -162,6 +162,8 @@ enum ProcessFileSearch {
     /// reads run at once; the other places are for calls that such a disk keeps.
     static let mostOut = 12
     static let line = ProcessCallLine(most: mostOut, mostLast: 0)
+    /// #3489: for the links of dropped paths, one drop at a time in the whole app: nobody can fill the places above by dropping.
+    static let links = ProcessCallLine(most: 1, mostLast: 0)
 
     /// Of a later search: it waits until the earlier call for the same program is back.
     private struct Next: Sendable { let visit: ProcessWanted, go: CheckedContinuation<Bool, Never> }
@@ -209,6 +211,7 @@ enum ProcessFileSearch {
         }
         for one in left { one.go.resume(returning: false) }
         line.sweep()
+        links.sweep()
     }
 
     /// As `look`, in the search's own line. nil: nobody wanted it any more.

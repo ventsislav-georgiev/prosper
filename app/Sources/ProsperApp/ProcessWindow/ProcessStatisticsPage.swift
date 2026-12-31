@@ -291,7 +291,7 @@ final class ProcessStatisticsController: NSObject, NSOutlineViewDataSource, NSOu
 
     private func giveWidths() {
         let least = ProcessStatisticColumn.allCases.map(Self.leastWidth)
-        let widths = ProcessStatisticsLayout.widths(layout.shares, in: whole(isWide: layout.isWide), least: least)
+        let widths = ProcessStatisticsLayout.widths(layout.shares, in: whole(isWide: layout.isWide), least: least, isWide: layout.isWide)
         for (c, (width, least)) in zip(table.tableColumns, zip(widths, least)) {
             if c.minWidth != least { c.minWidth = least }
             if c.width != width { c.width = width }
@@ -301,9 +301,9 @@ final class ProcessStatisticsController: NSObject, NSOutlineViewDataSource, NSOu
     func outlineViewColumnDidResize(_ notification: Notification) {
         guard !isArranging else { return }
         room.keep(table.tableColumns)
-        let width = whole(isWide: table.tableColumns.reduce(0) { $0 + $1.width } > scroll.contentView.bounds.width)
+        let isWide = table.tableColumns.reduce(0) { $0 + $1.width } > scroll.contentView.bounds.width, width = whole(isWide: isWide)
         guard width > 0 else { return }
-        layout.shares = table.tableColumns.map { min(Double($0.width / width), 4) }
+        (layout.shares, layout.wasWide) = (table.tableColumns.map { min(Double($0.width / width), 4) }, isWide)
         keep(layout)
     }
 

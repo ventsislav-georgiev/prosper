@@ -381,28 +381,34 @@ struct ProcessStatisticsLayout: Equatable {
     var sort: Sort?
     /// Of the width there is, in the order of the columns; together 1, or more when the person made them wider than the window.
     var shares = usualShares
+    /// #3489: whether the columns were wider than the room when the person dragged them. Beside a permanent scroll bar the shares
+    /// do not tell it: they are then parts of the room and the bar. nil: kept by a version before this, or never dragged.
+    var wasWide: Bool?
 
     init() {}
     init(stored: Any?) {
         guard let all = stored as? [String: Any] else { return }
         folded = Set((all["folded"] as? [Any] ?? []).compactMap { ($0 as? String).flatMap(ProcessStatistic.Group.init(rawValue:)) })
         sort = (all["sort"] as? String).flatMap(ProcessStatisticColumn.init(rawValue:)).map { Sort(column: $0, ascending: all["ascending"] as? Bool ?? false) }
-        if let found = all["shares"] as? [Double], found.count == Self.usualShares.count, found.allSatisfy({ $0 > 0 && $0 <= 4 }) { shares = found }
+        if let found = all["shares"] as? [Double], found.count == Self.usualShares.count, found.allSatisfy({ $0 > 0 && $0 <= 4 }) {
+            (shares, wasWide) = (found, all["wide"] as? Bool)
+        }
     }
     var kept: [String: Any] {
         var all: [String: Any] = ["folded": folded.map(\.rawValue).sorted(), "shares": shares]
         if let sort { (all["sort"], all["ascending"]) = (sort.column.rawValue, sort.ascending) }
+        if let wasWide { all["wide"] = wasWide }
         return all
     }
 
-    var isWide: Bool { Self.isWide(shares) }
+    var isWide: Bool { wasWide ?? Self.isWide(shares) }
     private static func isWide(_ shares: [Double]) -> Bool { shares.reduce(0, +) > 1.001 }
 
     /// Whole points for each column: its share, never under its least; then the others give way.
-    static func widths(_ shares: [Double], in width: CGFloat, least: [CGFloat]) -> [CGFloat] {
+    static func widths(_ shares: [Double], in width: CGFloat, least: [CGFloat], isWide: Bool? = nil) -> [CGFloat] {
         guard shares.count == least.count, width.isFinite else { return least }
         let wanted = zip(shares, least).map { Swift.max((CGFloat($0) * width + 0.001).rounded(.down), $1) }
-        let isWide = Self.isWide(shares), over = wanted.reduce(0, +) - width
+        let isWide = isWide ?? Self.isWide(shares), over = wanted.reduce(0, +) - width
         let room = zip(wanted, least).map { $0 - $1 }, all = room.reduce(0, +)
         var widths = wanted
         if !isWide, over > 0, all > 0 {

@@ -48,6 +48,29 @@ private final class Patience: @unchecked Sendable {
     var isOver: Bool { get { lock.withLock { _isOver } } set { lock.withLock { _isOver = newValue } } }
     func wait() async throws { while !isOver { try await Task.sleep(for: .milliseconds(2)) } }
 }
+/// #3489: a made-up reader of links on a disk that does not answer while it is held.
+private final class Links: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _held = true, _asked = 0
+    var held: Bool { get { lock.withLock { _held } } set { lock.withLock { _held = newValue } } }
+    var asked: Int { lock.withLock { _asked } }
+    func real(_ path: String) -> String? {
+        lock.withLock { _asked += 1 }
+        while held { usleep(1_000) }
+        return "/elsewhere" + path
+    }
+}
+/// A made-up clock whose time is over for those that wait at `pass`, not for later ones.
+private final class Rounds: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _round = 0, _waits = 0
+    var waits: Int { lock.withLock { _waits } }
+    func pass() { lock.withLock { _round += 1 } }
+    func wait() async throws {
+        let mine = lock.withLock { _waits += 1; return _round }
+        while lock.withLock({ _round }) == mine { try await Task.sleep(for: .milliseconds(2)) }
+    }
+}
 /// Goes on by `step` at each look.
 private final class Steps {
     private var now: UInt64 = 0
@@ -376,8 +399,95 @@ final class ProcessFileFinderTests: XCTestCase {
         await done(model, 2)
         XCTAssertEqual(texts(model, 3), [real, real + "/deep/a.txt"])
         model.toggle(.regex)
-        XCTAssertTrue(model.places.isEmpty)
+        XCTAssertEqual(model.places.count, 1, "nor does a mode change it")
         await find(model, real, count: 3)
+        XCTAssertTrue(model.places.isEmpty)
+    }
+
+    /// #3489: after a drop the field holds words nobody typed: a mode never searches for them.
+    func testAModeKeepsTheDroppedFiles() async {
+        let programs = Programs([program(7)]), model = finder(programs)
+        model.real = { $0 }
+        programs.files(7, [open("/made/up/One.txt"), open("/made/up/two.txt", 4), open("/made/up/three.txt", 5)])
+        XCTAssertTrue(model.drop(["/made/up/One.txt", "/made/up/two.txt"].map { URL(fileURLWithPath: $0) }))
+        await done(model, 2)
+        for mode in [RowSearch.Mode.regex, .matchCase] {
+            model.toggle(mode)
+            XCTAssertEqual(model.places.count, 2)
+            XCTAssertTrue(model.canStart && model.problem == nil)
+            model.start()
+            await done(model, 2)
+            XCTAssertEqual(texts(model, 3), ["/made/up/One.txt", "/made/up/two.txt"])
+        }
+        model.toggle(.regex)
+        model.type("one")
+        XCTAssertTrue(model.places.isEmpty)
+        XCTAssertEqual(model.search.modes, [.matchCase], "it stays for what is typed next")
+        await find(model, "one.txt", count: 0)
+        await find(model, "One.txt", count: 1)
+    }
+
+    // MARK: a drop from a disk that does not answer (#3489)
+
+    private func dead(_ programs: Programs) -> (model: ProcessFileFinder, links: Links, clock: Rounds) {
+        let model = finder(programs), links = Links(), clock = Rounds()
+        (model.real, model.patience) = ({ links.real($0) }, { try await clock.wait() })
+        addTeardownBlock { @MainActor in
+            links.held = false
+            await eventually("its call is back") { ProcessFileSearch.links.counts == (0, 0) }
+        }
+        return (model, links, clock)
+    }
+
+    func testDropsOnADeadDiskHoldUpNoSearch() async {
+        let programs = Programs([program(7)]), (model, links, clock) = dead(programs), path = "/dead/a.txt"
+        programs.files(7, [open(path), open("/a/note", 4)])
+        await eventually("nothing of an earlier row is out") { ProcessFileSearch.links.counts == (0, 0) && ProcessFileSearch.line.counts == (0, 0) }
+        for _ in 0..<ProcessFileSearch.mostOut {
+            let before = links.asked
+            XCTAssertTrue(model.drop([URL(fileURLWithPath: path)]))
+            await eventually("it is out or waits") { links.asked > before || ProcessFileSearch.links.counts.waiting == 1 }
+        }
+        XCTAssertEqual(links.asked, 1, "one at a time")
+        XCTAssertTrue(ProcessFileSearch.links.counts == (1, 1), "the newest took the place of the others")
+        XCTAssertTrue(ProcessFileSearch.line.counts == (0, 0), "the places of the search are free")
+        await find(model, "note", count: 1)
+        XCTAssertEqual(texts(model, 3), ["/a/note"])
+        XCTAssertTrue(ProcessFileSearch.links.counts == (0, 1), "who waited has left")
+
+        // One that waits for its turn is not kept longer than one that is out.
+        let waits = clock.waits
+        XCTAssertTrue(model.drop([URL(fileURLWithPath: path)]))
+        await eventually("its time runs") { clock.waits == waits + 1 }
+        XCTAssertTrue(model.isRunning)
+        clock.pass()
+        await done(model, 1)
+        XCTAssertEqual(texts(model, 3), [path], "as it was dropped")
+        XCTAssertEqual(links.asked, 1)
+    }
+
+    func testALateAnswerOfTheLinksCountsForNothing() async {
+        let programs = Programs([program(7)]), (model, links, clock) = dead(programs), path = "/dead/a.txt"
+        programs.files(7, [open(path), open("/elsewhere" + path, 4)])
+        programs.held = [7]
+        XCTAssertTrue(model.drop([URL(fileURLWithPath: path)]))
+        await eventually("out, and its time runs") { links.asked == 1 && clock.waits == 1 }
+        XCTAssertTrue(programs.asked.isEmpty)
+        clock.pass()
+        await eventually("the search goes on") { programs.asked == [7] }
+        links.held = false
+        await eventually("the late answer") { ProcessFileSearch.links.counts == (0, 0) }
+        for _ in 0..<50 { await Task.yield() }
+        programs.held = []
+        await done(model, 1)
+        XCTAssertEqual(texts(model, 3), [path])
+        XCTAssertEqual(programs.asked, [7], "nothing begins once more")
+        XCTAssertEqual(model.count, ProcessFileSearchCount(searched: 1))
+
+        // In time it counts, and the clock no more.
+        XCTAssertTrue(model.drop([URL(fileURLWithPath: path)]))
+        await done(model, 1)
+        XCTAssertEqual(texts(model, 3), ["/elsewhere" + path])
     }
 
     /// #3386: all of them are searched for; what is no file is left out.

@@ -1,0 +1,30 @@
+{
+  "entry": 3489,
+  "filter": "ProcessFileFinderTests|ProcessColumnWidthTests|ProcessStatisticsTests|ProcessServiceSignersTests",
+  "mutants": [
+    {"name": "m1_dropped_paths_take_the_places_of_the_search", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFileFinder.swift",
+     "old": "await ProcessFileSearch.links.run(", "new": "await ProcessFileSearch.line.run(",
+     "expect": "killed", "filter": "ProcessFileFinderTests/testDropsOnADeadDiskHoldUpNoSearch", "note": "twelve drops on a dead disk stop every search"},
+    {"name": "m2_a_late_answer_begins_the_search_again", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFileFinder.swift",
+     "old": "        following = nil\n        leave([call])\n", "new": "        call.clock.cancel()\n",
+     "expect": "killed", "filter": "ProcessFileFinderTests/testALateAnswerOfTheLinksCountsForNothing", "note": "the programs are asked twice"},
+    {"name": "m3_the_drag_does_not_say_that_it_is_wide", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessStatisticsPage.swift",
+     "old": "/ width), 4) }, isWide)", "new": "/ width), 4) }, nil)",
+     "expect": "killed", "filter": "ProcessColumnWidthTests/testAStatisticsColumnDraggedALittleTooWideComesBackAsItWas", "note": "narrower at the next look"},
+    {"name": "m4_an_older_layout_is_never_wide", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessStatistics.swift",
+     "old": "wasWide ?? Self.isWide(shares)", "new": "wasWide ?? false",
+     "expect": "killed", "filter": "ProcessStatisticsTests/testWhatIsKeptOfTheList", "note": "columns made wider before are pressed into the window"},
+    {"name": "m5_closed_groups_are_not_read_in_a_search", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServicesTab.swift",
+     "old": "(list.isFiltered ? list.inClosedGroups : [])", "new": "[]",
+     "expect": "killed", "filter": "ProcessServiceSignersTests/testClosedGroupsComeLastAndOnlyWhileTheTabIsSeen", "note": "the name of a developer finds nothing in them"},
+    {"name": "m6_closed_groups_are_always_read", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServicesTab.swift",
+     "old": "(list.isFiltered ? list.inClosedGroups : [])", "new": "list.inClosedGroups",
+     "expect": "killed", "filter": "ProcessServiceSignersTests/testASearchFindsASignerInAClosedGroup", "note": "signatures nobody asked for"},
+    {"name": "m7_what_an_option_hides_is_read_too", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift",
+     "old": "$0.cell(place)))) && !how.isHidden($0) }", "new": "$0.cell(place)))) }",
+     "expect": "killed", "filter": "ProcessServiceSignersTests/testASearchFindsASignerInAClosedGroup", "note": "Apple's services, though they are hidden"},
+    {"name": "m8_a_mode_forgets_the_dropped_files", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFileFinder.swift",
+     "old": "        if places.isEmpty { problem = ProcessFileQuery(search).matcher.problem }", "new": "        places = []\n        problem = ProcessFileQuery(search).matcher.problem",
+     "expect": "killed", "filter": "ProcessFileFinderTests/testAModeKeepsTheDroppedFiles", "note": "it searches for their names with commas between"}
+  ]
+}

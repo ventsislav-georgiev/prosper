@@ -249,6 +249,10 @@ struct PlainListPast: Sendable {
         var closed: Set<String>?
         /// #3370
         var group: PlainListGrouping?
+        /// By an option, whatever the filter says.
+        func isHidden(_ row: PlainListRow) -> Bool {
+            hidesUnnamed && row.isUnnamed || row.option.map(hides.contains) ?? false || !row.otherOptions.isDisjoint(with: hides)
+        }
     }
     let how: How, places: [String: Int], isMarking: Bool
     let rows: [PlainListRow], visible: [PlainListRow], marks: PlainListMarks
@@ -288,7 +292,7 @@ struct PlainListPast: Sendable {
             }
         }
         func named(_ rows: [PlainListRow]) -> [PlainListRow] {
-            how.hidesUnnamed || !how.hides.isEmpty ? rows.filter { !(how.hidesUnnamed && $0.isUnnamed) && !($0.option.map(how.hides.contains) ?? false) && $0.otherOptions.isDisjoint(with: how.hides) } : rows
+            how.hidesUnnamed || !how.hides.isEmpty ? rows.filter { !how.isHidden($0) } : rows
         }
         let whole = named(rows)
         var all = fit(whole)
@@ -502,6 +506,12 @@ final class PlainList: ObservableObject {
         closed.subtract(shut)
         arrange()
         return true
+    }
+    /// #3489: what stands in the closed groups, also what the filter does not find; without what an option hides.
+    var inClosedGroups: [PlainListRow] {
+        guard let inGroups, !closed.isEmpty, let place = places[inGroups.column] else { return [] }
+        let how = how
+        return rows.filter { closed.contains(inGroups.id(inGroups.name($0.cell(place)))) && !how.isHidden($0) }
     }
     var isFiltered: Bool { !filter.allSatisfy(\.isWhitespace) }
     var count: String? { isFiltered ? "\(counts.fits.formatted()) of \(counts.whole.formatted())" : nil }
