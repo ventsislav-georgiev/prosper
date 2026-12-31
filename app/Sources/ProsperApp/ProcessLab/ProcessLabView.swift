@@ -8,7 +8,7 @@ struct ProcessLabView: View {
     @ObservedObject var session: ProcessLabSession
     /// The height when the drag began.
     @State private var from: Double?
-    static let none = "No program is open", pick = "Choose Program\u{2026}", again = "Open Again"
+    static let none = "No program is open", pick = "Choose Program\u{2026}", again = "Open Again", files = "Loaded Files"
     nonisolated static func usualSize(scale: CGFloat) -> NSSize { NSSize(width: 980 * scale, height: 700 * scale) }
     nonisolated static func smallestSize(scale: CGFloat) -> NSSize { NSSize(width: 760 * scale, height: 520 * scale) }
 
@@ -60,6 +60,10 @@ struct ProcessLabView: View {
             }
             if session.openAgain != nil {
                 ProcessButton(title: Self.again) { [weak session] in session?.openItAgain() }.help("Opens the same program, which was started again. You are asked first.")
+            }
+            if session.state == .open {
+                ProcessButton(title: Self.files) { [weak model] in model?.showFiles() }
+                    .help("Shows the files this program has loaded and the names in them (\u{2325}\u{2318}L)")
             }
             ProcessButton(title: Self.pick) { [weak model] in model?.open(.picker) }.help("Choose the program to look into")
         }

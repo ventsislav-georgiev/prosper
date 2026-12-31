@@ -1,0 +1,30 @@
+{
+  "entry": 3428,
+  "filter": "ProcessLabFilesTests",
+  "mutants": [
+    {"name": "m1_reads_while_covered", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabFiles.swift",
+     "old": "guard isVisible, stand == .open, let names, names.listState != .gone else {", "new": "guard stand == .open, let names, names.listState != .gone else {",
+     "expect": "killed", "filter": "ProcessLabFilesTests/testNothingIsReadWhileCoveredAndItLooksOnceASecond"},
+    {"name": "m2_the_late_filter_wins", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabFiles.swift",
+     "old": "guard let self, self.askTurn == mine else { return }", "new": "guard let self else { return }",
+     "expect": "killed", "filter": "ProcessLabFilesTests/testTheNewestFilterWinsAndAnOldOneIsGivenUp"},
+    {"name": "m3_the_selection_goes_with_a_new_list", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabFiles.swift",
+     "old": "chosen = chosen.flatMap { new.module($0.id) } }\n        show()", "new": "chosen = chosen.flatMap { new.module($0.id) } }\n        list.empty()\n        show()",
+     "expect": "killed", "filter": "ProcessLabFilesTests/testTheSameFilesKeepSelectionOpenRowsAndPlace"},
+    {"name": "m4_later_layers_are_not_drawn", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabFiles.swift",
+     "old": "step: names.step(of: chosen.id))", "new": "step: min(names.step(of: chosen.id), 1))",
+     "expect": "killed", "filter": "ProcessLabFilesTests/testEachLayerIsDrawnAnew"},
+    {"name": "m5_a_name_is_not_cleaned", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabFiles.swift",
+     "old": "let name = ProgramNamesWords.name(module), words", "new": "let name = module.name, words",
+     "expect": "killed", "filter": "ProcessLabFilesTests/testTheTextsOfAStrangerAreCleanedAndCut"},
+    {"name": "m6_copied_without_the_mark", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabFiles.swift",
+     "old": "list.isPrivate = true", "new": "list.isPrivate = false",
+     "expect": "killed", "filter": "ProcessLabFilesTests/testEveryCopyIsConcealed", "note": "the test process's own clipboard"},
+    {"name": "m7_the_old_files_under_the_new_program", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabFiles.swift",
+     "old": "        case .opening:\n            forget()", "new": "        case .opening:\n            break",
+     "expect": "killed", "filter": "ProcessLabFilesTests/testWhatWasReadStaysWhenTheProgramEndsAndAnotherOneBeginsEmpty"},
+    {"name": "m8_the_files_of_macos_are_open_at_first", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabFiles.swift",
+     "old": "        shut = [Self.key(.system)]\n", "new": "        shut = []\n",
+     "expect": "killed", "filter": "ProcessLabFilesTests/testTheFilesStandInGroupsAndThoseOfMacOSAreClosedAtFirst"}
+  ]
+}

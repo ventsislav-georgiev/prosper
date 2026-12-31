@@ -68,6 +68,8 @@ struct PlainListRow: Identifiable, Equatable, Sendable {
     var path: String?
     /// The page's first menu entry, Return and a double click are for it.
     var canOpen = false
+    /// #3428: a title over the rows below it in a list with a `treeColumn`: Copy passes it over.
+    var isCaption = false
     /// #3145: its value may be a secret, shown now or not; and the column that shows one now.
     var holdsSecret = false, secretColumn: String?
     /// #3148: the program whose icon stands before the text in the list's `iconColumn`.
@@ -457,10 +459,20 @@ final class PlainList: ObservableObject {
     var sort: Sort? { layout.sort ?? usual }
     /// #3235: the column with the triangles; its rows say what they stand below. Such a list is shown bare: the search is the page's.
     var treeColumn: String?
+    /// #3428: what the list shows is a stranger's: every copy has the mark that clipboard histories pass over, and nothing is written to a file.
+    var isPrivate = false
+    /// #3428: a branch was opened or closed; and the rows on screen, told while the table is drawn.
+    var onTurn: ((_ id: String, _ isOpen: Bool) -> Void)?, onSeen: ((_ ids: [String]) -> Void)?
+    func set(closed new: Set<String>) {
+        guard new != closed else { return }
+        closed = new
+        arrange()
+    }
     private(set) var closed: Set<String> = []
     func setOpen(_ id: String, _ isOpen: Bool) {
         guard closed.contains(id) == isOpen else { return }
         if isOpen { closed.remove(id) } else { closed.insert(id) }
+        defer { onTurn?(id, isOpen) }
         arrange()
     }
     func setAllOpen(_ isOpen: Bool) {
@@ -908,7 +920,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
             main.icons.onCome = { [weak self] in self?.fill() }
             main.onTable { [weak self] in self?.takeKeys(pick: $0) }
         }
-        if list.main == nil { table.onSave = { [weak self] in self?.save() } }       // #3167: in the main window the window has the key
+        if list.main == nil, !list.isPrivate { table.onSave = { [weak self] in self?.save() } }       // #3167: in the main window the window has the key
         table.onDelete = list.onDelete
         if let pictures = list.pictures {
             table.takesKeys = true
@@ -922,6 +934,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         table.onCome = { [weak self] in
             guard let self else { return }
             self.isPlaced = true
+            self.tellSeen()
             guard let place = self.coming else { return }
             self.coming = nil
             table.window?.contentView?.layoutSubtreeIfNeeded()
@@ -940,7 +953,14 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
 
     /// #3151: the place of the table before this one, until this one is in the window; it is where it belongs.
     private var coming: ProcessListPlace<String>?, isPlaced = false
+    /// #3428
+    private func tellSeen() {
+        guard isPlaced, let onSeen = list.onSeen else { return }
+        let seen = table.rows(in: table.visibleRect)
+        onSeen((seen.location..<seen.location + seen.length).compactMap { shown.indices.contains($0) ? shown[$0].id : nil })
+    }
     @objc private func keepPlace() {
+        tellSeen()
         guard isPlaced, table.window != nil, scroll.contentView.bounds.height > look.headerHeight else { return }
         list.place = table.listPlace { shown.indices.contains($0) ? shown[$0].id : nil }
     }
@@ -1133,6 +1153,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
     private lazy var room = ProcessColumnRoom(scroll.contentView)
     /// #3395: the window, or a scroll bar that takes room. Not under the mouse, and not before the column that brought the bar is told of.
     @objc private func roomChanged() {
+        tellSeen()
         if !isDragged(), room.isKnown(table.tableColumns) { share() }
     }
     private func giveWidths() {
@@ -1229,11 +1250,11 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         Pasteboard.general.writeObjects([item])
     }
     private func showSecret(_ rows: [PlainListRow], _ columns: [PlainListColumn]) -> Bool {
-        rows.contains { row in row.secretColumn != nil && columns.contains { $0.id == row.secretColumn } }
+        list.isPrivate || rows.contains { row in row.secretColumn != nil && columns.contains { $0.id == row.secretColumn } }
     }
     private func copySelected() {
         let rows = selected(), columns = list.shownColumns
-        Self.put(rows.map { texts($0, columns) }, isSecret: showSecret(rows, columns))
+        Self.put(rows.filter { !$0.isCaption }.map { texts($0, columns) }, isSecret: showSecret(rows, columns))
     }
 
     private func add(_ title: String, to menu: NSMenu, isOn: Bool = false, isEnabled: Bool = true, _ run: @escaping () -> Void) {
@@ -1259,11 +1280,12 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
             menu.items.last?.toolTip = column.hint
         }
         menu.addItem(.separator())
-        menu.addItem(list.sets.menu(isOn: list.isShown) { [weak self] in
+        if !list.isPrivate { menu.addItem(list.sets.menu(isOn: list.isShown) { [weak self] in
             self?.list.show($0)
             self?.update()
             self?.share()
         })
+        }
         add("Usual Columns", to: menu) { [weak self] in
             self?.list.usualColumns()
             self?.update()
@@ -1283,7 +1305,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
             menu.items.last?.toolTip = list.openingHint?(rows) ?? opening.hint
         }
         for copying in list.copying {
-            let lines = rows.compactMap(copying.text), isSecret = list.secretCopies.contains(copying.one) && rows.contains(where: \.holdsSecret)
+            let lines = rows.compactMap(copying.text), isSecret = list.isPrivate || list.secretCopies.contains(copying.one) && rows.contains(where: \.holdsSecret)
             add(lines.count > 1 ? copying.many : copying.one, to: menu, isEnabled: !lines.isEmpty) { Self.put(lines, isSecret: isSecret) }
         }
         for entry in list.entries?(rows) ?? list.main?.entries(rows) ?? [] {
@@ -1301,11 +1323,11 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         Self.copyItems(under?.title, canCopy: !rows.isEmpty, canCopyAll: hasRows, copy: { [weak self] in self?.copySelected() },
                        copyColumn: { [weak self] in
                            guard let self, let under else { return }
-                           Self.put(rows.map { self.texts($0, [under]) }, isSecret: showSecret(rows, [under]))
+                           Self.put(rows.filter { !$0.isCaption }.map { self.texts($0, [under]) }, isSecret: showSecret(rows, [under]))
                        }, copyAll: { [weak self] in
                            guard let self else { return }
                            let all = shown.filter { !$0.isHead }
-                           Self.put([Self.line(columns.map(\.title))] + all.map { self.texts($0, columns) }, isSecret: showSecret(all, columns))
+                           Self.put([Self.line(columns.map(\.title))] + all.filter { !$0.isCaption }.map { self.texts($0, columns) }, isSecret: showSecret(all, columns))
                        }).forEach(menu.addItem)
         menu.addItem(.separator())
         let order = NSMenu()
@@ -1320,6 +1342,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
             menu.addItem(item)
         }
         menu.addItem(.separator())
+        if list.isPrivate { menu.items.last.map(menu.removeItem); return menu }
         add("Save\u{2026}", to: menu, isEnabled: hasRows) { [weak self] in self?.save() }
         menu.items.last?.toolTip = !hasRows ? ProcessListSaver.none : "Writes this list to a file, as it is shown"
         menu.items.last?.keyEquivalent = "s"

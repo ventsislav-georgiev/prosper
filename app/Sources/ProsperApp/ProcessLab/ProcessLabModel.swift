@@ -29,6 +29,8 @@ final class ProcessLabModel: ObservableObject {
     var fields: [ScanControl: Field] = [:]
     /// Set by the window.
     var showSheet: (Sheet) -> Void = { _ in }, hideSheet: () -> Void = {}
+    /// #3428: opens the window of the loaded files.
+    var showFiles: () -> Void = {}
 
     private let readLibraries: Libraries, keepHeight: (Double) -> Void
     private var watches: Set<AnyCancellable> = [], reading: Task<Void, Never>?, copying: Task<Void, Never>?, libraryNumber: UInt64 = 0
@@ -247,6 +249,10 @@ final class ProcessLabModel: ObservableObject {
     func key(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, event.modifierFlags.intersection([.command, .option, .control, .shift]) == [.command, .option] else { return false }
         let letter = event.typedWithoutOption ?? event.charactersIgnoringModifiers?.lowercased()
+        if letter == "l", session.state == .open {
+            if !event.isARepeat { showFiles() }
+            return true
+        }
         let control: ScanControl
         switch letter {
         case "z": control = .undo

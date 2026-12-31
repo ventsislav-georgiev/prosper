@@ -342,6 +342,9 @@ public final class ProgramNames: @unchecked Sendable {
         }
     }
 
+    /// Goes up with each layer of a module's names that is there: an answer from before may lack some. 0: there are none.
+    public func step(of id: ProgramModule.ID) -> Int { lock.withLock { state.slots[id]?.layer.rawValue ?? 0 } }
+
     /// What all names take, about.
     public var bytes: Int { lock.withLock { state.slots.values.reduce(0) { $0 + $1.bytes } } }
 

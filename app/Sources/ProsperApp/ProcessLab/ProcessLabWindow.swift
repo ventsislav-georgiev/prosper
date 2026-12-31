@@ -11,6 +11,8 @@ final class ProcessLabWindow {
     private(set) var window: NSWindow?
     private(set) var model: ProcessLabModel?
     private(set) var sheet: NSWindow?
+    /// #3428: the window of the loaded files, one at a time.
+    private(set) var files: ProcessLabFilesWindow?
     private var observers: [any NSObjectProtocol] = []
 
     // Seams: a row orders no window front, touches no saved frame, reads no real process and starts no tool.
@@ -24,6 +26,7 @@ final class ProcessLabWindow {
     var begin: (_ sheet: NSWindow, _ over: NSWindow) -> Void = { $1.beginSheet($0) }
     var end: (_ sheet: NSWindow, _ over: NSWindow) -> Void = { $1.endSheet($0) }
     var quitting = NotificationCenter.default
+    var makeFiles: (ProcessLabSession) -> ProcessLabFilesWindow = { .live($0) }
 
     init(makeModel: @escaping () -> ProcessLabModel = { ProcessLabWindow.liveModel() }) { self.makeModel = makeModel }
 
@@ -44,6 +47,7 @@ final class ProcessLabWindow {
         (self.window, self.model) = (window, model)
         model.showSheet = { [weak self] in self?.show(sheet: $0) }
         model.hideSheet = { [weak self] in self?.endSheet() }
+        model.showFiles = { [weak self] in self?.showFiles() }
         func watch(_ center: NotificationCenter, _ name: Notification.Name, _ object: AnyObject?, _ run: @escaping @MainActor () -> Void) {
             observers.append(center.addObserver(forName: name, object: object, queue: .main) { _ in MainActor.assumeIsolated { run() } })
         }
@@ -66,11 +70,21 @@ final class ProcessLabWindow {
             quitting.removeObserver(observer)
         }
         observers = []
+        files?.close()
         model?.close()
         (self.window, model) = (nil, nil)
         DockPolicy.windowDidHide(window)
         window.setFrameAutosaveName("")         // frees the name for a window opened before this one is gone
         DispatchQueue.main.async { window.contentViewController = nil }
+    }
+
+    private func showFiles() {
+        guard let model else { return }
+        if let files { return files.show() }
+        let new = makeFiles(model.session)
+        new.onClose = { [weak self] in self?.files = nil }
+        files = new
+        new.show()
     }
 
     private func show(sheet kind: ProcessLabModel.Sheet) {

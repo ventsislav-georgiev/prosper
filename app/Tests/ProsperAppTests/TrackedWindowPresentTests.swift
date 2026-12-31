@@ -50,7 +50,8 @@ final class TrackedWindowPresentTests: XCTestCase {
                   "TextViewer/TextViewerWindow.swift", "Extensions/ExtensionViewRenderer.swift", "ModelSetup.swift",
                   "ProcessWindow/ProcessInspectorWindow.swift", "ProcessWindow/ProcessDetailWindow.swift",
                   "ProcessWindow/SystemInfoWindow.swift", "ProcessWindow/ProcessStuckWindow.swift", "ProcessWindow/ProcessServiceWindow.swift",
-                  "ProcessWindow/ProcessNoteListWindow.swift", "ProcessWindow/ProcessWindowListWindow.swift", "ProcessWindow/ProcessStackSearchWindow.swift", "ProcessWindow/ProcessFileFinderWindow.swift", "ProcessWindow/ProcessAddressWindows.swift"] {
+                  "ProcessWindow/ProcessNoteListWindow.swift", "ProcessWindow/ProcessWindowListWindow.swift", "ProcessWindow/ProcessStackSearchWindow.swift", "ProcessWindow/ProcessFileFinderWindow.swift", "ProcessWindow/ProcessAddressWindows.swift",
+                  "ProcessLab/ProcessLabFilesWindow.swift"] {
             let text = try String(contentsOf: src.appendingPathComponent(f), encoding: .utf8)
             XCTAssertTrue(text.contains("DockPolicy.present("), "\(f) shows through DockPolicy.present")
             XCTAssertFalse(text.contains("DockPolicy.windowDidShow("), "\(f) registers only inside present")
