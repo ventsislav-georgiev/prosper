@@ -12,6 +12,8 @@ enum ProcessCommand: Hashable {
     case stuck, notes
     /// #3234: the list of every window of the Mac.
     case windows
+    /// #3430: what started and ended.
+    case log
     /// #3235
     case stacks
     /// #3375: who has this file open.
@@ -96,6 +98,7 @@ enum ProcessCommand: Hashable {
         case .notes: return Look(title: ProcessNoteWindow.title + "\u{2026}", tip: "Every program that you gave a comment, a highlight or a rule, also those that do not run", symbol: "text.bubble")
         case .findWindow: return Look(title: "Find Window", tip: ProcessWindowFinder.tip, symbol: "scope")
         case .windows: return Look(title: ProcessWindowListWindow.title + "\u{2026}", tip: "Every window of this Mac, with its app, its size and its screen", symbol: "macwindow.on.rectangle")
+        case .log: return Look(title: ProcessLogWindow.title + "\u{2026}", tip: "What started and ended while the Process Inspector was open", symbol: "list.bullet.rectangle")
         case .findFiles: return Look(title: ProcessFileFinderWindow.title + "\u{2026}", tip: "Which of your programs has this file or folder open (\u{21E7}\u{2318}F)", symbol: "doc.text.magnifyingglass", key: "F")
         case .columns: return Look(title: "Columns\u{2026}", tip: "Choose the columns and their order", symbol: "rectangle.split.3x1")
         case .colours: return Look(title: "Row Colours\u{2026}", tip: "What the colours of the rows mean, and which are on", symbol: "paintpalette")
@@ -177,6 +180,7 @@ enum ProcessCommand: Hashable {
         case .stacks: actions.openStacks(actions.selected)
         case .notes: frame.openNotes()
         case .windows: frame.openWindows()
+        case .log: frame.openLog()
         case .findFiles: frame.openFindFiles()
         case .findWindow: frame.finder.begin(in: model, isHeld: false)
         case .columns: model.choice.openChooser()
@@ -294,7 +298,7 @@ struct ProcessMenu {
     static let all = [
         ProcessMenu(name: "System", entries: [.command(.save), .line, .command(.settings), .line, .command(.close)]),
         ProcessMenu(name: "View", entries: [
-            .command(.systemInfo(nil)), .line,
+            .command(.systemInfo(nil)), .command(.log), .line,
             .command(.columns), .command(.colours), .below("Search Options", RowSearch.Mode.allCases.map { .command(.mode($0)) }), .command(.searchBox), .command(.startInSearch), .line,
         ] + list + [.line,
             .command(.refresh), .below("Refresh Interval", ProcessInterval.allCases.map { .command(.every($0)) }), .command(.automatic), .line,

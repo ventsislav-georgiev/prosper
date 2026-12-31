@@ -91,6 +91,8 @@ final class CommandWTests: XCTestCase {
         try check("Ping", any: false) { r.main.pings.open(r.pinged); return r.main.pings.window(r.pinged.used) }
         try check("Traceroute", any: false) { r.main.traces.open(r.pinged); return r.main.traces.window(r.pinged.used) }
         try check("Whois", any: false) { r.main.whois.open(r.asked); return r.main.whois.window(r.asked) }
+        try check("Process Log", any: false) { r.main.log.open(); return r.main.log.window }
+        try check("an ended program", any: false) { r.main.ended.open(r.gone); return r.main.ended.window(r.gone.id) }
         try check("Why Is It Stuck", any: false) { r.main.details.stuck.open(r.row); return r.main.details.stuck.window(r.row.id) }
     }
 

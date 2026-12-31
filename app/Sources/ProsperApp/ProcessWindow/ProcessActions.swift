@@ -261,6 +261,8 @@ final class ProcessActions: ObservableObject {
 
     /// #3122: opens a program's own window, given its row and the last reading, or says why not.
     var properties: ((ProcessRow, [ProcessRow]) -> String?)?
+    /// #3430: opens the small window of a program that has ended and is still shown for its second, or says why not.
+    var ended: ((ProcessIdentity) -> String?)?
     /// #3103: opens the window Why Is It Stuck, or says why not.
     var stuck: ((ProcessRow) -> String?)?
     /// #3235: opens the window Search Stacks with these programs, or says why not.
@@ -679,8 +681,9 @@ final class ProcessActions: ObservableObject {
 
     /// One program at a time; with several selected nothing opens.
     func openProperties(_ ids: [ProcessIdentity]) {
-        guard ids.count == 1, let id = ids.first, let row = reading.first(where: { $0.id == id }) else { return }
-        open(row)
+        guard ids.count == 1, let id = ids.first else { return }
+        if let row = reading.first(where: { $0.id == id }) { return open(row) }
+        if !isStopped, let why = ended?(id) { tell(id, why) }
     }
 
     func open(_ row: ProcessRow) {

@@ -1,0 +1,30 @@
+{
+  "entry": 3430,
+  "filter": "ProcessLogTests|ProcessLogWindowTests",
+  "mutants": [
+    {"name": "m1_the_ring_has_no_limit", "file": "app/Sources/StatsCore/ProcessLog.swift",
+     "old": "package static let most = 4_096", "new": "package static let most = 4_096_000",
+     "expect": "killed", "filter": "ProcessLogTests/testTheRingsEdge", "note": "308d: 4,096 entries"},
+    {"name": "m2_each_event_is_drawn", "file": "app/Sources/StatsCore/ProcessLog.swift",
+     "old": "        entry.isNameOld = old?.facts != nil && (wasReplaced || old?.isOld == true)\n        batch.entries.append(entry)\n", "new": "        entry.isNameOld = old?.facts != nil && (wasReplaced || old?.isOld == true)\n        batch.entries.append(entry)\n        over()\n",
+     "expect": "killed", "filter": "ProcessLogTests/testABurstOfTenThousand", "note": "one hop for a round"},
+    {"name": "m3_a_number_used_again_opens_the_new_program", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorWindow.swift",
+     "old": "            switch look(id) {\n            case .there(let row, let parent) where row.id == id && row.state != .zombie:", "new": "            switch look(id) {\n            case .there(let row, let parent) where row.state != .zombie:",
+     "expect": "killed", "filter": "ProcessLogWindowTests/testALineOpensTheProgramsOwnWindowOrTheSmallOne", "note": "pid and start time"},
+    {"name": "m4_the_log_stays_on_after_its_window", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessLogWindow.swift",
+     "old": "        book.isWindowOpen = false\n", "new": "",
+     "expect": "killed", "filter": "ProcessLogWindowTests/testItOpensFromTheMenuOnceAndStaysWithoutTheMainWindow", "note": "nothing runs without a window"},
+    {"name": "m5_what_fell_out_is_not_counted", "file": "app/Sources/StatsCore/ProcessLog.swift",
+     "old": "        dropped += tooMany\n", "new": "",
+     "expect": "killed", "filter": "ProcessLogTests/testTheRingsEdge", "note": "1,204 older entries were dropped"},
+    {"name": "m6_an_exec_is_a_new_program", "file": "app/Sources/StatsCore/ProcessStartWatch.swift",
+     "old": "            if let ears { ears.replaced(pid) } else { found(pid) }\n", "new": "            found(pid)\n",
+     "expect": "killed", "filter": "ProcessLogTests/testAStartAnExecAndAnEnd", "note": "the same process"},
+    {"name": "m7_the_view_jumps_while_the_person_reads", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift",
+     "old": "list.followsEnd && isAtEnd && list.layout.sort == nil", "new": "list.followsEnd && list.layout.sort == nil",
+     "expect": "killed", "filter": "ProcessLogWindowTests/testItFollowsUntilThePersonScrollsUpAndAgainAtTheEnd", "note": "it follows only at the end"},
+    {"name": "m8_a_path_is_printed", "file": "app/Sources/StatsCore/ProcessLog.swift",
+     "old": "package var description: String { \"an entry of the log\" }", "new": "package var description: String { \"an entry of the log \\(path ?? \"\")\" }",
+     "expect": "killed", "filter": "ProcessLogTests/testNothingPrintsANameOrAPath", "note": "names and paths never reach Prosper's own log"}
+  ]
+}

@@ -398,6 +398,8 @@ final class PlainList: ObservableObject {
     var saver = ProcessListSaver.shared
     /// #3167: why the last file was not saved, for a line under the list. #3181: or why no window was opened.
     @Published var notSaved: String?
+    /// #3430: rows come at the end, and the table stays there until the person scrolls up; back at the end it follows again.
+    var followsEnd = false
     /// #3169: where the filter looks.
     var searched = "in any column"
     private let keep: (PlainListLayout) -> Void
@@ -935,6 +937,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
             guard let self else { return }
             self.isPlaced = true
             self.tellSeen()
+            if self.isFollowing { return self.goToEnd() }
             guard let place = self.coming else { return }
             self.coming = nil
             table.window?.contentView?.layoutSubtreeIfNeeded()
@@ -961,8 +964,36 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
     }
     @objc private func keepPlace() {
         tellSeen()
+        noteEnd()
         guard isPlaced, table.window != nil, scroll.contentView.bounds.height > look.headerHeight else { return }
         list.place = table.listPlace { shown.indices.contains($0) ? shown[$0].id : nil }
+    }
+
+    // MARK: the end (#3430)
+
+    /// The person is at the end, or was never away from it.
+    private var isAtEnd = true, endHeight: CGFloat = 0
+    /// Sorted by a column, the newest row stands anywhere.
+    var isFollowing: Bool { list.followsEnd && isAtEnd && list.layout.sort == nil }
+    /// The list was moved, or has another height: only the first one is the person's wish.
+    private func noteEnd() {
+        guard list.followsEnd, !isArranging else { return }
+        let clip = scroll.contentView, height = clip.bounds.height
+        guard height == endHeight else {
+            endHeight = height
+            if isFollowing { goToEnd() }
+            return
+        }
+        guard let last = shown.indices.last else { return isAtEnd = true }
+        isAtEnd = table.rect(ofRow: last).maxY <= clip.bounds.maxY - clip.contentInsets.bottom + look.rowHeight / 2
+    }
+    private func goToEnd() {
+        guard let last = shown.indices.last else { return }
+        let was = isArranging
+        isArranging = true
+        defer { isArranging = was }
+        table.tile()
+        table.scrollRowToVisible(last)
     }
 
     private func takeKeys(pick: Bool) {
@@ -982,6 +1013,8 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         isArranging = true
         defer { isArranging = false }
         arrangeColumns()
+        // #3430: the row that is read stays where it is, also when older ones fall out before it.
+        let read = list.followsEnd && !isFollowing ? table.listPlace { shown.indices.contains($0) ? shown[$0].id : nil } : nil
         let count = shown.count
         shown = list.lines
         let heads = shown.first?.isHead == true ? shown.indices.filter { shown[$0].isHead } : [], areMoved = heads != self.heads
@@ -1009,6 +1042,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
             list.sought = nil
             if let row = shown.firstIndex(where: { $0.id == sought }) { table.scrollRowToVisible(row) }
         }
+        if isFollowing { goToEnd() } else if let read { table.scroll(to: read, rows: Dictionary(shown.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })) }
         keepPlace()
     }
 
@@ -1154,6 +1188,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
     /// #3395: the window, or a scroll bar that takes room. Not under the mouse, and not before the column that brought the bar is told of.
     @objc private func roomChanged() {
         tellSeen()
+        noteEnd()
         if !isDragged(), room.isKnown(table.tableColumns) { share() }
     }
     private func giveWidths() {
@@ -1208,6 +1243,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         }
         table.headerView?.needsDisplay = true
         share()
+        if isFollowing { goToEnd() }
     }
 
     // MARK: menus and copy

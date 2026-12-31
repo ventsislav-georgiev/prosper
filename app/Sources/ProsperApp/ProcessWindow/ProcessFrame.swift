@@ -80,6 +80,8 @@ final class ProcessFrame: ObservableObject {
     var openNotes: () -> Void = {}
     /// #3234: Windows. The window sets it.
     var openWindows: () -> Void = {}
+    /// #3430: Process Log. The window sets it.
+    var openLog: () -> Void = {}
     /// #3375: Find Open Files. The window sets it.
     var openFindFiles: () -> Void = {}
     /// #3180, #3181: the window of this tool for this address. The answer: why not, or nil.
@@ -147,6 +149,7 @@ final class ProcessFrame: ObservableObject {
         keep = { _ in }
         openSettings = {}
         (openSystem, openNotes, openWindows, openFindFiles, openNet, openWhois) = ({ _ in }, {}, {}, {}, { _, _ in nil }, { _ in nil })
+        openLog = {}
         popUp = { _, _ in }
         close = {}
         layOut = {}

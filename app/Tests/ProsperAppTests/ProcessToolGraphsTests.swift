@@ -641,9 +641,12 @@ final class ProcessToolGraphsTests: XCTestCase {
 
         r.fake.look = .ended
         try click(back: 1)
-        XCTAssertEqual(r.opened.count, 1, "nothing opens")
-        XCTAssertEqual(graph.markView.shown?.lines.map(\.text), ["compiler has ended"])
-        XCTAssertEqual(graph.accessibilityValue() as? String, "compiler has ended")
+        XCTAssertEqual(r.opened.count, 1, "not the window of a program that runs")
+        XCTAssertEqual(r.main.ended.model(compiler.id)?.name, "compiler", "what is known of it (#3430)")
+        r.fake.look = .failed
+        try click(back: 1)
+        XCTAssertEqual(graph.markView.shown?.lines.map(\.text), ["compiler could not be read"])
+        XCTAssertEqual(graph.accessibilityValue() as? String, "compiler could not be read")
         graph.mouseMoved(with: try mouse(.mouseMoved, graph, x: newest - 4))
         await r.tick(cpu: compiler)
         XCTAssertEqual(graph.markView.shown?.lines.count, 1, "a hand that shakes, and the next second")
@@ -653,7 +656,10 @@ final class ProcessToolGraphsTests: XCTestCase {
 
         r.fake.look = .there(ProcessRow(id: compiler.id, parentPID: 1, userID: 501, user: nil, state: .zombie, nice: 0, name: "compiler", path: nil, numbers: nil, rates: nil), parent: nil)
 
-        XCTAssertEqual(r.main.open(compiler), "compiler has ended")
+        r.main.extLive = false
+        r.main.extLive = true
+        XCTAssertTrue(r.main.open(compiler) == nil)
+        XCTAssertTrue(r.main.ended.window(compiler.id) != nil, "one that waits for its parent has ended too")
         r.fake.look = .failed
         XCTAssertEqual(r.main.open(compiler), "compiler could not be read")
     }
@@ -675,7 +681,10 @@ final class ProcessToolGraphsTests: XCTestCase {
         XCTAssertEqual(r.opened.count, 1)
         r.fake.look = .ended
         graph.keyDown(with: try key(36, "\r"))
-        XCTAssertEqual(graph.markView.shown?.lines.map(\.text), ["backup has ended"])
+        XCTAssertEqual(r.main.ended.model(backup.id)?.name, "backup")
+        r.fake.look = .failed
+        graph.keyDown(with: try key(36, "\r"))
+        XCTAssertEqual(graph.markView.shown?.lines.map(\.text), ["backup could not be read"])
         graph.keyDown(with: try key(53, "\u{1B}"))
         XCTAssertTrue(graph.markView.shown == nil && graph.word == nil)
 

@@ -20,6 +20,8 @@ final class ProcessInspectorWindow {
         shared.notes.goLive()
         shared.windowBook.goLive()
         shared.windowList.goLive(shared.windowBook)
+        shared.log.goLive()
+        shared.ended.goLive()
         shared.fileFinder.goLive()
         shared.background.goLive()
         shared.pings.tools = .live()
@@ -40,6 +42,8 @@ final class ProcessInspectorWindow {
             system.extLive = extLive
             notes.extLive = extLive
             windowList.extLive = extLive
+            log.extLive = extLive
+            ended.extLive = extLive
             fileFinder.extLive = extLive
             background.extLive = extLive
             pings.extLive = extLive
@@ -60,6 +64,8 @@ final class ProcessInspectorWindow {
     let notes = ProcessNoteWindow()
     /// #3234: the window Windows, with every window of the Mac. It stays when this one closes.
     let windowList = ProcessWindowListWindow()
+    /// #3430: the window Process Log with the log itself, and the small windows of ended programs. They stay when this one closes.
+    let log = ProcessLogWindow(), ended = ProcessEndedWindows()
     /// #3369: the titles of the windows and the apps that take no events: one reading for this window, the list of windows and
     /// the windows of single programs.
     let windowBook: ProcessWindowBook
@@ -113,6 +119,9 @@ final class ProcessInspectorWindow {
         details.services.book.goToProgram = { [weak self] in self?.goToProgram($0, $1) }
         notes.goToProgram = { [weak self] in self?.goToProgram($0, $1) }
         windowList.goToProcess = { [weak self] in self?.goToProgram($0, $1) }
+        log.openEntry = { [weak self] in self?.open($0) }
+        log.present = { [weak self] in self?.present($0) }
+        ended.present = { [weak self] in self?.present($0) }
         stacks.goToProgram = { [weak self] in self?.goToProgram($0, $1) }
         fileFinder.goToProcess = { [weak self] in self?.goToProgram($0, $1) }
         fileFinder.openProperties = { [weak self] in self?.open($0.id, named: $0.name) }
@@ -170,13 +179,29 @@ final class ProcessInspectorWindow {
     /// The answer: why not, or nil.
     func open(_ leader: ProcessLeader) -> String? { open(leader.id, named: leader.name) }
     private func open(_ id: ProcessIdentity, named name: String) -> String? {
-        let name = ProcessText.shown(name)
         switch look(id) {
-        case .there(let row, _) where row.state == .zombie: return "\(name) has ended"
-        case .there(let row, let parent): return details.open(row, [row] + [parent].compactMap { $0 })
-        case .ended: return "\(name) has ended"
-        case .failed: return "\(name) could not be read"
+        case .there(let row, let parent) where row.id == id && row.state != .zombie: return details.open(row, [row] + [parent].compactMap { $0 })
+        case .there, .ended: return openEnded(id, named: name)
+        case .failed: return "\(ProcessText.shown(name)) could not be read"
         }
+    }
+
+    /// #3430: the program of a line of the log: its own window while it runs, else what is known of it. Its number may be another one's now.
+    private func open(_ entry: ProcessLogEntry) -> String? {
+        guard let id = entry.id else { return "it ended before Prosper could ask macOS who it was" }
+        if entry.kind != .ended {
+            switch look(id) {
+            case .there(let row, let parent) where row.id == id && row.state != .zombie: return details.open(row, [row] + [parent].compactMap { $0 })
+            case .there, .ended: break
+            case .failed: return "macOS did not answer"
+            }
+        }
+        return openEnded(id, entry: entry)
+    }
+
+    /// #3430: the small window of a program that has ended, with all that the log, the list and `entry` know of it.
+    private func openEnded(_ id: ProcessIdentity, named name: String? = nil, row: ProcessRow? = nil, entry: ProcessLogEntry? = nil) -> String? {
+        ended.open(ProcessEnded(id: id, name: name, row: row, entry: entry, end: log.book.end(of: id)))
     }
 
     private(set) var window: NSWindow?
@@ -227,6 +252,7 @@ final class ProcessInspectorWindow {
             if let model { self?.details.services.book.serve(model, $0) }   // #3232
             if let model { self?.windowBook.serve(model) }      // #3369
             self?.notes.model?.take($0)
+            self?.log.book.take($0)        // #3430
             self?.goToAwaited()
         }
         model.actions.service = { [weak self] in self?.serviceItem($0) }
@@ -247,6 +273,10 @@ final class ProcessInspectorWindow {
         model.frame.system = { [weak self] in self?.reading() }
         model.frame.onGraphs = { [weak self] in if let self, token != nil { holdHistory(true) } }
         model.actions.properties = { [weak self] in self?.details.open($0, $1) }
+        model.actions.ended = { [weak self, weak model] id in
+            guard let self, let row = model?.marks.ended[id]?.row else { return nil }
+            return openEnded(id, row: row)
+        }
         model.actions.stuck = { [weak self] in self?.details.stuck.open($0) }
         model.actions.stacks = { [weak self] in self?.stacks.open($0) }
         model.actions.lab = { [weak self, weak model] row in self?.lab?.item(row) { model?.actions.tell(row.id, $0) } }
@@ -255,6 +285,7 @@ final class ProcessInspectorWindow {
         win.clampToContentMinSize()
         window = win
         self.model = model
+        log.follow(isMainOpen: true)
         details.services.book.isDue = true
         model.frame.close = { [weak win] in win?.close() }
         model.frame.finder.window = win
@@ -263,6 +294,8 @@ final class ProcessInspectorWindow {
             self?.details.follow(onTop: $0)
             self?.notes.follow(onTop: $0)
             self?.windowList.follow(onTop: $0)
+            self?.log.follow(onTop: $0)
+            self?.ended.follow(onTop: $0)
             self?.fileFinder.follow(onTop: $0)
             self?.pings.follow(onTop: $0)
             self?.traces.follow(onTop: $0)
@@ -274,6 +307,7 @@ final class ProcessInspectorWindow {
         model.frame.openSystem = { [weak self] in self?.system.open($0) }
         model.frame.openNotes = { [weak self] in self?.notes.open() }
         model.frame.openWindows = { [weak self] in self?.windowList.open() }
+        model.frame.openLog = { [weak self] in self?.log.open() }
         model.frame.openFindFiles = { [weak self] in self?.fileFinder.open() }
         model.frame.openNet = { [weak self] in self?.openNet($0, $1) }
         model.frame.openWhois = { [weak self] in self?.whois.open($0) }
@@ -304,6 +338,7 @@ final class ProcessInspectorWindow {
                 if let model = self.model { self.details.services.book.leave(model) }       // #3232
                 self.model = nil
                 self.window = nil
+                self.log.follow(isMainOpen: false)
                 self.awaited = nil
                 self.details.services.book.rest()
                 self.details.sessions.settle()

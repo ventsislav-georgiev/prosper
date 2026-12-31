@@ -550,7 +550,8 @@ final class ProcessFileFinderWindowTests: XCTestCase {
         XCTAssertEqual(r.finder.goToProcess(7, { _ in })?.hasPrefix("its program is not in the list of Processes"), true)
         var asked: [ProcessIdentity] = []
         r.main.look = { asked.append($0); return .ended }
-        XCTAssertEqual(r.finder.openProperties(program(7)), "Shop has ended")
+        XCTAssertTrue(r.finder.openProperties(program(7)) == nil)
+        XCTAssertEqual(r.main.ended.model(program(7).id)?.name, "Shop", "it has ended: what is known of it (#3430)")
         XCTAssertEqual(asked, [program(7).id])
     }
 

@@ -9,9 +9,11 @@ import Foundation
 package struct ProcessStartEvent: Sendable, Equatable {
     package let pid: Int32
     package var hasForked = false, isReplaced = false, hasEnded = false
+    /// #3430: of an end, as wait(2) has it. nil: the kernel did not tell.
+    package var status: Int32?
 
-    package init(_ pid: Int32, hasForked: Bool = false, isReplaced: Bool = false, hasEnded: Bool = false) {
-        (self.pid, self.hasForked, self.isReplaced, self.hasEnded) = (pid, hasForked, isReplaced, hasEnded)
+    package init(_ pid: Int32, hasForked: Bool = false, isReplaced: Bool = false, hasEnded: Bool = false, status: Int32? = nil) {
+        (self.pid, self.hasForked, self.isReplaced, self.hasEnded, self.status) = (pid, hasForked, isReplaced, hasEnded, status)
     }
 }
 
@@ -62,8 +64,12 @@ package struct ProcessStartCalls: Sendable {
         attach: { queue, pid, onlyForks in
             guard let ident = UInt(exactly: pid) else { return false }
             let notes = onlyForks ? UInt32(NOTE_FORK) : UInt32(NOTE_FORK) | UInt32(NOTE_EXEC) | UInt32(NOTE_EXIT)
-            var entry = Darwin.kevent(ident: ident, filter: Int16(EVFILT_PROC), flags: UInt16(EV_ADD | EV_CLEAR), fflags: notes, data: 0, udata: nil)
-            return kevent(queue, &entry, 1, nil, 0, nil) == 0
+            func add(_ notes: UInt32) -> Bool {
+                var entry = Darwin.kevent(ident: ident, filter: Int16(EVFILT_PROC), flags: UInt16(EV_ADD | EV_CLEAR), fflags: notes, data: 0, udata: nil)
+                return kevent(queue, &entry, 1, nil, 0, nil) == 0
+            }
+            // #3430: how it ended comes with the end, for each program that this user may signal. Refused, it is watched without.
+            return !onlyForks && add(notes | UInt32(NOTE_EXITSTATUS)) || add(notes)
         },
         events: liveEvents, list: { liveList(PROC_UID_ONLY, geteuid()) },
         now: { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) },
@@ -78,7 +84,8 @@ package struct ProcessStartCalls: Sendable {
             for one in room.prefix(count) {
                 guard let pid = Int32(exactly: one.ident) else { continue }
                 all.append(.init(pid, hasForked: one.fflags & UInt32(NOTE_FORK) != 0, isReplaced: one.fflags & UInt32(NOTE_EXEC) != 0,
-                                 hasEnded: one.fflags & UInt32(NOTE_EXIT) != 0))
+                                 hasEnded: one.fflags & UInt32(NOTE_EXIT) != 0,
+                                 status: one.fflags & UInt32(NOTE_EXITSTATUS) != 0 ? Int32(truncatingIfNeeded: one.data) : nil))
             }
             if count < most { return all }
         }
@@ -134,6 +141,16 @@ private final class LiveStartSource: ProcessStartSource, @unchecked Sendable {
     }
 }
 
+/// #3430: what the log hears besides `found`, all on the queue of the watch.
+package struct ProcessStartEars: Sendable {
+    /// It runs another program now. Then `found` is not told.
+    package var replaced: @Sendable (Int32) -> Void
+    /// `wasReplaced`: since the last round it became another program too.
+    package var ended: @Sendable (_ pid: Int32, _ status: Int32?, _ wasReplaced: Bool) -> Void
+    /// The round has told all.
+    package var over: @Sendable () -> Void
+}
+
 /// Started once and stopped once. It knows no rules: `found` gets the number of each process that is there at the start, is
 /// new, or runs another program now, on `queue`. Its path is read after that, so an exec in between is not missed: the
 /// process is watched already.
@@ -144,15 +161,15 @@ package final class ProcessStartWatch: @unchecked Sendable {
     package static let mostLists = 10
 
     private let calls: ProcessStartCalls, queue: DispatchQueue
-    private let found: @Sendable (Int32) -> Void
+    private let found: @Sendable (Int32) -> Void, ears: ProcessStartEars?
     private let lock = NSLock()
     private var source: (any ProcessStartSource)?, isStopped = false        // under `lock`
     private var kqueue: Int32 = -1                                          // written once, before the first round
     // On `queue` only.
     private var watched = Set<Int32>(), last: UInt64?, isPlanned = true, hasFailed = false
 
-    package init(_ calls: ProcessStartCalls, on queue: DispatchQueue, found: @escaping @Sendable (Int32) -> Void) {
-        (self.calls, self.queue, self.found) = (calls, queue, found)
+    package init(_ calls: ProcessStartCalls, on queue: DispatchQueue, ears: ProcessStartEars? = nil, found: @escaping @Sendable (Int32) -> Void) {
+        (self.calls, self.queue, self.ears, self.found) = (calls, queue, ears, found)
     }
     deinit { stop() }
 
@@ -206,8 +223,8 @@ package final class ProcessStartWatch: @unchecked Sendable {
                 if event.hasForked { needsList = true }
                 if event.isReplaced { replaced.insert(event.pid) }
                 if event.hasEnded {
-                    watched.remove(event.pid)
-                    replaced.remove(event.pid)
+                    let wasWatched = watched.remove(event.pid) != nil, wasReplaced = replaced.remove(event.pid) != nil
+                    if wasWatched { ears?.ended(event.pid, event.status, wasReplaced) }
                 }
             }
         }
@@ -240,8 +257,9 @@ package final class ProcessStartWatch: @unchecked Sendable {
         }
         for pid in replaced {
             if isOver { return }
-            found(pid)
+            if let ears { ears.replaced(pid) } else { found(pid) }
         }
+        ears?.over()
         last = calls.now()
         if again {
             isPlanned = true

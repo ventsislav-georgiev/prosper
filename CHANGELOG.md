@@ -195,6 +195,10 @@ tag from the now-released section and put it on the new top draft.
   shows the number of threads, page-ins, page-outs, swap-ins and swap-outs, and the active time and response time of
   each disk; its graphs say how much time they show. The toolbar of the Process Inspector can show graphs of Swap and
   GPU too: switch them on under Toolbar Graphs. (#3429)
+- The Process Inspector has a log of what started and ended (View, Process Log): time, program, parent, how long it
+  lived and how it ended, for the newest 4,096 events. It is kept in memory only, never holds the arguments of a
+  program, and stops when the windows are closed unless you turn on "Keep the Log While the Window Is Closed". A
+  program that has ended now opens a small window with what is known of it. (#3430)
 
 ## v2.215.0
 

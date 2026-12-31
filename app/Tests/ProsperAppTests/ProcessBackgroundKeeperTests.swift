@@ -727,10 +727,10 @@ final class ProcessBackgroundKeeperTests: XCTestCase {
         XCTAssertEqual(users("ProcessBackgroundKeeper("), ["ProcessInspectorWindow.swift"])
         XCTAssertEqual(users("isAlwaysInBackground"), ["ProcessNotes.swift", "ProcessBackgroundKeeper.swift", "ProcessNoteEditor.swift", "ProcessNoteList.swift", "ProcessNoteMenu.swift", "ProcessNotePanel.swift"])
         XCTAssertEqual(users("ruleRefusal"), ["KillProcessSupport.swift", "ProcessBackgroundKeeper.swift"])
-        XCTAssertEqual(users("ProcessStartWatch("), ["ProcessBackgroundKeeper.swift", "ProcessLabReader.swift"])
+        XCTAssertEqual(users("ProcessStartWatch("), ["ProcessBackgroundKeeper.swift", "ProcessLabReader.swift", "ProcessLogBook.swift"])
         let described = String(describing: ControlRegistry.standard().describe).lowercased()
         XCTAssertGreaterThan(described.count, 1_000)
-        for word in ["always in background", "alwaysinbackground", "process-notes"] { XCTAssertFalse(described.contains(word), word) }
+        for word in ["always in background", "alwaysinbackground", "process-notes", "process log", "processlog"] { XCTAssertFalse(described.contains(word), word) }
         XCTAssertFalse(nativeSettingsIndex.contains { String(describing: $0).lowercased().contains("always in background") })
         // No path, name or argument in a log.
         for name in ["ProcessBackgroundKeeper.swift", "ProcessStartWatch.swift", "ProcessNoteEditor.swift", "ProcessNoteList.swift", "ProcessNoteMenu.swift", "ProcessNotePanel.swift"] {
