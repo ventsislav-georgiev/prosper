@@ -230,7 +230,7 @@ final class ProcessLabSessionTests: XCTestCase {
     /// #3401: the tool does its calls in their order. So a forget is asked before the first search after it, or not at all.
     func testAForgetNeverMeetsTheHitsOfALaterSearch() async {
         func kinds(_ rig: LabSessionRig) -> [String] {
-            rig.tool.asked.map { switch $0 { case .first: "first"; case .next: "next"; case .undo: "undo"; case .forget: "forget"; case .rows: "rows"; case .values: "values"; case .askToChange, .takeBack, .change, .hold, .letGo: "change" } }
+            rig.tool.asked.map { switch $0 { case .first: "first"; case .next: "next"; case .undo: "undo"; case .forget: "forget"; case .rows: "rows"; case .values: "values"; case .modulesStamp, .modules: "modules"; case .askToChange, .takeBack, .change, .hold, .letGo: "change" } }
         }
         // The time runs out, and a new search starts before the answer.
         let rig = Rig()
@@ -526,12 +526,77 @@ final class ProcessLabSessionTests: XCTestCase {
         }
     }
 
+    // MARK: #3422: the loaded files and their names
+
+    func testTheNamesAreMadeAtTheFirstQuestionAndGoWithTheProgram() async throws {
+        let rig = Rig(), session = rig.session
+        XCTAssertNil(session.names)
+        session.open(Rig.program(7))
+        XCTAssertNil(session.names, "not open yet")
+        await rig.say(.opened)
+        let names = try XCTUnwrap(session.names)
+        XCTAssertTrue(session.names === names)
+        names.follow(inView: [])
+        XCTAssertEqual(rig.tool.asked, [], "it reads nothing before somebody looks")
+        session.open(Rig.program(8))
+        XCTAssertNil(session.names)
+        await rig.say(.opened)
+        XCTAssertFalse(try XCTUnwrap(session.names) === names)
+        await rig.say(.over(MemoryOver(.ended, "Why.")))
+        XCTAssertNil(session.names)
+    }
+
+    /// Whoever waits for the tool is let go by each end of the program, also when the session is dropped without a word.
+    func testEachEndOfTheProgramLetsTheNamesGo() async throws {
+        let ends: [(String, @MainActor (inout ProcessLabSession?, @Sendable (MemoryNews) -> Void) -> Void)] = [
+            ("closed", { session, _ in session?.close() }), ("another one", { session, _ in session?.open(Rig.program(9)) }),
+            ("ended", { _, news in news(.over(MemoryOver(.ended, "Why."))) }), ("dropped", { session, _ in session = nil }),
+        ]
+        for (what, end) in ends {
+            let tool = LabServingTool { _ in nil }, told = Shared<(@Sendable (MemoryNews) -> Void)?>(nil)
+            var session: ProcessLabSession? = ProcessLabSession(locale: Locale(identifier: "en_US")) { _, news in
+                told.value = news
+                return tool
+            }
+            session?.open(Rig.program(7))
+            let news = try XCTUnwrap(told.value)
+            news(.opened)
+            await Rig().settle()
+            let names = try XCTUnwrap(session?.names, what), look = Later { names.look() }
+            XCTAssertTrue(tool.waitFor { $0.held.count == 1 }, what)
+            XCTAssertEqual(tool.asked, [.modulesStamp], what)
+            end(&session, news)
+            await Rig().settle()
+            guard look.value() == .gone else { return XCTFail("\(what): it waits, or says something else") }
+            XCTAssertEqual(tool.asked, [.modulesStamp], what)
+        }
+    }
+
+    func testNewNamesAreTold() async throws {
+        let page = ProgramModulePage(stamp: 1, count: 1, cache: nil, files: [ProgramModuleFound(path: "/a", header: 0x4000)])
+        let tool = LabServingTool { $0 == .modulesStamp ? .success(.modulesStamp(1)) : $0 == .modules(from: 0) ? .success(.modules(page)) : .success(.values([nil])) }
+        let told = Shared<(@Sendable (MemoryNews) -> Void)?>(nil)
+        let session = ProcessLabSession(locale: Locale(identifier: "en_US")) { _, news in
+            told.value = news
+            return tool
+        }
+        session.open(Rig.program(7))
+        try XCTUnwrap(told.value)(.opened)
+        await Rig().settle()
+        let names = try XCTUnwrap(session.names), look = Later { names.look() }
+        XCTAssertEqual(look.value(), .known)
+        await Rig().settle()
+        XCTAssertEqual(session.namesTurn, 1)
+        XCTAssertEqual(names.modules?.all.map(\.name), ["a"])
+        session.close()
+    }
+
     func testTheSourcesHaveNoWayOutForIt() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
         for file in ["ProsperApp/ProcessLab/ProcessLabSession.swift", "ProcessMemoryCore/MemoryTool.swift", "ProcessMemoryToolAppSide/MemoryToolClient.swift",
                      "ProcessMemoryToolAppSide/MemoryToolClient+Session.swift", "ProcessMemoryToolAppSide/MemoryToolStart.swift",
                      "ProsperApp/ProcessLab/ProcessLabTool.swift", "ProsperApp/ProcessLab/ProcessLabModel.swift", "ProsperApp/ProcessLab/ProcessLabPanel.swift",
-                     "ProsperApp/ProcessLab/ProcessLabView.swift"] {
+                     "ProsperApp/ProcessLab/ProcessLabView.swift", "ProcessMemoryCore/ProgramToolSource.swift", "ProcessMemoryCore/ProgramModuleReader.swift"] {
             // #3417: a copy of hits looks how often the clipboard changed, never at what is on it.
             let text = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
                 .replacingOccurrences(of: "Pasteboard.general.changeCount", with: "")

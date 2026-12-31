@@ -313,7 +313,7 @@ extension LabCall {
         switch self {
         case .scanStart(let rule, let step, _, let range, let ending): "scanStart \(rule.told) step \(step) \(range) \(String(describing: ending))"
         case .scanNext(let rule): "scanNext \(rule.told)"
-        case .regions, .readMany, .scanUndo, .forget, .results, .askToChange, .takeBack, .change, .hold, .letGo: "\(self)"
+        case .regions, .readMany, .scanUndo, .forget, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules: "\(self)"
         }
     }
 }

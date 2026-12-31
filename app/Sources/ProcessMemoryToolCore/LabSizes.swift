@@ -28,6 +28,8 @@ extension LabCall: SizesOnly {
         case .change(let list): "change, \(list.count) values"
         case .hold(let rows): "hold, \(rows.count) rows"
         case .letGo(let ids): "letGo, \(ids.count) rows"
+        case .modulesStamp: "modulesStamp"
+        case .modules(let from): "modules from \(from)"
         }
     }
 }
@@ -45,6 +47,9 @@ extension LabReply: SizesOnly {
         case .takenBack: "takenBack"
         case .changed(let list): "changed, \(list.count) answers"
         case .holding(let count): "holding, \(count) rows"
+        case .modulesStamp: "modulesStamp"
+        case .modules(let page): "modules, \(page.sizes)"
+        case .changing: "changing"
         case .refused(let why): "refused, \(why)"
         }
     }

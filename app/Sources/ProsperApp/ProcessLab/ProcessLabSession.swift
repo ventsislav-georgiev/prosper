@@ -122,6 +122,16 @@ final class ProcessLabSession: ObservableObject {
     private var ticker: AnyObject?, newSearch: (number: Int, timer: AnyObject)?
     private var known: [ProcessLabChoice] = [], mayOpenAgain = false
 
+    /// Ends whoever waits for the tool, also when the session is dropped without a word.
+    private final class Named {
+        let source: ProgramToolSource, names: ProgramNames
+        init(_ source: ProgramToolSource, _ names: ProgramNames) { (self.source, self.names) = (source, names) }
+        deinit { source.end() }
+    }
+    private var named: Named?
+    /// Goes up whenever `names` has something new.
+    @Published private(set) var namesTurn = 0
+
     init(locale: Locale = .current, clock: ProcessLabClock = .live, make: @escaping Maker) {
         (panel, self.clock, self.make) = (ScanPanel(locale: locale), clock, make)
     }
@@ -171,7 +181,27 @@ final class ProcessLabSession: ObservableObject {
         if found != openAgain { openAgain = found }
     }
 
+    /// #3422: the loaded files of the opened program and their names, made at the first question; nil: no program is open. It
+    /// reads nothing by itself: `look`, off the main thread, and `follow` do, while something of it is on screen. Whoever keeps it
+    /// after the program was closed has what was read; it reads no more.
+    var names: ProgramNames? {
+        guard state == .open, let tool else { return nil }
+        if let named { return named.names }
+        let source = ProgramToolSource(tool), mine = turn
+        let names = ProgramNames(modules: source, memory: source, own: .ours(), onChange: { [weak self] in
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.turn == mine else { return }
+                    self.namesTurn += 1
+                }
+            }
+        })
+        named = Named(source, names)
+        return names
+    }
+
     private func dropTool() {
+        named = nil
         if let tool {
             leaving[turn] = tool
             tool.stop()

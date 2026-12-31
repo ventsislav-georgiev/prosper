@@ -13,6 +13,7 @@
 //   room                    one page at ROOM_AT, the same address in every start; what its first 8 bytes hold now
 //   again                   an exec of this program's own file: same pid, all values new, the room made anew. Answered by the
 //                           `ready` line of the new start
+//   load                    opens a small library of the system that it does not have before
 //   quit
 //
 // `beat` belongs to a second thread, which adds 1 every 50 ms. The program ends on `quit`, when standard input ends, and
@@ -20,6 +21,7 @@
 // With --hand-port it sends its own task port, once, to the port its parent put in the third registered slot
 // (mach_ports_register, SERVICE_SLOT) before the start, so nobody has to ask macOS for it. Never to the first slot:
 // launchd's bootstrap port lies there. Without the switch nothing is handed out.
+#include <dlfcn.h>
 #include <errno.h>
 #include <locale.h>
 #include <mach-o/dyld.h>
@@ -305,6 +307,11 @@ static bool obey(char *line) {
     else if (more == 0 && !strcmp(c, "again")) again();
     else if (more == 0 && !strcmp(c, "stop")) { rising = NULL; say("ok stop"); }
     else if (more == 0 && !strcmp(c, "answer")) say("ok answer %d 0x%llx", ask_answer(), (mach_vm_address_t)answer);
+    else if (more == 0 && !strcmp(c, "load")) {
+        const char *const library = "/usr/lib/libbz2.1.0.dylib";
+        if (dlopen(library, RTLD_NOLOAD)) say("error it is loaded already");
+        else say(dlopen(library, RTLD_NOW) ? "ok load %s" : "error no %s", library);
+    }
     else if (more == 1 && !strcmp(c, "region")) make_region(words[1]);
     else if (more == 1 && (!strcmp(c, "hide") || !strcmp(c, "lock") || !strcmp(c, "drop") || !strcmp(c, "page"))) page(c, words[1]);
     else if (more == 1 && !strcmp(c, "say")) {

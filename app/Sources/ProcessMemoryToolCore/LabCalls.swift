@@ -139,11 +139,16 @@ package enum LabCall: Equatable, Sendable {
     /// These rows beside those held already.
     case hold([MemoryHold])
     case letGo([UInt32])
+    /// #3422: one short read, to see whether `modules` would say something else.
+    case modulesStamp
+    /// The loaded files from this place in the list on. 0 reads the list anew, a higher one goes on in the same list.
+    case modules(from: UInt32)
 
     /// Both ends ask it: Prosper before it sends, the tool of whatever came.
     package var fits: Bool {
         switch self {
-        case .regions, .scanUndo, .forget, .askToChange, .takeBack: true
+        case .regions, .scanUndo, .forget, .askToChange, .takeBack, .modulesStamp: true
+        case .modules(let from): from <= UInt32(ProgramModulePage.mostFiles)
         case .change(let list): MemoryChange.fits(list)
         case .hold(let rows): MemoryHold.fits(rows)
         case .letGo(let ids): (1...MemoryHold.most).contains(ids.count)
@@ -162,7 +167,7 @@ package enum LabCall: Equatable, Sendable {
         case .scanStart(let rule, let step, _, let range, let ending):
             rule.makesSense && range.start < range.end && (ending == nil || step == 0 && rule.subject == .number)
         case .scanNext(let rule): rule.makesSense
-        case .regions, .readMany, .scanUndo, .forget, .results, .askToChange, .takeBack, .change, .hold, .letGo: true
+        case .regions, .readMany, .scanUndo, .forget, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules: true
         }
     }
 }
@@ -210,6 +215,10 @@ package enum LabNo: UInt8, Sendable, CaseIterable {
     case noQuestion
     /// Over MemoryHold.most, with those that are held. None was taken.
     case tooManyHolds
+    /// The system knows of no list of loaded files that can be read here.
+    case noModuleList
+    /// The list is over a limit of ProgramModulePage. None of it is given.
+    case tooManyModules
 }
 
 package enum LabReply: Equatable, Sendable {
@@ -229,6 +238,10 @@ package enum LabReply: Equatable, Sendable {
     case changed([MemoryChanged])
     /// How many rows are held now.
     case holding(UInt32)
+    case modulesStamp(UInt64)
+    case modules(ProgramModulePage)
+    /// The program is just changing its list of loaded files. No fault: ask again later.
+    case changing
     case refused(LabNo)
 }
 

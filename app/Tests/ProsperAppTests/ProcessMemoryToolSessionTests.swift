@@ -57,6 +57,11 @@ final class ProcessMemoryToolSessionTests: XCTestCase {
                        [.success(.asking), .success(.takenBack), .success(.changed([.written(old: [2])])), .success(.holding(1))])
         XCTAssertEqual(MemoryNews(.news(.mayChange(.takenBack))), .mayChange(.takenBack))
         XCTAssertEqual(MemoryNews(.news(.letGo(id: 3, .protected))), .letGo(id: 3, .protected))
+        // #3422: the loaded files.
+        let page = ProgramModulePage(stamp: 1, count: 1, cache: nil, files: [ProgramModuleFound(path: "/a", header: 2)])
+        XCTAssertEqual([MemoryAsk.modulesStamp, .modules(from: 7)].map { call($0) }, [.modulesStamp, .modules(from: 7)])
+        XCTAssertEqual([LabReply.modulesStamp(3), .modules(page), .changing].map { MemoryAnswer.of(.success($0)) }, [.success(.modulesStamp(3)), .success(.modules(page)), .success(.changing)])
+        XCTAssertEqual(no(.modules(from: -1)), .tooLong)
         XCTAssertEqual(no(.rows(from: -1, count: 1)), .tooLong)
         XCTAssertEqual(no(.rows(from: 0, count: 70_000)), .tooLong)
         XCTAssertEqual(no(.values([MemorySpot(address: 9, count: -1)])), .tooLong)

@@ -26,6 +26,8 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
     private let onScanEnd: @Sendable (LabNews?) -> Void
     /// Of the last `regions` from 0 on.
     private var list = MachMap(regions: [], isWhole: false)
+    /// Of the last `modules` from 0 on; nil: it gave none.
+    private var modules: ProgramModuleReader.List?
 
     /// `onScanEnd`, on a thread of the scan: how it ended; nil: the target is gone.
     init(_ reader: MachReader, settings: ScanSettings, onScanEnd: @escaping @Sendable (LabNews?) -> Void) {
@@ -87,7 +89,26 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
                 rows.append(row)
             }
             return .results(rows)
+        case .modulesStamp:
+            return try listed { () throws(ProgramModuleFault) in .modulesStamp(try memory.reader.modules.stamp()) }
+        case .modules(let from):
+            if from == 0 { modules = nil }
+            return try listed { () throws(ProgramModuleFault) in
+                if from == 0 { modules = try memory.reader.modules.list() }
+                return modules.map { .modules($0.page(from: Int(from))) } ?? .changing
+            }
         case .askToChange, .takeBack, .change, .hold, .letGo: return .refused(.onlyReading)   // LabServer's and LabHand's; none comes here
+        }
+    }
+
+    private func listed(_ answer: () throws(ProgramModuleFault) -> LabReply) throws(ReadFault) -> LabReply {
+        do throws(ProgramModuleFault) { return try answer() } catch {
+            switch error {
+            case .targetGone: throw .targetGone
+            case .unreadable: return .refused(.unreadable)
+            case .noList: return .refused(.noModuleList)
+            case .tooMany: return .refused(.tooManyModules)
+            }
         }
     }
 

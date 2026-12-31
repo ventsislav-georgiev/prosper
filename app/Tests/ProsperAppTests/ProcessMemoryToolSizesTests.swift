@@ -37,13 +37,14 @@ final class ProcessMemoryToolSizesTests: XCTestCase {
         let holds = [MemoryHold(id: 1, address: number, bytes: bytes), MemoryHold(id: 2, address: number, bytes: littleEndian(number), way: .onlyGrows(.uint64))]
         let area = ScanRange(start: number, end: number + 1), piece = LabPiece(address: number, count: 4)
         let calls = rules.flatMap { [LabCall.scanStart($0, step: 0, .usual, range: area), .scanNext($0)] } + [.readMany([piece]), .regions(.usual, from: 1), .scanUndo, .forget, .results(from: 1, count: 2),
-            .askToChange, .takeBack, .change([change]), .hold(holds), .letGo([1])]
+            .askToChange, .takeBack, .change([change]), .hold(holds), .letGo([1]), .modulesStamp, .modules(from: 1)]
+        let page = ProgramModulePage(stamp: number, count: 2, cache: ProgramSharedCache(id: UUID(), slide: number), files: [ProgramModuleFound(path: "/" + text, header: number, isMain: true)])
         let system = LabSystem(readPort: { _ in (KERN_FAILURE, 0) }, controlPort: { _ in (KERN_FAILURE, 0) })
         let hand = LabHand(TargetIdentity(pid: 7, version: 1), system: system, limits: LabServerLimits(), onNews: { _ in }, onFailure: { _ in })
         let row = LabRow(address: number, old: bytes, now: bytes, form: .utf8), gone = LabRow(address: number, old: bytes, now: nil)
         let regions = LabRegions(count: 1, bytes: 9, isWhole: true, regions: [MachRegion(memory: MemoryRegion(start: number, size: number), protection: 1, tag: 1)])
         let hits = LabHits(count: 1, notReadBytes: 2, dropped: 3)
-        let replies: [LabReply] = [.pieces([bytes, nil]), .results([row, gone]), .regions(regions), .undone(hits), .started, .forgotten, .refused(.badRule), .asking, .takenBack, .changed(changed), .holding(2)]
+        let replies: [LabReply] = [.pieces([bytes, nil]), .results([row, gone]), .regions(regions), .undone(hits), .started, .forgotten, .refused(.badRule), .asking, .takenBack, .changed(changed), .holding(2), .modulesStamp(number), .modules(page), .changing]
         let searches = try [XCTUnwrap(search([.shape(.text), .value(text), .start(hex)])),
                             XCTUnwrap(search([.shape(.whole8), .rule(.between), .value("\(number)"), .secondValue("\(number + 1)"), .start(hex)]))]
         let spot = MemorySpot(address: number, count: 4), hit = MemoryRow(address: number, old: bytes, now: bytes, form: .utf16)
@@ -63,15 +64,17 @@ final class ProcessMemoryToolSizesTests: XCTestCase {
             "LabMessage": [LabMessage.open(open)] + calls.map { LabMessage.call(1, $0) } + replies.map { LabMessage.reply(1, $0) },
             "LabDecoder": [decoder], "LabOutbox": [out], "MemoryToolClient": [client],
             "MemoryChange": [change], "MemoryChanged": changed, "MemoryHold": holds, "LabHand": [hand],
-            "MemorySearch": searches, "MemorySpot": [spot], "MemoryRow": [hit], "MemoryAsk": searches.flatMap { [MemoryAsk.first($0), .next($0)] } + [.values([spot]), .undo, .forget, .rows(from: 1, count: 2), .askToChange, .takeBack, .change([change]), .hold(holds), .letGo([1])],
-            "MemoryAnswer": [.rows([hit]), .values([bytes, nil]), .started, .undone(found: 1), .forgotten, .asking, .takenBack, .changed(changed), .holding(2)] as [MemoryAnswer],
+            "MemorySearch": searches, "MemorySpot": [spot], "MemoryRow": [hit], "MemoryAsk": searches.flatMap { [MemoryAsk.first($0), .next($0)] } + [.values([spot]), .undo, .forget, .rows(from: 1, count: 2), .askToChange, .takeBack, .change([change]), .hold(holds), .letGo([1]), .modulesStamp, .modules(from: 1)],
+            "MemoryAnswer": [.rows([hit]), .values([bytes, nil]), .started, .undone(found: 1), .forgotten, .asking, .takenBack, .changed(changed), .holding(2), .modulesStamp(number), .modules(page), .changing] as [MemoryAnswer],
+            "ProgramModulePage": [page], "List": [ProgramModuleReader.List(stamp: number, cache: page.cache, files: page.files)],
+            "ProgramModuleReader": [ProgramModuleReader(FakeTarget([(number, bytes)])) { number }], "ProgramToolSource": [ProgramToolSource(client)],
         ]
     }
 
     /// Numbers, kinds and words of our own: nothing typed and nothing read can be in them.
     private static let nothingToHide: Set<String> = [
         "LabSession", "LabFailure", "LabSubject", "LabHits", "LabNo", "LabStop", "LabNews", "LabWire", "MemoryToolLimits", "MemoryToolEnd", "MemoryToolEvent", "MemoryToolTrouble", "Phase",
-        "MemoryNo", "MemoryNews", "MemoryOver", "Kind", "MemoryObstacle", "MemoryMayChange", "Way",
+        "MemoryNo", "MemoryNews", "MemoryOver", "Kind", "MemoryObstacle", "MemoryMayChange", "Way", "ProgramModuleFault",
     ]
 
     func testNoWayToWriteOneOutShowsWhatItHolds() throws {
@@ -108,13 +111,13 @@ final class ProcessMemoryToolSizesTests: XCTestCase {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
         var types: Set<String> = []
         for file in ["ProcessMemoryToolCore/LabCalls.swift", "ProcessMemoryToolCore/LabWire.swift", "ProcessMemoryToolCore/LabHand.swift", "ProcessMemoryCore/MemoryTool.swift", "ProcessMemoryCore/MemoryChange.swift", "ProcessMemoryToolAppSide/MemoryToolClient.swift",
-                     "ProcessMemoryToolAppSide/MemoryToolClient+Session.swift"] {
+                     "ProcessMemoryToolAppSide/MemoryToolClient+Session.swift", "ProcessMemoryCore/ProgramModuleReader.swift", "ProcessMemoryCore/ProgramToolSource.swift"] {
             let text = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
             types.formUnion(text.matches(of: /(?m)^\s*(?:@\w+ +)*(?:(?:package|public|internal|fileprivate|private|final|indirect) +)*(?:struct|enum|class|actor) +(\w+)/).map { String($0.1) })
             if file.hasSuffix("LabWire.swift") { XCTAssertTrue(text.contains("private struct LabParts: SizesOnly {"), "no test can make one") }
         }
         let shown = Set(try samples().keys)
         XCTAssertEqual(shown.intersection(Self.nothingToHide), [])
-        XCTAssertEqual(types, shown.union(Self.nothingToHide).union(["LabParts"]))
+        XCTAssertEqual(types, shown.union(Self.nothingToHide).union(["LabParts", "Info"]), "no test can make the last two, and neither leaves its file")
     }
 }

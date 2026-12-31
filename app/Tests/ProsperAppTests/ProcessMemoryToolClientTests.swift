@@ -286,6 +286,10 @@ final class ProcessMemoryToolClientTests: XCTestCase {
         let read = LabCall.readMany([LabPiece(address: 1, count: 2), LabPiece(address: 9, count: 1)]), rows = LabCall.results(from: 0, count: 1)
         let change = LabCall.change([MemoryChange(address: 1, new: [1, 2], expected: [3, 4])]), hold = LabCall.hold([MemoryHold(id: 1, address: 1, bytes: [1])])
         func row(_ now: [UInt8]?) -> LabRow { LabRow(address: 1, old: [1, 2], now: now) }
+        let modules = LabCall.modules(from: 0)
+        func page(_ all: Int, _ files: Int) -> ProgramModulePage {
+            ProgramModulePage(stamp: 1, count: all, cache: nil, files: Array(repeating: ProgramModuleFound(path: "/a", header: 1), count: files))
+        }
         let wrong: [(String, LabCall, LabReply)] = [
             ("another kind", .scanUndo, .started), ("another kind", start, .undone(hits)), ("another kind", next, .results([])), ("another kind", list, .pieces([])),
             ("another kind", read, .regions(regions)), ("another kind", rows, .pieces([])),
@@ -296,6 +300,8 @@ final class ProcessMemoryToolClientTests: XCTestCase {
             ("others of another length", change, .changed([.otherBytes([3])])), ("a part that is too short", change, .changed([.notConfirmed(now: [3])])),
             ("a reason of a held row", change, .changed([.notWritable(.notConfirmed)])),
             ("fewer rows than were set", hold, .holding(0)), ("more rows than there can be", hold, .holding(101)), ("more rows than there can be", .letGo([1]), .holding(101)),
+            ("another kind", .modulesStamp, .changing), ("another kind", modules, .modulesStamp(1)), ("a page too short", modules, .modules(page(2, 1))), ("a page too long", modules, .modules(page(0, 1))),
+            ("a page behind the end", .modules(from: 1), .modules(page(1, 1))),
             ("too few pieces", read, .pieces([[1, 2]])), ("too many pieces", read, .pieces([[1, 2], [1], [1]])), ("a short piece", read, .pieces([[1], [1]])),
             ("a long piece", read, .pieces([[1, 2], [1, 2]])), ("an empty piece", read, .pieces([[], [1]])),
             ("too many rows", rows, .results([row(nil), row(nil)])), ("a short value", rows, .results([row([1])])), ("a long value", rows, .results([row([1, 2, 3])])),
@@ -315,7 +321,8 @@ final class ProcessMemoryToolClientTests: XCTestCase {
             (rows, .results([row(nil)])), (rows, .results([row([3, 4])])),
             (.askToChange, .asking), (.takeBack, .takenBack), (change, .changed([.written(old: [3, 4])])), (change, .changed([.otherBytes([3, 5])])), (change, .changed([.notWritable(.protected)])),
             (change, .changed([.notConfirmed(now: [1, 9])])), (change, .changed([.notConfirmed(now: nil)])), (hold, .holding(1)), (hold, .holding(100)), (.letGo([1]), .holding(0)), (.letGo([1]), .holding(100)),
-        ] + [LabCall.scanUndo, .forget, start, next, list, read, rows, .askToChange, .takeBack, change, hold, .letGo([1])].map { ($0, .refused(.unreadable)) }
+            (.modulesStamp, .modulesStamp(1)), (modules, .modules(page(1, 1))), (modules, .changing), (.modules(from: 1), .modules(page(1, 0))),
+        ] + [LabCall.scanUndo, .forget, start, next, list, read, rows, .askToChange, .takeBack, change, hold, .letGo([1]), .modulesStamp, modules].map { ($0, .refused(.unreadable)) }
         let tool = MadeUp()
         try tool.open()
         for (index, (call, reply)) in right.enumerated() {

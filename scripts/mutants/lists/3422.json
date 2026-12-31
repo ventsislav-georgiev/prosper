@@ -1,0 +1,30 @@
+{
+  "entry": 3422,
+  "filter": "ProcessMemoryToolModulesTests",
+  "mutants": [
+    {"name": "m1_a_count_without_its_limit", "file": "app/Sources/ProcessMemoryCore/ProgramModuleReader.swift",
+     "old": "guard info.count < ProgramModulePage.mostFiles else", "new": "guard info.count < 1 << 20 else",
+     "expect": "killed", "filter": "ProcessMemoryToolModulesTests/testNumbersThatLieAreRefusedBeforeTheyAreUsed", "note": "never without any limit: the row's largest count would take 100 GB of this Mac"},
+    {"name": "m2_a_path_without_a_nought_is_longer", "file": "app/Sources/ProcessMemoryCore/ProgramModuleReader.swift",
+     "old": "longestPath = 1024", "new": "longestPath = 2048",
+     "expect": "killed", "filter": "ProcessMemoryToolModulesTests/testAPathEndsAtTheFirstNoughtAtTheLimitOrWhereNothingIs", "note": "and a page of them would not fit into a frame"},
+    {"name": "m3_the_stamp_after_is_not_looked_at", "file": "app/Sources/ProcessMemoryCore/ProgramModuleReader.swift",
+     "old": "if try info() == before {", "new": "if before.count >= 0 {",
+     "expect": "killed", "filter": "ProcessMemoryToolModulesTests/testAListThatChangesIsReadAgainAndNotForEver", "note": "a list that is half of the one and half of the other"},
+    {"name": "m4_the_wait_does_not_end_with_the_session", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+     "old": "        deinit { source.end() }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabSessionTests/testEachEndOfTheProgramLetsTheNamesGo", "note": "the row waits a minute and then says so"},
+    {"name": "m5_the_main_file_is_not_marked", "file": "app/Sources/ProcessMemoryCore/ProgramModuleReader.swift",
+     "old": "header: header, isMain: isMain))", "new": "header: header, isMain: false))",
+     "expect": "killed", "filter": "ProcessMemoryToolModulesTests/testTheListHasTheMainFileMarkedAndTheLoaderItself", "note": "its names would not be read first"},
+    {"name": "m6_one_question_takes_all", "file": "app/Sources/ProcessMemoryCore/ProgramToolSource.swift",
+     "old": "mostBytes = 256 << 10", "new": "mostBytes = 1 << 20",
+     "expect": "killed", "filter": "ProcessMemoryToolModulesTests/testALargeReadIsCutAndTheValuesOnScreenWaitBehindOnePart", "note": "the values on screen wait behind a whole table"},
+    {"name": "m7_pages_of_two_lists_are_joined", "file": "app/Sources/ProcessMemoryCore/ProgramToolSource.swift",
+     "old": "if let first, first.stamp != page.stamp || first.count", "new": "if let first, first.count",
+     "expect": "killed", "filter": "ProcessMemoryToolModulesTests/testTheSourceJoinsThePages", "note": "files that are gone beside new ones"},
+    {"name": "m8_the_list_before_stays_after_a_fault", "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
+     "old": "            if from == 0 { modules = nil }\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryToolModulesTests/testEachFaultHasItsAnswer", "note": "a later page would be of a list nobody has seen the start of"}
+  ]
+}

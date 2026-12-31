@@ -24,6 +24,8 @@ package enum MemoryAsk: Equatable, Sendable {
     /// `MemoryChange.most` at most. A change is taken back by the same one with new and expected bytes changed round.
     case change([MemoryChange])
     case hold([MemoryHold]), letGo([UInt32])
+    /// #3422: whether the loaded files are still the same ones, and the files from this place in the list on. 0 looks anew.
+    case modulesStamp, modules(from: Int)
 }
 
 package struct MemorySpot: Equatable, Sendable {
@@ -70,6 +72,11 @@ package enum MemoryAnswer: Equatable, Sendable {
     case changed([MemoryChanged])
     /// How many rows are held now.
     case holding(Int)
+    /// Another number whenever the program loaded or unloaded something.
+    case modulesStamp(UInt64)
+    case modules(ProgramModulePage)
+    /// Of `modules`: the program is just changing its list. Ask again later.
+    case changing
 }
 
 /// A hit.
@@ -101,6 +108,7 @@ package enum MemoryNo: Error, Equatable, Sendable {
     case otherKind
     case nothingToUndo, unreadable, file, tooLong, busy, notOpen
     case onlyReading, changeNotAllowed, alreadyAsking, mayChangeAlready, noQuestion, tooManyHolds
+    case noModuleList, tooManyModules
     /// `MemoryNews.over` says why.
     case over
 
@@ -121,6 +129,8 @@ package enum MemoryNo: Error, Equatable, Sendable {
         case .mayChangeAlready: "Prosper may change this program already."
         case .noQuestion: "Prosper is not asking you anything now."
         case .tooManyHolds: "Prosper holds \(MemoryHold.most) values at most."
+        case .noModuleList: "This program does not say which files it has loaded."
+        case .tooManyModules: "This program names more loaded files than Prosper can list."
         }
     }
 }

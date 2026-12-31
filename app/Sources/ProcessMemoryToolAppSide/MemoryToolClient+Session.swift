@@ -37,6 +37,10 @@ extension LabCall {
         case .change(let list): return .change(list)
         case .hold(let rows): return .hold(rows)
         case .letGo(let ids): return .letGo(ids)
+        case .modulesStamp: return .modulesStamp
+        case .modules(let from):
+            guard let from = UInt32(exactly: from) else { throw .tooLong }
+            return .modules(from: from)
         }
     }
 }
@@ -66,6 +70,9 @@ extension MemoryAnswer {
         case .success(.takenBack): .success(.takenBack)
         case .success(.changed(let list)): .success(.changed(list))
         case .success(.holding(let count)): .success(.holding(Int(count)))
+        case .success(.modulesStamp(let stamp)): .success(.modulesStamp(stamp))
+        case .success(.modules(let page)): .success(.modules(page))
+        case .success(.changing): .success(.changing)
         case .success(.regions): .failure(.unreadable)   // never asked for here
         case .success(.refused(let no)): .failure(MemoryNo(no))
         case .failure(.tooMuch): .failure(.tooLong)
@@ -95,6 +102,8 @@ extension MemoryNo {
         case .mayChangeAlready: .mayChangeAlready
         case .noQuestion: .noQuestion
         case .tooManyHolds: .tooManyHolds
+        case .noModuleList: .noModuleList
+        case .tooManyModules: .tooManyModules
         }
     }
 }

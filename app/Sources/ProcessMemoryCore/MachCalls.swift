@@ -44,6 +44,15 @@ struct MachCalls: Sendable {
                              share: Int32(info.share_mode), isSubmap: info.is_submap != 0, depth: depth))
     }
 
+    /// Where the loader keeps its list of loaded files; nil when there is none in the form of 64-bit programs, or it is
+    /// shorter than what `ProgramModuleReader` reads.
+    var loader: @Sendable (mach_port_t) -> (kern_return_t, UInt64?) = { port in
+        var info = task_dyld_info_data_t()
+        let rc = MachCalls.info(port, TASK_DYLD_INFO, &info)
+        let isKnown = rc == KERN_SUCCESS && info.all_image_info_format == TASK_DYLD_ALL_IMAGE_INFO_64 && info.all_image_info_addr != 0 && info.all_image_info_size >= 200
+        return (rc, isKnown ? info.all_image_info_addr : nil)
+    }
+
     /// Copies into the buffer, and says how many bytes came.
     var read: @Sendable (mach_port_t, UInt64, UnsafeMutableRawBufferPointer) -> (kern_return_t, UInt64) = {
         port, address, buffer in

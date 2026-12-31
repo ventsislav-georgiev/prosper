@@ -139,7 +139,7 @@ package final class LabServer: @unchecked Sendable {
                 guard let mayChange else { return answered(number, .refused(.onlyReading)) }
                 hand.hold(rows, mayChange, reply)
             case .letGo(let ids): hand.letGo(ids, reply)
-            case .regions, .readMany, .scanStart, .scanNext, .scanUndo, .forget, .results:
+            case .regions, .readMany, .scanStart, .scanNext, .scanUndo, .forget, .results, .modulesStamp, .modules:
                 reads.async { reply(try? work.answer(call)) }   // nil: the target is gone
             }
         case .stop: leave(.stopped)

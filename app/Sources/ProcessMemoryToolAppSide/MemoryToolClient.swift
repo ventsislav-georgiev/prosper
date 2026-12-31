@@ -211,8 +211,9 @@ package final class MemoryToolClient: @unchecked Sendable {
         case (.change(let asked), .changed(let got)): got.count == asked.count && zip(got, asked).allSatisfy { $0.fits($1) }
         case (.hold(let rows), .holding(let count)): (rows.count...MemoryHold.most).contains(Int(count))
         case (.letGo, .holding(let count)): count <= MemoryHold.most
-        case (.askToChange, _), (.takeBack, _), (.change, _), (.hold, _), (.letGo, _): false
-        case (.regions, _), (.readMany, _), (.scanStart, _), (.scanNext, _), (.scanUndo, _), (.forget, _), (.results, _): false
+        case (.modulesStamp, .modulesStamp), (.modules, .changing): true
+        case (.modules(let from), .modules(let page)): page.fits(from: Int(from))
+        default: false   // the compiler cannot go through all pairs any more; one that is missing above ends the tool
         }
     }
 

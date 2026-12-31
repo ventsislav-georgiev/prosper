@@ -31,6 +31,9 @@ extension MemorySearch: SizesOnly {
 }
 
 extension MemorySpot: SizesOnly { package var sizes: String { "\(count) bytes" } }
+extension ProgramModulePage: SizesOnly { package var sizes: String { "\(files.count) of \(count) files" } }
+extension ProgramModuleReader: SizesOnly { package var sizes: String { "a program" } }
+extension ProgramModuleReader.List: SizesOnly { package var sizes: String { "\(files.count) files" } }
 extension MemoryRow: SizesOnly { package var sizes: String { Self.hit(old, now, form) } }
 
 extension MemoryAsk: SizesOnly {
@@ -47,6 +50,8 @@ extension MemoryAsk: SizesOnly {
         case .change(let list): "change, \(list.count) values"
         case .hold(let rows): "hold, \(rows.count) rows"
         case .letGo(let ids): "letGo, \(ids.count) rows"
+        case .modulesStamp: "modulesStamp"
+        case .modules(let from): "modules from \(from)"
         }
     }
 }
@@ -63,6 +68,9 @@ extension MemoryAnswer: SizesOnly {
         case .takenBack: "takenBack"
         case .changed(let list): "changed, \(list.count) answers"
         case .holding(let count): "holding, \(count) rows"
+        case .modulesStamp: "modulesStamp"
+        case .modules(let page): "modules, \(page.sizes)"
+        case .changing: "changing"
         }
     }
 }

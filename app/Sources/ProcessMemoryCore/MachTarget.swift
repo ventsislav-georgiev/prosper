@@ -57,6 +57,12 @@ final class MachTask: Sendable {
         return Int(min(count, UInt64(buffer.count)))
     }
 
+    func loader() throws(ReadFault) -> UInt64? {
+        let (rc, place) = calls.loader(port)
+        if rc != KERN_SUCCESS { throw isGone ? .targetGone : .unreadable }
+        return place
+    }
+
     /// The entry at the address, or the next one above it, inside the shared libraries too.
     func entry(at address: UInt64) -> (kern_return_t, MapEntry) {
         var answer = calls.region(port, address, 0)
@@ -158,6 +164,9 @@ public final class MachReader: TargetMemory {
     public func read(_ address: UInt64, into buffer: UnsafeMutableRawBufferPointer) throws(ReadFault) -> Int {
         try task.read(address, into: buffer)
     }
+
+    /// #3422: reads the list of loaded files with nothing but this port.
+    package var modules: ProgramModuleReader { ProgramModuleReader(self) { [task] () throws(ReadFault) in try task.loader() } }
 
     public func regions() throws(ReadFault) -> [MemoryRegion] { try map().regions.map(\.memory) }
 

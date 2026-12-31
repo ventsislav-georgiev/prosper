@@ -34,7 +34,8 @@ package enum LabWire {
     package static let version: UInt8 = 1
     package static let mostPieces = 1000, mostBytes = 1 << 20, mostRows = 1000, mostRegions = 1000
     /// Calls without an answer yet.
-    package static let mostOpen = 4
+    /// Four for the hits, their list and what the person presses, and one that the names of the program use (ProgramToolSource).
+    package static let mostOpen = 5
     /// A number and a locale.
     package static let longestTyped = 64
     /// A text of 256 characters with four bytes each, or 256 bytes in hex with a space between them, which are 767. And the
@@ -45,7 +46,7 @@ package enum LabWire {
     /// and what is around them.
     package static let longestCall = 2 * MemoryChange.mostBytes + 8192
     /// The longest from it: 1 MB in 1,000 pieces, each with 5 bytes before it, and what is around them. Or 1 MB of rows
-    /// (LabWork.answer).
+    /// (LabWork.answer). Or a page of loaded files, each with 13 bytes and its path.
     package static let longestReply = mostBytes + 8192
 
     static func longestFirst(_ subject: LabSubject) -> Int {
@@ -108,6 +109,8 @@ package enum LabWire {
         case .change(let list): [10] + changes(list)
         case .hold(let rows): [11] + holds(rows)
         case .letGo(let ids): [12] + bytes(UInt32(clamping: ids.count)) + ids.flatMap { bytes($0) }
+        case .modulesStamp: [13]
+        case .modules(let from): [14] + bytes(from)
         }
     }
 
@@ -187,6 +190,23 @@ package enum LabWire {
         case .takenBack: out = [9]
         case .changed(let list): out = [10] + changed(list)
         case .holding(let count): out = [11] + bytes(count)
+        case .modulesStamp(let stamp): out = [12] + bytes(stamp)
+        case .modules(let page): out = [13] + modules(page)
+        case .changing: out = [14]
+        }
+        return out
+    }
+
+    /// Its moment and size, which shared cache, then the files.
+    private static func modules(_ page: ProgramModulePage) -> [UInt8] {
+        var out = bytes(page.stamp) + bytes(UInt32(clamping: page.count))
+        out.append(page.cache == nil ? 0 : 1)
+        if let cache = page.cache { out += withUnsafeBytes(of: cache.id.uuid) { Array($0) } + bytes(cache.slide) }
+        out += bytes(UInt32(clamping: page.files.count))
+        for file in page.files {
+            out += bytes(file.header)
+            out.append(file.isMain ? 1 : 0)
+            out += text(file.path)
         }
         return out
     }
@@ -418,6 +438,8 @@ private struct LabParts: SizesOnly {
             var ids: [UInt32] = []
             for _ in 0..<(try count(MemoryHold.most)) { ids.append(try number(UInt32.self)) }
             return .letGo(ids)
+        case 13: return .modulesStamp
+        case 14: return .modules(from: try number(UInt32.self))
         default: throw .payload
         }
     }
@@ -455,8 +477,26 @@ private struct LabParts: SizesOnly {
             for _ in 0..<(try count(MemoryChange.most)) { list.append(try changed()) }
             return .changed(list)
         case 11: return .holding(try number(UInt32.self))
+        case 12: return .modulesStamp(try number(UInt64.self))
+        case 13: return .modules(try modules())
+        case 14: return .changing
         default: throw .payload
         }
+    }
+
+    mutating func modules() throws(Problem) -> ProgramModulePage {
+        let stamp = try number(UInt64.self), all = try count(ProgramModulePage.mostFiles)
+        var cache: ProgramSharedCache?
+        if try flag() {
+            let id = try take(16).withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
+            cache = ProgramSharedCache(id: id, slide: try number(UInt64.self))
+        }
+        var files: [ProgramModuleFound] = []
+        for _ in 0..<(try count(ProgramModulePage.most)) {
+            let header = try number(UInt64.self), isMain = try flag()
+            files.append(ProgramModuleFound(path: try text(ProgramModulePage.longestPath), header: header, isMain: isMain))
+        }
+        return ProgramModulePage(stamp: stamp, count: all, cache: cache, files: files)
     }
 
     mutating func news() throws(Problem) -> LabNews {
