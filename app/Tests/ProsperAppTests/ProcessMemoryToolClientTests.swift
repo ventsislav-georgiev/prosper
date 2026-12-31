@@ -153,8 +153,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
         try tool.opened()
         XCTAssertEqual(client?.answer(.scanStart(LabRule(.unknown, .int32, locale: Self.locale), step: 0, RegionFilter())), .success(.started))
         XCTAssertTrue(events.first { if case .news(.scanDone) = $0 { true } else { false } } != nil, "a file of old values is open")
-        var all = RegionFilter()
-        (all.writableOnly, all.privateOnly, all.sharedCache) = (false, false, true)
+        let all = RegionFilter.all
         let seen = events.all.value.count
         XCTAssertEqual(client?.answer(.scanStart(LabRule(.exact, .int64, first: "81985529216486895", locale: Self.locale), step: 1, all)), .success(.started))
         // Some of it is read and some is not.

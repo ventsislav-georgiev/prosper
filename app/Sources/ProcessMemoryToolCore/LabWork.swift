@@ -20,6 +20,8 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
     }
 
     private let memory: Memory
+    /// The same, cut to the range of the scan.
+    private let ranged: RangedMemory
     private let session: ScanSession
     private let onScanEnd: @Sendable (LabNews?) -> Void
     /// Of the last `regions` from 0 on.
@@ -28,7 +30,8 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
     /// `onScanEnd`, on a thread of the scan: how it ended; nil: the target is gone.
     init(_ reader: MachReader, settings: ScanSettings, onScanEnd: @escaping @Sendable (LabNews?) -> Void) {
         memory = Memory(reader)
-        session = ScanSession(memory: memory, settings: settings)
+        ranged = RangedMemory(memory)
+        session = ScanSession(memory: ranged, settings: settings)
         self.onScanEnd = onScanEnd
     }
 
@@ -54,11 +57,11 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
             var found: [[UInt8]?] = []
             for piece in pieces { found.append(try bytes(piece.address, Int(piece.count))) }
             return .pieces(found)
-        case .scanStart(let rule, let step, let filter):
-            guard let rule = Self.rule(rule) else { return .refused(.badRule) }
+        case .scanStart(let rule, let step, let filter, let range, let ending):
+            guard call.makesSense, let rule = Self.rule(rule) else { return .refused(.badRule) }
             if session.progress != nil { return .refused(.alreadyScanning) }   // before the filter: the running one may still ask for it
-            memory.filter = filter
-            return start { done throws(ScanRefusal) in try self.session.first(rule, step: step == 0 ? nil : Int(step), done: done) }
+            (memory.filter, ranged.range) = (filter, range)
+            return start { done throws(ScanRefusal) in try self.session.first(rule, step: step == 0 ? nil : Int(step), ending: ending, done: done) }
         case .scanNext(let rule):
             guard let rule = Self.rule(rule) else { return .refused(.badRule) }
             return start { done throws(ScanRefusal) in try self.session.next(rule, done: done) }
@@ -97,7 +100,7 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
         switch rule.subject {
         case .number:
             return try? ScanRule(rule.kind, type: rule.type, text: rule.first, secondText: rule.second, isNot: rule.isNot, isPercent: rule.isPercent,
-                                 locale: Locale(identifier: rule.locale))
+                                 rounding: rule.rounding, locale: Locale(identifier: rule.locale))
         case .text: return try? ScanRule(rule.kind, searchText: rule.first, ignoresCase: rule.ignoresCase, isNot: rule.isNot)
         case .bytes: return try? ScanRule(rule.kind, searchBytes: rule.first, isNot: rule.isNot)
         }

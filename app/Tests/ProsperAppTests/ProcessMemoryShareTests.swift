@@ -203,12 +203,12 @@ final class ProcessMemoryShareTests: XCTestCase {
 
     func testTheOrderCarriesWhatIsOnTheScreen() throws {
         var panel = opened(.shape(.text), .value("Gold "), .ignoreCase(true))
-        XCTAssertEqual(panel.handle(.search), .first(number: 1, rule: try ScanRule(.exact, searchText: "Gold ", ignoresCase: true), step: 1, range: .all))
+        XCTAssertEqual(panel.handle(.search), .first(number: 1, rule: try ScanRule(.exact, searchText: "Gold ", ignoresCase: true), step: 1, area: ScanArea()))
         panel = opened(.everyByte(false), .shape(.bytes), .value("48 ??"))
-        XCTAssertEqual(panel.handle(.search), .first(number: 1, rule: try ScanRule(.exact, searchBytes: "48 ??"), step: 1, range: .all))
+        XCTAssertEqual(panel.handle(.search), .first(number: 1, rule: try ScanRule(.exact, searchBytes: "48 ??"), step: 1, area: ScanArea()))
         panel = between(.value("5"))
         for event in [ScanEvent.rule(.upBy), .percent(true), .not(true), .value("12.5 %")] { XCTAssertNil(panel.handle(event)) }
-        XCTAssertEqual(panel.handle(.next), .next(number: 2, rule: try rule(.upBy, .int32, "12.5", not: true), step: 4, range: .all))
+        XCTAssertEqual(panel.handle(.next), .next(number: 2, rule: try rule(.upBy, .int32, "12.5", not: true), step: 4, area: ScanArea()))
         // The shortest hit has to fit in: "漢" takes three bytes, or two.
         for (end, reason) in [("12", String?.none), ("11", "There is no room for a value between start and end.")] {
             XCTAssertEqual(opened(.shape(.text), .value("漢"), .start("10"), .end(end)).look(.search).reason, reason)

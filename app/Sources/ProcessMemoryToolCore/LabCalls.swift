@@ -84,15 +84,17 @@ package struct LabRule: Equatable, Sendable {
     package let ignoresCase: Bool, isNot: Bool, isPercent: Bool
     /// Whose decimal mark counts, for a number. The tool has no environment and does not know the person's.
     package let locale: String
+    /// `rounded` beside all but a decimal.
+    package let rounding: DecimalRounding
 
     /// What ScanRule says for a text and for bytes: they are looked for at every byte.
     package static let patternType = ValueType.uint8
 
     /// Any parts, also ones that contradict each other (`makesSense`).
     package init(_ kind: RuleKind, _ type: ValueType, subject: LabSubject = .number, first: String = "", second: String = "", ignoresCase: Bool = false,
-                 isNot: Bool = false, isPercent: Bool = false, locale: String) {
+                 isNot: Bool = false, isPercent: Bool = false, rounding: DecimalRounding = .rounded, locale: String) {
         (self.kind, self.type, self.subject, self.first, self.second) = (kind, type, subject, first, second)
-        (self.ignoresCase, self.isNot, self.isPercent, self.locale) = (ignoresCase, isNot, isPercent, locale)
+        (self.ignoresCase, self.isNot, self.isPercent, self.rounding, self.locale) = (ignoresCase, isNot, isPercent, rounding, locale)
     }
     package init(_ kind: RuleKind, searchText: String, ignoresCase: Bool = false, isNot: Bool = false) {
         self.init(kind, Self.patternType, subject: .text, first: searchText, ignoresCase: ignoresCase, isNot: isNot, locale: "")
@@ -109,7 +111,8 @@ package struct LabRule: Equatable, Sendable {
     /// False when its parts contradict each other: as ScanRule.makesSense, and what ScanRule cannot even be told. Prosper
     /// does not send such a rule, and the tool answers it with badRule.
     package var makesSense: Bool {
-        guard !isNot || kind.takesNot, !isPercent || kind.takesPercent, !ignoresCase || subject == .text else { return false }
+        guard !isNot || kind.takesNot, !isPercent || kind.takesPercent, !ignoresCase || subject == .text,
+              rounding == .rounded || subject == .number && type.isDecimal && kind.takesRounding && !isPercent else { return false }
         return subject == .number || type == Self.patternType && kind.takesPattern && !isPercent
     }
 }
@@ -118,8 +121,8 @@ package enum LabCall: Equatable, Sendable {
     /// `from`: the number of the first region wanted. 0 looks anew, a higher one goes on in the same list.
     case regions(RegionFilter, from: UInt32)
     case readMany([LabPiece])
-    /// `step` 0: the size of the type.
-    case scanStart(LabRule, step: UInt16, RegionFilter)
+    /// `step` 0: the size of the type, or what the ending says: with one there is no step.
+    case scanStart(LabRule, step: UInt16, RegionFilter, range: ScanRange = .all, ending: ScanEnding? = nil)
     case scanNext(LabRule)
     case scanUndo
     /// The answer may have fewer rows than asked for, when they are long: go on at `from` and the rows that came. Without a
@@ -133,7 +136,7 @@ package enum LabCall: Equatable, Sendable {
         case .readMany(let pieces):
             (1...LabWire.mostPieces).contains(pieces.count) && pieces.allSatisfy { $0.count > 0 }
                 && pieces.reduce(UInt64(0)) { $0 + UInt64($1.count) } <= UInt64(LabWire.mostBytes)   // 1,000 times 4 GB at most
-        case .scanStart(let rule, _, _), .scanNext(let rule):
+        case .scanStart(let rule, _, _, _, _), .scanNext(let rule):
             rule.fits
         case .results(_, let count): (1...LabWire.mostRows).contains(Int(count))
         }
@@ -142,7 +145,9 @@ package enum LabCall: Equatable, Sendable {
     /// Prosper asks it before it sends. The tool does not end over it: it answers badRule.
     package var makesSense: Bool {
         switch self {
-        case .scanStart(let rule, _, _), .scanNext(let rule): rule.makesSense
+        case .scanStart(let rule, let step, _, let range, let ending):
+            rule.makesSense && range.start < range.end && (ending == nil || step == 0 && rule.subject == .number)
+        case .scanNext(let rule): rule.makesSense
         case .regions, .readMany, .scanUndo, .results: true
         }
     }

@@ -94,7 +94,8 @@ package enum LabWire {
         switch call {
         case .regions(let filter, let from): [1, flags(filter)] + bytes(from)
         case .readMany(let pieces): [2] + self.pieces(pieces)
-        case .scanStart(let rule, let step, let filter): [3, flags(filter)] + bytes(UInt32(step)) + self.rule(rule)
+        case .scanStart(let rule, let step, let filter, let range, let ending):
+            [3, flags(filter)] + bytes(UInt32(step)) + bytes(range.start) + bytes(range.end) + self.ending(ending) + self.rule(rule)
         case .scanNext(let rule): [4] + self.rule(rule)
         case .scanUndo: [5]
         case .results(let from, let count): [6] + bytes(from) + bytes(UInt32(count))
@@ -142,7 +143,7 @@ package enum LabWire {
 
     private static func hits(_ h: LabHits) -> [UInt8] { bytes(h.count) + bytes(h.notReadBytes) + bytes(h.dropped) }
     private static func rule(_ r: LabRule) -> [UInt8] {
-        var out: [UInt8] = [r.subject.rawValue, (r.ignoresCase ? 1 : 0) | (r.isNot ? 2 : 0) | (r.isPercent ? 4 : 0)]
+        var out: [UInt8] = [r.subject.rawValue, (r.ignoresCase ? 1 : 0) | (r.isNot ? 2 : 0) | (r.isPercent ? 4 : 0), r.rounding.rawValue]
         for part in [r.kind.rawValue, r.type.rawValue, r.first, r.second, r.locale] { out += text(part) }
         return out
     }
@@ -153,7 +154,12 @@ package enum LabWire {
         case .utf16: 2
         }
     }
-    private static func flags(_ f: RegionFilter) -> UInt8 { (f.writableOnly ? 1 : 0) | (f.privateOnly ? 2 : 0) | (f.sharedCache ? 4 : 0) }
+    /// Two bits for each kind of page, then two marks.
+    private static func flags(_ f: RegionFilter) -> UInt8 {
+        f.writable.rawValue | f.executable.rawValue << 2 | f.copied.rawValue << 4 | (f.privateOnly ? 64 : 0) | (f.sharedCache ? 128 : 0)
+    }
+    /// The number of digits and what they say; two zeros for none.
+    private static func ending(_ e: ScanEnding?) -> [UInt8] { [UInt8(e?.digits ?? 0)] + bytes(e?.value ?? 0) }
     /// A mark, then with 1 the length and the bytes.
     private static func part(_ part: [UInt8]?) -> [UInt8] { part.map { [1] + bytes(UInt32(clamping: $0.count)) + $0 } ?? [0] }
     private static func text(_ text: String) -> [UInt8] { bytes(UInt32(clamping: text.utf8.count)) + Array(text.utf8) }
@@ -259,17 +265,25 @@ private struct LabParts {
     mutating func part(_ most: Int) throws(Problem) -> [UInt8]? { try flag() ? Array(try take(try count(most))) : nil }
     mutating func filter() throws(Problem) -> RegionFilter {
         let bits = try byte()
-        guard bits < 8 else { throw .payload }
+        guard let writable = PageNeed(rawValue: bits & 3), let executable = PageNeed(rawValue: bits >> 2 & 3),
+              let copied = PageNeed(rawValue: bits >> 4 & 3) else { throw .payload }
         var filter = RegionFilter()
-        (filter.writableOnly, filter.privateOnly, filter.sharedCache) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0)
+        (filter.writable, filter.executable, filter.copied) = (writable, executable, copied)
+        (filter.privateOnly, filter.sharedCache) = (bits & 64 != 0, bits & 128 != 0)
         return filter
+    }
+    mutating func ending() throws(Problem) -> ScanEnding? {
+        let digits = try byte(), value = try number(UInt16.self)
+        if digits == 0, value == 0 { return nil }
+        guard let ending = ScanEnding(value, digits: Int(digits)) else { throw .payload }
+        return ending
     }
     /// Known values only. Whether they go together is for LabWork to say (LabRule.makesSense).
     mutating func rule() throws(Problem) -> LabRule {
-        let most = LabWire.longestTyped, subject = try named(LabSubject.self), marks = try byte()
+        let most = LabWire.longestTyped, subject = try named(LabSubject.self), marks = try byte(), rounding = try named(DecimalRounding.self)
         guard marks < 8, let kind = RuleKind(rawValue: try text(most)), let type = ValueType(rawValue: try text(most)) else { throw .payload }
         return LabRule(kind, type, subject: subject, first: try text(LabWire.longestFirst(subject)), second: try text(most),
-                       ignoresCase: marks & 1 != 0, isNot: marks & 2 != 0, isPercent: marks & 4 != 0, locale: try text(most))
+                       ignoresCase: marks & 1 != 0, isNot: marks & 2 != 0, isPercent: marks & 4 != 0, rounding: rounding, locale: try text(most))
     }
     mutating func form() throws(Problem) -> TextForm? {
         switch try byte() {
@@ -293,7 +307,8 @@ private struct LabParts {
         case 3:
             let filter = try filter()
             guard let step = UInt16(exactly: try number(UInt32.self)) else { throw .payload }
-            return .scanStart(try rule(), step: step, filter)
+            let range = ScanRange(start: try number(UInt64.self), end: try number(UInt64.self)), ending = try ending()
+            return .scanStart(try rule(), step: step, filter, range: range, ending: ending)
         case 4: return .scanNext(try rule())
         case 5: return .scanUndo
         case 6:

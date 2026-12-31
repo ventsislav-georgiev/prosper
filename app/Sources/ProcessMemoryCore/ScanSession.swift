@@ -107,17 +107,19 @@ public final class ScanSession: @unchecked Sendable {
     public var progress: ScanProgress? { lock.withLock { running }?.progress }
 
     /// Starts a new search. When it is done everything of the search before is freed; when it stops early that stays.
-    /// `step` nil means the size of the type. A text and bytes are looked for at every byte.
-    public func first(_ rule: ScanRule, step: Int? = nil,
+    /// `step` nil means the size of the type. A text and bytes are looked for at every byte. An ending takes the place of
+    /// the step, for numbers: only such addresses are visited.
+    public func first(_ rule: ScanRule, step: Int? = nil, ending: ScanEnding? = nil,
                       done: @escaping @Sendable (ScanEnd) -> Void) throws(ScanRefusal) {
-        let step = step ?? rule.type.size
+        guard step == nil || ending == nil else { throw .badStep }
+        let step = ending?.step ?? step ?? rule.type.size
         guard step >= 1, settings.pieceSize % step == 0 else { throw .badStep }
         guard rule.subject.isNumber || step == 1 else { throw .badStep }
         guard rule.makesSense else { throw .badRule }
         guard !rule.needsOldBytes else { throw .needsEarlierScan }
         guard rule.subject.isNumber || !rule.isNot else { throw .badRule }
         try start(done) { _ throws(ScanRefusal) in
-            ScanWork(rule: rule, step: step, base: nil, memory: memory, settings: settings)
+            ScanWork(rule: rule, step: step, ending: ending, base: nil, memory: memory, settings: settings)
         }
     }
 

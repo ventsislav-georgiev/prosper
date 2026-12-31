@@ -88,6 +88,33 @@ public enum ScanWords {
         everyByte ? "At every byte (slower)" : "Every \(type.size) bytes (usual)"
     }
 
+    public static func name(_ rounding: DecimalRounding) -> String {
+        switch rounding {
+        case .rounded: "Rounded"
+        case .near: "Near"
+        case .cut: "Cut"
+        }
+    }
+
+    /// Beside the choice.
+    public static func example(_ rounding: DecimalRounding, locale: Locale) -> String {
+        let mark = locale.decimalSeparator ?? "."
+        func number(_ digits: String) -> String { "12\(mark)\(digits)" }
+        return switch rounding {
+        case .rounded: "\(number("5")) finds \(number("45")) up to \(number("55"))."
+        case .near: "\(number("5")) finds \(number("4")) to \(number("6"))."
+        case .cut: "\(number("5")) finds \(number("5")) up to just below \(number("6"))."
+        }
+    }
+
+    public static func name(_ need: PageNeed) -> String {
+        switch need {
+        case .either: "Either"
+        case .must: "Must be"
+        case .mustNot: "Must not be"
+        }
+    }
+
     static func name(_ control: ScanControl, isNew: Bool, takesBackNew: Bool) -> (title: String, voice: String) {
         switch control {
         case .search: isNew ? ("New Search", "New search, forgets these results") : ("First Search", "First search")
@@ -107,6 +134,13 @@ public enum ScanWords {
         case .start: ("From", "First address")
         case .end: ("To", "Address to stop at")
         case .allMemory: ("All", "All memory")
+        case .rounding: ("Rounding", "How decimals are rounded")
+        case .ending: ("Address ends in", "Last digits of the address, in hex")
+        case .writable: ("Writable", "Pages the program can write to")
+        case .executable: ("Executable", "Pages with code that can run")
+        case .copied: ("Copied", "Pages of a library or file, copied when the program changes them")
+        case .usualPages: ("Usual", "Usual pages")
+        case .allPages: ("All", "All pages that can be read")
         }
     }
 
@@ -186,6 +220,24 @@ public enum ScanWords {
             case .notANumber, .empty, .notWhole, .tooSmall, .tooManyDigits:
                 return "This is not an address: use 0 to 9 and A to F."
             }
+        }
+    }
+
+    static func ending(_ fault: EndingFault) -> String {
+        switch fault {
+        case .notHex: "These are not the last digits of an address: use 0 to 9 and A to F."
+        case .tooLong: "Type \(ScanEnding.mostDigits) digits at most."
+        case .unfinished: "The digits after 0x are missing."
+        }
+    }
+
+    /// Why one library cannot be searched. Never its name.
+    public static func library(_ fault: LibraryRangeFault) -> String {
+        switch fault {
+        case .empty: "Type the name of a library."
+        case .notLoaded: "No library with this name is loaded."
+        case .severalLibraries: "Several libraries have this name. Type the folder too, as in Folder/name."
+        case .noSize: "It is not known where this library ends, so it cannot be searched alone."
         }
     }
 

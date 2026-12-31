@@ -136,6 +136,8 @@ public struct PlaceLibraries: Sendable, CustomStringConvertible {
     /// Where the library starts.
     public func start(of library: PlaceLibrary) throws(PlaceFault) -> UInt64 { entries[try index(of: library)].start }
 
+    public func entry(of library: PlaceLibrary) throws(PlaceFault) -> PlaceEntry { entries[try index(of: library)] }
+
     /// The whole path, for where a person asked to see it. Private: it can hold the name of a person's folder.
     public func path(of library: PlaceLibrary) -> String? {
         do { return entries[try index(of: library)].path } catch { return nil }

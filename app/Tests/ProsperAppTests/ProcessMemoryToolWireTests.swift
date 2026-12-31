@@ -32,6 +32,7 @@ final class ProcessMemoryToolWireTests: XCTestCase {
                 rules.append(LabRule(.exact, .uint8, subject: subject, first: "1", ignoresCase: marks & 1 != 0, isNot: marks & 2 != 0, isPercent: marks & 4 != 0,
                                      locale: Self.locale))
             }
+            for way in DecimalRounding.allCases { rules.append(LabRule(.exact, .float, subject: subject, first: "1", rounding: way, locale: "")) }
             for kind in RuleKind.allCases { rules.append(LabRule(kind, .double, subject: subject, first: "1", second: "2", locale: "")) }
             for type in ValueType.allCases { rules.append(LabRule(.same, type, subject: subject, locale: "")) }
             for text in texts { rules.append(LabRule(.exact, .uint8, subject: subject, first: text, second: text, locale: text)) }
@@ -41,12 +42,41 @@ final class ProcessMemoryToolWireTests: XCTestCase {
                 guard case .success(.call(7, let back)?) = decoded(LabWire.frame(.call(7, call)), LabWire.longestCall) else { return XCTFail("\(call)") }
                 XCTAssertEqual(back, call)
                 switch back {
-                case .scanNext(let got), .scanStart(let got, _, _):
+                case .scanNext(let got), .scanStart(let got, _, _, _, _):
                     for (now, was) in [(got.first, rule.first), (got.second, rule.second), (got.locale, rule.locale)] { XCTAssertEqual(Array(now.utf8), Array(was.utf8)) }
                 default: XCTFail("\(back)")
                 }
             }
         }
+    }
+
+    func testWhereToLookComesBackAsItWasAndNothingUnknownIsTaken() throws {
+        let rule = LabRule(.exact, .double, first: "1", rounding: .cut, locale: Self.locale)
+        func isTaken(_ frame: [UInt8]) -> LabCall? {
+            guard case .success(.call(_, let call)?) = decoded(frame, LabWire.longestCall) else { return nil }
+            return call
+        }
+        for text in ["8", "08", "10", "4A0", "0000", "FFFF"] {
+            let call = LabCall.scanStart(rule, step: 0, .all, range: ScanRange(start: 1, end: .max - 1), ending: try ScanEnding(text))
+            XCTAssertTrue(call.fits && call.makesSense)
+            XCTAssertEqual(isTaken(LabWire.frame(.call(1, call))), call, text)
+        }
+        let whole = LabCall.scanStart(rule, step: 0, .usual, range: .all, ending: ScanEnding(0x10, digits: 2)), frame = LabWire.frame(.call(1, whole))
+        XCTAssertEqual(isTaken(frame), whole)
+        // Where they lie: 4 for the length, version, message, 4 for the number, call; then pages, step, range, ending, rule.
+        let pages = 11, digits = pages + 1 + 4 + 16, rounding = digits + 3 + 2
+        func taken(_ at: Int) -> [UInt8] {
+            (UInt8.min...UInt8.max).filter {
+                var changed = frame
+                changed[at] = $0
+                guard let call = isTaken(changed) else { return false }
+                XCTAssertEqual(LabWire.frame(.call(1, call)), changed, "\(at) as \($0)")
+                return true
+            }
+        }
+        XCTAssertEqual(taken(pages).count, 27 * 4, "each state of each kind, and two marks")
+        XCTAssertEqual(taken(digits), [2, 3, 4], "0010 has two digits at least")
+        XCTAssertEqual(taken(rounding), [1, 2, 3])
     }
 
     func testARowSaysTheFormAndItsSizeIsWhatItTakes() {
@@ -68,6 +98,7 @@ final class ProcessMemoryToolWireTests: XCTestCase {
         let messages: [LabMessage] = [
             .call(1, .scanStart(LabRule(.exact, searchText: "Zoë", ignoresCase: true), step: 1, RegionFilter())),
             .call(2, .scanNext(LabRule(.exact, searchBytes: "4? 05", isNot: true))),
+            .call(6, .scanStart(LabRule(.upBy, .float, first: "1.5", rounding: .near, locale: "bg"), step: 0, .all, range: ScanRange(start: 5, end: 1 << 40), ending: ScanEnding(0x4A0, digits: 3))),
             .call(3, .scanNext(LabRule(.between, .int8, first: "1", second: "2", isNot: true, isPercent: true, locale: "bg"))),
             .reply(4, .results([LabRow(address: 1, old: [1, 2], now: nil, form: .utf16), LabRow(address: 2, old: [3], now: [4], form: .utf8), LabRow(address: 3, old: [], now: [])])),
             .reply(5, .refused(.otherSubject)),
@@ -134,10 +165,10 @@ final class ProcessMemoryToolWireTests: XCTestCase {
         var all: [LabRule] = []
         for subject in LabSubject.allCases {
             for kind in RuleKind.allCases {
-                for type in [ValueType.uint8, .int32] {
+                for (type, way) in [(ValueType.uint8, DecimalRounding.rounded), (.uint8, .cut), (.int32, .rounded), (.double, .rounded), (.double, .near)] {
                     for marks in 0..<8 {
                         all.append(LabRule(kind, type, subject: subject, first: "11", second: "12", ignoresCase: marks & 1 != 0, isNot: marks & 2 != 0,
-                                           isPercent: marks & 4 != 0, locale: Self.locale))
+                                           isPercent: marks & 4 != 0, rounding: way, locale: Self.locale))
                     }
                 }
             }
@@ -152,9 +183,9 @@ final class ProcessMemoryToolWireTests: XCTestCase {
             let core: ScanRule?
             switch rule.subject {
             case .number:
-                core = rule.ignoresCase ? nil : try ScanRule(rule.kind, type: rule.type, text: "11", secondText: "12", isNot: rule.isNot, isPercent: rule.isPercent)
-            case .text: core = rule.isPercent ? nil : try ScanRule(rule.kind, searchText: "11", ignoresCase: rule.ignoresCase, isNot: rule.isNot)
-            case .bytes: core = rule.isPercent || rule.ignoresCase ? nil : try ScanRule(rule.kind, searchBytes: "11", isNot: rule.isNot)
+                core = rule.ignoresCase ? nil : try ScanRule(rule.kind, type: rule.type, text: "11", secondText: "12", isNot: rule.isNot, isPercent: rule.isPercent, rounding: rule.rounding)
+            case .text: core = rule.isPercent || rule.rounding != .rounded ? nil : try ScanRule(rule.kind, searchText: "11", ignoresCase: rule.ignoresCase, isNot: rule.isNot)
+            case .bytes: core = rule.isPercent || rule.ignoresCase || rule.rounding != .rounded ? nil : try ScanRule(rule.kind, searchBytes: "11", isNot: rule.isNot)
             }
             XCTAssertEqual(rule.makesSense, core?.makesSense == true && core?.type == rule.type, "\(rule)")
             XCTAssertEqual(LabCall.scanNext(rule).makesSense, rule.makesSense)
@@ -195,6 +226,11 @@ final class ProcessMemoryToolWireTests: XCTestCase {
             XCTAssertEqual(try answer(.scanStart(rule, step: 0, RegionFilter())), .reply(number, .refused(.badRule)), "\(rule)")
         }
         XCTAssertEqual(try answer(.scanStart(LabRule(.exact, searchText: "a"), step: 2, RegionFilter())), .reply(number, .refused(.badStep)))
+        let five = LabRule(.exact, .int32, first: "5", locale: Self.locale), eight = try ScanEnding("8")
+        for call in [LabCall.scanStart(five, step: 0, .usual, range: ScanRange(start: 8, end: 8)), .scanStart(five, step: 4, .usual, ending: eight),
+                     .scanStart(LabRule(.exact, searchText: "a"), step: 0, .usual, ending: eight)] {
+            XCTAssertEqual(try answer(call), .reply(number, .refused(.badRule)), "\(call)")
+        }
         XCTAssertEqual(try answer(.scanUndo), .reply(number, .refused(.nothingToUndo)))
     }
 

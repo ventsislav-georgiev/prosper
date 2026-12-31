@@ -270,7 +270,7 @@ final class ProcessMemoryMachTests: XCTestCase {
         XCTAssertTrue(usual.regions.contains { $0.tag == UInt32(VM_MEMORY_STACK) }, "the tag says what it is for")
 
         var filter = RegionFilter()
-        filter.writableOnly = false
+        filter.writable = .either
         filter.privateOnly = false
         let more = try rig.reader(filter).map()
         assertApart(more)

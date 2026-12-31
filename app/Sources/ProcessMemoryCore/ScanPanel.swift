@@ -2,10 +2,10 @@ import Foundation
 
 /// #3157: what the engine is to do. `number` comes back with every answer to that search.
 public enum ScanOrder: Equatable, Sendable {
-    /// Set the range on `RangedMemory`, then `ScanSession.first`.
-    case first(number: Int, rule: ScanRule, step: Int, range: ScanRange)
-    /// `ScanSession.next`. Step and range are those of the first search; the session keeps to them by itself.
-    case next(number: Int, rule: ScanRule, step: Int, range: ScanRange)
+    /// Set the range on `RangedMemory` and the pages on the reader, then `ScanSession.first`. `step` is nil with an ending.
+    case first(number: Int, rule: ScanRule, step: Int?, area: ScanArea)
+    /// `ScanSession.next`. Step and area are those of the first search; the session keeps to them by itself.
+    case next(number: Int, rule: ScanRule, step: Int?, area: ScanArea)
     case cancel(number: Int)
     case undo
     /// `ScanSession.clear`: the hits are of no more use to anyone.
@@ -46,6 +46,8 @@ public enum ScanEvent: Equatable, Sendable {
     case shape(ValueShape), sign(Bool), rule(RuleKind), hex(Bool)
     case not(Bool), percent(Bool), ignoreCase(Bool)
     case start(String), end(String), allMemory, everyByte(Bool)
+    case rounding(DecimalRounding), ending(String)
+    case writable(PageNeed), executable(PageNeed), copied(PageNeed), usualPages, allPages
     /// The way out beside a field.
     case takeOffer(RuleRefusal.Field)
 
@@ -167,6 +169,8 @@ public struct ScanPanel: Equatable, Sendable {
         // A switch that is not there is never on.
         if !fields.takesNot(isNext: isNext) { fields.isNot = false }
         if !fields.takesPercent(isNext: isNext) { fields.isPercent = false }
+        if !fields.type.isDecimal { fields.rounding = .rounded }
+        if !fields.shape.isNumber { fields.ending = "" }
         return order
     }
 
@@ -189,6 +193,13 @@ public struct ScanPanel: Equatable, Sendable {
         case .end: .end
         case .allMemory: .allMemory
         case .everyByte: .step
+        case .rounding: .rounding
+        case .ending: .ending
+        case .writable: .writable
+        case .executable: .executable
+        case .copied: .copied
+        case .usualPages: .usualPages
+        case .allPages: .allPages
         case .program, .enter, .progress, .finished, .refused, .newSearchIsFinal: nil
         }
     }
@@ -224,6 +235,13 @@ public struct ScanPanel: Equatable, Sendable {
         case .end(let text): fields.end = text
         case .allMemory: (fields.start, fields.end) = ("", "")
         case .everyByte(let on): fields.everyByte = on
+        case .rounding(let way): fields.rounding = way
+        case .ending(let text): fields.ending = text
+        case .writable(let need): fields.pages.writable = need
+        case .executable(let need): fields.pages.executable = need
+        case .copied(let need): fields.pages.copied = need
+        case .usualPages: fields.pages = .usual
+        case .allPages: fields.pages = .all
         case .takeOffer(let field):
             if let type = fields.offer(field, locale: locale) { fields.choose(type, locale: locale) }
         case .progress(let number, let progress):
@@ -272,12 +290,13 @@ public struct ScanPanel: Equatable, Sendable {
 
     /// The button was on, so all of this reads; if not, nothing starts.
     private mutating func begin(isFirst: Bool) -> ScanOrder? {
-        guard let rule = try? fields.scanRule(locale: locale), let range = try? fields.range() else { return nil }
+        guard let rule = try? fields.scanRule(locale: locale), let area = try? fields.area() else { return nil }
+        let step = area.ending == nil ? fields.step : nil
         lastNumber += 1
         (news, isPressed) = (nil, false)
         phase = .searching(ScanSearch(number: lastNumber, isFirst: isFirst))
-        return isFirst ? .first(number: lastNumber, rule: rule, step: fields.step, range: range)
-            : .next(number: lastNumber, rule: rule, step: fields.step, range: range)
+        return isFirst ? .first(number: lastNumber, rule: rule, step: step, area: area)
+            : .next(number: lastNumber, rule: rule, step: step, area: area)
     }
 
     private mutating func startOver() {

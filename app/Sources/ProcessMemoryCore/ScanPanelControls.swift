@@ -10,8 +10,14 @@ public enum ScanControl: CaseIterable, Sendable {
     case not, percent, ignoreCase
     case kind, sign, step
     case start, end
-    /// The one preset there is: both addresses empty.
+    /// The preset for both: empty.
     case allMemory
+    /// How a decimal is compared with what was typed.
+    case rounding
+    /// The last digits of the addresses, in place of the step.
+    case ending
+    /// Kinds of pages, and the two presets for them.
+    case writable, executable, copied, usualPages, allPages
 }
 
 public enum ScanKey: String, Sendable {
@@ -66,7 +72,8 @@ extension ScanPanel {
         case .next: held == nil ? nil : .enter
         case .undo: .optionCommandZ
         case .cancel: .escape
-        case .value, .secondValue, .hex, .rule, .not, .percent, .ignoreCase, .kind, .sign, .step, .start, .end, .allMemory: nil
+        case .value, .secondValue, .hex, .rule, .not, .percent, .ignoreCase, .kind, .sign, .step, .start, .end, .allMemory,
+             .rounding, .ending, .writable, .executable, .copied, .usualPages, .allPages: nil
         }
     }
 
@@ -79,7 +86,8 @@ extension ScanPanel {
         case .value where fields.rule.typedValues < 1, .secondValue where fields.rule.typedValues < 2,
              .hex where !fields.hasHex, .sign where fields.type.isDecimal || !fields.shape.isNumber,
              .step where fields.type.size == 1, .not where !fields.takesNot(isNext: isNext),
-             .percent where !fields.takesPercent(isNext: isNext), .ignoreCase where fields.shape != .text || fields.rule != .exact:
+             .percent where !fields.takesPercent(isNext: isNext), .ignoreCase where fields.shape != .text || fields.rule != .exact,
+             .rounding where !fields.type.isDecimal, .ending where !fields.shape.isNumber:
             return .hidden
         default: break
         }
@@ -98,6 +106,8 @@ extension ScanPanel {
         case .search: missing.map(Standing.grey) ?? .on
         case .next: .grey("Do a first search before this.")
         case .undo: kept == nil ? .grey("There is nothing to go back to.") : .on
+        case .step where fields.hasEnding: .grey("The last digits of the address say which places to look at.")
+        case .rounding: rounding
         default: .on
         }
     }
@@ -108,14 +118,21 @@ extension ScanPanel {
             if held?.found == 0 { return .grey("There are no results left to search in.") }
             return missing.map(Standing.grey) ?? .on
         case .undo: return held?.before == nil ? .grey("There is no step to go back to.") : .on
-        case .kind, .sign, .step, .start, .end, .allMemory: return .grey("Start a new search to change this.")
+        case .kind, .sign, .step, .start, .end, .allMemory, .ending, .writable, .executable, .copied, .usualPages, .allPages:
+            return .grey("Start a new search to change this.")
+        case .rounding: return rounding
         default: return .on
         }
     }
 
+    private var rounding: Standing {
+        if fields.takesRounding { return .on }
+        return .grey(fields.isPercent ? "Percent is not rounded." : "\u{201C}\(ScanWords.name(fields.rule))\u{201D} does not round.")
+    }
+
     /// The first thing that keeps a search from starting.
     private var missing: String? {
-        for control in [ScanControl.value, .secondValue, .start, .end] {
+        for control in [ScanControl.value, .secondValue, .start, .end, .ending] {
             if let text = problem(control) { return text }
         }
         return nil
@@ -134,6 +151,7 @@ extension ScanPanel {
             }
         case .start: return fields.startFault.map(ScanWords.address)
         case .end: return fields.endFault.map(ScanWords.address)
+        case .ending: return fields.endingFault.map(ScanWords.ending)
         default: return nil
         }
     }
@@ -154,6 +172,8 @@ extension ScanPanel {
 
     /// The preset is shown as chosen.
     public var isAllMemory: Bool { (try? fields.range()) == .all }
+    public var isUsualPages: Bool { fields.pages == .usual }
+    public var isAllPages: Bool { fields.pages == .all }
 
     /// The line that says what goes on or what happened; nil when there is nothing to say.
     public var status: String? {

@@ -37,6 +37,8 @@ final class ScanWork: @unchecked Sendable {
     /// The most bytes looked at from one place on.
     let readWidth: Int
     private let step: Int
+    /// Where the first place of each range lies; `step` leads from there to the next. Nil: where the range begins.
+    private let ending: ScanEnding?
     /// Bytes read beyond a piece, so that what lies over its border is found whole.
     private let beyond: Int
     private let memory: any TargetMemory
@@ -64,9 +66,11 @@ final class ScanWork: @unchecked Sendable {
     private var notRead: UInt64 = 0
     private var dropped = 0
 
-    init(rule: ScanRule, step: Int, base: ScanResult?, memory: any TargetMemory, settings: ScanSettings) {
+    init(rule: ScanRule, step: Int, ending: ScanEnding? = nil, base: ScanResult?, memory: any TargetMemory,
+         settings: ScanSettings) {
         self.rule = rule
         self.step = step
+        self.ending = ending
         self.base = base
         self.memory = memory
         self.settings = settings
@@ -112,9 +116,16 @@ final class ScanWork: @unchecked Sendable {
             lock.withLock { allBytes = base.blocks.reduce(0) { $0 + UInt64($1.starts) } }
             return base.blocks.count
         }
-        let found: [AddressRange]
+        var found: [AddressRange]
         do { found = AddressRange.joined(try memory.regions()) } catch {
             throw error == .targetGone ? .targetGone : .noRegions
+        }
+        // A piece is a multiple of the step, so each one starts at such an address when its range does.
+        if let ending {
+            found = found.compactMap { range in
+                guard let start = ending.first(from: range.start), start < range.end else { return nil }
+                return AddressRange(start: start, end: range.end)
+            }
         }
         // The ranges lie apart, so their sum fits.
         let all = found.reduce(UInt64(0)) { $0 + $1.size }

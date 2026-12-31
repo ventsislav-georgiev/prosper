@@ -18,10 +18,19 @@ public enum TypedValueRefusal: Error, Equatable, Sendable, CaseIterable {
     case tooManyDigits
 }
 
+/// #3397: how a program may have come from its number to the digits a person reads. "12.5" finds:
+///
+///     rounded   12.45 up to, but without, 12.55
+///     near      12.4 to 12.6, both ends included: within one unit of the last typed digit
+///     cut       12.5 up to, but without, 12.6. Below zero the other way, toward zero: "-12.5" finds -12.5 down to, but
+///               without, -12.6. "0" finds all between -1 and 1.
+public enum DecimalRounding: UInt8, CaseIterable, Sendable { case rounded = 1, near, cut }
+
 /// A typed text as a number of one type.
 public struct TypedValue: Equatable, Sendable {
     /// What "exact" finds for a decimal: `low` belongs to it, `high` does not. Both are numbers of the type. The texts
-    /// are the same borders as people write them (with a point), so the window can say "12.45 up to 12.55".
+    /// are the same borders as people write them (with a point), so the window can say "12.45 up to 12.55"; whether they
+    /// belong to it themselves says `DecimalRounding`.
     public struct Finds: Equatable, Sendable {
         public let low: Double
         public let high: Double
@@ -39,8 +48,10 @@ public struct TypedValue: Equatable, Sendable {
     public let number: Number
 
     /// Reads sign, digits, hex after 0x, one decimal mark (a point always, and the locale's own), an exponent for
-    /// decimals, and sums with + and -. Spaces may stand around each part, never inside a number.
-    public init(_ text: String, as type: ValueType, locale: Locale = .current) throws(TypedValueRefusal) {
+    /// decimals, and sums with + and -. Spaces may stand around each part, never inside a number. `rounding` counts for
+    /// decimals only.
+    public init(_ text: String, as type: ValueType, rounding: DecimalRounding = .rounded,
+                locale: Locale = .current) throws(TypedValueRefusal) {
         var reader = TextReader(text, isDecimal: type.isDecimal, mark: locale.decimalSeparator)
         let amount = try reader.sum()
         self.type = type
@@ -49,28 +60,42 @@ public struct TypedValue: Equatable, Sendable {
             guard limits.contains(amount.mantissa) else { throw .tooLarge }
             number = .whole(amount.mantissa)
         } else if type == .float {
-            number = try Self.decimal(amount, as: Float.self)
+            number = try Self.decimal(amount, as: Float.self, rounding)
         } else {
-            number = try Self.decimal(amount, as: Double.self)
+            number = try Self.decimal(amount, as: Double.self, rounding)
         }
     }
 
-    /// "As many digits as typed": half a unit of the last typed digit to each side. The borders are worked out in
-    /// decimal and then rounded to the type once, so 12.45 as a float belongs to "12.5" although it lies a bit below.
+    /// "As many digits as typed": half a unit of the last typed digit to each side, or a whole one. The borders are
+    /// worked out in decimal and then rounded to the type once, so 12.45 as a float belongs to "12.5" although it lies a
+    /// bit below.
     private static func decimal<T: BinaryFloatingPoint & LosslessStringConvertible>(
-        _ amount: Amount, as _: T.Type
+        _ amount: Amount, as _: T.Type, _ rounding: DecimalRounding
     ) throws(TypedValueRefusal) -> Number {
-        // At most 36 digits (`Amount.limit`), so ten times that fits.
-        let below = Amount(mantissa: amount.mantissa * 10 - 5, exponent: amount.exponent - 1)
-        let above = Amount(mantissa: amount.mantissa * 10 + 5, exponent: amount.exponent - 1)
+        var below = amount, above = amount, hasLow = true, hasHigh = false
+        switch rounding {
+        case .rounded:
+            // At most 36 digits (`Amount.limit`), so ten times that fits.
+            below = Amount(mantissa: amount.mantissa * 10 - 5, exponent: amount.exponent - 1)
+            above = Amount(mantissa: amount.mantissa * 10 + 5, exponent: amount.exponent - 1)
+        case .near:
+            below.mantissa -= 1
+            above.mantissa += 1
+            hasHigh = true
+        case .cut:
+            // Toward zero, so zero itself has both sides.
+            if amount.mantissa <= 0 { (below.mantissa, hasLow) = (amount.mantissa - 1, false) }
+            if amount.mantissa >= 0 { above.mantissa += 1 } else { hasHigh = true }
+        }
         guard let value = T(amount.scientific), let low = T(below.scientific), let high = T(above.scientific) else {
             throw .notANumber
         }
         guard value.isFinite else { throw .tooLarge }
         if value == 0, amount.mantissa != 0 { throw .tooSmall }
         // More digits than the type holds: the nearest number is still found. Infinity never is.
-        let from = max(min(low, value), -T.greatestFiniteMagnitude)
-        let to = high > value ? high : value.nextUp
+        let from = max(min(hasLow ? low : low.nextUp, value), -T.greatestFiniteMagnitude)
+        let end = hasHigh ? high.nextUp : high
+        let to = end > value ? end : value.nextUp
         return .decimal(Double(value), finds: Finds(low: Double(from), high: Double(to),
                                                     lowText: below.plain, highText: above.plain))
     }

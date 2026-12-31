@@ -27,6 +27,9 @@ public enum RuleKind: String, CaseIterable, Sendable {
 
     public var takesPercent: Bool { self == .upBy || self == .downBy || self == .between }
 
+    /// Whether a decimal is compared to as many digits as typed. The others compare plainly.
+    public var takesRounding: Bool { self == .exact || self == .upBy || self == .downBy }
+
     /// Whether a text or bytes can be looked at with it: they have no more and no less.
     public var takesPattern: Bool { self == .exact || self == .same || self == .changed }
 }
@@ -52,6 +55,8 @@ public struct ScanRule: Equatable, Sendable {
     public let isNot: Bool
     /// The typed numbers are percent of the value at the last scan.
     public let isPercent: Bool
+    /// For decimals only; `rounded` beside all else.
+    public let rounding: DecimalRounding
     /// Set with `isPercent`.
     let share: ScanShare?
     /// What to find, one for each form of a text, in the order of `TextForm`; empty where nothing is typed.
@@ -59,7 +64,7 @@ public struct ScanRule: Equatable, Sendable {
 
     /// Texts the rule does not take are not looked at.
     public init(_ kind: RuleKind, type: ValueType, text: String = "", secondText: String = "", isNot: Bool = false,
-                isPercent: Bool = false, locale: Locale = .current) throws(RuleRefusal) {
+                isPercent: Bool = false, rounding: DecimalRounding = .rounded, locale: Locale = .current) throws(RuleRefusal) {
         func read<T>(_ field: RuleRefusal.Field, _ body: (String) throws(TypedValueRefusal) -> T) throws(RuleRefusal) -> T? {
             guard kind.typedValues > (field == .first ? 0 : 1) else { return nil }
             do { return try body(field == .first ? text : secondText) } catch { throw RuleRefusal(field: field, reason: error) }
@@ -69,6 +74,7 @@ public struct ScanRule: Equatable, Sendable {
         self.kind = kind
         self.isNot = isNot
         self.isPercent = isPercent
+        self.rounding = rounding
         patterns = []
         if isPercent, kind.takesPercent {
             let part = { (text: String) throws(TypedValueRefusal) in try ScanShare.part(text, locale: locale) }
@@ -76,7 +82,7 @@ public struct ScanRule: Equatable, Sendable {
             share = low.map { ScanShare($0, high) }
             (first, second) = (nil, nil)
         } else {
-            let number = { (text: String) throws(TypedValueRefusal) in try TypedValue(text, as: type, locale: locale) }
+            let number = { (text: String) throws(TypedValueRefusal) in try TypedValue(text, as: type, rounding: rounding, locale: locale) }
             share = nil
             first = try read(.first, number)
             second = try read(.second, number)
@@ -102,7 +108,7 @@ public struct ScanRule: Equatable, Sendable {
         self.subject = subject
         type = .uint8
         self.kind = kind
-        (first, second, share, isPercent) = (nil, nil, nil, false)
+        (first, second, share, isPercent, rounding) = (nil, nil, nil, false, .rounded)
         self.isNot = isNot
         self.patterns = patterns
     }
@@ -112,5 +118,6 @@ public struct ScanRule: Equatable, Sendable {
     /// False when its parts contradict each other. The session refuses such a rule.
     public var makesSense: Bool {
         (!isNot || kind.takesNot) && (!isPercent || kind.takesPercent) && (subject.isNumber || kind.takesPattern)
+            && (rounding == .rounded || type.isDecimal && kind.takesRounding && !isPercent)
     }
 }

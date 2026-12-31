@@ -56,12 +56,12 @@ final class ProcessMemoryPanelTests: XCTestCase {
             orders.append(order)
             do {
                 switch order {
-                case .first(let number, let rule, let step, let range):
-                    memory.range = range
-                    let end = try test.ending { try session.first(rule, step: step, done: $0) }
+                case .first(let number, let rule, let step, let area):
+                    memory.range = area.range
+                    let end = try test.ending { try session.first(rule, step: step, ending: area.ending, done: $0) }
                     take(number, end)
-                case .next(let number, let rule, let step, _):
-                    XCTAssertEqual(step, session.result?.step, file: file, line: line)
+                case .next(let number, let rule, let step, let area):
+                    XCTAssertEqual(step ?? area.ending?.step, session.result?.step, file: file, line: line)
                     let end = try test.ending { try session.next(rule, done: $0) }
                     take(number, end)
                 case .cancel: session.cancel()
@@ -120,7 +120,8 @@ final class ProcessMemoryPanelTests: XCTestCase {
             + ValueShape.allCases.map { .shape($0) }
             + [.search, .next, .enter, .undo, .cancel, .value("100"), .value(""), .secondValue("5"), .sign(false), .hex(true),
                .not(true), .percent(true), .ignoreCase(true),
-               .start("10000"), .end("0"), .allMemory, .everyByte(true), .takeOffer(.first), .takeOffer(.second),
+               .start("10000"), .end("0"), .allMemory, .everyByte(true), .rounding(.cut), .ending("10"), .ending("x"),
+               .writable(.either), .executable(.must), .copied(.mustNot), .usualPages, .allPages, .takeOffer(.first), .takeOffer(.second),
                .progress(number, ScanProgress(done: 1, all: 2)), .progress(number - 1, ScanProgress(done: 1, all: 2)),
                .finished(number, .done(found: 1)), .finished(number, .stopped(.cancelled)),
                .finished(number, .stopped(.targetGone)), .finished(number - 1, .done(found: 9)),
@@ -169,7 +170,8 @@ final class ProcessMemoryPanelTests: XCTestCase {
     }
 
     func testWhichControlIsOnInEachState() {
-        let fields: Set<ScanControl> = [.value, .rule, .hex, .not], fixed: Set<ScanControl> = [.kind, .sign, .step, .start, .end, .allMemory]
+        let fields: Set<ScanControl> = [.value, .rule, .hex, .not], fixed: Set<ScanControl> = [.kind, .sign, .step, .start, .end, .allMemory, .ending,
+                                                                                                        .writable, .executable, .copied, .usualPages, .allPages]
         let expected: [String: Set<ScanControl>] = [
             "no program": [], "refused": [], "ended": [],
             "before": fields.union(fixed), "before, wrong": fields.union(fixed),
@@ -363,6 +365,15 @@ final class ProcessMemoryPanelTests: XCTestCase {
         rig.send(.search, .everyByte(true), .search)
         rig.answer()
         XCTAssertEqual(try addresses(rig.session), [Self.start + 33])
+        rig.send(.search, .everyByte(false), .value("100"), .ending("10"), .search)
+        rig.answer()
+        XCTAssertEqual(try addresses(rig.session), [], "from 10011 on")
+        rig.send(.search, .start(""), .search)
+        rig.answer()
+        XCTAssertEqual(try addresses(rig.session), [Self.start + 16])
+        rig.send(.rule(.same), .next)
+        rig.answer()
+        XCTAssertEqual(rig.panel.found, 1)
         let high = RangedMemory(FakeTarget([(.max - 99, [UInt8](repeating: 0, count: 50))]))
         high.range = ScanRange(start: .max - 80, end: .max)
         XCTAssertEqual(try high.regions(), [MemoryRegion(start: .max - 80, size: 31)])
@@ -382,7 +393,7 @@ final class ProcessMemoryPanelTests: XCTestCase {
     func testTheNewFilesNeedFoundationOnly() throws {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Sources/ProcessMemoryCore")
-        for name in ["ScanPanel", "ScanPanelControls", "ScanPanelFields", "ScanPanelWords", "ScanRange"] {
+        for name in ["ScanPanel", "ScanPanelControls", "ScanPanelFields", "ScanPanelWords", "ScanRange", "ScanEnding"] {
             let text = try String(contentsOf: dir.appendingPathComponent(name + ".swift"), encoding: .utf8)
             XCTAssertEqual(ImportScan.modules(in: text), ["Foundation"], name)
             for word in ["mach_", "task_", "MachCalls", "MachReader", "MachWriter"] {

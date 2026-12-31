@@ -292,8 +292,7 @@ final class ProcessMemoryToolServerTests: XCTestCase {
         let rule = LabRule(.exact, .int32, first: "111111", locale: "en_US")
         try scan(.scanStart(rule, step: 0, RegionFilter()))
         for _ in 0..<40 { try scan(.scanNext(rule)) }
-        var all = RegionFilter()
-        (all.writableOnly, all.privateOnly, all.sharedCache) = (false, false, true)
+        let all = RegionFilter.all
         words = 0
         let start = ContinuousClock.now
         while words < 5, start.duration(to: .now) < .seconds(60) {

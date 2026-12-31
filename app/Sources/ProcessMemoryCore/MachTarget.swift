@@ -71,9 +71,20 @@ final class MachTask: Sendable {
     static let deepest: UInt32 = 8
 }
 
+/// What a page has to be to be looked at.
+public enum PageNeed: UInt8, CaseIterable, Sendable {
+    case either = 0, must, mustNot
+
+    func takes(_ isSo: Bool) -> Bool { self == .either || (self == .must) == isSo }
+}
+
 /// Which regions a scan looks through. The default leaves out what a program does not change by itself.
 public struct RegionFilter: Equatable, Sendable {
-    public var writableOnly = true
+    public var writable = PageNeed.must
+    public var executable = PageNeed.either
+    /// Copy on write: a page of a library or a file that is the program's own once it changes it. The kernel says it of a
+    /// whole region, also of one with pages not changed yet.
+    public var copied = PageNeed.either
     /// Without memory shared with other programs.
     public var privateOnly = true
     /// The system's libraries, one copy for all programs: some gigabytes.
@@ -81,9 +92,18 @@ public struct RegionFilter: Equatable, Sendable {
 
     public init() {}
 
+    public static let usual = RegionFilter()
+    /// All that can be read.
+    public static let all = {
+        var all = RegionFilter()
+        (all.writable, all.privateOnly, all.sharedCache) = (.either, false, true)
+        return all
+    }()
+
     func takes(_ entry: MapEntry) -> Bool {
         guard entry.protection & VM_PROT_READ != 0 else { return false }
-        if writableOnly, entry.protection & VM_PROT_WRITE == 0 { return false }
+        guard writable.takes(entry.protection & VM_PROT_WRITE != 0), executable.takes(entry.protection & VM_PROT_EXECUTE != 0),
+              copied.takes(entry.share == SM_COW) else { return false }
         if privateOnly, [SM_SHARED, SM_TRUESHARED, SM_SHARED_ALIASED].contains(entry.share) { return false }
         // Parts of the shared libraries that lie in the program's own map.
         return sharedCache || ![VM_MEMORY_SHARED_PMAP, VM_MEMORY_UNSHARED_PMAP].contains(Int32(bitPattern: entry.tag))

@@ -1,0 +1,30 @@
+{
+  "entry": 3397,
+  "filter": "ProcessMemoryScanAreaTests|ProcessMemoryToolWireTests",
+  "mutants": [
+    {"name": "m1_cut_below_zero_goes_away_from_zero", "file": "app/Sources/ProcessMemoryCore/TypedValue.swift",
+     "old": "if amount.mantissa <= 0 { (below.mantissa, hasLow)", "new": "if amount.mantissa == 0 { (below.mantissa, hasLow)",
+     "expect": "killed", "filter": "ProcessMemoryScanAreaTests/testEachRoundingAtItsEnds", "note": "-12.57 is cut to -12.5"},
+    {"name": "m2_near_leaves_out_its_upper_end", "file": "app/Sources/ProcessMemoryCore/TypedValue.swift",
+     "old": "let end = hasHigh ? high.nextUp : high", "new": "let end = high",
+     "expect": "killed", "filter": "ProcessMemoryScanAreaTests/testEachRoundingAtItsEnds", "note": "12.6 belongs to 12.5"},
+    {"name": "m3_the_ending_counts_from_the_region", "file": "app/Sources/ProcessMemoryCore/ScanWork.swift",
+     "old": "return AddressRange(start: start, end: range.end)", "new": "return AddressRange(start: min(start, range.start), end: range.end)",
+     "expect": "killed", "filter": "ProcessMemoryScanAreaTests/testOnlyAddressesWithTheEndingAreVisited", "note": "a region that begins in the middle"},
+    {"name": "m4_must_not_be_is_either", "file": "app/Sources/ProcessMemoryCore/MachTarget.swift",
+     "old": "self == .either || (self == .must) == isSo", "new": "self != .must || isSo",
+     "expect": "killed", "filter": "ProcessMemoryScanAreaTests/testAllStatesOfThePages", "note": "the third state"},
+    {"name": "m5_the_tool_forgets_the_range", "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
+     "old": "(memory.filter, ranged.range) = (filter, range)", "new": "(memory.filter, ranged.range) = (filter, range == .all ? range : .all)",
+     "expect": "killed", "filter": "ProcessMemoryScanAreaTests/testRangeEndingAndPagesReachTheSearchOfTheTool", "note": "one library, and all is searched"},
+    {"name": "m6_the_tool_takes_an_empty_range", "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
+     "old": "guard call.makesSense, let rule = Self.rule(rule) else", "new": "guard let rule = Self.rule(rule) else",
+     "expect": "killed", "filter": "ProcessMemoryScanAreaTests/testRoundingReachesTheSearchOfTheToolAndContradictionsDoNot", "note": "Prosper asks before it sends, the tool asks again"},
+    {"name": "m7_an_ending_longer_than_it_says", "file": "app/Sources/ProcessMemoryCore/ScanEnding.swift",
+     "old": "contains(digits), Int(value) < 1 << (4 * digits) else", "new": "contains(digits) else",
+     "expect": "killed", "filter": "ProcessMemoryToolWireTests/testWhereToLookComesBackAsItWasAndNothingUnknownIsTaken", "note": "over the wire"},
+    {"name": "m8_a_rounding_that_is_grey_is_sent", "file": "app/Sources/ProcessMemoryCore/ScanPanelFields.swift",
+     "old": "rounding: takesRounding ? rounding : .rounded", "new": "rounding: rounding",
+     "expect": "killed", "filter": "ProcessMemoryScanAreaTests/testRoundingInThePanel", "note": "the engine refuses the rule"}
+  ]
+}

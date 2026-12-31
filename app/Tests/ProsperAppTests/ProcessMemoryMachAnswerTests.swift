@@ -87,7 +87,7 @@ final class ProcessMemoryMachAnswerTests: XCTestCase {
         filter.privateOnly = false
         XCTAssertEqual(entries.map(filter.takes), [true, true, true, true, false, false, false])
         filter.sharedCache = true
-        filter.writableOnly = false
+        filter.writable = .either
         XCTAssertEqual(entries.map(filter.takes), [true, true, true, true, true, true, false])
     }
 
