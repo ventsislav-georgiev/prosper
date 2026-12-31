@@ -66,7 +66,7 @@ public enum ImageWords {
         case .severalParts: "This file has parts for several processors. Choose one."
         case .bits32: "This is a 32-bit program. Only 64-bit programs can be read."
         case .otherProcessor: "This was made for a processor that no Mac has."
-        case .tooLarge: "It has more load commands than any real program."
+        case .tooLarge: "There are more load commands than any real program has."
         case .noText: "It does not say where its code lies."
         case .unreadable: "Its first bytes cannot be read."
         case .targetGone: "The program has ended."
@@ -100,6 +100,8 @@ public enum ImageWords {
 enum ImageLimit {
     static let parts: UInt32 = 32              // a Java class begins with the same four bytes; its next number is 45 or more
     static let commandBytes: UInt32 = 8 << 20
+    /// Of all files of one program together. The system's 4,000 have about 13 MB.
+    static let allCommandBytes: UInt32 = 64 << 20
     static let commands: UInt32 = 65_536
     static let segments = 1_024
     static let sections = 65_536
@@ -118,6 +120,8 @@ final class ImageWork {
     private let isWanted: () -> Bool
     private var left = 0
     private(set) var steps = 0
+    /// Bytes of load commands that may still be read.
+    private var commandRoom = ImageLimit.allCommandBytes
 
     init(_ isWanted: @escaping () -> Bool) { self.isWanted = isWanted }
 
@@ -127,6 +131,11 @@ final class ImageWork {
         guard left < 0 else { return }
         left = Self.every
         guard isWanted() else { throw .stopped }
+    }
+
+    func takeCommands(_ length: UInt32) throws(ImageFault) {
+        guard length <= min(ImageLimit.commandBytes, commandRoom) else { throw .tooLarge }
+        commandRoom -= length
     }
 }
 

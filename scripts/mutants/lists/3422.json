@@ -25,6 +25,9 @@
      "expect": "killed", "filter": "ProcessMemoryToolModulesTests/testTheSourceJoinsThePages", "note": "files that are gone beside new ones"},
     {"name": "m8_the_list_before_stays_after_a_fault", "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
      "old": "            if from == 0 { modules = nil }\n", "new": "",
-     "expect": "killed", "filter": "ProcessMemoryToolModulesTests/testEachFaultHasItsAnswer", "note": "a later page would be of a list nobody has seen the start of"}
+     "expect": "killed", "filter": "ProcessMemoryToolModulesTests/testEachFaultHasItsAnswer", "note": "a later page would be of a list nobody has seen the start of"},
+    {"name": "m9_each_head_has_all_the_room", "file": "app/Sources/ProcessMemoryCore/ImageSource.swift",
+     "old": "        commandRoom -= length\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryModulesTests/testAllHeadsOfAListShareOneRoom", "note": "a program's list may name one long head 16,000 times"}
   ]
 }

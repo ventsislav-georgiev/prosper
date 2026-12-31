@@ -187,15 +187,17 @@ public struct ProgramModules: Sendable, PointerMapPrivate {
         return all.filter { $0.path == text || $0.path.hasSuffix("/" + text) }
     }
 
-    /// Reads the head of each. One that cannot be read is in the list with the reason.
+    /// Reads the head of each. One that cannot be read is in the list with the reason. The list is the program's word: all its
+    /// entries may name one long head, so they share the room for load commands.
     static func read(_ found: [ProgramModuleFound], _ memory: any ImageSource,
                      isWanted: @escaping () -> Bool) throws(ImageFault) -> [ProgramModule] {
         let bundle = found.first(where: \.isMain).flatMap { ProgramModule.bundle(of: $0.path) }
         var result: [ProgramModule] = []
+        let reader = ImageReader(source: memory, work: ImageWork(isWanted))
         for one in found {
             var head: Result<ImageHead, ImageFault>
             do throws(ImageFault) {
-                head = .success(try ImageHead(memory: memory, at: one.header, isWanted: isWanted))
+                head = .success(try ImageHead(reader, at: one.header, part: nil))
             } catch {
                 guard error != .targetGone, error != .stopped else { throw error }
                 head = .failure(error)

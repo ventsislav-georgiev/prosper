@@ -176,6 +176,27 @@ final class ProcessMemoryModulesTests: XCTestCase {
 
     // MARK: The code itself
 
+    /// Every entry may name one head with as many load commands as a head may have.
+    func testAllHeadsOfAListShareOneRoom() throws {
+        final class Heads: ImageSource, @unchecked Sendable {   // one thread
+            var read = 0
+            func read(_ offset: UInt64, into buffer: UnsafeMutableRawBufferPointer) -> Int {
+                read += buffer.count
+                buffer.initializeMemory(as: UInt8.self, repeating: 0)
+                // A library for arm64 without a command, and 8 MB of room for them.
+                let head: [UInt32] = [0xFEED_FACF, 0x0100_000C, 0, 6, 0, ImageLimit.commandBytes, 0, 0]
+                if offset == 0x10000 { head.withUnsafeBytes { buffer.copyMemory(from: UnsafeRawBufferPointer(rebasing: $0[..<min($0.count, buffer.count)])) } }
+                return buffer.count
+            }
+        }
+        let heads = Heads(), entry = ProgramModuleFound(path: "/a", header: 0x10000), most = Int(ImageLimit.allCommandBytes)
+        let all = try ProgramModules.read(Array(repeating: entry, count: 20), heads, isWanted: { true })
+        XCTAssertEqual(all.map(\.fault), Array(repeating: nil, count: 8) + Array(repeating: .tooLarge, count: 12))
+        XCTAssertLessThanOrEqual(heads.read, most + 20 * 32)
+        // The next look has all of it again.
+        XCTAssertNil(try ProgramModules.read([entry], heads, isWanted: { true })[0].fault)
+    }
+
     func testTheFilesNeedNoProcessAndSayNothing() throws {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/ProcessMemoryCore")

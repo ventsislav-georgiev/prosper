@@ -209,7 +209,8 @@ public struct ImageHead: Equatable, Sendable, PointerMapPrivate {
         processor = ImageProcessor(cpu: cpu, subtype: subtype)
         if case .other = processor { throw .otherProcessor }
         (kind, self.flags, self.part) = (ImageKind(type), flags, part)
-        guard length <= ImageLimit.commandBytes, count <= ImageLimit.commands else { throw .tooLarge }
+        guard count <= ImageLimit.commands else { throw .tooLarge }
+        try reader.work.takeCommands(length)
         let (end, isPast) = after.addingReportingOverflow(UInt64(length))
         let commands = try reader.bytes(after..<(isPast ? .max : end), block: 4_096)
         try read(commands, count: count, start: start, reader.work)
