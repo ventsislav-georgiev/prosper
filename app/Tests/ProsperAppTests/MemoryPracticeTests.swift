@@ -300,7 +300,7 @@ final class MemoryPracticeTests: XCTestCase {
         let child = try start()
         for line in ["", " ", "nothing", "QUIT", "quit now", "list i8", "set", "set i8", "set i8 ", "set i8 5 6", "set  i8 5", "set i8 +5", "set i8 0x5",
                      "set none 5", "add i8", "say", "say none", "rise i32", "rise i32 0", "rise i32 60001", "rise float 1", "stop i32",
-                     "region", "region 0", "region -1", "region 524289", "hide 0", "page 0", "answer 43", String(repeating: "x", count: 5000)] {
+                     "region", "region 0", "region -1", "region 524289", "hide 0", "page 0", "answer 43", "room 1", "again i8", String(repeating: "x", count: 5000)] {
             let answer = try child.ask(line)
             XCTAssertTrue(answer.hasPrefix("error "), "\(line.prefix(20)): \(answer)")
         }
@@ -329,6 +329,21 @@ final class MemoryPracticeTests: XCTestCase {
         for command in ["drop 3", "hide 3", "lock 3"] { XCTAssertEqual(try child.ask(command), "error page 3 is gone") }
         XCTAssertEqual(try child.ask("page 4"), "error no such page")
         XCTAssertEqual(try child.ask("region 1"), "error there is a region already")
+    }
+
+    /// #3420: an exec of itself: the same process, all values new, the room at the same address, and the old time limit.
+    func testAgainStartsItsOwnFileAnewInTheSameProcess() throws {
+        let child = try start("--limit", "100")
+        XCTAssertEqual(try child.ask("room"), "ok room 0x300000000000 0x524f4f4d00000000")
+        XCTAssertEqual(try child.ask("room"), "ok room 0x300000000000 0x524f4f4d00000000", "made once")
+        for _ in 0..<2 {
+            XCTAssertEqual(try child.ask("set i32 5"), "ok i32 5")
+            XCTAssertEqual(try child.ask("again"), "ready \(child.pid) page \(getpagesize()) limit 100 port kept")
+            try assertUntouched(child, "a new start")
+            XCTAssertEqual(try child.ask("room"), "ok room 0x300000000000 0x524f4f4d00000000")
+        }
+        XCTAssertEqual(try child.ask("quit"), "ok quit")
+        XCTAssertTrue(child.ends())
     }
 
     // MARK: the handed port

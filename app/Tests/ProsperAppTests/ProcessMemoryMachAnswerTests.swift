@@ -259,6 +259,30 @@ final class ProcessMemoryMachAnswerTests: XCTestCase {
         XCTAssertEqual([made.holds.value.taken, made.holds.value.open], [4, 0])
     }
 
+    /// #3420: an exec between two turns, with every call still answered. Asked while the program is held.
+    func testAnotherProgramAtTheSamePortIsNotWrittenTo() throws {
+        for next in [TargetIdentity(pid: Self.one.pid, version: 2), nil] {
+            let made = Made(), now = Shared<TargetIdentity?>(Self.one)
+            var calls = made.calls(calls())
+            calls.identity = { _ in now.value }
+            let hold = calls.hold
+            let writer = try writer(calls)
+            XCTAssertEqual(writer.keep(at: 0x100, count: 1) { $0 == [5] ? nil : [5] }, .written(old: [0]))
+            made.bytes.change { $0[0x100] = 9 }
+            now.value = next
+            XCTAssertEqual(writer.keep(at: 0x100, count: 1) { $0 == [5] ? nil : [5] }, .gone)
+            XCTAssertEqual(writer.write([5], at: 0x100, expecting: [9]), .gone, "a change that has the port already")
+            XCTAssertEqual([made.writes.value, made.holds.value.taken, made.holds.value.open], [1, 3, 0])
+            XCTAssertEqual(made.bytes.value[0x100], 9)
+            // The exec comes after the last look and before the hold.
+            now.value = Self.one
+            var late = calls
+            late.hold = { port in now.value = next; return hold(port) }
+            XCTAssertEqual(try self.writer(late).write([5], at: 0x100), .gone)
+            XCTAssertEqual([made.writes.value, made.holds.value.open], [1, 0])
+        }
+    }
+
     func testAWriteThatCannotBeRightNeverHoldsTheProgram() throws {
         let made = Made(second: 0x1_0000), writer = try writer(made.calls(calls()))
         XCTAssertEqual(writer.write([], at: 0x100), .notWritable(.badLength))

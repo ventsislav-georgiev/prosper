@@ -10,6 +10,9 @@
 //   region PAGES            once: every 8 bytes hold REGION_MARK plus their own offset
 //   hide K | lock K | drop K | page K    page K: no access, read only, given back; what the kernel says of it now
 //   answer                  what the function `answer` returns, and where its code lies
+//   room                    one page at ROOM_AT, the same address in every start; what its first 8 bytes hold now
+//   again                   an exec of this program's own file: same pid, all values new, the room made anew. Answered by the
+//                           `ready` line of the new start
 //   quit
 //
 // `beat` belongs to a second thread, which adds 1 every 50 ms. The program ends on `quit`, when standard input ends, and
@@ -19,6 +22,7 @@
 // launchd's bootstrap port lies there. Without the switch nothing is handed out.
 #include <errno.h>
 #include <locale.h>
+#include <mach-o/dyld.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <poll.h>
@@ -35,6 +39,8 @@
 #include <unistd.h>
 
 #define REGION_MARK 0x5052414300000000ull
+#define ROOM_MARK 0x524f4f4d00000000ull
+#define ROOM_AT 0x300000000000ull   // far from where the system puts programs, libraries and heaps
 enum { TEXT_SIZE = 64, MOST_PAGES = 524288 /* 8 GiB of 16 KiB pages */, MOST_LIMIT = 3600, MOST_MS = 60000 };
 
 // ---------------------------------------------------------------- the values
@@ -232,6 +238,37 @@ static void page(const char *command, const char *which) {
     else say("ok page %lld 0x%llx %s unread", (long long)k, at, state);
 }
 
+// ---------------------------------------------------------------- the room, and a new start in the same process
+static mach_vm_address_t room = 0;
+
+static bool make_room(void) {
+    if (room) return true;
+    mach_vm_address_t at = ROOM_AT;
+    if (mach_vm_allocate(mach_task_self(), &at, vm_page_size, VM_FLAGS_FIXED) != KERN_SUCCESS) return false;
+    *(volatile uint64_t *)at = ROOM_MARK;
+    room = at;
+    return true;
+}
+
+static void say_room(void) {
+    uint64_t first = 0;
+    if (!make_room() || !peek(room, &first, sizeof first)) say("error no room");
+    else say("ok room 0x%llx 0x%llx", room, first);
+}
+
+static int64_t limit = 120;
+
+/// Its own file and nothing else. It comes back only when the exec failed.
+static void again(void) {
+    char path[4096], seconds[16];
+    uint32_t size = sizeof path;
+    if (_NSGetExecutablePath(path, &size) != 0) { say("error the path is too long"); return; }
+    snprintf(seconds, sizeof seconds, "%lld", (long long)limit);
+    char *const words[] = {path, "--limit", seconds, "--room", NULL};
+    execv(path, words);
+    say("error no new start (%d)", errno);
+}
+
 // ---------------------------------------------------------------- commands
 static const Value *rising = NULL;
 static uint64_t rise_every = 0, rise_due = 0;   // nanoseconds
@@ -264,6 +301,8 @@ static bool obey(char *line) {
 
     if (more == 0 && !strcmp(c, "quit")) { say("ok quit"); return false; }
     if (more == 0 && !strcmp(c, "list")) say_list();
+    else if (more == 0 && !strcmp(c, "room")) say_room();
+    else if (more == 0 && !strcmp(c, "again")) again();
     else if (more == 0 && !strcmp(c, "stop")) { rising = NULL; say("ok stop"); }
     else if (more == 0 && !strcmp(c, "answer")) say("ok answer %d 0x%llx", ask_answer(), (mach_vm_address_t)answer);
     else if (more == 1 && !strcmp(c, "region")) make_region(words[1]);
@@ -326,13 +365,13 @@ int main(int argc, char **argv) {
     signal(SIGALRM, SIG_DFL);
     sigprocmask(SIG_UNBLOCK, &alarms, NULL);
 
-    int64_t limit = 120;
-    bool hand = false;
+    bool hand = false, wants_room = false;
     alarm((unsigned)limit);
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--hand-port")) hand = true;
+        else if (!strcmp(argv[i], "--room")) wants_room = true;
         else if (!strcmp(argv[i], "--limit") && i + 1 < argc && whole(argv[i + 1], 1, MOST_LIMIT, &limit)) i++;
-        else { say("error start with --limit SECONDS (1 to %d) or --hand-port", MOST_LIMIT); return 2; }
+        else { say("error start with --limit SECONDS (1 to %d), --hand-port or --room", MOST_LIMIT); return 2; }
     }
     alarm((unsigned)limit);
 
@@ -344,6 +383,7 @@ int main(int argc, char **argv) {
     last->value = 777;
     middle->last = last;
     base = middle;
+    if (wants_room && !make_room()) { say("error no room"); return 1; }
     const char *port = !hand ? "kept" : hand_port() ? "handed" : "not-taken";
     say("ready %d page %lu limit %lld port %s", getpid(), (unsigned long)vm_page_size, (long long)limit, port);
 

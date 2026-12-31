@@ -105,7 +105,9 @@ final class LabHand: @unchecked Sendable, SizesOnly {   // all but `isOver` on `
         run()
     }
 
+    /// What waits behind it is not begun, and macOS is not asked again.
     private func fail(_ why: LabFailure) {
+        lock.withLock { ended = true }
         letAllGo()
         writer = nil
         onFailure(why)
@@ -119,12 +121,19 @@ final class LabHand: @unchecked Sendable, SizesOnly {   // all but `isOver` on `
         isAsking = true
         // A thread of its own: macOS may ask the person now, and the call waits for that.
         Thread.detachNewThread { [weak self, system, queue] in
+            // The port is asked for by the pid alone, perhaps hours after the yes: it may be another program's by now.
+            if let no = system.refusal(yes.about.target) { return queue.async { self?.refused(no) } }
             let (answer, port) = system.controlPort(yes)
             queue.async {
                 guard let self else { return LabPort.giveBack(port) }
                 self.got(answer, port)
             }
         }
+    }
+
+    private func refused(_ why: LabFailure) {
+        isAsking = false
+        if !isOver { fail(why) }
     }
 
     private func got(_ answer: kern_return_t, _ port: mach_port_t) {

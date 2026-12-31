@@ -77,6 +77,8 @@ public final class MachWriter: Sendable {
             guard rc == KERN_SUCCESS else { return task.isGone ? .gone : .notWritable(.refused(rc)) }
             // The only way out from here on.
             defer { task.calls.letGo(hold) }
+            // #3420: an exec makes another program of it, and the watch tells of that late. Held, it can make none.
+            guard !task.isGone else { return .gone }
             return writeHeld(address..<end, wanted)
         }
     }

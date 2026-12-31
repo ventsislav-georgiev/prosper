@@ -46,7 +46,8 @@ final class MachTask: Sendable {
 
     deinit { MachCalls.giveBack(port) }
 
-    /// Asked after a call failed: the kernel answers a call on an ended program as it answers a wrong address.
+    /// Asked after a call failed: the kernel answers a call on an ended program as it answers a wrong address. MachWriter asks
+    /// before each write too.
     var isGone: Bool { calls.identity(port) != identity }
 
     func read(_ address: UInt64, into buffer: UnsafeMutableRawBufferPointer) throws(ReadFault) -> Int {

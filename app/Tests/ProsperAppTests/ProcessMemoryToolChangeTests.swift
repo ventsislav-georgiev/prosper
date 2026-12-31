@@ -569,6 +569,97 @@ final class ProcessMemoryToolChangeTests: XCTestCase {
         }
     }
 
+    /// #3420: a real exec under a held row, with no watch to tell of it (the rig's never does). The room lies at the same address
+    /// in every start of the practice program, and the new one says itself what it holds.
+    func testAHeldValueIsNotWrittenIntoTheProgramThatAnExecMakes() throws {
+        let it = try ChangeRig(folder: tempDir())
+        defer { it.end() }
+        func room() throws -> [Substring] { try it.practice.child.ask("room").split(separator: " ") }
+        let first = try room(), mark = "0x524f4f4d00000000"
+        guard first.count == 4, let place = PracticeRig.hex(first[2]) else { return XCTFail("\(first)") }
+        XCTAssertEqual(first[3], Substring(mark))
+        XCTAssertEqual(try it.ask(.hold([MemoryHold(id: 1, address: place, bytes: littleEndian(Int64(5)))])), .holding(1))
+        XCTAssertTrue(it.rig.waitFor { it.seam.putBack.value == 1 })
+        XCTAssertEqual(try room().last, "0x5", "without an exec the value is put back")
+
+        let ready = try it.practice.child.ask("again")
+        XCTAssertTrue(ready.hasPrefix("ready \(it.practice.child.pid) "), ready)
+        XCTAssertEqual(try it.rig.next(), .failed(.targetEnded))
+        it.assertOver("an exec")
+        let after = try room()
+        XCTAssertEqual(after.dropFirst(2).first, first[2], "the same address")
+        XCTAssertEqual(after.last, Substring(mark), "nothing of the new program was changed")
+        XCTAssertEqual(it.seam.putBack.value, 1)
+        // For the report: what macOS made of the port.
+        let port = it.practice.task, now = MachCalls().identity(port)
+        print("#3420: after the exec the old port is \(PracticeRig.isDeadName(port) ? "dead" : "no dead name"), its identity \(String(describing: now)), before \(it.practice.identity)")
+        XCTAssertNotEqual(now, it.practice.identity)
+    }
+
+    // MARK: the port, and nothing behind a failure (#3420)
+
+    func testAnotherProgramAtThePidBeforeTheFirstChangeIsTheEndAndNoPortIsAskedFor() throws {
+        for isHold in [false, true] {
+            let it = try ChangeRig(folder: tempDir())
+            defer { it.end() }
+            let place = try it.practice.address("i32")
+            it.facts.change { $0.version &+= 1 }
+            it.say(isHold ? .hold([MemoryHold(id: 1, address: place, bytes: littleEndian(Int32(5)))]) : it.change(place, 5, over: 111_111))
+            XCTAssertEqual(try it.rig.next(), .failed(.anotherProgram))
+            it.assertOver("another program at the pid")
+            XCTAssertEqual([it.rig.controls.value, it.seam.made.value], [0, 0])
+            XCTAssertEqual(try it.say("i32"), "111111")
+        }
+    }
+
+    /// The hand alone, so that no server ends it: what stands behind a failure is dropped by the hand itself. No process is touched.
+    func testNothingBehindAFailureAsksForThePortAgain() throws {
+        final class Gone: LabWriting {
+            let writes = Shared(0)
+            func write(_ bytes: [UInt8], at address: UInt64, expecting old: [UInt8]?) -> WriteAnswer {
+                writes.change { $0 += 1 }
+                return .gone
+            }
+            func keep(at address: UInt64, count: Int, _ wanted: ([UInt8]) -> [UInt8]?) -> WriteAnswer? { .gone }
+        }
+        // The second change stands on the hand's queue when the first fails, or waits for the port with it.
+        for isWaiting in [false, true] {
+            let writer = Gone(), asked = Shared(0), replies = Shared<[LabReply]>([]), failures = Shared<[LabFailure]>([]), go = DispatchSemaphore(value: 0)
+            var system = LabToolRig.system()
+            system.controlPort = { _ in
+                asked.change { $0 += 1 }
+                go.wait()
+                go.signal()
+                return (KERN_SUCCESS, mach_port_t.max - 1)   // no port: the writer below never touches it
+            }
+            system.writer = { _, _ in writer }
+            let target = LabToolRig.target, yes = LabYes(LabAbout(target: target, session: .none), .change), later = Shared<(@Sendable () -> Void)?>(nil)
+            let hand = LabHand(TargetIdentity(pid: target.pid, version: target.version), system: system, limits: LabServerLimits(), onNews: { _ in }, onFailure: { why in
+                later.value?()   // on the hand's queue, before the test hears of it
+                failures.change { $0.append(why) }
+            })
+            let change: @Sendable () -> Void = { [weak hand] in hand?.change([MemoryChange(address: 1, new: [1], expected: [0])], yes) { reply in replies.change { $0.append(reply) } } }
+            if isWaiting { change() } else { later.value = { later.value = nil; change() } }
+            change()
+            go.signal()
+            let failed = expectation(description: "failed")
+            Thread.detachNewThread {
+                while failures.value.isEmpty { usleep(1000) }
+                failed.fulfill()
+            }
+            wait(for: [failed], timeout: 60)
+            // Behind the second change.
+            let passed = expectation(description: "passed")
+            hand.letGo([1]) { _ in passed.fulfill() }
+            wait(for: [passed], timeout: 60)
+            XCTAssertEqual(asked.value, 1, "waiting: \(isWaiting)")
+            XCTAssertEqual(writer.writes.value, 1, "waiting: \(isWaiting)")
+            XCTAssertEqual(failures.value, [.targetEnded], "waiting: \(isWaiting)")
+            XCTAssertEqual(replies.value, [], "waiting: \(isWaiting)")
+            XCTAssertTrue(hand.isOver)
+        }
+    }
+
     func testADamagedCallIsTheEndAndLetsTheRowsGo() throws {
         let it = try ChangeRig(folder: tempDir())
         defer { it.end() }

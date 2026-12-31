@@ -1,0 +1,15 @@
+{
+  "entry": 3420,
+  "filter": "ProcessMemoryToolChangeTests",
+  "mutants": [
+    {"name": "m1_another_program_is_written_to_while_held", "file": "app/Sources/ProcessMemoryCore/MachWriter.swift",
+     "old": "            guard !task.isGone else { return .gone }\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryMachAnswerTests/testAnotherProgramAtTheSamePortIsNotWrittenTo", "note": "an exec between two turns of a held row"},
+    {"name": "m2_the_port_is_asked_for_by_pid_alone", "file": "app/Sources/ProcessMemoryToolCore/LabHand.swift",
+     "old": "            if let no = system.refusal(yes.about.target) { return queue.async { self?.refused(no) } }\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryToolChangeTests/testAnotherProgramAtThePidBeforeTheFirstChangeIsTheEndAndNoPortIsAskedFor", "note": "hours after the yes the pid may be another program's"},
+    {"name": "m3_a_failure_leaves_the_hand_open", "file": "app/Sources/ProcessMemoryToolCore/LabHand.swift",
+     "old": "    private func fail(_ why: LabFailure) {\n        lock.withLock { ended = true }\n", "new": "    private func fail(_ why: LabFailure) {\n",
+     "expect": "killed", "filter": "ProcessMemoryToolChangeTests/testNothingBehindAFailureAsksForThePortAgain", "note": "the change behind it asks macOS again"}
+  ]
+}
