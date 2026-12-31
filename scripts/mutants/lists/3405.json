@@ -1,0 +1,27 @@
+{
+  "entry": 3405,
+  "filter": "InstructionReaderTests|InstructionRegisterTests",
+  "mutants": [
+    {"name": "m1_the_first_number_is_the_target", "file": "app/Sources/InstructionCore/InstructionParts.swift",
+     "old": "let number = operands.last {", "new": "let number = operands.first {",
+     "expect": "killed", "filter": "InstructionReaderTests/testWhereARMJumps", "note": "tbz jumps to the number of its bit"},
+    {"name": "m2_loop_is_no_jump", "file": "app/Sources/InstructionCore/InstructionParts.swift",
+     "old": "if has(CS_GRP_JUMP) || has(CS_GRP_BRANCH_RELATIVE) {", "new": "if has(CS_GRP_JUMP) {",
+     "expect": "killed", "filter": "InstructionReaderTests/testWhereIntelJumps", "note": "the tables have loop in the second group alone"},
+    {"name": "m3_the_step_behind_a_load_is_lost", "file": "app/Sources/InstructionCore/InstructionParts.swift",
+     "old": "if step.type == ARM64_OP_IMM { memory.distance = step.imm }", "new": "",
+     "expect": "killed", "filter": "InstructionReaderTests/testEachDistanceFormOfALoadOnARM", "note": "ldr x0, [x1], #8 adds nothing"},
+    {"name": "m4_rip_from_the_start", "file": "app/Sources/InstructionCore/InstructionParts.swift",
+     "old": "case \"rip\": out.dataAddress = out.address &+ UInt64(bytes.count) &+ distance", "new": "case \"rip\": out.dataAddress = out.address &+ distance",
+     "expect": "killed", "filter": "InstructionReaderTests/testMemoryOnIntel", "note": "the pointer of a call is looked for a few bytes too early"},
+    {"name": "m5_cmp_writes_its_register", "file": "app/Sources/InstructionCore/InstructionParts.swift",
+     "old": "out.registersWritten.removeAll { $0 != \"nzcv\" }", "new": "",
+     "expect": "killed", "filter": "InstructionRegisterTests/testWhatTheTablesGetWrongOnARM", "note": "what changes x0: a compare, says the table"},
+    {"name": "m6_the_record_is_kept", "file": "app/Sources/InstructionCore/InstructionReader.swift",
+     "old": "defer { cs_free(one, 1) }", "new": "",
+     "expect": "killed", "filter": "InstructionReaderTests/testTheReadersMemoryIsGivenBack", "note": "each call leaves a record behind"},
+    {"name": "m7_stop_is_asked_once", "file": "app/Sources/InstructionCore/InstructionReader.swift",
+     "old": "if out.count % block == 0, stop() { return nil }", "new": "if out.isEmpty, stop() { return nil }",
+     "expect": "killed", "filter": "InstructionReaderTests/testStopIsAskedBeforeEachBlock", "note": "a long search does not end when told"}
+  ]
+}

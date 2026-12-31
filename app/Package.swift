@@ -449,6 +449,52 @@ let package = Package(
         .target(
             name: "ProcessMemoryCore"
         ),
+        // #3405: Capstone 5.0.7 (C), which knows the instructions of ARM and Intel. Every file is upstream's, unchanged:
+        // VENDORED.txt there lists them and says how to take a newer one. Only InstructionCore links it.
+        .target(
+            name: "CCapstone",
+            exclude: [
+                "LICENSE.TXT", "LICENSE_LLVM.TXT", "VENDORED.txt",
+                // Included by the .c files, no sources of their own.
+                "arch/AArch64/AArch64GenAsmWriter.inc",
+                "arch/AArch64/AArch64GenDisassemblerTables.inc",
+                "arch/AArch64/AArch64GenInstrInfo.inc",
+                "arch/AArch64/AArch64GenRegisterInfo.inc",
+                "arch/AArch64/AArch64GenRegisterName.inc",
+                "arch/AArch64/AArch64GenRegisterV.inc",
+                "arch/AArch64/AArch64GenSubtargetInfo.inc",
+                "arch/AArch64/AArch64GenSystemOperands_enum.inc",
+                "arch/AArch64/AArch64GenSystemOperands.inc",
+                "arch/AArch64/AArch64MappingInsn.inc",
+                "arch/AArch64/AArch64MappingInsnName.inc",
+                "arch/AArch64/AArch64MappingInsnOp.inc",
+                "arch/X86/X86GenAsmWriter1.inc",
+                "arch/X86/X86GenDisassemblerTables.inc",
+                "arch/X86/X86GenDisassemblerTables2.inc",
+                "arch/X86/X86GenInstrInfo.inc",
+                "arch/X86/X86GenRegisterInfo.inc",
+                "arch/X86/X86GenRegisterName1.inc",
+                "arch/X86/X86ImmSize.inc",
+                "arch/X86/X86Lookup16.inc",
+                "arch/X86/X86MappingInsn.inc",
+                "arch/X86/X86MappingInsnName.inc",
+                "arch/X86/X86MappingInsnOp.inc",
+                "arch/X86/X86MappingReg.inc",
+            ],
+            cSettings: [
+                .define("CAPSTONE_HAS_ARM64"),
+                .define("CAPSTONE_HAS_X86"),
+                .define("CAPSTONE_USE_SYS_DYN_MEM"),   // malloc and free
+                .define("CAPSTONE_X86_ATT_DISABLE"),   // Intel's way of writing alone
+                .define("NDEBUG"),   // its checks never end the program
+            ]
+        ),
+        // #3405: the Swift cover: bytes in, instructions as plain values out. No other program, no window, so that the memory tool
+        // (search for code) and the app's window can both link it. Nothing but the tests does yet. App-only.
+        .target(
+            name: "InstructionCore",
+            dependencies: ["CCapstone"]
+        ),
         // #3072: the programs an agent may never touch, and how a program is recognised, for Process Lab, app blocks and the
         // process helper. Foundation and Security only, so that the root helper can link it. The root Package.swift declares
         // it too, without a product: ProsperAppBlock links it (#3152).
@@ -505,7 +551,7 @@ let package = Package(
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
             name: "ProsperAppTests",
-            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "ProsperExtensions", "ProsperExtensionsMac", "ProsperBlockCore", "ProsperWebBlock", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore", "ProcessMemoryCore", "ProcessMemoryToolCore", "ProcessMemoryToolQuestion", "ProcessMemoryToolAppSide", "ProcessHelperCore", "ProcessHelperAppSide", "ProcessHelperService", "ProtectedPrograms", "ProsperAppStageCore", "ProsperAppBlock",
+            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "ProsperExtensions", "ProsperExtensionsMac", "ProsperBlockCore", "ProsperWebBlock", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore", "ProcessMemoryCore", "InstructionCore", "ProcessMemoryToolCore", "ProcessMemoryToolQuestion", "ProcessMemoryToolAppSide", "ProcessHelperCore", "ProcessHelperAppSide", "ProcessHelperService", "ProtectedPrograms", "ProsperAppStageCore", "ProsperAppBlock",
                            .product(name: "ProsperExtensionKit", package: "ExtensionKit"),
                            .product(name: "ProsperCore", package: "Core")]
         ),
