@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// #3400: the window of Process Lab, one at a time, built on open and torn down on close as those of the Process Inspector. Nothing in
-/// Prosper opens it yet: #3210 does, with the switch, once the tool is signed (#3363).
+/// #3400: the window of Process Lab, one at a time, built on open and torn down on close as those of the Process Inspector. Only
+/// ProcessLabGate opens it (#3210).
 @MainActor
 final class ProcessLabWindow {
     static let themedIdentifier = NSUserInterfaceItemIdentifier("prosper.processLabWindow")

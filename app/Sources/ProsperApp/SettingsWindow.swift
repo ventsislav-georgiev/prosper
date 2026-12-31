@@ -987,6 +987,7 @@ private struct SettingsRootView: View {
         case "com.prosper.agentsmap":
             footer = AgentsMapPane.footer(islandLive: registry.record(id: AgentWindowControls.islandExtensionID)?.isLive == true)
         case "com.prosper.processinspector": footer = AnyView(ProcessInspectorPane())   // #3021
+        case "com.prosper.processlab": footer = AnyView(ProcessLabPane())   // #3210
         case "com.prosper.agentscleanup":   // #2965: the same
             footer = AgentsMapPane.footer(islandLive: registry.record(id: AgentWindowControls.islandExtensionID)?.isLive == true,
                                           CleanupPageWords.needsIsland)

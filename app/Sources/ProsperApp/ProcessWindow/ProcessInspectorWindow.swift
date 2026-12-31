@@ -25,6 +25,7 @@ final class ProcessInspectorWindow {
         shared.traces.tools = .live()
         shared.whois.tools = .live()
         shared.details.allFacts.goLive()
+        shared.lab = .shared
         return shared
     }()
     /// AppDelegate.applyThemedWindowSizing finds the open window by this.
@@ -77,6 +78,8 @@ final class ProcessInspectorWindow {
         case .whois: whois.open(.address(found.used))
         }
     }
+    /// #3210: for "Open in Process Lab". nil, as in a row's own window: there is no such entry.
+    var lab: ProcessLabGate?
     /// #3100: held while this window can be seen, so that System Information opens with full graphs. nil, as in a row's own window: none.
     var history: MacHistory?
     /// #3133: who led at each reading of the list. It stays when the window closes; only a reading of the list adds to it.
@@ -233,6 +236,7 @@ final class ProcessInspectorWindow {
         model.actions.properties = { [weak self] in self?.details.open($0, $1) }
         model.actions.stuck = { [weak self] in self?.details.stuck.open($0) }
         model.actions.stacks = { [weak self] in self?.stacks.open($0) }
+        model.actions.lab = { [weak self, weak model] row in self?.lab?.item(row) { model?.actions.tell(row.id, $0) } }
         let win = Self.build(model)
         rememberFrame(win)
         win.clampToContentMinSize()

@@ -341,6 +341,7 @@ extension ShortcutAction {
         case .agentIsland: return "sparkles"
         case .sessionsMode: return "bubble.left.and.bubble.right"
         case .processInspector: return "waveform.path.ecg.rectangle"
+        case .processLab: return "memorychip"
         }
     }
 }

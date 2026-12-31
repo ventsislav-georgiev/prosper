@@ -29,9 +29,13 @@ enum ControlExtensions {
         ])
     }
 
+    /// #3210: neither listed here nor turned on or off from here: they give Prosper what no agent may ask for.
+    static let personOnly: Set<String> = [ProcessLabGate.id]
+
     static func setEnabled(_ on: Bool, args: [String: ControlJSON]) throws -> ControlChange {
         guard case .string(let id)? = args["id"] else { throw ControlError("missing argument 'id'") }
         let reg = try loaded()
+        guard !personOnly.contains(id) else { throw ControlError("only a person can turn this extension on or off, in Settings > Extensions") }
         guard let record = reg.record(id: id) else { throw ControlError("unknown extension '\(OutsideText.shown(id, max: 80))' (extensions.list lists them)") }
         guard record.trusted else {
             throw ControlError("\(OutsideText.shown(id, max: 80)) needs a trust approval: a person reviews it and clicks Trust in Settings > Extensions")
@@ -179,7 +183,7 @@ enum ControlExtensions {
 
     /// extensions.list: every installed record, then (#2658) every native-only record with `native: true`.
     static func rows(_ reg: ExtensionRegistry) -> [ControlJSON] {
-        reg.records.map { row($0) } + reg.nativeOnlyRecords().map { n in
+        reg.records.filter { !personOnly.contains($0.id) }.map { row($0) } + reg.nativeOnlyRecords().map { n in
             .object([
                 "id": .string(n.id), "title": .string(ExtensionRowText.title(n.native.title, id: n.id)),
                 "version": .string(""), "enabled": .bool(n.native.trusted), "trusted": .bool(n.native.trusted),

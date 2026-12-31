@@ -1,0 +1,32 @@
+# Process Lab: values in the memory of a program the person chooses, in a window of its own.
+# Implemented natively (ProcessLab/ProcessLabGate.swift); this extension is the
+# enable/disable gate and the declarative Settings header. Prosper lists it only
+# while the program it works with is in the app (ExtensionRegistry.withheldBuiltIns).
+[extension]
+id          = "com.prosper.processlab"
+name        = "processlab"
+title       = "Process Lab"
+description = "Looks for and reads values in the memory of a program you choose, and asks you before each program. For your own programs and games you play alone."
+version     = "1.0.0"
+author      = "Prosper"
+license     = "MIT"
+icon        = "memorychip"
+system      = true
+# Opt-in: it ships OFF. The user turns it on in Settings › Extensions.
+default_disabled = true
+
+[extension.host]
+min_version = "2.0.0"
+api_level   = 1
+
+[extension.entry]
+main = "init.lua"
+
+# Declarative (Tier-A) settings header only; the shortcut row renders natively as
+# the footer (ProcessLabPane).
+[[contributes.settings_sections]]
+id        = "processlab"
+title     = "Process Lab"
+icon      = "memorychip"
+accent    = "Lab"
+subtitle  = "looks for and reads values in the memory of a program you choose, and asks you before each program. For your own programs and games you play alone"

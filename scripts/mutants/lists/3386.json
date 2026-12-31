@@ -21,7 +21,7 @@
      "old": "        (places, problem) = (paths, nil)\n", "new": "        (places, problem) = (Array(paths.prefix(1)), nil)\n",
      "expect": "killed", "filter": "ProcessFileFinderTests/testSeveralDroppedFilesAreAllSearchedFor", "note": "the others are left out without a word"},
     {"name": "m7_other_words_rank_as_a_name", "file": "app/Sources/ProsperApp/Commands/CommandRouter.swift",
-     "old": "return score(findFilesHaystack).map { $0 / 10 }", "new": "return score(findFilesHaystack)",
+     "old": "return score(others).map { $0 / 10 }", "new": "return score(others)",
      "expect": "killed", "filter": "ProcessInspectorWindowTests/testTheOtherWordsOfWhoHasThisOpenStandBelowApps", "note": "use finds this before an app"},
     {"name": "m8_the_last_own_member_that_ended_is_forgotten", "file": "app/Sources/StatsCore/TopProcessReader.swift",
      "old": "Set([homes, old.2].joined()", "new": "Set([homes].joined()",

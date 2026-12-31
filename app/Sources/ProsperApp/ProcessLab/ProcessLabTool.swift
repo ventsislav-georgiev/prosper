@@ -11,8 +11,18 @@ struct ProcessLabToolCalls: Sendable {
     var start: @Sendable (Int32) -> UInt64? = { KillProcessSupport.startTime($0) }
     var path: @Sendable (Int32) -> String? = { ProcessStanding.path($0) }
 
-    /// Whether the program runs in one of Prosper's sessions. Until #3210 joins it nothing is known, and the tool then opens nothing.
-    var session: @MainActor @Sendable (ProcessIdentity) -> MemoryToolStart.Session = { _ in .unknown }
+    /// Whether the program runs in one of Prosper's sessions. Only with `none` the tool opens anything.
+    var session: @MainActor @Sendable (ProcessIdentity) async -> MemoryToolStart.Session = { await ProcessLabToolCalls.session(of: $0, .live()) }
+
+    /// #3210: by the reader of the Process Inspector, also while that one is off.
+    @MainActor static func session(of id: ProcessIdentity, _ tools: ProcessSessionBook.Tools) async -> MemoryToolStart.Session {
+        switch await tools.place(of: id) {
+        case .none: .none
+        case .agent: .agent
+        case .master: .master
+        case .unknown: .unknown
+        }
+    }
 
     /// sec-1, W1: the numbers FIRST, then start and path of the same pid, and both must be those of the program that was chosen.
     /// Whoever takes the pid, or starts another file under it, after the first look has other numbers, and the tool finds that out.
@@ -25,14 +35,93 @@ struct ProcessLabToolCalls: Sendable {
         return numbers
     }
 
-    @MainActor static func maker(_ calls: ProcessLabToolCalls = ProcessLabToolCalls(), program: String = ProcessLabToolCalls.program) -> ProcessLabSession.Maker {
+    /// The program is checked twice: at the press, and when the word about the sessions is there, right before the tool is made.
+    @MainActor static func maker(_ calls: ProcessLabToolCalls = ProcessLabToolCalls(), clock: ProcessLabClock = .live, program: String = ProcessLabToolCalls.program) -> ProcessLabSession.Maker {
         { choice, news in
-            guard let numbers = calls.check(choice) else { return nil }
-            return MemoryToolStart.make(pid: choice.id.pid, numbers, path: choice.path, asker: "Prosper", session: calls.session(choice.id), program: program, news)
+            guard calls.check(choice) != nil else { return nil }
+            return ProcessLabOpening(ask: { await calls.session(choice.id) }, clock: clock, news: news) { session in
+                calls.check(choice).map {
+                    MemoryToolStart.make(pid: choice.id.pid, $0, path: choice.path, asker: "Prosper", session: session, program: program, news)
+                }
+            }
         }
     }
 
     static var program: String { Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/ProsperMemoryTool").path }
+    /// #3210: whether this Prosper has it. Asked by ProcessLabGate.isOffered alone.
+    static func isThere(_ program: String = ProcessLabToolCalls.program) -> Bool { FileManager.default.isExecutableFile(atPath: program) }
+}
+
+/// #3210: the tool until there is one: it asks where the program stands in the sessions, waits so long and no longer, and then makes the
+/// tool with the answer. Whoever has it knows no difference.
+final class ProcessLabOpening: MemoryTool, @unchecked Sendable {       // on the main thread only, as ProcessLabSession has it
+    typealias Session = MemoryToolStart.Session
+    /// Seconds. The masters have one of them to answer (ProcessSessions.patience).
+    static let patience = 2.0
+
+    private enum State { case new, waiting, made(any MemoryTool), over }
+    private var state = State.new, asking: Task<Void, Never>?, alarm: AnyObject?
+    private let ask: @MainActor () async -> Session, clock: ProcessLabClock, news: @Sendable (MemoryNews) -> Void
+    private let make: @MainActor (Session) -> (any MemoryTool)?
+
+    /// `make`: nil: it is not the program that was chosen any more.
+    @MainActor init(ask: @escaping @MainActor () async -> Session, clock: ProcessLabClock, news: @escaping @Sendable (MemoryNews) -> Void,
+                    make: @escaping @MainActor (Session) -> (any MemoryTool)?) {
+        (self.ask, self.clock, self.news, self.make) = (ask, clock, news, make)
+    }
+
+    func start() {
+        MainActor.assumeIsolated {
+            guard case .new = state else { return }
+            state = .waiting
+            alarm = clock.once(Self.patience) { [weak self] in self?.heard(.unknown) }
+            asking = Task { @MainActor [weak self, ask] in
+                let answer = await ask()
+                self?.heard(answer)
+            }
+        }
+    }
+
+    /// The first word counts: after the time, a cancel or a stop there is nobody who waits for one.
+    @MainActor private func heard(_ session: Session) {
+        guard case .waiting = state else { return }
+        rest()
+        guard let tool = make(session) else { return end(MemoryOver(.ended, ProcessLabSession.notTheChosen)) }
+        state = .made(tool)
+        tool.start()
+    }
+
+    private func rest() {
+        asking?.cancel()
+        (asking, alarm) = (nil, nil)
+    }
+    private func end(_ over: MemoryOver) {
+        rest()
+        state = .over
+        news(.over(over))
+    }
+
+    func cancel() {
+        switch state {
+        case .made(let tool): tool.cancel()
+        case .new, .waiting: end(MemoryOver(.cancelled, "The program was not opened."))
+        case .over: break
+        }
+    }
+    func stop() {
+        switch state {
+        case .made(let tool): tool.stop()
+        case .new, .waiting: end(MemoryOver(.stopped, "The program was closed here."))
+        case .over: break
+        }
+    }
+    func ask(_ question: MemoryAsk, _ answer: @escaping @Sendable (Result<MemoryAnswer, MemoryNo>) -> Void) {
+        switch state {
+        case .made(let tool): tool.ask(question, answer)
+        case .new, .waiting: answer(.failure(.notOpen))
+        case .over: answer(.failure(.over))
+        }
+    }
 }
 
 /// The files that a program has loaded, for the library as a range and for the addresses of the hits.

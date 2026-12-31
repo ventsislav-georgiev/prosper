@@ -187,6 +187,8 @@ final class ProcessLabReader: @unchecked Sendable {        // all but `watch` an
     private func look(at one: ProcessLabSeen) -> Known {
         let refusal = ProcessLabRefusal.of(one, me: calls.me, user: calls.user, home: calls.home) { signing(of: one.id) }
         editions += 1
+        // #3210: a file there is not read for a list: macOS would ask the person. The opener decides at the press.
+        if let path = one.path, ProcessBundle.isGuarded(path) { return Known(bundleID: nil, refusal: refusal, edition: editions) }
         if refusal == nil, !waiting.contains(one.id) { waiting.append(one.id) }
         return Known(bundleID: one.path.flatMap(calls.bundleID), refusal: refusal ?? .looking, edition: editions)
     }

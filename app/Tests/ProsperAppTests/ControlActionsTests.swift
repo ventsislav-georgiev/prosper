@@ -270,7 +270,7 @@ final class ControlActionsTests: XCTestCase {
         useRecorder(try fakeRegistry())
         XCTAssertEqual(ControlActions.humanOnly.map(\.rawValue), [
             "copyScreenText", "pickColor", "runner", "runnerSpace", "runnerBackslash", "translate", "settings",
-            "clipboard", "agent", "agentSessions", "agentIsland", "sessionsMode", "calendarTogglePopup", "processInspector",
+            "clipboard", "agent", "agentSessions", "agentIsland", "sessionsMode", "calendarTogglePopup", "processInspector", "processLab",
         ])
         let reg = registry()
         let list = actions(await listed(reg))

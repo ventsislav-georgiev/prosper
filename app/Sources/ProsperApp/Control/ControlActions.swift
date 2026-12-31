@@ -56,6 +56,7 @@ enum ControlActions {
         .sessionsMode,
         .calendarTogglePopup,
         .processInspector,
+        .processLab,   // #3210: and it reads another program's memory
     ]
 
     /// #1848: an extension command that opens a Prosper panel that takes the keyboard: its own window

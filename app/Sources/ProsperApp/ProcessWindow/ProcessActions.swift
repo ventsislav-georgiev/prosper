@@ -262,6 +262,8 @@ final class ProcessActions: ObservableObject {
     var stuck: ((ProcessRow) -> String?)?
     /// #3235: opens the window Search Stacks with these programs, or says why not.
     var stacks: (([ProcessRow]) -> String?)?
+    /// #3210: the entry "Open in Process Lab"; nil: that extension is off.
+    var lab: ((ProcessRow) -> NSMenuItem?)?
     /// #3155: the entry "Service" of its menu; nil: there is none for it.
     var service: ((ProcessRow) -> NSMenuItem?)?
     /// #3150: the entry "Window"; nil: there is none.

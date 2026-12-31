@@ -31,6 +31,8 @@ public enum MetaCommand: String, Sendable {
     case openSystemInformation
     /// #3375: open the window Find Open Files, with the same extension.
     case openFindFiles
+    /// #3210: open the window of Process Lab. Listed only while its extension is on.
+    case openProcessLab
 
     public static func parse(_ input: String) -> MetaCommand? {
         let s = input.trimmingCharacters(in: .whitespaces).lowercased()
@@ -61,6 +63,7 @@ public enum MetaCommand: String, Sendable {
         case .openProcessInspector: return "Open Process Inspector"
         case .openSystemInformation: return "Open System Information"
         case .openFindFiles: return "Find Open Files"
+        case .openProcessLab: return "Open Process Lab"
         }
     }
 }

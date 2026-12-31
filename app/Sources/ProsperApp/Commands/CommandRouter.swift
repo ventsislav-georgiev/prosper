@@ -484,7 +484,8 @@ enum CommandRouter {
                             commands: reg?.commandSearchEntries() ?? [],
                             menus: extensionLive(menusID) ? menus.cached() : [],
                             menuApp: menus.appName,
-                            processInspector: extensionLive(processInspectorID))
+                            processInspector: extensionLive(processInspectorID),
+                            processLab: extensionLive(processLabID))
         }
         // Overlap the bookmark Lua call (off-main lane + JSON decode) with the CPU
         // scoring of apps/quicklinks below, instead of serializing after them.
@@ -532,7 +533,9 @@ enum CommandRouter {
         for e in nativeEntries where e.meta != .openProcessInspector || snap.processInspector {
             if e.meta == .openSystemInformation, !snap.processInspector { continue }   // #3100: the same extension's
             if e.meta == .openFindFiles, !snap.processInspector { continue }   // #3375: likewise
+            if e.meta == .openProcessLab, !snap.processLab { continue }   // #3210
             if let s = e.meta == .openFindFiles ? findFilesScore(q: q, tokens: tokens)
+                : e.meta == .openProcessLab ? processLabScore(q: q, tokens: tokens)
                 : SearchScore.score(q: q, tokens: tokens, matchText: e.haystack, tieLen: e.title.count) {
                 hits.append(SearchHit(kind: .command, title: e.title, subtitle: "Prosper",
                                       score: s, commandIcon: e.icon, metaCommand: e.meta))
@@ -606,6 +609,8 @@ enum CommandRouter {
         ("System Information", "system information performance graphs cpu memory disk", "chart.xyaxis.line", .openSystemInformation),
         // #3375: found by other words for it too; those are never shown.
         (findFilesTitle, findFilesHaystack, "doc.text.magnifyingglass", .openFindFiles),
+        // #3210: likewise.
+        (processLabTitle, processLabHaystack, "memorychip", .openProcessLab),
     ]
 
     private static let findFilesTitle = "Who Has This Open"
@@ -613,11 +618,18 @@ enum CommandRouter {
 
     /// #3386: a word of its title counts as anywhere. The other words are common ones ("use", "file"): with them it stands
     /// below every app, since the weakest hit on an app's name has 101 points.
-    static func findFilesScore(q: String, tokens: [String]) -> Int? {
-        func score(_ text: String) -> Int? { SearchScore.score(q: q, tokens: tokens, matchText: text, tieLen: findFilesTitle.count) }
-        if let own = score(findFilesTitle.lowercased()), own > 200 { return own }
-        return score(findFilesHaystack).map { $0 / 10 }
+    static func findFilesScore(q: String, tokens: [String]) -> Int? { score(q, tokens, title: findFilesTitle, others: findFilesHaystack) }
+    private static func score(_ q: String, _ tokens: [String], title: String, others: String) -> Int? {
+        func score(_ text: String) -> Int? { SearchScore.score(q: q, tokens: tokens, matchText: text, tieLen: title.count) }
+        if let own = score(title.lowercased()), own > 200 { return own }
+        return score(others).map { $0 / 10 }
     }
+
+    private static let processLabTitle = "Process Lab"
+    /// #3210: found by the name people know from another system; it is never shown.
+    static let processLabHaystack = "open process lab cheat engine memory game trainer hex"
+    /// "memory", "game" and "open" are common words too.
+    static func processLabScore(q: String, tokens: [String]) -> Int? { score(q, tokens, title: processLabTitle, others: processLabHaystack) }
 
     /// #2886: what finds the Sessions mode; the scored text, lowercased. Only words for the mode itself: a word-start hit
     /// scores above an app with a long name, so a common word here would take Return from it.
@@ -625,6 +637,9 @@ enum CommandRouter {
 
     /// #3021: the extension the Process Inspector entry comes and goes with.
     private static let processInspectorID = "com.prosper.processinspector"
+
+    /// #3210: likewise.
+    private static let processLabID = "com.prosper.processlab"
 
     /// Bookmark extension id, shared by the snapshot + fetch.
     private static let bookmarksID = "com.prosper.bookmarks"
@@ -642,6 +657,7 @@ enum CommandRouter {
         let menus: [MenuCommand]
         let menuApp: String
         let processInspector: Bool
+        let processLab: Bool
     }
 
     /// Ranked bookmark rows (off-main Lua lane + decode), or [] when bookmarks are

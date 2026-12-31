@@ -405,6 +405,7 @@ package enum ShortcutAction: String, CaseIterable, Sendable {
     case agentIsland
     case sessionsMode
     case processInspector
+    case processLab
 
     package var title: String {
         switch self {
@@ -432,6 +433,7 @@ package enum ShortcutAction: String, CaseIterable, Sendable {
         case .agentIsland: return "Open Agent Island"
         case .sessionsMode: return "Open Sessions Mode"
         case .processInspector: return "Open Process Inspector"
+        case .processLab: return "Open Process Lab"
         }
     }
 
@@ -462,6 +464,7 @@ package enum ShortcutAction: String, CaseIterable, Sendable {
         case .agentIsland: return 22
         case .sessionsMode: return 23
         case .processInspector: return 24
+        case .processLab: return 25
         }
     }
 
@@ -481,6 +484,7 @@ package enum ShortcutAction: String, CaseIterable, Sendable {
         case .agentSessions, .agentIsland, .sessionsMode: return "com.prosper.agentisland"
         // #3021: its window belongs to the extension.
         case .processInspector: return "com.prosper.processinspector"
+        case .processLab: return "com.prosper.processlab"   // #3210
         default: return nil
         }
     }
@@ -560,6 +564,9 @@ package enum ShortcutAction: String, CaseIterable, Sendable {
             return unsetKeyCombo
         case .processInspector:
             // #3021: opt-in; the launcher's Process Inspector entry is there without a key.
+            return unsetKeyCombo
+        case .processLab:
+            // #3210: likewise.
             return unsetKeyCombo
         }
     }

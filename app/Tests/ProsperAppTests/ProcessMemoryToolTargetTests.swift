@@ -172,9 +172,9 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
         }
     }
 
-    /// #3400: one file makes the tool, through the one door of ProcessMemoryToolAppSide; it names nothing of the wire. And nothing makes
-    /// that file's window: neither a menu nor a command, a shortcut, a setting or the control channel (#3210 does).
-    func testOneFileInProsperUsesItNothingOpensItAndTheRootDoesNotOfferIt() throws {
+    /// #3400: one file makes the tool, through the one door of ProcessMemoryToolAppSide; it names nothing of the wire. #3210:
+    /// its window is made in one file, the gate, which the runner, the shortcut and the menu of a process call, and nothing else does.
+    func testOneFileInProsperUsesItOneOpensItAndTheRootDoesNotOfferIt() throws {
         let app = try sources("ProsperApp")
         XCTAssertGreaterThan(app.count, 100)
         for (file, text) in app where file != "ProcessLabTool.swift" {
@@ -184,7 +184,17 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
         XCTAssertEqual(Set(ImportScan.modules(in: door)), ["Foundation", "ProcessMemoryCore", "ProcessMemoryToolAppSide", "ProsperEngineKernel", "StatsCore"])
         XCTAssertEqual(count("MemoryToolStart.make(", door), 1)
         XCTAssertFalse(door.contains("MemoryToolClient"))
-        for (file, text) in app where file != "ProcessLabWindow.swift" { XCTAssertFalse(text.contains("ProcessLabWindow"), "\(file) opens the window") }
+        for (file, text) in app where !["ProcessLabWindow.swift", "ProcessLabGate.swift"].contains(file) {
+            XCTAssertEqual(count("ProcessLabWindow", text), file == "AppDelegate.swift" ? count("ProcessLabWindow.themedIdentifier", text) : 0, "\(file) opens the window")
+        }
+        XCTAssertEqual(count("ProcessLabWindow()", try XCTUnwrap(app["ProcessLabGate.swift"])), 1)
+        let callers = app.filter { file, text in
+            file != "ProcessLabGate.swift" && text.split(separator: "\n").contains { $0.contains("ProcessLabGate") && !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+        }.keys.sorted()
+        XCTAssertEqual(callers, ["AppDelegate.swift", "ControlExtensions.swift", "ProcessInspectorWindow.swift", "RunnerPanel.swift"])
+        XCTAssertEqual(count("ProcessLabGate", try XCTUnwrap(app["ControlExtensions.swift"])), 1, "its id, to keep agents out")
+        XCTAssertEqual(app.values.map { count("ProcessLabToolCalls.isThere(", $0) }.reduce(0, +), 1, "asked in one place")
+        XCTAssertEqual(app.values.map { count("ProcessLabGate.isOffered", $0) }.reduce(0, +), 2, "at the start, and in a comment")
         XCTAssertFalse(try XCTUnwrap(app["ProcessLabWindow.swift"]).contains("static let shared"))
         let repo = Self.appDir.deletingLastPathComponent()
         let root = try String(contentsOf: repo.appendingPathComponent("Package.swift"), encoding: .utf8)

@@ -495,6 +495,7 @@ public final class ExtensionRegistry: ObservableObject {
         for child in children {
             guard (try? child.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
             else { continue }
+            if withheldBuiltIns[child.lastPathComponent] != nil { continue }
             let dest = userDir.appendingPathComponent(child.lastPathComponent, isDirectory: true)
             // Development / unstamped bundles report host 0.0.0. There, ALWAYS
             // overwrite from the bundle — the source tree is the single source of
@@ -553,6 +554,10 @@ public final class ExtensionRegistry: ObservableObject {
     /// (Violet became Royal Purple; ThemeStore.renamedThemeIDs moves its users).
     package static let retiredBuiltIns = ["theme-violet": "com.prosper.theme.violet"]
 
+    /// #3210: folder name -> id of the built-ins that this Prosper cannot run. They are neither seeded nor loaded, a copy from before
+    /// included, and no other folder has their id. What the person had turned on stays kept. Set before `discover`.
+    package var withheldBuiltIns: [String: String] = [:]
+
     /// #1246: bundled folder name -> the id its pristine copy declares. A pristine copy that does not load is left out.
     private func bundledIDsByFolder() -> [String: String] {
         guard let pristineRoot = systemPristineDir else { return [:] }
@@ -598,6 +603,7 @@ public final class ExtensionRegistry: ObservableObject {
                     directory: entry, isSystem: false, hostVersion: hostVersion)
                 // #1794: the seeded copy of a built-in that no longer ships stays on disk but never loads.
                 if Self.retiredBuiltIns[entry.lastPathComponent] == loaded.id { continue }
+                if withheldBuiltIns.values.contains(loaded.id) { continue }
                 // #1246: a system record is a bundled folder holding the id its bundled copy declares, never a name alone.
                 let isSystem = bundledIDs[entry.lastPathComponent] == loaded.id
                 loads.append(isSystem ? LoadedExtension(manifest: loaded.manifest, directory: entry, isSystem: true) : loaded)

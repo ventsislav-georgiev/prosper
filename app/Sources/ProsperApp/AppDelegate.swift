@@ -206,6 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // #2012: the ccpool names move to the Agent Account Pool's (record sets, keys, folder) before discover() reads
         // the record sets and before the pool runtime builds; after the first launch, one marker read.
         AgentPoolMigration.migrateV1()
+        extensions.withheldBuiltIns = ProcessLabGate.withheld(isOffered: ProcessLabGate.isOffered)   // #3210: asked once
         extensions.discover()
         // System Stats menu-bar monitors. No-ops entirely when disabled (the
         // default) — no poller, no status items until the user opts in.
@@ -234,6 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AgentsWindow.shared.mapOn = agentsMapExtLive   // #2905: opt-in; off, nothing of the map exists
         AgentsWindow.shared.cleanupOn = agentsCleanupExtLive   // #2965: opt-in too
         ProcessInspectorWindow.shared.extLive = processInspectorExtLive   // #3021: opt-in too
+        ProcessLabGate.shared.isOn = processLabExtLive   // #3210: opt-in too
 
         // Per-app volume mixer: opt-in, so no status item and no audio taps
         // until the preference is on (the controller re-checks it on reload).
@@ -462,6 +464,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AgentsWindow.shared.mapOn = self.agentsMapExtLive
             AgentsWindow.shared.cleanupOn = self.agentsCleanupExtLive
             ProcessInspectorWindow.shared.extLive = self.processInspectorExtLive   // off closes the window
+            ProcessLabGate.shared.isOn = self.processLabExtLive   // likewise
             self.reconcileMouse()
         }
 
@@ -878,6 +881,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case ProcessInspectorWindow.themedIdentifier:   // #3021
                 SettingsWindow.applyWindowOpacity(win)
                 win.contentMinSize = ProcessInspectorWindow.contentMinSize(scale: scale)
+            case ProcessLabWindow.themedIdentifier:   // #3210
+                SettingsWindow.applyWindowOpacity(win)
+                win.contentMinSize = ProcessLabView.smallestSize(scale: scale)
             case ProcessDetailWindows.themedIdentifier:   // #3122
                 SettingsWindow.applyWindowOpacity(win)
                 win.contentMinSize = ProcessDetailWindows.contentMinSize(scale: scale)
@@ -940,6 +946,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .agentIsland: return { AgentIslandController.shared.toggleFocused() }
         case .sessionsMode: return { runner().toggleSessions() }   // #2886
         case .processInspector: return { ProcessInspectorWindow.shared.toggleFromShortcut() }   // #3021
+        case .processLab: return { ProcessLabGate.shared.toggleFromShortcut() }   // #3210
         case .calendarTogglePopup: return { CalendarBarController.shared.toggleFromShortcut() }
         default: return nil
         }
@@ -1013,6 +1020,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         addWindow(.agentIsland)   // #1536: off by default (no combo), so nothing registers until one is recorded
         addWindow(.sessionsMode)  // #2886: off by default too
         addWindow(.processInspector)  // #3021: off by default too
+        addWindow(.processLab)  // #3210: off by default too
 
         // Built-in window management: snap the frontmost window to a screen edge,
         // maximize, or centre it. Applied via Accessibility to whatever app is
@@ -1483,6 +1491,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Whether the Cleanup after agents extension is enabled + trusted (#2965).
     private var agentsCleanupExtLive: Bool {
         extensions.record(id: "com.prosper.agentscleanup")?.isLive ?? false
+    }
+
+    /// Whether Process Lab is in this Prosper, enabled + trusted (#3210).
+    private var processLabExtLive: Bool {
+        extensions.record(id: "com.prosper.processlab")?.isLive ?? false
     }
 
     /// Whether the Process Inspector extension is enabled + trusted (#3021).

@@ -455,6 +455,7 @@ final class SettingsSearchTests: XCTestCase {
     func testEveryNativeExtensionPageIsIndexedOrLeftOutByName() throws {
         let leftOut: Set = [
             "com.prosper.agentsmap", "com.prosper.agentscleanup",   // one line of text while Agent Island is off
+            "com.prosper.processlab",   // #3210: the shortcut alone, as every page has one
         ]
         let source = try String(contentsOf: appRoot.appendingPathComponent("Sources/ProsperApp/SettingsWindow.swift"), encoding: .utf8)
         let start = try XCTUnwrap(source.range(of: "switch extID {"))
