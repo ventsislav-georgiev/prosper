@@ -31,6 +31,8 @@ extension LaunchJob {
 public final class LaunchSignerStore: Sendable {
     public static let live = LaunchSignerStore()
     public static let most = 1_024
+    /// Bytes of a program: a check reads all of them.
+    static let largest: off_t = 500_000_000
     static let guarded = "macOS guards this file's folder"
 
     private struct Key: Hashable, Sendable {
@@ -62,15 +64,17 @@ public final class LaunchSignerStore: Sendable {
     var count: Int { known.withLock { $0.count } }
 
     public func signer(_ path: String) -> LaunchSigner {
-        // Not where macOS would ask the person first, neither by the path nor by where its links lead.
-        guard !ProcessBundle.isGuarded(path) else { return .signed(.notRead(Self.guarded)) }
+        // Not where macOS would ask the person first, neither by the path nor by where its links lead. #3442: a notice reads this
+        // without a press, and another program wrote the path.
+        guard !FileSignature.isGuarded(path) else { return .signed(.notRead(Self.guarded)) }
         guard let found = realpath(path, nil) else { return Self.failed(errno) }
         let real = String(cString: found)
         free(found)
-        guard !ProcessBundle.isGuarded(real) else { return .signed(.notRead(Self.guarded)) }
+        guard !FileSignature.isGuarded(real) else { return .signed(.notRead(Self.guarded)) }
         var about = stat()
         guard stat(real, &about) == 0 else { return Self.failed(errno) }
         guard about.st_mode & S_IFMT == S_IFREG else { return .signed(.notRead("it is not a file")) }
+        guard about.st_size <= Self.largest else { return .signed(.notRead("it is too large")) }
         let key = Key(real, about)
         if let old = known.withLock({ $0[key] }) { return .signed(old) }
         let new = read(real)

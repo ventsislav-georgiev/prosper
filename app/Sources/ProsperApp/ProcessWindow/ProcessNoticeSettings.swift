@@ -5,7 +5,7 @@ import SwiftUI
 struct ProcessNoticePane: View {
     @ObservedObject var model: ProcessNotices
 
-    static let keeps = "macOS keeps notices in its own list, Notification Center, until you clear them there. At most one comes in 5 seconds; what happens meanwhile is counted in one notice."
+    static let keeps = "macOS keeps notices in its own list, Notification Center, until you clear them there; the names of programs can show on the locked screen. At most one comes in 5 seconds; what happens meanwhile is counted in one notice."
     static let refused = "macOS does not let Prosper send notices, so nothing comes."
     static let waits = "Nothing comes until you answer the question of macOS."
 
@@ -13,7 +13,7 @@ struct ProcessNoticePane: View {
         switch kind {
         case .started: "Your own programs, at once. Those of other users only while the Process Inspector's window is open. On a busy Mac this takes about 1 to 2 seconds of processor time in an hour."
         case .ended: "With how long the program ran and how it ended. Together with new programs it costs nothing more."
-        case .added: "When a program puts an agent or a daemon where macOS starts it by itself. Prosper only watches the folders, which costs nothing while they stay as they are."
+        case .added: "When a program puts an agent or a daemon where macOS starts it by itself. A hint, no protection: a service whose file is changed in place, or that an app registers from inside itself, is not seen. Watching the folders costs nothing while they stay as they are."
         case .removed: "When an agent or a daemon is taken out of these folders."
         }
     }

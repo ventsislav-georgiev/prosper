@@ -483,7 +483,8 @@ private extension ControlReply {
         var late = 0
         let ended = await until {
             if view.input.documents != documents, r.act != nil { late += 1 }
-            return over.value
+            // The click is answered when the next page begins to load, on a slow Mac before it is there.
+            return over.value && view.input.documents != documents
         }
         if !ended { wait.cancel() }
         XCTAssertTrue(ended)

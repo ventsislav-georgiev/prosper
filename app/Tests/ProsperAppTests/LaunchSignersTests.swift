@@ -73,10 +73,23 @@ final class LaunchSignersTests: XCTestCase {
         XCTAssertEqual(store.signer("/nowhere/to/be/found"), .missing)
         XCTAssertEqual(store.signer(try link("dangling", to: "/nowhere/to/be/found")), .missing)
         let guarded = LaunchSigner.signed(.notRead(LaunchSignerStore.guarded))
-        XCTAssertEqual(store.signer("/Users/example/Documents/tool"), guarded, "also when it is not there: nobody looked")
+        for path in ["/Users/example/Documents/tool", "/users/example/documents/tool", "/Users/example/Pictures/tool", "/Users/example/.Trash/tool", "/net/example/tool"] {
+            XCTAssertEqual(store.signer(path), guarded, "\(path): also when it is not there: nobody looked")
+        }
         XCTAssertEqual(store.signer(try link("away", to: "/Volumes")), guarded, "by where its link leads")
         guard case .signed(.notRead) = store.signer(dir.path) else { return XCTFail("a folder is no program") }
         XCTAssertEqual(reads.paths, [])
+    }
+
+    /// #3442: a hole in a file takes no room on the disk.
+    func testAVeryLargeProgramIsNotRead() throws {
+        let dir = tempDir(), reads = Reads(), store = reads.store(), path = try file("large", in: dir), handle = try XCTUnwrap(FileHandle(forWritingAtPath: path))
+        defer { try? handle.close() }
+        try handle.truncate(atOffset: UInt64(LaunchSignerStore.largest) + 1)
+        XCTAssertEqual(store.signer(path), .signed(.notRead("it is too large")))
+        XCTAssertEqual(reads.paths, [])
+        try handle.truncate(atOffset: UInt64(LaunchSignerStore.largest))
+        XCTAssertEqual(store.signer(path), .signed(.apple))
     }
 
     func testWhatIsBad() {
