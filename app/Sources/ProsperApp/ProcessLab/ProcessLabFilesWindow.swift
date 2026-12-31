@@ -53,6 +53,7 @@ final class ProcessLabFilesWindow {
         guard let window else { return }
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers = []
+        for sheet in window.sheets { (sheet as? ProcessLabUsesWindow)?.close() }       // #3485
         model.close()
         self.window = nil
         DockPolicy.windowDidHide(window)

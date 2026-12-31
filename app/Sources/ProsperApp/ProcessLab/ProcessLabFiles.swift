@@ -11,6 +11,8 @@ import StatsCore
 final class ProcessLabFiles: ObservableObject {
     typealias Run = (@escaping @Sendable () -> Void) -> Void
     enum Stand: Equatable { case none, open, ended, closed }
+    /// #3485: what is shown of the chosen file.
+    enum Page: String, CaseIterable { case names = "Names", texts = "Texts" }
 
     /// The kinds of names as a person switches them.
     enum Switch: String, CaseIterable {
@@ -54,7 +56,10 @@ final class ProcessLabFiles: ObservableObject {
     @Published private(set) var counts = (fits: 0, all: 0)
     /// In the names and paths of the files.
     @Published var filter = "" { didSet { if filter != oldValue { filterFiles(was: oldValue) } } }
-    @Published private(set) var chosen: ProgramModule?
+    @Published private(set) var chosen: ProgramModule? { didSet { texts.follow(chosen, names) } }
+    @Published var page = Page.names
+    /// #3485: the texts of the chosen file, and who uses what.
+    let texts: ProcessLabTextList
     @Published private(set) var chosenState = ProgramNamesState.notLoaded
     @Published var typed = "" { didSet { if typed != oldValue { askNames() } } }
     @Published private(set) var off: Set<Switch> = []
@@ -74,7 +79,7 @@ final class ProcessLabFiles: ObservableObject {
     private let session: ProcessLabSession, clock: ProcessLabClock, now: () -> Double, run: Run
     private let namesOf: (ProcessLabSession) -> ProgramNames?
     private var watches: Set<AnyCancellable> = []
-    private var names: ProgramNames?
+    private(set) var names: ProgramNames?
     /// Goes up with each program: what is still under way for the one before does not count.
     private var turn = 0
     private var ticker: AnyObject?, lastLook = -Double.infinity, looking: Wanted?
@@ -95,6 +100,7 @@ final class ProcessLabFiles: ObservableObject {
          names: @escaping (ProcessLabSession) -> ProgramNames? = { $0.names }) {
         (self.session, self.locale, self.clock, self.now, self.run, namesOf) = (session, locale ?? session.panel.locale, clock, now, run, names)
         list = PlainList(name: "loaded files", columns: Self.columns)
+        texts = ProcessLabTextList(ProcessLabUses(session: session, locale: locale, run: run, names: names))
         list.isPrivate = true
         list.treeColumn = Column.name.rawValue
         list.copying = [
@@ -166,12 +172,13 @@ final class ProcessLabFiles: ObservableObject {
         isVisible = false
         watches = []
         forget()
+        texts.close()
     }
 
     // MARK: when it reads
 
     /// Something of the window can be seen. Covered, nothing is read and no timer runs.
-    var isVisible = false { didSet { if isVisible != oldValue { wake() } } }
+    var isVisible = false { didSet { if isVisible != oldValue { wake(); texts.see(isVisible) } } }
 
     private func wake() {
         guard isVisible, stand == .open, let names, names.listState != .gone else {
@@ -453,8 +460,8 @@ final class ProcessLabFiles: ObservableObject {
     /// Command-F: the filter of the table that has the keys, else that of the files.
     func find(from responder: NSResponder?) {
         var view = responder as? NSView
-        while let one = view, !(one is ProcessLabNamesPane) { view = one.superview }
-        guard let field = (view == nil ? filesField : namesField)?.view else { return }
+        while let one = view, !(one is ProcessLabNamesPane || one is ProcessLabRowsPane) { view = one.superview }
+        guard let field = (view == nil ? filesField : view is ProcessLabRowsPane ? texts.field : namesField)?.view else { return }
         field.window?.makeFirstResponder(field)
     }
 

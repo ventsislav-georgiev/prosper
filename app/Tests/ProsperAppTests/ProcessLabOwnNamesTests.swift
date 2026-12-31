@@ -365,7 +365,7 @@ final class ProcessLabOwnNamesTests: XCTestCase {
         await settle(s)
         let pane = try XCTUnwrap(Self.views(ProcessLabHitsPane.self, in: s.window.contentView).first)
         pane.present = { sheet, _ in s.hands.sheets.append(sheet) }
-        let item = try XCTUnwrap(pane.menu(at: 1)?.items.last as? ProcessMenuItem)
+        let item = try XCTUnwrap(pane.menu(at: 1)?.items.first { $0.title == "Name This Address\u{2026}" } as? ProcessMenuItem)
         XCTAssertEqual(item.title, "Name This Address\u{2026}")
         XCTAssertTrue(item.isEnabled)
         _ = item.target?.perform(item.action, with: item)
@@ -431,7 +431,7 @@ final class ProcessLabOwnNamesTests: XCTestCase {
         let pane = try XCTUnwrap(Self.views(ProcessLabNamesPane.self, in: files.window?.contentView).first), found = try XCTUnwrap(files.model.found)
         let place = try XCTUnwrap(found.rows(0..<found.count).firstIndex { $0.address != nil }), row = try XCTUnwrap(found.rows(place..<place + 1).first), address = try XCTUnwrap(row.address)
         pane.present = { sheet, _ in s.hands.sheets.append(sheet) }
-        let item = try XCTUnwrap(pane.menu(row: place).items.last as? ProcessMenuItem)
+        let item = try XCTUnwrap(pane.menu(row: place).items.first { $0.title == "Name This Address\u{2026}" } as? ProcessMenuItem)
         XCTAssertTrue(item.title == "Name This Address\u{2026}" && item.isEnabled)
         item.press()
         let form = try XCTUnwrap(s.hands.sheets.last as? ProcessLabNameWindow).form

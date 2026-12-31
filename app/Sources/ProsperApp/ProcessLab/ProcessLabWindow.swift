@@ -78,6 +78,8 @@ final class ProcessLabWindow {
         model.kept.onShowBytes = { [weak self] in self?.showBytes($0) }
         model.showCode = { [weak self] in self?.showCode($0) }      // #3481
         model.kept.onShowCode = { [weak self] in self?.showCode($0) }
+        model.uses.onShowBytes = { [weak self] in self?.showBytes($0) }       // #3485
+        model.uses.onGo = { [weak self] in self?.goTo($0) }
         func watch(_ center: NotificationCenter, _ name: Notification.Name, _ object: AnyObject?, _ run: @escaping @MainActor () -> Void) {
             observers.append(center.addObserver(forName: name, object: object, queue: .main) { _ in MainActor.assumeIsolated { run() } })
         }
@@ -136,6 +138,7 @@ final class ProcessLabWindow {
         new.model.onShowBytes = { [weak self] in self?.showBytes($0) }      // #3445
         new.onClose = { [weak self] in self?.files = nil }
         files = new
+        new.model.texts.uses = model.uses       // #3485
         // #3443
         new.model.onGo = { [weak self] in self?.goTo($0) }
         new.model.nameSheet = { [weak own = model.own] in own?.sheet(for: $0, $1) }

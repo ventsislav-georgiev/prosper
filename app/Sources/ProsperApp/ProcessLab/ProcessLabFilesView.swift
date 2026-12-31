@@ -6,7 +6,7 @@ import SwiftUI
 struct ProcessLabFilesView: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var model: ProcessLabFiles
-    static let filesVoice = "Filter the files by name or path", namesVoice = "Filter the names"
+    static let filesVoice = "Filter the files by name or path", namesVoice = "Filter the names", textsVoice = "Filter the texts"
     nonisolated static func usualSize(scale: CGFloat) -> NSSize { NSSize(width: 980 * scale, height: 680 * scale) }
     nonisolated static func smallestSize(scale: CGFloat) -> NSSize { NSSize(width: 760 * scale, height: 440 * scale) }
 
@@ -19,14 +19,20 @@ struct ProcessLabFilesView: View {
             .frame(maxHeight: .infinity)
             border
             VStack(spacing: 0) {
-                names
-                border
-                ProcessLabNamesView(model: model, found: model.found, generation: liveTheme.generation)
-                    .overlay {
-                        if let instead = model.insteadOfNames {
-                            Text(verbatim: instead).font(Neon.font(12)).foregroundStyle(Neon.textPrimary).multilineTextAlignment(.center).padding(sz(20)).allowsHitTesting(false)
+                if model.page == .texts {
+                    ProcessLabTextsHead(texts: model.texts) { title($0, $1) }
+                    border
+                    ProcessLabTextsView(texts: model.texts)
+                } else {
+                    names
+                    border
+                    ProcessLabNamesView(model: model, found: model.found, generation: liveTheme.generation)
+                        .overlay {
+                            if let instead = model.insteadOfNames {
+                                Text(verbatim: instead).font(Neon.font(12)).foregroundStyle(Neon.textPrimary).multilineTextAlignment(.center).padding(sz(20)).allowsHitTesting(false)
+                            }
                         }
-                    }
+                }
             }
             .frame(maxHeight: .infinity)
         }
@@ -36,6 +42,13 @@ struct ProcessLabFilesView: View {
     private var border: some View { Rectangle().fill(Neon.stroke).frame(height: 1) }
 
     private func title(_ name: String, _ words: String) -> some View {
+        HStack(spacing: sz(8)) {
+            line(name, words)
+            Picker("", selection: $model.page) { ForEach(ProcessLabFiles.Page.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+                .pickerStyle(.segmented).labelsHidden().fixedSize().accessibilityLabel("Shown part of the file")
+        }
+    }
+    private func line(_ name: String, _ words: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: sz(8)) {
             Text(verbatim: name).font(Neon.font(13, weight: .semibold)).foregroundStyle(Neon.textPrimary).lineLimit(1).truncationMode(.middle).help(Text(verbatim: name))
             Text(verbatim: words).monospacedDigit().font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(1).help(Text(verbatim: words))
@@ -46,7 +59,7 @@ struct ProcessLabFilesView: View {
 
     private var files: some View {
         VStack(alignment: .leading, spacing: sz(5)) {
-            title(model.stand == .none ? ProcessLabView.none : model.program, model.status)
+            ProcessLabTextsStatus(texts: model.texts, status: model.status) { line(model.stand == .none ? ProcessLabView.none : model.program, $0) }
             HStack(spacing: sz(8)) {
                 ProcessLabField(prompt: "Filter files", voice: Self.filesVoice, text: model.filter, set: { [weak model] in model?.filter = $0 },
                                 enter: { [weak model] in model?.list.focusTable?() }, escape: { [weak model] in model?.filter = "" },

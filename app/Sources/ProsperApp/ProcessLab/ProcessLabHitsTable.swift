@@ -291,6 +291,7 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         menu.addItem(processLabNameItem(address) { [weak self] in
             if let self, let window, let model = self.model { present(model.own.sheet(for: $0, ""), window) }
         })
+        menu.addItem(processLabUsesItem(address, .users, model.uses) { [weak self] in if let self, let window { present($0, window) } })      // #3485
         return menu
     }
 

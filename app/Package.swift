@@ -310,6 +310,8 @@ let package = Package(
                 "ProsperEngine",
                 // #2644: the account pool component (section 3 step 8).
                 "ProsperAgentPool",
+                // #3485: the texts of a library and who uses what, for Process Lab.
+                "ImageUsesCore",
                 // #2686: the Launcher component (section 3 step 12, part 12a).
                 "ProsperLauncher",
                 // #2701: the Clipboard component (section 3 step 12, part 12b).
@@ -512,7 +514,7 @@ let package = Package(
             dependencies: ["InstructionCore"]
         ),
         // #3414: who uses a text, a function or an address of a library: pure code over bytes that are handed in, as the two it links.
-        // InstructionCore is for Intel alone; ARM needs only whole words. Nothing but the tests links it yet. App-only.
+        // InstructionCore is for Intel alone; ARM needs only whole words. The app links it (#3485). App-only.
         .target(
             name: "ImageUsesCore",
             dependencies: ["ProcessMemoryCore", "InstructionCore"]

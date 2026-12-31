@@ -186,6 +186,7 @@ final class KeptTableViewTests: XCTestCase {
         s.rig.model.onShowCode = { code.append($0) }
         try (s.item("Show Code Here", in: s.controller.menu(at: 1)) as? ProcessMenuItem)?.press()
         XCTAssertEqual(code, shown)
+        XCTAssertFalse(try s.item("Used By\u{2026}", in: menu).isEnabled, "nothing here can tell")        // #3485
         XCTAssertEqual(s.controller.selected, [s.ids[1]], "the row under the pointer")
         try (s.item("Show Value", "Binary (0 and 1)", in: menu) as? ProcessMenuItem)?.press()
         XCTAssertEqual(model.list[s.ids[1]]?.data?.show, .binary)

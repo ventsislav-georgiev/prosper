@@ -614,6 +614,7 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         menu.addItem(processLabNameItem(address, isOn: model.nameSheet != nil) { [weak self] in
             if let self, let window = outline.window, let sheet = model.nameSheet?($0, rows.first?.name ?? "") { present(sheet, window) }
         })
+        menu.addItem(processLabUsesItem(model.isGone ? nil : address, .users, model.uses) { [weak self] in if let self, let window = outline.window { present($0, window) } })      // #3485
         menu.addItem(.separator())
         add("Copy", to: menu, isEnabled: !ids.isEmpty) { $0.model.copy(ids) }
         add("Paste", to: menu) { $0.paste() }

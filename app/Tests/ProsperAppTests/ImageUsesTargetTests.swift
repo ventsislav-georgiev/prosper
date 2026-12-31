@@ -10,7 +10,7 @@ final class ImageUsesTargetTests: XCTestCase {
     func testWhoLinksIt() throws {
         let app = try text("Package.swift")
         XCTAssertNotNil(app.firstMatch(of: #/\.target\(\s*name:\s*"ImageUsesCore",\s*dependencies:\s*\["ProcessMemoryCore", "InstructionCore"\]\s*\)/#))
-        XCTAssertEqual(app.components(separatedBy: #""ImageUsesCore""#).count - 1, 2, "its own name and the tests")
+        XCTAssertEqual(app.components(separatedBy: #""ImageUsesCore""#).count - 1, 3, "its own name, the app and the tests")
         let root = try text("../Package.swift")
         XCTAssertTrue(root.contains("ProsperEngineKernel"), "the root manifest was read")
         XCTAssertFalse(root.contains("ImageUsesCore"))

@@ -75,6 +75,8 @@ final class KeptTableModel {
     weak var hotkeys: ProcessLabHotkeys?
     /// #3443: the own name of an address, and the sheet that gives it one. Nil: nothing here has names.
     var ownName: ((UInt64) -> String?)?, nameSheet: ((UInt64, _ wish: String) -> NSWindow?)?
+    /// #3485: who uses an address of a loaded file. Nil: nothing here can tell.
+    weak var uses: ProcessLabUses?
     /// Selects the row. False: it is not among those shown.
     var showRow: ((KeptID) -> Bool)?
     private(set) lazy var steps = KeptUndoSteps(locale: locale, has: { [weak self] in ($0 ? self?.list.undoAct : self?.list.redoAct) != nil },

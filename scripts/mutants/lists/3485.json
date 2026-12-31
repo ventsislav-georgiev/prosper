@@ -1,0 +1,27 @@
+{
+  "entry": 3485,
+  "filter": "ProcessLabTextsTests",
+  "mutants": [
+    {"name": "m1_the_build_id_is_not_compared", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabLibrary.swift",
+     "old": "let head = try? ImageHead(file: file, part: part), head.buildID == id else", "new": "let head = try? ImageHead(file: file, part: part), id == id else",
+     "expect": "killed", "filter": "ProcessLabTextsTests/testOnlyTheSameBuildIsReadFromTheDisk"},
+    {"name": "m2_a_late_answer_counts", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabUses.swift",
+     "old": "        guard turn == from else { return }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabTextsTests/testALateAnswerOfTheLibraryBeforeCountsForNothing"},
+    {"name": "m3_the_reading_goes_on_after_closing", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabUses.swift",
+     "old": "if seats.isEmpty { stop() } else", "new": "if seats.isEmpty {} else",
+     "expect": "killed", "filter": "ProcessLabTextsTests/testClosingTheWindowEndsTheReading"},
+    {"name": "m4_the_users_of_the_next_address", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabUsesSheet.swift",
+     "old": "?? own..<(own == .max ? own : own + 1)", "new": "?? (own + 1)..<(own + 2)",
+     "expect": "killed", "filter": "ProcessLabTextsTests/testTheUsersOfAFunction"},
+    {"name": "m5_the_gaps_are_not_said", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabLibrary.swift",
+     "old": "let all = uses.gaps.words + (letters.isAll", "new": "let all = [String]() + (letters.isAll",
+     "expect": "killed", "filter": "ProcessLabTextsTests/testWhatWasNotLookedAtIsSaid"},
+    {"name": "m6_a_second_press_reads_again", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabUses.swift",
+     "old": "reading?.key != key, ", "new": "",
+     "expect": "killed", "filter": "ProcessLabTextsTests/testAskedTwiceGivesOneReading"},
+    {"name": "m7_an_address_of_the_file_for_one_of_the_program", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabTexts.swift",
+     "old": "let start = text.address &+ shift", "new": "let start = text.address",
+     "expect": "killed", "filter": "ProcessLabTextsTests/testTheTextsWithTheirUsers"}
+  ]
+}

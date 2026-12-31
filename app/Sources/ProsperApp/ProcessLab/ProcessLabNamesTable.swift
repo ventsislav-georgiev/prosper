@@ -188,6 +188,11 @@ final class ProcessLabNamesPane: NSView, NSTableViewDataSource, NSTableViewDeleg
         menu.addItem(processLabNameItem(one?.address, isOn: model?.nameSheet != nil) { [weak self] in
             if let self, let window, let sheet = model?.nameSheet?($0, one?.name ?? "") { present(sheet, window) }
         })
+        // #3485
+        let uses = model?.texts.uses, isFunction = one?.kind == ProcessLabNames.word(.function) || one?.kind == ProcessLabNames.word(.nameless)
+        let show: (NSWindow) -> Void = { [weak self] in if let self, let window { present($0, window) } }
+        menu.addItem(processLabUsesItem(one?.address, .users, uses, names: model?.names, present: show))
+        menu.addItem(processLabUsesItem(isFunction ? one?.address : nil, .uses, uses, names: model?.names, present: show))
         return menu
     }
 }

@@ -571,6 +571,25 @@ final class ProcessLabWindowTests: XCTestCase {
         }
     }
 
+    /// #3485: of a hit and of a kept row, over the window.
+    func testAHitAndAKeptRowSayWhoUsesThem() async throws {
+        let s = try await stage()
+        await hits(s, 3)
+        let pane = try pane(s)
+        var sheets: [ProcessLabUsesWindow] = []
+        pane.present = { sheet, _ in if let sheet = sheet as? ProcessLabUsesWindow { sheets.append(sheet) } }
+        func item() throws -> ProcessMenuItem { try XCTUnwrap(pane.menu(at: 1)?.items.first { $0.title == "Used By\u{2026}" } as? ProcessMenuItem) }
+        XCTAssertTrue(try item().isEnabled, "the loaded files were not read yet")
+        try item().press()
+        XCTAssertEqual(sheets.map(\.list.address), [0x1004])
+        XCTAssertEqual(sheets.first?.list.way, .users)
+        sheets.first?.close()
+        XCTAssertTrue(s.model.kept.uses === s.model.uses)
+        XCTAssertTrue(s.model.uses.onGo != nil && s.model.uses.onShowBytes != nil)
+        s.session.close()
+        XCTAssertTrue(s.model.uses.sheet(for: 0x1004, .users) == nil)
+    }
+
     /// #3434
     func testAResultIsTypedOver() async throws {
         let s = try await stage()

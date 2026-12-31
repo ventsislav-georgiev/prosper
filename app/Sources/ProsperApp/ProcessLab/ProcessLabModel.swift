@@ -21,6 +21,8 @@ final class ProcessLabModel: ObservableObject {
     let saved: ProcessLabSaved
     /// #3443
     let own: ProcessLabOwnNames
+    /// #3485: who uses what in the loaded files.
+    let uses: ProcessLabUses
     /// #3447
     let amount: ProcessLabAmount
     @Published private(set) var libraries: PlaceLibraries?
@@ -70,8 +72,9 @@ final class ProcessLabModel: ObservableObject {
         self.saved = ProcessLabSaved(self.kept, saved)
         self.own = own ?? ProcessLabOwnNames(session: session)
         amount = ProcessLabAmount(session)
+        uses = ProcessLabUses(session: session)
         self.keptHeight = keptHeight ?? ProcessLabSplit.usual
-        (self.kept.hand, self.kept.hotkeys) = (hand, hotkeys)
+        (self.kept.hand, self.kept.hotkeys, self.kept.uses) = (hand, hotkeys, uses)
         self.kept.onStructure = { [weak self] in self?.showStructures($0, $1) }
         hand.onResults = { [weak self] in self?.objectWillChange.send() }
         hand.sayOfResults = { [weak self] in self?.note = $0 }
@@ -137,6 +140,7 @@ final class ProcessLabModel: ObservableObject {
         saved.leave()
         if let sheet { close(sheet) }
         own.close()
+        uses.close()
         isVisible = false
         hotkeys.close { [session] in session.close() }
         picker.stop()

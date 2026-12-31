@@ -390,6 +390,14 @@ public final class ProgramNames: @unchecked Sendable {
         }
     }
 
+    /// #3485: where the bytes of a module are read, for more than its names: our own copy of the shared cache when it is the same one
+    /// (`isOurs`), else the program. With its table when that was read whole. It may read, so not on the main thread.
+    package func bytes(of module: ProgramModule) -> (source: any ImageSource, isOurs: Bool, table: ImageTable?) {
+        let (cache, slot) = lock.withLock { (state.cache, state.slots[module.id]) }
+        let ours = own.flatMap { $0.holds(module, of: cache) ? $0 : nil }
+        return (ours?.memory ?? memory, ours != nil, slot.flatMap { $0.layer >= .whole ? $0.table : nil })
+    }
+
     /// One question, as in `names.answer { $0.names(of: addresses) }`. The modules that answered count as asked for, so their
     /// names are kept longer; it starts no reading. A long one, a filter or a name in all modules, not on the main thread.
     public func answer<Value>(_ question: (ProgramNamesView) -> ProgramAnswer<Value>) -> ProgramAnswer<Value> {

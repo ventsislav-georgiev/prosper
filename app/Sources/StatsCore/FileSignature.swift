@@ -101,7 +101,7 @@ public struct FileSignatureReader: Sendable {
 
     /// More than `ProcessBundle.isGuarded`: somebody else chose this path, so it can be written in any case ("/users/…/documents"
     /// is the same folder), and of a home's Library only the places where programs are.
-    static func isGuarded(_ path: String) -> Bool {
+    package static func isGuarded(_ path: String) -> Bool {
         if ProcessBundle.isGuarded(path) { return true }
         var parts = path.split(separator: "/").map { asTheDisk(String($0)) }
         if parts.starts(with: ["system", "volumes", "data"]) { parts.removeFirst(3) }
