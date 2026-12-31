@@ -1,4 +1,6 @@
 import AppKit
+import ProsperClipboard
+import ProsperCore
 import SwiftUI
 import XCTest
 @testable import ProcessMemoryCore
@@ -347,11 +349,14 @@ final class ProcessLabWindowTests: XCTestCase {
     func testHitsAreCopiedAndKept() async throws {
         let s = try await stage()
         await hits(s, 3)
+        clearClipboard()
         let copy = s.model.copy([0, 2])
         await s.rig.settle()
         await s.rig.answer(Rig.rows(0..<3))
         await copy?.value
-        XCTAssertEqual(s.hands.copied, ["program\t0\nlibshop.dylib\t2"])
+        XCTAssertEqual(clipboard, "program\t0\nlibshop.dylib\t2")
+        XCTAssertTrue(Pasteboard.general.types?.contains(NSPasteboard.PasteboardType(ClipboardCapture.concealedMarker)) == true, "nobody should keep it")
+        XCTAssertEqual(s.hands.copied, [], "the hits do not go the way of places and names")
         let keep = s.model.keep([2])
         await s.rig.settle()
         await s.rig.answer(Rig.rows(2..<3))
@@ -362,6 +367,75 @@ final class ProcessLabWindowTests: XCTestCase {
         s.session.send(.search)
         await s.rig.settle()
         XCTAssertNil(s.model.keep([0]), "New Search: there are none")
+    }
+
+    /// The test process's own clipboard, never that of the person.
+    private var clipboard: String? { Pasteboard.general.string(forType: .string) }
+    private func clearClipboard() {
+        Pasteboard.general.clearContents()
+        addTeardownBlock { @MainActor in _ = Pasteboard.general.clearContents() }
+    }
+
+    func testSomethingCopiedWhileTheHitsAreReadStays() async throws {
+        let s = try await stage()
+        await hits(s, 3)
+        clearClipboard()
+        let copy = s.model.copy([0, 2])
+        await s.rig.settle()
+        Pasteboard.general.clearContents()
+        Pasteboard.general.setString("other", forType: .string)
+        await s.rig.answer(Rig.rows(0..<3))
+        await copy?.value
+        XCTAssertEqual(clipboard, "other")
+    }
+
+    func testTheLaterOfTwoCopiesIsTheOneCopied() async throws {
+        let s = try await stage()
+        await hits(s, 3)
+        clearClipboard()
+        let first = s.model.copy([0])
+        await s.rig.settle()
+        let second = s.model.copy([2])
+        await s.rig.settle()
+        await s.rig.answer(Rig.rows(0..<1))
+        await s.rig.answer(Rig.rows(2..<3))
+        await first?.value
+        await second?.value
+        XCTAssertEqual(clipboard, "libshop.dylib\t2")
+    }
+
+    func testTheWindowIsNotSavedByMacOS() async throws {
+        let s = try await stage()
+        XCTAssertFalse(s.window.isRestorable)
+    }
+
+    func testTheAddSheetOpensWithTheAddressFieldAndItsKeys() async throws {
+        let s = try await stage()
+        await s.rig.open()
+        /// The sheet as the window makes it, never on screen.
+        func sheet() async throws -> (window: NSWindow, field: NSTextField, editor: NSTextView) {
+            s.model.open(.add)
+            let window = try XCTUnwrap(s.hands.sheets.last)
+            for _ in 0..<6 {
+                window.contentView?.layoutSubtreeIfNeeded()
+                await s.rig.settle()
+            }
+            let field = try XCTUnwrap(Self.views(NSTextField.self, in: window.contentView).first { $0.accessibilityLabel() == "Address" })
+            let editor = try XCTUnwrap(window.firstResponder as? NSTextView, "the keyboard is in a field")
+            XCTAssertTrue(editor.delegate === field, "in the address field")
+            return (window, field, editor)
+        }
+        let added = try await sheet()
+        type("libshop.dylib+4", added.field)
+        added.editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(s.model.kept.list.count, 1, "Return adds")
+        XCTAssertEqual(s.hands.ended, 1)
+        let left = try await sheet()
+        type("libshop.dylib+8", left.field)
+        left.editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        XCTAssertEqual(s.model.kept.list.count, 1, "Escape adds nothing")
+        XCTAssertEqual(s.hands.ended, 2)
+        XCTAssertNil(s.model.sheet)
     }
 
     func testTheKeptListTakesAsManyAsItCan() async throws {

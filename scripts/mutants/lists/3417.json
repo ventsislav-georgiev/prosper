@@ -1,0 +1,21 @@
+{
+  "entry": 3417,
+  "filter": "ProcessLabWindowTests|ProcessMemoryToolQuestionTests/testWhoseAWindowIs",
+  "mutants": [
+    {"name": "m1_copied_hits_are_no_secret", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabModel.swift",
+     "old": "            }, isSecret: true)", "new": "            }, isSecret: false)",
+     "expect": "killed", "filter": "ProcessLabWindowTests/testHitsAreCopiedAndKept", "note": "the test process's own clipboard"},
+    {"name": "m3_an_earlier_copy_wins", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabModel.swift",
+     "old": "        copying?.cancel()       // the later copy of two is the one wanted\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabWindowTests/testTheLaterOfTwoCopiesIsTheOneCopied", "note": "the test process's own clipboard"},
+    {"name": "m4_macos_saves_the_window", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabWindow.swift",
+     "old": "window.isRestorable = false", "new": "window.isRestorable = true",
+     "expect": "killed", "filter": "ProcessLabWindowTests/testTheWindowIsNotSavedByMacOS"},
+    {"name": "m5_the_add_sheet_opens_without_the_keyboard", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabView.swift",
+     "old": "field?.window?.makeFirstResponder(field)", "new": "_ = field",
+     "expect": "killed", "filter": "ProcessLabWindowTests/testTheAddSheetOpensWithTheAddressFieldAndItsKeys"},
+    {"name": "m6_every_input_method_of_the_folder_is_macos", "file": "app/Sources/ProcessMemoryToolQuestion/LabWindowOwner.swift",
+     "old": "\"/System/Library/Input Methods/Assistive Control.app/\", ", "new": "\"/System/Library/Input Methods/\", ",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testWhoseAWindowIs", "note": "made-up paths"}
+  ]
+}

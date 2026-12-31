@@ -117,6 +117,7 @@ final class ProcessLabWindow {
         window.contentMinSize = ProcessLabView.smallestSize(scale: s)
         SettingsWindow.applyWindowOpacity(window)
         window.isReleasedWhenClosed = false
+        window.isRestorable = false         // macOS saves none of its texts
         return window
     }
 }

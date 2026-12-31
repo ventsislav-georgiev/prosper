@@ -187,7 +187,9 @@ struct ProcessLabAddSheet: View {
         VStack(alignment: .leading, spacing: sz(8)) {
             Text("Add an Address").font(Neon.font(13, weight: .semibold)).foregroundStyle(Neon.textPrimary)
             ProcessLabLabelled("Address") {
-                ProcessLabField(prompt: "", voice: "Address", text: add.address, set: { [weak add] in add?.address = $0 }, enter: { [weak add] in add?.add() }, escape: { [weak add] in add?.leave() })
+                ProcessLabField(prompt: "", voice: "Address", text: add.address, set: { [weak add] in add?.address = $0 }, enter: { [weak add] in add?.add() }, escape: { [weak add] in add?.leave() },
+                                // A moment later: while it is made it is in no window.
+                                made: { field in DispatchQueue.main.async { [weak field] in field?.window?.makeFirstResponder(field) } })
             }
             Group {
                 if let refusal = add.refusal {

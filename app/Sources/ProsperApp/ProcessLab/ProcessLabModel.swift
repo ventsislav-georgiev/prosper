@@ -31,7 +31,7 @@ final class ProcessLabModel: ObservableObject {
     var showSheet: (Sheet) -> Void = { _ in }, hideSheet: () -> Void = {}
 
     private let readLibraries: Libraries, keepHeight: (Double) -> Void
-    private var watches: Set<AnyCancellable> = [], reading: Task<Void, Never>?, libraryNumber: UInt64 = 0
+    private var watches: Set<AnyCancellable> = [], reading: Task<Void, Never>?, copying: Task<Void, Never>?, libraryNumber: UInt64 = 0
     private var last = ProcessLabSession.State.none
 
     init(session: ProcessLabSession, picker: ProcessLabPicker, kept: KeptTableModel? = nil, icons: ProcessIcons = ProcessIcons(),
@@ -179,16 +179,22 @@ final class ProcessLabModel: ObservableObject {
     @discardableResult
     func copy(_ places: IndexSet) -> Task<Void, Never>? {
         guard !places.isEmpty, session.whyNotTake == nil else { return nil }
-        let part = IndexSet(places.prefix(Self.mostCopied))
-        return Task {
-            guard let hits = await session.take(part), !hits.isEmpty else { return }
-            kept.clipboard.write(hits.map { hit in
+        let part = IndexSet(places.prefix(Self.mostCopied)), before = Pasteboard.general.changeCount
+        copying?.cancel()       // the later copy of two is the one wanted
+        let task = Task {
+            guard let hits = await session.take(part), !hits.isEmpty, !Task.isCancelled else { return }
+            // Something else was copied meanwhile: that stays.
+            guard Pasteboard.general.changeCount == before else { return }
+            // Values of a program can be a password, so the clipboard says that nobody should keep them.
+            PlainListController.put(hits.map { hit in
                 let place = libraries?.place(of: hit.at)
                 let address = place.map { if case .library = $0.base { true } else { false } } == true ? place.map { ProcessText.shown(PlaceText.whole($0)) } : nil
                 return "\(address ?? hit.address)\t\(hit.now)"
-            }.joined(separator: "\n"))
+            }, isSecret: true)
             note = hits.count < places.count ? "Copied \(count(hits.count)) of \(count(places.count))." : nil
         }
+        copying = task
+        return task
     }
 
     /// Into the kept list, with kind and form, as many as it still takes.

@@ -532,7 +532,9 @@ final class ProcessLabSessionTests: XCTestCase {
                      "ProcessMemoryToolAppSide/MemoryToolClient+Session.swift", "ProcessMemoryToolAppSide/MemoryToolStart.swift",
                      "ProsperApp/ProcessLab/ProcessLabTool.swift", "ProsperApp/ProcessLab/ProcessLabModel.swift", "ProsperApp/ProcessLab/ProcessLabPanel.swift",
                      "ProsperApp/ProcessLab/ProcessLabView.swift"] {
+            // #3417: a copy of hits looks how often the clipboard changed, never at what is on it.
             let text = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
+                .replacingOccurrences(of: "Pasteboard.general.changeCount", with: "")
             for word in ["Logger", "os_log", "NSLog", "signpost", "print(", "debugPrint", "dump(", "FileHandle", "write(to", "UserDefaults", "AppStorage", "Notification", "Pasteboard",
                          "fatalError", "precondition", "assert(", "localizedDescription", "String(describing", "String(reflecting"] {
                 XCTAssertFalse(text.contains(word), "\(file): \(word)")

@@ -457,6 +457,15 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
                      "/System/Library/PrivateFrameworks/AccessibilitySupport.framework/Dock", "/System/Library/PrivateFrameworks/Other.framework/Versions/A/Resources/Dock"] {
             guard case .stranger = of(path) else { XCTFail(path); continue }
         }
+        let methods = "/System/Library/Input Methods/"
+        for path in [methods + "Assistive Control.app/Contents/MacOS/Assistive Control", methods + "CharacterPalette.app/Contents/MacOS/CharacterPalette"] {
+            XCTAssertEqual(of(path), .macOS, path)
+            XCTAssertEqual(of(path, real: { _ in "/Users/example/x" }), .stranger(LabWindowOwner.name(path)), "through a symbolic link: \(path)")
+        }
+        for path in [methods + "PluginIM.app/Contents/MacOS/PluginIM", methods + "Other.app/Contents/MacOS/Other", methods + "Assistive Control.appx/Contents/MacOS/x",
+                     methods + "CharacterPalette.apps/Contents/MacOS/x", methods + "CharacterPalette.app", methods + "Assistive Control.app/../PluginIM.app/x"] {
+            guard case .stranger = of(path) else { XCTFail(path); continue }
+        }
         XCTAssertEqual(of(Self.dockPath, real: { _ in "/Users/example/Dock" }), .stranger("Dock"), "through a symbolic link")
         XCTAssertEqual(of(Self.dockPath, real: { _ in nil }), .stranger("Dock"), "no such file")
         XCTAssertEqual(LabWindowOwner.of(nil), .stranger(nil))

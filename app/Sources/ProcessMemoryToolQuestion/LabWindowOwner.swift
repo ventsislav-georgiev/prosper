@@ -13,9 +13,11 @@ package enum LabWindowOwner: Equatable, Sendable {
 
     /// The longest name that leaves our sentence whole in two lines.
     static let longest = 20
-    /// The second and third: what macOS draws for a person who needs help to see, above most other windows. Nothing else of macOS.
+    /// The second and third: what macOS draws for a person who needs help to see, above most other windows. The last two: the
+    /// on-screen keyboard and the character viewer. Not their folder, where input methods of other makers may run. Nothing else of macOS.
     static let folders = ["/System/Library/CoreServices/", "/System/Library/PrivateFrameworks/AccessibilitySupport.framework/Versions/A/Resources/",
-                          "/System/Library/PrivateFrameworks/UniversalAccess.framework/Versions/A/Resources/"]
+                          "/System/Library/PrivateFrameworks/UniversalAccess.framework/Versions/A/Resources/",
+                          "/System/Library/Input Methods/Assistive Control.app/", "/System/Library/Input Methods/CharacterPalette.app/"]
 
     /// `real`: the path without symbolic links; nil: there is no such file.
     package static func of(_ facts: LabFacts?, me: uid_t = getuid(), real: (String) -> String? = Self.real) -> LabWindowOwner {
