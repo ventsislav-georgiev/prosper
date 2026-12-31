@@ -87,7 +87,7 @@ final class ProcessMemoryScanAreaTests: XCTestCase {
     func testRoundingBesideARuleThatDoesNotRoundIsRefused() throws {
         let session = ScanSession(memory: FakeTarget(pages: 1), settings: scanSettings(tempDir()))
         for type in [ValueType.int32, .float, .double] {
-            for kind in RuleKind.allCases {
+            for kind in RuleKind.allCases where kind != .formula {
                 for isPercent in [false, true] where !isPercent || kind.takesPercent {
                     let rounds = type.isDecimal && !isPercent && [.exact, .upBy, .downBy].contains(kind)
                     for way in DecimalRounding.allCases {

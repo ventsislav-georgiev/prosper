@@ -122,7 +122,8 @@ package struct LabRule: Equatable, Sendable {
     /// False when its parts contradict each other: as ScanRule.makesSense, and what ScanRule cannot even be told. Prosper
     /// does not send such a rule, and the tool answers it with badRule.
     package var makesSense: Bool {
-        guard !isNot || kind.takesNot, !isPercent || kind.takesPercent, !ignoresCase || subject == .text,
+        // #3484: a formula does not travel yet.
+        guard kind != .formula, !isNot || kind.takesNot, !isPercent || kind.takesPercent, !ignoresCase || subject == .text,
               rounding == .rounded || (subject == .number && type.isDecimal || subject == .allNumbers) && kind.takesRounding && !isPercent else { return false }
         if subject == .allNumbers { return type == Self.patternType }
         return subject == .number || type == Self.patternType && kind.takesPattern && !isPercent

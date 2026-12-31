@@ -38,6 +38,7 @@ public enum ScanWords {
         case .upBy: "Went up by"
         case .downBy: "Went down by"
         case .unknown: "Not known yet"
+        case .formula: "By a formula"
         }
     }
 
@@ -305,6 +306,8 @@ public enum ScanWords {
         case .down: "Undo, then try Went up or Changed."
         case .upBy: "Undo, then try Went up, without a number."
         case .downBy: "Undo, then try Went down, without a number."
+        case .formula where isFirst: "Start a new search with a wider formula, or for another kind of number."
+        case .formula: "Undo, then try a wider formula."
         case .unknown: "There is no memory to read here. Start a new search in all memory."
         }
     }

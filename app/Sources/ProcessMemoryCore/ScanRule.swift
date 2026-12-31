@@ -5,25 +5,28 @@ public enum RuleKind: String, CaseIterable, Sendable {
     case exact, more, less, between
     case same, changed, up, down, upBy, downBy
     case unknown
+    /// #3484: a formula of the person, see `ScanFormula`. A rule with it is made by `ScanRule.init(formula:for:isFirst:)` only.
+    case formula
 
     /// How many numbers the person types for it.
     public var typedValues: Int {
         switch self {
         case .exact, .more, .less, .upBy, .downBy: 1
         case .between: 2
-        case .same, .changed, .up, .down, .unknown: 0
+        case .same, .changed, .up, .down, .unknown, .formula: 0
         }
     }
 
+    /// Of a formula says `ScanRule.needsOldBytes`.
     public var needsOldBytes: Bool {
         switch self {
         case .same, .changed, .up, .down, .upBy, .downBy: true
-        case .exact, .more, .less, .between, .unknown: false
+        case .exact, .more, .less, .between, .unknown, .formula: false
         }
     }
 
-    /// `same` and `changed` are the opposite of each other already, and `unknown` asks nothing.
-    public var takesNot: Bool { self != .same && self != .changed && self != .unknown }
+    /// `same` and `changed` are the opposite of each other already, `unknown` asks nothing, and a formula has a "not" of its own.
+    public var takesNot: Bool { self != .same && self != .changed && self != .unknown && self != .formula }
 
     public var takesPercent: Bool { self == .upBy || self == .downBy || self == .between }
 
@@ -65,6 +68,8 @@ public struct ScanRule: Equatable, Sendable {
     let parts: [ScanRule]
     let bits: ScanBits?
     let together: ScanTogether?
+    /// #3484: with the kind `formula` only, and always then.
+    public let formula: ScanFormula?
 
     /// Texts the rule does not take are not looked at.
     public init(_ kind: RuleKind, type: ValueType, text: String = "", secondText: String = "", isNot: Bool = false,
@@ -80,7 +85,7 @@ public struct ScanRule: Equatable, Sendable {
         self.isPercent = isPercent
         self.rounding = rounding
         patterns = []
-        (parts, bits, together) = ([], nil, nil)
+        (parts, bits, together, formula) = ([], nil, nil, nil)
         if isPercent, kind.takesPercent {
             let part = { (text: String) throws(TypedValueRefusal) in try ScanShare.part(text, locale: locale) }
             let low = try read(.first, part), high = try read(.second, part)
@@ -136,24 +141,35 @@ public struct ScanRule: Equatable, Sendable {
         self.init(kind, .together, [], isNot, together: kind.typedValues > 0 ? try ScanTogether(line: searchLine) : nil)
     }
 
+    /// #3484: a formula, for one type of number. `isFirst`: for a first search, where `before` is a mistake with its place;
+    /// the session refuses such a rule too.
+    public init(formula text: String, for subject: ScanSubject, isFirst: Bool = false) throws(FormulaMistake) {
+        guard case .number(let type) = subject else { throw FormulaMistake(reason: .oneTypeOnly, range: 0..<text.utf16.count) }
+        formula = try ScanFormula(text, type: type, isFirst: isFirst)
+        (self.subject, self.type, kind) = (subject, type, .formula)
+        (first, second, isNot, isPercent, rounding, share) = (nil, nil, false, false, .rounded, nil)
+        (patterns, parts, bits, together) = ([], [], nil, nil)
+    }
+
     private init(_ kind: RuleKind, _ subject: ScanSubject, _ patterns: [ScanPattern], _ isNot: Bool, isPercent: Bool = false,
                  rounding: DecimalRounding = .rounded, parts: [ScanRule] = [], bits: ScanBits? = nil, together: ScanTogether? = nil) {
         self.subject = subject
         type = .uint8
         self.kind = kind
         (first, second, share, self.isPercent, self.rounding) = (nil, nil, nil, isPercent, rounding)
-        (self.parts, self.bits, self.together) = (parts, bits, together)
+        (self.parts, self.bits, self.together, formula) = (parts, bits, together, nil)
         self.isNot = isNot
         self.patterns = patterns
     }
 
-    public var needsOldBytes: Bool { kind.needsOldBytes || isPercent }
+    public var needsOldBytes: Bool { kind.needsOldBytes || isPercent || formula?.usesBefore == true }
 
     private var takesNumbers: Bool { subject.isNumber || subject == .allNumbers }
 
     /// False when its parts contradict each other. The session refuses such a rule.
     public var makesSense: Bool {
-        (!isNot || kind.takesNot) && (!isPercent || kind.takesPercent) && (!isPercent || takesNumbers) && (takesNumbers || kind.takesPattern)
+        (kind == .formula) == (formula != nil) && (!isNot || kind.takesNot)
+            && (!isPercent || kind.takesPercent) && (!isPercent || takesNumbers) && (takesNumbers || kind.takesPattern)
             && (rounding == .rounded || (type.isDecimal || subject == .allNumbers) && kind.takesRounding && !isPercent)
     }
 }

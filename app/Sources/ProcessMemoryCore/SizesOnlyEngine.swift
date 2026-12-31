@@ -4,8 +4,9 @@
 // The scan.
 
 extension ScanRule: SizesOnly {
-    public var sizes: String { "\(kind.rawValue), \(type.rawValue), \([first, second].compactMap { $0 }.count) values, \(patterns.count) patterns" }
+    public var sizes: String { "\(kind.rawValue), \(type.rawValue), \([first, second].compactMap { $0 }.count) values, \(patterns.count) patterns" + (formula.map { ", \($0.steps.count) steps" } ?? "") }
 }
+extension ScanFormula: SizesOnly { public var sizes: String { "\(type.rawValue), \(steps.count) steps, \(numbers.count) numbers" } }
 extension ScanOrder: SizesOnly {
     public var sizes: String {
         switch self {

@@ -1,0 +1,70 @@
+{
+ "entry": 3484,
+ "filter": "ProcessMemoryScanFormulaTests",
+ "mutants": [
+  {
+   "name": "m1_overflow_counts_as_a_hit",
+   "file": "app/Sources/ProcessMemoryCore/ScanFormulaRun.swift",
+   "old": "case .add: each(step, T.self) { $0.addingReportingOverflow($1) }",
+   "new": "case .add: each(step, T.self) { ($0 &+ $1, false) }",
+   "filter": "ProcessMemoryScanFormulaTests/testWhatHasNoAnswerIsNoHit",
+   "expect": "killed"
+  },
+  {
+   "name": "m2_division_by_nought_counts",
+   "file": "app/Sources/ProcessMemoryCore/ScanFormulaRun.swift",
+   "old": "case .divide: each(step, T.self) { $0.dividedReportingOverflow(by: $1) }",
+   "new": "case .divide: each(step, T.self) { ($0.dividedReportingOverflow(by: $1).partialValue, $1 != 0 && $0.dividedReportingOverflow(by: $1).overflow) }",
+   "filter": "ProcessMemoryScanFormulaTests/testWhatHasNoAnswerIsNoHit",
+   "expect": "killed"
+  },
+  {
+   "name": "m3_or_binds_as_much_as_and",
+   "file": "app/Sources/ProcessMemoryCore/ScanFormulaReader.swift",
+   "old": "        while let sign = next, sign.kind == .word(\"and\") {\n            left = try Self.question(left)\n            at += 1\n            left = try step(.both,",
+   "new": "        while let sign = next, sign.kind == .word(\"and\") || sign.kind == .word(\"or\") {\n            left = try Self.question(left)\n            at += 1\n            left = try step(sign.kind == .word(\"or\") ? .either : .both,",
+   "filter": "ProcessMemoryScanFormulaTests/testAndBindsMoreThanOr",
+   "expect": "killed"
+  },
+  {
+   "name": "m4_before_reads_the_new_bytes",
+   "file": "app/Sources/ProcessMemoryCore/ScanFormulaRun.swift",
+   "old": "if formula.usesBefore { load(before, slot,",
+   "new": "if formula.usesBefore { load(now, slot,",
+   "filter": "ProcessMemoryScanFormulaTests/testBeforeIsTheValueOfTheSearchThatIsMeant",
+   "expect": "killed"
+  },
+  {
+   "name": "m5_the_limit_on_depth_is_not_kept",
+   "file": "app/Sources/ProcessMemoryCore/ScanFormulaReader.swift",
+   "old": "guard depth < ScanFormula.depthLimit else {",
+   "new": "guard depth < .max else {",
+   "filter": "ProcessMemoryScanFormulaTests/testTheLimits",
+   "expect": "killed"
+  },
+  {
+   "name": "m6_not_a_number_is_a_hit_for_not",
+   "file": "app/Sources/ProcessMemoryCore/ScanFormulaRun.swift",
+   "old": "marks[index] = Double(bitPattern: row[index]).isNaN ? 1 : 0",
+   "new": "marks[index] = 0",
+   "filter": "ProcessMemoryScanFormulaTests/testWhatHasNoAnswerIsNoHit",
+   "expect": "killed"
+  },
+  {
+   "name": "m7_before_in_a_first_search",
+   "file": "app/Sources/ProcessMemoryCore/ScanRule.swift",
+   "old": "kind.needsOldBytes || isPercent || formula?.usesBefore == true",
+   "new": "kind.needsOldBytes || isPercent",
+   "filter": "ProcessMemoryScanFormulaTests/testWhereAFormulaCannotBe",
+   "expect": "killed"
+  },
+  {
+   "name": "m8_a_formula_goes_to_the_tool",
+   "file": "app/Sources/ProcessMemoryToolCore/LabCalls.swift",
+   "old": "guard kind != .formula, !isNot",
+   "new": "guard !isNot",
+   "filter": "ProcessMemoryToolWireTests/testTheWireRefusesWhatTheCoreRefuses",
+   "expect": "killed"
+  }
+ ]
+}

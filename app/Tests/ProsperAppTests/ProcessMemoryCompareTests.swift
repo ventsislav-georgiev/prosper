@@ -245,7 +245,7 @@ final class ProcessMemoryCompareTests: XCTestCase {
                     old.append(UInt8(truncatingIfNeeded: b >> UInt64(byte * 8)))
                 }
             }
-            for kind in RuleKind.allCases {
+            for kind in RuleKind.allCases where kind != .formula {
                 let text = type.isDecimal ? "12.5" : "100", second = type.isDecimal ? "13.1" : "90"
                 let by = kind == .upBy || kind == .downBy
                 let rule = try ScanRule(kind, type: type, text: by ? (type.isDecimal ? "0.5" : "3") : text, secondText: second,
@@ -293,6 +293,7 @@ final class ProcessMemoryCompareTests: XCTestCase {
         case .upBy: return a > b && a - b == 3
         case .downBy: return b > a && b - a == 3
         case .unknown: return true
+        case .formula: return false   // ProcessMemoryScanFormulaTests
         }
     }
 

@@ -34,6 +34,7 @@ final class ProcessMemoryEngineSizesTests: XCTestCase {
         let text = Self.text, bytes = Self.bytes, number = Self.number
         let range = ScanRange(start: number, end: number + 1), ending = ScanEnding(1, digits: 1)
         let area = ScanArea(range: range, ending: ending)
+        let formula = try ScanFormula("value > \(number)", type: .int64)
         let rules = [try ScanRule(.exact, searchText: text), try ScanRule(.between, type: .int64, text: "\(number)", secondText: "\(number + 1)", locale: Locale(identifier: "en_US"))]
         var fields = ScanFields()
         (fields.value, fields.secondValue, fields.start, fields.end, fields.ending) = (text, text, text, text, text)
@@ -110,6 +111,7 @@ final class ProcessMemoryEngineSizesTests: XCTestCase {
         compared.kept = [kept]
 
         return rules + [
+            formula, try ScanRule(formula: "value > \(number)", for: .number(.int64)),
             kept, compared, ScanShelf(), ScanSearch(number: 1, isFirst: true, sought: ScanSought(rules[0])),
             ScanOrder.first(number: 1, rule: rules[0], step: 1, area: area), ScanOrder.next(number: 1, rule: rules[0], step: 1, area: area),
             ScanEvent.value(text), ScanEvent.secondValue(text), ScanEvent.start(text), ScanEvent.end(text), ScanEvent.ending(text),
@@ -174,6 +176,8 @@ final class ProcessMemoryEngineSizesTests: XCTestCase {
 
     /// Nothing typed and nothing read is printed from these, by group.
     private static let nothingToHide: [String: String] = [
+        // #3484: the reader of a formula and what runs it never leave their file; the rest are our own words and numbers.
+        "formula": "FormulaLexer FormulaParser FormulaParser.Draft FormulaParser.Function FormulaParser.Kind FormulaParser.Part FormulaParser.Place FormulaRun FormulaToken FormulaToken.Kind FormulaMistake FormulaMistake.Reason ScanFormula.Act ScanFormula.Reckoning ScanFormula.Step",
         // Never leaves its file or function, or only inside a type that hides it.
         "private": "AddressText.Row ForeignListReader.Lines HeldTest ImageClassMemory ImageClassReader ImageClassReader.Form ImageClassReader.Part ImageNameReader.Branch KeptFile.Stop KeptList.FrameChange KeptList.Key KeptList.Step KeptList.ValueChange KeptList.Work KeptMatch KeptMatch.Key KeptMatch.Queue KeptMatch.Target KeptMatch.Typed KeptMatch.Whole KeptText.LineReader KeptText.Stop LineReader LineReader.Word MarkCleanerEnd MarkLately.Spot MarkStream MarkStream.Got MarkToolEnd PlaceReader.Part PointerSearchCrew.Job ProgramModuleReader.Info ProgramNames.Job ProgramNames.State ProgramOwnCache.OwnMemory ScanPattern.Anchor ScanSession.Outcome ScanSession.Repeat ScanShelf.Entry ScanTogether.Typed StructureGuesser StructureGuesser.Run StructureGuesser.Tally StructureJudge.Group StructureJudge.Spread StructureList.Branch StructureList.Step StructureList.Way StructureWatch.Cell StructureWatch.Row StructureWaySearch.Lead StructureWaySearch.Node StructureWaySearch.Part StructureWaySearch.Phase StructureWaySearch.Slot TextReader TogetherFinder",
         // Their printed form is compared by a row (the tool's test rig): left as it is.

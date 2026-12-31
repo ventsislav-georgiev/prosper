@@ -119,7 +119,7 @@ final class ProcessMemoryShareTests: XCTestCase {
             XCTAssertEqual(try fits(rule(kind, .int32, "5", "7", not: true, percent: false), wholes),
                            try fits(rule(kind, .int32, "5", "7", percent: false), wholes).map { !$0 }, "\(kind)")
         }
-        XCTAssertEqual(RuleKind.allCases.filter { !$0.takesNot }, [.same, .changed, .unknown])
+        XCTAssertEqual(RuleKind.allCases.filter { !$0.takesNot }, [.same, .changed, .unknown, .formula])
     }
 
     func testNotAndPercentInASession() throws {

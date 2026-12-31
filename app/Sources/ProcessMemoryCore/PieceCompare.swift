@@ -94,6 +94,17 @@ public struct PieceHits: Equatable, Sendable {
         (self.slots, self.step, count, isAll, words) = (slots, step, slots, true, [])
     }
 
+    /// #3484: a formula gives 64 slots at a time itself.
+    fileprivate mutating func fill(slots: Int, step: Int, _ run: inout FormulaRun) {
+        (self.slots, self.step, isAll, count) = (slots, step, false, 0)
+        let needed = slots / 64 + (slots % 64 == 0 ? 0 : 1)
+        if words.count != needed { words = [UInt64](repeating: 0, count: needed) }
+        for index in 0..<needed {
+            words[index] = run.hits(from: index * 64, count: min(64, slots - index * 64))
+            count += words[index].nonzeroBitCount
+        }
+    }
+
     /// `usual` is the size of the type: a step the compiler knows makes the loop several times faster.
     @inline(__always)
     fileprivate mutating func fill(slots: Int, step: Int, usual: Int, _ fits: (Int) -> Bool) {
@@ -170,6 +181,10 @@ public enum PieceCompare {
         }
         // Read only by the rules that need it, and those have it (checked above).
         let area = Area(now: now, before: old?.baseAddress ?? now, slots: slots, step: step)
+        if let formula = rule.formula {
+            var run = FormulaRun(formula, now: area.now, before: area.before, step: step)
+            return hits.fill(slots: slots, step: step, &run)
+        }
         if let share = rule.share { shares(rule, share, area, &hits) } else { numbers(rule, area, &hits) }
         // After the loops, so they know nothing of it and cost what they did.
         guard rule.isNot else { return }
@@ -319,6 +334,8 @@ public enum PieceCompare {
             let (rest, over) = before.subtractingReportingOverflow(a)
             return !over && now == rest
         }
+        // Without its formula it finds nothing; the session refuses it.
+        case .formula: each(area, &hits, T.self) { _ in false }
         case .unknown: break
         }
     }
@@ -348,6 +365,7 @@ public enum PieceCompare {
         // The difference, to as many digits as typed.
         case .upBy: pairs(area, &hits, T.self) { let by = $0 - $1; return by >= low && by < high }
         case .downBy: pairs(area, &hits, T.self) { let by = $1 - $0; return by >= low && by < high }
+        case .formula: each(area, &hits, T.self) { _ in false }
         case .unknown: break
         }
     }
