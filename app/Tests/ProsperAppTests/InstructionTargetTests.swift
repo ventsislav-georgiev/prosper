@@ -16,11 +16,11 @@ final class InstructionTargetTests: XCTestCase {
         return try all.compactMap { $0 as? URL }.filter { try $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true }
     }
 
-    func testOnlyTheCoverLinksTheCReaderAndOnlyTheTestsTheCover() throws {
+    func testOnlyTheCoverLinksTheCReaderAndOnlyTheListOfLinesTheCover() throws {
         let app = try text(Self.appDir.appendingPathComponent("Package.swift"))
         XCTAssertNotNil(app.firstMatch(of: #/\.target\(\s*name:\s*"InstructionCore",\s*dependencies:\s*\["CCapstone"\]\s*\)/#))
         XCTAssertEqual(app.components(separatedBy: #""CCapstone""#).count - 1, 2, "its own name and the cover's one dependency")
-        XCTAssertEqual(app.components(separatedBy: #""InstructionCore""#).count - 1, 2, "its own name and the tests")
+        XCTAssertEqual(app.components(separatedBy: #""InstructionCore""#).count - 1, 3, "its own name, the tests and the list of lines (#3412)")
         for word in ["CAPSTONE_HAS_ARM64", "CAPSTONE_HAS_X86", "NDEBUG"] { XCTAssertTrue(app.contains(".define(\"\(word)\")"), word) }
         let root = try text(Self.repo.appendingPathComponent("Package.swift"))
         XCTAssertTrue(root.contains("ProsperEngineKernel"), "the root manifest was read")

@@ -1,0 +1,33 @@
+{
+  "entry": 3412,
+  "filter": "InstructionLineTests|InstructionHintTests|InstructionArrowTests",
+  "mutants": [
+    {"name": "m1_a_pair_over_a_jump_target", "file": "app/Sources/InstructionLines/CodePairs.swift",
+     "old": "if entries.contains(one.address) { return nil }", "new": "",
+     "expect": "killed", "filter": "InstructionHintTests/testWhatIsNoPair", "note": "who jumps between the two never passed the adrp"},
+    {"name": "m2_half_a_register_is_another_one", "file": "app/Sources/InstructionLines/CodePairs.swift",
+     "old": "contains(where: { wide($0) == base })", "new": "contains(where: { $0 == base })",
+     "expect": "killed", "filter": "InstructionHintTests/testWhatIsNoPair", "note": "mov w0, w1 wipes x0; the address would be made up"},
+    {"name": "m3_the_way_back_ends_somewhere", "file": "app/Sources/InstructionLines/CodePages.swift",
+     "old": "if found.last?.last != address - 1 { found = lines(from: begin, []) }", "new": "",
+     "expect": "killed", "filter": "InstructionLineTests/testTheWayBackEndsWhereTheLineBegins", "note": "a gap before a line the person chose"},
+    {"name": "m4_old_lines_are_not_looked_at", "file": "app/Sources/InstructionLines/CodePages.swift",
+     "old": "return run.bytes[from..<from + old.length].elementsEqual(old.bytes)", "new": "return false",
+     "expect": "killed", "filter": "InstructionLineTests/testOnlyWhatChangedIsReadAgain", "note": "each refresh reads the whole page again"},
+    {"name": "m5_a_cut_instruction_is_called_unreadable", "file": "app/Sources/InstructionLines/CodePages.swift",
+     "old": "if one.kind == .unreadable, !isBorder, room < (isIntel ? CodeLimits.longest : 4) { break }", "new": "",
+     "expect": "killed", "filter": "InstructionLineTests/testWhatIsStillLoadingEndsThePage", "note": "bytes that are still loading turn into a wrong line, and jump later"},
+    {"name": "m6_greater_without_zero", "file": "app/Sources/InstructionLines/CodeStop.swift",
+     "old": "case \"gt\": !z && n == v", "new": "case \"gt\": n == v",
+     "expect": "killed", "filter": "InstructionHintTests/testAllSixteenConditions", "note": "b.gt after two equal numbers"},
+    {"name": "m7_the_long_ones_first", "file": "app/Sources/InstructionLines/CodeArrows.swift",
+     "old": "($0.high - $0.low, $0.from) < ($1.high - $1.low, $1.from)", "new": "($1.high - $1.low, $0.from) < ($0.high - $0.low, $1.from)",
+     "expect": "killed", "filter": "InstructionArrowTests/testTheInnerOneIsNearer", "note": "each inner jump line crosses the outer ones"},
+    {"name": "m8_a_table_jump_through_another_register", "file": "app/Sources/InstructionLines/CodePairs.swift",
+     "old": "next.target == nil, next.words.first == one.words.first else", "new": "next.target == nil else",
+     "expect": "killed", "filter": "InstructionHintTests/testANameBehindAJumpAlsoThroughATable", "note": "a name that the code never goes to"},
+    {"name": "m9_a_copy_leaves_out_what_loads", "file": "app/Sources/InstructionLines/CodeCopy.swift",
+     "old": "?? true { throw .stillLoading }", "new": "?? true { break }",
+     "expect": "killed", "filter": "InstructionArrowTests/testACopyIsWholeOrRefused", "note": "half of the selection, and nobody says so"}
+  ]
+}
