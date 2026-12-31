@@ -19,11 +19,22 @@ final class ProcessLabBytes: ObservableObject {
     @Published private(set) var program = ""
     /// nil: there are no bytes to show; `instead` says why.
     @Published private(set) var view: ByteViewModel?
+    /// #3461: the view beside it, with whether both scroll together and what differs.
+    @Published private(set) var pair: ProcessLabBytesPair?
+    /// #3461: the ways to a place, Find and the bookmarks are of the second view.
+    @Published private(set) var isSecond = false
+    var active: ByteViewModel? { isSecond ? pair?.second : view }
+    /// #3461: the text of the field, with own names, functions and files, as in the window of the lab.
+    let goTo: ProcessLabGoTo
+    /// #3461: a digit was typed without the yes for changing. The line that says so goes with the yes.
+    @Published private(set) var isLocked = false
+    @Published private(set) var changing: ProcessLabChanging?
+    /// #3461: the byte that fills the selection is being typed.
+    @Published var filling: String?
+    var undoManager: () -> UndoManager? = { nil }
     @Published private(set) var instead = ProcessLabView.none
-    @Published var typed = "" { didSet { if typed != oldValue { say(nil) } } }
     /// Below the field: a mistake, or what became of the last press.
     @Published private(set) var message: String?
-    @Published private(set) var choices: [AddressChoice] = []
     /// Of the chosen byte, or of the first one on screen.
     @Published private(set) var info = ""
     @Published private(set) var back: [ByteViewModel.Place] = []
@@ -38,7 +49,14 @@ final class ProcessLabBytes: ObservableObject {
     var made: (ByteViewModel) -> Void = { _ in }
 
     private let session: ProcessLabSession, clock: ProcessLabClock, now: () -> Double
-    private let sourceOf: (ProcessLabSession) -> (any ProcessLabBytesMemory)?, libraries: () -> PlaceLibraries?, namesOf: (ProcessLabSession) -> ProgramNamesView?
+    private let sourceOf: (ProcessLabSession) -> (any ProcessLabBytesMemory)?, libraries: () -> PlaceLibraries?, own: ProcessLabOwnNames
+    private weak var hand: ProcessLabHand?
+    /// #3461: the last writes, for the undo.
+    private var writes: [ProcessLabBytesWrite] = []
+    static let mostWrites = 100
+    /// #3461: back and forward of the view that is not active.
+    private var ways: (back: [ByteViewModel.Place], forward: [ByteViewModel.Place]) = ([], [])
+    private var watches: Set<AnyCancellable> = []
     private var source: (any ProcessLabBytesMemory)?, regions: ByteRegions?, watch: AnyCancellable?
     /// Goes up with each program, and with each way to another place: what an older one still finds does not count.
     private var turn = 0, jumpTurn = 0
@@ -48,12 +66,21 @@ final class ProcessLabBytes: ObservableObject {
     init(session: ProcessLabSession, libraries: @escaping () -> PlaceLibraries?, locale: Locale? = nil, clock: ProcessLabClock = .live,
          now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime },
          source: @escaping (ProcessLabSession) -> (any ProcessLabBytesMemory)? = { $0.byteSource.map(ProcessLabBytesSource.init) },
-         names: @escaping (ProcessLabSession) -> ProgramNamesView? = { $0.names?.view }) {
-        (self.session, self.libraries, self.locale, self.clock, self.now, sourceOf, namesOf) = (session, libraries, locale ?? session.panel.locale, clock, now, source, names)
+         own: ProcessLabOwnNames? = nil, hand: ProcessLabHand? = nil) {
+        (self.session, self.libraries, self.locale, self.clock, self.now, sourceOf, self.hand) = (session, libraries, locale ?? session.panel.locale, clock, now, source, hand)
+        self.own = own ?? ProcessLabOwnNames(session: session)
+        goTo = ProcessLabGoTo(self.own, stays: true)
         find = ProcessLabBytesFind(locale: self.locale, now: now)
         marks = ProcessLabBytesMarks()
         find.onHit = { [weak self] in self?.go(to: $0) }
         find.onGone = { [weak self] in self?.gone() }
+        self.own.goToOfBytes = goTo
+        marks.manager = { [weak self] in self?.undoManager() }
+        goTo.$text.removeDuplicates().sink { [weak self] text in
+            self?.asks(text)
+            self?.say(nil)
+        }.store(in: &watches)
+        session.$changing.removeDuplicates().sink { [weak self] _ in DispatchQueue.main.async { self?.lookAtChanging() } }.store(in: &watches)
         // Told a moment before it stands there.
         watch = session.$state.removeDuplicates().sink { [weak self] state in
             self?.follow(state)
@@ -95,21 +122,33 @@ final class ProcessLabBytes: ObservableObject {
             guard let found else { return gone() }
             regions = found
             guard let first = found.all.first else { return instead = "Nothing of this program can be read." }
-            let view = ByteViewModel(span: 0...BytePointer.last, source: new, locale: locale, clock: clock, now: now)
-            view.onPlace = { [weak self] in self?.look() }
-            view.onGone = { [weak self] in self?.gone() }
-            view.more = { [weak self] in self?.entries() ?? [] }
-            view.onFollow = { [weak self] in self?.follow(at: $0 & ~7) }
-            view.onStructure = { [weak self] in self?.showStructure?($0) }
-            made(view)
+            let view = newView(new)
             let start = libraries()?.entries.first(where: \.isProgram)?.start
             view.go(to: ByteViewModel.Place(top: start.flatMap { found.region(at: $0) == nil ? nil : $0 } ?? first.memory.start, selection: nil))
             self.view = view
+            lookAtChanging()
             find.begin(new)
             look()
             if let pending { show(pending) }
             pending = nil
         }
+    }
+
+    private func newView(_ source: any ProcessLabBytesMemory) -> ByteViewModel {
+        let view = ByteViewModel(span: 0...BytePointer.last, source: source, locale: locale, clock: clock, now: now)
+        view.onPlace = { [weak self] in self?.look() }
+        view.onGone = { [weak self] in self?.gone() }
+        view.more = { [weak self] in self?.entries() ?? [] }
+        view.onFollow = { [weak self] in self?.follow(at: $0 & ~7) }
+        view.onStructure = { [weak self] in self?.showStructure?($0) }
+        view.onKeys = { [weak self, weak view] in if let self, let view { activate(view === pair?.second) } }
+        view.onFill = { [weak self] in self?.filling = "" }
+        if hand != nil {
+            view.mayType = { [weak self] in self?.mayType() ?? false }
+            view.write = { [weak self] piece, done in self?.write(piece, done) }
+        }
+        made(view)
+        return view
     }
 
     /// Without a word of the session yet: it says the reason a moment later.
@@ -124,7 +163,12 @@ final class ProcessLabBytes: ObservableObject {
         turn += 1
         jumpTurn += 1
         jumping?.cancel()
-        view?.endCopy()
+        for write in writes { write.forget() }
+        writes = []
+        view?.end()
+        pair?.end()
+        (pair, isSecond, ways, filling, isLocked, changing) = (nil, false, ([], []), nil, false, nil)
+        goTo.leave()
         find.end()
         (source, regions, view, jumping, info, back, forward, pending) = (nil, nil, nil, nil, "", [], [], nil)
         say(nil)
@@ -133,19 +177,29 @@ final class ProcessLabBytes: ObservableObject {
     /// The window is closed.
     func close() {
         isVisible = false
+        watches = []
         watch = nil
         leave()
         marks.forget()
     }
 
     /// Something of the window can be seen. The view sees to itself; a find rests with it.
-    var isVisible = false { didSet { if isVisible != oldValue { find.isVisible = isVisible } } }
+    var isVisible = false { didSet { if isVisible != oldValue {
+        find.isVisible = isVisible
+        asks(goTo.text)
+        if !isVisible { pair?.stop() }
+    } } }
+    /// #3461: the names of the program are read only while something is typed here.
+    private func asks(_ text: String) { own.set(.bytes, isVisible: isVisible && !text.allSatisfy(\.isWhitespace)) }
 
     // MARK: go to
 
-    func say(_ text: String?, _ some: [AddressChoice] = []) {
+    func say(_ text: String?) {
         if message != text { message = text }
-        if choices != some { choices = some }
+    }
+    /// #3461: the last of both: what became of a press, or what the typed text means.
+    var words: (text: String, isWrong: Bool)? {
+        message.map { ($0, false) } ?? (goTo.text.allSatisfy(\.isWhitespace) ? nil : (goTo.said, goTo.isWrong))
     }
     func help() { say(message == AddressWords.hint ? nil : AddressWords.hint) }
 
@@ -155,46 +209,20 @@ final class ProcessLabBytes: ObservableObject {
         jump(to: address...address)
     }
 
-    /// Reads the text of the field. Brackets are read from the program, one behind the other.
+    /// Return in the field: a chosen name into the text, else there. Only the last one asked for counts.
     func goToTyped() {
-        guard let source, view != nil else { return }
-        let read = AddressText(typed), libraries = libraries(), names = namesOf(session)
+        guard active != nil else { return }
         jumpTurn += 1
-        let mine = jumpTurn
         jumping?.cancel()
-        jumping = Task { [weak self] in
-            var pointers: [UInt64: AddressPointer] = [:]
-            while true {
-                let known = ProcessLabBytesNames(libraries: libraries, names: names, pointers: pointers)
-                let result = await Task.detached(priority: .userInitiated) { read.workedOut(with: known) }.value
-                let wanted = known.wanted.withLock { $0.sorted() }
-                if wanted.isEmpty {
-                    if let self, jumpTurn == mine { end(result, hasNames: names?.addresses(of: "").missing == 0) }
-                    return
-                }
-                guard let values = await source.values(wanted.map { MemorySpot(address: $0, count: 8) }), let self, jumpTurn == mine else { return }
-                for (address, value) in zip(wanted, values) { pointers[address] = value.flatMap(BytePointer.address).map { .value($0.address) } ?? .unreadable }
-            }
-        }
-    }
-
-    private func end(_ result: AddressResult, hasNames: Bool) {
-        let taken = result.taken.map(AddressWords.taken)
-        switch result.outcome {
-        case .value(let address):
-            jump(to: address...address, words: taken.first)
-        case .several(_, _, let choices, _):
-            say(AddressWords.sentence(result.outcome, locale: locale), choices)
-        case .unknown where !hasNames:
-            say(AddressWords.sentence(result.outcome, locale: locale) + " Names inside a file are known once the window \(ProcessLabFilesWindow.title) has read them.")
-        default: say(AddressWords.sentence(result.outcome, locale: locale))
-        }
+        let mine = jumpTurn
+        goTo.onGo = { [weak self] address in if let self, jumpTurn == mine { jump(to: address...address) } }
+        Task { [goTo] in await goTo.enter() }
     }
 
     /// The one way to another place: it remembers the old one, and does not go where nothing lies. The list of regions is read
     /// again before it says no.
     private func jump(to range: ClosedRange<UInt64>, words: String? = nil, otherwise: String? = nil) {
-        guard let source, let view else { return }
+        guard let source, let view = active else { return }
         jumpTurn += 1
         jumping?.cancel()
         if regions?.region(at: range.lowerBound) != nil { return arrive(range, words) }
@@ -202,9 +230,9 @@ final class ProcessLabBytes: ObservableObject {
         jumping = Task { [weak self, weak view] in
             let found = await source.regions()
             guard let self, turn == before else { return }
-            guard let found else { return gone() }
+            guard let found else { return jumpTurn == mine ? gone() : () }
             regions = found
-            guard jumpTurn == mine, view != nil else { return }
+            guard jumpTurn == mine, let view, view === active else { return }
             guard found.region(at: range.lowerBound) != nil else {
                 return say(found.isWhole ? otherwise ?? "\(Self.nothing) \(PlaceText.hex(range.lowerBound)). The view stays where it was."
                     : "\(Self.unsure) \(PlaceText.hex(range.lowerBound)): the list of regions is not whole. The view stays where it was.")
@@ -214,17 +242,20 @@ final class ProcessLabBytes: ObservableObject {
     }
 
     private func arrive(_ range: ClosedRange<UInt64>, _ words: String?) {
-        guard let view else { return }
+        guard let view = active else { return }
         remember(view.place)
-        view.go(to: range)
+        apart { view.go(to: range) }
         say(words)
     }
 
     private func go(to hit: ClosedRange<UInt64>) {
-        guard let view else { return }
+        guard let view = active else { return }
         remember(view.place)
-        view.go(to: hit)
+        apart { view.go(to: hit) }
     }
+
+    /// #3461: linked, the other view stays, and both go on from there.
+    private func apart(_ go: () -> Void) { if let pair { pair.apart(go) } else { go() } }
 
     // MARK: back and forward
 
@@ -234,38 +265,38 @@ final class ProcessLabBytes: ObservableObject {
     }
 
     func goBack() {
-        guard let view, let place = back.last else { return }
+        guard let view = active, let place = back.last else { return }
         back.removeLast()
         forward.append(view.place)
         step(view, place)
     }
     func goForward() {
-        guard let view, let place = forward.last else { return }
+        guard let view = active, let place = forward.last else { return }
         forward.removeLast()
         back.append(view.place)
         step(view, place)
     }
     private func step(_ view: ByteViewModel, _ place: ByteViewModel.Place) {
         jumpTurn += 1       // a way that is still being looked for is no longer wanted
-        view.go(to: place)
+        apart { view.go(to: place) }
         say(nil)
     }
 
     // MARK: follow
 
     private func pointer(at address: UInt64) -> (address: UInt64, isMarked: Bool)? {
-        guard let view, address <= BytePointer.last - 7 else { return nil }
+        guard let view = active, address <= BytePointer.last - 7 else { return nil }
         return BytePointer.address((address..<address + 8).compactMap { if case .value(let byte) = view.seen[$0] { byte } else { nil } })
     }
     /// Where the eight bytes at the selection point to; nil: to no region that is known.
     var target: UInt64? {
-        guard let at = view?.selection?.range.lowerBound, let found = pointer(at: at)?.address, regions?.region(at: found) != nil else { return nil }
+        guard let at = active?.selection?.range.lowerBound, let found = pointer(at: at)?.address, regions?.region(at: found) != nil else { return nil }
         return found
     }
-    func follow() { if let at = view?.selection?.range.lowerBound { follow(at: at) } }
+    func follow() { if let at = active?.selection?.range.lowerBound { follow(at: at) } }
 
     func follow(at address: UInt64) {
-        guard let view else { return }
+        guard let view = active else { return }
         guard let found = pointer(at: address) else { return say("There are no eight bytes that can be read at \(PlaceText.hex(address)).") }
         if view.selection?.range.contains(address) != true { view.go(to: address...address) }
         jump(to: found.address...found.address, words: found.isMarked ? "The signature in the top bits of this pointer was taken off." : nil,
@@ -274,7 +305,7 @@ final class ProcessLabBytes: ObservableObject {
 
     // MARK: the line about the place
 
-    private var spot: UInt64? { view.map { $0.selection?.range.lowerBound ?? $0.place.top } }
+    private var spot: UInt64? { active.map { $0.selection?.range.lowerBound ?? $0.place.top } }
 
     func look() {
         let new = spot.map(words) ?? ""
@@ -309,6 +340,74 @@ final class ProcessLabBytes: ObservableObject {
         }
     }
 
+    // MARK: typing over (#3461)
+
+    private func lookAtChanging() {
+        let new = source == nil ? nil : ProcessLabChanging(session)
+        if changing != new { changing = new }
+        if isLocked, session.changing == .yes { isLocked = false }
+    }
+    private func mayType() -> Bool {
+        isLocked = session.changing != .yes
+        return !isLocked
+    }
+    /// The button of that line. The question itself is that of the lab.
+    func pressChanging() { session.pressChanging() }
+
+    private func write(_ piece: ByteTyped, _ done: @escaping @MainActor (ByteTyped.End) -> Void) {
+        guard mayType() else { return done(.again(over: piece.seen)) }
+        guard let hand, let new = ProcessLabBytesWrite(piece, hand, locale: locale, manager: { [weak self] in self?.undoManager() }, isWritten: { [weak self] in self?.wrote($0, at: $1) },
+                                                       tell: { [weak self] in self?.say($0) }) else { return done(.refused) }
+        writes.append(new)
+        if writes.count > Self.mostWrites { writes.removeFirst().steps.forgetValues() }
+        new.start(done)
+    }
+    private func wrote(_ bytes: [UInt8], at address: UInt64) {
+        for view in [view, pair?.second] { view?.wrote(bytes, at: address) }
+        session.wrote([address: bytes])
+    }
+
+    /// Done or Return in the field for the byte; false: Escape.
+    func endFilling(_ takes: Bool) {
+        guard takes, let text = filling else { return filling = nil }
+        let all = try? ByteCopy.bytes(hex: text)
+        guard let all, all.count == 1, let byte = all[0] else { return say("Type one byte in hex, as in 00 or 90.") }
+        filling = nil
+        say(nil)
+        active?.fill(byte)
+    }
+
+    // MARK: two views (#3461)
+
+    func split() {
+        guard pair == nil, let view, let source else { return }
+        view.dropTyped()
+        let other = newView(source)
+        (other.way, other.code, other.length, other.group, other.start) = (view.way, view.code, view.length, view.group, view.start)
+        other.go(to: ByteViewModel.Place(top: view.place.top, selection: nil))
+        let new = ProcessLabBytesPair(view, other, source)
+        new.willGo = { [weak self] in if let self, let view = active { remember(view.place) } }
+        pair = new
+    }
+    /// The second view goes, with its place, and reads nothing more.
+    func unsplit() {
+        guard let pair else { return }
+        activate(false)
+        pair.first.dropTyped()
+        pair.end()
+        (self.pair, ways) = (nil, ([], []))
+    }
+    /// The view that has, or had, the keys.
+    func activate(_ second: Bool) {
+        guard second != isSecond, !second || pair != nil else { return }
+        isSecond = second
+        let other = ways
+        ways = (back, forward)
+        (back, forward) = other
+        look()
+    }
+    func difference(_ way: ByteFind.Way) { if let active { pair?.look(for: way, from: active) } }
+
     // MARK: menus and keys
 
     /// Before Copy in the right click.
@@ -320,14 +419,8 @@ final class ProcessLabBytes: ObservableObject {
         return [follow, add]
     }
 
-    func choicesMenu() -> NSMenu {
-        let menu = NSMenu()
-        for one in choices { menu.addItem(ProcessMenuItem(title: ProcessText.shown(one.text)) { [weak self] in self?.show(one.value) }) }
-        return menu
-    }
-
-    /// The fields, for Command-L and Command-F.
-    var goField: ProcessLabModel.Field?, findField: ProcessLabModel.Field?
+    /// For Command-F; Command-L has that of `goTo`.
+    var findField: ProcessLabModel.Field?
 
     /// Wherever the keys are in the window. While a text is typed, Command-Z is the field's.
     func key(_ event: NSEvent, isTyping: Bool) -> Bool {
@@ -338,12 +431,15 @@ final class ProcessLabBytes: ObservableObject {
         switch (letter, held) {
         case ("[", .command): run = goBack
         case ("]", .command): run = goForward
-        case ("l", .command): run = { [weak self] in self?.focus(self?.goField) }
+        case ("l", .command): run = { [weak self] in self?.focus(self?.goTo.field) }
         case ("f", .command): run = { [weak self] in self?.focus(self?.findField) }
         case ("g", .command): run = { [weak self] in self?.look(for: .next) }
         case ("g", [.command, .shift]), ("G", [.command, .shift]): run = { [weak self] in self?.look(for: .back) }
         case ("d", .command): run = addBookmark
-        case ("z", .command) where !isTyping && marks.canUndo: run = marks.undo
+        case ("z", .command) where !isTyping && active?.typed != nil: run = { [weak self] in self?.active?.dropTyped() }
+        case ("z", .command) where !isTyping && undoManager()?.canUndo == true: run = { [weak self] in self?.undoManager()?.undo() }
+        case ("z", [.command, .shift]) where !isTyping && undoManager()?.canRedo == true, ("Z", [.command, .shift]) where !isTyping && undoManager()?.canRedo == true:
+            run = { [weak self] in self?.undoManager()?.redo() }
         default: return false
         }
         if !event.isARepeat || letter == "[" || letter == "]" { run() }
@@ -358,7 +454,7 @@ final class ProcessLabBytes: ObservableObject {
 
     /// From the selection on, or from the first byte on screen, which then counts too.
     func look(for way: ByteFind.Way) {
-        guard let view, let source else { return }
+        guard let view = active, let source else { return }
         let top = view.place.top, chosen = view.selection?.range.lowerBound, mine = turn
         find.prepare(way) { [weak self] in
             // The regions of now: the program may have taken new memory since.

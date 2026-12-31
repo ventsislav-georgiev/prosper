@@ -17,7 +17,7 @@ final class ByteViewModel: ObservableObject {
     struct Place: Equatable { let top: UInt64, selection: ByteSelection? }
 
     let span: ClosedRange<UInt64>, locale: Locale
-    private let source: any ByteViewSource
+    let source: any ByteViewSource
 
     @Published var way: ByteWay { didSet { if way != oldValue { arrange(); selection = selection?.fitted(to: layout); changed() } } }
     @Published var code = ByteCode.ascii { didSet { if code != oldValue { changed() } } }
@@ -29,8 +29,23 @@ final class ByteViewModel: ObservableObject {
     @Published var start: UInt64? { didSet { if start != oldValue { arrange(); changed() } } }
     @Published private(set) var selection: ByteSelection?
     @Published private(set) var isGone = false
-    /// Why the last copy was none.
-    @Published private(set) var problem: String?
+    /// Why the last copy, or the last key, did nothing.
+    @Published var problem: String?
+
+    /// #3461: typed and not written yet, on its way to the program, and waiting for a yes to go past the selection.
+    @Published var typed: ByteTyped?
+    @Published var going: [ByteTyped] = []
+    @Published var question: ByteTooMany?
+    /// #3461: keys are letters for the text column, or digits.
+    @Published var isText = false { didSet { if isText != oldValue { onChange() } } }
+    /// #3461: what lies there now is read for a long paste.
+    var putting: Task<Void, Never>?
+    /// #3461: its holder has let it go: nothing is read any more.
+    private(set) var isEnded = false
+    /// #3461: bytes of one reading at most: beside another view it is half.
+    var most = ByteViewModel.mostLive
+    /// #3461: bytes on screen that are others in the view beside it.
+    var differences: Set<UInt64> = [] { didSet { if differences != oldValue { onChange() } } }
 
     /// Not published: they change while the view is laid out.
     private(set) var layout: ByteLayout
@@ -58,6 +73,11 @@ final class ByteViewModel: ObservableObject {
     var onGone: () -> Void = {}
     /// #3445: more for the right click, and what Command-click does at an address.
     var more: () -> [NSMenuItem] = { [] }, onFollow: ((UInt64) -> Void)?
+    /// #3461: whether bytes may be typed now; nil: this view is for reading only. It says itself why not.
+    var mayType: (() -> Bool)?
+    var write: ((ByteTyped, @escaping @MainActor (ByteTyped.End) -> Void) -> Void)?, onFill: () -> Void = {}
+    /// #3461: scrolled by a person; other bytes are known or on screen; the view got the keys; it has to get them.
+    var onScroll: () -> Void = {}, onSeen: () -> Void = {}, onKeys: () -> Void = {}, takeKeys: () -> Void = {}
     var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     var isOnScreen: () -> Bool = { false }
     /// #3453: opens the window of structures at an address. Nil until a window shows this view: then the menu has it.
@@ -80,9 +100,19 @@ final class ByteViewModel: ObservableObject {
     deinit {
         reading?.cancel()
         copying?.cancel()
+        putting?.cancel()
     }
 
     // MARK: Place
+
+    /// #3461: whoever still holds it sees no byte change; what was typed is dropped, not written.
+    func end() {
+        isEnded = true
+        reading?.cancel()
+        putting?.cancel()
+        (reading, putting, typed, question, ticker, going) = (nil, nil, nil, nil, nil, [])
+        endCopy()
+    }
 
     var lastTop: UInt64 { layout.lastRow - min(layout.lastRow, UInt64(max(rows - 1, 0))) }
 
@@ -105,8 +135,17 @@ final class ByteViewModel: ObservableObject {
         guard new != top else { return }
         top = new
         topAddress = layout.row(new).range.lowerBound
+        defer { onScroll() }
         changed()
         onPlace()
+    }
+    /// #3461: goes along with the view beside it.
+    func follow(to address: UInt64) {
+        topAddress = layout.inside(address)
+        let new = min(layout.row(of: topAddress), lastTop)
+        guard new != top else { return }
+        top = new
+        changed()
     }
     func scroll(by rows: Int) { scroll(to: ByteLayout.moved(top, by: rows, last: lastTop)) }
 
@@ -116,18 +155,22 @@ final class ByteViewModel: ObservableObject {
 
     /// Back at a place with what was chosen there.
     func go(to place: Place) {
+        let lost = letTypedGo()
         topAddress = layout.inside(place.top)
         arrange()
         selection = place.selection?.fitted(to: layout)
+        problem = lost
         changed()
         onPlace()
     }
 
     /// Chooses these bytes. Those not on screen yet come in its upper part, so that one sees what stands before them.
     func go(to range: ClosedRange<UInt64>, selecting: Bool = true) {
+        let lost = selecting ? letTypedGo() : nil
         let row = layout.row(of: range.lowerBound)
         if row < top || row - top >= UInt64(max(rows, 1)) { scroll(to: ByteLayout.moved(row, by: -rows / 4, last: layout.lastRow)) }
         if selecting { choose(ByteSelection(at: range.lowerBound, in: layout).extended(to: range.upperBound, in: layout)) }
+        if let lost { problem = lost }
     }
 
     /// How strong the mark of a changed byte is, from 1 down; nil: none. With Reduce Motion it does not fade, it ends.
@@ -140,6 +183,7 @@ final class ByteViewModel: ObservableObject {
     func marks(in range: ClosedRange<UInt64>) -> [UInt64] { marks.keys.filter(range.contains).sorted() }
 
     private func changed() {
+        defer { onSeen() }
         onChange()
         ask()
     }
@@ -149,23 +193,29 @@ final class ByteViewModel: ObservableObject {
     /// Reads what is on screen, with a screen before and behind it, if a byte of it is not there yet.
     func ask() {
         keepTime()
-        guard reading == nil, !isGone, rows > 0, isOnScreen() else { return }
+        guard reading == nil, !isGone, !isEnded, rows > 0, isOnScreen() else { return }
         let last = ByteLayout.moved(top, by: rows, last: layout.lastRow)
-        guard !seen.covers(range(top, last)) else { return }
+        guard !seen.covers(shown) else { return }
         var wanted = range(ByteLayout.moved(top, by: -rows, last: layout.lastRow), ByteLayout.moved(last, by: rows, last: layout.lastRow))
-        if wanted.upperBound - wanted.lowerBound >= Self.mostLive { wanted = shown }
+        if wanted.upperBound - wanted.lowerBound >= most { wanted = shown }
         read(wanted)
     }
 
     /// What is on screen, with the row that is cut at the bottom.
     private var shown: ClosedRange<UInt64> {
         let all = range(top, ByteLayout.moved(top, by: rows, last: layout.lastRow))
-        return all.lowerBound...all.lowerBound + min(all.upperBound - all.lowerBound, Self.mostLive - 1)
+        return all.lowerBound...all.lowerBound + min(all.upperBound - all.lowerBound, most - 1)
+    }
+
+    /// #3461: the rows on screen, whether they are read or not.
+    var onScreen: ClosedRange<UInt64> {
+        let low = layout.row(top).range.lowerBound, high = layout.row(ByteLayout.moved(top, by: rows, last: layout.lastRow)).range.upperBound
+        return low...low + min(high - low, most - 1)
     }
 
     /// The timer runs only while something of the view can be seen.
     private func keepTime() {
-        guard let clock, !isGone, rows > 0, isOnScreen() else { return ticker = nil }
+        guard let clock, !isGone, !isEnded, rows > 0, isOnScreen() else { return ticker = nil }
         if ticker == nil { ticker = clock.every(Self.beat) { [weak self] in self?.readAgain() } }
     }
 
@@ -192,10 +242,18 @@ final class ByteViewModel: ObservableObject {
         let before = seen, time = now()
         seen = seen.covers(new.start...new.start + UInt64(last)) ? seen.renewed(by: new) : new
         guard seen != before else { return }
+        defer { onSeen() }
         for address in low...high {
             if case .value(let old) = before[address], case .value(let byte) = seen[address], old != byte { marks[address] = time }
         }
         onChange()
+    }
+
+    /// #3461: bytes that Prosper wrote itself: known without a reading, and no change of the program.
+    func renew(_ new: SeenBytes) {
+        seen = seen.renewed(by: new)
+        onChange()
+        onSeen()
     }
 
     private func read(_ wanted: ClosedRange<UInt64>) {
@@ -213,7 +271,7 @@ final class ByteViewModel: ObservableObject {
     }
 
     /// Not on the main thread, and ended with the task that waits for it.
-    private nonisolated static func away<T: Sendable>(_ work: @escaping @Sendable () async -> T) async -> T {
+    nonisolated static func away<T: Sendable>(_ work: @escaping @Sendable () async -> T) async -> T {
         let task = Task.detached { await work() }
         return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
@@ -224,7 +282,7 @@ final class ByteViewModel: ObservableObject {
     }
 
     /// For tests: nothing is on its way.
-    var isIdle: Bool { reading == nil && copying == nil }
+    var isIdle: Bool { reading == nil && copying == nil && putting == nil }
 
     // MARK: Selection
 
@@ -242,11 +300,25 @@ final class ByteViewModel: ObservableObject {
         }
     }
 
+    private func bring(_ address: UInt64) {
+        let row = layout.row(of: address)
+        if row < top { scroll(to: row) } else if row - top >= UInt64(max(rows, 1)) { scroll(to: row - UInt64(max(rows, 1) - 1)) }
+    }
+    /// #3461: while bytes are typed. It is no leaving of them.
+    func moveCaret(to address: UInt64) {
+        bring(address)
+        selection = ByteSelection(at: address, in: layout)
+        changed()
+        onPlace()
+    }
+
     private func choose(_ new: ByteSelection, isSeen: Bool = true) {
-        if isSeen {
-            let row = layout.row(of: new.head.lowerBound)
-            if row < top { scroll(to: row) } else if row - top >= UInt64(max(rows, 1)) { scroll(to: row - UInt64(max(rows, 1) - 1)) }
+        if new != selection {
+            putting?.cancel()
+            (putting, question) = (nil, nil)
+            writeTyped()
         }
+        if isSeen { bring(new.head.lowerBound) }
         if problem != nil { problem = nil }
         guard new != selection else { return }
         selection = new
@@ -275,7 +347,7 @@ final class ByteViewModel: ObservableObject {
 
     /// The line below the bytes.
     var status: String {
-        let parts = [isGone ? "The program has ended." : nil, problem, selected].compactMap { $0 }
+        let parts = [isGone ? "The program has ended." : nil, problem, typedWords ?? selected].compactMap { $0 }
         return parts.joined(separator: " ")
     }
     private var selected: String? {
@@ -290,13 +362,15 @@ final class ByteViewModel: ObservableObject {
 
     /// What VoiceOver reads for a row.
     func spoken(row number: UInt64) -> String {
-        let row = layout.row(number)
+        let row = layout.row(number), seen = shownBytes
         let numbers = (0..<layout.numbers).filter { ($0 + 1) * way.size > row.lead && $0 * way.size < row.lead + row.count }
             .map { Self.word(layout.text($0, of: row, in: seen, locale: locale)) }
         let text = (0..<row.count).map { code.sign(at: row.range.lowerBound + UInt64($0), in: seen).shown }.joined()
         let far = layout.distance(to: row.range.lowerBound).map { ", \($0)" } ?? ""
         let new = marks.isEmpty ? 0 : (0..<row.count).count { mark(at: row.range.lowerBound + UInt64($0)) != nil }
-        return "Address \(layout.text(address: row.range.lowerBound))\(far)\(new == 0 ? "" : ", \(new) changed"). \(way == .hex1 ? "Bytes" : "Numbers") \(numbers.joined(separator: ", ")). Text \(text)"
+        let typed = (0..<row.count).count { isTyped(row.range.lowerBound + UInt64($0)) }, others = differences.filter(row.range.contains).count
+        let more = "\(typed == 0 ? "" : ", \(typed) typed, not written yet")\(others == 0 ? "" : ", \(others) different from the other view")"
+        return "Address \(layout.text(address: row.range.lowerBound))\(far)\(new == 0 ? "" : ", \(new) changed")\(more). \(way == .hex1 ? "Bytes" : "Numbers") \(numbers.joined(separator: ", ")). Text \(text)"
     }
 
     // MARK: Copy

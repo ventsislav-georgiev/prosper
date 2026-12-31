@@ -5,8 +5,8 @@
   {
    "name": "m1_reads_while_covered",
    "file": "app/Sources/ProsperApp/ProcessLab/ByteViewModel.swift",
-   "old": "guard let clock, !isGone, rows > 0, isOnScreen() else { return ticker = nil }",
-   "new": "guard let clock, !isGone, rows > 0 else { return ticker = nil }",
+   "old": "guard let clock, !isGone, !isEnded, rows > 0, isOnScreen() else { return ticker = nil }",
+   "new": "guard let clock, !isGone, !isEnded, rows > 0 else { return ticker = nil }",
    "filter": "ByteViewLiveTests/testCoveredItHasNoTimerAndReadsNothing",
    "expect": "killed"
   },

@@ -14,6 +14,8 @@ final class KeptUndoSteps {
     private struct Step { let act: KeptAct, back: Bool, opposite: Weak }
 
     var manager: () -> UndoManager? = { nil }
+    /// #3461: what Undo says; nil: the words of the list.
+    var name: String?
     private let locale: Locale
     private let has: (_ back: Bool) -> Bool
     /// `done` hears whether the list has the opposite step now.
@@ -39,7 +41,7 @@ final class KeptUndoSteps {
         guard let manager = manager() else { return nil }
         let link = Link(self, act)
         manager.registerUndo(withTarget: link) { [link] _ in MainActor.assumeIsolated { link.steps?.step(link.act, back) } }
-        manager.setActionName(KeptWords.act(act, locale: locale))
+        manager.setActionName(name ?? KeptWords.act(act, locale: locale))
         if act.kind == .value { values = values.filter { $0.link != nil } + [Weak(link: link)] }
         return link
     }

@@ -1,0 +1,102 @@
+{
+ "entry": 3461,
+ "filter": "ProcessLabBytesTests|ProcessLabBytesTypingTests",
+ "mutants": [
+  {
+   "name": "m1_a_jump_that_was_ended_ends_the_program",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabBytes.swift",
+   "old": "guard let found else { return jumpTurn == mine ? gone() : () }",
+   "new": "guard let found else { return gone() }",
+   "filter": "ProcessLabBytesTests/testASecondJumpDoesNotEndTheProgram",
+   "expect": "killed"
+  },
+  {
+   "name": "m2_typing_without_the_yes",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabBytes.swift",
+   "old": "        return !isLocked\n",
+   "new": "        return true\n",
+   "filter": "ProcessLabBytesTypingTests/testWithoutTheYesNothingCanBeTypedAndTheButtonAsks",
+   "expect": "killed"
+  },
+  {
+   "name": "m3_the_seen_bytes_are_not_compared",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+   "old": "            let report = await carryOut(plan, in: box)\n            if report?.changed",
+   "new": "            let report = await carryOut(plan, in: box) { write, now throws(KeptMiss) in write.over(now) }\n            if report?.changed",
+   "filter": "ProcessLabBytesTypingTests/testOverChangedBytesNothingIsWrittenAndItSaysWhatLiesThere",
+   "expect": "killed"
+  },
+  {
+   "name": "m4_escape_writes",
+   "file": "app/Sources/ProsperApp/ProcessLab/ByteView.swift",
+   "old": "case 53: return held.isEmpty && model.dropTyped()",
+   "new": "case 53: model.writeTyped(); return true",
+   "filter": "ProcessLabBytesTypingTests/testEscapeDropsAndDeleteTakesBack",
+   "expect": "killed"
+  },
+  {
+   "name": "m5_a_reading_wipes_what_is_typed",
+   "file": "app/Sources/ProsperApp/ProcessLab/ByteViewModel.swift",
+   "old": "        guard reading == nil else { return }\n        if seen.covers(shown)",
+   "new": "        guard reading == nil else { return }\n        typed = nil\n        if seen.covers(shown)",
+   "filter": "ProcessLabBytesTypingTests/testWhatIsTypedWaitsForReturnAndGoesInOneChange",
+   "expect": "killed"
+  },
+  {
+   "name": "m6_undo_writes_over_the_program",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+   "old": "done(await carryOut(plan, in: box, isAllowed: isAllowed)?.changed ?? 0 > 0)",
+   "new": "done(await carryOut(plan, in: box, isAllowed: isAllowed, over: { write, now throws(KeptMiss) in write.over(now) })?.changed ?? 0 > 0)",
+   "filter": "ProcessLabBytesTypingTests/testUndoAndRedoGoStepByStepAndLeaveWhatTheProgramWrote",
+   "expect": "killed"
+  },
+  {
+   "name": "m7_a_long_paste_does_not_ask",
+   "file": "app/Sources/ProsperApp/ProcessLab/ByteViewTyping.swift",
+   "old": "        guard UInt64(bytes.count) <= chosen else { return question = ByteTooMany(bytes: bytes, start: range.lowerBound, chosen: chosen) }\n",
+   "new": "        _ = chosen\n",
+   "filter": "ProcessLabBytesTypingTests/testAPasteLongerThanTheSelectionAsksOnce",
+   "expect": "killed"
+  },
+  {
+   "name": "m8_the_closed_second_view_reads",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabBytesPair.swift",
+   "old": "        first.most = ByteViewModel.mostLive\n        second.end()\n",
+   "new": "        first.most = ByteViewModel.mostLive\n",
+   "filter": "ProcessLabBytesTypingTests/testTheSecondViewReadsOnlyWhileItIsThere",
+   "expect": "killed"
+  },
+  {
+   "name": "m9_linked_views_drift",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabBytesPair.swift",
+   "old": "        guard isLinked, !isQuiet else { return }\n",
+   "new": "        guard isLinked, !isQuiet else { return }\n        defer { linkedWay = Self.way(first.place.top, second.place.top) }\n",
+   "filter": "ProcessLabBytesTypingTests/testLinkedViewsKeepTheirDistance",
+   "expect": "killed"
+  },
+  {
+   "name": "m10_a_byte_that_cannot_be_read_is_equal",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabBytesPair.swift",
+   "old": "case (.hole, .value), (.value, .hole): .differs",
+   "new": "case (.hole, .value), (.value, .hole): .equal",
+   "filter": "ProcessLabBytesTypingTests/testAByteThatCannotBeReadIsNeverEqual",
+   "expect": "killed"
+  },
+  {
+   "name": "m11_the_undo_survives_the_program",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabBytes.swift",
+   "old": "        for write in writes { write.forget() }\n",
+   "new": "",
+   "filter": "ProcessLabBytesTypingTests/testTheUndoIsGoneWithTheProgram",
+   "expect": "killed"
+  },
+  {
+   "name": "m12_losing_the_keys_writes",
+   "file": "app/Sources/ProsperApp/ProcessLab/ByteView.swift",
+   "old": "needsDisplay = true; return super.resignFirstResponder()",
+   "new": "needsDisplay = true; model.writeTyped(); return super.resignFirstResponder()",
+   "filter": "ProcessLabBytesTypingTests/testNothingElseWritesWhatIsTyped",
+   "expect": "killed"
+  }
+ ]
+}

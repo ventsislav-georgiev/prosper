@@ -11,8 +11,16 @@ protocol ProcessLabWritten: AnyObject {
     func say(_ text: String?)
     /// Values or marks differ.
     func show()
+    /// #3461: other bytes lie there than were seen, and nothing was written; whether the hand offers to write over them.
+    func found(_ now: [UInt8])
+    var canPutBackAnyway: Bool { get }
     /// The tool has written these.
     func wrote(_ values: [UInt64: [UInt8]])
+}
+
+extension ProcessLabWritten {
+    func found(_ now: [UInt8]) {}
+    var canPutBackAnyway: Bool { true }
 }
 
 /// #3434: which way a held value may still go.
@@ -197,6 +205,17 @@ final class ProcessLabHand {
         }
     }
 
+    /// #3461: bytes that a person typed over others that they saw: once, and only while those still lie there. It asks for no yes: without
+    /// one, or once it is taken back, nothing is written. `done` hears nil then, and nothing once the program is gone.
+    func overwrite(_ id: KeptID, with text: String, in box: any ProcessLabWritten, _ done: @escaping @MainActor (KeptReport?) -> Void) {
+        enqueue { [weak self] in
+            guard let self, session.changing == .yes, let plan = box.edit({ try? $0.plan(text, for: [id], locale: kept.locale) }) else { return done(nil) }
+            let report = await carryOut(plan, in: box)
+            if report?.changed ?? 0 > 0, let act = box.list.undoAct { box.steps.register(act) }
+            done(report)
+        }
+    }
+
     /// One act back or forth. `done`: whether the opposite step is there now.
     func goBack(_ box: any ProcessLabWritten, _ back: Bool, _ done: @escaping @MainActor (Bool) -> Void) {
         left = nil
@@ -263,7 +282,9 @@ final class ProcessLabHand {
                     for (write, answer) in zip(part, all) {
                         written[write.row] = write
                         answers[write.row] = Self.answer(answer)
-                        guard case .otherBytes(let now) = answer, let over else { continue }
+                        guard case .otherBytes(let now) = answer else { continue }
+                        box.found(now)
+                        guard let over else { continue }
                         do throws(KeptMiss) { again.append(try over(write, now)) } catch { answers[write.row] = .missed(error) }
                     }
                 }
@@ -325,7 +346,7 @@ final class ProcessLabHand {
         guard report.changed < report.chosen else { return }
         var text = [KeptWords.report(report, locale: kept.locale)]
         let others = Set(report.missed.filter { $0.reason == .otherValueThere }.map(\.row))
-        if plan.way != .change, !others.isEmpty {
+        if plan.way != .change, !others.isEmpty, box.canPutBackAnyway {
             left = Left(box: box, writes: plan.writes.filter { others.contains($0.row) })
             text.append(others.count == 1 ? "1 has another value by now and was left alone." : "\(others.count.formatted(.number.locale(kept.locale))) have other values by now and were left alone.")
         }

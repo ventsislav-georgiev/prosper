@@ -23,7 +23,7 @@ final class ProcessLabBytesWindow {
     init(_ model: ProcessLabBytes) { self.model = model }
 
     static func live(_ lab: ProcessLabModel) -> ProcessLabBytesWindow {
-        ProcessLabBytesWindow(ProcessLabBytes(session: lab.session, libraries: { [weak lab] in lab?.libraries }))
+        ProcessLabBytesWindow(ProcessLabBytes(session: lab.session, libraries: { [weak lab] in lab?.libraries }, own: lab.own, hand: lab.hand))
     }
 
     /// Opens the window, or brings the open one to the front.
@@ -31,6 +31,7 @@ final class ProcessLabBytesWindow {
         if let window { return present(window) }
         let window = Self.build(model)
         rememberFrame(window)
+        model.undoManager = { [weak window] in window?.undoManager }
         window.clampToContentMinSize()
         self.window = window
         func watch(_ name: Notification.Name, _ run: @escaping @MainActor () -> Void) {

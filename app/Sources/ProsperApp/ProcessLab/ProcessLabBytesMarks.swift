@@ -12,12 +12,21 @@ final class ProcessLabBytesMarks: ObservableObject {
     @Published private(set) var naming: Mark.ID?
     @Published var name = ""
     private var next = 0
-    private var before: [[Mark]] = []
+    /// #3461: each act is a step of the undo of the window too. A step lives as long as its place here.
+    private final class Step { let marks: [Mark]; init(_ marks: [Mark]) { self.marks = marks } }
+    private var before: [Step] = []
+    var manager: () -> UndoManager? = { nil }
     var canUndo: Bool { !before.isEmpty }
 
     private func change(_ new: [Mark]) {
         guard new != all else { return }
-        before = (before + [all]).suffix(Self.mostUndo)
+        let step = Step(all), steps = before + [step]
+        for old in steps.dropLast(Self.mostUndo) { manager()?.removeAllActions(withTarget: old) }
+        before = steps.suffix(Self.mostUndo)
+        if let manager = manager() {
+            manager.registerUndo(withTarget: step) { [weak self] step in MainActor.assumeIsolated { if self?.before.last === step { self?.undo() } } }
+            manager.setActionName("Bookmark")
+        }
         all = new
     }
     func add(_ name: String, _ place: KeptPlace) {
@@ -41,11 +50,15 @@ final class ProcessLabBytesMarks: ObservableObject {
         change(all.filter { $0.id != id })
     }
     func undo() {
-        guard let last = before.popLast() else { return }
-        all = last
+        guard let step = before.popLast() else { return }
+        manager()?.removeAllActions(withTarget: step)
+        all = step.marks
         if let naming, !all.contains(where: { $0.id == naming }) { endNaming(false) }
     }
-    func forget() { (all, before, naming, name) = ([], [], nil, "") }
+    func forget() {
+        for step in before { manager()?.removeAllActions(withTarget: step) }
+        (all, before, naming, name) = ([], [], nil, "")
+    }
 
     func menu(_ model: ProcessLabBytes) -> NSMenu {
         let menu = Self.empty()

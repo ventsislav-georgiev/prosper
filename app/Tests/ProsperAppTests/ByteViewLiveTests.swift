@@ -23,6 +23,14 @@ final class BytesProgram: ProcessLabBytesMemory, @unchecked Sendable {
     }
     func end() { lock.withLock { isOver = true } }
     func add(_ start: UInt64, _ bytes: [UInt8]) { lock.withLock { memory[start] = bytes } }
+    /// What lies there, and it counts as no reading. nil: nothing, or not all of it.
+    func peek(_ address: UInt64, _ count: Int) -> [UInt8]? {
+        lock.withLock {
+            guard let part = memory.first(where: { address >= $0.key && address - $0.key < UInt64($0.value.count) }), !bad.contains(part.key) else { return nil }
+            let bytes = Array(part.value.dropFirst(Int(address - part.key)).prefix(count))
+            return bytes.count == count ? bytes : nil
+        }
+    }
     func put(_ bytes: [UInt8], at address: UInt64) {
         lock.withLock {
             guard let start = memory.keys.first(where: { address >= $0 && address - $0 < UInt64(memory[$0]?.count ?? 0) }) else { return }

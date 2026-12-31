@@ -3,7 +3,7 @@ import ProcessMemoryCore
 import SwiftUI
 
 /// #3443: the field "Go to address". What is typed is looked up beside the main thread, and only the last one typed counts. It ends in
-/// `ProcessLabOwnNames.onGoTo`.
+/// `onGo`, or `ProcessLabOwnNames.onGoTo` without one.
 @MainActor
 final class ProcessLabGoTo: ObservableObject {
     struct Row: Equatable, Identifiable {
@@ -29,10 +29,13 @@ final class ProcessLabGoTo: ObservableObject {
     /// In UTF-16. Nil: at the end.
     lazy var caret: () -> Int? = { [weak self] in self?.field?.view?.currentEditor()?.selectedRange.location }
 
+    /// #3461: the window of the bytes has a field of its own, which is always there.
+    private let stays: Bool
+    var onGo: ((UInt64) -> Void)?
     private unowned let own: ProcessLabOwnNames
     private var turn = 0, wanted: ProcessLabFiles.Wanted?, wantsRows = false, isDone = false
 
-    init(_ own: ProcessLabOwnNames) { self.own = own }
+    init(_ own: ProcessLabOwnNames, stays: Bool = false) { (self.own, self.stays, isShown) = (own, stays, stays) }
 
     // MARK: on and off
 
@@ -49,7 +52,7 @@ final class ProcessLabGoTo: ObservableObject {
 
     func leave() {
         drop()
-        (isShown, text, rows, chosen, said, isWrong, offer, address) = (false, "", [], nil, AddressWords.hint, false, nil, nil)
+        (isShown, text, rows, chosen, said, isWrong, offer, address) = (stays, "", [], nil, AddressWords.hint, false, nil, nil)
     }
 
     /// Escape: first the suggestions go, then the field.
@@ -160,7 +163,7 @@ final class ProcessLabGoTo: ObservableObject {
         guard turn == mine else { return }
         take(answer)
         guard let address else { return }
-        own.onGoTo(address)
+        if let onGo { onGo(address) } else { own.onGoTo(address) }
     }
 
     // MARK: what became of it
@@ -300,6 +303,7 @@ struct ProcessLabGoToView: View {
     let model: ProcessLabModel
     @ObservedObject var goTo: ProcessLabGoTo
     static let voice = "Go to address"
+    static let hint = "Your names, functions, files and numbers, as in [health+8]+10 (\u{2318}L). Down chooses a name, Return goes there, Escape closes."
 
     init(model: ProcessLabModel) { (self.model, goTo) = (model, model.own.goTo) }
 
@@ -307,7 +311,7 @@ struct ProcessLabGoToView: View {
         if goTo.isShown {
             VStack(alignment: .leading, spacing: sz(4)) {
                 HStack(spacing: sz(8)) {
-                    field
+                    ProcessLabGoToField(goTo: goTo, voice: Self.voice, hint: Self.hint) { [weak goTo] in Task { await goTo?.enter() } }
                     if goTo.offer != nil {
                         ProcessButton(title: "Show Bytes") { [weak model] in if let at = model?.own.goTo.offer { model?.showBytes(at) } }.help("Shows what lies at this address")
                         ProcessButton(title: "Add to List") { [weak model] in model?.addGoneTo() }.help("Puts this address into the list below")
@@ -321,26 +325,41 @@ struct ProcessLabGoToView: View {
             .padding(.horizontal, sz(10)).padding(.bottom, sz(6))
             .frame(maxWidth: .infinity, alignment: .leading).background(Neon.card)
             .overlay(alignment: .topLeading) {
-                if !goTo.rows.isEmpty { list.padding(.horizontal, sz(10)).offset(y: sz(23)) }
+                if !goTo.rows.isEmpty { ProcessLabGoToList(goTo: goTo).padding(.horizontal, sz(10)).offset(y: sz(23)) }
             }
         }
     }
 
-    private var field: some View {
-        ScaledTextField(placeholder: Self.voice, text: Binding(get: { goTo.text }, set: { [weak goTo] in goTo?.type($0) }), onSubmit: { [weak goTo] in Task { await goTo?.enter() } },
+}
+
+/// #3461: the field alone, for both windows.
+struct ProcessLabGoToField: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    @ObservedObject var goTo: ProcessLabGoTo
+    let voice: String, hint: String, enter: () -> Void
+
+    var body: some View {
+        ScaledTextField(placeholder: voice, text: Binding(get: { goTo.text }, set: { [weak goTo] in goTo?.type($0) }), onSubmit: enter,
                         fontSize: 12, plain: true, ground: Neon.cardHi, onCancel: { [weak goTo] in goTo?.escape() }, onDown: { [weak goTo] in goTo?.down() },
                         onMake: { [weak goTo] made in
-                            made.setAccessibilityLabel(Self.voice)
+                            made.setAccessibilityLabel(voice)
                             goTo?.field = .init(made)
                         })
             .frame(maxWidth: .infinity)
             .padding(.horizontal, sz(6)).frame(height: sz(21))
             .background(RoundedRectangle(cornerRadius: sz(4)).fill(Neon.cardHi))
             .overlay(RoundedRectangle(cornerRadius: sz(4)).stroke(Neon.stroke, lineWidth: 1))
-            .help("Your names, functions, files and numbers, as in [health+8]+10 (\u{2318}L). Down chooses a name, Return goes there, Escape closes.")
+            .help(hint)
     }
 
-    private var list: some View {
+}
+
+/// #3461: the names that fit, for both windows. It lies over what is below the field.
+struct ProcessLabGoToList: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    @ObservedObject var goTo: ProcessLabGoTo
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(goTo.rows.enumerated()), id: \.element.id) { place, row in
                 let isChosen = goTo.chosen == place

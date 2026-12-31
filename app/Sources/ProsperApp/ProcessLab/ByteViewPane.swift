@@ -17,6 +17,7 @@ struct ByteViewPane: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, sz(6)).padding(.vertical, sz(4))
+            if let words = model.questionWords { ask(words) }
             Host(model: model, generation: liveTheme.generation)
                 .overlay(alignment: .top) { Rectangle().fill(Neon.stroke).frame(height: 1) }
             Text(model.status).monospacedDigit().font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(1)
@@ -25,6 +26,16 @@ struct ByteViewPane: View {
                 .background(Neon.card)
                 .overlay(alignment: .top) { Rectangle().fill(Neon.stroke).frame(height: 1) }
         }
+    }
+
+    /// #3461
+    private func ask(_ words: String) -> some View {
+        HStack(spacing: sz(8)) {
+            Text(verbatim: words).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading).help(Text(verbatim: words))
+            ProcessButton(title: "Paste All") { [weak model] in model?.answer(true) }
+            ProcessButton(title: "Cancel") { [weak model] in model?.answer(false) }
+        }
+        .padding(.horizontal, sz(6)).padding(.bottom, sz(4))
     }
 
     private func button(_ place: Int, _ title: String, _ hint: String, _ menu: @escaping (ByteViewModel) -> NSMenu) -> some View {
@@ -60,6 +71,7 @@ enum ByteViewMenu {
             menu.addItem(item)
         }
         menu.addItem(.separator())
+        if model.mayType != nil { menu.items += typing(model) + [.separator()] }
         for (title, below) in [("Show As", ways(model)), ("Row Length", lengths(model)), ("Gap", groups(model)), ("Addresses", starts(model)), ("Text", codes(model))] {
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             item.submenu = below
@@ -71,6 +83,17 @@ enum ByteViewMenu {
             menu.addItem(item)
         }
         return menu
+    }
+
+    /// #3461
+    private static func typing(_ model: ByteViewModel) -> [NSMenuItem] {
+        let paste = ProcessMenuItem(title: "Paste Over the Selection") { [weak model] in model?.paste() }
+        paste.keyEquivalent = "v"
+        let fill = ProcessMenuItem(title: "Fill With\u{2026}") { [weak model] in model?.onFill() }
+        for item in [paste, fill] { item.isEnabled = model.selection != nil }
+        let text = ProcessMenuItem(title: "Type Into the Text Column") { [weak model] in model?.isText.toggle() }
+        text.state = model.isText ? .on : .off
+        return [paste, fill, text]
     }
 
     static func ways(_ model: ByteViewModel) -> NSMenu { choice(ByteWay.allCases, model.way, \.title) { [weak model] in model?.way = $0 } }

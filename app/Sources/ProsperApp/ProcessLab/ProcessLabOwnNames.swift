@@ -22,7 +22,10 @@ final class ProcessLabOwnNames: ObservableObject {
     let session: ProcessLabSession
     private(set) lazy var goTo = ProcessLabGoTo(self)
 
-    /// Set by the window of Process Lab: where an address is shown. #3216 takes it for the bytes.
+    /// #3461: the field of the window of the bytes.
+    weak var goToOfBytes: ProcessLabGoTo?
+
+    /// Set by the window of Process Lab: where an address is shown.
     var onGoTo: (UInt64) -> Void = { _ in }
     /// Set by the table of the results: selects the one at this place.
     var showHit: ((Int) -> Void)?
@@ -72,6 +75,7 @@ final class ProcessLabOwnNames: ObservableObject {
         (program, loaded, modules, files, isUnreadable, pointers) = (nil, nil, nil, nil, false, [:])
         settle()
         goTo.askAgain()
+        goToOfBytes?.askAgain()
     }
 
     /// The window of Process Lab is closed, and all with it.
@@ -83,7 +87,8 @@ final class ProcessLabOwnNames: ObservableObject {
         goTo.leave()
     }
 
-    enum Window { case lab, names }
+    /// `bytes`: only while something stands in its field.
+    enum Window { case lab, names, bytes }
     private var seen: Set<Window> = []
     var isVisible: Bool { !seen.isEmpty }
 
@@ -97,7 +102,7 @@ final class ProcessLabOwnNames: ObservableObject {
     }
 
     /// Who has no names and asks for none pays nothing: the tool has one queue.
-    private var isWanted: Bool { isVisible && (names.count > 0 || goTo.isShown || seen.contains(.names)) }
+    private var isWanted: Bool { isVisible && (names.count > 0 || goTo.isShown || seen.contains(.names) || seen.contains(.bytes)) }
 
     /// Asks the program for its files when the last answer is old. Never twice at once.
     func look() { if isWanted, looking == nil, now() - lastLook >= Self.rest { lookNow() } }
@@ -127,6 +132,7 @@ final class ProcessLabOwnNames: ObservableObject {
         settle()
         // What a name meant can be another place now, also after an answer that seemed to be the last one.
         goTo.askAgain()
+        goToOfBytes?.askAgain()
     }
 
     // MARK: one after the other

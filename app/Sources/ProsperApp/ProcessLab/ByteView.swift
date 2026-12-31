@@ -78,6 +78,7 @@ final class ByteView: NSView {
     func show(_ new: ByteViewModel) {
         guard new !== model else { return }
         model.endCopy()
+        model.dropTyped()          // #3461: another program or place never gets it
         model = new
         (left, rest) = (0, 0)
         take()
@@ -86,6 +87,7 @@ final class ByteView: NSView {
     private func take() {
         let model = model
         model.isOnScreen = { [weak self, weak model] in self.map { $0.model === model && $0.isOnScreen } ?? false }
+        model.takeKeys = { [weak self] in _ = self?.window?.makeFirstResponder(self) }
         model.onChange = { [weak self, weak model] in if let self, self.model === model { renew() } }
         place()
     }
@@ -101,7 +103,10 @@ final class ByteView: NSView {
         super.viewDidMoveToWindow()
         let center = NotificationCenter.default
         center.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: nil)
-        if let window { center.addObserver(self, selector: #selector(seenAgain), name: NSWindow.didChangeOcclusionStateNotification, object: window) } else { model.endCopy() }
+        if let window { center.addObserver(self, selector: #selector(seenAgain), name: NSWindow.didChangeOcclusionStateNotification, object: window) } else {
+            model.endCopy()
+            model.dropTyped()
+        }
         model.ask()
     }
     override func viewDidUnhide() {
@@ -215,15 +220,15 @@ final class ByteView: NSView {
     // MARK: Mouse and keys
 
     override var acceptsFirstResponder: Bool { true }
-    override func becomeFirstResponder() -> Bool { needsDisplay = true; return super.becomeFirstResponder() }
+    override func becomeFirstResponder() -> Bool { needsDisplay = true; model.onKeys(); return super.becomeFirstResponder() }
     override func resignFirstResponder() -> Bool { needsDisplay = true; return super.resignFirstResponder() }
 
+    private func column(at point: NSPoint) -> Int { Int(min(max((point.x + left - look.pad) / look.advance, 0), 10_000)) }
     /// The byte under a point, the nearest one beside the rows.
     func address(at point: NSPoint) -> UInt64 {
         let room = room, y = min(max(point.y - room.minY, 0), max(room.height - 1, 0))
-        let row = ByteLayout.moved(model.top, by: Int(y / look.rowHeight), last: model.layout.lastRow)
-        let column = min(max((point.x + left - look.pad) / look.advance, 0), 10_000)
-        return model.layout.address(row: row, place: model.layout.place(atColumn: Int(column)))
+        let row = ByteLayout.moved(model.top, by: Int(y / look.rowHeight), last: model.layout.lastRow), column = column(at: point)
+        return model.layout.address(row: row, place: model.layout.place(atColumn: column))
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -233,7 +238,10 @@ final class ByteView: NSView {
     }
     /// #3445
     func follow(_ point: NSPoint) { model.onFollow?(address(at: point)) }
-    func press(_ point: NSPoint, extending: Bool) { model.select(address(at: point), extending: extending) }
+    func press(_ point: NSPoint, extending: Bool) {
+        model.select(address(at: point), extending: extending)
+        if !extending { model.isText = column(at: point) >= model.layout.column(text: 0) }
+    }
 
     override func mouseDragged(with event: NSEvent) { drag(to: convert(event.locationInWindow, from: nil)) }
     /// Beyond the rows each move of the mouse goes one row on.
@@ -252,12 +260,14 @@ final class ByteView: NSView {
     }
 
     @objc func copy(_ sender: Any?) { model.copy(.numbers) }
+    @objc func paste(_ sender: Any?) { model.paste() }
     override func selectAll(_ sender: Any?) { model.selectAll() }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         // Held down it is ours too, and does nothing more: passed on, the Edit menu would copy each time.
         if window?.firstResponder === self {
             if ProcessNSTableView.isCommand("c", event) { if !event.isARepeat { copy(nil) }; return true }
+            if model.mayType != nil, ProcessNSTableView.isCommand("v", event) { if !event.isARepeat { paste(nil) }; return true }
             if ProcessNSTableView.isCommand("a", event) { if !event.isARepeat { selectAll(nil) }; return true }
         }
         return super.performKeyEquivalent(with: event)
@@ -265,8 +275,21 @@ final class ByteView: NSView {
 
     override func keyDown(with event: NSEvent) {
         let held = event.modifierFlags.intersection([.command, .option, .control])
+        if held.isEmpty || held == .option && model.isText, takes(event.keyCode, event.characters ?? "", held) { return }
         guard let move = move(event.keyCode, command: held == .command), held.isEmpty || held == .command else { return super.keyDown(with: event) }
         model.move(move, extending: event.modifierFlags.contains(.shift))
+    }
+    /// #3461: false: it is not for what is typed.
+    private func takes(_ key: UInt16, _ text: String, _ held: NSEvent.ModifierFlags) -> Bool {
+        switch key {
+        case 36, 76:
+            guard held.isEmpty, model.typed != nil else { return false }
+            model.writeTyped(stays: true)
+            return true
+        case 53: return held.isEmpty && model.dropTyped()
+        case 51: return held.isEmpty && model.deleteTyped()
+        default: return model.typeIn(text)
+        }
     }
     private func move(_ key: UInt16, command: Bool) -> ByteMove? {
         switch (key, command) {
@@ -292,6 +315,7 @@ final class ByteView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         look.background.setFill()
         dirtyRect.fill()
+        let shown = model.shownBytes
         let layout = model.layout, room = room
         NSGraphicsContext.saveGraphicsState()
         NSRect(x: 0, y: 0, width: room.width, height: room.maxY).clip()
@@ -303,7 +327,8 @@ final class ByteView: NSView {
             let row = layout.row(model.top + UInt64(index))
             drawSelection(row, layout, y: rect.minY)
             drawMarks(row, layout, y: rect.minY)
-            draw(pieces(row, layout), y: rect.minY)
+            drawSigns(row, layout, y: rect.minY)
+            draw(pieces(row, layout, shown), y: rect.minY)
         }
         look.raised.setFill()
         NSRect(x: 0, y: 0, width: room.width, height: look.rowHeight).fill()
@@ -326,14 +351,14 @@ final class ByteView: NSView {
         return Piece(column: column + free, width: width - free, text: text, isDim: isDim)
     }
 
-    private func pieces(_ row: ByteRow, _ layout: ByteLayout) -> [Piece] {
+    private func pieces(_ row: ByteRow, _ layout: ByteLayout, _ seen: SeenBytes) -> [Piece] {
         var all = [Piece(column: 0, width: layout.labelWidth, text: layout.label(address: row.range.lowerBound), isDim: true)]
         for index in 0..<layout.numbers {
-            let text = layout.text(index, of: row, in: model.seen, locale: model.locale)
+            let text = layout.text(index, of: row, in: seen, locale: model.locale)
             if !text.isEmpty { all.append(right(text, layout.column(number: index), layout.way.width, isDim: text == "??")) }
         }
         for place in 0..<row.count {
-            let sign = model.code.sign(at: row.range.lowerBound + UInt64(place), in: model.seen), text = sign.shown
+            let sign = model.code.sign(at: row.range.lowerBound + UInt64(place), in: seen), text = sign.shown
             guard !text.isEmpty else { continue }
             var width = 1, isDim = true
             if case .text(_, let length) = sign { (width, isDim) = (length, false) }
@@ -403,6 +428,29 @@ final class ByteView: NSView {
             fill(layout.column(text: column), 1, strength)
         }
         for (number, strength) in numbers { fill(layout.column(number: number), layout.way.width, strength) }
+    }
+
+    /// #3461: a byte that is typed and not written has a frame, one that differs from the other view a corner, in both columns.
+    private func drawSigns(_ row: ByteRow, _ layout: ByteLayout, y: CGFloat) {
+        let isTyping = model.typed != nil || !model.going.isEmpty, line = max(sz(1), 1)
+        guard isTyping || !model.differences.isEmpty else { return }
+        for place in 0..<row.count {
+            let address = row.range.lowerBound + UInt64(place), column = row.lead + place
+            let isTyped = isTyping && model.isTyped(address), isOther = model.differences.contains(address)
+            guard isTyped || isOther else { continue }
+            for (start, width) in [(layout.column(number: column / layout.way.size), layout.way.width), (layout.column(text: column), 1)] {
+                let rect = NSRect(x: x(start), y: y + 1, width: CGFloat(width) * look.advance, height: look.rowHeight - 2)
+                look.text.setFill()
+                if isTyped { rect.insetBy(dx: -line, dy: 0).frame(withWidth: line) }
+                guard isOther else { continue }
+                let corner = NSBezierPath(), size = look.advance * 0.7
+                corner.move(to: NSPoint(x: rect.minX - line, y: y))
+                corner.line(to: NSPoint(x: rect.minX - line + size, y: y))
+                corner.line(to: NSPoint(x: rect.minX - line, y: y + size))
+                corner.close()
+                corner.fill()
+            }
+        }
     }
 
     // MARK: VoiceOver

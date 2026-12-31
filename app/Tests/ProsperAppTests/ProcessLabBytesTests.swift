@@ -7,7 +7,11 @@ import XCTest
 /// #3445: the window of the bytes over a made-up program, in a window that is never on screen.
 @MainActor
 final class ProcessLabBytesTests: XCTestCase {
-    private final class Hands { var isCovered = false, now = 100.0, beats: [() -> LabSessionRig.Beat?] = [], program: BytesProgram?, menus: [NSMenu] = [], presented = 0, reduces = true, signs = false }
+    private final class Hands { var isCovered = false, now = 100.0, beats: [() -> LabSessionRig.Beat?] = [], program: BytesProgram?, menus: [NSMenu] = [], presented = 0, reduces = true, signs = false
+        let names = NamesRig([NamesRig.Module(path: "/Applications/Shop.app/Contents/MacOS/Shop", slide: 0, isMain: true, id: 1),
+                              NamesRig.Module(path: "/opt/a/libone.dylib", slide: 0x1_0000_0000, id: 2), NamesRig.Module(path: "/opt/b/libone.dylib", slide: 0x2_0000_0000, id: 3)])
+        var own: ProcessLabOwnNames?
+    }
     private struct Stage {
         let rig: LabSessionRig, program: BytesProgram, held: ProcessLabBytesWindow, window: NSWindow, hands: Hands
         @MainActor var model: ProcessLabBytes { held.model }
@@ -24,13 +28,16 @@ final class ProcessLabBytesTests: XCTestCase {
     }
     private static func pointer(_ address: UInt64) -> [UInt8] { withUnsafeBytes(of: address.littleEndian) { Array($0) } }
 
-    private func make(_ rig: LabSessionRig, _ hands: Hands) -> ProcessLabBytesWindow {
+    private func make(_ rig: LabSessionRig, _ hands: Hands, isReal: Bool = false) -> ProcessLabBytesWindow {
         let clock = ProcessLabClock(every: { seconds, body in
             let beat = LabSessionRig.Beat(seconds, true, body)
             hands.beats.append { [weak beat] in beat }
             return beat
         }, once: { LabSessionRig.Beat($0, false, $1) })
-        let model = ProcessLabBytes(session: rig.session, libraries: { Self.libraries }, clock: clock, now: { hands.now }, source: { _ in hands.program }, names: { _ in nil })
+        let own = ProcessLabOwnNames(session: rig.session, now: { hands.now }, run: { $0() }, names: { _ in hands.names.names() })
+        hands.own = own
+        let model = ProcessLabBytes(session: rig.session, libraries: { Self.libraries }, clock: clock, now: { hands.now },
+                                    source: { session in isReal ? session.byteSource.map(ProcessLabBytesSource.init) : hands.program }, own: own)
         model.popUp = { menu, _ in hands.menus.append(menu) }
         model.made = { $0.reduceMotion = { hands.reduces } }
         let held = ProcessLabBytesWindow(model)
@@ -79,10 +86,28 @@ final class ProcessLabBytesTests: XCTestCase {
         while !isSo(), ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(2)) }
         XCTAssertTrue(isSo(), what)
     }
-    private func go(_ s: Stage, _ text: String, till isSo: () -> Bool) async {
-        s.model.typed = text
+    /// The files are read, and what the names ask of the program is answered.
+    private func serve(_ s: Stage) async {
+        if s.hands.names.waiting > 0 {
+            s.hands.names.all()
+            s.hands.own?.come()
+        }
+        if case .values(let spots)? = s.rig.tool.open.first?.ask { await s.rig.answer(.success(.values(spots.map { s.program.peek($0.address, $0.count) }))) }
+        await s.rig.settle()
+    }
+    private func type(_ s: Stage, _ text: String) async {
+        s.model.goTo.type(text)
+        for _ in 0..<8 { await serve(s) }
+    }
+    private func enter(_ s: Stage, _ what: String, till isSo: () -> Bool) async {
         s.model.goToTyped()
-        await eventually(text, isSo)
+        let end = ContinuousClock.now + .seconds(30)
+        while !isSo(), ContinuousClock.now < end { await serve(s) }
+        XCTAssertTrue(isSo(), what)
+    }
+    private func go(_ s: Stage, _ text: String, till isSo: () -> Bool) async {
+        await type(s, text)
+        await enter(s, text, till: isSo)
         await draw(s)
     }
 
@@ -141,17 +166,17 @@ final class ProcessLabBytesTests: XCTestCase {
         XCTAssertTrue(s.model.info.contains("program+1234"), "file and place in it: \(s.model.info)")
         s.program.put(Self.pointer(Self.heap + 0x2000), at: Self.heap + 0x10)
         await go(s, "[0x600000000010]+8") { s.chosen?.lowerBound == Self.heap + 0x2008 }
-        s.model.typed = "libone.dylib"
-        s.model.goToTyped()
-        await eventually("two files") { s.model.choices.count == 2 }
-        XCTAssertEqual(s.model.choicesMenu().items.count, 2)
-        XCTAssertFalse((s.model.message ?? "").isEmpty)
+        await type(s, "libone.dylib")
+        XCTAssertEqual(s.model.goTo.rows.count, 2, "both files of this name")
+        let place = s.top
+        await enter(s, "which of them") { s.model.words?.isWrong == true }
+        XCTAssertEqual(s.top, place)
         for text in ["0x12zz", "nofile.dylib+4", "[0x5]"] {
             let before = s.top
-            s.model.typed = text
+            s.model.say("old")
+            await type(s, text)
             XCTAssertNil(s.model.message, "typing takes the old words away")
-            s.model.goToTyped()
-            await eventually(text) { s.model.message != nil }
+            await enter(s, text) { s.model.words?.isWrong == true }
             XCTAssertEqual(s.top, before)
         }
         s.model.help()
@@ -173,6 +198,40 @@ final class ProcessLabBytesTests: XCTestCase {
         s.program.add(0x5000, [1, 2, 3, 4])
         await go(s, "0x5000") { s.chosen?.lowerBound == 0x5000 }
         XCTAssertNil(s.model.message, "memory the program took meanwhile")
+    }
+
+    /// A jump that a newer one has ended is answered like a program that is gone. It is not.
+    func testASecondJumpDoesNotEndTheProgram() async throws {
+        _ = ThemeStore.shared
+        let rig = LabSessionRig(), hands = Hands(), held = make(rig, hands, isReal: true)
+        held.show()
+        let window = try XCTUnwrap(held.window), model = held.model
+        addTeardownBlock { @MainActor in held.close() }
+        model.isVisible = true
+        func serve() async {
+            window.contentView?.layoutSubtreeIfNeeded()
+            for view in Self.views(ByteView.self, in: window.contentView) {
+                view.isCovered = { _ in false }
+                view.model.ask()
+            }
+            if case .values(let spots)? = rig.tool.open.first?.ask { await rig.answer(.success(.values(spots.map { [UInt8](repeating: 0, count: $0.count) }))) }
+            await rig.settle()
+        }
+        await rig.open()
+        var end = ContinuousClock.now + .seconds(30)
+        while model.view == nil || model.view?.isIdle == false || rig.tool.asked.isEmpty, ContinuousClock.now < end { await serve() }
+        let view = try XCTUnwrap(model.view)
+        for beat in hands.beats.compactMap({ $0() }) { beat.body() }
+        await eventually("the tool owes an answer") { !rig.tool.open.isEmpty }
+        model.show(0x5000_0000)
+        await rig.settle()
+        model.show(0x6000_0000)
+        await rig.settle()
+        end = ContinuousClock.now + .seconds(30)
+        while model.message == nil, model.view != nil, ContinuousClock.now < end { await serve() }
+        XCTAssertTrue(model.view === view, "the program is still there")
+        XCTAssertEqual(model.stand, .open)
+        XCTAssertEqual(model.message, "Nothing that can be read lies at 60000000. The view stays where it was.")
     }
 
     // MARK: follow, back and forward
@@ -231,6 +290,9 @@ final class ProcessLabBytesTests: XCTestCase {
         XCTAssertEqual(s.model.forward.count, 100)
     }
 
+    /// The next step of the undo is one of its own, as with the next event of the app.
+    private func end(_ s: Stage) { if s.window.undoManager?.groupingLevel ?? 0 > 0 { RunLoop.main.run(mode: .default, before: Date()) } }
+
     // MARK: bookmarks
 
     func testBookmarksKeepTheFileAndCanBeUndone() async throws {
@@ -250,8 +312,10 @@ final class ProcessLabBytesTests: XCTestCase {
         XCTAssertEqual(menu.items.map(\.title), ["Add Bookmark", "Undo", "", "Start of all", marks.all.last?.name ?? "?", "", "Rename", "Delete"])
         (menu.items.first { $0.title == "Start of all" } as? ProcessMenuItem)?.press()
         XCTAssertEqual(s.chosen?.lowerBound, Self.code + 0x1234)
+        end(s)
         (menu.items.last?.submenu?.items.first as? ProcessMenuItem)?.press()
         XCTAssertEqual(marks.all.count, 1)
+        end(s)
         XCTAssertTrue(s.model.key(try key("z", .command), isTyping: false))
         XCTAssertEqual(marks.all.map(\.name).first, "Start of all", "deleting is undone")
         XCTAssertFalse(s.model.key(try key("z", .command), isTyping: true), "the text has its own")

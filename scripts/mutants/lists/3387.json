@@ -29,8 +29,8 @@
   {
    "name": "a-copy-outlives-its-view",
    "file": "app/Sources/ProsperApp/ProcessLab/ByteView.swift",
-   "old": " else { model.endCopy() }",
-   "new": "",
+   "old": " else {\n            model.endCopy()\n",
+   "new": " else {\n",
    "filter": "ByteViewTests/testACopyThatStillReadsIsEndedByWhatComesNext",
    "expect": "killed"
   },
