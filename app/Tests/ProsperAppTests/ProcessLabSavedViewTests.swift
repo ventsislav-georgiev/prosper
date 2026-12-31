@@ -120,7 +120,13 @@ final class ProcessLabSavedViewTests: XCTestCase {
         try theirs.add([LabSavedRig.row("Life"), LabSavedRig.row("Gold", 0x2000), LabSavedRig.row("Speed", 0x3000)])
         try theirs.setNotes("Theirs")
         let plan = try mine.merged(with: KeptFile(theirs)), foreign = try ForeignList(reading: Array(ProcessMemoryForeignListXMLTests.sample.utf8))
+        func names(_ all: [(String, String)]) -> OwnNamesPart {
+            OwnNamesPart(reading: all.map { .object(["name": .text($0.0), "place": .text("program+\($0.1)"), "build": .text("0F1E2D3C-0000-4000-8000-000000000001")]) })
+        }
+        let own = try OwnNames(names([("gold", "10"), ("door", "20"), ("coins", "30")])), more = names([("gold", "18"), ("door", "28"), ("coins", "30"), ("health", "40")])
+        let both = ProcessLabSaved.Adding(plan: plan, name: "a list with a rather long name of its own.prosperlab", names: more, own: try own.merged(with: more))
         return [("adding", .adding(.init(plan: plan, name: "a list with a rather long name of its own.prosperlab", names: OwnNamesPart())), ""),
+                ("adding-names", .adding(both), ""),
                 ("foreign", .foreign(ProcessLabForeign(ProcessLabForeignRows(foreign), lines: ForeignListWords.lines(foreign.summary, locale: Locale(identifier: "en_US")), problem: nil,
                                                        name: "table", url: URL(fileURLWithPath: "/Users/example/table"), isAdding: false, mine: 0, locale: Locale(identifier: "en_US"))), ""),
                 ("notes", .notes, "Health is at the start.\nsee https://example.com")]

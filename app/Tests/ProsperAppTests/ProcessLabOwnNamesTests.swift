@@ -410,7 +410,109 @@ final class ProcessLabOwnNamesTests: XCTestCase {
         XCTAssertEqual(s.own.names.count, 1)
     }
 
+    /// #3454: from the window of the loaded files.
+    func testGoToAndNameThisAddressFromTheLoadedFiles() async throws {
+        let s = try await stage()
+        s.lab.makeFiles = { session in
+            let files = ProcessLabFiles(session: session, run: { $0() }, names: { _ in s.program.names() }), held = ProcessLabFilesWindow(files)
+            (held.present, held.rememberFrame, held.isCovered) = ({ _ in }, { _ in }, { _ in false })
+            return held
+        }
+        s.model.run(.files)
+        let files = try XCTUnwrap(s.lab.files)
+        func draw() async {
+            for _ in 0..<4 {
+                files.window?.contentView?.layoutSubtreeIfNeeded()
+                await settle(s)
+                files.model.comeSoon()
+            }
+        }
+        await draw()
+        let pane = try XCTUnwrap(Self.views(ProcessLabNamesPane.self, in: files.window?.contentView).first), found = try XCTUnwrap(files.model.found)
+        let place = try XCTUnwrap(found.rows(0..<found.count).firstIndex { $0.address != nil }), row = try XCTUnwrap(found.rows(place..<place + 1).first), address = try XCTUnwrap(row.address)
+        pane.present = { sheet, _ in s.hands.sheets.append(sheet) }
+        let item = try XCTUnwrap(pane.menu(row: place).items.last as? ProcessMenuItem)
+        XCTAssertTrue(item.title == "Name This Address\u{2026}" && item.isEnabled)
+        item.press()
+        let form = try XCTUnwrap(s.hands.sheets.last as? ProcessLabNameWindow).form
+        XCTAssertEqual(form.fixed, address)
+        XCTAssertEqual(form.name, row.name)
+        try await done(s) { await form.keep() }
+        XCTAssertEqual(s.own.names.ids.compactMap { s.own.names.state(of: $0) }, [.here(address)])
+        let fronts = s.hands.fronts
+        files.model.go(place)
+        await settle(s)
+        XCTAssertEqual(s.goTo.offer, address, "neither the results nor the list have it")
+        XCTAssertEqual(s.hands.fronts, fronts + 1, "the window with the field comes to the front")
+        XCTAssertNil(s.lab.bytes, "the bytes are another entry")
+    }
+
+    /// #3454: from the kept list.
+    func testNameThisAddressInTheKeptList() async throws {
+        let s = try await stage()
+        let row = KeptContent(name: "coins", data: KeptData(place: .address(0x1004), kind: .int32))
+        XCTAssertEqual(s.model.kept.add([row, KeptContent(name: "a group", data: nil)]).count, 2)
+        await settle(s)
+        let pane = try XCTUnwrap(Self.views(KeptOutlineView.self, in: s.window.contentView).first?.delegate as? KeptTableController)
+        pane.present = { sheet, _ in s.hands.sheets.append(sheet) }
+        func item(_ row: Int) throws -> ProcessMenuItem { try XCTUnwrap(pane.menu(at: row).items.first { $0.title == "Name This Address\u{2026}" } as? ProcessMenuItem) }
+        XCTAssertTrue(try item(0).isEnabled)
+        try item(0).press()
+        let form = try XCTUnwrap(s.hands.sheets.last as? ProcessLabNameWindow).form
+        XCTAssertEqual(form.fixed, 0x1004)
+        XCTAssertEqual(form.name, "coins", "the name of the row")
+        try await done(s) { await form.keep() }
+        XCTAssertEqual(s.state("coins"), .here(0x1004))
+        pane.outline.deselectAll(nil)
+        XCTAssertFalse(try item(1).isEnabled, "a group is nowhere")
+    }
+
     // MARK: the window of the names
+
+    /// #3454: numbers for the report. The rows stand and fall with the counts, not with the time.
+    func testAHundredThousandNamesInTheWindow() async throws {
+        let s = try await stage(), clock = ContinuousClock(), all = 100_000
+        let entries = (0..<all).map { KeptJSON.object(["name": .text("name \($0)"), "place": .text("program+\(PlaceText.hex(UInt64($0) * 4))"), "build": .text(UUID().uuidString)]) }
+        var list = KeptFile(KeptList())
+        list.frame.names = OwnNamesPart(reading: entries)
+        let first = s.own.reserve()
+        var book: ProcessLabOwnNames.Book?
+        let making = clock.measure { book = ProcessLabOwnNames.Book(list, first: first) }
+        let taking = try clock.measure { s.own.take(try XCTUnwrap(book)) }
+        await settle(s)
+        s.model.run(.names)
+        let held = try XCTUnwrap(s.lab.names)
+        func draw() { held.window?.contentView?.layoutSubtreeIfNeeded() }
+        let opening = clock.measure(draw)
+        for _ in 0..<200 where held.list.shown.count < all { await settle(s) }
+        let pane = try XCTUnwrap(Self.views(ProcessLabOwnNamesPane.self, in: held.window?.contentView).first)
+        XCTAssertEqual(pane.table.numberOfRows, all)
+        let key = clock.measure { held.list.filter = "name 9999" }          // the made-up hands work at once, so all of it is in here
+        await settle(s)
+        XCTAssertEqual(held.list.shown.count, 19)
+        held.list.filter = ""
+        await settle(s)
+        var made = 0
+        let page = clock.measure {
+            pane.table.scrollRowToVisible(all / 2)
+            pane.table.layoutSubtreeIfNeeded()
+            pane.table.enumerateAvailableRowViews { _, _ in made += 1 }
+        }
+        XCTAssertLessThan(made, 500, "only what is on screen")
+        let id = try XCTUnwrap(held.list.shown.first)
+        var renaming = Duration.zero
+        let why = try await done(s) { () -> OwnNameRefusal? in
+            let start = clock.now
+            let why = await s.own.rename(id, to: "another")
+            renaming = clock.now - start
+            return why
+        }
+        XCTAssertNil(why)
+        var file = KeptFile(KeptList())
+        let putting = clock.measure { _ = s.own.put(into: &file) }
+        XCTAssertEqual(file.frame.names.names.count, all)
+        print("#3454 measured: \(all) names, made \(making) (beside), taken \(taking), window \(opening), one key \(key) (beside), one page \(page) with \(made) rows, one act \(renaming) (beside), into a file \(putting)")
+    }
 
     private func names(_ s: Stage) async throws -> (ProcessLabOwnNamesWindow, ProcessLabOwnNamesPane) {
         s.model.run(.names)
@@ -504,10 +606,10 @@ final class ProcessLabOwnNamesTests: XCTestCase {
 
     func testUnreadEntriesAreShownBeforeASaveDropsThem() async throws {
         let s = try await stage()
-        var part = OwnNamesPart()
-        part.left = [OwnNameLeft(number: 2, name: "bad\u{202E}one", reason: .wrong(.place))]
-        let why = try await done(s) { [part] in await s.own.open(part) }
-        XCTAssertNil(why)
+        var list = KeptFile(KeptList())
+        list.frame.names.left = [OwnNameLeft(number: 2, name: "bad\u{202E}one", reason: .wrong(.place))]
+        s.own.take(ProcessLabOwnNames.Book(list, first: s.own.reserve()))
+        await settle(s)
         guard case .asItWas = s.own.forFile else { return XCTFail("nothing was changed: the file's part goes back") }
         try await add(s, "gold", "libone.dylib+8")
         guard case .sayFirst(let words) = s.own.forFile else { return XCTFail("a save would drop the entry unseen") }
@@ -515,10 +617,12 @@ final class ProcessLabOwnNamesTests: XCTestCase {
         XCTAssertFalse(s.own.unreadLines().joined().contains("\u{202E}"))
         let (held, _) = try await names(s)
         XCTAssertNotNil(held.window)
-        XCTAssertTrue(s.own.isUnreadSeen, "the window shows them")
+        XCTAssertFalse(s.own.isUnreadSeen, "to have them on screen is no answer")
+        s.own.unreadWasSeen()
         guard case .names(let all) = s.own.forFile else { return XCTFail("now they were seen") }
         XCTAssertEqual(all.count, 1)
-        s.own.wasSaved()
+        var file = KeptFile(KeptList())
+        s.own.wasSaved(try XCTUnwrap(s.own.put(into: &file, isSaving: true)))
         XCTAssertNil(s.own.unreadWords)
     }
 
@@ -527,8 +631,10 @@ final class ProcessLabOwnNamesTests: XCTestCase {
         try await add(s, "gold", "libone.dylib+8")
         let part = OwnNamesPart(s.own.names)
         try await done(s) { _ = await s.own.deleteAll() }
-        let plan = try s.own.merged(with: part)
-        let why = try await done(s) { await s.own.merge(plan, left: [OwnNameLeft(number: 1, name: nil, reason: .missing(.name))]) }
+        let plan = try await done(s) { await s.own.merged(with: part) }.get()
+        var more = OwnNamesPart()
+        more.left = [OwnNameLeft(number: 1, name: nil, reason: .missing(.name))]
+        let why = try await done(s) { [more] in await s.own.merge(plan, unread: more) }
         XCTAssertNil(why)
         XCTAssertEqual(s.state("gold"), .here(Self.header + 8))
         guard case .sayFirst = s.own.forFile else { return XCTFail("the unread one of the added file") }
@@ -597,6 +703,13 @@ final class ProcessLabOwnNamesTests: XCTestCase {
             await s.rig.search(3)
             await type(s, "mai")
             try await take("4-goto", s.window)
+            var list = KeptFile(KeptList())
+            list.frame.names = OwnNamesPart(reading: [
+                .object(["name": .text("gold"), "place": .text("program+440"), "build": .text(UUID().uuidString), "note": .text("in the shop")]),
+                .object(["name": .text("odd")]), .object(["text": .text("x")]),
+            ])
+            s.own.take(ProcessLabOwnNames.Book(list, first: s.own.reserve()))
+            try await take("5-opened", window)
         }
     }
 }

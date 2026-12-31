@@ -43,7 +43,7 @@ public struct OwnNamesPart: Equatable, Sendable, PointerMapPrivate {
 
     var json: KeptJSON {
         let own = Set(names.map { OwnNameRule.key($0.name) })
-        return .array(names.compactMap { name in
+        let made: [KeptJSON] = names.compactMap { name in
             var fields = name.extra.fields
             fields["name"] = .text(name.name)
             if !name.note.isEmpty { fields["note"] = .text(name.note) }
@@ -58,7 +58,23 @@ public struct OwnNamesPart: Equatable, Sendable, PointerMapPrivate {
             case .thisRun: return nil
             }
             return .object(fields)
-        } + raw)
+        }
+        return .array(together(made))
+    }
+
+    /// #3454: what could not be read stands where it stood.
+    private func together(_ made: [KeptJSON]) -> [KeptJSON] {
+        guard !raw.isEmpty else { return made }
+        let places = raw.indices.map { (at: left.indices.contains($0) ? left[$0].number - 1 : .max, raw: $0) }.sorted { ($0.at, $0.raw) < ($1.at, $1.raw) }
+        var result: [KeptJSON] = [], next = 0
+        for place in places {
+            while next < made.count, result.count < place.at {
+                result.append(made[next])
+                next += 1
+            }
+            result.append(raw[place.raw])
+        }
+        return result + made[next...]
     }
 
     /// As `KeptPlace.withoutHome`, for each library in an address text.
@@ -190,6 +206,29 @@ extension OwnNamesPart {
         var result = OwnNamesPart(own)
         let more = zip(theirs.left, theirs.raw).filter { !mine.raw.contains($0.1) }
         (result.left, result.raw) = (mine.left + more.map(\.0), mine.raw + more.map(\.1))
+        return result
+    }
+}
+
+public extension OwnNamesPart {
+    /// #3454: only what could not be read.
+    var unread: OwnNamesPart {
+        var part = OwnNamesPart()
+        (part.left, part.raw) = (left, raw)
+        return part
+    }
+
+    /// With what could not be read of another part too, each entry once.
+    func joining(unread more: OwnNamesPart) -> OwnNamesPart {
+        guard !more.left.isEmpty else { return self }
+        var result = self
+        for (at, one) in more.left.enumerated() {
+            if more.raw.indices.contains(at) {
+                guard !raw.contains(more.raw[at]) else { continue }
+                result.raw.append(more.raw[at])
+            }
+            result.left.append(one)
+        }
         return result
     }
 }

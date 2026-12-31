@@ -64,6 +64,8 @@ final class ProcessLabFiles: ObservableObject {
     @Published private(set) var note: String?
     /// #3428: set by the window that can go to an address; nil: a double click does nothing.
     var onGo: ((UInt64) -> Void)?
+    /// #3445: shows the bytes at an address; nil: nobody can. #3454: apart from `onGo`, which took its place.
+    var onShowBytes: ((UInt64) -> Void)?
     /// #3443: the sheet that gives an address a name.
     var nameSheet: ((UInt64, _ wish: String) -> NSWindow?)?
     // Seams: no row asks for a real file or starts Finder.
@@ -437,9 +439,9 @@ final class ProcessLabFiles: ObservableObject {
         let paths = rows.compactMap { keys[$0.id]?.path }, path = paths.count == 1 && rows.count == 1 ? paths[0] : nil
         let isThere = path.map { $0.hasPrefix("/") && isOnDisk($0) } ?? false
         let hint = path == nil ? "Select one file" : isThere ? "Shows this file in Finder" : "No file stands at this path. Most libraries of macOS are in one file together."
-        let start = rows.count == 1 && stand == .open && onGo != nil ? keys[rows[0].id]?.header : nil
+        let start = rows.count == 1 && stand == .open && onShowBytes != nil ? keys[rows[0].id]?.header : nil
         return [nil, .init(title: "Show Bytes", hint: start == nil ? "Select one file of the open program" : "Shows the first bytes of this file in the program", isEnabled: start != nil) { [weak self] in
-            if let start { self?.onGo?(start) }     // #3445
+            if let start { self?.onShowBytes?(start) }
         }, .init(title: "Show in Finder", hint: hint, isEnabled: isThere) { [weak self] in if let path { self?.reveal(URL(fileURLWithPath: path)) } }]
     }
 

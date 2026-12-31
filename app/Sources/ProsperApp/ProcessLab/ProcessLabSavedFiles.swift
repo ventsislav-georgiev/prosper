@@ -50,29 +50,111 @@ enum ProcessLabSavedRead: Sendable {
     }
 }
 
-/// The one file for a list that was not saved. One act after the other, so a late write never comes after its removal.
+/// The file for a list that was not saved. One act after the other, so a late write never comes after its removal.
+///
+/// #3454: a copy that this window did not write is of a list that nobody has answered for yet, or of another Prosper. It is never
+/// written over: it gets a second name, and stays until the person has answered.
 final class ProcessLabSavedCopy: Sendable {
+    /// One that is there, of whomever. It is told by its node: names can change.
+    struct Left: Equatable, Sendable {
+        let url: URL, node: UInt64
+        fileprivate let seconds: Int, nanoseconds: Int
+    }
+    /// So many more can wait beside the newest.
+    static let mostAside = 5
+    static let name = "Not Saved"
+
     let url: URL
+    private let aside: [URL]
     private let queue = DispatchQueue(label: "eu.illegible.prosper.process-lab-copy", qos: .utility)
+    /// The one that is of this window. Only on the queue.
+    nonisolated(unsafe) private var mine: UInt64?
 
     /// - Parameter folder: Prosper's own; made when it is missing.
-    init(folder: URL) { url = folder.appendingPathComponent("Not Saved." + SavedListFile.ending) }
-
-    /// A copy that cannot be written is no reason to disturb the person: the list is still there.
-    func keep(_ file: KeptFile) { queue.async { [url] in try? SavedListFile.keep(file, as: url) } }
-    func drop() { queue.async { [url] in _ = unlink(url.path) } }
-    func isThere() async -> Bool { await ask { url in SavedListFile.kept(url) } }
-    func read() async -> Result<KeptFile, SavedListFault> {
-        await ask { Self.whole($0) }
+    init(folder: URL) {
+        url = folder.appendingPathComponent(Self.name + "." + SavedListFile.ending)
+        aside = (0..<Self.mostAside).map { folder.appendingPathComponent("\(Self.name) \($0 + 2)." + SavedListFile.ending) }
     }
-    private static func whole(_ url: URL) -> Result<KeptFile, SavedListFault> {
-        do throws(SavedListFault) { return .success(try SavedListFile.readKept(url)) } catch { return .failure(error) }
+
+    /// A copy that cannot be written is no reason to disturb the person: the list is still there. `told`: false when too many others
+    /// wait for an answer, and none of them may go.
+    func keep(_ file: KeptFile, told: @escaping @Sendable (Bool) -> Void = { _ in }) { queue.async { [self] in told(write(file)) } }
+    /// Only that of this window, under whatever name.
+    func drop() {
+        queue.async { [self] in
+            if let mine { remove(mine) }
+            mine = nil
+        }
+    }
+    func drop(_ left: Left) { queue.async { [self] in remove(left.node) } }
+    /// Those of others, the oldest first.
+    func left() async -> [Left] {
+        await ask { copy in
+            copy.all().filter { $0.node != copy.mine }.sorted { ($0.seconds, $0.nanoseconds, $0.url.path) < ($1.seconds, $1.nanoseconds, $1.url.path) }
+        }
+    }
+    func read<Value: Sendable>(_ left: Left, _ made: @escaping @Sendable (KeptFile) -> Value) async -> Result<Value, SavedListFault> {
+        await ask { copy in
+            // It can have another name by now.
+            guard let there = copy.all().first(where: { $0.node == left.node }) else { return .failure(.missing) }
+            do throws(SavedListFault) { return .success(made(try SavedListFile.readKept(there.url))) } catch { return .failure(error) }
+        }
+    }
+    /// It is the list of this window now. Its old file goes only when the new one is on the disk.
+    func take(_ left: Left, _ file: KeptFile) {
+        queue.async { [self] in
+            mine = left.node
+            _ = write(file)
+        }
     }
     /// All that was asked for is done. For the end of the window: Prosper can be gone a moment later.
     func finish() { queue.sync {} }
 
-    private func ask<Value: Sendable>(_ body: @escaping @Sendable (URL) -> Value) async -> Value {
-        await withCheckedContinuation { done in queue.async { [url] in done.resume(returning: body(url)) } }
+    // MARK: on the queue
+
+    private func write(_ file: KeptFile) -> Bool {
+        let lock = lock()
+        defer { if lock >= 0 { close(lock) } }
+        guard setAside() else { return false }
+        do throws(SavedListFault) { try SavedListFile.keep(file, as: url) } catch { return true }
+        let old = mine
+        mine = Self.look(url)?.node
+        // Another Prosper has given it a second name.
+        if let old, old != mine { remove(old) }
+        return true
+    }
+    /// Another Prosper puts no copy there between the look and the writing. It is waited for a second at most: one that stands still
+    /// must not hold this one up at its end. -1: there is no folder yet, or it took too long.
+    private func lock() -> Int32 {
+        let folder = open(url.deletingLastPathComponent().path, O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW)
+        guard folder >= 0 else { return -1 }
+        for _ in 0..<50 {
+            if flock(folder, LOCK_EX | LOCK_NB) == 0 { return folder }
+            usleep(20_000)
+        }
+        close(folder)
+        return -1
+    }
+    private func setAside() -> Bool {
+        guard let there = Self.look(url), there.node != mine else { return true }
+        for place in aside {
+            // Never over another one.
+            if renamex_np(url.path, place.path, UInt32(RENAME_EXCL)) == 0 { return true }
+            if errno != EEXIST { return Self.look(url) == nil }
+        }
+        return false
+    }
+    private func remove(_ node: UInt64) { for one in all() where one.node == node { _ = unlink(one.url.path) } }
+    private func all() -> [Left] { ([url] + aside).compactMap(Self.look) }
+    /// A link is none, nor what is somebody else's.
+    private static func look(_ url: URL) -> Left? {
+        var info = stat()
+        guard SavedListFile.kept(url), lstat(url.path, &info) == 0 else { return nil }
+        return Left(url: url, node: info.st_ino, seconds: info.st_mtimespec.tv_sec, nanoseconds: info.st_mtimespec.tv_nsec)
+    }
+
+    private func ask<Value: Sendable>(_ body: @escaping @Sendable (ProcessLabSavedCopy) -> Value) async -> Value {
+        await withCheckedContinuation { done in queue.async { [self] in done.resume(returning: body(self)) } }
     }
 }
 
@@ -101,7 +183,12 @@ struct ProcessLabSavedQuestion: Equatable {
                        .init(title: isGone ? "Save It There Again" : "Replace", answer: .save)])
     }
     static let left = Self(title: "A list was not saved.", text: "Prosper kept a copy of it, without values.",
-                           buttons: [.init(title: "Open", answer: .open), .init(title: "Delete", answer: .delete)])
+                           buttons: [.init(title: "Open", answer: .open), .init(title: "Cancel", answer: .cancel), .init(title: "Delete", answer: .delete)])
+    /// #3454: own names of the file that a save would drop. `lines`: the first of them.
+    static func unread(_ words: String, _ lines: [String], isMore: Bool) -> Self {
+        Self(title: "Save without what could not be read?", text: ([words] + lines + (isMore ? ["\u{2026}"] : []) + ["The names were changed, so the saved file will not have it. Nothing was saved yet."]).joined(separator: "\n"),
+             buttons: [.init(title: "Save Without It", answer: .save), .init(title: "Cancel", answer: .cancel)])
+    }
 }
 
 /// Seams: a row shows no panel, asks nobody, and writes in its own folder only. As it stands here nothing outlives the window.

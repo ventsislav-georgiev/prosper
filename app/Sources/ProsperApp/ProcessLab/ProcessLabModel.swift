@@ -83,6 +83,8 @@ final class ProcessLabModel: ObservableObject {
             DispatchQueue.main.async { self?.giveKeys() }        // the panel is drawn first
         }.store(in: &watches)
         beginOwnNames()
+        self.saved.own = self.own       // #3454
+        self.own.onEdit = { [weak saved = self.saved] in saved?.changed() }
     }
 
     // MARK: the program

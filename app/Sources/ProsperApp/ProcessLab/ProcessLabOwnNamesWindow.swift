@@ -51,16 +51,16 @@ struct ProcessLabOwnNamesView: View {
     private var border: some View { Rectangle().fill(Neon.stroke).frame(height: 1) }
 }
 
-/// The entries of the file that the next save drops. Drawn, they count as shown.
+/// The entries of the file that could not be read. #3454: to have seen them here is no answer; the save asks.
 struct ProcessLabUnreadNames: View {
     @ObservedObject var own: ProcessLabOwnNames
-    static let will = "The next save leaves them out."
+    static let will = "The next save leaves them out.", asks = "You are asked before a save leaves them out."
 
     var body: some View {
         if let words = own.unreadWords {
             let lines = own.unreadLines()
             VStack(alignment: .leading, spacing: sz(2)) {
-                ProcessLabWrong(text: "\(words) \(Self.will)")
+                ProcessLabWrong(text: "\(words) \(own.isUnreadSeen ? Self.will : Self.asks)")
                 ForEach(Array(lines.prefix(3).enumerated()), id: \.offset) { _, line in
                     Text(verbatim: line).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(1).truncationMode(.middle).padding(.leading, sz(16))
                 }
@@ -68,7 +68,6 @@ struct ProcessLabUnreadNames: View {
             }
             .help(lines.joined(separator: "\n"))
             .padding(.horizontal, sz(10)).padding(.vertical, sz(5)).frame(maxWidth: .infinity, alignment: .leading).background(Neon.card)
-            .onAppear { [weak own] in own?.unreadWasSeen() }
         }
     }
 }

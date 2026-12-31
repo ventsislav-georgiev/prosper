@@ -10,11 +10,15 @@ final class LabSavedRig {
         var questions: [ProcessLabSavedQuestion] = [], answers: [ProcessLabSavedQuestion.Answer] = []
         var names: [String] = [], places: [ProcessLabSavedHands.Place?] = [], files: [URL?] = [], words: [String] = []
         var clocks: [(seconds: Double, run: @MainActor () -> Void)] = [], stopped = 0, recents: [String] = [], sheets = 0, closed = 0
-        var opened: [(names: OwnNamesPart, isAdded: Bool)] = []
+        /// Work on the names while it is held.
+        var isHeld = false, blocks: [@Sendable () -> Void] = [], fault: SavedListFault?
     }
     let said = Said(), folder: URL, kept: KeptTableModel, saved: ProcessLabSaved, copy: ProcessLabSavedCopy
+    /// #3454: only with `hasNames`. No program is open, so all of them are nowhere.
+    let own: ProcessLabOwnNames?
+    private let lab = LabSessionRig()
 
-    init(_ folder: URL, recents: [String] = [], write: (@Sendable (KeptFile, URL) -> SavedListFault?)? = nil) {
+    init(_ folder: URL, recents: [String] = [], hasNames: Bool = false, write: (@Sendable (KeptFile, URL) -> SavedListFault?)? = nil) {
         self.folder = folder
         let said = said, copy = ProcessLabSavedCopy(folder: folder.appendingPathComponent("own", isDirectory: true))
         said.recents = recents
@@ -42,7 +46,9 @@ final class LabSavedRig {
         saved.isVisible = true
         saved.showSheet = { said.sheets += 1 }
         saved.closeWindow = { said.closed += 1 }
-        saved.namesOpened = { said.opened.append(($0, $1)) }
+        own = hasNames ? ProcessLabOwnNames(session: lab.session, run: { said.isHeld ? said.blocks.append($0) : $0() }, names: { _ in nil }) : nil
+        saved.own = own
+        own?.onEdit = { [weak saved] in saved?.changed() }
     }
 
     func url(_ name: String) -> URL { folder.appendingPathComponent(name) }

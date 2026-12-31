@@ -112,10 +112,14 @@ public extension SavedListFile {
 }
 
 public extension KeptFile {
+    /// #3454: where the names should be stands something that is no list of names, as of a newer version. It goes back as it was.
+    var hasOtherNames: Bool { frame.extra.fields["names"] != nil }
+
     /// Own names as a window has them now, in place of those of the list's own file.
-    mutating func take(_ names: OwnNamesPart) {
+    /// - Parameter keepsOther: what `hasOtherNames` says stays as long as there are no names to stand in its place.
+    mutating func take(_ names: OwnNamesPart, keepsOther: Bool = false) {
         frame.names = names
-        frame.extra.fields["names"] = nil
+        if !keepsOther || !names.isEmpty { frame.extra.fields["names"] = nil }
     }
 }
 

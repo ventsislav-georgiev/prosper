@@ -88,7 +88,7 @@ struct ProcessLabSavedLine: View {
             HStack(spacing: sz(8)) {
                 Text(verbatim: Self.text(work)).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
-                if case .opening = work { ProcessButton(title: "Cancel") { [weak saved] in saved?.cancel() }.help("Leaves the list as it is") }
+                if Self.canBeCancelled(work) { ProcessButton(title: "Cancel") { [weak saved] in saved?.cancel() }.help("Leaves the list as it is") }
             }
             .padding(.horizontal, sz(10)).padding(.bottom, sz(6)).background(Neon.card)
         }
@@ -98,8 +98,11 @@ struct ProcessLabSavedLine: View {
         switch work {
         case .opening(let name): "Reading \u{201C}\(name)\u{201D}\u{2026}"
         case .saving(let name): "Saving \u{201C}\(name)\u{201D}\u{2026}"
+        case .adding(let name): "Adding \u{201C}\(name)\u{201D}\u{2026}"
+        case .names: "Waiting for a change of your names\u{2026}"
         }
     }
+    static func canBeCancelled(_ work: ProcessLabSaved.Work) -> Bool { if case .saving = work { false } else { true } }
 }
 
 // MARK: - The sheets
@@ -114,7 +117,8 @@ struct ProcessLabSavedSheet: View {
 
     nonisolated static func size(_ sheet: ProcessLabSaved.Sheet?, scale: CGFloat) -> NSSize {
         switch sheet {
-        case .adding: NSSize(width: 460 * scale, height: 270 * scale)
+        case .adding(let adding):
+            NSSize(width: 460 * scale, height: (270 + (adding.own == nil || adding.names.names.isEmpty ? 0 : 44) + ((adding.own?.otherCount ?? 0) > 0 ? 100 : 0)) * scale)
         case .foreign: ProcessLabForeignRoom.usual(scale: scale)
         case .notes, nil: NSSize(width: 560 * scale, height: 420 * scale)
         }
@@ -158,6 +162,7 @@ struct ProcessLabSavedSheet: View {
 struct ProcessLabAddingView: View {
     let saved: ProcessLabSaved, adding: ProcessLabSaved.Adding
     @State private var choice = KeptMerge.Choice.mine
+    @State private var names = OwnNamesMerge.Choice.mine
 
     var body: some View {
         ProcessLabSavedSheet.title("Add \u{201C}\(adding.name)\u{201D} to the list?")
@@ -171,8 +176,21 @@ struct ProcessLabAddingView: View {
             }
             .pickerStyle(.radioGroup).font(Neon.font(12)).foregroundStyle(Neon.textPrimary)
         }
+        if let own = adding.own {
+            if let lines = ProcessLabSavedWords.names(own, locale: saved.kept.locale) {
+                Text(verbatim: lines).font(Neon.font(12)).foregroundStyle(Neon.textPrimary).fixedSize(horizontal: false, vertical: true)
+            }
+            if let question = OwnNamesWords.question(own, locale: saved.kept.locale) {
+                Text(verbatim: question).font(Neon.font(12)).foregroundStyle(Neon.textPrimary).fixedSize(horizontal: false, vertical: true)
+                // One answer for all of them.
+                Picker("Own names", selection: $names) {
+                    ForEach(OwnNamesMerge.Choice.allCases, id: \.self) { Text(OwnNamesWords.choice($0)).tag($0) }
+                }
+                .pickerStyle(.radioGroup).font(Neon.font(12)).foregroundStyle(Neon.textPrimary)
+            }
+        }
         Spacer(minLength: 0)
-        ProcessLabSavedSheet.buttons("Add", saved) { [weak saved] in saved?.take(adding, choice) }
+        ProcessLabSavedSheet.buttons("Add", saved) { [weak saved] in saved?.take(adding, choice, names: names) }
     }
 }
 
@@ -244,6 +262,7 @@ enum ProcessLabSavedWords {
         var left: [String] = []
         if !file.values.isEmpty { left.append(count(file.values.count, "saved value", locale)) }
         if !file.frame.names.left.isEmpty { left.append(count(file.frame.names.left.count, "own name", locale) + " that cannot be read") }
+        if file.hasOtherNames { left.append("own names that this Prosper cannot read") }
         if !left.isEmpty { text += " Left out: " + left.joined(separator: ", ") + "." }
         return text
     }
@@ -253,6 +272,12 @@ enum ProcessLabSavedWords {
                      "\(count(plan.other, "row", locale)) there with another name, type or look"]
         if plan.joinsNotes { lines.append("notes below yours") }
         return lines
+    }
+
+    /// Nil: the file has none.
+    static func names(_ plan: OwnNamesMerge, locale: Locale) -> String? {
+        guard plan.addedCount + plan.sameCount + plan.otherCount > 0 else { return nil }
+        return "\(count(plan.addedCount, "new own name", locale)), \(count(plan.sameCount, "own name", locale)) already there"
     }
 
     private static func count(_ number: Int, _ word: String, _ locale: Locale) -> String {

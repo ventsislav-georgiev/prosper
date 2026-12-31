@@ -15,9 +15,8 @@ final class ProcessLabOwnNames: ObservableObject {
     static let rest = 1.0
 
     @Published private(set) var names: OwnNames
-    /// Entries of the opened file that could not be read. The next save drops them, so they are shown before.
-    @Published private(set) var unread: [OwnNameLeft] = []
-    private(set) var isUnreadSeen = false
+    /// #3454: what a file has to do with them.
+    @Published private(set) var file = InFile()
     let locale: Locale
     let session: ProcessLabSession
     private(set) lazy var goTo = ProcessLabGoTo(self)
@@ -31,6 +30,8 @@ final class ProcessLabOwnNames: ObservableObject {
     var showHit: ((Int) -> Void)?
     /// The tables show names.
     var onChange: () -> Void = {}
+    /// #3454: the names are others now, by an act of the person or its undo.
+    var onEdit: () -> Void = {}
     /// Another window reads the program's files too.
     var isReadElsewhere: () -> Bool = { false }
 
@@ -39,7 +40,7 @@ final class ProcessLabOwnNames: ObservableObject {
     /// Goes up with each program: what is still under way for the one before does not count.
     private var era = 0
     private var program: OwnNameRun?, loaded: ProgramNames?, modules: ProgramModules?, files: ProcessLabFilesByName?
-    private var isUnreadable = false, isTouched = false
+    private var isUnreadable = false
     private var pointers: [UInt64: AddressPointer] = [:]
     private var lastLook = -Double.infinity, looking: Task<Void, Never>?
 
@@ -168,7 +169,8 @@ final class ProcessLabOwnNames: ObservableObject {
     // MARK: working out
 
     private struct Ground: Equatable { let run: OwnNameRun?, number: UInt64? }
-    private var grounded = Ground(run: nil, number: nil)
+    /// Nil: the names have come from elsewhere and know no program yet.
+    private var grounded: Ground? = Ground(run: nil, number: nil)
 
     private func ask(_ isWanted: @escaping @Sendable () -> Bool = { true }) -> ProcessLabAddressNames {
         ProcessLabAddressNames(isComing: program != nil && modules == nil && !isUnreadable, files: files, view: loaded?.view, pointers: pointers, isWanted: isWanted)
@@ -182,13 +184,13 @@ final class ProcessLabOwnNames: ObservableObject {
     }
 
     private func workOutNow(_ readsAgain: Bool) async {
-        let mine = era
+        let mine = era, list = books
         if readsAgain { pointers = [:] }
         var new = names
         for round in 0..<Self.mostRounds {
             if let modules, files == nil {
                 let made = await beside { ProcessLabFilesByName(modules) }
-                guard era == mine else { return }
+                guard era == mine, books == list else { return }
                 if self.modules?.number == modules.number { files = made }
             }
             let before = new, ask = ask(), program = program, modules = modules
@@ -202,12 +204,12 @@ final class ProcessLabOwnNames: ObservableObject {
                 names.workOut(with: ask, again: round == 0)
                 return names
             }
-            guard era == mine else { return }
+            guard era == mine, books == list else { return }
             grounded = next
             want(ask.open.files)
             guard !ask.open.places.isEmpty, await read(ask.open.places) else { break }
         }
-        guard era == mine else { return }
+        guard era == mine, books == list else { return }
         take(new)
     }
 
@@ -279,28 +281,49 @@ final class ProcessLabOwnNames: ObservableObject {
 
     // MARK: acts
 
-    /// The refusal, in which case nothing was changed.
-    private func act(_ body: @escaping @Sendable (inout OwnNames, any AddressNames) throws(OwnNameRefusal) -> Void) async -> OwnNameRefusal? {
+    private var acting = 0, idle: [CheckedContinuation<Void, Never>] = []
+    /// #3454: an act is under way, from its first question on. Whoever saves or closes waits for `acted`.
+    var isActing: Bool { acting > 0 }
+    func acted() async { while isActing { await withCheckedContinuation { idle.append($0) } } }
+    private func ended() {
+        acting -= 1
+        guard acting == 0 else { return }
+        let all = idle
+        idle = []
+        for one in all { one.resume() }
+    }
+
+    /// The refusal, in which case nothing was changed. `together`: what has to happen in the same moment; false: then the names stay too.
+    private func act(together: () -> Bool = { true }, _ body: @escaping @Sendable (inout OwnNames, any AddressNames) throws(OwnNameRefusal) -> Void) async -> OwnNameRefusal? {
+        acting += 1
+        defer { ended() }
+        let list = books
         await filesAreKnown()
         await enter()
         defer { goOut() }
         if grounded != Ground(run: modules != nil || isUnreadable ? program : nil, number: modules?.number) { await workOutNow(false) }
+        // Another list was opened, or came back by an undo: the act was not meant for it.
+        guard books == list else { return .outdated }
         let before = names, ask = ask()
-        let (new, why) = await beside { () -> (OwnNames, OwnNameRefusal?) in
+        let (new, part, why) = await beside { () -> (OwnNames, OwnNamesPart?, OwnNameRefusal?) in
             var names = before
-            do throws(OwnNameRefusal) { try body(&names, ask) } catch { return (before, error) }
+            do throws(OwnNameRefusal) { try body(&names, ask) } catch { return (before, nil, error) }
             names.workOut(with: ask)
-            return (names, nil)
+            return (names, OwnNamesPart(names), nil)
         }
         if let why { return why }
-        isTouched = true
+        guard books == list, together() else { return .outdated }
+        if let part { file.part = part }
         take(new)
+        onEdit()
         if new.needsWork { settle() }
         return nil
     }
 
     /// Reads what the text needs first, since an address that is still loading is refused.
     func add(_ name: String, at text: String, note: String = "") async -> OwnNameRefusal? {
+        acting += 1
+        defer { ended() }
         _ = await answer(text)
         return await act { names, others throws(OwnNameRefusal) in try names.add(name, at: text, note: note, with: others) }
     }
@@ -312,10 +335,14 @@ final class ProcessLabOwnNames: ObservableObject {
     }
     /// Name and note in one press; the note only when the name was taken.
     func change(_ id: OwnNameID, name: String, note: String) async -> OwnNameRefusal? {
+        acting += 1
+        defer { ended() }
         if let why = await rename(id, to: name) { return why }
         return await setNote([id], note)
     }
     func setPlace(_ id: OwnNameID, to text: String) async -> OwnNameRefusal? {
+        acting += 1
+        defer { ended() }
         _ = await answer(text)
         return await act { names, others throws(OwnNameRefusal) in try names.setPlace(id, to: text, with: others) }
     }
@@ -382,43 +409,121 @@ final class ProcessLabOwnNames: ObservableObject {
         return (2...names.count + 2).lazy.map { "\(start)_\($0)" }.first { self.names.id(of: $0) == nil } ?? name
     }
 
-    // MARK: the file (#3444)
+    // MARK: the file (#3444, #3454)
+
+    /// What a file has to do with the names of now.
+    struct InFile: Equatable, Sendable, PointerMapPrivate {
+        /// The names as a file would hold them now. Made with each act, so that nobody waits for 100,000 of them.
+        fileprivate(set) var part = OwnNamesPart(OwnNames())
+        /// Those of the file that was opened or saved. Nil: another file was added since.
+        fileprivate(set) var saved: OwnNamesPart? = OwnNamesPart(OwnNames())
+        /// Entries that could not be read. A save after an act drops them, so they are shown before.
+        fileprivate(set) var unread = OwnNamesPart(OwnNames())
+        /// The file has something else there than a list of names.
+        fileprivate(set) var isOther = false
+        fileprivate(set) var isSeen = false
+
+        var isWhole: Bool { unread.left.isEmpty && !isOther }
+
+        /// The file was saved with these names and nothing else: what could not be read is not in it any more.
+        mutating func wasSaved(_ names: OwnNamesPart) { (saved, unread, isOther, isSeen) = (names, OwnNamesPart(OwnNames()), false, false) }
+    }
+
+    /// The names of one list, whole: with their own undo, and with what its file could not say.
+    struct Book: Sendable, PointerMapPrivate {
+        fileprivate(set) var names: OwnNames
+        var file = InFile()
+
+        /// Of a file that was read. It takes its time with many names: not for the main thread. `first`: from `reserve`.
+        init(_ list: KeptFile, limits: OwnNamesLimits = OwnNamesLimits(), first: UInt64) {
+            let part = list.frame.names
+            (file.unread, file.isOther) = (part.unread, list.hasOtherNames)
+            do throws(OwnNameRefusal) { names = try OwnNames(part, limits: limits, first: first) } catch {
+                // More than there can be; the reader has the same limit. The file keeps them all.
+                (names, file.isOther) = (OwnNames(limits: limits), true)
+            }
+            file.part = OwnNamesPart(names)
+            file.saved = file.part
+        }
+        fileprivate init(_ names: OwnNames, _ file: InFile) { (self.names, self.file) = (names, file) }
+    }
+
+    /// Goes up with each list of names that takes the place of another. An act or a working out for the one before does not count.
+    private var books: UInt64 = 0, reserved: UInt64 = 0
+    /// The numbers of the names of the next book: none of them was given in another one.
+    func reserve() -> UInt64 {
+        reserved += 1
+        return reserved << 32
+    }
+
+    var book: Book { Book(names, file) }
+    /// These take the place of all there are, at once. Where their addresses are is worked out after it.
+    func take(_ new: Book) {
+        books += 1
+        grounded = nil
+        file = new.file
+        take(new.names)
+        settle()
+    }
 
     enum ForFile {
-        /// Hand over nil: the file's own part goes back as it was, unread entries included.
+        /// The file's own part goes back as it was, unread entries included.
         case asItWas
         case names(OwnNames)
         /// Show this first and call `unreadWasSeen`: saving now would drop these entries.
         case sayFirst(String)
     }
 
-    /// What a save hands to `KeptFile(names:)`.
     var forFile: ForFile {
-        if unread.isEmpty { return .names(names) }
-        if !isTouched { return .asItWas }
-        return isUnreadSeen ? .names(names) : .sayFirst(unreadWords ?? "")
+        if file.isWhole { return .names(names) }
+        if file.saved == file.part { return .asItWas }
+        return file.isSeen ? .names(names) : .sayFirst(unreadWords ?? "")
     }
 
-    /// The names of an opened file take the place of all there are, as one act.
-    func open(_ part: OwnNamesPart) async -> OwnNameRefusal? {
-        if let why = await act({ names, _ throws(OwnNameRefusal) in try names.open(part) }) { return why }
-        (unread, isUnreadSeen, isTouched) = (part.left, false, false)
-        return nil
+    /// Into the file of the list. `isSaving`: without what could not be read, once the person has seen that; then it gives the names
+    /// that a `wasSaved` is for.
+    @discardableResult
+    func put(into list: inout KeptFile, isSaving: Bool = false) -> OwnNamesPart? {
+        switch forFile {
+        case .asItWas: return nil
+        case .names where isSaving:
+            list.take(file.part)
+            return file.part
+        case .names, .sayFirst:
+            list.take(file.part.joining(unread: file.unread), keepsOther: file.isOther)
+            return nil
+        }
     }
 
-    /// Those of a file that is added. `OwnNamesWords.question` says what to ask when some are there with another place.
-    func merged(with part: OwnNamesPart) throws(OwnNameRefusal) -> OwnNamesMerge { try names.merged(with: part) }
-    func merge(_ plan: OwnNamesMerge, left: [OwnNameLeft], _ choice: OwnNamesMerge.Choice = .mine) async -> OwnNameRefusal? {
-        if let why = await act({ names, _ throws(OwnNameRefusal) in try names.merge(plan, choice) }) { return why }
-        if !left.isEmpty { (unread, isUnreadSeen) = (unread + left, false) }
-        return nil
+    /// What a file that is added will do. `OwnNamesWords.question` says what to ask when some are there with another place.
+    func merged(with part: OwnNamesPart) async -> Result<OwnNamesMerge, OwnNameRefusal> {
+        let names = names
+        return await beside {
+            do throws(OwnNameRefusal) { return .success(try names.merged(with: part)) } catch { return .failure(error) }
+        }
+    }
+    /// `unread`, `isOther`: of that file too. `together`: as for each act.
+    func merge(_ plan: OwnNamesMerge, unread: OwnNamesPart, isOther: Bool = false, _ choice: OwnNamesMerge.Choice = .mine, together: () -> Bool = { true }) async -> OwnNameRefusal? {
+        await act(together: {
+            guard together() else { return false }
+            var new = file
+            (new.saved, new.unread, new.isOther) = (nil, new.unread.joining(unread: unread), new.isOther || isOther)
+            if isOther || new.unread != file.unread { new.isSeen = false }
+            file = new
+            return true
+        }, { names, _ throws(OwnNameRefusal) in try names.merge(plan, choice) })
     }
 
-    /// The file was saved with these names: the entries are not in it any more.
-    func wasSaved() { if isUnreadSeen { unread = [] } }
+    /// The file was saved with these names, which `put` gave.
+    func wasSaved(_ names: OwnNamesPart) { file.wasSaved(names) }
 
-    var unreadWords: String? { OwnNamesWords.left(unread.count, locale: locale) }
+    var isUnreadSeen: Bool { file.isSeen }
+    static let other = "The names in the file are written in a way that this Prosper cannot read."
+    var unreadWords: String? {
+        let words = [file.isOther ? Self.other : nil, OwnNamesWords.left(file.unread.left.count, locale: locale)].compactMap { $0 }
+        return words.isEmpty ? nil : words.joined(separator: " ")
+    }
     /// One line each, so many at most.
-    func unreadLines(_ most: Int = 100) -> [String] { unread.prefix(most).map { KeptTableWords.clean(OwnNamesWords.left($0, locale: locale)) } }
-    func unreadWasSeen() { if !unread.isEmpty { isUnreadSeen = true } }
+    func unreadLines(_ most: Int = 100) -> [String] { file.unread.left.prefix(most).map { KeptTableWords.clean(OwnNamesWords.left($0, locale: locale)) } }
+    func unreadWasSeen() { if !file.isWhole { file.isSeen = true } }
 }

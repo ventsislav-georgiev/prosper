@@ -244,6 +244,13 @@ public struct OwnNames: Sendable, PointerMapPrivate {
         keep(.open, changes, count: part.names.count)
     }
 
+    /// Of a list that has just been made.
+    fileprivate mutating func begin(_ part: OwnNamesPart, _ first: UInt64) throws(OwnNameRefusal) {
+        lastID = first
+        try open(part)
+        (undoSteps, redoSteps) = ([], [])
+    }
+
     /// Changes nothing. For a question to the person when `other` is not 0.
     public func merged(with part: OwnNamesPart) throws(OwnNameRefusal) -> OwnNamesMerge {
         var plan = OwnNamesMerge(part: part)
@@ -520,5 +527,14 @@ public struct OwnNames: Sendable, PointerMapPrivate {
         }
         let ask = OwnNamesAsk(own, others, ground)
         return Work(outcome: text.workedOut(with: ask).outcome, ask: ask)
+    }
+}
+
+public extension OwnNames {
+    /// #3454: the names of a file that was opened, with nothing to undo. `first`: no name gets a number at or below it, so that no
+    /// number means one name in this list and another in the list before.
+    init(_ part: OwnNamesPart, limits: OwnNamesLimits = OwnNamesLimits(), first: UInt64 = 0) throws(OwnNameRefusal) {
+        self.init(limits: limits)
+        try begin(part, first)
     }
 }

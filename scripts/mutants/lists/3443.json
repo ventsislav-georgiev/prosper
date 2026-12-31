@@ -21,7 +21,7 @@
      "old": "start: started), namesOf(session))", "new": "start: started > 0 ? 1 : 0), namesOf(session))",
      "expect": "killed", "filter": "ProcessLabOwnNamesTests/testANameOfThisRunGoesWithTheProgram"},
     {"name": "m7_unread_entries_are_not_shown", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabOwnNames.swift",
-     "old": "return isUnreadSeen ? .names(names) : .sayFirst(unreadWords ?? \"\")", "new": "return .names(names)",
+     "old": "return file.isSeen ? .names(names) : .sayFirst(unreadWords ?? \"\")", "new": "return .names(names)",
      "expect": "killed", "filter": "ProcessLabOwnNamesTests/testUnreadEntriesAreShownBeforeASaveDropsThem"},
     {"name": "m8_it_goes_with_a_text_that_does_not_parse", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabOwnNamesGoTo.swift",
      "old": "guard let address else { return }", "new": "let address = address ?? 0",

@@ -186,7 +186,6 @@ final class ProcessLabSavedTests: XCTestCase {
         await step { r.saved.open(b); await done(r) }
         XCTAssertEqual(r.names, ["B", "C"])
         XCTAssertEqual(r.kept.problem, "Opened \u{201C}b.prosperlab\u{201D}: 2 rows.")
-        XCTAssertEqual(r.said.opened.map(\.isAdded), [false, false])
         undo.undo()
         XCTAssertEqual(r.names, ["A"])
         XCTAssertEqual(r.saved.document.url, a, "the next saving goes into the file of these rows")
@@ -253,7 +252,6 @@ final class ProcessLabSavedTests: XCTestCase {
             XCTAssertEqual(r.names, ["Mine"], "nothing before the yes")
             r.saved.take(adding, choice)
             XCTAssertEqual(r.names, [name, "New"])
-            XCTAssertEqual(r.said.opened.last?.isAdded, true)
             XCTAssertTrue(r.saved.document.url == nil && r.saved.isEdited)
             undo.undo()
             XCTAssertEqual(r.names, ["Mine"])
@@ -482,24 +480,6 @@ final class ProcessLabSavedTests: XCTestCase {
         XCTAssertEqual(ProcessLabSaved.fileName(" "), "List.prosperlab")
         XCTAssertFalse(ProcessLabSaved.name(URL(fileURLWithPath: "/a/x\u{202E}y")).unicodeScalars.contains("\u{202E}"))
         XCTAssertLessThanOrEqual(ProcessLabSaved.name(URL(fileURLWithPath: "/a/" + String(repeating: "x", count: 250))).count, 200)
-    }
-
-    /// The own names of a window go into the file, and without one those of the file stay.
-    func testOwnNamesGoAlong() async throws {
-        let r = Rig(tempDir()), url = r.url("a.prosperlab"), copy = r.url("b.prosperlab")
-        try Data("{\"format\":\"Process Lab list\",\"version\":1,\"rows\":[],\"names\":[{\"odd\":1}]}".utf8).write(to: url)
-        r.saved.open(url)
-        await done(r)
-        r.said.places = [.init(url: copy, values: .none), .init(url: copy, values: .none)]
-        r.saved.save(isAs: true)
-        await done(r)
-        XCTAssertTrue(text(copy).contains("odd"))
-        r.saved.namesToSave = { OwnNamesPart() }
-        r.saved.changed()
-        XCTAssertTrue(r.saved.isEdited)
-        r.saved.save(isAs: true)
-        await done(r)
-        XCTAssertFalse(text(copy).contains("odd"))
     }
 }
 

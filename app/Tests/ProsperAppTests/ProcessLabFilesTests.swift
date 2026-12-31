@@ -500,7 +500,7 @@ final class ProcessLabFilesTests: XCTestCase {
             try XCTUnwrap(controller.menu(row: try XCTUnwrap(names(s).firstIndex(of: "libtwo.dylib")), column: 0).items.first { $0.title == "Show Bytes" })
         }
         XCTAssertFalse(try item().isEnabled, "nobody can show them")
-        s.files.onGo = { s.hands.went.append($0) }
+        s.files.onShowBytes = { s.hands.went.append($0) }
         XCTAssertTrue(try item().isEnabled)
         controller.menu(row: try XCTUnwrap(names(s).firstIndex(of: "libtwo.dylib")), column: 0).items.compactMap { $0 as? ProcessMenuItem }.first { $0.title == "Show Bytes" }?.press()
         XCTAssertEqual(s.hands.went.count, 1)
