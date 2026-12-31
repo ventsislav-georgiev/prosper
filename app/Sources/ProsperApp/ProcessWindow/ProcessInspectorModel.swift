@@ -180,7 +180,9 @@ final class ProcessInspectorModel: ObservableObject {
     /// Nothing of the window can be seen. Seen again, it is read at once and not at the end of the long wait.
     var isCovered = false {
         didSet {
-            if isCovered != oldValue { frame.services.look() }      // #3148
+            guard isCovered != oldValue else { return }
+            frame.services.look()       // #3148
+            frame.network.look()        // #3374
             if isCovered, !oldValue { dropMarks() }
             guard oldValue, !isCovered, !refresh.isPaused, !isReading else { return }
             run()
@@ -285,6 +287,7 @@ final class ProcessInspectorModel: ObservableObject {
         self.keepColours = keepColours
         choice.model = self
         frame.services.join(self)
+        frame.network.join(self)        // #3374
         actions.announce = { [weak self] in self?.announce($0) }
         actions.onWaited = { [weak self] in self?.refreshNow() }
         guard let notes else { return }
@@ -306,6 +309,7 @@ final class ProcessInspectorModel: ObservableObject {
         isToFold = frame.settings.foldsAtStart      // #3196
         _ = takeTreeOptions()
         frame.services.start()          // #3148
+        frame.network.start()           // #3374
         if let problem = notes?.problem { actions.tell(ProcessIdentity(pid: -1, startSeconds: 0, startMicroseconds: 0), problem) }      // #3095
         run()
     }
@@ -570,7 +574,7 @@ final class ProcessInspectorModel: ObservableObject {
         actions.select([row.id])
         wanted = row.id
         // #3150: the table that is there already chooses it now; one that comes with the tab asks for it.
-        if !frame.isOnServices, let pick = actions.pick {
+        if frame.otherList == nil, let pick = actions.pick {
             wanted = nil
             pick(row.id)
         }

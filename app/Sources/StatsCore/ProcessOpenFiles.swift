@@ -73,7 +73,7 @@ public struct ProcessSocket: Sendable, Equatable {
     }
 
     /// An IPv4 address stands in the last four bytes, alone or after ::ffff: .
-    private static func host(_ address: in6_addr, isIPv4: Bool) -> (text: String, isAny: Bool, isFour: Bool, zone: String) {
+    static func host(_ address: in6_addr, isIPv4: Bool) -> (text: String, isAny: Bool, isFour: Bool, zone: String) {
         var bytes = withUnsafeBytes(of: address) { Array($0) }, zone = ""
         let isFour = isIPv4 || (bytes.prefix(10).allSatisfy { $0 == 0 } && bytes[10] == 0xFF && bytes[11] == 0xFF)
         if isFour {

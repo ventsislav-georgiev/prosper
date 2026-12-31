@@ -346,7 +346,7 @@ struct ProcessInspectorView: View {
                 .id(frame.tab.name)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             // #3148: they are about programs of the tab Processes, and have buttons.
-            if !frame.isOnServices {
+            if frame.otherList == nil {
                 ProcessCard(actions: model.actions).modifier(behind)
                 ProcessEndResults(actions: model.actions).modifier(behind)
             }

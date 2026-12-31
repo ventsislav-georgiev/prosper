@@ -21,8 +21,8 @@
   {
    "name": "end-acts-on-the-hidden-tab",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessCommands.swift",
-   "old": "guard isOfProcesses, model.frame.isOnServices else { return look }",
-   "new": "guard isOfProcesses, !model.frame.isOnServices else { return look }",
+   "old": "guard isOfProcesses, model.frame.otherList != nil else { return look }",
+   "new": "guard isOfProcesses, model.frame.otherList == nil else { return look }",
    "filter": "ProcessServicesTabTests/testNothingActsOnTheHiddenTab",
    "expect": "killed"
   },

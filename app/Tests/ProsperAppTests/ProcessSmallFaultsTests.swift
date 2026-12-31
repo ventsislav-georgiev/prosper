@@ -189,9 +189,9 @@ final class ProcessSmallFaultsTests: XCTestCase {
 
     func testThePlaceholderOfBothTabsEndsWithAnEllipsis() async throws {
         let s = try await stage(many(3), width: 560, fill: services(3))
-        for tab in [ProcessTab.processes, .services] {
+        for tab in ProcessTab.all {
             await s.open(tab)
-            let whole = tab.name == ProcessTab.services.name ? ServiceSearchField.placeholder : ProcessSearchField.placeholder
+            let whole = tab.name == ProcessTab.services.name ? ServiceSearchField.placeholder : tab.name == ProcessTab.network.name ? ServiceSearchField.Words.network.placeholder : ProcessSearchField.placeholder
             for (width, isWhole) in [(560, false), (1_300, true), (560, false)] as [(CGFloat, Bool)] {
                 s.window.setContentSize(NSSize(width: width, height: 420))
                 await s.settle()

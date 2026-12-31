@@ -279,7 +279,7 @@ struct ServiceRows: Sendable {
 
 /// The services, read while their tab can be seen. It belongs to the window's frame; without `goLive` it has no reader.
 @MainActor
-final class ProcessServicesLive: ObservableObject {
+final class ProcessServicesLive: ObservableObject, ProcessTabField {
     enum State: Equatable { case late, paused, given, refused }
     static let name = "Services"
     /// What runs is not asked more often.
@@ -616,21 +616,31 @@ struct ServiceSearchField: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     let model: ProcessInspectorModel
     @ObservedObject var list: PlainList
-    static let placeholder = "Search name, program, status or pid"
+    var words = Words.services
+    nonisolated static let placeholder = "Search name, program, status or pid"
+
+    /// #3374: what it says on each tab.
+    struct Words {
+        let placeholder: String, spoken: String, hint: String
+        static let services = Words(placeholder: ServiceSearchField.placeholder, spoken: "Search services",
+                                    hint: "Shows the services that have all these words, in any column (\u{2318}F). \"running\", \"stopped\" and \"disabled\" work too.")
+        static let network = Words(placeholder: "Search name, address, port or pid", spoken: "Search connections",
+                                   hint: "Shows the connections that have all these words, in any column (\u{2318}F).")
+    }
 
     var body: some View {
         HStack(spacing: sz(5)) {
             Image(systemName: "magnifyingglass").font(Neon.font(11)).foregroundStyle(Neon.textSecondary).accessibilityHidden(true)
-            ScaledTextField(placeholder: Self.placeholder, text: Binding(get: { list.filter }, set: { list.filter = $0 }), fontSize: 12, plain: true, ground: Neon.cardHi,
+            ScaledTextField(placeholder: words.placeholder, text: Binding(get: { list.filter }, set: { list.filter = $0 }), fontSize: 12, plain: true, ground: Neon.cardHi,
                             onCancel: { if !list.clearFilter() { model.focusTable?(false) } }, onDown: { model.focusTable?(true) },
                             onTab: { model.tab(from: .search, back: $0) },
                             onMake: { [weak model = model] field in
-                                field.setAccessibilityLabel("Search services")
+                                field.setAccessibilityLabel(words.spoken)
                                 model?.choice.quietField = { [weak field] in field?.refusesFirstResponder = $0 }
                                 model?.focusField = { [weak field] in field.map { _ = $0.window?.makeFirstResponder($0) } }
                             })
                 .frame(minWidth: sz(40), maxWidth: .infinity)
-                .help("Shows the services that have all these words, in any column (\u{2318}F). \"running\", \"stopped\" and \"disabled\" work too.")
+                .help(words.hint)
             if !list.filter.isEmpty {
                 Button { _ = list.clearFilter() } label: { Image(systemName: "xmark.circle.fill").font(Neon.font(11)) }
                     .buttonStyle(.plain).foregroundStyle(Neon.textSecondary)

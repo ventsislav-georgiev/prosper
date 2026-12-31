@@ -303,6 +303,8 @@ final class PlainList: ObservableObject {
     /// #3131: more choices, what their hidden rows are called, and what the page does after one.
     let options: [PlainListOption]
     var hiddenWords = "without a name"
+    /// #3374: while this option is on, the rows with the same text in these columns stay together; the last column counts most.
+    var together: (option: String, columns: [String])?
     var onOption: (() -> Void)?
     /// #3160: other columns are shown, or in another order.
     var onColumns: (() -> Void)?
@@ -499,9 +501,15 @@ final class PlainList: ObservableObject {
         return true
     }
 
+    /// The person's order goes on inside each group, and turns the groups when it is about one of their columns.
+    private var groups: [Sort] {
+        guard let together, isOn(together.option) else { return [] }
+        return together.columns.map { column in sort.flatMap { $0.column == column ? $0 : nil } ?? Sort(column: column, ascending: true) }
+    }
+
     private var how: PlainListPast.How {
         PlainListPast.How(wanted: filter.split(whereSeparator: \.isWhitespace).map { RowMatcher.Form.folded.of(String($0)) }, hidesUnnamed: hidesUnnamed, hides: Set(options.map(\.id).filter(isOn)),
-                          sorts: [then, usual, layout.sort].compactMap { $0 }, closed: treeColumn == nil ? nil : closed)
+                          sorts: [then, usual, layout.sort].compactMap { $0 } + groups, closed: treeColumn == nil ? nil : closed)
     }
 
     private func arrange() {

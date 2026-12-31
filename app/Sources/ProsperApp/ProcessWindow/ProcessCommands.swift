@@ -26,6 +26,8 @@ enum ProcessCommand: Hashable {
     case hide(ProcessHideRule), collapse, expand, tree(ProcessTreeOption), scrollToNew, field(ProcessStatusField)
     /// #3148: an option of the tab Services, by its name.
     case services(ServiceOption)
+    /// #3374: likewise of the tab Network.
+    case network(NetworkOption)
     /// #3150: from a window on the screen to its program.
     case findWindow
     /// #3170: the panel for the toolbar; this many percent; the Mac's own program.
@@ -57,7 +59,7 @@ enum ProcessCommand: Hashable {
     @MainActor
     func look(in model: ProcessInspectorModel) -> Look {
         var look = usualLook(in: model)
-        guard isOfProcesses, model.frame.isOnServices else { return look }
+        guard isOfProcesses, model.frame.otherList != nil else { return look }
         look.isEnabled = false
         look.tip = self == .columns ? "Right-click the header of the list to choose its columns" : "Only for the tab Processes"
         return look
@@ -73,7 +75,7 @@ enum ProcessCommand: Hashable {
         switch self {
         case .settings: return Look(title: "Settings\u{2026}", tip: "Open the settings of the Process Inspector")
         case .save:
-            let isEmpty = model.frame.isOnServices ? model.frame.services.list.visible.isEmpty : model.rows.isEmpty
+            let isEmpty = model.frame.otherList?.visible.isEmpty ?? model.rows.isEmpty
             return Look(title: "Save\u{2026}", tip: isEmpty ? ProcessListSaver.none : "Write the list of this tab to a file, as it is shown (\u{2318}S)", symbol: "square.and.arrow.down", isEnabled: !isEmpty, key: "s")
         case .options: return Look(title: "Options", tip: "Open the settings of the Process Inspector", symbol: "gearshape")
         case .close: return Look(title: "Close Window", tip: "Close this window", key: "w")
@@ -111,6 +113,8 @@ enum ProcessCommand: Hashable {
         case .services(let option):
             let one = ServiceOption.all.first { $0.id == option.rawValue }
             return Look(title: one?.title ?? "", tip: one?.hint ?? "", isOn: model.frame.services.list.isOn(option.rawValue))
+        case .network(let option):
+            return Look(title: option.title, tip: NetworkOption.all.first { $0.id == option.rawValue }?.hint ?? "", isOn: model.frame.network.list.isOn(option.rawValue))
         case .hide(let rule): return Look(title: rule.title, tip: rule.tip, isOn: frame.hides.contains(rule))
         case .collapse, .expand:
             let title = self == .collapse ? "Collapse All" : "Expand All", isTree = model.tree.isTree
@@ -163,8 +167,9 @@ enum ProcessCommand: Hashable {
         case .findWindow: frame.finder.begin(in: model, isHeld: false)
         case .columns: model.choice.openChooser()
         case .colours: model.choice.openColours()
-        case .refresh: if frame.isOnServices { frame.services.ask(isFull: true) } else { model.refreshNow() }
+        case .refresh: if frame.isOnServices { frame.services.ask(isFull: true) } else if frame.isOnNetwork { frame.network.ask() } else { model.refreshNow() }
         case .services(let option): frame.services.list.turn(option.rawValue)
+        case .network(let option): frame.network.list.turn(option.rawValue)
         case .every(let interval): model.choose(interval)
         case .automatic, .pause: model.togglePause()
         case .mode(let mode): model.toggle(mode)
@@ -249,6 +254,7 @@ struct ProcessMenu {
     @MainActor
     func entries(in model: ProcessInspectorModel) -> [Entry] {
         if name == "Tools", model.frame.helper.state != .absent { return entries + [.line, .command(.allFacts)] }     // #3202
+        if name == "View", model.frame.isOnNetwork { return NetworkOption.allCases.map { .command(.network($0)) } + [.line] + entries }     // #3374
         return name == "View" && model.frame.isOnServices ? ServiceOption.allCases.map { .command(.services($0)) } + [.line] + entries : entries
     }
 

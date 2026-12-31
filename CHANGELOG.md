@@ -134,6 +134,10 @@ tag from the now-released section and put it on the new top draft.
   (#3375)
 - It also says how many programs could not be searched and why, and leads to the process, its properties and the
   Finder. (#3375)
+- The process inspector has a Network tab: every TCP and UDP connection of your programs with its addresses, ports,
+  state, bytes and rates, with search, grouping and columns to choose. (#3374)
+- A connection's menu has Go to Process, Copy Remote Address, Ping, Traceroute and Whois; names of remote hosts are
+  looked up only if you turn that on in the View menu. (#3374)
 
 ## v2.215.0
 

@@ -11,7 +11,9 @@ struct ProcessTab {
     static let processes = ProcessTab(name: "Processes") { AnyView(ProcessListTab(model: $0).onDisappear { [weak model = $0] in model?.keysToTheOpenTab() }) }
     /// #3148
     static let services: ProcessTab = ProcessTab(name: ProcessServicesLive.name) { AnyView(ProcessServicesTab(live: $0.frame.services, model: $0)) }
-    static let all: [ProcessTab] = [processes, services]
+    /// #3374
+    static let network: ProcessTab = ProcessTab(name: ProcessNetworkLive.name) { AnyView(ProcessNetworkTab(live: $0.frame.network, model: $0)) }
+    static let all: [ProcessTab] = [processes, services, network]
 }
 
 /// #3094: what stands around the table: which rows are shown, the open tab, keep on top, and who gets the keys next.
@@ -52,6 +54,11 @@ final class ProcessFrame: ObservableObject {
     /// #3148: what the tab Services shows, and whether it is the open one: then nothing acts on the programs of the hidden tab.
     let services: ProcessServicesLive = ProcessServicesLive()
     var isOnServices: Bool { tab.name == ProcessTab.services.name }
+    /// #3374
+    let network = ProcessNetworkLive()
+    var isOnNetwork: Bool { tab.name == ProcessTab.network.name }
+    /// The list of the open tab; nil: it is the tab Processes.
+    var otherList: PlainList? { isOnServices ? services.list : isOnNetwork ? network.list : nil }
     var tab: ProcessTab { tabs.first { $0.name == settings.tab } ?? tabs.first ?? .processes }
 
     var keep: (Settings) -> Void = { _ in }
@@ -113,6 +120,7 @@ final class ProcessFrame: ObservableObject {
         systemHasTab = { NSApp?.isFullKeyboardAccessEnabled ?? false }
         openActivityMonitor = { ProcessActivityMonitor.open($0) }
         services.goLive()
+        network.goLive()        // #3374
         finder.seams = .live()
         isPressed = { NSEvent.pressedMouseButtons != 0 }
     }
@@ -120,6 +128,7 @@ final class ProcessFrame: ObservableObject {
     func stop() {
         finder.stop()
         services.stop()
+        network.stop()
         keep = { _ in }
         openSettings = {}
         (openSystem, openNotes, openWindows, openFindFiles, openNet, openWhois) = ({ _ in }, {}, {}, {}, { _, _ in nil }, { _ in nil })
@@ -142,7 +151,10 @@ final class ProcessFrame: ObservableObject {
         settings = new
         keep(new)
         ProcessGraphStyle.set(isClassic: new.hasClassicGraphs)
-        if tab.name != old { services.look() }
+        if tab.name != old {
+            services.look()
+            network.look()
+        }
         if new.isOnTop != wasOnTop { setOnTop?(new.isOnTop) }
         if new.opacity != wasOpaque { setOpacity?(new.opacity) }
     }

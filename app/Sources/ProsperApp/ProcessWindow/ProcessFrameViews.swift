@@ -14,8 +14,8 @@ struct ProcessMenuRow: View {
                 model.frame.popUp(ProcessMenu.menu(menu.entries(in: model), in: model), view)
             }
             if !frame.settings.showsToolbar {
-                if frame.isOnServices { ServiceSearchStatus(list: frame.services.list) } else { ProcessSearchStatus(model: model) }
-                if frame.isOnServices { ServiceSearchField(model: model, list: frame.services.list) } else { ProcessSearchField(model: model) }
+                if let list = frame.otherList { ServiceSearchStatus(list: list) } else { ProcessSearchStatus(model: model) }
+                if let list = frame.otherList { ServiceSearchField(model: model, list: list, words: frame.isOnNetwork ? .network : .services).id(frame.tab.name) } else { ProcessSearchField(model: model) }
             }
         }
         .padding(.horizontal, sz(4))
@@ -31,6 +31,7 @@ struct ProcessToolbar: View {
     /// #3170: for Save, Collapse All and Expand All: on this tab and on the tab Services.
     @ObservedObject private var state: ProcessToolState
     @ObservedObject private var services: PlainList
+    @ObservedObject private var network: PlainList
 
     init(model: ProcessInspectorModel, actions: ProcessActions, frame: ProcessFrame) {
         self.model = model
@@ -38,18 +39,19 @@ struct ProcessToolbar: View {
         self.frame = frame
         state = frame.toolState
         services = frame.services.list
+        network = frame.network.list
     }
 
     var body: some View {
         let graphs = Self.graphs(frame.settings)
-        ProcessBarLayout(graphs: graphs.count, isNamed: !frame.isOnServices && !model.search.modes.isEmpty,
+        ProcessBarLayout(graphs: graphs.count, isNamed: frame.otherList == nil && !model.search.modes.isEmpty,
                          isEmpty: ProcessToolList.shown(frame.settings.tools).isEmpty) {
             ProcessStrip(kind: .tools, items: Self.items(model), graphs: graphs, generation: liveTheme.generation, model: model) { [weak model] id, _ in
                 let all = ProcessTool.allCases.map(\.command) + ProcessToolGraph.names.map { .systemInfo($0) }
                 if let model, let command = all.first(where: { Self.id($0) == id }) { command.run(in: model) }
             }
-            if frame.isOnServices { ServiceSearchStatus(list: frame.services.list) } else { ProcessSearchStatus(model: model) }
-            if frame.isOnServices { ServiceSearchField(model: model, list: frame.services.list) } else { ProcessSearchField(model: model) }
+            if let list = frame.otherList { ServiceSearchStatus(list: list) } else { ProcessSearchStatus(model: model) }
+            if let list = frame.otherList { ServiceSearchField(model: model, list: list, words: frame.isOnNetwork ? .network : .services).id(frame.tab.name) } else { ProcessSearchField(model: model) }
         }
         .padding(.horizontal, sz(4))
         .background(Neon.card)
@@ -152,6 +154,12 @@ struct ProcessBarLayout: Layout {
     }
 }
 
+/// #3374: a tab that has a field of its own in the status bar. `length`: 0 is the longest text, 2 the shortest.
+@MainActor
+protocol ProcessTabField {
+    func field(length: Int) -> ProcessStatusBar.Field
+}
+
 /// One thin row at the bottom: the Mac's numbers, how many processes, how many are selected, and how often it is read.
 struct ProcessStatusBar: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
@@ -160,6 +168,8 @@ struct ProcessStatusBar: View {
     @ObservedObject var numbers: ProcessStatusNumbers
     @ObservedObject var frame: ProcessFrame
     @ObservedObject var services: ProcessServicesLive
+    /// #3374
+    @ObservedObject var network: ProcessNetworkLive
     /// For its option that hides those of Apple.
     @ObservedObject var list: PlainList
     /// #3202
@@ -172,6 +182,7 @@ struct ProcessStatusBar: View {
         numbers = model.frame.numbers
         frame = model.frame
         services = model.frame.services
+        network = model.frame.network
         list = model.frame.services.list
     }
 
@@ -181,20 +192,21 @@ struct ProcessStatusBar: View {
 
     /// #3148: on the tab Services: how many of them, in place of what is about the list of processes; its words give way
     /// after the free memory, then the rest.
-    static func fields(_ numbers: ProcessStatusNumbers, _ services: ProcessServicesLive, on: Set<ProcessStatusField> = ProcessStatusField.usual, less: Int) -> [Field] {
+    static func fields(_ numbers: ProcessStatusNumbers, _ tab: any ProcessTabField, on: Set<ProcessStatusField> = ProcessStatusField.usual, less: Int) -> [Field] {
         let mac = on.subtracting(ProcessStatusField.ofTheList), free = mac.contains(.free) ? 1 : 0
         let gone = min(less, free) + max(less - free - 2, 0), length = min(max(less - free, 0), 2)
-        return fields(numbers, selected: 0, on: mac, less: gone) + (on.contains(.count) ? [services.field(length: length)] : [])
+        return fields(numbers, selected: 0, on: mac, less: gone) + (on.contains(.count) ? [tab.field(length: length)] : [])
     }
 
     var body: some View {
         HStack(spacing: 0) {
             let on = frame.settings.fields
-            let own = frame.isOnServices ? Self.going(on.subtracting(ProcessStatusField.ofTheList)).count + 2 : Self.going(on).count
+            let tab: (any ProcessTabField)? = frame.isOnServices ? services as any ProcessTabField : frame.isOnNetwork ? network as any ProcessTabField : nil
+            let own = tab != nil ? Self.going(on.subtracting(ProcessStatusField.ofTheList)).count + 2 : Self.going(on).count
             ViewThatFits(in: .horizontal) {
                 ForEach(0...(own + Self.helperSteps(helper.state)), id: \.self) { less in
                     HStack(spacing: 0) {
-                        ForEach(frame.isOnServices ? Self.fields(numbers, services, on: on, less: min(less, own)) : Self.fields(numbers, selected: actions.selection.count, on: on, less: min(less, own))) { field in
+                        ForEach(tab.map { Self.fields(numbers, $0, on: on, less: min(less, own)) } ?? Self.fields(numbers, selected: actions.selection.count, on: on, less: min(less, own))) { field in
                             SystemField(field: field, model: model) { text(field.text) }
                             line
                         }

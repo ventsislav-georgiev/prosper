@@ -198,7 +198,7 @@ extension ProcessInspectorModel {
 
     /// Of the open tab.
     func save() {
-        if frame.isOnServices { return frame.services.list.save(in: frame.finder.window) }
+        if let list = frame.otherList { return list.save(in: frame.finder.window) }
         // It is about no program, so its line has a number of its own, which no program has.
         let line = ProcessIdentity(pid: -2, startSeconds: 0, startMicroseconds: 0)
         frame.saver.save(shot(), in: frame.finder.window) { [weak actions] in
