@@ -315,17 +315,22 @@ import WebKit
     /// #3252: only in a block made for a sign-in.
     let passkeys: WebPasskeys?
 
-    private var pending: (@MainActor (WebOpenState) -> Void)?
+    /// Told nil only with `answersAtStart`: what was asked for has started, or the page crashed.
+    private var pending: (@MainActor (WebOpenState?) -> Void)?
+    /// #2858: the person's reload is answered at its start, everything else at its end.
+    private var answersAtStart = false
     private var timeout: Task<Void, Never>?
-    /// The load `load` asked for, and the newest one that started since: a page may move on before its first load ends.
+    /// The tests let the limit of a load or a reload pass here.
+    var sleeps: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    /// What `load` or `reload` asked for, and the newest one that started since: a page may move on before its first load ends.
     private var asked: WKNavigation?, newest: WKNavigation?
-    /// From `load` until that load starts, fails or is refused, also after a stop. view.url is already its address then, also when another
+    /// From `load` or `reload` until that starts, fails or is refused, also after a stop. view.url is already its address then, also when another
     /// page commits.
     private(set) var isAsking = false
     /// #2854: set when a fragment of the page on screen is asked for: that page. `partMayStart`: the guard let a move to a
     /// fragment go on, the app's or the page's own, so the next start is that of its load (`loadsPartsAnew`).
     private var asksPart: Substring?, partMayStart = false
-    /// #3356: what the app asks for, and whether the guard was asked about it. A move of the page to a fragment that comes to
+    /// #3356: what the app asks for (nil: the page on screen again, #3371), and whether the guard was asked about it. A move of the page to a fragment that comes to
     /// the guard after that, while no start has come, took the place of the load in WebKit, which says no word of it: `isLost`.
     private var request: URLRequest?, wasPassed = false, isLost = false
     /// The request was sent a second time; there is no third.
@@ -336,9 +341,8 @@ import WebKit
     private var stopsUntil: ContinuousClock.Instant?
     /// #2856: the load is stopped as soon as it starts.
     private(set) var isStopping = false
-    /// #2858: the person's reload or an agent's (#2958), until it starts or is refused, also after a stop. `reloadAnswer`, the person's, waits for the same.
-    private var reloading: WKNavigation?
-    private var reloadAnswer: CheckedContinuation<WebOpenState?, Never>?
+    /// #2858: the person's reload or an agent's (#2958), until it starts, is refused or is given up, also after a stop.
+    private(set) var reloading: WKNavigation?
     /// #2858: the person's step back or forward, from the call until any start of the main frame. A step within the page has no
     /// start, so it stays here until the next one; every load has its start before a redirect or a step of its page.
     private var step: WKNavigation?
@@ -405,11 +409,11 @@ import WebKit
             // WebKit's spelling of the address, not the caller's: a slash after the host, small letters, no port 80.
             asksPart = view.url.map(Self.page) == before ? before : nil
             if asked == nil { isAsking = false; settle(.failed("the page could not be loaded")) }
-        }
+        } ?? .loaded
     }
 
-    /// What `load`, `replaced` or the repeat asks for; nothing is known of its way yet.
-    private func asks(_ new: URLRequest, again: Bool = false) {
+    /// What `load`, `reload`, `replaced` or the repeat asks for; nothing is known of its way yet.
+    private func asks(_ new: URLRequest?, again: Bool = false) {
         (request, isRepeat, wasPassed, isLost, ahead) = (new, again, false, false, nil)
         (asksPart, partMayStart) = (nil, false)
     }
@@ -431,12 +435,17 @@ import WebKit
     /// Once: a page that moves without end would take every load.
     private func asksAgain() {
         guard view.guardian.block != nil, !crashed else { return }
-        guard !isRepeat, let request else {
+        guard !isRepeat else {
             endsLost()
             return settle(Self.keptMoving)
         }
+        guard let request else { return asksReload(again: true) }
         asks(request, again: true)
-        asked = view.load(request)
+        goes(view.load(request))
+    }
+
+    private func goes(_ navigation: WKNavigation?) {
+        asked = navigation
         isAsking = asked != nil
         if newest != nil { newest = asked }
         if asked == nil { settle(.failed("the page could not be loaded")) }
@@ -444,19 +453,21 @@ import WebKit
 
     /// Nothing is on its way any more, so nothing is waited for.
     private func endsLost() {
-        (isAsking, isStopping, isLost, wasPassed) = (false, false, false, false)
+        (isAsking, isStopping, isLost, wasPassed, reloading) = (false, false, false, false, nil)
         stopsUntil = ContinuousClock.now + Self.startTime
         view.stopLoading()
     }
 
-    /// Begins a load of the app and answers after its end, or after `limit`.
-    private func ends(within limit: Duration, _ begin: () -> Void) async -> WebOpenState {
-        await withCheckedContinuation { answer in
+    /// Begins a load of the app and answers after its end, or after `limit`. `atStart`: after its start, with nil.
+    private func ends(within limit: Duration, atStart: Bool = false, _ begin: () -> Void) async -> WebOpenState? {
+        settle(.failed("the block was closed, or opened again"))   // #3371: an older one that still waits
+        return await withCheckedContinuation { answer in
             pending = { answer.resume(returning: $0) }
-            timeout = Task { [weak self] in
-                try? await Task.sleep(for: limit)
+            timeout = Task { [weak self, sleeps] in
+                await sleeps(limit)
                 if !Task.isCancelled { self?.limitIsOver() }
             }
+            (answersAtStart, reloading) = (atStart, nil)
             (newest, blockedHost) = (nil, nil)
             (step, isStepping, stepWouldResend) = (nil, false, false)
             (isStopping, awaitsCommit) = (false, true)
@@ -498,27 +509,23 @@ import WebKit
     /// A page that never ends its own load still says it loads after a move within it, and it may stay. One that hangs never
     /// asked the guard for the move. When a refused move of the page ended the app's load, WebKit tells of neither.
     private func limitIsOver() {
+        if reloading != nil { endsLost() }   // #3371: the person's page stays, and nothing loads it later
         if isAsking, asksPart != nil, partMayStart { return stayed() }
         if isAsking, let blockedHost { return settle(.failed("blocked \(blockedHost)")) }
         settle(.failed("the page did not load in time"))
     }
 
-    /// #2858: loads the page on screen again. nil once that has started, or when it never will without a word of WebKit's.
-    func reload() async -> WebOpenState? {
-        await withCheckedContinuation {
-            reloadAnswer = $0
-            (isStopping, step, isStepping, stepWouldResend, stopsUntil) = (false, nil, false, false, nil)
-            reloading = view.reload()
-            if reloading == nil { reloadEnds(nil) }
-        }
+    /// #2858: loads the page on screen again. For the person nil once that, or what took its place, has started; `toEnd`, for an
+    /// agent (#2958): the answer waits as for `load`. `refused` when it would send a form again. #3371: a lost one is asked for
+    /// once more, as a load is, and `limit` holds for both.
+    func reload(within limit: Duration = .seconds(20), toEnd: Bool = false) async -> WebOpenState? {
+        await ends(within: limit, atStart: !toEnd) { asksReload() }
     }
 
-    /// #2958: the same for an agent, which waits as for `load`. `refused` when it would send a form again.
-    func reload(within limit: Duration) async -> WebOpenState {
-        await ends(within: limit) {
-            reloading = view.reload()
-            if reloading == nil { settle(.failed("the page could not be loaded")) }
-        }
+    private func asksReload(again: Bool = false) {
+        asks(nil, again: again)
+        reloading = view.reload()
+        goes(reloading)
     }
 
     /// #2858: the person steps back or forward.
@@ -532,16 +539,8 @@ import WebKit
     func wouldResend() {
         let isReload = reloading != nil
         (isStopping, step, isStepping, stepWouldResend) = (false, nil, false, !isReload)
-        reloadEnds(.refused(Self.resends))
+        if isReload { (isAsking, reloading) = (false, nil) }
         if isReload { settle(.refused(Self.resends)) }   // #2958
-    }
-
-    /// The wait for the start is over.
-    private func reloadEnds(_ state: WebOpenState?) {
-        reloading = nil
-        let answer = reloadAnswer
-        reloadAnswer = nil
-        answer?.resume(returning: state)
     }
 
     /// Scheme, host and port of the page on screen; empty before the first commit and after a crash or a close.
@@ -558,7 +557,7 @@ import WebKit
     private static func page(_ url: URL) -> Substring { url.absoluteString.prefix { $0 != "#" } }
 
     /// Answers the running load; a second answer has nobody to go to.
-    private func settle(_ state: WebOpenState) {
+    private func settle(_ state: WebOpenState?) {
         timeout?.cancel()
         timeout = nil
         let answer = pending
@@ -577,7 +576,7 @@ import WebKit
         answer(false)
         settle(Self.stopped)
         let own = reloading
-        reloadEnds(Self.stopped)
+        reloading = nil
         if isAsking, isLost, !followed { return endsLost() }
         if isAsking || own != nil || isStepping, !followed {
             reloading = own
@@ -675,7 +674,7 @@ import WebKit
         committed = nil
         view.configuration.websiteDataStore.proxyConfigurations = [WebBlockProxy.nowhere]
         settle(state)
-        reloadEnds(state)
+        reloading = nil
         answer(true)
         renewed(false)
         view.stopLoading()
@@ -698,18 +697,20 @@ import WebKit
         refusedBefore = port?.refused ?? 0
         let isPart = isAsking && partMayStart
         partMayStart = false
+        // Once the guard let the reload go on, any start is its own or that of what took its place.
+        let isReload = reloading != nil && (wasPassed || navigation === reloading)
         // Not asking any more: the page's own move took the place of the app's load, and its end answers (`pageMoves`).
-        if newest != nil || navigation === asked || isPart || !isAsking { newest = navigation }
+        if newest != nil || navigation === asked || isReload || isPart || !isAsking { newest = navigation }
         if let end = stopsUntil {
             stopsUntil = nil
             if ContinuousClock.now < end { view.stopLoading() }
         }
-        if isPart, isLost { ahead = navigation }
-        let isReload = reloading != nil && navigation === reloading
+        if isPart, isLost, request != nil { ahead = navigation }   // the page loaded anew is all a reload wants
         (step, stepWouldResend) = (nil, false)
         guard navigation === asked || isReload || isStepping || isPart else { return }
         (isAsking, isStepping) = (false, false)
-        if isReload { reloadEnds(nil) }
+        reloading = nil
+        if answersAtStart { settle(nil) }
         if isStopping {
             isStopping = false
             wasPassed = false
@@ -722,8 +723,8 @@ import WebKit
         passkeys?.end(.left)
         console()?.committed()
         if address != WebAddress.origin(view.url) { noted(nil) }
-        committed = isAsking ? nil : view.url
-        isUnnamed = isAsking
+        isUnnamed = isAsking && reloading == nil   // a reload asks for no other address
+        committed = isUnnamed ? nil : view.url
         if !isAsking { (awaitsCommit, wasPassed, isLost) = (false, false, false) }
     }
 
@@ -740,7 +741,7 @@ import WebKit
         let isCancelled = e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled
         if isCancelled, isLost, navigation === asked {   // #3356: started, and then the page took its place
             if isAsking { return }
-            guard newest === navigation else { return ahead = newest }
+            guard newest === navigation else { return ahead = request == nil ? nil : newest }
             (isAsking, isLost, partMayStart, newest) = (true, false, true, nil)
             return loses()
         }
@@ -757,7 +758,7 @@ import WebKit
     /// view.url is its address, not that of what the old page commits.
     func replaced(by navigation: WKNavigation?, for request: URLRequest) {
         asks(request)
-        asked = navigation
+        (asked, reloading) = (navigation, nil)
         isAsking = navigation != nil
         stopsUntil = nil
         if newest != nil { newest = navigation }
@@ -798,9 +799,9 @@ import WebKit
         }
         crashed = true
         committed = nil
-        reloadEnds(nil)
+        reloading = nil
         view.input.processEnded()
-        settle(.failed("the page crashed"))
+        settle(answersAtStart ? nil : .failed("the page crashed"))
     }
 }
 
@@ -911,8 +912,10 @@ import WebKit
     /// have 0 (macOS 27.2.1). Not 60, the default of a URLRequest.
     static let appsTimeout: TimeInterval = 60.25
 
+    /// #3371: the pane's reload until it starts, whoever loaded the page before.
     private func isAppsLoad(_ action: WKNavigationAction) -> Bool {
-        action.navigationType == .other && action.request.timeoutInterval == Self.appsTimeout
+        if action.navigationType == .reload { return action.targetFrame?.isMainFrame == true && block?.reloading != nil }
+        return action.navigationType == .other && action.request.timeoutInterval == Self.appsTimeout
     }
 
     /// A move to a fragment of the page on screen, which mostly has no start.

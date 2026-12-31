@@ -308,7 +308,8 @@ extension WebBlockCommands {
     @discardableResult public func back(_ id: String) -> Bool { step(id, \.canGoBack) { $0.goBack() } }
     @discardableResult public func forward(_ id: String) -> Bool { step(id, \.canGoForward) { $0.goForward() } }
 
-    /// Loads the page on screen again and answers `over` once that starts, or `refused` when it would send a form again (#2858).
+    /// Loads the page on screen again and answers `over` once that starts, or `refused` when it would send a form again (#2858). `failed` when it
+    /// never starts (#3371).
     /// Without a page, after a crash or a failed load, or when it hangs, it opens the address again and answers as `go`.
     public func reload(_ id: String) async -> WebPersonAnswer {
         guard let owner = owners[id] else { return .refused("the page is closed") }

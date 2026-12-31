@@ -81,7 +81,7 @@
      "old": "        return now\n", "new": "        return now == committed ? now : committed\n",
      "expect": "killed", "filter": "WebBlocksTests/testAMoveInsideThePageKeepsTheAddressRight", "note": "the open waits for a load WebKit never reports"},
     {"name": "m24_another_pages_commit_takes_the_asked_address", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
-     "old": "committed = isAsking ? nil : view.url", "new": "committed = view.url",
+     "old": "committed = isUnnamed ? nil : view.url", "new": "committed = view.url",
      "expect": "killed", "filter": "WebBlocksTests/testAnotherPagesCommitIsNotTakenForTheAskedOne", "note": ""},
     {"name": "m25_a_crash_keeps_the_address", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
      "old": "        crashed = true\n        committed = nil\n", "new": "        crashed = true\n",

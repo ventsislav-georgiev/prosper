@@ -37,6 +37,14 @@ private final class FragmentGate: @unchecked Sendable {
     private var times: Int
     /// The moves of the page and the loads of the app the guard was asked about.
     private(set) var moves = 0, loads: [String] = []
+    /// #3371: while it holds, the guard is not asked about a load of the app, and WebKit waits.
+    var holds = false
+    private(set) var held: [@MainActor () -> Void] = []
+    func lets() {
+        let go = held
+        (holds, held) = (false, [])
+        go.forEach { $0() }
+    }
 
     init(_ block: WebBlock, _ moment: Moment, _ script: String = "location.hash='moved';1", times: Int = 1) {
         (guardian, self.moment, self.script, self.times) = (block.view.guardian, moment, script, times)
@@ -48,8 +56,11 @@ private final class FragmentGate: @unchecked Sendable {
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-        let url = action.request.url, isApps = action.navigationType == .other && action.request.timeoutInterval == WebBlockGuard.appsTimeout
+        // No page of these rows reloads itself.
+        let url = action.request.url, isReload = action.navigationType == .reload || action.navigationType == .formResubmitted
+        let isApps = isReload || action.navigationType == .other && action.request.timeoutInterval == WebBlockGuard.appsTimeout
         if isApps { loads.append(url?.absoluteString ?? "none") } else if url?.fragment != nil { moves += 1 }
+        if isApps, holds { return held.append { [guardian] in guardian.webView(webView, decidePolicyFor: action, decisionHandler: decisionHandler) } }
         guard isApps, moment != .before, times > 0 else { return guardian.webView(webView, decidePolicyFor: action, decisionHandler: decisionHandler) }
         times -= 1
         if moment == .asking { webView.evaluateJavaScript(script) { _, _ in } }
@@ -102,17 +113,20 @@ private final class FragmentGate: @unchecked Sendable {
         }
     }
 
-    private func rig() throws -> Rig {
+    private func rig(secure: Bool = false) throws -> Rig {
         let site = WebTestSite(), gate = FragmentGate()
         site.page("/one", "<!doctype html><title>one</title><a id=l href='#link'>x</a>")
         site.page("/two", "<!doctype html><title>two</title>")
+        site.page("/form", "<!doctype html><title>form</title><form id=f method=post action=/two><input name=a value=1></form>")
         site.page("/slow", "<!doctype html><title>slow</title><img src=/never>")
         site.page("/", "<!doctype html><title>root</title>")
         site.page("/leaves", "<!doctype html><title>leaves</title><script>onhashchange=()=>{location.href='/two'}</script>")
         let answer: WebTestServer.Handler = { r, done in
             if r.path == "/one" { gate.pass { site.answer(r, done) } } else { site.answer(r, done) }
         }
-        let far = try server(answer), near = try server(answer), b = blocks(WebTestProxies(to: far).parts), host = FragmentHost()
+        let certificate = secure ? try WebTestCertificate.all().named : nil
+        if secure { trusts(certificate) }
+        let far = try server(answer), near = try server(https: certificate, answer), b = blocks(WebTestProxies(to: far).parts), host = FragmentHost()
         b.loadLimit = .seconds(15)
         let commands = WebBlockCommands(blocks: b, host: host)
         var registry = ControlRegistry()
@@ -593,5 +607,184 @@ private final class FragmentGate: @unchecked Sendable {
         XCTAssertTrue(there, r.shown(id))
         XCTAssertEqual(mover.moves, 1)
         XCTAssertFalse(block.isAsking || block.isStopping)
+    }
+
+    // MARK: #3371: the same for a reload
+
+    /// A block with /one on screen, marked, and the server it came from. `secure`: https, from a server on this Mac.
+    private func reloads(_ place: Place, _ path: String = "/one") async throws -> (rig: Rig, id: String, block: WebBlock, server: WebTestServer) {
+        let r = try rig(secure: place == .secure), server = place == .far ? r.far : r.near
+        let id = try await r.opens(place == .far ? Self.internet + path : server.url(path), "agent"), block = try XCTUnwrap(r.block(id))
+        _ = await js(block.view, "(window.mark=1)")
+        return (r, id, block, server)
+    }
+    private func isStill(_ block: WebBlock) -> Bool { !block.isAsking && !block.isMoving && !block.view.isLoading }
+
+    /// `toEnd`: as for an agent.
+    func testAReloadArrivesAlthoughThePageMoves() async throws {
+        var again = 0
+        for place in Place.allCases { for moment in FragmentMover.Moment.allCases { for toEnd in [false, true] {
+            let (_, _, block, server) = try await reloads(place), what = "\(place) \(moment) \(toEnd)", before = server.saw("/one")
+            let mover = FragmentMover(block, moment)
+            if moment == .before { block.view.evaluateJavaScript("location.hash='moved';1") { _, _ in } }
+            let answer = await block.reload(within: .seconds(15), toEnd: toEnd)
+            XCTAssertEqual(answer, toEnd ? .loaded : nil, what)
+            let came = await until { self.isStill(block) && server.saw("/one") > before }
+            XCTAssertTrue(came, "\(what): asking \(block.isAsking), moving \(block.isMoving), loading \(block.view.isLoading)")
+            let mark = await js(block.view, "window.mark")
+            XCTAssertEqual(mark, "undefined", "\(what): the old page is still there")
+            XCTAssertLessThanOrEqual(mover.loads.count, 2, what)
+            if mover.loads.count == 2 { again += 1 }
+        } } }
+        XCTAssertGreaterThan(again, 0, "no reload was lost, so this shows nothing")
+    }
+
+    /// The page moves on each reload: words, no third one, and the page of the person stays.
+    func testAPageThatTakesEveryReloadEndsItInWords() async throws {
+        var words = 0
+        for place in Place.allCases { for toEnd in [false, true] {
+            let (_, _, block, server) = try await reloads(place), what = "\(place) \(toEnd)", before = server.saw("/one")
+            let mover = FragmentMover(block, .after, "location.hash='m'+Math.random();1", times: 9)
+            let answer = await block.reload(within: .seconds(15), toEnd: toEnd)
+            if answer == WebBlock.keptMoving {
+                words += 1
+                let mark = await js(block.view, "window.mark")
+                XCTAssertEqual(mark, "1", what)
+            } else {
+                XCTAssertEqual(answer, toEnd ? .loaded : nil, what)
+                let came = await until { server.saw("/one") > before }
+                XCTAssertTrue(came, what)
+            }
+            let still = await until { self.isStill(block) }
+            XCTAssertTrue(still, what)
+            XCTAssertLessThanOrEqual(mover.loads.count, 2, what)
+        } }
+        XCTAssertGreaterThan(words, 0, "no reload was lost twice, so this shows nothing")
+    }
+
+    /// WebKit says no word of the reload: the person's button and web.reload answer at their limit, here by a clock of the row.
+    func testAReloadThatNeverStartsAnswersAtTheLimit() async throws {
+        for who in ["person", "agent"] {
+            let (r, id, block, server) = try await reloads(.near), mover = FragmentMover(block, .after, times: 0), before = server.saw("/one")
+            var limits: [Duration] = [], passes: [CheckedContinuation<Void, Never>] = []
+            block.sleeps = { limit in
+                limits.append(limit)
+                await withCheckedContinuation { passes.append($0) }
+            }
+            mover.holds = true
+            let going = Task { () -> String in
+                if who == "person" { return "\(await r.commands.reload(id))" }
+                let args: [String: Any] = ["cmd": "web.reload", "args": ["block": id, "timeout": 3], "from": "api"]
+                return "\(await r.registry.reply(to: try JSONSerialization.data(withJSONObject: args)))"
+            }
+            let waits = await until { !passes.isEmpty && !mover.held.isEmpty }
+            XCTAssertTrue(waits, who)
+            XCTAssertTrue(block.isMoving, who)
+            passes.forEach { $0.resume() }
+            let answer = try await going.value
+            XCTAssertTrue(answer.contains("the page did not load in time"), "\(who) \(answer)")
+            XCTAssertEqual(limits, [who == "person" ? .seconds(15) : .seconds(3)], who)
+            XCTAssertFalse(block.isAsking || block.isMoving, who)
+            mover.lets()
+            await settle()
+            XCTAssertEqual(server.saw("/one"), before, "\(who): it was loaded after its answer")
+            guard who == "person" else { continue }
+            let mark = await js(block.view, "window.mark")
+            XCTAssertEqual(mark, "1", "the page stays")
+        }
+    }
+
+    /// What ends a reload that has not started answers it, long before its limit. A second answer would trap.
+    func testWhatEndsAReloadAnswersIt() async throws {
+        let closed = WebOpenState.failed("the block was closed, or opened again")
+        for end in ["load", "reload", "closed", "crash", "stop"] { for toEnd in [false, true] {
+            let (r, id, block, server) = try await reloads(.near), mover = FragmentMover(block, .after, times: 0), what = "\(end) \(toEnd)"
+            mover.holds = true
+            let going = Task { await block.reload(within: .seconds(600), toEnd: toEnd) }
+            let waits = await until { !mover.held.isEmpty }
+            XCTAssertTrue(waits, what)
+            mover.holds = false
+            var next: WebOpenState?
+            switch end {
+            case "load": next = await block.load(try XCTUnwrap(URL(string: server.url("/two"))), within: .seconds(15))
+            case "reload": next = await block.reload(within: .seconds(15), toEnd: true)
+            case "closed": r.blocks.close(id)
+            case "crash": block.view.guardian.webViewWebContentProcessDidTerminate(block.view)
+            default: block.stop()
+            }
+            let answer = await going.value
+            switch end {
+            case "crash": XCTAssertEqual(answer, toEnd ? .failed("the page crashed") : nil, what)
+            case "stop": XCTAssertEqual(answer, WebBlock.stopped, what)
+            default: XCTAssertEqual(answer, closed, what)
+            }
+            mover.lets()
+            if end == "load" || end == "reload" { XCTAssertEqual(next, .loaded, what) }
+            if end == "load" { XCTAssertEqual(r.shown(id), server.url("/two"), what) }
+            guard end == "stop" else { continue }
+            let still = await until { self.isStill(block) }
+            XCTAssertTrue(still, what)
+            let mark = await js(block.view, "window.mark")
+            XCTAssertEqual(mark, "1", what)
+        } }
+    }
+
+    /// The page leaves right after the guard let the reload go on: what comes in its place answers.
+    func testAPageThatLeavesDuringAReloadAnswersIt() async throws {
+        for place in Place.allCases { for toEnd in [false, true] {
+            let (r, id, block, server) = try await reloads(place), mover = FragmentMover(block, .after, "location.href='/two';1"), what = "\(place) \(toEnd)"
+            let answer = await block.reload(within: .seconds(15), toEnd: toEnd)
+            XCTAssertEqual(answer, toEnd ? .loaded : nil, what)
+            let there = await until { server.saw("/two") == 1 && self.isStill(block) && r.shown(id).hasSuffix("/two") }
+            XCTAssertTrue(there, "\(what) \(r.shown(id))")
+            XCTAssertEqual(mover.loads.count, 1, what)
+        } }
+    }
+
+    /// Far away the repeat waits a second, so the stop comes before it.
+    func testAStopEndsALostReload() async throws {
+        let (_, _, block, server) = try await reloads(.far), mover = FragmentMover(block, .after), before = server.saw("/one")
+        let going = Task { await block.reload(within: .seconds(600), toEnd: true) }
+        let moved = await until { mover.moves == 1 }
+        XCTAssertTrue(moved && block.isAsking && !block.isRepeat, "no reload was lost, so this shows nothing")
+        block.stop()
+        let answer = await going.value
+        XCTAssertEqual(answer, WebBlock.stopped)
+        XCTAssertTrue(isStill(block))
+        await settle()   // the longest wait for a repeat
+        XCTAssertEqual(mover.loads.count, 1)
+        XCTAssertEqual(server.saw("/one"), before)
+    }
+
+    func testAReloadAsksTheServerOnce() async throws {
+        for place in Place.allCases { for toEnd in [false, true] {
+            let (_, _, block, server) = try await reloads(place), mover = FragmentMover(block, .after, times: 0), what = "\(place) \(toEnd)", before = server.saw("/one")
+            let answer = await block.reload(within: .seconds(15), toEnd: toEnd)
+            XCTAssertEqual(answer, toEnd ? .loaded : nil, what)
+            let came = await until { server.saw("/one") > before && self.isStill(block) }
+            XCTAssertTrue(came, what)
+            await settle()
+            XCTAssertEqual(server.saw("/one"), before + 1, what)
+            XCTAssertEqual(mover.loads.count, 1, what)
+        } }
+    }
+
+    /// The answer to a form is not asked for again, whenever the page moves.
+    func testAReloadOfAFormIsNeverSentAgain() async throws {
+        for moment in [FragmentMover.Moment.asking, .after] { for toEnd in [false, true] {
+            let (r, id, block, server) = try await reloads(.near, "/form"), what = "\(moment) \(toEnd)"
+            func posts() -> Int { server.requests.filter { $0.method == "POST" }.count }
+            _ = await js(block.view, "(f.submit(),1)")
+            let sent = await until { posts() == 1 && self.isStill(block) && r.shown(id).hasSuffix("/two") }
+            XCTAssertTrue(sent, what)
+            let mover = FragmentMover(block, moment), answer = await block.reload(within: .seconds(15), toEnd: toEnd)
+            XCTAssertEqual(answer, .refused(WebBlock.resends), what)
+            let moved = await until { mover.moves == 1 }
+            XCTAssertTrue(moved, what)
+            await settle()
+            XCTAssertEqual(posts(), 1, what)
+            XCTAssertEqual(mover.loads.count, 1, what)
+            XCTAssertTrue(isStill(block), what)
+        } }
     }
 }

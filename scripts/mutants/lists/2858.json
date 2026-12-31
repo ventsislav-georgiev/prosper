@@ -6,7 +6,7 @@
      "old": "        if action.navigationType == .formResubmitted {\n", "new": "        if false {\n",
      "expect": "killed", "filter": "WebPersonTests/testAReloadSendsNoFormAgain", "note": "a reload sends the form a second time"},
     {"name": "m2_a_stop_does_not_wait_for_the_reload", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
-     "old": "        if isAsking || own != nil || isStepping, !followed {\n", "new": "        if isAsking || isStepping, !followed {\n",
+     "old": "        if isAsking || own != nil || isStepping, !followed {\n", "new": "        if isAsking && own == nil || isStepping, !followed {\n",
      "expect": "killed", "filter": "WebPersonTests/testAStopRightAfterAReloadEndsIt", "note": "WebKit loses the stop and the page loads for good"},
     {"name": "m3_a_stop_does_not_wait_for_the_step", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
      "old": "        if isAsking || own != nil || isStepping, !followed {\n", "new": "        if isAsking || own != nil, !followed {\n",

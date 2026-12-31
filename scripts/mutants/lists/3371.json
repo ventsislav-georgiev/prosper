@@ -1,0 +1,21 @@
+{
+  "entry": 3371,
+  "filter": "WebFragmentTests",
+  "mutants": [
+    {"name": "m1_the_guard_tells_nothing_of_a_reload", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "return action.targetFrame?.isMainFrame == true && block?.reloading != nil }", "new": "return false }",
+     "expect": "killed", "filter": "WebFragmentTests/testAPageThatTakesEveryReloadEndsItInWords", "note": "as before #3371: a lost reload is not noticed"},
+    {"name": "m2_no_limit_for_what_the_reload_leaves", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        if reloading != nil { endsLost() }", "new": "        if reloading != nil, false { endsLost() }",
+     "expect": "killed", "filter": "WebFragmentTests/testAReloadThatNeverStartsAnswersAtTheLimit", "note": "answered, but it still counts as on its way and loads later"},
+    {"name": "m3_an_older_reload_is_forgotten", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        settle(.failed(\"the block was closed, or opened again\"))   // #3371", "new": "        settle(.loaded)   // #3371",
+     "expect": "killed", "filter": "WebFragmentTests/testWhatEndsAReloadAnswersIt", "note": "a reload that gave way to a load is told as loaded; with no answer at all the row would only hang"},
+    {"name": "m4_a_refused_reload_goes_on_asking", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        if isReload { (isAsking, reloading) = (false, nil) }\n", "new": "",
+     "expect": "killed", "filter": "WebFragmentTests/testAReloadOfAFormIsNeverSentAgain", "note": "the block counts as moving for good"},
+    {"name": "m5_the_persons_limit_is_another", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
+     "old": "shown.reload(within: loadLimit)", "new": "shown.reload(within: .seconds(600))",
+     "expect": "killed", "filter": "WebFragmentTests/testAReloadThatNeverStartsAnswersAtTheLimit", "note": "the reload button stands still for ten minutes"}
+  ]
+}

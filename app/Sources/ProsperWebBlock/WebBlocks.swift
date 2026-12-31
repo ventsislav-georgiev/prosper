@@ -177,7 +177,7 @@ public struct WebBlockState: Equatable, Sendable {
         if let shown = blocks[id] {
             var takesLoads = await shown.answers(within: answerLimit)
             reloads = again && takesLoads && opening[id] == mine && shown.hasPage
-            if reloads, limit == nil { return await shown.reload() }
+            if reloads, limit == nil { return await shown.reload(within: loadLimit) }
             if !takesLoads, opening[id] == mine { takesLoads = await shown.renews() }
             if opening[id] != mine {
                 guard blocks[id] === shown else { return .failed("the block was closed, or opened again") }
@@ -223,7 +223,7 @@ public struct WebBlockState: Equatable, Sendable {
             blocks[id] = block
             onView(id)
         }
-        let state = reloads ? await block.reload(within: limit ?? loadLimit) : await block.load(target, within: limit ?? loadLimit)
+        let state = reloads ? await block.reload(within: limit ?? loadLimit, toEnd: true) ?? .loaded : await block.load(target, within: limit ?? loadLimit)
         if case .refused = state { return state }   // only a reload; the page stays
         // #2836: stopped by the person, with a page to stay on or something newer in its view.
         let stays = state == WebBlock.stopped && (block.hasPage || opening[id] != mine)

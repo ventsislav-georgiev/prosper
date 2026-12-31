@@ -144,6 +144,8 @@ tag from the now-released section and put it on the new top draft.
   not signed. (#3232)
 - A new group on another Mac is ready before it is used: moving a session into it, or starting one in it, no longer
   fails with "That group no longer exists". (#3379)
+- Browser pane: reloading a page now works even when the page moves within itself at that moment; if the reload still
+  cannot start, you are told so instead of waiting for ever. (#3371)
 
 ## v2.215.0
 
