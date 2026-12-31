@@ -31,7 +31,7 @@
      "old": "            if left == 0 { return false }\n", "new": "            if places[last / 64] & 1 << UInt64(last % 64) != 0 { return true }\n            if left == 0 { return false }\n",
      "expect": "killed", "filter": "NoticeRulesTests/testThePatternCoversTheWholeText", "note": "note is not notes"},
     {"name": "m10_the_maker_is_read_where_macos_asks", "file": "app/Sources/StatsCore/LaunchSigners.swift",
-     "old": "guard !FileSignature.isGuarded(path)", "new": "guard !ProcessBundle.isGuarded(path)",
+     "old": "guard !FileSignatureReader.isGuarded(path)", "new": "guard !ProcessBundle.isGuarded(path)",
      "expect": "killed", "filter": "LaunchSignersTests/testNoFileIsMissingAndAGuardedOneIsNotOpened", "note": "sec-1, N1: a path in other letters, or on the network"},
     {"name": "m11_a_program_of_any_size_is_read", "file": "app/Sources/StatsCore/LaunchSigners.swift",
      "old": "        guard about.st_size <= Self.largest else { return .signed(.notRead(\"it is too large\")) }\n", "new": "",
