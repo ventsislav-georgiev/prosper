@@ -1,0 +1,30 @@
+{
+  "entry": 3406,
+  "filter": "ProcessMemoryStructureCompareTests|ProcessMemoryStructureWatchTests",
+  "mutants": [
+    {"name": "m1_one_mixed_group_no_longer_ends_the_search", "file": "app/Sources/ProcessMemoryCore/StructureCompareJudge.swift",
+     "old": "let isSet = known > 1 && !isAnyMixed,", "new": "let isSet = known > 1,",
+     "expect": "killed", "filter": "ProcessMemoryStructureCompareTests/testTheAnswersOfOneTwoAndThreeGroups", "note": "pure values"},
+    {"name": "m2_a_hole_is_compared", "file": "app/Sources/ProcessMemoryCore/StructureCompareJudge.swift",
+     "old": "if have[column] < end { continue }", "new": "if have[column] < -1 { continue }",
+     "expect": "killed", "filter": "ProcessMemoryStructureCompareTests/testTheAnswersOfOneTwoAndThreeGroups", "note": "reads the room of this piece only, never beyond it"},
+    {"name": "m3_a_step_of_the_type_excuses_all", "file": "app/Sources/ProcessMemoryCore/StructureCompareJudge.swift",
+     "old": "return distance <= reach + min(step, reach / 10)", "new": "return distance <= reach + step",
+     "expect": "killed", "filter": "ProcessMemoryStructureCompareTests/testDecimalsAtTheEdgeOfTheTolerance", "note": "pure values"},
+    {"name": "m4_a_wide_text_ends_between_two_signs", "file": "app/Sources/ProcessMemoryCore/StructureCompareJudge.swift",
+     "old": "let pair = at - at % 2", "new": "let pair = at",
+     "expect": "killed", "filter": "ProcessMemoryStructureCompareTests/testTextsUpToTheirEnd", "note": "the check for the size stands behind it"},
+    {"name": "m5_a_stop_is_not_heard", "file": "app/Sources/ProcessMemoryCore/StructureCompareJudge.swift",
+     "old": "if judged % Self.block == 0, isCancelled() { return false }", "new": "if judged == 0, isCancelled() { return false }",
+     "expect": "killed", "filter": "ProcessMemoryStructureCompareTests/testABigStructureIsQuickAndCanBeStopped", "note": "ends by itself"},
+    {"name": "m6_a_hole_forgets_the_last_value", "file": "app/Sources/ProcessMemoryCore/StructureCompareWatch.swift",
+     "old": "guard let bytes else { row.cells[column.id] = known; continue }", "new": "guard let bytes else { continue }",
+     "expect": "killed", "filter": "ProcessMemoryStructureWatchTests/testACellThatCouldNotBeRead", "note": "pure values"},
+    {"name": "m7_rows_off_screen_are_kept", "file": "app/Sources/ProcessMemoryCore/StructureCompareWatch.swift",
+     "old": "for id in asked where places[id] == nil {", "new": "for id in asked.union(old.keys) where places[id] == nil {",
+     "expect": "killed", "filter": "ProcessMemoryStructureWatchTests/testOnlyRowsOnScreenAndThoseAskedForAreKept", "note": "a few rows"},
+    {"name": "m8_a_new_structure_takes_the_local_one_away", "file": "app/Sources/ProcessMemoryCore/StructureCompare.swift",
+     "old": "if let used = field.type.structure, owner(of: used) != nil { field.type = .pointer(nil) }", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryStructureWatchTests/testRowsInsideAndBehindAPointer", "note": "the list refuses it, nothing is written"}
+  ]
+}
