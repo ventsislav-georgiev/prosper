@@ -1,0 +1,33 @@
+{
+  "entry": 3449,
+  "filter": "AppAskWindowTests|AppLeavesTests",
+  "mutants": [
+    {"name": "m1_return_allows", "file": "app/Sources/ProsperApp/AppAsk/AppAskWindow.swift",
+     "old": "            case 36, 76: return true   // Return", "new": "            case 36, 76: onAnswer(.thisSession)   // Return",
+     "filter": "AppAskWindowTests/testReturnNeverAllows", "expect": "killed"},
+    {"name": "m2_it_may_take_the_keyboard_when_it_comes", "file": "app/Sources/ProsperApp/AppAsk/AppAskWindow.swift",
+     "old": "    override var canBecomeKey: Bool { isClicked }", "new": "    override var canBecomeKey: Bool { true }",
+     "filter": "AppAskWindowTests/testItComesInFrontAndLeavesTheKeyboard", "expect": "killed"},
+    {"name": "m3_a_press_counts_at_once", "file": "app/Sources/ProsperApp/AppAsk/AppAskWindow.swift",
+     "old": "seen.map { mac.clock() - $0 >= Self.wait } ?? false", "new": "seen != nil",
+     "filter": "AppAskWindowTests/testAPressCountsAfterHalfASecond", "expect": "killed"},
+    {"name": "m4_a_covered_windows_press_counts", "file": "app/Sources/ProsperApp/AppAsk/AppAskWindow.swift",
+     "old": "if isCovered || !mac.isSeen(panel) { seen = nil }", "new": "if !mac.isSeen(panel) { seen = nil }",
+     "filter": "AppAskWindowTests/testACoveredWindowsPressDoesNotCount", "expect": "killed"},
+    {"name": "m5_closing_is_no_answer", "file": "app/Sources/ProsperApp/AppAsk/AppAskWindow.swift",
+     "old": "        guard let panel, !panel.isAnswering else { return }\n        end(panel, .no)", "new": "        guard let panel, !panel.isAnswering else { return }\n        gone(panel.question.id)",
+     "filter": "AppAskWindowTests/testDontAllowEscapeAndClosingAreANo", "expect": "killed"},
+    {"name": "m6_always_is_offered_everywhere", "file": "app/Sources/ProsperApp/AppAsk/AppAskWindow.swift",
+     "old": "always = question.mayKeep ? AppAskButton", "new": "always = true ? AppAskButton",
+     "filter": "AppAskWindowTests/testAlwaysIsThereOnlyWhereTheRuleOffersIt", "expect": "killed"},
+    {"name": "m7_the_second_question_replaces_the_first", "file": "app/Sources/ProsperApp/AppAsk/AppAskWindow.swift",
+     "old": "guard panel == nil, !waiting.isEmpty else { return }", "new": "guard !waiting.isEmpty else { return }",
+     "filter": "AppAskWindowTests/testOneAtATime", "expect": "killed"},
+    {"name": "m8_take_back_leaves_the_sessions_leave", "file": "app/Sources/ProsperAppBlock/AppAllowed.swift",
+     "old": "            over.forEach { held.allowed[$0] = nil }\n", "new": "",
+     "filter": "AppAskWindowTests/testTakeBackEndsTheUseInARunningSession", "expect": "killed"},
+    {"name": "m9_the_session_has_ended_and_the_window_stays", "file": "app/Sources/ProsperApp/AppAsk/AppAskWindow.swift",
+     "old": "guard let panel, panel.question.id == id else { return }", "new": "guard let panel, panel.isAnswering, panel.question.id == id else { return }",
+     "filter": "AppAskWindowTests/testTheWindowGoesWithItsSessionAndKeepsNoAnswer", "expect": "killed"}
+  ]
+}

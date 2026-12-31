@@ -1,5 +1,6 @@
 import Foundation
 import ProsperControl
+import ProsperEngineKernel
 import ProtectedPrograms
 import Security
 
@@ -75,7 +76,7 @@ package struct AppQuestion: Sendable, Equatable, Identifiable {
         (self.id, self.session, self.who, self.lines, self.mayKeep) = (id, asker.session, who, lines, mayKeep)
         (self.app, self.place) = (app, AppWords.plain(place, most: .max))
         maker = facts.maker ?? (facts.isAppleApp ? "Apple" : nil)
-        title = "\(AppWords.plain(asker.agent)) in session “\(AppWords.plain(asker.sessionName))” wants to use \(app)."
+        title = "\(AppWords.plain(asker.agent)) in session “\(AppWords.quoted(asker.sessionName))” wants to use \(app)."
         self.ownBuildBox = ownBuildBox ? "This is my own build of \(app)" : nil
         let called = facts.bundleID.map { AppWords.plain($0) }
         let vouched: String
@@ -97,11 +98,19 @@ package struct AppQuestion: Sendable, Equatable, Identifiable {
 package enum AppWords {
     /// Names come from files and from other programs: no line breaks, nothing invisible, nothing that turns the text around.
     static func plain(_ text: String, most: Int = 80) -> String {
-        let hidden: Set<Unicode.GeneralCategory> = [.control, .format, .lineSeparator, .paragraphSeparator, .privateUse, .surrogate, .unassigned]
         var seen = String.UnicodeScalarView()
-        for scalar in text.unicodeScalars { seen.append(hidden.contains(scalar.properties.generalCategory) ? " " : scalar) }
+        // What only chooses how an emoji looks (U+FE00 to U+FE0F) leaves no gap.
+        for scalar in text.unicodeScalars where !(0xFE00...0xFE0F).contains(scalar.value) { seen.append(OutsideText.isUnseen(scalar) ? " " : scalar) }
         let plain = String(seen).trimmingCharacters(in: .whitespaces)
         return plain.isEmpty ? "(no name)" : plain.count > most ? plain.prefix(most) + "…" : plain
+    }
+
+    /// #3449: for a name between “ and ”: a mark of its own would end it there, and the rest would stand as our words.
+    package static func quoted(_ text: String) -> String {
+        let alike: Set<Unicode.Scalar> = ["\u{2033}", "\u{2036}", "\u{02BA}", "\u{02EE}", "\u{275D}", "\u{275E}", "\u{2760}"]
+        return String(String.UnicodeScalarView(plain(text).unicodeScalars.map {
+            ($0.properties.isQuotationMark && $0 != "’") || alike.contains($0) ? "'" : $0
+        }))
     }
 
     static func name(of path: String) -> String {
@@ -110,7 +119,7 @@ package enum AppWords {
     }
 
     /// nil: said with the maker.
-    static func sentence(_ line: ProgramVerdict.Line) -> String? {
+    package static func sentence(_ line: ProgramVerdict.Line) -> String? {
         switch line {
         case .noMaker: nil
         case .protection: "It can switch off protection."
