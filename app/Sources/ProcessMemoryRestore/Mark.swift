@@ -171,6 +171,8 @@ package struct MarkPart: Equatable, Sendable {
     /// One of us may be writing code here now: a page that can be written but not run is then ours.
     var isOpen = false
     var isBack = false
+    /// macOS let us open the page only as a copy, so its second address keeps what was there: this place is never fully back.
+    var isCutApart = false
 
     var size: Int {
         guard case .bytes(let bytes) = old else { return 0 }
@@ -212,10 +214,13 @@ extension MarkPart {
             switch place {
             case .code(let at, let count): return try putCodeBack(at, count, target)
             case .protection(let page):
-                return try putBack(target) { () throws(MarkFault) in
+                var isCut = isCutApart
+                defer { isCutApart = isCut }
+                let outcome = try putBack(target) { () throws(MarkFault) in
                     guard case .protection(let old) = old else { return }
-                    try target.setProtection(old, page: page)
+                    if try !setBack(old, page, try target.region(at: page), target) { isCut = true }
                 }
+                return isCut ? .foreign : outcome
             case .register(let thread, let slot): return try putSlotBack(slot, .thread(thread), target)
             case .newThreads(let slot): return try putSlotBack(slot, .unborn, target)
             case .step(let thread):
@@ -314,7 +319,7 @@ extension MarkPart {
             isOpen = true
             var after = now
             do throws(MarkFault) {
-                if region.protection & MarkProtection.write == 0 { try target.setProtection(MarkProtection.writing, page: page) }
+                if region.protection & MarkProtection.write == 0, try !setBack(MarkProtection.writing, page, region, target) { isCutApart = true }
                 for piece in MarkOwner.pieces(now, old, ours) {
                     try target.write(Array(old[piece]), at: at + UInt64(piece.lowerBound))
                     after.replaceSubrange(piece, with: old[piece])
@@ -328,15 +333,28 @@ extension MarkPart {
             try close(page, target)
             guard try target.read(at: at, count: count) == after else { throw .notConfirmed }
             isOpen = false
-            return after == old ? .back : .foreign
+            return after == old && !isCutApart ? .back : .foreign
         case .old, .foreign:
             // A write that was cut may have left the page open or the old instructions out of the cache.
             if isOpen, owner == .old { try target.flush(at: at, count: count) }
             if wasLeftOpen { try close(page, target) }
             isOpen = false
-            if owner == .foreign { return .foreign }
+            if owner == .foreign || isCutApart { return .foreign }
             return wasLeftOpen ? .back : .wasOld
         }
+    }
+
+    /// A page that got a second address since our mark is opened there too, or that one would keep our bytes. False: macOS
+    /// refused, and the page is a copy now, cut off from its second address.
+    private func setBack(_ protection: Int32, _ page: UInt64, _ region: MarkRegion, _ target: any MarkTarget) throws(MarkFault) -> Bool {
+        do throws(MarkFault) {
+            try target.setProtection(protection, page: page, atEachAddress: region.hasSecondAddress)
+            return true
+        } catch {
+            guard region.hasSecondAddress, case .refused = error else { throw error }
+        }
+        try target.setProtection(protection, page: page)
+        return false
     }
 
     private func close(_ page: UInt64, _ target: any MarkTarget) throws(MarkFault) {

@@ -159,14 +159,14 @@ package final class MachMarkTarget: MarkTarget {
         guard rc == KERN_SUCCESS else { throw memoryFault(rc, at: address) }
     }
 
-    package func setProtection(_ protection: Int32, page: UInt64) throws(MarkFault) {
+    package func setProtection(_ protection: Int32, page: UInt64, atEachAddress: Bool) throws(MarkFault) {
         let all = MarkProtection.read | MarkProtection.write | MarkProtection.run
         guard page % MarkLimits.page == 0, protection & ~all == 0 else { throw .refused(KERN_INVALID_ARGUMENT) }
         let entry = try entry(at: page)
         // Code that is opened becomes the target's own copy, so that no other program and no file gets our bytes. No other page
         // does: a copy would cut the program off from its file, and macOS calls a shared page with one user private.
         let isOpened = entry.protection & MarkProtection.run != 0 && protection & ~entry.protection & MarkProtection.write != 0
-        let rc = mach_vm_protect(task.port, page, MarkLimits.page, 0, protection | (isOpened ? Self.copy : 0))
+        let rc = mach_vm_protect(task.port, page, MarkLimits.page, 0, protection | (isOpened && !atEachAddress ? Self.copy : 0))
         guard rc == KERN_SUCCESS else { throw memoryFault(rc, at: page) }
     }
 

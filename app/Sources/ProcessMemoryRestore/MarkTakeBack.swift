@@ -151,6 +151,7 @@ package final class MarkTakeBack {
                 }
                 // Also after an error: it knows then what state the page is in.
                 journal.changes[change].parts[at] = part
+                if part.isCutApart { journal.cutApart(part.place) }
             }
         }
         return isWhole
@@ -350,6 +351,17 @@ extension MarkJournal {
         }
         if isOfThread { return .ours }
         return takesLate(trap) ? .back : .notOurs
+    }
+
+    /// The other marks in this page lie at its lost second address as well.
+    mutating func cutApart(_ place: MarkPlace) {
+        guard case .code(let at, _) = place else { return }
+        for change in changes.indices {
+            for part in changes[change].parts.indices {
+                guard case .code(let other, _) = changes[change].parts[part].place, other / MarkLimits.page == at / MarkLimits.page else { continue }
+                changes[change].parts[part].isCutApart = true
+            }
+        }
     }
 
     /// Of a copy: where a line was or is.

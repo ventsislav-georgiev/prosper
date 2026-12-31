@@ -115,6 +115,7 @@ package struct MarkJournal {
             guard !region.isShared else { throw .sharedLibrary }
             guard region.protection != ours else { throw .nothingToChange }
             guard ours & ~region.protection & MarkProtection.write == 0 else { throw .addsWriting }
+            // The limit: old 3 or 7 with ours 5 is given back as a copy, cut off from its file (7 only under Rosetta, not known here).
             return MarkPart(place: place, old: .protection(region.protection), ours: .protection(ours))
         case .register(let thread, let slot, let ours):
             return try slotPart(place, slot, ours, now: .thread(thread), others: threads, new, target)

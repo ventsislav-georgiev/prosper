@@ -70,6 +70,88 @@ final class ProcessMemoryRestoreKindTests: XCTestCase {
         }
     }
 
+    /// #3439: the program made the second address while ours lay there. Also a page that a cut write left open, and a second
+    /// try after a write that failed.
+    func testASecondAddressMadeAfterTheMarkGetsTheOldBytesToo() throws {
+        let old = program.bytes(at)
+        for (protection, failsOnce) in [(Int32(5), false), (5, true), (MarkProtection.writing, false), (MarkProtection.writing, true)] {
+            program.cut(M.page)
+            var part = try part(.code(at: at, ours: M.brk))
+            program.set(M.brk, at)
+            program.pages[M.page]?.protection = protection
+            program.makeTwin()
+            if failsOnce {
+                calls.fault = { $0 == .write ? .refused(5) : nil }
+                XCTAssertThrowsError(try putBack(&part))
+                calls.fault = { _ in nil }
+                XCTAssertEqual(program.pages[M.page]?.protection, 5, "closed meanwhile")
+            }
+            XCTAssertEqual(try putBack(&part), .back)
+            XCTAssertEqual([at, at - M.page + M.second].map { program.bytes($0) }, [old, old], "\(protection) \(failsOnce)")
+            XCTAssertEqual(program.pages[M.page]?.protection, 5)
+            XCTAssertEqual(program.twins, [M.page, M.second], "still one page")
+        }
+    }
+
+    /// #3439: then the second address keeps ours, and no try after that one may call the place back.
+    func testAPageThatOpensOnlyAsACopyIsNeverCalledBack() throws {
+        let old = program.bytes(at)
+        for failing in [nil, MadeUpCalls.Call.write, .flush] {
+            var part = try part(.code(at: at, ours: M.brk))
+            program.set(M.brk, at)
+            program.makeTwin()
+            program.refusesBoth = true
+            if let failing {
+                calls.fault = { $0 == failing ? .refused(5) : nil }
+                XCTAssertThrowsError(try putBack(&part))
+                calls.fault = { _ in nil }
+            }
+            XCTAssertEqual(try putBack(&part), .foreign, "\(String(describing: failing))")
+            XCTAssertEqual([at, at - M.page + M.second].map { program.bytes($0) }, [old, M.brk])
+            XCTAssertEqual(program.pages[M.page]?.protection, 5)
+        }
+        // With one address a refusal is an error as before, and the next try may succeed.
+        var part = try part(.code(at: at, ours: M.brk)), asked = 0
+        program.set(M.brk, at)
+        calls.before = { if $0 == .setProtection { asked += 1 } }
+        calls.fault = { $0 == .setProtection && asked == 1 ? .refused(5) : nil }
+        XCTAssertThrowsError(try putBack(&part))
+        XCTAssertEqual(try putBack(&part), .back)
+    }
+
+    /// #3439: both lie at the lost second address, though only the first one that goes back finds the page there.
+    func testEachMarkInAPageThatWasCutApartIsCounted() throws {
+        for refuses in [false, true] {
+            program.cut(M.page)
+            let takeBack = MarkTakeBack(target: calls)
+            try takeBack.journal.note(1, [.code(at: at, ours: M.brk)], on: calls)
+            try takeBack.journal.note(2, [.code(at: at + 8, ours: M.brk)], on: calls)
+            program.set(M.brk, at)
+            program.set(M.brk, at + 8)
+            program.makeTwin()
+            program.refusesBoth = refuses
+            takeBack.start()
+            XCTAssertEqual([takeBack.report.back, takeBack.report.foreign, takeBack.report.left], refuses ? [0, 2, 0] : [2, 0, 0])
+            XCTAssertEqual(takeBack.report.code, refuses ? .someForeign : .allBack)
+        }
+        XCTAssertEqual(calls.slips, [])
+    }
+
+    /// #3439: a page that was made to run and not to be written is opened again when it goes back.
+    func testAPageMarkIsTakenBackAtBothAddresses() throws {
+        for refuses in [false, true] {
+            program.pages[M.page]?.protection = 3
+            var part = try part(.protection(page: M.page, ours: 5))
+            program.pages[M.page]?.protection = 5
+            program.makeTwin()
+            program.refusesBoth = refuses
+            XCTAssertEqual(try putBack(&part), refuses ? .foreign : .back)
+            XCTAssertEqual(program.pages[M.page]?.protection, 3)
+            XCTAssertEqual(program.twins.isEmpty, refuses)
+            XCTAssertEqual(try putBack(&part), refuses ? .foreign : .wasOld, "asked again")
+        }
+    }
+
     /// The old bytes may lie there and not be what runs.
     func testAWriteThatWasCutEmptiesTheInstructionCache() throws {
         var part = try part(.code(at: at, ours: M.brk))

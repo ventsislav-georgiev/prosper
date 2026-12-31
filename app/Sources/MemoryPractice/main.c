@@ -11,6 +11,9 @@
 //   hide K | lock K | drop K | page K    page K: no access, read only, given back; what the kernel says of it now
 //   share                   one page at two addresses, both read-write
 //   twin                    one page at two addresses, the first read-write, the second to read and run
+//   second                  first: a page to read and run; then: a second address of it, the same; from then on: a number that
+//                           this program itself stores at the second one, 8 bytes behind its start
+//   second PATH             the first page of this file of the parent, mapped shared at two addresses, both read-write
 //   file PATH               once: maps the first page of this file of the parent, shared, read-write; where it lies
 //   write NUMBER            an ordinary store of 8 bytes at the start of that page
 //   answer                  what the function `answer` returns, and where its code lies
@@ -322,6 +325,41 @@ static void write_file(const char *number) {
     say("ok write %lld", (long long)n);
 }
 
+// ---------------------------------------------------------------- a second address that comes later
+static void second_address(void) {
+    static mach_vm_address_t one = 0, two = 0;
+    static uint64_t number = REGION_MARK;
+    const vm_prot_t runs = VM_PROT_READ | VM_PROT_EXECUTE;
+    kern_return_t rc;
+    if (!one) {
+        mach_vm_address_t at = 0;
+        rc = mach_vm_allocate(mach_task_self(), &at, vm_page_size, VM_FLAGS_ANYWHERE);
+        if (rc == KERN_SUCCESS) { *(volatile uint64_t *)at = number; rc = mach_vm_protect(mach_task_self(), at, vm_page_size, FALSE, runs); }
+        if (rc == KERN_SUCCESS) { one = at; say("ok second 0x%llx", one); return; }
+    } else if (!two) {
+        mach_vm_address_t at = 0;
+        vm_prot_t now = 0, most = 0;
+        rc = mach_vm_remap(mach_task_self(), &at, vm_page_size, 0, VM_FLAGS_ANYWHERE, mach_task_self(), one, FALSE, &now, &most, VM_INHERIT_SHARE);
+        if (rc == KERN_SUCCESS) rc = mach_vm_protect(mach_task_self(), at, vm_page_size, FALSE, runs);
+        if (rc == KERN_SUCCESS) { two = at; say("ok second 0x%llx", two); return; }
+    } else {
+        rc = mach_vm_protect(mach_task_self(), two, vm_page_size, FALSE, VM_PROT_READ | VM_PROT_WRITE);
+        if (rc == KERN_SUCCESS) { *(volatile uint64_t *)(two + 8) = ++number; rc = mach_vm_protect(mach_task_self(), two, vm_page_size, FALSE, runs); }
+        if (rc == KERN_SUCCESS) { say("ok second 0x%llx", number); return; }
+    }
+    say("error no memory (%d)", rc);
+}
+
+static void map_twice(const char *path) {
+    int file = open(path, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+    void *at[2] = {MAP_FAILED, MAP_FAILED};
+    for (int i = 0; file >= 0 && i < 2; i++) at[i] = mmap(NULL, vm_page_size, PROT_READ | PROT_WRITE, MAP_SHARED, file, 0);
+    int why = errno;
+    if (file >= 0) close(file);
+    if (at[0] == MAP_FAILED || at[1] == MAP_FAILED) say("error no file (%d)", why);
+    else say("ok second 0x%llx 0x%llx", (mach_vm_address_t)at[0], (mach_vm_address_t)at[1]);
+}
+
 // ---------------------------------------------------------------- the asking side
 static int64_t question_number = 0, answer_number = 0;   // told at the start, so that they stand in one place only
 static mach_port_t asked = MACH_PORT_NULL, given = MACH_PORT_NULL, held = MACH_PORT_NULL;
@@ -474,6 +512,8 @@ static bool obey(char *line) {
         void *library = dlopen("/usr/lib/libobjc-trampolines.dylib", RTLD_NOW), *function = library ? dlsym(library, "_objc_blockTrampolineImpl") : NULL;
         if (function) say("ok library 0x%llx", (mach_vm_address_t)function); else say("error no library");
     }
+    else if (more == 0 && !strcmp(c, "second")) second_address();
+    else if (more == 1 && !strcmp(c, "second")) map_twice(words[1]);
     else if (more == 1 && !strcmp(c, "file")) map_file(words[1]);
     else if (more == 1 && !strcmp(c, "write")) write_file(words[1]);
     else if (more == 1 && !strcmp(c, "region")) make_region(words[1]);

@@ -120,6 +120,97 @@ final class ProcessMemoryRestoreMachTests: XCTestCase {
         XCTAssertEqual(refusal(.protection(page: runs, ours: 7), on: target), .addsWriting)
     }
 
+    /// #3439: our stop lies in a page of the practice program, then the program makes a second address of it.
+    private func markedThenTwice(_ rig: PracticeRig, _ target: MachMarkTarget) throws -> (part: MarkPart, old: [UInt8], one: UInt64, two: UInt64) {
+        let one = try rig.made("second"), old = try target.read(at: one, count: 4)
+        var journal = MarkJournal()
+        try journal.note(1, [.code(at: one, ours: MadeUp.brk)], on: target)
+        try target.hold()
+        try target.setProtection(MarkProtection.writing, page: one)
+        try target.write(MadeUp.brk, at: one)
+        try target.flush(at: one, count: 4)
+        try target.setProtection(5, page: one)
+        try target.letGo()
+        XCTAssertTrue(journal.done(1, on: target))
+        let two = try rig.made("second")
+        XCTAssertNotEqual(one, two)
+        for at in [one, two] {
+            XCTAssertEqual(try target.region(at: at), MarkRegion(protection: 5, hasSecondAddress: true))
+            XCTAssertEqual(try target.read(at: at, count: 4), MadeUp.brk)
+        }
+        return (try XCTUnwrap(journal.marks.last?.parts.last), old, one, two)
+    }
+
+    func testTakingBackReachesASecondAddressMadeAfterTheMark() throws {
+        let (rig, target) = try start()
+        var (part, old, one, two) = try markedThenTwice(rig, target)
+        try target.hold()
+        XCTAssertEqual(try part.putBack(on: target), .back)
+        try target.letGo()
+        XCTAssertEqual(try target.read(at: one, count: 4), old)
+        XCTAssertEqual(try target.read(at: two, count: 4), old, "our stop is still at the second address")
+        XCTAssertEqual(try [one, two].map { try target.region(at: $0).protection }, [5, 5])
+        // The program itself writes at the second one.
+        let number = littleEndian(try rig.made("second"))
+        XCTAssertEqual(try target.read(at: two + 8, count: 8), number)
+        XCTAssertEqual(try target.read(at: one + 8, count: 8), number, "a later write is not seen at the first address")
+    }
+
+    /// #3439: with the most a page may be allowed set to read and run, macOS (27.3.1) answers 2 to the plain opening and allows the copy.
+    func testAPageThatMacOSOpensOnlyAsACopyIsNotCalledBack() throws {
+        let (rig, target) = try start()
+        var (part, old, one, two) = try markedThenTwice(rig, target)
+        XCTAssertEqual(mach_vm_protect(rig.task, one, MarkLimits.page, 1, 5), KERN_SUCCESS)
+        XCTAssertEqual(fault { try target.setProtection(MarkProtection.writing, page: one, atEachAddress: true) }, .refused(KERN_PROTECTION_FAILURE))
+        try target.hold()
+        for _ in 0..<2 { XCTAssertEqual(try part.putBack(on: target), .foreign) }
+        try target.letGo()
+        XCTAssertEqual(try target.read(at: one, count: 4), old)
+        XCTAssertEqual(try target.read(at: two, count: 4), MadeUp.brk)
+        XCTAssertEqual(try target.region(at: one).protection, 5)
+    }
+
+    /// #3439: to put a mark in, a page is always opened as a copy, whatever macOS says of its addresses.
+    func testTheFirstOpeningOfCodeIsACopyAlsoWithASecondAddress() throws {
+        let (rig, target) = try start()
+        let line = try rig.child.ask("twin"), places = line.split(separator: " ").compactMap(PracticeRig.hex)
+        guard places.count == 2, let writes = places.first, let runs = places.last else { throw Trouble(description: line) }
+        let old = try target.read(at: writes, count: 4)
+        try target.hold()
+        try target.setProtection(MarkProtection.writing, page: runs)
+        try target.write(MadeUp.brk, at: runs)
+        try target.setProtection(5, page: runs)
+        try target.letGo()
+        XCTAssertEqual(try target.read(at: runs, count: 4), MadeUp.brk)
+        XCTAssertEqual(try target.read(at: writes, count: 4), old, "ours went into a page that others see")
+    }
+
+    /// #3439: a page both may write, made to run and not to be written, and given back.
+    func testAPageMarkThatIsTakenBackKeepsTheSecondAddress() throws {
+        let (rig, target) = try start()
+        let line = try rig.child.ask("share"), places = line.split(separator: " ").compactMap(PracticeRig.hex)
+        guard places.count == 2, let one = places.first, let two = places.last else { throw Trouble(description: line) }
+        var journal = MarkJournal()
+        try journal.note(1, [.protection(page: one, ours: 5)], on: target)
+        try target.setProtection(5, page: one)
+        var part = try XCTUnwrap(journal.marks.last?.parts.last)
+        XCTAssertEqual(try part.putBack(on: target), .back)
+        XCTAssertEqual(try target.region(at: one), MarkRegion(protection: 3, hasSecondAddress: true))
+        try target.write([1, 2, 3, 4], at: one)
+        XCTAssertEqual(try target.read(at: two, count: 4), [1, 2, 3, 4])
+    }
+
+    /// #3439: macOS has a word of its own for this kind (SM_SHARED), another one than for a page that was given a second address.
+    func testAFileMappedTwiceInOneProgramHasASecondAddress() throws {
+        let (rig, target) = try start(), file = tempDir().appendingPathComponent("twice")
+        try Data(count: Int(MarkLimits.page)).write(to: file)
+        let line = try rig.child.ask("second \(file.path)"), places = line.split(separator: " ").compactMap(PracticeRig.hex)
+        guard places.count == 2, let one = places.first, let two = places.last else { throw Trouble(description: line) }
+        for at in [one, two] { XCTAssertEqual(try target.region(at: at), MarkRegion(protection: 3, hasSecondAddress: true)) }
+        try target.write([1, 2, 3, 4], at: one)
+        XCTAssertEqual(try target.read(at: two, count: 4), [1, 2, 3, 4])
+    }
+
     func testOwnCodeALibraryAndPrivateCodeAreTakenAlsoASecondTime() throws {
         let (rig, target) = try start()
         for name in ["answer", "library"] {

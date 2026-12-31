@@ -44,7 +44,26 @@ final class MadeUpProgram {
 
     func set(_ bytes: [UInt8], _ at: UInt64) {
         let from = Int(at % MarkLimits.page)
-        pages[at - at % MarkLimits.page]?.bytes.replaceSubrange(from..<from + bytes.count, with: bytes)
+        for page in [at - at % MarkLimits.page] + (twins.contains(at - at % MarkLimits.page) ? twins : []) {
+            pages[page]?.bytes.replaceSubrange(from..<from + bytes.count, with: bytes)
+        }
+    }
+
+    /// #3439: the program gives the page `MadeUp.page` a second address, `MadeUp.second`.
+    private(set) var twins: [UInt64] = []
+    /// macOS opens the page as a copy only.
+    var refusesBoth = false
+    func makeTwin() {
+        pages[MadeUp.second] = pages[MadeUp.page]
+        twins = [MadeUp.page, MadeUp.second]
+        for page in twins { pages[page]?.hasSecondAddress = true }
+    }
+
+    /// The kernel copies a page: its second address is another page from now on.
+    func cut(_ page: UInt64) {
+        guard twins.contains(page) else { return }
+        pages[page]?.hasSecondAddress = false
+        twins = []
     }
 
     func born(_ id: UInt64) { threads[id] = Thread(registers: unborn) }
@@ -176,9 +195,12 @@ final class MadeUpCalls: MarkTarget {
         guard try page(address).protection & 2 != 0 else { throw .refused(2) }
         program.set(bytes, address)
     }
-    func setProtection(_ protection: Int32, page: UInt64) throws(MarkFault) {
+    func setProtection(_ protection: Int32, page: UInt64, atEachAddress: Bool) throws(MarkFault) {
         try change(.setProtection)
-        _ = try self.page(page)
+        let before = try self.page(page).protection
+        if before & 4 != 0, protection & ~before & 2 != 0 {
+            if !atEachAddress { program.cut(page) } else if program.refusesBoth { throw .refused(2) }
+        }
         program.pages[page]?.protection = protection
     }
     func flush(at address: UInt64, count: Int) throws(MarkFault) { try enter(.flush) }

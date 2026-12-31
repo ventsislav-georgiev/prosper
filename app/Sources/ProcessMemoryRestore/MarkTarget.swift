@@ -79,8 +79,9 @@ package protocol MarkTarget: AnyObject {
     func read(at address: UInt64, count: Int) throws(MarkFault) -> [UInt8]
     func write(_ bytes: [UInt8], at address: UInt64) throws(MarkFault)
     /// Of this page only. Code that is opened for writing becomes the target's own copy; every other page stays what it is, so
-    /// that a page of a shared file still reaches its file.
-    func setProtection(_ protection: Int32, page: UInt64) throws(MarkFault)
+    /// that a page of a shared file still reaches its file. `atEachAddress`, only for one that takes back: no copy, so that what
+    /// is written then is also seen at the page's second address. macOS may refuse that.
+    func setProtection(_ protection: Int32, page: UInt64, atEachAddress: Bool) throws(MarkFault)
     /// Empties the instruction cache there.
     func flush(at address: UInt64, count: Int) throws(MarkFault)
 
@@ -101,6 +102,11 @@ package protocol MarkTarget: AnyObject {
     /// Does a copy of the target (also a copy of a copy, also when the target has ended) still live that has not exec'd?
     /// Those in `repaired` do not count.
     func hasLivingCopies(besides repaired: Set<UInt64>) throws(MarkFault) -> Bool
+}
+
+extension MarkTarget {
+    /// To put a mark in, or to close a page.
+    package func setProtection(_ protection: Int32, page: UInt64) throws(MarkFault) { try setProtection(protection, page: page, atEachAddress: false) }
 }
 
 package enum MarkToolWord: Equatable, Sendable {

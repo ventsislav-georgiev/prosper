@@ -1,0 +1,27 @@
+{
+  "entry": 3439,
+  "filter": "ProcessMemoryRestoreMachTests/testTakingBackReachesASecondAddressMadeAfterTheMark",
+  "mutants": [
+    {"name": "m1_taking_back_opens_with_the_copy", "file": "app/Sources/ProcessMemoryRestore/Mark.swift",
+     "old": "page: page, atEachAddress: region.hasSecondAddress)", "new": "page: page, atEachAddress: false)",
+     "expect": "killed", "filter": "ProcessMemoryRestoreMachTests/testTakingBackReachesASecondAddressMadeAfterTheMark", "note": "our stop stays at the second address; a practice program of the row"},
+    {"name": "m2_the_first_opening_goes_without_the_copy", "file": "app/Sources/ProcessMemoryRestoreMach/MachMarkTarget.swift",
+     "old": "(isOpened && !atEachAddress ? Self.copy : 0)", "new": "(isOpened && !atEachAddress && ![SM_SHARED, SM_TRUESHARED, SM_SHARED_ALIASED].contains(entry.share) ? Self.copy : 0)",
+     "expect": "killed", "filter": "ProcessMemoryRestoreMachTests/testTheFirstOpeningOfCodeIsACopyAlsoWithASecondAddress", "note": "ours would be written into a page that others see; memory of a practice program only"},
+    {"name": "m3_a_refused_plain_opening_says_back", "file": "app/Sources/ProcessMemoryRestore/Mark.swift",
+     "old": "return after == old && !isCutApart ? .back : .foreign", "new": "return after == old ? .back : .foreign",
+     "expect": "killed", "filter": "ProcessMemoryRestoreKindTests/testAPageThatOpensOnlyAsACopyIsNeverCalledBack", "note": "a made-up program"},
+    {"name": "m4_a_file_mapped_twice_has_one_address", "file": "app/Sources/ProcessMemoryRestoreMach/MachMarkTarget.swift",
+     "old": "let hasSecondAddress = [SM_SHARED, SM_TRUESHARED, SM_SHARED_ALIASED]", "new": "let hasSecondAddress = [SM_TRUESHARED, SM_SHARED_ALIASED]",
+     "expect": "killed", "filter": "ProcessMemoryRestoreMachTests/testAFileMappedTwiceInOneProgramHasASecondAddress", "note": "SM_SHARED; a file of the row's own folder"},
+    {"name": "m5_a_later_try_forgets_the_copy", "file": "app/Sources/ProcessMemoryRestore/Mark.swift",
+     "old": "if owner == .foreign || isCutApart { return .foreign }", "new": "if owner == .foreign { return .foreign }",
+     "expect": "killed", "filter": "ProcessMemoryRestoreKindTests/testAPageThatOpensOnlyAsACopyIsNeverCalledBack", "note": "a made-up program"},
+    {"name": "m6_the_other_marks_of_the_page_count_as_back", "file": "app/Sources/ProcessMemoryRestore/MarkTakeBack.swift",
+     "old": "                if part.isCutApart { journal.cutApart(part.place) }\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryRestoreKindTests/testEachMarkInAPageThatWasCutApartIsCounted", "note": "a made-up program"},
+    {"name": "m7_a_page_mark_taken_back_as_a_copy_says_back", "file": "app/Sources/ProcessMemoryRestore/Mark.swift",
+     "old": "return isCut ? .foreign : outcome", "new": "return outcome",
+     "expect": "killed", "filter": "ProcessMemoryRestoreKindTests/testAPageMarkIsTakenBackAtBothAddresses", "note": "a made-up program"}
+  ]
+}
