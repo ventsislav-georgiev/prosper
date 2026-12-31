@@ -180,7 +180,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         NotificationCenter.default.addObserver(self, selector: #selector(holdName), name: NSView.boundsDidChangeNotification,
                                                object: scroll.contentView)
         scroll.contentView.postsFrameChangedNotifications = true
-        NotificationCenter.default.addObserver(self, selector: #selector(shareName), name: NSView.frameDidChangeNotification, object: scroll.contentView)
+        NotificationCenter.default.addObserver(self, selector: #selector(roomChanged), name: NSView.frameDidChangeNotification, object: scroll.contentView)
         applyLook()
         icons.onCome = { [weak self] in self?.fillIcons() }
         model.onScreen = { [weak self] in self?.onScreen() ?? [] }
@@ -437,7 +437,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     }
 
     /// The name has what the others leave, until the person gives it a width. Not under the mouse: an edge would run away from it.
-    @objc private func shareName() {
+    private func shareName() {
         guard model.widths[ProcessColumn.name.rawValue] == nil, !isDragged(),
               let name = table.tableColumn(withIdentifier: .init(ProcessColumn.name.rawValue)) else { return }
         let was = isArranging
@@ -446,6 +446,16 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         let others = table.tableColumns.reduce(0) { $1 === name ? $0 : $0 + $1.width }
         let width = max(scroll.contentView.bounds.width.rounded(.down) - others, sz(ProcessColumn.leastNameLeft))
         if name.width != width { name.width = width }
+        nameShare = name.width
+    }
+    /// The width `shareName` gave to the name last.
+    private var nameShare: CGFloat?
+
+    /// A name that gets wider than the window brings a scroll bar, and AppKit tells of that before it tells of the column
+    /// (`tableViewColumnDidResize`): a width that is not ours is left alone, or the person's would be gone before it is kept.
+    @objc private func roomChanged() {
+        if let nameShare, table.tableColumn(withIdentifier: .init(ProcessColumn.name.rawValue))?.width != nameShare { return }
+        shareName()
     }
 
     /// A double click on an edge: the widest text of the header and of the rows in view, which have their cells.

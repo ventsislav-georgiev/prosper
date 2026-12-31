@@ -151,6 +151,23 @@ final class ProcessColumnWidthTests: XCTestCase {
         XCTAssertLessThan(s.fit(.pid), sz(ProcessColumn.pid.spec.width))
     }
 
+    /// The bar takes room from the rows, and AppKit tells of that before it tells of the wider column.
+    func testAWiderNameStaysWhenItBringsAPermanentScrollBar() async {
+        let s = await stage(), wide = s.clip.bounds.width + 100
+        s.controller.scroll.scrollerStyle = .legacy
+        s.layout()
+        s.column(.name)?.width = wide
+        s.layout()
+        XCTAssertEqual(s.width(.name), wide)
+        XCTAssertEqual(s.saved.last, ["name": Double(wide / ThemeRuntime.scale)])
+        s.model.resetWidths()
+        s.layout()
+        XCTAssertEqual(s.sum, s.clip.bounds.width, accuracy: 1, "what is left again")
+        s.window.setContentSize(NSSize(width: 1_100, height: 404))
+        s.layout()
+        XCTAssertEqual(s.sum, s.clip.bounds.width, accuracy: 1, "with the window")
+    }
+
     // MARK: kept
 
     func testWidthsAreKeptByName() async {
