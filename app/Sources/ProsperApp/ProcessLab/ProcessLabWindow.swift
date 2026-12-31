@@ -84,6 +84,7 @@ final class ProcessLabWindow {
         sheet.styleMask = [.titled]
         sheet.isReleasedWhenClosed = false
         sheet.isRestorable = false          // as the window: it holds an address
+        sheet.isExcludedFromWindowsMenu = true
         sheet.setContentSize(size)
         self.sheet = sheet
         begin(sheet, window)

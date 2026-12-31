@@ -244,9 +244,10 @@ struct ProcessLabLibraryRow: View {
         ProcessLabLabelled("Library", isOn: look.isOn) {
             ProcessLabField(prompt: model.libraries == nil ? "not known" : "any", voice: Self.voice, text: model.libraryText, isOn: look.isOn,
                             set: { [weak model] in model?.libraryText = $0 }, enter: { [weak model] in model?.takeLibrary() }, escape: { [weak model] in _ = model?.escape() })
-            Menu {
-                ForEach(names, id: \.self) { name in Button(ProcessText.shown(name)) { [weak model] in model?.takeLibrary(name) } }
-            } label: { Image(systemName: "list.bullet").font(Neon.font(12)) }
+            // A search that runs draws this row again and again: a plain menu would close.
+            StableMenu("processlab.libraries", entries: names, run: { [weak model] (name: String) in model?.takeLibrary(name) }) { names, run in
+                ForEach(names, id: \.self) { name in Button(ProcessText.shown(name)) { run(name) } }
+            } label: { _ in Image(systemName: "list.bullet").font(Neon.font(12)) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(names.isEmpty)
                 .accessibilityLabel("Libraries of this program")
         }

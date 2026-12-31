@@ -341,6 +341,7 @@ final class DchHereTests: XCTestCase {
             "AgentIslandModel.swift": 1,     // a reader of ps
             "DchCtl.swift": 9,               // the phone's raw verbs: a ":" is refused
             "AgentRemoteMove.swift": 1,      // reads the answer of a --host --restart (never)
+            "DchGroupEdit.swift": 1,         // reads whether a call's words name a group
         ])
         XCTAssertEqual(asked, [
             "AgentIslandController.swift": 9, "AgentIslandActions.swift": 8, "DchConnection.swift": 5, "DchCommand.swift": 4,
