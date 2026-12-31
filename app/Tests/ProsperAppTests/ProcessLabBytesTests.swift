@@ -437,6 +437,11 @@ final class ProcessLabBytesTests: XCTestCase {
         XCTAssertEqual(first.model.view?.selection?.range.lowerBound, Self.heap + 0x40)
         model.kept.onShowBytes?(Self.heap + 0x80)
         XCTAssertEqual(first.model.view?.selection?.range.lowerBound, Self.heap + 0x80)
+        var structures: [UInt64] = []
+        model.showStructures = { addresses, _ in structures += addresses }
+        first.model.showStructure = { model.showStructures([$0], false) }
+        first.model.view?.onStructure?(Self.heap + 0x80)
+        XCTAssertEqual(structures, [Self.heap + 0x80], "#3453")
         first.close()
         XCTAssertTrue(lab.bytes == nil)
         XCTAssertTrue(first.model.view == nil, "closed, it lets the bytes go")

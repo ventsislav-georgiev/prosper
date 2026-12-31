@@ -60,6 +60,8 @@ final class ByteViewModel: ObservableObject {
     var more: () -> [NSMenuItem] = { [] }, onFollow: ((UInt64) -> Void)?
     var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     var isOnScreen: () -> Bool = { false }
+    /// #3453: opens the window of structures at an address. Nil until a window shows this view: then the menu has it.
+    var onStructure: ((UInt64) -> Void)?
     var popUp: (NSMenu, NSView) -> Void = { menu, view in menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY : 0), in: view) }
     var say: (String) -> Void = {
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,

@@ -28,6 +28,8 @@ final class ProcessLabBytes: ObservableObject {
     @Published private(set) var forward: [ByteViewModel.Place] = []
     /// #3446: opens the map of the regions; nil: there is none yet, and no button.
     @Published var showRegions: (() -> Void)?
+    /// #3453: opens the window of structures at this address.
+    var showStructure: ((UInt64) -> Void)?
 
     // Seams.
     var popUp: (NSMenu, NSView) -> Void = { menu, view in menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY : 0), in: view) }
@@ -96,6 +98,7 @@ final class ProcessLabBytes: ObservableObject {
             view.onGone = { [weak self] in self?.gone() }
             view.more = { [weak self] in self?.entries() ?? [] }
             view.onFollow = { [weak self] in self?.follow(at: $0 & ~7) }
+            view.onStructure = { [weak self] in self?.showStructure?($0) }
             made(view)
             let start = libraries()?.entries.first(where: \.isProgram)?.start
             view.go(to: ByteViewModel.Place(top: start.flatMap { found.region(at: $0) == nil ? nil : $0 } ?? first.memory.start, selection: nil))

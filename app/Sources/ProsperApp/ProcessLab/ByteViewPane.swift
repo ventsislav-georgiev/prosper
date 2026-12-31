@@ -65,6 +65,11 @@ enum ByteViewMenu {
             item.submenu = below
             menu.addItem(item)
         }
+        if let show = model.onStructure {
+            let item = ProcessMenuItem(title: ProcessLabStructures.showTitle) { [weak model] in if let at = model?.selection?.range.lowerBound { show(at) } }
+            item.isEnabled = canCopy
+            menu.addItem(item)
+        }
         return menu
     }
 

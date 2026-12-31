@@ -63,6 +63,8 @@ final class KeptTableModel {
     /// #3214 fills it: writes the value of the choice to these rows. Nil: the choices can be read and not chosen.
     var onChoose: ((Set<KeptID>, KeptChoice) -> Void)? { didSet { onValues?() } }
     var clipboard = KeptTableClipboard.general
+    /// #3453: opens the window of structures at these addresses, or adds them there. Nil: nobody does.
+    var onStructure: ((_ addresses: [UInt64], _ adds: Bool) -> Void)?
     /// #3434: writes and holds. Nil: nothing here does.
     weak var hand: ProcessLabHand?
     /// #3450: the hotkeys of the rows, and the sheet for those of one. Nil: nothing here has any.

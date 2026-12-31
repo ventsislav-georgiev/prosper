@@ -48,6 +48,8 @@ final class ProcessLabModel: ObservableObject {
     /// #3450: those of the rows and of the search, and the sheet for the latter.
     let hotkeys: ProcessLabHotkeys
     var showHotkeys: () -> Void = {}
+    /// #3453: opens the window of structures, at these addresses or with them added.
+    var showStructures: (_ addresses: [UInt64], _ adds: Bool) -> Void = { _, _ in }
 
     private let readLibraries: Libraries, keepHeight: (Double) -> Void
     private var watches: Set<AnyCancellable> = [], reading: Task<Void, Never>?, copying: Task<Void, Never>?, libraryNumber: UInt64 = 0
@@ -66,6 +68,7 @@ final class ProcessLabModel: ObservableObject {
         amount = ProcessLabAmount(session)
         self.keptHeight = keptHeight ?? ProcessLabSplit.usual
         (self.kept.hand, self.kept.hotkeys) = (hand, hotkeys)
+        self.kept.onStructure = { [weak self] in self?.showStructures($0, $1) }
         hand.onResults = { [weak self] in self?.objectWillChange.send() }
         hand.sayOfResults = { [weak self] in self?.note = $0 }
         self.saved.program = { [weak session] in session?.program.map { KeptFileProgram(name: $0.name, bundleID: $0.bundleID) } }
@@ -267,6 +270,19 @@ final class ProcessLabModel: ObservableObject {
             let rows = kept.add(lines.flatMap { $0 })
             guard !rows.isEmpty else { return }       // the kept list says why
             note = rows.count < places.count ? "Kept \(count(rows.count)) of \(count(places.count))." + (part.count < places.count ? " The kept list is full." : "") : "Kept \(count(rows.count))."
+        }
+    }
+
+    // MARK: structures (#3453)
+
+    /// The window takes no more addresses than it can compare.
+    @discardableResult
+    func structure(_ places: IndexSet, adds: Bool) -> Task<Void, Never>? {
+        guard session.state == .open, session.whyNotTake == nil, !places.isEmpty else { return nil }
+        let part = IndexSet(places.prefix(StructureCells.mostColumns))
+        return Task {
+            guard let hits = await session.take(part), !hits.isEmpty else { return }
+            showStructures(hits.map(\.at), adds)
         }
     }
 

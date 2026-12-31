@@ -80,6 +80,7 @@ struct ProcessLabView: View {
             Button(Self.files) { run(.files) }.disabled(!look.isOpen)
             Button(Self.bytes) { run(.bytes) }.disabled(!look.isOpen)
             Button(Self.regions) { run(.regions) }.disabled(!look.isOpen)
+            Button(ProcessLabStructuresWindow.title) { run(.structures) }
             Button(ProcessLabModel.names + "\u{2026}") { run(.names) }
             Button(ProcessLabModel.goTo + "\u{2026}") { run(.goTo) }.disabled(!look.isOpen)
             Button("Hotkeys for the Search\u{2026}") { run(.hotkeys) }

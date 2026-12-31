@@ -271,7 +271,12 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         // #3445
         let bytes = ProcessMenuItem(title: "Show Bytes") { [weak model] in if let address { model?.showBytes(address) } }
         bytes.isEnabled = model.session.state == .open && address != nil
-        menu.items = [change, keep, bytes]
+        let structures = [(ProcessLabStructures.showTitle, false), (ProcessLabStructures.addTitle, true)].map { title, adds in        // #3453
+            let item = ProcessMenuItem(title: title) { [weak model] in model?.structure(rows, adds: adds) }
+            item.isEnabled = model.session.state == .open && model.session.whyNotTake == nil
+            return item
+        }
+        menu.items = [change, keep, bytes] + structures
         // All that fit at all of these places, as far as they are on screen.
         for type in ProcessLabModel.types(rows.prefix(Self.mostAsked).compactMap { hits[$0] }) where keep.isEnabled {
             menu.addItem(ProcessMenuItem(title: "Keep as \(ScanWords.name(type))") { [weak model] in model?.keep(rows, as: type) })

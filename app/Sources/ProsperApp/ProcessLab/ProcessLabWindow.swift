@@ -20,6 +20,8 @@ final class ProcessLabWindow {
     /// #3445: the window of the bytes, one at a time.
     private(set) var bytes: ProcessLabBytesWindow?
     var makeBytes: (ProcessLabModel) -> ProcessLabBytesWindow = { .live($0) }
+    /// #3453: the window of structures, one at a time.
+    private(set) var structures: ProcessLabStructuresWindow?
     private var observers: [any NSObjectProtocol] = []
 
     // Seams: a row orders no window front, touches no saved frame, reads no real process and starts no tool.
@@ -36,6 +38,7 @@ final class ProcessLabWindow {
     var makeFiles: (ProcessLabSession) -> ProcessLabFilesWindow = { .live($0) }
     var makeNames: (ProcessLabOwnNames) -> ProcessLabOwnNamesWindow = { ProcessLabOwnNamesWindow(ProcessLabOwnNamesList($0)) }
     var makeRegions: (ProcessLabSession) -> ProcessLabRegionsWindow = { .live($0) }
+    var makeStructures: (ProcessLabModel) -> ProcessLabStructuresWindow = { .live($0) }
 
     init(makeModel: @escaping () -> ProcessLabModel = { ProcessLabWindow.liveModel() }) { self.makeModel = makeModel }
 
@@ -58,6 +61,7 @@ final class ProcessLabWindow {
         model.showSheet = { [weak self] in self?.show(sheet: $0) }
         model.hideSheet = { [weak self] in self?.endSheet() }
         model.showFiles = { [weak self] in self?.showFiles() }
+        model.showStructures = { [weak self] in self?.showStructures($0, adds: $1) }
         connect(model.saved, window)
         model.showNames = { [weak self] in self?.showNames() }
         model.showHotkeys = { [weak self, weak model, weak window] in if let model, let window { self?.begin(model.hotkeys.sheet(for: .search), window) } }      // #3450
@@ -92,6 +96,8 @@ final class ProcessLabWindow {
         names?.close()
         regions?.close()
         bytes?.close()
+        structures?.end()
+        structures = nil
         model?.close()
         (self.window, model) = (nil, nil)
         DockPolicy.windowDidHide(window)
@@ -167,11 +173,21 @@ final class ProcessLabWindow {
         let window = bytes ?? makeBytes(model)
         if bytes == nil {
             window.model.showRegions = { [weak self] in self?.showRegions() }
+            window.model.showStructure = { [weak self] in self?.showStructures([$0], adds: false) }
             window.onClose = { [weak self] in self?.bytes = nil }
             bytes = window
         }
         if let address { window.model.show(address) }
         window.show()
+    }
+
+    /// #3453: none: the window alone.
+    private func showStructures(_ addresses: [UInt64], adds: Bool) {
+        guard let model else { return }
+        let window = structures ?? makeStructures(model)
+        structures = window
+        window.show()
+        if adds { window.model.add(addresses) } else { window.model.open(addresses) }
     }
 
     private func show(sheet kind: ProcessLabModel.Sheet) {

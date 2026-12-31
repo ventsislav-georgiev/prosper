@@ -1,0 +1,33 @@
+{
+  "entry": 3453,
+  "filter": "ProcessLabStructuresTests",
+  "mutants": [
+    {"name": "m1_unread_counts_as_equal", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStructures.swift",
+     "old": "columns.allSatisfy { page.bytes(of: row, in: $0.pieces) != nil }", "new": "columns.contains { page.bytes(of: row, in: $0.pieces) != nil }",
+     "expect": "killed", "filter": "ProcessLabStructuresTests/testTheMarksOfTwoGroups"},
+    {"name": "m2_the_strongest_mark_inside_a_group", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStructures.swift",
+     "old": "case .unlike: cell.mark = .within", "new": "case .unlike: cell.mark = .between",
+     "expect": "killed", "filter": "ProcessLabStructuresTests/testTheMarksOfTwoGroups"},
+    {"name": "m3_reads_while_covered", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStructures.swift",
+     "old": "private var isUp: Bool { isVisible && stand == .open", "new": "private var isUp: Bool { stand == .open",
+     "expect": "killed", "filter": "ProcessLabStructuresTests/testNothingIsReadWhileCovered"},
+    {"name": "m4_the_pointer_of_the_first_column_for_all", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStructuresRead.swift",
+     "old": "pointers.isEmpty ? .some(object.address) : leads[Way(object: object.id, pointers: pointers)]", "new": "pointers.isEmpty ? .some(object.address) : leads[Way(object: objects.first?.id ?? object.id, pointers: pointers)]",
+     "expect": "killed", "filter": "ProcessLabStructuresTests/testAnOpenPointerIsFollowedInEachObjectByItself"},
+    {"name": "m5_a_new_program_keeps_the_old_values", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStructures.swift",
+     "old": "(objects, past, cells, leads, nowhere, form, note) = ([], [], [:], [:], [], nil, nil)", "new": "(objects, past, cells, leads, nowhere, form, note) = ([], [], cells, [:], [], nil, nil)",
+     "expect": "killed", "filter": "ProcessLabStructuresTests/testANewProgramKeepsNoAddressAndNoValueButTheStructures"},
+    {"name": "m6_undo_leaves_a_changed_field", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStructuresActs.swift",
+     "old": "step(count, { $0.undo() })", "new": "step(count - 1, { $0.undo() })",
+     "expect": "killed", "filter": "ProcessLabStructuresTests/testEveryActOfTheFieldsIsOneUndo"},
+    {"name": "m7_only_differences_hides_what_cannot_be_read", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStructures.swift",
+     "old": "if differ.contains(at) || isUnknown {", "new": "if differ.contains(at) {",
+     "expect": "killed", "filter": "ProcessLabStructuresTests/testTheMarksOfTwoGroups"},
+    {"name": "m8_the_row_limit_is_not_told", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStructures.swift",
+     "old": "return all > Self.mostRows ? .limit(all: all) : .more", "new": "return .more",
+     "expect": "killed", "filter": "ProcessLabStructuresTests/testMoreRowsThanTheLimitAreTold"},
+    {"name": "m9_a_text_is_drawn_uncleaned", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStructuresRead.swift",
+     "old": "let clean = ProcessText.shown(text)", "new": "let clean = text",
+     "expect": "killed", "filter": "ProcessLabStructuresTests/testTextsOfTheProgramAreCleaned"}
+  ]
+}

@@ -597,6 +597,12 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         add("Show Bytes", to: menu, isEnabled: address != nil && model.onShowBytes != nil && !model.isGone) { if let address { $0.model.onShowBytes?(address) } }
         add("Hotkeys\u{2026}", to: menu, isEnabled: ids.count == 1 && !data.isEmpty && model.hotkeys != nil) { $0.editKeys(ids) }
         menu.items.last?.toolTip = "Keys that change or hold this value while the program is open (\u{2303}H)"
+        if let show = model.onStructure {        // #3453
+            let all = outline.selectedRowIndexes.compactMap(id(at:)).compactMap { id -> UInt64? in if case .at(let address)? = model.list.address(of: id) { address } else { nil } }
+            for (title, adds) in [(ProcessLabStructures.showTitle, false), (ProcessLabStructures.addTitle, true)] {
+                add(title, to: menu, isEnabled: !all.isEmpty && !model.isGone) { _ in show(all, adds) }
+            }
+        }
         // #3443
         menu.addItem(processLabNameItem(address, isOn: model.nameSheet != nil) { [weak self] in
             if let self, let window = outline.window, let sheet = model.nameSheet?($0, rows.first?.name ?? "") { present(sheet, window) }
