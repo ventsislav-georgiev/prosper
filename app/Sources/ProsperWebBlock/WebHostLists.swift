@@ -23,6 +23,10 @@ import WebKit
     /// For every text about an address outside the lists: it must not name it.
     static let outside = "an address outside this sign-in"
 
+    /// G1 of #2921: the parts that stay open for scripts and images after the landing although the person is signed in there. From then on nothing
+    /// asked of them carries a cookie: an answer that was on its way at the landing can still bring a new one.
+    var cookieless: Set<String> { target.parts.filter { target.signIn.contains($0) || WebSignInNever.reason($0) != nil }.subtracting(target.sites) }
+
     /// The one a new view gets now.
     var rule: WKContentRuleList? { hasLanded ? rules?.after : rules?.until }
     var names: Set<String> { names(landed: hasLanded) }
@@ -43,16 +47,22 @@ import WebKit
         return !hasLanded || !target.signIn.contains(host) && WebSignInNever.reason(host) == nil
     }
 
+    /// A host the person may have been signed in at, whose page gets shut at the landing: a frame of it that is alive then would stay.
+    func shutsLater(_ url: URL?) -> Bool {
+        guard !hasLanded, let host = url.flatMap(WebAddress.host(of:)), !target.sites.contains(host) else { return false }
+        return target.signIn.contains(host) || cookieless.contains(host)
+    }
+
     func lands() { hasLanded = true }
     func ends() { (isOver, rules) = (true, nil) }
 
     // MARK: what the sign-in hosts left
 
-    /// Of a sign-in host and of no site: a cookie for a whole domain that a site gets too is the site's sign-in.
+    /// Of a sign-in host, or of a part of `cookieless`, and of no site: a cookie for a whole domain that a site gets too is the site's sign-in.
     private func isLeft(_ domain: String) -> Bool {
         let name = domain.lowercased().drop { $0 == "." }
         func applies(_ host: String) -> Bool { host == name || domain.hasPrefix(".") && host.hasSuffix("." + name) }
-        return target.signIn.contains(where: applies) && !target.sites.contains(where: applies)
+        return target.signIn.union(cookieless).contains(where: applies) && !target.sites.contains(where: applies)
     }
 
     /// WebKit names what a page stored by the registrable domain alone, so of a sign-in host that shares it with a site the storage stays:
@@ -62,6 +72,8 @@ import WebKit
     /// Removes the cookies and the storage of the sign-in hosts, and reads both back. Only once nothing of these hosts can come in any more.
     func empties(_ store: WKWebsiteDataStore) async -> Bool {
         let cookies = store.httpCookieStore
+        // The pages WebKit keeps for Back too: one of a site can hold a living frame of a sign-in host, which no wall is asked about.
+        await store.removeData(ofTypes: [WKWebsiteDataTypeMemoryCache], modifiedSince: .distantPast)
         for cookie in await cookies.allCookies() where isLeft(cookie.domain) { await cookies.deleteCookie(cookie) }
         func records() async -> [WKWebsiteDataRecord] {
             await store.dataRecords(ofTypes: Self.stored).filter { isLeft("." + $0.displayName) }

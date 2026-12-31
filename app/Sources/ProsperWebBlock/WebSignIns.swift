@@ -37,11 +37,21 @@ package enum WebSignInState: String, Sendable, CaseIterable {
 @MainActor package struct WebSignInSeams {
     /// The phone rings, once for each request, when its turn comes. The frames and the push are #3254: until then nobody hears it.
     package var ring: @MainActor (_ id: String) -> Void = { _ in }
-    /// Makes the block of a sign-in and answers with its id; nil: there is none, and nothing is left of it. Until the host lists
-    /// are there (#2921, #2922) no block opens: one without them could go on from the sign-in to anywhere.
+    /// Makes the block of a sign-in and answers with its id; nil: there is none, and nothing is left of it. WebBlockCommands makes
+    /// it with its host lists: one without them could go on from the sign-in to anywhere.
     package var open: @MainActor (WebSignInStart) async -> String? = { _ in nil }
     /// Cuts the block's way out, then closes it. False: it is still there.
     package var close: @MainActor (_ block: String) -> Bool = { _ in true }
+    /// #3355: the host of the block's page when the sign-in may land there now: a site of the target.
+    package var site: @MainActor (_ block: String) -> String? = { _ in nil }
+    /// The guard and the rule list, at once. False: nothing changed, and there is no landing.
+    package var shut: @MainActor (_ block: String) -> Bool = { _ in false }
+    /// The rest: the port, and then the cookies and the storage of the sign-in hosts, removed and read back. True only when nothing is left.
+    package var land: @MainActor (_ block: String) async -> Bool = { _ in false }
+    /// `sight(of:)` turned.
+    package var sight: @MainActor (_ block: String) -> Void = { _ in }
+    /// A page of the sign-in waits for the person: their Mac shows it.
+    package var show: @MainActor (_ block: String) -> Void = { _ in }
     /// Holds the Mac awake until what it gives back is called. The setting "keep awake" is the person's and stays as it is.
     package var awake: @MainActor () -> @MainActor () -> Void = {
         let hold = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "a sign-in from the phone")
@@ -54,6 +64,8 @@ package enum WebSignInState: String, Sendable, CaseIterable {
     package let session: String, target: WebSignInTarget
     /// The passkey hook of the block (WebBlock.init).
     package let signIn: WebSignIn
+    /// Told the id of the block before its page loads: the page may ask before `WebSignInSeams.open` has answered.
+    package var began: @MainActor (_ block: String) -> Void = { _ in }
     package nonisolated var sizes: KeyValuePairs<String, Int> { target.sizes }
 }
 
@@ -72,13 +84,24 @@ package enum WebSignInState: String, Sendable, CaseIterable {
     package fileprivate(set) var login: String?, since: Date?
     /// When the present state ends by itself. nil: in line, or a login.
     package fileprivate(set) var until: ContinuousClock.Instant?
+    /// #3355: after the passkey a page of a sign-in host is there and waits, for a consent or the like. No agent sees or clicks it; the person
+    /// at the Mac may, and the phone can show it later (#3254).
+    package fileprivate(set) var needsPerson = false
+    /// Why it failed after the passkey: one plain sentence.
+    package fileprivate(set) var why: String?
+    /// What a reply says beside the state.
+    package var reason: String? { why ?? (needsPerson ? WebSignIns.personsPage : nil) }
     /// The last state a reply told the agent.
-    var told: WebSignInState?
+    var told: WebSignInState?, toldPerson = false
 
     fileprivate var hasRung = false
     /// 5 minutes after "Open", and 3 more.
     fileprivate var soft: ContinuousClock.Instant?, hard: ContinuousClock.Instant?
-    fileprivate var answered: UUID?
+    fileprivate var answered: UUID?, answers = 0
+    /// The block that is being opened; `block` once its page is there.
+    fileprivate var opening: String?
+    /// From the first step of the landing to its end.
+    fileprivate var isLanding = false
     /// What a "no" to the open question means.
     fileprivate var no = WebSignInState.refused, quiet = WebSignIns.Quiet.short
     fileprivate var sleeps: (@MainActor () -> Void)?
@@ -248,13 +271,58 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
         return request.answered == nil && (again ? target.asking : target.sites).contains(host)
     }
 
-    /// THE LANDING: the main page of `block` is on `host`. The one place where a sign-in becomes a login. #3355 calls it, and
-    /// before the state turns it shuts the sign-in hosts, removes their cookies and gives the agent its eyes back.
-    package func landed(_ block: String, on host: String) {
+    static let personsPage = "a page of the sign-in waits for the person: it is beside your session on the Mac, and only they can go on in it"
+    static let broken = "the sign-in was not completed after the passkey, so its page was closed and nothing of it is kept"
+
+    /// #3355, M3.6: whether no command may see `block` or act on it: while it is being opened, and from the signature to the landing. It asks for
+    /// the signature and not for the state, which is `question` again when the page asks once more. `answers` goes up with each signature.
+    func sight(of block: String) -> (isShut: Bool, answers: Int) {
+        guard let request = holder(of: block) else { return (false, 0) }
+        return (request.state != .signedIn && (request.answered != nil || request.block == nil), request.answers)
+    }
+
+    /// Whether the block is one of a sign-in or a login.
+    func holds(_ block: String) -> Bool { holder(of: block) != nil }
+
+    /// A page came in `block`, or the one there got the signature: when it is a site, the landing begins in this turn.
+    func arrived(_ block: String) {
+        guard let request = holder(of: block), request.answered != nil, request.state != .signedIn, !request.isLanding else { return }
+        needsPerson(request, false)
+        guard request.state == .sent, let host = seams.site(block), request.target?.sites.contains(host) == true else { return }
+        request.isLanding = true
+        let isShut = seams.shut(block)
+        // In a later turn also when that failed: this one may be in the news of the page, where WebKit lets no block close.
+        Task {
+            let isEmpty = isShut ? await seams.land(block) : false
+            guard !request.state.isOver else { return }
+            if isEmpty { landed(block, on: host) } else { finish(request, .failed) }
+        }
+    }
+
+    /// #3355, M3.7: the page of `block` has loaded, at `address` (scheme and host). After the signature one of a sign-in host is the person's.
+    func waits(_ block: String, on address: String) {
+        guard let request = holder(of: block), request.answered != nil, request.state == .sent, !request.isLanding, let target = request.target,
+              target.signIn.subtracting(target.sites).contains(where: { address == "https://" + $0 }) else { return }
+        needsPerson(request, true)
+    }
+
+    private func needsPerson(_ request: WebSignInRequest, _ yes: Bool) {
+        guard request.needsPerson != yes else { return }
+        (request.needsPerson, request.toldPerson) = (yes, false)
+        request.changes += 1
+        wakeAll()
+        changed()
+        if yes, let block = request.block ?? request.opening { seams.show(block) }
+    }
+
+    /// The end of the landing, in the turn in which `seams.land` said that nothing is left. The one place where a sign-in becomes a login.
+    func landed(_ block: String, on host: String) {
         guard let request = holder(of: block), request.state == .sent, request.target?.sites.contains(host) == true else { return }
         (request.login, request.since, request.used, request.until) = (newID("lo-"), date(), clock(), nil)
+        (request.block, request.opening, request.isLanding) = (block, nil, false)
         letSleep(request)
         turn(request, .signedIn)
+        seams.sight(block)
         advance()
         arm()
     }
@@ -263,6 +331,7 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
     func closed(_ block: String) {
         let request = holder(of: block)
         for one in requests where one.block == block { one.block = nil }
+        for one in requests where one.opening == block { one.opening = nil }
         guard let request else { return changed() }
         finish(request, request.state == .signedIn ? .gone : .failed)
     }
@@ -272,7 +341,7 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
         if let request = holder(of: block) { finish(request, request.state == .signedIn ? .gone : .failed) }
     }
 
-    private func holder(of block: String) -> WebSignInRequest? { requests.first { $0.block == block && !$0.state.isOver } }
+    private func holder(of block: String) -> WebSignInRequest? { requests.first { ($0.block == block || $0.opening == block) && !$0.state.isOver } }
 
     // MARK: the phone's side (#3254), and that of Settings (#3255)
 
@@ -305,7 +374,7 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
         })
         turn(request, .page)
         arm()
-        let start = WebSignInStart(session: request.session, target: target, signIn: signIn)
+        let start = WebSignInStart(session: request.session, target: target, signIn: signIn, began: { [weak request] in request?.opening = $0 })
         Task {
             let block = await seams.open(start)
             opened(request, block)
@@ -407,7 +476,7 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
 
     private func opened(_ request: WebSignInRequest, _ block: String?) {
         guard let block else { return finish(request, .failed) }   // also when it is over: then nothing happens
-        request.block = block
+        (request.block, request.opening) = (block, nil)
         if request.state.isOver {
             if !closes(request) { turn(request, .failed) }
             return
@@ -418,8 +487,8 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
     }
 
     private func asks(_ request: WebSignInRequest, _ question: WebPasskeyQuestion) {
-        // Not after the landing: the hook is still in the page then.
-        guard request.state == .page || request.state == .sent, let soft = request.soft, let hard = request.hard else { return question.refuse() }
+        // Not from the landing on: the hook is still in the page then.
+        guard request.state == .page || request.state == .sent, !request.isLanding, let soft = request.soft, let hard = request.hard else { return question.refuse() }
         request.question = question
         request.until = min(hard, max(soft, clock() + Self.forQuestion))
         turn(request, .question)
@@ -433,7 +502,12 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
         switch why {
         case .answered:
             (request.answered, request.until) = (id, clock() + Self.untilLanding)
+            request.answers += 1
             turn(request, .sent)
+            if let block = request.block ?? request.opening {
+                seams.sight(block)
+                arrived(block)   // a site that asks itself may stay on its page
+            }
             arm()
         case .refused: finish(request, request.no)
         case .stopped, .left:   // the page may ask anew
@@ -453,10 +527,14 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
     private func finish(_ request: WebSignInRequest, _ state: WebSignInState) {
         guard !request.state.isOver else { return }
         if state == .refused { quiets(request) }
-        (request.over, request.until) = (clock(), nil)
+        (request.over, request.until, request.needsPerson) = (clock(), nil, false)
+        if state == .failed, request.answered != nil, request.state != .signedIn { request.why = Self.broken }
         turn(request, state)
         letSleep(request)
-        if !closes(request) { turn(request, .failed) }   // never told as ended
+        if !closes(request) {   // never told as ended
+            request.why = nil
+            turn(request, .failed)
+        }
         request.question = nil
         advance()
         arm()
@@ -478,6 +556,7 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
 
     /// True when no block is left.
     private func closes(_ request: WebSignInRequest) -> Bool {
+        (request.block, request.opening) = (request.block ?? request.opening, nil)   // one that still loads too
         guard let block = request.block else { return true }
         guard seams.close(block) else { return false }
         request.block = nil

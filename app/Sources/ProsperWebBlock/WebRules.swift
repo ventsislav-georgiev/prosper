@@ -33,7 +33,7 @@ import WebKit
         guard !hosts.isOver else { return nil }
         let place = signIns.appendingPathComponent(hosts.id, isDirectory: true)
         let until = try? await compile(place, "until-\(hosts.id)", Self.json(for: hosts.names(landed: false)))
-        let after = try? await compile(place, "after-\(hosts.id)", Self.json(for: hosts.names(landed: true)))
+        let after = try? await compile(place, "after-\(hosts.id)", Self.json(for: hosts.names(landed: true), cookieless: hosts.cookieless))
         guard !hosts.isOver else {   // it ended meanwhile, and the compiler wrote the file after that
             forgets(hosts)
             return nil
@@ -74,11 +74,14 @@ import WebKit
     /// #2921, measured in #2919: everything is blocked, then each host is let through by a rule of its own ("a|b" does not compile). The
     /// slash ends the name, so no longer one passes, and no port and no user part. "Block all" stops the page's own blob: frames
     /// and workers too. The rules of every internet block come last: no host of a list brings an address of this Mac back.
-    static func json(for hosts: Set<String>) -> String {
+    /// `cookieless`: of `hosts`, those that get no cookie and no socket, which would carry one too.
+    static func json(for hosts: Set<String>, cookieless: Set<String> = []) -> String {
         var rules = [rule(["url-filter": ".*"], "block")]
         for host in hosts.sorted() {
             let name = host.replacing(".", with: #"\."#)
-            rules += ["^https://\(name)/", "^wss://\(name)/"].map { rule(["url-filter": $0], "ignore-previous-rules") }
+            let isCookieless = cookieless.contains(host)
+            rules += (isCookieless ? ["^https://\(name)/"] : ["^https://\(name)/", "^wss://\(name)/"]).map { rule(["url-filter": $0], "ignore-previous-rules") }
+            if isCookieless { rules.append(rule(["url-filter": "^https://\(name)/"], "block-cookies")) }
         }
         rules.append(rule(["url-filter": "^blob:"], "ignore-previous-rules"))
         return text(rules + Self.rules(for: .internet))

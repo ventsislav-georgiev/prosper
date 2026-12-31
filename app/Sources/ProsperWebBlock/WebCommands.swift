@@ -89,7 +89,19 @@ extension WebBlockHost {
         signIns.hasEnded = { [weak self] in self?.host?.hasEnded(session: $0) ?? false }
         signIns.isLive = { [weak self] in self?.host?.isLive(session: $0) ?? false }
         signIns.note = { [weak self] in self?.blocks.note("sign-in: \($0)", nil) }
+        signIns.seams.open = { [weak self] in await self?.openSignIn($0) }
         signIns.seams.close = { [weak self] in self?.endSignIn($0) ?? true }   // the blocks go with their commands
+        signIns.seams.site = { [weak self] in self?.blocks.blocks[$0]?.landingHost }
+        signIns.seams.shut = { [weak self] in self?.blocks.blocks[$0]?.shuts() ?? false }
+        signIns.seams.land = { [weak self] in await self?.blocks.blocks[$0]?.lands() ?? false }
+        signIns.seams.sight = { [weak self] in self?.sightTurned($0) }
+        signIns.seams.show = { [weak self] id in
+            if let self, let owner = owners[id] { _ = self.host?.place(id, beside: owner.session) }
+        }
+        blocks.paged = { [weak self] id, isDone in
+            guard let self, let block = blocks.blocks[id] else { return }
+            if isDone { signIns.waits(id, on: block.address) } else { signIns.arrived(id) }
+        }
         blocks.taking = { [weak self] id in self?.owners[id].flatMap { $0.isHidden ? nil : $0.taking } }
     }
 
@@ -124,7 +136,7 @@ extension WebBlockHost {
                  _ run: @escaping @MainActor @Sendable (ControlRegistry, [String: ControlJSON]) async throws -> ControlJSON) {
             var command = ControlCommand(name: name, summary: summary, args: args, mutates: true,
                                          run: { _, _ in throw ControlError("\(name) waits for the page: send it through the control channel") },
-                                         runAsync: run)
+                                         runAsync: { [self] in try await gated(name, $0, $1, run) })
             command.endsWithCaller = true
             command.provesSession = true
             registry.register(command)
@@ -180,6 +192,65 @@ extension WebBlockHost {
 
     // MARK: a sign-in from the phone (#3253)
 
+    static let shutWords = "a sign-in runs in this block, so no command reads it or does anything in it now: call web.sign_in with its id, which answers when that is over"
+
+    /// #3355, M3.6: the one gate of all commands that name a block, later ones too: from the signature to the landing none of them reads the
+    /// page or acts on it, and none that ran into that time tells what it saw. The page may ask the person for consent then, which is
+    /// theirs to give. Closing the block is the one thing left. web.list names no block and leaves the page out itself.
+    private func gated(_ name: String, _ registry: ControlRegistry, _ args: [String: ControlJSON],
+                       _ run: @MainActor @Sendable (ControlRegistry, [String: ControlJSON]) async throws -> ControlJSON) async throws -> ControlJSON {
+        guard name != "web.close", let id = args.string("block"), let owner = owners[id], !owner.isHidden, owner.session == (try? session(registry)) else {
+            return try await run(registry, args)
+        }
+        let before = signIns.sight(of: id)
+        func check() throws { if signIns.sight(of: id).isShut || signIns.sight(of: id).answers > before.answers { throw ControlError(Self.shutWords, code: "busy") } }
+        try check()
+        do {
+            let reply = try await run(registry, args)
+            try check()
+            return reply
+        } catch {
+            try check()
+            throw error
+        }
+    }
+
+    /// From the one state to the other: what runs on the page ends, and the console hears nothing in between.
+    private func sightTurned(_ id: String) {
+        guard let owner = owners[id] else { return }
+        if signIns.sight(of: id).isShut {
+            owner.runs.cancel()
+            pictures.drop(id)
+        } else {
+            owner.forgetsRefs()
+        }
+        owner.console.turns()
+    }
+
+    /// The block of a sign-in, beside its session, with its lists. nil: there is none, and nothing is left of it.
+    private func openSignIn(_ start: WebSignInStart) async -> String? {
+        let leaving = isFull ? firstOfEnded() : nil
+        guard !isFull || leaving != nil, let host else { return nil }
+        let owner = WebOwner(id: freshID(), session: start.session), id = owner.id
+        if case .notShown = host.place(id, beside: start.session) { return nil }
+        if let leaving { end(leaving.id) }
+        (owner.strict, owner.asked, owner.address) = (start.target.strict, start.target.start.absoluteString, WebAddress.origin(start.target.start))
+        seat(owner)
+        start.began(id)
+        let run = WebRun()
+        run.isOpen = true
+        owner.running = run
+        defer { owner.runs.end(run) }
+        if await blocks.open(id, signIn: start) == .loaded, owners[id] === owner { return id }
+        if owners[id] === owner { end(id) } else { self.host?.remove(id) }
+        return nil
+    }
+
+    /// The load of a block of a sign-in failed and left no page, so the sign-in is over: no half of one.
+    func isLost(_ owner: WebOwner, _ state: WebOpenState?) {
+        if state != nil, state != .loaded, owners[owner.id] === owner, !blocks.ids.contains(owner.id) { signIns.lost(owner.id) }
+    }
+
     /// The name goes to the phone, which knows the target. The reply holds the id, the state, the target name and the block.
     private func signIn(_ registry: ControlRegistry, _ args: [String: ControlJSON]) async throws -> ControlJSON {
         let session = try session(registry), folder = registry.fromFolder, name = args.string("target"), id = args.string("id")
@@ -204,12 +275,14 @@ extension WebBlockHost {
         // Asked by its target it answers at once with what there is, for a call whose reply was lost.
         let told = id == nil ? .waiting : request.told ?? .waiting
         await signIns.wait(until: signIns.clock() + Self.signInWait) {
-            request.state.isOver || request.state == .signedIn || request.state != told && (request.state != .page || request.block != nil)
+            request.state.isOver || request.state == .signedIn || request.needsPerson && !request.toldPerson || request.state != told && (request.state != .page || request.block != nil)
         }
         if Task.isCancelled { throw ControlError.gone("the caller went away") }
         if request.state != .page || request.block != nil { request.told = request.state }
+        request.toldPerson = request.needsPerson
         var reply: [String: ControlJSON] = ["id": .string(request.id), "state": .string(request.state.rawValue), "target": .string(request.name)]
         if let block = request.block, !request.state.isOver { reply["block"] = .string(block) }
+        if let why = request.reason { reply["reason"] = .string(why) }
         return .object(reply)
     }
 
@@ -291,8 +364,9 @@ extension WebBlockHost {
         owner.running = run
         defer { owner.runs.end(run) }
         let state = await blocks.open(owner.id, url, strict: strict, again: reload?.isShown == true, within: reload?.limit) ?? .loaded
-        guard owner.running === run else { throw ControlError.gone("the block was closed, or opened again") }
-        if state != .loaded, blocks.view(for: owner.id) == nil { signIns.lost(owner.id) }
+        let isMine = owner.running === run   // the end of a sign-in ends the run too
+        isLost(owner, state)
+        guard isMine else { throw ControlError.gone("the block was closed, or opened again") }
 
         let now = blocks.state(of: owner.id), address = now?.address ?? owner.address
         var reply: [String: ControlJSON] = ["block": .string(owner.id), "address": .string(address), "title": .string(owner.taking.isOn ? "" : now?.title ?? "")]
@@ -318,6 +392,7 @@ extension WebBlockHost {
     func seat(_ owner: WebOwner) {
         openedCount += 1
         owner.number = openedCount
+        owner.isShut = { [weak signIns, id = owner.id] in signIns?.sight(of: id).isShut == true }
         owner.begins { [weak self] in self?.tookOver($0) }
         owner.console.view = { [weak self, id = owner.id] in self?.blocks.view(for: id) as? WebBlockView }
         owners[owner.id] = owner
@@ -407,6 +482,7 @@ extension WebBlockHost {
                                               "strict": .bool(now?.isStrict ?? owner.strict), "state": .string(state)]
             // #2950: a title can hold what the person sees while they sign in.
             if owner.taking.isOn { (row["taken"], row["title"]) = (.bool(true), .string("")) }
+            if signIns.sight(of: owner.id).isShut { (row["address"], row["title"], row["loading"]) = (.string(""), .string(""), .bool(true)) }   // #3355
             return .object(row)
         })])
     }
@@ -521,6 +597,8 @@ extension WebBlockHost {
     let taking = BlockTaking()
     /// #2968: what its page wrote to the console.
     let console = WebConsole()
+    /// #3355: a sign-in runs in it that no agent may see.
+    var isShut: @MainActor () -> Bool = { false }
     /// #3224: here and not in the block, which is gone when its first page was a file.
     var noticed = WebNoticed()
     /// #2840: what an agent points at on the page. Its element stays known to the reader as long as this is here.
@@ -549,7 +627,7 @@ extension WebBlockHost {
             earlier = Set(picks.map(\.id))
             took(self)
         }
-        console.isFree = { [weak self] in self.map { !$0.isHidden && !$0.taking.isOn } ?? false }
+        console.isFree = { [weak self] in self.map { !$0.isHidden && !$0.taking.isOn && !$0.isShut() } ?? false }
         taking.changed = { [weak self] in self?.console.turns() }
     }
 

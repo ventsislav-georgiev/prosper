@@ -1,4 +1,5 @@
 import CryptoKit
+import ProsperControl
 import Foundation
 import os
 import WebKit
@@ -25,6 +26,15 @@ import XCTest
             if let trust = challenge.protectionSpace.serverTrust { return completionHandler(.useCredential, URLCredential(trust: trust)) }
             others.append(challenge.protectionSpace.authenticationMethod)
             completionHandler(.rejectProtectionSpace, nil)
+        }
+        /// #3355: the guard has answered, and WebKit hears it when the row calls `answer`.
+        var holdsAnswer = false
+        private(set) var answer: (@MainActor () -> Void)?
+        func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                     decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+            guardian.webView(webView, decidePolicyFor: response) { [self] policy in
+                if holdsAnswer { answer = { decisionHandler(policy) } } else { decisionHandler(policy) }
+            }
         }
     }
     private var delegates: [Takes] = []
@@ -86,6 +96,10 @@ import XCTest
         case "/go": html(way(r.query("way"), u))
         case "/r": done(.init(status: "302 Found", headers: ["Location: \(u)"]))
         case "/w.js": done(.init(type: "text/javascript", body: "fetch('\(u)', {mode: 'no-cors'}).catch(() => {})"))
+        case "/framed": html("<h1>Around</h1><iframe width=400 height=300 src=\"https://\(sign)/frame\"></iframe>")
+        case "/frame": html("<body onclick=\"fetch(`/clicked`)\"><h1>FRAMETEXT</h1><button>FRAMEBUTTON</button></body>")
+        case "/consent": html("<h1>SECRETPAGE</h1><a id=a href=\"https://\(app)/home\">Allow</a>")
+        case "/x.js": done(.init(type: "text/javascript", body: "window.ran = (window.ran || 0) + 1"))
         case "/inner": html("<iframe src='\(u)'></iframe>")
         case "/never": break
         case "/set":
@@ -526,5 +540,423 @@ import XCTest
         let state = await b.open("a", "https://\(Self.app)/again", strict: true)
         XCTAssertEqual(state, .loaded)
         XCTAssertTrue(b.blocks["a"] === block && !block.isStrict, "the target says how strict it is")
+    }
+}
+
+// MARK: - the landing (#3355)
+
+@MainActor private final class LandingHost: WebBlockHost {
+    var placed: [String] = [], removed: [String] = []
+    func place(_ id: String, beside session: String) -> WebPlacement { placed.append(id); return .shown }
+    func remove(_ id: String) { removed.append(id) }
+    func isLive(session: String) -> Bool { session == "api" }
+}
+
+/// The commands, the requests and a real block at the test's server; only the phone and the clock are made up.
+@MainActor private final class Landing {
+    let b: WebBlocks, host = LandingHost(), commands: WebBlockCommands, rig: SignInRig
+    var registry = ControlRegistry()
+    private var ids = 0
+
+    init(_ b: WebBlocks, takes: @escaping @MainActor (WebBlock) -> Void) {
+        self.b = b
+        commands = WebBlockCommands(blocks: b, host: host)
+        let open = commands.signIns.seams.open, close = commands.signIns.seams.close
+        rig = SignInRig(commands.signIns)
+        commands.register(into: &registry)
+        commands.newID = { [unowned self] in ids += 1; return "w-\(ids)" }
+        commands.signIns.seams.open = { [unowned self] in rig.starts.append($0); return await open($0) }
+        commands.signIns.seams.close = { [unowned self] in rig.closed.append($0); return close($0) }
+        b.onView = { [weak b] id in if let block = b?.blocks[id] { takes(block) } }
+    }
+
+    func send(_ command: String, _ args: [String: ControlJSON] = [:]) async throws -> ControlReply {
+        await registry.reply(to: try JSONEncoder().encode(ControlRequest(cmd: command, args: args, from: "api")))
+    }
+    func fields(_ reply: ControlReply) -> [String: ControlJSON] { if case .object(let o)? = reply.result { o } else { ["error": .string("\(reply)")] } }
+}
+
+extension WebHostListsTests {
+    private func landing(_ s: WebTestServer) -> Landing { Landing(blocks(s)) { [weak self] in self?.takesCertificates($0) } }
+
+    private func raw(parts: [String] = [part]) -> WebSignInTarget.Raw {
+        .init(name: "t", start: "https://\(Self.app)/start", sites: [Self.app], signin: [Self.sign, Self.login], parts: parts, strict: false)
+    }
+
+    /// Opened, its start page there.
+    private func opened(_ l: Landing, _ raw: WebSignInTarget.Raw? = nil, line: UInt = #line) async throws -> (WebSignInRequest, WebBlock) {
+        let request = try l.rig.ask("t")
+        XCTAssertEqual(l.commands.signIns.open(request.id, raw ?? self.raw()), .state(.page), line: line)
+        let isThere = await until { request.block != nil || request.state.isOver }
+        XCTAssertTrue(isThere, line: line)
+        return (request, try XCTUnwrap(request.block.flatMap { l.b.blocks[$0] }, line: line))
+    }
+
+    /// As a script of the page does it.
+    private func moves(_ block: WebBlock, _ host: String, _ path: String, line: UInt = #line) async {
+        _ = await js(block.view, "location.href = 'https://\(host)\(path)', 1")
+        let isThere = await until { block.view.title == path && block.address == "https://\(host)" && !block.view.isLoading }
+        XCTAssertTrue(isThere, "\(path) did not come", line: line)
+    }
+
+    private func isIn(_ request: WebSignInRequest, _ state: WebSignInState, line: UInt = #line) async {
+        let came = await until { request.state == state }
+        XCTAssertTrue(came, "\(request.state.rawValue) and not \(state.rawValue)", line: line)
+    }
+
+    // MARK: C4
+
+    /// From Open to the login: the page goes through a sign-in host, has its answer there, asks for a consent and comes back to the site.
+    func testAWholeSignInLandsOnTheSite() async throws {
+        let s = try site(), l = landing(s), (request, block) = try await opened(l), store = block.view.configuration.websiteDataStore
+        let id = try XCTUnwrap(request.block)
+        XCTAssertEqual(block.port?.names.now, [Self.app, Self.sign, Self.login, Self.part])
+        XCTAssertFalse(l.commands.isSpare(id), "a page that is closed to save memory would be signed out")
+        await moves(block, Self.sign, "/set")
+        await moves(block, Self.app, "/home")
+        XCTAssertEqual(request.state, .page, "a site before the signature is no landing")
+        await moves(block, Self.sign, "/set")
+        try l.rig.sent(request)
+        XCTAssertEqual(request.state, .sent)
+        XCTAssertFalse(request.needsPerson)
+        let shown = l.host.placed.count
+        await moves(block, Self.sign, "/consent")
+        let isOffered = await until { request.needsPerson }
+        XCTAssertTrue(isOffered)
+        XCTAssertEqual(l.host.placed.count, shown + 1, "the pane is shown once more")
+        let waits = l.fields(try await l.send("web.sign_in", ["id": .string(request.id)]))
+        XCTAssertEqual(waits, ["id": .string(request.id), "state": .string("sent"), "target": .string("t"), "block": .string(id), "reason": .string(WebSignIns.personsPage)])
+        for (command, args) in [("web.click", ["ref": ControlJSON.string("s1:e1")]), ("web.snapshot", [:])] {
+            let no = try await l.send(command, args.merging(["block": .string(id)]) { a, _ in a })
+            XCTAssertEqual(no, .failure(WebBlockCommands.shutWords, code: "busy"), command)
+        }
+        _ = await js(block.view, "a.click(), 1")   // the person's
+        await isIn(request, .signedIn)
+        XCTAssertFalse(request.needsPerson)
+        XCTAssertEqual(block.address, "https://\(Self.app)")
+        XCTAssertEqual(block.port?.names.now, [Self.app, Self.part])
+        let left = await store.httpCookieStore.allCookies().map(\.domain).filter { $0.hasSuffix("idp.test") }
+        XCTAssertEqual(left, [])
+        let done = l.fields(try await l.send("web.sign_in", ["id": .string(request.id)]))
+        XCTAssertEqual(done, ["id": .string(request.id), "state": .string("signed_in"), "target": .string("t"), "block": .string(id)])
+        let settled = await until { !block.view.isLoading }
+        XCTAssertTrue(settled)
+        let sees = try await l.send("web.snapshot", ["block": .string(id)])
+        XCTAssertEqual(sees.ok, true, "the agent has its eyes back: \(sees)")
+        XCTAssertFalse(l.rig.notes.joined().contains("test"))
+        XCTAssertTrue(l.commands.signIns.end(login: try XCTUnwrap(request.login)))
+        XCTAssertEqual(block.port?.names.now, [])
+        XCTAssertTrue(l.b.ids.isEmpty)
+    }
+
+    /// The removal is held: the walls are narrow already, and nobody is told of a login.
+    func testNoLoginBeforeEverythingIsReadBack() async throws {
+        let s = try site(), l = landing(s), (request, block) = try await opened(l), waits = WebBox(false), go = WebBox(false)
+        await moves(block, Self.sign, "/set")
+        block.empties = { hosts, store in
+            waits.value = true
+            while !go.value { try? await Task.sleep(for: .milliseconds(5)) }
+            return await hosts.empties(store)
+        }
+        try l.rig.sent(request)
+        await moves(block, Self.app, "/home")
+        let isHeld = await until { waits.value }
+        XCTAssertTrue(isHeld)
+        XCTAssertEqual(block.hosts?.hasLanded, true)
+        XCTAssertEqual(block.port?.names.now, [Self.app, Self.part], "the port is narrow before anything is removed")
+        XCTAssertEqual(request.state, .sent)
+        XCTAssertTrue(l.commands.signIns.sight(of: "w-1").isShut)
+        let signIn = try XCTUnwrap(l.rig.starts.last).signIn
+        signIn.asks(WebPasskeyQuestion(id: UUID(), ask: try PasskeySample.ask()))
+        XCTAssertTrue(request.question == nil && request.state == .sent, "no question from the landing on")
+        go.value = true
+        await isIn(request, .signedIn)
+    }
+
+    func testALandingThatFailsLeavesNothing() async throws {
+        for isClosed in [false, true] {
+            let s = try site(), l = landing(s), (request, block) = try await opened(l), waits = WebBox(false), go = WebBox(false), port = block.port
+            await moves(block, Self.sign, "/set")
+            block.empties = { _, _ in
+                waits.value = true
+                while !go.value { try? await Task.sleep(for: .milliseconds(5)) }
+                return isClosed   // something was still there
+            }
+            try l.rig.sent(request)
+            _ = await js(block.view, "location.href = 'https://\(Self.app)/home', 1")
+            let isHeld = await until { waits.value }
+            XCTAssertTrue(isHeld)
+            if isClosed { l.b.close("w-1") }
+            go.value = true
+            await isIn(request, .failed)
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertTrue(request.state == .failed && request.login == nil)
+            XCTAssertTrue(l.b.ids.isEmpty && l.commands.owners.isEmpty)
+            XCTAssertEqual(port?.names.now, [])
+            let over = l.fields(try await l.send("web.sign_in", ["id": .string(request.id)]))
+            XCTAssertEqual(over, ["id": .string(request.id), "state": .string("failed"), "target": .string("t"), "reason": .string(WebSignIns.broken)])
+        }
+    }
+
+    func testASignInWhoseStartPageDoesNotLoadIsNone() async throws {
+        let s = try site(), l = landing(s), request = try l.rig.ask("t")
+        l.b.startPort = { proxy, _, onEnd in try await proxy.openPort(onEnd: onEnd) }   // a port that takes every host
+        _ = l.commands.signIns.open(request.id, raw())
+        await isIn(request, .failed)
+        XCTAssertTrue(request.block == nil && l.b.ids.isEmpty && l.commands.owners.isEmpty)
+        let isGone = await until { l.host.removed == ["w-1"] }
+        XCTAssertTrue(isGone, "its pane")
+        XCTAssertEqual(s.requests.count, 0)
+    }
+
+    /// The end comes while the block still opens.
+    func testAnEndWhileTheBlockOpensLeavesNoBlock() async throws {
+        let s = try site(), l = landing(s), go = WebBox(false), port = l.b.startPort, request = try l.rig.ask("t")
+        l.b.startPort = { proxy, names, onEnd in
+            while !go.value { try? await Task.sleep(for: .milliseconds(5)) }
+            return try await port(proxy, names, onEnd)
+        }
+        _ = l.commands.signIns.open(request.id, raw())
+        let isSeated = await until { l.commands.owners["w-1"] != nil }
+        XCTAssertTrue(isSeated)
+        l.commands.signIns.endAll()
+        XCTAssertEqual(request.state, .gone)
+        XCTAssertTrue(l.b.ids.isEmpty && l.commands.owners.isEmpty, "at once, not after the load")
+        go.value = true
+        let isGone = await until { l.host.removed.count == 2 }   // by the end, and by the open that finds it over
+        XCTAssertTrue(isGone)
+        XCTAssertTrue(l.b.ids.isEmpty && request.state == .gone && request.block == nil)
+        XCTAssertEqual(l.rig.closed, ["w-1"])
+        XCTAssertEqual(s.requests.count, 0)
+    }
+
+    // MARK: M3.6
+
+    /// Every command that names a block, by the registry's own list: a new one that goes round the gate answers something else here.
+    func testNoCommandSeesThePageBetweenTheSignatureAndTheLanding() async throws {
+        let s = try site(), l = landing(s), go = WebBox(false), port = l.b.startPort
+        l.b.startPort = { proxy, names, onEnd in
+            while !go.value { try? await Task.sleep(for: .milliseconds(5)) }
+            return try await port(proxy, names, onEnd)
+        }
+        let request = try l.rig.ask("t")
+        _ = l.commands.signIns.open(request.id, raw())
+        let isSeated = await until { l.commands.owners["w-1"] != nil }
+        XCTAssertTrue(isSeated)
+        func walk(_ what: String, line: UInt = #line) async throws {
+            var walked: [String] = [], without: [String] = []
+            for (name, command) in l.registry.commands.sorted(by: { $0.key < $1.key }) {
+                guard command.args["block"] != nil else { without.append(name); continue }
+                if name == "web.close" { continue }
+                var args: [String: ControlJSON] = [:]
+                for (key, arg) in command.args where arg.required {
+                    args[key] = arg.type == "array" ? .array([.object(["click": .string("s1:e1")])]) : .string(key == "url" ? "https://\(Self.app)/" : "s1:e1")
+                }
+                args["block"] = .string("w-1")
+                let reply = try await l.send(name, args)
+                XCTAssertEqual(reply, .failure(WebBlockCommands.shutWords, code: "busy"), "\(name), \(what)", line: line)
+                walked.append(name)
+            }
+            XCTAssertEqual(without, ["web.list", "web.sign_in"], "a command without a block shows nothing of a page", line: line)
+            XCTAssertGreaterThanOrEqual(walked.count, 12, line: line)
+            guard case .array(let rows)? = l.fields(try await l.send("web.list"))["blocks"], case .object(let row)? = rows.first else { return XCTFail("no list", line: line) }
+            XCTAssertEqual([row["address"], row["title"]], [.string(""), .string("")], what, line: line)
+        }
+        try await walk("while it opens")
+        go.value = true
+        let isThere = await until { request.block != nil }
+        XCTAssertTrue(isThere)
+        let block = try XCTUnwrap(l.b.blocks["w-1"]), owner = try XCTUnwrap(l.commands.owners["w-1"])
+        await moves(block, Self.sign, "/login")
+        let sees = try await l.send("web.snapshot", ["block": .string("w-1")])
+        XCTAssertEqual(sees.ok, true, "before the signature the agent goes on in it: \(sees)")
+        XCTAssertTrue(owner.console.isFree())
+        let running = Task { try await l.send("web.wait", ["block": .string("w-1"), "text": .string("never there")]) }
+        let runs = await until { owner.running?.isWait == true }
+        XCTAssertTrue(runs)
+
+        try l.rig.sent(request)
+        let ended = try await running.value
+        XCTAssertEqual(ended, .failure(WebBlockCommands.shutWords, code: "busy"), "what ran into the signature")
+        XCTAssertFalse(owner.console.isFree())
+        try await walk("with the answer")
+        let again = try l.rig.question(request)
+        XCTAssertEqual(request.state, .question)
+        try await walk("the page asks once more")
+        try l.rig.ends(again, .stopped)
+        await moves(block, Self.sign, "/consent")
+        let isOffered = await until { request.needsPerson }
+        XCTAssertTrue(isOffered)
+        try await walk("a page for the person")
+        let closed = try await l.send("web.close", ["block": .string("w-1")])
+        XCTAssertEqual(closed.ok, true, "closing is left")
+        XCTAssertEqual(request.state, .failed)
+    }
+
+    // MARK: G1
+
+    func testAPartThatIsASignInHostGetsNoCookieAfterTheLanding() async throws {
+        let held = OSAllocatedUnfairLock<(@Sendable (WebTestServer.Reply) -> Void)?>(initialState: nil)
+        let s = try server(https: WebTestCertificate.all().named) { r, done in
+            if r.path == "/late" { held.withLock { $0 = done } } else { Self.site(r, done) }
+        }
+        let b = blocks(s), block = try await opened(b, start(parts: [Self.part, Self.login, "x.okta.com"])), store = block.view.configuration.websiteDataStore
+        XCTAssertEqual(block.hosts?.cookieless, [Self.login, "x.okta.com"], "of the never list too")
+        await goes(b, Self.login, "/set")
+        await goes(b, Self.app, "/set")
+        func asks(_ path: String) async {
+            _ = await js(block.view, """
+            (() => { for (const h of ['\(Self.login)', '\(Self.app)']) fetch('https://' + h + '\(path)', {mode: 'no-cors', credentials: 'include'}).catch(() => {});
+              const e = document.createElement('script'); e.src = 'https://\(Self.login)/x.js?\(path)'; document.head.append(e); return 1 })()
+            """)
+        }
+        func sent(_ host: String, _ path: String) -> [String] { s.requests.filter { Self.host($0) == host && $0.path == path }.map { Self.field("cookie", $0) ?? "" } }
+        await asks("/before")
+        let came = await until { sent(Self.login, "/before").count == 1 && sent(Self.login, "/x.js").count == 1 && sent(Self.app, "/before").count == 1 }
+        XCTAssertTrue(came)
+        XCTAssertTrue(sent(Self.login, "/before").allSatisfy { $0.contains("own=1") }, "before the landing it has its cookie")
+        _ = await js(block.view, "fetch('https://\(Self.login)/late', {mode: 'no-cors', credentials: 'include'}).catch(() => {}), 1")
+        let isHeld = await until { held.withLock { $0 != nil } }
+        XCTAssertTrue(isHeld)
+        let landed = await block.lands()
+        XCTAssertTrue(landed)
+        let cookies = store.httpCookieStore, gone = await cookies.allCookies().contains { $0.domain == Self.login }
+        XCTAssertFalse(gone)
+        held.withLock { $0 }?(.init(type: "text/plain", body: "late", headers: ["Set-Cookie: late=1; Secure; Path=/"]))
+        await settle()
+        let isBack = await cookies.allCookies().contains { $0.name == "late" }
+        print("WEB LANDING the late answer's cookie is stored: \(isBack)")
+        // Whatever WebKit made of the late one, there is a cookie now.
+        await cookies.setCookie(try XCTUnwrap(HTTPCookie(properties: [.name: "new", .value: "1", .domain: Self.login, .path: "/", .secure: "TRUE"])))
+        await asks("/after")
+        let goesOn = await until { sent(Self.login, "/after").count == 1 && sent(Self.login, "/x.js").count == 2 && sent(Self.app, "/after").count == 1 }
+        XCTAssertTrue(goesOn, "scripts and requests still go there")
+        let ran = await until { await self.js(block.view, "String(window.ran)") == "2" }
+        XCTAssertTrue(ran, "and run")
+        XCTAssertEqual(sent(Self.login, "/after") + [sent(Self.login, "/x.js").last ?? "none"], ["", ""])
+        XCTAssertTrue(sent(Self.app, "/after").allSatisfy { $0.contains("own=1") }, "the site keeps its own")
+        let json = WebRules.json(for: [Self.app, Self.login], cookieless: [Self.login])
+        XCTAssertTrue(json.contains(#""^wss://app"#) && !json.contains(#""^wss://login"#), json)
+    }
+
+    // MARK: G2
+
+    /// A block at a port it does not know, so that the landing cuts no tunnel and the held page can still come.
+    private func alone(_ s: WebTestServer) async throws -> WebBlock {
+        let proxy = WebProxy(parts: WebTestProxies(to: s).parts), hosts = WebHostLists(try start())
+        addTeardownBlock { proxy.stop() }
+        _ = try await proxy.start()
+        let port = try await proxy.openPort { _ in }, compiled = await WebRules(storageRoot: tempDir("web-lists")).list(for: hosts)
+        let block = WebBlock(hosts: hosts, rules: try XCTUnwrap(compiled), proxy: WebBlockProxy(port.at), port: nil)
+        addTeardownBlock { @MainActor in block.close() }
+        takesCertificates(block)
+        let state = await block.load(hosts.target.start, within: .seconds(15))
+        XCTAssertEqual(state, .loaded)
+        return block
+    }
+
+    func testAPageLetInJustBeforeTheLandingIsNoLogin() async throws {
+        for isAfter in [false, true] {
+            let s = try site(), block = try await alone(s), takes = try XCTUnwrap(delegates.last), waits = WebBox(false), go = WebBox(isAfter)
+            block.empties = { hosts, store in
+                waits.value = true
+                while !go.value { try? await Task.sleep(for: .milliseconds(5)) }
+                return await hosts.empties(store)
+            }
+            takes.holdsAnswer = true
+            _ = await js(block.view, "location.href = 'https://\(Self.sign)/login', 1")
+            let isHeld = await until { takes.answer != nil }
+            XCTAssertTrue(isHeld)
+            XCTAssertEqual(block.address, "https://\(Self.app)")
+            let landing = Task { await block.lands() }
+            let begun = await until { waits.value }
+            XCTAssertTrue(begun)
+            if isAfter {
+                let landed = await landing.value
+                XCTAssertTrue(landed)
+                takes.answer?()
+                let ended = await until { block.crashed }
+                XCTAssertTrue(ended, "a page the lists do not allow ends the block")
+                XCTAssertEqual(block.address, "")
+                let isOver = await until { block.whyOver == WebBlock.outsideCame }
+                XCTAssertTrue(isOver)
+            } else {
+                takes.answer?()
+                let came = await until { block.address == "https://\(Self.sign)" }
+                XCTAssertTrue(came)
+                go.value = true
+                let landed = await landing.value
+                XCTAssertFalse(landed, "the page on screen is no site")
+            }
+        }
+    }
+
+    // MARK: a frame of a sign-in host
+
+    func testNoLandingOnAPageWithALivingFrameOfASignInHost() async throws {
+        let s = try site(), l = landing(s), (request, block) = try await opened(l)
+        XCTAssertEqual(block.landingHost, Self.app)
+        await moves(block, Self.app, "/framed")
+        let isFramed = await until { s.saw("/frame") == 1 && !block.view.isLoading }
+        XCTAssertTrue(isFramed)
+        XCTAssertNil(block.landingHost)
+        let window = hiddenWindow(block.view), id: [String: ControlJSON] = ["block": .string("w-1")]
+        // What such a frame would give an agent; the same before the signature as after a landing.
+        let nodes = try await l.send("web.snapshot", id), text = String(decoding: try JSONEncoder().encode(nodes), as: UTF8.self)
+        let picture = l.fields(try await l.send("web.screenshot", id))
+        print("WEB LANDING a living frame, snapshot: \(text)")
+        print("WEB LANDING a living frame, picture: covered \(String(describing: picture["covered"])) \(String(describing: picture["error"]))")
+        for (n, ref) in text.matches(of: /"(s\d+:e\d+)"/).map({ String($0.1) }).enumerated() where n < 6 {
+            let click = try await l.send("web.click", id.merging(["ref": .string(ref)]) { a, _ in a })
+            print("WEB LANDING a living frame, click \(ref): ok \(String(describing: click.ok)) \(click.code ?? "")")
+        }
+        await settle()
+        print("WEB LANDING a living frame heard \(s.saw("/clicked")) clicks")
+        XCTAssertFalse(text.contains("FRAMETEXT") || text.contains("FRAMEBUTTON"), text)
+
+        try l.rig.sent(request)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(request.state == .sent && block.hosts?.hasLanded == false, "it waits for the next page")
+        await moves(block, Self.app, "/home")
+        await isIn(request, .signedIn)
+        withExtendedLifetime(window) {}
+    }
+
+    /// The site asks itself, and its page may stay: with nothing of a sign-in host in it, it lands there.
+    func testASiteThatAsksItselfLandsWhereItIs() async throws {
+        let s = try site(), l = landing(s), (request, _) = try await opened(l)
+        try l.rig.sent(request)
+        XCTAssertEqual(request.state, .sent, "not before the removal")
+        await isIn(request, .signedIn)
+        XCTAssertEqual(l.rig.notes, ["waiting", "page", "question", "sent", "signed_in"])
+    }
+
+    /// Back to a page of the site that held such a frame: WebKit kept the page, and the landing takes that away.
+    func testAPageKeptForBackIsLoadedAnewAfterTheLanding() async throws {
+        let s = try site(), b = blocks(s), block = try await opened(b, start())
+        await goes(b, Self.app, "/framed")
+        let isFramed = await until { s.saw("/frame") == 1 && !block.view.isLoading }
+        XCTAssertTrue(isFramed)
+        _ = await js(block.view, "window.mark = 'kept', 1")
+        await goes(b, Self.app, "/home")
+        block.view.goBack()
+        let back = await titled(b, "a", "/framed")
+        XCTAssertTrue(back, late)
+        let before = await js(block.view, "String(window.mark)")
+        print("WEB LANDING back before the landing: \(before), and the page may land: \(block.landingHost != nil)")
+        XCTAssertNil(block.landingHost, "a page from the history may bring its frames with it")
+        _ = await js(block.view, "window.mark = 'kept', 1")
+        await goes(b, Self.app, "/home2")
+        let landed = await block.lands()
+        XCTAssertTrue(landed)
+        let asked = seen(s).filter { $0.host == Self.sign }.count
+        block.view.goBack()
+        let again = await titled(b, "a", "/framed")
+        XCTAssertTrue(again, late)
+        await settle()
+        let after = await js(block.view, "String(window.mark)")
+        print("WEB LANDING back after the landing: \(after)")
+        XCTAssertEqual(after, "undefined", "the kept page is gone")
+        XCTAssertEqual(seen(s).filter { $0.host == Self.sign }.count, asked, "and its frame stays shut")
     }
 }

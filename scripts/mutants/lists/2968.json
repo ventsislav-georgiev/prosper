@@ -9,7 +9,7 @@
      "old": "turns(keeps: vouched == turn)", "new": "turns(keeps: true)",
      "expect": "killed", "filter": "WebConsoleTests/testAPageThatBeganInTheirTime", "note": "what it wrote before they gave it back would be told"},
     {"name": "m3_lines_from_before_sharing", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
-     "old": "!$0.isHidden && !$0.taking.isOn } ?? false", "new": "!$0.taking.isOn } ?? false",
+     "old": "!$0.isHidden && !$0.taking.isOn && !$0.isShut() } ?? false", "new": "!$0.taking.isOn && !$0.isShut() } ?? false",
      "expect": "killed", "filter": "WebConsoleTests/testAPageOfThePerson", "note": "the person's own page would be heard before they share it"},
     {"name": "m4_a_frame_of_another_site", "file": "app/Sources/ProsperWebBlock/WebConsole.swift",
      "old": "guard isOurs, !isBetween", "new": "guard !isBetween",

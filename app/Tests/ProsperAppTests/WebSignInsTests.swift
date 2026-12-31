@@ -745,7 +745,7 @@ import XCTest
             var args = ["block": ControlJSON.string("w-1")]
             if command == "web.open" { args["url"] = .string("https://shop.example/") }
             let reply = try await r.send(command, args)
-            XCTAssertEqual(reply.code, "invalid", command)
+            XCTAssertEqual(reply, .failure(WebBlockCommands.shutWords, code: "busy"), command)
         }
         let again = try r.rig.question(request)
         check(none, none, "asked once more")

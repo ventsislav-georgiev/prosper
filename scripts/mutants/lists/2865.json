@@ -6,7 +6,7 @@
      "old": "\\(page, privacy: .private)", "new": "\\(page, privacy: .public)",
      "expect": "killed", "filter": "WebBlockTargetTests/testAPagesAddressIsPrivateInTheLog", "note": "any program of this user reads the host"},
     {"name": "m2_the_address_is_in_the_public_part", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
-     "old": "Self.failure(state))\", WebAddress.origin(target))", "new": "Self.failure(state)) \\(WebAddress.origin(target))\", WebAddress.origin(target))",
+     "old": "Self.failure(state))\", hosts == nil ? WebAddress.origin(target) : nil)", "new": "Self.failure(state)) \\(WebAddress.origin(target))\", WebAddress.origin(target))",
      "expect": "killed", "filter": "WebBlocksTests/testAnOpenBlockHasAViewAndAStateWithoutThePath", "note": "as before #2865"},
     {"name": "m3_a_closed_block_was_never_hidden", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
      "old": "owners[id]?.isHidden ?? closedHidden.contains(id)", "new": "owners[id]?.isHidden ?? false",

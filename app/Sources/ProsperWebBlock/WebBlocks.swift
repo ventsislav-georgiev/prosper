@@ -101,6 +101,8 @@ public struct WebBlockState: Equatable, Sendable {
     var console: @MainActor (String) -> WebConsole? = { _ in nil }
     /// #3224: to the same: what the block's page asked for and did not get; nil: a page of another site is there.
     var noted: @MainActor (String, WebNotice?) -> Void = { _, _ in }
+    /// #3355: a page of the sign-in block came (false) or has loaded (true). For the one WebBlockCommands.
+    var paged: @MainActor (_ id: String, _ isDone: Bool) -> Void = { _, _ in }
     /// A test's own proxy in the place of ours.
     private let given: WebBlockProxy?
     private let parts: WebProxyParts
@@ -159,7 +161,7 @@ public struct WebBlockState: Equatable, Sendable {
     }
 
     /// #2921: opens the block of a sign-in at the start address of its target, with its lists in the guard, the rule list and the port.
-    /// `id` must be a new one. If it does not load, nothing is left of it. Nothing in the app calls it yet (`WebSignInSeams.open`).
+    /// `id` must be a new one. If it does not load, nothing is left of it. From `WebSignInSeams.open`.
     func open(_ id: String, signIn start: WebSignInStart) async -> WebOpenState {
         guard signIns[id] == nil, !ids.contains(id) else { return .refused("there is a page already") }
         let hosts = WebHostLists(start)
@@ -245,6 +247,7 @@ public struct WebBlockState: Equatable, Sendable {
             block.taking = { [weak self] in self?.taking(id) }
             block.console = { [weak self] in self?.console(id) }
             block.noted = { [weak self] in self?.noted(id, $0) }
+            block.paged = { [weak self] in self?.paged(id, $0) }
             // A page of the person that is not shared does not even hold a line.
             if console(id) != nil, !isHidden(id) { block.view.configuration.userContentController.addUserScript(WebConsoleScript.starts(true)) }
             blocks[id] = block
@@ -255,7 +258,8 @@ public struct WebBlockState: Equatable, Sendable {
         // #2836: stopped by the person, with a page to stay on or something newer in its view.
         let stays = state == WebBlock.stopped && (block.hasPage || opening[id] != mine)
         if !stays { if state != .loaded, blocks[id] === block { end(id) } }
-        tell("web block: a page \(state == .loaded ? "loaded" : Self.failure(state))", WebAddress.origin(target))
+        // Not even in private where a sign-in goes.
+        tell("web block: a page \(state == .loaded ? "loaded" : Self.failure(state))", hosts == nil ? WebAddress.origin(target) : nil)
         return state
     }
 

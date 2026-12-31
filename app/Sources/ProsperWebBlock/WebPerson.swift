@@ -184,7 +184,7 @@ extension WebBlockCommands {
     /// #2796: the host may close block `id` to save memory: an agent opened it, it has a page, nothing runs on it, and the person
     /// never took it: they may have signed in there. A press that became a selection counts as taken here.
     public func isSpare(_ id: String) -> Bool {
-        guard let owner = owners[id], !owner.isPersons, owner.taking.count == 0, owner.running == nil, owner.moving == nil else { return false }
+        guard let owner = owners[id], !owner.isPersons, owner.taking.count == 0, owner.running == nil, owner.moving == nil, !signIns.holds(id) else { return false }
         return blocks.state(of: id)?.isCrashed == false
     }
 
@@ -424,6 +424,7 @@ extension WebBlockCommands {
         owner.moving = mine
         defer { if owner.moving === mine { owner.moving = nil } }
         let state = await blocks.open(owner.id, url, strict: strict, again: again)
+        isLost(owner, state)
         guard owner.moving === mine, let state else { return .over }
         switch state {
         case .refused(let reason) where again: return .refused(reason)

@@ -380,6 +380,17 @@ import WebKit
     /// here, not in the commands, so they hold for the person's own ways too: the address line, Back and the page's links.
     let hosts: WebHostLists?
 
+    /// #3355: told of each page of a sign-in that came (false) and that has loaded (true). From WebBlocks.
+    var paged: @MainActor (_ isDone: Bool) -> Void = { _ in }
+    /// #3355: the page on screen may hold a living frame of a host the landing shuts. Such a frame would stay, so no landing begins there.
+    private var hasOutsideFrame = false
+    /// The main frame goes back or forward: a page WebKit kept comes with its frames, and the guard is not asked about these.
+    private var comesBack = false
+    /// #3355: the landing is through, or this view was made after it.
+    private var isThrough: Bool
+    /// #3355: removes what the sign-in hosts left and reads it back. The tests hold it, or make it fail, here.
+    var empties: @MainActor (WebHostLists, WKWebsiteDataStore) async -> Bool = { await $0.empties($1) }
+
     convenience init(hosts: WebHostLists, rules: WKContentRuleList, proxy: WebBlockProxy, port: WebProxyPort?) {
         self.init(kind: .internet, rules: rules, proxy: proxy, port: port, strict: hosts.target.strict, signIn: hosts.start.signIn, hosts: hosts)
     }
@@ -387,6 +398,7 @@ import WebKit
     package init(kind: WebBlockKind, rules: WKContentRuleList, proxy: WebBlockProxy, port: WebProxyPort? = nil, strict: Bool = false,
                  signIn: WebSignIn? = nil, hosts: WebHostLists? = nil) {
         (self.kind, self.port, isStrict, self.hosts) = (kind, port, strict, hosts)
+        isThrough = hosts?.hasLanded == true
         let guardian = WebBlockGuard(kind: kind)
         view = WebBlockView(guardian: guardian, configuration: Self.configuration(rules: rules, proxy: proxy, strict: strict))
         passkeys = signIn.map { [view] in WebPasskeys($0, in: view) }
@@ -432,20 +444,52 @@ import WebKit
 
     func allows(_ url: URL?, inMainFrame: Bool) -> Bool { hosts?.allows(url, inMainFrame: inMainFrame) ?? true }
 
-    /// THE LANDING: from now on the sign-in hosts are shut, and what they left in the block is removed. For #3355, before the state turns. False,
-    /// and the sign-in must end: the block is gone, or something was still there. False with nothing changed: the page is not on a site.
-    ///
-    /// In this order, or a request on its way could leave a cookie after they were removed: the guard and the rule list in one turn, then
-    /// the port, which cuts the tunnels, and only when that is done the cookies and the storage.
-    func lands() async -> Bool {
-        guard let hosts, let rules = hosts.rules, !crashed, view.guardian.block != nil,
-              hosts.hasLanded || committed.flatMap(WebAddress.host(of:)).map(hosts.target.sites.contains) == true else { return false }
+    /// #3355: the host of the page on screen when the sign-in may land there: a site, and nothing of a sign-in host lives in the page.
+    var landingHost: String? { isOnSite && !hasOutsideFrame ? committed.flatMap(WebAddress.host(of:)) : nil }
+    private var isOnSite: Bool { committed.flatMap(WebAddress.host(of:)).map { hosts?.target.sites.contains($0) == true } == true }
+
+    /// The first step of the landing, in the turn that finds the page on a site, so that no frame of a sign-in host comes in any more: the
+    /// guard and the rule list. False with nothing changed: the page is not on a site, or the block is gone.
+    func shuts() -> Bool {
+        guard let hosts, let rules = hosts.rules, !crashed, view.guardian.block != nil, hosts.hasLanded || isOnSite else { return false }
+        if hosts.hasLanded { return true }
         hosts.lands()
         view.configuration.userContentController.add(rules.after)
         view.configuration.userContentController.remove(rules.until)
+        return true
+    }
+
+    /// THE LANDING: from now on the sign-in hosts are shut, and what they left in the block is removed. Before the state turns
+    /// (WebSignIns.arrived). False, and the sign-in must end: the block is gone, another page came, or something was still there.
+    ///
+    /// In this order, or a request on its way could leave a cookie after they were removed: `shuts`, then the port, which cuts the
+    /// tunnels, and only when that is done the cookies and the storage.
+    func lands() async -> Bool {
+        guard let hosts, shuts() else { return false }
         await port?.narrow(to: hosts.names)
-        let isEmpty = await hosts.empties(view.configuration.websiteDataStore)
-        return isEmpty && !crashed && view.guardian.block != nil
+        let isEmpty = await empties(hosts, view.configuration.websiteDataStore)
+        // G2 of #2921: the answer of another page may have been let in just before.
+        guard isEmpty, !crashed, view.guardian.block != nil, isOnSite else { return false }
+        isThrough = true
+        return true
+    }
+
+    static let outsideCame = WebOpenState.failed("a page outside this sign-in came")
+    /// G2 of #2921: such a page is on screen after the landing. Shut at once and ended in the next turn: WebKit takes no end of the process
+    /// within its own news of a page.
+    private func endsOutside() -> Bool {
+        guard isThrough, let hosts else { return false }
+        let pages = [committed, view.backForwardList.currentItem?.url].compactMap { $0 }
+        if pages.allSatisfy({ hosts.allows($0, inMainFrame: true) }) { return false }
+        (committed, crashed) = (nil, true)
+        closesPort()
+        Task { if view.guardian.block != nil { proxyDied(Self.outsideCame) } }
+        return true
+    }
+
+    /// The guard let a move go on (#3355).
+    func passes(_ url: URL?, inMainFrame: Bool, _ type: WKNavigationType) {
+        if inMainFrame { comesBack = type == .backForward } else if hosts?.shutsLater(url) == true { hasOutsideFrame = true }
     }
 
     /// The guard refused a move of the main frame by the lists. Of a reload and a step WebKit tells no start and no failure.
@@ -796,6 +840,8 @@ import WebKit
         committed = isUnnamed ? nil : view.url
         // #3383: the old page anew is not what was asked for: the open that will take it away still runs.
         if !isAsking { (awaitsCommit, wasPassed, isLost) = (ahead != nil && newest === ahead, false, false) }
+        (hasOutsideFrame, comesBack) = (comesBack, false)
+        if hosts != nil, !endsOutside() { paged(false) }
     }
 
     func finished(_ navigation: WKNavigation?) {
@@ -925,6 +971,7 @@ import WebKit
             if action.targetFrame == nil { opensHere(action, in: webView) }
             return
         }
+        block?.passes(url, inMainFrame: action.targetFrame?.isMainFrame != false, action.navigationType)
         if action.shouldPerformDownload {
             decisionHandler(.cancel)
             block?.downloads(url, .link)
@@ -1038,6 +1085,7 @@ import WebKit
     package func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         (webView as? WebBlockView)?.pageFinished()
         block?.finished(navigation)
+        if block?.hosts != nil { block?.paged(true) }
     }
     package func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { block?.failed(navigation, error) }
     package func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { block?.failed(navigation, error) }
