@@ -1,0 +1,30 @@
+{
+  "entry": 3396,
+  "filter": "ProcessLabSessionTests|ProcessMemoryToolSessionTests|ProcessMemoryToolClientTests",
+  "mutants": [
+    {"name": "m1_any_answer_fits_any_call", "file": "app/Sources/ProcessMemoryToolAppSide/MemoryToolClient.swift",
+     "old": "guard let waiting = calls[number], Self.fits(reply, waiting.call) else {", "new": "guard let waiting = calls[number] else {",
+     "expect": "killed", "filter": "ProcessMemoryToolClientTests/testAnAnswerThatDoesNotFitItsCallEndsTheTool", "note": "sec-1, K2"},
+    {"name": "m2_a_part_of_memory_becomes_all_of_it", "file": "app/Sources/ProcessMemoryToolAppSide/MemoryToolClient+Session.swift",
+     "old": "            guard search.range == .all else { throw .onlyAllMemory }\n            guard let step", "new": "            guard let step",
+     "expect": "killed", "filter": "ProcessMemoryToolSessionTests/testAPartOfMemoryIsRefused", "note": "searched everywhere without a word"},
+    {"name": "m3_an_older_tool_counts", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+     "old": "        guard from == turn else { return }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabSessionTests/testNothingOfAnOlderToolCounts", "note": "sec-1, G1"},
+    {"name": "m4_an_end_said_before_the_search_began", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+     "old": "        case .done(let found):\n            guard let running, running.hasStarted else", "new": "        case .done(let found):\n            guard let running else",
+     "expect": "killed", "filter": "ProcessLabSessionTests/testNothingLateOfAnEndedSearchReachesTheNext", "note": "the wire has no numbers"},
+    {"name": "m5_rows_of_the_hits_before", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+     "old": "            guard session.listTurn == list else { return session.pump() }\n            if from == wanted.lowerBound", "new": "            if from == wanted.lowerBound",
+     "expect": "killed", "filter": "ProcessLabSessionTests/testAnswersAfterTheHitsChangedAreDropped", "note": "other hits under the new count"},
+    {"name": "m6_a_broken_tool_leaves_its_rows", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+     "old": "case .ended, .lost where wasOpen:", "new": "case .ended, .lost, .broken where wasOpen:",
+     "expect": "killed", "filter": "ProcessLabSessionTests/testABrokenToolLeavesNothing", "note": "sec-1, G1"},
+    {"name": "m7_a_timer_with_nothing_on_screen", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+     "old": "let isLive = state == .open && !onScreen.isEmpty", "new": "let isLive = state == .open",
+     "expect": "killed", "filter": "ProcessLabSessionTests/testOnlyWhatIsOnScreenIsAskedForAlsoOfTenMillion", "note": "twice a second for nobody"},
+    {"name": "m8_open_again_offers_another_program", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+     "old": "$0.path == program.path && $0.bundleID == program.bundleID && ", "new": "$0.path == program.path && ",
+     "expect": "killed", "filter": "ProcessLabSessionTests/testOpenAgainIsOfferedForTheSameProgramAndOnlyPressed", "note": "the same place, not the same program"}
+  ]
+}

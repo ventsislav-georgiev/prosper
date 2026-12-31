@@ -1,0 +1,127 @@
+import Foundation
+import ProcessMemoryCore
+import ProcessMemoryToolCore
+
+/// #3396: the client as the session of Process Lab asks it (MemoryTool): its questions as calls, and the answers back.
+extension MemoryToolClient: MemoryTool {
+    package func ask(_ question: MemoryAsk, _ answer: @escaping @Sendable (Result<MemoryAnswer, MemoryNo>) -> Void) {
+        let call: LabCall
+        do throws(MemoryNo) { call = try LabCall.of(question) } catch { return answer(.failure(error)) }
+        self.call(call) { answer(MemoryAnswer.of($0)) }
+    }
+}
+
+extension LabCall {
+    /// The one place where an order of the panel becomes a call. #3397: the wire has no place for `range` yet, and all of memory
+    /// is never searched in its stead.
+    package static func of(_ question: MemoryAsk) throws(MemoryNo) -> LabCall {
+        switch question {
+        case .first(let search):
+            guard search.range == .all else { throw .onlyAllMemory }
+            guard let step = UInt16(exactly: search.step) else { throw .scan(.badStep) }
+            return .scanStart(LabRule(search), step: step, RegionFilter())
+        case .next(let search):
+            guard search.range == .all else { throw .onlyAllMemory }
+            return .scanNext(LabRule(search))
+        case .undo: return .scanUndo
+        case .rows(let from, let count):
+            guard let from = UInt64(exactly: from), let count = UInt16(exactly: count) else { throw .tooLong }
+            return .results(from: from, count: count)
+        case .values(let spots):
+            var pieces: [LabPiece] = []
+            for spot in spots {
+                guard let count = UInt32(exactly: spot.count) else { throw .tooLong }
+                pieces.append(LabPiece(address: spot.address, count: count))
+            }
+            return .readMany(pieces)
+        }
+    }
+}
+
+extension LabRule {
+    init(_ search: MemorySearch) {
+        let rule = search.rule
+        switch rule.subject {
+        case .number(let type):
+            self.init(rule.kind, type, first: search.first, second: search.second, isNot: rule.isNot, isPercent: rule.isPercent, locale: MemorySearch.locale)
+        case .text: self.init(rule.kind, searchText: search.first, ignoresCase: search.ignoresCase, isNot: rule.isNot)
+        case .bytes: self.init(rule.kind, searchBytes: search.first, isNot: rule.isNot)
+        }
+    }
+}
+
+extension MemoryAnswer {
+    package static func of(_ reply: MemoryToolClient.Reply) -> Result<MemoryAnswer, MemoryNo> {
+        switch reply {
+        case .success(.started): .success(.started)
+        case .success(.undone(let hits)): .success(.undone(found: Int(clamping: hits.count)))
+        case .success(.results(let rows)): .success(.rows(rows.map { MemoryRow(address: $0.address, old: $0.old, now: $0.now, form: $0.form) }))
+        case .success(.pieces(let pieces)): .success(.values(pieces))
+        case .success(.regions): .failure(.unreadable)   // never asked for here
+        case .success(.refused(let no)): .failure(MemoryNo(no))
+        case .failure(.tooMuch): .failure(.tooLong)
+        case .failure(.badRule): .failure(.scan(.badRule))
+        case .failure(.tooManyCalls): .failure(.busy)
+        case .failure(.notOpen): .failure(.notOpen)
+        case .failure(.ended): .failure(.over)
+        }
+    }
+}
+
+extension MemoryNo {
+    package init(_ no: LabNo) {
+        self = switch no {
+        case .badRule: .scan(.badRule)
+        case .badStep: .scan(.badStep)
+        case .needsEarlierScan: .scan(.needsEarlierScan)
+        case .firstScanOnly: .scan(.firstScanOnly)
+        case .alreadyScanning: .scan(.alreadyScanning)
+        case .otherType, .otherSubject: .otherKind
+        case .nothingToUndo: .nothingToUndo
+        case .unreadable: .unreadable
+        case .file: .file
+        }
+    }
+}
+
+extension MemoryNews {
+    package init(_ event: MemoryToolEvent) {
+        self = switch event {
+        case .opened: .opened
+        case .news(.progress(let done, let all)): .progress(done: done, all: all)
+        case .news(.scanDone(let hits)): .done(found: Int(clamping: hits.count))
+        case .news(.scanStopped(let why, let limit)):
+            switch why {
+            case .cancelled: .stopped(.cancelled)
+            case .noRegions: .stopped(.noRegions)
+            case .results: .stopped(.results(limit: Int(clamping: limit)))
+            case .memory: .stopped(.memory(limit: Int(clamping: limit)))
+            case .disk: .stopped(.disk(limit: limit))
+            case .freeSpace: .stopped(.freeSpace(mustStay: limit))
+            case .file: .stopped(.someFile, words: "The search stopped: its values could not be kept on the disk.")
+            }
+        case .ended(let end): .over(end.over)
+        }
+    }
+}
+
+extension MemoryToolEnd {
+    /// In words for a person. They name no program, no address and no value.
+    package var over: MemoryOver {
+        switch self {
+        case .failed(let why):
+            switch why {
+            case .gone, .targetEnded: MemoryOver(.ended, why.words)
+            case .cancelled: MemoryOver(.cancelled, why.words)
+            case .system, .itself, .parent, .anotherProgram, .otherUser, .apple, .hardened, .prosper, .protected, .unreadable, .no, .notAllowed:
+                MemoryOver(.refused, why.words)
+            }
+        case .stopped: MemoryOver(.stopped, "The program was closed here.")
+        case .lost: MemoryOver(.lost, "The part of Prosper that reads the program ended unexpectedly. Open the program again to go on.")
+        case .notStarted: MemoryOver(.refused, "The part of Prosper that reads programs did not start.")
+        case .foreign: MemoryOver(.broken, "The part that answered is not Prosper\u{2019}s own, so nothing was opened.")
+        case .broken: MemoryOver(.broken, "The part of Prosper that reads the program gave an answer that makes no sense, so it was ended and its results are gone.")
+        case .oldMacOS: MemoryOver(.refused, "Process Lab needs macOS 15.4 or later.")
+        }
+    }
+}

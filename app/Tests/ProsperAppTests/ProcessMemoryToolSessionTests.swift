@@ -1,0 +1,97 @@
+import Foundation
+@testable import ProcessMemoryCore
+@testable import ProcessMemoryToolAppSide
+@testable import ProcessMemoryToolCore
+import XCTest
+
+/// #3396: the words of the session as calls of the wire, and the tool's answers and ends back.
+final class ProcessMemoryToolSessionTests: XCTestCase {
+    /// What the panel orders after these events, as the session asks it.
+    private func question(_ events: [ScanEvent], locale: String = "en_US") -> MemoryAsk? {
+        var panel = ScanPanel(locale: Locale(identifier: locale)), order: ScanOrder?
+        for event in [.program(.opened)] + events { order = panel.handle(event) }
+        switch order {
+        case .first(_, let rule, let step, let range): return .first(MemorySearch(rule, step: step, range: range, fields: panel.fields, locale: panel.locale))
+        case .next(_, let rule, let step, let range): return .next(MemorySearch(rule, step: step, range: range, fields: panel.fields, locale: panel.locale))
+        default: return nil
+        }
+    }
+    private func call(_ question: MemoryAsk?) -> LabCall? { question.flatMap { try? LabCall.of($0) } }
+    private func no(_ question: MemoryAsk?) -> MemoryNo? {
+        guard let question else { return nil }
+        do throws(MemoryNo) { _ = try LabCall.of(question); return nil } catch { return error }
+    }
+    private let point = MemorySearch.locale
+
+    func testEachSearchBecomesTheCallThatWasTyped() {
+        let done: [ScanEvent] = [.search, .finished(1, .done(found: 3))]
+        let rows: [(String, String, [ScanEvent], LabCall)] = [
+            ("a number", "en_US", [.value("5"), .search], .scanStart(LabRule(.exact, .int32, first: "5", locale: point), step: 4, RegionFilter())),
+            ("a sum in hex", "en_US", [.hex(true), .value("FF + 1"), .everyByte(true), .search],
+             .scanStart(LabRule(.exact, .int32, first: "256", locale: point), step: 1, RegionFilter())),
+            ("a decimal with a comma", "bg_BG", [.shape(.double), .rule(.between), .value("1,5"), .secondValue("2,5"), .search],
+             .scanStart(LabRule(.between, .double, first: "1.5", second: "2.5", locale: point), step: 8, RegionFilter())),
+            ("a text", "en_US", [.shape(.text), .ignoreCase(true), .value("a,b FF"), .search], .scanStart(LabRule(.exact, searchText: "a,b FF", ignoresCase: true), step: 1, RegionFilter())),
+            ("bytes", "en_US", [.shape(.bytes), .value("48 ?? 05"), .search], .scanStart(LabRule(.exact, searchBytes: "48 ?? 05"), step: 1, RegionFilter())),
+            ("not", "en_US", [.value("5")] + done + [.not(true), .next], .scanNext(LabRule(.exact, .int32, first: "5", isNot: true, locale: point))),
+            ("percent", "bg_BG", [.value("5")] + done + [.rule(.upBy), .percent(true), .value("2,5"), .next],
+             .scanNext(LabRule(.upBy, .int32, first: "2.5", isPercent: true, locale: point))),
+            ("nothing typed", "en_US", [.value("5")] + done + [.rule(.changed), .next], .scanNext(LabRule(.changed, .int32, locale: point))),
+            ("a text again", "en_US", [.shape(.text), .ignoreCase(true), .value("a")] + done + [.rule(.changed), .next], .scanNext(LabRule(.changed, searchText: ""))),
+        ]
+        for (what, locale, events, want) in rows {
+            let got = call(question(events, locale: locale))
+            XCTAssertEqual(got, want, what)
+            XCTAssertEqual(got?.makesSense, true, what)
+            XCTAssertEqual(got?.fits, true, what)
+        }
+        XCTAssertEqual(try? LabCall.of(.undo), .scanUndo)
+        XCTAssertEqual(try? LabCall.of(.rows(from: 7, count: 1000)), .results(from: 7, count: 1000))
+        XCTAssertEqual(try? LabCall.of(.values([MemorySpot(address: 9, count: 4)])), .readMany([LabPiece(address: 9, count: 4)]))
+        XCTAssertEqual(no(.rows(from: -1, count: 1)), .tooLong)
+        XCTAssertEqual(no(.rows(from: 0, count: 70_000)), .tooLong)
+        XCTAssertEqual(no(.values([MemorySpot(address: 9, count: -1)])), .tooLong)
+    }
+
+    /// Until the wire has a place for it, all of memory is not searched in its stead.
+    func testAPartOfMemoryIsRefused() {
+        XCTAssertEqual(no(question([.value("5"), .start("1000"), .search])), .onlyAllMemory)
+        XCTAssertEqual(no(question([.value("5"), .end("2000"), .search])), .onlyAllMemory)
+        let next = question([.value("5"), .start("1000"), .search, .finished(1, .done(found: 3)), .next])
+        XCTAssertEqual(no(next), .onlyAllMemory)
+    }
+
+    func testTheLimitsAreThoseOfTheWire() {
+        XCTAssertEqual(MemorySearch.most, LabWire.mostRows)
+        XCTAssertEqual(MemorySearch.most, LabWire.mostPieces)
+        XCTAssertEqual(MemorySearch.mostBytes, LabWire.mostBytes)
+    }
+
+    func testEveryEndHasItsWords() {
+        let rows: [(MemoryToolEnd, MemoryOver.Kind)] = LabFailure.allCases.map { why in
+            (.failed(why), why == .targetEnded || why == .gone ? .ended : why == .cancelled ? .cancelled : .refused)
+        } + [(.stopped, .stopped), (.lost, .lost), (.notStarted, .refused), (.foreign, .broken), (.broken, .broken), (.oldMacOS, .refused)]
+        for (end, kind) in rows {
+            XCTAssertEqual(end.over.kind, kind, "\(end)")
+            XCTAssertTrue(end.over.words.hasSuffix("."), "\(end)")
+            if case .failed(let why) = end { XCTAssertEqual(end.over.words, why.words) }
+            XCTAssertEqual(MemoryNews(.ended(end)), .over(end.over))
+        }
+        XCTAssertEqual(Set(rows.dropFirst(LabFailure.allCases.count).map(\.0.over.words)).count, 6, "each its own")
+    }
+
+    func testEveryRefusalAndEveryStopIsSaid() {
+        for no in LabNo.allCases {
+            let got = MemoryNo(no)
+            if case .scan = got { continue }
+            XCTAssertEqual(got.words?.hasSuffix("."), true, "\(no)")
+        }
+        XCTAssertEqual(MemoryAnswer.of(.success(.refused(.badStep))), .failure(.scan(.badStep)))
+        let ends: [(MemoryToolTrouble, MemoryNo)] = [(.tooMuch, .tooLong), (.badRule, .scan(.badRule)), (.tooManyCalls, .busy), (.notOpen, .notOpen), (.ended(.lost), .over)]
+        for (trouble, want) in ends { XCTAssertEqual(MemoryAnswer.of(.failure(trouble)), .failure(want)) }
+        let stops: [ScanStop] = LabStop.allCases.compactMap { if case .stopped(let why, _) = MemoryNews(.news(.scanStopped($0, limit: 5))) { why } else { nil } }
+        XCTAssertEqual(stops, [.cancelled, .noRegions, .results(limit: 5), .memory(limit: 5), .disk(limit: 5), .freeSpace(mustStay: 5), .someFile])
+        XCTAssertEqual(MemoryNews(.news(.scanStopped(.results, limit: .max))), .stopped(.results(limit: .max)), "no number of the tool traps")
+        XCTAssertEqual(MemoryNews(.news(.scanDone(LabHits(count: .max, notReadBytes: 0, dropped: 0)))), .done(found: .max))
+    }
+}

@@ -3,6 +3,7 @@ import Foundation
 import ProcessMemoryCore
 import ProcessMemoryToolAppSide
 @testable import ProcessMemoryToolCore
+@testable import ProsperApp
 import ProsperAppBlock
 @testable import ProsperAppStageCore
 import XCTest
@@ -183,8 +184,8 @@ final class ProcessMemoryToolClientTests: XCTestCase {
         private(set) var client: MemoryToolClient!
         private var decoder = LabDecoder(longest: LabWire.longestCall)
 
-        init(ask: Double = 60, spawns: Bool = true) {
-            let (pipe, isGone, ended, closed) = (pipe, isGone, ended, closed)
+        init(ask: Double = 60, spawns: Bool = true, also: @escaping @Sendable (MemoryToolEvent) -> Void = { _ in }) {
+            let (pipe, isGone, ended, closed, add) = (pipe, isGone, ended, closed, events.add)
             var limits = MemoryToolLimits()
             (limits.ask, limits.leave) = (ask, 0.05)
             client = MemoryToolClient(LabOpen(target: LabToolRig.target, asker: "", session: .none), spawner: { end, _ in
@@ -202,7 +203,10 @@ final class ProcessMemoryToolClientTests: XCTestCase {
                     return nil
                 }
                 return peer
-            }, onEvent: events.add)
+            }, onEvent: {
+                add($0)
+                also($0)
+            })
             client.start()
         }
 
@@ -272,6 +276,83 @@ final class ProcessMemoryToolClientTests: XCTestCase {
         }
     }
 
+    /// sec-1, K2: an answer that is none to its call ends the tool, and the one who asked hears of the end.
+    func testAnAnswerThatDoesNotFitItsCallEndsTheTool() throws {
+        let hits = LabHits(count: 1, notReadBytes: 0, dropped: 0), regions = LabRegions(count: 0, bytes: 0, isWhole: true, regions: [])
+        let start = LabCall.scanStart(exact("1"), step: 0, RegionFilter()), next = LabCall.scanNext(exact("1")), list = LabCall.regions(RegionFilter(), from: 0)
+        let read = LabCall.readMany([LabPiece(address: 1, count: 2), LabPiece(address: 9, count: 1)]), rows = LabCall.results(from: 0, count: 1)
+        func row(_ now: [UInt8]?) -> LabRow { LabRow(address: 1, old: [1, 2], now: now) }
+        let wrong: [(String, LabCall, LabReply)] = [
+            ("another kind", .scanUndo, .started), ("another kind", start, .undone(hits)), ("another kind", next, .results([])), ("another kind", list, .pieces([])),
+            ("another kind", read, .regions(regions)), ("another kind", rows, .pieces([])),
+            ("too few pieces", read, .pieces([[1, 2]])), ("too many pieces", read, .pieces([[1, 2], [1], [1]])), ("a short piece", read, .pieces([[1], [1]])),
+            ("a long piece", read, .pieces([[1, 2], [1, 2]])), ("an empty piece", read, .pieces([[], [1]])),
+            ("too many rows", rows, .results([row(nil), row(nil)])), ("a short value", rows, .results([row([1])])), ("a long value", rows, .results([row([1, 2, 3])])),
+        ]
+        for (what, call, reply) in wrong {
+            let tool = MadeUp(), got = Shared<MemoryToolClient.Reply?>(nil)
+            try tool.open()
+            tool.client.call(call) { got.value = $0 }
+            XCTAssertEqual(try tool.next(), .call(1, call))
+            tool.say([.reply(1, reply)])
+            XCTAssertEqual(tool.events.end, .ended(.broken), what)
+            XCTAssertEqual(got.value, .failure(.ended(.broken)), what)
+            tool.close()
+        }
+        let right: [(LabCall, LabReply)] = [
+            (.scanUndo, .undone(hits)), (start, .started), (next, .started), (list, .regions(regions)), (read, .pieces([[1, 2], nil])), (rows, .results([])),
+            (rows, .results([row(nil)])), (rows, .results([row([3, 4])])),
+        ] + [LabCall.scanUndo, start, next, list, read, rows].map { ($0, .refused(.unreadable)) }
+        let tool = MadeUp()
+        try tool.open()
+        for (index, (call, reply)) in right.enumerated() {
+            let got = Shared<MemoryToolClient.Reply?>(nil), done = DispatchSemaphore(value: 0)
+            tool.client.call(call) {
+                got.value = $0
+                done.signal()
+            }
+            XCTAssertEqual(try tool.next(), .call(UInt32(index + 1), call))
+            tool.say([.reply(UInt32(index + 1), reply)])
+            XCTAssertEqual(done.wait(timeout: .now() + 60), .success)
+            XCTAssertEqual(got.value, .success(reply))
+        }
+        tool.close()
+    }
+
+    /// #3396: the session of Process Lab over the pipe, from the opening to the end.
+    @MainActor
+    func testTheSessionTalksThroughTheRealClient() async throws {
+        let news = Shared<(@Sendable (MemoryNews) -> Void)?>(nil)
+        let tool = MadeUp(also: { news.value?(MemoryNews($0)) })
+        let session = ProcessLabSession(locale: Locale(identifier: Self.locale)) { _, say in
+            news.value = say
+            return tool.client
+        }
+        func until(_ what: String, _ isSo: () -> Bool) async {
+            let end = ContinuousClock.now + .seconds(60)
+            while !isSo(), ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(2)) }
+            XCTAssertTrue(isSo(), what)
+        }
+        session.open(ProcessLabChoice(id: labID(7), path: "/Users/example/Practice", bundleID: nil, name: "Practice"))
+        try tool.open()
+        await until("open") { session.state == .open }
+        session.send(.value("7"))
+        session.send(.search)
+        XCTAssertEqual(try tool.next(), .call(1, .scanStart(LabRule(.exact, .int32, first: "7", locale: MemorySearch.locale), step: 4, RegionFilter())))
+        tool.say([.reply(1, .started), .news(.progress(done: 1, all: 2)), .news(.scanDone(LabHits(count: 1, notReadBytes: 0, dropped: 0)))])
+        await until("found") { session.count == 1 }
+        session.show(0..<1)
+        XCTAssertEqual(try tool.next(), .call(2, .results(from: 0, count: 1)))
+        tool.say([.reply(2, .results([LabRow(address: 0xAB, old: [7, 0, 0, 0], now: [8, 0, 0, 0])]))])
+        await until("the row") { session.hits.count == 1 }
+        XCTAssertEqual(session.hits.first.map { [$0.address, $0.old, $0.now] }, ["0xAB", "7", "8"])
+        tool.say([.failed(.targetEnded)])
+        await until("the end") { session.state == .over }
+        XCTAssertEqual(session.status, LabFailure.targetEnded.words)
+        XCTAssertTrue(session.isOld)
+        XCTAssertEqual(session.hits.count, 1)
+        tool.close()
+    }
     func testNothingIsSaidToWhoIsNotProven() throws {
         let early = MadeUp()
         XCTAssertTrue(early.waitForThePipe())

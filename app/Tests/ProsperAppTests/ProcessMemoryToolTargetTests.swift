@@ -38,7 +38,7 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
         let allowed: [String: Set<String>] = [
             "ProcessMemoryToolCore": ["CCPoolKeeperCore", "Darwin", "Foundation", "ProcessMemoryCore", "ProsperAppStageCore", "ProtectedPrograms"],
             "ProsperMemoryTool": ["Darwin", "Foundation", "ProcessMemoryToolCore", "ProsperAppStageCore"],
-            "ProcessMemoryToolAppSide": ["Darwin", "Foundation", "ProcessMemoryToolCore", "ProsperAppBlock", "ProsperAppStageCore"],
+            "ProcessMemoryToolAppSide": ["Darwin", "Foundation", "ProcessMemoryCore", "ProcessMemoryToolCore", "ProsperAppBlock", "ProsperAppStageCore"],
         ]
         for (target, modules) in allowed {
             for (file, text) in try sources(target) { XCTAssertEqual(Set(ImportScan.modules(in: text)).subtracting(modules), [], file) }

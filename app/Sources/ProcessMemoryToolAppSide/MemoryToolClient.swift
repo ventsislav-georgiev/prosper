@@ -67,7 +67,8 @@ package final class MemoryToolClient: @unchecked Sendable {
     private var decoder = LabDecoder(longest: LabWire.longestReply)
     private let out = LabOutbox()
     private var isPushing = false
-    private var calls: [UInt32: @Sendable (Reply) -> Void] = [:]
+    /// Each call beside who waits for its answer.
+    private var calls: [UInt32: (call: LabCall, reply: @Sendable (Reply) -> Void)] = [:]
     private var lastNumber: UInt32 = 0
     private var exitCode: Int32?
 
@@ -137,7 +138,7 @@ package final class MemoryToolClient: @unchecked Sendable {
         guard call.makesSense else { return reply(.failure(.badRule)) }
         guard calls.count < LabWire.mostOpen else { return reply(.failure(.tooManyCalls)) }
         lastNumber &+= 1
-        calls[lastNumber] = reply
+        calls[lastNumber] = (call, reply)
         say(.call(lastNumber, call))
     }
 
@@ -184,14 +185,28 @@ package final class MemoryToolClient: @unchecked Sendable {
             phase = .open
             onEvent(.opened(pageSize: Int(size)))
         case .reply(let number, let reply):
-            guard let waiting = calls.removeValue(forKey: number) else { return finish(.broken) }
-            waiting(.success(reply))
+            // One that does not fit leaves its call in `calls`, which hears of the end with the others.
+            guard let waiting = calls[number], Self.fits(reply, waiting.call) else { return finish(.broken) }
+            calls[number] = nil
+            waiting.reply(.success(reply))
         case .news(let news):
             guard phase == .open else { return finish(.broken) }
             onEvent(.news(news))
         case .failed(let why): finish(.failed(why))
         case .stopped: finish(.stopped)
         case .ask, .open, .cancel, .call, .stop: finish(.broken)
+        }
+    }
+
+    /// sec-1, K2: whether it can be the answer to this call at all. A refusal always can.
+    private static func fits(_ reply: LabReply, _ call: LabCall) -> Bool {
+        switch (call, reply) {
+        case (_, .refused), (.regions, .regions), (.scanStart, .started), (.scanNext, .started), (.scanUndo, .undone): true
+        case (.readMany(let asked), .pieces(let got)):
+            got.count == asked.count && zip(asked, got).allSatisfy { piece, bytes in bytes.map { $0.count == Int(piece.count) } ?? true }
+        case (.results(_, let count), .results(let rows)):
+            rows.count <= Int(count) && rows.allSatisfy { row in row.now.map { $0.count == row.old.count } ?? true }
+        case (.regions, _), (.readMany, _), (.scanStart, _), (.scanNext, _), (.scanUndo, _), (.results, _): false
         }
     }
 
@@ -231,7 +246,7 @@ package final class MemoryToolClient: @unchecked Sendable {
         if let child { queue.asyncAfter(deadline: .now() + limits.leave) { child.end() } }   // nothing, when it has ended
         let waiting = calls.values
         calls = [:]
-        waiting.forEach { $0(.failure(.ended(why))) }
+        waiting.forEach { $0.reply(.failure(.ended(why))) }
         onEvent(.ended(why))
     }
 }

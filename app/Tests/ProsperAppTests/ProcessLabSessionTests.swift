@@ -1,0 +1,474 @@
+import Combine
+import Foundation
+@testable import ProcessMemoryCore
+@testable import ProsperApp
+import XCTest
+
+/// #3396: the session between the search panel and the memory tool, with a made-up tool and a made-up clock.
+@MainActor
+final class ProcessLabSessionTests: XCTestCase {
+    private typealias Rig = LabSessionRig
+    private func number(_ rig: LabSessionRig) -> Int? { if case .searching(let search) = rig.session.panel.phase { search.number } else { nil } }
+
+    // MARK: the program
+
+    func testOpeningSaysWhatIsAwaitedAndEndsTheToolBefore() async {
+        let rig = Rig(), session = rig.session
+        XCTAssertEqual(session.panel.phase, .noProgram)
+        session.open(Rig.program(7, name: "Sh\u{202E}op"))
+        XCTAssertEqual(session.state, .opening)
+        XCTAssertEqual(session.status, "Prosper asks you whether it may read \u{201C}Sh op\u{201D}. After your yes, macOS may ask too.")
+        XCTAssertEqual(session.panel.phase, .noProgram, "no search before it is open")
+        XCTAssertEqual(rig.tool.said, ["start"])
+        await rig.say(.opened)
+        XCTAssertEqual(session.state, .open)
+        XCTAssertEqual(session.panel.phase, .before)
+        XCTAssertNil(session.status)
+        await rig.search(3)
+        session.show(0..<3)
+        await rig.answer(Rig.rows(0..<3))
+        XCTAssertEqual(session.hits.count, 3)
+
+        session.open(Rig.program(8))
+        XCTAssertEqual(rig.tools.map(\.said), [["start", "stop"], ["start"]])
+        XCTAssertEqual(session.hits, [], "the hits of the one before go at once")
+        XCTAssertEqual(session.count, 0)
+        XCTAssertFalse(session.isOld)
+        XCTAssertEqual(session.program?.id.pid, 8)
+    }
+
+    func testEachEndOfTheOpening() async {
+        let rows: [(MemoryOver.Kind, ProcessLabSession.State, ScanPanel.Phase)] = [
+            (.ended, .over, .programEnded), (.lost, .over, .programRefused), (.refused, .over, .programRefused), (.broken, .over, .programRefused),
+            (.cancelled, .none, .noProgram), (.stopped, .none, .noProgram),
+        ]
+        XCTAssertEqual(rows.count, MemoryOver.Kind.allCases.count)
+        for (kind, state, phase) in rows {
+            let rig = Rig()
+            rig.session.open(Rig.program(7))
+            rig.session.cancelOpening()
+            XCTAssertEqual(rig.tool.said, ["start", "cancel"])
+            await rig.say(.over(MemoryOver(kind, "Why.")))
+            XCTAssertEqual(rig.session.state, state, "\(kind)")
+            XCTAssertEqual(rig.session.panel.phase, phase, "\(kind)")
+            XCTAssertEqual(rig.session.status, "Why.", "\(kind)")
+            await rig.say(.opened)
+            XCTAssertEqual(rig.session.state, state, "\(kind): nothing after the last word")
+        }
+        let rig = Rig()
+        rig.isThere = false
+        rig.session.open(Rig.program(7))
+        XCTAssertEqual(rig.session.status, "The program is not running any more.")
+        XCTAssertEqual(rig.session.panel.phase, .programEnded)
+    }
+
+    func testNothingOfAnOlderToolCounts() async {
+        let rig = Rig(), session = rig.session
+        await rig.open()
+        session.send(.value("5"))
+        session.send(.search)
+        let old = rig.tool
+        await rig.open(Rig.program(8))
+        await rig.answer(.success(.started), old)
+        await rig.say(.done(found: 4), old)
+        XCTAssertEqual(session.panel.phase, .before)
+        await rig.say(.over(MemoryOver(.broken, "No.")), old)
+        XCTAssertEqual(session.state, .open)
+        XCTAssertNil(session.status)
+        session.close()
+        XCTAssertEqual(rig.tool.said, ["start", "stop"])
+        await rig.say(.opened)
+        XCTAssertEqual(session.state, .none)
+        XCTAssertEqual(session.panel.phase, .noProgram)
+    }
+
+    /// Dropped before its last word, one that hangs would not be ended.
+    func testAToolIsHeldUntilItHasEnded() async {
+        let news = Shared<(@Sendable (MemoryNews) -> Void)?>(nil)
+        final class Held { weak var tool: LabMadeUpTool? }
+        let held = Held()
+        let session = ProcessLabSession(locale: Locale(identifier: "en_US")) { _, say in
+            let made = LabMadeUpTool(say)
+            (news.value, held.tool) = (say, made)
+            return made
+        }
+        session.open(Rig.program(7))
+        session.close()
+        XCTAssertTrue(held.tool != nil)
+        news.value?(.over(MemoryOver(.stopped, "")))
+        await Rig().settle()
+        XCTAssertTrue(held.tool == nil)
+    }
+
+    // MARK: orders and answers
+
+    func testEachOrderIsAskedOnceAndEachAnswerReachesThePanel() async {
+        let rig = Rig(), session = rig.session
+        await rig.open()
+        session.send(.value("5"))
+        session.send(.search)
+        guard case .first(let first)? = rig.tool.asked.last else { return XCTFail("\(rig.tool.asked.count) questions") }
+        XCTAssertEqual([first.first, first.second], ["5", ""])
+        XCTAssertEqual(first.step, 4)
+        XCTAssertEqual(first.range, .all)
+        await rig.answer(.success(.started))
+        await rig.say(.progress(done: 1, all: 4))
+        guard case .searching(let search) = session.panel.phase else { return XCTFail("\(session.panel.phase)") }
+        XCTAssertEqual(search.progress, .at(1, of: 4))
+        await rig.say(.done(found: 9))
+        XCTAssertEqual(session.panel.phase, .between)
+        XCTAssertEqual(session.count, 9)
+
+        session.send(.value("6"))
+        session.send(.next)
+        guard case .next(let next)? = rig.tool.asked.last else { return XCTFail("no next") }
+        XCTAssertEqual(next.first, "6")
+        await rig.answer(.success(.started))
+        await rig.say(.done(found: 2))
+        XCTAssertEqual(session.count, 2)
+        session.send(.undo)
+        XCTAssertEqual(rig.tool.asked.last, .undo)
+        await rig.answer(.success(.undone(found: 9)))
+        XCTAssertEqual(session.count, 9)
+        XCTAssertEqual(session.state, .open)
+
+        session.send(.next)
+        await rig.answer(.success(.started))
+        session.send(.cancel)
+        XCTAssertEqual(rig.tool.said, ["start", "cancel"])
+        await rig.say(.stopped(.cancelled))
+        XCTAssertEqual(session.panel.phase, .between)
+        XCTAssertEqual(session.count, 9, "the hits before it stay")
+        await rig.say(.stopped(.someFile, words: "never: no search runs"))
+        XCTAssertEqual(session.status?.hasPrefix("Search cancelled."), true)
+        XCTAssertEqual(rig.tool.asked.count, 4, "no question for hits that nobody looks at")
+    }
+
+    func testARefusedSearchSaysWhy() async {
+        for (no, want) in [(MemoryNo.scan(.badStep), "Prosper cannot look at these places. Nothing was kept."), (.otherKind, MemoryNo.otherKind.words), (.busy, MemoryNo.busy.words),
+                           (.onlyAllMemory, MemoryNo.onlyAllMemory.words), (.tooLong, MemoryNo.tooLong.words)] {
+            let rig = Rig()
+            await rig.open()
+            rig.session.send(.value("5"))
+            rig.session.send(.search)
+            await rig.answer(.failure(no))
+            XCTAssertEqual(rig.session.panel.phase, .before, "\(no)")
+            XCTAssertEqual(rig.session.status, want, "\(no)")
+            rig.session.send(.search)
+            XCTAssertNotNil(number(rig), "\(no): another try")
+        }
+    }
+
+    func testNothingLateOfAnEndedSearchReachesTheNext() async {
+        let rig = Rig(), session = rig.session
+        await rig.open()
+        session.send(.value("5"))
+        session.send(.search)
+        await rig.answer(.success(.started))
+        session.send(.cancel)
+        await rig.say(.stopped(.cancelled))
+        await rig.say(.progress(done: 1, all: 2))
+        await rig.say(.done(found: 7))
+        XCTAssertEqual(session.panel.phase, .before)
+        session.send(.search)
+        // Said before the tool took the new one: not of it.
+        await rig.say(.done(found: 7))
+        await rig.say(.progress(done: 1, all: 2))
+        guard case .searching(let search) = session.panel.phase else { return XCTFail("\(session.panel.phase)") }
+        XCTAssertNil(search.progress)
+        await rig.answer(.success(.started))
+        await rig.say(.done(found: 3))
+        XCTAssertEqual(session.count, 3)
+    }
+
+    func testAnUndoThatTheToolDidNotDoEndsAll() async {
+        for answer in [LabMadeUpTool.Answer.failure(.nothingToUndo), .success(.undone(found: 8))] {
+            let rig = Rig(), session = rig.session
+            await rig.open()
+            await rig.search(9)
+            session.send(.next)
+            await rig.answer(.success(.started))
+            await rig.say(.done(found: 2))
+            session.send(.undo)
+            await rig.answer(answer)
+            XCTAssertEqual(session.state, .over)
+            XCTAssertEqual(session.count, 0)
+            XCTAssertFalse(session.isOld)
+            XCTAssertEqual(rig.tool.said, ["start", "stop"])
+            XCTAssertEqual(session.status?.hasPrefix("Prosper lost track of this search"), true)
+        }
+    }
+
+    func testNewSearchCanBeTakenBackForAWhile() async {
+        let rig = Rig(), session = rig.session
+        await rig.open()
+        await rig.search(3)
+        session.show(0..<3)
+        await rig.answer(Rig.rows(0..<3))
+        XCTAssertEqual(rig.alarms.count, 0)
+        session.send(.search)
+        XCTAssertEqual(rig.alarms.map(\.seconds), [ProcessLabSession.takeBack])
+        XCTAssertEqual(session.hits, [])
+        XCTAssertEqual(rig.ticks.count, 0)
+        session.send(.undo)
+        XCTAssertEqual(rig.alarms.count, 0, "taken back")
+        await rig.answer(Rig.rows(0..<3))
+        XCTAssertEqual(session.hits.map(\.old), ["0", "1", "2"])
+        session.send(.search)
+        XCTAssertEqual(rig.alarms.count, 1)
+        rig.alarms.first?.body()
+        XCTAssertNil(session.panel.newSearch)
+        XCTAssertEqual(rig.alarms.count, 0)
+        session.send(.undo)
+        XCTAssertEqual(session.count, 0, "too late")
+        XCTAssertEqual(rig.tool.said, ["start"], "forget has no call")
+    }
+
+    // MARK: the hits
+
+    func testOnlyWhatIsOnScreenIsAskedForAlsoOfTenMillion() async {
+        let rig = Rig(), session = rig.session
+        await rig.open()
+        await rig.search(10_000_000)
+        let before = rig.tool.asked.count
+        XCTAssertEqual(rig.beats.count, 0)
+        XCTAssertEqual(session.count, 10_000_000)
+        session.show(5_000_000..<5_000_040)
+        XCTAssertEqual(rig.tool.asked.dropFirst(before), [.rows(from: 4_999_520, count: 1000)])
+        XCTAssertEqual(rig.ticks.map(\.seconds), [ProcessLabSession.beat])
+        await rig.beat()
+        XCTAssertEqual(rig.tool.open.count, 1, "one question at a time")
+        await rig.answer(Rig.rows(4_999_520..<5_000_520))
+        XCTAssertEqual(session.hits.map(\.id), Array(5_000_000..<5_000_040))
+        guard case .values(let spots)? = rig.tool.asked.last else { return XCTFail("no values") }
+        XCTAssertEqual(spots.count, 40)
+        XCTAssertEqual(spots.first, MemorySpot(address: 0x1000 + 5_000_000 * 4, count: 4))
+        await rig.answer(.success(.values(spots.map { _ in nil })))
+        // In the same page: no question. Beyond it: one, and the rows before stay until it is answered.
+        let asked = rig.tool.asked.count
+        session.show(5_000_100..<5_000_140)
+        XCTAssertEqual(rig.tool.asked.count, asked)
+        session.show(9_999_990..<10_000_050)
+        XCTAssertEqual(rig.tool.asked.last, .rows(from: 9_999_495, count: 505))
+        XCTAssertEqual(session.hits.first?.id, 5_000_100)
+        await rig.answer(Rig.rows(9_999_495..<10_000_000))
+        XCTAssertEqual(session.hits.map(\.id), Array(9_999_990..<10_000_000))
+        XCTAssertEqual(rig.tool.mostOpen, 1)
+
+        session.show(nil)
+        XCTAssertEqual(session.hits, [])
+        XCTAssertEqual(rig.beats.count, 0, "no timer while nothing is on screen")
+        XCTAssertEqual(rig.tool.open.count, 0)
+    }
+
+    func testLongRowsAreAskedForUntilTheScreenIsFull() async {
+        let rig = Rig(), session = rig.session
+        await rig.open()
+        await rig.search(2000)
+        session.show(900..<940)
+        XCTAssertEqual(rig.tool.asked.last, .rows(from: 420, count: 1000))
+        await rig.answer(Rig.rows(420..<910))
+        XCTAssertEqual(session.hits.map(\.id), Array(900..<910))
+        XCTAssertEqual(rig.tool.asked.last, .rows(from: 910, count: 510))
+        await rig.answer(.success(.rows([])))
+        XCTAssertEqual(rig.tool.open.count, 0, "without a row it is the end")
+        await rig.beat()
+        guard case .values(let spots)? = rig.tool.asked.last else { return XCTFail("no values") }
+        XCTAssertEqual(spots.count, 10)
+        await rig.answer(.failure(.unreadable))
+        XCTAssertEqual(session.hits.count, 10)
+    }
+
+    func testRowsThatCannotBeReadAreNotAskedForAgain() async {
+        let rig = Rig(), session = rig.session
+        await rig.open()
+        await rig.search(20)
+        session.show(0..<20)
+        await rig.answer(.failure(.file))
+        XCTAssertEqual(session.status, MemoryNo.file.words)
+        let asked = rig.tool.asked.count
+        await rig.beat()
+        XCTAssertEqual(rig.tool.asked.count, asked)
+    }
+
+    func testAnswersAfterTheHitsChangedAreDropped() async {
+        let rig = Rig(), session = rig.session
+        await rig.open()
+        await rig.search(9)
+        session.show(0..<5)
+        // The rows of the first search are still awaited while the second one is asked for.
+        session.send(.next)
+        XCTAssertEqual(rig.tool.open.count, 2)
+        let late = rig.tool.open.first?.answer
+        await rig.answer(.success(.rows([])))
+        await rig.answer(.success(.started))
+        await rig.beat()
+        XCTAssertEqual(rig.tool.open.count, 0, "no rows during a search")
+        await rig.say(.done(found: 9))
+        XCTAssertEqual(rig.tool.asked.last, .rows(from: 0, count: 9), "the same count, and other hits")
+        await rig.answer(Rig.rows(0..<9))
+        await rig.beat()
+        guard case .values? = rig.tool.asked.last else { return XCTFail("no values") }
+        session.send(.undo)
+        await rig.answer(.success(.values(Array(repeating: Rig.bytes(77), count: 5))))
+        XCTAssertEqual(session.hits, [], "values of the hits before the step back")
+        await rig.answer(.success(.undone(found: 9)))
+        XCTAssertEqual(rig.tool.asked.last, .rows(from: 0, count: 9))
+        // Rows asked for before New Search are not those of the next one.
+        session.send(.search)
+        await rig.answer(Rig.rows(0..<9))
+        XCTAssertEqual(session.hits, [])
+        late?(Rig.rows(0..<9))
+        await rig.settle()
+        XCTAssertEqual(session.hits, [])
+    }
+
+    func testValuesAreShownWithWhatChangedAndPublishedOnlyThen() async {
+        let rig = Rig(), session = rig.session
+        await rig.open()
+        await rig.search(3)
+        session.show(0..<3)
+        await rig.answer(Rig.rows(0..<3))
+        XCTAssertEqual(session.hits.first.map { [$0.address, $0.old, $0.now] }, ["0x1000", "0", "0"])
+        XCTAssertEqual(session.hits.map(\.hasChanged), [false, false, false])
+        var told = 0
+        let watch = session.objectWillChange.sink { told += 1 }
+        defer { watch.cancel() }
+        await rig.beat()
+        await rig.answer(.success(.values((0..<3).map { Rig.bytes($0) })))
+        XCTAssertEqual(told, 0, "nothing changed")
+        await rig.beat()
+        await rig.answer(.success(.values([Rig.bytes(0), Rig.bytes(-4), nil])))
+        XCTAssertEqual(told, 1)
+        XCTAssertEqual(session.hits.map(\.now), ["0", "-4", "cannot be read"])
+        XCTAssertEqual(session.hits.map(\.hasChanged), [false, true, false])
+        XCTAssertEqual(session.hits.map(\.canBeRead), [true, true, false])
+        session.send(.hex(true))
+        XCTAssertEqual(session.hits.map(\.now), ["0x00000000", "0xFFFFFFFC", "cannot be read"])
+    }
+
+    func testATextAndBytesOfTheOtherProgramAreCleaned() async {
+        let locale = Locale(identifier: "en_US")
+        let text = MemoryRow(address: 1, old: Array("a\u{202E}b\nc".utf8), now: Array("a\u{202E}b\nd".utf8), form: .utf8)
+        let hit = ProcessLabHit(0, text, .text, hex: false, locale: locale)
+        XCTAssertFalse((hit.old + hit.now).unicodeScalars.contains { $0.value == 0x202E || $0.value < 0x20 })
+        XCTAssertTrue(hit.old.hasSuffix("c") && hit.now.hasSuffix("d"))
+        XCTAssertTrue(hit.hasChanged)
+        XCTAssertEqual(ProcessLabHit(0, MemoryRow(address: 1, old: [0x48, 0x0B], now: nil), .bytes, hex: false, locale: locale).old, "48 0B")
+        XCTAssertEqual(ProcessLabHit(0, MemoryRow(address: 1, old: [1, 2], now: [1, 2]), .number(.int32), hex: false, locale: locale).now, "cannot be read",
+                       "not as many bytes as the kind has")
+    }
+
+    // MARK: the end
+
+    func testTheEndKeepsTheRowsInSightAsOld() async {
+        for kind in [MemoryOver.Kind.ended, .lost] {
+            let rig = Rig(), session = rig.session
+            await rig.open()
+            await rig.search(30)
+            session.show(0..<10)
+            await rig.answer(Rig.rows(0..<30))
+            await rig.beat()
+            XCTAssertEqual(rig.tool.open.count, 1, "a question for values is open")
+            await rig.say(.over(MemoryOver(kind, "Over.")))
+            await rig.answer(.success(.values(Array(repeating: Rig.bytes(77), count: 10))))
+            XCTAssertEqual(session.panel.phase, .programEnded)
+            XCTAssertEqual(session.status, "Over.")
+            XCTAssertTrue(session.isOld)
+            XCTAssertEqual(session.count, 30)
+            XCTAssertEqual(session.hits.map(\.now), (0..<10).map(String.init), "nothing after the last word")
+            XCTAssertEqual(rig.beats.count, 0)
+            session.show(20..<30)
+            XCTAssertEqual(session.hits.map(\.id), Array(20..<30), "what is held can still be looked at")
+            let asked = rig.tool.asked.count
+            session.send(.next)
+            XCTAssertEqual(rig.tool.asked.count, asked)
+            session.open(Rig.program(9))
+            XCTAssertEqual(session.hits, [])
+            XCTAssertEqual(session.count, 0)
+            XCTAssertFalse(session.isOld)
+        }
+    }
+
+    /// sec-1, G1: of a tool that broke its word nothing stays.
+    func testABrokenToolLeavesNothing() async {
+        let rig = Rig(), session = rig.session
+        await rig.open()
+        await rig.search(3)
+        session.show(0..<3)
+        await rig.answer(Rig.rows(0..<3))
+        await rig.say(.over(MemoryOver(.broken, "Broken.")))
+        XCTAssertEqual(session.hits, [])
+        XCTAssertEqual(session.count, 0)
+        XCTAssertFalse(session.isOld)
+        XCTAssertEqual(session.panel.phase, .programEnded)
+        XCTAssertEqual(rig.beats.count, 0)
+    }
+
+    func testTheEndDuringASearch() async {
+        let rig = Rig(), session = rig.session
+        await rig.open()
+        session.send(.value("5"))
+        session.send(.search)
+        await rig.say(.over(MemoryOver(.ended, "The program ended.")))
+        await rig.answer(.failure(.over))
+        XCTAssertEqual(session.panel.phase, .programEnded)
+        XCTAssertFalse(session.isOld, "there were no hits")
+        XCTAssertEqual(session.status, "The program ended.")
+    }
+
+    func testOpenAgainIsOfferedForTheSameProgramAndOnlyPressed() async {
+        let rig = Rig(), session = rig.session, same = Rig.program(20, start: 50)
+        await rig.open()
+        session.programs([Rig.program(7), same])
+        XCTAssertNil(session.openAgain, "it still runs")
+        await rig.say(.over(MemoryOver(.ended, "The program ended.")))
+        XCTAssertEqual(session.openAgain, same, "it was in the list before the end")
+        session.programs([Rig.program(7), Rig.program(21, "/Applications/Other/Shop"), Rig.program(22, bundleID: "com.example.other"), Rig.program(23, bundleID: nil)])
+        XCTAssertNil(session.openAgain)
+        let newer = Rig.program(30, start: 90)
+        session.programs([newer, same])
+        XCTAssertEqual(session.openAgain, newer, "of two the one started last")
+        await rig.settle()
+        XCTAssertEqual(rig.tools.count, 1, "never by itself")
+        session.openItAgain()
+        XCTAssertEqual(rig.tools.count, 2)
+        XCTAssertEqual(session.state, .opening, "the person is asked anew")
+        XCTAssertEqual(session.program, newer)
+        XCTAssertNil(session.openAgain)
+        await rig.say(.over(MemoryOver(.refused, "You did not allow it.")))
+        XCTAssertNil(session.openAgain, "a no is no end")
+    }
+
+    // MARK: what is searched for
+
+    /// sec-1, K3: it may be a password.
+    func testWhatIsSearchedForIsInNoWords() async {
+        let secret = "hunter2-correct-horse"
+        let noes: [MemoryNo] = [.scan(.badRule), .otherKind, .nothingToUndo, .unreadable, .file, .tooLong, .busy, .notOpen, .onlyAllMemory]
+        for no in noes {
+            let rig = Rig()
+            await rig.open()
+            rig.session.send(.shape(.text))
+            rig.session.send(.value(secret))
+            rig.session.send(.search)
+            guard case .first(let search)? = rig.tool.asked.last else { return XCTFail("not asked") }
+            XCTAssertEqual(search.first, secret)
+            await rig.answer(.failure(no))
+            XCTAssertEqual(rig.session.status?.isEmpty, false, "\(no)")
+            XCTAssertEqual(rig.session.status?.contains(secret), false, "\(no)")
+        }
+    }
+
+    func testTheSourcesHaveNoWayOutForIt() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
+        for file in ["ProsperApp/ProcessLab/ProcessLabSession.swift", "ProcessMemoryCore/MemoryTool.swift", "ProcessMemoryToolAppSide/MemoryToolClient.swift",
+                     "ProcessMemoryToolAppSide/MemoryToolClient+Session.swift"] {
+            let text = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
+            for word in ["Logger", "os_log", "NSLog", "signpost", "print(", "debugPrint", "dump(", "FileHandle", "write(to", "UserDefaults", "AppStorage", "Notification", "Pasteboard",
+                         "fatalError", "precondition", "assert(", "localizedDescription", "String(describing", "String(reflecting"] {
+                XCTAssertFalse(text.contains(word), "\(file): \(word)")
+            }
+        }
+    }
+}

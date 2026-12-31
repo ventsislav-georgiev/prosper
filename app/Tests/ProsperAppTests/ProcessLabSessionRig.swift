@@ -1,0 +1,95 @@
+import Foundation
+@testable import ProcessMemoryCore
+@testable import ProsperApp
+import XCTest
+
+/// #3396: a made-up tool. It answers when the test says so. Used on the main thread only.
+final class LabMadeUpTool: MemoryTool, @unchecked Sendable {
+    typealias Answer = Result<MemoryAnswer, MemoryNo>
+    private(set) var said: [String] = [], asked: [MemoryAsk] = []
+    private(set) var open: [(ask: MemoryAsk, answer: @Sendable (Answer) -> Void)] = []
+    private(set) var mostOpen = 0
+    let news: @Sendable (MemoryNews) -> Void
+    init(_ news: @escaping @Sendable (MemoryNews) -> Void) { self.news = news }
+
+    func start() { said.append("start") }
+    func stop() { said.append("stop") }
+    func cancel() { said.append("cancel") }
+    func ask(_ question: MemoryAsk, _ answer: @escaping @Sendable (Answer) -> Void) {
+        asked.append(question)
+        open.append((question, answer))
+        mostOpen = max(mostOpen, open.count)
+    }
+
+    /// The oldest question; what comes without one is a fault of the test.
+    func answer(_ answer: Answer, file: StaticString = #filePath, line: UInt = #line) {
+        guard !open.isEmpty else { return XCTFail("nothing was asked", file: file, line: line) }
+        open.removeFirst().answer(answer)
+    }
+}
+
+@MainActor
+final class LabSessionRig {
+    final class Beat {
+        let seconds: Double, repeats: Bool, body: @MainActor () -> Void
+        init(_ seconds: Double, _ repeats: Bool, _ body: @escaping @MainActor () -> Void) { (self.seconds, self.repeats, self.body) = (seconds, repeats, body) }
+    }
+    private final class Beats { var all: [() -> Beat?] = [] }
+    private final class Tools { var all: [LabMadeUpTool] = [], isThere = true }
+    private let made = Beats(), held = Tools()
+    let session: ProcessLabSession
+
+    init(locale: String = "en_US") {
+        let made = made, held = held
+        func beat(_ repeats: Bool) -> @MainActor (Double, @escaping @MainActor () -> Void) -> AnyObject {
+            { seconds, body in
+                let beat = Beat(seconds, repeats, body)
+                made.all.append { [weak beat] in beat }
+                return beat
+            }
+        }
+        session = ProcessLabSession(locale: Locale(identifier: locale), clock: ProcessLabClock(every: beat(true), once: beat(false))) { _, news in
+            guard held.isThere else { return nil }
+            let tool = LabMadeUpTool(news)
+            held.all.append(tool)
+            return tool
+        }
+    }
+
+    var tools: [LabMadeUpTool] { held.all }
+    var tool: LabMadeUpTool { held.all.last ?? LabMadeUpTool { _ in } }
+    var isThere: Bool { get { held.isThere } set { held.isThere = newValue } }
+    /// Those that still run.
+    var beats: [Beat] { made.all.compactMap { $0() } }
+    var ticks: [Beat] { beats.filter(\.repeats) }
+    var alarms: [Beat] { beats.filter { !$0.repeats } }
+
+    static func program(_ pid: Int32, _ path: String = "/Applications/Shop.app/Contents/MacOS/Shop", bundleID: String? = "com.example.shop",
+                        start: Int = 10, name: String = "Shop") -> ProcessLabChoice {
+        ProcessLabChoice(id: labID(pid, start: start), path: path, bundleID: bundleID, name: name)
+    }
+
+    /// All that waits for the main thread is done.
+    func settle() async { for _ in 0..<6 { await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } } } }
+    func say(_ news: MemoryNews, _ tool: LabMadeUpTool? = nil) async { (tool ?? self.tool).news(news); await settle() }
+    func answer(_ answer: LabMadeUpTool.Answer, _ tool: LabMadeUpTool? = nil) async { (tool ?? self.tool).answer(answer); await settle() }
+    func beat() async { ticks.forEach { $0.body() }; await settle() }
+
+    func open(_ choice: ProcessLabChoice = LabSessionRig.program(7)) async {
+        session.open(choice)
+        await say(.opened)
+    }
+    /// A first search with this many hits.
+    func search(_ found: Int, value: String = "5") async {
+        session.send(.value(value))
+        session.send(.search)
+        await answer(.success(.started))
+        await say(.done(found: found))
+    }
+
+    static func bytes(_ number: Int32) -> [UInt8] { withUnsafeBytes(of: number.littleEndian) { Array($0) } }
+    /// Each hit holds its own place in the list.
+    static func rows(_ places: Range<Int>, now: Int32? = nil) -> LabMadeUpTool.Answer {
+        .success(.rows(places.map { MemoryRow(address: UInt64(0x1000 + $0 * 4), old: bytes(Int32($0)), now: bytes(now ?? Int32($0))) }))
+    }
+}
