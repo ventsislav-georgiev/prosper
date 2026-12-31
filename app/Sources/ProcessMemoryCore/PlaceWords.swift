@@ -27,10 +27,10 @@ public enum PlaceWords {
     }
 
     /// The button beside a refusal with a suggestion.
-    public static func suggestion(_ text: String) -> String { "Use \(text)" }
+    public static func suggestion(_ text: String) -> String { "Use \(ScanWords.shown(text))" }
 
     /// Beside a word that was taken as a number though a library has that name.
-    public static func quoted(_ text: String) -> String { "Taken as it stands. For the library type \(text)." }
+    public static func quoted(_ text: String) -> String { "Taken as it stands. For the library type \(ScanWords.shown(text))." }
 
     /// Why a row has no address.
     public static func fault(_ fault: PlaceFault) -> String {
@@ -53,7 +53,7 @@ public enum PlaceWords {
         case .library(let library):
             let name = switch library {
             case .program: "the program"
-            case .named(let name): PlaceLibraries.lastPart(name)
+            case .named(let name): ScanWords.shown(PlaceLibraries.lastPart(name))
             }
             return (name.isEmpty ? "library without a name" : name) + steps(place.offset) + steps(place.added)
         case .parent:

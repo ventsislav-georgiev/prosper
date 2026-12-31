@@ -1,0 +1,30 @@
+{
+  "entry": 3400,
+  "filter": "ProcessLabWindowTests|ProcessMemoryPlaceTests",
+  "mutants": [
+    {"name": "m1_the_start_is_not_compared", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabTool.swift",
+     "old": "        guard start(pid) == chosen else { return nil }\n", "new": "        _ = chosen\n",
+     "expect": "killed", "filter": "ProcessLabWindowTests/testTheToolIsMadeForTheChosenProgramOnly", "note": "sec-1, W1: the pid is another program's"},
+    {"name": "m2_the_path_is_not_compared", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabTool.swift",
+     "old": "        guard path(pid) == choice.path else { return nil }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabWindowTests/testTheToolIsMadeForTheChosenProgramOnly", "note": "sec-1, W1: another file under the same pid"},
+    {"name": "m3_the_window_goes_the_tool_stays", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabModel.swift",
+     "old": "        isVisible = false\n        session.close()\n", "new": "        isVisible = false\n",
+     "expect": "killed", "filter": "ProcessLabWindowTests/testTheToolIsStoppedWheneverTheSessionIsLetGo", "note": "sec-1, W2"},
+    {"name": "m4_quitting_stops_nothing", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabWindow.swift",
+     "old": "{ [weak self] in self?.model?.close() }", "new": "{ [weak self] in _ = self?.model }",
+     "expect": "killed", "filter": "ProcessLabWindowTests/testTheToolIsStoppedWheneverTheSessionIsLetGo", "note": "sec-1, W2: Prosper quits"},
+    {"name": "m5_what_is_searched_is_said", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabModel.swift",
+     "old": "            note = whyNotKeep\n", "new": "            note = session.panel.fields.value\n",
+     "expect": "killed", "filter": "ProcessLabWindowTests/testWhatIsSearchedForStaysInThePanel", "note": "sec-1, K3"},
+    {"name": "m6_a_name_is_shown_as_it_came", "file": "app/Sources/ProcessMemoryCore/Place.swift",
+     "old": "clean = ScanWords.shown(own, max: .max)", "new": "clean = own",
+     "expect": "killed", "filter": "ProcessMemoryPlaceTests/testNoNameIsShownAsItCame", "note": "a library is named by its maker"},
+    {"name": "m7_values_are_read_while_covered", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHitsTable.swift",
+     "old": "guard let window, !isHiddenOrHasHiddenAncestor, isSeen(window) else { return session.show(nil) }", "new": "guard window != nil else { return session.show(nil) }",
+     "expect": "killed", "filter": "ProcessLabWindowTests/testTenMillionHitsMakeOnlyTheRowsOnScreenAndNothingIsReadWhileCovered", "note": "nothing is asked for a window nobody sees"},
+    {"name": "m8_more_is_kept_than_fits", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabModel.swift",
+     "old": "        let part = IndexSet(places.prefix(room))\n", "new": "        let part = places\n",
+     "expect": "killed", "filter": "ProcessLabWindowTests/testTheKeptListTakesAsManyAsItCan", "note": "the kept list takes 10,000"}
+  ]
+}

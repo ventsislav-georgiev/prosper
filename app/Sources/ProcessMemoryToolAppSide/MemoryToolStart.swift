@@ -1,0 +1,29 @@
+import Darwin
+import ProcessMemoryCore
+import ProcessMemoryToolCore
+import ProsperAppBlock
+
+/// #3400: the one door through which the app makes a tool. The app itself names nothing of the wire.
+package enum MemoryToolStart {
+    /// What Prosper knows of the program's place in its sessions. The tool refuses all but `none`.
+    package typealias Session = LabSession
+
+    /// The kernel's numbers of whatever has this pid now, both from one look: never used twice, and raised by each exec.
+    package struct Numbers: Equatable, Sendable {
+        package let unique: UInt64, version: UInt32
+        package init(unique: UInt64, version: UInt32) { (self.unique, self.version) = (unique, version) }
+    }
+
+    @Sendable package static func numbers(_ pid: Int32) -> Numbers? {
+        LabSystem().look(pid).map { Numbers(unique: $0.unique, version: $0.version) }
+    }
+
+    /// Not started. The tool looks at the program once more by itself, with these numbers and this path.
+    package static func make(pid: Int32, _ numbers: Numbers, path: String, asker: String, session: Session, program: String,
+                             _ news: @escaping @Sendable (MemoryNews) -> Void) -> any MemoryTool {
+        let target = LabTarget(pid: pid, unique: numbers.unique, version: numbers.version, path: path)
+        return MemoryToolClient(LabOpen(target: target, asker: asker, session: session), spawner: StageProcess.spawner(executable: program)) { event in
+            news(MemoryNews(event))
+        }
+    }
+}

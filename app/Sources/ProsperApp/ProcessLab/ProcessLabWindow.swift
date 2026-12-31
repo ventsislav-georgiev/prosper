@@ -1,0 +1,136 @@
+import AppKit
+import SwiftUI
+
+/// #3400: the window of Process Lab, one at a time, built on open and torn down on close as those of the Process Inspector. Nothing in
+/// Prosper opens it yet: #3210 does, with the switch, once the tool is signed (#3363).
+@MainActor
+final class ProcessLabWindow {
+    static let themedIdentifier = NSUserInterfaceItemIdentifier("prosper.processLabWindow")
+    static let title = "Process Lab", frameName = "ProsperProcessLabWindow"
+
+    private(set) var window: NSWindow?
+    private(set) var model: ProcessLabModel?
+    private(set) var sheet: NSWindow?
+    private var observers: [any NSObjectProtocol] = []
+
+    // Seams: a row orders no window front, touches no saved frame, reads no real process and starts no tool.
+    var makeModel: () -> ProcessLabModel
+    var isCovered: (NSWindow) -> Bool = { !$0.occlusionState.contains(.visible) }
+    var present: (NSWindow) -> Void = { DockPolicy.present($0) }
+    var rememberFrame: (NSWindow) -> Void = { window in
+        window.setFrameAutosaveName(ProcessLabWindow.frameName)
+        if !window.setFrameUsingName(ProcessLabWindow.frameName) { window.centerOnScreen() }
+    }
+    var begin: (_ sheet: NSWindow, _ over: NSWindow) -> Void = { $1.beginSheet($0) }
+    var end: (_ sheet: NSWindow, _ over: NSWindow) -> Void = { $1.endSheet($0) }
+    var quitting = NotificationCenter.default
+
+    init(makeModel: @escaping () -> ProcessLabModel = { ProcessLabWindow.liveModel() }) { self.makeModel = makeModel }
+
+    /// The programs opened before are known as long as Prosper runs, and kept nowhere.
+    private static var recents: [ProcessLabRecent] = []
+    static func liveModel() -> ProcessLabModel {
+        ProcessLabModel(session: ProcessLabSession(make: ProcessLabToolCalls.maker()),
+                        picker: ProcessLabPicker(recents: ProcessLabRecents(load: { recents }, save: { recents = $0 })),
+                        keptHeight: Preferences.processLabKeptHeight, keepHeight: { Preferences.processLabKeptHeight = $0 })
+    }
+
+    /// Opens the window, or brings the open one to the front.
+    func show() {
+        if let window { return present(window) }
+        let model = makeModel(), window = Self.build(model)
+        rememberFrame(window)
+        window.clampToContentMinSize()
+        (self.window, self.model) = (window, model)
+        model.showSheet = { [weak self] in self?.show(sheet: $0) }
+        model.hideSheet = { [weak self] in self?.endSheet() }
+        func watch(_ center: NotificationCenter, _ name: Notification.Name, _ object: AnyObject?, _ run: @escaping @MainActor () -> Void) {
+            observers.append(center.addObserver(forName: name, object: object, queue: .main) { _ in MainActor.assumeIsolated { run() } })
+        }
+        watch(.default, NSWindow.didChangeOcclusionStateNotification, window) { [weak self] in self?.look() }
+        watch(.default, NSWindow.willCloseNotification, window) { [weak self] in self?.closed() }
+        watch(quitting, NSApplication.willTerminateNotification, nil) { [weak self] in self?.model?.close() }
+        present(window)
+        look()
+    }
+
+    func close() { window?.close() }
+
+    private func look() { if let window { model?.isVisible = !isCovered(window) } }
+
+    /// sec-1, W2: the session is closed before it is let go.
+    private func closed() {
+        guard let window else { return }
+        for observer in observers {
+            NotificationCenter.default.removeObserver(observer)
+            quitting.removeObserver(observer)
+        }
+        observers = []
+        model?.close()
+        (self.window, model) = (nil, nil)
+        DockPolicy.windowDidHide(window)
+        window.setFrameAutosaveName("")         // frees the name for a window opened before this one is gone
+        DispatchQueue.main.async { window.contentViewController = nil }
+    }
+
+    private func show(sheet kind: ProcessLabModel.Sheet) {
+        guard let window, let model, sheet == nil else { return }
+        let s = ThemeRuntime.scale, controller: NSViewController, size: NSSize
+        switch kind {
+        case .picker: (controller, size) = (Self.host { ProcessLabPickerSheet(model: model) }, ProcessLabPickerView.usualSize(scale: s))
+        case .add: (controller, size) = (Self.host { ProcessLabAddSheet(add: ProcessLabAdd(model)) }, ProcessLabAddSheet.size(scale: s))
+        }
+        let sheet = NSWindow(contentViewController: controller)
+        sheet.styleMask = [.titled]
+        sheet.isReleasedWhenClosed = false
+        sheet.setContentSize(size)
+        self.sheet = sheet
+        begin(sheet, window)
+    }
+
+    private func endSheet() {
+        guard let sheet, let window else { return }
+        self.sheet = nil
+        end(sheet, window)
+        sheet.orderOut(nil)
+        DispatchQueue.main.async { sheet.contentViewController = nil }
+    }
+
+    private static func host<Content: View>(@ViewBuilder _ content: @escaping () -> Content) -> NSViewController {
+        // keepsViews: a new theme or size leaves the tables, their selection and their place alone.
+        let hosting = NSHostingController(rootView: Themed(keepsViews: true) { content() })
+        hosting.sizingOptions = []
+        return hosting
+    }
+
+    static func build(_ model: ProcessLabModel) -> NSWindow {
+        let window = ProcessLabNSWindow(contentViewController: host { ProcessLabView(model: model) })   // closes on Command-W
+        window.onKey = { [weak model] in model?.key($0) ?? false }
+        window.onReturn = { [weak model] in model?.session.send(.enter) }
+        window.onEscape = { [weak model] in _ = model?.escape() }
+        window.title = title
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.titlebarAppearsTransparent = true
+        window.identifier = themedIdentifier
+        let s = ThemeRuntime.scale
+        window.setContentSize(ProcessLabView.usualSize(scale: s))
+        window.contentMinSize = ProcessLabView.smallestSize(scale: s)
+        SettingsWindow.applyWindowOpacity(window)
+        window.isReleasedWhenClosed = false
+        return window
+    }
+}
+
+/// The keys of the panel, wherever the keys are in the window: a field or a table that uses one has it first.
+final class ProcessLabNSWindow: MarketplaceClosableWindow {
+    var onKey: ((NSEvent) -> Bool)?, onReturn: (() -> Void)?, onEscape: (() -> Void)?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool { onKey?(event) == true || super.performKeyEquivalent(with: event) }
+    override func keyDown(with event: NSEvent) {
+        let isPlain = event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+        if isPlain, event.keyCode == 36 || event.keyCode == 76 {
+            if !event.isARepeat { onReturn?() }
+        } else { super.keyDown(with: event) }
+    }
+    override func cancelOperation(_ sender: Any?) { onEscape?() }
+}

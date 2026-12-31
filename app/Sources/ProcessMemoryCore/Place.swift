@@ -87,13 +87,13 @@ public enum PlaceText {
     public static func whole(_ place: KeptPlace) -> String { text(place, name: written) }
 
     /// For a narrow column: folders and the middle of a long name are left out, and "…" says so. Never reads as another
-    /// place: a text with "…" is refused when it is typed.
+    /// place: a text with "…" is refused when it is typed. The name is another program's: signs that cannot be seen are left out.
     public static func short(_ place: KeptPlace) -> String {
         text(place) { name in
-            let last = PlaceLibraries.lastPart(name)
+            let own = PlaceLibraries.lastPart(name), clean = ScanWords.shown(own, max: .max), last = clean == own ? own : clean + "…"
             let cut = last.count > 28 ? last.prefix(14) + "…" + last.suffix(13) : last[...]
             let folder = last.unicodeScalars.count < name.unicodeScalars.count ? "…/" : ""
-            return folder + (cut.count < last.count ? String(cut) : written(last))
+            return folder + (cut.count < last.count || clean != own ? String(cut) : written(last))
         }
     }
 

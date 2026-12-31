@@ -238,6 +238,7 @@ enum Preferences {
         // Entry 981: the helper's overheat latch refused this Mac's speed; per Mac, not in SyncedKeys.
         static let fanTripHeld = "fanTripHeld"
         static let processInspectorInterval = "processInspectorInterval"
+        static let processLabKeptHeight = "processLabKeptHeight"
         static let processInspectorColumns = "processInspectorColumns"
         static let processInspectorColumnSets = "processInspectorColumnSets"
         static let processInspectorColumnWidths = "processInspectorColumnWidths"
@@ -1992,6 +1993,12 @@ enum Preferences {
                 defaults.removeObject(forKey: Keys.mixerPreferredInputDevice)
             }
         }
+    }
+
+    /// #3400: the height of the kept list in the window of Process Lab, by dragging its border. No Settings pane has it. nil: never moved.
+    static var processLabKeptHeight: Double? {
+        get { (defaults.object(forKey: Keys.processLabKeptHeight) as? Double).flatMap { $0.isFinite && $0 > 0 ? $0 : nil } }
+        set { defaults.set(newValue, forKey: Keys.processLabKeptHeight) }
     }
 
     /// #3025: the Process Inspector's refresh interval, chosen in its window; milliseconds. No Settings pane has it.

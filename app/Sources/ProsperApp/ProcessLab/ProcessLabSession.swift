@@ -25,6 +25,7 @@ struct ProcessLabClock {
 struct ProcessLabHit: Identifiable, Equatable, Sendable {
     /// Its place in the list, from 0.
     let id: Int
+    let at: UInt64
     let address: String
     /// At the search.
     let old: String
@@ -38,7 +39,7 @@ struct ProcessLabHit: Identifiable, Equatable, Sendable {
     init(_ id: Int, _ row: MemoryRow, _ subject: ScanSubject, hex: Bool, locale: Locale) {
         func text(_ bytes: [UInt8]?) -> String? { bytes.flatMap { row.text($0, subject, hex: hex, locale: locale) }.map(ProcessText.shown) }
         let now = text(row.now)
-        self.id = id
+        (self.id, at) = (id, row.address)
         address = "0x" + PlaceText.hex(row.address)
         old = text(row.old) ?? Self.unreadable
         self.now = now ?? Self.unreadable
@@ -63,6 +64,9 @@ final class ProcessLabSession: ObservableObject {
     static let takeBack = 60.0
     /// Between two questions for the values of now.
     static let beat = 0.5
+
+    /// No tool was made (sec-1, W1).
+    static let notTheChosen = "This is no longer the program you chose: it has ended, or another one has taken its place. Choose it again."
 
     @Published private(set) var panel: ScanPanel
     @Published private(set) var state = State.none
@@ -98,10 +102,12 @@ final class ProcessLabSession: ObservableObject {
 
     /// Which hits these are: another edition after each search and each step back.
     private struct Listed: Equatable { let edition: Int, count: Int }
-    private var edition = 0, subject = ScanSubject.number(.int32)
+    private var edition = 0
+    /// What the hits are.
+    private(set) var subject = ScanSubject.number(.int32)
     private var listed: Listed?
     /// Goes up with each other list: rows and values asked for before do not count.
-    private var listTurn = 0
+    @Published private(set) var listTurn = 0
 
     /// The rows held, those around the place looked at. They begin at `wanted.lowerBound`.
     private struct Page {
@@ -132,7 +138,7 @@ final class ProcessLabSession: ObservableObject {
         tool = make(choice) { [weak self] news in
             DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.hear(news, mine) } }
         }
-        guard let tool else { return end(MemoryOver(.ended, "The program is not running any more.")) }
+        guard let tool else { return end(MemoryOver(.ended, Self.notTheChosen)) }
         tool.start()
     }
 
@@ -396,6 +402,51 @@ final class ProcessLabSession: ObservableObject {
             session.pump()
         }
         return true
+    }
+
+    // MARK: for the kept list and the clipboard
+
+    /// Why no hits can be taken now; nil: they can.
+    var whyNotTake: String? { count == 0 ? "There are no results." : running != nil ? "Wait until the search ends, or cancel it." : nil }
+
+    /// The hits at these places with their values of now, in their order. Fewer when the tool has no more, and only those held
+    /// when the program has ended. nil: the hits are others by now.
+    func take(_ places: IndexSet) async -> [ProcessLabHit]? {
+        guard whyNotTake == nil else { return nil }
+        let list = listTurn, subject = subject, isHex = panel.fields.isHex
+        func hit(_ place: Int, _ row: MemoryRow) -> ProcessLabHit { ProcessLabHit(place, row, subject, hex: isHex, locale: panel.locale) }
+        guard state == .open else { return places.intersection(IndexSet(integersIn: page.held)).map { hit($0, page.rows[$0 - page.wanted.lowerBound]) } }
+        var taken: [ProcessLabHit] = [], next = places.first
+        while let from = next, from < count {
+            let last = places.integerLessThanOrEqualTo(from + min(count - from, MemorySearch.most) - 1) ?? from
+            guard case .success(.rows(let rows))? = await reply(.rows(from: from, count: last - from + 1)), !rows.isEmpty else { break }
+            guard list == listTurn else { return nil }
+            for (index, row) in rows.prefix(last - from + 1).enumerated() where places.contains(from + index) { taken.append(hit(from + index, row)) }
+            next = places.integerGreaterThan(from + rows.count - 1)
+        }
+        return list == listTurn ? taken : nil
+    }
+
+    /// The bytes that stand there now, one answer for each; nil: no program is open.
+    func values(_ spots: [MemorySpot]) async -> [[UInt8]?]? {
+        guard state == .open else { return nil }
+        var all: [[UInt8]?] = []
+        for start in stride(from: 0, to: spots.count, by: MemorySearch.most) {
+            let part = Array(spots[start..<min(start + MemorySearch.most, spots.count)])
+            switch await reply(.values(part)) {
+            case .success(.values(let values))? where values.count == part.count: all += values
+            case nil, .failure(.over)?: return nil
+            default: all += part.map { _ in nil }
+            }
+        }
+        return all
+    }
+
+    /// Unlike `ask` this always comes back: whoever waits is let go with the tool, which answers every question before it ends.
+    private func reply(_ question: MemoryAsk) async -> Result<MemoryAnswer, MemoryNo>? {
+        guard let tool else { return nil }
+        let mine = turn, answer = await withCheckedContinuation { waiting in tool.ask(question) { waiting.resume(returning: $0) } }
+        return mine == turn ? answer : nil
     }
 
     private func askValues() {

@@ -1,0 +1,304 @@
+import AppKit
+import Combine
+import ProcessMemoryCore
+import StatsCore
+
+/// #3400: what the window of Process Lab is made of: the session, the kept list, the picker and the libraries. Nothing here is written
+/// anywhere but the height of the kept list.
+@MainActor
+final class ProcessLabModel: ObservableObject {
+    enum Sheet { case picker, add }
+    typealias Libraries = @Sendable (ProcessLabChoice, _ number: UInt64) async -> PlaceLibraries?
+    struct Field {
+        weak var view: NSTextField?
+        init(_ view: NSTextField) { self.view = view }
+    }
+
+    let session: ProcessLabSession, kept: KeptTableModel, picker: ProcessLabPicker, icons: ProcessIcons
+    @Published private(set) var libraries: PlaceLibraries?
+    @Published var libraryText = "" { didSet { if libraryText != oldValue { libraryFault = nil } } }
+    @Published private(set) var libraryFault: LibraryRangeFault?
+    /// From and To as the library filled them in.
+    @Published private var libraryRange: (start: String, end: String)?
+    /// Beside the buttons of the hits: what became of the last press.
+    @Published private(set) var note: String?
+    @Published var chosen = IndexSet()
+    @Published private(set) var keptHeight: Double
+    @Published private(set) var sheet: Sheet?
+    /// The fields of the panel, for the keys after a search.
+    var fields: [ScanControl: Field] = [:]
+    /// Set by the window.
+    var showSheet: (Sheet) -> Void = { _ in }, hideSheet: () -> Void = {}
+
+    private let readLibraries: Libraries, keepHeight: (Double) -> Void
+    private var watches: Set<AnyCancellable> = [], reading: Task<Void, Never>?, libraryNumber: UInt64 = 0
+    private var last = ProcessLabSession.State.none
+
+    init(session: ProcessLabSession, picker: ProcessLabPicker, kept: KeptTableModel? = nil, icons: ProcessIcons = ProcessIcons(),
+         libraries: @escaping Libraries = ProcessLabLibraries.live, keptHeight: Double? = nil, keepHeight: @escaping (Double) -> Void = { _ in }) {
+        (self.session, self.picker, self.icons, readLibraries, self.keepHeight) = (session, picker, icons, libraries, keepHeight)
+        self.kept = kept ?? KeptTableModel(locale: session.panel.locale)
+        self.keptHeight = keptHeight ?? ProcessLabSplit.usual
+        picker.onPick = { [weak self] in self?.pick($0) }
+        picker.onLeave = { [weak self] in self?.close(.picker) }
+        icons.onCome = { [weak self] in self?.objectWillChange.send() }
+        session.$state.removeDuplicates().sink { [weak self] in self?.follow($0) }.store(in: &watches)
+        picker.$rows.sink { [weak self] in self?.session.programs($0.compactMap(\.choice)) }.store(in: &watches)
+        session.$listTurn.dropFirst().sink { [weak self] _ in if self?.note != nil { self?.note = nil } }.store(in: &watches)
+        session.$panel.map(\.focusTurn).removeDuplicates().dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.giveKeys() }        // the panel is drawn first
+        }.store(in: &watches)
+    }
+
+    // MARK: the program
+
+    /// The window can be seen. Hidden, nothing is read.
+    var isVisible = false { didSet { if isVisible != oldValue { watchPrograms() } } }
+
+    /// The list is read while a person picks, and while the same program may start again.
+    private func watchPrograms(_ state: ProcessLabSession.State? = nil) { picker.isSeen = isVisible && (sheet == .picker || (state ?? session.state) == .over) }
+
+    private func pick(_ choice: ProcessLabChoice) {
+        close(.picker)
+        session.open(choice)
+    }
+
+    private func follow(_ state: ProcessLabSession.State) {
+        let before = last
+        last = state
+        watchPrograms(state)
+        if state == .opening || state == .none { forgetLibraries() }
+        switch state {
+        case .open:
+            kept.setTarget(ProcessLabKeptSource(session))
+            // `state` is told a moment before it stands there.
+            DispatchQueue.main.async { [weak self] in self?.lookForLibraries() }
+        case .over: if before == .open { kept.programEnded() } else { kept.setTarget(nil) }
+        case .opening, .none: kept.setTarget(nil)
+        }
+    }
+
+    /// The window is closed, or Prosper quits.
+    func close() {
+        if let sheet { close(sheet) }
+        isVisible = false
+        session.close()
+        picker.stop()
+        reading?.cancel()
+        kept.setTarget(nil)
+    }
+
+    // MARK: sheets
+
+    func open(_ new: Sheet) {
+        guard sheet == nil else { return }
+        sheet = new
+        if new == .picker { picker.search = "" }
+        watchPrograms()
+        showSheet(new)
+    }
+    func close(_ old: Sheet) {
+        guard sheet == old else { return }
+        sheet = nil
+        if old == .picker { picker.search = "" }        // the programs for "Open Again" are those of its rows
+        hideSheet()
+        watchPrograms()
+    }
+
+    // MARK: libraries
+
+    private func forgetLibraries() {
+        reading?.cancel()
+        reading = nil
+        if libraries != nil { libraries = nil }
+        (libraryText, libraryFault, libraryRange) = ("", nil, nil)
+    }
+
+    /// Once when the program is opened. A library that comes later is not known.
+    private func lookForLibraries() {
+        guard session.state == .open, let program = session.program else { return }
+        libraryNumber += 1
+        let number = libraryNumber, read = readLibraries
+        reading = Task { [weak self] in
+            let found = await read(program, number)
+            guard !Task.isCancelled, let self, let found, session.program == program else { return }
+            libraries = found
+            kept.setLibraries(found)
+        }
+    }
+
+    /// Each as it has to be typed, the program first.
+    var libraryNames: [String] {
+        guard let libraries else { return [] }
+        let names = libraries.entries.compactMap { one -> String? in
+            if one.isProgram { return one.name }
+            guard case .library(.named(let name)) = libraries.place(of: one.start).base else { return nil }
+            return name
+        }
+        let typed = libraryText.trimmingCharacters(in: .whitespacesAndNewlines), fitting = names.filter { $0.localizedCaseInsensitiveContains(typed) }
+        return typed.isEmpty || names.contains(typed) ? names : fitting
+    }
+
+    func takeLibrary(_ name: String? = nil) {
+        if let name { libraryText = name }
+        guard session.panel.look(.start).isOn else { return }
+        do throws(LibraryRangeFault) {
+            let range = try ScanRange(library: libraryText, in: libraries ?? PlaceLibraries([], number: 0))
+            let texts = (start: PlaceText.hex(range.start), end: PlaceText.hex(range.end))
+            session.send(.start(texts.start))
+            session.send(.end(texts.end))
+            (libraryFault, libraryRange) = (nil, texts)
+        } catch { libraryFault = error }
+    }
+
+    /// The range is still that of the library, and the pages leave its code out.
+    var findsOnlyData: Bool {
+        let fields = session.panel.fields
+        return libraryRange.map { $0.start == fields.start && $0.end == fields.end } == true && fields.pages.writable == .must
+    }
+
+    func address(_ hit: ProcessLabHit) -> String {
+        guard let place = libraries?.place(of: hit.at), case .library = place.base else { return hit.address }
+        return PlaceText.short(place)
+    }
+
+    // MARK: the hits
+
+    /// Rows that one copy takes.
+    static let mostCopied = 10_000
+
+    /// Why the hits cannot go into the kept list; nil: they can.
+    var whyNotKeep: String? {
+        if let why = session.whyNotTake { return why }
+        guard case .number = session.subject else { return "The kept list holds numbers only." }
+        return chosen.isEmpty ? "Select results first." : nil
+    }
+
+    private func count(_ number: Int) -> String { number.formatted(.number.locale(session.panel.locale)) }
+
+    @discardableResult
+    func copy(_ places: IndexSet) -> Task<Void, Never>? {
+        guard !places.isEmpty, session.whyNotTake == nil else { return nil }
+        let part = IndexSet(places.prefix(Self.mostCopied))
+        return Task {
+            guard let hits = await session.take(part), !hits.isEmpty else { return }
+            kept.clipboard.write(hits.map { hit in
+                let place = libraries?.place(of: hit.at)
+                let address = place.map { if case .library = $0.base { true } else { false } } == true ? place.map { ProcessText.shown(PlaceText.whole($0)) } : nil
+                return "\(address ?? hit.address)\t\(hit.now)"
+            }.joined(separator: "\n"))
+            note = hits.count < places.count ? "Copied \(count(hits.count)) of \(count(places.count))." : nil
+        }
+    }
+
+    /// Into the kept list, with kind and form, as many as it still takes.
+    @discardableResult
+    func keep(_ places: IndexSet) -> Task<Void, Never>? {
+        guard !places.isEmpty else { return nil }
+        guard session.whyNotTake == nil, case .number(let kind) = session.subject else {
+            note = whyNotKeep
+            return nil
+        }
+        let room = kept.list.limits.rows - kept.list.count, isHex = session.panel.fields.isHex
+        guard room > 0 else {
+            note = "The kept list is full: \(count(kept.list.limits.rows)) rows is the most."
+            return nil
+        }
+        let part = IndexSet(places.prefix(room))
+        return Task {
+            guard let hits = await session.take(part), !hits.isEmpty else { return }
+            let rows = kept.add(hits.map { KeptContent(data: KeptData(place: libraries?.place(of: $0.at) ?? .address($0.at), kind: kind, isHex: isHex)) })
+            guard !rows.isEmpty else { return }       // the kept list says why
+            note = rows.count < places.count ? "Kept \(count(rows.count)) of \(count(places.count))." + (part.count < places.count ? " The kept list is full." : "") : "Kept \(count(rows.count))."
+        }
+    }
+
+    // MARK: the border, and the keys
+
+    func move(kept height: Double, isDone: Bool) {
+        if height != keptHeight { keptHeight = height }
+        if isDone { keepHeight(height) }
+    }
+
+    /// After a search: into the field that the panel names, its text selected. Otherwise Return still searches (`key`).
+    private func giveKeys() {
+        guard let field = fields[session.panel.focus]?.view, let window = field.window else { return }
+        window.makeFirstResponder(field)
+    }
+
+    /// false: there was nothing to cancel.
+    func escape() -> Bool {
+        if session.state == .opening {
+            session.cancelOpening()
+            return true
+        }
+        guard session.panel.look(.cancel).isOn else { return false }
+        session.send(.cancel)
+        return true
+    }
+
+    /// Those of the panel that work wherever the keys are. By its letter, not its key.
+    func key(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, event.modifierFlags.intersection([.command, .option, .control, .shift]) == [.command, .option] else { return false }
+        let letter = event.typedWithoutOption ?? event.charactersIgnoringModifiers?.lowercased()
+        let control: ScanControl
+        switch letter {
+        case "z": control = .undo
+        case "n" where session.panel.look(.search).key == .optionCommandN: control = .search
+        default: return false
+        }
+        if !event.isARepeat { session.send(control == .undo ? .undo : .search) }
+        return true
+    }
+}
+
+/// The values of the kept list, through the one tool there is.
+final class ProcessLabKeptSource: KeptTableSource {
+    @MainActor private weak var session: ProcessLabSession?
+    @MainActor init(_ session: ProcessLabSession) { self.session = session }
+
+    func read(_ pieces: [KeptReads.Piece]) async -> KeptTableAnswer {
+        let spots = pieces.map { MemorySpot(address: $0.address, count: $0.size) }
+        return await ask(spots).map(KeptTableAnswer.values) ?? .gone
+    }
+    @MainActor private func ask(_ spots: [MemorySpot]) async -> [[UInt8]?]? { await session?.values(spots) }
+}
+
+/// The height of the kept list, in points of the usual text size.
+enum ProcessLabSplit {
+    static let usual = 180.0, least = 110.0, leastHits = 150.0
+    static func shown(_ height: Double, in all: Double) -> Double { max(min(height, all - leastHits), least) }
+}
+
+/// #3400: a place that is typed in. Its texts stay here.
+@MainActor
+final class ProcessLabAdd: ObservableObject {
+    @Published var address = "" { didSet { if address != oldValue { isPressed = false } } }
+    @Published var name = ""
+    @Published var kind = ValueType.int32
+    @Published private(set) var isPressed = false
+    private let model: ProcessLabModel
+    init(_ model: ProcessLabModel) { self.model = model }
+
+    static let kinds = ValueShape.allCases.filter(\.isNumber).flatMap { shape in
+        shape.type(withSign: true).isDecimal ? [shape.type(withSign: true)] : [shape.type(withSign: true), shape.type(withSign: false)]
+    }
+    private var read: Result<PlaceRead, PlaceRefusal> {
+        do throws(PlaceRefusal) { return .success(try PlaceReader(libraries: model.libraries, hasParent: false).read(address)) } catch { return .failure(error) }
+    }
+    /// An empty field says nothing until Add was pressed.
+    var refusal: PlaceRefusal? {
+        guard case .failure(let refusal) = read, isPressed || refusal.reason != .empty else { return nil }
+        return refusal
+    }
+    /// What was taken as a number is a library's name too.
+    var quoted: String? { if case .success(let read) = read { read.quoted } else { nil } }
+
+    func add() {
+        isPressed = true
+        guard case .success(let read) = read else { return }
+        _ = model.kept.add([KeptContent(name: name, data: KeptData(place: read.place, kind: kind))])
+        model.close(.add)
+    }
+    func leave() { model.close(.add) }
+}

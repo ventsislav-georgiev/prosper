@@ -176,6 +176,16 @@ final class ProcessMemoryPlaceTests: XCTestCase {
         XCTAssertEqual(long.place(of: Self.base), .address(Self.base), "its text could not be typed")
     }
 
+    /// #3400: a library is called what its maker likes.
+    func testNoNameIsShownAsItCame() {
+        let name = "evil\u{202E}\u{7}\n.dylib", place = KeptPlace.library(.named(name), .zero)
+        for text in [PlaceText.short(place), PlaceWords.spoken(place), PlaceWords.suggestion(name), PlaceWords.quoted(name)] {
+            XCTAssertTrue(text.contains("evil.dylib"), text)
+            XCTAssertFalse(text.unicodeScalars.contains { $0.value == 0x202E || $0.value < 0x20 }, text)
+        }
+        XCTAssertEqual(PlaceText.whole(place), "\"\(name)\"", "it is typed as it is")
+    }
+
     func testTheShortTextNeverReadsAsAnotherPlace() {
         let long = "libAVeryLongNameThatNobodyCanReadInAColumn.dylib"
         for (place, wanted) in [
@@ -183,6 +193,7 @@ final class ProcessMemoryPlaceTests: XCTestCase {
             (.library(.named("A/Tools/libbar.dylib"), distance(16)), "\u{2026}/libbar.dylib+10"),
             (.library(.named(long), distance(16), added: distance(4)), "libAVeryLongNa\u{2026}AColumn.dylib+10+4"),
             (.library(.named("with blank"), .zero), "\"with blank\""),
+            (.library(.named("x/lib\u{202E}bar\u{7}.dylib"), distance(16)), "\u{2026}/libbar.dylib\u{2026}+10"),
         ] as [(KeptPlace, String)] {
             let text = PlaceText.short(place)
             XCTAssertEqual(text, wanted)

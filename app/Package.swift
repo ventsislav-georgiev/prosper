@@ -332,6 +332,8 @@ let package = Package(
                 // #3376, #3377: the values, places and kept list behind Process Lab's views. The reading of another program
                 // stays in the tool of its own (#3053).
                 "ProcessMemoryCore",
+                // #3400: Prosper's end of the pipe to that tool, for the one file that makes it (ProcessMemoryToolTargetTests).
+                "ProcessMemoryToolAppSide",
                 "CCPoolKeeperCore",
                 "StatsCore",
                 "SMCKit",
@@ -547,7 +549,7 @@ let package = Package(
             name: "ProsperMemoryTool",
             dependencies: ["ProcessMemoryToolCore", "ProcessMemoryToolQuestion", "ProsperAppStageCore"]
         ),
-        // Prosper's end of that pipe, without a window. ProsperApp does not link it yet.
+        // Prosper's end of that pipe, without a window. In ProsperApp one file uses it, ProcessLabTool.swift.
         .target(
             name: "ProcessMemoryToolAppSide",
             dependencies: ["ProcessMemoryToolCore", "ProsperAppStageCore", "ProsperAppBlock"]

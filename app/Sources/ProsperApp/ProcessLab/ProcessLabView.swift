@@ -1,0 +1,220 @@
+import ProcessMemoryCore
+import SwiftUI
+
+/// #3400: from top to bottom: the program, the progress, the hits beside the search panel, a border, the kept list.
+struct ProcessLabView: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    @ObservedObject var model: ProcessLabModel
+    @ObservedObject var session: ProcessLabSession
+    /// The height when the drag began.
+    @State private var from: Double?
+    static let none = "No program is open", pick = "Choose Program\u{2026}", again = "Open Again"
+    nonisolated static func usualSize(scale: CGFloat) -> NSSize { NSSize(width: 980 * scale, height: 700 * scale) }
+    nonisolated static func smallestSize(scale: CGFloat) -> NSSize { NSSize(width: 760 * scale, height: 520 * scale) }
+
+    init(model: ProcessLabModel) { (self.model, session) = (model, model.session) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            top
+            if isBusy { progress }
+            border
+            GeometryReader { space in
+                let scale = Double(ThemeRuntime.scale), high = ProcessLabSplit.shown(model.keptHeight, in: Double(space.size.height) / scale - 1)
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        hits
+                        Rectangle().fill(Neon.stroke).frame(width: 1)
+                        ProcessLabPanelView(model: model)
+                    }
+                    .frame(maxHeight: .infinity)
+                    border.overlay { handle(high, scale) }.zIndex(1)
+                    KeptTableView(model: model.kept, generation: liveTheme.generation).frame(height: (high * scale).rounded())
+                }
+            }
+        }
+        .background(SettingsBackground())
+    }
+
+    private var border: some View { Rectangle().fill(Neon.stroke).frame(height: 1) }
+
+    // MARK: the program
+
+    private var top: some View {
+        HStack(spacing: sz(8)) {
+            if let program = session.program {
+                Image(nsImage: model.icons.image(for: program.path)).resizable().scaledToFit().frame(width: sz(24), height: sz(24))
+                    .foregroundStyle(Neon.textPrimary).accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: sz(1)) {
+                Text(verbatim: name).font(Neon.font(13, weight: .semibold)).foregroundStyle(Neon.textPrimary).lineLimit(1).truncationMode(.middle).help(name)
+                if let status = session.status {
+                    Text(verbatim: status).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(2).fixedSize(horizontal: false, vertical: true).help(status)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: sz(8))
+            if session.openAgain != nil {
+                ProcessButton(title: Self.again) { [weak session] in session?.openItAgain() }.help("Opens the same program, which was started again. You are asked first.")
+            }
+            ProcessButton(title: Self.pick) { [weak model] in model?.open(.picker) }.help("Choose the program to look into")
+        }
+        .padding(.horizontal, sz(10)).padding(.vertical, sz(6)).frame(minHeight: sz(44))
+        .background(Neon.card)
+    }
+
+    private var name: String {
+        guard let program = session.program else { return Self.none }
+        let name = ProcessText.shown(program.name)
+        return name.isEmpty ? "Without a name" : name
+    }
+
+    // MARK: the progress
+
+    private var isBusy: Bool { if case .searching = session.panel.phase { true } else { session.state == .opening } }
+
+    private var progress: some View {
+        HStack(spacing: sz(8)) {
+            GeometryReader { space in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Neon.cardHi).overlay(Capsule().stroke(Neon.stroke, lineWidth: 1))
+                    Capsule().fill(Neon.blue).frame(width: space.size.width * share)
+                }
+            }
+            .frame(height: sz(6))
+            .accessibilityElement().accessibilityLabel("Progress").accessibilityValue(session.status ?? "")
+            if session.state == .opening {
+                ProcessButton(title: "Cancel") { [weak model] in _ = model?.escape() }.help("Does not open this program (\(ScanKey.escape.rawValue))")
+            } else {
+                ProcessLabControl(item: ProcessLabItem(.cancel, session.panel), model: model)
+            }
+        }
+        .padding(.horizontal, sz(10)).padding(.bottom, sz(6)).background(Neon.card)
+    }
+
+    private var share: Double {
+        guard case .searching(let search) = session.panel.phase, let now = search.progress, now.all > 0 else { return 0 }
+        return min(1, Double(now.done) / Double(now.all))
+    }
+
+    // MARK: the hits
+
+    private var hits: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: sz(8)) {
+                Text(count).monospacedDigit().font(Neon.font(12, weight: .semibold)).foregroundStyle(Neon.textPrimary).lineLimit(1)
+                if let note = model.note { Text(note).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(1).help(note) }
+                Spacer(minLength: 0)
+                ProcessButton(title: "Add Address\u{2026}") { [weak model] in model?.open(.add) }.help("Puts an address that you type into the list below")
+                ProcessButton(title: "Keep \u{2193}", isOn: model.whyNotKeep == nil) { [weak model] in if let model { model.keep(model.chosen) } }
+                    .help(model.whyNotKeep ?? "Puts the selected results into the list below (Return)")
+                    .accessibilityLabel("Keep the selected results").accessibilityHint(model.whyNotKeep ?? "")
+            }
+            .padding(.horizontal, sz(10)).padding(.vertical, sz(5)).background(Neon.card)
+            border
+            ProcessLabHitsView(model: model, session: session, generation: liveTheme.generation)
+                .overlay {
+                    if let instead {
+                        Text(instead).font(Neon.font(12)).foregroundStyle(Neon.textPrimary).multilineTextAlignment(.center).padding(sz(20)).allowsHitTesting(false)
+                    }
+                }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var count: String {
+        guard session.count > 0 else { return "Results" }
+        let number = session.count.formatted(.number.locale(session.panel.locale))
+        return (session.count == 1 ? "1 result" : "\(number) results") + (session.isOld ? ", as last seen" : "")
+    }
+    private var instead: String? {
+        guard session.count == 0 else { return nil }
+        switch session.panel.phase {
+        case .noProgram, .programRefused, .programEnded: return session.state == .opening ? nil : "Choose a program to look into."
+        case .before: return "Type the value that the program shows now, then press Return."
+        case .searching, .between: return nil
+        }
+    }
+
+    // MARK: the border that can be moved
+
+    private func handle(_ now: Double, _ scale: Double) -> some View {
+        Color.clear.frame(height: sz(7)).contentShape(Rectangle())
+            .onContinuousHover { phase in
+                if case .active = phase { NSCursor.resizeUpDown.set() } else if from == nil { NSCursor.arrow.set() }
+            }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { drag in
+                    let start = from ?? now
+                    from = start
+                    model.move(kept: start - Double(drag.translation.height) / scale, isDone: false)
+                }
+                .onEnded { _ in
+                    from = nil
+                    model.move(kept: model.keptHeight, isDone: true)
+                    NSCursor.arrow.set()
+                })
+            .accessibilityElement()
+            .accessibilityLabel("Border between the results and the kept list")
+            .accessibilityAdjustableAction { way in model.move(kept: now + (way == .increment ? 20 : -20), isDone: true) }
+    }
+}
+
+/// The picker as a sheet.
+struct ProcessLabPickerSheet: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    let model: ProcessLabModel
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Choose a Program").font(Neon.font(13, weight: .semibold)).foregroundStyle(Neon.textPrimary)
+                Spacer()
+                ProcessButton(title: "Cancel") { [weak model] in model?.close(.picker) }.help("Closes this list (Escape)")
+            }
+            .padding(.horizontal, sz(8)).padding(.vertical, sz(6)).background(Neon.card)
+            ProcessLabPickerView(picker: model.picker)
+        }
+    }
+}
+
+/// #3400: an address typed by hand.
+struct ProcessLabAddSheet: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    @ObservedObject var add: ProcessLabAdd
+    nonisolated static func size(scale: CGFloat) -> NSSize { NSSize(width: 440 * scale, height: 270 * scale) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: sz(8)) {
+            Text("Add an Address").font(Neon.font(13, weight: .semibold)).foregroundStyle(Neon.textPrimary)
+            ProcessLabLabelled("Address") {
+                ProcessLabField(prompt: "", voice: "Address", text: add.address, set: { [weak add] in add?.address = $0 }, enter: { [weak add] in add?.add() }, escape: { [weak add] in add?.leave() })
+            }
+            Group {
+                if let refusal = add.refusal {
+                    HStack(alignment: .firstTextBaseline, spacing: sz(6)) {
+                        ProcessLabWrong(text: PlaceWords.refusal(refusal.reason, locale: .current))
+                        if let better = refusal.suggestion { ProcessButton(title: PlaceWords.suggestion(better)) { [weak add] in add?.address = better } }
+                    }
+                } else {
+                    Text(add.quoted.map(PlaceWords.quoted) ?? PlaceWords.hint).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.leading, sz(ProcessLabPanelView.labels) + sz(8))
+            ProcessLabLabelled("Kind") {
+                Picker("", selection: $add.kind) { ForEach(ProcessLabAdd.kinds, id: \.self) { Text(ScanWords.name($0)).tag($0) } }
+                    .labelsHidden().pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading).accessibilityLabel("Kind of value")
+            }
+            ProcessLabLabelled("Name") {
+                ProcessLabField(prompt: "", voice: "Name", text: add.name, set: { [weak add] in add?.name = $0 }, enter: { [weak add] in add?.add() }, escape: { [weak add] in add?.leave() })
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: sz(8)) {
+                Spacer()
+                ProcessButton(title: "Cancel") { [weak add] in add?.leave() }.help("Adds nothing (Escape)")
+                ProcessButton(title: "Add") { [weak add] in add?.add() }.help("Adds this address to the kept list (Return)")
+            }
+        }
+        .padding(sz(12)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(SettingsBackground())
+    }
+}

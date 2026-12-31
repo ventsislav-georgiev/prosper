@@ -161,10 +161,20 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
         }
     }
 
-    func testNothingInProsperUsesItAndTheRootDoesNotOfferIt() throws {
-        for (file, text) in try sources("ProsperApp") {
-            for word in ["ProcessMemoryTool", "ProsperMemoryTool", "MemoryToolClient"] { XCTAssertFalse(text.contains(word), "\(file): \(word)") }
+    /// #3400: one file makes the tool, through the one door of ProcessMemoryToolAppSide; it names nothing of the wire. And nothing makes
+    /// that file's window: neither a menu nor a command, a shortcut, a setting or the control channel (#3210 does).
+    func testOneFileInProsperUsesItNothingOpensItAndTheRootDoesNotOfferIt() throws {
+        let app = try sources("ProsperApp")
+        XCTAssertGreaterThan(app.count, 100)
+        for (file, text) in app where file != "ProcessLabTool.swift" {
+            for word in ["ProcessMemoryTool", "ProsperMemoryTool", "MemoryToolClient", "MemoryToolStart"] { XCTAssertFalse(text.contains(word), "\(file): \(word)") }
         }
+        let door = try XCTUnwrap(app["ProcessLabTool.swift"])
+        XCTAssertEqual(Set(ImportScan.modules(in: door)), ["Foundation", "ProcessMemoryCore", "ProcessMemoryToolAppSide", "ProsperEngineKernel", "StatsCore"])
+        XCTAssertEqual(count("MemoryToolStart.make(", door), 1)
+        XCTAssertFalse(door.contains("MemoryToolClient"))
+        for (file, text) in app where file != "ProcessLabWindow.swift" { XCTAssertFalse(text.contains("ProcessLabWindow"), "\(file) opens the window") }
+        XCTAssertFalse(try XCTUnwrap(app["ProcessLabWindow.swift"]).contains("static let shared"))
         let repo = Self.appDir.deletingLastPathComponent()
         let root = try String(contentsOf: repo.appendingPathComponent("Package.swift"), encoding: .utf8)
         XCTAssertTrue(root.contains("ProsperEngineKernel"), "the root manifest was read")

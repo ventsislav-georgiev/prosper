@@ -58,7 +58,7 @@ final class ProcessLabSessionTests: XCTestCase {
         let rig = Rig()
         rig.isThere = false
         rig.session.open(Rig.program(7))
-        XCTAssertEqual(rig.session.status, "The program is not running any more.")
+        XCTAssertEqual(rig.session.status, ProcessLabSession.notTheChosen)
         XCTAssertEqual(rig.session.panel.phase, .programEnded)
     }
 
@@ -529,7 +529,9 @@ final class ProcessLabSessionTests: XCTestCase {
     func testTheSourcesHaveNoWayOutForIt() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
         for file in ["ProsperApp/ProcessLab/ProcessLabSession.swift", "ProcessMemoryCore/MemoryTool.swift", "ProcessMemoryToolAppSide/MemoryToolClient.swift",
-                     "ProcessMemoryToolAppSide/MemoryToolClient+Session.swift"] {
+                     "ProcessMemoryToolAppSide/MemoryToolClient+Session.swift", "ProcessMemoryToolAppSide/MemoryToolStart.swift",
+                     "ProsperApp/ProcessLab/ProcessLabTool.swift", "ProsperApp/ProcessLab/ProcessLabModel.swift", "ProsperApp/ProcessLab/ProcessLabPanel.swift",
+                     "ProsperApp/ProcessLab/ProcessLabView.swift"] {
             let text = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
             for word in ["Logger", "os_log", "NSLog", "signpost", "print(", "debugPrint", "dump(", "FileHandle", "write(to", "UserDefaults", "AppStorage", "Notification", "Pasteboard",
                          "fatalError", "precondition", "assert(", "localizedDescription", "String(describing", "String(reflecting"] {
