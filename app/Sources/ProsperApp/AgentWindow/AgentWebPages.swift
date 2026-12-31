@@ -910,6 +910,7 @@ extension AgentWebEngine {
             }
         }
         if now != pages { pages = now }
+        holder.waits()   // #3391: a page taken and given back between two refreshes changes no tab
         refreshAsks()
         if resent { RecorderView.announce(Self.resends) }
         if took { RecorderView.announce(AgentWebPane.takenSpoken) }

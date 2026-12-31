@@ -624,6 +624,14 @@ import XCTest
                                                      windowNumber: r.win.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         var there = await shows(r) { self.isInPane(view) }
         XCTAssertTrue(there)
+        // #3391: taken and given back between two looks of the pane, so no tab ever showed it. All in one turn.
+        view.input.noted(press)
+        pages.holder.look()
+        XCTAssertEqual(pages.holder.waiting, [key])
+        XCTAssertEqual(pages.pages[key]?.tabs.map(\.isTaken), [false], "the tab knows of it, so this shows nothing")
+        pages.giveBack(id)
+        XCTAssertEqual(pages.holder.waiting, [], "given back")
+
         view.input.noted(press)
         XCTAssertTrue(pages.engine?.taking(of: id) != nil)
         AgentWindowControls.runPane(.webHide, pane: r.api, in: r.m)

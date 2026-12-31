@@ -185,7 +185,8 @@ import ProsperWebBlock
         if now != away { away = now }
     }
 
-    private func waits() {
+    /// Also at every refresh of the tabs.
+    func waits() {
         guard let pages else { return }
         let now = Set(pages.pages.filter { $0.value.tabs.contains(where: pages.waitsForPerson) }.keys)
         if now != waiting { waiting = now }

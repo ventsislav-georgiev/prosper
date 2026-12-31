@@ -237,32 +237,44 @@ import os
         for end in ends {
             // The page itself keeps going to the outside address; a frame of it keeps asking for the page of its own server.
             for (target, ask) in [("\(outside)://x", "location.href=T"),
-                                  (local.url("/never"), "const f=document.createElement('iframe');f.src=T;document.body.append(f);setTimeout(()=>f.remove(),50)")] {
+                                  (local.url("/never"), "document.querySelector('iframe')?.remove();const f=document.createElement('iframe');f.src=T;document.body.append(f)")] {
                 let name = "\(end.name), \(target.prefix(4))"
                 let isTarget: (URL?) -> Bool = { $0?.absoluteString.hasPrefix(target) == true }
-                var asked = false
-                // How many requests are on their way at the end is chance (QA saw 3 of 10), so again until one was. After a failed
-                // open there may be none in 40 rounds: one round there, for the delegate, the answers and the empty page.
+                // After a failed open there may be none, as the page can be on its way out: no stop of the main thread there.
+                // It is there for the delegate, the answers and the empty page.
                 let mayBeNone = end.name == "a failed open"
-                for _ in 0..<(mayBeNone ? 1 : 40) where !asked {
-                    var b: WebBlocks? = blocks(proxy.proxy)
-                    let opened = await b?.open("a", local.url("/one"))
-                    XCTAssertEqual(opened, .loaded, name)
-                    let view = try XCTUnwrap(b?.view(for: "a") as? WebBlockView), before = local.saw("/never")
-                    let answers = WebBox<[(url: URL?, allowed: Bool)]>([])
-                    view.guardian.onClosedAnswer = { answers.value.append(($0, $1)) }
-                    _ = await js(view, "setInterval(()=>{const T='\(target)';\(ask)},5)")
-                    let runs = await until { target.hasPrefix("http") ? local.saw("/never") > before : b?.state(of: "a")?.blockedHost == "x" }
-                    guard runs else { return XCTFail("\(name): the page does not ask") }
-                    await end.run(&b, view)
-                    XCTAssertTrue(view.navigationDelegate === view.guardian && view.uiDelegate === view.guardian, name)
-                    asked = await until(.milliseconds(300)) { answers.value.contains { isTarget($0.url) } }
-                    let empty = await until { view.url?.absoluteString == "about:blank" && !view.isLoading }
-                    XCTAssertTrue(empty, "\(name): the page runs on")
-                    XCTAssertEqual(Set(answers.value.filter { $0.allowed }.map { $0.url?.absoluteString ?? "none" }).subtracting(["about:blank"]), [], name)
-                    view.stopLoading()
-                    b?.closeAll()
+                var b: WebBlocks? = blocks(proxy.proxy)
+                let opened = await b?.open("a", local.url("/one"))
+                XCTAssertEqual(opened, .loaded, name)
+                let view = try XCTUnwrap(b?.view(for: "a") as? WebBlockView), before = local.saw("/never")
+                let answers = WebBox<[(url: URL?, allowed: Bool)]>([])
+                view.guardian.onClosedAnswer = { answers.value.append(($0, $1)) }
+                // One ask first, which stays until it is seen: a frame taken away again may be gone before its request is out.
+                _ = await js(view, "(()=>{const T='\(target)';\(ask)})()")
+                let runs = await until { target.hasPrefix("http") ? local.saw("/never") > before : b?.state(of: "a")?.blockedHost == "x" }
+                guard runs else { return XCTFail("\(name): the page does not ask") }
+                // Then again and again: each round asks and tells the server, and the next one waits for its answer.
+                _ = await js(view, "setInterval(()=>{if(window.W)return;window.W=1;const T='\(target)';\(ask);fetch('/tick').catch(()=>0).finally(()=>window.W=0)},5)")
+                // The block calls this in its end, once its guard is closed and before the page is ended. Until the server had three
+                // more words the main thread stands still, so what the page asked in between is on its way and answered after the end.
+                let block = try XCTUnwrap(b?.blocks["a"]), console = block.console, told = WebBox(mayBeNone)
+                block.console = { [weak view] in
+                    if view?.guardian.block == nil, !told.value {
+                        let ticks = local.saw("/tick"), limit = Date().addingTimeInterval(15)
+                        while local.saw("/tick") < ticks + 3, Date() < limit { Thread.sleep(forTimeInterval: 0.002) }
+                        told.value = local.saw("/tick") >= ticks + 3
+                    }
+                    return console()
                 }
+                await end.run(&b, view)
+                XCTAssertTrue(view.navigationDelegate === view.guardian && view.uiDelegate === view.guardian, name)
+                let asked = await until(mayBeNone ? .milliseconds(300) : .seconds(15)) { answers.value.contains { isTarget($0.url) } }
+                XCTAssertTrue(told.value, "\(name): the page did not go on during the end")
+                let empty = await until { view.url?.absoluteString == "about:blank" && !view.isLoading }
+                XCTAssertTrue(empty, "\(name): the page runs on")
+                XCTAssertEqual(Set(answers.value.filter { $0.allowed }.map { $0.url?.absoluteString ?? "none" }).subtracting(["about:blank"]), [], name)
+                view.stopLoading()
+                b?.closeAll()
                 XCTAssertTrue(asked || mayBeNone, "\(name): nothing was asked after the end, the row proves nothing")
             }
         }

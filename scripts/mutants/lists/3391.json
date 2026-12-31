@@ -1,0 +1,9 @@
+{
+  "entry": 3391,
+  "filter": "AgentWebHolderTests",
+  "mutants": [
+    {"name": "m1_a_page_given_back_between_two_refreshes_still_waits", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "        holder.waits()   // #3391: a page taken and given back between two refreshes changes no tab\n", "new": "",
+     "expect": "killed", "filter": "AgentWebHolderTests/testATakenPageMarksTheGlobe"}
+  ]
+}

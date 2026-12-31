@@ -1805,7 +1805,10 @@ final class AgentIslandControlsTests: XCTestCase {
         XCTAssertEqual(f.lock.withLock { f.launches.last?.dir }, "/e", "with that dir's DCH_SOCKET_DIR")
         XCTAssertEqual(c.store?.actions[AgentSessionKey(dir: "/e", name: "")], AgentIsland.resumingText)
         f.release.signal(); f.release.signal()
-        settle(c) { c.store?.actions.values.contains(AgentIsland.resumingText) == false }
+        // The run of x says its text on its own row, not in `actions`: the end of both runs is what frees the dirs.
+        func ended() -> Bool { ["/d", "/e"].allSatisfy { !c.runner.isBusy(AgentSessionKey(dir: $0, name: "")) } }
+        settle(c) { ended() && c.store?.actions.values.contains(AgentIsland.resumingText) == false }
+        XCTAssertTrue(ended(), "a run that ended leaves its dir free")
         c.resumeCrashed()
         for _ in 0..<2 { XCTAssertEqual(f.launched.wait(timeout: .now() + 5), .success) }
         XCTAssertEqual(f.args.suffix(2), [AgentIsland.reviveAllArgs, AgentIsland.reviveAllArgs], "one per dir with history")
@@ -2007,24 +2010,36 @@ final class AgentIslandControlsTests: XCTestCase {
     }
 
     /// #594 (T8): the view hands store.details to the Sessions rows: Agents on vs
-    /// off redraws a row with agents. One render difference, never two equal renders.
+    /// off adds or drops the agents count of a row with agents. #3391: told by the row's own parts, not by two pictures: now and
+    /// then two pictures of one input differ, so a picture that differs proved nothing.
     @MainActor
-    func testTheViewPassesItsDetailsToSessionsRows() throws {
-        let now = Date().timeIntervalSince1970
-        let store = AgentIslandStore(geometry: notched, details: .all)
-        store.controlDch = Self.v124
-        store.sessions = [AgentSession(key: AgentSessionKey(dir: "/d", name: "web-app-main"), alias: "A", activity: now - 7200,
-                                       state: .idle, agents: 2)]
-        store.expanded = true
-        func pixels() throws -> Data {
-            let r = ImageRenderer(content: AgentIslandView(store: store).padding(20).background(Color(white: 0.75)))
-            r.scale = 1
-            return try XCTUnwrap(try XCTUnwrap(r.cgImage).dataProvider?.data) as Data
+    func testTheViewPassesItsDetailsToSessionsRows() {
+        final class Drawn { var parts: Set<String> = [] }
+        /// The parts of the row, once `wanted` are there: its age ends the line of the counts. The window is never ordered in.
+        func parts(agents: Bool, until wanted: Set<String>) -> Set<String> {
+            let store = AgentIslandStore(geometry: notched, details: .all)
+            store.controlDch = Self.v124
+            store.sessions = [AgentSession(key: AgentSessionKey(dir: "/d", name: "web-app-main"), alias: "A",
+                                           activity: Date().timeIntervalSince1970 - 9000, state: .idle, agents: 2)]
+            store.expanded = true
+            store.details.agents = agents
+            let drawn = Drawn()
+            AgentSidebarRowView.probe = { kind, _, _ in drawn.parts.insert(kind) }
+            defer { AgentSidebarRowView.probe = nil }
+            let (win, host) = AXTreeSupport.hosted(AgentIslandView(store: store), CGSize(width: store.size.width, height: store.size.height))
+            defer { win.close() }
+            let end = Date().addingTimeInterval(15)
+            while !wanted.isSubset(of: drawn.parts), Date() < end {
+                host.layoutSubtreeIfNeeded()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+            }
+            host.layoutSubtreeIfNeeded()
+            return drawn.parts
         }
-        let agentsOn = try pixels()
-        XCTAssertEqual(agentsOn, try pixels(), "control: same input, same render")
-        store.details.agents = false
-        XCTAssertNotEqual(agentsOn, try pixels(), "Sessions row: the agents capsule drawn only with Agents on")
+        let on = parts(agents: true, until: ["age", "count.agents"]), off = parts(agents: false, until: ["age"])
+        XCTAssertTrue(on.isSuperset(of: ["age", "count.agents"]), "Agents on: \(on)")
+        XCTAssertTrue(off.contains("age"), "the row is drawn: \(off)")
+        XCTAssertFalse(off.contains("count.agents"), "Sessions row: the agents count drawn only with Agents on")
     }
 
     // MARK: - #581: the island with history and no live session
@@ -7335,9 +7350,14 @@ extension AgentIslandControlsTests {
         XCTAssertFalse(c.kill(a), "never a second Kill")
         XCTAssertEqual(store.actions[a.key], AgentIsland.killingText)
         f.output = "killed: a\n"
+        // The runner frees the row before the job says its text on main. Each of the two says it, then asks for the history: only then is
+        // nothing of the Stop left that could write over the refusal below.
+        var asked = 0
+        c.historyDirs = { asked += 1; return ["/d"] }
         f.release.signal()
         f.release.signal()
-        settle(c) { store.actions[a.key] == "Ended" && !c.runner.isBusy(a.key) }
+        settle(c) { store.actions[a.key] == "Ended" && !c.runner.isBusy(a.key) && asked == 2 }
+        XCTAssertEqual(asked, 2, "the Stop and the Kill are over")
         XCTAssertEqual(store.actions[a.key], "Ended")
         // A job a Kill may not cut through (a Resume of a record with the row's key): refused, said.
         f.progress = ""
