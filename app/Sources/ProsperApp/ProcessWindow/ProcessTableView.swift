@@ -93,8 +93,8 @@ struct ProcessCellContent: Equatable {
     /// What VoiceOver says for the whole row.
     static func spoken(_ item: FlatRow, _ kind: ProcessRowKind? = nil, _ numbers: ProcessDigits = .plain) -> String {
         let row = item.row
-        return "\(row.shownName), PID \(row.id.pid), CPU \(item.shown(.cpuOfMac, numbers) ?? "not known")" + (item.withHidden.map { ", \($0)" } ?? "")
-            + (kind.map { ", \($0.word)" } ?? "") + (item.isRuled ? ", hidden by the View menu, shown for a program below it" : item.fits ? "" : ", does not fit the search")
+        return "\(row.listedName), PID \(row.id.pid), CPU \(item.shown(.cpuOfMac, numbers) ?? "not known")" + (item.withHidden.map { ", \($0)" } ?? "")
+            + (kind.flatMap { $0 == .notResponding ? nil : ", \($0.word)" } ?? "") + (item.isRuled ? ", hidden by the View menu, shown for a program below it" : item.fits ? "" : ", does not fit the search")
     }
 }
 
@@ -370,8 +370,8 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
             let all = spec.total.map { ", all programs together \($0(model.totals).map(model.numbers.dress) ?? "not known")" } ?? "", said = "\(spec.name)\(all), \(state)"
             if cell.accessibilityLabel() != said { cell.setAccessibilityLabel(said) }
             let named = all.isEmpty && spec.name == spec.title ? nil : spec.name + all
-            let tip = spec.about.map { [named, $0].compactMap { $0 }.joined(separator: "\n") } ?? named
-            if cell.accessibilityHelp() != spec.about { cell.setAccessibilityHelp(spec.about) }
+            let about = model.about(column), tip = about.map { [named, $0].compactMap { $0 }.joined(separator: "\n") } ?? named
+            if cell.accessibilityHelp() != about { cell.setAccessibilityHelp(about) }
             if c.headerToolTip != tip { c.headerToolTip = tip }
         }
         guard isChanged else { return }

@@ -29,10 +29,10 @@ final class ProcessWindowListWindow {
     var isOnTop: () -> Bool = { Preferences.processInspectorFrame.isOnTop }
     var isCovered: (NSWindow) -> Bool = { !$0.occlusionState.contains(.visible) }
 
-    /// The app's own: the windows of this Mac.
-    func goLive() {
+    /// The app's own: the windows of this Mac, read by the book of the main window (#3369).
+    func goLive(_ book: ProcessWindowBook) {
         makeModel = {
-            let model = ProcessWindowList(reader: .live(), layout: Preferences.processInspectorList("windows"), keep: { Preferences.keepProcessInspectorList("windows", $0) })
+            let model = ProcessWindowList(book: book, layout: Preferences.processInspectorList("windows"), keep: { Preferences.keepProcessInspectorList("windows", $0) })
             model.list.sets.use(.live("windows"))       // #3238
             model.access = .live()
             // The same as the button in Settings: only when it is pressed.

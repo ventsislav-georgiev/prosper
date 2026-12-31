@@ -12,7 +12,7 @@
    "old": "words.allSatisfy { signer.range", "new": "words.contains { signer.range",
    "filter": "ProcessShowItTests/testTheSearchFindsWordsOfTheSigner", "expect": "killed"},
   {"name": "a-covered-window-asks-for-signers", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
-   "old": "[.gpu, .sessions, .services, .signing]", "new": "[.gpu, .sessions, .services]",
+   "old": "[.gpu, .sessions, .services, .windows, .signing]", "new": "[.gpu, .sessions, .services, .windows]",
    "filter": "ProcessShowItTests/testNobodyIsAskedWhileTheWindowIsCovered", "expect": "killed"},
   {"name": "the-missing-signers-are-not-said", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
    "old": "        new.waiting = found.waiting\n", "new": "",

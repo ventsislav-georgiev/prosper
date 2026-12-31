@@ -12,6 +12,9 @@ struct MacWindow: Sendable, Equatable, CustomStringConvertible, CustomDebugStrin
     /// macOS's global coordinates, from the upper left corner of the first screen. nil: not told, or no numbers.
     let bounds: CGRect?
     let isOnScreen: Bool
+    /// #3369: 0: an ordinary window; menus, panels and the desktop have others. nil: not told.
+    let level: Int?
+    var area: CGFloat { bounds.map { $0.width * $0.height } ?? 0 }
 
     var description: String { "window \(id) of \(pid)" }
     var debugDescription: String { description }
@@ -32,6 +35,7 @@ struct MacWindow: Sendable, Equatable, CustomStringConvertible, CustomDebugStrin
         let told = (info[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }
         bounds = told.flatMap { [$0.minX, $0.minY, $0.width, $0.height].allSatisfy(\.isFinite) ? $0 : nil }
         isOnScreen = info[kCGWindowIsOnscreen as String] as? Bool ?? false
+        level = info[kCGWindowLayer as String] as? Int
     }
 }
 
@@ -57,6 +61,8 @@ struct MacWindowReading: Sendable {
     var mayHaveTitles = false
     /// The files of the programs, for their icons.
     var programs: [Int32: String] = [:]
+    /// #3369: the windows on screen, the front one first; the programs that take no events, set by the book.
+    var front: [UInt32] = [], hung: Set<Int32> = []
 }
 
 /// What the list of windows reads. As it stands, nothing. #3234
@@ -64,6 +70,8 @@ struct MacWindowReader {
     /// Not called on the main thread.
     var read: @Sendable () -> MacWindowReading = { MacWindowReading() }
     var screens: @MainActor () -> [MacScreen] = { [] }
+    /// #3369: whether macOS would give the titles, before anything was read.
+    var mayHaveTitles: () -> Bool = { true }
 
     /// The check of the permission only looks; it never asks for it.
     static func live() -> Self {
@@ -72,12 +80,18 @@ struct MacWindowReader {
             let windows = infos.map { $0.compactMap(MacWindow.init) }
             let pids = Set((windows ?? []).map(\.pid))
             return MacWindowReading(windows: windows, mayHaveTitles: VisionContext.hasScreenRecordingPermission(),
-                                    programs: Dictionary(uniqueKeysWithValues: pids.compactMap { pid in path(pid).map { (pid, $0) } }))
+                                    programs: Dictionary(uniqueKeysWithValues: pids.compactMap { pid in path(pid).map { (pid, $0) } }), front: front())
         }, screens: {
             let all = NSScreen.screens
             guard let height = all.first?.frame.height else { return [] }
             return all.map { MacScreen(name: ProcessText.shown($0.localizedName), frame: WindowManager.toAX($0.frame, primaryHeight: height)) }
-        })
+        }, mayHaveTitles: { VisionContext.hasScreenRecordingPermission() })
+    }
+
+    /// CGWindow.h promises the order from front to back only for this list, not for that of all windows.
+    private static func front() -> [UInt32] {
+        let shown = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+        return shown.compactMap { $0[kCGWindowNumber as String] as? UInt32 }
     }
 
     private static func path(_ pid: Int32) -> String? {

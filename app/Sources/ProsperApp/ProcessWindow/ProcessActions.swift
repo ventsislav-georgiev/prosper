@@ -31,6 +31,9 @@ enum ProcessText {
 
 extension ProcessRow {
     var shownName: String { ProcessText.shown(name) }
+    /// #3369: what stands behind the name of an app that takes no events, and the name as the lists have it.
+    static let hungMark = " (Not Responding)"
+    var listedName: String { isNotResponding ? shownName + Self.hungMark : shownName }
 }
 
 /// What is done to a program.

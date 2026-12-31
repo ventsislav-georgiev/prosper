@@ -242,3 +242,8 @@ public struct ProcSampler {
         return String(decoding: buf, as: UTF8.self)
     }
 }
+
+extension ProcessIdentity {
+    /// #3369: the program that has this number now. nil for a gone pid and for other users' processes.
+    @Sendable package static func now(_ pid: Int32) -> ProcessIdentity? { StartReader.liveStart(pid) }
+}

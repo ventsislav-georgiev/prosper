@@ -5,6 +5,8 @@ import StatsCore
 /// #3091: what the colour of a row says. The first one that is true and switched on wins, in this order.
 enum ProcessRowKind: String, CaseIterable, Sendable {
     case new, ended, debugged, suspended, background, root, system, job, own
+    /// #3369: an app that takes no events. It stands behind what explains it: a debugger, or that it was stopped.
+    case notResponding
     /// #3131: of a library, never of a program: no switch and no place in the legend.
     case unsigned
     /// #3140: of a region of memory, as `unsigned`; also in this order.
@@ -13,7 +15,7 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
     case running, waiting
     /// #3095: the person gave it to the program. No switch; one line in the legend for all.
     case highlightRed, highlightOrange, highlightYellow, highlightGreen, highlightBlue, highlightPurple
-    static let allCases: [ProcessRowKind] = [.new, .ended, .debugged, .suspended, .background, .root, .system, .job, .own]
+    static let allCases: [ProcessRowKind] = [.new, .ended, .debugged, .suspended, .notResponding, .background, .root, .system, .job, .own]
     static let ofPages: [ProcessRowKind] = [.unsigned, .executable, .changed, .privatePages, .running, .waiting]
     static let highlights = ProcessHighlight.allCases.map(\.kind)
     static let highlighted = "Highlighted by you"
@@ -24,6 +26,7 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
         case .ended: "Ended"
         case .debugged: "Debugged"
         case .suspended: "Suspended"
+        case .notResponding: "Not responding"
         case .background: "Background"
         case .root: "Root"
         case .system: "macOS"
@@ -50,6 +53,7 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
         case .ended: "Has just ended; shown for 1 second"
         case .debugged: "A debugger is attached to it"
         case .suspended: "Stopped; it does not run until it is resumed"
+        case .notResponding: "Takes no clicks or keys now: busy, or it hangs"
         case .background: "macOS runs it in the background, with low priority"
         case .root: "Runs as root and is not part of macOS"
         case .system: "Part of macOS, whoever runs it"
@@ -71,6 +75,7 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
         case .system: "part of macOS"
         case .job: "launchd job"
         case .own: "yours"
+        case .notResponding: "not responding"
         case .unsigned: "no valid signature"
         case .privatePages: "private"
         case .highlightRed, .highlightOrange, .highlightYellow, .highlightGreen, .highlightBlue, .highlightPurple: "highlighted \(name.lowercased())"
@@ -86,6 +91,7 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
         case .ended: 0xE87474
         case .debugged: 0xB9ABF5
         case .suspended: 0x9E9E9E
+        case .notResponding: 0xF060D0
         case .background: 0x7AE0B5
         case .root: 0xF5AC64
         case .system: 0xE1EAF5
@@ -114,6 +120,7 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
         case .ended: (0.58, 0.4)
         case .debugged: (0.43, 0.58)
         case .suspended: (0, 0.62)
+        case .notResponding: (0.95, 0.9)
         case .background: (0.8, 0.48)
         case .root: (0.82, 0.45)
         case .system: (0.36, 0.15)
@@ -150,7 +157,7 @@ struct ProcessRowTraits: OptionSet, Sendable {
     init(rawValue: Int) { self.rawValue = rawValue }
     init(_ kind: ProcessRowKind) { rawValue = 1 << (ProcessRowKind.allCases.firstIndex(of: kind) ?? 0) }
 
-    private static let debugged = Self(.debugged), suspended = Self(.suspended), background = Self(.background)
+    private static let debugged = Self(.debugged), suspended = Self(.suspended), background = Self(.background), notResponding = Self(.notResponding)
     private static let root = Self(.root), system = Self(.system), job = Self(.job), own = Self(.own)
 
     /// From the reading alone. A fact that is not known makes nothing true.
@@ -158,6 +165,7 @@ struct ProcessRowTraits: OptionSet, Sendable {
         var all: Self = []
         if row.isTraced { all.insert(.debugged) }
         if row.state == .stopped { all.insert(.suspended) }
+        if row.isNotResponding { all.insert(.notResponding) }
         if row.isBackground == true { all.insert(.background) }
         if Self.isOfMacOS(row) {
             all.insert(.system)
@@ -310,6 +318,8 @@ enum ProcessNameTip {
         if let path = row.path { lines.append(line("Path", path)) }
         lines.append(line("User", row.user ?? "\(row.userID)"))
         if let kind { lines.append(line(kind.name, kind.meaning)) }
+        let hung = ProcessRowKind.notResponding
+        if row.isNotResponding, kind != hung { lines.append(line(hung.name, hung.meaning)) }        // #3369: another colour won
         if let app = row.facts.responsible.value, app.pid != row.id.pid {
             lines.append(line("Responsible app", app.name.map { "\($0) (\(app.pid))" } ?? "PID \(app.pid)"))
         }

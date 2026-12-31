@@ -1,0 +1,30 @@
+{
+  "entry": 3369,
+  "filter": "ProcessWindowTitle",
+  "mutants": [
+    {"name": "m1_the_largest_window_is_the_front_one", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowBook.swift",
+     "old": "if a.isOnScreen, x != y { return x < y }", "new": "",
+     "expect": "killed", "filter": "ProcessWindowTitleTests/testTheFrontRealWindowGivesTheTitle"},
+    {"name": "m2_menus_and_the_desktop_are_windows", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowBook.swift",
+     "old": "where window.level == 0 && window.area > 0", "new": "where window.area > 0",
+     "expect": "killed", "filter": "ProcessWindowTitleTests/testTheFrontRealWindowGivesTheTitle"},
+    {"name": "m3_one_reading_is_enough", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowBook.swift",
+     "old": "(stuck.intersection(once), stuck, time)", "new": "(stuck, stuck, time)",
+     "expect": "killed", "filter": "ProcessWindowTitleTests/testTwoReadingsInARowSayItAndOneTakesItAway"},
+    {"name": "m4_every_ask_is_a_reading", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowBook.swift",
+     "old": "at.map { $0.duration(to: time) >= least } ?? true", "new": "true",
+     "expect": "killed", "filter": "ProcessWindowTitleTests/testOneReadingServesAllAndNoneIsKeptForNobody"},
+    {"name": "m5_a_covered_list_reads_the_windows", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowBook.swift",
+     "old": "guard !model.isCovered, model.frame.otherList == nil else { return }", "new": "",
+     "expect": "killed", "filter": "ProcessWindowTitleWindowTests/testTheTitlesAreReadOnlyWhileTheColumnIsThere"},
+    {"name": "m6_the_legend_promises_what_macos_does_not_tell", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+     "old": "ProcessRowKind.allCases.filter { $0 != .notResponding || windowBook?.tellsHangs == true }", "new": "ProcessRowKind.allCases",
+     "expect": "killed", "filter": "ProcessWindowTitleTests/testWithNobodyWhoTellsNothingIsSaid"},
+    {"name": "m7_the_search_keeps_the_old_name", "file": "app/Sources/ProsperApp/ProcessWindow/RowMatcher.swift",
+     "old": "let name = row.isNotResponding ? row.name + ProcessRow.hungMark : row.name", "new": "let name = row.name",
+     "expect": "killed", "filter": "ProcessWindowTitleTests/testTheSearchFindsItAndFollows"},
+    {"name": "m8_a_new_answer_does_not_reach_the_table", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowBook.swift",
+     "old": "for follower in followers.values { follower.hear() }", "new": "",
+     "expect": "killed", "filter": "ProcessWindowTitleWindowTests/testNotRespondingInTheMainListTheLegendAndTheListOfWindows"}
+  ]
+}

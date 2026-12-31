@@ -14,6 +14,7 @@ final class ProcessWindowList: ObservableObject {
     ]
     static let noTitles = "Titles are not shown: macOS gives them only to an app that has the Screen Recording permission."
     nonisolated static let needsPermission = "Prosper has no Screen Recording permission, so macOS does not give the title"
+    nonisolated static let privateTitles = "The titles of windows can hold private text, such as the names of documents and web pages."
     static let failed = "macOS did not give the list of the windows."
     nonisolated static let away = "away", every = Duration.seconds(2)
 
@@ -29,24 +30,26 @@ final class ProcessWindowList: ObservableObject {
     var openPermission: () -> Void = {}
     var access = ProcessWindowAccess()
     var announce: (String) -> Void = { _ in }
-    private let reader: MacWindowReader
+    /// #3369: one for all windows of the Process Inspector, or its own.
+    private let book: ProcessWindowBook
     private let pause: @Sendable () async throws -> Void
 
     private var windows: [String: MacWindow] = [:]
     private var loop: Task<Void, Never>?
     private var isReading = false, isStopped = false
 
-    init(reader: MacWindowReader, layout: PlainListLayout = .init(), keep: @escaping (PlainListLayout) -> Void = { _ in }, icons: ProcessIcons = ProcessIcons(),
+    init(reader: MacWindowReader = MacWindowReader(), book: ProcessWindowBook? = nil, layout: PlainListLayout = .init(), keep: @escaping (PlainListLayout) -> Void = { _ in }, icons: ProcessIcons = ProcessIcons(),
          pause: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: ProcessWindowList.every) }) {
-        (self.reader, self.pause) = (reader, pause)
+        (self.book, self.pause) = (book ?? ProcessWindowBook(reader: reader, least: .zero), pause)
         list = PlainList(name: "windows", columns: Self.columns, usual: .init(column: "app", ascending: true), then: .init(column: "title", ascending: true),
                          options: [PlainListOption(id: Self.away, title: "Hide Those Not on Screen", hint: "Minimized and hidden windows, those in another space, and the ones that apps keep ready and never show.")],
                          layout: layout, keep: keep)
         list.hiddenWords = "not on screen"
-        list.warning = ("title", "The titles of windows can hold private text, such as the names of documents and web pages.")
+        list.warning = ("title", Self.privateTitles)
         list.pictures = .init(icons: icons) { row, column in column == "app" ? icons.image(for: row.program) : nil }
         list.opening = ("Go to Process", "Selects the process in the main window (Return). Choose one window first", { [weak self] in self?.go($0) })
         list.entries = { [weak self] in self?.entries($0) ?? [] }
+        self.book.follow(self, wantsTitles: true)
     }
 
     // MARK: reading
@@ -60,7 +63,7 @@ final class ProcessWindowList: ObservableObject {
             guard isSeen else { return }
             loop = Task { [weak self, pause] in
                 while !Task.isCancelled {
-                    await self?.readNow()
+                    await self?.readNow(isAsked: false)
                     do { try await pause() } catch { return }
                 }
             }
@@ -71,19 +74,19 @@ final class ProcessWindowList: ObservableObject {
         isSeen = false
         (isStopped, windows, said) = (true, [:], nil)
         list.empty()
+        book.leave(self)
     }
 
     /// Command-R and the button.
     func refresh() { Task { [weak self] in await self?.readNow() } }
 
     /// One at a time: a second one while it runs is the same reading.
-    func readNow() async {
+    func readNow(isAsked: Bool = true) async {
         guard !isReading, !isStopped else { return }
         isReading = true
-        let read = reader.read, screens = reader.screens(), past = list.past()
-        let (reading, made) = await ProcessDetailWork.kernel {
-            let reading = read()
-            return (reading, reading.windows.map { past.made(Self.rows($0, reading, screens), at: 0, longest: .infinity, off: []) })
+        let reading = await book.windows(isAsked: isAsked), screens = book.reader.screens(), past = list.past()
+        let made = await ProcessDetailWork.kernel {
+            reading.windows.map { past.made(Self.rows($0, reading, screens), at: 0, longest: .infinity, off: []) }
         }
         isReading = false
         guard !isStopped else { return }
@@ -104,7 +107,8 @@ final class ProcessWindowList: ObservableObject {
     nonisolated static func rows(_ windows: [MacWindow], _ reading: MacWindowReading, _ screens: [MacScreen]) -> [PlainListRow] {
         var seen = Set<UInt32>()
         return windows.filter { seen.insert($0.id).inserted }.map { window in
-            let app = window.app.isEmpty ? PlainListCell(unknown: "macOS does not tell the name") : PlainListCell(window.app, hint: reading.programs[window.pid] ?? window.app)
+            let isHung = reading.hung.contains(window.pid), name = window.app + (isHung ? ProcessRow.hungMark : "")      // #3369
+            let app = window.app.isEmpty ? PlainListCell(unknown: "macOS does not tell the name") : PlainListCell(name, hint: reading.programs[window.pid] ?? window.app)
             let title: PlainListCell = if let text = window.title, !text.isEmpty {
                 PlainListCell(text, hint: text)
             } else if window.title == nil, !reading.mayHaveTitles {
@@ -119,7 +123,7 @@ final class ProcessWindowList: ObservableObject {
             let on = window.bounds.flatMap { MacScreen.of($0, in: screens) }
             let screen = on.map { PlainListCell($0.name, hint: $0.name) } ?? PlainListCell(unknown: "The window lies outside every screen, or has no size")
             let shown = window.isOnScreen ? PlainListCell("Yes") : PlainListCell(none: "Not drawn now: minimized, hidden, in another space, or kept ready by its app")
-            let spoken = [window.app.isEmpty ? "A program" : window.app, window.title.flatMap { $0.isEmpty ? nil : $0 }, "process \(window.pid)", window.bounds == nil ? nil : size.text,
+            let spoken = [window.app.isEmpty ? "A program" : name, window.title.flatMap { $0.isEmpty ? nil : $0 }, "process \(window.pid)", window.bounds == nil ? nil : size.text,
                           on?.name, window.isOnScreen ? "on screen" : "not on screen"].compactMap { $0 }.joined(separator: ", ")
             var row = PlainListRow(id: String(window.id), cells: [app, title, PlainListCell(String(window.pid), Double(window.pid)), size, screen, shown], spoken: spoken)
             (row.program, row.canOpen, row.option) = (reading.programs[window.pid], true, window.isOnScreen ? nil : away)

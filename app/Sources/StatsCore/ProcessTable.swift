@@ -106,6 +106,9 @@ public struct ProcessReads: OptionSet, Sendable, Hashable {
 
     /// #3238: how many files are open on the whole Mac: one call, by ProcessTotalsBook.
     public static let openFileTotal = ProcessReads(rawValue: 262_144)
+
+    /// #3369: no call: the titles of the windows, by ProcessWindowBook, which a reading never waits for.
+    public static let windows = ProcessReads(rawValue: 524_288)
 }
 
 /// What came of a call that is made only when asked for.
@@ -213,6 +216,8 @@ public struct ProcessRow: Sendable, Equatable, Identifiable {
     public var comment: String?                                     // #3095: what the person wrote about the program; nil: nothing
     public var session: ProcessRowSession?                          // #3198: nil: none is known, or not asked for
     public var service: ProcessRowService?                          // #3232: nil: not asked for, or the services are not read yet
+    public var window: ProcessRowWindow?                            // #3369: nil: not asked for, or the windows are not read yet
+    public var isNotResponding = false                              // #3369: an app that takes no events; false also where nobody told
     /// #3303: also when the list does not ask for `task`, for the program's own window. nil: macOS tells it, or nobody did.
     package internal(set) var told: ProcessToldTask?
 }
@@ -221,6 +226,16 @@ public struct ProcessRow: Sendable, Equatable, Identifiable {
 public enum ProcessRowService: Sendable, Equatable {
     case label(String), notListed, untold, newer
     public var label: String? { if case .label(let label) = self { label } else { nil } }
+}
+
+/// #3369: the title of a program's front window and how many more it has. A title is the person's text: nothing that prints this
+/// value has it.
+public enum ProcessRowWindow: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    case title(String, more: Int), noTitle
+    public var title: String? { if case .title(let title, _) = self { title } else { nil } }
+    public var description: String { title == nil ? "no title" : "a title" }
+    public var debugDescription: String { description }
+    public var customMirror: Mirror { Mirror(self, children: []) }
 }
 
 /// #3198: the Agent Session of a program, or the one that a program without a parent says it was started by.

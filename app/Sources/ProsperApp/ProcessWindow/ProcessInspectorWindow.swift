@@ -18,7 +18,8 @@ final class ProcessInspectorWindow {
         shared.details.stuck.reveal = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
         shared.details.sessions.tools = .live()
         shared.notes.goLive()
-        shared.windowList.goLive()
+        shared.windowBook.goLive()
+        shared.windowList.goLive(shared.windowBook)
         shared.fileFinder.goLive()
         shared.background.goLive()
         shared.pings.tools = .live()
@@ -59,6 +60,9 @@ final class ProcessInspectorWindow {
     let notes = ProcessNoteWindow()
     /// #3234: the window Windows, with every window of the Mac. It stays when this one closes.
     let windowList = ProcessWindowListWindow()
+    /// #3369: the titles of the windows and the apps that take no events: one reading for this window, the list of windows and
+    /// the windows of single programs.
+    let windowBook: ProcessWindowBook
     /// #3375: the window Find Open Files. It stays when this one closes.
     let fileFinder = ProcessFileFinderWindow()
     /// #3168: the programs that are always in the background, also while no window is open.
@@ -93,6 +97,7 @@ final class ProcessInspectorWindow {
 
     init(details: ProcessDetailWindows = ProcessDetailWindows()) {
         self.details = details
+        windowBook = details.windowBook
         stacks = ProcessStackSearchWindow(details.stuck)
         stacks.goToThread = { [weak details] in details?.open($0, thread: $1) }
         details.allFacts.tell = { [weak self] in self?.model?.announce($0) }
@@ -215,6 +220,7 @@ final class ProcessInspectorWindow {
             if let model { self?.details.take($0, isCovered: model.isCovered, interval: model.refresh.interval.time) }
             self?.details.services.book.readFirst()
             if let model { self?.details.services.book.serve(model, $0) }   // #3232
+            if let model { self?.windowBook.serve(model) }      // #3369
             self?.notes.model?.take($0)
             self?.goToAwaited()
         }
@@ -226,6 +232,7 @@ final class ProcessInspectorWindow {
         model.frame.services.known = { [weak self] id in self?.details.services.book.last?.jobs.first { $0.id == id } }
         model.leaders = leaders
         model.sessions = details.sessions
+        model.windowBook = windowBook
         model.services = { [weak self] in self?.details.services.book.programs }
         model.alsoReads = { [weak self] in
             var reads: ProcessReads = self?.details.showsGPU == true ? .gpu : []

@@ -198,6 +198,7 @@ final class ProcessTableColumnsTests: XCTestCase {
         row.gpu = .given(ProcessGPU(clients: 1, seconds: Double(k), share: Double(k) / 10))
         row.comment = "note \(k)"
         (row.isBackground, row.service) = (k == 1, .label("com.example.\(k)"))
+        row.window = .title("Window \(k)", more: 0)
         row.session = ProcessRowSession(name: "s\(k)", master: ProcessIdentity(pid: 50, startSeconds: 1, startMicroseconds: 0))
         return row
     }
@@ -218,6 +219,7 @@ final class ProcessTableColumnsTests: XCTestCase {
             task: .given(ProcessTaskNumbers(threads: 9, running: 0, switches: 100, faults: 4_096, virtualSize: 4 << 30)),
             switchRate: 250, openFiles: .given(11))
         (row.architecture, row.isBackground, row.service) = (.rosetta, true, .label("com.example\n.tool\u{202E}"))
+        row.window = .title("Orders\n\u{202E}2026", more: 2)
         row.gpu = .given(ProcessGPU(clients: 2, seconds: 75.5, share: 0.12345))
         row.comment = "Keep\n[this](https://example.com)\u{202E}"
         row.session = ProcessRowSession(name: "api\u{202E}", master: row.id)
@@ -241,7 +243,7 @@ final class ProcessTableColumnsTests: XCTestCase {
             .started: row.id.started.formatted(date: .numeric, time: .standard), .age: "1 d 1 h", .path: "/usr/bin/tool",
             .signer: "Developer (ABCDE12345)", .team: "ABCDE12345", .sandboxed: "No", .hardened: "No", .protected: "No", .architecture: "Intel (Rosetta)",
             .appName: "Example App", .version: "1.2", .bundleID: "com.example.app", .responsible: "Example (5)",
-            .comment: "Keep [this](https://example.com)", .session: "api", .service: "com.example .tool",
+            .comment: "Keep [this](https://example.com)", .session: "api", .service: "com.example .tool", .windowTitle: "Orders 2026 +2",
         ]
         for column in ProcessColumn.allCases {
             let content = ProcessCellContent(FlatRow(row: row, depth: 0, hasChildren: false, isOpen: false), column)
@@ -305,7 +307,7 @@ final class ProcessTableColumnsTests: XCTestCase {
         let calls = ProcessColumn.allCases.filter { !$0.spec.reads.isEmpty }
         XCTAssertEqual(calls, [.children, .cpuOfMac, .cpuHistory, .cpu, .cpuAverage, .cpuTime, .gpu, .gpuTime, .gpuHistory, .memory, .memoryHistory, .virtualSize, .disk, .diskHistory, .diskRead, .diskWrite, .diskReadTotal, .diskWrittenTotal, .diskTotal,
                                .state, .threads, .switches, .faults, .openFiles, .power, .energy, .appCPU, .appMemory, .appPower,
-                               .signer, .team, .sandboxed, .hardened, .protected, .appName, .version, .bundleID, .responsible, .session, .service])
+                               .signer, .team, .sandboxed, .hardened, .protected, .appName, .version, .bundleID, .responsible, .session, .service, .windowTitle])
     }
 
     @MainActor

@@ -45,7 +45,7 @@
   {
    "name": "line-breaks-kept",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessColumns.swift",
-   "old": "text: { $0.shownName },",
+   "old": "text: { $0.listedName },",
    "new": "text: { $0.name },",
    "filter": "ProcessEndTests/testANameWithLineBreaksIsOneLineEverywhere",
    "expect": "killed"

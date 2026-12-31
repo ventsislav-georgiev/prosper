@@ -35,7 +35,7 @@ final class ProcessRowColourTests: XCTestCase {
 
     func testTheRule() {
         XCTAssertEqual(everyKind.map { kind($0) }, [.system, .root, .job, .own, .own, .suspended, .debugged, .background, .system, nil])
-        XCTAssertEqual(ProcessRowKind.allCases, [.new, .ended, .debugged, .suspended, .background, .root, .system, .job, .own], "the order that wins")
+        XCTAssertEqual(ProcessRowKind.allCases, [.new, .ended, .debugged, .suspended, .notResponding, .background, .root, .system, .job, .own], "the order that wins")
         let all = program(9, parent: 1, path: "/opt/x", user: 0, state: .stopped, isTraced: true, isBackground: true)
         var off: Set<ProcessRowKind> = [], seen: [ProcessRowKind] = []
         while let next = kind(all, off: off) { seen.append(next); off.insert(next) }
@@ -167,7 +167,7 @@ final class ProcessRowColourTests: XCTestCase {
         var seen = Set<Bool>(), least = (Double.infinity, "")
         try eachTheme { name, isDark, paints in
             seen.insert(isDark)
-            XCTAssertEqual(paints.count, 21, "the nine of a program, that of an unsigned library, the three of memory, the two of a thread, and the six of the person")
+            XCTAssertEqual(paints.count, 22, "the ten of a program, that of an unsigned library, the three of memory, the two of a thread, and the six of the person")
             for (kind, paint) in paints {
                 XCTAssertGreaterThanOrEqual(ThemeRuntime.contrastRatio(Color(nsColor: paint.text), Color(nsColor: paint.fill)), 4.5, "\(name) \(kind)")
                 XCTAssertGreaterThanOrEqual(ThemeRuntime.contrastRatio(Color(nsColor: paint.dim), Color(nsColor: paint.fill)), 4.5, "\(name) \(kind)")
@@ -601,7 +601,7 @@ final class ProcessRowColourTableTests: XCTestCase {
         await settle(window)
         let list = try XCTUnwrap(views(ProcessColourListView.self, in: window.contentView).first)
         await eventually("it has the keys") { window.firstResponder === list }
-        XCTAssertEqual(list.rows.map(\.kind), ProcessRowKind.allCases)
+        XCTAssertEqual(list.rows.map(\.kind), ProcessRowKind.allCases.filter { $0 != .notResponding }, "#3369: this one has nobody who tells it")
         XCTAssertEqual(list.rows.map(\.tick.state), Array(repeating: .on, count: 9))
         XCTAssertEqual(list.bounds.height, list.wantedHeight, accuracy: 1)
         XCTAssertEqual(window.contentView?.bounds.contains(list.convert(list.bounds, to: nil)), true, "in the smallest window")

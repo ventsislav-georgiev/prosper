@@ -10,7 +10,7 @@ struct ProcessColourLegend: View {
     var body: some View {
         let off = choice.model?.coloursOff ?? []
         ProcessPanel(title: "Row Colours", size: CGSize(width: sz(520), height: 0), close: { choice.close() }, first: { [keys] in keys.field }) {
-            ProcessColourList(off: off, generation: liveTheme.generation, onToggle: { choice.model?.toggleColour($0) },
+            ProcessColourList(kinds: choice.model?.kinds ?? ProcessRowKind.allCases, off: off, generation: liveTheme.generation, onToggle: { choice.model?.toggleColour($0) },
                               onSay: { choice.model?.announce($0) }, onCancel: { choice.close() }, onMake: { [keys] in
                                   keys.field = $0
                                   keys.add($0, at: 0)
@@ -47,6 +47,7 @@ struct ProcessHighlightLine: View {
 }
 
 struct ProcessColourList: NSViewRepresentable {
+    let kinds: [ProcessRowKind]
     let off: Set<ProcessRowKind>
     let generation: Int
     let onToggle: (ProcessRowKind) -> Void
@@ -56,7 +57,7 @@ struct ProcessColourList: NSViewRepresentable {
     let onTab: (_ back: Bool) -> Void
 
     func makeNSView(context: Context) -> ProcessColourListView {
-        let view = ProcessColourListView()
+        let view = ProcessColourListView(kinds)
         onMake(view)
         return view
     }
@@ -72,12 +73,13 @@ final class ProcessColourListView: NSView {
     private(set) var picked = 0
     private var list: ProcessColourList?
     private var generation: Int?
-    private var rowHeight: CGFloat { sz(24) }
-    var wantedHeight: CGFloat { rowHeight * CGFloat(ProcessRowKind.allCases.count) }
+    /// #3369: ten are as high as nine were, so that the panel fits the smallest window.
+    private var rowHeight: CGFloat { rows.count > 9 ? (sz(24) * 9 / CGFloat(rows.count)).rounded(.down) : sz(24) }
+    var wantedHeight: CGFloat { rowHeight * CGFloat(rows.count) }
 
-    init() {
+    init(_ kinds: [ProcessRowKind]) {
         super.init(frame: .zero)
-        for kind in ProcessRowKind.allCases {
+        for kind in kinds {
             let row = ProcessColourRow(kind) { [weak self] in self?.list?.onToggle(kind) }
             rows.append(row)
             addSubview(row)

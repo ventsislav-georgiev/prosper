@@ -87,7 +87,7 @@ struct RowMatcher: Sendable {
         init(_ row: ProcessRow, _ form: Form, signer: String? = nil) {
             self.signer = signer.map((form == .exact ? Form.exact : .folded).of)
             name = form.of(row.name)
-            shown = row.shownName == row.name ? nil : form.of(row.shownName)
+            shown = row.listedName == row.name ? nil : form.of(row.listedName)
             path = row.path.map(form.of)
             comment = row.comment.map { form.of(ProcessText.shown($0)) }
             session = row.session.map { form.of($0.text) }
@@ -265,11 +265,12 @@ struct RowFinder: Sendable {
             var item: Known
             let signer = matcher.asksSigner ? row.facts.signing.value.flatMap(ProcessFormat.signer) : nil
             // A program that starts another one in its place keeps its identity and gets a new name.
-            if let old = known[row.id], old.row == (row.name, row.path, row.user, row.comment, row.session?.text, signer) {
+            let name = row.isNotResponding ? row.name + ProcessRow.hungMark : row.name       // #3369
+            if let old = known[row.id], old.row == (name, row.path, row.user, row.comment, row.session?.text, signer) {
                 item = old
             } else {
                 folded += 1
-                item = Known(row: (row.name, row.path, row.user, row.comment, row.session?.text, signer), texts: .init(row, matcher.form, signer: signer))
+                item = Known(row: (name, row.path, row.user, row.comment, row.session?.text, signer), texts: .init(row, matcher.form, signer: signer))
             }
             if item.fits == nil {
                 asked += 1

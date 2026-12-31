@@ -80,7 +80,7 @@ struct ProcessColumnChooser: View {
                                         keys.field = $0
                                     })
                         .processField()
-                    ProcessPickList(label: "All columns", rows: ProcessPickRow.all(choice.columns, filter: choice.filter),
+                    ProcessPickList(label: "All columns", rows: ProcessPickRow.all(choice.columns, filter: choice.filter, about: { choice.whyEmpty($0) }),
                                     generation: liveTheme.generation, onToggle: { ProcessColumn(rawValue: $0).map(choice.tick) }, onCancel: { choice.close() },
                                     onMake: { [keys] in
                                         keys.all = $0
@@ -102,6 +102,10 @@ struct ProcessColumnChooser: View {
                                            hint: "Move the column to the right (\u{2318}\u{2193})", cancel: { choice.close() }) { choice.move(by: 1) }
                     }
                 }
+            }
+            if choice.columns.contains(.windowTitle), let why = choice.whyEmpty(.windowTitle) {       // #3369
+                Text(verbatim: why).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack(spacing: sz(8)) {
                 ProcessPanelButton(keys: keys, place: 5, title: "Undo", isOn: choice.canUndo,
@@ -163,9 +167,11 @@ struct ProcessPickRow: Equatable {
     /// It has no choice and stays the first one.
     var isFixed = false
     var spoken: String
+    /// #3369: more for the tooltip.
+    var hint: String?
 
     /// By group; the filter looks at the full name, the header's title and the group. A group without a hit has no heading.
-    @MainActor static func all(_ shown: [ProcessColumn], filter: String) -> [ProcessPickRow] {
+    @MainActor static func all(_ shown: [ProcessColumn], filter: String, about: (ProcessColumn) -> String? = { _ in nil }) -> [ProcessPickRow] {
         let wanted = ProcessFormat.folded(filter.trimmingCharacters(in: .whitespaces))
         let rows = ProcessColumnGroup.allCases.flatMap { group -> [ProcessPickRow] in
             let fitting = group.columns.filter { column in
@@ -173,9 +179,9 @@ struct ProcessPickRow: Equatable {
             }
             guard !fitting.isEmpty else { return [] }
             return [ProcessPickRow(text: group.rawValue, spoken: group.rawValue)] + fitting.map {
-                let isShown = shown.contains($0)
+                let isShown = shown.contains($0), why = about($0)
                 return ProcessPickRow(id: $0.rawValue, text: $0.spec.name, isShown: isShown, isFixed: $0 == .name,
-                                      spoken: "\($0.spec.name), \(isShown ? "shown" : "hidden")")
+                                      spoken: "\($0.spec.name), \(isShown ? "shown" : "hidden")" + (why.map { ". \($0)" } ?? ""), hint: why)
             }
         }
         return rows.isEmpty ? [ProcessPickRow(text: "No column fits", spoken: "No column fits")] : rows
@@ -493,7 +499,7 @@ final class ProcessPickCell: NSView {
         label.stringValue = new.text
         label.font = new.id == nil ? .systemFont(ofSize: look.font.pointSize, weight: .semibold) : look.font
         label.textColor = look.text
-        toolTip = new.text
+        toolTip = new.hint.map { "\(new.text)\n\($0)" } ?? new.text
         needsLayout = true
     }
 

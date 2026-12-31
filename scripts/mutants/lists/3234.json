@@ -44,10 +44,10 @@
   },
   {
    "name": "a-second-reading-beside-one-that-hangs",
-   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowList.swift",
-   "old": "        isReading = true\n        let read = reader.read",
-   "new": "        let read = reader.read",
-   "filter": "ProcessWindowListTests/testItReadsOnlyWhileItIsSeenAndOneAtATime",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowBook.swift",
+   "old": "while let going { await going.value }",
+   "new": "",
+   "filter": "ProcessWindowTitleTests/testOneReadingServesAllAndNoneIsKeptForNobody",
    "expect": "killed"
   },
   {

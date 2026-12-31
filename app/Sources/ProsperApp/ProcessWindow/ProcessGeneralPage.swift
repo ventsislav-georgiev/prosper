@@ -14,6 +14,7 @@ struct ProcessDetailState {
     var signature = ProcessDetailAnswer<ProcessSignature>.late
     var folder = ProcessDetailAnswer<String>.late
     var session: ProcessRowSession?         // #3198
+    var isNotResponding = false             // #3369
     var terminal = ProcessDetailAnswer<ProcessTerminal>.late        // #3237
 }
 
@@ -25,6 +26,8 @@ struct ProcessGeneralContent: Equatable {
     let canOpenParent, canReveal, canAskArguments: Bool
     /// #3198: the only one without a line where there is none.
     let session: String?
+    /// #3369: likewise: only for an app that takes no events now.
+    let responding: String?
 
     init(_ state: ProcessDetailState, now: Date, locale: Locale = .current, zone: TimeZone = .current) {
         let row = state.row, bundle = state.bundle
@@ -56,6 +59,7 @@ struct ProcessGeneralContent: Equatable {
         sandboxed = Self.text(state.facts) { Self.text($0.isSandboxed) { $0 ? "Yes" : "No" } }
         hardened = Self.text(state.facts) { Self.text($0.signing) { $0.isHardened ? "Yes" : "No" } }
         session = state.session?.tip
+        responding = state.isNotResponding && !state.isEnded ? "Not responding: it takes no clicks or keys now" : nil
         canOpenParent = state.parent != nil && !state.isEnded
         canReveal = row.path != nil && !state.isEnded
         canAskArguments = !state.isEnded
@@ -203,6 +207,9 @@ struct ProcessGeneralPage: View {
     }
 
     @ViewBuilder private func process(_ now: ProcessGeneralContent) -> some View {
+        if let responding = now.responding {
+            line("State") { ProcessValue(title: "State", text: responding, hint: "macOS says so. The app is busy, or it hangs") }
+        }
         arguments(now)
         line("Working folder") { ProcessValue(title: "Working folder", text: now.folder, isPath: true) }
         line("Started") { ProcessValue(title: "Started", text: now.started) }

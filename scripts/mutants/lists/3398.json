@@ -2,8 +2,8 @@
   "entry": 3398,
   "filter": "ProcessMemoryImageTests|ProcessMemoryImageDamageTests",
   "mutants": [
-    {"name": "m1_any_size_of_load_commands", "file": "app/Sources/ProcessMemoryCore/ImageHead.swift",
-     "old": "guard length <= ImageLimit.commandBytes, count", "new": "guard count",
+    {"name": "m1_any_size_of_load_commands", "file": "app/Sources/ProcessMemoryCore/ImageSource.swift",
+     "old": "guard length <= min(ImageLimit.commandBytes, commandRoom)", "new": "guard length <= commandRoom",
      "expect": "killed", "filter": "ProcessMemoryImageTests/testWhatIsRefusedAndWhy", "note": "a limit"},
     {"name": "m2_the_tree_in_a_circle", "file": "app/Sources/ProcessMemoryCore/ImageNames.swift",
      "old": "guard seen[word] & bit == 0 else {", "new": "guard seen[word] & bit <= bit else {",

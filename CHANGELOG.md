@@ -182,6 +182,8 @@ tag from the now-released section and put it on the new top draft.
   its window is paused. (#3381)
 - Search Stacks no longer says "Not found" for a program whose functions are hidden or over the limit: it says which
   of the two it is. (#3381)
+- Process Inspector has a new column, Window Title: the title of the front window of each app, and how many more it
+  has. -   It is off at first, and it needs the Screen Recording permission. (#3369)
 
 ## v2.215.0
 

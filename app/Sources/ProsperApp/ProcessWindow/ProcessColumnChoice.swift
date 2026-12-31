@@ -133,6 +133,9 @@ final class ProcessColumnChoice: ObservableObject {
 
     func move(by: Int) { if let picked, let place = step(by) { move(picked, to: place) } }
 
+    /// #3369: why a column has nothing to show on this Mac.
+    func whyEmpty(_ column: ProcessColumn) -> String? { model?.whyEmpty(column) }
+
     /// "CPU, 3 of 6"
     func spoken(_ column: ProcessColumn) -> String {
         columns.firstIndex(of: column).map { "\(column.spec.name), \($0 + 1) of \(columns.count)" } ?? column.spec.name

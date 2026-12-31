@@ -319,6 +319,14 @@ final class ProcessDetailModel: ObservableObject {
         draw()
     }
 
+    /// #3369: has it looked up which apps take no events; set by the windows of single programs.
+    var askHangs: () -> Void = {}
+    func take(isNotResponding: Bool) {
+        guard showsSession, state.isNotResponding != isNotResponding else { return }
+        state.isNotResponding = isNotResponding
+        draw()
+    }
+
     /// #3151: the main window reads the GPU now, set by the windows of single programs.
     var startMainGPU: () -> Void = {}
     /// A share of the GPU needs two readings. The first is taken when the page comes, so the next reading has the share. It
@@ -605,6 +613,7 @@ final class ProcessDetailModel: ObservableObject {
             askFolder()
             askTerminal()
             if !isFed() { askSession() }
+            askHangs()
         case .statistics, .performance: refreshNumbers()
         case .threads: askThreads()
         case .libraries: libraryReader.ask()
@@ -985,6 +994,10 @@ final class ProcessDetailWindows {
         guard let last = sessions.last else { return }
         for (id, entry) in entries { entry.model.take(last.session(of: id)) }
     }
+    /// #3369: for the main window too.
+    let windowBook: ProcessWindowBook
+    private func askHangs() { Task { [windowBook] in await windowBook.read(titles: false) } }
+    private func takeHangs() { for (id, entry) in entries { entry.model.take(isNotResponding: windowBook.hung.contains(id)) } }
     private var entries: [ProcessIdentity: Entry] = [:]
     private weak var newest: NSWindow?
 
@@ -1005,8 +1018,8 @@ final class ProcessDetailWindows {
     let helper: ProcessHelperPages
     /// #3202: whether it is asked at all. Off, and in a build without the helper, nothing reaches it.
     let allFacts: ProcessHelperSwitch
-    init(allFacts: ProcessHelperSwitch = ProcessHelperSwitch()) {
-        self.allFacts = allFacts
+    init(allFacts: ProcessHelperSwitch = ProcessHelperSwitch(), windowBook: ProcessWindowBook = ProcessWindowBook()) {
+        (self.allFacts, self.windowBook) = (allFacts, windowBook)
         helper = ProcessHelperPages(.of(allFacts.client))
     }
     /// #3181: from the row menu of the Connections page.
@@ -1054,6 +1067,7 @@ final class ProcessDetailWindows {
         model.services.join(services.book) { [weak self] in self?.services.open($0) }
         model.startMainGPU = { [weak self] in self?.startMainGPU() }
         model.askSession = { [weak self] in self?.sessions.askAlone() }
+        model.askHangs = { [weak self] in self?.askHangs() }
         model.openNet = { [weak self] in self?.openNet($0, $1) }
         model.onTitle = { [weak window] in window?.title = $0 }
         rememberFrame(window, newest)
@@ -1070,11 +1084,13 @@ final class ProcessDetailWindows {
             watch(NSWindow.didEndLiveResizeNotification) { [weak self] in self?.keepFrame($0) },
             watch(NSWindow.willCloseNotification) { [weak self] in self?.closed(id, $0) },
         ])
+        windowBook.follow(self, wantsTitles: false) { [weak self] in self?.takeHangs() }
         present(window)
         // macOS selects the first value of a window it shows for the first time, and a selected value takes no new text.
         window.makeFirstResponder(nil)
         model.start()
         if let last = sessions.last { model.take(last.session(of: id)) }
+        model.take(isNotResponding: windowBook.hung.contains(id))
         return nil
     }
 
@@ -1092,6 +1108,7 @@ final class ProcessDetailWindows {
         entry.model.stop()
         history.release(id, isLast: !hasMain())
         sessions.settle()
+        if entries.isEmpty { windowBook.leave(self) }
         DockPolicy.windowDidHide(window)
         DispatchQueue.main.async { window.contentViewController = nil }
     }

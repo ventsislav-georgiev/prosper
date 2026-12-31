@@ -18,7 +18,7 @@ enum ProcessColumn: String, CaseIterable, Sendable {
     case started, age, path, comment
     case signer, team, sandboxed, hardened, protected, architecture
     case appName, version, bundleID, responsible
-    case session, service
+    case session, service, windowTitle
 
     private static let specs = Dictionary(uniqueKeysWithValues: allCases.map { ($0, $0.made) })
     var spec: ProcessColumnSpec { Self.specs[self] ?? made }
@@ -32,7 +32,7 @@ enum ProcessColumn: String, CaseIterable, Sendable {
              .threads, .switches, .faults, .wakeups, .openFiles, .power, .energy, .cycles: true
         case .name, .pid, .parentPID, .children, .cpuHistory, .cpuAverage, .cpuTime, .gpuTime, .gpuHistory, .memoryHistory, .peakMemory,
              .diskHistory, .user, .root, .nice, .background, .state, .fastCores, .appCPU, .appMemory, .appPower, .started, .age, .path, .comment,
-             .signer, .team, .sandboxed, .hardened, .protected, .architecture, .appName, .version, .bundleID, .responsible, .session, .service: false
+             .signer, .team, .sandboxed, .hardened, .protected, .architecture, .appName, .version, .bundleID, .responsible, .session, .service, .windowTitle: false
         }
     }
 
@@ -61,7 +61,7 @@ enum ProcessColumn: String, CaseIterable, Sendable {
     private var made: ProcessColumnSpec {
         typealias F = ProcessFormat
         switch self {
-        case .name: return .words("Name", width: 300, isUsual: true, text: { $0.shownName }, key: { F.folded($0.name) })
+        case .name: return .words("Name", width: 300, isUsual: true, text: { $0.listedName }, key: { F.folded($0.name) })
         case .pid: return .number("PID", width: 70, isUsual: true, text: F.whole) { Double($0.id.pid) }.asCode
         case .parentPID: return .number("Parent", "Parent PID", width: 70, text: F.whole) { Double($0.parentPID) }.asCode
         case .children:
@@ -226,6 +226,7 @@ enum ProcessColumn: String, CaseIterable, Sendable {
             return .words("Service", "Service that the program is", width: 220, reads: .services, lacking: ProcessColumnSpec.lackingService,
                           text: { ($0.service?.label).map(ProcessText.shown) }, key: { ($0.service?.label).map { F.folded(ProcessText.shown($0)) } })
                 .saying("The label under which macOS (launchd) started the program. The tab Services has more about it.")
+        case .windowTitle: return .windowTitle
         }
     }
 }
@@ -383,6 +384,18 @@ struct ProcessColumnSpec: Sendable {
         spec.about = "The Agent Session that a program runs in. Point at a name for the memory of the whole session."
         spec.unsure = { row in row.session.flatMap { $0.master == nil ? $0.tip : nil } }
         spec.note = { $0.session?.tip }
+        spec.none = ""
+        return spec
+    }
+
+    /// #3369: a program without a window has an empty cell, as an agent session does.
+    static var windowTitle: Self {
+        @Sendable func text(_ row: ProcessRow) -> String? {
+            guard case .title(let title, let more) = row.window else { return nil }
+            return ProcessText.shown(title) + (more > 0 ? " +\(more)" : "")
+        }
+        var spec = words("Window Title", "Title of the front window", width: 220, reads: .windows, text: { text($0) }, key: { text($0).map(ProcessFormat.folded) })
+        spec.about = "The title of the program's front window, and how many more windows with a title it has."
         spec.none = ""
         return spec
     }
