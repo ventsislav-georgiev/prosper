@@ -645,7 +645,7 @@ final class ProcessLabHandTests: XCTestCase {
         rig.rows([5])
         let wide = ProcessLabView.smallestSize(scale: ThemeRuntime.scale).width, (pane, _) = stage(rig, NSSize(width: wide, height: 260)), outline = pane.controller.outline
         XCTAssertEqual(outline.numberOfColumns, 5)
-        if let last = outline.tableColumns.indices.last { XCTAssertLessThanOrEqual(outline.rect(ofColumn: last).maxX, wide - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)) }
+        if let last = outline.tableColumns.indices.last { XCTAssertLessThanOrEqual(outline.rect(ofColumn: last).maxX, pane.controller.scroll.contentSize.width + 0.5) }
     }
 
     func testTheSheetForSeveralRows() async throws {

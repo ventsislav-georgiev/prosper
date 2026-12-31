@@ -169,7 +169,7 @@ final class ProcessArgumentTests: XCTestCase {
             if try String(contentsOf: file, encoding: .utf8).contains(".commandLine") { users.insert(file.lastPathComponent) }
         }
         XCTAssertGreaterThan(seen, 500)
-        XCTAssertEqual(users, ["ProcessArgumentBook.swift", "ProcessColumns.swift", "RowMatcher.swift"])
+        XCTAssertEqual(users, ["ProcessArgumentBook.swift", "ProcessColumns.swift", "ProcessRowColour.swift", "RowMatcher.swift"], "the colours only take them away")
     }
 
     func testTheSearchFindsThemOnlyWhileTheyAreShown() {
@@ -300,12 +300,12 @@ final class ProcessArgumentBookTests: XCTestCase {
     @MainActor private final class Stage {
         let mac = MadeUpPrograms(), feed: ProcessFeed, model: ProcessInspectorModel, controller: ProcessTableController, window: NSWindow
         var keptColumns: [[ProcessColumn]] = [], keptSets: [[ProcessColumnSet]] = [], told: [[ProcessRow]] = []
-        init(_ columns: [ProcessColumn]) async {
+        init(_ columns: [ProcessColumn], off: Set<ProcessRowKind>) async {
             feed = ProcessFeed([row(7, name: "one"), row(8, name: "two"), row(9, name: "three", user: 0)])
             mac.arguments = [7: ["one", "--password=\(password)"], 8: ["two", "a b"]]
             mac.folders = [7: "/opt/a", 8: "/opt/b"]
             let kept = Kept()
-            model = feed.model(columns: columns, keepColumns: { kept.columns.append($0) }, keepSets: { kept.sets.append($0) })
+            model = feed.model(columns: columns, keepColumns: { kept.columns.append($0) }, keepSets: { kept.sets.append($0) }, coloursOff: off)
             model.argumentBook = mac.book()
             controller = ProcessTableController(model: model)
             window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1_000, height: 400), styleMask: [.borderless], backing: .buffered, defer: true)
@@ -336,8 +336,8 @@ final class ProcessArgumentBookTests: XCTestCase {
             return label.view(label, stringForToolTip: 0, point: .zero, userData: nil)
         }
     }
-    private func stage(_ columns: [ProcessColumn] = [.name, .pid]) async -> Stage {
-        let s = await Stage(columns)
+    private func stage(_ columns: [ProcessColumn] = [.name, .pid], off: Set<ProcessRowKind> = Set(ProcessRowKind.allCases)) async -> Stage {
+        let s = await Stage(columns, off: off)
         Pasteboard.general.clearContents()
         addTeardownBlock { @MainActor in
             s.mac.held = false
@@ -388,7 +388,7 @@ final class ProcessArgumentBookTests: XCTestCase {
 
     /// A row that has just ended stays a while with its last values, but not with those of a column that went.
     func testAnEndedRowLosesThemWithTheColumn() async throws {
-        let s = await stage([.name, .pid, .arguments, .folder])
+        let s = await stage([.name, .pid, .arguments, .folder], off: [])
         await eventually("there") { s.text().first == self.line && s.text(.folder).first == "/opt/a" }
         s.feed.rows = s.feed.rows?.filter { $0.id.pid != 7 }
         await s.next()

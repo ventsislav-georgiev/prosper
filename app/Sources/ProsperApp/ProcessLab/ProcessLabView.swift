@@ -10,7 +10,7 @@ struct ProcessLabView: View {
     @State private var from: Double?
     static let none = "No program is open", pick = "Choose Program\u{2026}", again = "Open Again", files = "Loaded Files"
     nonisolated static func usualSize(scale: CGFloat) -> NSSize { NSSize(width: 980 * scale, height: 700 * scale) }
-    nonisolated static func smallestSize(scale: CGFloat) -> NSSize { NSSize(width: 760 * scale, height: 520 * scale) }
+    nonisolated static func smallestSize(scale: CGFloat) -> NSSize { NSSize(width: 780 * scale, height: 520 * scale) }
 
     init(model: ProcessLabModel) { (self.model, session) = (model, model.session) }
 

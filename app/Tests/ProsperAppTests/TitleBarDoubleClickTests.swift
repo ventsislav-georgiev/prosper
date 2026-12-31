@@ -28,8 +28,9 @@ final class TitleBarDoubleClickTests: XCTestCase {
         let r = win.contentLayoutRect
         XCTAssertGreaterThan(win.frame.height, r.maxY + 10, "\(name), control: a title bar above the content", line: line)
         XCTAssertTrue(win.titlebarAppearsTransparent, name, line: line)
-        // The middle, the strip's lowest part and its right end: all of it is the title bar.
-        let strip = [title(win), NSPoint(x: r.midX, y: r.maxY + 1), NSPoint(x: r.maxX - 12, y: title(win).y)]
+        // The middle, the strip's lowest part and its right end: all of it is the title bar. Buttons at the right end keep their own (#3429).
+        let buttons = win.titlebarAccessoryViewControllers.first?.view, right = buttons.map { $0.convert($0.bounds, to: nil).minX } ?? r.maxX
+        let strip = [title(win), NSPoint(x: r.midX, y: r.maxY + 1), NSPoint(x: right - 12, y: title(win).y)]
         for p in strip {
             XCTAssertFalse(win.isTitleDoubleClick(try down(p, in: win, clicks: 1)), "\(name): a single click at \(p) is AppKit's", line: line)
             let event = try down(p, in: win)
