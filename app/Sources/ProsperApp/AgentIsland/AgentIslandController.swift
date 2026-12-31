@@ -366,9 +366,9 @@ final class AgentIslandController {
         store?.groupColors = Preferences.sessionGroupColors()   // #2061: before the groups, whose publish the window reads it on
         store?.hideEmptyGroups = EngineSettings.current.agentIslandHideEmptyGroups   // #2106: the same
         store?.agentBlocks = EngineSettings.current.agentBlocks   // #2790: the same
-        store?.sessionGroups = Self.groups
+        store?.sessionGroups = shownGroups
         store?.storedGroupCount = EngineSettings.current.agentIslandSessionGroups.filter { !$0.isOff }.count   // #2062, #2070 n8
-        store?.groupTabs = EngineSettings.current.agentIslandSidekickTabs
+        store?.groupTabs = groupTabsOn
         onStoreChanged?()
         remotes.join(self, as: .island)   // #3300: after the window took the new store
         followFar()
@@ -411,8 +411,9 @@ final class AgentIslandController {
 
     /// #2642: the feed's landed list (overlays applied; the feed's land() opens island.apply and its overlay step,
     /// a tick that raced teardown never gets here: the feed stops with it).
-    private func apply(_ sessions: [AgentSession]) {
+    private func apply(_ listed: [AgentSession]) {
         guard let store else { return }
+        let sessions = byPatterns(listed)   // #3364
         // #2451: each step is its own floored op, island.apply.<step>, so a slow apply names its step in the field.
         // The layout step is island.layout.
         var cur: (name: StaticString, op: PerfOp)?
@@ -485,20 +486,36 @@ final class AgentIslandController {
         store.groupColors = Preferences.sessionGroupColors()   // #2061: before the groups, whose publish the window reads it on
         store.hideEmptyGroups = EngineSettings.current.agentIslandHideEmptyGroups   // #2106: the same
         store.agentBlocks = EngineSettings.current.agentBlocks   // #2790: the same
-        store.groupTabs = EngineSettings.current.agentIslandSidekickTabs   // #3191: the same
-        let groups = Self.groups
+        store.groupTabs = groupTabsOn   // #3191: the same
+        let groups = shownGroups
         placeRenamed(groups)   // #3312: before the groups, so no publish has the new names over rows that name the old ones
+        placeByPatterns()   // #3364
         store.sessionGroups = groups
         store.storedGroupCount = EngineSettings.current.agentIslandSessionGroups.filter { !$0.isOff }.count   // #2062, #2070 n8
         refreshCards()
         layout()
     }
 
-    /// #571, #1757: the groups the store splits by and dch's config gets; none while the tabs are off. #2062: a manual-only
+    /// #571, #1757: the groups the store splits by; none while the tabs are off. #2062: a manual-only
     /// group (no pattern) is kept: its tab, its Move to group item, its `group = <name> =` line; a blank Sidekicks (isOff) is
     /// left out, as before #2062. Read on a Settings or phone change only (Preferences decodes the list).
-    private static var groups: [SessionGroup] {
-        EngineSettings.current.agentIslandSidekickTabs ? EngineSettings.current.agentIslandSessionGroups.filter { !$0.isOff } : []
+    /// #3364: or while another Mac's groups turn the tabs on and each list comes (byPatterns).
+    var shownGroups: [SessionGroup] { groupTabsOn ? Self.storedGroups : [] }
+    /// Those dch's config gets: the same, but none while the tabs are on by another Mac's groups alone (AgentIslandFar.swift).
+    var dchGroups: [SessionGroup] {
+        let s = EngineSettings.current
+        return (s.agentIslandSidekickTabsStored ? s.agentIslandSidekickTabs : dchHasGroups) ? Self.storedGroups : []
+    }
+    private static var storedGroups: [SessionGroup] { EngineSettings.current.agentIslandSessionGroups.filter { !$0.isOff } }
+
+    /// #3364: the person put a session into a group here with the tabs never set (`givesDchGroups`).
+    var dchGroupsGiven = false
+    /// The rows listed already, by `byPatterns`: the groups came, or changed.
+    func placeByPatterns() {
+        guard let store else { return }
+        if let d = deferred { deferred = byPatterns(d) }
+        let rows = byPatterns(store.sessions)
+        if rows != store.sessions { store.sessions = rows }
     }
 
     /// #571: a Sessions or group tab click (#1759: the group's id; nil: Sessions). Only the shown rows get cards.
@@ -1108,7 +1125,7 @@ final class AgentIslandController {
             store.sessionGroups.contains { $0.isManual && SessionGroup.nameKey($0.name) == SessionGroup.nameKey(g) }
         } ?? false
         var prepare: (@Sendable () -> (args: [String]?, out: Data))?
-        if configFirst {
+        if givesDchGroups(for: group) || configFirst {
             dchConfigGen += 1   // the pending debounced write stands down: this one writes the same list
             syncDchConfig()
             prepare = { q.sync {}; return (args, Data()) }
@@ -1643,7 +1660,13 @@ final class AgentIslandController {
         // #2009: the argv contributors run on the runner's queue, under the job's hold; none: the args as built.
         let argvContributors = sessionArgvContributors()
         let viaShim = shim != nil
-        let prepare: (@Sendable () -> (args: [String]?, out: Data))? = argvContributors.isEmpty ? nil : { @Sendable () -> (args: [String]?, out: Data) in
+        let gives = givesDchGroups(for: group), q = queue   // #3364: as setGroup's `configFirst`
+        if gives {
+            dchConfigGen += 1
+            syncDchConfig()
+        }
+        let prepare: (@Sendable () -> (args: [String]?, out: Data))? = argvContributors.isEmpty && !gives ? nil : { @Sendable () -> (args: [String]?, out: Data) in
+            if gives { q.sync {} }
             let argv = argvContributors.reduce(command) { $1($0) }
             return (viaShim ? AgentIsland.shimCreateArgs(key.name, command: argv, group: group, cwd: folder)
                 : AgentIsland.newSessionArgs(folder: folder, command: argv, taken: taken, name: key.name, group: group), Data())
@@ -2380,7 +2403,7 @@ final class AgentIslandController {
         // config file is read or written, the file's group lines are never adopted); the rest is not sent (Settings says so).
         let shimSeam = actionShim
         if shimSeam() != nil {   // on main: never probes (SessionBackends.backend(at:)); the queue reads it again with its handshake
-            let toggle = autoAllowOn(), groups = Self.groups
+            let toggle = autoAllowOn(), groups = dchGroups
             let pattern = DchConfigWriter.sidekickValue(groups.first { !$0.isManual }?.pattern ?? "")
             let lines = DchConfigWriter.groupValues(groups), colors = DchConfigWriter.colorValues(groups, colors: Preferences.sessionGroupColors())
             queue.async {
@@ -2391,7 +2414,7 @@ final class AgentIslandController {
             return
         }
         guard let path = dchConfigPath() else { return tell([:]) }
-        let toggle = autoAllowOn(), groups = Self.groups, pattern = DchConfigWriter.sidekickValue(groups.first { !$0.isManual }?.pattern ?? "")   // #2062: an older dch's one pattern
+        let toggle = autoAllowOn(), groups = dchGroups, pattern = DchConfigWriter.sidekickValue(groups.first { !$0.isManual }?.pattern ?? "")   // #2062: an older dch's one pattern
         let lines = DchConfigWriter.groupValues(groups)
         let colors = DchConfigWriter.colorValues(groups, colors: Preferences.sessionGroupColors())   // #2061
         let probe = controlDch, run = runDch, builds = dchBuilds, t = now(), retry = Self.dchBuildRetry, dirs = seedDirs

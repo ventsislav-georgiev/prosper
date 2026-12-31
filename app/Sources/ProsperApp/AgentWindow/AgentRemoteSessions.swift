@@ -157,6 +157,11 @@ final class AgentRemoteSessions {
     private var remoteFlow = AgentRemoteFlow()
     /// #3190: counts the changes of `remoteSessions` other than of its times: what a refresh compares.
     private(set) var remoteContent = 0
+    /// #3364: whose groups turn on the tabs of a Mac that never set them. `forget` leaves it: a window opened again would
+    /// lose the groups until its first list.
+    private var grouped = AgentRemoteGrouped()
+    /// A listed session of another Mac is in a group, or was while that Mac is listed.
+    var hasGroups: Bool { !grouped.hosts.isEmpty }
     private var remoteInFlight = false
     /// Bumped when the call under way is no longer waited for: its answer is dropped.
     private var callGen = 0
@@ -341,7 +346,7 @@ final class AgentRemoteSessions {
         followFirst = false
         let change = takeRemote(list, first: first)
         speaks = true   // #3300: before `tell`, as above
-        if first, !remoteFlow.held.isEmpty {
+        if first, !remoteFlow.held.isEmpty || !grouped.waits.isEmpty {
             remoteAfter(Self.remoteHoldFor) { [weak self] in self?.endHold(gen: gen) }
         }
         tell(change)
@@ -350,7 +355,11 @@ final class AgentRemoteSessions {
     /// #3190: a list becomes the rows and hosts shown; what that asks of the readers.
     private func takeRemote(_ list: AgentRemoteList, first: Bool = false) -> AgentRemoteList.Change {
         let shown = AgentRemoteList(rows: remoteSessions, hosts: remoteHosts)
-        let next = remoteFlow.take(list, first: first, shown: shown), change = next.change(from: shown)
+        let next = remoteFlow.take(list, first: first, shown: shown)
+        var change = next.change(from: shown)
+        let had = hasGroups
+        grouped.take(next, first: first)
+        if hasGroups != had { change = .content }   // #3364: the rows can be the same after `forget`
         remoteHosts = next.hosts ?? []   // #3295: always: a new `addr` alone is no change
         guard change != .none else { return change }
         remoteSessions = next.rows
@@ -361,8 +370,9 @@ final class AgentRemoteSessions {
     /// #3190: a host that has not answered by now: its rows go. The wait is of one child: after a stop or a new child it
     /// does nothing.
     private func endHold(gen: Int) {
-        guard gen == followGen, !remoteFlow.held.isEmpty else { return }
+        guard gen == followGen, !remoteFlow.held.isEmpty || !grouped.waits.isEmpty else { return }
         remoteSessions = remoteFlow.release(remoteSessions)
+        grouped.release(remoteSessions)
         remoteContent += 1
         tell(.content)
     }

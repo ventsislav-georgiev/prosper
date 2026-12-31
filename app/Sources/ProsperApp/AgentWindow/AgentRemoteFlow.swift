@@ -139,3 +139,26 @@ final class AgentRemoteFollowReader: @unchecked Sendable {
         if offMain { DispatchQueue.main.async { MainActor.assumeIsolated(job) } } else { MainActor.assumeIsolated(job) }
     }
 }
+
+/// #3364: the other Macs with a session in a group. Once in, a Mac stays as long as it has a listed session, whatever becomes
+/// of the group, so the groups do not come and go with one session.
+struct AgentRemoteGrouped {
+    private(set) var hosts: Set<String> = []
+    /// Those the child's first list has as stale with no rows: not heard yet, so they stay until `release`.
+    private(set) var waits: Set<String> = []
+
+    /// `list`: as it is shown now.
+    mutating func take(_ list: AgentRemoteList, first: Bool) {
+        let withRows = Set(list.rows.map(\.host))
+        let silent = (list.hosts ?? []).filter { $0.stale && !withRows.contains($0.host) }.map(\.host)
+        waits = (first ? hosts : waits).intersection(silent)
+        hosts = hosts.intersection(withRows.union(waits))
+        for r in list.rows { if case .named = r.group { hosts.insert(r.host) } }
+    }
+
+    /// The wait is over.
+    mutating func release(_ rows: [AgentSidebar.Remote]) {
+        waits = []
+        hosts.formIntersection(rows.map(\.host))
+    }
+}

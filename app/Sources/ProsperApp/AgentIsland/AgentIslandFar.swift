@@ -154,7 +154,57 @@ extension AgentIslandController: AgentRemoteSessionsReader {
 
     func wantFarAgain() { if farWanted { remotes.want(.island) } }
 
+    // MARK: #3364: the group tabs
+
+    /// Group tabs: as the person set it. Never set: on while another Mac's sessions are in groups.
+    var groupTabsOn: Bool {
+        let s = EngineSettings.current
+        return s.agentIslandSidekickTabsStored ? s.agentIslandSidekickTabs : remotes.hasGroups
+    }
+
+    /// The tabs are on by another Mac's groups alone and dch here was given none: it names none of its own sessions' groups.
+    private var groupsOnlyShown: Bool {
+        !EngineSettings.current.agentIslandSidekickTabsStored && !dchHasGroups && groupTabsOn
+    }
+
+    /// Never set: dch's config gets this Mac's groups once the person puts a session into one here, not before. The names of
+    /// the last write say so after a restart.
+    var dchHasGroups: Bool { dchGroupsGiven || !EngineSettings.current.agentIslandDchGroupNames.isEmpty }
+
+    /// Before a session goes into a group here: true when dch's config has yet to get the groups.
+    func givesDchGroups(for group: String?) -> Bool {
+        guard group != nil, groupsOnlyShown else { return false }
+        dchGroupsGiven = true
+        return true
+    }
+
+    /// While dch knows no groups, its sessions stand where their patterns put them, as they would with the switch on. One
+    /// that was put into a group by hand keeps dch's word.
+    func byPatterns(_ sessions: [AgentSession]) -> [AgentSession] {
+        guard groupsOnlyShown else { return sessions }
+        let bare = sessions.map { s in
+            s.group != nil && (s.groupManual ?? "").isEmpty ? AgentIsland.placed(s, (nil, s.groupManual)) : s
+        }
+        var names: [AgentSessionKey: String] = [:]
+        for g in AgentIsland.split(bare, groups: shownGroups).groups { for s in g.sessions { names[s.key] = g.group.name } }
+        return sessions.map { s in
+            guard s.group != nil, (s.groupManual ?? "").isEmpty else { return s }
+            return AgentIsland.placed(s, (names[s.key] ?? "", s.groupManual))
+        }
+    }
+
+    /// The other Macs' list came: the groups show or go, with nothing stored and no config written.
+    private func farGroupsChanged() {
+        guard let store, store.groupTabs != groupTabsOn else { return }
+        store.groupTabs = groupTabsOn   // before the groups, whose publish the window reads it on
+        placeByPatterns()
+        store.sessionGroups = shownGroups
+        refreshCards()
+        layout()
+    }
+
     func remoteSessionsChanged(_ change: AgentRemoteList.Change) {
+        if change == .content { farGroupsChanged() }
         if change == .content, !EngineSettings.current.agentIslandOtherMacListed { return followFar() }
         if change == .times, store?.expanded != true { return }   // an age: the collapsed island draws none
         takeFar()

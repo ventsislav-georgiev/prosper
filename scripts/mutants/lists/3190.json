@@ -6,7 +6,7 @@
      "old": "static let remoteHostsDch = [1, 305, 0]", "new": "static let remoteHostsDch = [1, 304, 0]",
      "expect": "killed", "filter": "AgentWindowRemoteFlowTests/testOnlyADchThatKnowsItIsAskedForTheHosts", "note": "1.304 answers exit 2"},
     {"name": "m2_a_silent_hosts_rows_stay_for_good", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSessions.swift",
-     "old": "if first, !remoteFlow.held.isEmpty {", "new": "if false, first, !remoteFlow.held.isEmpty {",
+     "old": "if first, !remoteFlow.held.isEmpty || !grouped.waits.isEmpty {", "new": "if false, first, !remoteFlow.held.isEmpty || !grouped.waits.isEmpty {",
      "expect": "killed", "filter": "AgentWindowRemoteFlowTests/testARowlessFirstListKeepsTheRowsAsStaleUntilTheHostAnswersOrSevenSecondsPass", "note": "a refused host is listed for good"},
     {"name": "m3_a_list_after_a_hide_is_taken", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSessions.swift",
      "old": "guard gen == followGen, wanted() else { return }\n        let first = followFirst", "new": "guard wanted() else { return }\n        let first = followFirst",
@@ -24,7 +24,7 @@
      "old": "if change == .content { remoteContent += 1 }", "new": "remoteContent += 1",
      "expect": "killed", "filter": "AgentWindowRemoteFlowTests/testOnlyNewTimesRenewTheAgesAndBuildAndPublishNothing", "note": "each minute's line would build the sidebar"},
     {"name": "m8_an_earlier_childs_wait_ends_this_ones", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSessions.swift",
-     "old": "guard gen == followGen, !remoteFlow.held.isEmpty else { return }", "new": "guard !remoteFlow.held.isEmpty else { return }",
+     "old": "guard gen == followGen, !remoteFlow.held.isEmpty || !grouped.waits.isEmpty else { return }", "new": "guard !remoteFlow.held.isEmpty || !grouped.waits.isEmpty else { return }",
      "expect": "killed", "filter": "AgentWindowRemoteFlowTests/testTheWaitOfAnEarlierShowingOrChildDoesNothing", "note": "rows gone before the host had its time"}
   ]
 }

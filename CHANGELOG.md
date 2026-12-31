@@ -154,6 +154,8 @@ tag from the now-released section and put it on the new top draft.
 - The Network tab of the Process Inspector now says which connections it leaves out: those of other users and of the
   system. Names of remote hosts no longer stay at "…" after you leave the paused tab, and a slow reading keeps the
   selected connection and its First seen time. (#3389)
+- Agent Sessions and Agent Island: with several Macs, the groups of your other Macs now show also when you never
+  touched Group tabs in Settings. If you turned Group tabs off yourself, it stays off. (#3364)
 
 ## v2.215.0
 

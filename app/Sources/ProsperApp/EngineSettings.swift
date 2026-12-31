@@ -163,6 +163,8 @@ extension EngineSettings {
 
     /// #571: the Sessions / Sidekicks tabs; off when unset.
     var agentIslandSidekickTabs: Bool { store.bool(forKey: Key.agentIslandSidekickTabs) }
+    /// #3364: whether the person ever set them; until then another Mac's groups turn them on (AgentIslandController.groupTabsOn).
+    var agentIslandSidekickTabsStored: Bool { store.object(forKey: Key.agentIslandSidekickTabs) != nil }
 
     /// #2106: Hide empty groups; off when unset.
     var agentIslandHideEmptyGroups: Bool { store.bool(forKey: Key.agentIslandHideEmptyGroups) }

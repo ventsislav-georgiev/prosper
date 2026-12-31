@@ -166,7 +166,7 @@
   {
    "name": "spawn",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-   "old": "let prepare: (@Sendable () -> (args: [String]?, out: Data))? = argvContributors.isEmpty ? nil :",
+   "old": "let prepare: (@Sendable () -> (args: [String]?, out: Data))? = argvContributors.isEmpty && !gives ? nil :",
    "new": "let prepare: (@Sendable () -> (args: [String]?, out: Data))? = true ? nil :",
    "expect": "killed"
   },

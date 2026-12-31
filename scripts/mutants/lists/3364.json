@@ -1,0 +1,28 @@
+{
+ "entry": 3364,
+ "filter": "AgentFarGroupTabsTests",
+ "note": "#3364: Group tabs never set: on by another Mac's groups; an off of the person; no jump; dch gets the groups at the person's first move, not before.",
+ "mutants": [
+  {"name": "never-set-is-off", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandFar.swift",
+   "old": "? s.agentIslandSidekickTabs : remotes.hasGroups", "new": "? s.agentIslandSidekickTabs : false", "expect": "killed",
+   "filter": "AgentFarGroupTabsTests/testNeverSetAnotherMacsGroupsShowInTheWindowAndTheIsland"},
+  {"name": "the-persons-off-is-passed-over", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandFar.swift",
+   "old": "return s.agentIslandSidekickTabsStored ? s.agentIslandSidekickTabs : remotes.hasGroups", "new": "return s.agentIslandSidekickTabs || remotes.hasGroups", "expect": "killed",
+   "filter": "AgentFarGroupTabsTests/testOffByThePersonStaysOffAndOnStaysOn"},
+  {"name": "gone-with-the-last-group", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteFlow.swift",
+   "old": "hosts = hosts.intersection(withRows.union(waits))", "new": "hosts = waits", "expect": "killed",
+   "filter": "AgentFarGroupTabsTests/testTheGroupsStayAsLongAsThatMacsSessionsAreListed"},
+  {"name": "gone-before-that-mac-was-heard", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteFlow.swift",
+   "old": "hosts = hosts.intersection(withRows.union(waits))", "new": "hosts = hosts.intersection(withRows)", "expect": "killed",
+   "filter": "AgentFarGroupTabsTests/testANewListKeepsTheGroupsUntilThatMacWasHeardOrTheWaitIsOver"},
+  {"name": "sessions-here-not-by-pattern", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "let sessions = byPatterns(listed)", "new": "let sessions = listed", "expect": "killed",
+   "filter": "AgentFarGroupTabsTests/testANewListOfThisMacStandsByItsPatterns"},
+  {"name": "a-move-before-dch-has-the-groups", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "if givesDchGroups(for: group) || configFirst {", "new": "if configFirst {", "expect": "killed",
+   "filter": "AgentFarGroupTabsTests/testAMoveHereGivesDchTheGroupsFirstAndTheyStay"},
+  {"name": "the-row-does-not-say-why", "file": "app/Sources/ProsperApp/SettingsWindow.swift",
+   "old": "let far = on || EngineSettings.current.agentIslandSidekickTabsStored ? nil : farGroupsText", "new": "let far = on ? nil : farGroupsText", "expect": "killed",
+   "filter": "AgentFarGroupTabsTests/testTheSettingsRowSaysWhyGroupsShow"}
+ ]
+}

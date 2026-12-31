@@ -1341,6 +1341,17 @@ struct AgentIslandListSection: View {
     @State private var sort = Preferences.agentIslandSort
     @State private var tabs = Preferences.agentIslandSidekickTabs
     @State private var hideEmpty = Preferences.agentIslandHideEmptyGroups   // #2106
+    /// #3364: the switch stands as off until the person sets it, and other Macs' groups show meanwhile.
+    static let farGroupsText = "Groups of your other Macs show while they have some"
+    static func tabsLine(on: Bool, shim: String? = DchConfigWriter.shimNote(about: DchConfigWriter.groupKeys)) -> String? {
+        let far = on || EngineSettings.current.agentIslandSidekickTabsStored ? nil : farGroupsText
+        let lines = [shim, far].compactMap { $0 }
+        return lines.isEmpty ? nil : lines.joined(separator: " ")
+    }
+    /// The groups are in use, so their settings are open.
+    static func groupsUsed(on: Bool, _ c: AgentIslandController = .shared) -> Bool {
+        on || !EngineSettings.current.agentIslandSidekickTabsStored && c.groupTabsOn
+    }
     @State private var editor = SessionGroupsEditor()
     @FocusState private var focus: String?
     /// #1210: dch's picker matches all three (pk_load), so the caption names them.
@@ -1357,10 +1368,10 @@ struct AgentIslandListSection: View {
                 .labelsHidden().pickerStyle(.menu).fixedSize()
             }
             NeonDivider()
-            NeonRow("Group tabs", subtitle: DchConfigWriter.shimNote(about: DchConfigWriter.groupKeys)) { Toggle("", isOn: $tabs).labelsHidden().accessibilityLabel("Group tabs") }   // #1758: every group's tabs; key stays agentIslandSidekickTabs
+            NeonRow("Group tabs", subtitle: Self.tabsLine(on: tabs)) { Toggle("", isOn: $tabs).labelsHidden().accessibilityLabel("Group tabs") }   // #1758: every group's tabs; key stays agentIslandSidekickTabs
             NeonDivider()
             NeonRow("Hide empty groups", subtitle: "Leave out a group with no sessions in the Agent Sessions sidebar") {   // #2106
-                Toggle("", isOn: $hideEmpty).labelsHidden().accessibilityLabel("Hide empty groups").disabled(!tabs)
+                Toggle("", isOn: $hideEmpty).labelsHidden().accessibilityLabel("Hide empty groups").disabled(!Self.groupsUsed(on: tabs))
             }
             ForEach($editor.rows) { $g in
                 NeonDivider()
@@ -1369,7 +1380,7 @@ struct AgentIslandListSection: View {
             NeonDivider()
             NeonRow("Session groups", subtitle: "\(editor.rows.count) of \(SessionGroup.maxCount)") {
                 Button("Add group") { editor.add() }   // an empty pattern: nothing to save yet
-                    .disabled(!tabs || !editor.canAdd)
+                    .disabled(!Self.groupsUsed(on: tabs) || !editor.canAdd)
                     .accessibilityLabel("Add group")
             }
         }
