@@ -57,6 +57,7 @@ final class ProcessInspectorWindow {
             details.allFacts.setLive(extLive)
             if !extLive { leaders.removeAll() }
             if !extLive { (awaited, noticed) = (nil, nil) }
+            if !extLive { ControlProcesses.macTools.kept.withLock { $0 = nil } }       // #3456
         }
     }
     /// #3122: the windows of single programs. They stay when this one closes, and read for themselves then.

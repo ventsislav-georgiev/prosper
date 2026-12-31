@@ -280,6 +280,9 @@ final class ControlMacReadsTests: XCTestCase {
         isOn.withLock { $0 = true }
         _ = await call("net.connections")
         XCTAssertEqual(noted.list, ["left", "left"], "read anew")
+        XCTAssertTrue(ControlProcesses.macTools.kept.withLock { $0 != nil })
+        ProcessInspectorWindow().extLive = false
+        XCTAssertTrue(ControlProcesses.macTools.kept.withLock { $0 == nil }, "at once, not with the next call")
     }
 
     func testConnectionsReadWhileItGoesOffAreNotKept() async {
