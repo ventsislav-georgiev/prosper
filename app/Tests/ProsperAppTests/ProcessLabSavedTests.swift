@@ -231,6 +231,7 @@ final class ProcessLabSavedTests: XCTestCase {
             guard case .foreign(let foreign)? = r.saved.sheet else { return XCTFail("no summary: \(r.kept.problem ?? "")") }
             XCTAssertTrue(r.names.isEmpty && foreign.lines.contains("Rows: 1"))
             if isTaken { r.saved.take(foreign) } else { r.saved.closeSheet() }
+            await done(r)
         }
         XCTAssertEqual(r.names.count, 1)
         XCTAssertEqual(r.kept.list.frame.notes, "Note")

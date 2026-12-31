@@ -18,8 +18,7 @@ struct ProcessLabDocument {
 final class ProcessLabSaved: ObservableObject {
     enum Work: Equatable { case opening(String), saving(String) }
     struct Adding { let plan: KeptMerge, name: String, names: OwnNamesPart }
-    struct Foreign { let file: KeptFile, name: String, lines: [String], url: URL, isAdding: Bool }
-    enum Sheet { case notes, adding(Adding), foreign(Foreign) }
+    enum Sheet { case notes, adding(Adding), foreign(ProcessLabForeign) }
 
     @Published private(set) var work: Work?
     @Published private(set) var isEdited = false
@@ -253,7 +252,9 @@ final class ProcessLabSaved: ObservableObject {
                 say("\u{201C}\(name)\u{201D} was not opened. " + why)
             case .ours(let file):
                 if isAdding { plan(file, name, url) } else { open(file, name, url, stamp) }
-            case .foreign(let file, let lines): show(.foreign(Foreign(file: file, name: name, lines: lines, url: url, isAdding: isAdding)))
+            case .foreign(let rows, let lines, let problem):
+                show(.foreign(ProcessLabForeign(rows, lines: lines, problem: problem, name: name, url: url, isAdding: isAdding,
+                                                mine: isAdding ? kept.list.frame.notes.utf8.count : 0, locale: locale)))
             }
         }
     }
@@ -263,6 +264,7 @@ final class ProcessLabSaved: ObservableObject {
         guard case .opening? = work else { return }
         turn += 1
         work = nil
+        if case .foreign(let foreign)? = sheet { foreign.take(false) }
     }
 
     /// `url` nil: the next saving asks where.
@@ -298,6 +300,7 @@ final class ProcessLabSaved: ObservableObject {
     func showForTest(_ new: Sheet) { sheet = new }
     func closeSheet() {
         guard sheet != nil else { return }
+        if case .foreign? = sheet { cancel() }      // what was being taken
         sheet = nil
         areNotesFull = false
         hideSheet()
@@ -311,10 +314,25 @@ final class ProcessLabSaved: ObservableObject {
         say("Added \u{201C}\(adding.name)\u{201D}: " + ProcessLabSavedWords.plan(adding.plan, locale: kept.locale).joined(separator: ", ") + ".")
     }
 
-    func take(_ foreign: Foreign) {
-        closeSheet()
-        // Never saved over: it is a file of another kind.
-        if foreign.isAdding { plan(foreign.file, foreign.name, foreign.url) } else if open(foreign.file, foreign.name, nil, nil) { remember(foreign.url) }
+    /// Tried off the main thread first. When it cannot be, the sheet stays and says why, and nothing has changed.
+    func take(_ foreign: ProcessLabForeign) {
+        guard case .foreign(let now)? = sheet, now === foreign, foreign.canTake, work == nil, !isOver else { return }
+        turn += 1
+        let mine = turn, order = foreign.order(foreign.isAdding ? kept.list : nil)
+        work = .opening(foreign.name)
+        foreign.take(true)
+        Task { [weak self] in
+            let made = await ProcessDetailWork.files { order.file() }
+            guard let self, turn == mine, !isOver else { return }
+            work = nil
+            switch made {
+            case .failure(let refusal): foreign.take(false, problem: KeptWords.refusal(refusal, locale: kept.locale))
+            case .success(let file):
+                closeSheet()
+                // Never saved over: it is a file of another kind.
+                if foreign.isAdding { plan(file, foreign.name, foreign.url) } else if open(file, foreign.name, nil, nil) { remember(foreign.url) }
+            }
+        }
     }
 
     func editNotes() {

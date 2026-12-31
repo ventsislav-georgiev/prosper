@@ -121,8 +121,8 @@ final class ProcessLabSavedViewTests: XCTestCase {
         try theirs.setNotes("Theirs")
         let plan = try mine.merged(with: KeptFile(theirs)), foreign = try ForeignList(reading: Array(ProcessMemoryForeignListXMLTests.sample.utf8))
         return [("adding", .adding(.init(plan: plan, name: "a list with a rather long name of its own.prosperlab", names: OwnNamesPart())), ""),
-                ("foreign", .foreign(.init(file: foreign.file(), name: "table", lines: ForeignListWords.lines(foreign.summary, locale: Locale(identifier: "en_US")),
-                                           url: URL(fileURLWithPath: "/Users/example/table"), isAdding: false)), ""),
+                ("foreign", .foreign(ProcessLabForeign(ProcessLabForeignRows(foreign), lines: ForeignListWords.lines(foreign.summary, locale: Locale(identifier: "en_US")), problem: nil,
+                                                       name: "table", url: URL(fileURLWithPath: "/Users/example/table"), isAdding: false, mine: 0, locale: Locale(identifier: "en_US"))), ""),
                 ("notes", .notes, "Health is at the start.\nsee https://example.com")]
     }
 

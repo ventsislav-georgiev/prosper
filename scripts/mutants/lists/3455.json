@@ -1,0 +1,30 @@
+{
+  "entry": 3455,
+  "filter": "ProcessLabSavedForeignTests",
+  "mutants": [
+    {"name": "m1_a_ticked_group_leaves_its_rows_out", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabForeign.swift",
+     "old": "for one in at..<rows.ends[at] {", "new": "for one in at..<at + 1 {",
+     "expect": "killed", "filter": "ProcessLabSavedForeignTests/testATickAtAGroupIsForAllInsideIt", "note": "the group comes empty"},
+    {"name": "m2_an_unticked_row_is_taken", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabForeign.swift",
+     "old": "chosen: isPart ? ticks.chosen : nil,", "new": "chosen: nil,",
+     "expect": "killed", "filter": "ProcessLabSavedForeignTests/testATickAtAGroupIsForAllInsideIt", "note": "all come, whatever is chosen"},
+    {"name": "m3_none_ticked_can_be_taken", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabForeign.swift",
+     "old": "&& (ticks.count > 0 || rows.count == 0)", "new": "",
+     "expect": "killed", "filter": "ProcessLabSavedForeignTests/testWithNoneTickedNothingIsTaken", "note": "an empty list takes the place of the present one"},
+    {"name": "m4_the_notes_come_with_a_part", "file": "app/Sources/ProcessMemoryCore/ForeignList.swift",
+     "old": "        file.frame.notes = scripts\n", "new": "        file.frame.notes = KeptFrame.joined(notes, scripts)\n",
+     "expect": "killed", "filter": "ProcessLabSavedForeignTests/testTheNotesComeOnlyWithTheWholeList", "note": "the sheet says that they stay behind"},
+    {"name": "m5_scripts_come_without_the_tick", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabForeign.swift",
+     "old": "guard keepsScripts, canKeepScripts else {", "new": "guard canKeepScripts else {",
+     "expect": "killed", "filter": "ProcessLabSavedForeignTests/testTheNotesComeOnlyWithTheWholeList", "note": "nobody asked for them"},
+    {"name": "m6_what_does_not_fit_is_not_said", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabForeign.swift",
+     "old": "        if left != all.count - fitting.count { left = all.count - fitting.count }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabSavedForeignTests/testScriptsThatDoNotFitAreSaidBefore", "note": "scripts are lost without a word"},
+    {"name": "m7_an_older_find_answer_wins", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabForeign.swift",
+     "old": "guard let self, turn == mine else { return }", "new": "guard let self else { return }",
+     "expect": "killed", "filter": "ProcessLabSavedForeignTests/testOnlyTheAnswerForTheLastTextCounts", "note": "the table shows what was looked for before"},
+    {"name": "m8_a_turning_sign_reaches_the_table", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabForeign.swift",
+     "old": "\"No name\") : ProcessLabForeignText.line(row.name)", "new": "\"No name\") : row.name",
+     "expect": "killed", "filter": "ProcessLabSavedForeignTests/testNoSignOfAStrangerTurnsOrHidesAText", "note": "a name reads as another one"}
+  ]
+}

@@ -115,7 +115,7 @@ struct ProcessLabSavedSheet: View {
     nonisolated static func size(_ sheet: ProcessLabSaved.Sheet?, scale: CGFloat) -> NSSize {
         switch sheet {
         case .adding: NSSize(width: 460 * scale, height: 270 * scale)
-        case .foreign: NSSize(width: 520 * scale, height: 400 * scale)
+        case .foreign: ProcessLabForeignRoom.usual(scale: scale)
         case .notes, nil: NSSize(width: 560 * scale, height: 420 * scale)
         }
     }
@@ -124,7 +124,7 @@ struct ProcessLabSavedSheet: View {
         VStack(alignment: .leading, spacing: sz(8)) {
             switch sheet {
             case .adding(let adding): ProcessLabAddingView(saved: saved, adding: adding)
-            case .foreign(let foreign): list(foreign)
+            case .foreign(let foreign): ProcessLabForeignView(saved: saved, foreign: foreign)
             case .notes: notes
             case nil: EmptyView()
             }
@@ -135,22 +135,6 @@ struct ProcessLabSavedSheet: View {
 
     static func title(_ text: String) -> some View {
         Text(verbatim: text).font(Neon.font(13, weight: .semibold)).foregroundStyle(Neon.textPrimary).lineLimit(2).truncationMode(.middle)
-    }
-
-    @ViewBuilder private func list(_ foreign: ProcessLabSaved.Foreign) -> some View {
-        Self.title("\u{201C}\(foreign.name)\u{201D} is a list of another program")
-        Text("This is what is in it. Rows, names and notes come. Scripts are never run and stay behind.")
-            .font(Neon.font(11)).foregroundStyle(Neon.textPrimary).fixedSize(horizontal: false, vertical: true)
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: sz(3)) {
-                ForEach(Array(foreign.lines.enumerated()), id: \.offset) { _, line in
-                    Text(verbatim: line).font(Neon.font(12)).foregroundStyle(Neon.textPrimary).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading).padding(sz(8))
-        }
-        .background(Neon.card)
-        buttons("Take") { [weak saved] in saved?.take(foreign) }
     }
 
     @ViewBuilder private var notes: some View {

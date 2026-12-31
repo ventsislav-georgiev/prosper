@@ -25,7 +25,8 @@ enum ProcessLabSavedEnd: Sendable {
 /// A file as it was read, off the main thread.
 enum ProcessLabSavedRead: Sendable {
     case ours(KeptFile)
-    case foreign(KeptFile, lines: [String])
+    /// `problem`: why our list cannot take all of it. A part of it may still go.
+    case foreign(ProcessLabForeignRows, lines: [String], problem: String?)
     case refused(String, isGone: Bool)
 
     init(_ url: URL, _ locale: Locale) {
@@ -41,11 +42,11 @@ enum ProcessLabSavedRead: Sendable {
     private static func foreign(_ bytes: [UInt8], _ locale: Locale) -> ProcessLabSavedRead {
         let list: ForeignList
         do throws(ForeignListFault) { list = try ForeignList(reading: bytes) } catch { return .refused(ForeignListWords.fault(error, locale: locale), isGone: false) }
-        let file = list.file()
+        let rows = ProcessLabForeignRows(list)
         // Said now, not after the person has taken it.
-        var trial = KeptList()
-        do throws(KeptRefusal) { try trial.open(file) } catch { return .refused(KeptWords.refusal(error, locale: locale), isGone: false) }
-        return .foreign(file, lines: ForeignListWords.lines(list.summary, locale: locale))
+        var problem: String?
+        if case .failure(let refusal) = ProcessLabForeignOrder(rows: rows, chosen: nil, scripts: [], mine: nil).file() { problem = KeptWords.refusal(refusal, locale: locale) }
+        return .foreign(rows, lines: ForeignListWords.lines(list.summary, locale: locale), problem: problem)
     }
 }
 
