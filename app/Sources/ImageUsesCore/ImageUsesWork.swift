@@ -11,6 +11,7 @@ enum ImageUsesJob {
     /// Words that are pointers already.
     case words(Range<UInt64>)
     case texts(Range<UInt64>, isWide: Bool)
+    case relative(Range<UInt64>, ImageUsesRelative.Form)
     /// Places that something points to: indexes into the reader's list of them.
     case pointed(Range<Int>)
 }
@@ -33,6 +34,10 @@ struct ImageUsesReader: Sendable {
     let progress: @Sendable (ImageUsesProgress) -> Void
 
     private var functions: [Range<UInt64>] = []
+    /// Of `functions`, those that are a piece of one only.
+    private var parts: Set<Int> = []
+    /// Where the functions start in which a call may go on elsewhere; nil when nobody knows.
+    private var landings: [UInt64]? = []
     private var places: [UInt32] = []
     private var chains: ImageUsesChains?
 
@@ -50,11 +55,14 @@ struct ImageUsesReader: Sendable {
     mutating func read() -> ImageUses {
         var gaps: ImageUsesGaps = table.starts.isEmpty ? .starts : []
         let commands: ImageUsesBytes.Commands
-        do throws(ReadFault) { commands = try bytes.commands() } catch {
+        do throws(ReadFault) {
+            commands = try bytes.commands()
+            if !isIntel { landings = try bytes.landings() }
+        } catch {
             return ImageUses(bytes.head, layout, ImageUsesFinds(gaps: gaps.union(.targetGone)), names: [], starts: [], settings)
         }
         if commands.isDamaged { gaps.formUnion(.unreadable) }
-        var jobs = codeJobs(without: commands.data, &gaps) + textJobs(&gaps) + pointerJobs(commands, &gaps)
+        var jobs = codeJobs(without: commands.data, &gaps) + textJobs(&gaps) + relativeJobs(&gaps) + pointerJobs(commands, &gaps)
         jobs.sort { $0.place < $1.place }
         var finds = run(jobs, .code)
         finds.gaps.formUnion(gaps)
@@ -93,7 +101,7 @@ struct ImageUsesReader: Sendable {
                 continue
             }
             let step: UInt64 = isIntel ? 1 : 4, first = functions.count
-            var at = room.start
+            var at = room.start, isCut = false
             while next < starts.count, starts[next] <= at { next += 1 }
             while hole > 0, data[hole - 1].upperBound > at { hole -= 1 }
             while at < room.end {
@@ -109,11 +117,17 @@ struct ImageUsesReader: Sendable {
                     gaps.formUnion(.longFunction)
                     // ARM can go on anywhere; on Intel nobody knows where an instruction starts.
                     let cut = at + ImageUsesLimit.function
+                    parts.insert(functions.count)
+                    isCut = true
                     functions.append(at..<cut)
                     at = isIntel ? end : cut
                     continue
                 }
                 let even = at + (step - at % step) % step
+                // Data on either side is in the middle of a function, as a rule.
+                let isFunction = !isCut && (hole == 0 || data[hole - 1].upperBound != at) && (hole == data.count || data[hole].lowerBound != end)
+                if !isFunction { parts.insert(functions.count) }
+                isCut = false
                 if even < end { functions.append(even..<end) }
                 at = end
             }
@@ -124,6 +138,20 @@ struct ImageUsesReader: Sendable {
                 jobs.append((.code(from..<to), functions[from].lowerBound, functions[to - 1].upperBound - functions[from].lowerBound))
                 from = to
             }
+        }
+        return jobs
+    }
+
+    private func relativeJobs(_ gaps: inout ImageUsesGaps) -> [(ImageUsesJob, place: UInt64, size: UInt64)] {
+        var jobs: [(ImageUsesJob, place: UInt64, size: UInt64)] = []
+        for room in layout.rooms {
+            if room.use == .unknownRelative { gaps.formUnion(.relativePointers) }
+            guard case .relative(let form) = room.use else { continue }
+            guard !room.isEncrypted else {
+                gaps.formUnion(.encrypted)
+                continue
+            }
+            jobs.append((.relative(room.start..<room.end, form), room.start, room.end - room.start))
         }
         return jobs
     }
@@ -176,7 +204,7 @@ struct ImageUsesReader: Sendable {
             gaps.formUnion(.pointerForm)
             return []
         }
-        for room in layout.rooms where room.isData && [.other, .selectors, .constantTexts].contains(room.use) {
+        for room in layout.rooms where room.isData && [.other, .unknownRelative, .selectors, .constantTexts].contains(room.use) {
             guard !room.isEncrypted else {
                 gaps.formUnion(.encrypted)
                 continue
@@ -198,7 +226,7 @@ struct ImageUsesReader: Sendable {
                     // 3 and 4: `data` and `pointer`.
                     guard row.kind >= 3, last != row.target else { continue }
                     last = row.target
-                    if let room = layout.room(of: layout.address(of: row.target)), room.use == .other, !room.isEncrypted { result.append(row.target) }
+                    if let room = layout.room(of: layout.address(of: row.target)), room.use == .other || room.use == .unknownRelative, !room.isEncrypted { result.append(row.target) }
                 }
             }
         }
@@ -317,6 +345,7 @@ struct ImageUsesReader: Sendable {
         case .chains(let segment, let pages): return try chained(segment, pages)
         case .words(let range): return try pointers(range)
         case .texts(let range, let isWide): return try texts(range, isWide: isWide)
+        case .relative(let range, let form): return try relative(range, form)
         case .pointed(let range): return try pointed(range)
         }
     }
@@ -351,24 +380,84 @@ struct ImageUsesReader: Sendable {
             return finds
         }
         let count = all.count / 4
-        withUnsafeTemporaryAllocation(of: UInt64.self, capacity: 32) { pages in
+        withUnsafeTemporaryAllocation(of: UInt64.self, capacity: ImageUsesArm.room) { pages in
             let marks = UnsafeMutablePointer<UInt8>.allocate(capacity: count + 1)
             defer { marks.deallocate() }
             all.withUnsafeBytes { raw in
                 guard let words = raw.bindMemory(to: UInt32.self).baseAddress, let pages = pages.baseAddress else { return }
-                pages.initialize(repeating: 0, count: 32)
+                pages.initialize(repeating: 0, count: ImageUsesArm.room)
                 marks.initialize(repeating: 0, count: count + 1)
+                func place(_ address: UInt64) -> Int { Int(address - first) / 4 }
+                for function in functions[range] {
+                    ImageUsesArm.mark(words, count: count, function: place(function.lowerBound)..<place(function.upperBound), marks: marks)
+                }
                 for (number, function) in functions[range].enumerated() {
                     if number % 64 == 0, !isWanted() {
                         isStopped = true
                         return
                     }
-                    ImageUsesArm.read(words + Int(function.lowerBound - first) / 4, count: Int(function.upperBound - function.lowerBound) / 4,
-                                      at: function.lowerBound, marks: marks, pages: pages, add)
+                    let start = place(function.lowerBound)
+                    ImageUsesArm.read(words + start, count: place(function.upperBound) - start, at: function.lowerBound,
+                                      isPart: parts.contains(range.lowerBound + number), hasLandings: hasLandings(function), marks: marks + start, pages: pages, add)
                 }
             }
         }
         return isStopped ? nil : finds
+    }
+
+    private func hasLandings(_ function: Range<UInt64>) -> Bool {
+        guard let landings else { return true }
+        var low = 0, high = landings.count
+        while low < high {
+            let middle = low + (high - low) / 2
+            if landings[middle] < function.lowerBound { low = middle + 1 } else { high = middle }
+        }
+        return low < landings.count && landings[low] < function.upperBound
+    }
+
+    private func relative(_ range: Range<UInt64>, _ form: ImageUsesRelative.Form) throws(ReadFault) -> ImageUsesFinds? {
+        guard let own = layout.number(of: range.lowerBound) else { return ImageUsesFinds() }
+        // A section lies in one segment, and all segments together have under 2^32 bytes.
+        let size = Int(range.upperBound - range.lowerBound)
+        var finds = ImageUsesFinds(), window: [UInt8] = [], start = 0, at = 0
+        /// Has the next `count` bytes in the window, which are inside of the section. False: no longer wanted.
+        func fill(_ count: Int) throws(ReadFault) -> Bool {
+            guard start + window.count - at < count else { return true }
+            guard isWanted() else { return false }
+            let (bytes, isWhole) = try bytes.at(range.lowerBound + UInt64(at), min(size - at, Int(ImageUsesLimit.piece)))
+            if !isWhole { finds.gaps.formUnion(.unreadable) }
+            (window, start) = (bytes, at)
+            return true
+        }
+        while at < size {
+            guard try fill(min(16, size - at)) else { return nil }
+            func word(_ index: Int) -> UInt32 { window.number32(at - start + index * 4) ?? 0 }
+            guard let block = ImageUsesRelative.block(form, (word(0), word(1), word(2), word(3)), left: size - at) else {
+                finds.gaps.formUnion(.relativePointers)
+                break
+            }
+            if block.hasUnread { finds.gaps.formUnion(.relativePointers) }
+            for run in [block.head, block.first, block.second] {
+                let step = run.words * 4
+                var rest = run.count
+                while rest > 0 {
+                    guard try fill(step) else { return nil }
+                    let count = min(rest, (start + window.count - at) / step)
+                    for row in 0..<(run.pointers == 0 ? 0 : count) {
+                        for index in 0..<run.words where run.pointers >> UInt32(index) & 1 == 1 {
+                            let place = at + row * step + index * 4
+                            guard let word = window.number32(place - start),
+                                  let target = ImageUsesRelative.target(word, at: range.lowerBound + UInt64(place), form),
+                                  let number = layout.number(of: target) else { continue }
+                            finds.rows.append(ImageUseRow(user: own + UInt32(place), target: number, kind: ImageUseKind.pointer.rawValue))
+                        }
+                    }
+                    at += count * step
+                    rest -= count
+                }
+            }
+        }
+        return finds
     }
 
     private func chained(_ segment: Int, _ pages: Range<Int>) throws(ReadFault) -> ImageUsesFinds? {

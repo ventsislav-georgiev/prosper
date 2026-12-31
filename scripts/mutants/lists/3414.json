@@ -3,10 +3,10 @@
   "filter": "ImageUsesTests|ImageUsesTargetTests",
   "mutants": [
     {"name": "m1_a_call_keeps_the_page", "file": "app/Sources/ImageUsesCore/ImageUsesArm.swift",
-     "old": "if kind == .call { known &= 0x3FF8_0000 }", "new": "if kind == .call { known &= 0x3FFF_FFFF }",
+     "old": "known &= 0x3FF8_0000                        // x19", "new": "known &= 0x3FFF_FFFF                        // x19",
      "expect": "killed", "filter": "ImageUsesTests/testWhichWordsBelongToAPage", "note": "a call may write x0 to x18"},
     {"name": "m2_a_jump_target_keeps_the_page", "file": "app/Sources/ImageUsesCore/ImageUsesArm.swift",
-     "old": "if marks[index] != 0 { known = 0 }", "new": "if marks[index] > 1 { known = 0 }",
+     "old": "if place <= index || !function.contains(place), marks[place]", "new": "if !function.contains(place), marks[place]",
      "expect": "killed", "filter": "ImageUsesTests/testWhichWordsBelongToAPage", "note": "who jumps there may bring another page"},
     {"name": "m3_a_written_register_keeps_its_page", "file": "app/Sources/ImageUsesCore/ImageUsesArm.swift",
      "old": "known &= ~written(word)", "new": "known &= ~(written(word) & 1)",

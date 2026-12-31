@@ -19,7 +19,7 @@ final class ImageUsesTargetTests: XCTestCase {
     func testItIsPure() throws {
         let dir = Self.appDir.appendingPathComponent("Sources/ImageUsesCore")
         let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil).filter { $0.pathExtension == "swift" }
-        XCTAssertEqual(files.count, 9)
+        XCTAssertEqual(files.count, 10)
         var users: [String] = []
         for file in files {
             let code = try String(contentsOf: file, encoding: .utf8), modules = Set(ImportScan.modules(in: code))

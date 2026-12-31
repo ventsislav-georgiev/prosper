@@ -1,0 +1,25 @@
+{
+  "entry": 3423,
+  "filter": "ImageUsesTests|ImageUsesJoinTests|ImageUsesRelativeTests|ImageUsesTargetTests",
+  "mutants": [
+    {"name": "m1_another_page_on_one_way_is_kept", "file": "app/Sources/ImageUsesCore/ImageUsesArm.swift",
+     "old": "if one[register] != other[register] {", "new": "if one[register] == .max, other[register] != .max {",
+     "expect": "killed", "filter": "ImageUsesJoinTests/testAPageIsForgottenWhenOneWayDoesNotBringIt", "note": "a reference to the wrong page"},
+    {"name": "m2_a_table_of_jumps_is_not_seen", "file": "app/Sources/ImageUsesCore/ImageUsesArm.swift",
+     "old": "isJoined = !isPart && marks[0] != Mark.unseen", "new": "isJoined = !isPart",
+     "expect": "killed", "filter": "ImageUsesJoinTests/testAPlaceThatIsReachedUnseenForgets", "note": "it may go anywhere in the function"},
+    {"name": "m3_what_is_thrown_is_not_thought_of", "file": "app/Sources/ImageUsesCore/ImageUsesWork.swift",
+     "old": "guard let landings else { return true }", "new": "guard let landings else { return false }",
+     "expect": "killed", "filter": "ImageUsesJoinTests/testWhereACallMayGoOnElsewhere", "note": "a list that cannot be read passes for an empty one"},
+    {"name": "m4_a_mark_is_taken_for_distance", "file": "app/Sources/ImageUsesCore/ImageUsesRelative.swift",
+     "old": "form == .marked ? word & ~3 : word", "new": "form == .marked ? word & ~2 : word",
+     "expect": "killed", "filter": "ImageUsesRelativeTests/testListsOfPointers", "note": "one byte behind the slot"},
+    {"name": "m5_rows_of_another_size", "file": "app/Sources/ImageUsesCore/ImageUsesRelative.swift",
+     "old": "guard left >= 16, words.2 >> 16 == 12 else", "new": "guard left >= 16, words.2 >> 16 >= 12 else",
+     "expect": "killed", "filter": "ImageUsesRelativeTests/testATableThatIsNotAsItShouldBe", "note": "read with a layout that is not theirs"},
+    {"name": "m6_unknown_sections_in_silence", "file": "app/Sources/ImageUsesCore/ImageUsesWork.swift",
+     "old": "if room.use == .unknownRelative { gaps.formUnion(.relativePointers) }", "new": "if room.use == .unknownRelative { gaps.formUnion([]) }",
+     "expect": "killed", "filter": "ImageUsesRelativeTests/testSectionsThatAreNotKnownAreSaid", "note": "nobody hears of what was not read"}
+  ],
+  "refused": []
+}

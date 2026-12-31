@@ -5,7 +5,7 @@ import ProcessMemoryCore
 /// of imports, never a text. The lowest byte of a number comes first.
 extension ImageUses {
     static let mark: UInt64 = 0x3153_4553_5547_4D49                    // IMGUSES1
-    static let version: UInt32 = 1
+    static let version: UInt32 = 2
     static let headSize = 80
 
     private static func processorNumber(_ processor: ImageProcessor) -> UInt32 {

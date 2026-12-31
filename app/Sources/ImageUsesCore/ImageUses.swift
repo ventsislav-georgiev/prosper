@@ -30,9 +30,10 @@ public struct ImageUsesGaps: OptionSet, Hashable, Sendable {
     public static let longFunction = ImageUsesGaps(rawValue: 512)
     public static let longText = ImageUsesGaps(rawValue: 1_024)
     public static let starts = ImageUsesGaps(rawValue: 2_048)
+    public static let relativePointers = ImageUsesGaps(rawValue: 4_096)
 
     static let all: [ImageUsesGaps] = [.stopped, .targetGone, .references, .texts, .bytes, .unreadable, .encrypted, .pointerForm,
-                                       .pointers, .longFunction, .longText, .starts]
+                                       .pointers, .longFunction, .longText, .starts, .relativePointers]
 
     /// A sentence for each.
     public var words: [String] { Self.all.filter(contains).map(Self.word) }
@@ -50,6 +51,7 @@ public struct ImageUsesGaps: OptionSet, Hashable, Sendable {
         case .pointers: "The list of pointers in the data is damaged."
         case .longFunction: "A function is longer than the limit. Some of its references may be missing."
         case .longText: "A text is longer than the limit and was left out."
+        case .relativePointers: "Some short pointers in Swift's and Objective-C's lists of types and methods are not followed."
         default: "It does not say where its functions start."
         }
     }
@@ -143,7 +145,12 @@ struct ImageUsesLayout: Sendable {
         let segment: Int
     }
 
-    enum Use: Sendable { case code, stubs, texts, wideTexts, selectors, constantTexts, empty, other }
+    enum Use: Equatable, Sendable {
+        case code, stubs, texts, wideTexts, selectors, constantTexts, empty, other
+        case relative(ImageUsesRelative.Form)
+        /// With relative pointers that are not read; all else in it is.
+        case unknownRelative
+    }
 
     struct Room: Sendable {
         let start, end: UInt64
@@ -192,8 +199,10 @@ struct ImageUsesLayout: Sendable {
         case "__ustring": return .wideTexts
         case "__objc_selrefs": return .selectors
         case "__cfstring": return .constantTexts
-        default: return .other
+        default: break
         }
+        if let form = ImageUsesRelative.form(of: section.name) { return .relative(form) }
+        return ImageUsesRelative.isUnknown(section.name) ? .unknownRelative : .other
     }
 
     private static func last<T>(_ all: [T], _ isBefore: (T) -> Bool) -> T? {

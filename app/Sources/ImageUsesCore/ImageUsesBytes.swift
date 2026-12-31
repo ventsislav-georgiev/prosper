@@ -62,6 +62,22 @@ struct ImageUsesBytes: Sendable {
         return (result, isWhole)
     }
 
+    /// Where the functions start that have places to go on at when something is thrown, in order, from the list the system uses
+    /// for that. Nil when there is such a list and it cannot be read.
+    func landings() throws(ReadFault) -> [UInt64]? {
+        let sections = head.segments.flatMap(\.sections).filter { $0.size > 0 }
+        guard let list = sections.first(where: { $0.name == "__unwind_info" }) else {
+            return sections.contains { ["__eh_frame", "__gcc_except_tab", "__compact_unwind"].contains($0.name) } ? nil : []
+        }
+        guard list.size <= UInt64(ImageUsesLimit.table) else { return nil }
+        let (bytes, isWhole) = try at(list.address, Int(list.size))
+        // An index with rows of 12 bytes; the third number of the first and of the last say where the functions stand.
+        guard isWhole, bytes.number32(0) == 1, let index = bytes.number32(20), let count = bytes.number32(24), count > 0,
+              let from = bytes.number32(Int(index) + 8), let to = bytes.number32(Int(index) + (Int(count) - 1) * 12 + 8),
+              from <= to, Int(to) <= bytes.count, (to - from) % 8 == 0 else { return nil }
+        return stride(from: Int(from), to: Int(to), by: 8).compactMap { bytes.number32($0) }.sorted().map { base &+ UInt64($0) }
+    }
+
     // MARK: Load commands
 
     struct Commands {

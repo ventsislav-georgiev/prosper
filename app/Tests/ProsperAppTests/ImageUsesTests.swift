@@ -419,7 +419,7 @@ final class ImageUsesTests: XCTestCase {
         let gone = try ImageUses(memory: memory, table: table)
         XCTAssertTrue(gone.gaps.contains(.targetGone))
         XCTAssertEqual(gone.count, 0)
-        XCTAssertEqual(Set(ImageUsesGaps.all.flatMap(\.words)).count, 12)
+        XCTAssertEqual(Set(ImageUsesGaps.all.flatMap(\.words)).count, 13)
         XCTAssertEqual(Set(ImageUsesFault.allCases.map(\.words)).count, ImageUsesFault.allCases.count)
         XCTAssertEqual(R.fault { _ = try R.read(M(cpu: 7)) }, nil, "refused by the head already")
     }
@@ -458,8 +458,10 @@ final class ImageUsesTests: XCTestCase {
         other.subtype = 2
         XCTAssertEqual(try fault(data, other), .otherLibrary)
         var bytes = data
-        bytes[8] = 2
-        XCTAssertEqual(try fault(bytes, library()), .otherVersion)
+        for version in [UInt8(1), 3] {
+            bytes[8] = version
+            XCTAssertEqual(try fault(bytes, library()), .otherVersion)
+        }
         bytes[0] = 0
         XCTAssertEqual(try fault(bytes, library()), .notKept)
     }
