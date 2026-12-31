@@ -16,13 +16,23 @@ final class LabToolRig: @unchecked Sendable {
     /// What the tool asks, and one answer for all; nil: the question stays open.
     final class Asker: LabAsking {
         let asked = Shared<[LabQuestion]>([])
-        let answer: LabAnswer?
+        /// How often the question was taken back.
+        let withdrawn = Shared(0)
+        enum Answer { case no, read, other(LabAbout) }
+        let answer: Answer?
         /// Before the answer.
         let before: @Sendable () -> Void
-        init(_ answer: LabAnswer?, before: @escaping @Sendable () -> Void = {}) { (self.answer, self.before) = (answer, before) }
+        init(_ answer: Answer?, before: @escaping @Sendable () -> Void = {}) { (self.answer, self.before) = (answer, before) }
+        func withdraw() { withdrawn.change { $0 += 1 } }
         func ask(_ question: LabQuestion, answer: @escaping @Sendable (LabAnswer) -> Void) {
             asked.change { $0.append(question) }
-            guard let mine = self.answer else { return }
+            let mine: LabAnswer
+            switch self.answer {
+            case nil: return
+            case .no: mine = .no
+            case .read: mine = .yes(LabYes(question.about, .read))
+            case .other(let about): mine = .yes(LabYes(about, .read))
+            }
             before()
             answer(mine)
             answer(mine)   // only the first counts
@@ -37,7 +47,7 @@ final class LabToolRig: @unchecked Sendable {
     private var isClosed = false
 
     /// A system that knows one made-up program and gives no port.
-    static func system(_ port: @escaping @Sendable (pid_t) -> (kern_return_t, mach_port_t) = { _ in (KERN_FAILURE, 0) }) -> LabSystem {
+    static func system(_ port: @escaping @Sendable (LabYes) -> (kern_return_t, mach_port_t) = { _ in (KERN_FAILURE, 0) }) -> LabSystem {
         var system = LabSystem(readPort: port)
         system.home = nil
         system.look = { $0 == LabToolRig.target.pid ? LabToolRig.facts : nil }
@@ -56,9 +66,9 @@ final class LabToolRig: @unchecked Sendable {
         (limits.open, limits.progress) = (open, progress)
         var system = system
         let ports = ports, exit = exit, real = system.readPort
-        system.readPort = { pid in
+        system.readPort = { yes in
             ports.change { $0 += 1 }
-            return real(pid)
+            return real(yes)
         }
         if !first.isEmpty { XCTAssertEqual(Darwin.send(prosper, first, first.count, 0), first.count) }
         server = LabServer(pipe: ends.helper, queue: DispatchQueue(label: "lab-rig"), peer: peer, system: system, asker: asker,

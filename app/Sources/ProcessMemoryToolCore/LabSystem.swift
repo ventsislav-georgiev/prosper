@@ -40,9 +40,9 @@ package struct LabSystem: Sendable {
     /// Tells of the end of a process and of an exec in it, until the answer is dropped.
     package var watch: @Sendable (pid_t, @escaping @Sendable () -> Void) -> LabWatch = LabSystem.systemWatch
     /// The one call that may make macOS ask the person, and wait for the answer. Never on the tool's queue, only after a yes.
-    package var readPort: @Sendable (pid_t) -> (kern_return_t, mach_port_t)
+    package var readPort: @Sendable (LabYes) -> (kern_return_t, mach_port_t)
 
-    package init(readPort: @escaping @Sendable (pid_t) -> (kern_return_t, mach_port_t) = LabPort.system) { self.readPort = readPort }
+    package init(readPort: @escaping @Sendable (LabYes) -> (kern_return_t, mach_port_t) = LabPort.system) { self.readPort = readPort }
 
     /// Before any question; nil: nothing against it so far.
     package func refusal(_ target: LabTarget) -> LabFailure? {

@@ -1,0 +1,30 @@
+{
+  "entry": 3392,
+  "filter": "ProcessMemoryToolQuestionTests|ProcessMemoryToolServerTests|ProcessMemoryToolTargetTests",
+  "mutants": [
+    {"name": "m1_a_yes_to_another_question_counts", "file": "app/Sources/ProcessMemoryToolCore/LabServer.swift",
+     "old": "guard case .yes(let yes) = answer, yes == LabYes(about, .read) else {", "new": "guard case .yes(let yes) = answer else {",
+     "expect": "killed", "filter": "ProcessMemoryToolServerTests/testAYesToAnotherQuestionIsANo", "note": "sec-1 M8; the port call is made up"},
+    {"name": "m2_the_question_outlives_the_program", "file": "app/Sources/ProcessMemoryToolCore/LabServer.swift",
+     "old": "        asker?.withdraw()\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryToolServerTests/testTheQuestionIsTakenBackWhenTheProgramEnds", "note": "a window that asks about nothing"},
+    {"name": "m3_a_press_counts_at_once", "file": "app/Sources/ProcessMemoryToolQuestion/LabQuestionWindow.swift",
+     "old": "return clock() - since >= Self.wait", "new": "return clock() >= since",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testAPressBeforeTheHalfSecondDoesNothing", "note": "sec-1 N5"},
+    {"name": "m4_a_cover_does_not_start_the_wait_anew", "file": "app/Sources/ProcessMemoryToolQuestion/LabQuestionWindow.swift",
+     "old": "windowDidChangeOcclusionState(_: Notification) { startAnew() }", "new": "windowDidChangeOcclusionState(_: Notification) {}",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testAMoveACoverAndATickStartTheHalfSecondAnew", "note": "sec-1 N5"},
+    {"name": "m5_nobody_looks_at_the_windows_above", "file": "app/Sources/ProcessMemoryToolQuestion/LabQuestionWindow.swift",
+     "old": "        if let panel, over(panel) != covers { startAnew() }\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testAWindowOverAPartThatComesGoesOrMovesStartsTheHalfSecondAnew", "note": "sec-1 N5: a window over the button alone"},
+    {"name": "m6_the_box_is_not_needed", "file": "app/Sources/ProcessMemoryToolQuestion/LabQuestionWindow.swift",
+     "old": "sender === panel.read, panel.isBoxTicked, hasStood(panel)", "new": "sender === panel.read, hasStood(panel)",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testTheBoxIsOffAndAllowNeedsIt", "note": "sec-1 row 5; the button is off too, the row calls its action"},
+    {"name": "m7_a_second_question_takes_the_place", "file": "app/Sources/ProcessMemoryToolQuestion/LabQuestionWindow.swift",
+     "old": "guard panel == nil else { return answer(.no) }", "new": "end(.no)",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testASecondQuestionIsANoAndTheFirstStays", "note": "sec-1 N5"},
+    {"name": "m8_a_name_ends_our_quotes", "file": "app/Sources/ProcessMemoryToolQuestion/LabQuestionWords.swift",
+     "old": "marks.contains($0) ? \"'\" : $0", "new": "marks.contains($0) ? $0 : $0",
+     "expect": "killed", "filter": "ProcessMemoryToolQuestionTests/testANameCannotReadAsPartOfOurSentence", "note": "a name that reads as our sentence"}
+  ]
+}

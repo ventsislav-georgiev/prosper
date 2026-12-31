@@ -146,23 +146,24 @@ package final class LabServer: @unchecked Sendable {
             if case .never(let why) = verdict { leave(.failed(why)) }
             return
         }
+        let about = LabAbout(target: open.target, session: open.session)
         guard let asker else { return leave(.failed(.no)) }
         state = .asking
         let path = LabText.clean(open.target.path, most: StageWire.longestPath)
         let name = LabText.clean((open.target.path as NSString).lastPathComponent, most: 64)
-        let question = LabQuestion(asker: LabText.clean(open.asker, most: 64), program: name, path: path, maker: maker, lines: lines, ownBuildBox: box)
-        asker.ask(question) { [weak self] answer in self?.later { $0.allowed(answer) } }
+        let question = LabQuestion(asker: LabText.clean(open.asker, most: 64), program: name, path: path, maker: maker.map { LabText.clean($0, most: 64) }, lines: lines, ownBuildBox: box, about: about)
+        asker.ask(question) { [weak self] answer in self?.later { $0.allowed(answer, about) } }
     }
 
-    /// The person's answer. A second one, or one after the end, does not count.
-    private func allowed(_ answer: LabAnswer) {
+    /// The person's answer. A second one, or one after the end, does not count, and a yes to another question is a no.
+    private func allowed(_ answer: LabAnswer, _ about: LabAbout) {
         guard state == .asking, let target else { return }
-        guard answer == .read else { return leave(.failed(.no)) }
+        guard case .yes(let yes) = answer, yes == LabYes(about, .read) else { return leave(.failed(.no)) }
         if let no = system.refusal(target) { return leave(.failed(no)) }
         state = .opening
         // A thread of its own: macOS may ask the person now, and the call waits for that.
         Thread.detachNewThread { [weak self, system] in
-            let (answer, port) = system.readPort(target.pid)
+            let (answer, port) = system.readPort(yes)
             guard let self else { return LabPort.giveBack(port) }
             later { $0.got(answer, port, target) }
         }
@@ -250,6 +251,7 @@ package final class LabServer: @unchecked Sendable {
     private func leave(_ last: LabMessage) {
         guard state != .leaving, state != .ended else { return }
         state = .leaving
+        asker?.withdraw()
         watch = nil
         work?.clear()
         guard say(last) else { return }

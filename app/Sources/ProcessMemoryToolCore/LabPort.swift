@@ -5,12 +5,12 @@ import Foundation
 /// part B's. ProcessMemoryToolTargetTests holds who names these calls.
 package enum LabPort {
     /// Gives the read port, or what macOS answered. May wait as long as macOS asks the person.
-    @Sendable package static func system(_ pid: pid_t) -> (kern_return_t, mach_port_t) {
+    @Sendable package static func system(_ yes: LabYes) -> (kern_return_t, mach_port_t) {
         // Exported by libsystem_kernel, not in the public SDK's headers.
         typealias Call = @convention(c) (mach_port_t, pid_t, UnsafeMutablePointer<mach_port_t>) -> kern_return_t
         guard let call = find("task_read_for_pid", Call.self) else { return (KERN_NOT_SUPPORTED, 0) }
         var port = mach_port_t(MACH_PORT_NULL)
-        let answer = call(mach_task_self_, pid, &port)
+        let answer = call(mach_task_self_, yes.about.target.pid, &port)
         return (answer, port)
     }
 
@@ -40,7 +40,7 @@ package enum LabPort {
     /// the third registered slot before the start, and gets the control port of the parent's own practice program. A read port
     /// may not travel in a message (macOS ends the sender), so it is made here from the other, which is given back at once.
     /// Whose it is decides MachTask.take, as with a real one. Waits for 10 s at most.
-    @Sendable package static func gift(_: pid_t) -> (kern_return_t, mach_port_t) {
+    @Sendable package static func gift(_: LabYes) -> (kern_return_t, mach_port_t) {
         var list: mach_port_array_t?
         var count: mach_msg_type_number_t = 0
         guard mach_ports_lookup(mach_task_self_, &list, &count) == KERN_SUCCESS, let list, count == 3, list[2] != MACH_PORT_NULL else { return (KERN_FAILURE, 0) }

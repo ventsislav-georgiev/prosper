@@ -1,0 +1,52 @@
+import Foundation
+import ProcessMemoryToolCore
+import ProtectedPrograms
+
+/// #3392: the texts of the question. Both names and the path came through LabText.clean; they stand on lines of their own.
+package struct LabQuestionWords: Equatable, Sendable {
+    package let title = "Allow reading the memory of this program?"
+    package let asker: String, program: String, path: String
+    /// Who made it, then one sentence for each line of the verdict, then what a yes means.
+    package let sentences: [String]
+    /// nil: there is no box.
+    package let ownBuildBox: String?
+    package static let no = "Don't Allow", read = "Allow Reading"
+    /// #3363: not shown yet; the window has room for it.
+    package static let change = "Allow Reading and Changing"
+
+    package init(_ question: LabQuestion) {
+        asker = Self.quoted(question.asker)
+        program = Self.quoted(question.program)
+        path = question.path
+        let isVouchedFor = question.maker != nil && !question.lines.contains(.noMaker)
+        let maker = isVouchedFor ? "It is signed by its maker, the team \(Self.quoted(question.maker ?? ""))." : "Nobody vouches for this program: it has no maker's signature."
+        sentences = [maker] + question.lines.compactMap(Self.sentence) + [
+            "Memory can hold passwords, keys and messages.",
+            "This lasts until the program ends, or until Process Lab is done with it.",
+            "macOS may ask for your password next. After a yes to macOS, other programs with the same right can open your unprotected programs until you log out.",
+        ]
+        ownBuildBox = question.ownBuildBox ? "This is my own build of \(program)" : nil
+    }
+
+    /// The quotes around a name are ours: none inside it can end them.
+    static func quoted(_ name: String) -> String {
+        let marks: Set<Character> = ["\"", "“", "”", "„", "‟", "«", "»", "＂", "〝", "〞", "〟"]
+        let inside = String(name.map { marks.contains($0) ? "'" : $0 })
+        return inside.isEmpty ? "(no name)" : "“\(inside)”"
+    }
+
+    /// nil: said with the maker.
+    static func sentence(_ line: ProgramVerdict.Line) -> String? {
+        switch line {
+        case .noMaker: nil
+        case .protection: "It can switch off protection."
+        case .runsCommands: "It can run commands without the agent's own checks."
+        case .production: "It may be connected to production."
+        case .accounts: "It is signed in to your accounts and can fill in your passwords."
+        case .sends: "It can send in your name and may show sign-in codes."
+        case .otherComputer: "It can control another computer."
+        case .erases: "It can erase or move your data."
+        case .secrets: "It holds secret keys."
+        }
+    }
+}

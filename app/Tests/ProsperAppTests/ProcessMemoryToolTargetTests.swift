@@ -6,6 +6,8 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
 
+    private static let targets = ["ProcessMemoryToolCore", "ProcessMemoryToolQuestion", "ProsperMemoryTool", "ProcessMemoryToolAppSide"]
+
     private func sources(_ target: String) throws -> [String: String] {
         let dir = Self.appDir.appendingPathComponent("Sources/\(target)")
         var out: [String: String] = [:]
@@ -34,10 +36,12 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
 
     private func count(_ word: String, _ text: String) -> Int { text.components(separatedBy: word).count - 1 }
 
-    func testTheImportsHaveNoWindowCode() throws {
+    /// #3392: window code is in the target of the question alone, and the program that starts its run loop.
+    func testTheImportsHaveWindowCodeOnlyInTheQuestion() throws {
         let allowed: [String: Set<String>] = [
             "ProcessMemoryToolCore": ["CCPoolKeeperCore", "Darwin", "Foundation", "ProcessMemoryCore", "ProsperAppStageCore", "ProtectedPrograms"],
-            "ProsperMemoryTool": ["Darwin", "Foundation", "ProcessMemoryToolCore", "ProsperAppStageCore"],
+            "ProcessMemoryToolQuestion": ["AppKit", "Foundation", "ProcessMemoryToolCore", "ProtectedPrograms"],
+            "ProsperMemoryTool": ["AppKit", "Darwin", "Foundation", "ProcessMemoryToolCore", "ProcessMemoryToolQuestion", "ProsperAppStageCore"],
             "ProcessMemoryToolAppSide": ["Darwin", "Foundation", "ProcessMemoryCore", "ProcessMemoryToolCore", "ProsperAppBlock", "ProsperAppStageCore"],
         ]
         for (target, modules) in allowed {
@@ -48,7 +52,7 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
     /// The control port is never asked for, and the read port in one place, reached by one call after the yes.
     func testOnlyTheReadPortIsAskedForAndInOnePlace() throws {
         var all = ""
-        for target in ["ProcessMemoryToolCore", "ProsperMemoryTool", "ProcessMemoryToolAppSide"] {
+        for target in Self.targets {
             for (file, text) in try sources(target) {
                 for word in ["task_for_pid", "processor_set", "TASK_KERNEL_PORT", "mach_vm_", "MachWriter", "ptrace", "task_suspend", "thread_"] {
                     XCTAssertFalse(text.contains(word), "\(file): \(word)")
@@ -64,16 +68,62 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
         XCTAssertEqual(count("LabPort.system", all), 1, "the default of LabSystem")
         XCTAssertEqual(count(".readPort(", all), 1, "one call, not repeated")
         let server = try XCTUnwrap(sources("ProcessMemoryToolCore")["LabServer.swift"])
-        let yes = try XCTUnwrap(server.range(of: "guard answer == .read else { return leave(.failed(.no)) }")), call = try XCTUnwrap(server.range(of: "system.readPort("))
+        let yes = try XCTUnwrap(server.range(of: "guard case .yes(let yes) = answer, yes == LabYes(about, .read) else { return leave(.failed(.no)) }")), call = try XCTUnwrap(server.range(of: "system.readPort(yes)"))
         XCTAssertLessThan(yes.lowerBound, call.lowerBound)
     }
 
-    /// The shipped program has nobody to ask, so its answer is no.
+    /// sec-1, M8: no way to a port without the yes of the button. What asks macOS takes a LabYes; a release makes one in the
+    /// handler of Allow Reading alone, and that is run by the button alone.
+    func testOnlyTheButtonsHandlerMakesAYes() throws {
+        var made: [String] = [], answered: [String] = []
+        for target in Self.targets {
+            for (file, text) in try sources(target) {
+                for line in release(text, file).split(separator: "\n") where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+                    if line.contains("LabYes(") || line.contains("LabYes.init") { made.append("\(file): \(line.trimmingCharacters(in: .whitespaces))") }
+                    if line.contains(".yes(") { answered.append(file) }
+                }
+            }
+        }
+        XCTAssertEqual(made.sorted(), ["LabQuestionWindow.swift: end(.yes(LabYes(panel.about, .read)))",
+                                       "LabServer.swift: guard case .yes(let yes) = answer, yes == LabYes(about, .read) else { return leave(.failed(.no)) }"], "the second only compares")
+        XCTAssertEqual(answered.sorted(), ["LabQuestionWindow.swift", "LabServer.swift"])
+
+        let port = try XCTUnwrap(sources("ProcessMemoryToolCore")["LabPort.swift"]), system = try XCTUnwrap(sources("ProcessMemoryToolCore")["LabSystem.swift"])
+        XCTAssertTrue(port.contains("static func system(_ yes: LabYes) -> (kern_return_t, mach_port_t) {"))
+        XCTAssertTrue(port.contains("call(mach_task_self_, yes.about.target.pid, &port)"))
+        XCTAssertTrue(system.contains("var readPort: @Sendable (LabYes) -> (kern_return_t, mach_port_t)"))
+
+        let window = try XCTUnwrap(sources("ProcessMemoryToolQuestion")["LabQuestionWindow.swift"])
+        XCTAssertEqual(count("allowReading", window), 2, "the handler, and the button it belongs to")
+        XCTAssertEqual(count("panel.read.action = #selector(allowReading)", window), 1)
+        let handler = try XCTUnwrap(window.firstMatch(of: /@objc private func allowReading\(_ sender: NSButton\) \{\n(.*)\n(.*)\n    \}/)), lines = [handler.1, handler.2].map { $0.trimmingCharacters(in: .whitespaces) }
+        XCTAssertEqual(lines, ["guard let panel, sender === panel.read, panel.isBoxTicked, hasStood(panel) else { return }", "end(.yes(LabYes(panel.about, .read)))"])
+        for word in ["performClick", "sendAction", "makeKey", "NSApp", "addGlobalMonitor", "addLocalMonitor", "asyncAfter", "kCGWindowName", "kCGWindowOwner"] { XCTAssertFalse(window.contains(word), word) }
+    }
+
+    /// The tool alone has the window.
+    func testOnlyTheToolLinksTheQuestion() throws {
+        let manifest = try String(contentsOf: Self.appDir.appendingPathComponent("Package.swift"), encoding: .utf8)
+        let targets = manifest.matches(of: /\.(?:target|executableTarget|testTarget)\(\s*name: "(\w+)",\s*dependencies: \[([^\]]*)\]/)
+        XCTAssertEqual(targets.filter { $0.2.contains(#""ProcessMemoryToolQuestion""#) }.map { String($0.1) }, ["ProsperMemoryTool", "ProsperAppTests"])
+        XCTAssertEqual(targets.first { $0.1 == "ProcessMemoryToolQuestion" }.map { String($0.2) }, #""ProcessMemoryToolCore", "ProtectedPrograms""#)
+    }
+
+    /// The program: no Dock, no menu bar, not in front, and the run loop only after the server started.
+    func testTheProgramStartsWithoutAWindow() throws {
+        let main = try XCTUnwrap(sources("ProsperMemoryTool")["main.swift"])
+        XCTAssertEqual(main.matches(of: /NSApplication[^\n]*/).map { String($0.0) }, ["NSApplication.shared.setActivationPolicy(.accessory)", "NSApplication.shared.run()"])
+        XCTAssertTrue(main.hasSuffix("server.start()\nNSApplication.shared.setActivationPolicy(.accessory)\nNSApplication.shared.run()\n"))
+        XCTAssertTrue(main.contains("\nlet awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,"))
+        for word in ["activate", "NSWindow", "NSPanel", "orderFront", ".environment", "getenv"] { XCTAssertFalse(main.contains(word), word) }
+    }
+
+    /// No word of a start makes an asker in a release: the only one is the window that main.swift hands over.
     func testNoReleasePathMakesAnAsker() throws {
-        for target in ["ProcessMemoryToolCore", "ProsperMemoryTool", "ProcessMemoryToolAppSide"] {
+        for target in Self.targets {
             for (file, text) in try sources(target) {
                 let code = release(text, file)
-                for word in [": LabAsking {", "LabMadeUpAsker", "skipsSignature", "LabPort.gift", "func gift", "giftWord", "task_get_special_port", "TASK_READ_PORT",
+                for word in ["struct LabMadeUpAsker", "LabMadeUpAsker", "skipsSignature", "LabPort.gift", "func gift", "giftWord", "task_get_special_port", "TASK_READ_PORT",
                              "mach_msg(", "mach_msg_header_t", "mach_ports_", "mach_port_allocate", "--"] {
                     let found = code.split(separator: "\n").filter { $0.contains(word) && !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
                     XCTAssertEqual(found, [], "\(file): \(word)")
@@ -82,14 +132,15 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
         }
         let program = release(try XCTUnwrap(sources("ProcessMemoryToolCore")["LabProgram.swift"]), "LabProgram.swift")
         XCTAssertEqual(count("LabProgram(", program), 1)
-        XCTAssertTrue(program.contains("LabProgram(peer: .parent(), system: LabSystem(), asker: nil,"))
+        XCTAssertTrue(program.contains("LabProgram(peer: .parent(), system: LabSystem(), asker: person,"))
         let main = try XCTUnwrap(sources("ProsperMemoryTool")["main.swift"])
+        XCTAssertTrue(main.contains("person: LabQuestionWindow())"))
         XCTAssertTrue(main.contains("asker: program.asker"))
     }
 
     /// sec-1, M7: nothing of a target goes to a log, to the output or to a file of ours but the one of old values.
     func testTheToolWritesNoLogAndNoFile() throws {
-        for target in ["ProcessMemoryToolCore", "ProsperMemoryTool"] {
+        for target in ["ProcessMemoryToolCore", "ProcessMemoryToolQuestion", "ProsperMemoryTool"] {
             for (file, text) in try sources(target) {
                 for word in ["Logger", "os_log", "NSLog", "print(", "debugPrint", "dump(", "FileHandle", "write(to", "createFile", "fatalError", "precondition", "syslog", "UserDefaults"] {
                     XCTAssertFalse(text.contains(word), "\(file): \(word)")

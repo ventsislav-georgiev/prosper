@@ -134,7 +134,47 @@ final class ProcessMemoryToolServerTests: XCTestCase {
         try rig.open(asker: "Claude\n\u{202E}says \u{7}yes")
         XCTAssertEqual(try rig.next(), .failed(.no))
         XCTAssertEqual(asker.asked.value, [LabQuestion(asker: "Claude says yes", program: "Practice", path: LabToolRig.target.path, maker: "TEAM123456",
-                                                       lines: [.runsCommands], ownBuildBox: false)])
+                                                       lines: [.runsCommands], ownBuildBox: false, about: LabAbout(target: LabToolRig.target, session: .none))])
+    }
+
+    /// #3392 (sec-1, M8): a yes is for one start of one program and one session.
+    func testAYesToAnotherQuestionIsANo() throws {
+        let own = LabToolRig.target
+        for about in [LabAbout(target: LabTarget(pid: own.pid, unique: own.unique, version: own.version + 1, path: own.path), session: .none),
+                      LabAbout(target: LabTarget(pid: own.pid + 1, unique: own.unique, version: own.version, path: own.path), session: .none),
+                      LabAbout(target: own, session: .unknown)] {
+            let asker = LabToolRig.Asker(.other(about)), rig = try LabToolRig(LabToolRig.system(), asker: asker, folder: tempDir())
+            try rig.open()
+            XCTAssertEqual(try rig.next(), .failed(.no))
+            XCTAssertEqual(rig.ended(), .done)
+            XCTAssertEqual([asker.asked.value.count, rig.ports.value], [1, 0], "\(about)")
+        }
+    }
+
+    /// The person is not left with a question about nothing.
+    func testTheQuestionIsTakenBackWhenTheProgramEnds() throws {
+        let ends = Shared<(@Sendable () -> Void)?>(nil)
+        var system = LabToolRig.system()
+        system.watch = { _, end in ends.value = end; return LabWatch(nil) }
+        let asker = LabToolRig.Asker(nil), rig = try LabToolRig(system, asker: asker, folder: tempDir())
+        try rig.open()
+        XCTAssertTrue(rig.waitFor { asker.asked.value.count == 1 })
+        XCTAssertEqual(asker.withdrawn.value, 0)
+        ends.value?()
+        XCTAssertEqual(try rig.next(), .failed(.targetEnded))
+        XCTAssertEqual(asker.withdrawn.value, 1)
+        XCTAssertEqual(rig.ports.value, 0)
+    }
+
+    func testTheMakersNameIsCleanedLikeTheOthers() throws {
+        for (maker, want) in [("Team\n\u{202E}A", "Team A"), (String(repeating: "x", count: 500), String(repeating: "x", count: 63) + "…")] {
+            var system = LabToolRig.system()
+            system.judge = { _, _ in .ask(maker: maker, lines: [], ownBuildBox: false) }
+            let asker = LabToolRig.Asker(.no), rig = try LabToolRig(system, asker: asker, folder: tempDir())
+            try rig.open()
+            XCTAssertEqual(try rig.next(), .failed(.no))
+            XCTAssertEqual(asker.asked.value.map(\.maker), [want])
+        }
     }
 
     func testTextIsOneLineAndNotLongerThanAsked() {
@@ -259,7 +299,7 @@ final class ProcessMemoryToolServerTests: XCTestCase {
         XCTAssertTrue(rig.waitFor { asker.asked.value.count == 1 })
         rig.say(.cancel)
         XCTAssertEqual(try rig.next(), .failed(.cancelled))
-        XCTAssertEqual(rig.ports.value, 0)
+        XCTAssertEqual([rig.ports.value, asker.withdrawn.value], [0, 1])
     }
 
     // MARK: how far a scan is
@@ -360,14 +400,16 @@ final class ProcessMemoryToolServerTests: XCTestCase {
     // MARK: arguments
 
     func testTheProgramTakesNoTargetAndHasNoAskerByItself() throws {
-        let shipped = try XCTUnwrap(LabProgram.from([]))
+        let shipped = try XCTUnwrap(LabProgram.from([], person: nil))
         XCTAssertTrue(shipped.asker == nil)
+        let person = LabToolRig.Asker(nil)
+        XCTAssertTrue(try XCTUnwrap(LabProgram.from([], person: person)).asker as? LabToolRig.Asker === person)
         XCTAssertFalse(shipped.peer.skipsSignature)
         XCTAssertTrue(shipped.peer.starter != nil && shipped.peer.pid() == getppid())
         XCTAssertEqual(shipped.settings.folder.lastPathComponent, "eu.illegible.prosper.memory-tool")
         for words in [["4711"], ["--any-parent"], [LabRealTool.word], [LabRealTool.word, "maybe", "/tmp"], [LabRealTool.word, "yes", "relative"]] {
-            XCTAssertTrue(LabProgram.from(words) == nil, "\(words)")
+            XCTAssertTrue(LabProgram.from(words, person: person) == nil, "\(words)")
         }
-        XCTAssertFalse(try XCTUnwrap(LabProgram.from([LabRealTool.word, "yes", "/tmp"])).peer.skipsSignature)
+        XCTAssertFalse(try XCTUnwrap(LabProgram.from([LabRealTool.word, "yes", "/tmp"], person: person)).peer.skipsSignature)
     }
 }
