@@ -1,0 +1,120 @@
+import AppKit
+import ProcessMemoryCore
+
+/// #3434: the box that holds a value, and which way it may still go. It shows what the tool said: a press changes nothing in it.
+final class KeptHoldCell: NSView {
+    let box = NSButton(checkboxWithTitle: "", target: nil, action: nil), way = NSButton(title: "", target: nil, action: nil)
+    var onSwitch: (() -> Void)?, onWays: (() -> Void)?
+    private var content: KeptHoldContent?, generation: Int?, ink: NSColor?
+
+    override var isFlipped: Bool { true }
+
+    init() {
+        super.init(frame: .zero)
+        box.allowsMixedState = true
+        box.setAccessibilityLabel("Hold")
+        (box.target, box.action, way.target, way.action) = (self, #selector(press), self, #selector(openWays))
+        way.isBordered = false
+        way.setAccessibilityLabel("Which way it may go")
+        for view in [box, way] {
+            view.isHidden = true
+            addSubview(view)
+        }
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+    @objc private func press() {
+        fill()      // AppKit has ticked it already
+        onSwitch?()
+    }
+    @objc private func openWays() { onWays?() }
+
+    func show(_ new: KeptHoldContent?, _ look: ProcessTableLook, _ paint: ProcessRowPaint?) {
+        let ink = paint?.text ?? look.text
+        guard new != content || generation != look.generation || ink != self.ink else { return }
+        (content, generation, self.ink) = (new, look.generation, ink)
+        way.font = look.font
+        fill()
+    }
+
+    private func fill() {
+        box.isHidden = content == nil
+        way.isHidden = content?.way == nil && content?.isLost != true
+        guard let content else { return }
+        box.state = content.isOnItsWay ? .mixed : content.way == nil ? .off : .on
+        box.isEnabled = content.isOn
+        way.isEnabled = content.isOn
+        // Never by a colour alone.
+        way.attributedTitle = NSAttributedString(string: content.way?.mark ?? "!", attributes: [.font: way.font ?? .systemFont(ofSize: 12), .foregroundColor: ink ?? .textColor])
+        for view in [self, box, way] { view.toolTip = content.hint }
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let size = box.intrinsicContentSize, gap = sz(6)
+        box.frame = NSRect(x: gap, y: ((bounds.height - size.height) / 2).rounded(), width: ceil(size.width) + 1, height: size.height)
+        way.frame = NSRect(x: box.frame.maxX + sz(2), y: 0, width: sz(22), height: bounds.height)
+    }
+}
+
+/// #3434: one value for several rows, or an amount for each. It writes nothing itself.
+final class KeptValueWindow: NSWindow {
+    enum Act: Int, CaseIterable {
+        case set, add, takeAway
+        var title: String {
+            switch self {
+            case .set: "Set to"
+            case .add: "Add"
+            case .takeAway: "Take away"
+            }
+        }
+        /// As it can be typed in a row too.
+        func text(_ typed: String) -> String {
+            switch self {
+            case .set: typed
+            case .add: "+" + typed
+            case .takeAway: "+-" + typed
+            }
+        }
+    }
+
+    let choice = NSPopUpButton(frame: .zero, pullsDown: false), field = NSTextField(string: "")
+    private let run: (String) -> Void
+
+    init(count: Int, locale: Locale, run: @escaping (String) -> Void) {
+        self.run = run
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 400, height: 160), styleMask: [.titled], backing: .buffered, defer: true)
+        isReleasedWhenClosed = false
+        isRestorable = false
+        isExcludedFromWindowsMenu = true
+        title = "Change Value"
+        let head = NSTextField(labelWithString: "Change \(count.formatted(.number.locale(locale))) values"), hint = NSTextField(wrappingLabelWithString: KeptWords.changeHint)
+        choice.addItems(withTitles: Act.allCases.map(\.title))
+        choice.setAccessibilityLabel("What to do with each value")
+        field.setAccessibilityLabel("Value")
+        (field.target, field.action) = (self, #selector(take))
+        (field.cell as? NSTextFieldCell)?.sendsActionOnEndEditing = false
+        let cancel = NSButton(title: "Cancel", target: self, action: #selector(leave)), ok = NSButton(title: "Change", target: self, action: #selector(take))
+        cancel.keyEquivalent = "\u{1B}"
+        ok.keyEquivalent = "\r"
+        let content = NSView()
+        for (view, frame) in [(head, NSRect(x: 20, y: 128, width: 360, height: 18)), (choice, NSRect(x: 17, y: 94, width: 126, height: 26)),
+                              (field, NSRect(x: 150, y: 96, width: 230, height: 24)), (hint, NSRect(x: 20, y: 52, width: 360, height: 34)),
+                              (cancel, NSRect(x: 200, y: 14, width: 90, height: 30)), (ok, NSRect(x: 292, y: 14, width: 90, height: 30))] as [(NSView, NSRect)] {
+            view.frame = frame
+            content.addSubview(view)
+        }
+        contentView = content
+        initialFirstResponder = field
+    }
+
+    @objc func take() {
+        guard !field.stringValue.allSatisfy(\.isWhitespace) else { return }
+        let text = (Act(rawValue: choice.indexOfSelectedItem) ?? .set).text(field.stringValue)
+        leave()
+        run(text)
+    }
+
+    @objc func leave() { if let sheetParent { sheetParent.endSheet(self) } else { orderOut(nil) } }
+}

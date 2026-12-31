@@ -292,6 +292,48 @@ final class ProcessLabSession: ObservableObject {
         }
     }
 
+    // MARK: changing and holding
+
+    /// #3434: a held value was let go by the tool.
+    var onLetGo: (_ number: UInt32, _ why: MemoryObstacle) -> Void = { _, _ in }
+
+    /// Nothing is asked of the tool without the yes of the person, nor once it is being taken back. nil: the program is gone.
+    func change(_ list: [MemoryChange]) async -> Result<[MemoryChanged], MemoryNo>? {
+        guard changing == .yes else { return .failure(.onlyReading) }
+        switch await reply(.change(list)) {
+        case .success(.changed(let all))? where all.count == list.count: return .success(all)
+        case .failure(let no)? where no != .over: return .failure(no)
+        case .success?:
+            disagree()
+            return nil
+        default: return nil
+        }
+    }
+
+    /// All of them, or none.
+    func hold(_ rows: [MemoryHold]) async -> Result<Void, MemoryNo>? {
+        guard changing == .yes else { return .failure(.onlyReading) }
+        switch await reply(.hold(rows)) {
+        case .success(.holding)?: return .success(())
+        case .failure(let no)? where no != .over: return .failure(no)
+        case .success?:
+            disagree()
+            return nil
+        default: return nil
+        }
+    }
+
+    /// Always allowed.
+    func letGo(_ numbers: [UInt32]) async { _ = await reply(.letGo(numbers)) }
+
+    /// Results whose values the tool has just written: shown without waiting for the next beat.
+    func wrote(_ values: [UInt64: [UInt8]]) {
+        for place in page.rows.indices {
+            if let new = values[page.rows[place].address], new.count == page.rows[place].old.count { page.rows[place].now = new }
+        }
+        publish()
+    }
+
     // MARK: the panel
 
     /// What the person does in the panel.
@@ -395,7 +437,7 @@ final class ProcessLabSession: ObservableObject {
             words = own
             handle(.finished(running.number, .stopped(why)))
         case .mayChange(let how): hear(how)
-        case .letGo: break   // #3411: nothing in the window holds a value yet
+        case .letGo(let id, let why): onLetGo(id, why)
         case .over(let over):
             tool = nil   // it has ended by itself
             end(over)

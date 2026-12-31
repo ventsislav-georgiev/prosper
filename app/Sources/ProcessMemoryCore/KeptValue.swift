@@ -30,6 +30,10 @@ public enum KeptMiss: Error, Equatable, Sendable {
     case refused
     case otherValueThere
     case noAnswer
+    /// #3434: what the memory tool says.
+    case nothingThere, readOnly, stopped
+    /// Written, and then something else lay there.
+    case notConfirmed
 }
 
 /// The bytes of one value (lowest byte first, as in the memory of a Mac) as text, and typed text as bytes.

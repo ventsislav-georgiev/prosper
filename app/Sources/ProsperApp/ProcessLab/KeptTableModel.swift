@@ -57,10 +57,15 @@ final class KeptTableModel {
     /// #3214 fills it: writes the value of the choice to these rows. Nil: the choices can be read and not chosen.
     var onChoose: ((Set<KeptID>, KeptChoice) -> Void)? { didSet { onValues?() } }
     var clipboard = KeptTableClipboard.general
+    /// #3434: writes and holds. Nil: nothing here does.
+    weak var hand: ProcessLabHand?
+    private(set) lazy var steps = KeptUndoSteps(locale: locale, has: { [weak self] in ($0 ? self?.list.undoAct : self?.list.redoAct) != nil },
+                                                go: { [weak self] in if let self { step(back: $0, $1) } else { $1(false) } })
 
     init(_ list: KeptList = KeptList(), locale: Locale = .current,
          wait: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .milliseconds(500)) }) {
         (self.list, self.locale, self.wait) = (list, locale, wait)
+        steps.manager = { [weak self] in self?.undoManager() }
         rebuild()
     }
 
@@ -75,6 +80,7 @@ final class KeptTableModel {
         leave()
         self.source = source
         list.programEnded()
+        steps.forgetValues()
         if let libraries { list.setLibraries(libraries) }
         (changedAt, isGone) = ([:], false)
         rebuild()
@@ -100,6 +106,7 @@ final class KeptTableModel {
         leave()
         (source, isGone, changedAt) = (nil, true, [:])
         list.programEnded()
+        steps.forgetValues()
         rebuild()
     }
 
@@ -224,6 +231,7 @@ final class KeptTableModel {
         }
         _ = add(below: nil)
         (children, self.dimmed) = (shown, dimmed)
+        hand?.listChanged()
         onRows?()
     }
 
@@ -236,11 +244,17 @@ final class KeptTableModel {
 
     func setOpen(_ id: KeptID, _ isOpen: Bool) { list.setOpen(id, isOpen) }
 
+    func edit<T>(_ body: (inout KeptList) -> T) -> T { body(&list) }
+
     // MARK: acts, each one step of the window's undo
 
     @discardableResult
     private func act<T>(_ body: (inout KeptList) throws(KeptRefusal) -> T) -> T? {
         let before = list.acts, result: T
+        guard !steps.isWaiting else {
+            say("Wait until the values are put back.")
+            return nil
+        }
         problem = nil
         do throws(KeptRefusal) {
             result = try body(&list)
@@ -248,32 +262,26 @@ final class KeptTableModel {
             say(KeptWords.refusal(error, locale: locale))
             return nil
         }
-        if list.acts != before, let act = list.undoAct { register(act, back: true) }
+        if list.acts != before, let act = list.undoAct { steps.register(act) }
         rebuild()
         return result
     }
 
-    private func say(_ text: String?) {
+    func say(_ text: String?) {
         problem = text
         onValues?()
     }
 
-    /// The window's undo and the list's go step by step together: each act of the list is registered once.
-    private func register(_ act: KeptAct, back: Bool) {
-        guard let manager = undoManager() else { return }
-        let link = KeptTableUndoLink(self)
-        // The window can outlive the table. `link` lives as long as the step does, since the step holds it.
-        manager.registerUndo(withTarget: link) { [link] _ in MainActor.assumeIsolated { link.model?.step(back: back) } }
-        manager.setActionName(KeptWords.act(act, locale: locale))
-    }
-
-    fileprivate func step(back: Bool) {
-        guard let act = back ? list.undoAct : list.redoAct else { return }
+    private func step(back: Bool, _ done: @escaping @MainActor (Bool) -> Void) {
+        guard let act = back ? list.undoAct : list.redoAct else { return done(false) }
         problem = nil
-        // Values are written by #3214 alone; until then no step is one of them.
-        guard case .done = back ? list.undo() : list.redo() else { return }
-        register(act, back: !back)
+        if act.kind == .value {
+            guard let hand else { return done(false) }
+            return hand.goBack(self, back, done)
+        }
+        guard case .done = back ? list.undo() : list.redo() else { return done(false) }
         rebuild()
+        done(true)
     }
 
     func rename(_ ids: Set<KeptID>, to name: String) { act { list throws(KeptRefusal) in try list.rename(ids, to: name) } }
@@ -358,9 +366,43 @@ final class KeptTableModel {
     }
 }
 
-private final class KeptTableUndoLink {
-    weak var model: KeptTableModel?
-    init(_ model: KeptTableModel) { self.model = model }
+// #3434: for the hand that writes.
+extension KeptTableModel: ProcessLabWritten {
+    func show() { onValues?() }
+    /// The list has them already.
+    func wrote(_ values: [UInt64: [UInt8]]) {}
+
+    func change(_ ids: Set<KeptID>, to text: String) {
+        if let why = choiceObstacle { return say(why) }
+        hand?.change(ids, to: text)
+    }
+    func hold(_ ids: Set<KeptID>, _ way: KeptHoldWay?) {
+        if let why = choiceObstacle { return say(why) }
+        hand?.hold(ids, way)
+    }
+    func switchHold(_ ids: Set<KeptID>) {
+        if let why = choiceObstacle { return say(why) }
+        hand?.switchHold(ids)
+    }
+    /// All of its value, to be typed over. Nil: a group.
+    func typedValue(_ id: KeptID) -> String? { list[id]?.data == nil ? nil : list.text(of: id, locale: locale) ?? "" }
+
+    /// What the box of a row shows. Nil: a group has none.
+    func holdContent(_ id: KeptID) -> KeptHoldContent? {
+        guard list[id]?.data != nil else { return nil }
+        let hold = hand?.holds[id], isOnItsWay = hold?.isOnItsWay == true || hand?.pressed.contains(id) == true
+        let lost = hand?.lost[id].map { "Not held any more. " + KeptWords.miss(ProcessLabHand.miss($0)) }
+        let hint = choiceObstacle ?? (isOnItsWay ? KeptTableWords.onItsWay : lost ?? hold.map { $0.way.title } ?? "Holds this value (Space)")
+        return KeptHoldContent(way: hold?.way, isOnItsWay: isOnItsWay, isLost: lost != nil, isOn: choiceObstacle == nil, hint: hint)
+    }
+}
+
+/// #3434
+struct KeptHoldContent: Equatable {
+    /// Nil: not held.
+    var way: KeptHoldWay?
+    var isOnItsWay: Bool, isLost: Bool, isOn: Bool
+    var hint: String
 }
 
 // MARK: - What a cell shows
@@ -375,6 +417,8 @@ enum KeptTableWords {
     static let gone = "The program has ended."
     static let unread = "??"
     static let unknown = "\u{2026}"
+    /// #3434: behind the old value until the tool has answered.
+    static let going = " \u{2192} \u{2026}", onItsWay = "Waiting for the answer of the program"
 
     static func title(_ column: KeptColumn) -> String {
         switch column {
@@ -418,6 +462,10 @@ extension KeptTableModel {
         case .value:
             var content = value(id, isDim: isDim)
             content.hasChoices = !data.choices.isEmpty
+            if hand?.isGoing(id, in: self) == true {
+                content.text += KeptTableWords.going
+                content.hint = KeptTableWords.onItsWay + "\n" + content.hint
+            }
             if let note = list.note(of: id) { content.hint += "\n" + KeptWords.note(note) }
             return content
         }
@@ -444,6 +492,11 @@ extension KeptTableModel {
             text = KeptWords.spoken(id, in: list, locale: locale)
         }
         if isChanged(id) { text += ", changed" }
+        if let hold = holdContent(id) {
+            if let way = hold.way, !hold.isOnItsWay { text += ", " + way.spoken }
+            if hold.isLost { text += ", not held any more" }
+            if hold.isOnItsWay || hand?.isGoing(id, in: self) == true { text += ", waiting for an answer" }
+        }
         if let color = row.color { text += ", \(color.rawValue)" }
         if dimmed.contains(id) { text += ", does not fit the filter" }
         return ProcessText.shown(text)

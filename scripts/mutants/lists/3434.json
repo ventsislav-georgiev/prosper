@@ -1,0 +1,33 @@
+{
+  "entry": 3434,
+  "filter": "ProcessLabHandTests|ProcessLabWindowTests",
+  "mutants": [
+    {"name": "m1_a_write_without_the_yes", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+     "old": "    func change(_ list: [MemoryChange]) async -> Result<[MemoryChanged], MemoryNo>? {\n        guard changing == .yes else", "new": "    func change(_ list: [MemoryChange]) async -> Result<[MemoryChanged], MemoryNo>? {\n        guard changing != .stopping else",
+     "expect": "killed", "filter": "ProcessLabHandTests/testTheSessionAsksNothingWithoutTheYes", "note": "the tool would be asked to write before the person said yes"},
+    {"name": "m2_undo_without_comparing", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "carryOut(plan, in: box, isAllowed: isAllowed)?.changed", "new": "carryOut(plan, in: box, isAllowed: isAllowed, over: { write, now throws(KeptMiss) in write.over(now) })?.changed",
+     "expect": "killed", "filter": "ProcessLabHandTests/testAnUndoLeavesWhatTheProgramChangedItselfUntilItIsAskedAgain", "note": "writes over what the program put there itself"},
+    {"name": "m3_a_hold_stays_for_another_program", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "        (holds, pressed) = ([:], [])\n", "new": "        pressed = []\n",
+     "expect": "killed", "filter": "ProcessLabHandTests/testAnotherProgramHoldsNothing", "note": "the row still says held"},
+    {"name": "m4_a_saved_hold_opens_switched_on", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "    func listChanged() {\n", "new": "    func listChanged() {\n        for id in kept.list.children(of: nil) where !holds.isEmpty && holds[id] == nil {\n            if let kind = kept.list[id]?.data?.kind, case .at(let at)? = kept.list.address(of: id) { holds[id] = Hold(number: 0, address: at, kind: kind, way: .still, isOnItsWay: false) }\n        }\n",
+     "expect": "killed", "filter": "ProcessLabHandTests/testAnOpenedListHoldsNothing", "note": "a file must not lead to a write"},
+    {"name": "m5_only_up_writes_when_it_went_up", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "case (.up, .number(let type)): .onlyGrows(type)", "new": "case (.up, .number): .exactly",
+     "expect": "killed", "filter": "ProcessLabHandTests/testTheThreeWaysOfHolding", "note": "held still instead"},
+    {"name": "m6_the_hoped_value_is_shown", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "        mark(Set(todo.map(\\.row)), in: box)\n", "new": "        mark(Set(todo.map(\\.row)), in: box)\n        box.wrote(Dictionary(todo.map { ($0.address, $0.bytes) }) { $1 })\n",
+     "expect": "killed", "filter": "ProcessLabWindowTests/testAResultIsTypedOver", "note": "before the tool has answered"},
+    {"name": "m7_one_undo_step_per_row", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "over: now, locale: locale) }\n            if report?.changed ?? 0 > 0, let act = box.list.undoAct { box.steps.register(act) }", "new": "over: now, locale: locale) }\n            if report?.changed ?? 0 > 0, let act = box.list.undoAct { for _ in ids { box.steps.register(act) } }",
+     "expect": "killed", "filter": "ProcessLabHandTests/testManyRowsAreOneStepOfTheUndo", "note": "three presses for one act"},
+    {"name": "m8_written_as_another_type", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "KeptData(place: .address($0), kind: kind, isHex: isHex)", "new": "KeptData(place: .address($0), kind: kind == .int32 ? .float : kind, isHex: isHex)",
+     "expect": "killed", "filter": "ProcessLabHandTests/testResultsAreChangedWithAnUndoOfTheirOwn", "note": "the bytes of a fraction in a whole number"},
+    {"name": "m9_writes_after_stop_changing", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+     "old": "    func change(_ list: [MemoryChange]) async -> Result<[MemoryChanged], MemoryNo>? {\n        guard changing == .yes else", "new": "    func change(_ list: [MemoryChange]) async -> Result<[MemoryChanged], MemoryNo>? {\n        guard changing != .no else",
+     "expect": "killed", "filter": "ProcessLabHandTests/testStopChangingInTheMiddleOfAThousandRows", "note": "the rest of the thousand would go on"}
+  ]
+}

@@ -53,6 +53,11 @@ public struct KeptWrite: Equatable, Sendable {
     public let seen: [UInt8]?
 }
 
+extension KeptWrite {
+    /// #3434: the same bytes over others than were seen.
+    package func over(_ now: [UInt8]) -> KeptWrite { KeptWrite(row: row, address: address, kind: kind, bytes: bytes, seen: now) }
+}
+
 public struct KeptMissed: Equatable, Sendable {
     public let row: KeptID
     public let reason: KeptMiss
@@ -70,6 +75,12 @@ public struct KeptPlan: Equatable, Sendable {
     let acts: Int
     /// The number of the library list it was made with.
     let libraries: UInt64?
+
+    /// #3434: with these writes in the place of those of the same rows, for `finish`.
+    package func with(_ new: [KeptWrite]) -> KeptPlan {
+        let new = Dictionary(new.map { ($0.row, $0) }, uniquingKeysWith: { $1 })
+        return KeptPlan(way: way, writes: writes.map { new[$0.row] ?? $0 }, missed: missed, number: number, acts: acts, libraries: libraries)
+    }
 }
 
 public enum KeptAnswer: Equatable, Sendable {
@@ -78,6 +89,8 @@ public enum KeptAnswer: Equatable, Sendable {
     case refused
     /// Not the bytes that were seen.
     case otherValueThere
+    /// #3434
+    case missed(KeptMiss)
 }
 
 /// "3 of 5 changed", and why the others did not.
@@ -546,6 +559,7 @@ public struct KeptList: Sendable {
                 continue
             case .refused?: reason = .refused
             case .otherValueThere?: reason = .otherValueThere
+            case .missed(let why)?: reason = why
             case nil: reason = .noAnswer
             }
             missed.append(KeptMissed(row: write.row, reason: reason))
@@ -561,6 +575,28 @@ public struct KeptList: Sendable {
             }
         }
         return KeptReport(way: plan.way, changed: changed, chosen: plan.writes.count + plan.missed.count, missed: missed)
+    }
+
+    /// #3434: the same write once more, over what lies there by now: "+5" calculates with that. As long as before.
+    package func again(_ write: KeptWrite, typed text: String, over now: [UInt8], locale: Locale) throws(KeptMiss) -> KeptWrite {
+        guard case .number = write.kind, let data = self[write.row]?.data else { return write.over(now) }
+        let bytes = try KeptValue.change(text, own: now, kind: write.kind, show: data.show, locale: locale)
+        return KeptWrite(row: write.row, address: write.address, kind: write.kind, bytes: bytes, seen: now)
+    }
+
+    /// #3434: the values that an undo left alone, because others lay there, as an act of its own: over those that are known now.
+    package mutating func plan(anyway writes: [KeptWrite]) -> KeptPlan {
+        var new: [KeptWrite] = [], missed: [KeptMissed] = []
+        for write in writes {
+            if placed[write.row] != .at(write.address) || self[write.row]?.data?.kind != write.kind {
+                missed.append(KeptMissed(row: write.row, reason: .moved))
+            } else if case .bytes(let now)? = states[write.row] {
+                new.append(write.over(Array(now.prefix(write.bytes.count))))
+            } else {
+                missed.append(KeptMissed(row: write.row, reason: .cannotBeRead))
+            }
+        }
+        return newPlan(.change, new, missed)
     }
 
     // MARK: Undo

@@ -67,6 +67,10 @@ public enum KeptWords {
         case .refused: "The program did not take the value."
         case .otherValueThere: "The value has changed in the meantime, so it was left alone."
         case .noAnswer: "It is not known whether the value was written."
+        case .nothingThere: "This place in memory is gone."
+        case .readOnly: "This place in memory can only be read."
+        case .stopped: "Changing was stopped before it was written."
+        case .notConfirmed: "It was written, but something else is there now."
         }
     }
 

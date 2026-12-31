@@ -560,6 +560,38 @@ final class ProcessLabWindowTests: XCTestCase {
         }
     }
 
+    /// #3434
+    func testAResultIsTypedOver() async throws {
+        let s = try await stage()
+        await hits(s, 3)
+        s.session.pressChanging()
+        while s.rig.tool.open.contains(where: { if case .values = $0.ask { true } else { false } }) { await s.rig.answer(.failure(.unreadable)) }
+        await s.rig.answer(.success(.asking))
+        await s.rig.say(.mayChange(.yes))
+        await draw(s)
+        let pane = try pane(s), now = try XCTUnwrap(ProcessLabHitsPane.Column.allCases.firstIndex(of: .now))
+        XCTAssertEqual(pane.menu(at: 1)?.items.first?.isEnabled, true)
+        pane.beginChange([1])
+        let cell = try XCTUnwrap(pane.table.view(atColumn: now, row: 1, makeIfNecessary: true) as? ProcessLabHitCell)
+        XCTAssertTrue(cell.label.isEditable)
+        cell.label.stringValue = "77"
+        pane.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification, object: cell.label, userInfo: ["NSTextMovement": NSTextMovement.return.rawValue]))
+        await draw(s)
+        XCTAssertEqual(pane.text(1, .now).text, "1" + KeptTableWords.going, "the old one until the tool has answered")
+        await s.rig.answer(.success(.values([Rig.bytes(1)])))
+        XCTAssertEqual(s.rig.tool.open.first?.ask, .change([MemoryChange(address: 0x1004, new: Rig.bytes(77), expected: Rig.bytes(1))]))
+        await draw(s)
+        XCTAssertEqual(pane.text(1, .now).text, "1" + KeptTableWords.going, "asked is not written")
+        await s.rig.answer(.success(.changed([.written(old: Rig.bytes(1))])))
+        await draw(s)
+        XCTAssertEqual(pane.text(1, .now).text, "77")
+        XCTAssertTrue(s.window.undoManager?.undoActionName == "Change Value of Row")
+        s.session.close()
+        await draw(s)
+        XCTAssertNotNil(s.model.whyNotChange)
+        XCTAssertNotNil(s.model.kept.choiceObstacle)
+    }
+
     func testPictures() async throws {
         let dir = ProcessInfo.processInfo.environment["PROSPER_RENDER_DIR"]
         guard let dir else { throw XCTSkip("no folder") }

@@ -15,6 +15,8 @@ final class ProcessLabModel: ObservableObject {
     }
 
     let session: ProcessLabSession, kept: KeptTableModel, picker: ProcessLabPicker, icons: ProcessIcons
+    /// #3434
+    let hand: ProcessLabHand
     @Published private(set) var libraries: PlaceLibraries?
     @Published var libraryText = "" { didSet { if libraryText != oldValue { libraryFault = nil } } }
     @Published private(set) var libraryFault: LibraryRangeFault?
@@ -40,7 +42,11 @@ final class ProcessLabModel: ObservableObject {
          libraries: @escaping Libraries = ProcessLabLibraries.live, keptHeight: Double? = nil, keepHeight: @escaping (Double) -> Void = { _ in }) {
         (self.session, self.picker, self.icons, readLibraries, self.keepHeight) = (session, picker, icons, libraries, keepHeight)
         self.kept = kept ?? KeptTableModel(locale: session.panel.locale)
+        hand = ProcessLabHand(session, self.kept)
         self.keptHeight = keptHeight ?? ProcessLabSplit.usual
+        self.kept.hand = hand
+        hand.onResults = { [weak self] in self?.objectWillChange.send() }
+        hand.sayOfResults = { [weak self] in self?.note = $0 }
         picker.onPick = { [weak self] in self?.pick($0) }
         picker.onLeave = { [weak self] in self?.close(.picker) }
         icons.onCome = { [weak self] in self?.objectWillChange.send() }
@@ -70,9 +76,14 @@ final class ProcessLabModel: ObservableObject {
         last = state
         watchPrograms(state)
         if state == .opening || state == .none { forgetLibraries() }
+        if state != .open {
+            hand.forget()
+            kept.onChoose = nil
+        }
         switch state {
         case .open:
             kept.setTarget(ProcessLabKeptSource(session))
+            kept.onChoose = { [weak hand] in hand?.change($0, to: $1.value, locale: Locale(identifier: MemorySearch.locale)) }
             // `state` is told a moment before it stands there.
             DispatchQueue.main.async { [weak self] in self?.lookForLibraries() }
         case .over: if before == .open { kept.programEnded() } else { kept.setTarget(nil) }
@@ -219,6 +230,43 @@ final class ProcessLabModel: ObservableObject {
             guard !rows.isEmpty else { return }       // the kept list says why
             note = rows.count < places.count ? "Kept \(count(rows.count)) of \(count(places.count))." + (part.count < places.count ? " The kept list is full." : "") : "Kept \(count(rows.count))."
         }
+    }
+
+    // MARK: changing them
+
+    /// Why no value of a result can be typed over; nil: it can.
+    var whyNotChange: String? {
+        guard session.state == .open else { return KeptTableWords.gone }
+        if let why = session.whyNotTake { return why }
+        guard case .number = session.subject else { return "Only numbers can be changed here." }
+        return nil
+    }
+
+    /// Of one result that is on screen.
+    func change(_ hit: ProcessLabHit, to text: String) { change([hit], to: text) }
+
+    /// All of these places get the text, or what it makes of their own values.
+    @discardableResult
+    func change(_ places: IndexSet, to text: String) -> Task<Void, Never>? {
+        guard !places.isEmpty else { return nil }
+        guard whyNotChange == nil else {
+            note = whyNotChange
+            return nil
+        }
+        let most = kept.list.limits.rows
+        guard places.count <= most else {
+            note = "Select fewer results: \(count(most)) can be changed at once."
+            return nil
+        }
+        return Task {
+            guard let hits = await session.take(places), hits.count == places.count else { return note = "The results are others by now, so nothing was changed." }
+            change(hits, to: text)
+        }
+    }
+
+    private func change(_ hits: [ProcessLabHit], to text: String) {
+        guard whyNotChange == nil, case .number(let kind) = session.subject else { return note = whyNotChange }
+        hand.change(results: hits.map(\.at), kind, isHex: session.panel.fields.isHex, to: text)
     }
 
     // MARK: the border, and the keys

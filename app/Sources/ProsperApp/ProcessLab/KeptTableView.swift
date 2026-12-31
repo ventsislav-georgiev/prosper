@@ -14,10 +14,13 @@ struct KeptTableView: NSViewRepresentable {
 }
 
 /// The filter, a line for what has to be said, and the table. It alone knows whether anything of it is on screen.
+/// #3434: with how many values are held, and what lets all of them go.
 final class KeptTablePane: NSView, NSSearchFieldDelegate {
     let model: KeptTableModel
     let controller: KeptTableController
     let field = NSSearchField(), message = NSTextField(labelWithString: "")
+    let held = NSTextField(labelWithString: ""), letAllGo = NSButton(title: "Let All Go", target: nil, action: nil)
+    let anyway = NSButton(title: "Put Back Anyway", target: nil, action: nil)
     /// Whether the person can see something of the window.
     var isSeen: (NSWindow) -> Bool = { $0.occlusionState.contains(.visible) } { didSet { checkScreen() } }
 
@@ -34,7 +37,12 @@ final class KeptTablePane: NSView, NSSearchFieldDelegate {
         field.focusRingType = .none
         message.lineBreakMode = .byTruncatingTail
         message.isHidden = true
-        for view in [field, message, controller.scroll] { addSubview(view) }
+        for (button, action, hint) in [(letAllGo, #selector(letGo), "The program may change all held values again"),
+                                       (anyway, #selector(putBack), "Writes the values from before over those that are there now")] {
+            (button.target, button.action, button.toolTip, button.bezelStyle, button.isHidden) = (self, action, hint, .rounded, true)
+        }
+        held.isHidden = true
+        for view in [field, message, held, letAllGo, anyway, controller.scroll] { addSubview(view) }
         controller.outline.onFind = { [weak self] in self.map { _ = $0.window?.makeFirstResponder($0.field) } }
         controller.onSay = { [weak self] in self?.say() }
         model.undoManager = { [weak self] in self?.window?.undoManager }
@@ -52,12 +60,28 @@ final class KeptTablePane: NSView, NSSearchFieldDelegate {
 
     private func applyLook() {
         field.font = .systemFont(ofSize: sz(12))
-        message.font = .systemFont(ofSize: sz(12))
+        for text in [message, held] { text.font = .systemFont(ofSize: sz(12)) }
+        for button in [letAllGo, anyway] { button.font = .systemFont(ofSize: sz(12)) }
+        needsLayout = true
+    }
+
+    @objc private func letGo() { model.hand?.letAllGo() }
+    @objc private func putBack() { model.hand?.putBackAnyway() }
+
+    /// Also while rows are going: the button is for them too.
+    private func count() {
+        let number = model.hand?.held ?? 0, text = number == 0 ? "" : "\(number.formatted(.number.locale(model.locale))) held"
+        held.textColor = NSColor(Neon.textPrimary)
+        let canPutBack = model.hand?.left?.box === model
+        guard held.stringValue != text || anyway.isHidden == canPutBack else { return }
+        held.stringValue = text
+        (held.isHidden, letAllGo.isHidden, anyway.isHidden) = (number == 0, number == 0, !canPutBack)
         needsLayout = true
     }
 
     /// The end of the program first: it lasts.
     private func say() {
+        count()
         let text = model.isGone ? [KeptTableWords.gone + " The rows stay.", model.problem].compactMap { $0 }.joined(separator: " ") : model.problem ?? ""
         message.textColor = NSColor(Neon.textPrimary)
         guard message.stringValue != text else { return }
@@ -70,11 +94,21 @@ final class KeptTablePane: NSView, NSSearchFieldDelegate {
     override func layout() {
         super.layout()
         let gap = sz(6), high = max(sz(24), 22), width = max(bounds.width - 2 * gap, 0)
-        field.frame = NSRect(x: gap, y: gap, width: min(width, sz(260)), height: high)
+        // From the right: the button, then the number before it.
+        var right = bounds.width - gap
+        if !letAllGo.isHidden {
+            let button = ceil(letAllGo.intrinsicContentSize.width) + 1, text = ceil(held.intrinsicContentSize.width) + 2, tall = ceil(held.intrinsicContentSize.height)
+            letAllGo.frame = NSRect(x: right - button, y: gap, width: button, height: high)
+            held.frame = NSRect(x: letAllGo.frame.minX - gap - text, y: gap + ((high - tall) / 2).rounded(), width: text, height: tall)
+            right = held.frame.minX - gap
+        }
+        field.frame = NSRect(x: gap, y: gap, width: max(min(right - gap, sz(260)), 0), height: high)
         var top = field.frame.maxY + gap
         if !message.stringValue.isEmpty {
-            message.frame = NSRect(x: gap, y: top, width: width, height: sz(18))
-            top = message.frame.maxY + gap
+            let button = anyway.isHidden ? 0 : ceil(anyway.intrinsicContentSize.width) + 1, line = anyway.isHidden ? sz(18) : high
+            message.frame = NSRect(x: gap, y: top + ((line - sz(18)) / 2).rounded(), width: max(width - (button == 0 ? 0 : button + gap), 0), height: sz(18))
+            anyway.frame = NSRect(x: bounds.width - gap - button, y: top, width: button, height: high)
+            top += line + gap
         }
         controller.scroll.frame = NSRect(x: 0, y: top, width: bounds.width, height: max(bounds.height - top, 0))
     }
@@ -130,7 +164,7 @@ final class KeptTableNode: NSObject {
 
 final class KeptOutlineView: NSOutlineView {
     var onMenu: ((_ row: Int) -> NSMenu?)?
-    var onCopy: (() -> Void)?, onPaste: (() -> Void)?, onDelete: (() -> Void)?, onRename: (() -> Void)?, onFind: (() -> Void)?
+    var onCopy: (() -> Void)?, onPaste: (() -> Void)?, onDelete: (() -> Void)?, onRename: (() -> Void)?, onFind: (() -> Void)?, onHold: (() -> Void)?
 
     override func menu(for event: NSEvent) -> NSMenu? { onMenu?(row(at: convert(event.locationInWindow, from: nil))) }
 
@@ -157,6 +191,7 @@ final class KeptOutlineView: NSOutlineView {
         switch event.keyCode {
         case 36 where held.isEmpty, 76 where held.isEmpty: if !event.isARepeat { onRename?() }
         case 51 where held.isEmpty, 117 where held.isEmpty: if !event.isARepeat { onDelete?() }
+        case 49 where held.isEmpty: if !event.isARepeat { onHold?() }
         default: super.keyDown(with: event)
         }
     }
@@ -176,8 +211,8 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
     private var look = ProcessTableLook(generation: -1)
     private var nodes: [KeptID: KeptTableNode] = [:]
     private var isArranging = false
-    /// The rows that take the name being typed, and that name as it was.
-    private var renaming: (ids: Set<KeptID>, name: String, field: NSTextField)?
+    /// The rows that take the name or the value being typed, and that text as it was.
+    private var renaming: (ids: Set<KeptID>, name: String, field: NSTextField, isValue: Bool)?
     private var carried: Set<KeptID> = []
 
     init(model: KeptTableModel) {
@@ -190,7 +225,13 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
             c.width = sz(Self.width(column).usual)
             outline.addTableColumn(c)
         }
+        let hold = NSTableColumn(identifier: Self.hold)
+        hold.headerCell = ProcessHeaderCell(textCell: "Hold")
+        hold.headerToolTip = "Writes a value back as soon as the program changes it"
+        (hold.minWidth, hold.width) = (sz(Self.holdWidth), sz(Self.holdWidth))
+        outline.addTableColumn(hold)
         outline.outlineTableColumn = outline.tableColumns.first
+        (outline.target, outline.doubleAction) = (self, #selector(doubleClicked))
         outline.autoresizesOutlineColumn = false
         outline.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
         outline.allowsColumnReordering = false
@@ -211,6 +252,7 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         outline.onPaste = { [weak self] in self?.paste() }
         outline.onDelete = { [weak self] in self.map { if !$0.selected.isEmpty { $0.model.delete($0.selected) } } }
         outline.onRename = { [weak self] in self.map { $0.beginRename($0.selected) } }
+        outline.onHold = { [weak self] in self.map { if !$0.selected.isEmpty { $0.model.switchHold($0.selected) } } }
         scroll.documentView = outline
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
@@ -222,13 +264,15 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         reload()
     }
 
+    static let hold = NSUserInterfaceItemIdentifier("hold"), holdWidth: CGFloat = 60
     private static func id(_ column: KeptColumn) -> NSUserInterfaceItemIdentifier { .init("\(column)") }
     private static func column(_ c: NSTableColumn?) -> KeptColumn? { KeptColumn.allCases.first { id($0) == c?.identifier } }
+    /// With the boxes for holding they fit into the smallest window (760, less a scroll bar).
     private static func width(_ column: KeptColumn) -> (least: CGFloat, usual: CGFloat) {
         switch column {
         case .name: (140, 200)
-        case .address: (100, 160)
-        case .kind: (90, 250)
+        case .address: (100, 140)
+        case .kind: (90, 170)
         case .value: (100, 150)
         }
     }
@@ -251,6 +295,7 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         scroll.backgroundColor = look.background
         outline.headerView?.frame.size.height = look.headerHeight
         for c in outline.tableColumns {
+            if c.identifier == Self.hold { (c.minWidth, c.width) = (sz(Self.holdWidth), max(c.width, sz(Self.holdWidth))) }
             guard let column = Self.column(c) else { continue }
             c.minWidth = sz(Self.width(column).least)
             c.width = max(c.width, c.minWidth)
@@ -331,6 +376,8 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
             for (n, column) in KeptColumn.allCases.enumerated() where n < view.numberOfColumns {
                 if let cell = view.view(atColumn: n) as? KeptCell, self.fill(cell, id, column) { self.changedCells += 1 }
             }
+            let last = KeptColumn.allCases.count
+            if last < view.numberOfColumns { (view.view(atColumn: last) as? KeptHoldCell)?.show(self.model.holdContent(id), self.look, self.look.paint(self.model.paint(id))) }
         }
         onSay?()
     }
@@ -357,7 +404,18 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
     }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
-        guard let node = item as? KeptTableNode, let column = Self.column(tableColumn) else { return nil }
+        guard let node = item as? KeptTableNode else { return nil }
+        if tableColumn?.identifier == Self.hold {
+            let cell = KeptHoldCell()
+            cell.onSwitch = { [weak self] in self?.model.switchHold([node.id]) }
+            cell.onWays = { [weak self, weak cell] in
+                guard let self, let cell else { return }
+                holdMenu([node.id]).popUp(positioning: nil, at: NSPoint(x: 0, y: cell.bounds.maxY), in: cell)
+            }
+            cell.show(model.holdContent(node.id), look, look.paint(model.paint(node.id)))
+            return cell
+        }
+        guard let column = Self.column(tableColumn) else { return nil }
         let cell = KeptCell()
         cell.onChoices = { [weak self, weak cell] in
             guard let self, let cell, let menu = choiceMenu([node.id]) else { return }
@@ -388,14 +446,38 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         cell.label.placeholderString = KeptWords.name(KeptContent(data: content.data))
         cell.label.isEditable = true
         cell.label.delegate = self
-        renaming = (ids, name, cell.label)
+        renaming = (ids, name, cell.label, false)
+        outline.window?.makeFirstResponder(cell.label)
+    }
+
+    @objc private func doubleClicked() {
+        guard let id = id(at: outline.clickedRow), outline.clickedColumn >= 0 else { return }
+        if Self.column(outline.tableColumns[outline.clickedColumn]) == .value { beginChange([id]) }
+    }
+
+    /// #3434: one row in its place, more of them in a sheet. Only Return writes.
+    func beginChange(_ ids: Set<KeptID>) {
+        if let why = model.choiceObstacle { return model.say(why) }
+        let ids = ids.filter { model.list[$0]?.data != nil }
+        guard ids.count < 2 else {
+            guard let window = outline.window else { return }
+            return present(KeptValueWindow(count: ids.count, locale: model.locale) { [weak model] in model?.change(ids, to: $0) }, window)
+        }
+        guard let row = rows(ids).first, let id = id(at: row), let value = model.typedValue(id), let column = KeptColumn.allCases.firstIndex(of: .value) else { return }
+        outline.scrollRowToVisible(row)
+        outline.scrollColumnToVisible(column)
+        guard let cell = outline.view(atColumn: column, row: row, makeIfNecessary: true) as? KeptCell else { return }
+        cell.label.stringValue = value
+        cell.label.isEditable = true
+        cell.label.delegate = self
+        renaming = (ids, value, cell.label, true)
         outline.window?.makeFirstResponder(cell.label)
     }
 
     /// By Return the keys go back to the table; by a click they go where the person clicked.
     func controlTextDidEndEditing(_ notification: Notification) {
         let isReturn = notification.userInfo?["NSTextMovement"] as? Int == NSTextMovement.return.rawValue
-        endRename(keeps: true, takesKeys: isReturn)
+        endRename(keeps: isReturn || renaming?.isValue != true, takesKeys: isReturn)
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -409,10 +491,14 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         renaming = nil
         let typed = now.field.stringValue
         if takesKeys { outline.window?.makeFirstResponder(outline) }
-        now.field.isEditable = false
+        (now.field.isEditable, now.field.isSelectable) = (false, false)
         now.field.placeholderString = nil
         // One untouched name does not go to the other rows by a stray Return.
-        if keeps, typed != now.name { model.rename(now.ids, to: typed) } else { reload() }
+        if now.isValue {
+            // The old value first: the new one stands there when the tool has written it.
+            reload()
+            if keeps, typed != now.name { model.change(now.ids, to: typed) }
+        } else if keeps, typed != now.name { model.rename(now.ids, to: typed) } else { reload() }
     }
 
     func newGroup() {
@@ -476,6 +562,8 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         addMenu("Show Value", data.isEmpty ? nil : shows)
         addMenu("Set Value", choiceMenu(ids))
         if let why = model.choiceObstacle { menu.items.last?.toolTip = why }
+        add("Change Value\u{2026}", to: menu, isEnabled: !data.isEmpty && model.choiceObstacle == nil) { $0.beginChange(ids) }
+        addMenu("Hold", data.isEmpty || model.choiceObstacle != nil ? nil : holdMenu(ids))
         add("Names for Values\u{2026}", to: menu, isEnabled: !data.isEmpty) { $0.editChoices(ids) }
         menu.addItem(.separator())
         add("Copy", to: menu, isEnabled: !ids.isEmpty) { $0.model.copy(ids) }
@@ -487,6 +575,22 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
     private static func menu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
+        return menu
+    }
+
+    /// #3434
+    func holdMenu(_ ids: Set<KeptID>) -> NSMenu {
+        let menu = Self.menu(), rows = ids.filter { model.list[$0]?.data != nil }, now = Set(rows.map { model.hand?.holds[$0]?.way })
+        for way in KeptHoldWay.allCases {
+            let item = ProcessMenuItem(title: way.title) { [weak model] in model?.hold(rows, way) }
+            item.state = now == [way] ? .on : .off
+            item.isEnabled = rows.allSatisfy { model.list[$0]?.data.flatMap { way.way($0.kind) } != nil }
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        let off = ProcessMenuItem(title: "Let Go") { [weak model] in model?.hold(rows, nil) }
+        off.isEnabled = now != [nil]
+        menu.addItem(off)
         return menu
     }
 

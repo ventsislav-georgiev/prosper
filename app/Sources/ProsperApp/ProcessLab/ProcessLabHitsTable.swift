@@ -16,7 +16,7 @@ struct ProcessLabHitsView: NSViewRepresentable {
     }
 }
 
-final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelegate {
+final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
     enum Column: String, CaseIterable {
         case address, now, old
         var title: String {
@@ -34,6 +34,10 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
     private weak var model: ProcessLabModel?
     private var look = ProcessTableLook(generation: -1)
     private var listed: (turn: Int, count: Int) = (-1, 0), hits: [Int: ProcessLabHit] = [:]
+    /// #3434: the result whose value is typed over, and the value as it was.
+    private var typing: (hit: ProcessLabHit, was: String, cell: ProcessLabHitCell)?
+    /// Shows the sheet for several values; a test takes it instead.
+    var present: (_ sheet: NSWindow, _ over: NSWindow) -> Void = { $1.beginSheet($0) }
     /// For the test: rows that were made.
     private(set) var made = 0
     /// Whether the person can see something of the window.
@@ -67,6 +71,7 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
             model.keep(table.selectedRowIndexes)
             return true
         }
+        table.onMenu = { [weak self] row, _ in self?.menu(at: row) }
         table.onEscape = { [weak self] in self?.model?.escape() ?? false }
         scroll.documentView = table
         scroll.hasVerticalScroller = true
@@ -109,6 +114,7 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         let new = (turn: session.listTurn, count: min(max(session.count, 0), Self.most))
         if new != listed {
             let isOther = new.turn != listed.turn
+            typing = nil
             listed = new
             table.reloadData()
             if isOther {
@@ -125,7 +131,9 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
     private func fill() {
         table.enumerateAvailableRowViews { view, row in
             (view as? ProcessRowView)?.show(spoken(row), look)
-            for (n, column) in Column.allCases.enumerated() where n < view.numberOfColumns { (view.view(atColumn: n) as? ProcessLabHitCell)?.show(text(row, column), look) }
+            for (n, column) in Column.allCases.enumerated() where n < view.numberOfColumns {
+                if let cell = view.view(atColumn: n) as? ProcessLabHitCell, cell !== self.typing?.cell { cell.show(self.text(row, column), self.look) }
+            }
         }
     }
 
@@ -136,6 +144,7 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         let isOld = model.session.isOld
         switch column {
         case .address: return .init(text: model.address(hit), isDim: isOld)
+        case .now where model.hand.addresses.contains(hit.at): return .init(text: hit.now + KeptTableWords.going, isDim: true)
         case .now: return .init(text: hit.now, isDim: isOld || !hit.canBeRead, isChanged: hit.hasChanged)
         case .old: return .init(text: hit.old, isDim: isOld)
         }
@@ -161,7 +170,62 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
     }
     func tableViewSelectionDidChange(_ notification: Notification) { model?.chosen = table.selectedRowIndexes }
 
-    @objc private func doubleClicked() { if table.clickedRow >= 0 { model?.keep(table.selectedRowIndexes) } }
+    @objc private func doubleClicked() {
+        guard table.clickedRow >= 0 else { return }
+        if table.clickedColumn == Column.allCases.firstIndex(of: .now), model?.whyNotChange == nil { return beginChange([table.clickedRow]) }
+        model?.keep(table.selectedRowIndexes)
+    }
+
+    // MARK: a value typed over (#3434)
+
+    func menu(at row: Int) -> NSMenu? {
+        guard row >= 0, let model else { return nil }
+        if !table.selectedRowIndexes.contains(row) { table.selectRowIndexes([row], byExtendingSelection: false) }
+        let rows = table.selectedRowIndexes, menu = NSMenu(), why = model.whyNotChange
+        menu.autoenablesItems = false
+        let change = ProcessMenuItem(title: "Change Value\u{2026}") { [weak self] in self?.beginChange(rows) }
+        (change.isEnabled, change.toolTip) = (why == nil, why)
+        let keep = ProcessMenuItem(title: "Keep") { [weak model] in model?.keep(rows) }
+        keep.isEnabled = model.whyNotKeep == nil
+        menu.items = [change, keep]
+        return menu
+    }
+
+    /// One in its place, more of them in a sheet. Only Return writes.
+    func beginChange(_ rows: IndexSet) {
+        guard let model, model.whyNotChange == nil, let row = rows.first else { return }
+        guard rows.count == 1 else {
+            guard let window else { return }
+            return present(KeptValueWindow(count: rows.count, locale: model.session.panel.locale) { [weak model] in model?.change(rows, to: $0) }, window)
+        }
+        guard let hit = hits[row], let column = Column.allCases.firstIndex(of: .now) else { return }
+        table.scrollRowToVisible(row)
+        guard let cell = table.view(atColumn: column, row: row, makeIfNecessary: true) as? ProcessLabHitCell else { return }
+        let value = hit.canBeRead ? hit.now : ""
+        cell.type(value, look)
+        cell.label.delegate = self
+        typing = (hit, value, cell)
+        window?.makeFirstResponder(cell.label)
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) {
+        endChange(writes: notification.userInfo?["NSTextMovement"] as? Int == NSTextMovement.return.rawValue)
+    }
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard typing != nil, selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+        endChange(writes: false, takesKeys: true)
+        return true
+    }
+    private func endChange(writes: Bool, takesKeys: Bool = false) {
+        guard let now = typing else { return }
+        typing = nil
+        let typed = now.cell.label.stringValue
+        if writes || takesKeys { window?.makeFirstResponder(table) }
+        (now.cell.label.isEditable, now.cell.label.isSelectable) = (false, false)
+        now.cell.forget()
+        fill()
+        if writes, typed != now.was { model?.change(now.hit, to: typed) }
+    }
 
     // MARK: on screen
 
@@ -201,6 +265,13 @@ final class ProcessLabHitCell: NSView {
         addSubview(label)
     }
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+    /// #3434: its value alone, to be typed over.
+    func type(_ value: String, _ look: ProcessTableLook) {
+        forget()
+        (label.font, label.textColor, label.stringValue, label.isEditable) = (look.digits, look.text, value, true)
+    }
+    func forget() { shown = nil }
 
     func show(_ new: Text, _ look: ProcessTableLook) {
         guard new != shown || generation != look.generation else { return }

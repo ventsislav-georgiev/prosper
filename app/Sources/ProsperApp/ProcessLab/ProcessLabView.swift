@@ -119,6 +119,9 @@ struct ProcessLabView: View {
             HStack(spacing: sz(8)) {
                 Text(count).monospacedDigit().font(Neon.font(12, weight: .semibold)).foregroundStyle(Neon.textPrimary).lineLimit(1)
                 if let note = model.note { Text(note).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(1).help(note) }
+                if let left = model.hand.left, left.box !== model.kept {
+                    ProcessButton(title: "Put Back Anyway") { [weak model] in model?.hand.putBackAnyway() }.help("Writes the values from before over those that are there now")
+                }
                 Spacer(minLength: 0)
                 ProcessButton(title: "Add Address\u{2026}") { [weak model] in model?.open(.add) }.help("Puts an address that you type into the list below")
                 ProcessButton(title: "Keep \u{2193}", isOn: model.whyNotKeep == nil) { [weak model] in if let model { model.keep(model.chosen) } }
