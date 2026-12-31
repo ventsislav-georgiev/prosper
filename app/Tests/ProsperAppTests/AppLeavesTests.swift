@@ -17,7 +17,7 @@ import XCTest
         }, takeBack: { [unowned self] in
             taken.append($0?.app ?? "all")
             return why
-        }, icon: { _, _ in nil })
+        }, end: { [unowned self] in taken.append("\($0.session) \($0.app)") }, icon: { _, _ in nil })
     }
     private let notes = AppLeaves.Kept(bundleID: "com.example.notes", maker: "MAKER00001", app: "Example Notes", since: Date(timeIntervalSince1970: 1_790_000_000))
     private func running(_ session: String, _ app: String = "Own") -> AppLeaves.Running {

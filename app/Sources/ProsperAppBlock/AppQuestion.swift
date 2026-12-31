@@ -65,7 +65,9 @@ package struct AppQuestion: Sendable, Equatable, Identifiable {
     /// The team, or "Apple"; nil: nobody vouches.
     package let maker: String?
     package let lines: [ProgramVerdict.Line]
-    package let title: String, sentences: [String]
+    /// Our words and names from outside in turn: words, the session's name, words, the app's name, words.
+    package let titleParts: [String], sentences: [String]
+    package var title: String { titleParts.joined() }
     /// The text of a box that must be ticked before either Allow; nil: there is none.
     package let ownBuildBox: String?
     package let mayKeep: Bool
@@ -76,9 +78,9 @@ package struct AppQuestion: Sendable, Equatable, Identifiable {
         (self.id, self.session, self.who, self.lines, self.mayKeep) = (id, asker.session, who, lines, mayKeep)
         (self.app, self.place) = (app, AppWords.plain(place, most: .max))
         maker = facts.maker ?? (facts.isAppleApp ? "Apple" : nil)
-        title = "\(AppWords.plain(asker.agent)) in session “\(AppWords.quoted(asker.sessionName))” wants to use \(app)."
-        self.ownBuildBox = ownBuildBox ? "This is my own build of \(app)" : nil
-        let called = facts.bundleID.map { AppWords.plain($0) }
+        titleParts = ["\(AppWords.plain(asker.agent)) in session “", AppWords.quoted(asker.sessionName), "” wants to use “", app, "”."]
+        self.ownBuildBox = ownBuildBox ? "This is my own build of “\(app)”" : nil
+        let called = facts.bundleID.map { "“\(AppWords.quoted($0))”" }
         let vouched: String
         if let team = facts.maker {
             vouched = "It is signed by the maker with the team \(team)" + (called.map { ", as \($0)." } ?? ".")
@@ -87,7 +89,7 @@ package struct AppQuestion: Sendable, Equatable, Identifiable {
         } else {
             vouched = "Nobody vouches for it: it has no maker's signature" + (called.map { ", and it calls itself \($0)." } ?? ".")
         }
-        sentences = ["It can read everything this app shows and act in it as you.", "It is at \(self.place).", vouched]
+        sentences = ["It can read everything this app shows and act in it as you.", "It is at “\(AppWords.quoted(place, most: .max))”.", vouched]
             + lines.compactMap(AppWords.sentence)
             + (mayKeep ? ["Always Allow is for every session, until you take it back in Settings."] : [])
             + (problem.map { [$0.sentence] } ?? [])
@@ -106,16 +108,17 @@ package enum AppWords {
     }
 
     /// #3449: for a name between “ and ”: a mark of its own would end it there, and the rest would stand as our words.
-    package static func quoted(_ text: String) -> String {
+    package static func quoted(_ text: String, most: Int = 80) -> String {
         let alike: Set<Unicode.Scalar> = ["\u{2033}", "\u{2036}", "\u{02BA}", "\u{02EE}", "\u{275D}", "\u{275E}", "\u{2760}"]
-        return String(String.UnicodeScalarView(plain(text).unicodeScalars.map {
+        return String(String.UnicodeScalarView(plain(text, most: most).unicodeScalars.map {
             ($0.properties.isQuotationMark && $0 != "’") || alike.contains($0) ? "'" : $0
         }))
     }
 
+    /// To stand between “ and ”.
     static func name(of path: String) -> String {
         let file = (path as NSString).lastPathComponent
-        return plain(file.lowercased().hasSuffix(".app") ? String(file.dropLast(4)) : file)
+        return quoted(file.lowercased().hasSuffix(".app") ? String(file.dropLast(4)) : file)
     }
 
     /// nil: said with the maker.

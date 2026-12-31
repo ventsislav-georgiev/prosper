@@ -1,0 +1,24 @@
+{
+  "entry": 3459,
+  "filter": "AppAskTwoTests",
+  "mutants": [
+    {"name": "m1_the_old_panel_answers", "file": "app/Sources/ProsperApp/AppAsk/AppAskWindow.swift",
+     "old": "if let panel { self?.answer($0, of: panel) }", "new": "if panel != nil, let self, let shown = self.panel { self.answer($0, of: shown) }",
+     "filter": "AppAskTwoTests/testAButtonOfAClosedQuestionAnswersNothing", "expect": "killed"},
+    {"name": "m2_the_apps_name_without_quotes", "file": "app/Sources/ProsperAppBlock/AppQuestion.swift",
+     "old": "\"” wants to use “\", app, \"”.\"]", "new": "\"” wants to use \", app, \".\"]",
+     "filter": "AppAskTwoTests/testNamesFromOutsideStayInTheirQuotes", "expect": "killed"},
+    {"name": "m3_a_sessions_take_back_leaves_the_leave", "file": "app/Sources/ProsperAppBlock/AppAllowed.swift",
+     "old": "held.allowed.removeValue(forKey: who) != nil else { return }", "new": "held.allowed[who] != nil else { return }",
+     "filter": "AppAskTwoTests/testTakeBackForOneSession", "expect": "killed"},
+    {"name": "m4_take_back_all_leaves_the_sessions", "file": "app/Sources/ProsperAppBlock/AppAllowed.swift",
+     "old": "{ who == nil || ($0.value == .kept && $0.key == who) }", "new": "{ $0.value == .kept && (who == nil || $0.key == who) }",
+     "filter": "AppAskTwoTests/testTakeBackForOneSession", "expect": "killed"},
+    {"name": "m5_the_red_button_counts_at_once", "file": "app/Sources/ProsperApp/AppAsk/AppAskWindow.swift",
+     "old": "sender !== panel || !isNew", "new": "true",
+     "filter": "AppAskTwoTests/testTheRedButtonCountsAfterHalfASecond", "expect": "killed"},
+    {"name": "m6_the_dead_question_is_shown", "file": "app/Tests/ProsperAppTests/AppAskGlue.swift",
+     "old": "asked[id] == nil ? .over() : .open", "new": ".open",
+     "filter": "AppAskTwoTests/testAQuestionThatEndedMeanwhileIsNotShownAgain", "expect": "killed"}
+  ]
+}

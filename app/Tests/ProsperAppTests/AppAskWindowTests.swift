@@ -29,12 +29,12 @@ import XCTest
         window.mac = AppAskMac(clock: { [unowned self] in now }, show: { [unowned self] in shown.append($0) }, takeKeyboard: { [unowned self] _ in keyboards += 1 },
                                isSeen: { [unowned self] _ in isSeen }, isCovered: { [unowned self] _ in isCovered },
                                place: { NSRect(x: 1000, y: 0, width: 1400, height: 900) }, say: { [unowned self] in said.append($1) },
-                               icon: { _ in NSImage(size: NSSize(width: 32, height: 32)) }, tell: { [unowned self] in told.append("\($0): \($1)") })
+                               icon: { _ in nil }, tell: { [unowned self] in told.append("\($0): \($1)") })
     }
 
     private func question(_ id: Int = 1, box: String? = nil, mayKeep: Bool = true) -> AppAsk {
         AppAsk(id: id, app: "Example Notes", place: "/Applications/Example Notes.app", maker: "MAKER00001",
-               title: "Claude in session “api” wants to use Example Notes.",
+               titleParts: ["Claude in session “", "api", "” wants to use “", "Example Notes", "”."],
                sentences: ["It can read everything this app shows and act in it as you.", "It can erase or move your data.", "This is a rule."],
                warnings: ["It can erase or move your data."], ownBuildBox: box, mayKeep: mayKeep)
     }
@@ -261,7 +261,7 @@ import XCTest
         stand()
         panel.session.onPress()
         await until("over") { window.panel == nil }
-        XCTAssertEqual(told, ["Example Notes: The file changed."])
+        XCTAssertEqual(told, ["“Example Notes”: The file changed."])
         reply = .open
         let again = try open(question(2))
         stand()
@@ -293,7 +293,7 @@ import XCTest
         for scale in [1.0, 1.5] {
             ThemeRuntime.scale = scale
             defer { ThemeRuntime.scale = 1 }
-            let long = AppAsk(id: 9, app: "Own", place: "/x", maker: nil, title: String(repeating: "Wide name ", count: 26),
+            let long = AppAsk(id: 9, app: "Own", place: "/x", maker: nil, titleParts: [String(repeating: "Wide name ", count: 26)],
                               sentences: ["It is at /" + String(repeating: "folder/", count: 400), "This is a rule."], ownBuildBox: String(repeating: "W", count: 200))
             for asked in [question(8), long] {
                 let panel = try open(asked)
@@ -397,7 +397,7 @@ import XCTest
         store.set { $0.writing = .locked }
         try await press(glue, \.always)
         await until("told") { told.count == 1 }
-        XCTAssertEqual(told.first, "Example Notes: Allowed for this session only. " + AppKeptProblem.locked.sentence)
+        XCTAssertEqual(told.first, "“Example Notes”: Allowed for this session only. " + AppKeptProblem.locked.sentence)
         XCTAssertEqual(glue.leaves.running.map(\.app), ["Example Notes"])
     }
 
@@ -407,7 +407,7 @@ import XCTest
                               ("Ana’s ❤️", "Ana’s ❤"), ("api", "api")] {
             let (rule, _, _) = rig()
             guard case .question(let question) = await rule.ask(notes, for: AppAsker(session: asker.session, agent: "Claude", sessionName: name)) else { return XCTFail(name) }
-            XCTAssertEqual(question.title, "Claude in session “\(shown)” wants to use Example Notes.")
+            XCTAssertEqual(question.title, "Claude in session “\(shown)” wants to use “Example Notes”.")
         }
     }
 }

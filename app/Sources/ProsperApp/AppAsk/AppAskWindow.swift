@@ -42,11 +42,14 @@ import Combine
     private func next() {
         guard panel == nil, !waiting.isEmpty else { return }
         let question = waiting.removeFirst(), mac = mac
-        let panel = AppAskPanel(question, icon: mac.icon(question.place))
+        let panel = AppAskPanel(question)
         self.panel = panel
         panel.delegate = self
-        panel.onAnswer = { [weak self] in self?.answer($0) }
-        panel.takeKeyboard = { [weak panel] in if let panel { mac.takeKeyboard(panel) } }
+        panel.onAnswer = { [weak self, weak panel] in if let panel { self?.answer($0, of: panel) } }
+        panel.takeKeyboard = { [weak self, weak panel] in if let panel, panel === self?.panel { mac.takeKeyboard(panel) } }
+        Task { [weak panel] in
+            if let icon = await mac.icon(question.place) { panel?.icon = NSImage(cgImage: icon, size: .zero) }
+        }
         if let room = mac.place() { panel.place(in: room) }
         mac.show(panel)
         shown = mac.clock()
@@ -76,10 +79,13 @@ import Combine
         panel.hasStood = seen.map { mac.clock() - $0 >= Self.wait } ?? false
     }
 
-    private func answer(_ answer: AppAsk.Answer) {
-        guard let panel, !panel.isAnswering else { return }
-        // A second click meant for the question before this one is no answer to this one.
-        if answer == .no, mac.clock() - shown < Self.wait { return }
+    /// So new that a click may have been meant for the question before it: not even a No.
+    private var isNew: Bool { mac.clock() - shown < Self.wait }
+
+    /// `panel`: the one that was pressed. One that is gone answers nothing: a button held down while its question ends is let go later.
+    private func answer(_ answer: AppAsk.Answer, of panel: AppAskPanel) {
+        guard panel === self.panel, !panel.isAnswering else { return }
+        if answer == .no, isNew { return }
         if answer != .no {
             look()
             guard panel.mayAllow, answer == .thisSession || panel.question.mayKeep else { return }
@@ -95,7 +101,7 @@ import Combine
             switch await send(question.id, answer, isOwnBuild) {
             case .over(let why):
                 gone(question.id)
-                if let why { mac.tell(question.app, why) }
+                if let why { mac.tell(AppAskWords.name(question.app), why) }
             case .open:
                 gone(question.id)
                 ask(question)
@@ -103,9 +109,11 @@ import Combine
         }
     }
 
-    /// Escape comes here too.
-    func windowWillClose(_: Notification) {
-        guard let panel, !panel.isAnswering else { return }
+    /// The red button asks this first.
+    func windowShouldClose(_ sender: NSWindow) -> Bool { sender !== panel || !isNew }
+
+    func windowWillClose(_ note: Notification) {
+        guard let panel, note.object as? NSWindow === panel, !panel.isAnswering else { return }
         end(panel, .no)
     }
 }
@@ -126,7 +134,9 @@ final class AppAskPanel: NSPanel {
     /// Its line is kept free, so that nothing jumps under the person's hand.
     private(set) var cover = NSTextField(labelWithString: "")
     private(set) var texts: [NSTextField] = []
-    private let icon: NSImage
+    /// The general picture until the app's own has come; it takes the same room.
+    var icon = AppAskIcon.general { didSet { picture.image = icon } }
+    private(set) var picture = NSImageView()
     private var isClicked = false
     /// Only while a Tab moves the focus: no click and no window gives it to a button.
     fileprivate var isTabbing = false
@@ -134,11 +144,11 @@ final class AppAskPanel: NSPanel {
     /// In the order of reading, for Tab and VoiceOver.
     var controls: [NSButton] { [box, no, session, always].compactMap { $0 } }
 
-    init(_ question: AppAsk, icon: NSImage) {
-        (self.question, self.icon) = (question, icon)
+    init(_ question: AppAsk) {
+        self.question = question
         super.init(contentRect: NSRect(x: 0, y: 0, width: 500, height: 300),
                    styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: true)
-        title = "Prosper asks: \(question.app)"
+        title = "Prosper asks: \(AppAskWords.name(question.app))"
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
         isReleasedWhenClosed = false
@@ -162,7 +172,7 @@ final class AppAskPanel: NSPanel {
         isClicked = false
         makeFirstResponder(nil)
     }
-    override func cancelOperation(_: Any?) { close() }
+    override func cancelOperation(_: Any?) { onAnswer(.no) }
 
     override func sendEvent(_ event: NSEvent) {
         if !take(event) { super.sendEvent(event) }
@@ -178,7 +188,7 @@ final class AppAskPanel: NSPanel {
         case .keyDown:
             switch event.keyCode {
             case 36, 76: return true   // Return and Enter answer nothing, wherever the focus is
-            case 53: close()
+            case 53: onAnswer(.no)
             case 48: tab(back: event.modifierFlags.contains(.shift))
             case 49: if !event.isARepeat { (firstResponder as? AppAskControl)?.performClick(nil) }   // one held down since before the focus came is none
             default: return false
@@ -205,12 +215,16 @@ final class AppAskPanel: NSPanel {
         let wasTicked = box?.state == .on, scale = ThemeRuntime.scale
         let margin = 20 * scale, room = 460 * scale, side = 48 * scale
         texts = []
-        let picture = NSImageView(image: icon)
+        picture = NSImageView(image: icon)
         picture.imageScaling = .scaleProportionallyUpOrDown
+        picture.contentTintColor = NSColor(Neon.textSecondary)
         picture.setAccessibilityElement(false)
 
         let names = room - side - 12 * scale
-        let head = column([label(question.title, names, 15, .bold), label(AppAskWords.maker(question.maker), names, 12, .medium, quiet: true)], 4 * scale)
+        // Never cut as a whole: its names are, each to its own lines, so that a session's name leaves the app's to be read.
+        let heading = label(AppAskWords.title(question, width: names - 6 * scale, .systemFont(ofSize: 15 * scale, weight: .bold)), names, 15, .bold)
+        (heading.maximumNumberOfLines, heading.toolTip) = (0, question.title)
+        let head = column([heading, label(AppAskWords.maker(question.maker), names, 12, .medium, quiet: true)], 4 * scale)
         let top = NSStackView(views: [picture, head])
         (top.alignment, top.spacing) = (.top, 12 * scale)
         let lines = question.sentences.map { text -> NSView in

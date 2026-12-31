@@ -15,7 +15,7 @@
      "old": "if isCovered || !mac.isSeen(panel) { seen = nil }", "new": "if !mac.isSeen(panel) { seen = nil }",
      "filter": "AppAskWindowTests/testACoveredWindowsPressDoesNotCount", "expect": "killed"},
     {"name": "m5_closing_is_no_answer", "file": "app/Sources/ProsperApp/AppAsk/AppAskWindow.swift",
-     "old": "        guard let panel, !panel.isAnswering else { return }\n        end(panel, .no)", "new": "        guard let panel, !panel.isAnswering else { return }\n        gone(panel.question.id)",
+     "old": "        guard let panel, note.object as? NSWindow === panel, !panel.isAnswering else { return }\n        end(panel, .no)", "new": "        guard let panel, note.object as? NSWindow === panel, !panel.isAnswering else { return }\n        gone(panel.question.id)",
      "filter": "AppAskWindowTests/testDontAllowEscapeAndClosingAreANo", "expect": "killed"},
     {"name": "m6_always_is_offered_everywhere", "file": "app/Sources/ProsperApp/AppAsk/AppAskWindow.swift",
      "old": "always = question.mayKeep ? AppAskButton", "new": "always = true ? AppAskButton",

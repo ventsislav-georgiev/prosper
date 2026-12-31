@@ -254,13 +254,19 @@ import ProtectedPrograms
         return isOn ? apps : nil
     }
 
-    /// nil: every one.
+    /// One app for one session. What is allowed for always stays so.
+    fileprivate func takeBack(_ who: AppWho, of session: CallerSession.Master) {
+        guard let held = sessions[session], held.allowed.removeValue(forKey: who) != nil else { return }
+        tell(.stopped(session, [who]))
+    }
+
+    /// nil: every one, those for one session too.
     fileprivate func takeBack(_ who: AppWho?) async -> AppPerson.TakenBack {
         guard isOn else { return .off }
         // It counts no more before anything waits, and before a block is told.
         kept.mark(who)
         for (session, held) in sessions {
-            let over = held.allowed.filter { $0.value == .kept && (who == nil || $0.key == who) }.map(\.key)
+            let over = held.allowed.filter { who == nil || ($0.value == .kept && $0.key == who) }.map(\.key)
             guard !over.isEmpty else { continue }
             over.forEach { held.allowed[$0] = nil }
             tell(.stopped(session, over))
@@ -319,5 +325,8 @@ package struct AppUse: Sendable {
     /// For Settings; nil: the switch is off.
     package func kept() async -> Result<[AppKept], AppKeptProblem>? { await rule.keptApps() }
     package func takeBack(_ app: AppKept) async -> TakenBack { await rule.takeBack(app.who) }
+    /// Told as `.stopped`; a new use asks again.
+    package func takeBack(_ who: AppWho, of session: CallerSession.Master) { rule.takeBack(who, of: session) }
+    /// Those for one session too.
     package func takeBackAll() async -> TakenBack { await rule.takeBack(nil) }
 }

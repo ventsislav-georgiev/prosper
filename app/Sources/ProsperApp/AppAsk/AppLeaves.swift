@@ -12,7 +12,8 @@ import SwiftUI
     struct Running: Identifiable, Equatable {
         /// `appID` tells two apps of one name apart, `session` two sessions of one name.
         let session: String, appID: String, app: String, place: String, maker: String?, sessionName: String
-        var id: String { "\(session) \(appID)" }
+        var id: String { Self.id(session, appID) }
+        static func id(_ session: String, _ appID: String) -> String { "\(session) \(appID)" }
     }
     enum List: Equatable {
         case off, kept([Kept])
@@ -30,17 +31,15 @@ import SwiftUI
     private var reads = 0
 
     private let read: @MainActor () async -> List
-    /// nil: every one. The answer is what the person has to know.
+    /// nil: every one, those of `running` too. The answer is what the person has to know.
     private let takeBack: @MainActor (Kept?) async -> String?
-    let icon: @MainActor (_ place: String?, _ bundleID: String?) -> NSImage?
+    private let end: @MainActor (Running) -> Void
+    /// nil: there is none.
+    let icon: @MainActor (_ place: String?, _ bundleID: String?) async -> CGImage?
 
     init(read: @escaping @MainActor () async -> List, takeBack: @escaping @MainActor (Kept?) async -> String?,
-         icon: @escaping @MainActor (String?, String?) -> NSImage? = AppLeaves.icon) {
-        (self.read, self.takeBack, self.icon) = (read, takeBack, icon)
-    }
-
-    static func icon(_ place: String?, _ bundleID: String?) -> NSImage? {
-        (place ?? bundleID.flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)?.path }).map { NSWorkspace.shared.icon(forFile: $0) }
+         end: @escaping @MainActor (Running) -> Void, icon: @escaping @MainActor (String?, String?) async -> CGImage? = AppAskIcon.live) {
+        (self.read, self.takeBack, self.end, self.icon) = (read, takeBack, end, icon)
     }
 
     func appeared() async {
@@ -68,6 +67,13 @@ import SwiftUI
         await changed()
     }
 
+    /// One app for one session. The rule tells whoever uses it now.
+    func takeBack(_ leave: Running) {
+        note = nil
+        end(leave)
+        stopped(session: leave.session, apps: [leave.appID])
+    }
+
     func allowed(_ leave: Running) {
         running.removeAll { $0.id == leave.id }
         running.append(leave)
@@ -85,6 +91,7 @@ struct AppLeavesView: View {
 
     static let empty = "No app is allowed. An agent asks you before it uses one."
     static let off = "Agents may not use apps, so nothing is allowed."
+    static let allOfThem = "Take Back All also takes back what is allowed until a session ends."
 
     var body: some View {
         VStack(alignment: .leading, spacing: sz(16)) {
@@ -93,8 +100,19 @@ struct AppLeavesView: View {
                 NeonSection("Allowed Until a Session Ends") {
                     ForEach(leaves.running) { leave in
                         if leave.id != leaves.running.first?.id { NeonDivider() }
-                        row(leave.app, Self.words(leave), leaves.icon(leave.place, nil)) { EmptyView() }
+                        row(leave.app, Self.words(leave), { await leaves.icon(leave.place, nil) }) {
+                            Button("Take Back") { leaves.takeBack(leave) }
+                                .buttonStyle(.neon)
+                                .accessibilityLabel("Take Back \(AppAskWords.name(leave.app)) from session “\(leave.sessionName)”")
+                        }
                     }
+                }
+            }
+            if mayTakeAll {
+                HStack(spacing: sz(12)) {
+                    if !leaves.running.isEmpty { sentence(Self.allOfThem) }
+                    Spacer(minLength: 0)
+                    Button("Take Back All") { Task { await leaves.takeBack(nil) } }.buttonStyle(.neonDestructive)
                 }
             }
         }
@@ -116,24 +134,22 @@ struct AppLeavesView: View {
         case .kept(let apps):
             ForEach(apps) { app in
                 if app.id != apps.first?.id { NeonDivider() }
-                row(app.app, Self.words(app), leaves.icon(nil, app.bundleID)) {
+                row(app.app, Self.words(app), { await leaves.icon(nil, app.bundleID) }) {
                     Button("Take Back") { Task { await leaves.takeBack(app) } }
                         .buttonStyle(.neon)
-                        .accessibilityLabel("Take Back \(app.app)")
+                        .accessibilityLabel("Take Back \(AppAskWords.name(app.app))")
                 }
             }
-            all
-        case .unreadable(let why):
-            sentence(why)
-            all
+        case .unreadable(let why): sentence(why)
         }
         if let note = leaves.note { sentence(note) }
     }
 
-    private var all: some View {
-        HStack {
-            Spacer()
-            Button("Take Back All") { Task { await leaves.takeBack(nil) } }.buttonStyle(.neonDestructive)
+    private var mayTakeAll: Bool {
+        switch leaves.list {
+        case nil, .off: false
+        case .kept(let apps): !apps.isEmpty || !leaves.running.isEmpty
+        case .unreadable: true
         }
     }
 
@@ -141,18 +157,29 @@ struct AppLeavesView: View {
         Text(text).font(Neon.font(12)).foregroundStyle(Neon.textSecondary).fixedSize(horizontal: false, vertical: true)
     }
 
-    private func row(_ name: String, _ words: String, _ icon: NSImage?, @ViewBuilder _ trailing: () -> some View) -> some View {
+    private func row(_ name: String, _ words: String, _ icon: @escaping @MainActor () async -> CGImage?, @ViewBuilder _ trailing: () -> some View) -> some View {
         HStack(spacing: sz(10)) {
-            Group { if let icon { Image(nsImage: icon).resizable() } else { Image(systemName: "app").resizable() } }
+            AppLeafIcon(fetch: icon)
                 .frame(width: sz(28), height: sz(28))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: sz(2)) {
-                Text(name).font(Neon.font(13, weight: .medium)).foregroundStyle(Neon.textPrimary).lineLimit(1)
+                Text(AppAskWords.name(name)).font(Neon.font(13, weight: .medium)).foregroundStyle(Neon.textPrimary).lineLimit(1)
                 Text(words).font(Neon.font(11)).foregroundStyle(Neon.textSecondary).lineLimit(2)
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: sz(12))
             trailing()
         }
+    }
+}
+
+/// The general picture until the app's own has come.
+private struct AppLeafIcon: View {
+    let fetch: @MainActor () async -> CGImage?
+    @State private var icon: CGImage?
+
+    var body: some View {
+        Group { if let icon { Image(decorative: icon, scale: 1).resizable() } else { Image(systemName: "app").resizable() } }
+            .task { icon = await fetch() }
     }
 }

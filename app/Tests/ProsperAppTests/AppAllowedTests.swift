@@ -306,7 +306,7 @@ final class AppFakeStore: AppKeptStore {
     func testTheBoxMustBeTickedFirst() async throws {
         mac.add(own, id: "com.example.own", team: nil, path: "/Users/example/build/Own.app") { $0.makersCopyInstalled = true }
         let open = try await question(own, one)
-        XCTAssertEqual(open.ownBuildBox, "This is my own build of Own")
+        XCTAssertEqual(open.ownBuildBox, "This is my own build of “Own”")
         await expect(answer: open.id, .thisSession, .tickTheBox)
         await expect(answer: open.id, .thisSession, box: true, .done)
         await expect(own, one, "allowed")
@@ -390,7 +390,7 @@ final class AppFakeStore: AppKeptStore {
     }
 
     func testTakingBackEndsWhatCameFromItAtOnce() async throws {
-        let mine = try await allow(notes, one)   // for this session: stays
+        let mine = try await allow(notes, one)   // for this session: stays until all are taken back
         _ = try await allow(notes, two, .always)
         let second = try await allow(other, two, .always), first = try await use(notes, two)
         let kept = try await person.kept()?.get()
@@ -403,7 +403,7 @@ final class AppFakeStore: AppKeptStore {
         await expect(notes, two, "question")
         let all = await person.takeBackAll()
         XCTAssertEqual(all, .done)
-        XCTAssertEqual([rule.check(second), rule.check(mine)], [.notAllowed, .allowed])
+        XCTAssertEqual([rule.check(second), rule.check(mine)], [.notAllowed, .notAllowed])
         remake()
         await expect(other, two, "question")
     }
@@ -628,10 +628,10 @@ final class AppFakeStore: AppKeptStore {
         let wall = "This is a rule for Prosper's own tools and no wall: an agent has a shell with your rights and can get around it."
         let maker = try await question(notes, one)
         XCTAssertEqual(text(maker), """
-            Claude in session “api” wants to use Example Notes.
+            Claude in session “api” wants to use “Example Notes”.
             \(reads)
-            It is at /Applications/Example Notes.app.
-            It is signed by the maker with the team MAKER00001, as com.example.notes.
+            It is at “/Applications/Example Notes.app”.
+            It is signed by the maker with the team MAKER00001, as “com.example.notes”.
             Always Allow is for every session, until you take it back in Settings.
             \(wall)
             -
@@ -641,9 +641,9 @@ final class AppFakeStore: AppKeptStore {
         mac.add(notes, id: "com.apple.Notes", team: nil, path: "/System/Applications/Notes.app") { $0.isPlatform = true }
         let apple = try await question(notes, one)
         XCTAssertEqual(text(apple), """
-            Claude in session “api” wants to use Notes.
+            Claude in session “api” wants to use “Notes”.
             \(reads)
-            It is at /System/Applications/Notes.app.
+            It is at “/System/Applications/Notes.app”.
             It is made by Apple.
             Always Allow is for every session, until you take it back in Settings.
             \(wall)
@@ -657,16 +657,16 @@ final class AppFakeStore: AppKeptStore {
         }
         let build = try await question(own, one)
         XCTAssertEqual(text(build), """
-            Claude in session “api” wants to use Own.
+            Claude in session “api” wants to use “Own”.
             \(reads)
-            It is at /Users/example/build/Own  .app.
-            Nobody vouches for it: it has no maker's signature, and it calls itself com.example.own.
+            It is at “/Users/example/build/Own  .app”.
+            Nobody vouches for it: it has no maker's signature, and it calls itself “com.example.own”.
             It can switch off protection.
             It can run commands without the agent's own checks.
             It is signed in to your accounts and can fill in your passwords.
             It can send in your name and may show sign-in codes.
             \(wall)
-            [ ] This is my own build of Own
+            [ ] This is my own build of “Own”
             """)
         rule.drop(build.id, of: one.session)
         mac.add(other, id: "com.tinyapp.tableplus", path: "/Applications/TablePlus.app")

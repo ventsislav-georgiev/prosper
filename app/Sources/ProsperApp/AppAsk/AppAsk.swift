@@ -8,7 +8,9 @@ struct AppAsk: Equatable, Identifiable {
     let app: String, place: String
     /// The team, or "Apple"; nil: nobody vouches.
     let maker: String?
-    let title: String, sentences: [String]
+    /// Our words and names from outside in turn: words, the session's name, words, the app's name, words.
+    let titleParts: [String], sentences: [String]
+    var title: String { titleParts.joined() }
     /// Those of `sentences` that warn of what this app can do.
     var warnings: Set<String> = []
     /// The text of a box that must be ticked before either Allow; nil: there is none.
@@ -30,6 +32,43 @@ enum AppAskWords {
     static let no = "Don't Allow", session = "Allow for This Session", always = "Always Allow"
     static let covered = "Something lies over this window. Move it away to allow."
     static func maker(_ maker: String?) -> String { maker.map { "Maker: \($0)" } ?? "Maker: nobody vouches for it" }
+    /// An app's name comes from outside. The rule has taken every mark out of it that would end it early.
+    static func name(_ app: String) -> String { "“\(app)”" }
+
+    /// The title with a session's name of two lines at most, and the app's of four.
+    static func title(_ question: AppAsk, width: CGFloat, _ font: NSFont) -> String {
+        question.titleParts.enumerated().map { $0 == 1 ? fit($1, width, font, lines: 2) : $0 == 3 ? fit($1, width, font, lines: 4) : $1 }.joined()
+    }
+
+    /// As much of a name as so many lines hold when it is drawn: 80 signs can be one line or fourteen.
+    static func fit(_ name: String, _ width: CGFloat, _ font: NSFont, lines: Int) -> String {
+        func held(_ text: String) -> Int {
+            let setter = CTTypesetterCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font])), all = text.utf16.count
+            var at = 0
+            for _ in 0..<lines where at < all { at += max(1, CTTypesetterSuggestLineBreak(setter, at, Double(width))) }
+            return at
+        }
+        let end = held(name)
+        guard end < name.utf16.count else { return name }
+        var cut = String(name[..<name.rangeOfComposedCharacterSequence(at: String.Index(utf16Offset: end, in: name)).lowerBound])
+        while !cut.isEmpty, held(cut + "…") < (cut + "…").utf16.count { cut.removeLast() }
+        return cut + "…"
+    }
+}
+
+/// An app's icon. macOS reads it when it is first drawn, which takes its time and can leave the first picture blank. So it is drawn
+/// off the main thread, and shown when it is there; until then, and for an app that is gone, the general picture stands.
+enum AppAskIcon {
+    @MainActor static let general = NSImage(systemSymbolName: "app", accessibilityDescription: nil) ?? NSImage()
+
+    @MainActor static func live(_ place: String?, _ bundleID: String?) async -> CGImage? {
+        await withCheckedContinuation { done in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let path = place ?? bundleID.flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)?.path }
+                done.resume(returning: path.flatMap { ProcessIcons.usual($0, 144) })   // 48 points at the largest size, two pixels each
+            }
+        }
+    }
 }
 
 /// What the question's window asks the Mac. Rows answer all of it: they show no window and read none.
@@ -47,7 +86,8 @@ enum AppAskWords {
         NSAccessibility.post(element: panel.accessibilityParent() ?? panel, notification: .announcementRequested,
                              userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
-    var icon: (_ path: String) -> NSImage = { NSWorkspace.shared.icon(forFile: $0) }
+    /// nil: there is none.
+    var icon: @MainActor (_ path: String) async -> CGImage? = { await AppAskIcon.live($0, nil) }
     /// What a yes came to, when it is not what was pressed.
     var tell: @MainActor (_ app: String, _ why: String) -> Void = { app, why in
         ControlChanges.shared.present(ControlNoticeContent(symbol: "macwindow", title: app, detail: why), nil, nil)
