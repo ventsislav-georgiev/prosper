@@ -81,8 +81,8 @@ public struct WebBlockState: Equatable, Sendable {
     /// The tests hold a start here.
     package var startProxy: @MainActor (WebProxy) async throws -> WebProxy.Endpoint = { try await $0.start() }
     /// The tests hold a block's port here.
-    package var startPort: @MainActor (WebProxy, @escaping @Sendable (WebProxyPort) -> Void) async throws -> WebProxyPort = {
-        try await $0.openPort(onEnd: $1)
+    package var startPort: @MainActor (WebProxy, Set<String>?, @escaping @Sendable (WebProxyPort) -> Void) async throws -> WebProxyPort = {
+        try await $0.openPort(names: $1, onEnd: $2)
     }
     /// The tests make the proxy smaller here, before the first open.
     package var limits = WebProxy.Limits()
@@ -110,6 +110,9 @@ public struct WebBlockState: Equatable, Sendable {
     private(set) var blocks: [String: WebBlock] = [:]
     /// The open that runs for an id. An older one finds another number here and stops.
     private var opening: [String: Int] = [:]
+    /// #2921: the ids of sign-ins, from their first open to `close`. Not only until the block's end: whatever is opened under the id
+    /// after a crash or a failed load gets the same lists, as narrow as they were.
+    private var signIns: [String: WebHostLists] = [:]
     private var openCount = 0
 
     /// `id` is another one for every start, so late news of an older proxy is told from that of this one.
@@ -132,10 +135,11 @@ public struct WebBlockState: Equatable, Sendable {
 
     /// Somebody may still hold a view, so its page ends here too, and before the proxy: then nothing asks at its old port.
     deinit {
-        let blocks = Array(self.blocks.values), proxy = run?.proxy
-        guard !blocks.isEmpty || proxy != nil else { return }
-        Task { @MainActor in
+        let blocks = Array(self.blocks.values), proxy = run?.proxy, signIns = Array(self.signIns.values)
+        guard !blocks.isEmpty || proxy != nil || !signIns.isEmpty else { return }
+        Task { @MainActor [rules] in
             for block in blocks { block.close() }
+            for hosts in signIns { rules.forgets(hosts) }
             proxy?.stop()
         }
     }
@@ -154,6 +158,17 @@ public struct WebBlockState: Equatable, Sendable {
         await open(id, url, strict: strict, again: false) ?? .loaded
     }
 
+    /// #2921: opens the block of a sign-in at the start address of its target, with its lists in the guard, the rule list and the port.
+    /// `id` must be a new one. If it does not load, nothing is left of it. Nothing in the app calls it yet (`WebSignInSeams.open`).
+    func open(_ id: String, signIn start: WebSignInStart) async -> WebOpenState {
+        guard signIns[id] == nil, !ids.contains(id) else { return .refused("there is a page already") }
+        let hosts = WebHostLists(start)
+        signIns[id] = hosts
+        let state = await open(id, start.target.start.absoluteString, strict: start.target.strict)
+        if state != .loaded, signIns[id] === hosts { close(id) }
+        return state
+    }
+
     /// #2858: `again` is the person's reload of the page on screen, whose address `url` is; nothing else may be opening. A page
     /// that answers is reloaded: nil once that has started, `refused` when it would send a form again. For one that hangs this is
     /// an open like any other.
@@ -165,6 +180,10 @@ public struct WebBlockState: Equatable, Sendable {
             if case .refused(let reason) = address { return .refused(reason) }
             return .refused("not an address")
         }
+        // #2921: before anything of the block changes. The person's address line comes here too, and an address of this Mac would get a
+        // new view without the lists. As strict as the target says, whoever asks.
+        let hosts = signIns[id], strict = hosts?.target.strict ?? strict
+        if let hosts, !hosts.allows(target, inMainFrame: true) { return .refused("only addresses of this sign-in open here") }
         if !again, opening[id] != nil || blocks[id]?.kind != kind || blocks[id]?.isStrict != strict || blocks[id]?.crashed == true { end(id) }
         openCount += 1
         let hidden = isHidden(id)
@@ -198,23 +217,31 @@ public struct WebBlockState: Equatable, Sendable {
                     return .failed("Strict does not work with this version of macOS")
                 }
             }
-            let list = await rules.list(for: kind)
+            let list = if let hosts { await rules.list(for: hosts) } else { await rules.list(for: kind) }
             guard opening[id] == mine else { return .failed("the block was closed, or opened again") }
             guard let list else {
                 tell("web block: the rule list did not compile, nothing opened")
                 return .unavailable
             }
-            let port = await given == nil ? newPort() : nil
+            let port = await given == nil ? newPort(hosts?.names) : nil
             if opening[id] != mine {
                 port?.close()
                 return .failed("the block was closed, or opened again")
+            }
+            // #2921: never a sign-in at a port that takes every host, or at a proxy that is not ours.
+            if let hosts, port?.names.now != hosts.names {
+                port?.close()
+                tell("web block: the proxy did not take the lists, nothing opened")
+                return .unavailable
             }
             // Over already: its end was told before there was a block, or is about to be.
             guard let proxy = given ?? port.flatMap({ $0.isOver ? nil : WebBlockProxy($0.at) }) else {
                 tell("web block: the proxy did not start, nothing opened")
                 return .unavailable
             }
-            block = WebBlock(kind: kind, rules: list, proxy: proxy, port: port, strict: strict)
+            block = if let hosts { WebBlock(hosts: hosts, rules: list, proxy: proxy, port: port) } else {
+                WebBlock(kind: kind, rules: list, proxy: proxy, port: port, strict: strict)
+            }
             block.taking = { [weak self] in self?.taking(id) }
             block.console = { [weak self] in self?.console(id) }
             block.noted = { [weak self] in self?.noted(id, $0) }
@@ -259,6 +286,7 @@ public struct WebBlockState: Equatable, Sendable {
     /// Ends the block's page and any open that runs for it.
     public func close(_ id: String) {
         end(id)
+        if let hosts = signIns.removeValue(forKey: id) { rules.forgets(hosts) }
         onClose(id)
     }
 
@@ -266,7 +294,7 @@ public struct WebBlockState: Equatable, Sendable {
     func cut(_ id: String) {
         guard let block = blocks[id] else { return }
         block.view.configuration.websiteDataStore.proxyConfigurations = [WebBlockProxy.nowhere]
-        block.port?.close()
+        block.closesPort()
     }
 
     private func end(_ id: String) {
@@ -294,6 +322,8 @@ public struct WebBlockState: Equatable, Sendable {
     /// Also stops the proxy; the next open starts a new one.
     public func closeAll() {
         for id in ids { end(id) }
+        for hosts in signIns.values { rules.forgets(hosts) }
+        signIns = [:]
         onClose(nil)
         strictCheck.stop()
         run?.proxy.stop()
@@ -304,10 +334,11 @@ public struct WebBlockState: Equatable, Sendable {
 
     /// A port for a new view. Starts the proxy when there is none; opens at the same time share the start. nil: the proxy did
     /// not start, or could not open one more port.
-    private func newPort() async -> WebProxyPort? {
+    /// `names`: the only hosts it takes, for a sign-in; nil: every one.
+    private func newPort(_ names: Set<String>?) async -> WebProxyPort? {
         let run = self.run ?? beginRun()
         if await run.start.value != nil {
-            return try? await startPort(run.proxy) { [weak self] port in MainActor.assumeIsolated { self?.portEnded(port) } }
+            return try? await startPort(run.proxy, names) { [weak self] port in MainActor.assumeIsolated { self?.portEnded(port) } }
         }
         if self.run?.id == run.id { self.run = nil }
         return nil

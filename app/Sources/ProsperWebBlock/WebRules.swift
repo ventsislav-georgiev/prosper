@@ -17,8 +17,36 @@ import WebKit
     private var lists: [WebBlockKind: WKContentRuleList] = [:]
     private var running: [WebBlockKind: Task<WKContentRuleList?, Never>] = [:]
 
+    /// #2921: a folder for each sign-in, by its id. The host names lie there in plain text, so it goes with the sign-in.
+    private let signIns: URL
+
     package init(storageRoot: URL) {
         folder = storageRoot.appendingPathComponent("web-block/rules", isDirectory: true)
+        signIns = storageRoot.appendingPathComponent("web-block/sign-ins", isDirectory: true)
+        try? FileManager.default.removeItem(at: signIns)   // what a crash left; a list that is in use goes on without its file
+    }
+
+    /// The rule list the block of a sign-in has now; both are compiled before the first is used. nil when one did not compile, or
+    /// the sign-in ended: then no page may load.
+    func list(for hosts: WebHostLists) async -> WKContentRuleList? {
+        if let list = hosts.rule { return list }
+        guard !hosts.isOver else { return nil }
+        let place = signIns.appendingPathComponent(hosts.id, isDirectory: true)
+        let until = try? await compile(place, "until-\(hosts.id)", Self.json(for: hosts.names(landed: false)))
+        let after = try? await compile(place, "after-\(hosts.id)", Self.json(for: hosts.names(landed: true)))
+        guard !hosts.isOver else {   // it ended meanwhile, and the compiler wrote the file after that
+            forgets(hosts)
+            return nil
+        }
+        guard let until, let after else { return nil }
+        hosts.rules = (until, after)
+        return hosts.rule
+    }
+
+    /// The sign-in ended.
+    func forgets(_ hosts: WebHostLists) {
+        hosts.ends()
+        try? FileManager.default.removeItem(at: signIns.appendingPathComponent(hosts.id, isDirectory: true))
     }
 
     /// nil when it did not compile: then no page may load.
@@ -41,7 +69,22 @@ import WebKit
     ].map { "^[a-z]+://([^/]*@)?" + $0 }
     private static let localHosts = [#"localhost[:/]"#, #"127\.0\.0\.1[:/]"#, #"\[::1\][:/]"#].map { "^[a-z]+://" + $0 }
 
-    package static func json(for kind: WebBlockKind) -> String {
+    package static func json(for kind: WebBlockKind) -> String { text(rules(for: kind)) }
+
+    /// #2921, measured in #2919: everything is blocked, then each host is let through by a rule of its own ("a|b" does not compile). The
+    /// slash ends the name, so no longer one passes, and no port and no user part. "Block all" stops the page's own blob: frames
+    /// and workers too. The rules of every internet block come last: no host of a list brings an address of this Mac back.
+    static func json(for hosts: Set<String>) -> String {
+        var rules = [rule(["url-filter": ".*"], "block")]
+        for host in hosts.sorted() {
+            let name = host.replacing(".", with: #"\."#)
+            rules += ["^https://\(name)/", "^wss://\(name)/"].map { rule(["url-filter": $0], "ignore-previous-rules") }
+        }
+        rules.append(rule(["url-filter": "^blob:"], "ignore-previous-rules"))
+        return text(rules + Self.rules(for: .internet))
+    }
+
+    private static func rules(for kind: WebBlockKind) -> [[String: Any]] {
         // No condition on the page's own address: #2800 showed that such a condition lets the page's own redirect through.
         var rules = thisMacAndNetwork.map { rule(["url-filter": $0], "block") }
         if kind == .local {
@@ -49,8 +92,13 @@ import WebKit
             rules.append(rule(["url-filter": "^https?://", "resource-type": ["document"], "load-context": ["child-frame"]], "block"))
             rules += localHosts.map { rule(["url-filter": $0], "ignore-previous-rules") }
         }
-        // Beacons and link pings, last: nothing after it ignores it.
+        // <a ping>, last: nothing after it ignores it. It does not stop navigator.sendBeacon (measured in #2919), which WebPageScript
+        // turns into a plain fetch: that one meets the rules above like every other request.
         rules.append(rule(["url-filter": ".*", "resource-type": ["ping"]], "block"))
+        return rules
+    }
+
+    private static func text(_ rules: [[String: Any]]) -> String {
         let data = try? JSONSerialization.data(withJSONObject: rules, options: [.sortedKeys, .withoutEscapingSlashes])
         return data.map { String(decoding: $0, as: UTF8.self) } ?? ""   // "" does not compile: no page loads
     }

@@ -233,6 +233,26 @@ extension WebProxyTests {
         XCTAssertFalse(world.asked.contains("other.test"))
     }
 
+    /// #2921: the end of a sign-in, in one call; also twice, and after `close()`.
+    func testTheCutOfAPortEndsItsTunnelsAndThePort() async throws {
+        let (r, port) = try await listed(Self.both)
+        let elsewhere = try await r.proxy.openPort(names: Self.both) { _ in }
+        let other = Rig(proxy: r.proxy, at: elsewhere.at, world: r.world, server: r.server)
+        let sign = try await tunnel(to: "sign.test", r), page = try await tunnel(to: "page.test", r), theirs = try await tunnel(to: "page.test", other)
+        port.cut()
+        XCTAssertEqual(port.names.now, [])
+        let rest = await [sign.0.rest(), sign.1.rest(), page.0.rest(), page.1.rest()]
+        XCTAssertEqual(rest, ["", "", "", ""])
+        try await until("the port is over") { port.isOver }
+        port.cut()
+        await talks(theirs, "another block goes on")
+        elsewhere.close()
+        elsewhere.cut()
+        let last = await [theirs.0.rest(), theirs.1.rest()]
+        XCTAssertEqual(last, ["", ""])
+        try await gone(r)
+    }
+
     /// `close()` leaves the tunnels open, and a landing still reaches them. After `stop()` there is nothing left to cut.
     func testALandingAfterThePortClosedAndAfterTheProxyStopped() async throws {
         let (r, port) = try await listed(Self.both)

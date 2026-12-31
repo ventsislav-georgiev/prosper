@@ -270,7 +270,7 @@ private final class Taker: @unchecked Sendable {
     func testWhatHappensWhileAPortStarts() async throws {
         for act in ["close", "closeAll", "ends"] {
             let (_, net, proxies, b) = try setup(), waits = WebBox(false), go = WebBox(false)
-            b.startPort = { proxy, onEnd in
+            b.startPort = { proxy, _, onEnd in
                 let port = try await proxy.openPort(onEnd: onEnd)
                 waits.value = true
                 while !go.value { try? await Task.sleep(for: .milliseconds(5)) }

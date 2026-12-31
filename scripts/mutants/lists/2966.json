@@ -13,8 +13,8 @@
     {
       "name": "a-window-of-the-other-kind-loads",
       "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
-      "old": "guard kind == WebAddress(url).kind else {\n            block.blocked(url)\n            return refuses(",
-      "new": "guard nil != WebAddress(url).kind else {\n            block.blocked(url)\n            return refuses(",
+      "old": "guard kind == WebAddress(url).kind, block.allows(url, inMainFrame: true) else {\n            block.blocked(url)\n            return refuses(",
+      "new": "guard nil != WebAddress(url).kind, block.allows(url, inMainFrame: true) else {\n            block.blocked(url)\n            return refuses(",
       "expect": "killed",
       "filter": "WebWindowTests/testAWindowOfTheOtherKindIsBlocked"
     },

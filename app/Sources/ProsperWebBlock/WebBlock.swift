@@ -117,8 +117,13 @@ import WebKit
     /// AppKit sets it when the view moves to another superview.
     package override var nextResponder: NSResponder? { didSet { guards?.viewMoved() } }
 
-    /// Every load of the app carries its mark, see WebBlockGuard.
+    /// Every load of the app carries its mark, see WebBlockGuard. #2921: and comes through here, so in the block of a sign-in one to
+    /// an address outside its lists does not reach WebKit, which would open a connection before the rule list says no. nil then.
     @discardableResult package override func load(_ request: URLRequest) -> WKNavigation? {
+        if let block = guardian.block, !block.allows(request.url, inMainFrame: true) {
+            block.blocked(request.url)
+            return nil
+        }
         var marked = request
         marked.timeoutInterval = WebBlockGuard.appsTimeout
         return super.load(marked)
@@ -368,9 +373,17 @@ import WebKit
     /// #2966: a load, reload or step of the person or of an agent is on its way: no window of the page takes its place.
     var isMoving: Bool { isLeaving || isStopping || reloading != nil || isStepping }
 
+    /// #2921: the hosts of a sign-in; nil: any other block, which goes everywhere on the internet, or everywhere on this Mac. They are
+    /// here, not in the commands, so they hold for the person's own ways too: the address line, Back and the page's links.
+    let hosts: WebHostLists?
+
+    convenience init(hosts: WebHostLists, rules: WKContentRuleList, proxy: WebBlockProxy, port: WebProxyPort?) {
+        self.init(kind: .internet, rules: rules, proxy: proxy, port: port, strict: hosts.target.strict, signIn: hosts.start.signIn, hosts: hosts)
+    }
+
     package init(kind: WebBlockKind, rules: WKContentRuleList, proxy: WebBlockProxy, port: WebProxyPort? = nil, strict: Bool = false,
-                 signIn: WebSignIn? = nil) {
-        (self.kind, self.port, isStrict) = (kind, port, strict)
+                 signIn: WebSignIn? = nil, hosts: WebHostLists? = nil) {
+        (self.kind, self.port, isStrict, self.hosts) = (kind, port, strict, hosts)
         let guardian = WebBlockGuard(kind: kind)
         view = WebBlockView(guardian: guardian, configuration: Self.configuration(rules: rules, proxy: proxy, strict: strict))
         passkeys = signIn.map { [view] in WebPasskeys($0, in: view) }
@@ -408,9 +421,40 @@ import WebKit
             asked = view.load(URLRequest(url: url))
             // WebKit's spelling of the address, not the caller's: a slash after the host, small letters, no port 80.
             asksPart = view.url.map(Self.page) == before ? before : nil
-            if asked == nil { isAsking = false; settle(.failed("the page could not be loaded")) }
+            if asked == nil { isAsking = false; settle(.failed(blockedHost.map { "blocked \($0)" } ?? "the page could not be loaded")) }
         } ?? .loaded
     }
+
+    // MARK: the hosts of a sign-in (#2921)
+
+    func allows(_ url: URL?, inMainFrame: Bool) -> Bool { hosts?.allows(url, inMainFrame: inMainFrame) ?? true }
+
+    /// THE LANDING: from now on the sign-in hosts are shut, and what they left in the block is removed. For #3355, before the state turns. False,
+    /// and the sign-in must end: the block is gone, or something was still there. False with nothing changed: the page is not on a site.
+    ///
+    /// In this order, or a request on its way could leave a cookie after they were removed: the guard and the rule list in one turn, then
+    /// the port, which cuts the tunnels, and only when that is done the cookies and the storage.
+    func lands() async -> Bool {
+        guard let hosts, let rules = hosts.rules, !crashed, view.guardian.block != nil,
+              hosts.hasLanded || committed.flatMap(WebAddress.host(of:)).map(hosts.target.sites.contains) == true else { return false }
+        hosts.lands()
+        view.configuration.userContentController.add(rules.after)
+        view.configuration.userContentController.remove(rules.until)
+        await port?.narrow(to: hosts.names)
+        let isEmpty = await hosts.empties(view.configuration.websiteDataStore)
+        return isEmpty && !crashed && view.guardian.block != nil
+    }
+
+    /// The guard refused a move of the main frame by the lists. Of a reload and a step WebKit tells no start and no failure.
+    func neverMoves(_ type: WKNavigationType) {
+        if type == .backForward { (step, isStepping) = (nil, false) }
+        guard type == .reload, reloading != nil else { return }
+        (isAsking, isStopping, reloading) = (false, false, nil)
+        settle(.refused("blocked \(WebHostLists.outside)"))
+    }
+
+    /// The way out of a block. A sign-in's tunnels go with it.
+    func closesPort() { if hosts == nil { port?.close() } else { port?.cut() } }
 
     /// What `load`, `reload`, `replaced` or the repeat asks for; nothing is known of its way yet.
     private func asks(_ new: URLRequest?, again: Bool = false) {
@@ -679,7 +723,7 @@ import WebKit
         renewed(false)
         view.stopLoading()
         WebEndedViews.endPage(view)
-        port?.close()   // last: nothing of the page asks there any more
+        closesPort()   // last: nothing of the page asks there any more
     }
 
     // MARK: from the guard
@@ -782,7 +826,7 @@ import WebKit
     func neverStarts() { (isAsking, isStopping) = (false, false) }
 
     func blocked(_ url: URL?) {
-        blockedHost = url.flatMap { WebAddress.host(of: $0) ?? $0.scheme } ?? ""
+        blockedHost = hosts != nil ? WebHostLists.outside : url.flatMap { WebAddress.host(of: $0) ?? $0.scheme } ?? ""
     }
 
     /// The end `renews` asked for is no crash. Any page before it is gone, and so is its file question.
@@ -844,6 +888,16 @@ import WebKit
             if inMainFrame, !allowed { WebEndedViews.endPage(webView) }
             return
         }
+        // #2921: before every branch below, so also for a step back, which WebKit may answer from its page cache without a request, a
+        // reload, a POST and each redirect. What wants a new window would become this page.
+        if let block, !block.allows(url, inMainFrame: action.targetFrame?.isMainFrame != false) {
+            block.blocked(url)
+            decisionHandler(.cancel)
+            if isAppsLoad(action) { block.neverStarts() }
+            if action.targetFrame?.isMainFrame == true { block.neverMoves(action.navigationType) }
+            if action.targetFrame == nil { opensHere(action, in: webView) }
+            return
+        }
         if action.shouldPerformDownload {
             decisionHandler(.cancel)
             block?.downloads(url, .link)
@@ -896,7 +950,7 @@ import WebKit
         guard let url = action.request.url, !url.absoluteString.isEmpty, !WebAddress.isPageMade(url), url.scheme?.lowercased() != "javascript" else {
             return refuses("it has no address of its own")
         }
-        guard kind == WebAddress(url).kind else {
+        guard kind == WebAddress(url).kind, block.allows(url, inMainFrame: true) else {
             block.blocked(url)
             return refuses("blocked \(block.blockedHost ?? "")")
         }
@@ -935,6 +989,11 @@ import WebKit
                          decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
         guard block != nil else {
             return decisionHandler(closedAllows(response.response.url, inMainFrame: response.isForMainFrame) ? .allow : .cancel)
+        }
+        // #2921: asked for before the landing, answered after it.
+        if let block, !block.allows(response.response.url, inMainFrame: response.isForMainFrame) {
+            block.blocked(response.response.url)
+            return decisionHandler(.cancel)
         }
         let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
         let attached = disposition.lowercased().hasPrefix("attachment")

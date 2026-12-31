@@ -126,6 +126,16 @@ package final class WebProxyPort: Sendable {
         await withCheckedContinuation { c in core.queue.async { [self] in c.resume(returning: core.narrow(self.names, to: names)) } }
     }
 
+    /// #2921, the end of a sign-in: `narrow(to: [])` and then `close()`, which alone leaves tunnels open. New requests are refused from
+    /// this call on; the tunnels are cut on the proxy's queue, before the port closes.
+    func cut() {
+        names.narrow(to: [])
+        core.queue.async { [self] in
+            _ = core.narrow(names, to: [])
+            core.closePort(listener)
+        }
+    }
+
     func ends() { state.withLock { $0.isOver = true } }
     func refuses() { state.withLock { $0.refused += 1 } }
 
