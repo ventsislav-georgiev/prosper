@@ -265,7 +265,7 @@ final class ProcessStatisticsController: NSObject, NSOutlineViewDataSource, NSOu
     /// In whole points, as `widths` rounds down. Measured at the smallest text size, where letters are widest for their size.
     static func leastWidth(_ column: ProcessStatisticColumn) -> CGFloat {
         let least: CGFloat = switch column {
-        case .property: 155
+        case .property: 157   // on a screen with one pixel per point a text is up to a point wider
         case .value: 87
         default: 83
         }

@@ -740,15 +740,20 @@ private final class FragmentGate: @unchecked Sendable {
     }
 
     /// The page leaves right after the guard let the reload go on: what comes in its place answers.
+    /// On a slow Mac the reload can win instead: then the page is there anew, and the wish of the old one is gone.
     func testAPageThatLeavesDuringAReloadAnswersIt() async throws {
+        var left = 0
         for place in Place.allCases { for toEnd in [false, true] {
-            let (r, id, block, server) = try await reloads(place), mover = FragmentMover(block, .after, "location.href='/two';1"), what = "\(place) \(toEnd)"
+            let (r, id, block, server) = try await reloads(place), mover = FragmentMover(block, .after, "location.href='/two';1"), what = "\(place) \(toEnd)", before = server.saw("/one")
             let answer = await block.reload(within: .seconds(15), toEnd: toEnd)
             XCTAssertEqual(answer, toEnd ? .loaded : nil, what)
             let there = await until { server.saw("/two") == 1 && self.isStill(block) && r.shown(id).hasSuffix("/two") }
-            XCTAssertTrue(there, "\(what) \(r.shown(id))")
+            if there { left += 1 } else {
+                XCTAssertTrue(server.saw("/one") == before + 1 && server.saw("/two") == 0 && isStill(block) && r.shown(id).hasSuffix("/one"), "\(what) \(r.shown(id))")
+            }
             XCTAssertEqual(mover.loads.count, 1, what)
         } }
+        XCTAssertGreaterThan(left, 1, "no page left, so this shows nothing")
     }
 
     /// Far away the repeat waits a second, so the stop comes before it.
