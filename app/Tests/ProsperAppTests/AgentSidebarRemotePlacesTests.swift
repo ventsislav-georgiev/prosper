@@ -135,14 +135,15 @@ final class AgentSidebarRemotePlacesTests: XCTestCase {
         XCTAssertTrue(plain.farColor == nil && AgentSidebar.groupColor(plain, [:]) == nil, "no host said its groups: the accent tick")
     }
 
-    /// No menu, no drop target, no rename field; it folds, by its name, and is never drawn empty.
+    /// No menu, no drop target, no rename field; it folds, by its name, and is there without a row only while its field is open (#3379).
     func testAGroupOnlyOtherMacsHaveHasNoMenuAndNoDropAndFolds() throws {
         let s = try XCTUnwrap(build([], [far("a", "host-a", .idle, .named("Night"))]).first)
         XCTAssertTrue(AgentSidebar.groupSessions(s) == nil)
         XCTAssertTrue(AgentWindowModel.groupDropTarget(s) == nil)
         XCTAssertFalse(AgentSidebar.holdsFar(s) || s.id.hasPrefix("group:"))
         XCTAssertTrue(AgentSidebar.folds(s.id) && AgentSidebar.drawsHeader(s, items: 1))
-        XCTAssertFalse(AgentSidebar.drawsHeader(s, items: 0))
+        XCTAssertTrue(AgentSidebar.drawsHeader(s, items: 0), "#3379: its header while its field is open")
+        XCTAssertFalse(build([], []).contains { AgentSidebar.isFarGroup($0.id) }, "no row: no section")
         let (m, _, _) = base.model(.init("[\(Self.json("api", #","group":"Night""#))]"), sessions: [])
         defer { m.close() }
         m.toggleCollapsed("farGroup:night")
