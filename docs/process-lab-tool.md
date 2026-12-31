@@ -35,17 +35,17 @@ next one waits until the process before it is gone; one that hangs is ended afte
 
 In this order. The switch is set only when every line is done.
 
-1. The security session has read the whole and said yes.
-2. These planted faults are killed (`scripts/mutants/lists`): #3053 m11 and m12, #3210, #3390, #3392, #3396, #3397, #3401,
+1. These planted faults are killed (`scripts/mutants/lists`): #3053 m11 and m12, #3210, #3390, #3392, #3396, #3397, #3401,
    #3407, #3411, #3418, #3419, #3400, #3416, #3420, #3421, #3422, #3425, #3426, #3432, #3433, #3434, #3438, #3439 and #3363.
-3. #3420 has landed (done), with its row that starts a real program.
-4. #3210's last round, R1 to R3, and who pressed the button of the question (#3425: P3, whether a program can make up a click or key
+2. #3420 has landed (done), with its row that starts a real program.
+3. #3210's last round, R1 to R3, and who pressed the button of the question (#3425: P3, whether a program can make up a click or key
    of the person) are settled. R2 of #3210 by hand: a program below a session's master, one whose parent has ended, one from `open`.
    Before an agent may cause a question (#3073): the session's master is on the wire, and the tool ends with the session.
    #3434: the sheet for several results refuses when the results have changed meanwhile (R1), and its rows of R2.
    By hand: the lists of #3392, #3400, #3407, #3425 and #3438.
-5. A real release build of the tool has neither word of a debug build, and the debug build beside it has both.
-6. The looks after the last signature and before Apple gets it are there (done, #3363).
+4. A real release build of the tool has neither word of a debug build, and the debug build beside it has both.
+5. The looks after the last signature and before Apple gets it are there (done, #3363).
+6. The security session has read the whole and said yes; it also reads the entry that sets the switch.
 7. The step that sets the switch sets it for `bundle.sh` in `release.yml`, takes the `if` around the look there away, so that a
    missing tool is an error, and changes the row that forbids the switch.
 8. A signed beta shows that both ends prove each other, before anybody opens a program with it.
