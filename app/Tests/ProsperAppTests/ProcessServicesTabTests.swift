@@ -341,7 +341,7 @@ final class ProcessServicesTabTests: XCTestCase {
         for item in menu.items where item.title.hasPrefix("Show") { (item as? ProcessMenuItem)?.press() }
         XCTAssertEqual(s.shown.map(\.lastPathComponent), ["com.example.sync.plist", "ls"])
         let view = try XCTUnwrap(ProcessMenu.all.first { $0.name == "View" })
-        XCTAssertEqual(ProcessMenu.menu(view.entries(in: s.model), in: s.model).items.prefix(3).map(\.title), ["Hide Apple's Services", "Hide Arguments That May Be Secret", ""])
+        XCTAssertEqual(ProcessMenu.menu(view.entries(in: s.model), in: s.model).items.prefix(4).map(\.title), ["Hide Apple's Services", "Hide Arguments That May Be Secret", "Group by", ""])
         await s.open(.processes)
         XCTAssertEqual(ProcessMenu.menu(view.entries(in: s.model), in: s.model).items.first?.title, "System Information")
     }

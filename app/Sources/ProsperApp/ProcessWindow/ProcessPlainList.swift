@@ -77,8 +77,10 @@ struct PlainListRow: Identifiable, Equatable, Sendable {
     /// #3235: in a list with a `treeColumn`: the row it stands below. The list works out the other two; nil: nothing is below it.
     var parent: String?
     fileprivate(set) var depth = 0, isOpen: Bool?
+    /// #3370: the header of a group: its first two cells are its name and its count.
+    fileprivate(set) var isHead = false
     var shownKind: ProcessRowKind? { mark ?? kind }
-    var saidNow: String { [spoken, mark?.word, isOpen.map { $0 ? "branch open" : "branch closed" }].compactMap { $0 }.joined(separator: ", ") }
+    var saidNow: String { isHead ? "\(spoken), \(isOpen == true ? "open" : "closed")" : [spoken, mark?.word, isOpen.map { $0 ? "branch open" : "branch closed" }].compactMap { $0 }.joined(separator: ", ") }
 
     /// `words`: what the filter looks in, when that is not the texts of the cells.
     init(id: String, cells: [PlainListCell], spoken: String, kind: ProcessRowKind? = nil, words: String? = nil) {
@@ -128,6 +130,8 @@ struct PlainListLayout: Equatable {
     var showsUnnamed = false
     /// #3131: the options that are not as they usually are.
     var turned: Set<String> = []
+    /// #3370: the column whose texts the rows are grouped by.
+    var group: String?
 
     init() {}
     init(stored: Any?) {
@@ -137,12 +141,14 @@ struct PlainListLayout: Equatable {
         sort = (all["sort"] as? String).map { Sort(column: $0, ascending: all["ascending"] as? Bool ?? false) }
         showsUnnamed = all["showsUnnamed"] as? Bool ?? false
         turned = Set((all["turned"] as? [Any] ?? []).compactMap { $0 as? String })
+        group = all["group"] as? String
     }
     var kept: [String: Any] {
         var all: [String: Any] = ["shown": shown, "widths": widths]
         if let sort { (all["sort"], all["ascending"]) = (sort.column, sort.ascending) }
         if showsUnnamed { all["showsUnnamed"] = true }
         if !turned.isEmpty { all["turned"] = turned.sorted() }
+        if let group { all["group"] = group }
         return all
     }
 
@@ -183,6 +189,47 @@ struct PlainListMarks: Sendable {
     }
 }
 
+/// #3370: the rows stand in groups, by the text they show in one column.
+struct PlainListGrouping: Equatable, Sendable {
+    static let unknown = "Not known"
+    let column: String
+    /// What the rows are, for VoiceOver.
+    let one: String, many: String
+    /// By `id`, also those of the other columns.
+    var closed: Set<String> = []
+
+    /// Of the header. No row of a page begins so.
+    func id(_ name: String) -> String { "\u{1}\(column)\u{1}\(name)" }
+    func name(_ cell: PlainListCell?) -> String { cell.map { $0.order == .unknown ? Self.unknown : $0.text } ?? Self.unknown }
+
+    /// The rows keep their order inside each group. The groups stand as their column is sorted by itself, equal ones by name
+    /// and the one that is not known last. `whole`: all that no filter has looked at, for "3 of 41".
+    func arranged(_ rows: [PlainListRow], of whole: [PlainListRow], _ place: Int) -> [PlainListRow] {
+        var all: [String: Int] = [:], groups: [String: (order: Double, rows: [PlainListRow])] = [:]
+        for row in whole { all[name(row.cell(place)), default: 0] += 1 }
+        for row in rows {
+            let cell = row.cell(place)
+            let order: Double = switch cell?.order { case .number(let number): number; case .text: 0; case .unknown, nil: .infinity }
+            groups[name(cell), default: (order, [])].rows.append(row)
+        }
+        var made: [PlainListRow] = []
+        made.reserveCapacity(rows.count + groups.count)
+        for (name, group) in groups.sorted(by: { ($0.value.order, $0.key) < ($1.value.order, $1.key) }) {
+            let head = head(name, group.rows.count { $0.mark != .ended }, of: all[name] ?? 0)
+            made.append(head)
+            if head.isOpen == true { made += group.rows }
+        }
+        return made
+    }
+
+    private func head(_ name: String, _ count: Int, of whole: Int) -> PlainListRow {
+        let text = count < whole ? "\(count.formatted()) of \(whole.formatted())" : count.formatted()
+        var row = PlainListRow(id: id(name), cells: [PlainListCell(name), PlainListCell(text)], spoken: "\(name), group, \(text) \(max(count, whole) == 1 ? one : many)")
+        (row.isHead, row.isOpen) = (true, !closed.contains(row.id))
+        return row
+    }
+}
+
 /// How many rows there are, without the ones that have just gone.
 struct PlainListCounts: Equatable, Sendable {
     /// All but the ones that an option hides, those that fit the filter too, and the hidden ones.
@@ -198,6 +245,8 @@ struct PlainListPast: Sendable {
         let sorts: [Sort]
         /// #3235: nil: a flat list. Else the closed branches of the tree.
         var closed: Set<String>?
+        /// #3370
+        var group: PlainListGrouping?
     }
     let how: How, places: [String: Int], isMarking: Bool
     let rows: [PlainListRow], visible: [PlainListRow], marks: PlainListMarks
@@ -245,6 +294,7 @@ struct PlainListPast: Sendable {
         if marks.count > 0 { all = (all + fit(named(marks.ended.values.map(\.row).sorted { $0.id < $1.id }))).map(marks.put) }
         for sort in how.sorts { all = ordered(all, by: sort, places) }
         if let closed = how.closed { all = nested(all, closed) }
+        if let group = how.group, let place = places[group.column] { all = group.arranged(all, of: whole, place) }
         return (all, counts)
     }
 
@@ -352,6 +402,8 @@ final class PlainList: ObservableObject {
     private let highlighting: ProcessInspectorModel.Pause
 
     @Published private(set) var visible: [PlainListRow] = []
+    /// #3370: `visible` with the headers of its groups, as the table shows it. Everything else asks `visible`: a header is no row.
+    private(set) var lines: [PlainListRow] = []
     @Published private(set) var layout: PlainListLayout
     @Published private(set) var counts = PlainListCounts()
     @Published var filter = "" { didSet { if filter != oldValue { arrange() } } }
@@ -408,6 +460,26 @@ final class PlainList: ObservableObject {
         closed = all
         arrange()
     }
+    /// #3370: the columns a person can group by, and what the rows are called. Not together with `treeColumn`.
+    var groupColumns: [String] = [], rowWords = (one: "row", many: "rows")
+    /// nil: no groups.
+    var group: String? { treeColumn == nil ? layout.group.flatMap { groupColumns.contains($0) ? $0 : nil } : nil }
+    private var inGroups: PlainListGrouping? { group.map { PlainListGrouping(column: $0, one: rowWords.one, many: rowWords.many, closed: closed) } }
+    func set(group: String?) {
+        guard group != self.group else { return }
+        change { $0.group = group }
+        arrange()
+    }
+    /// Opens the groups that hold these rows. false: all were open.
+    @discardableResult
+    func openGroups(of ids: Set<String>) -> Bool {
+        guard let inGroups, let place = places[inGroups.column] else { return false }
+        let shut = closed.intersection(rows.lazy.filter { ids.contains($0.id) }.map { inGroups.id(inGroups.name($0.cell(place))) })
+        guard !shut.isEmpty else { return false }
+        closed.subtract(shut)
+        arrange()
+        return true
+    }
     var isFiltered: Bool { !filter.allSatisfy(\.isWhitespace) }
     var count: String? { isFiltered ? "\(counts.fits.formatted()) of \(counts.whole.formatted())" : nil }
     var hidesUnnamed: Bool { canHideUnnamed && !layout.showsUnnamed }
@@ -418,7 +490,7 @@ final class PlainList: ObservableObject {
     /// For the next reading; its `made` runs beside the main thread, and `take` shows it.
     func past() -> PlainListPast {
         round += 1
-        return PlainListPast(how: how, places: places, isMarking: isMarking, rows: rows, visible: visible, marks: marks, time: time, round: round, era: era, edition: edition)
+        return PlainListPast(how: how, places: places, isMarking: isMarking, rows: rows, visible: lines, marks: marks, time: time, round: round, era: era, edition: edition)
     }
 
     /// What happened meanwhile wins: another order, a filter, marks whose second is over, a gap.
@@ -478,6 +550,12 @@ final class PlainList: ObservableObject {
 
     /// Takes away the marks that are no longer in `marks`; the order of the others stays.
     private func unmark() {
+        // #3370: a group can end with its last row, and one that is closed says nothing of its rows.
+        if group != nil {
+            arrange()
+            if !selection.isEmpty { selection.formIntersection(rows.map(\.id)) }
+            return
+        }
         var gone: [String] = []
         show(visible: visible.compactMap { row in
             guard let was = row.mark else { return row }
@@ -491,7 +569,8 @@ final class PlainList: ObservableObject {
 
     private func show(visible new: [PlainListRow]) {
         edition += 1
-        visible = new
+        lines = new
+        visible = new.first?.isHead == true ? new.filter { !$0.isHead } : new
     }
 
     /// Escape. false: there was nothing to empty.
@@ -509,7 +588,7 @@ final class PlainList: ObservableObject {
 
     private var how: PlainListPast.How {
         PlainListPast.How(wanted: filter.split(whereSeparator: \.isWhitespace).map { RowMatcher.Form.folded.of(String($0)) }, hidesUnnamed: hidesUnnamed, hides: Set(options.map(\.id).filter(isOn)),
-                          sorts: [then, usual, layout.sort].compactMap { $0 } + groups, closed: treeColumn == nil ? nil : closed)
+                          sorts: [then, usual, layout.sort].compactMap { $0 } + groups, closed: treeColumn == nil ? nil : closed, group: inGroups)
     }
 
     private func arrange() {
@@ -681,7 +760,7 @@ struct PlainListView: View {
     private var left: String { list.counts.unnamed == 0 ? "" : "\(list.counts.unnamed.formatted()) \(list.hiddenWords) \(list.counts.unnamed == 1 ? "is" : "are") hidden" }
 
     private var hidden: String? {
-        guard list.visible.isEmpty else { return nil }
+        guard list.lines.isEmpty else { return nil }
         if list.isFiltered, list.counts.whole > 0 { return "Nothing fits this \(isBare ? "search" : "filter"). Press Escape \(isBare ? "in the search field " : "")to see all \(list.counts.whole.formatted())." }
         return left.isEmpty ? nil : "\(left). \(isBare ? "The View menu" : "Options over the list") shows \(list.counts.unnamed == 1 ? "it" : "them")."
     }
@@ -783,9 +862,10 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         table.delegate = self
         table.onCopy = { [weak self] in self?.copySelected() }
         table.onFind = { [weak list] in list?.focusField?() }
-        table.onMenu = { [weak self] in self?.menu(row: $0, column: $1) }
+        table.onMenu = { [weak self] in self?.isHead($0) == true ? nil : self?.menu(row: $0, column: $1) }
         table.onOpen = { [weak self] in self?.open(row: $0) ?? false }
         if list.treeColumn != nil { table.onBranchKey = { [weak self] in self?.branchKey(open: $0) ?? false } }
+        if !list.groupColumns.isEmpty { table.onBranchKey = { [weak self] in self?.groupKey(open: $0) ?? false } }
         if let main = list.main {
             (table.onRefresh, table.onPause, table.onTab, table.takesKeys, table.onEscape) = (main.onRefresh, main.onPause, main.onTab, true, main.onEscape)
             main.icons.onCome = { [weak self] in self?.fill() }
@@ -830,23 +910,30 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
 
     private func takeKeys(pick: Bool) {
         table.window?.makeFirstResponder(table)
-        guard pick, table.selectedRow < 0, !shown.isEmpty else { return }
-        table.selectRowIndexes([0], byExtendingSelection: false)
+        guard pick, table.selectedRow < 0, let first = shown.firstIndex(where: { !$0.isHead }) else { return }
+        table.selectRowIndexes([first], byExtendingSelection: false)
         table.scrollRowToVisible(0)
+        if first > 0 { table.scrollRowToVisible(first) }
     }
 
     // MARK: rows
+
+    /// #3370: the places of the headers in the table.
+    private var heads: [Int] = []
 
     func update() {
         isArranging = true
         defer { isArranging = false }
         arrangeColumns()
         let count = shown.count
-        shown = list.visible
+        shown = list.lines
+        let heads = shown.first?.isHead == true ? shown.indices.filter { shown[$0].isHead } : [], areMoved = heads != self.heads
+        self.heads = heads
         table.showColumnLines(!shown.isEmpty)
         // Not noteNumberOfRowsChanged: rows that come by it are left see-through while the window is not drawn.
         // #3140: nor thousands one by one.
-        if count == 0 && !shown.isEmpty || abs(shown.count - count) > 1_000 {
+        // #3370: the table asks only then for other row views.
+        if areMoved || count == 0 && !shown.isEmpty || abs(shown.count - count) > 1_000 {
             table.reloadData()
         } else if shown.count > count {
             table.insertRows(at: IndexSet(count..<shown.count), withAnimation: [])
@@ -872,6 +959,9 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         let ids = table.tableColumns.map(\.identifier.rawValue)
         table.enumerateAvailableRowViews { view, place in
             guard shown.indices.contains(place) else { return }
+            let head = view as? PlainListHeadRowView
+            guard shown[place].isHead == (head != nil) else { return }
+            if let head { return head.show(shown[place], look) }
             for (n, id) in ids.enumerated() { put(shown[place], id, in: view.view(atColumn: n) as? PlainListCellView) }
             (view as? ProcessRowView)?.show(shown[place].saidNow, look.table, shown[place].shownKind)
         }
@@ -915,9 +1005,37 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         return true
     }
 
+    // MARK: groups (#3370)
+
+    private func isHead(_ place: Int) -> Bool { shown.indices.contains(place) && shown[place].isHead }
+
+    /// The table of a list that has no groups is not even told that there could be some.
+    override func responds(to selector: Selector!) -> Bool {
+        if selector == #selector(tableView(_:shouldSelectRow:)) { return !list.groupColumns.isEmpty }
+        return super.responds(to: selector)
+    }
+    // Not isGroupRow: such a row is 7 points higher than the others.
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { !isHead(row) }
+
+    /// A header is never selected, so Left closes the group of the selected row. Right opens it again: the groups that hold
+    /// rows which are chosen and not seen; with nothing selected in sight, the first closed one.
+    private func groupKey(open: Bool) -> Bool {
+        guard list.group != nil else { return false }
+        guard open else {
+            guard shown.indices.contains(table.selectedRow), let head = shown[..<table.selectedRow].last(where: \.isHead) else { return false }
+            list.setOpen(head.id, false)
+            return true
+        }
+        if list.openGroups(of: list.selection) { return true }
+        guard table.selectedRow < 0, let head = shown.first(where: { $0.isHead && $0.isOpen == false }) else { return false }
+        list.setOpen(head.id, true)
+        return true
+    }
+
     func numberOfRows(in tableView: NSTableView) -> Int { shown.count }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        if isHead(row) { return nil }           // its row view has the texts
         guard let tableColumn, shown.indices.contains(row), let place = list.places[tableColumn.identifier.rawValue] else { return nil }
         let cell = table.makeView(withIdentifier: tableColumn.identifier, owner: nil) as? PlainListCellView
             ?? PlainListCellView(list.columns[place], onTriangle: tableColumn.identifier.rawValue == list.treeColumn ? { [weak self] in self?.triangle($0) } : nil)
@@ -926,6 +1044,11 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        if isHead(row) {
+            let view = PlainListHeadRowView { [weak self] in self?.triangle($0) }
+            view.show(shown[row], look)
+            return view
+        }
         let view = ProcessRowView()
         if shown.indices.contains(row) { view.show(shown[row].saidNow, look.table, shown[row].shownKind) }
         return view
@@ -1102,7 +1225,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
     /// `row` and `column` under the pointer; -1: none. What the header does by mouse is here too, for the keyboard.
     func menu(row: Int, column: Int) -> NSMenu {
         if row >= 0, !table.selectedRowIndexes.contains(row) { table.selectRowIndexes([row], byExtendingSelection: false) }
-        let menu = NSMenu(), rows = selected(), columns = list.shownColumns
+        let menu = NSMenu(), rows = selected(), columns = list.shownColumns, hasRows = shown.contains { !$0.isHead }
         menu.autoenablesItems = false
         let canOpen = rows.count == 1 && rows.first?.canOpen == true
         if let opening = list.opening, canOpen || !list.isOpeningOnlyWhereItCan {
@@ -1125,13 +1248,14 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         let under = columns.indices.contains(column) ? columns[column] : nil
-        Self.copyItems(under?.title, canCopy: !rows.isEmpty, canCopyAll: !shown.isEmpty, copy: { [weak self] in self?.copySelected() },
+        Self.copyItems(under?.title, canCopy: !rows.isEmpty, canCopyAll: hasRows, copy: { [weak self] in self?.copySelected() },
                        copyColumn: { [weak self] in
                            guard let self, let under else { return }
                            Self.put(rows.map { self.texts($0, [under]) }, isSecret: showSecret(rows, [under]))
                        }, copyAll: { [weak self] in
                            guard let self else { return }
-                           Self.put([Self.line(columns.map(\.title))] + shown.map { self.texts($0, columns) }, isSecret: showSecret(shown, columns))
+                           let all = shown.filter { !$0.isHead }
+                           Self.put([Self.line(columns.map(\.title))] + all.map { self.texts($0, columns) }, isSecret: showSecret(all, columns))
                        }).forEach(menu.addItem)
         menu.addItem(.separator())
         let order = NSMenu()
@@ -1146,8 +1270,8 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
             menu.addItem(item)
         }
         menu.addItem(.separator())
-        add("Save\u{2026}", to: menu, isEnabled: !shown.isEmpty) { [weak self] in self?.save() }
-        menu.items.last?.toolTip = shown.isEmpty ? ProcessListSaver.none : "Writes this list to a file, as it is shown"
+        add("Save\u{2026}", to: menu, isEnabled: hasRows) { [weak self] in self?.save() }
+        menu.items.last?.toolTip = !hasRows ? ProcessListSaver.none : "Writes this list to a file, as it is shown"
         menu.items.last?.keyEquivalent = "s"
         return menu
     }
@@ -1274,6 +1398,63 @@ final class PlainListTable: NSTableView {
         }
         return super.performKeyEquivalent(with: event)
     }
+}
+
+/// #3370: the header of a group, over all columns; it looks like the groups of the Statistics page. The row says its texts itself.
+final class PlainListHeadRowView: NSTableRowView {
+    let title = NSTextField(labelWithString: ""), count = NSTextField(labelWithString: ""), triangle = NSButton(title: "", target: nil, action: nil)
+    private let onTriangle: (NSView) -> Void
+    private var row: PlainListRow?, look: PlainListLook?
+
+    init(onTriangle: @escaping (NSView) -> Void) {
+        self.onTriangle = onTriangle
+        super.init(frame: .zero)
+        triangle.target = self
+        triangle.action = #selector(press)
+        triangle.isBordered = false
+        triangle.imagePosition = .imageOnly
+        triangle.refusesFirstResponder = true
+        triangle.sendAction(on: .leftMouseDown)
+        for label in [title, count] { label.setAccessibilityElement(false) }
+        for view in [triangle, title, count] as [NSView] { addSubview(view) }
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { nil }
+    @objc private func press() { onTriangle(self) }
+
+    func show(_ new: PlainListRow, _ look: PlainListLook) {
+        guard new != row || look.table.generation != self.look?.table.generation else { return }
+        (row, self.look, needsDisplay, needsLayout) = (new, look, true, true)
+        let cells = new.cells, isOpen = new.isOpen == true
+        (title.stringValue, count.stringValue) = (cells.first?.text ?? "", cells.last?.text ?? "")
+        (title.font, title.textColor, count.font, count.textColor) = (look.bold, look.small.text, look.digits, look.small.text)
+        triangle.image = NSImage(systemSymbolName: isOpen ? "chevron.down" : "chevron.right", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: sz(9), weight: .semibold))
+        triangle.contentTintColor = look.small.text
+        triangle.toolTip = (isOpen ? "Close" : "Open") + " this group (\(isOpen ? "Left" : "Right") Arrow)"
+        triangle.setAccessibilityLabel((isOpen ? "Close" : "Open") + " the group \(title.stringValue)")
+        setAccessibilityLabel(new.saidNow)
+    }
+
+    override func layout() {
+        super.layout()
+        guard let look else { return }
+        var left = look.gap
+        triangle.frame = NSRect(x: left, y: 0, width: look.table.indent, height: bounds.height)
+        left += look.table.indent + look.gap / 2
+        for label in [title, count] {
+            let size = label.intrinsicContentSize, width = min(size.width.rounded(.up) + 1, max(bounds.width - left - look.gap, 0))
+            label.frame = NSRect(x: left, y: ((bounds.height - size.height) / 2).rounded(), width: width, height: size.height)
+            left += width + look.gap
+        }
+    }
+
+    override func drawBackground(in dirtyRect: NSRect) {
+        look?.small.raised.setFill()
+        bounds.fill()
+    }
+    override func drawSelection(in dirtyRect: NSRect) {}
+    override func drawSeparator(in dirtyRect: NSRect) {}
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
 }
 
 final class PlainListCellView: NSView {

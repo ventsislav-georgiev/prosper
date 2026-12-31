@@ -1,0 +1,15 @@
+{
+ "entry": 3370,
+ "filter": "ProcessPlainListGroupTests|ProcessServicesGroupTests",
+ "mutants": [
+  {"name": "equal-groups-stand-as-the-rows-do", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift", "old": "groups.sorted(by: { ($0.value.order, $0.key) < ($1.value.order, $1.key) })", "new": "groups.sorted(by: { ($0.value.order, $1.key) < ($1.value.order, $0.key) })", "filter": "ProcessPlainListGroupTests/testTheSortWorksInsideAGroupAndTheGroupsStay", "expect": "killed"},
+  {"name": "ended-rows-are-counted", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift", "old": "group.rows.count { $0.mark != .ended }", "new": "group.rows.count", "filter": "ProcessPlainListGroupTests/testNewAndEndedRowsHaveTheirMarks", "expect": "killed"},
+  {"name": "a-header-is-a-row-of-the-list", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift", "old": "visible = new.first?.isHead == true ? new.filter { !$0.isHead } : new", "new": "visible = new", "filter": "ProcessPlainListGroupTests/testTheSortWorksInsideAGroupAndTheGroupsStay", "expect": "killed"},
+  {"name": "a-group-outlives-its-last-row", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift", "old": "        if group != nil {\n            arrange()\n", "new": "        if group == \"\" {\n            arrange()\n", "filter": "ProcessPlainListGroupTests/testNewAndEndedRowsHaveTheirMarks", "expect": "killed"},
+  {"name": "headers-can-be-selected", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift", "old": "shouldSelectRow row: Int) -> Bool { !isHead(row) }", "new": "shouldSelectRow row: Int) -> Bool { true }", "filter": "ProcessServicesGroupTests/testAHeaderIsNoRow", "expect": "killed"},
+  {"name": "headers-that-moved-stay-in-the-table", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift", "old": "        if areMoved || count == 0", "new": "        if count == 0", "filter": "ProcessServicesGroupTests/testTheTriangleAndTheArrowKeys", "expect": "killed"},
+  {"name": "copy-all-takes-the-headers", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift", "old": "let all = shown.filter { !$0.isHead }", "new": "let all = shown", "filter": "ProcessServicesGroupTests/testAHeaderIsNoRow", "expect": "killed"},
+  {"name": "the-choice-is-not-kept", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift", "old": "        if let group { all[\"group\"] = group }\n", "new": "", "filter": "ProcessPlainListGroupTests/testTheChoiceIsKept", "expect": "killed"},
+  {"name": "a-closed-group-hides-the-service-it-goes-to", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServicesTab.swift", "old": "        list.openGroups(of: [job.id])\n", "new": "", "filter": "ProcessServicesGroupTests/testGoToServiceOpensItsGroup", "expect": "killed"}
+ ]
+}

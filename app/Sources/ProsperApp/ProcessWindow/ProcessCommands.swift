@@ -28,6 +28,8 @@ enum ProcessCommand: Hashable {
     case services(ServiceOption)
     /// #3374: likewise of the tab Network.
     case network(NetworkOption)
+    /// #3370
+    case grouping(ServiceGrouping)
     /// #3150: from a window on the screen to its program.
     case findWindow
     /// #3170: the panel for the toolbar; this many percent; the Mac's own program.
@@ -115,6 +117,7 @@ enum ProcessCommand: Hashable {
             return Look(title: one?.title ?? "", tip: one?.hint ?? "", isOn: model.frame.services.list.isOn(option.rawValue))
         case .network(let option):
             return Look(title: option.title, tip: NetworkOption.all.first { $0.id == option.rawValue }?.hint ?? "", isOn: model.frame.network.list.isOn(option.rawValue))
+        case .grouping(let one): return Look(title: one.title, tip: one.hint, isOn: model.frame.services.list.group == one.column)
         case .hide(let rule): return Look(title: rule.title, tip: rule.tip, isOn: frame.hides.contains(rule))
         case .collapse, .expand:
             let title = self == .collapse ? "Collapse All" : "Expand All", isTree = model.tree.isTree
@@ -170,6 +173,7 @@ enum ProcessCommand: Hashable {
         case .refresh: if frame.isOnServices { frame.services.ask(isFull: true) } else if frame.isOnNetwork { frame.network.ask() } else { model.refreshNow() }
         case .services(let option): frame.services.list.turn(option.rawValue)
         case .network(let option): frame.network.list.turn(option.rawValue)
+        case .grouping(let one): frame.services.list.set(group: one.column)
         case .every(let interval): model.choose(interval)
         case .automatic, .pause: model.togglePause()
         case .mode(let mode): model.toggle(mode)
@@ -255,8 +259,11 @@ struct ProcessMenu {
     func entries(in model: ProcessInspectorModel) -> [Entry] {
         if name == "Tools", model.frame.helper.state != .absent { return entries + [.line, .command(.allFacts)] }     // #3202
         if name == "View", model.frame.isOnNetwork { return NetworkOption.allCases.map { .command(.network($0)) } + [.line] + entries }     // #3374
-        return name == "View" && model.frame.isOnServices ? ServiceOption.allCases.map { .command(.services($0)) } + [.line] + entries : entries
+        return name == "View" && model.frame.isOnServices ? ServiceOption.allCases.map { .command(.services($0)) } + [Self.groupings, .line] + entries : entries
     }
+
+    /// #3370
+    static let groupings = Entry.below("Group by", ServiceGrouping.allCases.map { .command(.grouping($0)) })
 
     /// #3133: also in the right-click menu of the toolbar.
     static let graphs = ProcessToolGraph.names.map { Entry.command(.graph($0)) }

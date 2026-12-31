@@ -43,6 +43,27 @@ enum ServiceOption: String, CaseIterable, Sendable {
     ]
 }
 
+/// #3370: how the list is grouped. The raw value of a grouping is the column that it goes by; its words are the groups.
+enum ServiceGrouping: String, CaseIterable, Sendable {
+    case none, start, type
+
+    var column: String? { self == .none ? nil : rawValue }
+    var title: String {
+        switch self {
+        case .none: "None"
+        case .start: "Start Type"
+        case .type: "Type"
+        }
+    }
+    var hint: String {
+        switch self {
+        case .none: "One list of all services"
+        case .start: "Services that macOS starts in the same way stand together. A click on a column sorts inside each group"
+        case .type: "Services of the same type stand together, agents apart from daemons. A click on a column sorts inside each group"
+        }
+    }
+}
+
 /// A command line on one line, with the rule of the Environment page for what may be a secret. It hides rather too much.
 struct ServiceCommand: Equatable {
     var text = "", maySecret = false
@@ -326,6 +347,7 @@ final class ProcessServicesLive: ObservableObject, ProcessTabField {
     private static func list(_ layout: PlainListLayout = .init(), keep: @escaping (PlainListLayout) -> Void = { _ in }) -> PlainList {
         let list = PlainList(name: "services", columns: ServiceColumn.all, usual: ServiceColumn.usual, isMarking: true, options: ServiceOption.all, layout: layout, keep: keep)
         list.hiddenWords = "of Apple"
+        (list.groupColumns, list.rowWords) = (ServiceGrouping.allCases.compactMap(\.column), ("service", "services"))
         list.warning = (ServiceColumn.command.rawValue, "This file will hold the arguments of the programs, which can contain passwords.")
         return list
     }
@@ -432,6 +454,7 @@ final class ProcessServicesLive: ObservableObject, ProcessTabField {
     private func choose(_ job: LaunchJob) -> String? {
         guard let row = list.rows.first(where: { $0.id == job.id }) else { return "this service is not in the list any more" }
         if row.option.map(list.isOn) == true { return "the View menu hides Apple's services in the tab Services" }
+        list.openGroups(of: [job.id])
         guard list.visible.contains(where: { $0.id == job.id }) else { return "the search in the tab Services hides it" }
         list.place = nil                // where the list was when its tab was left
         list.select(job.id)
