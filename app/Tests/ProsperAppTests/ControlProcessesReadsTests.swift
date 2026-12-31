@@ -25,7 +25,7 @@ final class ControlProcessesReadsTests: XCTestCase {
                                now: @MainActor () -> Date, fileTime: Duration)
     private static let ofOne = ["procs.get", "procs.history", "procs.threads", "procs.libraries", "procs.windows"]
     private nonisolated static let start = "2027-01-15T08:00:00Z", began = 1_800_000_000
-    private let mac = MadeUpPrograms(), asked = Asked(), history = ProcessHistory(start: Date(timeIntervalSince1970: 1_000_000))
+    private let mac = ControlMadeUpPrograms(), asked = Asked(), history = ProcessHistory(start: Date(timeIntervalSince1970: 1_000_000))
     private let isOn = OSAllocatedUnfairLock(initialState: true)
     private var saved: Saved?
 
@@ -79,7 +79,7 @@ final class ControlProcessesReadsTests: XCTestCase {
 
     private func call(_ cmd: String, _ args: [String: ControlJSON] = [:]) async -> ControlReply {
         var r = ControlRegistry()
-        r.sessionFolders = { [MadeUpPrograms.folder] }
+        r.sessionFolders = { [ControlMadeUpPrograms.folder] }
         ControlRegistry.registerProcesses(&r)
         return await r.reply(to: try! JSONEncoder().encode(ControlRequest(cmd: cmd, args: args)))
     }
@@ -249,7 +249,7 @@ final class ControlProcessesReadsTests: XCTestCase {
     // MARK: procs.history
 
     private func sample(_ memory: UInt64, cpu: Double? = 0.5) -> ProcessRow {
-        ProcessRow(id: ProcessIdentity(pid: 11, startSeconds: Self.began, startMicroseconds: 0), parentPID: 10, userID: MadeUpPrograms.user, user: "example", state: .running, nice: 0,
+        ProcessRow(id: ProcessIdentity(pid: 11, startSeconds: Self.began, startMicroseconds: 0), parentPID: 10, userID: ControlMadeUpPrograms.user, user: "example", state: .running, nice: 0,
                    name: "node", path: "/opt/example/node", numbers: ProcessNumbers(cpuSeconds: 1, memory: memory, diskRead: 0, diskWritten: 0),
                    rates: cpu.map { ProcessRates(cpu: $0, diskRead: 10, diskWritten: 20) })
     }

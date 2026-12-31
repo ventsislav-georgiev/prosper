@@ -7,7 +7,7 @@ import os
 @testable import StatsCore
 
 /// #3197: a made-up Mac: its processes, what they answer and what they were started with. No real list, no dch, no socket.
-final class MadeUpPrograms: @unchecked Sendable {
+final class ControlMadeUpPrograms: @unchecked Sendable {
     static let folder = "/Users/example/.dch", other = "/Users/example/.dch-other", user: UInt32 = 501
     struct Program {
         var record: ProcessRecord, path: String?, memory: UInt64?, arguments: [String]?, owner: Int32?, said: [UInt8]?, leader: Int32
@@ -24,7 +24,7 @@ final class MadeUpPrograms: @unchecked Sendable {
     /// #3436: bytes read, wakeups and nanojoules of each program, times its number.
     var used: UInt64 = 0
 
-    func add(_ pid: Int32, parent: Int32 = 1, start: Int = 10, _ name: String = "tool", path: String? = nil, memory: UInt64? = 100, user: UInt32 = MadeUpPrograms.user,
+    func add(_ pid: Int32, parent: Int32 = 1, start: Int = 10, _ name: String = "tool", path: String? = nil, memory: UInt64? = 100, user: UInt32 = ControlMadeUpPrograms.user,
              state: ProcessState = .running, arguments: [String]? = ["tool"], owner: Int32? = nil, said: [UInt8]? = nil, leader: Int32 = 500) {
         lock.withLock {
             programs.append(Program(
@@ -33,7 +33,7 @@ final class MadeUpPrograms: @unchecked Sendable {
         }
     }
     /// `owner`: who answers on its socket; by default it does.
-    func master(_ pid: Int32, parent: Int32 = 1, start: Int = 10, _ session: String, in folder: String = MadeUpPrograms.folder, owner: Int32? = nil) {
+    func master(_ pid: Int32, parent: Int32 = 1, start: Int = 10, _ session: String, in folder: String = ControlMadeUpPrograms.folder, owner: Int32? = nil) {
         add(pid, parent: parent, start: start, "dch", arguments: ["dch", "--master-of", "\(folder)/\(session).sock", "--", "claude"], owner: owner ?? pid)
     }
     func change(_ pid: Int32, _ change: (inout Program) -> Void) {
@@ -109,7 +109,7 @@ private func started(_ count: Int32, _ rest: String) -> [UInt8] {
 
 final class ControlProcessesSessionTests: XCTestCase {
     func testEachProgramBelongsToTheNearestMaster() {
-        let mac = MadeUpPrograms()
+        let mac = ControlMadeUpPrograms()
         mac.add(1, parent: 0, "launchd", user: 0)
         mac.master(10, "api")
         mac.add(11, parent: 10)
@@ -127,24 +127,24 @@ final class ControlProcessesSessionTests: XCTestCase {
     }
 
     func testTwoSessionsOfOneName() {
-        let mac = MadeUpPrograms()
+        let mac = ControlMadeUpPrograms()
         mac.master(10, "api")
         mac.add(11, parent: 10)
-        mac.master(20, "api", in: MadeUpPrograms.other)
+        mac.master(20, "api", in: ControlMadeUpPrograms.other)
         mac.add(21, parent: 20, memory: 50)
         mac.master(30, "api", in: "/Users/example/elsewhere")
         mac.add(31, parent: 30)
         let found = mac.find()
         XCTAssertEqual(found.list, ["10:api", "11:api", "20:api", "21:api", "30:-", "31:-"], "a folder that is not listed gives no name")
         XCTAssertEqual(found.withoutAnswer, 0, "it was not asked")
-        let answer = object(ProcessQuery().answer(mac.rows, found, user: MadeUpPrograms.user).json)
+        let answer = object(ProcessQuery().answer(mac.rows, found, user: ControlMadeUpPrograms.user).json)
         let sums: [ControlJSON] = [200, 150].map { (memory: Double) -> ControlJSON in .object(["name": .string("api"), "processes": .number(2), "memoryBytes": .number(memory)]) }
         XCTAssertEqual(answer["sessions"], .array(sums), "not added up")
     }
 
     func testAnotherProcessWithTheNumberOfAMaster() {
         for moment in ["entry", "arguments"] {      // before it is asked, and after its arguments
-            let mac = MadeUpPrograms()
+            let mac = ControlMadeUpPrograms()
             mac.master(10, "api")
             mac.add(11, parent: 10)
             let rows = mac.rows
@@ -153,7 +153,7 @@ final class ControlProcessesSessionTests: XCTestCase {
                 guard call == moment, pid == 10, !isDone.withLock({ done in defer { done = true }; return done }) else { return }
                 mac.change(10) { $0.record.id = ProcessIdentity(pid: 10, startSeconds: 99, startMicroseconds: 0) }
             }
-            let found = mac.sessions.find(rows, folders: [MadeUpPrograms.folder], known: ["api"])
+            let found = mac.sessions.find(rows, folders: [ControlMadeUpPrograms.folder], known: ["api"])
             XCTAssertEqual(found.list, ["10:-", "11:-"], moment)
             XCTAssertEqual(found.withoutAnswer, 1, moment)
             XCTAssertEqual(found.says, [:], moment)
@@ -161,7 +161,7 @@ final class ControlProcessesSessionTests: XCTestCase {
     }
 
     func testAMasterThatEndsMeanwhile() {
-        let mac = MadeUpPrograms()
+        let mac = ControlMadeUpPrograms()
         mac.master(10, "api")
         mac.add(11, parent: 10)
         mac.add(12, "dch")          // a short command that has ended too: no master, nothing below it
@@ -169,13 +169,13 @@ final class ControlProcessesSessionTests: XCTestCase {
         let rows = mac.rows
         mac.beforeOwner = { _ in mac.end(10) }
         mac.end(12)
-        let found = mac.sessions.find(rows, folders: [MadeUpPrograms.folder], known: [])
+        let found = mac.sessions.find(rows, folders: [ControlMadeUpPrograms.folder], known: [])
         XCTAssertEqual(found.list, ["10:-", "11:-"])
         XCTAssertEqual(found.withoutAnswer, 1)
     }
 
     func testAMasterThatDoesNotAnswer() {
-        let mac = MadeUpPrograms()
+        let mac = ControlMadeUpPrograms()
         mac.master(10, "api", owner: 99)    // another process has its socket
         mac.add(11, parent: 10, said: started("tool\0DCH_SESSION=web\0"))
         mac.master(12, parent: 11, "web")
@@ -191,7 +191,7 @@ final class ControlProcessesSessionTests: XCTestCase {
 
     /// One that never answers holds up the others for no longer than all may take together.
     func testTheTimeForAllMasters() {
-        let mac = MadeUpPrograms(), gate = DispatchSemaphore(value: 0)
+        let mac = ControlMadeUpPrograms(), gate = DispatchSemaphore(value: 0)
         for n in Int32(1)...12 {
             mac.master(n * 10, "s\(n)")
             mac.add(n * 10 + 1, parent: n * 10)
@@ -206,7 +206,7 @@ final class ControlProcessesSessionTests: XCTestCase {
     }
 
     func testALoop() {
-        let mac = MadeUpPrograms()
+        let mac = ControlMadeUpPrograms()
         mac.add(5, parent: 6)
         mac.add(6, parent: 5)
         mac.add(7, parent: 7)
@@ -220,7 +220,7 @@ final class ControlProcessesSessionTests: XCTestCase {
     // MARK: What a program without a parent says
 
     func testOnlyAProgramWithoutAParentIsAsked() {
-        let mac = MadeUpPrograms(), said = started("tool\0DCH_SESSION=api\0")
+        let mac = ControlMadeUpPrograms(), said = started("tool\0DCH_SESSION=api\0")
         mac.add(1, parent: 0, "launchd", user: 0)
         mac.master(10, "web")
         mac.add(11, parent: 10, said: said)
@@ -241,7 +241,7 @@ final class ControlProcessesSessionTests: XCTestCase {
 
     /// `open` in a session gives an app the session's variables, but launchd starts it: it is the person's.
     func testWhatLaunchdStartedIsNotAsked() {
-        let mac = MadeUpPrograms(), said = started("tool\0DCH_SESSION=api\0"), app = "/Applications/Example.app/Contents/MacOS/Example"
+        let mac = ControlMadeUpPrograms(), said = started("tool\0DCH_SESSION=api\0"), app = "/Applications/Example.app/Contents/MacOS/Example"
         mac.add(20, path: app, said: said, leader: 1)
         mac.add(21, path: app, said: said, leader: 700)
         mac.add(22, said: said, leader: 1)
@@ -252,7 +252,7 @@ final class ControlProcessesSessionTests: XCTestCase {
     }
 
     func testANameNobodyKnowsIsNotGivenOut() {
-        let mac = MadeUpPrograms()
+        let mac = ControlMadeUpPrograms()
         mac.add(20, said: started("tool\0DCH_SESSION=made-up-secret\0"))
         XCTAssertEqual(mac.find(known: ["api"]).says, [:])
         XCTAssertEqual(mac.calls("label"), [20])
@@ -260,10 +260,10 @@ final class ControlProcessesSessionTests: XCTestCase {
 
     func testTheNumberIsAnotherProgramsAroundTheLabel() {
         for moment in ["before", "after", "parent"] {
-            let mac = MadeUpPrograms()
+            let mac = ControlMadeUpPrograms()
             mac.add(20, said: started("tool\0DCH_SESSION=api\0"))
             let rows = mac.rows
-            let next: @Sendable (inout MadeUpPrograms.Program) -> Void = { program in
+            let next: @Sendable (inout ControlMadeUpPrograms.Program) -> Void = { program in
                 if moment == "parent" { program.record.parentPID = 7 } else { program.record.id = ProcessIdentity(pid: 20, startSeconds: 99, startMicroseconds: 0) }
             }
             if moment == "before" { mac.change(20, next) } else { mac.before = { call, _ in if call == "label" { mac.change(20, next) } } }
@@ -319,7 +319,7 @@ private func object(_ json: ControlJSON?) -> [String: ControlJSON] { if case .ob
 
 @MainActor
 final class ControlProcessesTests: XCTestCase {
-    private let mac = MadeUpPrograms()
+    private let mac = ControlMadeUpPrograms()
     private var saved: (isOn: @MainActor () -> Bool, names: @MainActor () -> Set<String>, reader: ControlProcesses.Reader, patience: Duration, log: @MainActor (Int, Int) -> Void)?
     private var logged: [Int] = []
     /// Also changed off the main thread.
@@ -345,7 +345,7 @@ final class ControlProcessesTests: XCTestCase {
 
     private func call(_ args: [String: ControlJSON] = [:]) async -> ControlReply {
         var r = ControlRegistry()
-        r.sessionFolders = { [MadeUpPrograms.folder] }
+        r.sessionFolders = { [ControlMadeUpPrograms.folder] }
         ControlRegistry.registerProcesses(&r)
         return await r.reply(to: try! JSONEncoder().encode(ControlRequest(cmd: "procs.list", args: args)))
     }
