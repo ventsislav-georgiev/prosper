@@ -1,4 +1,5 @@
 import Darwin
+import os
 import XCTest
 @testable import ProsperApp
 @testable import StatsCore
@@ -47,7 +48,7 @@ final class FlowReaderTests: XCTestCase {
         word.initialize(to: "made-up" as CFString)
         defer { word.deinitialize(count: 1); word.deallocate() }
         XCTAssertTrue(NetStatistics { _ in UnsafeMutableRawPointer(word) } != nil)
-        XCTAssertEqual(NetStatistics.symbols.count, 26)
+        XCTAssertEqual(NetStatistics.symbols.count, 27)
         for missing in NetStatistics.symbols { XCTAssertTrue(NetStatistics { $0 == missing ? nil : UnsafeMutableRawPointer(word) } == nil, missing) }
     }
 
@@ -118,6 +119,135 @@ final class FlowReaderTests: XCTestCase {
         XCTAssertEqual(want([one]), [one: .asking])
     }
 
+    // MARK: #3389: one manager for a visit
+
+    /// The framework, made up. All of it on the visit's queue.
+    private final class Framework: @unchecked Sendable {
+        let line = FlowLine()
+        /// By the number of the source, in the order in which they are told.
+        private var _there: [(Int, RawFlow?)] = [], _isHeld = false, _opened = 0, _destroyed = 0, _most = 0, _counted = 0
+        private var tells: [FlowVisit.Tell] = [], held: [@Sendable () -> Void] = []
+        var there: [(Int, RawFlow?)] { get { line.queue.sync { _there } } set { line.queue.sync { _there = newValue } } }
+        /// The bytes are asked for, and the answer does not come before `go`.
+        var isHeld: Bool { get { line.queue.sync { _isHeld } } set { line.queue.sync { _isHeld = newValue } } }
+        var opened: Int { line.queue.sync { _opened } }
+        var destroyed: Int { line.queue.sync { _destroyed } }
+        var counted: Int { line.queue.sync { _counted } }
+        /// Managers at the same time.
+        var most: Int { line.queue.sync { _most } }
+        func go() { line.queue.sync { let all = held; held = []; for one in all { one() } } }
+        /// What the first manager still says.
+        func late(_ source: Int, _ flow: RawFlow) { line.queue.async { self.tells.first?(source, flow) } }
+
+        func visit(seconds: Double = 30) -> FlowVisit {
+            FlowVisit(line: line, seconds: seconds) { _, tell in
+                self._opened += 1
+                self._most = max(self._most, self._opened - self._destroyed)
+                self.tells.append(tell)
+                return FlowManager(count: { done in
+                    self._counted += 1
+                    if self._isHeld { self.held.append(done) } else { done() }
+                }, describe: { done in
+                    for (source, flow) in self._there { tell(source, flow) }
+                    done()
+                }, destroy: { self._destroyed += 1 })
+            }
+        }
+    }
+
+    private func until(_ isSo: () -> Bool) {
+        let end = Date().addingTimeInterval(30)
+        while !isSo(), Date() < end { usleep(1_000) }
+        XCTAssertTrue(isSo())
+    }
+
+    func testOneManagerForAVisit() {
+        let framework = Framework(), visit = framework.visit()
+        framework.there = [(2, Self.raw(5, "b", received: 7)), (1, Self.raw(5, "a", received: 10))]
+        XCTAssertEqual(visit.read()?.map(\.key), ["a", "b"], "in the order in which they came")
+        framework.there = [(1, Self.raw(5, "a", received: 11)), (1, Self.raw(5, "a", received: 12)), (3, Self.raw(5, "c")), (3, nil)]
+        XCTAssertEqual(visit.read(), [Self.raw(5, "a", received: 12)], "told twice is one row, and the ended ones are gone")
+        XCTAssertTrue(framework.opened == 1 && framework.destroyed == 0)
+        visit.leave()
+        visit.leave()
+        XCTAssertEqual(framework.destroyed, 1)
+        XCTAssertEqual(visit.read()?.count, 1)
+        XCTAssertTrue(framework.opened == 2 && framework.destroyed == 1 && framework.most == 1, "the next visit has its own")
+    }
+
+    func testNoAnswerInTimeBeginsAnew() {
+        let framework = Framework(), visit = framework.visit(seconds: 0.05)
+        framework.there = [(1, Self.raw(5, "a"))]
+        framework.isHeld = true
+        XCTAssertTrue(visit.read() == nil)
+        XCTAssertTrue(framework.opened == 1 && framework.destroyed == 1)
+
+        let next = framework.visit()
+        let read = expectation(description: "read"), box = OSAllocatedUnfairLock<[RawFlow]?>(initialState: nil)
+        Thread.detachNewThread { let flows = next.read(); box.withLock { $0 = flows }; read.fulfill() }
+        until { framework.counted == 2 }
+        framework.late(9, Self.raw(5, "late"))
+        framework.go()
+        wait(for: [read], timeout: 60)
+        XCTAssertEqual(box.withLock { $0 }?.map(\.key), ["a"])
+    }
+
+    /// The same visit: what its first manager still says lands nowhere.
+    func testTheManagerBeforeSaysNothingMore() {
+        let framework = Framework(), visit = framework.visit()
+        framework.there = [(1, Self.raw(5, "a"))]
+        XCTAssertEqual(visit.read()?.count, 1)
+        visit.leave()
+        framework.isHeld = true
+        let read = expectation(description: "read"), box = OSAllocatedUnfairLock<[RawFlow]?>(initialState: nil)
+        Thread.detachNewThread { let flows = visit.read(); box.withLock { $0 = flows }; read.fulfill() }
+        until { framework.counted == 2 }
+        framework.late(9, Self.raw(5, "late"))
+        framework.go()
+        wait(for: [read], timeout: 60)
+        XCTAssertEqual(box.withLock { $0 }?.map(\.key), ["a"])
+    }
+
+    func testLeftOrLetGoDuringAReading() {
+        let framework = Framework()
+        var visit: FlowVisit? = framework.visit()
+        framework.there = [(1, Self.raw(5, "a"))]
+        framework.isHeld = true
+        let read = expectation(description: "both"), box = OSAllocatedUnfairLock<[Int?]>(initialState: [])
+        read.expectedFulfillmentCount = 2
+        for n in 1...2 {
+            Thread.detachNewThread { [visit] in let flows = visit?.read(); box.withLock { $0.append(flows?.count) }; read.fulfill() }
+            if n == 1 { until { framework.counted == 1 } }
+        }
+        usleep(50_000)                   // time for the second to do harm, if it could
+        visit?.leave()
+        XCTAssertEqual(framework.destroyed, 0, "it is still being read")
+        framework.isHeld = false
+        framework.go()
+        wait(for: [read], timeout: 60)
+        XCTAssertEqual(box.withLock { $0 }, [1, 1], "one after the other")
+        XCTAssertTrue(framework.opened == 2 && framework.destroyed == 1 && framework.most == 1, "the first one went with its reading")
+        visit = nil
+        until { framework.destroyed == 2 }       // the thread lets go of it a moment later
+        XCTAssertEqual(framework.destroyed, 2, "nobody has the reader any more")
+    }
+
+    func testTheOtherWayToReadKeepsTheIds() {
+        func flow(_ id: String, _ port: UInt16, _ remote: UInt16? = 443, pid: Int32 = 1, kind: ProcessSocket.Kind = .tcp) -> NetFlow {
+            NetFlow(id: id, program: Self.program(pid), socket: ProcessSocket(family: .ipv4, kind: kind, local: .init(host: "192.0.2.10", port: port), remote: remote.map { .init(host: "198.51.100.4", port: $0) }))
+        }
+        var same = FlowSame()
+        func ids(_ isCounted: Bool, _ flows: NetFlow...) -> [String] { same.take(FlowReading(flows, isCounted: isCounted)).flows.map(\.id) }
+        XCTAssertEqual(ids(true, flow("a", 1), flow("b", 2), flow("t1", 3), flow("t2", 3)), ["a", "b", "t1", "t2"])
+        XCTAssertEqual(ids(false, flow("fb", 2), flow("fa", 1), flow("f3", 3), flow("f4", 3)), ["b", "a", "f3", "f4"], "of two alike nobody knows which")
+        XCTAssertEqual(ids(false, flow("fa", 1), flow("fn", 9), flow("new", 2)), ["a", "fn", "new"], "the same way: only its own id counts")
+        XCTAssertEqual(ids(true, flow("a", 1), flow("n", 9)), ["a", "fn"])
+        XCTAssertEqual(ids(true, flow("n", 9), flow("a", 7)), ["fn", "a"], "it stays")
+        XCTAssertEqual(ids(false, flow("p", 9, pid: 2), flow("k", 9, kind: .udp), flow("r", 9, 80), flow("l", 9, nil)), ["p", "k", "r", "l"], "each part counts")
+        XCTAssertEqual(ids(true, flow("x", 5)), ["x"])
+        XCTAssertEqual(ids(false, flow("x", 6), flow("y", 5)), ["x'", "x"], "never two with one id")
+    }
+
     /// Both ways see the same pair of this process.
     func testARealPairInThisProcess() throws {
         func address(_ port: UInt16) -> sockaddr_in {
@@ -149,11 +279,22 @@ final class FlowReaderTests: XCTestCase {
         XCTAssertEqual(files.first { $0.socket.local?.port == port(near) }?.socket.remote?.port, port(listener))
         XCTAssertTrue(files.contains { $0.socket.local?.port == port(listener) && $0.socket.tcp == .listen })
         guard let framework = NetStatistics.live else { throw XCTSkip("this macOS has no such framework") }
-        let all = try XCTUnwrap(framework.read(seconds: 60)).filter { $0.pid == getpid() }
+        let visit = FlowVisit(line: FlowLine(), seconds: 60) { framework.open($0, $1) }
+        defer { visit.leave() }
+        let all = try XCTUnwrap(visit.read()).filter { $0.pid == getpid() }
         if all.isEmpty { throw XCTSkip("this macOS tells nothing here") }
         let mine = try XCTUnwrap(all.first { $0.socket.local?.port == port(listener) && $0.socket.remote?.port == port(near) })
         XCTAssertEqual(mine.received, 1_000)
         XCTAssertEqual(mine.socket.tcp, .established)
         XCTAssertEqual(all.first { $0.socket.local?.port == port(near) && $0.socket.remote != nil }?.sent, 1_000)
+
+        // #3389: the same manager once more.
+        XCTAssertEqual(write(near, &bytes, 500), 500)
+        got = 0
+        while got < 500 { let n = Darwin.read(far, &bytes, 500 - got); guard n > 0 else { return XCTFail("the pair") }; got += n }
+        let again = try XCTUnwrap(visit.read()).filter { $0.pid == getpid() && $0.key == mine.key }
+        XCTAssertEqual(again.map(\.received), [1_500], "one row, with the bytes of this reading")
+        func ends(_ raw: RawFlow?) -> String? { raw.map { NetFlow(id: "", program: Self.program(1), socket: $0.socket).ends } }
+        XCTAssertEqual(ends(files.first { $0.socket.local?.port == port(near) }), ends(all.first { $0.socket.local?.port == port(near) && $0.socket.remote != nil }), "both ways tell the same ends")
     }
 }

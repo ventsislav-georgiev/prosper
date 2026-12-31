@@ -151,6 +151,9 @@ tag from the now-released section and put it on the new top draft.
   them waits for you. (#2792)
 - Process Inspector: the services can stand in groups, by when macOS starts them or by their type. Choose it in the
   View menu under "Group by"; each group shows how many services it has and can be closed. (#3370)
+- The Network tab of the Process Inspector now says which connections it leaves out: those of other users and of the
+  system. Names of remote hosts no longer stay at "…" after you leave the paused tab, and a slow reading keeps the
+  selected connection and its First seen time. (#3389)
 
 ## v2.215.0
 

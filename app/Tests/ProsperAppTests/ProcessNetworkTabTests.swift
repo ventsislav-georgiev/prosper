@@ -7,6 +7,7 @@ import XCTest
 /// #3374: made-up connections. A reading can be held, and the waits end by hand.
 final class FlowFeed: @unchecked Sendable {
     private let lock = NSLock()
+    private var _isOpen = false, _holdsNames = false, _names: [@Sendable () -> Void] = []
     private var _flows: [RawFlow] = [], _isCounted = true, _isOver = false, _reads = 0, _held = false, _waits = 0, _going = 0, _ended: Set<Int32> = [], _asked: [String] = [], _called: [Int32: String] = [:]
     var flows: [RawFlow] { get { lock.withLock { _flows } } set { lock.withLock { _flows = newValue } } }
     var isCounted: Bool { get { lock.withLock { _isCounted } } set { lock.withLock { _isCounted = newValue } } }
@@ -17,6 +18,11 @@ final class FlowFeed: @unchecked Sendable {
     /// The time of the marks.
     var isOver: Bool { get { lock.withLock { _isOver } } set { lock.withLock { _isOver = newValue } } }
     var reads: Int { lock.withLock { _reads } }
+    /// #3389: something of macOS stays open since the last reading.
+    var isOpen: Bool { lock.withLock { _isOpen } }
+    /// The names do not come before `tellNames`.
+    var holdsNames: Bool { get { lock.withLock { _holdsNames } } set { lock.withLock { _holdsNames = newValue } } }
+    func tellNames() { for one in lock.withLock({ let all = _names; _names = []; return all }) { one() } }
     var waits: Int { lock.withLock { _waits } }
     /// The addresses whose names were asked for.
     var asked: [String] { lock.withLock { _asked } }
@@ -25,15 +31,17 @@ final class FlowFeed: @unchecked Sendable {
     var source: FlowSource {
         FlowSource(counted: {
             while self.held { usleep(2_000) }
+            self.lock.withLock { self._isOpen = true }
             return self.isCounted ? self.flows : nil
-        }, opened: { self.flows }, program: { pid in
+        }, opened: { self.flows.map { var one = $0; one.key = "f " + one.key; return one } }, program: { pid in
             self.ended.contains(pid) ? nil : FlowProgram(id: ProcessIdentity(pid: pid, startSeconds: 10, startMicroseconds: 0), name: self.called[pid] ?? ["", "syncer", "browser"][Int(pid) % 3], path: "/usr/bin/true")
-        }, now: { Double(self.lock.withLock { self._reads += 1; return self._reads }) })
+        }, now: { Double(self.lock.withLock { self._reads += 1; return self._reads }) }, leave: { self.lock.withLock { self._isOpen = false } })
     }
     var names: FlowNames {
         FlowNames { address, _, done in
             self.lock.withLock { self._asked.append(address.text) }
-            done(address.text.hasSuffix(".4") ? "api.example.com" : nil)
+            let tell: @Sendable () -> Void = { done(address.text.hasSuffix(".4") ? "api.example.com" : nil) }
+            if self.holdsNames { self.lock.withLock { self._names.append(tell) } } else { tell() }
         }
     }
     func wait(_ time: Duration) async throws {
@@ -167,22 +175,25 @@ final class ProcessNetworkTabTests: XCTestCase {
         await s.next()
         XCTAssertEqual(s.feed.reads, 2)
 
+        XCTAssertTrue(s.feed.isOpen, "between two readings")
         s.covered = true
         NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: s.window)
-        await eventually("covered") { !s.live.isSeen }
+        await eventually("covered") { !s.live.isSeen && !s.feed.isOpen }
         ProcessCommand.refresh.run(in: s.model)
         for _ in 0..<10 { try await Task.sleep(for: .milliseconds(5)) }
         XCTAssertEqual(s.feed.reads, 2, "covered")
         s.covered = false
         NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: s.window)
         await eventually("seen again") { s.feed.reads == 3 && !s.live.isReading }
+        XCTAssertTrue(s.feed.isOpen)
         XCTAssertEqual(Set(s.texts(.receiveRate)), [ProcessCellContent.dash], "no rate over the time between")
 
         s.model.togglePause()
         for _ in 0..<10 { try await Task.sleep(for: .milliseconds(5)) }
-        XCTAssertEqual(s.feed.reads, 3, "paused")
+        XCTAssertTrue(s.feed.reads == 3 && !s.feed.isOpen, "paused")
         ProcessCommand.refresh.run(in: s.model)
         await eventually("asked for") { s.feed.reads == 4 && !s.live.isReading }
+        XCTAssertFalse(s.feed.isOpen, "once, and nothing stays open")
 
         let live = s.live
         s.feed.held = true
@@ -191,6 +202,57 @@ final class ProcessNetworkTabTests: XCTestCase {
         s.feed.held = false
         for _ in 0..<10 { try await Task.sleep(for: .milliseconds(5)) }
         XCTAssertTrue(live.list.rows.isEmpty && live.reader == nil && live.names == nil && live.list.main == nil, "closed during a reading")
+        await eventually("nothing stays open") { s.feed.reads == 5 && !s.feed.isOpen }
+    }
+
+    func testAnotherTabClosesWhatStaysOpen() async throws {
+        let s = try await stage()
+        XCTAssertTrue(s.feed.isOpen)
+        s.model.frame.change { $0.tab = ProcessTab.processes.name }
+        XCTAssertFalse(s.feed.isOpen)
+        s.model.frame.change { $0.tab = ProcessTab.network.name }
+        await eventually("open again") { s.feed.reads == 2 && !s.live.isReading && s.feed.isOpen }
+
+        s.feed.held = true
+        s.live.ask()
+        s.model.frame.change { $0.tab = ProcessTab.processes.name }
+        s.feed.held = false
+        await eventually("left during a reading") { s.feed.reads == 3 && !s.live.isReading }
+        XCTAssertFalse(s.feed.isOpen)
+    }
+
+    func testNamesThatHadNotComeWhenItWasLeft() async throws {
+        let s = try await stage()
+        s.model.togglePause()
+        s.feed.holdsNames = true
+        ProcessCommand.network(.names).run(in: s.model)
+        ProcessCommand.refresh.run(in: s.model)
+        await eventually("asked") { s.feed.reads == 2 && !s.live.isReading && s.texts(.host).contains("\u{2026}") }
+        s.model.frame.change { $0.tab = ProcessTab.processes.name }
+        s.feed.tellNames()               // too late: nobody looks
+        s.feed.holdsNames = false
+        s.model.frame.change { $0.tab = ProcessTab.network.name }
+        await eventually("named") { s.texts(.host).contains("api.example.com") && !s.texts(.host).contains("\u{2026}") }
+        XCTAssertEqual(s.feed.reads, 2, "the names alone: it is paused")
+    }
+
+    /// #3389: a reading that got no bytes in time comes from the open files, which have other ids.
+    func testASlowReadingKeepsTheSelectionAndFirstSeen() async throws {
+        let s = try await stage(), place = try XCTUnwrap(s.ports.firstIndex(of: "50001"))
+        s.table?.selectRowIndexes([place], byExtendingSelection: false)
+        await eventually("selected") { s.list.selection.count == 1 }
+        let chosen = s.list.selection
+        for isCounted in [false, true] {
+            s.feed.isCounted = isCounted
+            await s.next()
+            await s.settle()
+            XCTAssertEqual(s.live.totals.isCounted, isCounted)
+            XCTAssertEqual(s.list.selection, chosen)
+            XCTAssertEqual(s.list.visible.first { chosen.contains($0.id) }.flatMap { row in s.list.places[NetworkColumn.remotePort.rawValue].flatMap(row.cell)?.text }, "443")
+            XCTAssertTrue(s.list.visible.count == 5 && s.list.visible.allSatisfy { $0.mark == nil }, "none is new and none has ended")
+            XCTAssertTrue(s.texts(.firstSeen).allSatisfy { $0?.hasPrefix("before ") == true })
+            XCTAssertEqual(s.texts(.received).contains(ProcessCellContent.dash), !isCounted, "the bytes are unknown then")
+        }
     }
 
     func testPausedFromTheStart() async throws {
@@ -288,12 +350,12 @@ final class ProcessNetworkTabTests: XCTestCase {
 
     func testWhatIsNotShownIsSaid() async throws {
         let s = try await stage()
-        XCTAssertEqual((0..<3).map { s.live.field(length: $0).text }, ["5 connections, not those of macOS and other users", "5 connections", "5 connections"])
-        XCTAssertTrue(s.live.field(length: 0).tip.contains("of 2 programs") && s.live.field(length: 0).tip.contains("are not shown"))
+        XCTAssertEqual((0..<3).map { s.live.field(length: $0).text }, ["5 connections, not those of the system and other users", "5 connections", "5 connections"])
+        XCTAssertTrue(s.live.field(length: 0).tip.contains("of 2 programs") && s.live.field(length: 0).tip.contains("also of the parts of macOS that do") && s.live.field(length: 0).tip.contains("are not shown"))
         XCTAssertEqual(ProcessStatusBar.fields(s.model.frame.numbers, s.live, less: 0).last?.id, "network")
         s.feed.isCounted = false
         await s.next()
-        XCTAssertEqual((0..<3).map { s.live.field(length: $0).text }, ["5 connections, bytes not known, not those of macOS and other users", "5 connections, bytes not known", "5 connections"])
+        XCTAssertEqual((0..<3).map { s.live.field(length: $0).text }, ["5 connections, bytes not known, not those of the system and other users", "5 connections, bytes not known", "5 connections"])
         XCTAssertEqual(Set(s.texts(.received) + s.texts(.sendRate)), [ProcessCellContent.dash])
         s.feed.flows = []
         await s.next()

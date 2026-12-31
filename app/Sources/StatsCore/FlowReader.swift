@@ -3,7 +3,10 @@
 // one: the sockets among the open files, which have no bytes. Measured on macOS 27.3: without root it tells only of the
 // person's own programs, 130 connections in 4 ms, with the bytes since each began, also of those that were there before.
 //
-// Nothing stays open between two readings, nothing is written down, no name is looked up and nothing is sent.
+// #3389: one manager of the framework stays open from the first reading of a visit of the tab until `leave`: the tab is left,
+// covered or paused, or its window closes. macOS tells it of new and ended connections in between; nothing asks for bytes
+// then. It is one a visit because macOS 27.3.1 keeps about 5 kB of each that was destroyed. Never release it after that: another
+// macOS may do so itself. Nothing is written down, no name is looked up and nothing is sent.
 
 import Darwin
 import Foundation
@@ -20,6 +23,11 @@ public struct NetFlow: Sendable, Equatable {
     public let program: FlowProgram, socket: ProcessSocket
     /// Since it began; nil: not told.
     public let received: UInt64?, sent: UInt64?
+    /// Whose it is, its protocol and both its ends: all that both ways to read tell alike.
+    var ends: String {
+        func shown(_ address: ProcessSocket.Address?) -> String { address.map { "\($0.host)%\($0.zone) \($0.port)" } ?? "-" }
+        return "\(program.id.pid) \(program.id.startSeconds) \(program.id.startMicroseconds) \(socket.kind == .udp ? "u" : "t") \(shown(socket.local)) \(shown(socket.remote))"
+    }
     public init(id: String, program: FlowProgram, socket: ProcessSocket, received: UInt64? = nil, sent: UInt64? = nil) {
         (self.id, self.program, self.socket, self.received, self.sent) = (id, program, socket, received, sent)
     }
@@ -50,7 +58,14 @@ public struct FlowSource: Sendable {
     var program: @Sendable (Int32) -> FlowProgram?
     var now: @Sendable () -> Double = NetworkReader.monotonicSeconds
 
-    public static let live = FlowSource(counted: { NetStatistics.live?.read() }, opened: { FlowFiles.read() }, program: { FlowFiles.program($0) })
+    /// Nobody looks for now: what stays open between two readings is closed.
+    var leave: @Sendable () -> Void = {}
+
+    /// Another one each time: the visit ends at the latest when nobody has its reader any more.
+    public static var live: FlowSource {
+        let visit = FlowVisit { NetStatistics.live?.open($0, $1) }
+        return FlowSource(counted: { visit.read() }, opened: { FlowFiles.read() }, program: { FlowFiles.program($0) }, leave: { visit.leave() })
+    }
 }
 
 public struct FlowReader: Sendable {
@@ -59,6 +74,9 @@ public struct FlowReader: Sendable {
 
     /// nil: it has ended, or belongs to somebody else.
     public func program(_ pid: Int32) -> FlowProgram? { source.program(pid) }
+
+    /// The tab is left, covered or paused: nothing stays open. Does not wait; the next reading begins anew.
+    public func leave() { source.leave() }
 
     /// Never on the main thread.
     public func read() -> FlowReading {
@@ -110,6 +128,127 @@ public struct FlowRateBook: Sendable {
     }
 }
 
+// MARK: - The same connection
+
+/// The framework and the open files have ids of their own. When a reading comes the other way than the one before, a connection
+/// that one program has between the same two ends keeps the id it had; of several that look the same nobody can say which is which.
+public struct FlowSame: Sendable {
+    private var ends: [String: [String]] = [:], given: [String: String] = [:], isCounted: Bool?
+    public init() {}
+
+    public mutating func take(_ reading: FlowReading) -> FlowReading {
+        var reading = reading, used: Set<String> = [], ids = [String?](repeating: nil, count: reading.flows.count)
+        let now = Dictionary(grouping: reading.flows.indices) { reading.flows[$0].ends }
+        if let isCounted, isCounted != reading.isCounted {
+            for (key, places) in now {
+                if places.count == 1, let place = places.first, let old = ends[key], old.count == 1, let id = old.first, used.insert(id).inserted { ids[place] = id }
+            }
+        }
+        var new: [String: String] = [:]
+        for (place, flow) in reading.flows.enumerated() {
+            var id = ids[place] ?? given[flow.id] ?? flow.id
+            if ids[place] == nil { while !used.insert(id).inserted { id += "'" } }
+            if id != flow.id { new[flow.id] = id }
+            reading.flows[place] = NetFlow(id: id, program: flow.program, socket: flow.socket, received: flow.received, sent: flow.sent)
+        }
+        (ends, given, isCounted) = (now.mapValues { $0.map { reading.flows[$0].id } }, new, reading.isCounted)
+        return reading
+    }
+}
+
+// MARK: - One visit of the tab
+
+/// A manager of the framework, as a visit needs it. Each is called on the visit's queue, and calls back there.
+struct FlowManager: Sendable {
+    typealias Ask = @Sendable (_ done: @escaping @Sendable () -> Void) -> Void
+    /// The bytes first: without them the descriptions say 0 for each (measured on macOS 27.3.1).
+    let count: Ask, describe: Ask
+    let destroy: @Sendable () -> Void
+}
+
+/// Where the managers of a process live: one queue for all that is asked and answered, and one reading at a time.
+final class FlowLine: Sendable {
+    static let live = FlowLine()
+    let queue = DispatchQueue(label: "eu.illegible.prosper.flows", qos: .userInitiated), turn = NSLock()
+}
+
+/// Keeps one manager from the first reading until `leave`. Everything of it, the framework's own calls also, is on `line.queue`
+/// alone; a reading waits for its answer outside, so that a framework that hangs costs the time of a reading and no more.
+final class FlowVisit: @unchecked Sendable {
+    /// Of a source, by a number that no other one of the manager has; nil: it has ended.
+    typealias Tell = @Sendable (_ source: Int, _ flow: RawFlow?) -> Void
+    typealias Open = @Sendable (DispatchQueue, @escaping Tell) -> FlowManager?
+    private final class Answer: @unchecked Sendable {        // `flows` is written before the signal, and read after it
+        let came = DispatchSemaphore(value: 0)
+        var flows: [RawFlow]?
+    }
+    private let line: FlowLine, seconds: Double, open: Open
+    private var manager: FlowManager?, round = 0, isLeft = false
+    /// The reading that runs, and what it was told: nothing lands in one that is over.
+    private var reading: Answer?, told: [Int: RawFlow] = [:]
+
+    init(line: FlowLine = .live, seconds: Double = 3, open: @escaping Open) { (self.line, self.seconds, self.open) = (line, seconds, open) }
+
+    /// Nobody has the reader any more, so no reading runs.
+    deinit { if let manager { line.queue.async { manager.destroy() } } }
+
+    /// nil: there is no framework, or no answer in time. Then the manager goes, and the next reading makes another.
+    func read() -> [RawFlow]? {
+        line.turn.withLock {
+            let answer = Answer()
+            line.queue.async { self.begin(answer) }
+            let isWhole = answer.came.wait(timeout: .now() + seconds) == .success
+            line.queue.async { self.end(isWhole) }           // before the next one begins
+            return isWhole ? answer.flows : nil
+        }
+    }
+
+    /// Nobody looks. A reading that runs ends first. The next one makes another manager.
+    func leave() {
+        line.queue.async { if self.reading == nil { self.drop() } else { self.isLeft = true } }
+    }
+
+    private func begin(_ answer: Answer) {
+        (reading, told, isLeft) = (answer, [:], false)
+        if manager == nil {
+            round += 1
+            manager = open(line.queue) { [weak self, round] in self?.take($0, $1, of: round) }
+        }
+        guard let manager else { return finish(answer) }
+        manager.count { [weak self] in
+            guard let self, reading === answer else { return }
+            self.manager?.describe { [weak self] in
+                guard let self, reading === answer else { return }
+                // In the order in which the sources came: of two that look the same, each keeps its id.
+                answer.flows = told.sorted { $0.key < $1.key }.map(\.value)
+                finish(answer)
+            }
+        }
+    }
+
+    private func take(_ source: Int, _ flow: RawFlow?, of manager: Int) {
+        guard manager == round, reading != nil else { return }
+        told[source] = flow
+    }
+
+    private func finish(_ answer: Answer) {
+        (reading, told) = (nil, [:])
+        answer.came.signal()
+    }
+
+    private func end(_ isWhole: Bool) {
+        (reading, told) = (nil, [:])
+        if !isWhole || isLeft { drop() }
+    }
+
+    private func drop() {
+        round += 1                       // what the old one still says is nobody's
+        isLeft = false
+        manager?.destroy()
+        manager = nil
+    }
+}
+
 // MARK: - The framework
 
 /// NetworkStatistics, as much of it as a reading needs.
@@ -122,7 +261,7 @@ final class NetStatistics: @unchecked Sendable {         // only constants after
 
     enum Call: String, CaseIterable {
         case create = "NStatManagerCreate", addTCP = "NStatManagerAddAllTCP", addUDP = "NStatManagerAddAllUDP"
-        case onDescription = "NStatSourceSetDescriptionBlock", count = "NStatManagerQueryAllSources", ask = "NStatManagerQueryAllSourcesDescriptions", destroy = "NStatManagerDestroy"
+        case onDescription = "NStatSourceSetDescriptionBlock", onEnd = "NStatSourceSetRemovedBlock", count = "NStatManagerQueryAllSources", ask = "NStatManagerQueryAllSourcesDescriptions", destroy = "NStatManagerDestroy"
     }
     enum Key: String, CaseIterable {
         case pid = "PID", received = "RxBytes", sent = "TxBytes", state = "TCPState", local = "Local", remote = "Remote", provider = "Provider", start = "StartAbsoluteTime"
@@ -156,42 +295,38 @@ final class NetStatistics: @unchecked Sendable {         // only constants after
         (self.calls, words) = (calls, FlowWords(keys: keys, states: states))
     }
 
-    private final class Found: @unchecked Sendable {     // `all` only under the lock
-        private let lock = NSLock()
-        private var all: [RawFlow] = []
-        func add(_ one: RawFlow) { lock.withLock { all.append(one) } }
-        var flows: [RawFlow] { lock.withLock { all } }
-    }
-
-    /// nil: no answer in time. The framework calls back on a queue of this reading alone, also after `destroy`: a late answer
-    /// lands in a list that nobody has any more.
-    func read(seconds: Double = 3) -> [RawFlow]? {
+    /// A new manager, for everything TCP and UDP. On `queue`, where it also calls back.
+    func open(_ queue: DispatchQueue, _ tell: @escaping FlowVisit.Tell) -> FlowManager? {
         typealias Create = @convention(c) (CFAllocator?, DispatchQueue, AnyObject) -> UnsafeMutableRawPointer?
         typealias Plain = @convention(c) (UnsafeMutableRawPointer) -> Void
         typealias WithBlock = @convention(c) (UnsafeMutableRawPointer, AnyObject) -> Void
-        guard let create = calls[.create], let addTCP = calls[.addTCP], let addUDP = calls[.addUDP], let onDescription = calls[.onDescription],
+        guard let create = calls[.create], let addTCP = calls[.addTCP], let addUDP = calls[.addUDP], let onDescription = calls[.onDescription], let onEnd = calls[.onEnd],
               let count = calls[.count], let ask = calls[.ask], let destroy = calls[.destroy] else { return nil }
-        let found = Found(), words = words, answered = DispatchSemaphore(value: 0)
-        let set = unsafeBitCast(onDescription, to: WithBlock.self)
+        let words = words, setText = unsafeBitCast(onDescription, to: WithBlock.self), setEnd = unsafeBitCast(onEnd, to: WithBlock.self)
+        var last = 0
         let onNew: @convention(block) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Void = { source, _ in
             guard let source else { return }
+            last += 1
+            let number = last            // the framework can put a new source where an old one was
             let onText: @convention(block) (CFDictionary?) -> Void = { text in
-                if let text = text as? [String: Any], let flow = words.flow(text) { found.add(flow) }
+                if let text = text as? [String: Any], let flow = words.flow(text) { tell(number, flow) }
             }
-            set(source, unsafeBitCast(onText, to: AnyObject.self))
+            let onGone: @convention(block) () -> Void = { tell(number, nil) }
+            setText(source, unsafeBitCast(onText, to: AnyObject.self))
+            setEnd(source, unsafeBitCast(onGone, to: AnyObject.self))
         }
-        let queue = DispatchQueue(label: "eu.illegible.prosper.flows", qos: .userInitiated)
-        guard let manager = unsafeBitCast(create, to: Create.self)(kCFAllocatorDefault, queue, unsafeBitCast(onNew, to: AnyObject.self)) else { return nil }
-        for add in [addTCP, addUDP] { unsafeBitCast(add, to: Plain.self)(manager) }
-        // The bytes first: without them the descriptions say 0 for each (measured on macOS 27.3.1).
-        let end = DispatchTime.now() + seconds
-        let isWhole = [count, ask].allSatisfy { call in
-            let onEnd: @convention(block) () -> Void = { answered.signal() }
-            unsafeBitCast(call, to: WithBlock.self)(manager, unsafeBitCast(onEnd, to: AnyObject.self))
-            return answered.wait(timeout: end) == .success
+        guard let made = unsafeBitCast(create, to: Create.self)(kCFAllocatorDefault, queue, unsafeBitCast(onNew, to: AnyObject.self)) else { return nil }
+        for add in [addTCP, addUDP] { unsafeBitCast(add, to: Plain.self)(made) }
+        nonisolated(unsafe) let manager = made               // the closures below are called on `queue` alone
+        func asking(_ call: UnsafeMutableRawPointer) -> FlowManager.Ask {
+            let call = unsafeBitCast(call, to: WithBlock.self)
+            return { done in
+                let onDone: @convention(block) () -> Void = { done() }
+                call(manager, unsafeBitCast(onDone, to: AnyObject.self))
+            }
         }
-        unsafeBitCast(destroy, to: Plain.self)(manager)
-        return isWhole ? found.flows : nil
+        let end = unsafeBitCast(destroy, to: Plain.self)
+        return FlowManager(count: asking(count), describe: asking(ask), destroy: { end(manager) })
     }
 }
 

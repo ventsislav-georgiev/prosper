@@ -161,7 +161,7 @@ struct NetworkRows: Sendable {
 
 /// What the status bar says of the connections.
 struct NetworkTotals: Equatable, Sendable {
-    static let left = "not those of macOS and other users"
+    static let left = "not those of the system and other users"
     var count = 0, programs = 0, isCounted = true
 
     init() {}
@@ -174,7 +174,7 @@ struct NetworkTotals: Equatable, Sendable {
     }
     var hint: String {
         ["All connections in the list, also those that a search or the View menu hides, of \(programs.formatted()) \(programs == 1 ? "program" : "programs").",
-         "They are those of your own programs. The connections of other users and of macOS itself are not shown.",
+         "They are those of the programs that run as you, also of the parts of macOS that do. The connections of other users and of the system are not shown.",
          isCounted ? nil : "The bytes are not known: this macOS did not tell them, so the list comes from the open files of the programs."].compactMap { $0 }.joined(separator: "\n")
     }
 }
@@ -200,8 +200,8 @@ final class ProcessNetworkLive: ObservableObject, ProcessTabField {
     private var reading: Task<Void, Never>?, waiting: Task<Void, Never>?
     /// The last answer of the reader, for the rows that are made again when names come.
     private var answered: FlowReading?
-    private var times = ProcessSocketTimes(), book = FlowRateBook(), rates: [String: FlowRates] = [:], programs: [String: FlowProgram] = [:]
-    private var wasOn = false, isStarted = false, wasNaming = false
+    private var times = ProcessSocketTimes(), same = FlowSame(), book = FlowRateBook(), rates: [String: FlowRates] = [:], programs: [String: FlowProgram] = [:]
+    private var wasOn = false, wasSeen = false, isStarted = false, wasNaming = false
     /// Asked for while a reading runs: one more follows it. Or names came: the rows are made once more.
     private var isAsked = false, isNewOwed = false
 
@@ -265,12 +265,13 @@ final class ProcessNetworkLive: ObservableObject, ProcessTabField {
     func stop() {
         for running in [reading, waiting] { running?.cancel() }
         names?.forget()
+        reader?.leave()
         (reading, waiting, watch, model, reader, names, services) = (nil, nil, nil, nil, nil, nil, nil)
         (list.main, list.focusField, list.focusTable, list.onOption, list.onColumns, list.opening, list.openingHint) = (nil, nil, nil, nil, nil, nil, nil)
         list.copying = []
         list.empty()
-        (answered, times, book, rates, programs) = (nil, ProcessSocketTimes(), FlowRateBook(), [:], [:])
-        (wasOn, isStarted, isAsked, isNewOwed) = (false, false, false, false)
+        (answered, times, same, book, rates, programs) = (nil, ProcessSocketTimes(), FlowSame(), FlowRateBook(), [:], [:])
+        (wasOn, wasSeen, isStarted, isAsked, isNewOwed) = (false, false, false, false, false)
     }
 
     // MARK: when it reads
@@ -282,10 +283,11 @@ final class ProcessNetworkLive: ObservableObject, ProcessTabField {
 
     /// The tab, the cover, the pause or the interval changed.
     func look() {
-        let isOn = isSeen && !refresh.isPaused
-        defer { wasOn = isOn }
+        let isOn = isSeen && !refresh.isPaused, isBack = isSeen && !wasSeen
+        defer { (wasOn, wasSeen) = (isOn, isSeen) }
         if !isSeen { names?.rest() }
         guard isOn else {
+            reader?.leave()
             waiting?.cancel()
             waiting = nil
             if wasOn {
@@ -293,6 +295,7 @@ final class ProcessNetworkLive: ObservableObject, ProcessTabField {
                 book = FlowRateBook()           // the next rate would be that of the whole time between
             }
             if isSeen, state == .late, reading == nil { state = .paused }
+            if isBack, isNaming { remake() }            // names that had not come when it was left are asked for once more
             return
         }
         if !wasOn { ask() } else if waiting != nil { wait() }
@@ -307,8 +310,10 @@ final class ProcessNetworkLive: ObservableObject, ProcessTabField {
         if state == .paused { state = .late }
         reading = Task { [weak self] in
             let answer = await ProcessDetailWork.kernel { reader.read() }
-            guard let self, !Task.isCancelled else { return }
+            guard let self, !Task.isCancelled else { return reader.leave() }
+            if !isSeen || refresh.isPaused { reader.leave() }       // left before the reading began, or asked for while paused
             if isSeen {
+                let answer = same.take(answer)
                 times.take(answer.flows.map(\.id), at: Date())
                 rates = book.take(answer)
                 answered = answer
