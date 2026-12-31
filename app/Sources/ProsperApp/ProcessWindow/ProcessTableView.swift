@@ -125,6 +125,9 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     private var isArranging = false
     /// #3124: fingers on the trackpad or the mouse on the scroll bar; a menu of the app is open.
     private var isScrolling = false, isInMenu = false
+    /// #3231: where a choice with Shift began and how far it goes now: the programs, so a refresh moves neither. nil: by the choice.
+    private var began: ProcessIdentity?, reached: ProcessIdentity?
+    private var isByKey = false
 
     init(model: ProcessInspectorModel, icons: ProcessIcons = ProcessIcons()) {
         self.model = model
@@ -153,6 +156,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         table.dataSource = self
         table.delegate = self
         table.onBranchKey = { [weak self] open in self?.branchKey(open: open) ?? false }
+        table.onRowKey = { [weak self] in self?.rowKey($0, extends: $1) ?? false }
         table.isQuiet = { [weak model] in model?.isAsking ?? false }
         table.onFind = { [weak model] in if model?.isAsking == false { model?.focusField?() } }
         table.onRefresh = { [weak model] in if model?.isAsking == false { model?.refreshNow() } }
@@ -541,6 +545,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     func tableViewSelectionDidChange(_ notification: Notification) {
         guard !isRefreshing else { return }
         away = []
+        if !isByKey { noteChoice() }
         tellSelection()
     }
 
@@ -913,6 +918,69 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         return true
     }
 
+    // MARK: rows by keys (#3231)
+
+    private func place(of id: ProcessIdentity?) -> Int? { id.flatMap { id in shown.firstIndex { $0.id == id } } }
+
+    /// The person chose otherwise, by mouse or with the keys of macOS: one row is a new start, a longer run keeps its own.
+    private func noteChoice() {
+        let chosen = table.selectedRowIndexes
+        guard let first = chosen.first, let last = chosen.last, shown.indices.contains(last) else { return (began, reached) = (nil, nil) }
+        let start = place(of: began), isRun = chosen.count == last - first + 1
+        if first != last, isRun, start == first || start == last {
+            reached = shown[start == first ? last : first].id
+        } else {
+            (began, reached) = first == last ? (shown[first].id, shown[first].id) : (nil, nil)
+        }
+    }
+
+    private func rowKey(_ key: ProcessRowKey, extends: Bool) -> Bool {
+        let there = shown.indices.filter { !isEnded($0) }, chosen = table.selectedRowIndexes
+        guard let first = there.first, let last = there.last else { return false }
+        // Where the start or the end has gone, the other end of what is chosen takes its place.
+        func farther(from place: Int?) -> Int? {
+            guard let top = chosen.first, let bottom = chosen.last else { return place }
+            return place.map { abs($0 - top) > abs($0 - bottom) ? top : bottom } ?? bottom
+        }
+        let begun = place(of: began), now = place(of: reached) ?? farther(from: begun), start = begun ?? (reached == nil ? chosen.first : farther(from: now)) ?? now
+        let inSight = table.rows(in: table.visibleRect), top = max(inSight.location, first)
+        if key == .toggle {
+            guard let place = now ?? there.first(where: { $0 >= top }), !isEnded(place) else { return true }
+            choose(chosen.symmetricDifference([place]), from: place, to: place)
+            return true
+        }
+        let height = table.rect(ofRow: first).height, clip = scroll.contentView
+        let page = height > 0 ? max(Int((clip.bounds.height - clip.contentInsets.top) / height) - 1, 1) : 1
+        let wanted = switch key {
+        case .first: first
+        case .last: last
+        case .up: now.map { $0 - 1 } ?? last
+        case .down: now.map { $0 + 1 } ?? first
+        case .pageUp: (now ?? top) - page
+        case .pageDown, .toggle: (now ?? top) + page
+        }
+        // Past one that has ended and is still shown.
+        let target = key.goesUp ? there.last { $0 <= max(wanted, first) } ?? first : there.first { $0 >= min(wanted, last) } ?? last
+        guard extends else {
+            choose([target], from: target, to: target)
+            return true
+        }
+        let from = start ?? target, old = now ?? from
+        var new = chosen
+        new.subtract(IndexSet(min(from, old)...max(from, old)))
+        new.formUnion(IndexSet((min(from, target)...max(from, target)).filter { !isEnded($0) || chosen.contains($0) }))
+        choose(new, from: from, to: target)
+        return true
+    }
+
+    private func choose(_ rows: IndexSet, from start: Int, to place: Int) {
+        isByKey = true
+        table.selectRowIndexes(rows, byExtendingSelection: false)
+        isByKey = false
+        (began, reached) = (shown[start].id, shown[place].id)
+        table.scrollRowToVisible(place)
+    }
+
     private func go(to place: Int) -> Bool {
         guard shown.indices.contains(place), !isEnded(place) else { return false }
         table.selectRowIndexes([place], byExtendingSelection: false)
@@ -923,8 +991,31 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
 
 // MARK: - Views
 
+/// #3231: the keys that choose rows and are not left to macOS.
+enum ProcessRowKey: Equatable {
+    case first, last, pageUp, pageDown, up, down, toggle
+
+    /// Without Shift the arrows stay the system's.
+    init?(_ event: NSEvent, _ held: NSEvent.ModifierFlags) {
+        if held == .control, event.keyCode == 49 { self = .toggle; return }
+        guard held.isEmpty || held == .shift else { return nil }
+        switch event.specialKey {
+        case .home?: self = .first
+        case .end?: self = .last
+        case .pageUp?: self = .pageUp
+        case .pageDown?: self = .pageDown
+        case .upArrow? where held == .shift: self = .up
+        case .downArrow? where held == .shift: self = .down
+        default: return nil
+        }
+    }
+    var goesUp: Bool { self == .first || self == .pageUp || self == .up }
+}
+
 final class ProcessNSTableView: NSTableView {
     var onBranchKey: ((_ open: Bool) -> Bool)?
+    /// #3231: macOS only scrolls with these, or does nothing. false: there is no row.
+    var onRowKey: ((_ key: ProcessRowKey, _ extends: Bool) -> Bool)?
     var onFind: (() -> Void)?, onRefresh: (() -> Void)?, onPause: (() -> Void)?
     var onEndKey: ((_ force: Bool) -> Bool)?, onOpen: (() -> Void)?
     var onTab: ((_ back: Bool) -> Bool)?
@@ -998,6 +1089,7 @@ final class ProcessNSTableView: NSTableView {
         let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if held.isEmpty, event.specialKey == .rightArrow || event.specialKey == .leftArrow,
            onBranchKey?(event.specialKey == .rightArrow) == true { return }
+        if let key = ProcessRowKey(event, held), onRowKey?(key, held == .shift) == true { return }
         if event.keyCode == 48, held.isEmpty || held == .shift, onTab?(held == .shift) == true { return }
         if held.isEmpty, event.keyCode == 36 || event.keyCode == 76, let onOpen {      // #3122: Return, once however long it is held
             if !event.isARepeat { onOpen() }

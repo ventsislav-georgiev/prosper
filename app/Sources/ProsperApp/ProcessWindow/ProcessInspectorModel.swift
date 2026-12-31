@@ -101,8 +101,16 @@ actor ProcessReader {
     }
 
     /// A text typed between two readings. nil: another one was typed before this one's turn came.
-    func find(_ search: RowSearch, in rows: [ProcessRow]) -> RowsFound? {
-        Task.isCancelled ? nil : finder.find(search, in: rows)
+    /// #3231: `asksSigners`: those that the search needs are read first; `rows` has them then, else it is nil.
+    func find(_ search: RowSearch, in rows: [ProcessRow], ended: [ProcessRow] = [], asksSigners: Bool = false,
+              first: Set<ProcessIdentity> = []) async -> (found: RowsFound, rows: [ProcessRow]?)? {
+        guard !Task.isCancelled else { return nil }
+        var signed: [ProcessRow]?
+        if asksSigners, search.needsSigners, let book, rows.contains(where: \.isSignerAwaited) {
+            signed = await book.fill(rows, .signing, first: first)
+            if Task.isCancelled { return nil }
+        }
+        return (finder.find(search, in: (signed ?? rows) + ended), signed)
     }
 }
 
@@ -294,6 +302,8 @@ final class ProcessInspectorModel: ObservableObject {
         frame.network.join(self)        // #3374
         actions.announce = { [weak self] in self?.announce($0) }
         actions.onWaited = { [weak self] in self?.refreshNow() }
+        actions.goTo = { [weak self] in self?.go(to: $0) }
+        actions.showHidden = { [weak self] in self?.showHidden($0) }
         guard let notes else { return }
         actions.noteItems = { [weak self] in self?.noteItems($0) ?? [] }
         noteWatch = notes.changes.sink { [weak self] in MainActor.assumeIsolated { self?.notesChanged() } }
@@ -334,6 +344,7 @@ final class ProcessInspectorModel: ObservableObject {
         actions.stop()
         choice.stop()
         frame.stop()
+        coming = nil
         search = RowSearch()
         status = RowSearchStatus()
         found = RowsFound()
@@ -420,7 +431,8 @@ final class ProcessInspectorModel: ObservableObject {
         round += 1
         // #3116: nobody sees the GPU column of a covered window; the windows of single programs show its readings too.
         // #3198: and nobody asks for the sessions then.
-        let reads = (isCovered ? reads.subtracting([.gpu, .sessions, .services]) : reads).union(alsoReads()).union(statusReads.intersection(.coalitions))
+        // #3231: nor for the signers: what is known of them stays.
+        let reads = (isCovered ? reads.subtracting([.gpu, .sessions, .services, .signing]) : reads).union(alsoReads()).union(statusReads.intersection(.coalitions))
         lastStatusReads = statusReads
         return (tree, query, reads, statusReads, reads.isDisjoint(with: .facts) ? [] : onScreen?() ?? [],
                 ProcessRowPast(last: last, marks: marks, isGap: isGap, round: round, off: coloursOff), noteLook, sessionLook, serviceLook, !isCovered)
@@ -476,6 +488,7 @@ final class ProcessInspectorModel: ObservableObject {
             }
         }
         if reading != nil { askArguments() }
+        goToComing()
         goToNewest(of: came)
         if isAskedAgain {
             isAskedAgain = false
@@ -521,6 +534,7 @@ final class ProcessInspectorModel: ObservableObject {
             new.hidden = found.hidden.subtracting(rows.lazy.map(\.id)).subtracting(marks.ended.keys).count
             new.rules = frame.settings.hides
         }
+        new.waiting = found.waiting
         if fields.contains(.visible) { new.visible = rows.lazy.filter { !self.isEnded($0.id) }.count }
         if fields.contains(.topCPU) { new.topCPU = lastLeaders?.cpu }
         if fields.contains(.topDisk) { new.topDisk = lastLeaders?.disk }
@@ -557,14 +571,16 @@ final class ProcessInspectorModel: ObservableObject {
         return wanted
     }
 
-    /// #3149: from a service to its program: the tab Processes with its row chosen. A search or a rule that hides it stays, and is
-    /// named. nil: it is shown.
+    /// #3149: from a service to its program: the tab Processes with its row chosen. #3231: a search or a rule that hides it
+    /// stays, and a line in that tab names it and has a button for it. nil: the row or that line is shown.
     func goToProgram(_ pid: Int32) -> String? {
         let gone = "its program is not in the list of Processes. It may have ended, or the list is older"
         guard !isStopped, !isAsking, let row = last.last(where: { $0.id.pid == pid }), !isEnded(row.id),
               actions.isThere(EndTarget(id: row.id, name: row.shownName)) else { return gone }
-        if isRuledOut(row.id) { return "a rule of the View menu hides its program in the tab Processes" }
-        if let fitting = found.fitting, !fitting.contains(row.id) { return "the search in the tab Processes hides its program" }
+        if isFilteredOut(row.id) {
+            tellHidden(row)
+            return nil
+        }
         if tree.isTree {
             var once = Set<ProcessIdentity>()
             let all = ProcessTable.treeOrder(last.filter { once.insert($0.id).inserted }.sorted(by: FlatTree.older))
@@ -588,6 +604,59 @@ final class ProcessInspectorModel: ObservableObject {
         frame.change { $0.tab = ProcessTab.processes.name }
         announce("\(row.shownName), in the tab Processes")
         return nil
+    }
+
+    // MARK: hidden, show it? (#3231)
+
+    /// The search or a rule keeps its row out of the list. One that stands there grey, above its programs, is there.
+    private func isFilteredOut(_ id: ProcessIdentity) -> Bool {
+        (isRuledOut(id) || found.fitting.map { !$0.contains(id) } ?? false) && !rows.contains { $0.id == id }
+    }
+
+    /// What hides it, by what is set now and not by the last answer of the reader.
+    private func hiders(of row: ProcessRow) -> (rules: Set<ProcessHideRule>, search: Bool) {
+        (frame.settings.hides.filter { $0.hides(row) }, search.isOn && found.fitting.map { !$0.contains(row.id) } ?? false)
+    }
+
+    private func tellHidden(_ row: ProcessRow) {
+        let (rules, isSearch) = hiders(of: row), text = ProcessText.shown(search.text.trimmingCharacters(in: .whitespaces))
+        let by = ProcessHideRule.allCases.filter(rules.contains).map { "\u{201C}\($0.title)\u{201D} in the View menu" }
+            + (isSearch ? ["the search \u{201C}\(text.count > 40 ? String(text.prefix(39)) + "\u{2026}" : text)\u{201D}"] : [])
+        frame.change { $0.tab = ProcessTab.processes.name }
+        guard !by.isEmpty else { return coming = row.id }           // taken away already; the answer is on its way
+        actions.say([EndNote(id: row.id, text: "\(row.shownName) (\(row.id.pid)) is hidden by \(by.joined(separator: " and "))", isRunning: true, isHidden: true)])
+    }
+
+    /// To a row that may be hidden, as from the card to the parent.
+    private func go(to id: ProcessIdentity) {
+        if rows.contains(where: { $0.id == id }) { actions.pick?(id) } else if let why = goToProgram(id.pid) { actions.tell(id, "Go to Process: \(why)") }
+    }
+
+    /// The program that is chosen as soon as it is no longer hidden.
+    private var coming: ProcessIdentity?
+
+    /// "Show It": only what hides this one goes.
+    func showHidden(_ id: ProcessIdentity) {
+        guard !isStopped, !isAsking, let row = last.last(where: { $0.id == id }) else { return }
+        coming = id
+        let (rules, isSearch) = hiders(of: row)
+        if !rules.isEmpty {
+            frame.change { $0.hides.subtract(rules) }
+            hidesChanged()
+        }
+        if isSearch { type("") }
+        goToComing()
+    }
+
+    /// After each answer about what is hidden. Where the person has hidden it again meanwhile, that stays.
+    private func goToComing() {
+        guard let id = coming else { return }
+        guard let row = last.last(where: { $0.id == id }) else { return coming = nil }
+        let (rules, isSearch) = hiders(of: row)
+        guard rules.isEmpty, !isSearch else { return coming = nil }
+        guard !isRuledOut(id) else { return }           // the answer is on its way
+        coming = nil
+        if let why = goToProgram(id.pid) { actions.tell(id, "Go to Process: \(why)") }
     }
 
     func turnOffRules() {
@@ -807,7 +876,8 @@ final class ProcessInspectorModel: ObservableObject {
     // MARK: columns (#3087)
 
     /// What the next reading has to take: for the shown columns and for the one the rows are sorted by.
-    private var reads: ProcessReads { ProcessColumn.reads(columns, sort: tree.sort) }
+    /// #3231: and for the search and the rules.
+    private var reads: ProcessReads { ProcessColumn.reads(columns, sort: tree.sort).union(query.needsSigners ? .signing : []) }
 
     /// #3198: who finds the sessions. nil: the column stays empty.
     var sessions: ProcessSessionBook?
@@ -933,7 +1003,7 @@ final class ProcessInspectorModel: ObservableObject {
         tree.searchChanged()
         guard new.isOn else {
             guard wasOn else { return }
-            found = RowsFound(hidden: found.hidden)
+            found = RowsFound(hidden: query.hides.isEmpty ? [] : found.hidden)      // #3231: a rule may have gone with the same button
             if hasRead, query.isNeeded { match() }          // a rule whose answer was on its way
             reorder()
             return
@@ -949,13 +1019,19 @@ final class ProcessInspectorModel: ObservableObject {
     }
 
     /// The rows stay as they are until the reader has the answer: matching never holds the main thread.
-    private func match() {
+    /// #3231: `after`: so many signers were missing the last time. Asked again until none comes any more; the rest have the
+    /// next reading. During a reading nobody is asked: its end does it.
+    private func match(after: Int = .max) {
         matching?.cancel()
-        let reader = reader, search = query, rows = last + marks.endedRows
+        let reader = reader, search = query, rows = last, ended = marks.endedRows, asks = !isCovered && !isReading
+        let first = asks && search.needsSigners ? onScreen?() ?? [] : []
         matching = Task { [weak self] in
-            guard let found = await reader.find(search, in: rows), !Task.isCancelled else { return }
-            self?.found = found
-            self?.reorder()
+            guard let (found, signed) = await reader.find(search, in: rows, ended: ended, asksSigners: asks, first: first), !Task.isCancelled, let self else { return }
+            if let signed { last = signed }
+            self.found = found
+            reorder()
+            goToComing()
+            if signed != nil, found.waiting > 0, found.waiting < after { match(after: found.waiting) }
         }
     }
 
@@ -978,6 +1054,7 @@ final class ProcessInspectorModel: ObservableObject {
         actions.take(last, new)
         onChange?()
         dropRuledOut()
+        actions.dropHidden { isFilteredOut($0) }
         tellList()
         actions.fillCard()
     }

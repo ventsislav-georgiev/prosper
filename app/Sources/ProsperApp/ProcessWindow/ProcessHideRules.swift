@@ -4,12 +4,13 @@ import StatsCore
 /// #3124: which programs the View menu keeps out of the list. A rule hides rows and nothing else: the totals, the graphs, the
 /// groups and the leaders are still of the whole Mac. The raw value is what is stored.
 enum ProcessHideRule: String, CaseIterable, Sendable {
-    case others, macOS
+    case others, macOS, signed
 
     var title: String {
         switch self {
         case .others: "Hide Other Users' Processes"
         case .macOS: "Hide Apple's System Processes"
+        case .signed: "Hide Signed Processes"
         }
     }
 
@@ -17,6 +18,7 @@ enum ProcessHideRule: String, CaseIterable, Sendable {
         switch self {
         case .others: "Show only the programs that run as you"
         case .macOS: "Leave out the programs that are part of macOS, whoever runs them"
+        case .signed: "Leave out the programs signed by Apple or by a known developer. One that is only ad hoc signed, changed since or not known yet stays"
         }
     }
 
@@ -25,6 +27,7 @@ enum ProcessHideRule: String, CaseIterable, Sendable {
         switch self {
         case .others: row.userID != ownUser
         case .macOS: ProcessRowTraits.isOfMacOS(row)
+        case .signed: row.facts.signing.value.map { $0.signer == .apple || $0.signer == .developer } ?? false      // #3231
         }
     }
 
@@ -42,4 +45,9 @@ extension Set<ProcessHideRule> {
     func hidden(in rows: [ProcessRow]) -> Set<ProcessIdentity> {
         isEmpty ? [] : Set<ProcessIdentity>(rows.lazy.filter { row in contains { $0.hides(row) } }.map(\.id))
     }
+}
+
+extension ProcessRow {
+    /// #3231: macOS has not said yet who signed it. One that is just being made is asked later.
+    var isSignerAwaited: Bool { state != .starting && (facts.signing == .notAsked || facts.signing == .late) }
 }

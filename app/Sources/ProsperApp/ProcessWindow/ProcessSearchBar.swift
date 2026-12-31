@@ -6,7 +6,7 @@ import SwiftUI
 struct ProcessSearchField: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var model: ProcessInspectorModel
-    static let placeholder = "Search name, path, user or pid:"
+    static let placeholder = "Search name, path, user, pid: or signer:"
     static let menuID = "process.search"
     /// From this width on the names of the modes stand in the field and there is still room to type.
     nonisolated static var named: CGFloat { sz(230) }        // #3151: 280 left the names out as soon as a count stood beside the field

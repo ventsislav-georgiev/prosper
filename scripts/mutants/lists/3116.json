@@ -45,7 +45,7 @@
   {
    "name": "read-under-another-window",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
-   "old": "(isCovered ? reads.subtracting([.gpu, .sessions, .services]) : reads).union(alsoReads())",
+   "old": "(isCovered ? reads.subtracting([.gpu, .sessions, .services, .signing]) : reads).union(alsoReads())",
    "new": "reads.union(alsoReads())",
    "filter": "ProcessGPUColumnTests/testItIsReadOnlyWhileItCanBeSeen",
    "expect": "killed"

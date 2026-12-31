@@ -139,6 +139,8 @@ struct EndNote: Equatable, Identifiable {
     /// Still there, or still as it was. The line goes when the program does.
     var isRunning = false
     var offersForce = false
+    /// #3231: its row is hidden by the search or a rule of the View menu: "Show It".
+    var isHidden = false
     var more: More?
 
     static func refused(_ target: EndTarget, _ why: String) -> EndNote {
@@ -266,6 +268,8 @@ final class ProcessActions: ObservableObject {
     var windows: ProcessWindowAccess?
     /// The table sets both: the keys go back to it, and it selects a row.
     var giveKeys: (() -> Void)?, pick: ((ProcessIdentity) -> Void)?
+    /// #3231: to a row that may be hidden; and what hides it goes, then it is chosen. The model sets both.
+    var goTo: ((ProcessIdentity) -> Void)?, showHidden: ((ProcessIdentity) -> Void)?
     var announce: (String) -> Void = { _ in }
     /// #3025: the wait after a sent End is over; the model reads once, also while paused, so that ended rows go.
     var onWaited: (() -> Void)?
@@ -309,7 +313,7 @@ final class ProcessActions: ObservableObject {
         isStopped = true
         for wait in waits.values { wait.cancel() }
         waits = [:]
-        (giveKeys, pick) = (nil, nil)
+        (giveKeys, pick, goTo, showHidden) = (nil, nil, nil, nil)
         question = nil
         notes = []
         card = nil
@@ -657,6 +661,12 @@ final class ProcessActions: ObservableObject {
     /// A line about one program that is not about ending it.
     func tell(_ id: ProcessIdentity, _ text: String) { say([EndNote(id: id, text: text)]) }
 
+    /// #3231: lines about hidden rows go when the row is no longer hidden.
+    func dropHidden(unless isHidden: (ProcessIdentity) -> Bool) {
+        let left = notes.filter { !$0.isHidden || isHidden($0.id) }
+        if left != notes { notes = left }
+    }
+
     /// #3167: that line is over.
     func untell(_ id: ProcessIdentity) { if notes.contains(where: { $0.id == id }) { notes.removeAll { $0.id == id } } }
 
@@ -684,7 +694,7 @@ final class ProcessActions: ObservableObject {
     func fillCard() {
         var new: ProcessCardContent?
         if isCardOpen, selected.count == 1, let id = selected.first, let row = reading.first(where: { $0.id == id }) {
-            new = ProcessCardContent(row, in: reading, shown: rows)
+            new = ProcessCardContent(row, in: reading)
         }
         if new != card { card = new }
     }

@@ -328,7 +328,8 @@ final class ProcessServiceWindowTests: XCTestCase {
         r.s.model.type("launcher")
         await eventually("searched") { r.s.model.rows.count == 1 }
         model.goToProgram()
-        XCTAssertEqual(model.actions.notes.last?.text, "com.example.sync: the search in the tab Processes hides its program")
+        XCTAssertTrue(model.actions.notes.isEmpty, "#3231: the main window says it")
+        XCTAssertEqual(r.s.model.actions.notes.last?.text.hasSuffix("(412) is hidden by the search \u{201C}launcher\u{201D}"), true)
         // The main window is closed: it opens, and the row is chosen after its first reading.
         r.s.window.close()
         model.goToProgram()

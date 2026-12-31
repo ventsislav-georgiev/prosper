@@ -21,7 +21,7 @@
      "old": "state.withLock { $0.labels[id] = .some(hash?.hash) }", "new": "_ = hash?.hash",
      "expect": "killed", "filter": "ProcessSessionBookTests/testALabelIsReadOnceAndKnownWhenItsNameIs", "note": "the label is made up"},
     {"name": "m7_a_covered_window_asks", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
-     "old": "reads.subtracting([.gpu, .sessions, .services])", "new": "reads.subtracting(.gpu)",
+     "old": "reads.subtracting([.gpu, .sessions, .services, .signing])", "new": "reads.subtracting(.gpu)",
      "expect": "killed", "filter": "ProcessSessionBookTests/testACoveredWindowAsksNothing"},
     {"name": "m8_a_selection_with_a_program_outside", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
      "old": "if of.count != 1 || of.contains(nil) { new.selectedSession = nil }", "new": "if of.count > 2 { new.selectedSession = nil }",

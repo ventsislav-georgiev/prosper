@@ -23,6 +23,15 @@ struct RowSearch: Equatable, Sendable {
 
     /// Only blanks are no search.
     var isOn: Bool { !text.allSatisfy(\.isWhitespace) }
+    /// #3231: "signer:ad hoc": the words after it. nil: it does not ask for the signer.
+    var signerWords: [String]? { Self.signerWords(RowMatcher.Form.folded.of(text.trimmingCharacters(in: .whitespacesAndNewlines))) }
+    static let signerMark = "signer:"
+    static func signerWords(_ typed: String) -> [String]? {
+        guard typed.lowercased().hasPrefix(signerMark) else { return nil }
+        return typed.dropFirst(signerMark.count).split(whereSeparator: \.isWhitespace).map(String.init)
+    }
+    /// #3231: nobody else has the signers of all programs read.
+    var needsSigners: Bool { hides.contains(.signed) || signerWords?.isEmpty == false }
     /// Something can be hidden, so somebody has to look.
     var isNeeded: Bool { isOn || !hides.isEmpty }
 }
@@ -32,6 +41,7 @@ enum RowSearchProblem: String, Equatable, Sendable {
     case broken = "This pattern is not valid. Nothing is hidden."
     case slow = "This pattern takes too long. Nothing is hidden."
     case noNumber = "Type a number after pid:. Nothing is hidden."
+    case noSigner = "Type a word after signer:, such as apple, developer, a team or ad hoc. Nothing is hidden."
 
     /// #3094: beside the field; the whole text is its tooltip.
     var short: String {
@@ -39,6 +49,7 @@ enum RowSearchProblem: String, Equatable, Sendable {
         case .broken: "Not a valid pattern"
         case .slow: "Pattern too slow"
         case .noNumber: "pid: needs a number"
+        case .noSigner: "signer: needs a word"
         }
     }
 }
@@ -71,7 +82,10 @@ struct RowMatcher: Sendable {
         let comment: String?
         /// #3198: as in its column; nil while that is not shown.
         let session: String?
-        init(_ row: ProcessRow, _ form: Form) {
+        /// #3231: as in the column "Signed by"; nil while no search asks for it, or macOS does not say.
+        let signer: String?
+        init(_ row: ProcessRow, _ form: Form, signer: String? = nil) {
+            self.signer = signer.map((form == .exact ? Form.exact : .folded).of)
             name = form.of(row.name)
             shown = row.shownName == row.name ? nil : form.of(row.shownName)
             path = row.path.map(form.of)
@@ -85,11 +99,14 @@ struct RowMatcher: Sendable {
         case all                            // no search, or a problem: everything fits
         case pid(Int32?)                    // nil: a number no process can have
         case text(String)
+        case signer([String])               // #3231: all of these words
         case fuzzy(String)
         case regex(NSRegularExpression)
     }
 
     let search: RowSearch
+    /// #3231: the texts need the signer.
+    var asksSigner: Bool { if case .signer = rule { true } else { false } }
     let form: Form
     let problem: RowSearchProblem?
     private let rule: Rule
@@ -114,6 +131,8 @@ struct RowMatcher: Sendable {
             } else {
                 rule = .pid(Int32(digits))
             }
+        } else if ofPrograms, let words = RowSearch.signerWords(exact ? needle : plain) {
+            if words.isEmpty { (rule, problem) = (.all, .noSigner) } else { rule = .signer(words) }
         } else if isRegex {
             if let regex = try? NSRegularExpression(pattern: form.of(search.text), options: exact ? [] : .caseInsensitive) {
                 rule = .regex(regex)
@@ -141,6 +160,7 @@ struct RowMatcher: Sendable {
         switch rule {
         case .all: return true
         case .pid(let wanted): found = pid == wanted
+        case .signer(let words): found = texts.signer.map { signer in words.allSatisfy { signer.range(of: $0, options: .literal) != nil } } ?? false
         case _ where pid == number: found = true
         case .text(let needle):
             found = [texts.name, texts.shown, texts.path, texts.user, texts.comment, texts.session].contains { $0?.range(of: needle, options: .literal) != nil }
@@ -160,7 +180,7 @@ struct RowMatcher: Sendable {
         let text = form.of(text), found: Bool?
         switch rule {
         case .all: return true
-        case .pid: found = false
+        case .pid, .signer: found = false
         case .text(let needle): found = text.range(of: needle, options: .literal) != nil
         case .fuzzy(let needle): found = text.split(separator: "/").contains { SearchScore.isSubsequence(needle, of: String($0)) }
         case .regex(let regex): found = Self.first(regex, in: [text], isLate)
@@ -193,6 +213,8 @@ struct RowsFound: Equatable, Sendable {
     var fitting: Set<ProcessIdentity>?
     /// #3124: what the rules hide, whether it fits the search or not.
     var hidden: Set<ProcessIdentity> = []
+    /// #3231: of so many programs it is not known yet who signed them, and the search or a rule asks for it.
+    var waiting = 0
     var problem: RowSearchProblem?
 }
 
@@ -203,7 +225,7 @@ struct RowFinder: Sendable {
     static let limit: UInt64 = 250_000_000
 
     private struct Known: Sendable {
-        let row: (name: String, path: String?, user: String?, comment: String?, session: String?)
+        let row: (name: String, path: String?, user: String?, comment: String?, session: String?, signer: String?)
         let texts: RowMatcher.Texts
         var fits: Bool?
     }
@@ -217,6 +239,7 @@ struct RowFinder: Sendable {
     mutating func find(_ search: RowSearch, in rows: [ProcessRow], limit: UInt64 = RowFinder.limit) -> RowsFound {
         var found = fitting(search, in: rows, limit)
         found.hidden = search.hides.hidden(in: rows)
+        if search.needsSigners { found.waiting = rows.lazy.filter(\.isSignerAwaited).count }
         return found
     }
 
@@ -240,12 +263,13 @@ struct RowFinder: Sendable {
         now.reserveCapacity(rows.count)
         for row in rows {
             var item: Known
+            let signer = matcher.asksSigner ? row.facts.signing.value.flatMap(ProcessFormat.signer) : nil
             // A program that starts another one in its place keeps its identity and gets a new name.
-            if let old = known[row.id], old.row == (row.name, row.path, row.user, row.comment, row.session?.text) {
+            if let old = known[row.id], old.row == (row.name, row.path, row.user, row.comment, row.session?.text, signer) {
                 item = old
             } else {
                 folded += 1
-                item = Known(row: (row.name, row.path, row.user, row.comment, row.session?.text), texts: .init(row, matcher.form))
+                item = Known(row: (row.name, row.path, row.user, row.comment, row.session?.text, signer), texts: .init(row, matcher.form, signer: signer))
             }
             if item.fits == nil {
                 asked += 1

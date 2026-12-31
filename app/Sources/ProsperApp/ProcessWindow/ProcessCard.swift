@@ -21,7 +21,7 @@ struct ProcessCardContent: Equatable {
     let user: String
     let parent: Parent?
 
-    init(_ row: ProcessRow, in reading: [ProcessRow], shown: [FlatRow]) {
+    init(_ row: ProcessRow, in reading: [ProcessRow]) {
         id = row.id
         name = row.shownName
         file = row.path
@@ -32,7 +32,7 @@ struct ProcessCardContent: Equatable {
         }
         let above = ProcessDetailSource.parent(of: row, in: reading)
         parent = Parent(pid: row.parentPID, name: above?.shownName,
-                        row: above.flatMap { above in shown.contains { $0.id == above.id } ? above.id : nil })
+                        row: above?.id)
     }
 
     var path: String { file.map(ProcessText.shown) ?? "Not known" }
@@ -86,7 +86,7 @@ struct ProcessCard: View {
             if let parent = card.parent {
                 line("Parent") {
                     if let row = parent.row {
-                        Button { actions.pick?(row) } label: { value(parent.text).underline() }
+                        Button { actions.goTo?(row) } label: { value(parent.text).underline() }
                             .buttonStyle(.plain).help("Select the parent")
                             .accessibilityLabel("Select the parent, \(parent.text)")
                     } else {

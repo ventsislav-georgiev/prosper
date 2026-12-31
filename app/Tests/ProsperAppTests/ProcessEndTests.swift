@@ -561,7 +561,7 @@ final class ProcessEndTests: XCTestCase {
         watch.cancel()
 
         let row = try XCTUnwrap(card.parent?.row)
-        s.actions.pick?(row)
+        s.actions.goTo?(row)
         XCTAssertEqual(s.selected, [11])
         XCTAssertEqual(s.actions.card?.name, "launcher")
         s.select([13])
@@ -576,10 +576,10 @@ final class ProcessEndTests: XCTestCase {
 
     func testAYoungerProcessWithTheParentsNumberIsNotTheParent() {
         let rows = [fakeProcess(11, start: 50, name: "late"), fakeProcess(12, parent: 11, start: 20)]
-        let card = ProcessCardContent(rows[1], in: rows, shown: [])
+        let card = ProcessCardContent(rows[1], in: rows)
         XCTAssertEqual(card.parent, .init(pid: 11, name: nil, row: nil))
-        let hidden = ProcessCardContent(rows[1], in: [fakeProcess(11, name: "old"), rows[1]], shown: [])
-        XCTAssertEqual(hidden.parent, .init(pid: 11, name: "old", row: nil), "no row of it to select")
+        let old = fakeProcess(11, name: "old"), other = ProcessCardContent(rows[1], in: [old, rows[1]])
+        XCTAssertEqual(other.parent, .init(pid: 11, name: "old", row: old.id))
     }
 
     // MARK: real processes, only children these rows started

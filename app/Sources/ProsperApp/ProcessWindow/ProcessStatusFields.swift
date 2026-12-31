@@ -76,6 +76,8 @@ struct ProcessListNumbers: Equatable {
     /// Hidden by the rules of the View menu, and not on the list as the parent of another one.
     var hidden = 0
     var rules: Set<ProcessHideRule> = []
+    /// #3231: of so many programs the signer is still being read, for a rule or the search.
+    var waiting = 0
     /// nil: no reading yet.
     var visible: Int?
     /// nil: none, or the field is off.
@@ -108,7 +110,9 @@ extension ProcessStatusBar {
         case .used: return "Physical memory: \(dress(mac.usedText))"
         case .free: return "Free memory: \(dress(mac.freeText))"
         case .count:
-            let hidden = list.hidden > 0 && numbers.processes != nil ? " (\(list.hidden.formatted()) hidden)" : ""
+            let more = [list.hidden > 0 ? "\(list.hidden.formatted()) hidden" : nil,
+                        list.waiting > 0 ? "still reading \(list.waiting.formatted()) signature\(list.waiting == 1 ? "" : "s")" : nil].compactMap { $0 }
+            let hidden = more.isEmpty || numbers.processes == nil ? "" : " (\(more.joined(separator: ", ")))"
             return "Processes: \(numbers.processes.map { $0.formatted() } ?? dash)\(hidden)"
         case .threads: return "Threads: \(mac.threads.map { $0.formatted() } ?? dash)"
         case .visible: return "Visible: \(list.visible.map { $0.formatted() } ?? dash)"

@@ -188,7 +188,8 @@ final class ProcessWindowFinder {
             model.frame.change { $0.tab = ProcessTab.processes.name }
             return model.frame.services.actions.tell(Self.noteID, "\(found.label): \(why)")
         }
-        if old.ends { model.actions.ask(force: false, model.actions.selected) }
+        // #3231: a hidden one is not chosen yet: the others that are must not be asked about.
+        if old.ends, model.actions.selected.map(\.pid) == [found.pid] { model.actions.ask(force: false, model.actions.selected) }
     }
 }
 

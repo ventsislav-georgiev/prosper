@@ -391,7 +391,10 @@ final class ProcessServicesLive: ObservableObject, ProcessTabField {
     private func dress() {
         actions.announce = { [weak model] in model?.announce($0) }
         actions.giveKeys = { [weak model] in model?.focusTable?(false) }
-        actions.goTo = { [weak model] in model?.goToProgram($0) ?? "the window is closed" }
+        actions.goTo = { [weak model] pid in
+            guard let model else { return "the window is closed" }
+            return model.goToProgram(pid)       // #3231: nil is an answer: it is shown
+        }
         actions.onChange = { [weak self] in self?.redraw() }
         list.onOption = { [weak self] in
             self?.isOwed = true

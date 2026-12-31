@@ -156,6 +156,11 @@ tag from the now-released section and put it on the new top draft.
   selected connection and its First seen time. (#3389)
 - Agent Sessions and Agent Island: with several Macs, the groups of your other Macs now show also when you never
   touched Group tabs in Settings. If you turned Group tabs off yourself, it stays off. (#3364)
+- Process Inspector: the View menu can hide the programs signed by Apple or by a known developer, and `signer:apple`
+  in the search field finds programs by who signed them. Going to a program that the search or a View rule hides now
+  says which one it is and offers "Show It". (#3231)
+- Process Inspector: Home, End, Page Up and Page Down choose rows, also with Shift; Control-Space takes a row into the
+  selection or out of it; and a selection made with Shift keeps its start when the list refreshes. (#3231)
 
 ## v2.215.0
 

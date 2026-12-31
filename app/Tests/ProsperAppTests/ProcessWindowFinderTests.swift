@@ -187,7 +187,8 @@ final class ProcessWindowFinderTests: XCTestCase {
         try press(r, .option)
         r.screen.move(50, 50)
         r.screen.hear?(.choose)
-        XCTAssertEqual(r.notes, ["Other (15): the search in the tab Processes hides its program"])
+        XCTAssertEqual(r.notes, [])
+        XCTAssertEqual(r.s.model.actions.notes.map(\.text), ["other (15) is hidden by the search \u{201C}launcher\u{201D}"])
         r.s.model.type("")
         await eventually("no search") { !r.s.model.status.isOn }
         ProcessCommand.hide(.macOS).run(in: r.s.model)
@@ -195,9 +196,16 @@ final class ProcessWindowFinderTests: XCTestCase {
         try press(r, .option)
         r.screen.move(750, 250)
         r.screen.hear?(.choose)
-        XCTAssertEqual(r.notes, ["Sampled (20): a rule of the View menu hides its program in the tab Processes"])
+        XCTAssertEqual(r.notes, [])
+        XCTAssertEqual(r.s.model.actions.notes.last?.text, "\(Self.rows[3].shownName) (20) is hidden by \u{201C}Hide Apple's System Processes\u{201D} in the View menu")
         XCTAssertTrue(r.s.model.actions.question == nil, "a program that is not shown is not asked about")
         XCTAssertEqual(r.s.model.actions.selected, [])
+        // #3231: nor is another one that is chosen.
+        r.s.model.actions.select([Self.rows[0].id])
+        try press(r, .option)
+        r.screen.move(760, 250)
+        r.screen.hear?(.choose)
+        XCTAssertTrue(r.s.model.actions.question == nil && r.s.model.actions.selected == [Self.rows[0].id])
     }
 
     // MARK: every way out
