@@ -1,0 +1,30 @@
+{
+  "entry": 3464,
+  "filter": "WebHostListsTests|WebSignInsTests",
+  "mutants": [
+    {"name": "m1_a_living_frame_is_not_looked_at", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "isOnSite && !hasOutsideFrame ? committed", "new": "isOnSite ? committed",
+     "expect": "killed", "filter": "WebHostListsTests/testNoLandingOnAPageWithALivingFrameOfASignInHost", "note": "L3"},
+    {"name": "m2_a_step_back_is_not_looked_at", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "(hasOutsideFrame, comesBack) = (comesBack, false)", "new": "(hasOutsideFrame, comesBack) = (false, false)",
+     "expect": "killed", "filter": "WebHostListsTests/testAPageFromTheHistoryIsNoPlaceToLand", "note": "L3"},
+    {"name": "m3_a_part_of_the_never_list_keeps_its_cookies", "file": "app/Sources/ProsperWebBlock/WebHostLists.swift",
+     "old": "target.signIn.union(cookieless).contains(where: applies)", "new": "target.signIn.contains(where: applies)",
+     "expect": "killed", "filter": "WebHostListsTests/testAPartOfTheNeverListKeepsNoCookie", "note": "L3"},
+    {"name": "m4_the_end_moves_with_a_second_page", "file": "app/Sources/ProsperWebBlock/WebSignIns.swift",
+     "old": "request.until = request.needsPerson ? last :", "new": "request.until = request.needsPerson ? clock() + Self.untilPerson :",
+     "expect": "killed", "filter": "WebSignInsTests/testTheTimeForThePersonHasOneEnd", "note": "L1"},
+    {"name": "m5_a_question_taken_back_moves_the_end", "file": "app/Sources/ProsperWebBlock/WebSignIns.swift",
+     "old": "            limits(request)\n            if request.anewAt != nil {", "new": "            request.until = clock() + Self.untilLanding\n            if request.anewAt != nil {",
+     "expect": "killed", "filter": "WebSignInsTests/testQuestionsAfterTheSignatureDoNotMoveTheEnd", "note": "L1"},
+    {"name": "m6_going_on_gives_more_than_two_minutes", "file": "app/Sources/ProsperWebBlock/WebSignIns.swift",
+     "old": "last : min(last, clock() + Self.untilLanding)", "new": "last : last",
+     "expect": "killed", "filter": "WebSignInsTests/testTheTimeForThePersonHasOneEnd", "note": "L1"},
+    {"name": "m7_the_page_is_loaded_anew_twice", "file": "app/Sources/ProsperWebBlock/WebSignIns.swift",
+     "old": "(request.anewAt, request.isAnew) = (nil, true)", "new": "(request.anewAt, request.isAnew) = (clock() + Self.untilAnew, true)",
+     "expect": "killed", "filter": "WebSignInsTests/testASiteThatStaysIsLoadedAnewOnce", "note": "L2"},
+    {"name": "m8_a_command_sees_the_new_load", "file": "app/Sources/ProsperWebBlock/WebSignIns.swift",
+     "old": "(request.answered != nil || request.block == nil), request.answers)", "new": "(request.answered != nil && !request.isAnew || request.block == nil), request.answers)",
+     "expect": "killed", "filter": "WebHostListsTests/testASiteThatKeepsSuchAFrameIsLoadedAnewAndLands", "note": "L2"}
+  ]
+}

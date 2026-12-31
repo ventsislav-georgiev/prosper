@@ -624,6 +624,7 @@ extension WebHostListsTests {
         let isOffered = await until { request.needsPerson }
         XCTAssertTrue(isOffered)
         XCTAssertEqual(l.host.placed.count, shown + 1, "the pane is shown once more")
+        XCTAssertEqual(request.until, l.rig.start + .seconds(600), "#3464: time for the person")
         let waits = l.fields(try await l.send("web.sign_in", ["id": .string(request.id)]))
         XCTAssertEqual(waits, ["id": .string(request.id), "state": .string("sent"), "target": .string("t"), "block": .string(id), "reason": .string(WebSignIns.personsPage)])
         for (command, args) in [("web.click", ["ref": ControlJSON.string("s1:e1")]), ("web.snapshot", [:])] {
@@ -929,6 +930,103 @@ extension WebHostListsTests {
         XCTAssertEqual(request.state, .sent, "not before the removal")
         await isIn(request, .signedIn)
         XCTAssertEqual(l.rig.notes, ["waiting", "page", "question", "sent", "signed_in"])
+    }
+
+    /// #3464: it asks itself and stays, with a living frame of a sign-in host: loaded anew once, and nobody sees it before the landing.
+    func testASiteThatKeepsSuchAFrameIsLoadedAnewAndLands() async throws {
+        let framed = "<!doctype html><title>there</title><iframe src=\"https://\(Self.sign)/frame\"></iframe>"
+        for isForm in [false, true] {
+            let isAnew = OSAllocatedUnfairLock(initialState: false), held = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+            let s = try server(https: WebTestCertificate.all().named) { r, done in
+                guard r.path == "/stays" else { return Self.site(r, done) }
+                let answer: @Sendable () -> Void = { done(.init(type: "text/html", body: framed)) }
+                if isAnew.withLock({ $0 }) { held.withLock { $0 = answer } } else { answer() }
+            }
+            func pages() -> [String] { s.requests.filter { $0.path == "/stays" }.map(\.method) }
+            let l = landing(s), (request, block) = try await opened(l)
+            await moves(block, Self.sign, "/set")
+            await moves(block, Self.app, "/home")
+            _ = await js(block.view, isForm
+                ? "(() => { const f = document.createElement(`form`); f.method = `post`; f.action = `/stays`; document.body.append(f); f.submit(); return 1 })()"
+                : "location.href = `/stays#here`, 1")
+            let isThere = await until { block.view.title == "there" && s.saw("/frame") == 1 && !block.view.isLoading }
+            XCTAssertTrue(isThere)
+            try l.rig.sent(request, from: Self.app)
+            XCTAssertTrue(request.state == .sent && block.hosts?.hasLanded == false)
+            isAnew.withLock { $0 = true }
+            l.rig.passes(WebSignIns.untilAnew)
+            l.commands.signIns.tick()
+            let isAsked = await until { held.withLock { $0 != nil } }
+            XCTAssertTrue(isAsked)
+            XCTAssertEqual(request.state, .sent)
+            XCTAssertEqual(block.hosts?.hasLanded, true, "the walls are narrow before the page comes")
+            for command in ["web.snapshot", "web.screenshot", "web.console", "web.reload"] {
+                let no = try await l.send(command, ["block": .string("w-1")])
+                XCTAssertEqual(no, .failure(WebBlockCommands.shutWords, code: "busy"), command)
+            }
+            held.withLock { $0 }?()
+            await isIn(request, .signedIn)
+            XCTAssertEqual(pages(), [isForm ? "POST" : "GET", "GET"], "once, and no form a second time")
+            XCTAssertEqual(block.port?.names.now, [Self.app, Self.part])
+            let left = await block.view.configuration.websiteDataStore.httpCookieStore.allCookies().map(\.domain).filter { $0.hasSuffix("idp.test") }
+            XCTAssertEqual(left, [])
+            let isDone = await until { !block.view.isLoading }
+            XCTAssertTrue(isDone)
+            XCTAssertEqual(s.saw("/frame"), 1, "the frame does not come again")
+            XCTAssertEqual(l.rig.notes, ["waiting", "page", "question", "sent", "signed_in"])
+        }
+    }
+
+    /// #3464: loaded anew it wants the sign-in host.
+    func testASiteThatCannotLandWhenLoadedAnewFails() async throws {
+        let isAnew = OSAllocatedUnfairLock(initialState: false)
+        let s = try server(https: WebTestCertificate.all().named) { r, done in
+            if r.path == "/framed", isAnew.withLock({ $0 }) { done(.init(status: "302 Found", headers: ["Location: https://\(Self.sign)/login"])) } else { Self.site(r, done) }
+        }
+        let l = landing(s), (request, block) = try await opened(l), port = block.port
+        await moves(block, Self.app, "/framed")
+        let isFramed = await until { s.saw("/frame") == 1 && !block.view.isLoading }
+        XCTAssertTrue(isFramed)
+        try l.rig.sent(request, from: Self.app)
+        isAnew.withLock { $0 = true }
+        l.rig.passes(WebSignIns.untilAnew)
+        l.commands.signIns.tick()
+        await isIn(request, .failed)
+        XCTAssertEqual(request.reason, WebSignIns.notAnew)
+        XCTAssertEqual(s.saw("/framed"), 2, "not a third time")
+        XCTAssertFalse(seen(s).contains { $0.host == Self.sign && $0.path == "/login" })
+        XCTAssertTrue(l.b.ids.isEmpty && request.login == nil)
+        XCTAssertEqual(port?.names.now, [])
+    }
+
+    /// #3464: such a page could bring a frame the guard is not asked about, so also one that shows none is no place to land.
+    func testAPageFromTheHistoryIsNoPlaceToLand() async throws {
+        let s = try site(), b = blocks(s), block = try await opened(b, start())
+        await goes(b, Self.app, "/home")
+        await goes(b, Self.app, "/home2")
+        XCTAssertEqual(block.landingHost, Self.app)
+        block.view.goBack()
+        let back = await titled(b, "a", "/home")
+        XCTAssertTrue(back, late)
+        XCTAssertNil(block.landingHost)
+        XCTAssertEqual(s.saw("/frame"), 0)
+        await goes(b, Self.app, "/home3")
+        XCTAssertEqual(block.landingHost, Self.app)
+    }
+
+    /// #3464: a part of the never list that is no sign-in host. Nothing is asked of it here.
+    func testAPartOfTheNeverListKeepsNoCookie() async throws {
+        let s = try site(), b = blocks(s), block = try await opened(b, start(parts: [Self.part, "x.okta.com"]))
+        let cookies = block.view.configuration.websiteDataStore.httpCookieStore
+        for host in ["x.okta.com", Self.part] {
+            await cookies.setCookie(try XCTUnwrap(HTTPCookie(properties: [.name: "own", .value: "1", .domain: host, .path: "/", .secure: "TRUE"])))
+        }
+        let before = await cookies.allCookies().map(\.domain)
+        XCTAssertEqual(Set(before), ["x.okta.com", Self.part])
+        let landed = await block.lands()
+        XCTAssertTrue(landed)
+        let after = await cookies.allCookies().map(\.domain)
+        XCTAssertEqual(after, [Self.part])
     }
 
     /// Back to a page of the site that held such a frame: WebKit kept the page, and the landing takes that away.

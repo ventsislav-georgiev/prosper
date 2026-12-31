@@ -474,6 +474,17 @@ import WebKit
         return true
     }
 
+    /// #3464: only a living frame of a sign-in host, or one the page may have brought from the history, keeps the landing away.
+    var staysFramed: Bool { isOnSite && hasOutsideFrame }
+    private static let anewTime: Duration = .seconds(30)
+    /// #3464: loads that page anew behind the narrow walls, where the frame does not come again; the landing begins when it commits (`paged`).
+    /// By its plain address and not by `reload`: that is always a GET, so a page that is the answer to a form sends nothing again. Without
+    /// the fragment, or it would only be a move within the page.
+    func loadsAnew() async {
+        guard staysFramed, let url = shown.flatMap({ URL(string: String(Self.page($0))) }), shuts() else { return }
+        _ = await load(url, within: Self.anewTime)
+    }
+
     static let outsideCame = WebOpenState.failed("a page outside this sign-in came")
     /// G2 of #2921: such a page is on screen after the landing. Shut at once and ended in the next turn: WebKit takes no end of the process
     /// within its own news of a page.

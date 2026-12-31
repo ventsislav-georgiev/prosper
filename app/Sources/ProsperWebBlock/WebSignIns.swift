@@ -40,6 +40,10 @@ package enum WebSignInState: String, Sendable, CaseIterable {
     /// Makes the block of a sign-in and answers with its id; nil: there is none, and nothing is left of it. WebBlockCommands makes
     /// it with its host lists: one without them could go on from the sign-in to anywhere.
     package var open: @MainActor (WebSignInStart) async -> String? = { _ in nil }
+    /// #3464: whether the page is one of a site of the target, and only a living frame of a sign-in host keeps the landing away.
+    package var stays: @MainActor (_ block: String) -> Bool = { _ in false }
+    /// #3464: shuts as `shut` does and loads the plain address of that page anew: the page that comes lands like any other. Answers when the load is over.
+    package var anew: @MainActor (_ block: String) async -> Void = { _ in }
     /// Cuts the block's way out, then closes it. False: it is still there.
     package var close: @MainActor (_ block: String) -> Bool = { _ in true }
     /// #3355: the host of the block's page when the sign-in may land there now: a site of the target.
@@ -102,6 +106,10 @@ package enum WebSignInState: String, Sendable, CaseIterable {
     fileprivate var opening: String?
     /// From the first step of the landing to its end.
     fileprivate var isLanding = false
+    /// #3464: the last moment for the landing, counted from the first signature. Nothing moves it.
+    fileprivate var last: ContinuousClock.Instant?
+    /// #3464: when the page that asked, one of a site, is loaded anew unless it has gone on by then; and whether that was done.
+    fileprivate var anewAt: ContinuousClock.Instant?, isAnew = false
     /// What a "no" to the open question means.
     fileprivate var no = WebSignInState.refused, quiet = WebSignIns.Quiet.short
     fileprivate var sleeps: (@MainActor () -> Void)?
@@ -145,6 +153,10 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
     static let untilOpen: Duration = .seconds(30 * 60), untilQuestion: Duration = .seconds(5 * 60), forQuestion: Duration = .seconds(3 * 60)
     /// From the answer to the landing (section 4 of the plan).
     static let untilLanding: Duration = .seconds(2 * 60)
+    /// #3464: the same while a page of the sign-in waits for the person, and the most in all, however often a page comes, asks or goes on.
+    static let untilPerson: Duration = .seconds(10 * 60)
+    /// #3464: from the answer until a site that asked itself and stays is loaded anew: it may still be checking the signature.
+    static let untilAnew: Duration = .seconds(20)
     static let unused: Duration = .seconds(8 * 3600)
     /// How long a session may be missing before its requests end. It is missing for a moment while it restarts.
     static let missingFor: Duration = .seconds(60)
@@ -152,7 +164,7 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
     static let kept: Duration = .seconds(3600), mostKept = 32
 
     /// #3255: the longest a request can last once the phone has rung.
-    package static let longest = untilOpen + untilQuestion + forQuestion + untilLanding
+    package static let longest = untilOpen + untilQuestion + forQuestion + untilPerson
     /// #3255: whether the frames to the phone (#3254) are in this build. Without them nobody can answer, so Settings shows nothing
     /// of sign-ins.
     package static let hasPhoneFrames = false
@@ -274,6 +286,8 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
     static let personsPage = "a page of the sign-in waits for the person: it is beside your session on the Mac, and only they can go on in it"
     static let broken = "the sign-in was not completed after the passkey, so its page was closed and nothing of it is kept"
 
+    static let notAnew = "the page kept a part of another sign-in open after the passkey and could not be loaded again without it, so it was closed and nothing of it is kept"
+
     /// #3355, M3.6: whether no command may see `block` or act on it: while it is being opened, and from the signature to the landing. It asks for
     /// the signature and not for the state, which is `question` again when the page asks once more. `answers` goes up with each signature.
     func sight(of block: String) -> (isShut: Bool, answers: Int) {
@@ -289,7 +303,7 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
         guard let request = holder(of: block), request.answered != nil, request.state != .signedIn, !request.isLanding else { return }
         needsPerson(request, false)
         guard request.state == .sent, let host = seams.site(block), request.target?.sites.contains(host) == true else { return }
-        request.isLanding = true
+        (request.isLanding, request.anewAt) = (true, nil)
         let isShut = seams.shut(block)
         // In a later turn also when that failed: this one may be in the news of the page, where WebKit lets no block close.
         Task {
@@ -309,10 +323,33 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
     private func needsPerson(_ request: WebSignInRequest, _ yes: Bool) {
         guard request.needsPerson != yes else { return }
         (request.needsPerson, request.toldPerson) = (yes, false)
+        limits(request)
         request.changes += 1
         wakeAll()
-        changed()
+        arm()
         if yes, let block = request.block ?? request.opening { seams.show(block) }
+    }
+
+    /// #3464: how long a request with a signature may still take to land. `last` stands, whatever the page does.
+    private func limits(_ request: WebSignInRequest) {
+        guard let last = request.last else { return }
+        request.until = request.needsPerson ? last : min(last, clock() + Self.untilLanding)
+    }
+
+    /// #3464: a site asked itself, and its page stays with a living frame of a sign-in host: it is loaded anew, once, with the walls narrow already,
+    /// so that no such frame comes again. From here on the request lands or fails.
+    private func loadsAnew(_ request: WebSignInRequest) {
+        guard let block = request.block, seams.stays(block) else {
+            request.anewAt = clock() + Self.untilAnew   // it still opens, or another page is there
+            return
+        }
+        (request.anewAt, request.isAnew) = (nil, true)
+        Task {
+            await seams.anew(block)
+            guard request.state == .sent, !request.isLanding else { return }   // the landing began when the page came
+            request.why = Self.notAnew
+            finish(request, .failed)
+        }
     }
 
     /// The end of the landing, in the turn in which `seams.land` said that nothing is left. The one place where a sign-in becomes a login.
@@ -488,7 +525,7 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
 
     private func asks(_ request: WebSignInRequest, _ question: WebPasskeyQuestion) {
         // Not from the landing on: the hook is still in the page then.
-        guard request.state == .page || request.state == .sent, !request.isLanding, let soft = request.soft, let hard = request.hard else { return question.refuse() }
+        guard request.state == .page || request.state == .sent, !request.isLanding, !request.isAnew, let soft = request.soft, let hard = request.hard else { return question.refuse() }
         request.question = question
         request.until = min(hard, max(soft, clock() + Self.forQuestion))
         turn(request, .question)
@@ -496,12 +533,16 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
     }
 
     private func ended(_ request: WebSignInRequest, _ id: UUID, _ why: WebPasskeyEnd) {
-        guard request.question?.id == id else { return }
+        guard let question = request.question, question.id == id else { return }
         request.question = nil
         guard !request.state.isOver else { return }
         switch why {
         case .answered:
-            (request.answered, request.until) = (id, clock() + Self.untilLanding)
+            let now = clock()
+            // #3464: of the first signature. If each one counted anew, a page that asks again and again would never end.
+            (request.answered, request.last) = (id, request.last ?? now + Self.untilPerson)
+            request.anewAt = request.target?.sites.contains(question.ask.host) == true ? now + Self.untilAnew : nil
+            limits(request)
             request.answers += 1
             turn(request, .sent)
             if let block = request.block ?? request.opening {
@@ -516,7 +557,8 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
                 return changed()
             }
             // It has a signature already: for the agent this is not the page before the answer.
-            request.until = clock() + Self.untilLanding
+            limits(request)
+            if request.anewAt != nil { request.anewAt = clock() + Self.untilAnew }
             turn(request, .sent)
             arm()
         case .timeOver: finish(request, .timedOut)
@@ -528,7 +570,7 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
         guard !request.state.isOver else { return }
         if state == .refused { quiets(request) }
         (request.over, request.until, request.needsPerson) = (clock(), nil, false)
-        if state == .failed, request.answered != nil, request.state != .signedIn { request.why = Self.broken }
+        if state == .failed, request.answered != nil, request.state != .signedIn { request.why = request.why ?? Self.broken }
         turn(request, state)
         letSleep(request)
         if !closes(request) {   // never told as ended
@@ -603,6 +645,8 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
                 if now - request.used >= Self.unused { finish(request, .gone) }
             } else if let until = request.until, now >= until {
                 finish(request, request.state == .sent ? .failed : .timedOut)
+            } else if request.state == .sent, let at = request.anewAt, now >= at {
+                loadsAnew(request)
             }
         }
         // One whose block is still there stays, for `isStuck` and for End.
@@ -621,7 +665,7 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
         guard !open.isEmpty else { return }
         // Nobody tells of a session that ended before it had a block.
         var next: Duration = open.contains { $0.state != .signedIn } ? .seconds(10) : .seconds(60)
-        for case let until? in open.map({ $0.until }) { next = min(next, max(until - now, .zero)) }
+        for case let until? in open.map({ $0.until }) + open.map({ $0.state == .sent ? $0.anewAt : nil }) { next = min(next, max(until - now, .zero)) }
         timer = Task { [weak self, nap, next] in
             await nap(next)
             if !Task.isCancelled { self?.tick() }

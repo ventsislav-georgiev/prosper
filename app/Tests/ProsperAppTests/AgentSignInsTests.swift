@@ -320,7 +320,7 @@ import XCTest
     }
 
     func testSignInsHoldAnUpdateNoLongerThanOneCanLast() async throws {
-        XCTAssertEqual(WebSignIns.longest, .seconds(40 * 60))
+        XCTAssertEqual(WebSignIns.longest, .seconds(48 * 60))
         let dirty = TextViewerDirty()
         var installs = 0, isOver = false, naps = 0
         dirty.signInNap = { naps += 1; while !isOver, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(2)) } }

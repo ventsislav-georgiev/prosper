@@ -89,13 +89,14 @@ import XCTest
         return request
     }
     /// The block's page asks.
-    @discardableResult func question(_ request: WebSignInRequest) throws -> UUID {
-        let id = UUID()
-        try XCTUnwrap(starts.last).signIn.asks(WebPasskeyQuestion(id: id, ask: try PasskeySample.ask()))
+    @discardableResult func question(_ request: WebSignInRequest, from host: String = PasskeySample.host) throws -> UUID {
+        let id = UUID(), rp = host == PasskeySample.host ? "shop.example" : host
+        let ask = try PasskeyAsk(message: PasskeySample.message(["rpId": rp]), from: PasskeySample.origin(host), hosts: [host], secondsLeft: 300)
+        try XCTUnwrap(starts.last).signIn.asks(WebPasskeyQuestion(id: id, ask: ask))
         return id
     }
     func ends(_ id: UUID, _ why: WebPasskeyEnd) throws { try XCTUnwrap(starts.last).signIn.ended(id, why) }
-    func sent(_ request: WebSignInRequest) throws { try ends(try question(request), .answered) }
+    func sent(_ request: WebSignInRequest, from host: String = PasskeySample.host) throws { try ends(try question(request, from: host), .answered) }
     func login(_ name: String = "work-vault", _ session: String = "api") async throws -> WebSignInRequest {
         let request = try await page(name, session)
         try sent(request)
@@ -474,6 +475,117 @@ import XCTest
         XCTAssertEqual(left(), .seconds(81), "never over eight in all")
         try r.ends(last, .answered)
         XCTAssertEqual(left(), .seconds(120))
+    }
+
+    /// #3464: ten minutes from the first signature while a page waits for the person, and two when it goes on, but never later than these ten.
+    func testTheTimeForThePersonHasOneEnd() async throws {
+        let r = SignInRig(), request = try await r.page()
+        func left() -> Duration? { request.until.map { $0 - (r.start + r.later) } }
+        func waits() { r.signIns.waits("w-1", on: "https://other.test") }
+        try r.sent(request, from: "other.test")
+        XCTAssertEqual(left(), .seconds(120))
+        r.passes(.seconds(30))
+        waits()
+        XCTAssertEqual(request.reason, WebSignIns.personsPage)
+        XCTAssertEqual(left(), .seconds(570), "from the signature, not from the page")
+        r.passes(.seconds(100))
+        waits()
+        XCTAssertEqual(left(), .seconds(470), "the same page again")
+        r.signIns.arrived("w-1")
+        XCTAssertEqual(left(), .seconds(120), "it goes on")
+        r.passes(.seconds(20))
+        waits()
+        XCTAssertEqual(left(), .seconds(450), "a second page")
+        for why in [WebPasskeyEnd.stopped, .left] {
+            r.passes(.seconds(10))
+            try r.ends(try r.question(request, from: "other.test"), why)
+            XCTAssertEqual(left(), why == .stopped ? .seconds(440) : .seconds(430), "the page still waits")
+        }
+        r.passes(.seconds(30))
+        try r.sent(request, from: "other.test")
+        XCTAssertEqual(left(), .seconds(120), "a second signature")
+        waits()
+        XCTAssertEqual(left(), .seconds(400), "and the end is that of the first")
+        r.passes(.seconds(340))
+        r.signIns.arrived("w-1")
+        XCTAssertEqual(left(), .seconds(60), "the earlier of the two")
+        waits()
+        r.passes(.seconds(59))
+        r.signIns.tick()
+        XCTAssertEqual(request.state, .sent)
+        r.passes(.seconds(1))
+        r.signIns.tick()
+        XCTAssertEqual(request.state, .failed)
+        XCTAssertEqual(request.reason, WebSignIns.broken)
+        XCTAssertEqual(r.closed, ["w-1"])
+    }
+
+    /// #3464: a page that takes its question back again and again after the signature.
+    func testQuestionsAfterTheSignatureDoNotMoveTheEnd() async throws {
+        for why in [WebPasskeyEnd.stopped, .left] {
+            let r = SignInRig(), request = try await r.page()
+            try r.sent(request, from: "other.test")
+            let end = r.start + .seconds(600)
+            for _ in 0..<5 {
+                r.passes(.seconds(100))
+                try r.ends(try r.question(request, from: "other.test"), why)
+                XCTAssertLessThanOrEqual(try XCTUnwrap(request.until), end)
+            }
+            XCTAssertEqual(request.until, end)
+        }
+    }
+
+    /// #3464: the page that asked is one of a site and stays, with a living frame.
+    func testASiteThatStaysIsLoadedAnewOnce() async throws {
+        let r = SignInRig(), request = try await r.page(), s = r.signIns
+        var asked = 0, holds = true, stays = false
+        s.seams.stays = { _ in stays }
+        s.seams.anew = { _ in asked += 1; while holds { try? await Task.sleep(for: .milliseconds(2)) } }
+        try r.sent(request)
+        r.passes(.seconds(20))
+        s.tick()
+        stays = true
+        r.passes(.seconds(19))
+        s.tick()
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(asked, 0, "another page was there, so it waits anew")
+        r.passes(.seconds(1))
+        s.tick()
+        await r.until { asked == 1 }
+        try r.question(request)
+        XCTAssertTrue(request.state == .sent && request.question == nil, "no question any more")
+        r.passes(.seconds(40))
+        s.tick()
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(asked, 1, "once")
+        XCTAssertEqual(request.state, .sent)
+        holds = false
+        await r.until { request.state == .failed }
+        XCTAssertEqual(request.reason, WebSignIns.notAnew)
+        XCTAssertEqual(r.closed, ["w-1"])
+    }
+
+    /// #3464: only for a site that asked itself, and never over a question that is open.
+    func testWhatIsNotLoadedAnew() async throws {
+        let r = SignInRig(), request = try await r.page(), s = r.signIns
+        var asked = 0
+        s.seams.stays = { _ in true }
+        s.seams.anew = { _ in asked += 1 }
+        try r.sent(request, from: "other.test")
+        r.passes(.seconds(100))
+        s.tick()
+        try r.sent(request)
+        let open = try r.question(request)
+        r.passes(.seconds(30))
+        s.tick()
+        try r.ends(open, .stopped)
+        s.tick()
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(asked, 0)
+        XCTAssertEqual(request.state, .sent)
+        r.passes(.seconds(20))
+        s.tick()
+        await r.until { asked == 1 && request.state == .failed }
     }
 
     func testALoginNobodyUses() async throws {
