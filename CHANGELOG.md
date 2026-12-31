@@ -183,7 +183,8 @@ tag from the now-released section and put it on the new top draft.
 - Search Stacks no longer says "Not found" for a program whose functions are hidden or over the limit: it says which
   of the two it is. (#3381)
 - Process Inspector has a new column, Window Title: the title of the front window of each app, and how many more it
-  has. -   It is off at first, and it needs the Screen Recording permission. (#3369)
+  has. It is off at first, and it needs the Screen Recording permission. (#3369)
+- Process Inspector: an app that takes no clicks or keys any more has "(Not Responding)" beside its name. (#3369)
 - Process Inspector: the column "Signed by" shows the name of the developer beside the team, such as "Google LLC
   (EQHXZ8M8AV)", and a search such as signer:google finds programs by that name. The names are read in the background,
   and only while the column or the search needs them. (#3402)
