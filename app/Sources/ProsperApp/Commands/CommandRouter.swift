@@ -532,8 +532,8 @@ enum CommandRouter {
         for e in nativeEntries where e.meta != .openProcessInspector || snap.processInspector {
             if e.meta == .openSystemInformation, !snap.processInspector { continue }   // #3100: the same extension's
             if e.meta == .openFindFiles, !snap.processInspector { continue }   // #3375: likewise
-            if let s = SearchScore.score(q: q, tokens: tokens, matchText: e.haystack,
-                                         tieLen: e.title.count) {
+            if let s = e.meta == .openFindFiles ? findFilesScore(q: q, tokens: tokens)
+                : SearchScore.score(q: q, tokens: tokens, matchText: e.haystack, tieLen: e.title.count) {
                 hits.append(SearchHit(kind: .command, title: e.title, subtitle: "Prosper",
                                       score: s, commandIcon: e.icon, metaCommand: e.meta))
             }
@@ -605,8 +605,19 @@ enum CommandRouter {
          "waveform.path.ecg.rectangle", .openProcessInspector),
         ("System Information", "system information performance graphs cpu memory disk", "chart.xyaxis.line", .openSystemInformation),
         // #3375: found by other words for it too; those are never shown.
-        ("Who Has This Open", "who has this open file find open files in use handles", "doc.text.magnifyingglass", .openFindFiles),
+        (findFilesTitle, findFilesHaystack, "doc.text.magnifyingglass", .openFindFiles),
     ]
+
+    private static let findFilesTitle = "Who Has This Open"
+    static let findFilesHaystack = "who has this open file find open files in use handles"
+
+    /// #3386: a word of its title counts as anywhere. The other words are common ones ("use", "file"): with them it stands
+    /// below every app, since the weakest hit on an app's name has 101 points.
+    static func findFilesScore(q: String, tokens: [String]) -> Int? {
+        func score(_ text: String) -> Int? { SearchScore.score(q: q, tokens: tokens, matchText: text, tieLen: findFilesTitle.count) }
+        if let own = score(findFilesTitle.lowercased()), own > 200 { return own }
+        return score(findFilesHaystack).map { $0 / 10 }
+    }
 
     /// #2886: what finds the Sessions mode; the scored text, lowercased. Only words for the mode itself: a word-start hit
     /// scores above an app with a long name, so a common word here would take Return from it.

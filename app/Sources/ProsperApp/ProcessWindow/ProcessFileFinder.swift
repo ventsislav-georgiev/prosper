@@ -10,14 +10,15 @@ final class ProcessFileFinder: ObservableObject {
     nonisolated static let mostRows = 20_000
     nonisolated static let mostAtOnce = 4
     static let modes: [RowSearch.Mode] = [.matchCase, .regex]
-    static let idle = "Type a part of a path or a name and press Return, or drop a file or folder here."
+    static let idle = "Type a part of a path or a name and press Return, or drop files or folders here."
     static let nothing = "Nothing was found in the programs that were searched."
     static let noList = "macOS did not give the list of the programs."
+    static let notYet = "Nothing was searched yet."
 
     let list: PlainList
     @Published private(set) var search = RowSearch()
-    /// The path that was dropped, until the words are changed.
-    @Published private(set) var place: String?
+    /// The paths that were dropped, until the words are changed.
+    @Published private(set) var places: [String] = []
     @Published private(set) var problem: RowSearchProblem?
     @Published private(set) var isRunning = false
     @Published private(set) var status = ""
@@ -37,8 +38,11 @@ final class ProcessFileFinder: ObservableObject {
     var gap: @Sendable () async -> Void = { try? await Task.sleep(for: .milliseconds(100)) }
     private let source: ProcessFileSearchSource
 
+    /// What was asked of one program: how long it may take, and whether its answer is still wanted.
+    private struct Call { let clock: Task<Void, Never>, visit: ProcessWanted }
+    /// `visit`: of what comes before the first program.
     private var visit = ProcessWanted(), run = 0, query = ProcessFileQuery(RowSearch())
-    private var waiting: [Program] = [], asked: [ProcessIdentity: Task<Void, Never>] = [:], total = 0
+    private var waiting: [Program] = [], asked: [ProcessIdentity: Call] = [:], total = 0
     private var rows: [PlainListRow] = [], found = 0, owners: [String: Program] = [:]
     /// The list of the programs is there.
     private var hasBegun = false
@@ -58,28 +62,31 @@ final class ProcessFileFinder: ObservableObject {
 
     func type(_ text: String) {
         guard text != search.text else { return }
-        (search.text, place) = (text, nil)
+        (search.text, places) = (text, [])
         problem = ProcessFileQuery(search).matcher.problem
     }
 
     func toggle(_ mode: RowSearch.Mode) {
         search.toggle(mode)
-        place = nil
+        places = []
         problem = ProcessFileQuery(search).matcher.problem
     }
 
-    /// Of a file or folder that was dropped: its place is looked for, not its name. false: it is no file.
+    /// Of files and folders that were dropped: their places are looked for, not their names. false: none is a file.
     @discardableResult
     func drop(_ urls: [URL]) -> Bool {
-        guard !isStopped, let url = urls.first(where: \.isFileURL) else { return false }
-        let path = url.standardizedFileURL.path(percentEncoded: false)
-        search.text = path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
-        (place, problem) = (search.text, nil)
+        let paths = urls.filter(\.isFileURL).map { url in
+            let path = url.standardizedFileURL.path(percentEncoded: false)
+            return path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
+        }
+        guard !isStopped, !paths.isEmpty else { return false }
+        search.text = paths.joined(separator: ", ")
+        (places, problem) = (paths, nil)
         start()
         return true
     }
 
-    var canStart: Bool { place != nil || search.isOn && problem == nil }
+    var canStart: Bool { !places.isEmpty || search.isOn && problem == nil }
 
     // MARK: the search
 
@@ -95,11 +102,12 @@ final class ProcessFileFinder: ObservableObject {
         (rows, owners, said, hasBegun) = ([], [:], nil, false)
         list.empty()
         (isRunning, instead, status) = (true, PlainListRefresh.searching, PlainListRefresh.searching)
-        let run = run, place = place, search = search, programs = source.programs
+        let run = run, visit = visit, places = places, search = search, programs = source.programs
         Task { [weak self] in
             // A dropped path can lie on a disk that does not answer.
-            let query = if let place { await ProcessDetailWork.files { ProcessFileQuery(place: place) } } else { ProcessFileQuery(search) }
-            guard self?.isOn(run) == true else { return }
+            let query = if places.isEmpty { ProcessFileQuery(search) }
+                else { await ProcessFileSearch.line.run(isWanted: { visit.isOn }) { ProcessFileQuery(places: places) } }
+            guard let query, self?.isOn(run) == true else { return }
             let all = await ProcessDetailWork.kernel { programs() }
             self?.begin(run, query, all)
         }
@@ -123,11 +131,12 @@ final class ProcessFileFinder: ObservableObject {
     /// Asks the next programs, a few at a time.
     private func pump() {
         while isRunning, isSeen, asked.count < Self.mostAtOnce, let program = waiting.popLast() {
-            let run = run, visit = visit, query = query, source = source, patience = patience
-            asked[program.id] = Task { [weak self] in
+            let run = run, visit = ProcessWanted(), query = query, source = source, patience = patience
+            let clock = Task { [weak self] in
                 do { try await patience() } catch { return }
                 self?.take(program, ProcessFileFound(end: .silent), run)
             }
+            asked[program.id] = Call(clock: clock, visit: visit)
             Task { [weak self] in
                 if let found = await ProcessFileSearch.look(program, query, source, visit) { self?.take(program, found, run) }
             }
@@ -137,8 +146,8 @@ final class ProcessFileFinder: ObservableObject {
 
     /// The first answer for a program counts: its own, or that it took too long.
     private func take(_ program: Program, _ one: ProcessFileFound, _ run: Int) {
-        guard isOn(run), let clock = asked.removeValue(forKey: program.id) else { return }
-        clock.cancel()
+        guard isOn(run), let call = asked.removeValue(forKey: program.id) else { return }
+        leave([call])       // #3386: nothing of a read that took too long goes on beside the next ones
         count.take(one.end)
         if !one.rows.isEmpty {
             found += one.rows.count
@@ -161,14 +170,27 @@ final class ProcessFileFinder: ObservableObject {
 
     private func endCalls() {
         visit.stop()
-        for clock in asked.values { clock.cancel() }
+        leave(Array(asked.values))
         (asked, waiting) = ([:], [])
+    }
+
+    private func leave(_ calls: [Call]) {
+        for call in calls {
+            call.clock.cancel()
+            call.visit.stop()
+        }
+        ProcessFileSearch.sweep()
     }
 
     private func end(isWhole: Bool = true) {
         count.left = isWhole ? 0 : waiting.count + asked.count
         isRunning = false
         endCalls()
+        guard hasBegun else {
+            (instead, status) = (Self.notYet, "Stopped. \(Self.notYet)")
+            announce(status)
+            return
+        }
         instead = found == 0 ? Self.nothing : nil
         tell(isWhole ? "" : "Stopped. ")
         announce(status)
@@ -203,7 +225,7 @@ final class ProcessFileFinder: ObservableObject {
         isRunning = false
         endCalls()
         isStopped = true
-        (search, place, problem, said, status) = (RowSearch(), nil, nil, nil, "")
+        (search, places, problem, said, status) = (RowSearch(), [], nil, nil, "")
         (rows, owners) = ([], [:])
         list.empty()
     }

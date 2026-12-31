@@ -120,7 +120,7 @@ public final class TopProcessReader {
         var groups: [UInt64: Group] = [:]
         for id in silent.keys { groups[id] = source.usage(id).map { Group(usage: $0, time: source.now()) } }
 
-        let old = (before, self.groups)
+        let old = (before, self.groups, self.homes)
         (before, self.groups, self.homes) = (now, groups, homes)
         guard let last = old.0, let span, span > 0, span <= Self.longestSpan else { return [] }
 
@@ -148,7 +148,8 @@ public final class TopProcessReader {
                 told[home, default: Used()].watts = (told[home]?.watts ?? 0) + (used.watts ?? 0)
             }
         }
-        let mixed = Set(homes.values.lazy.map(\.group).filter { silent[$0] != nil })
+        // #3386: also where the last own member ended since the reading before.
+        let mixed = Set([homes, old.2].joined().lazy.map(\.value.group).filter { silent[$0] != nil })
         for (id, pid) in silent where pid > 0 {
             guard let from = old.1[id], let to = groups[id],
                   // What a member that ended had used stays in the group's numbers, and nobody tells it apart: a build next to a

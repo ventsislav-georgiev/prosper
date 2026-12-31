@@ -21,7 +21,7 @@
      "old": "while isRunning, isSeen, asked.count", "new": "while isRunning, asked.count",
      "expect": "killed", "filter": "ProcessFileFinderTests/testACoveredWindowAsksNoFurtherProgram", "note": "reads while nobody sees it"},
     {"name": "m7_a_dropped_path_is_words", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFileFinder.swift",
-     "old": "        (place, problem) = (search.text, nil)\n", "new": "        problem = nil\n",
+     "old": "        (places, problem) = (paths, nil)\n", "new": "        problem = nil\n",
      "expect": "killed", "filter": "ProcessFileFinderTests/testADroppedFolderFindsWhatIsBelowItAndNothingBesideIt", "note": "finds the folder beside it, too"},
     {"name": "m8_go_takes_the_next_owner_of_the_number", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFileFinder.swift",
      "old": "if let all, !all.contains(where: { $0.id == program.id }) {", "new": "if let all, !all.contains(where: { $0.id.pid == program.id.pid }) {",

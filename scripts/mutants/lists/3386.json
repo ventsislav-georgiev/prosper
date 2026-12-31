@@ -1,0 +1,30 @@
+{
+  "entry": 3386,
+  "filter": "ProcessFileFinderTests|TopProcessReaderTests|ProcessInspectorWindowTests/testTheOtherWordsOfWhoHasThisOpenStandBelowApps",
+  "mutants": [
+    {"name": "m1_the_names_of_a_program_are_not_counted_together", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFileSearch.swift",
+     "old": "if query.isPattern, spent > mostTime {", "new": "if query.isPattern, spent > .max - 1 {",
+     "expect": "killed", "filter": "ProcessFileFinderTests/testManyNamesThatEachTakeALittleEndTheProgram", "note": "the read goes on past the patience"},
+    {"name": "m2_the_search_uses_the_line_of_the_pages", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFileSearch.swift",
+     "old": "let found = await line.run(isWanted:", "new": "let found = await ProcessDetailWork.line.run(isWanted:",
+     "expect": "killed", "filter": "ProcessFileFinderTests/testTheSearchHasALineOfItsOwn", "note": "a dead disk makes the pages of every program window wait"},
+    {"name": "m3_a_read_that_took_too_long_goes_on", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFileFinder.swift",
+     "old": "        leave([call])", "new": "        call.clock.cancel()",
+     "expect": "killed", "filter": "ProcessFileFinderTests/testAReadThatTookTooLongAsksNothingMore", "note": "more than four reads at once"},
+    {"name": "m4_a_second_search_does_not_wait_for_the_first_call", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFileSearch.swift",
+     "old": "guard out[program] != nil else {", "new": "guard out[program]?.isEmpty == false else {",
+     "expect": "killed", "filter": "ProcessFileFinderTests/testASecondSearchFindsTheFilesOfProgramsThatAreStillOut", "note": "each search leaves one more call on a dead disk"},
+    {"name": "m5_stop_counts_programs_before_there_is_a_list", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFileFinder.swift",
+     "old": "        guard hasBegun else {\n", "new": "        guard hasBegun || total == 0 else {\n",
+     "expect": "killed", "filter": "ProcessFileFinderTests/testStopBeforeTheListOfTheProgramsIsThere", "note": "0 programs searched, 0 not"},
+    {"name": "m6_only_the_first_dropped_file", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFileFinder.swift",
+     "old": "        (places, problem) = (paths, nil)\n", "new": "        (places, problem) = (Array(paths.prefix(1)), nil)\n",
+     "expect": "killed", "filter": "ProcessFileFinderTests/testSeveralDroppedFilesAreAllSearchedFor", "note": "the others are left out without a word"},
+    {"name": "m7_other_words_rank_as_a_name", "file": "app/Sources/ProsperApp/Commands/CommandRouter.swift",
+     "old": "return score(findFilesHaystack).map { $0 / 10 }", "new": "return score(findFilesHaystack)",
+     "expect": "killed", "filter": "ProcessInspectorWindowTests/testTheOtherWordsOfWhoHasThisOpenStandBelowApps", "note": "use finds this before an app"},
+    {"name": "m8_the_last_own_member_that_ended_is_forgotten", "file": "app/Sources/StatsCore/TopProcessReader.swift",
+     "old": "Set([homes, old.2].joined()", "new": "Set([homes].joined()",
+     "expect": "killed", "filter": "TopProcessReaderTests/testTheLastOwnMemberThatEndedInASharedGroupIsNobodys", "note": "its use is told of the root program"}
+  ]
+}

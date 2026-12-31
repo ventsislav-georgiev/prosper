@@ -5,17 +5,22 @@ import os
 /// #3375: what is looked for in the names of open files.
 struct ProcessFileQuery: Sendable {
     let matcher: RowMatcher
-    /// Of a file or folder that was dropped: that one, and what is below it. Folded as `ProcessFolders` does.
-    let place: [UInt8]?
+    /// Of files and folders that were dropped: those, and what is below them. Folded as `ProcessFolders` does.
+    let places: [[UInt8]]?
+    /// Only a pattern can take long.
+    let isPattern: Bool
 
-    init(_ search: RowSearch) { (matcher, place) = (RowMatcher(search, ofPrograms: false), nil) }
-    /// The kernel tells a path without links, so the links in this one are followed: one call to its disk.
-    init(place path: String, real: (String) -> String? = CleanupFinder.realPath) { (matcher, place) = (RowMatcher(RowSearch()), ProcessFolders.folded(real(path) ?? path)) }
+    init(_ search: RowSearch) { (matcher, places, isPattern) = (RowMatcher(search, ofPrograms: false), nil, search.modes.contains(.regex)) }
+    /// The kernel tells a path without links, so the links in these are followed: one call each to its disk.
+    init(places paths: [String], real: (String) -> String? = CleanupFinder.realPath) {
+        (matcher, places, isPattern) = (RowMatcher(RowSearch()), paths.map { ProcessFolders.folded(real($0) ?? $0) }, false)
+    }
 
     /// nil: a pattern was still not done when `isLate` said true.
     func fits(_ name: String, isPath: Bool, isLate: () -> Bool) -> Bool? {
-        guard let place else { return matcher.fits(name, isLate: isLate) }
-        return isPath && ProcessFolders.isIn(ProcessFolders.folded(name), place)
+        guard let places else { return matcher.fits(name, isLate: isLate) }
+        let path = isPath ? ProcessFolders.folded(name) : []
+        return isPath && places.contains { ProcessFolders.isIn(path, $0) }
     }
 }
 
@@ -52,20 +57,28 @@ enum ProcessFileSearch {
     typealias Program = ProcessFileSearchSource.Program
     /// Processor time for one name. A pattern that takes longer ends the search.
     static let limit: UInt64 = 250_000_000
+    /// #3386: and for all names of one program together, well below the patience of the search.
+    static let mostTime: UInt64 = 2_000_000_000
+    static let threadTime: @Sendable () -> UInt64 = { clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) }
     static let endedWord = "ended"
 
     static func id(_ program: ProcessIdentity) -> String { "\(program.pid) \(program.startSeconds) \(program.startMicroseconds)" }
 
     /// One program, beside the main thread. `isWanted` is asked between two names.
     static func look(_ program: Program, _ query: ProcessFileQuery, _ source: ProcessFileSearchSource, limit: UInt64 = ProcessFileSearch.limit,
-                     isWanted: () -> Bool) -> ProcessFileFound {
-        var found = ProcessFileFound(), known: [String: Bool] = [:]
+                     clock: () -> UInt64 = ProcessFileSearch.threadTime, isWanted: () -> Bool) -> ProcessFileFound {
+        var found = ProcessFileFound(), known: [String: Bool] = [:], spent: UInt64 = 0
         /// nil: no more names are wanted.
         func fits(_ name: String, shown: String, isPath: Bool) -> Bool? {
             guard isWanted() else { return nil }
             if let before = known[name] { return before }
-            let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
-            func isLate() -> Bool { !isWanted() || clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start > limit }
+            if query.isPattern, spent > mostTime {
+                found.end = .tooSlow
+                return nil
+            }
+            let start = clock()
+            func isLate() -> Bool { !isWanted() || clock() - start > limit }
+            defer { spent += clock() - start }
             for text in shown == name ? [name] : [name, shown] {
                 guard let isHit = query.fits(text, isPath: isPath, isLate: isLate) else {
                     if isWanted() { found.end = .tooSlow }
@@ -145,14 +158,64 @@ enum ProcessFileSearch {
         return new
     }
 
-    /// The calls that are out. One that a disk keeps for good is not made a second time at the next search.
-    private static let out = OSAllocatedUnfairLock<Set<ProcessIdentity>>(initialState: [])
+    /// #3386: a line of the search's own, so a disk that does not answer never holds up the pages of a program's window. Four
+    /// reads run at once; the other places are for calls that such a disk keeps.
+    static let mostOut = 12
+    static let line = ProcessCallLine(most: mostOut, mostLast: 0)
 
-    /// As `look`, in the line of all such calls. nil: nobody wanted it any more.
+    /// Of a later search: it waits until the earlier call for the same program is back.
+    private struct Next: Sendable { let visit: ProcessWanted, go: CheckedContinuation<Bool, Never> }
+    /// The programs with a call that is out. One that a disk keeps for good is not made a second time at the next search.
+    private static let out = OSAllocatedUnfairLock<[ProcessIdentity: [Next]]>(initialState: [:])
+
+    /// true: no other call for this program is out, and none begins before `isBack`. false: nobody wanted it any more.
+    private static func turn(_ program: ProcessIdentity, _ visit: ProcessWanted) async -> Bool {
+        await withCheckedContinuation { go in
+            let answer: Bool? = out.withLock { out in
+                guard visit.isOn else { return false }
+                guard out[program] != nil else {
+                    out[program] = []
+                    return true
+                }
+                out[program]?.append(Next(visit: visit, go: go))
+                return nil
+            }
+            if let answer { go.resume(returning: answer) }
+        }
+    }
+
+    private static func isBack(_ program: ProcessIdentity) {
+        let next: Next? = out.withLock { out in
+            guard let first = out[program]?.first else { out[program] = nil; return nil }
+            out[program]?.removeFirst()
+            return first
+        }
+        next?.go.resume(returning: true)        // it looks itself whether it is still wanted
+    }
+
+    /// Somebody has stopped wanting something: what waits for it gives up its place.
+    static func sweep() {
+        let left: [Next] = out.withLock { out in
+            var left: [Next] = []
+            for (program, waiting) in out where !waiting.isEmpty {
+                // Each is asked once: it can be stopped at any moment, and none may be lost.
+                out[program] = waiting.filter { one in
+                    let isOn = one.visit.isOn
+                    if !isOn { left.append(one) }
+                    return isOn
+                }
+            }
+            return left
+        }
+        for one in left { one.go.resume(returning: false) }
+        line.sweep()
+    }
+
+    /// As `look`, in the search's own line. nil: nobody wanted it any more.
     static func look(_ program: Program, _ query: ProcessFileQuery, _ source: ProcessFileSearchSource, _ visit: ProcessWanted) async -> ProcessFileFound? {
-        guard out.withLock({ $0.insert(program.id).inserted }) else { return ProcessFileFound(end: .silent) }
-        let found = await ProcessDetailWork.line.run(isWanted: { visit.isOn }) { look(program, query, source) { visit.isOn } }
-        out.withLock { _ = $0.remove(program.id) }
+        guard await turn(program.id, visit) else { return nil }
+        let found = await line.run(isWanted: { visit.isOn }) { look(program, query, source) { visit.isOn } }
+        isBack(program.id)
         return found
     }
 }

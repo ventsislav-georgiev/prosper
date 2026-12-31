@@ -41,6 +41,21 @@ private final class Programs: @unchecked Sendable {
     }
 }
 
+/// A made-up clock: `isOver` is when those that were asked have taken too long.
+private final class Patience: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _isOver = false
+    var isOver: Bool { get { lock.withLock { _isOver } } set { lock.withLock { _isOver = newValue } } }
+    func wait() async throws { while !isOver { try await Task.sleep(for: .milliseconds(2)) } }
+}
+/// Goes on by `step` at each look.
+private final class Steps {
+    private var now: UInt64 = 0
+    let step: UInt64
+    init(_ step: UInt64) { self.step = step }
+    func look() -> UInt64 { now += step; return now }
+}
+
 /// #3375: the search, without the window. Only one row reads a real program: this one, with a file it made.
 @MainActor
 final class ProcessFileFinderTests: XCTestCase {
@@ -125,6 +140,36 @@ final class ProcessFileFinderTests: XCTestCase {
         XCTAssertFalse(model.canStart)
     }
 
+    private func pattern(_ text: String) -> ProcessFileQuery {
+        var search = RowSearch()
+        search.toggle(.regex)
+        search.text = text
+        return ProcessFileQuery(search)
+    }
+
+    /// #3386: no name takes long, all of them together do; also where every name fits.
+    func testManyNamesThatEachTakeALittleEndTheProgram() {
+        let programs = Programs([program(7)]), many: [ProcessOpenFile] = (0..<2_000).map { open("/a/note\($0)", Int32($0)) }
+        programs.files(7, many)
+        func look(_ query: ProcessFileQuery, step: UInt64) -> ProcessFileFound {
+            let clock = Steps(step)
+            return ProcessFileSearch.look(program(7), query, programs.source, clock: { clock.look() }, isWanted: { true })
+        }
+        let none = look(pattern("zzz$"), step: 5_000_000)
+        XCTAssertEqual(none.end, .tooSlow)
+        let all = look(pattern("note"), step: 5_000_000)
+        XCTAssertEqual(all.end, .tooSlow)
+        XCTAssertTrue(all.rows.count > 10 && all.rows.count < many.count, "\(all.rows.count): what was found before stays")
+        XCTAssertTrue(programs.askedForLibraries.isEmpty, "nothing of this read goes on")
+        XCTAssertEqual(look(pattern("note"), step: 1_000).rows.count, many.count, "a quick one goes to the end")
+        var words = RowSearch()
+        words.text = "note"
+        let plain = look(ProcessFileQuery(words), step: 5_000_000)
+        XCTAssertEqual(plain.end, .searched, "words are no pattern")
+        XCTAssertEqual(plain.rows.count, many.count)
+        XCTAssertLessThan(ProcessFileSearch.mostTime, 10_000_000_000, "its own word comes before the patience is over")
+    }
+
     /// The main list finds a program by its number and by pid:; the name of a file has neither.
     func testAPidRuleIsAText() async {
         let programs = Programs([program(7)]), model = finder(programs)
@@ -157,19 +202,109 @@ final class ProcessFileFinderTests: XCTestCase {
         XCTAssertEqual(model.status, "0 found. 0 programs searched, 0 not")
     }
 
-    /// Its disk does not answer: the others are searched all the same, and the next search does not ask it again.
+    /// Its disk does not answer: the others are searched all the same, and the next search makes no second call beside the first.
     func testAProgramThatDoesNotAnswer() async {
-        let programs = Programs([program(31), program(32)]), model = finder(programs)
+        let programs = Programs([program(31), program(32)]), model = finder(programs), patience = Patience()
         programs.files(32, [open("/a/note")])
         programs.held = [31]
-        model.patience = { try await Task.sleep(for: .milliseconds(300)) }
-        await find(model, "note", count: 1)
-        XCTAssertEqual(model.status, "1 found. 1 program searched, 1 not: 1 did not answer")
-        await find(model, "note", count: 1)
+        model.patience = { try await patience.wait() }
+        for _ in 0..<2 {
+            patience.isOver = false
+            model.type("note")
+            model.start()
+            await eventually("the other was searched") { model.count.searched == 1 }
+            XCTAssertTrue(model.isRunning)
+            patience.isOver = true
+            await done(model, 1)
+            XCTAssertEqual(model.status, "1 found. 1 program searched, 1 not: 1 did not answer")
+        }
         XCTAssertEqual(programs.asked.filter { $0 == 31 }.count, 1)
     }
 
+    /// #3386: a read that took too long ends when its call is back, though the search goes on.
+    func testAReadThatTookTooLongAsksNothingMore() async {
+        let programs = Programs([program(33), program(34)]), model = finder(programs), patience = Patience()
+        programs.held = [33, 34]
+        model.patience = { try await patience.wait() }
+        model.type("note")
+        model.start()
+        await eventually("both are out") { programs.asked.count == 2 }
+        patience.isOver = true
+        await done(model)
+        programs.held = []
+        await eventually("both are back") { ProcessFileSearch.line.counts == (0, 0) }
+        XCTAssertTrue(programs.askedForLibraries.isEmpty)
+        XCTAssertEqual(model.count.silent, 2)
+    }
+
+    /// #3386: the first search still has calls out: those programs wait for them and are then searched for the new words.
+    func testASecondSearchFindsTheFilesOfProgramsThatAreStillOut() async {
+        let programs = Programs([program(35), program(36)]), model = finder(programs)
+        programs.files(35, [open("/a/first"), open("/a/second", 4)])
+        programs.files(36, [open("/a/first"), open("/a/second", 4)])
+        programs.held = [35, 36]
+        model.type("first")
+        model.start()
+        await eventually("both are out") { programs.asked.count == 2 }
+        model.type("second")
+        model.start()
+        await eventually("the second waits for them") { model.status.contains("of 2 programs") }
+        // It is stopped while it waits, and one more begins.
+        model.start()
+        await eventually("so does the third") { model.status.contains("of 2 programs") }
+        XCTAssertEqual(programs.asked.count, 2, "no second call beside the first")
+        programs.held = []
+        await done(model, 2)
+        XCTAssertEqual(texts(model, 3), ["/a/second", "/a/second"])
+        XCTAssertEqual(model.status, "2 found. 2 programs searched, 0 not")
+        XCTAssertEqual(programs.asked.count, 4, "the one that was stopped never asked")
+        await eventually("nothing is left") { ProcessFileSearch.line.counts == (0, 0) }
+    }
+
+    /// #3386: calls that a disk keeps take no place of the pages of a program's window, and never more than this line has.
+    func testTheSearchHasALineOfItsOwn() async {
+        let programs = Programs((100..<130).map { program($0) }), query = pattern("note"), visit = ProcessWanted()
+        programs.held = Set(100..<130)
+        await eventually("nothing of an earlier row is out") { ProcessFileSearch.line.counts == (0, 0) && ProcessDetailWork.line.counts == (0, 0) }
+        for one in programs.all ?? [] { Task { _ = await ProcessFileSearch.look(one, query, programs.source, visit) } }
+        await eventually("every place is taken, the rest waits") { programs.asked.count == ProcessFileSearch.mostOut && ProcessFileSearch.line.counts == (18, 12) }
+        XCTAssertTrue(ProcessDetailWork.line.counts == (0, 0))
+        let page = await ProcessDetailWork.openFiles(of: program(100).id, ProcessWanted()) { 1 }
+        XCTAssertEqual(page, 1, "a page has its turn")
+        visit.stop()
+        ProcessFileSearch.sweep()
+        XCTAssertTrue(ProcessFileSearch.line.counts == (0, 12), "who waits gives up the place at once")
+        // Likewise who waits for an earlier call of the same program.
+        let later = ProcessWanted(), out = programs.asked.first ?? 0
+        var isLeft = false
+        Task { isLeft = await ProcessFileSearch.look(program(out), query, programs.source, later) == nil }
+        for _ in 0..<20 { await Task.yield() }
+        later.stop()
+        ProcessFileSearch.sweep()
+        await eventually("it is told so while the call is out") { isLeft }
+        XCTAssertTrue(ProcessFileSearch.line.counts == (0, 12))
+        programs.held = []
+        await eventually("all came back") { ProcessFileSearch.line.counts == (0, 0) }
+        XCTAssertEqual(programs.asked.count, 12)
+    }
+
     // MARK: Stop
+
+    /// #3386
+    func testStopBeforeTheListOfTheProgramsIsThere() async {
+        let programs = Programs([program(7)]), model = finder(programs)
+        var spoken: [String] = []
+        model.announce = { spoken.append($0) }
+        model.type("note")
+        model.start()           // the list is asked for beside the main thread, and its answer comes back to this one
+        model.halt()
+        XCTAssertFalse(model.isRunning)
+        XCTAssertEqual(model.status, "Stopped. Nothing was searched yet.")
+        XCTAssertEqual(model.instead, "Nothing was searched yet.")
+        XCTAssertEqual(spoken, ["Stopped. Nothing was searched yet."])
+        await find(model, "note", count: 0)
+        XCTAssertEqual(model.status, "0 found. 1 program searched, 0 not")
+    }
 
     func testResultsComeInAndStopEndsItAtOnce() async {
         let programs = Programs((41..<61).map { program($0) }), model = finder(programs)
@@ -184,7 +319,7 @@ final class ProcessFileFinderTests: XCTestCase {
         XCTAssertFalse(model.isRunning)
         XCTAssertEqual(model.status, "Stopped. 2 found. 2 programs searched, 18 not: 18 were not reached")
         programs.held = []
-        try? await Task.sleep(for: .milliseconds(50))
+        await eventually("the four are back") { ProcessFileSearch.line.counts == (0, 0) }
         XCTAssertEqual(programs.asked.count, 6, "no other program is asked")
         XCTAssertEqual(programs.askedForLibraries.count, 2, "nor is one that was asked asked for more")
         XCTAssertEqual(model.list.visible.count, 2, "what comes late is not shown, what was found stays")
@@ -241,8 +376,26 @@ final class ProcessFileFinderTests: XCTestCase {
         await done(model, 2)
         XCTAssertEqual(texts(model, 3), [real, real + "/deep/a.txt"])
         model.toggle(.regex)
-        XCTAssertTrue(model.place == nil)
+        XCTAssertTrue(model.places.isEmpty)
         await find(model, real, count: 3)
+    }
+
+    /// #3386: all of them are searched for; what is no file is left out.
+    func testSeveralDroppedFilesAreAllSearchedFor() async throws {
+        let folder = tempDir("3386"), real = try XCTUnwrap(CleanupFinder.realPath(folder.path)), web = try XCTUnwrap(URL(string: "https://example.com/a"))
+        let programs = Programs([program(7)]), model = finder(programs)
+        programs.files(7, [open(real + "/a.txt"), open(real + "/b/c.txt", 4), open(real + "/d.txt", 5), open("/etc/hosts", 6)])
+        let a = folder.appendingPathComponent("a.txt"), b = folder.appendingPathComponent("b", isDirectory: true)
+        try Data().write(to: a)          // the links of a path are followed only where there is a file
+        try FileManager.default.createDirectory(at: b, withIntermediateDirectories: false)
+        XCTAssertTrue(model.drop([web, a, b]))
+        XCTAssertEqual(model.places.count, 2)
+        XCTAssertEqual(model.search.text, model.places.joined(separator: ", "), "the field says what is searched for")
+        await done(model, 2)
+        XCTAssertEqual(texts(model, 3), [real + "/a.txt", real + "/b/c.txt"])
+        model.start()
+        await done(model, 2)
+        XCTAssertEqual(texts(model, 3), [real + "/a.txt", real + "/b/c.txt"], "Return searches for the same again")
     }
 
     // MARK: rows

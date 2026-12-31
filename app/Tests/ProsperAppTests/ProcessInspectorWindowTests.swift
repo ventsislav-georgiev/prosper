@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import ProsperCore
+import ProsperLauncher
 import ProsperShortcuts
 import XCTest
 @testable import ProsperApp
@@ -177,6 +178,29 @@ final class ProcessInspectorWindowTests: XCTestCase {
             XCTAssertEqual(off, [], words)
         }
         XCTAssertEqual(MetaCommand.openFindFiles.label, "Find Open Files")
+    }
+
+    /// #3386: "use" is in it only as another word for it, so every app that fits stands above it; its title counts as before.
+    func testTheOtherWordsOfWhoHasThisOpenStandBelowApps() async throws {
+        func app(_ name: String) -> AppEntry { AppEntry(name: name, url: URL(fileURLWithPath: "/Users/example/Applications/\(name).app"), bundleId: nil) }
+        let previous = CommandRouter.registry
+        addTeardownBlock { @MainActor in
+            CommandRouter.registry = previous
+            AppIndex.shared.install(apps: nil)
+        }
+        CommandRouter.registry = try registry(enabled: [Self.id])
+        AppIndex.shared.install(apps: [app("Mouse Pointer"), app("A Program With a Long Name for Profiles")])
+        for (words, first) in [("use", "Mouse Pointer"), ("file", "A Program With a Long Name for Profiles")] {
+            guard case .search(let hits) = await CommandRouter.run(words) else { XCTFail(words); continue }
+            let titles = hits.map(\.title)
+            let app = try XCTUnwrap(titles.firstIndex(of: first), words), own = try XCTUnwrap(titles.firstIndex(of: "Who Has This Open"), "\(words): \(titles)")
+            XCTAssertLessThan(app, own, words)
+        }
+        func score(_ words: String) -> Int { CommandRouter.findFilesScore(q: words, tokens: words.split(separator: " ").map(String.init)) ?? 0 }
+        for words in ["in use", "in", "use", "file", "files", "find", "find open files", "handles", "hndl"] {
+            XCTAssertTrue((1..<101).contains(score(words)), "\(words): \(score(words)), an app has at least 101")
+        }
+        for words in ["who", "who has this open", "open"] { XCTAssertGreaterThan(score(words), 600, words) }
     }
 
     // MARK: the window

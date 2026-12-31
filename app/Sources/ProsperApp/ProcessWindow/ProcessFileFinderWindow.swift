@@ -111,7 +111,6 @@ final class ProcessFileFinderWindow {
 /// A file that is dropped on the field is for the window, which searches for it; the field alone would only take its name.
 final class ProcessFileFinderNSWindow: ProcessDetailNSWindow {
     private final class Editor: NSTextView {
-        override var acceptableDragTypes: [NSPasteboard.PasteboardType] { [] }
         override func updateDragTypeRegistration() { unregisterDraggedTypes() }
     }
     private var editor: Editor?
