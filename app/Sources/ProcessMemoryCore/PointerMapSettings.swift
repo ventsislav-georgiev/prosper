@@ -70,6 +70,9 @@ public enum PointerMapStop: Error, Equatable, Sendable {
     /// The limits, each with its own number.
     case size(limit: UInt64), freeSpace(mustStay: UInt64)
     case file(PointerMapFault)
+    /// Only of PointerMapJob (#3467): the memory or the list of loaded files cannot be read; there is no such list, or it
+    /// is over a limit; the program is just changing it.
+    case unreadable, noList, tooManyFiles, changing
 }
 
 public enum PointerMapEnd: Equatable, Sendable {

@@ -60,7 +60,8 @@ package final class LabServer: @unchecked Sendable {
     private var isAsking = false, asked = 0
     /// Numbers of calls without an answer.
     private var calls: Set<UInt32> = []
-    private var isScanning = false
+    /// Scans and maps that were started and whose end was not told yet. Two for a moment, when a call is done between the two.
+    private var running = 0
     /// The next word on how far a scan is stands already, perhaps since the scan before.
     private var isTelling = false
     private let out = LabOutbox()
@@ -91,6 +92,7 @@ package final class LabServer: @unchecked Sendable {
         case .foreign: return finish(.foreign)
         case .oldMacOS: return finish(.oldMacOS)
         }
+        reads.async { [settings, system] in LabMap.room(settings).sweep(now: system.date()) }
         StagePipe.prepare(pipe)
         state = .waiting
         let source = DispatchSource.makeReadSource(fileDescriptor: pipe, queue: queue)
@@ -148,7 +150,7 @@ package final class LabServer: @unchecked Sendable {
                 guard let target, !LabBrakes.hold(target.path) else { return answered(number, .refused(.neverPaused)) }
                 hand.pause(mayChange, reply)
             case .goOn: hand.goOn(reply)
-            case .regions, .readMany, .scanStart, .scanNext, .scanUndo, .forget, .results, .modulesStamp, .modules:
+            case .regions, .readMany, .scanStart, .scanNext, .scanUndo, .forget, .results, .modulesStamp, .modules, .mapStart:
                 reads.async { reply(try? work.answer(call)) }   // nil: the target is gone
             }
         case .stop: leave(.stopped)
@@ -214,7 +216,7 @@ package final class LabServer: @unchecked Sendable {
             reader = try MachReader(port: port, expecting: TargetIdentity(pid: target.pid, version: target.version))
         } catch { return leave(.failed(error == .gone ? .targetEnded : .anotherProgram)) }
         state = .open
-        work = LabWork(reader, settings: settings) { [weak self] news in
+        work = LabWork(reader, settings: settings, mapSource: system.mapSource(reader)) { [weak self] news in
             // Behind the call that started it, so that its answer goes first.
             guard let self else { return }
             reads.async { self.later { $0.scanEnded(news) } }
@@ -295,27 +297,27 @@ package final class LabServer: @unchecked Sendable {
         guard state == .open, calls.remove(number) != nil else { return }
         guard let reply else { return targetEnded() }
         say(.reply(number, reply))
-        if reply == .started, !isScanning {
-            isScanning = true
+        if reply == .started {
+            running += 1
             tellProgress()
         }
     }
 
     private func scanEnded(_ news: LabNews?) {
         guard state == .open else { return }
-        isScanning = false
+        running -= 1
         guard let news else { return targetEnded() }
         say(.news(news))
     }
 
-    /// One at a time, however many scans end and start in between.
+    /// One at a time, however many scans end and start in between. Of a map at most as often as LabMap says.
     private func tellProgress() {
         guard !isTelling else { return }
         isTelling = true
-        after(limits.progress) {
+        after(work?.map.isRunning == true ? max(limits.progress, LabMap.pace) : limits.progress) {
             $0.isTelling = false
-            guard $0.state == .open, $0.isScanning else { return }
-            if let p = $0.work?.progress, $0.out.isEmpty { $0.say(.news(.progress(done: p.done, all: p.all))) }
+            guard $0.state == .open, $0.running > 0 else { return }
+            if let news = $0.work?.telling, $0.out.isEmpty { $0.say(.news(news)) }
             $0.tellProgress()
         }
     }
@@ -380,10 +382,14 @@ package final class LabServer: @unchecked Sendable {
         state = .ended
         watch = nil
         work?.clear()
+        let map = work?.map
         work = nil
         if let source { source.cancel() } else { close(pipe) }
         source = nil
-        endChanges { [onEnd] in onEnd(exit) }
+        endChanges { [onEnd, queue, limits] in
+            guard let map else { return onEnd(exit) }
+            map.whenOver(within: limits.leave, on: queue) { onEnd(exit) }
+        }
         hand = nil
     }
 }

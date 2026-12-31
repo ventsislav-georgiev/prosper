@@ -102,6 +102,8 @@ final class ProcessMemoryToolWireTests: XCTestCase {
             .call(3, .scanNext(LabRule(.between, .int8, first: "1", second: "2", isNot: true, isPercent: true, locale: "bg"))),
             .reply(4, .results([LabRow(address: 1, old: [1, 2], now: nil, form: .utf16), LabRow(address: 2, old: [3], now: [4], form: .utf8), LabRow(address: 3, old: [], now: [])])),
             .call(16, .pause), .call(17, .goOn), .reply(18, .paused(true)), .reply(19, .paused(false)), .reply(20, .refused(.neverPaused)),
+            .call(21, .mapStart(MemoryMapWish(step: 4, mappedFiles: true))), .reply(22, .refused(.mapRuns)), .news(.mapStopped(.freeSpace, limit: 5)),
+            .news(.mapProgress(MemoryMapProgress(done: 5, all: 9, pointers: 3))), .news(.mapMade(MemoryMapMade(pointers: 5, size: 1 << 40, hasGaps: true, hasLoaded: false))),
             .reply(5, .refused(.otherSubject)), .call(8, .forget), .reply(9, .forgotten),
             .call(10, .modulesStamp), .call(11, .modules(from: 3)), .reply(12, .modulesStamp(5)), .reply(13, .changing),
             .reply(14, .modules(ProgramModulePage(stamp: 5, count: 2, cache: ProgramSharedCache(id: UUID(), slide: 1), files: [ProgramModuleFound(path: "/Zoë", header: 9, isMain: true), ProgramModuleFound(path: "", header: 1)]))),

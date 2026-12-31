@@ -32,6 +32,7 @@ extension LabCall: SizesOnly {
         case .modules(let from): "modules from \(from)"
         case .pause: "pause"
         case .goOn: "goOn"
+        case .mapStart(let wish): "mapStart, step \(wish.step)"
         }
     }
 }

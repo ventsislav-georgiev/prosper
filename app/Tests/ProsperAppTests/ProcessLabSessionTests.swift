@@ -182,6 +182,70 @@ final class ProcessLabSessionTests: XCTestCase {
         }
     }
 
+    // MARK: the map of pointers
+
+    /// #3467
+    func testAMapIsMadeToldAndCancelled() async {
+        let rig = Rig(), session = rig.session, now = MemoryMapProgress(done: 1, all: 4, pointers: 2)
+        session.makeMap()
+        XCTAssertEqual(rig.tools.count, 0, "no program is open")
+        await rig.open()
+        let wish = MemoryMapWish(step: 4, mappedFiles: true)
+        session.makeMap(wish)
+        XCTAssertEqual(rig.tool.asked, [.makeMap(wish)])
+        XCTAssertEqual(session.pointersMap, .running(nil))
+        await rig.answer(.success(.started))
+        await rig.say(.mapProgress(now))
+        XCTAssertEqual(session.pointersMap, .running(now))
+        session.makeMap()
+        XCTAssertEqual(rig.tool.asked.count, 1, "one at a time")
+        session.send(.value("5"))
+        session.send(.search)
+        XCTAssertEqual(rig.tool.asked.count, 1, "no search beside it")
+        XCTAssertEqual(session.words, MemoryNo.mapRuns.words)
+        if case .searching = session.panel.phase { XCTFail("the panel searches") }
+        XCTAssertEqual(rig.tool.said, ["start"])
+        session.cancelMap()
+        XCTAssertEqual(rig.tool.said, ["start", "cancel"])
+        await rig.say(.mapStopped(words: nil))
+        XCTAssertEqual(session.pointersMap, .none)
+        session.cancelMap()
+        XCTAssertEqual(rig.tool.said.count, 2, "nothing to cancel")
+        await rig.say(.mapProgress(now))
+        XCTAssertEqual(session.pointersMap, .none, "late news")
+    }
+
+    func testAMapThatIsThereStaysAfterARefusalAndGoesWithTheProgram() async {
+        let rig = Rig(), session = rig.session, made = MemoryMapMade(pointers: 1, size: 1 << 20, hasGaps: false, hasLoaded: true)
+        await rig.open()
+        session.makeMap()
+        await rig.answer(.failure(.busy))
+        XCTAssertEqual(session.pointersMap, .failed(MemoryNo.busy.words ?? ""))
+        session.makeMap()
+        await rig.answer(.success(.started))
+        await rig.say(.mapStopped(words: "The disk."))
+        XCTAssertEqual(session.pointersMap, .failed("The disk."))
+        session.makeMap()
+        await rig.answer(.success(.started))
+        await rig.say(.mapMade(made))
+        XCTAssertEqual(session.pointersMap, .there(made))
+        session.makeMap()
+        await rig.answer(.failure(.scan(.alreadyScanning)))
+        XCTAssertEqual(session.pointersMap, .there(made))
+        XCTAssertEqual(session.words, ProcessLabSession.searchRuns)
+        session.send(.value("5"))
+        session.send(.search)
+        let asked = rig.tool.asked.count
+        session.makeMap()
+        XCTAssertEqual(rig.tool.asked.count, asked, "a search runs")
+        XCTAssertEqual(session.pointersMap, .there(made))
+        let old = rig.tool
+        session.close()
+        XCTAssertEqual(session.pointersMap, .none)
+        await rig.say(.mapMade(made), old)
+        XCTAssertEqual(session.pointersMap, .none, "of a tool that was left")
+    }
+
     // MARK: orders and answers
 
     func testEachOrderIsAskedOnceAndEachAnswerReachesThePanel() async {
@@ -312,7 +376,7 @@ final class ProcessLabSessionTests: XCTestCase {
     /// #3401: the tool does its calls in their order. So a forget is asked before the first search after it, or not at all.
     func testAForgetNeverMeetsTheHitsOfALaterSearch() async {
         func kinds(_ rig: LabSessionRig) -> [String] {
-            rig.tool.asked.map { switch $0 { case .first: "first"; case .next: "next"; case .undo: "undo"; case .forget: "forget"; case .rows: "rows"; case .values: "values"; case .modulesStamp, .modules: "modules"; case .regions: "regions"; case .pause: "pause"; case .goOn: "go on"; case .askToChange, .takeBack, .change, .hold, .letGo: "change" } }
+            rig.tool.asked.map { switch $0 { case .first: "first"; case .next: "next"; case .undo: "undo"; case .forget: "forget"; case .rows: "rows"; case .values: "values"; case .modulesStamp, .modules: "modules"; case .regions: "regions"; case .pause: "pause"; case .goOn: "go on"; case .makeMap: "map"; case .askToChange, .takeBack, .change, .hold, .letGo: "change" } }
         }
         // The time runs out, and a new search starts before the answer.
         let rig = Rig()

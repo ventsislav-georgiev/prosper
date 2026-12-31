@@ -46,6 +46,9 @@ extension LabCall {
             return .regions(filter, from: from)
         case .pause: return .pause
         case .goOn: return .goOn
+        case .makeMap(let wish):
+            guard wish.makesSense else { throw .scan(.badStep) }
+            return .mapStart(wish)
         }
     }
 }
@@ -116,6 +119,7 @@ extension MemoryNo {
         case .noModuleList: .noModuleList
         case .tooManyModules: .tooManyModules
         case .neverPaused: .neverPaused
+        case .mapRuns: .mapRuns
         }
     }
 }
@@ -138,6 +142,9 @@ extension MemoryNews {
             }
         case .news(.mayChange(let how)): .mayChange(how)
         case .news(.letGo(let id, let why)): .letGo(id: id, why)
+        case .news(.mapProgress(let now)): .mapProgress(now)
+        case .news(.mapMade(let made)): .mapMade(made)
+        case .news(.mapStopped(let why, let limit)): .mapStopped(words: why.words(limit: limit))
         case .ended(let end): .over(end.over)
         }
     }

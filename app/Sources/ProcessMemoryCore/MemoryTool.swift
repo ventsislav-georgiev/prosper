@@ -9,7 +9,7 @@ package protocol MemoryTool: AnyObject, Sendable {
     func start()
     /// `.over` follows.
     func stop()
-    /// Ends the opening, or the running search.
+    /// Ends the opening, or the search or map that is being made.
     func cancel()
     func ask(_ question: MemoryAsk, _ answer: @escaping @Sendable (Result<MemoryAnswer, MemoryNo>) -> Void)
 }
@@ -31,6 +31,8 @@ package enum MemoryAsk: Equatable, Sendable {
     case regions(RegionFilter, from: Int)
     /// #3451: the program stands still until it goes on. Needs the yes for changing; the end of that yes or of the tool lets it go on too.
     case pause, goOn
+    /// #3467: a map of the pointers, kept open in the tool. The one before it goes. Never beside a search.
+    case makeMap(MemoryMapWish)
 }
 
 package struct MemorySpot: Equatable, Sendable {
@@ -127,6 +129,8 @@ package enum MemoryNo: Error, Equatable, Sendable {
     case noModuleList, tooManyModules, neverPaused
     /// #3469: not paused, by the app itself; the tool never says these.
     case getsInputFirst, inputUnknown
+    /// #3467: a map is being made.
+    case mapRuns
     /// `MemoryNews.over` says why.
     case over
 
@@ -151,6 +155,7 @@ package enum MemoryNo: Error, Equatable, Sendable {
         case .neverPaused: "Prosper never pauses this program: without it you could not go on."
         case .getsInputFirst: "This program gets your keys and clicks before other programs do. Paused, it would hold them up, so it is not paused."
         case .inputUnknown: "macOS does not say whether this program gets your keys and clicks before other programs do, so it is not paused."
+        case .mapRuns: "Prosper is making a map of the pointers. Wait until it is done, or cancel it."
         case .tooManyModules: "This program names more loaded files than Prosper can list."
         }
     }
@@ -165,6 +170,8 @@ package enum MemoryNews: Equatable, Sendable {
     case mayChange(MemoryMayChange)
     /// This row is not held any more; the others are.
     case letGo(id: UInt32, MemoryObstacle)
+    /// #3467: `words` nil: the person cancelled it.
+    case mapProgress(MemoryMapProgress), mapMade(MemoryMapMade), mapStopped(words: String?)
     /// Once, and the last one.
     case over(MemoryOver)
 }

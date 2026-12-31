@@ -160,11 +160,13 @@ package enum LabCall: Equatable, Sendable {
     case pause
     /// Always allowed, also when nothing is paused.
     case goOn
+    /// #3467: the end comes as LabNews.mapMade or mapStopped. The map before it goes; `cancel` ends it as it ends a scan.
+    case mapStart(MemoryMapWish)
 
     /// Both ends ask it: Prosper before it sends, the tool of whatever came.
     package var fits: Bool {
         switch self {
-        case .regions, .scanUndo, .forget, .askToChange, .takeBack, .modulesStamp, .pause, .goOn: true
+        case .regions, .scanUndo, .forget, .askToChange, .takeBack, .modulesStamp, .pause, .goOn, .mapStart: true
         case .modules(let from): from <= UInt32(ProgramModulePage.mostFiles)
         case .change(let list): MemoryChange.fits(list)
         case .hold(let rows): MemoryHold.fits(rows)
@@ -184,6 +186,7 @@ package enum LabCall: Equatable, Sendable {
         case .scanStart(let rule, let step, _, let range, let ending):
             rule.makesSense && range.start < range.end && (ending == nil || step == 0 && rule.subject == .number)
         case .scanNext(let rule): rule.makesSense
+        case .mapStart(let wish): wish.makesSense
         case .regions, .readMany, .scanUndo, .forget, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn: true
         }
     }
@@ -240,6 +243,8 @@ package enum LabNo: UInt8, Sendable, CaseIterable {
     case tooManyModules
     /// #3451: LabBrakes.
     case neverPaused
+    /// #3467: a map is being made: no search meanwhile, and no second one.
+    case mapRuns
 }
 
 package enum LabReply: Equatable, Sendable {
@@ -280,4 +285,8 @@ package enum LabNews: Equatable, Sendable {
     case mayChange(MemoryMayChange)
     /// This row is not held any more; the others are.
     case letGo(id: UInt32, MemoryObstacle)
+    /// #3467: ten a second at most.
+    case mapProgress(MemoryMapProgress), mapMade(MemoryMapMade)
+    /// `limit` as in scanStopped.
+    case mapStopped(MemoryMapStop, limit: UInt64)
 }

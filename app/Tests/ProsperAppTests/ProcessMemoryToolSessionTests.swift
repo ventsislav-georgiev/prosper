@@ -60,6 +60,15 @@ final class ProcessMemoryToolSessionTests: XCTestCase {
         XCTAssertEqual([MemoryAsk.pause, .goOn].map { call($0) }, [.pause, .goOn])
         XCTAssertEqual([true, false].map { MemoryAnswer.of(.success(.paused($0))) }, [.success(.paused(true)), .success(.paused(false))])
         XCTAssertEqual(MemoryNews(.news(.letGo(id: 3, .protected))), .letGo(id: 3, .protected))
+        // #3467: the map of pointers.
+        let wish = MemoryMapWish(step: 4, readOnlyToo: true), made = MemoryMapMade(pointers: 1, size: 1 << 20, hasGaps: false, hasLoaded: true), far = MemoryMapProgress(done: 1, all: 2, pointers: 3)
+        XCTAssertEqual(call(.makeMap(wish)), .mapStart(wish))
+        for step in [0, 1, 5, 16, 300, -8] { XCTAssertEqual(no(.makeMap(MemoryMapWish(step: step))), .scan(.badStep), "\(step)") }
+        XCTAssertEqual([LabNews.mapProgress(far), .mapMade(made)].map { MemoryNews(.news($0)) }, [.mapProgress(far), .mapMade(made)])
+        for why in MemoryMapStop.allCases {
+            guard case .mapStopped(let words) = MemoryNews(.news(.mapStopped(why, limit: .max))) else { return XCTFail("\(why)") }
+            XCTAssertEqual(words?.hasSuffix("."), why == .cancelled ? nil : true, "\(why)")
+        }
         // #3422: the loaded files.
         let page = ProgramModulePage(stamp: 1, count: 1, cache: nil, files: [ProgramModuleFound(path: "/a", header: 2)])
         XCTAssertEqual([MemoryAsk.modulesStamp, .modules(from: 7)].map { call($0) }, [.modulesStamp, .modules(from: 7)])

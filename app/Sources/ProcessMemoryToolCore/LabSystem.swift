@@ -49,6 +49,11 @@ package struct LabSystem: Sendable {
         try MachWriter(port: port, expecting: target)
     }
 
+    /// #3467: how old a left-over file is.
+    package var date: @Sendable () -> Date = { Date() }
+    /// What a map is made from.
+    package var mapSource: @Sendable (MachReader) -> PointerMapJob.Source = { PointerMapJob.Source($0) }
+
     package init(readPort: @escaping @Sendable (LabYes) -> (kern_return_t, mach_port_t) = LabPort.system,
                  controlPort: @escaping @Sendable (LabYes) -> (kern_return_t, mach_port_t) = LabPort.control) {
         (self.readPort, self.controlPort) = (readPort, controlPort)

@@ -55,6 +55,7 @@ extension MemoryAsk: SizesOnly {
         case .regions(_, let from): "regions from \(from)"
         case .pause: "pause"
         case .goOn: "goOn"
+        case .makeMap(let wish): "makeMap, step \(wish.step)"
         }
     }
 }

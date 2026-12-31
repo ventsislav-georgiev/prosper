@@ -23,23 +23,33 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
     /// The same, cut to the range of the scan.
     private let ranged: RangedMemory
     private let session: ScanSession
+    /// #3467
+    let map: LabMap
     private let onScanEnd: @Sendable (LabNews?) -> Void
     /// Of the last `regions` from 0 on.
     private var list = MachMap(regions: [], isWhole: false)
     /// Of the last `modules` from 0 on; nil: it gave none.
     private var modules: ProgramModuleReader.List?
 
-    /// `onScanEnd`, on a thread of the scan: how it ended; nil: the target is gone.
-    init(_ reader: MachReader, settings: ScanSettings, onScanEnd: @escaping @Sendable (LabNews?) -> Void) {
+    /// `onScanEnd`, on a thread of the scan or the map: how it ended; nil: the target is gone.
+    init(_ reader: MachReader, settings: ScanSettings, mapSource: PointerMapJob.Source? = nil, onScanEnd: @escaping @Sendable (LabNews?) -> Void) {
         memory = Memory(reader)
         ranged = RangedMemory(memory)
         session = ScanSession(memory: ranged, settings: settings)
+        map = LabMap(mapSource ?? PointerMapJob.Source(reader), settings: settings)
         self.onScanEnd = onScanEnd
     }
 
-    var progress: ScanProgress? { session.progress }
-    func cancel() { session.cancel() }
-    func clear() { session.clear() }
+    /// How far the scan or the map is; nil: neither runs.
+    var telling: LabNews? { map.news ?? session.progress.map { .progress(done: $0.done, all: $0.all) } }
+    func cancel() {
+        session.cancel()
+        map.cancel()
+    }
+    func clear() {
+        session.clear()
+        map.clear()
+    }
 
     /// Throws only `.targetGone`.
     func answer(_ call: LabCall) throws(ReadFault) -> LabReply {
@@ -97,6 +107,10 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
                 if from == 0 { modules = try memory.reader.modules.list() }
                 return modules.map { .modules($0.page(from: Int(from))) } ?? .changing
             }
+        case .mapStart(let wish):
+            guard call.makesSense else { return .refused(.badStep) }
+            if session.progress != nil { return .refused(.alreadyScanning) }
+            return map.start(wish, onEnd: onScanEnd) ? .started : .refused(.mapRuns)
         case .askToChange, .takeBack, .change, .hold, .letGo, .pause, .goOn: return .refused(.onlyReading)   // LabServer's and LabHand's; none comes here
         }
     }
@@ -147,6 +161,7 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
     }
 
     private func start(_ scan: (@escaping @Sendable (ScanEnd) -> Void) throws(ScanRefusal) -> Void) -> LabReply {
+        if map.isRunning { return .refused(.mapRuns) }
         do throws(ScanRefusal) {
             try scan { [weak self, onScanEnd] end in
                 let news = Self.news(end, self?.session.result)   // a line of its own: who hears of the end holds no result by it

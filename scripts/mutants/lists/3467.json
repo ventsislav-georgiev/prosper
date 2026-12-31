@@ -1,0 +1,70 @@
+{
+ "entry": 3467,
+ "filter": "ProcessMemoryPointerMapToolTests",
+ "mutants": [
+  {
+   "name": "a-search-runs-beside-a-map",
+   "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
+   "old": "if session.progress != nil { return .refused(.alreadyScanning) }\n            return map.start(",
+   "new": "return map.start(",
+   "filter": "ProcessMemoryPointerMapToolTests/testAMapAndASearchNeverRunTogether",
+   "expect": "killed"
+  },
+  {
+   "name": "cancel-does-not-reach-the-map",
+   "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
+   "old": "        session.cancel()\n        map.cancel()",
+   "new": "        session.cancel()",
+   "filter": "ProcessMemoryPointerMapToolTests/testCancelEndsItAtEachStepAndLeavesNothing",
+   "expect": "killed"
+  },
+  {
+   "name": "others-may-read-the-file",
+   "file": "app/Sources/ProcessMemoryCore/PointerMapFiles.swift",
+   "old": "O_NOFOLLOW | lock, 0o600)",
+   "new": "O_NOFOLLOW | lock, 0o644)",
+   "filter": "ProcessMemoryPointerMapToolTests/testItsFileIsForThePersonAloneAndHasNoNameOnceOpen",
+   "expect": "killed"
+  },
+  {
+   "name": "the-map-stays-after-the-end",
+   "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
+   "old": "        session.clear()\n        map.clear()",
+   "new": "        session.clear()",
+   "filter": "ProcessMemoryPointerMapToolTests/testWithTheProgramTheMapGoes",
+   "expect": "killed"
+  },
+  {
+   "name": "what-a-crash-left-stays",
+   "file": "app/Sources/ProcessMemoryToolCore/LabServer.swift",
+   "old": "LabMap.room(settings).sweep(now: system.date())",
+   "new": "_ = LabMap.room(settings)",
+   "filter": "ProcessMemoryPointerMapToolTests/testAFileThatACrashLeftGoesAtTheNextStart",
+   "expect": "killed"
+  },
+  {
+   "name": "the-loaders-stamp-is-not-compared",
+   "file": "app/Sources/ProcessMemoryCore/PointerMapJob.swift",
+   "old": "return try source.stamp() != stamp",
+   "new": "_ = try source.stamp(); return false",
+   "filter": "ProcessMemoryPointerMapToolTests/testAFileLoadedMeanwhileIsTold",
+   "expect": "killed"
+  },
+  {
+   "name": "progress-without-a-limit",
+   "file": "app/Sources/ProcessMemoryToolCore/LabServer.swift",
+   "old": "max(limits.progress, LabMap.pace)",
+   "new": "limits.progress",
+   "filter": "ProcessMemoryPointerMapToolTests/testProgressComesTenTimesASecondAtMostAndCancelEndsIt",
+   "expect": "killed"
+  },
+  {
+   "name": "a-wrong-step-is-taken",
+   "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
+   "old": "            guard call.makesSense else { return .refused(.badStep) }\n",
+   "new": "",
+   "filter": "ProcessMemoryPointerMapToolTests/testAWrongStepIsRefusedByTheToolItself",
+   "expect": "killed"
+  }
+ ]
+}

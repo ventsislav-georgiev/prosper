@@ -32,8 +32,8 @@ package enum LabWire {
     /// No tool has shipped. From the first signed one on (#3363) every change of what goes over the wire raises
     /// it: a new call or answer, another field, another limit.
     /// #3435 raised it before that: three new kinds of a rule, and what their hits say.
-    /// #3451: pausing.
-    package static let version: UInt8 = 3
+    /// #3451: pausing. #3467: the map of pointers.
+    package static let version: UInt8 = 4
     package static let mostPieces = 1000, mostBytes = 1 << 20, mostRows = 1000, mostRegions = 1000
     /// Calls without an answer yet.
     /// Four for the hits, their list and what the person presses, and one that the names of the program use (ProgramToolSource).
@@ -116,6 +116,7 @@ package enum LabWire {
         case .modules(let from): [14] + bytes(from)
         case .pause: [15]
         case .goOn: [16]
+        case .mapStart(let wish): [17, UInt8(clamping: wish.step), (wish.readOnlyToo ? 1 : 0) | (wish.mappedFiles ? 2 : 0) | (wish.systemLibraries ? 4 : 0)]
         }
     }
 
@@ -224,6 +225,9 @@ package enum LabWire {
         case .scanStopped(let why, let limit): [3, why.rawValue] + bytes(limit)
         case .mayChange(let how): [4, how.rawValue]
         case .letGo(let id, let why): [5] + bytes(id) + [why.rawValue]
+        case .mapProgress(let p): [6] + bytes(p.done) + bytes(p.all) + bytes(p.pointers)
+        case .mapMade(let made): [7] + bytes(made.pointers) + bytes(made.size) + [made.hasGaps ? 1 : 0, made.hasLoaded ? 1 : 0]
+        case .mapStopped(let why, let limit): [8, why.rawValue] + bytes(limit)
         }
     }
 
@@ -469,6 +473,11 @@ private struct LabParts: SizesOnly {
         case 14: return .modules(from: try number(UInt32.self))
         case 15: return .pause
         case 16: return .goOn
+        case 17:
+            // Which steps there are is for LabWork to say (makesSense).
+            let step = Int(try byte()), marks = try byte()
+            guard marks < 8 else { throw .payload }
+            return .mapStart(MemoryMapWish(step: step, readOnlyToo: marks & 1 != 0, mappedFiles: marks & 2 != 0, systemLibraries: marks & 4 != 0))
         default: throw .payload
         }
     }
@@ -536,8 +545,23 @@ private struct LabParts: SizesOnly {
         case 3: .scanStopped(try named(LabStop.self), limit: try number(UInt64.self))
         case 4: .mayChange(try named(MemoryMayChange.self))
         case 5: .letGo(id: try number(UInt32.self), try named(MemoryObstacle.self))
+        case 6: .mapProgress(try mapProgress())
+        case 7: .mapMade(try mapMade())
+        case 8: .mapStopped(try named(MemoryMapStop.self), limit: try number(UInt64.self))
         default: throw .payload
         }
+    }
+
+    /// #3467: numbers that contradict each other are refused.
+    mutating func mapProgress() throws(Problem) -> MemoryMapProgress {
+        let now = MemoryMapProgress(done: try number(UInt64.self), all: try number(UInt64.self), pointers: try number(UInt64.self))
+        guard now.fits else { throw .payload }
+        return now
+    }
+    mutating func mapMade() throws(Problem) -> MemoryMapMade {
+        let made = MemoryMapMade(pointers: try number(UInt64.self), size: try number(UInt64.self), hasGaps: try flag(), hasLoaded: try flag())
+        guard made.fits else { throw .payload }
+        return made
     }
 }
 

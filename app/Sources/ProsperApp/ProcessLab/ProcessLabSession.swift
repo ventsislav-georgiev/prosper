@@ -73,6 +73,15 @@ final class ProcessLabSession: ObservableObject {
         /// The yes is being taken back.
         case stopping
     }
+    /// #3467: the map of pointers. It lies in the tool and goes with it.
+    enum PointersMap: Equatable {
+        case none
+        /// nil: the tool has said nothing yet.
+        case running(MemoryMapProgress?)
+        case there(MemoryMapMade)
+        /// In words for a person.
+        case failed(String)
+    }
     typealias Maker = @MainActor (ProcessLabChoice, _ news: @escaping @Sendable (MemoryNews) -> Void) -> (any MemoryTool)?
 
     /// How long New Search can be taken back.
@@ -84,6 +93,8 @@ final class ProcessLabSession: ObservableObject {
     static let notTheChosen = "This is no longer the program you chose: it has ended, or another one has taken its place. Choose it again."
     /// #3425: from Stop Changing until the person does something else: macOS' question can stand longer than the stop takes.
     static let stillAsks = "If macOS still asks for your password, press Cancel."
+    static let searchRuns = "A search is running. Wait until it ends, or cancel it."
+    static let noMap = "The map could not be made."
     static let onlyReading = "You did not allow Prosper to change this program. It stays open for reading."
 
     @Published private(set) var panel: ScanPanel
@@ -91,6 +102,7 @@ final class ProcessLabSession: ObservableObject {
     @Published private(set) var program: ProcessLabChoice?
     /// Forgotten with the program.
     @Published private(set) var changing = Changing.no { didSet { if changing == .no { pause.rightEnded() } } }
+    @Published private(set) var pointersMap = PointersMap.none
     /// #3451
     let pause: ProcessLabPause
     /// What is awaited or went wrong, where the panel has no words for it.
@@ -253,6 +265,7 @@ final class ProcessLabSession: ObservableObject {
         turn += 1
         (running, isAsking, isDue) = (nil, false, false)
         if changing != .no { changing = .no }
+        if pointersMap != .none { pointersMap = .none }
     }
 
     private func end(_ over: MemoryOver) {
@@ -417,6 +430,10 @@ final class ProcessLabSession: ObservableObject {
 
     /// #3451: with the tick, once the program stands still.
     private func search(_ number: Int, isFirst: Bool, _ question: MemoryAsk, _ rule: ScanRule) {
+        if isMapping {
+            words = MemoryNo.mapRuns.words
+            return handle(.refused(number, .badRule))
+        }
         pause.search(begin: { [weak self] in self?.begin(number, isFirst: isFirst, question, rule) }, refuse: { [weak self] no in
             self?.words = no.words
             self?.handle(.refused(number, .badRule))
@@ -438,6 +455,34 @@ final class ProcessLabSession: ObservableObject {
             }
         }
     }
+
+    // MARK: the map of pointers
+
+    private var isMapping: Bool { if case .running = pointersMap { true } else { false } }
+
+    /// #3467: has the tool make the map; the one before it goes. Not while a search runs, and one at a time: then a map that is there stays.
+    func makeMap(_ wish: MemoryMapWish = MemoryMapWish()) {
+        guard state == .open, !isMapping else { return }
+        if case .searching = panel.phase { return refuseMap(Self.searchRuns, pointersMap) }
+        let before = pointersMap
+        pointersMap = .running(nil)
+        ask(.makeMap(wish)) { session, answer in
+            switch answer {
+            case .success(.started), .failure(.over): break
+            case .success: session.disagree()
+            case .failure(.scan(.alreadyScanning)): session.refuseMap(Self.searchRuns, before)
+            case .failure(let no): session.refuseMap(no.words ?? Self.noMap, before)
+            }
+        }
+    }
+
+    /// The tool has done nothing.
+    private func refuseMap(_ text: String, _ before: PointersMap) {
+        if case .there = before { (pointersMap, words) = (before, text) } else { pointersMap = .failed(text) }
+    }
+
+    /// No search runs beside a map, so this ends no search.
+    func cancelMap() { if isMapping { tool?.cancel() } }
 
     /// The answer comes back here, unless the tool is another one by then.
     private func ask(_ question: MemoryAsk, _ answer: @escaping @MainActor (ProcessLabSession, Result<MemoryAnswer, MemoryNo>) -> Void) {
@@ -483,6 +528,9 @@ final class ProcessLabSession: ObservableObject {
             handle(.finished(running.number, .stopped(why)))
         case .mayChange(let how): hear(how)
         case .letGo(let id, let why): onLetGo(id, why)
+        case .mapProgress(let now): if isMapping { pointersMap = .running(now) }
+        case .mapMade(let made): if isMapping { pointersMap = .there(made) }
+        case .mapStopped(let why): if isMapping { pointersMap = why.map(PointersMap.failed) ?? .none }
         case .over(let over):
             tool = nil   // it has ended by itself
             end(over)
