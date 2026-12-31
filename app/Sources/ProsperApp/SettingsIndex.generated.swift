@@ -230,5 +230,9 @@ let extensionNativeSettings: [String: [ExtensionNativeRow]] = [
                            keywords: ["Search engine"]),
         ExtensionNativeRow(section: "Menu Bar",
                            keywords: ["Show in the menu bar", "Add a meter"]),
+        ExtensionNativeRow(section: "Notices",
+                           keywords: ["New programs", "Ended programs", "New services", "Removed services", "Sound with a notice"]),
+        ExtensionNativeRow(section: "Rules for notices of programs"),
+        ExtensionNativeRow(section: "Rules for notices of services"),
     ],
 ]

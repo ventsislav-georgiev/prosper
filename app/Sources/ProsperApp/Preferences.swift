@@ -276,6 +276,8 @@ enum Preferences {
         static let processInspectorSystemOrder = "processInspectorSystemOrder"
         static let processInspectorSystemInterval = "processInspectorSystemInterval"
         static let processInspectorHelper = "processInspectorHelper"
+        static let processInspectorNotices = "processInspectorNotices"
+        static let processInspectorKnownServices = "processInspectorKnownServices"
         static let processInspectorSearchEngine = EngineSettings.Key.processInspectorSearchEngine
         static let processInspectorMenuBar = EngineSettings.Key.processInspectorMenuBar
         static let processInspectorMenuBarMeters = "processInspectorMenuBarMeters"
@@ -2030,6 +2032,19 @@ enum Preferences {
         get { ProcessHelperSwitch.Kept(stored: defaults.object(forKey: Keys.processInspectorHelper)) }
         set {
             if let newValue { defaults.set(newValue.stored, forKey: Keys.processInspectorHelper) } else { defaults.removeObject(forKey: Keys.processInspectorHelper) }
+        }
+    }
+
+    /// #3442: which notices of programs and services come, and their rules. Per Mac; no control channel has them.
+    static var processInspectorNotices: ProcessNoticeChoice {
+        get { ProcessNoticeChoice(stored: defaults.object(forKey: Keys.processInspectorNotices)) }
+        set { defaults.set(newValue.stored, forKey: Keys.processInspectorNotices) }
+    }
+    /// #3442: the files of the launchd folders with their labels, as they were last. nil: no notice of services is wanted.
+    static var processInspectorKnownServices: ProcessNoticeServices.Known? {
+        get { ProcessNoticeServices.Known(stored: defaults.object(forKey: Keys.processInspectorKnownServices)) }
+        set {
+            if let newValue { defaults.set(newValue.stored, forKey: Keys.processInspectorKnownServices) } else { defaults.removeObject(forKey: Keys.processInspectorKnownServices) }
         }
     }
 

@@ -24,6 +24,7 @@ final class ProcessInspectorWindow {
         shared.ended.goLive()
         shared.fileFinder.goLive()
         shared.background.goLive()
+        shared.notices.goLive()
         shared.pings.tools = .live()
         shared.traces.tools = .live()
         shared.whois.tools = .live()
@@ -46,6 +47,7 @@ final class ProcessInspectorWindow {
             ended.extLive = extLive
             fileFinder.extLive = extLive
             background.extLive = extLive
+            notices.extLive = extLive
             pings.extLive = extLive
             traces.extLive = extLive
             whois.extLive = extLive
@@ -54,7 +56,7 @@ final class ProcessInspectorWindow {
             if !extLive { window?.close() }
             details.allFacts.setLive(extLive)
             if !extLive { leaders.removeAll() }
-            if !extLive { awaited = nil }
+            if !extLive { (awaited, noticed) = (nil, nil) }
         }
     }
     /// #3122: the windows of single programs. They stay when this one closes, and read for themselves then.
@@ -74,6 +76,8 @@ final class ProcessInspectorWindow {
     let fileFinder = ProcessFileFinderWindow()
     /// #3168: the programs that are always in the background, also while no window is open.
     let background = ProcessBackgroundKeeper()
+    /// #3442: notices of programs and services, also while no window is open. They hear of programs from the log.
+    private(set) lazy var notices = ProcessNotices(log.book)
     /// #3180: the Ping windows. They stay when this one closes.
     let pings = ProcessPingWindows()
     /// #3181: the Traceroute windows; likewise.
@@ -126,6 +130,7 @@ final class ProcessInspectorWindow {
         log.openEntry = { [weak self] in self?.open($0) }
         log.present = { [weak self] in self?.present($0) }
         ended.present = { [weak self] in self?.present($0) }
+        notices.open = { [weak self] in self?.open($0) }
         stacks.goToProgram = { [weak self] in self?.goToProgram($0, $1) }
         fileFinder.goToProcess = { [weak self] in self?.goToProgram($0, $1) }
         fileFinder.openProperties = { [weak self] in self?.open($0.id, named: $0.name) }
@@ -225,6 +230,52 @@ final class ProcessInspectorWindow {
         ended.open(ProcessEnded(id: id, name: name, row: row, entry: entry, end: log.book.end(of: id)))
     }
 
+    // MARK: a click on a notice (#3442)
+
+    /// The program of a notice, until a reading of the list has it. `left`: so many readings more; one may have begun before.
+    private var noticed: (id: ProcessIdentity, name: String, left: Int)?
+
+    private func open(_ target: ProcessNoticeTarget) {
+        switch target {
+        case .program(let id, let name):
+            // Its number may be another one's now.
+            switch look(id) {
+            case .there(let now, _) where now.id == id && now.state != .zombie: goTo(id, name)
+            case .there, .ended: _ = openEnded(id, named: name)
+            case .failed: if show() { model?.actions.tell(id, "\(name): macOS did not answer") }
+            }
+        case .ended(let id, let name): _ = openEnded(id, named: name)
+        case .log: log.open()
+        case .service(let path, let label):
+            guard show(), let model else { return }
+            let job = LaunchJob.asked(path: path, label: label, isOfMac: path.hasPrefix("/Library/LaunchDaemons/"))
+            if let why = model.frame.services.goTo(job) { model.frame.services.actions.tell(job.id, "\(label): \(why)") }
+        case .services: if show() { model?.frame.change { $0.tab = ProcessServicesLive.name } }
+        }
+    }
+
+    private func goTo(_ id: ProcessIdentity, _ name: String) {
+        let wasOpen = model != nil
+        guard show(), let model else { return }
+        if wasOpen, model.goToProgram(id.pid, id) == nil { return }
+        noticed = (id, name, 2)
+        if wasOpen { model.refreshNow() }
+    }
+    private func goToNoticed(_ rows: [ProcessRow]) {
+        guard let (id, name, left) = noticed else { return }
+        guard rows.contains(where: { $0.id == id }) || left <= 1 else {
+            noticed = (id, name, left - 1)
+            model?.refreshNow()
+            return
+        }
+        noticed = nil
+        // The rows are put in order right after this.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let model, let why = model.goToProgram(id.pid, id) else { return }
+            if case .there(let now, _) = look(id), now.id == id, now.state != .zombie { model.actions.tell(id, "\(name): \(why)") } else { _ = openEnded(id, named: name) }
+        }
+    }
+
     private(set) var window: NSWindow?
     /// The open window's reader; none while no window is open.
     private(set) var model: ProcessInspectorModel?
@@ -277,6 +328,7 @@ final class ProcessInspectorWindow {
             if let model { self?.small.take($0, model.totals) }     // #3441
             self?.goToAwaited()
             self?.goToAwaitedGroup()        // #3441
+            self?.goToNoticed($0)          // #3442
         }
         model.actions.service = { [weak self] in self?.serviceItem($0) }
         model.backgroundRefusal = { [weak self] row in self.flatMap { $0.background.refusal(row) } }        // #3183
@@ -365,6 +417,7 @@ final class ProcessInspectorWindow {
                 self.log.follow(isMainOpen: false)
                 self.awaited = nil
                 self.awaitedGroup = nil
+                self.noticed = nil
                 self.details.services.book.rest()
                 self.details.sessions.settle()
                 self.details.history.freeAllNotHeld()

@@ -79,7 +79,7 @@ final class ProcessInspectorWindowTests: XCTestCase {
         XCTAssertEqual(parts.last?.components(separatedBy: "ProcessInspectorWindow.shared.extLive = self.processInspectorExtLive").count, 2, "at a change")
         XCTAssertEqual(text.components(separatedBy: "addWindow(.processInspector)").count, 2, "its key is offered for registration")
         let settings = try String(contentsOf: app.appendingPathComponent("Sources/ProsperApp/SettingsWindow.swift"), encoding: .utf8)
-        XCTAssertTrue(settings.contains(#"case "com.prosper.processinspector": footer = AnyView(Group { ProcessInspectorPane(); ProcessMenuBarSettings() })"#), "its Settings page has the shortcut row")
+        XCTAssertTrue(settings.contains("            footer = AnyView(Group { ProcessInspectorPane(); ProcessMenuBarSettings(); ProcessNoticePane("), "its Settings page has the shortcut row, the menu bar and the notices")
         XCTAssertEqual(parts.first?.components(separatedBy: "ProcessMenuBar.shared.extLive = processInspectorExtLive").count, 2, "#3440: at launch")
         XCTAssertEqual(parts.first?.components(separatedBy: "ProcessMenuBar.openSmall = { ProcessInspectorWindow.shared.small.clicked($0, $1) }").count, 2, "#3441: a click opens the small window")
         XCTAssertEqual(parts.last?.components(separatedBy: "ProcessMenuBar.shared.extLive = self.processInspectorExtLive").count, 2, "#3440: at a change")

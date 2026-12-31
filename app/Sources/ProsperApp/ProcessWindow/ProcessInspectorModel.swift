@@ -621,9 +621,10 @@ final class ProcessInspectorModel: ObservableObject {
 
     /// #3149: from a service to its program: the tab Processes with its row chosen. #3231: a search or a rule that hides it
     /// stays, and a line in that tab names it and has a button for it. nil: the row or that line is shown.
-    func goToProgram(_ pid: Int32) -> String? {
+    /// `id`: only this very program, and no other that has its number now (#3442).
+    func goToProgram(_ pid: Int32, _ id: ProcessIdentity? = nil) -> String? {
         let gone = "its program is not in the list of Processes. It may have ended, or the list is older"
-        guard !isStopped, !isAsking, let row = last.last(where: { $0.id.pid == pid }), !isEnded(row.id),
+        guard !isStopped, !isAsking, let row = last.last(where: { $0.id.pid == pid }), id == nil || id == row.id, !isEnded(row.id),
               actions.isThere(EndTarget(id: row.id, name: row.shownName)) else { return gone }
         if isFilteredOut(row.id) {
             tellHidden(row)

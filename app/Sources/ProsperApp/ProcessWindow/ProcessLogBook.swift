@@ -35,6 +35,10 @@ final class ProcessLogBook {
     var isWindowOpen = false { didSet { turn() } }
     /// "Keep the log while the window is closed".
     var isKept = false { didSet { turn() } }
+    /// #3442: somebody wants notices of programs. The log is on for it, without its own switch and without a second watch.
+    var isNoticed = false { didSet { turn() } }
+    /// #3442: the new entries, before `onChange`.
+    var onNews: (([ProcessLogEntry]) -> Void)?
     var isOn: Bool { run != nil }
     private(set) var began: Date?
     /// Why the kernel does not tell of starts and ends now: then the readings of the list tell of the person's programs too.
@@ -47,7 +51,7 @@ final class ProcessLogBook {
     var queue: DispatchQueue? { run?.queue }
 
     private func turn() {
-        let wanted = extLive && (isMainOpen || isWindowOpen || isKept)
+        let wanted = extLive && (isMainOpen || isWindowOpen || isKept || isNoticed)
         if wanted, run == nil { begin() } else if !wanted, run != nil { end() }
     }
 
@@ -147,6 +151,7 @@ final class ProcessLogBook {
         }
         guard !new.isEmpty else { return }
         ring.add(new)
+        onNews?(new)
         onChange?()
     }
 
