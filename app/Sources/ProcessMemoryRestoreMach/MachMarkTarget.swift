@@ -15,6 +15,12 @@ package final class MachMarkTarget: MarkTarget {
     private(set) var threadPorts: [UInt64: mach_port_t] = [:]
     /// One right to each handler that was seen, so that it can be put back and no other port gets its number meanwhile.
     private(set) var handlerPorts: Set<mach_port_t> = []
+    /// What macOS lists of this program, to tell its copies by.
+    private let about: MachProgram
+    /// Breakpoints without an answer yet, each with the right to answer it and, until `dropPort`, the control port that came.
+    private struct Held { var reply: mach_port_t, task: mach_port_t, isTarget: Bool }
+    private var held: [UInt64: Held] = [:]
+    private var lastTrap: UInt64 = 0
 
     /// Takes over one right to `port`, and gives it back when it refuses.
     package init(port: mach_port_t) throws(MarkFault) {
@@ -25,10 +31,12 @@ package final class MachMarkTarget: MarkTarget {
             throw isDead ? .gone : .refused(KERN_INVALID_ARGUMENT)
         }
         let calls = MachCalls()
-        guard let identity = calls.identity(port) else {
+        // `take` asks the port a second time: both are of the same program then.
+        guard let identity = calls.identity(port), let about = MachProgram.about(identity.pid) else {
             MachPorts.giveBack(port)
             throw .gone
         }
+        self.about = about
         do throws(TargetRefusal) { task = try MachTask.take(port, expecting: identity, calls: calls) } catch { throw .gone }
     }
 
@@ -36,6 +44,8 @@ package final class MachMarkTarget: MarkTarget {
         if token != MACH_PORT_NULL { MachCalls.resume(token) }
         for port in threadPorts.values { MachPorts.giveBack(port) }
         for port in handlerPorts { MachPorts.giveBack(port) }
+        // Without an answer: macOS asks the next one, as if we were not there.
+        for trap in held.values { [trap.reply, trap.task].forEach(MachPorts.giveBack) }
     }
 
     package func now() -> UInt64 { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1_000_000 }
@@ -289,14 +299,67 @@ package final class MachMarkTarget: MarkTarget {
 
     // MARK: traps
 
-    /// The second half: whose trap it is, its copy and its answer are told by the message that brought it, and nobody receives
-    /// one yet.
-    private static let noTraps = MarkFault.refused(KERN_NOT_SUPPORTED)
+    /// Takes over the rights of a message. Whose it is says the name of its port: a right to one port has one name here, so a
+    /// trap of the target carries the name we hold. Of any other program nothing is asked yet; its thread goes back unused.
+    package func take(_ message: MachTrapMessage) -> MarkTrap {
+        let isTarget = message.task == task.port
+        var thread: UInt64 = 0, at = message.isAtPlace ? message.at : 0
+        if isTarget {
+            thread = Self.id(of: message.thread) ?? 0
+            if at == 0 { at = Self.place(of: message.thread) ?? 0 }
+        }
+        MachPorts.giveBack(message.thread)
+        lastTrap += 1
+        held[lastTrap] = Held(reply: message.reply, task: message.task, isTarget: isTarget)
+        return MarkTrap(number: lastTrap, thread: thread, at: at)
+    }
 
-    package func sender(of trap: MarkTrap) throws(MarkFault) -> MarkSender { throw Self.noTraps }
-    package func answer(_ trap: MarkTrap, _ answer: MarkAnswer) throws(MarkFault) { throw Self.noTraps }
-    package func copy(of trap: MarkTrap) throws(MarkFault) -> any MarkTarget { throw Self.noTraps }
-    /// No trap was taken, so no port came with one.
-    package func dropPort(of trap: MarkTrap) {}
-    package func hasLivingCopies(besides repaired: Set<UInt64>) throws(MarkFault) -> Bool { throw Self.noTraps }
+    /// Where a thread stands, without the bits that sign the address in some programs.
+    private static func place(of thread: mach_port_t) -> UInt64? {
+        var state = arm_thread_state64_t()
+        let words = MemoryLayout.size(ofValue: state) / MemoryLayout<natural_t>.size
+        var count = mach_msg_type_number_t(words)
+        let rc = withUnsafeMutablePointer(to: &state) {
+            $0.withMemoryRebound(to: natural_t.self, capacity: words) { thread_get_state(thread, ARM_THREAD_STATE64, $0, &count) }
+        }
+        return rc == KERN_SUCCESS ? state.__pc & (1 << 47 - 1) : nil
+    }
+
+    /// D1. Of another program than the target only its number is asked of the port, and with it what macOS lists of everyone.
+    /// Whatever cannot be told is a stranger: it gets its answer at once and nothing is done to it.
+    package func sender(of trap: MarkTrap) throws(MarkFault) -> MarkSender {
+        guard let one = held[trap.number] else { throw .noThread }
+        if one.isTarget { return MarkSender(program: about.program, isTarget: true, hasExeced: about.hasExeced, hasTargetsFile: true) }
+        guard MachPorts.isControl(one.task), let who = task.calls.identity(one.task), let other = MachProgram.about(who.pid),
+              task.calls.identity(one.task) == who else {
+            return MarkSender(program: 0, isTarget: false, hasExeced: true, hasTargetsFile: false)
+        }
+        return MarkSender(program: other.program, isTarget: false, hasExeced: other.hasExeced, hasTargetsFile: other.hasFile(of: about))
+    }
+
+    /// Whatever the answer is, the right to it is used up. When it cannot go, nobody waits for it: macOS then goes on as after
+    /// "not handled".
+    package func answer(_ trap: MarkTrap, _ answer: MarkAnswer) throws(MarkFault) {
+        guard let one = held.removeValue(forKey: trap.number) else { throw .noThread }
+        MachPorts.giveBack(one.task)
+        guard MachMarkMessage.answerTrap(one.reply, answer) else { throw .noThread }
+    }
+
+    package func copy(of trap: MarkTrap) throws(MarkFault) -> any MarkTarget {
+        guard let one = held[trap.number], !one.isTarget, MachPorts.isValid(one.task) else { throw .noThread }
+        // Its own right: the trap's goes back with `dropPort`.
+        guard mach_port_mod_refs(mach_task_self_, one.task, MACH_PORT_RIGHT_SEND, 1) == KERN_SUCCESS else { throw .gone }
+        return try MachMarkTarget(port: one.task)
+    }
+
+    package func dropPort(of trap: MarkTrap) {
+        guard let one = held[trap.number] else { return }
+        MachPorts.giveBack(one.task)
+        held[trap.number]?.task = mach_port_t(MACH_PORT_NULL)
+    }
+
+    package func hasLivingCopies(besides repaired: Set<UInt64>) throws(MarkFault) -> Bool {
+        guard let all = MachProgram.all() else { throw .refused(KERN_FAILURE) }
+        return MachProgram.hasCopies(of: about, among: all, besides: repaired)
+    }
 }

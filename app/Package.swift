@@ -564,11 +564,22 @@ let package = Package(
             name: "ProcessMemoryRestoreWire",
             dependencies: ["ProcessMemoryRestore", "ProsperAppStageCore"]
         ),
-        // #3421: macOS's calls behind both, on a control port that is handed in, and the messages that hand it over. No program and no
-        // call that opens one; only the tests link it yet. App-only.
+        // #3421: macOS's calls behind both, on a control port that is handed in, and the messages that hand it over. No call that
+        // opens a program. App-only.
         .target(
             name: "ProcessMemoryRestoreMach",
-            dependencies: ["ProcessMemoryCore", "ProcessMemoryRestore", "ProcessMemoryRestoreWire"]
+            dependencies: ["ProcessMemoryCore", "ProcessMemoryRestore", "ProcessMemoryRestoreWire", "ProsperAppStageCore"]
+        ),
+        // #3433: the clean-up process. For tests and development builds: bundle.sh does not take it along, and neither the app nor
+        // the memory tool names it yet (ProcessMemoryCleanerTargetTests).
+        .executableTarget(
+            name: "ProsperMemoryCleaner",
+            dependencies: ["ProcessMemoryRestoreMach", "ProcessMemoryRestoreWire", "ProsperAppStageCore"]
+        ),
+        // #3433: stands in for the memory tool in the rows of that process, where it is killed at each step. Never in the app.
+        .executableTarget(
+            name: "MemoryPracticeTool",
+            dependencies: ["ProcessMemoryRestore", "ProcessMemoryRestoreMach", "ProcessMemoryRestoreWire", "ProsperAppStageCore"]
         ),
         // #3392: the window in which that tool asks the person. The tool alone links it, never Prosper.
         .target(

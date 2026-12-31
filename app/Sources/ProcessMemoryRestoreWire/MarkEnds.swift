@@ -85,12 +85,13 @@ package final class MarkCleanerEnd: MarkToolLink {
     package private(set) var cleaner: MarkCleaner?
 
     private let stream: MarkStream<MarkToolWord>, taker: MarkPortTaker, prosper: MarkFateWriter?
-    private let now: () -> UInt64, toolEnder: () -> Bool, make: (UInt32, any MarkToolLink) -> MarkCleaner
+    private let now: () -> UInt64, toolEnder: () -> Bool, make: (UInt32, any MarkToolLink) -> MarkCleaner?
     private var takeUntil: UInt64?
 
-    /// `make`: the journal's side for the port that came. `endTool`: by the token of the pipe (D3), never by a pid alone.
+    /// `make`: the journal's side for the port that came, which is its own then. nil: the target has ended meanwhile.
+    /// `endTool`: by the token of the pipe (D3), never by a pid alone.
     package init(pipe: MarkPipe, peer: StagePeer, ports: any MarkAskedPorts, prosper: MarkFateWriter?, now: @escaping () -> UInt64 = MarkPipe.now,
-                 endTool: @escaping () -> Bool, make: @escaping (UInt32, any MarkToolLink) -> MarkCleaner) {
+                 endTool: @escaping () -> Bool, make: @escaping (UInt32, any MarkToolLink) -> MarkCleaner?) {
         stream = MarkStream(pipe: pipe, peer: peer, now: now)
         taker = MarkPortTaker(ports: ports)
         (self.prosper, self.now, toolEnder, self.make) = (prosper, now, endTool, make)
@@ -137,7 +138,13 @@ package final class MarkCleanerEnd: MarkToolLink {
         if case .take(let identity) = word {
             // Also a second one.
             switch taker.take(identity) {
-            case .right(let port): cleaner = make(port, self)
+            case .right(let port):
+                takeUntil = nil
+                cleaner = make(port, self)
+                if cleaner == nil {
+                    send(.refused(0, .failed(.gone)))
+                    return
+                }
             case .wrongTarget:
                 takeUntil = nil
                 send(.refused(0, .wrongTarget))
@@ -168,6 +175,9 @@ package final class MarkCleanerEnd: MarkToolLink {
         if let failure = stream.pipe.failure { finish(failure == .stuck ? .stuck : .closed) }
     }
 
+    /// Whether a token that was read before the proof is the one that was proven.
+    package func isTool(_ token: Data) -> Bool { stream.proven?.isToken(token) ?? false }
+
     // MARK: MarkToolLink
 
     @discardableResult package func send(_ word: MarkCleanerWord) -> Bool {
@@ -195,10 +205,12 @@ package final class MarkCleanerEnd: MarkToolLink {
         settle()
     }
 
-    /// Waits for news of the pipe, at most so many milliseconds and never past the next tick.
-    package func turn(within most: UInt64) {
+    /// Waits for news of the pipe, at most so many milliseconds and never past the next tick. Also when the pipe is over: the
+    /// journal may have work left. `waiting`: another way to wait, which knows of more than the pipe; true for news of the pipe.
+    package func turn(within most: UInt64, waiting: ((UInt64) -> Bool)? = nil) {
         let time = now(), wait = min(most, nextTick.map { $0 > time ? $0 - time : 0 } ?? most)
-        if end == nil, stream.pipe.hasNews(within: wait) { read() }
+        let hasNews = waiting?(wait) ?? (end == nil ? stream.pipe.hasNews(within: wait) : MarkPipe.pause(wait))
+        if end == nil, hasNews { read() }
         tick()
     }
 }
@@ -320,7 +332,7 @@ package final class MarkToolEnd: MarkCleanerLink {
     /// As `MarkCleanerEnd.turn`.
     package func turn(within most: UInt64) {
         let time = now(), wait = min(most, nextTick.map { $0 > time ? $0 - time : 0 } ?? most)
-        if end == nil, stream.pipe.hasNews(within: wait) { read() }
+        if end == nil ? stream.pipe.hasNews(within: wait) : MarkPipe.pause(wait) { read() }
         tick()
     }
 }

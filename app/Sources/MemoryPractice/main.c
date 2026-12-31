@@ -20,6 +20,8 @@
 //                           `ready` line of the new start
 //   load                    opens a small library of the system that it does not have before
 //   thread                 one more thread, which only waits; its number
+//   copy | program         a fork that calls `answer`, or a new program that runs into a breakpoint of its own; how it ended
+//   own | catch             a breakpoint of its own, which it takes itself; or: from now on any breakpoint ends it with code 55
 //   taken | hold            with --ask-port: takes the answer, says whose port came; holds that program until this one ends
 //   quit
 //
@@ -42,6 +44,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -50,6 +53,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/ucontext.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -369,6 +374,51 @@ static void add_thread(void) {
     say("ok thread %llu", number);
 }
 
+// ---------------------------------------------------------------- breakpoints (#3433). Each is taken as a signal, so that no crash report is written.
+enum { CAUGHT = 55 };
+static void end_caught(int number) { (void)number; _exit(CAUGHT); }
+static void step_over(int number, siginfo_t *info, void *context) {
+    (void)number; (void)info;
+    ucontext_t *now = context;
+    __darwin_arm_thread_state64_set_pc_fptr(now->uc_mcontext->__ss, (void *)(__darwin_arm_thread_state64_get_pc(now->uc_mcontext->__ss) + 4));
+}
+
+/// Waits for a child of its own, which its alarm ends in any case.
+static void say_end(const char *what, pid_t child) {
+    int how = 0;
+    while (waitpid(child, &how, 0) < 0) if (errno != EINTR) { say("error %s (%d)", what, errno); return; }
+    if (WIFEXITED(how)) say("ok %s %d", what, WEXITSTATUS(how)); else say("ok %s signal %d", what, WTERMSIG(how));
+}
+
+static void copy_self(void) {
+    pid_t child = fork();
+    if (child == 0) {
+        signal(SIGTRAP, end_caught);
+        alarm(20);
+        _exit(ask_answer());
+    }
+    if (child < 0) say("error no copy (%d)", errno); else say_end("copy", child);
+}
+
+extern char **environ;
+static void start_program(void) {
+    char path[4096];
+    uint32_t size = sizeof path;
+    if (_NSGetExecutablePath(path, &size) != 0) { say("error the path is too long"); return; }
+    char *const words[] = {path, "--break", NULL};
+    pid_t child = 0;
+    int rc = posix_spawn(&child, path, NULL, NULL, words, environ);
+    if (rc != 0) say("error no program (%d)", rc); else say_end("program", child);
+}
+
+static void own_break(void) {
+    struct sigaction over = {.sa_sigaction = step_over, .sa_flags = SA_SIGINFO}, before;
+    sigaction(SIGTRAP, &over, &before);
+    __asm__ volatile("brk #7");
+    sigaction(SIGTRAP, &before, NULL);
+    say("ok own");
+}
+
 // ---------------------------------------------------------------- commands
 static const Value *rising = NULL;
 static uint64_t rise_every = 0, rise_due = 0;   // nanoseconds
@@ -407,6 +457,10 @@ static bool obey(char *line) {
     else if (more == 0 && !strcmp(c, "share")) share_page(false);
     else if (more == 0 && !strcmp(c, "twin")) share_page(true);
     else if (more == 0 && !strcmp(c, "thread")) add_thread();
+    else if (more == 0 && !strcmp(c, "copy")) copy_self();
+    else if (more == 0 && !strcmp(c, "program")) start_program();
+    else if (more == 0 && !strcmp(c, "own")) own_break();
+    else if (more == 0 && !strcmp(c, "catch")) { signal(SIGTRAP, end_caught); say("ok catch"); }
     else if (more == 0 && !strcmp(c, "taken")) take_port();
     else if (more == 0 && !strcmp(c, "hold")) hold_given();
     else if (more == 0 && !strcmp(c, "answer")) say("ok answer %d 0x%llx", ask_answer(), (mach_vm_address_t)answer);
@@ -486,6 +540,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--room")) wants_room = true;
         else if (!strcmp(argv[i], "--ask-port") && i + 2 < argc && whole(argv[i + 1], 1, INT32_MAX, &question_number)
                  && whole(argv[i + 2], 1, INT32_MAX, &answer_number)) { ask = true; i += 2; }
+        else if (!strcmp(argv[i], "--break") && argc == 2) { alarm(20); signal(SIGTRAP, end_caught); __asm__ volatile("brk #7"); return 1; }
         else if (!strcmp(argv[i], "--limit") && i + 1 < argc && whole(argv[i + 1], 1, MOST_LIMIT, &limit)) i++;
         else { say("error start with --limit SECONDS (1 to %d), --hand-port, --ask-port QUESTION ANSWER or --room", MOST_LIMIT); return 2; }
     }

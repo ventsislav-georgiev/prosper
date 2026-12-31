@@ -102,7 +102,7 @@ enum MachMarkMessage {
         withUnsafeTemporaryAllocation(byteCount: room, alignment: 8, body)
     }
 
-    private static func isHead(_ message: UnsafeRawBufferPointer, bits: UInt32, size: Int, id: mach_msg_id_t) -> Bool {
+    static func isHead(_ message: UnsafeRawBufferPointer, bits: UInt32, size: Int, id: mach_msg_id_t) -> Bool {
         guard message.count >= size else { return false }
         let head = message.load(as: mach_msg_header_t.self)
         return head.msgh_bits == bits && head.msgh_size == size && head.msgh_id == id

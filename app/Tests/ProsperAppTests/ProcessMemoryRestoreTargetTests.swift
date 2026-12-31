@@ -9,7 +9,7 @@ final class ProcessMemoryRestoreTargetTests: XCTestCase {
     func testTheAppDeclaresTheTargetWithoutDependenciesAndTheRootDoesNotOfferIt() throws {
         let app = try String(contentsOf: Self.appDir.appendingPathComponent("Package.swift"), encoding: .utf8)
         XCTAssertNotNil(app.firstMatch(of: #/\.target\(\s*name:\s*"ProcessMemoryRestore"\s*\)/#), "a name and nothing else")
-        XCTAssertEqual(app.matches(of: #/"ProcessMemoryRestore"/#).count, 4, "its own declaration, its wire, its calls and the tests")
+        XCTAssertEqual(app.matches(of: #/"ProcessMemoryRestore"/#).count, 5, "its own declaration, its wire, its calls, the stand-in tool and the tests")
         let root = try String(contentsOf: Self.appDir.deletingLastPathComponent().appendingPathComponent("Package.swift"), encoding: .utf8)
         XCTAssertTrue(root.contains("ProsperEngineKernel"), "the root manifest was read")
         XCTAssertFalse(root.contains("ProcessMemoryRestore"))

@@ -71,6 +71,12 @@ package final class MarkPipe {
         return count < 0 && (why == EAGAIN || why == EINTR) ? .nothing : .end
     }
 
+    /// Only time passes. Never news.
+    static func pause(_ time: UInt64) -> Bool {
+        _ = poll(nil, 0, Int32(clamping: time))
+        return false
+    }
+
     private func wait(for what: Int32, _ time: UInt64) -> Bool {
         var one = pollfd(fd: fd, events: Int16(what), revents: 0)
         return poll(&one, 1, Int32(clamping: time)) > 0

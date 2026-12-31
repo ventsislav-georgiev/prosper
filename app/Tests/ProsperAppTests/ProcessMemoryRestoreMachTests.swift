@@ -303,11 +303,10 @@ final class ProcessMemoryRestoreMachTests: XCTestCase {
         }
     }
 
-    func testTheTrapCallsWaitForTheSecondHalf() throws {
+    func testATrapNobodyTookHasNoAnswer() throws {
         let (_, target) = try start(), trap = MarkTrap(number: 1, thread: 1, at: 0)
-        let calls: [() throws -> Void] = [{ _ = try target.sender(of: trap) }, { try target.answer(trap, .goOn) }, { _ = try target.copy(of: trap) },
-                                          { _ = try target.hasLivingCopies(besides: []) }]
-        for call in calls { XCTAssertEqual(fault(call), .refused(KERN_NOT_SUPPORTED)) }
+        let calls: [() throws -> Void] = [{ _ = try target.sender(of: trap) }, { try target.answer(trap, .goOn) }, { _ = try target.copy(of: trap) }]
+        for call in calls { XCTAssertEqual(fault(call), .noThread) }
         target.dropPort(of: trap)
         XCTAssertFalse(target.isGone())
     }
