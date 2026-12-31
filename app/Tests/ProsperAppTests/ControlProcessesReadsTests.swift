@@ -490,12 +490,12 @@ final class ControlProcessesFilePathTests: XCTestCase {
         ], asked)
         for path in ["\(home)/Documents/tool", "/users/example/documents/tool", "/System/Volumes/Data/Users/example/Desktop/tool", "/.vol/1/2", "/Volumes/Disk/tool", "/opt/link", "/opt/up/tool",
                      "\(home)/Library/Mail/x", "\(home)/library/application support/addressbook/x", "\(home)/Library/Application Support/com.apple.example/x", "\(home)/Pictures/x",
-                     "\(home)/Document\u{17F}/x", "/U\u{17F}ers/example/Documents/x", "\(home)/bin/../Downloads/x", "/opt/A.app/Contents/MacOS/A"] {
+                     "\(home)/Document\u{17F}/x", "\(home)/Docu\u{200D}ments/x", "\(home)/\u{FF24}ocuments/x", "/dev/fd/3", "/DEV/fd/3", "/U\u{17F}ers/example/Documents/x", "\(home)/bin/../Downloads/x", "/opt/A.app/Contents/MacOS/A"] {
             XCTAssertEqual(reader.read(path), .not(.guarded), path)
         }
         XCTAssertFalse(asked.list.contains { $0.lowercased().contains("documents") || $0.lowercased().contains("desktop") || $0.hasPrefix("read") }, "\(asked.list)")
         XCTAssertEqual(reader.read("\(home)/bin/tool"), .given(path: "\(home)/bin/tool", ProcessSignatureDetails(.apple)))
-        for path in ["\(home)/Library/Developer/tool", "\(home)/Library/Application Support/Example/tool"] { XCTAssertFalse(FileSignatureReader.isGuarded(path), path) }
+        for path in ["\(home)/\u{41F}\u{440}\u{43E}\u{435}\u{43A}\u{442}/tool", "\(home)/Library/Developer/tool", "\(home)/Library/Application Support/Example/tool"] { XCTAssertFalse(FileSignatureReader.isGuarded(path), path) }
     }
 
     /// This Mac's own calls, on files made here and one of macOS.

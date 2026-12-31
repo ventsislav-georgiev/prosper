@@ -103,20 +103,24 @@ public struct FileSignatureReader: Sendable {
     /// is the same folder), and of a home's Library only the places where programs are.
     static func isGuarded(_ path: String) -> Bool {
         if ProcessBundle.isGuarded(path) { return true }
-        var parts = path.split(separator: "/").map { $0.lowercased() }
+        var parts = path.split(separator: "/").map { asTheDisk(String($0)) }
         if parts.starts(with: ["system", "volumes", "data"]) { parts.removeFirst(3) }
-        // A letter outside ASCII can be the same as one of ASCII to the disk.
-        func isPlain(_ place: Int) -> Bool { !parts.indices.contains(place) || parts[place].utf8.allSatisfy { $0 < 128 } }
         guard let first = parts.first else { return false }
-        guard isPlain(0), !first.hasPrefix("."), !["volumes", "network", "net", "home"].contains(first) else { return true }
+        // "/dev/fd/3" is a file that Prosper itself has open.
+        if first.hasPrefix(".") || ["volumes", "network", "net", "home", "dev"].contains(first) { return true }
         guard first == "users", parts.count > 2 else { return false }
-        guard isPlain(2), isPlain(3), isPlain(4) else { return true }
         if ["desktop", "documents", "downloads", "pictures", "movies", "music", ".trash"].contains(parts[2]) { return true }
         guard parts[2] == "library", parts.count > 3 else { return false }
         guard ["application support", "developer", "python", "pnpm", "android"].contains(parts[3]) else { return true }
         guard parts[3] == "application support", parts.count > 4 else { return false }
         return parts[4].hasPrefix("com.apple.")
             || ["addressbook", "callhistorydb", "callhistorytransactions", "clouddocs", "fileprovider", "knowledge", "mobilesync"].contains(parts[4])
+    }
+
+    /// Names that are one to the disk are one here: "\u{17F}" is an "s", and a letter in any case. Rather too many than too few.
+    private static func asTheDisk(_ name: String) -> String {
+        let seen = String(String.UnicodeScalarView(name.unicodeScalars.filter { !$0.properties.isDefaultIgnorableCodePoint }))
+        return seen.precomposedStringWithCompatibilityMapping.uppercased().lowercased().precomposedStringWithCompatibilityMapping
     }
 
     @Sendable private static func livePlace(_ path: String) -> Place {

@@ -29,6 +29,9 @@
      "expect": "killed", "filter": "ControlProcessesReadsTests/testAProgramThatIsNotThePersons", "note": "root's program of the row is made up"},
     {"name": "m9_the_name_of_a_thread_as_it_came", "file": "app/Sources/ProsperApp/Control/ControlProcessReads.swift",
      "old": "let name = OutsideText.shown(thread.name, max: 64)", "new": "let name = thread.name",
-     "expect": "killed", "filter": "ControlProcessesReadsTests/testTheThreads"}
+     "expect": "killed", "filter": "ControlProcessesReadsTests/testTheThreads"},
+    {"name": "m10_a_link_into_a_guarded_folder_is_followed", "file": "app/Sources/StatsCore/FileSignature.swift",
+     "old": "            guard !Self.isGuarded(here) else { return not(.guarded) }\n", "new": "",
+     "expect": "killed", "filter": "ControlProcessesFilePathTests/testAGuardedFolderIsNotLookedAt", "note": "the disk of the row is made up"}
   ]
 }
