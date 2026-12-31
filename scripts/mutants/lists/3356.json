@@ -15,7 +15,7 @@
      "old": "        if isAsking, isLost, !followed { return endsLost() }\n", "new": "",
      "expect": "killed", "filter": "WebFragmentTests/testAStopEndsTheLoadWheneverThePageMoves", "note": "the page moved before the stop"},
     {"name": "m5_the_load_after_the_move_answers", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
-     "old": "        if isPart, isLost, request != nil { ahead = navigation }   // the page loaded anew is all a reload wants\n", "new": "",
+     "old": "        if isPart, isLost, request != nil { waits(for: navigation) }   // the page loaded anew is all a reload wants\n", "new": "",
      "expect": "killed", "filter": "WebFragmentTests/testTheLoadAfterThePagesMoveIsFollowedByTheRepeat", "note": "the page of before is taken for the address that was typed"}
   ]
 }

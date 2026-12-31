@@ -1,0 +1,21 @@
+{
+  "entry": 3383,
+  "filter": "WebFragmentTests",
+  "mutants": [
+    {"name": "m1_the_old_page_counts_as_the_one_asked_for", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "= (ahead != nil && newest === ahead, false, false) }", "new": "= (false, false, false) }",
+     "expect": "killed", "filter": "WebFragmentTests/testAPageThePersonTakesOverStaysWhenTheOpenWasLost", "note": "as before #3383: the agent's page replaces the one the person took"},
+    {"name": "m2_the_failure_of_the_old_page_answers", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        if endsAhead(navigation) { return }\n        // Our words", "new": "        // Our words",
+     "expect": "killed", "filter": "WebFragmentTests/testTheTypedAddressArrivesAlthoughTheOldPageFails", "note": "as before #3383: the block closes and the typed address was not asked for again"},
+    {"name": "m3_the_wait_for_the_old_page_has_no_end", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "            self?.endsAhead(navigation)\n", "new": "            _ = self\n",
+     "expect": "killed", "filter": "WebFragmentTests/testTheTypedAddressArrivesAlthoughTheOldPageNeverAnswers", "note": "the open ends with: the page did not load in time"},
+    {"name": "m4_the_wait_takes_the_whole_time", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "min(Self.aheadTime, (limitAt - ContinuousClock.now) / 2)", "new": "max(Self.aheadTime, limitAt - ContinuousClock.now)",
+     "expect": "killed", "filter": "WebFragmentTests/testTheTypedAddressArrivesAlthoughTheOldPageNeverAnswers", "note": "nothing is left for the repeat"},
+    {"name": "m5_the_refusal_of_the_old_page_stays", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        blockedHost = nil   // #3383: of the old page\n", "new": "",
+     "expect": "killed", "filter": "WebFragmentTests/testTheTypedAddressArrivesAlthoughTheOldPageFails", "note": "the typed page is shown with a refusal it has nothing to do with"}
+  ]
+}

@@ -340,8 +340,11 @@ import WebKit
     private var request: URLRequest?, wasPassed = false, isLost = false
     /// The request was sent a second time; there is no third.
     private(set) var isRepeat = false
-    /// The load of the page that came after its move and before the repeat (`loadsPartsAnew`): its end lets the repeat go.
+    /// The load of the page that came after its move and before the repeat (`loadsPartsAnew`): its end lets the repeat go, or the
+    /// end of the wait for it (`waits(for:)`).
     private var ahead: WKNavigation?
+    /// When the limit of the load that runs is over.
+    private var limitAt = ContinuousClock.now
     /// A lost load was stopped: a start that comes until then all the same is stopped too.
     private var stopsUntil: ContinuousClock.Instant?
     /// #2856: the load is stopped as soon as it starts.
@@ -484,8 +487,29 @@ import WebKit
             return settle(Self.keptMoving)
         }
         guard let request else { return asksReload(again: true) }
+        blockedHost = nil   // #3383: of the old page
         asks(request, again: true)
         goes(view.load(request))
+    }
+
+    /// #3383: the longest wait for the end of `ahead`, whose page goes away with the repeat anyway.
+    private static let aheadTime: Duration = .seconds(3)
+    /// At least half of the time that is left stays for the repeat.
+    private func waits(for navigation: WKNavigation?) {
+        ahead = navigation
+        guard navigation != nil, pending != nil else { return }
+        let wait = min(Self.aheadTime, (limitAt - ContinuousClock.now) / 2)
+        Task { [weak self, sleeps] in
+            await sleeps(wait)
+            self?.endsAhead(navigation)
+        }
+    }
+
+    /// `ahead` came to its end, failed (#3383) or took too long, and somebody still waits for what was asked for: the repeat goes.
+    @discardableResult private func endsAhead(_ navigation: WKNavigation?) -> Bool {
+        guard let ahead, navigation === ahead, newest === ahead, pending != nil else { return false }
+        asksAgain()
+        return true
     }
 
     private func goes(_ navigation: WKNavigation?) {
@@ -507,6 +531,7 @@ import WebKit
         settle(.failed("the block was closed, or opened again"))   // #3371: an older one that still waits
         return await withCheckedContinuation { answer in
             pending = { answer.resume(returning: $0) }
+            limitAt = ContinuousClock.now + limit
             timeout = Task { [weak self, sleeps] in
                 await sleeps(limit)
                 if !Task.isCancelled { self?.limitIsOver() }
@@ -749,7 +774,7 @@ import WebKit
             stopsUntil = nil
             if ContinuousClock.now < end { view.stopLoading() }
         }
-        if isPart, isLost, request != nil { ahead = navigation }   // the page loaded anew is all a reload wants
+        if isPart, isLost, request != nil { waits(for: navigation) }   // the page loaded anew is all a reload wants
         (step, stepWouldResend) = (nil, false)
         guard navigation === asked || isReload || isStepping || isPart else { return }
         (isAsking, isStepping) = (false, false)
@@ -769,12 +794,13 @@ import WebKit
         if address != WebAddress.origin(view.url) { noted(nil) }
         isUnnamed = isAsking && reloading == nil   // a reload asks for no other address
         committed = isUnnamed ? nil : view.url
-        if !isAsking { (awaitsCommit, wasPassed, isLost) = (false, false, false) }
+        // #3383: the old page anew is not what was asked for: the open that will take it away still runs.
+        if !isAsking { (awaitsCommit, wasPassed, isLost) = (ahead != nil && newest === ahead, false, false) }
     }
 
     func finished(_ navigation: WKNavigation?) {
         guard let newest, navigation === newest else { return }
-        if navigation === ahead, pending != nil { return asksAgain() }
+        if endsAhead(navigation) { return }
         settle(.loaded)
     }
 
@@ -785,13 +811,14 @@ import WebKit
         let isCancelled = e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled
         if isCancelled, isLost, navigation === asked {   // #3356: started, and then the page took its place
             if isAsking { return }
-            guard newest === navigation else { return ahead = request == nil ? nil : newest }
+            guard newest === navigation else { return waits(for: request == nil ? nil : newest) }
             (isAsking, isLost, partMayStart, newest) = (true, false, true, nil)
             return loses()
         }
         if newest == nil, navigation === asked { newest = navigation }
         // Cancelled: the page itself moved on and the next load answers.
         guard let newest, navigation === newest, !isCancelled else { return }
+        if endsAhead(navigation) { return }
         // Our words, the domain and the number: an error's text can hold the whole address.
         let refused = e.domain == "WebKitErrorDomain" && e.code == 102   // the guard cancelled it
         let host = (e.userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? view.url).flatMap(WebAddress.host(of:))

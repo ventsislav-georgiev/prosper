@@ -161,6 +161,9 @@ tag from the now-released section and put it on the new top draft.
   says which one it is and offers "Show It". (#3231)
 - Process Inspector: Home, End, Page Up and Page Down choose rows, also with Shift; Control-Space takes a row into the
   selection or out of it; and a selection made with Shift keeps its start when the list refreshes. (#3231)
+- Browser pane: when a page moved within itself just as a new address was asked for, the address you typed now also
+  opens when the old page's server fails or no longer answers, and a page you take over in that moment stays instead
+  of being replaced by the one Claude was opening. (#3383)
 
 ## v2.215.0
 

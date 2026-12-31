@@ -11,10 +11,14 @@ import XCTest
     func hasEnded(session: String) -> Bool { false }
 }
 
-/// Holds the answers to /one while `holds`.
+/// Holds the answers to `path` while `holds`.
 private final class FragmentGate: @unchecked Sendable {
     private let lock = NSLock()
-    private var _holds = false, held: [@Sendable () -> Void] = []
+    private var _holds = false, held: [@Sendable () -> Void] = [], _path = "/one"
+    var path: String {
+        get { lock.withLock { _path } }
+        set { lock.withLock { _path = newValue } }
+    }
     var holds: Bool {
         get { lock.withLock { _holds } }
         set {
@@ -38,6 +42,8 @@ private final class FragmentGate: @unchecked Sendable {
     /// The moves of the page and the loads of the app the guard was asked about.
     private(set) var moves = 0, loads: [String] = []
     /// #3371: while it holds, the guard is not asked about a load of the app, and WebKit waits.
+    /// #3383: called when the guard has answered a move of the page, before any repeat can go.
+    var onMove: (@MainActor () -> Void)?
     var holds = false
     private(set) var held: [@MainActor () -> Void] = []
     func lets() {
@@ -61,7 +67,11 @@ private final class FragmentGate: @unchecked Sendable {
         let isApps = isReload || action.navigationType == .other && action.request.timeoutInterval == WebBlockGuard.appsTimeout
         if isApps { loads.append(url?.absoluteString ?? "none") } else if url?.fragment != nil { moves += 1 }
         if isApps, holds { return held.append { [guardian] in guardian.webView(webView, decidePolicyFor: action, decisionHandler: decisionHandler) } }
-        guard isApps, moment != .before, times > 0 else { return guardian.webView(webView, decidePolicyFor: action, decisionHandler: decisionHandler) }
+        guard isApps, moment != .before, times > 0 else {
+            guardian.webView(webView, decidePolicyFor: action, decisionHandler: decisionHandler)
+            if !isApps, url?.fragment != nil { onMove?() }
+            return
+        }
         times -= 1
         if moment == .asking { webView.evaluateJavaScript(script) { _, _ in } }
         guardian.webView(webView, decidePolicyFor: action) { [moment] answer in
@@ -122,7 +132,7 @@ private final class FragmentGate: @unchecked Sendable {
         site.page("/", "<!doctype html><title>root</title>")
         site.page("/leaves", "<!doctype html><title>leaves</title><script>onhashchange=()=>{location.href='/two'}</script>")
         let answer: WebTestServer.Handler = { r, done in
-            if r.path == "/one" { gate.pass { site.answer(r, done) } } else { site.answer(r, done) }
+            if r.path == gate.path { gate.pass { site.answer(r, done) } } else { site.answer(r, done) }
         }
         let certificate = secure ? try WebTestCertificate.all().named : nil
         if secure { trusts(certificate) }
@@ -786,5 +796,149 @@ private final class FragmentGate: @unchecked Sendable {
             XCTAssertEqual(mover.loads.count, 1, what)
             XCTAssertTrue(isStill(block), what)
         } }
+    }
+
+    // MARK: #3383: the old page is loaded anew before the repeat
+
+    /// The open or the reload of the app will be lost, and the old page is loaded anew: WebKit does that far from this Mac and
+    /// not always, so here its words are made up, at the moment of the page's move, on a page of this Mac, where it never does.
+    private func losesTo(_ block: WebBlock) throws -> (mover: FragmentMover, anew: WKNavigation) {
+        let mover = FragmentMover(block, .after), other = WKWebView(), anew = try XCTUnwrap(other.loadHTMLString("", baseURL: nil))
+        mover.onMove = { [weak block] in block?.started(anew) }
+        return (mover, anew)
+    }
+    private func isLost(_ block: WebBlock, _ mover: FragmentMover, _ what: String = "", line: UInt = #line) async {
+        let moved = await until { mover.moves == 1 }
+        XCTAssertTrue(moved && !block.isAsking && !block.isRepeat, "\(what): no load was lost, so this shows nothing", line: line)
+    }
+    private static let gone = NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost)
+
+    /// An agent's open is lost, and the person takes the page over: before the old page is there anew, once it is, and while the
+    /// repeat has no answer. The page stays each time.
+    func testAPageThePersonTakesOverStaysWhenTheOpenWasLost() async throws {
+        for moment in ["loads", "is there", "repeat"] {
+            let r = try rig(), one = r.near.url("/one"), two = r.near.url("/two"), id = try await r.opens(one, "agent")
+            let block = try XCTUnwrap(r.block(id)), view = block.view, (mover, anew) = try losesTo(block)
+            (r.gate.path, r.gate.holds) = ("/two", true)
+            let going = Task { try await r.goes(id, two, "agent") }
+            await isLost(block, mover, moment)
+            if moment != "loads" { block.didCommit() }
+            if moment == "repeat" {
+                block.finished(anew)
+                let again = await until { block.isRepeat && !block.isAsking }
+                XCTAssertTrue(again, moment)
+            }
+            XCTAssertTrue(block.isLeaving && block.isMoving, "\(moment): the open still runs")
+            let asked = mover.loads.count
+            XCTAssertTrue(r.commands.owners[id]?.taking.take() == true, moment)
+            block.finished(anew)   // WebKit's load may end all the same
+            r.gate.holds = false
+            let answer = try await going.value
+            XCTAssertEqual(answer, "failed", moment)
+            await settle()
+            XCTAssertEqual(mover.loads.count, asked, "\(moment): asked again")
+            XCTAssertTrue(r.shown(id).hasPrefix(one), "\(moment) \(r.shown(id))")
+            XCTAssertTrue(r.view(id) === view, moment)
+            XCTAssertFalse(block.isMoving || block.isAsking || view.isLoading, moment)
+        }
+    }
+
+    /// Its server is gone, or it leads to where the guard lets no page go.
+    func testTheTypedAddressArrivesAlthoughTheOldPageFails() async throws {
+        for refused in [false, true] {
+            let (r, id, block, _, two) = try await shows(.near), (mover, anew) = try losesTo(block), what = "refused \(refused)"
+            let going = Task { try await r.goes(id, two, "person") }
+            await isLost(block, mover, what)
+            if refused { block.blocked(URL(string: Self.internet)) }
+            block.failed(anew, refused ? NSError(domain: "WebKitErrorDomain", code: 102) : Self.gone)
+            let answer = try await going.value
+            XCTAssertEqual(answer, "loaded", what)
+            XCTAssertEqual(r.shown(id), two, what)
+            XCTAssertTrue(r.block(id) === block, "\(what): the block was closed")
+            XCTAssertTrue(block.blockedHost == nil, "\(what): told of the old page")
+            XCTAssertEqual(mover.loads, [two, two], what)
+        }
+    }
+
+    /// The limits of a block, which pass when the row says so.
+    @MainActor private final class Limits {
+        private(set) var all: [Duration] = []
+        private var passes: [Int: CheckedContinuation<Void, Never>] = [:]
+        init(_ block: WebBlock) {
+            block.sleeps = { [self] limit in
+                all.append(limit)
+                let n = all.count
+                await withCheckedContinuation { passes[n] = $0 }
+            }
+        }
+        /// The first is number 1.
+        func pass(_ n: Int) { passes.removeValue(forKey: n)?.resume() }
+        func passAll() { passes.keys.forEach(pass) }
+    }
+
+    /// The server of the old page never answers: the wait for it ends within the time of the open.
+    func testTheTypedAddressArrivesAlthoughTheOldPageNeverAnswers() async throws {
+        for limit in [Duration.seconds(20), .seconds(4)] {
+            let (r, id, block, _, two) = try await shows(.near), (mover, _) = try losesTo(block), limits = Limits(block), what = "\(limit)"
+            let going = try mover.load(block, two, within: limit)
+            await isLost(block, mover, what)
+            let waits = await until(.seconds(5)) { limits.all.count == 2 }
+            XCTAssertTrue(waits, "\(what): nothing ends the wait")
+            XCTAssertEqual(limits.all.first, limit)
+            XCTAssertLessThanOrEqual(limits.all.last ?? limit, min(.seconds(3), limit / 2), what)
+            limits.pass(waits ? 2 : 1)
+            let answer = await going.value
+            XCTAssertEqual(answer, .loaded, what)
+            XCTAssertEqual(r.shown(id), two, what)
+            XCTAssertEqual(mover.loads, [two, two], what)
+            limits.passAll()
+        }
+    }
+
+    /// The wait is over after the old page came, after a stop, after a newer address: it asks for nothing.
+    func testAWaitThatEndsLateAsksForNothing() async throws {
+        for end in ["came", "stop", "newer"] {
+            let (r, id, block, one, two) = try await shows(.near), (mover, anew) = try losesTo(block), limits = Limits(block)
+            let newer = r.near.url("/"), going = try mover.load(block, two)
+            await isLost(block, mover, end)
+            let waits = await until(.seconds(5)) { limits.all.count == 2 }
+            XCTAssertTrue(waits, end)
+            switch end {
+            case "came": block.finished(anew)
+            case "stop": block.stop()
+            default:
+                let next = await block.load(try XCTUnwrap(URL(string: newer)), within: .seconds(15))
+                XCTAssertEqual(next, .loaded, end)
+            }
+            let answer = await going.value, asked = end == "came" ? [two, two] : end == "stop" ? [two] : [two, newer]
+            XCTAssertEqual(answer == .loaded, end == "came", "\(end) \(answer)")
+            limits.passAll()
+            await settle()
+            XCTAssertEqual(mover.loads, asked, end)
+            XCTAssertTrue(r.shown(id).hasPrefix(end == "stop" ? one : asked.last ?? one), "\(end) \(r.shown(id))")
+            XCTAssertFalse(block.isAsking || block.isMoving || block.view.isLoading, end)
+        }
+    }
+
+    /// The page loaded anew is what a reload wants: once it is there nothing takes it away, its failure is the answer, and
+    /// nothing is asked for again.
+    func testAReloadWhosePageFailsAnewAnswersWithThat() async throws {
+        for isThere in [false, true] {
+            let (_, _, block, _) = try await reloads(.near), (mover, anew) = try losesTo(block), limits = Limits(block)
+            let going = Task { await block.reload(within: .seconds(15), toEnd: true) }
+            await isLost(block, mover, "\(isThere)")
+            if isThere {
+                block.didCommit()
+                XCTAssertFalse(block.isLeaving || block.isMoving)
+            }
+            block.failed(anew, Self.gone)
+            let answer = await going.value
+            guard case .failed(let why)? = answer else { return XCTFail("\(String(describing: answer))") }
+            XCTAssertTrue(why.contains("-1005"), why)
+            await settle()
+            XCTAssertEqual(mover.loads.count, 1)
+            XCTAssertEqual(limits.all, [.seconds(15)])
+            limits.passAll()
+        }
     }
 }
