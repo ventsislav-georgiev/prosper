@@ -66,6 +66,7 @@ public final class PointerSearchCrew: @unchecked Sendable, PointerMapPrivate {
 
     init(_ search: PointerSearch, workers: Int, limits: Limits) {
         (self.search, self.limits, target) = (search, limits, Self.clamped(workers))
+        now.thrownAway = search.nothingYet.thrownAway
         deepest = max(search.settings.depth - 3, search.branch.depth + 1)
     }
 
@@ -179,8 +180,8 @@ public final class PointerSearchCrew: @unchecked Sendable, PointerMapPrivate {
     // MARK: A worker's thread
 
     private func work() {
-        let map = search.map.twin()
-        repeat { limits.arrives() } while goThroughNext(on: map)
+        let map = search.map.twin(), comparison = search.comparison?.twin(map)
+        repeat { limits.arrives() } while goThroughNext(on: map, comparison)
         gate.withLock {
             threads -= 1
             gate.broadcast()
@@ -188,9 +189,9 @@ public final class PointerSearchCrew: @unchecked Sendable, PointerMapPrivate {
     }
 
     /// False: there is nothing left to do.
-    private func goThroughNext(on map: PointerMap) -> Bool {
+    private func goThroughNext(on map: PointerMap, _ comparison: PointerComparison?) -> Bool {
         guard let job = next() else { return false }
-        var paths: [PointerPath] = [], counted = PointerSearchProgress()
+        var paths: [PointerPath] = [], counted = job.search.nothingYet
         func handOver() -> Bool {
             defer { paths = [] }
             return take(paths)
@@ -199,7 +200,7 @@ public final class PointerSearchCrew: @unchecked Sendable, PointerMapPrivate {
             add(progress, since: counted, part: job.part)
             counted = progress
         }
-        let outcome = job.search.on(map).run(isCancelled: { !handOver() || !keepsTurn() }, progress: count, handsOut: { depth, branch in
+        let outcome = job.search.on(map, comparison).run(isCancelled: { !handOver() || !keepsTurn() }, progress: count, handsOut: { depth, branch in
             isWorthIt(depth) && put(branch, of: job)
         }, found: {
             paths.append($0)
@@ -286,6 +287,7 @@ public final class PointerSearchCrew: @unchecked Sendable, PointerMapPrivate {
         gate.withLock {
             now.addresses += progress.addresses - before.addresses
             now.questions += progress.questions - before.questions
+            for index in now.thrownAway.indices { now.thrownAway[index] += progress.thrownAway[index] - before.thrownAway[index] }
             share += part * (progress.share - before.share)
             now.share = min(max(now.share, share), 1)
         }
@@ -305,6 +307,10 @@ public struct PointerSearchCrewProgress: Equatable, Sendable {
     public internal(set) var questions = 0
     /// Those the caller was given.
     public internal(set) var paths = 0
+    /// #3479: as in `PointerSearchProgress`: for each map of the comparison, the paths it was the first to refuse.
+    public internal(set) var thrownAway: [Int] = []
+    /// Paths the caller was given and those that were thrown away. See `PointerSearchCrewOutcome.notGiven` for the rest.
+    public var found: Int { thrownAway.reduce(paths, +) }
     /// Workers that are going through a branch.
     public internal(set) var working = 0
     /// 0 to 1. A guess: it takes all branches of a step for equally large.

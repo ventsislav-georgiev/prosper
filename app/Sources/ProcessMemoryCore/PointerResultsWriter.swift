@@ -59,13 +59,15 @@ public final class PointerResultsWriter: @unchecked Sendable, PointerMapPrivate 
         }
     }
 
-    /// `target`: the address the search begins at. Throws when the limits leave no room for a file without paths.
-    public convenience init(file: URL, map: PointerMap, target: UInt64, settings: PointerSearchSettings,
+    /// `target`: the address the search begins at. `starts`: see `PointerComparison.starts`; one without a comparison.
+    /// Throws when the limits leave no room for a file without paths.
+    public convenience init(file: URL, map: PointerMap, target: UInt64, settings: PointerSearchSettings, starts: Int = 1,
                             limits: Limits = Limits()) throws(PointerMapFault) {
-        try self.init(file: file, map: map, target: target, settings: settings, limits: limits, block: 1 << 20, calls: PointerMapCalls())
+        try self.init(file: file, map: map, target: target, settings: settings, starts: starts, limits: limits, block: 1 << 20,
+                      calls: PointerMapCalls())
     }
 
-    init(file: URL, map: PointerMap, target: UInt64, settings: PointerSearchSettings, limits: Limits, block: Int,
+    init(file: URL, map: PointerMap, target: UInt64, settings: PointerSearchSettings, starts: Int = 1, limits: Limits, block: Int,
          calls: PointerMapCalls) throws(PointerMapFault) {
         (self.file, self.map, self.limits, self.block, self.calls) = (file, map, limits, block, calls)
         depth = settings.depth
@@ -76,6 +78,7 @@ public final class PointerResultsWriter: @unchecked Sendable, PointerMapPrivate 
         tableSize = UInt64(try PointerResultsTables.encoded(settings).count)
         head.mapMilliseconds = PointerMapHead.milliseconds(map.made)
         (head.program, head.target, head.depth) = (map.program, target, UInt32(settings.depth))
+        head.starts = UInt32(clamping: starts)
         let folder = file.deletingLastPathComponent(), least = UInt64(PointerMapHead.size) + tableSize
         try PointerMapPassing.prepare(folder)
         guard least <= limits.file else { throw .tooLarge }

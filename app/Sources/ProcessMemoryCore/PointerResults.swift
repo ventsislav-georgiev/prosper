@@ -15,6 +15,8 @@ public final class PointerResults: Sendable, PointerMapPrivate {
     public let target: UInt64
     public let settings: PointerSearchSettings
     public let end: PointerResultsEnd
+    /// #3479: how many starts of the program these paths have lived through (`PointerComparison.starts`). Nil: not told.
+    public let starts: Int?
     public let count: Int
     /// Bytes of the file.
     public let size: Int
@@ -48,6 +50,7 @@ public final class PointerResults: Sendable, PointerMapPrivate {
         size = bytes.count
         mapMade = Date(timeIntervalSince1970: Double(head.mapMilliseconds) / 1000)
         (program, target, end, rowSum) = (head.program, head.target, head.end, head.rowSum)
+        starts = head.starts > 0 ? Int(head.starts) : nil
         (settings, libraries) = (tables.settings, tables.libraries)
         rowSize = Int(PointerResultsRow.size(depth: tables.settings.depth))
         distances = tables.libraries.map { $0.segments.map(\.distance) }
@@ -120,6 +123,19 @@ public struct PointerResultsMatch: Sendable, PointerMapPrivate {
     public let changed: [Int]
     /// For each library of the file: its number in the map, and its segments'.
     private let numbers: [(library: Int, segments: [Int?])?]
+
+    /// #3479: from the numbers of one map to those of another.
+    init(_ from: PointerMap, _ map: PointerMap) {
+        self.init(from.libraries.map { library in
+            var known = PointerResultsLibrary(library), before: [String: Int] = [:]
+            // The distance is only for showing.
+            known.segments = library.segments.map { segment in
+                defer { before[segment.name, default: 0] += 1 }
+                return PointerResultsSegment(name: segment.name, before: before[segment.name] ?? 0, distance: 0)
+            }
+            return known
+        }, map)
+    }
 
     fileprivate init(_ libraries: [PointerResultsLibrary], _ map: PointerMap) {
         let ours = Dictionary(grouping: libraries.indices) { libraries[$0].path }

@@ -33,6 +33,11 @@ public struct PointerSearchProgress: Equatable, Sendable {
     /// Everything the map was asked: ranges, pairs and values.
     public internal(set) var questions = 0
     public internal(set) var paths = 0
+    /// #3479: for each map of the comparison, the paths it threw away. A path is counted once, for the first map that refused
+    /// it: the later ones were not asked.
+    public internal(set) var thrownAway: [Int] = []
+    /// Paths that lead to the address in the searched map: those that count and those that were thrown away.
+    public var found: Int { thrownAway.reduce(paths, +) }
 }
 
 public struct PointerSearchOutcome: Equatable, Sendable {
@@ -63,14 +68,30 @@ public struct PointerSearch: Sendable, PointerMapPrivate {
     /// Where the branch's offsets lead, the address that was asked for last.
     private let behind: [UInt64]
 
-    /// This many questions at most from one look at `isCancelled` to the next.
+    /// #3479: the other maps a path has to be right in. `searched` in it is `map`, or what that is a twin of.
+    let comparison: PointerComparison?
+
+    /// This many questions at most from one look at `isCancelled` to the next, and those one path asks of the other maps.
     static let patience = 2048
 
     public init(_ map: PointerMap, from branch: PointerSearchBranch,
                 settings: PointerSearchSettings = PointerSearchSettings()) throws(PointerSearchFault) {
+        try self.init(map, from: branch, settings: settings, comparison: nil)
+    }
+
+    /// #3479: only paths that lead to the value in the other maps too. The search goes the same ways as without them, so it
+    /// gives the same paths in the same order, less those that are thrown away. `mostPaths` counts what is given.
+    public init(_ comparison: PointerComparison, from branch: PointerSearchBranch,
+                settings: PointerSearchSettings = PointerSearchSettings()) throws(PointerSearchFault) {
+        try self.init(comparison.searched, from: branch, settings: settings, comparison: comparison)
+    }
+
+    private init(_ map: PointerMap, from branch: PointerSearchBranch, settings: PointerSearchSettings,
+                 comparison: PointerComparison?) throws(PointerSearchFault) {
         if let fault = settings.faults.first { throw fault }
         guard let behind = map.trail(from: branch.address, offsets: branch.offsets) else { throw .foreignBranch }
         (self.map, self.branch, self.settings, self.behind) = (map, branch, settings, behind)
+        self.comparison = comparison
         starts = map.libraries.map {
             $0.entry.isProgram ? settings.startsInProgram
                 : $0.isApple ? settings.startsInAppleLibraries : settings.startsInOwnLibraries
@@ -89,7 +110,7 @@ public struct PointerSearch: Sendable, PointerMapPrivate {
     func run(isCancelled: () -> Bool, progress report: (PointerSearchProgress) -> Void,
              handsOut: (_ depth: Int, _ branch: () -> (search: PointerSearch, part: Double)) -> Bool,
              found: (PointerPath) -> Bool) -> PointerSearchOutcome {
-        var now = PointerSearchProgress(), open: [PointerSearchStep] = [], nextLook = 0
+        var now = nothingYet, open: [PointerSearchStep] = [], nextLook = 0
         func ended(_ end: PointerSearchOutcome.End) -> PointerSearchOutcome {
             now.count(open)
             if end == .done { (now.branchesDone, now.share) = (now.branches, 1) }
@@ -130,10 +151,15 @@ public struct PointerSearch: Sendable, PointerMapPrivate {
             guard !open.contains(where: { $0.address == holder.place }), !behind.contains(holder.place) else { continue }
             if let start, depth + 1 >= settings.lastOffsets.count {
                 if settings.lowestStart <= holder.place, holder.place <= settings.highestStart {
-                    now.paths += 1
                     let offsets = [offset] + open.dropFirst().reversed().map(\.offset) + branch.offsets
-                    guard found(PointerPath(start: start, offsets: offsets)) else { return ended(.stopped) }
-                    if now.paths >= settings.mostPaths { return ended(.limit) }
+                    let path = PointerPath(start: start, offsets: offsets)
+                    if let comparison, let map = comparison.refusal(of: path, &now.questions) {
+                        now.thrownAway[map] += 1
+                    } else {
+                        now.paths += 1
+                        guard found(path) else { return ended(.stopped) }
+                        if now.paths >= settings.mostPaths { return ended(.limit) }
+                    }
                 }
                 if settings.stopsAtStart { continue }
             }
@@ -143,16 +169,25 @@ public struct PointerSearch: Sendable, PointerMapPrivate {
         return ended(.done)
     }
 
+    /// What a run begins to count from.
+    var nothingYet: PointerSearchProgress {
+        var now = PointerSearchProgress()
+        now.thrownAway = [Int](repeating: 0, count: comparison?.maps.count ?? 0)
+        return now
+    }
+
     /// The same search from a place that `open` has led to. What lies behind it is known here, so nothing is looked up again.
     private init(_ whole: PointerSearch, from branch: PointerSearchBranch, behind: [UInt64]) {
         (map, settings, starts) = (whole.map, whole.settings, whole.starts)
+        comparison = whole.comparison
         (self.branch, self.behind) = (branch, behind)
     }
 
-    /// The same search with nothing in it that another thread uses: see `PointerMap.twin`.
-    func on(_ twin: PointerMap) -> PointerSearch { PointerSearch(self, on: twin) }
+    /// The same search with nothing in it that another thread uses: see `PointerMap.twin`. Both are twins of its own.
+    func on(_ twin: PointerMap, _ comparison: PointerComparison?) -> PointerSearch { PointerSearch(self, on: twin, comparison) }
 
-    private init(_ search: PointerSearch, on twin: PointerMap) {
+    private init(_ search: PointerSearch, on twin: PointerMap, _ comparison: PointerComparison?) {
+        self.comparison = comparison
         var settings = search.settings
         settings.lastOffsets = settings.lastOffsets.map { $0 }
         (map, self.settings, starts) = (twin, settings, search.starts.map { $0 })

@@ -131,6 +131,9 @@ struct PointerResultsHead: Equatable {
     var settingsLength: UInt64 = 0
     var libraries = PointerMapHead.Table()
     var tableSum: UInt64 = 0
+    /// #3479: how many starts of the program its paths have lived through. It stands behind all else in the head, where a file
+    /// from before has zeros and an older Prosper does not look, so the version stays. 0: not told.
+    var starts: UInt32 = 0
 
     /// Where the settings and the libraries begin, and the length of the file. Nil when any of it runs over.
     var layout: (settings: UInt64, libraries: UInt64, total: UInt64)? {
@@ -160,6 +163,7 @@ struct PointerResultsHead: Equatable {
         out.put(libraries.count)
         out.put(tableSum)
         out.put(layout.total)
+        out.put(starts)
         return PointerMapHead.sealed(out)
     }
 
@@ -180,6 +184,7 @@ struct PointerResultsHead: Equatable {
         libraries = .init(length: try from.number(), count: try from.number())
         tableSum = try from.number()
         let total = try from.number(UInt64.self)
+        starts = try from.number()
         // Before the layout: this is what makes a row's size a small number.
         guard PointerSearchSettings.depths.contains(Int(depth)) else { throw .damaged }
         guard let layout, layout.total == total, total == UInt64(file.count), settingsLength <= Self.settingsLimit,

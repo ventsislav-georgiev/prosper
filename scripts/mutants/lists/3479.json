@@ -1,0 +1,62 @@
+{
+  "entry": 3479,
+  "filter": "ProcessMemoryPointerCompareTests",
+  "mutants": [
+    {
+      "name": "only-the-first-map-is-asked",
+      "file": "app/Sources/ProcessMemoryCore/PointerCompare.swift",
+      "old": "for number in others.indices where",
+      "new": "for number in others.indices.prefix(1) where",
+      "filter": "ProcessMemoryPointerCompareTests/testAPathHasToEndRightInEveryMap",
+      "expect": "killed"
+    },
+    {
+      "name": "the-start-is-not-brought-over",
+      "file": "app/Sources/ProcessMemoryCore/PointerCompare.swift",
+      "old": "return spot.map { one.map.libraries[$0.library].segments[$0.segment] }",
+      "new": "return spot.map { _ in searched.libraries[library].segments[segment] }",
+      "filter": "ProcessMemoryPointerCompareTests/testAPathHasToEndRightInEveryMap",
+      "expect": "killed"
+    },
+    {
+      "name": "a-missing-library-counts-as-right",
+      "file": "app/Sources/ProcessMemoryCore/PointerCompare.swift",
+      "old": "let start = starts[segment], offset < start.length else { return false }",
+      "new": "let start = starts[segment], offset < start.length else { return true }",
+      "filter": "ProcessMemoryPointerCompareTests/testWhatIsNotInTheOtherMapDoesNotCountAndAnotherVersionIsTold",
+      "expect": "killed"
+    },
+    {
+      "name": "the-same-map-twice-is-allowed",
+      "file": "app/Sources/ProcessMemoryCore/PointerCompare.swift",
+      "old": "guard !one.map.isSame(as: searched), !maps[..<number].contains(where: { $0.map.isSame(as: one.map) }) else {",
+      "new": "guard !one.map.isSame(as: searched) else {",
+      "filter": "ProcessMemoryPointerCompareTests/testEachRefusalHasItsReasonAndItsMap",
+      "expect": "killed"
+    },
+    {
+      "name": "a-map-of-a-wider-step-is-allowed",
+      "file": "app/Sources/ProcessMemoryCore/PointerCompare.swift",
+      "old": "if !maps.isEmpty, searched.hasPlacesOffEight {",
+      "new": "if maps.isEmpty, searched.hasPlacesOffEight {",
+      "filter": "ProcessMemoryPointerCompareTests/testEachRefusalHasItsReasonAndItsMap",
+      "expect": "killed"
+    },
+    {
+      "name": "the-questions-to-the-other-maps-are-not-counted",
+      "file": "app/Sources/ProcessMemoryCore/PointerCompare.swift",
+      "old": "                questions += 1\n",
+      "new": "",
+      "filter": "ProcessMemoryPointerCompareTests/testQuestionsToTheOtherMapsCountAndACancelIsSeenBetweenThem",
+      "expect": "killed"
+    },
+    {
+      "name": "a-crew-forgets-what-was-thrown-away",
+      "file": "app/Sources/ProcessMemoryCore/PointerSearchCrew.swift",
+      "old": "for index in now.thrownAway.indices { now.thrownAway[index] +=",
+      "new": "for index in now.thrownAway.indices.prefix(0) { now.thrownAway[index] +=",
+      "filter": "ProcessMemoryPointerCompareTests/testAnyNumberOfWorkersGivesWhatFollowingByHandGives",
+      "expect": "killed"
+    }
+  ]
+}

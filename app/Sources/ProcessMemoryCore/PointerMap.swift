@@ -24,7 +24,7 @@ public final class PointerMap: Sendable, PointerMapPrivate {
     public let names: [PointerMapName]
 
     private let mapping: PointerMapMapping
-    private let pairSum: UInt64
+    let pairSum: UInt64
     /// Every segment as an entry of its own, and which library and segment it is.
     private let segments: PlaceLibraries
     private let spots: [(library: Int, segment: Int)]
@@ -116,6 +116,10 @@ public final class PointerMap: Sendable, PointerMapPrivate {
         let found = key(.byPlace, index)
         return found.first == place ? found.second : nil
     }
+
+    /// Whether a pointer lies at a place that is no multiple of 8: only a map of a smaller step has such. Reads every pair when
+    /// there is none.
+    var hasPlacesOffEight: Bool { (0..<count).contains { key(.byPlace, $0).first % 8 != 0 } }
 
     fileprivate func pair(_ index: Int) -> PointerPair {
         precondition((0..<count).contains(index))
