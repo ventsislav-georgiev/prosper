@@ -260,6 +260,7 @@ struct ProtectionNoticeJournal: Codable, Equatable, ProtectionNoticeQuiet {
     var confirmed: Set<String> = []
     /// Shown again by the person: left alone until the switch goes off and on.
     var shownAgain: Set<String> = []
+    /// nil: nothing of ours stands in the list, also after our inserted entry is known to be out again.
     var icon: Icon?
     /// Between "allowed" and "not allowed": an allowed entry is ours then, not the person's.
     var flipping = false

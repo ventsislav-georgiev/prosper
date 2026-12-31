@@ -470,10 +470,11 @@ final class ProtectionNoticeController {
             guard end == .done else { return done(end) }
             let list: ProtectionNoticeTracked
             do { list = try ProtectionNoticeTracked(system.readTracked()) } catch { return done(Self.end(error)) }
+            lookForOurs(list)
+            guard forgetOurs(list.ours) else { return done(.notSaved) }
             if list.ours.isEmpty {
                 // The person's entry is gone: ours in its place could not be put back later.
                 if case .present? = journal.icon { return done(.mismatch) }
-                lookForOurs(list)
                 guard let login = system.login(), mayInsert(in: login) else { return done(.iconStays) }
                 write(late: true, record: { j, _ in
                     j.icon = .inserted
@@ -508,7 +509,23 @@ final class ProtectionNoticeController {
 
     /// Our entry is gone, the switch is on and we did not take it out: macOS dropped it.
     private func lookForOurs(_ list: ProtectionNoticeTracked) {
-        if on, journal.icon == .inserted, !journal.removed, list.ours.isEmpty { withdrawInsert() }
+        guard list.ours.isEmpty else { return }
+        if on, journal.icon == .inserted, !journal.removed { withdrawInsert() }
+        _ = forgetOurs(list.ours)   // not saved: the next look does it
+    }
+
+    /// Our inserted entry is known to be out: whatever stands there from now on is somebody else's. Not while a write
+    /// is unchecked (`copy`): it could still come. We only ever take out an allowed entry, so one that is not allowed
+    /// after that is not ours either. The counts of the inserts stay. False: not saved, so the record stays too.
+    private func forgetOurs(_ now: [Bool]) -> Bool {
+        guard journal.icon == .inserted, journal.copy == nil, now.isEmpty || (journal.removed && now == [false]) else {
+            return true
+        }
+        var j = journal
+        j.icon = nil
+        j.flipping = false
+        j.removed = false
+        return save(j)
     }
 
     private func withdrawInsert() {
@@ -518,6 +535,7 @@ final class ProtectionNoticeController {
     }
 
     private func disallow(_ done: @escaping @MainActor (End) -> Void) {
+        let inserted = journal.icon == .inserted   // the write forgets it when the entry is gone by then
         write(late: true, record: Self.recordFlip, edit: Self.all(false)) { [self] end in
             guard end == .done else { return done(end) }
             var j = journal
@@ -534,7 +552,7 @@ final class ProtectionNoticeController {
                         _ = save(j)   // not saved: this login stays used up
                     }
                     done(.done)
-                case .icon where journal.icon == .inserted:
+                case .icon where inserted:
                     // I4: macOS did not read the list with our entry. It goes out now, and no further one comes.
                     restoreIcon { end in done(end == .done ? .iconStays : end) }
                 case .icon: done(.refused)
@@ -694,8 +712,8 @@ final class ProtectionNoticeController {
             judge { [self] verdict, _ in
                 guard verdict == .same else { return stop(done) }
                 wait(Timing.lateCheck) { [self] in
-                    judge { [self] verdict, _ in
-                        if verdict == .same { _ = forgetCopy() }
+                    judge { [self] verdict, now in
+                        if verdict == .same, forgetCopy() { _ = forgetOurs(now) }   // the copy went back without ours
                         stop(done)
                     }
                 }
@@ -769,6 +787,7 @@ final class ProtectionNoticeController {
             guard end == .done else { return done(end) }
             let list: ProtectionNoticeTracked
             do { list = try ProtectionNoticeTracked(system.readTracked()) } catch { return done(Self.end(error)) }
+            guard forgetOurs(list.ours) else { return done(.notSaved) }
             switch journal.iconPlan(list) {
             case .nothing: done(.done)
             case .mismatch: done(.mismatch)
@@ -793,7 +812,10 @@ final class ProtectionNoticeController {
                         }, edit: { list in
                             guard !list.ours.isEmpty else { return nil }
                             return (try list.removing(), [])
-                        }, done)
+                        }) { [self] end in
+                            guard end == .done else { return done(end) }
+                            done(forgetOurs([]) ? .done : .notSaved)
+                        }
                     }
                 }
             }

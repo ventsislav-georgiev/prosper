@@ -511,6 +511,175 @@ final class ProtectionNoticeTests: XCTestCase {
         XCTAssertEqual(mac.ours, [false])
     }
 
+    // MARK: - An entry somebody else made after ours went
+
+    /// The same Prosper goes on, or a new one starts with the switch off or on.
+    private enum Next: CaseIterable { case goesOn, startsOff, startsOn }
+
+    private func next(_ next: Next, _ c: ProtectionNoticeController, _ mac: NoticeMac) -> ProtectionNoticeController {
+        guard next != .goesOn else { return c }
+        mac.crash()
+        let new = ProtectionNoticeController(system: mac.system())
+        new.start(on: next == .startsOn)
+        mac.pass(60)
+        return new
+    }
+
+    private func assertLeftAlone(_ c: ProtectionNoticeController, _ mac: NoticeMac, _ why: String) {
+        c.setOn(false)
+        mac.pass(60)
+        XCTAssertEqual(mac.allowed, NoticeMac(withAgent(false)).allowed, why)
+        XCTAssertEqual(c.status, .off, why)
+    }
+
+    func testAnEntryMadeAfterOursWasTakenOutIsLeftAlone() {
+        for step in Next.allCases {
+            for seen in [false, true] {
+                let mac = NoticeMac()
+                mac.obeysFlip = false
+                var c = on(mac, for: 120)
+                XCTAssertEqual(mac.ours, [])
+                XCTAssertTrue(mac.stored?.icon == nil, "nothing of ours is there")
+                XCTAssertEqual(mac.stored?.insertLogin, "login-1", "the tries are still counted")
+                XCTAssertEqual(mac.stored?.insertCount, 1)
+                XCTAssertEqual(mac.stored?.insertWorked, false)
+                mac.tracked = NoticeMac.list(withAgent(false))
+                c = next(step, c, mac)
+                if seen {
+                    c.event(.unlock)
+                    mac.pass(60)
+                    if step != .startsOff { XCTAssertTrue(mac.stored?.icon == .present([false]), "its first value is recorded") }
+                }
+                assertLeftAlone(c, mac, "\(step), seen \(seen)")
+            }
+        }
+    }
+
+    func testAnEntryMadeBeforeTheRemovalWasConfirmedIsLeftAlone() {
+        for step in Next.allCases {
+            for wait in [0.0, 40] {   // the late check is cut, or it finds the new entry
+                let mac = NoticeMac()
+                mac.obeysFlip = false
+                let c = on(mac, for: 0)
+                pass(mac) { mac.times("write []").count == 1 }
+                mac.pass(3)
+                XCTAssertTrue(mac.stored?.icon == .inserted, "not confirmed yet")
+                mac.tracked = NoticeMac.list(withAgent(false))
+                mac.pass(wait)
+                assertLeftAlone(next(step, c, mac), mac, "\(step), after \(wait)")
+            }
+        }
+    }
+
+    func testTheRecordIsForgottenLaterWhenItCouldNotBeSaved() {
+        for step in Next.allCases {
+            let mac = NoticeMac()
+            mac.obeysFlip = false
+            mac.onSave = { [unowned mac] in
+                if let j = mac.stored, j.removed, j.copy == nil { mac.journalSaves = false }
+            }
+            let c = on(mac, for: 0)
+            pass(mac) { !mac.journalSaves }
+            XCTAssertTrue(mac.stored?.icon == .inserted)
+            XCTAssertEqual(c.status, .working, "not saved, so it is tried again")
+            mac.onSave = nil
+            mac.journalSaves = true
+            if step == .goesOn {
+                mac.pass(60)
+                XCTAssertTrue(mac.stored?.icon == nil)
+                XCTAssertEqual(c.status, .iconStays)
+            }
+            mac.tracked = NoticeMac.list(withAgent(false))
+            assertLeftAlone(next(step, c, mac), mac, "\(step)")
+        }
+    }
+
+    func testARemovalThatFailedKeepsTheRecordAndIsTriedAgain() {
+        let mac = NoticeMac()
+        mac.obeysFlip = false
+        mac.afterWrite = { [unowned mac] _ in
+            if mac.ours.isEmpty { mac.tracked = NoticeMac.list(self.withAgent(true)) }
+        }
+        let c = on(mac, for: 0)
+        pass(mac) { mac.times("write [true]").count == 2 }
+        pass(mac) { mac.writes == 4 }
+        mac.pass(5)
+        XCTAssertEqual(mac.ours, [true])
+        XCTAssertTrue(mac.stored?.icon == .inserted)
+        mac.afterWrite = nil
+        mac.pass(60)
+        XCTAssertEqual(mac.ours, [], "the second try")
+        XCTAssertTrue(mac.stored?.icon == nil)
+        XCTAssertEqual(mac.stored?.insertCount, 1)
+        XCTAssertEqual(c.status, .iconStays)
+    }
+
+    func testAnInsertThatShowsLateIsStillOurs() {
+        let mac = NoticeMac()
+        mac.freshAnswer = { key, n in key == .tracked && n == 2 ? .value(NoticeMac.list(NoticeMac.others)) : nil }
+        let c = on(mac)
+        XCTAssertEqual(mac.ours, [false])
+        XCTAssertTrue(mac.stored?.icon == .inserted)
+        c.setOn(false)
+        mac.pass(60)
+        XCTAssertEqual(mac.ours, [])
+        XCTAssertEqual(c.status, .off)
+    }
+
+    func testAnEntryMadeAfterMacOSDroppedOursIsLeftAlone() {
+        let mac = NoticeMac()
+        let c = on(mac)
+        mac.tracked = NoticeMac.list(NoticeMac.others)
+        mac.icon = true
+        c.event(.unlock)
+        mac.pass(60)
+        XCTAssertTrue(mac.stored?.icon == nil)
+        mac.tracked = NoticeMac.list(withAgent(false))
+        assertLeftAlone(c, mac, "dropped before a flip")
+
+        let half = NoticeMac()
+        let h = on(half)
+        half.icon = true
+        h.event(.unlock)
+        pass(half) { half.times("write [true]").count == 2 }
+        half.pass(1)
+        half.tracked = NoticeMac.list(NoticeMac.others)
+        half.pass(5)
+        XCTAssertEqual(h.status, .iconStays, "said at once, not after another try")
+        XCTAssertTrue(half.stored?.icon == nil)
+        half.tracked = NoticeMac.list(withAgent(false))
+        assertLeftAlone(h, half, "dropped between the two halves")
+    }
+
+    func testAnEntryMadeAfterTheListWentBackWithoutOursIsLeftAlone() {
+        let mac = NoticeMac()
+        let c = on(mac)
+        mac.afterWrite = { [unowned mac] n in if n == 3 { mac.tracked = NoticeMac.list(self.resetEntries() + self.withAgent(true).suffix(1)) } }
+        mac.icon = true
+        c.event(.unlock)
+        mac.pass(60)
+        XCTAssertEqual(c.status, .listChanged(putBack: true))
+        XCTAssertEqual(mac.ours, [])
+        mac.tracked = NoticeMac.list(withAgent(false))
+        assertLeftAlone(c, mac, "written back")
+    }
+
+    func testAnEntryMadeBetweenAFailedRestoreAndTryAgainIsLeftAlone() {
+        let mac = NoticeMac()
+        let c = on(mac)
+        mac.setterWorks = false
+        c.setOn(false)
+        mac.pass(60)
+        XCTAssertEqual(c.status, .restoreFailed)
+        XCTAssertEqual(mac.ours, [])
+        mac.tracked = NoticeMac.list(withAgent(false))
+        mac.setterWorks = true
+        c.retryRestore()
+        mac.pass(60)
+        XCTAssertEqual(mac.ours, [false])
+        XCTAssertEqual(c.status, .off)
+    }
+
     func testWithoutAKnownLoginNothingIsInserted() {
         let mac = NoticeMac()
         mac.login = nil

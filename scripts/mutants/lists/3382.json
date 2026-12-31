@@ -1,0 +1,15 @@
+{
+ "entry": 3382,
+ "filter": "ProtectionNoticeTests",
+ "mutants": [
+  {"name": "the-record-of-our-entry-stays", "file": "app/Sources/ProsperApp/ProtectionNotice/ProtectionNoticeController.swift",
+   "old": "        j.icon = nil\n", "new": "",
+   "expect": "killed", "filter": "ProtectionNoticeTests/testAnEntryMadeAfterOursWasTakenOutIsLeftAlone"},
+  {"name": "forgotten-while-a-write-is-unchecked", "file": "app/Sources/ProsperApp/ProtectionNotice/ProtectionNoticeController.swift",
+   "old": "guard journal.icon == .inserted, journal.copy == nil, now", "new": "guard journal.icon == .inserted, now",
+   "expect": "killed", "filter": "ProtectionNoticeTests/testAnInsertThatShowsLateIsStillOurs"},
+  {"name": "a-new-entry-before-the-check-counts-as-ours", "file": "app/Sources/ProsperApp/ProtectionNotice/ProtectionNoticeController.swift",
+   "old": "now.isEmpty || (journal.removed && now == [false]) else", "new": "now.isEmpty else",
+   "expect": "killed", "filter": "ProtectionNoticeTests/testAnEntryMadeBeforeTheRemovalWasConfirmedIsLeftAlone"}
+ ]
+}
