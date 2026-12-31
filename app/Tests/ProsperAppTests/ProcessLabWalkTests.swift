@@ -139,7 +139,7 @@ final class ProcessLabWalkTests: XCTestCase {
 
     func testTheWindowOfTheBytesDoesNotSayThatNothingLiesThere() async throws {
         let (session, tool) = try await opened(other: .usual, times: .max)
-        let model = ProcessLabBytes(session: session, libraries: { nil }, clock: Self.clock, now: { 100 }, names: { _ in nil })
+        let model = ProcessLabBytes(session: session, libraries: { nil }, clock: Self.clock, now: { 100 })
         addTeardownBlock { @MainActor in model.close() }
         model.isVisible = true
         await eventually("there") { model.view != nil }
