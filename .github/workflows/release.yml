@@ -583,8 +583,8 @@ jobs:
           fi
           # Fold this build into the canonical feed (the appcast GitHub serves as
           # "latest") so it keeps BOTH the newest stable and newest beta item.
-          curl -fsSL -o canonical.xml \
-            "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/appcast.xml" || true
+          scripts/ci/fetch-feed.sh \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/appcast.xml" canonical.xml
           python3 scripts/merge_appcast.py canonical.xml dist/appcast.xml dist/appcast.xml
           echo "Final appcast:"; cat dist/appcast.xml
 
@@ -787,30 +787,29 @@ jobs:
             dist-windows/appcast-windows.xml dist-windows/appcast-windows-beta.xml
           if [[ "${PRERELEASE}" == "true" ]]; then
             # A beta (and the dry run, -ci): latest is still the stable release.
-            curl -fsSL -o canonical-windows.xml \
-              "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/appcast-windows.xml" || true
-            curl -fsSL -o canonical-windows-beta.xml \
-              "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/appcast-windows-beta.xml" || true
+            scripts/ci/fetch-feed.sh \
+              "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/appcast-windows.xml" canonical-windows.xml
+            scripts/ci/fetch-feed.sh \
+              "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/appcast-windows-beta.xml" canonical-windows-beta.xml
           else
             # A stable tag: the Mac job already published, so "latest" is THIS
             # Release, which has no Windows feed. Take the previous stable's.
-            PREV=$(gh release list -R "${GITHUB_REPOSITORY}" --exclude-pre-releases -L 10 --json tagName |
-              jq -r --arg t "${TAG}" '[.[] | select(.tagName != $t)][0].tagName // empty')
+            # A list that cannot be had is no "none": the feeds would start anew without their older items.
+            LIST=""
+            for try in 1 2 3 4 5; do
+              LIST=$(gh release list -R "${GITHUB_REPOSITORY}" --exclude-pre-releases -L 10 --json tagName) && break
+              [ "$try" -lt 5 ] || { echo "::error::Could not list the releases"; exit 1; }
+              sleep $((try * 15))
+            done
+            PREV=$(jq -r --arg t "${TAG}" '[.[] | select(.tagName != $t)][0].tagName // empty' <<< "${LIST}")
             if [[ -z "${PREV}" ]]; then
               echo "No previous stable release: starting fresh Windows feeds."
-            elif ASSETS=$(gh release view "${PREV}" -R "${GITHUB_REPOSITORY}" --json assets -q '.assets[].name'); then
-              if grep -qx 'appcast-windows.xml' <<< "${ASSETS}"; then
-                gh release download "${PREV}" -R "${GITHUB_REPOSITORY}" -p appcast-windows.xml -O canonical-windows.xml
-                echo "Merging into the stable Windows feed of ${PREV}."
-              else
-                echo "Previous stable ${PREV} has no appcast-windows.xml (first Windows release): starting a fresh stable feed."
-              fi
-              if grep -qx 'appcast-windows-beta.xml' <<< "${ASSETS}"; then
-                gh release download "${PREV}" -R "${GITHUB_REPOSITORY}" -p appcast-windows-beta.xml -O canonical-windows-beta.xml
-                echo "Merging into the beta Windows feed of ${PREV}."
-              fi
             else
-              echo "::warning::Could not list the assets of ${PREV}: starting fresh Windows feeds."
+              # By its tag: 404 means that it has none (the first Windows release).
+              for FEED in windows windows-beta; do
+                scripts/ci/fetch-feed.sh \
+                  "https://github.com/${GITHUB_REPOSITORY}/releases/download/${PREV}/appcast-${FEED}.xml" "canonical-${FEED}.xml"
+              done
             fi
           fi
           CANONICAL_ARGS=()

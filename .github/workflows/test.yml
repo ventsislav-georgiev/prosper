@@ -209,6 +209,10 @@ jobs:
         if: ${{ matrix.shard == 1 }}
         run: python3 -I -B scripts/ci/nested_entitlements_test.py
 
+      - name: Update feed fetch self-test
+        if: ${{ matrix.shard == 1 }}
+        run: python3 -I -B scripts/ci/fetch_feed_test.py
+
       - name: Restore source mtimes
         # Checkout gives every file a fresh mtime, and the Swift driver skips an input
         # only when its mtime equals its build record's, so a restored tree recompiled
