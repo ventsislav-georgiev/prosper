@@ -461,6 +461,8 @@ final class ProcessHelperClientTests: XCTestCase {
             return true
         }
         func helperInfo(reply: @escaping @Sendable (Int32, UInt32) -> Void) { reply(1, 1) }
+        func act(groups: UInt32, number: UInt32, count: UInt32, first: UInt64, second: UInt64, third: UInt64, fourth: UInt64, fifth: UInt64,
+                 reply: @escaping @Sendable (Int32, Data?) -> Void) {}
         func setReads(on: Bool, first: UInt64, second: UInt64, third: UInt64, fourth: UInt64, reply: @escaping @Sendable (Int32) -> Void) {}
         /// Without an answer left it keeps silent.
         func ask(groups: UInt32, number: UInt32, count: UInt32, first: UInt64, second: UInt64, third: UInt64, fourth: UInt64,

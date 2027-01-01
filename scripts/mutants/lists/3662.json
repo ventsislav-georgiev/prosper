@@ -1,0 +1,114 @@
+{
+ "entry": 3662,
+ "filter": "ProcessHelperActCallsTests|ProcessHelperEyesTests",
+ "mutants": [
+  {
+   "name": "m1_the_person_is_not_looked_at_anew",
+   "file": "app/Sources/ProcessHelperService/ProcessHelperServer.swift",
+   "old": "            seeWhoIsThere()\n            let (why, caller) = gate.caller(id)\n",
+   "new": "            if gate.userAtScreen == nil { seeWhoIsThere() }\n            let (why, caller) = gate.caller(id)\n",
+   "expect": "killed",
+   "filter": "ProcessHelperActCallsTests/testThePersonIsLookedAtBeforeEachCall",
+   "note": "made-up programs"
+  },
+  {
+   "name": "m2_the_rest_goes_on_without_the_person",
+   "file": "app/Sources/ProcessHelperService/ProcessHelperServer.swift",
+   "old": "stop: { step(id) { _, _ in nil }?.0 }",
+   "new": "stop: { nil }",
+   "expect": "killed",
+   "filter": "ProcessHelperActCallsTests/testAnotherPersonSitsDownBetweenTwoPrograms",
+   "note": "made-up acts: nothing is done to a program"
+  },
+  {
+   "name": "m3_the_rule_is_not_read_back",
+   "file": "app/Sources/ProcessHelperService/ReadsRight.swift",
+   "old": "isOurs(found) else { return .notOurRule }",
+   "new": "!found.isEmpty else { return .notOurRule }",
+   "expect": "killed",
+   "filter": "ProcessHelperActCallsTests/testARuleThatIsNotOursAsksNobody",
+   "note": "made-up macOS: no dialog"
+  },
+  {
+   "name": "m4_a_yes_stays_without_an_end",
+   "file": "app/Sources/ProcessHelperService/ProcessHelperServer.swift",
+   "old": "                if result == .done { expire(after: HelperGrants.life) }\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "ProcessHelperActCallsTests/testAYesLastsThirtySeconds",
+   "note": "made-up clock and timers"
+  },
+  {
+   "name": "m5_a_yes_is_used_twice",
+   "file": "app/Sources/ProcessHelperCore/HelperGrants.swift",
+   "old": "        requests[caller.id] = nil\n        guard HelperQuestions.isInTime(since: at,",
+   "new": "        guard HelperQuestions.isInTime(since: at,",
+   "expect": "killed",
+   "filter": "ProcessHelperActCallsTests/testFromTheRequestToTheAct",
+   "note": "made-up acts: nothing is done to a program"
+  },
+  {
+   "name": "m6_off_leaves_an_action_open",
+   "file": "app/Sources/ProcessHelperService/ProcessHelperServer.swift",
+   "old": "        giveUp(grants.endAll(), .switchedOff)\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "ProcessHelperActCallsTests/testTurningTheReadsOffEndsWhatIsAskedAndApproved",
+   "note": "made-up acts and macOS"
+  },
+  {
+   "name": "m7_an_act_on_the_servers_queue",
+   "file": "app/Sources/ProcessHelperService/ProcessHelperServer.swift",
+   "old": "let (result, errno) = outside.acting.act(action, ref)",
+   "new": "let (result, errno) = queue.sync { outside.acting.act(action, ref) }",
+   "expect": "killed",
+   "filter": "ProcessHelperActCallsTests/testAReadIsAnsweredWhileAnActHangs",
+   "note": "made-up acts; the row's own wait for the read fails, the act is let go after 20 s"
+  },
+  {
+   "name": "m8_both_groups_at_once",
+   "file": "app/Sources/ProcessHelperCore/HelperActCall.swift",
+   "old": "guard groups == HelperAction.group, let name",
+   "new": "guard groups & HelperAction.group != 0, let name",
+   "expect": "killed",
+   "filter": "ProcessHelperActCallsTests/testTheCallsAndTheirNumbers",
+   "note": "numbers only"
+  },
+  {
+   "name": "m9_a_dialog_below_15_4",
+   "file": "app/Sources/ProcessHelperService/ProcessHelperServer.swift",
+   "old": "            guard outside.acting.knowsParents else { return (.needsNewerMacOS, nil) }\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "ProcessHelperActCallsTests/testBeforeMacOSNotedTheParent",
+   "note": "made-up version and programs"
+  },
+  {
+   "name": "m10_what_macos_did_not_note_is_an_orphan",
+   "file": "app/Sources/ProtectedPrograms/SessionProgram.swift",
+   "old": "return orphans && starter != 0 && now(id.pid) == id",
+   "new": "return orphans && now(id.pid) == id",
+   "expect": "killed",
+   "filter": "ProcessHelperEyesTests/testAProgramWhoseParentHasEnded",
+   "note": "sec-1; made-up lists"
+  },
+  {
+   "name": "m11_an_act_is_not_logged_with_its_errno",
+   "file": "app/Sources/ProcessHelperService/ProcessHelperServer.swift",
+   "old": "pid: ref.pid, result, errno: errno)",
+   "new": "pid: ref.pid, result, errno: 0)",
+   "expect": "killed",
+   "filter": "ProcessHelperActCallsTests/testTheLogHasNumbersOnly",
+   "note": "made-up acts"
+  },
+  {
+   "name": "m12_a_closed_connection_keeps_its_request",
+   "file": "app/Sources/ProcessHelperService/ProcessHelperServer.swift",
+   "old": "        giveUp([grants.disconnect(id)].compactMap(\\.self), .notConnected)\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "ProcessHelperActCallsTests/testTheConnectionCloses",
+   "note": "made-up acts and macOS"
+  }
+ ]
+}

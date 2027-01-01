@@ -31,8 +31,10 @@ package struct SessionProgram: Sendable, Equatable {
     ///   - masters: of these programs.
     ///   - startInfo: the 56 bytes of PROC_PIDUNIQIDENTIFIERINFO; asked of the one program at the top and of launchd.
     ///   - now: which start has this pid now.
+    ///   - orphans: #3662: one whose parent has ended, and what is below it, is `none` too, as long as no dch is in between. For the root
+    ///     helper alone: there a person reads the name and gives a password. What is not known stays `unknown`.
     package static func place(of id: ID, in all: [SessionProgram], masters: Set<ID>, startInfo: (Int32) -> [UInt8]?,
-                              now: (Int32) -> ID?) -> ProgramFacts.Session {
+                              now: (Int32) -> ID?, orphans: Bool = false) -> ProgramFacts.Session {
         let programs = Dictionary(all.map { ($0.id.pid, $0) }, uniquingKeysWith: { first, _ in first })
         // The same start: a pid alone is given out again.
         guard var row = programs[id.pid], row.id == id, !row.hasEnded else { return .unknown }
@@ -44,6 +46,7 @@ package struct SessionProgram: Sendable, Equatable {
             if row.isDch { isUnclear = true }
             guard row.parentPID != 1 else {
                 // Launchd started it, or its parent has ended: what that one was, a session's program too, nobody can say any more.
+                if orphans, !isUnclear, isLaunchds(row.id, startInfo, now, orphans: true) { return .none }
                 return !isUnclear && isLaunchds(row.id, startInfo, now) ? .none : .unknown
             }
             // A parent that started later is another program with that pid.
@@ -57,10 +60,10 @@ package struct SessionProgram: Sendable, Equatable {
     /// version its parent had at the start, and keeps that when the parent ends and over an exec; launchd's own is asked for beside
     /// it. Programs of macOS are asked like all others. Not by getsid: many apps have a session of their own. Never by byte 24, the
     /// unique id of the parent: an orphan that does an exec gets launchd's there.
-    private static func isLaunchds(_ id: ID, _ startInfo: (Int32) -> [UInt8]?, _ now: (Int32) -> ID?) -> Bool {
+    private static func isLaunchds(_ id: ID, _ startInfo: (Int32) -> [UInt8]?, _ now: (Int32) -> ID?, orphans: Bool = false) -> Bool {
         guard let starter = Self.version(startInfo(id.pid), at: 36), let launchd = Self.version(startInfo(1), at: 32) else { return false }
         // 0: this macOS, before 15.4, does not note it.
-        guard starter != 0, starter == launchd else { return false }
+        guard starter != 0, starter == launchd else { return orphans && starter != 0 && now(id.pid) == id }
         // Read by the pid alone, which another program can have by now. The owner does not matter: one of root can be at the top.
         return now(id.pid) == id
     }

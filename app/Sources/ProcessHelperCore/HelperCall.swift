@@ -15,7 +15,7 @@ package enum HelperResult: Int32, Sendable, CaseIterable {
     /// The program ended, or it is another one by now.
     case gone = 9
     case unreadable = 10
-    /// The helper itself, or a pid below 2. #3310: a form that was here before, or no room to remember another one.
+    /// The helper itself, or a pid below 2. #3310: a form that was here before. #3662: a request without a program, or one that is in it already.
     case notAllowed = 11
     /// Its arguments are never shown.
     case protectedProgram = 12
@@ -31,6 +31,8 @@ package enum HelperResult: Int32, Sendable, CaseIterable {
     case needsApproval = 17
     /// The kernel refuses even root.
     case protectedByMacOS = 18
+    /// #3662: before 15.4 macOS does not note what started a program, so no action can be judged there.
+    case needsNewerMacOS = 19
 }
 
 /// How much one call may answer, and how soon it may be asked again.

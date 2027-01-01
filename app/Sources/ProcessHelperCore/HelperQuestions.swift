@@ -37,14 +37,15 @@ package enum HelperSaid: Sendable, Equatable {
 }
 
 /// #3310: when an administrator may be asked for: one dialog at a time in the whole helper, a pause after three refusals in a row,
-/// and no form twice. Times as in HelperGate. Not thread-safe, as HelperGate.
+/// and no form twice among the last 256. Times as in HelperGate. Not thread-safe, as HelperGate.
 package struct HelperQuestions: Sendable {
     /// Nanoseconds. A later yes counts for nothing.
     package static let patience: UInt64 = 120_000_000_000
     static let pause: UInt64 = 60_000_000_000
-    static let mostRefusals = 3, mostForms = 4_096
+    static let mostRefusals = 3, mostForms = 256
 
-    private var forms: Set<HelperForm> = []
+    /// #3662: the last ones asked with, the oldest first. An older one could only bring up one more dialog, so it is given back.
+    private var forms: Set<HelperForm> = [], order: [HelperForm] = []
     private var isAsking = false
     private var refusals = 0
     private var lastRefusal: UInt64 = 0
@@ -54,10 +55,12 @@ package struct HelperQuestions: Sendable {
     /// nil: ask, and tell `ended` when macOS has answered, however late. #3654: a form is noted only when it is asked with; `busy` uses
     /// none up, and it may come again.
     package mutating func begin(_ form: HelperForm, now: UInt64) -> HelperResult? {
-        guard forms.count < Self.mostForms, !forms.contains(form) else { return .notAllowed }
+        guard !forms.contains(form) else { return .notAllowed }
         guard !isAsking else { return .busy }
         if refusals >= Self.mostRefusals, now < lastRefusal || now - lastRefusal < Self.pause { return .busy }
         forms.insert(form)
+        order.append(form)
+        if order.count > Self.mostForms { forms.remove(order.removeFirst()) }
         isAsking = true
         return nil
     }

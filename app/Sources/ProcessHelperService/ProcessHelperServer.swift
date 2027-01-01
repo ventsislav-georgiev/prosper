@@ -10,6 +10,19 @@ struct HelperReading: Sendable, Equatable {
     var errno: Int32 = 0
 }
 
+/// #3662: what the acts on programs need of the Mac. A test gives its own.
+struct ProcessHelperActing: Sendable {
+    var system: OperatingSystemVersion
+    /// What it has may take seconds.
+    var eyes: @Sendable (_ person: uid_t) -> HelperEyes
+    var act: @Sendable (HelperAction, ProcessRef) -> (result: HelperResult, errno: Int32)
+    /// Nanoseconds from now on.
+    var later: @Sendable (UInt64, _ work: @escaping @Sendable () -> Void) -> Void
+
+    /// From 15.4 on macOS notes in a program what started it. Without that every program would be refused, one after the other.
+    var knowsParents: Bool { (system.majorVersion, system.minorVersion) >= (15, 4) }
+}
+
 /// What the server needs of the Mac. A test gives its own.
 struct ProcessHelperOutside: Sendable {
     /// CLOCK_MONOTONIC_RAW, nanoseconds.
@@ -20,6 +33,7 @@ struct ProcessHelperOutside: Sendable {
     /// 0, or the errno; then the old switch is still there.
     var save: @Sendable (HelperSwitch) -> Int32
     var right: ReadsRightOutside
+    var acting: ProcessHelperActing
     var look: @Sendable (_ pid: Int32) -> ProcessRef.Look
     /// May take long, or never come back.
     var read: @Sendable (_ call: HelperCall, _ person: uid_t) -> HelperReading
@@ -43,6 +57,8 @@ final class ProcessHelperServer: @unchecked Sendable {
         let work = DispatchQueue(label: "eu.illegible.prosper.processhelper.call")
         /// Of the call that waits.
         var waiting: Reply?
+        /// #3662: calls about an action that have no answer yet, but for the one that waits for the person.
+        var acts = 0
     }
 
     let queue = DispatchQueue(label: "eu.illegible.prosper.processhelper.gate")
@@ -54,6 +70,19 @@ final class ProcessHelperServer: @unchecked Sendable {
     /// Calls that work now, those of callers who left too.
     private var running = 0
     private var switchReadAt: UInt64
+
+    /// #3662: a caller sends a begin, eight programs and one more call at most before it hears of the first.
+    static let mostActs = 10
+    /// Everything about an action, one after the other and in its order: the looks at programs and the acts themselves take seconds.
+    /// It may wait for `queue`, which never waits for it. The books are changed on `queue` alone.
+    private let acts = DispatchQueue(label: "eu.illegible.prosper.processhelper.act")
+    private var grants = HelperGrants()
+    /// An approve that waits for the person.
+    private struct Approval {
+        let number: UInt64, action: HelperAction, pids: [Int32]
+        let reply: Reply
+    }
+    private var approval: Approval?
 
     /// #3310: "on" that waits for the person. Only the yes to this one counts; without it the dialog may still be there.
     private struct Question {
@@ -108,6 +137,7 @@ final class ProcessHelperServer: @unchecked Sendable {
     /// Its running call goes on, and the gate keeps the place until it has ended.
     private func drop(_ id: UInt64) {
         if question?.id == id { giveUp(.notConnected) }
+        giveUp([grants.disconnect(id)].compactMap(\.self), .notConnected)
         gate.disconnect(id)
         callers.removeValue(forKey: id)?.waiting?(HelperResult.notConnected.rawValue, nil)
     }
@@ -130,7 +160,14 @@ final class ProcessHelperServer: @unchecked Sendable {
             gate.reads = outside.reads()
             switchReadAt = now
         }
+        seeWhoIsThere()
+    }
+
+    /// #3662: what the person before was asked, or said yes to, ends with them.
+    private func seeWhoIsThere() {
+        let before = gate.userAtScreen
         gate.userAtScreen = outside.userAtScreen()
+        if gate.userAtScreen != before { giveUp(grants.endAll(), .wrongUser) }
     }
 
     private func follow(_ decision: HelperGate.Decision, _ call: HelperCall, _ id: UInt64, _ reply: @escaping Reply) {
@@ -193,7 +230,7 @@ final class ProcessHelperServer: @unchecked Sendable {
             if let self, question?.number == number { giveUp(.timeout) }
         }
         rights.async { [self] in
-            let said = ReadsRight.ask(form, outside.right) { queue.sync { question?.number == number } }
+            let said = ReadsRight.ask(.reads, form, ReadsRight.prompt, outside.right) { queue.sync { question?.number == number } }
             queue.async { [self] in heard(said, number) }
         }
     }
@@ -226,10 +263,11 @@ final class ProcessHelperServer: @unchecked Sendable {
     /// even if the file then cannot be made.
     private func turnOff(_ user: uid_t, _ reply: SwitchReply) {
         giveUp(.switchedOff)
+        giveUp(grants.endAll(), .switchedOff)
         let failure = store(.off)
         outside.log(.reads(.off, user: user, failure == 0 ? .done : .failed(failure)))
         guard failure == 0 else { return reply(HelperResult.notStored.rawValue) }
-        rights.async { [self] in _ = outside.right.remove() }       // left behind it opens nothing
+        rights.async { [self] in _ = outside.right.remove(.reads) }       // left behind it opens nothing
         reply(HelperResult.done.rawValue)
     }
 
@@ -246,6 +284,138 @@ final class ProcessHelperServer: @unchecked Sendable {
         question = nil
         outside.log(.reads(.on, user: asked.user, .declined))
         asked.reply(why.rawValue)
+    }
+
+    // MARK: acts on programs (#3662)
+
+    /// `call` nil: the numbers were none. The switch of the reads is no condition: each action has a yes of its own.
+    func act(_ call: HelperActCall?, from id: UInt64, _ reply: @escaping Reply) {
+        queue.async { [self] in
+            guard let call else { return reply(HelperResult.unknownCall.rawValue, nil) }
+            guard let waiting = callers[id]?.acts else { return reply(HelperResult.notConnected.rawValue, nil) }
+            guard waiting < Self.mostActs else { return reply(HelperResult.busy.rawValue, nil) }
+            callers[id]?.acts += 1
+            running += 1
+            acts.async { [self] in
+                let answer = work(call, id, reply)
+                queue.async { [self] in
+                    callers[id]?.acts -= 1
+                    running -= 1
+                    if let (result, data) = answer { reply(result.rawValue, data) }
+                    settle()
+                }
+            }
+        }
+    }
+
+    private typealias Answer = (HelperResult, Data?)
+
+    /// Before every step of every call: who sits at the screen is read anew, then the gate says who asks. Never on `queue`.
+    private func step(_ id: UInt64, _ work: (HelperCaller, _ now: UInt64) -> Answer?) -> Answer? {
+        queue.sync {
+            seeWhoIsThere()
+            let (why, caller) = gate.caller(id)
+            guard let caller else { return (why, nil) }
+            return work(caller, outside.now())
+        }
+    }
+
+    /// On `acts`. nil: the person is asked, and `reply` is told later.
+    private func work(_ call: HelperActCall, _ id: UInt64, _ reply: @escaping Reply) -> Answer? {
+        var asks: HelperCaller?
+        if let refused = step(id, { caller, _ in asks = caller; return nil }) { return refused }
+        guard let person = asks?.user else { return (.notConnected, nil) }
+        switch call {
+        case .begin(let action):
+            guard outside.acting.knowsParents else { return (.needsNewerMacOS, nil) }
+            let teams = outside.acting.eyes(person).teams()
+            return step(id) { caller, now in
+                let (result, number) = grants.begin(kind: action.kind.rawValue, value: action.value, from: caller, now: now, teams: teams)
+                guard result == .done else { return (result, nil) }
+                expire(after: HelperGrants.patience)
+                return (.done, HelperActAnswer.data(request: number))
+            }
+        case .add(let number, let ref):
+            var candidate: HelperGrants.Candidate?
+            let refused = step(id) { caller, now in
+                let (result, found) = grants.consider(number, ref, from: caller, now: now)
+                candidate = found
+                return found == nil ? (result, nil) : nil
+            }
+            guard let candidate else { return refused }
+            let judged = candidate.judged(outside.acting.eyes(person))
+            return step(id) { _, now in (grants.add(candidate, judged, now: now), nil) }
+        case .approve(let number, let form):
+            return step(id) { caller, now in
+                switch grants.approve(number, form, from: caller, now: now, questions: &questions) {
+                case .refuse(let why): return (why, nil)
+                case .ask(let text, let action, let pids):
+                    approval = Approval(number: number, action: action, pids: pids, reply: reply)
+                    ask(number, form, text)
+                    return nil
+                }
+            }
+        case .withdraw(let number):
+            return step(id) { caller, _ in
+                guard grants.has(number, from: caller) else { return (.needsApproval, nil) }
+                giveUp([grants.withdraw(number, from: caller)].compactMap(\.self), .needsApproval)
+                return (.done, nil)
+            }
+        case .perform(let number):
+            var grant: HelperGrant?
+            let refused = step(id) { caller, now in
+                let (result, found) = grants.perform(number, from: caller, now: now)
+                grant = found
+                return found == nil ? (result, nil) : nil
+            }
+            guard let grant else { return refused }
+            return (.done, HelperActAnswer.data(perform(grant, id, person)))
+        }
+    }
+
+    /// The same right, rule and queue as the switch's question, with a name of its own.
+    private func ask(_ number: UInt64, _ form: HelperForm, _ text: String) {
+        rights.async { [self] in
+            let said = ReadsRight.ask(.act, form, text, outside.right) { queue.sync { approval?.number == number } }
+            queue.async { [self] in
+                seeWhoIsThere()
+                // Always told, also when nobody waits any more: only then the next question may be asked.
+                guard let result = grants.answered(number, said, now: outside.now(), questions: &questions) else { return }
+                giveUp([number], result)
+                if result == .done { expire(after: HelperGrants.life) }
+            }
+        }
+    }
+
+    /// The yes is used up. One line in the log for each program, at once for one that was acted on.
+    private func perform(_ grant: HelperGrant, _ id: UInt64, _ person: uid_t) -> [HelperResult] {
+        var acted: Set<ProcessRef> = []
+        let results = grant.run(outside.acting.eyes(person), stop: { step(id) { _, _ in nil }?.0 }) { action, ref in
+            let (result, errno) = outside.acting.act(action, ref)
+            acted.insert(ref)
+            outside.log(.action(action, pid: ref.pid, result, errno: errno))
+            return result
+        }
+        for (ref, result) in zip(grant.programs, results) where !acted.contains(ref) {
+            outside.log(.action(grant.action, pid: ref.pid, result, errno: 0))
+        }
+        return results
+    }
+
+    /// A moment later than that: `expire` goes by the clock nobody can set, and an early look would find nothing.
+    private func expire(after time: UInt64) {
+        outside.acting.later(time + 100_000_000) { [weak self] in
+            guard let self else { return }
+            queue.async { [self] in giveUp(grants.expire(now: outside.now()), .timeout) }
+        }
+    }
+
+    /// Tells the one who waits for the person, if it is one of these requests: once, whatever comes later.
+    private func giveUp(_ numbers: [UInt64], _ why: HelperResult) {
+        guard let asked = approval, numbers.contains(asked.number) else { return }
+        approval = nil
+        outside.log(.approval(asked.action, pids: asked.pids, why))
+        asked.reply(why.rawValue, nil)
     }
 
     // MARK: the end

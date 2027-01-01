@@ -60,25 +60,27 @@ final class ProcessHelperSwitchTests: XCTestCase {
         }
         private var right: ReadsRightOutside {
             ReadsRightOutside(
-                set: { rule in
+                set: { right, rule in
+                    XCTAssertEqual(right.rawValue, "eu.illegible.prosper.process.reads")
                     self.lock.lock()
                     defer { self.lock.unlock() }
                     self.events.append("set")
                     if self.setAnswer == errAuthorizationSuccess { self.rule = rule }
                     return self.setAnswer
                 },
-                get: {
+                get: { _ in
                     self.note("get", \.looking)
                     self.lock.lock()
                     defer { self.lock.unlock() }
                     return self.readBack ?? self.rule
                 },
-                ask: { form, prompt in
+                ask: { right, form, prompt in
+                    XCTAssertEqual(right, .reads)
                     self.lock.withLock { self.forms.append(form); self.prompts.append(prompt) }
                     self.note("ask", \.dialog)
                     return self.lock.withLock { self.answer }
                 },
-                remove: { self.lock.withLock { self.events.append("remove"); return errAuthorizationDenied } })
+                remove: { _ in self.lock.withLock { self.events.append("remove"); return errAuthorizationDenied } })
         }
         var outside: ProcessHelperOutside {
             ProcessHelperOutside(
@@ -92,7 +94,7 @@ final class ProcessHelperSwitchTests: XCTestCase {
                         return failure
                     }
                 },
-                right: right, look: { $0 == 70 ? .found(ProcessHelperSwitchTests.ref) : .none },
+                right: right, acting: .untouched, look: { $0 == 70 ? .found(ProcessHelperSwitchTests.ref) : .none },
                 read: { _, _ in
                     self.note("read", \.reading)
                     return HelperReading(result: .done, data: Data([1]))
@@ -345,11 +347,13 @@ final class ProcessHelperSwitchTests: XCTestCase {
         XCTAssertEqual(mac.times("ask"), 1)
 
         var books = HelperQuestions()
-        for number in 0..<4_096 {
-            XCTAssertTrue(books.begin(HelperForm(0, 0, 0, UInt64(number)), now: 0) == nil)
+        // #3662: it was 4,096 for the helper's whole life. Now the last 256 are remembered, and there is room for as many as come.
+        for number in 0..<1_000 {
+            XCTAssertTrue(books.begin(HelperForm(0, 0, 0, UInt64(number)), now: 0) == nil, "\(number)")
             books.ended(.yes, now: 0)
         }
-        XCTAssertEqual(books.begin(HelperForm(0, 0, 0, 4_096), now: 0), .notAllowed, "no room to remember it")
+        for number: UInt64 in [744, 900, 999] { XCTAssertEqual(books.begin(HelperForm(0, 0, 0, number), now: 0), .notAllowed, "\(number)") }
+        XCTAssertTrue(books.begin(HelperForm(0, 0, 0, 743), now: 0) == nil, "the 257th of the last ones was given back")
     }
 
     /// #3654: it was the other way round (#3310). A request stays after `busy` and may ask again with the form it has; nobody saw

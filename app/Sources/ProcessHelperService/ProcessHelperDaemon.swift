@@ -37,7 +37,7 @@ private final class ProcessHelperDoor: NSObject, ProcessHelperProtocol, Sendable
     private let id: UInt64
     init(_ server: ProcessHelperServer, _ id: UInt64) { (self.server, self.id) = (server, id) }
 
-    func helperInfo(reply: @escaping @Sendable (Int32, UInt32) -> Void) { reply(ProcessHelper.version, HelperCall.reads) }
+    func helperInfo(reply: @escaping @Sendable (Int32, UInt32) -> Void) { reply(ProcessHelper.version, HelperCall.reads | HelperAction.group) }
 
     func ask(groups: UInt32, number: UInt32, count: UInt32, first: UInt64, second: UInt64, third: UInt64, fourth: UInt64,
              reply: @escaping @Sendable (Int32, Data?) -> Void) {
@@ -46,6 +46,12 @@ private final class ProcessHelperDoor: NSObject, ProcessHelperProtocol, Sendable
 
     func setReads(on: Bool, first: UInt64, second: UInt64, third: UInt64, fourth: UInt64, reply: @escaping @Sendable (Int32) -> Void) {
         server.setReads(on, HelperForm(first, second, third, fourth), from: id, reply)
+    }
+
+    func act(groups: UInt32, number: UInt32, count: UInt32, first: UInt64, second: UInt64, third: UInt64, fourth: UInt64, fifth: UInt64,
+             reply: @escaping @Sendable (Int32, Data?) -> Void) {
+        let values = [first, second, third, fourth, fifth]
+        server.act(count > values.count ? nil : HelperActCall(groups: groups, number: number, values: Array(values.prefix(Int(count)))), from: id, reply)
     }
 
     static func call(_ groups: UInt32, _ number: UInt32, _ count: UInt32, _ values: [UInt64]) -> HelperCall? {
@@ -60,7 +66,7 @@ package enum ProcessHelperDaemon {
         log(.start(version: Int(ProcessHelper.version)))
         let server = ProcessHelperServer(ProcessHelperOutside(
             now: { clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) }, userAtScreen: userAtScreen, reads: { HelperSwitch.read() },
-            save: { HelperSwitchFile.write($0) }, right: .live,
+            save: { HelperSwitchFile.write($0) }, right: .live, acting: .live,
             look: ProcessRef.live, read: { ProcessHelperReads.read($0, person: $1) }, log: log,
             end: { log(.end($0)); exit(0) }))
         signal(SIGTERM, SIG_IGN)

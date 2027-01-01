@@ -37,7 +37,7 @@ final class ProcessHelperServerTests: XCTestCase {
             ProcessHelperOutside(
                 now: { self.lock.withLock { self.clock } }, userAtScreen: { self.lock.withLock { self.user } },
                 reads: { self.lock.withLock { self.switchReads += 1; return self.setting } },
-                save: { _ in EPERM }, right: ReadsRightOutside(set: { _ in -1 }, get: { nil }, ask: { _, _ in -1 }, remove: { -1 }),
+                save: { _ in EPERM }, right: ReadsRightOutside(set: { _, _ in -1 }, get: { _ in nil }, ask: { _, _, _ in -1 }, remove: { _ in -1 }), acting: .untouched,
                 look: { $0 == 70 ? .found(ProcessHelperServerTests.ref) : .none },
                 read: { call, _ in
                     let (gate, result) = self.lock.withLock { self.started.append(call); return (self.held[call.name], self.result) }
@@ -325,8 +325,8 @@ final class ProcessHelperServerTests: XCTestCase {
 
         let info = expectation(description: "info"), off = expectation(description: "off"), many = expectation(description: "too many values")
         proxy.helperInfo { version, groups in
-            XCTAssertEqual(version, 2)
-            XCTAssertEqual(groups, 1)
+            XCTAssertEqual(version, 3)
+            XCTAssertEqual(groups, 3)
             info.fulfill()
         }
         proxy.ask(groups: 1, number: 1, count: 0, first: 0, second: 0, third: 0, fourth: 0) { result, data in

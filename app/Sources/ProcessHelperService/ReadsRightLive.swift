@@ -5,14 +5,14 @@ import Security
 /// #3310: the calls into macOS themselves. No test runs them: they change the Mac's rules and put a dialog on the screen.
 extension ReadsRightOutside {
     static let live = ReadsRightOutside(
-        set: { rule in asOurselves { AuthorizationRightSet($0, ReadsRight.name, rule as CFDictionary, nil, nil, nil) } },
-        get: {
+        set: { right, rule in asOurselves { AuthorizationRightSet($0, right.rawValue, rule as CFDictionary, nil, nil, nil) } },
+        get: { right in
             var rule: CFDictionary?
-            guard AuthorizationRightGet(ReadsRight.name, &rule) == errAuthorizationSuccess else { return nil }
+            guard AuthorizationRightGet(right.rawValue, &rule) == errAuthorizationSuccess else { return nil }
             return rule as? [String: Any]
         },
         ask: question,
-        remove: { asOurselves { AuthorizationRightRemove($0, ReadsRight.name) } })
+        remove: { right in asOurselves { AuthorizationRightRemove($0, right.rawValue) } })
 
     /// With an authorization of the helper's own, that of root.
     private static func asOurselves(_ work: (AuthorizationRef) -> OSStatus) -> OSStatus {
@@ -24,14 +24,14 @@ extension ReadsRightOutside {
     }
 
     /// The form of the app gives the window session; the right, the flags and the text are ours.
-    @Sendable private static func question(_ form: HelperForm, _ prompt: String) -> OSStatus {
+    @Sendable private static func question(_ wantedRight: HelperRight, _ form: HelperForm, _ prompt: String) -> OSStatus {
         var external = AuthorizationExternalForm(), made: AuthorizationRef?
         guard withUnsafeMutableBytes(of: &external, { form.copy(into: $0) }) else { return errAuthorizationInvalidRef }
         let failure = AuthorizationCreateFromExternalForm(&external, &made)
         guard failure == errAuthorizationSuccess, let made else { return failure == errAuthorizationSuccess ? errAuthorizationInternal : failure }
         defer { AuthorizationFree(made, [.destroyRights]) }
         var text = Array(prompt.utf8)
-        return ReadsRight.name.withCString { right in
+        return wantedRight.rawValue.withCString { right in
             kAuthorizationEnvironmentPrompt.withCString { promptName in
                 text.withUnsafeMutableBytes { bytes in
                     var wanted = AuthorizationItem(name: right, valueLength: 0, value: nil, flags: 0)

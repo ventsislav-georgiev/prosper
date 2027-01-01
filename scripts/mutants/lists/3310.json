@@ -21,7 +21,7 @@
      "old": "        giveUp(.switchedOff)\n", "new": "",
      "expect": "killed", "filter": "ProcessHelperSwitchTests/testOffWhileTheDialogIsOpenThenTheYes", "note": "a later yes turns it on again"},
     {"name": "m7_the_rule_is_not_read_back", "file": "app/Sources/ProcessHelperService/ReadsRight.swift",
-     "old": "guard let found = macOS.get(), isOurs(found) else", "new": "guard macOS.get() != nil else",
+     "old": "guard let found = macOS.get(right), isOurs(found) else", "new": "guard macOS.get(right) != nil else",
      "expect": "killed", "filter": "ProcessHelperSwitchTests/testARuleThatIsNotOursAsksNobody", "note": "made-up macOS: no rule is changed"},
     {"name": "m8_an_unknown_key_is_ours", "file": "app/Sources/ProcessHelperService/ReadsRight.swift",
      "old": "return found.allSatisfy { key, value in rule[key] != nil || harmless.contains(key) || value as? Bool == false }", "new": "return true",

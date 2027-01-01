@@ -106,8 +106,8 @@ final class HelperGrantsTests: XCTestCase {
 
     /// The app of today knows none of them, and no number may mean another thing one day.
     func testTheNewAnswersHaveTheirNumbers() {
-        XCTAssertEqual([HelperResult.tooMany, .needsApproval, .protectedByMacOS].map(\.rawValue), [16, 17, 18])
-        XCTAssertEqual(HelperResult.allCases.map(\.rawValue), Array(0...18))
+        XCTAssertEqual([HelperResult.tooMany, .needsApproval, .protectedByMacOS, .needsNewerMacOS].map(\.rawValue), [16, 17, 18, 19])
+        XCTAssertEqual(HelperResult.allCases.map(\.rawValue), Array(0...19))
     }
 
     // MARK: the whole way

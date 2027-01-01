@@ -3,7 +3,7 @@ import Foundation
 import ProcessHelperCore
 import ProtectedPrograms
 
-/// #3654: what the helper finds out about a program before it acts on it. Nothing uses it yet. Everything is read anew each time.
+/// #3654: what the helper finds out about a program before it acts on it. Everything is read anew each time.
 enum ProcessHelperEyes {
     /// What the look at the sessions asks the kernel. A test gives its own.
     struct Programs {
@@ -30,11 +30,11 @@ enum ProcessHelperEyes {
 
     /// By the app's own rule. The helper asks no master on its socket, as the app does for the name: root connects to nothing that a
     /// person's program chose. So each dch with children is a master here, as one that does not answer is in the app.
-    /// The caller checks `ref` before and after, so what has this pid in the list is that program.
+    /// #3662: a program whose parent has ended is let through, unlike in the app. The caller checks `ref` before and after, so what has this pid in the list is that program.
     static func session(of ref: ProcessRef, _ person: uid_t, _ programs: Programs) -> ProgramFacts.Session {
         guard let all = programs.all(), let program = all.first(where: { $0.id.pid == ref.pid }) else { return .unknown }
         return SessionProgram.place(of: program.id, in: all, masters: SessionProgram.mastersWithoutAnswer(all, user: person),
-                                    startInfo: programs.startInfo, now: programs.now)
+                                    startInfo: programs.startInfo, now: programs.now, orphans: true)
     }
 
     // MARK: the kernel

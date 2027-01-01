@@ -86,37 +86,65 @@ package struct HelperGrants {
     /// An older request of this connection is given up, but for one whose dialog is there: `busy`.
     /// - Returns: `done` and the request's number, or why not and 0.
     package mutating func begin(kind: UInt32, value: UInt64, from caller: HelperCaller, now: UInt64, eyes: HelperEyes) -> (HelperResult, UInt64) {
+        begin(kind: kind, value: value, from: caller, now: now, teams: eyes.teams())
+    }
+
+    /// - Parameter teams: read before, as it takes a while.
+    package mutating func begin(kind: UInt32, value: UInt64, from caller: HelperCaller, now: UInt64, teams: Set<String>?) -> (HelperResult, UInt64) {
         guard let action = HelperAction(kind: kind, value: value) else { return (.unknownCall, 0) }
         guard requests[caller.id]?.state != .asking else { return (.busy, 0) }
         last += 1
-        requests[caller.id] = Request(number: last, caller: caller, action: action, since: now, teams: eyes.teams())
+        requests[caller.id] = Request(number: last, caller: caller, action: action, since: now, teams: teams)
         return (.done, last)
     }
 
     /// Before the dialog one refused program refuses the whole request, the ninth and one that is there twice too.
     package mutating func add(_ number: UInt64, _ ref: ProcessRef, from caller: HelperCaller, now: UInt64, eyes: HelperEyes) -> HelperResult {
+        let (refused, candidate) = consider(number, ref, from: caller, now: now)
+        guard let candidate else { return refused }
+        return add(candidate, candidate.judged(eyes), now: now)
+    }
+
+    /// #3662: `add` in three steps, as the middle one may take seconds and needs none of the books: consider, judged, add. One
+    /// program at a time.
+    package struct Candidate: Sendable {
+        fileprivate let number: UInt64, caller: HelperCaller, ref: ProcessRef, action: HelperAction, teams: Set<String>?
+
+        package func judged(_ eyes: HelperEyes) -> Judged {
+            let (result, facts, verdict) = eyes.judge(ref, action, teams)
+            guard let facts, let verdict else { return Judged(result: result, named: nil) }
+            if let why = HelperResult(verdict) { return Judged(result: why, named: nil) }
+            return Judged(result: .done, named: HelperPrompt.Named(pid: ref.pid, path: facts.path, user: facts.user))
+        }
+    }
+    package struct Judged: Sendable { fileprivate let result: HelperResult, named: HelperPrompt.Named? }
+
+    /// nil: why not, and the request has ended.
+    package mutating func consider(_ number: UInt64, _ ref: ProcessRef, from caller: HelperCaller, now: UInt64) -> (HelperResult, Candidate?) {
         let request: Request
         switch stillOpen(number, caller, now) {
         case .success(let found): request = found
-        case .failure(let refused): return refused.why
+        case .failure(let refused): return (refused.why, nil)
         }
-        let (result, named) = judge(ref, request, eyes)
-        guard let named else {
+        let hasRoom = request.refs.count < Self.mostPrograms
+        guard hasRoom, !request.refs.contains(ref) else {
+            requests[caller.id] = nil
+            return (hasRoom ? .notAllowed : .tooMany, nil)
+        }
+        return (.done, Candidate(number: number, caller: caller, ref: ref, action: request.action, teams: request.teams))
+    }
+
+    /// The request may have ended meanwhile.
+    package mutating func add(_ candidate: Candidate, _ judged: Judged, now: UInt64) -> HelperResult {
+        let (ref, caller, result) = (candidate.ref, candidate.caller, judged.result)
+        if case .failure(let refused) = stillOpen(candidate.number, caller, now) { return refused.why }
+        guard let named = judged.named else {
             requests[caller.id] = nil
             return result
         }
         requests[caller.id]?.refs.append(ref)
         requests[caller.id]?.names.append(named)
         return .done
-    }
-
-    private func judge(_ ref: ProcessRef, _ request: Request, _ eyes: HelperEyes) -> (HelperResult, HelperPrompt.Named?) {
-        guard request.refs.count < Self.mostPrograms else { return (.tooMany, nil) }
-        guard !request.refs.contains(ref) else { return (.notAllowed, nil) }
-        let (result, facts, verdict) = eyes.judge(ref, request.action, request.teams)
-        guard let facts, let verdict else { return (result, nil) }
-        if let why = HelperResult(verdict) { return (why, nil) }
-        return (.done, HelperPrompt.Named(pid: ref.pid, path: facts.path, user: facts.user))
     }
 
     package enum Asking: Equatable {
@@ -165,6 +193,8 @@ package struct HelperGrants {
 
     // MARK: the end of a request. Each gives the request whose caller still waits for the dialog, so that it gets an answer.
 
+    package func has(_ number: UInt64, from caller: HelperCaller) -> Bool { requests[caller.id].map { $0.number == number && $0.caller == caller } ?? false }
+
     package mutating func withdraw(_ number: UInt64, from caller: HelperCaller) -> UInt64? {
         guard let request = requests[caller.id], request.number == number, request.caller == caller else { return nil }
         return end(caller.id)
@@ -172,7 +202,7 @@ package struct HelperGrants {
 
     package mutating func disconnect(_ id: UInt64) -> UInt64? { end(id) }
 
-    /// The switch went off.
+    /// The switch went off, or another person sits at the screen.
     package mutating func endAll() -> [UInt64] { requests.keys.sorted().compactMap { end($0) } }
 
     /// To be called `patience` after a begin; an early call does nothing.

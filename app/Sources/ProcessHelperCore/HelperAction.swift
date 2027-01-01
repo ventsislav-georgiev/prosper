@@ -11,7 +11,7 @@ package enum HelperAction: Sendable, Equatable {
 
     package enum Kind: UInt32, Sendable, CaseIterable { case end = 1, forceEnd, priority, background }
 
-    /// The group's bit, beside HelperCall.reads. The service does not offer it yet.
+    /// The group's bit, beside HelperCall.reads. Its calls are HelperActCall.
     package static let group: UInt32 = 2
 
     /// From the numbers a caller sent. nil: refused as `unknownCall`. A value is never brought into its limits, and a kind that

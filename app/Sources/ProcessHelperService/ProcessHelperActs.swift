@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import ProcessHelperCore
 
-/// #3654: does what an administrator said yes to, to one program. Nothing uses it yet: it is the `act` of HelperGrant.run, which has
+/// #3654: does what an administrator said yes to, to one program: the `act` of HelperGrant.run, which has
 /// judged the program just before.
 ///
 /// A signal goes by the audit token alone: macOS compares the pid version in it at the moment of the signal, so it can reach no
@@ -65,4 +65,11 @@ enum ProcessHelperActs {
         guard setpriority(which, id_t(pid), value) != 0 else { return 0 }
         return errno == 0 ? EIO : errno
     }
+}
+
+extension ProcessHelperActing {
+    static let live = ProcessHelperActing(
+        system: ProcessInfo.processInfo.operatingSystemVersion, eyes: { ProcessHelperEyes.live(person: $0) },
+        act: { ProcessHelperActs.act($0, $1) },
+        later: { time, work in DispatchQueue.global().asyncAfter(deadline: .now() + .nanoseconds(Int(clamping: time)), execute: work) })
 }

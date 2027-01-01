@@ -190,13 +190,31 @@ final class ProcessHelperEyesTests: XCTestCase {
         XCTAssertEqual(session(30, []), .unknown)
         XCTAssertEqual(session(99, mac), .unknown, "it is not in the list")
         XCTAssertEqual(session(31, mac.filter { $0.id.pid != 30 }), .unknown, "its parent is not in it")
-        XCTAssertEqual(session(30, mac, strays: [30]), .unknown, "its parent ended: an agent can have been above it")
-        XCTAssertEqual(session(31, mac, strays: [30]), .unknown)
         XCTAssertEqual(session(61, mac + [program(60, 1, "dch", user: 502), program(61, 60)]), .unknown, "a session of another person")
         XCTAssertEqual(session(71, mac + [program(70, 1, start: 90), program(71, 70)]), .unknown, "the parent's number was given again")
         XCTAssertEqual(session(81, mac + [program(80, 81), program(81, 80, start: 80)]), .unknown, "a loop")
         XCTAssertEqual(session(82, mac + [program(82, 1, hasEnded: true)]), .unknown)
         XCTAssertEqual(session(30, mac, now: { _ in nil }), .unknown, "the numbers were read of another one")
+    }
+
+    /// #3662, sec-1: one whose parent has ended is let through here, as a person reads its name and gives a password. Every other
+    /// program that is not known stays refused, and the app's own rule refuses this one too.
+    func testAProgramWhoseParentHasEnded() {
+        XCTAssertEqual([30, 31].map { session($0, mac, strays: [30]) }, [.none, .none])
+        XCTAssertEqual(session(21, mac, strays: [20]), .agent, "a session that lost its shell is one")
+        XCTAssertEqual(session(20, mac, strays: [20]), .master)
+        XCTAssertEqual(session(40, mac.map { $0.id.pid == 40 ? program(40, 1, "dch") : $0 }, strays: [40]), .unknown, "a dch without an answer")
+        XCTAssertEqual(session(61, mac + [program(60, 1, "dch", user: 502), program(61, 60)], strays: [60]), .unknown, "below another person's")
+        XCTAssertEqual(session(30, mac, strays: [30], now: { _ in nil }), .unknown, "the numbers were read of another one")
+        func bare(_ starter: UInt32, _ launchd: [UInt8]?) -> ProgramFacts.Session {
+            let programs = ProcessHelperEyes.Programs(all: { self.mac }, startInfo: { $0 == 1 ? launchd : self.info(9, starter) },
+                                                      now: { pid in self.mac.first { $0.id.pid == pid }?.id })
+            return ProcessHelperEyes.session(of: ProcessRef(pid: 30, uniqueID: 1, pidVersion: 1), 501, programs)
+        }
+        XCTAssertEqual([bare(8, info(5, 0)), bare(0, info(5, 0)), bare(8, nil), bare(8, [1])], [.none, .unknown, .unknown, .unknown], "macOS did not note it, or launchd's own is not known")
+        let all = mac
+        XCTAssertEqual(SessionProgram.place(of: program(30, 1).id, in: all, masters: [], startInfo: { $0 == 1 ? self.info(5, 0) : self.info(9, 8) },
+                                            now: { pid in all.first { $0.id.pid == pid }?.id }), .unknown, "the app's answer is as it was")
     }
 
     /// Only `none` lets an action through.

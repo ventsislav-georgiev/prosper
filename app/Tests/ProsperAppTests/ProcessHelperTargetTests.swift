@@ -74,11 +74,12 @@ final class ProcessHelperTargetTests: XCTestCase {
         }
     }
 
-    /// #3648: the actions are books and words so far: nothing that could ask macOS for an administrator, and nobody who uses them.
-    func testTheActionsAreConnectedToNothing() throws {
+    /// #3648: the actions are books and words in the core: nothing that could ask macOS for an administrator. #3662: the service uses them (it
+    /// was nobody before), and nobody in the app does yet: no button, no command, no extension and no client.
+    func testTheActionsAreConnectedToTheServiceAlone() throws {
         let files = Dictionary(uniqueKeysWithValues: try sources().map { ($0.name, $0.text) })
         let want = ["HelperAction.swift": ["ProtectedPrograms"], "HelperGrants.swift": ["Darwin", "Foundation", "ProtectedPrograms"], "HelperPrompt.swift": ["Darwin", "Foundation"],
-                    "HelperJobs.swift": ["Foundation", "ProtectedPrograms"]]
+                    "HelperJobs.swift": ["Foundation", "ProtectedPrograms"], "HelperActCall.swift": ["Foundation"]]
         for (name, modules) in want {
             let text = try XCTUnwrap(files[name])
             XCTAssertEqual(ImportScan.modules(in: text), modules, name)
@@ -86,24 +87,23 @@ final class ProcessHelperTargetTests: XCTestCase {
                 XCTAssertFalse(text.contains(word), "\(name): \(word)")
             }
         }
-        let names = /\b(?:HelperGrants|HelperGrant|HelperAction|HelperPrompt|HelperEyes|HelperCaller|HelperJob\w*|HelperPathF\w+)\b/
+        let names = /\b(?:HelperGrants|HelperGrant|HelperAction|HelperPrompt|HelperEyes|HelperCaller|HelperActCall|HelperActAnswer|HelperJob\w*|HelperPathF\w+)\b/
         let dir = Self.appDir.appendingPathComponent("Sources")
         var seen = 0
         for file in try FileManager.default.subpathsOfDirectory(atPath: dir.path) where file.hasSuffix(".swift") || file.hasSuffix(".lua") || file.hasSuffix(".js") {
             guard !file.hasPrefix("ProcessHelperCore/") else { continue }
             seen += 1
             let text = try String(contentsOf: dir.appendingPathComponent(file), encoding: .utf8)
-            // #3654: the two that act and look; nobody uses them either.
-            if ["ProcessHelperService/ProcessHelperActs.swift", "ProcessHelperService/ProcessHelperEyes.swift"].contains(file) {
+            if ["ProcessHelperActs", "ProcessHelperEyes", "ProcessHelperServer", "ProcessHelperDaemon"].contains(where: { file == "ProcessHelperService/\($0).swift" }) {
                 XCTAssertTrue(text.contains(names), "control")
                 continue
             }
-            XCTAssertFalse(text.contains(names) || text.contains(/\bProcessHelper(?:Acts|Eyes)\b/), file)
+            XCTAssertFalse(text.contains(names) || text.contains(/\bProcessHelper(?:Acts|Eyes|Acting)\b|\.act\(groups:/), file)
         }
         XCTAssertGreaterThan(seen, 500)
         XCTAssertTrue(try XCTUnwrap(files["HelperGrants.swift"]).contains(names), "control")
         let wire = try XCTUnwrap(files["ProcessHelperProtocol.swift"])
-        XCTAssertEqual(wire.matches(of: /\bfunc (\w+)/).map { String($0.1) }, ["helperInfo", "ask", "setReads"], "no call for an action")
+        XCTAssertEqual(wire.matches(of: /\bfunc (\w+)/).map { String($0.1) }, ["helperInfo", "ask", "setReads", "act"])
         XCTAssertEqual(HelperAction.group, 2)
     }
 
