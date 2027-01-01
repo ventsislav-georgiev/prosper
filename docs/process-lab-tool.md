@@ -190,6 +190,12 @@ and so do the five news of a search.
   one search is in its tab (`Desk`, `opened`, `top`): the selection, the place and the open results of the table, the note and the range of a
   library. A press counts for the tab it was made in. Shown again, the rows held are there at once and their values are asked for. The name says the
   number and the kind, or what the person gave it; what was typed into a search is in no name or hint (`ProcessLabTabLook`).
+- **A script (#3611):** each run that searches has a set of its own, made with `isSmall` by its first search (`ProcessLabScriptSeat`); the number stays in
+  the session. It is an owner beside the tabs: while it searches they are grey and say where Stop is, and maps, paths, texts, saving and large writes wait
+  or are refused as during any search. While the person does one of these a script is refused at once and never waits in a line. Its news and rows reach
+  no tab. Stop cancels at once, and the tabs stay grey until the tool has told the end. With the run its set is dropped, asked again on `busy` until the
+  tool has heard it or is gone. Every search, page and step back of a script ends with the tool, also without an answer: all scripts of a window share
+  one place there. A script that runs goes on while the screen is locked, unlike the access of Process Inspector that only reads, which ends there.
 - **The end of the tool:** a search holds `LabSets` until it is over. Let go of by a search that asks for the others under its own lock, the sets
   would stop that search on the same thread, which waits for the same lock.
 

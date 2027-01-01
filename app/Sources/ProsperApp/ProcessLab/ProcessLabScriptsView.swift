@@ -310,7 +310,7 @@ final class ProcessLabScriptsList: NSView, NSTableViewDataSource, NSTableViewDel
     /// What needs the person first, then what runs, then what is new.
     static func sign(_ item: ProcessLabScriptsItem) -> (image: String?, words: String?) {
         if item.problem != nil { return ("exclamationmark.triangle", item.isRead ? "not saved" : "not opened") }
-        if item.state.isActive { return (item.hasNews ? "play.circle.fill" : "play.fill", ProcessLabScripts.words(item.state) + (item.hasNews ? ", new output" : "")) }
+        if item.state.isActive { return (item.hasNews ? "play.circle.fill" : "play.fill", item.doing + (item.hasNews ? ", new output" : "")) }
         return item.hasNews ? ("circle.fill", "new output") : (nil, nil)
     }
 

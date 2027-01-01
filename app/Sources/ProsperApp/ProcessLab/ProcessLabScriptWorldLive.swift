@@ -19,8 +19,8 @@ final class ProcessLabScriptLab: ProcessLabScriptWorld {
 
     private var session: ProcessLabSession? { lab?.session }
     var hand: ProcessLabHand? { lab?.hand }
-    /// #3593: nobody, until the session can search for a script.
-    var seeker: (any ProcessLabScriptSeeker)? { nil }
+    /// #3611: another one for each run, which asks for it once.
+    var seeker: (any ProcessLabScriptSeeker)? { ProcessLabScriptSeat(session) }
     var program: ProcessIdentity? { session.flatMap { $0.state == .open ? $0.program?.id : nil } }
     var programName: String { session?.program?.name ?? "" }
 

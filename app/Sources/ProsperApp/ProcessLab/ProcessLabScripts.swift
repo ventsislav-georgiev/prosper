@@ -29,7 +29,7 @@ final class ProcessLabScriptsItem: Identifiable {
     /// Something was printed, or it ended, while nobody looked at it.
     fileprivate(set) var hasNews = false
     fileprivate var ranVersion = -1
-    fileprivate var seen: (state: ProcessLabScriptState, bytes: Int, gone: Int) = (.off, 0, 0)
+    fileprivate var seen: (state: ProcessLabScriptState, isSearching: Bool, bytes: Int, gone: Int) = (.off, false, 0, 0)
     fileprivate var pending: (() -> Void)?
     fileprivate var hearing: AnyCancellable?
     fileprivate var isTold = false
@@ -53,9 +53,13 @@ final class ProcessLabScriptsItem: Identifiable {
     }
 
     var state: ProcessLabScriptState { runner.state }
+    /// #3611: it stands at a search.
+    var isSearching: Bool { (state == .running || state == .waiting) && runner.isSearching }
+    /// What it does, in words.
+    var doing: String { isSearching ? "Searching" : ProcessLabScripts.words(state) }
     /// The state in words. An error stands in the line that has the mark; one whose line was changed stands in none.
     var words: String {
-        ProcessLabScripts.words(fault.map { .failed(ProcessLabScriptFault(line: faultAt, sentence: $0.sentence)) } ?? state)
+        fault.map { ProcessLabScripts.words(.failed(ProcessLabScriptFault(line: faultAt, sentence: $0.sentence))) } ?? doing
     }
     /// The run goes on with the text it began with.
     var isOfTextBefore: Bool { state.isActive && text.version != ranVersion }
@@ -488,9 +492,9 @@ final class ProcessLabScripts: ObservableObject {
 
     private func heard(_ item: ProcessLabScriptsItem) {
         item.isTold = false
-        let now = (state: item.state, bytes: item.runner.output.bytes, gone: item.runner.output.gone)
+        let now = (state: item.state, isSearching: item.isSearching, bytes: item.runner.output.bytes, gone: item.runner.output.gone)
         let isNew = now.state != item.seen.state
-        guard isNew || now.bytes != item.seen.bytes || now.gone != item.seen.gone else { return }
+        guard isNew || now.isSearching != item.seen.isSearching || now.bytes != item.seen.bytes || now.gone != item.seen.gone else { return }
         if now.bytes > item.seen.bytes || now.gone != item.seen.gone || isNew && !now.state.isActive { item.hasNews = true }
         if isNew, let line = item.fault?.line, item.text.version == item.ranVersion { item.text.mark(line) }
         item.seen = now

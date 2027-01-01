@@ -3,7 +3,7 @@
   "filter": "ProcessLabScriptSearchTests",
   "mutants": [
     {"name": "m1_stop_does_not_cancel_the_search", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptSearch.swift",
-     "old": "        if running != nil { seeker.cancel() }\n", "new": "",
+     "old": "        if isSearching { seeker.cancel() }\n", "new": "",
      "expect": "killed", "filter": "ProcessLabScriptSearchTests/testEachEndCancelsTheSearchAndALateAnswerGoesNowhere"},
     {"name": "m2_an_answer_after_the_end_is_given_on", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptSearch.swift",
      "old": "guard let self, running == mine else { return }", "new": "guard let self else { return }",
@@ -12,7 +12,7 @@
      "old": "        hasSet = false\n        seeker.drop()", "new": "        seeker.drop()",
      "expect": "killed", "filter": "ProcessLabScriptSearchTests/testUndoNewAndCount"},
     {"name": "m4_the_end_of_a_run_drops_nothing", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptSearch.swift",
-     "old": "        (running, there) = (nil, nil)\n        drop()\n", "new": "        (running, there) = (nil, nil)\n",
+     "old": "        if isSearching { seeker.cancel() }\n        drop()\n", "new": "        if isSearching { seeker.cancel() }\n",
      "expect": "killed", "filter": "ProcessLabScriptSearchTests/testEachEndWhileResultsAreReadOrNothingIsAsked"},
     {"name": "m5_the_refusal_names_a_tab", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptSearch.swift",
      "old": "\"A search is running in Process Lab.\"", "new": "\"A search is running in Search 2: 4 bytes.\"",

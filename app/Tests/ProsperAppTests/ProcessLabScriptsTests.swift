@@ -388,8 +388,8 @@ final class ProcessLabScriptsTests: XCTestCase {
         }
         XCTAssertEqual(starts, ["ProcessLabScripts.swift"])
         XCTAssertEqual(runs.sorted(), ["ProcessLabScriptsView.swift", "ProcessLabScriptsWindow.swift"])
-        // The byte view only says the sentences a script hears too (#3545). #3592: the hand writes for one that runs, and the changes have its line: neither starts one.
-        XCTAssertEqual(outside, ["AppDelegate.swift", "ProcessLabBytes.swift", "ProcessLabChanges.swift", "ProcessLabChangesList.swift", "ProcessLabHand.swift", "ProcessLabModel.swift", "ProcessLabOwnNamesGoTo.swift", "ProcessLabView.swift", "ProcessLabWindow.swift"])
+        // The byte view only says the sentences a script hears too (#3545). #3592: the hand writes for one that runs, and the changes have its line: neither starts one. #3611: the session searches for one that runs.
+        XCTAssertEqual(outside, ["AppDelegate.swift", "ProcessLabBytes.swift", "ProcessLabChanges.swift", "ProcessLabChangesList.swift", "ProcessLabHand.swift", "ProcessLabModel.swift", "ProcessLabOwnNamesGoTo.swift", "ProcessLabSession.swift", "ProcessLabView.swift", "ProcessLabWindow.swift"])
     }
 
     // MARK: an error

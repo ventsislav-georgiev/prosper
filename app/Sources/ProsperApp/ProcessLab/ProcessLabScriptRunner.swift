@@ -35,6 +35,8 @@ final class ProcessLabScriptRunner: ObservableObject {
     deinit { run?.halt() }
 
     var mayAct: Bool { run?.mayAct ?? false }
+    /// #3611
+    var isSearching: Bool { run?.search?.isRunning ?? false }
 
     /// nil when it runs, else why not; then nothing has changed. `name`: as the person calls it; its questions say it.
     func start(_ text: String, name: String = "") -> String? {
@@ -54,6 +56,7 @@ final class ProcessLabScriptRunner: ObservableObject {
         }
         if let world { next.way = ProcessLabScriptWay(next, world.desk) }
         next.search = world?.seeker.map(ProcessLabScriptSearch.init)
+        next.search?.onChange = { [weak self] in self?.objectWillChange.send() }
         (run, way) = (next, next.way)
         next.begin(text)
         return nil

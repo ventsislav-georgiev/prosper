@@ -181,7 +181,7 @@ final class ProcessLabSession: ObservableObject {
 
     private struct Running {
         /// Who wanted it.
-        enum Owner { case tab(ProcessLabTab) }
+        enum Owner { case tab(ProcessLabTab), script(ProcessLabScriptSeat) }
         let owner: Owner, set: Int, number: Int, subject: ScanSubject, isFirst: Bool, sought: ScanSought?
         /// The tool said so. News before it belong to no search.
         var hasStarted = false
@@ -245,7 +245,7 @@ final class ProcessLabSession: ObservableObject {
 
     /// Whether the tool searches or is about to, for any tab: only one job reads the whole memory at a time. To ask whether the search on
     /// screen runs, look at its panel.
-    var isSearching: Bool { running != nil || tabs.contains { $0.isSearching } }
+    var isSearching: Bool { running != nil || waitingScript != nil || tabs.contains { $0.isSearching } }
 
     private func has(_ tab: ProcessLabTab) -> Bool { tabs.contains { $0 === tab } }
 
@@ -367,13 +367,7 @@ final class ProcessLabSession: ObservableObject {
     private func drop(_ tab: ProcessLabTab) {
         tab.newSearch = nil
         if afterTexts?.tab === tab { afterTexts = nil } else if tab.isSearching, running == nil { _ = pause.cancelWaiting() }
-        if let set = tab.set {
-            // sec-1, C1: of a set that nobody dropped the results would stay as long as the tool. The client keeps the question until there is
-            // a place for it, so any no means that the two count differently.
-            ask(.drop(set: set)) { session, answer in
-                if answer != .success(.forgotten), answer != .failure(.over) { session.disagree() }
-            }
-        }
+        if let set = tab.set { drop(set: set, asksAgain: false) }
         (tab.set, tab.hasSet) = (nil, false)
         tellBusy()
     }
@@ -385,7 +379,7 @@ final class ProcessLabSession: ObservableObject {
     private func tellBusy() {
         var one = tabs.first { $0.isSearching }
         if one == nil, case .tab(let tab)? = running?.owner { one = tab }
-        let words = one.map { has($0) ? Self.isBusy($0.name) : Self.isStopping($0.name) }, holding = tabs.filter(\.holdsResults)
+        let words = searchingScript != nil ? Self.scriptSearches : one.map { has($0) ? Self.isBusy($0.name) : Self.isStopping($0.name) }, holding = tabs.filter(\.holdsResults)
         for tab in tabs {
             let busy = tab === one ? nil : words, othersHold = holding.contains { $0 !== tab }
             if tab.panel.busy != busy { tab.panel.busy = busy }
@@ -513,6 +507,7 @@ final class ProcessLabSession: ObservableObject {
     }
 
     private func dropTool() {
+        let script = searchingScript
         pause.forget()
         (named, byteWayIn) = (nil, nil)
         if let tool {
@@ -531,6 +526,7 @@ final class ProcessLabSession: ObservableObject {
         changes.forget()
         (afterTexts, textsNumber) = (nil, nil)
         (firstLook, atFirstLook) = (nil, [])
+        forgetScripts(script)
     }
 
     private func end(_ over: MemoryOver) {
@@ -837,6 +833,132 @@ final class ProcessLabSession: ObservableObject {
         }
     }
 
+    // MARK: #3611: a script beside the tabs
+
+    static let scriptSearches = "A script is searching: Stop is in the window Scripts."
+    /// What the tool holds for the runs of scripts. The numbers stay here; the run is held, so that no other one is ever taken for it.
+    private var scriptSets: [ObjectIdentifier: (script: ProcessLabScriptSeat, set: Int)] = [:]
+    /// Its search begins once the program stands still; from then on it is in `running`.
+    private var waitingScript: ProcessLabScriptSeat? { didSet { if waitingScript !== oldValue { tellBusy() } } }
+    private var searchingScript: ProcessLabScriptSeat? { if case .script(let script)? = running?.owner { script } else { waitingScript } }
+    /// Who waits for rows or a step back. With the tool they are let go, whatever it still answers (sec-1, S1).
+    private var scriptWaits: [Int: CheckedContinuation<Result<MemoryAnswer, MemoryNo>?, Never>] = [:], lastScriptWait = 0
+
+    /// `script.end` is called once for each call of this. One that cannot begin now is refused and never waits for another: a repeated search of
+    /// the person might never end.
+    func search(_ search: MemorySearch, isFirst: Bool, for script: ProcessLabScriptSeat) {
+        guard state == .open, tool != nil else { return script.end(.gone) }
+        let work: ProcessLabScriptSearchNot.Work? = isMapping ? .map : isFinding ? .paths : isSearching ? .search : isLookingForTexts ? .texts : nil
+        if let work { return script.end(.not(.busy(work))) }
+        guard isFirst || scriptSets[ObjectIdentifier(script)] != nil else { return script.end(.not(.refused)) }
+        waitingScript = script
+        pause.search(begin: { [weak self] in self?.begin(search, isFirst: isFirst, for: script) }, refuse: { [weak self] no in
+            self?.waitingScript = nil
+            script.end(no == .busy ? .not(.crowded) : .not(.cannotPause))
+        })
+    }
+
+    private func begin(_ search: MemorySearch, isFirst: Bool, for script: ProcessLabScriptSeat) {
+        dropClosed()
+        let id = ObjectIdentifier(script), isNew = scriptSets[id] == nil
+        if isNew { lastSet += 1 }
+        let set = scriptSets[id]?.set ?? lastSet
+        scriptSets[id] = (script, set)
+        // Before `waitingScript`: between the two nobody may take the tool for free.
+        running = Running(owner: .script(script), set: set, number: 0, subject: search.rule.subject, isFirst: isFirst, sought: nil)
+        waitingScript = nil
+        ask(isFirst ? .first(search, set: set, isSmall: true) : .next(search, set: set)) { session, answer in
+            guard let running = session.running, running.set == set, !running.hasStarted else { return }
+            switch answer {
+            case .success(.started): session.running?.hasStarted = true
+            case .success: session.disagree()
+            case .failure(.over): break   // the news of it come next
+            case .failure(let no):
+                session.running = nil
+                if isNew { session.scriptSets[id] = nil }   // as for a tab: the number is used
+                script.end(ProcessLabScriptSought(no).ofNoBeginning)
+            }
+        }
+    }
+
+    private func end(_ script: ProcessLabScriptSeat, _ why: ScanStop, isFirst: Bool) {
+        let end = ProcessLabScriptSought<Int>(why)
+        // The run takes it for one that never began, so it would not drop what the tool has made.
+        if isFirst, case .not(.refused) = end { drop(of: script) }
+        script.end(end)
+    }
+
+    func cancelSearch(of script: ProcessLabScriptSeat) {
+        if waitingScript === script {
+            _ = pause.cancelWaiting()
+            waitingScript = nil
+            script.end(.not(.cancelled))
+        } else if let one = running, searchingScript === script { tool?.cancel(set: one.set) }
+    }
+
+    /// What it found goes. A search that still runs ends as it would.
+    func drop(of script: ProcessLabScriptSeat) {
+        if let gone = scriptSets.removeValue(forKey: ObjectIdentifier(script)) { drop(set: gone.set, asksAgain: true) }
+    }
+
+    /// sec-1, C1: of a set that nobody dropped the results would stay as long as the tool. The client keeps the question until there is a place
+    /// for it, so any no means that the two count differently. `asksAgain`: of a script, also after `busy`, until it was heard or the tool is gone.
+    private func drop(set: Int, asksAgain: Bool) {
+        let mine = turn
+        ask(.drop(set: set)) { session, answer in
+            switch answer {
+            case .success(.forgotten), .failure(.over): break
+            case .failure(.busy) where asksAgain:
+                Task { [weak session] in
+                    try? await Task.sleep(for: .milliseconds(20))
+                    if let session, session.turn == mine { session.drop(set: set, asksAgain: true) }
+                }
+            default: session.disagree()
+            }
+        }
+    }
+
+    /// `MemorySearch.most` at most, with their values of now. nil: the tool is gone, or there are none.
+    func rows(of script: ProcessLabScriptSeat, from: Int, count: Int) async -> Result<[MemoryRow], MemoryNo>? {
+        switch await ask(about: script, { .rows(from: from, count: count, set: $0) }) {
+        case .success(.rows(let rows))?: return .success(rows)
+        case .failure(let no)?: return .failure(no)
+        case .success?: disagree()
+        case nil: break
+        }
+        return nil
+    }
+
+    func stepBack(of script: ProcessLabScriptSeat) async -> Result<Int, MemoryNo>? {
+        switch await ask(about: script, { .undo(set: $0) }) {
+        case .success(.undone(let found))?: return .success(found)
+        case .failure(let no)?: return .failure(no)
+        case .success?: disagree()
+        case nil: break
+        }
+        return nil
+    }
+
+    private func ask(about script: ProcessLabScriptSeat, _ question: (_ set: Int) -> MemoryAsk) async -> Result<MemoryAnswer, MemoryNo>? {
+        guard tool != nil, let set = scriptSets[ObjectIdentifier(script)]?.set else { return nil }
+        lastScriptWait += 1
+        let mine = turn, number = lastScriptWait, question = question(set)
+        let answer = await withCheckedContinuation { waiting in
+            scriptWaits[number] = waiting
+            ask(question) { session, answer in session.scriptWaits.removeValue(forKey: number)?.resume(returning: answer) }
+        }
+        return mine == turn ? answer : nil
+    }
+
+    /// The tool is gone. `script`: the one that was searching.
+    private func forgetScripts(_ script: ProcessLabScriptSeat?) {
+        let waits = scriptWaits.values
+        (scriptSets, scriptWaits) = ([:], [:])
+        waitingScript = nil
+        for one in waits { one.resume(returning: nil) }
+        script?.end(.gone)
+    }
+
     // MARK: the map of pointers
 
     private var isMapping: Bool { if case .running = pointersMap { true } else { false } }
@@ -1064,6 +1186,7 @@ final class ProcessLabSession: ObservableObject {
             let tab = tab(of: set)
             guard let running = started(set) else { return }
             self.running = nil      // also of a tab that is gone: now the others can search
+            if case .script(let script) = running.owner { return script.end(.done(found)) }
             guard let tab else { return }
             if !running.hasRun { tab.land(running.subject, running.sought, isFirst: running.isFirst) }
             tab.searched()
@@ -1079,6 +1202,7 @@ final class ProcessLabSession: ObservableObject {
             let tab = tab(of: set)
             guard let running = started(set) else { return }
             self.running = nil
+            if case .script(let script) = running.owner { return end(script, why, isFirst: running.isFirst) }
             guard let tab else { return }
             say(own, of: tab)
             handle(.finished(running.number, .stopped(why)), tab)

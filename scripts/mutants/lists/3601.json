@@ -12,7 +12,7 @@
      "old": "                tab.page.rows += rows", "new": "                session.shown.page.rows += rows",
      "expect": "killed", "filter": "ProcessLabTabTests/testRowsGoToTheTabThatAskedOneQuestionAtATime", "note": "addresses of another search under this one's count"},
     {"name": "m4_only_the_search_on_screen_counts", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
-     "old": "var isSearching: Bool { running != nil || tabs.contains { $0.isSearching } }", "new": "var isSearching: Bool { shown.isSearching }",
+     "old": "var isSearching: Bool { running != nil || waitingScript != nil || tabs.contains { $0.isSearching } }", "new": "var isSearching: Bool { shown.isSearching }",
      "expect": "killed", "filter": "ProcessLabTabTests/testAHiddenSearchHoldsUpTheOtherLongJobs", "note": "memory is saved or written during a hidden search"},
     {"name": "m5_each_tab_counts_its_lists", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabTab.swift",
      "old": "        listTurn = nextTurn()", "new": "        listTurn += 1",

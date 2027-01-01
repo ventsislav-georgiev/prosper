@@ -1,7 +1,7 @@
 import Foundation
 import ProcessMemoryCore
 
-/// #3593: whoever searches for the scripts of one runner, or a made-up one. It has one set of results at a time, apart from those of the
+/// #3593: whoever searches for ONE run of a script, or a made-up one; the next run has another. It has one set of results at a time, apart from those of the
 /// window, which it neither changes nor tells of. All on the main actor. When the program is gone, each call does nothing or answers `.gone`.
 @MainActor
 protocol ProcessLabScriptSeeker: AnyObject {
@@ -91,7 +91,9 @@ final class ProcessLabScriptSearch {
     private let seeker: any ProcessLabScriptSeeker
     private(set) var there: There?
     /// The number of the search that runs.
-    private var running: Int?
+    private var running: Int? { didSet { if (running == nil) != (oldValue == nil) { onChange() } } }
+    /// #3611: it begins to search, or has ended.
+    var onChange: () -> Void = {}
     private var last = 0, hasSet = false, isOver = false
 
     init(_ seeker: any ProcessLabScriptSeeker) { self.seeker = seeker }
@@ -144,8 +146,10 @@ final class ProcessLabScriptSearch {
     func end() {
         guard !isOver else { return }
         isOver = true
-        if running != nil { seeker.cancel() }
+        let isSearching = running != nil
+        // First: the end may come inside the cancel, and nobody waits for it any more.
         (running, there) = (nil, nil)
+        if isSearching { seeker.cancel() }
         drop()
     }
 

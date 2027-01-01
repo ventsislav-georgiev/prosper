@@ -31,7 +31,7 @@ protocol ProcessLabScriptWorld: AnyObject, Sendable {
     var desk: ProcessLabScriptDesk { get }
     /// #3592: whoever writes. nil: nothing can be written.
     var hand: ProcessLabHand? { get }
-    /// #3593: whoever searches. nil: scripts cannot search.
+    /// #3593: whoever searches, for one run: each run asks for it once. nil: scripts cannot search.
     var seeker: (any ProcessLabScriptSeeker)? { get }
 
     var programName: String { get }
