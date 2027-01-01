@@ -13,6 +13,11 @@ public extension OwnType {
     var rises: Bool? { isTurned ? nil : links.flatMap(OwnTypeLink.rises) }
 }
 
+public extension OwnType {
+    /// The shown number in its bytes; nil where the formula has no answer.
+    func shownNumber(_ bytes: [UInt8]) -> (bytes: [UInt8], type: ValueType)? { (try? seen(bytes)).map { ($0, shown) } }
+}
+
 extension OwnTypeMiss {
     /// As the list says it of a row.
     var kept: KeptMiss { if case .value(let reason) = self { reason } else { .ownType(self) } }

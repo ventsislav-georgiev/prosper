@@ -319,6 +319,19 @@ final class ProcessLabScriptReadTests: XCTestCase {
         return list
     }
 
+    /// #3568: the script gets the number that the list shows, as a number.
+    func testARowOfAnOwnType() async throws {
+        let rig = Rig()
+        var list = KeptList()
+        _ = try list.add([number("Half", .ownType(try OwnType(name: "Half", type: .uint8, formula: "value / 2")), 0x1009),
+                          number("None", .ownType(try OwnType(name: "None", type: .uint8, formula: "1 / (value - 9)")), 0x1009)])
+        rig.world.kept = list
+        let lines = await rig.play("print(list.row(1).kind, list.value('Half') * 2, math.type(list.value('Half')) ~= nil) print(list.row(2).value)")
+        XCTAssertEqual(lines.first?.hasPrefix("own\t9"), true, "\(lines)")
+        XCTAssertEqual(lines.first?.hasSuffix("\ttrue"), true, "\(lines)")
+        XCTAssertEqual(lines.last, "nil")
+    }
+
     func testTheRowsOfTheList() async throws {
         let rig = Rig()
         rig.world.kept = try made()

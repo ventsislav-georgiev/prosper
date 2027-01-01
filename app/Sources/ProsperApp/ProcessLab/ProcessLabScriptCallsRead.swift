@@ -331,6 +331,8 @@ extension ProcessLabScriptCall {
     private static func value(_ id: KeptID, in list: KeptList) -> Value? {
         guard let data = list[id]?.data, case .bytes(let bytes)? = list.state(of: id) else { return nil }
         if case .number(let type) = data.kind { return Number.type(type).value(bytes) }
+        // #3568: the number that the list shows.
+        if let type = data.kind.asOwnType { return type.shownNumber(bytes).flatMap { Number.type($0.type).value($0.bytes) } }
         return list.text(of: id, locale: Locale(identifier: MemorySearch.locale)).map(Value.text)
     }
 
@@ -351,6 +353,7 @@ extension ProcessLabScriptCall {
         case .text(let form, _, _): form.rawValue
         case .bytes: "bytes"
         case .bits: "bits"
+        case .ownType: "own"
         }
     }
 
