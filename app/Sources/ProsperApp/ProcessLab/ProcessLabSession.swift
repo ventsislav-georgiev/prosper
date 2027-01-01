@@ -120,6 +120,7 @@ final class ProcessLabSession: ObservableObject {
                 changes.letGo(nil, at: now())       // the tool has let go of all before it says so
             }
             standStill()
+            if changing == .yes, oldValue != .yes { lookFirst() }
         }
     }
     @Published private(set) var pointersMap = PointersMap.none
@@ -300,6 +301,7 @@ final class ProcessLabSession: ObservableObject {
         if pointerPaths != .none { pointerPaths = .none }
         changes.forget()
         (afterTexts, textsNumber) = (nil, nil)
+        (firstLook, atFirstLook) = (nil, [])
     }
 
     private func end(_ over: MemoryOver) {
@@ -381,15 +383,26 @@ final class ProcessLabSession: ObservableObject {
 
     /// Nothing is asked of the tool without the yes of the person, nor once it is being taken back. nil: the program is gone.
     /// #3503: nothing else in the app has the tool write, so each write is in `changes`.
-    func change(_ list: [ProcessLabWrite], _ act: ProcessLabAct) async -> Result<[MemoryChanged], MemoryNo>? {
+    /// #3535: `known` hears once what was loaded when it was written: before the answer, or when the first look is done.
+    func change(_ list: [ProcessLabWrite], _ act: ProcessLabAct, known: @escaping @MainActor (@escaping ProcessLabGround.Map) -> Void = { _ in }) async -> Result<[MemoryChanged], MemoryNo>? {
         guard changing == .yes else { return .failure(.onlyReading) }
         switch await reply(.change(list.map(\.change))) {
         case .success(.changed(let all))? where all.count == list.count:
             let time = now(), mine = changes.program
+            if firstLook != nil {
+                // #3535: nobody waits for it. Its list counts only when it stayed the same from its first question to its last, so it is that of this moment.
+                let ids = changes.wrote(list, all, act, at: time, on: { _ in .unknown })
+                atFirstLook.append { [weak self] ground in
+                    self?.changes.knows(ids, on: ground)
+                    known(ground)
+                }
+                return .success(all)
+            }
             // #3526: asked after the write, so that nothing comes between it and the look at where it goes.
             let ground = await ground()
             guard mine == changes.program else { return nil }
             changes.wrote(list, all, act, at: time, on: ground)
+            known(ground)
             return .success(all)
         case .failure(let no)? where no != .over: return .failure(no)
         case .success?:
@@ -403,7 +416,25 @@ final class ProcessLabSession: ObservableObject {
     var groundOf: (@MainActor (ProcessLabSession) async -> ProcessLabGround.Map)?
     func ground() async -> ProcessLabGround.Map {
         guard let groundOf else { return { _ in .none } }
+        // #3535: two at once would read the whole list twice.
+        await firstLook?.value
         return await groundOf(self)
+    }
+
+    /// #3535: the look that begins with the yes. The list is read whole once, and each look after it is one short question while it stays
+    /// the same. Writes that come before it is done are told by `atFirstLook`.
+    private var firstLook: Task<Void, Never>?, atFirstLook: [@MainActor (@escaping ProcessLabGround.Map) -> Void] = []
+    private func lookFirst() {
+        guard let groundOf, firstLook == nil else { return }
+        let mine = turn
+        firstLook = Task { [weak self] in
+            guard let self else { return }
+            let ground = await groundOf(self)
+            guard turn == mine else { return }
+            let all = atFirstLook
+            (firstLook, atFirstLook) = (nil, [])
+            for tell in all { tell(ground) }
+        }
     }
 
     /// All of them, or none.

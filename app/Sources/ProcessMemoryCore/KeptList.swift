@@ -52,12 +52,21 @@ public struct KeptWrite: Equatable, Sendable {
     public let bytes: [UInt8]
     /// What these bytes were when they were last seen, as many: to be written only when this still lies there. Nil: never read.
     public let seen: [UInt8]?
+    /// #3535: of a value that goes back: what was loaded there when it was written. Nil: a new value.
+    package var ground: KeptGround? = nil
+}
+
+/// #3535: what the caller knows of the moment of a write. The list keeps it with the values for the undo and never looks at it.
+package struct KeptGround: Equatable, Sendable {
+    package let then: any AnyObject & Sendable
+    package init(_ then: any AnyObject & Sendable) { self.then = then }
+    package static func == (a: Self, b: Self) -> Bool { a.then === b.then }
 }
 
 extension KeptWrite {
     /// #3434: the same bytes over others than were seen.
     /// #3457: of bits the neighbors are those that lie there now.
-    package func over(_ now: [UInt8]) -> KeptWrite { KeptWrite(row: row, address: address, kind: kind, bytes: kind.joined(bytes, over: now), seen: now) }
+    package func over(_ now: [UInt8]) -> KeptWrite { KeptWrite(row: row, address: address, kind: kind, bytes: kind.joined(bytes, over: now), seen: now, ground: ground) }
 }
 
 public struct KeptMissed: Equatable, Sendable {
@@ -140,6 +149,7 @@ public struct KeptList: Sendable {
         let old: [UInt8]
         let new: [UInt8]
         let libraries: UInt64?
+        let ground: KeptGround?
     }
 
     private struct FrameChange: Sendable {
@@ -576,7 +586,7 @@ public struct KeptList: Sendable {
                 // Old bytes of another length can never be put back.
                 if before.count == after.count {
                     changes.append(ValueChange(row: write.row, address: write.address, kind: write.kind,
-                                               old: before, new: after, libraries: plan.libraries))
+                                               old: before, new: after, libraries: plan.libraries, ground: write.ground))
                 }
                 continue
             case .refused?: reason = .refused
@@ -856,7 +866,7 @@ public struct KeptList: Sendable {
 
     /// #3457: the neighbors of bits may have changed since: they stay as they were last seen, as long as our own bits still lie there.
     private func goingBack(_ change: ValueChange, bytes: [UInt8], seen: [UInt8]) -> KeptWrite {
-        let write = KeptWrite(row: change.row, address: change.address, kind: change.kind, bytes: bytes, seen: seen)
+        let write = KeptWrite(row: change.row, address: change.address, kind: change.kind, bytes: bytes, seen: seen, ground: change.ground)
         guard case .bits = change.kind, self[change.row]?.data?.kind == change.kind, placed[change.row] == .at(change.address),
               case .bytes(let now)? = states[change.row], change.kind.own(now) == change.kind.own(seen) else { return write }
         return write.over(now)

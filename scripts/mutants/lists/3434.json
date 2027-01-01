@@ -3,7 +3,7 @@
   "filter": "ProcessLabHandTests|ProcessLabWindowTests",
   "mutants": [
     {"name": "m1_a_write_without_the_yes", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
-     "old": "    func change(_ list: [ProcessLabWrite], _ act: ProcessLabAct) async -> Result<[MemoryChanged], MemoryNo>? {\n        guard changing == .yes else", "new": "    func change(_ list: [ProcessLabWrite], _ act: ProcessLabAct) async -> Result<[MemoryChanged], MemoryNo>? {\n        guard changing != .stopping else",
+     "old": "    func change(_ list: [ProcessLabWrite], _ act: ProcessLabAct, known: @escaping @MainActor (@escaping ProcessLabGround.Map) -> Void = { _ in }) async -> Result<[MemoryChanged], MemoryNo>? {\n        guard changing == .yes else", "new": "    func change(_ list: [ProcessLabWrite], _ act: ProcessLabAct, known: @escaping @MainActor (@escaping ProcessLabGround.Map) -> Void = { _ in }) async -> Result<[MemoryChanged], MemoryNo>? {\n        guard changing != .stopping else",
      "expect": "killed", "filter": "ProcessLabHandTests/testTheSessionAsksNothingWithoutTheYes", "note": "the tool would be asked to write before the person said yes"},
     {"name": "m2_undo_without_comparing", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
      "old": "carryOut(plan, in: box, from: back ? .undo : .redo, isAllowed: isAllowed)?.changed", "new": "carryOut(plan, in: box, from: back ? .undo : .redo, isAllowed: isAllowed, over: { write, now throws(KeptMiss) in write.over(now) })?.changed",
@@ -27,7 +27,7 @@
      "old": "KeptData(place: .address($0), kind: kind, isHex: isHex)", "new": "KeptData(place: .address($0), kind: kind == .int32 ? .float : kind, isHex: isHex)",
      "expect": "killed", "filter": "ProcessLabHandTests/testResultsAreChangedWithAnUndoOfTheirOwn", "note": "the bytes of a fraction in a whole number"},
     {"name": "m9_writes_after_stop_changing", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
-     "old": "    func change(_ list: [ProcessLabWrite], _ act: ProcessLabAct) async -> Result<[MemoryChanged], MemoryNo>? {\n        guard changing == .yes else", "new": "    func change(_ list: [ProcessLabWrite], _ act: ProcessLabAct) async -> Result<[MemoryChanged], MemoryNo>? {\n        guard changing != .no else",
+     "old": "    func change(_ list: [ProcessLabWrite], _ act: ProcessLabAct, known: @escaping @MainActor (@escaping ProcessLabGround.Map) -> Void = { _ in }) async -> Result<[MemoryChanged], MemoryNo>? {\n        guard changing == .yes else", "new": "    func change(_ list: [ProcessLabWrite], _ act: ProcessLabAct, known: @escaping @MainActor (@escaping ProcessLabGround.Map) -> Void = { _ in }) async -> Result<[MemoryChanged], MemoryNo>? {\n        guard changing != .no else",
      "expect": "killed", "filter": "ProcessLabHandTests/testStopChangingInTheMiddleOfAThousandRows", "note": "the rest of the thousand would go on"}
   ]
 }

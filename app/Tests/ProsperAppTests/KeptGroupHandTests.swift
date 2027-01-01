@@ -743,6 +743,19 @@ final class KeptGroupHandTests: XCTestCase {
         XCTAssertEqual(rig.kept.list[ids[0]]?.name, "other")
     }
 
+    /// #3535: nobody confirmed that value: it is written by Return alone, never because something else was begun.
+    func testATypedValueIsNeverWrittenByAnActElsewhere() async throws {
+        for isRename in [true, false] {
+            let (rig, _, ids) = await rig([]), (pane, _) = pane(rig), table = pane.controller
+            table.beginChange([ids[1]])
+            type("50", in: try cell(table, ids[1], 3))
+            if isRename { table.beginRename([ids[0]]) } else { table.beginChange([ids[0]]) }
+            await rig.serve()
+            XCTAssertTrue(rig.changes.isEmpty)
+            XCTAssertEqual(ids.map { rig.value($0) }, [5, 6, 7])
+        }
+    }
+
     // MARK: pictures
 
     func testPicturesForTheReport() async throws {

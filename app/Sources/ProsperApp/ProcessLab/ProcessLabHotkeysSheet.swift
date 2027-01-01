@@ -58,6 +58,7 @@ struct ProcessLabHotkeyRow: View {
                 ProcessButton(title: "Remove") { [weak hotkeys] in hotkeys?.remove(line.id, from: place) }.accessibilityLabel("Remove this hotkey")
             }
             HStack(spacing: sz(14)) {
+                if let below = hotkeys.below(line, place) { Text(below).font(Neon.font(12)).foregroundStyle(Neon.textPrimary).lineLimit(1).fixedSize() }
                 if place != .search {
                     tick("Only while held", \.onlyWhileHeld).disabled(!line.act.canEnd)
                         .help(line.act.canEnd ? "When you let the keys go, the value is let go, or the one from before comes back" : "This does not end when the keys are let go")

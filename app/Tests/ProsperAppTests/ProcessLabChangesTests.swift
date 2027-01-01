@@ -359,10 +359,24 @@ final class ProcessLabChangesTests: XCTestCase {
                 await s.rig.serve()
                 let goes = isAnyway ? anyway : back
                 XCTAssertEqual(all.map { s.rig.memory[$0] == LabSessionRig.bytes(1) }, [goes, true], what + ": the other one goes on")
-                XCTAssertEqual(s.list.note, goes ? "2 values put back." : "1 value put back. 1 was left alone: what is loaded at its address now is not what was there when you wrote it.", what)
+                XCTAssertEqual(s.list.note, goes ? "2 values put back." : then == .unknown || now == .unknown ? "1 value put back. 1 was left alone: " + Self.untold : "1 value put back. 1 was left alone: what is loaded at its address now is not what was there when you wrote it.", what)
                 XCTAssertTrue(s.list.left.isEmpty, what + ": no button writes there")
             }
         }
+    }
+
+    private static let untold = "Prosper cannot tell whether the same is loaded at its address now, so nothing was written there."
+
+    /// #3535
+    func testWithoutTheListOfLibrariesPutBackAnywaySaysThatNobodyKnows() async {
+        let s = await stage(), all = await places(s, 3, named: 0)
+        for place in all { s.rig.memory[place] = LabSessionRig.bytes(9) }
+        await s.back(0)
+        s.rig.session.groundOf = { _ in { _ in .unknown } }
+        s.list.putBackAnyway()
+        await s.rig.serve()
+        XCTAssertEqual(all.map { s.rig.memory[$0] }, Array(repeating: LabSessionRig.bytes(9), count: 3))
+        XCTAssertEqual(s.list.note, "3 were left alone: Prosper cannot tell whether the same is loaded at their addresses now, so nothing was written there.")
     }
 
     /// Two libraries after one another at one address: the value from before the first is not that of the second.
@@ -401,6 +415,22 @@ final class ProcessLabChangesTests: XCTestCase {
         await change(s, ids.first, "10")
         XCTAssertEqual(s.rig.changes.count, 1)
         XCTAssertTrue(s.changes.acts.isEmpty)
+    }
+
+    /// #3535: while the window shows the act, what comes to it is written behind the others, and they are not copied for it.
+    func testAWriteToAnActOfManyDoesNotCopyTheOthers() async {
+        let s = await stage(), act = ProcessLabAct(.results)
+        func add(_ count: Int, _ from: Int) { s.changes.wrote((0..<count).map { Self.write(UInt64(from + $0) * 4, [2], [1]) }, Array(repeating: .written(old: [1]), count: count), act, at: Date()) }
+        func place() -> UInt { s.changes.acts.first?.items.withUnsafeBufferPointer { UInt(bitPattern: $0.baseAddress) } ?? 0 }
+        add(1_000, 0)
+        // Twice as much room comes with the first that does not fit.
+        add(10, 1_000)
+        let before = place()
+        for n in 0..<10 { add(10, 1_010 + n * 10) }
+        XCTAssertNotEqual(before, 0)
+        XCTAssertEqual(place(), before)
+        XCTAssertEqual(s.list.acts.first?.items.count, 1_110, "the window has them all")
+        XCTAssertEqual(s.text(0, .address), "\u{25B8} 1,110 places")
     }
 
     func testTheLabAsksForTheLibraries() throws {
@@ -1020,6 +1050,17 @@ final class ProcessLabChangesTests: XCTestCase {
             s.choose(1)
             s.list.putBack()
             try await take("6-hidden")
+            // #3535
+            s.list.answer(false)
+            s.list.filter = ""
+            s.rig.unsure = [:]
+            await change(s, ids.first, "44")
+            s.rig.memory[0x1000] = LabSessionRig.bytes(9)
+            await s.back(0)
+            s.rig.session.groundOf = { _ in { _ in .unknown } }
+            s.list.putBackAnyway()
+            await s.rig.serve()
+            try await take("7-nobody-knows")
         }
     }
 }

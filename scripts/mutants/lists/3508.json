@@ -6,7 +6,7 @@
      "old": "for id in rows where canBeHeld(id) && holds.count + order.count < MemoryHold.most {", "new": "for id in rows {",
      "expect": "killed", "filter": "KeptGroupHandTests/testMoreThanTheLimitAreCounted"},
     {"name": "the-undo-gives-all-the-value-of-the-row-above", "file": "app/Sources/ProcessMemoryCore/KeptList.swift",
-     "old": "old: before, new: after, libraries: plan.libraries))", "new": "old: changes.first?.old ?? before, new: after, libraries: plan.libraries))",
+     "old": "old: before, new: after, libraries: plan.libraries, ground: write.ground))", "new": "old: changes.first?.old ?? before, new: after, libraries: plan.libraries, ground: write.ground))",
      "expect": "killed", "filter": "KeptGroupHandTests/testAValueOfARowGoesDownOnlyWithTheOption"},
     {"name": "a-held-row-goes-on-at-the-old-place", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
      "old": "await letGo(here.values.map(\\.number))", "new": "await letGo([])",

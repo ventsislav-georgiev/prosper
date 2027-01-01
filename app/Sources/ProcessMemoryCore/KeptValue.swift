@@ -42,6 +42,10 @@ public enum KeptMiss: Error, Equatable, Sendable {
     case notConfirmed
     /// #3450: a raise or a lowering that stops there has nothing left to do.
     case atLimit
+    /// #3535: a value from before, and another library lies there now than when it was written, or none, or one where none was.
+    case otherLibrary
+    /// That cannot be told, and other bytes lie there than were written.
+    case libraryUnknown
 }
 
 /// The bytes of one value (lowest byte first, as in the memory of a Mac) as text, and typed text as bytes.

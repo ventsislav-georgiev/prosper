@@ -1,0 +1,30 @@
+{
+  "entry": 3535,
+  "filter": "ProcessLabHandTests|ProcessLabHotkeysTests|ProcessLabChangesTests|KeptGroupHandTests",
+  "mutants": [
+    {"name": "m1_an_undo_goes_into_another_library", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "if was.allows(now, anyway: anyway) { return true }", "new": "if was.allows(was, anyway: false) { return true }",
+     "expect": "killed", "filter": "ProcessLabHandTests/testUndoAndRedoLeaveAValueAloneWhereAnotherLibraryLiesNow"},
+    {"name": "m2_a_key_let_go_goes_into_another_library", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "guard was.allows(now, anyway: !isOurs) else {", "new": "guard was.allows(was, anyway: !isOurs) else {",
+     "expect": "killed", "filter": "ProcessLabHotkeysTests/testLettingGoLeavesTheValueAloneWhereAnotherLibraryLiesNow"},
+    {"name": "m3_a_value_left_alone_takes_the_library_of_the_undo", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "if case .written = answer { written[write.row]?.ground = KeptGround(then) }", "new": "written[write.row]?.ground = KeptGround(then)",
+     "expect": "killed", "filter": "ProcessLabHandTests/testPutBackAnywayOfTheListLooksAtTheLibraryOfTheWrite"},
+    {"name": "m4_what_nobody_knows_is_said_to_be_something_else", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "            report.unknown += unknown\n            report.elsewhere += all.count - part.count - unknown\n", "new": "            report.elsewhere += all.count - part.count + 0 * unknown\n",
+     "expect": "killed", "filter": "ProcessLabChangesTests/testWithoutTheListOfLibrariesPutBackAnywaySaysThatNobodyKnows"},
+    {"name": "m5_the_yes_reads_no_list", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+     "old": "            if changing == .yes, oldValue != .yes { lookFirst() }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabHotkeysTests/testAKeyPressedAndLetGoAtOnceWaitsForNoListOfLibraries"},
+    {"name": "m6_each_line_counts_what_a_hold_reaches", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHotkeys.swift",
+     "old": "case .set, .raise, .lower: .changes", "new": "case .set, .raise, .lower: .holds",
+     "expect": "killed", "filter": "ProcessLabHotkeysTests/testEachLineSaysHowManyRowsBelowItsActReaches"},
+    {"name": "m7_a_hold_on_its_way_does_not_move_with_its_row", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "let before = holds.filter { !moving.contains($0.value.number) }, numbers", "new": "let before = holds.filter { !$0.value.isOnItsWay && !moving.contains($0.value.number) }, numbers",
+     "expect": "killed", "filter": "KeptGroupHandTests/testASecondMoveWhileTheFirstIsBeingHeldAnewEndsAtTheLastPlace"},
+    {"name": "m8_an_act_elsewhere_writes_a_typed_value", "file": "app/Sources/ProsperApp/ProcessLab/KeptTableView.swift",
+     "old": "endRename(keeps: !renaming.isValue, takesKeys: true)", "new": "endRename(keeps: true, takesKeys: true)",
+     "expect": "killed", "filter": "KeptGroupHandTests/testATypedValueIsNeverWrittenByAnActElsewhere"}
+  ]
+}

@@ -63,6 +63,13 @@ enum ProcessLabGround: Hashable, Sendable {
     }
 }
 
+/// #3535: what was loaded when something was written. Not known until the session says so, which can be after the write.
+@MainActor
+final class ProcessLabGroundThen {
+    var map: ProcessLabGround.Map?
+    func at(_ address: UInt64) -> ProcessLabGround { map?(address) ?? .unknown }
+}
+
 /// #3503: what the person changed in the open program. It is kept in memory only, goes with the program, and is filled in one place:
 /// where the session hears that the tool has written (ProcessLabSession.change) or holds (ProcessLabSession.hold).
 @MainActor
@@ -84,7 +91,7 @@ final class ProcessLabChanges: ObservableObject {
         /// #3526: false: it was written, but did not lie there when it was read again, or could not be read any more.
         let isConfirmed: Bool
         /// Where it was written.
-        let ground: ProcessLabGround
+        fileprivate(set) var ground: ProcessLabGround
         fileprivate(set) var hold: Hold?
         var isKnown: Bool { before.count == written.count }
         /// Put Back does something with it: writes, or lets go.
@@ -100,6 +107,9 @@ final class ProcessLabChanges: ObservableObject {
 
     /// The oldest first.
     private(set) var acts: [Act] = []
+    /// #3535: whoever keeps a copy of `acts` lets go of it here, and takes it anew when `turn` goes up: else all places of the act are copied
+    /// for each write that comes to it.
+    var willAdd: () -> Void = {}
     private(set) var hasDropped = false
     /// How many went with the program before, until the next change.
     private(set) var gone = 0
@@ -116,7 +126,10 @@ final class ProcessLabChanges: ObservableObject {
 
     /// `all` are the answers to `list`. What was not written is none of the changes. #3526: what was written and not confirmed is one:
     /// the tool gives no old bytes then, but it writes only over the expected ones.
-    func wrote(_ list: [ProcessLabWrite], _ all: [MemoryChanged], _ act: ProcessLabAct, at now: Date, on ground: ProcessLabGround.Map = { _ in .none }) {
+    /// #3535: the answer is for `knows`.
+    @discardableResult
+    func wrote(_ list: [ProcessLabWrite], _ all: [MemoryChanged], _ act: ProcessLabAct, at now: Date, on ground: ProcessLabGround.Map = { _ in .none }) -> ClosedRange<Int> {
+        let first = lastID
         add(zip(list, all).compactMap { write, answer -> Item? in
             let change = write.change
             switch answer {
@@ -125,6 +138,20 @@ final class ProcessLabChanges: ObservableObject {
             case .otherBytes, .notWritable: return nil
             }
         }, act, now)
+        return first...lastID
+    }
+
+    /// #3535: what was loaded where these were written, when it is known only later.
+    func knows(_ ids: ClosedRange<Int>, on ground: ProcessLabGround.Map) {
+        for act in acts.indices {
+            guard let last = acts[act].items.last?.id, last >= ids.lowerBound else { continue }
+            for place in acts[act].items.indices.reversed() {
+                let item = acts[act].items[place]
+                if item.id < ids.lowerBound { break }
+                if item.hold == nil, ids.contains(item.id) { acts[act].items[place].ground = ground(item.address) }
+            }
+        }
+        turn += 1
     }
 
     func holds(_ rows: [ProcessLabHeld], _ act: ProcessLabAct, at now: Date) {
@@ -193,6 +220,7 @@ final class ProcessLabChanges: ObservableObject {
 
     private func add(_ new: [Item], _ act: ProcessLabAct, _ now: Date) {
         guard !new.isEmpty else { return }
+        willAdd()
         if let at = acts.lastIndex(where: { $0.key === act }) { acts[at].items += new } else {
             lastID += 1
             acts.append(Act(id: lastID, from: act.from, time: now, key: act, items: new))
@@ -301,6 +329,8 @@ struct ProcessLabBackReport: Equatable {
     var others: [ProcessLabBack] = []
     /// #3526: another library lies there now, or none, or one where none was: left alone, and nothing puts them back.
     var elsewhere = 0
+    /// #3535: nobody knows whether the same is loaded there, and nothing would look at the bytes: left alone.
+    var unknown = 0
     var missed = 0, why: KeptMiss?
 
     func words(_ locale: Locale) -> String {
@@ -309,6 +339,7 @@ struct ProcessLabBackReport: Equatable {
                    count(already, "had its value from before already.", "had their values from before already."),
                    count(others.count, "was changed since by the program and left alone.", "were changed since by the program and left alone."),
                    count(elsewhere, "was left alone: what is loaded at its address now is not what was there when you wrote it.", "were left alone: what is loaded at their addresses now is not what was there when you wrote them."),
+                   count(unknown, "was left alone: Prosper cannot tell whether the same is loaded at its address now, so nothing was written there.", "were left alone: Prosper cannot tell whether the same is loaded at their addresses now, so nothing was written there."),
                    count(missed, "was not put back.", "were not put back."), why.map(KeptWords.miss)].compactMap { $0 }
         return all.isEmpty ? "There was nothing to put back." : all.joined(separator: " ")
     }

@@ -357,6 +357,165 @@ final class ProcessLabHotkeysTests: XCTestCase {
         XCTAssertEqual(s.rig.value(id), 5)
     }
 
+    // MARK: #3535: which library was there, and a list of them that takes long
+
+    private static func library(_ build: UInt8) -> ProcessLabGround { .library(.build(UUID(uuid: (build, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))), start: 0x1000) }
+
+    func testLettingGoLeavesTheValueAloneWhereAnotherLibraryLiesNow() async {
+        let one = Self.library(1), two = Self.library(2)
+        let elsewhere = KeptWords.miss(.otherLibrary), untold = KeptWords.miss(.libraryUnknown)
+        // Where it is not known the bytes alone tell.
+        let cases: [(ProcessLabGround, ProcessLabGround, hasChanged: Bool, String?)] = [
+            (one, one, false, nil), (one, one, true, nil), (one, two, false, elsewhere), (one, two, true, elsewhere), (one, .none, false, elsewhere), (.none, one, false, elsewhere),
+            (one, .unknown, false, nil), (one, .unknown, true, untold), (.unknown, one, false, nil), (.unknown, one, true, untold)]
+        for (n, (then, now, hasChanged, why)) in cases.enumerated() {
+            for isHeld in [false, true] {
+                let s = Rig(), id = s.rig.rows([5])[0], what = "\(n) \(isHeld)"
+                await s.open()
+                if isHeld { s.rig.kept.hold([id], .still); await s.rig.serve() }
+                s.rig.session.groundOf = { _ in { _ in then } }
+                s.add(.row(id), .set, Rig.k, "99", held: true)
+                s.down()
+                await s.rig.serve()
+                XCTAssertEqual(s.rig.value(id), 99, what)
+                if hasChanged { s.rig.memory[0x1000] = LabSessionRig.bytes(42) }
+                s.rig.session.groundOf = { _ in { _ in now } }
+                s.up()
+                await s.rig.serve()
+                XCTAssertEqual(s.rig.value(id), why == nil ? 5 : hasChanged ? 42 : 99, what)
+                XCTAssertEqual(s.rig.kept.problem, why.map { "The value from before the hotkey was not put back. " + $0 }, what)
+                XCTAssertEqual(s.rig.held.count, isHeld && why != elsewhere ? 1 : 0, what + ": another library is not held")
+                XCTAssertEqual(s.rig.hand.lost[id], isHeld && why == elsewhere ? .otherLibrary : nil, what)
+            }
+        }
+    }
+
+    /// A list that is not read before the row says so.
+    @MainActor private final class SlowList {
+        var asked = 0, ground: ProcessLabGround, isOpen = false
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+        init(_ ground: ProcessLabGround) { self.ground = ground }
+        func read() async -> ProcessLabGround.Map {
+            asked += 1
+            let ground = ground         // as it was when it was asked
+            if !isOpen { await withCheckedContinuation { waiting.append($0) } }
+            return { _ in ground }
+        }
+        func open() { isOpen = true; for one in waiting { one.resume() }; waiting = [] }
+    }
+    private func slow() async -> (Rig, KeptID, SlowList) {
+        let s = Rig(), id = s.rig.rows([5])[0], list = SlowList(Self.library(1))
+        await s.open(allowed: false)
+        s.rig.session.groundOf = { _ in await list.read() }
+        XCTAssertEqual(list.asked, 0, "nothing is read before the yes")
+        await s.rig.allow()
+        XCTAssertEqual(list.asked, 1, "the yes reads it, though nothing was written")
+        s.add(.row(id), .set, Rig.k, "99", held: true)
+        addTeardownBlock { @MainActor in list.open() }
+        return (s, id, list)
+    }
+
+    func testAKeyPressedAndLetGoAtOnceWaitsForNoListOfLibraries() async {
+        let (s, id, list) = await slow()
+        s.down()
+        await s.rig.serve()
+        XCTAssertEqual(s.rig.value(id), 99)
+        XCTAssertEqual(s.rig.session.changes.acts.count, 1, "its line is there at once")
+        s.up()
+        await s.rig.serve()
+        XCTAssertEqual(s.rig.value(id), 5)
+        XCTAssertEqual(list.asked, 1, "the list is still being read")
+        XCTAssertEqual(s.rig.session.changes.acts.flatMap(\.items).map(\.ground), [.unknown, .unknown])
+        list.open()
+        await s.rig.serve()
+        XCTAssertEqual(s.rig.session.changes.acts.flatMap(\.items).map(\.ground), [Self.library(1), Self.library(1)], "and then known")
+        XCTAssertEqual(list.asked, 1)
+        s.down()
+        await s.rig.serve()
+        XCTAssertEqual(list.asked, 2, "one short question from now on")
+    }
+
+    /// Only the library can say whether it may go over other bytes than the press wrote, so this one waits.
+    func testAKeyLetGoOverOtherBytesWaitsUntilTheLibraryIsKnown() async {
+        for isSame in [true, false] {
+            let (s, id, list) = await slow()
+            s.down()
+            await s.rig.serve()
+            s.rig.memory[0x1000] = LabSessionRig.bytes(42)
+            s.up()
+            await s.rig.serve()
+            XCTAssertEqual(s.rig.value(id), 42)
+            if !isSame { list.ground = Self.library(2) }
+            list.open()
+            await s.rig.serve()
+            XCTAssertEqual(s.rig.value(id), isSame ? 5 : 42)
+        }
+    }
+
+    func testTheUndoOfAWriteBeforeTheListWasReadKnowsItsLibrary() async {
+        let (s, id, list) = await slow()
+        s.rig.kept.change([id], to: "70")
+        await s.rig.serve()
+        XCTAssertEqual(s.rig.value(id), 70)
+        list.open()
+        await s.rig.serve()
+        list.ground = Self.library(2)
+        await s.undo()
+        XCTAssertEqual(s.rig.value(id), 70)
+        XCTAssertEqual(s.rig.kept.problem, "0 of 1 put back. " + KeptWords.miss(.otherLibrary))
+    }
+
+    func testAListThatComesAfterTheProgramWentTellsTheNextOneNothing() async {
+        let (s, id, list) = await slow()
+        s.down()
+        await s.rig.serve()
+        s.rig.gone()
+        s.hotkeys.follow(.over)
+        await s.open(allowed: false)
+        list.open()
+        await s.rig.serve()
+        XCTAssertTrue(s.rig.session.changes.acts.isEmpty)
+        await s.rig.allow()
+        XCTAssertEqual(list.asked, 2, "the next yes reads the list of its own program")
+        s.down()
+        await s.rig.serve()
+        XCTAssertEqual(s.rig.value(id), 99)
+        XCTAssertEqual(s.rig.session.changes.acts.flatMap(\.items).map(\.ground), [Self.library(1)])
+    }
+
+    // MARK: #3535: how far a line reaches
+
+    func testEachLineSaysHowManyRowsBelowItsActReaches() async throws {
+        let s = Rig(), ids = s.rig.rows([1, 2, 3, 4])
+        await s.open()
+        s.rig.kept.move([ids[1]], to: .into(ids[0]))
+        s.rig.kept.move([ids[2]], to: .into(ids[1]))
+        func all() -> [String?] { ProcessLabKeyAct.ofRow.map { s.hotkeys.below(ProcessLabKeyLine(id: 1, act: $0), .row(ids[0])) } }
+        XCTAssertEqual(ProcessLabKeyAct.ofRow, [.switchHold, .hold, .letGo, .set, .raise, .lower])
+        XCTAssertEqual(all(), [nil, nil, nil, nil, nil, nil], "no option hands anything on")
+        func picture() throws -> Data? {
+            let view = NSHostingView(rootView: ProcessLabHotkeyRow(hotkeys: s.hotkeys, place: .row(ids[0]), line: ProcessLabKeyLine(id: 1, act: .raise), leave: {}).environment(\.locale, Locale(identifier: "en_US")))
+            view.frame = NSRect(x: 0, y: 0, width: 560, height: 80)
+            view.layoutSubtreeIfNeeded()
+            let picture = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: picture)
+            return picture.tiffRepresentation
+        }
+        let before = try picture()
+        s.rig.kept.setBelow([ids[0]], .changes, true)
+        XCTAssertEqual(all(), [nil, nil, nil, "and 1 row below", "and 1 row below", "and 1 row below"])
+        XCTAssertNotEqual(try picture(), before, "and the sheet shows it")
+        s.rig.kept.setBelow([ids[1]], .changes, true)
+        s.rig.kept.setBelow([ids[0]], .holds, true)
+        XCTAssertEqual(all(), ["and 1 row below", "and 1 row below", nil, "and 2 rows below", "and 2 rows below", "and 2 rows below"])
+        s.rig.kept.hold([ids[0]], .still)
+        await s.rig.serve()
+        XCTAssertEqual(all().first, .some(nil), "held: the next press lets go, and that goes to none")
+        s.rig.kept.setBelow([ids[0]], .letsGo, true)
+        XCTAssertEqual(all().prefix(3), ["and 1 row below", "and 1 row below", "and 1 row below"])
+        XCTAssertNil(s.hotkeys.below(ProcessLabKeyLine(id: 1, act: .next), .search))
+    }
+
     func testAFrontChangeEndsWhatAKeyHolds() async {
         let s = Rig(), ids = s.rig.rows([5, 6])
         await s.open()
@@ -634,6 +793,8 @@ final class ProcessLabHotkeysTests: XCTestCase {
 
     private func sheet(_ s: Rig) async throws -> ProcessLabHotkeysWindow {
         let ids = s.rig.rows([5, 6])
+        s.rig.kept.move([ids[1]], to: .into(ids[0]))        // #3535
+        s.rig.kept.setBelow([ids[0]], .changes, true)
         s.world.owners = [Rig.j: "Open Runner (\u{2303}J)"]
         await s.open()
         let place = ProcessLabHotkeys.Place.row(ids[0])

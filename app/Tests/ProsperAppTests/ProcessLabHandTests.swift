@@ -222,6 +222,96 @@ final class ProcessLabHandTests: XCTestCase {
         XCTAssertEqual(rig.value(ids[0]), 42, "it is an act of its own")
     }
 
+    // MARK: #3535: which library was there
+
+    private static func library(_ build: UInt8) -> ProcessLabGround { .library(.build(UUID(uuid: (build, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))), start: 0x1000) }
+    private static func ground(_ rig: Rig, _ one: ProcessLabGround) { rig.session.groundOf = { _ in { $0 == 0x1000 ? one : .none } } }
+    private static let elsewhere = "What is loaded at its address now is not what was there when you wrote it."
+    private static let untold = "Prosper cannot tell whether the same is loaded there now, so nothing was written."
+
+    /// The same bytes lie there each time: they tell nothing.
+    func testUndoAndRedoLeaveAValueAloneWhereAnotherLibraryLiesNow() async {
+        let one = Self.library(1), cases: [(ProcessLabGround, ProcessLabGround, Bool)] = [
+            (one, one, true), (one, Self.library(2), false), (one, .none, false), (.none, one, false), (one, .unknown, true), (.unknown, one, true)]
+        for (n, (then, now, goes)) in cases.enumerated() {
+            for isRedo in [false, true] {
+                let rig = Rig(), what = "\(n) \(isRedo)"
+                await rig.open()
+                let ids = rig.rows([5, 6])
+                Self.ground(rig, then)
+                rig.kept.change(Set(ids), to: "100")
+                await rig.serve()
+                if isRedo {
+                    rig.undo.undo()
+                    await rig.serve()
+                    XCTAssertEqual(ids.map { rig.value($0) }, [5, 6], what)
+                }
+                Self.ground(rig, now)
+                if isRedo { rig.undo.redo() } else { rig.undo.undo() }
+                await rig.serve()
+                let (old, new): ([Int32], Int32) = isRedo ? ([100, 100], 5) : ([5, 6], 100)
+                XCTAssertEqual(ids.map { rig.value($0) }, [goes ? old[0] : new, old[1]], what + ": the other one goes on")
+                XCTAssertEqual(rig.kept.problem, goes ? nil : "1 of 2 \(isRedo ? "changed" : "put back"). " + Self.elsewhere, what)
+                XCTAssertNil(rig.hand.left, what + ": no button writes there")
+            }
+        }
+    }
+
+    /// Put Back Anyway looks at no bytes, so it writes only where the library is known to be the same as at the write, not as at the undo.
+    func testPutBackAnywayOfTheListLooksAtTheLibraryOfTheWrite() async {
+        let one = Self.library(1)
+        for (then, undo, now, why) in [(one, one, one, nil), (one, one, Self.library(2), Self.elsewhere), (.unknown, one, one, Self.untold), (one, .unknown, .unknown, Self.untold), (one, .unknown, one, nil)] as [(ProcessLabGround, ProcessLabGround, ProcessLabGround, String?)] {
+            let rig = Rig(), what = "\(then) \(undo) \(now)"
+            await rig.open()
+            let ids = rig.rows([5])
+            Self.ground(rig, then)
+            rig.kept.change(Set(ids), to: "100")
+            await rig.serve()
+            rig.memory[0x1000] = LabSessionRig.bytes(42)
+            Self.ground(rig, undo)
+            rig.undo.undo()
+            await rig.serve()
+            XCTAssertNotNil(rig.hand.left, what)
+            Self.ground(rig, now)
+            rig.hand.putBackAnyway()
+            await rig.serve()
+            XCTAssertEqual(ids.map { rig.value($0) }, [why == nil ? 5 : 42], what)
+            XCTAssertEqual(rig.kept.problem, why.map { "0 of 1 changed. " + $0 }, what)
+        }
+    }
+
+    func testTheUndoOfResultsLooksAtTheLibraryToo() async {
+        let rig = Rig()
+        await rig.open()
+        rig.memory[0x1000] = LabSessionRig.bytes(5)
+        Self.ground(rig, Self.library(1))
+        rig.hand.change(results: [0x1000], .int32, isHex: false, to: "7")
+        await rig.serve()
+        Self.ground(rig, Self.library(2))
+        rig.undo.undo()
+        await rig.serve()
+        XCTAssertEqual(rig.memory[0x1000], LabSessionRig.bytes(7))
+        XCTAssertEqual(rig.ofResults, "0 of 1 put back. " + Self.elsewhere)
+    }
+
+    func testAHeldValueIsNotHeldOnInAnotherLibraryAfterAnUndo() async {
+        let rig = Rig()
+        await rig.open()
+        let ids = rig.rows([5])
+        Self.ground(rig, Self.library(1))
+        rig.kept.change(Set(ids), to: "100")
+        await rig.serve()
+        rig.kept.hold(Set(ids), .still)
+        await rig.serve()
+        XCTAssertEqual(rig.held.count, 1)
+        Self.ground(rig, Self.library(2))
+        rig.undo.undo()
+        await rig.serve()
+        XCTAssertEqual(rig.value(ids[0]), 100)
+        XCTAssertTrue(rig.held.isEmpty)
+        XCTAssertEqual(rig.hand.lost[ids[0]], .otherLibrary)
+    }
+
     /// None of it was put back: the window offers no redo of nothing.
     func testAnUndoThatPutNothingBackLeavesNoRedo() async {
         let rig = Rig()

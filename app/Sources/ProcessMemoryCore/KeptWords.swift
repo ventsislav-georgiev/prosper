@@ -77,6 +77,8 @@ public enum KeptWords {
         case .stopped: "Changing was stopped before it was written."
         case .notConfirmed: "It was written, but something else is there now."
         case .atLimit: "The value is already at the limit of what this kind can hold."
+        case .otherLibrary: "What is loaded at its address now is not what was there when you wrote it."
+        case .libraryUnknown: "Prosper cannot tell whether the same is loaded there now, so nothing was written."
         }
     }
 

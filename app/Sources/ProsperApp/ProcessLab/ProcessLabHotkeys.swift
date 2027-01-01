@@ -273,6 +273,19 @@ final class ProcessLabHotkeys: ObservableObject {
         }
     }
 
+    /// #3535: behind the act of a line: the rows below that it goes to. Nil: none.
+    func below(_ line: ProcessLabKeyLine, _ place: Place) -> String? {
+        guard case .row(let id) = place else { return nil }
+        let option: KeptBelow = switch line.act {
+        case .set, .raise, .lower: .changes
+        case .letGo: .letsGo
+        case .switchHold where hand.holds[id] != nil: .letsGo
+        default: .holds
+        }
+        let count = kept.reach(id, option)
+        return count == 0 ? nil : "and " + KeptTableWords.rowsBelow(count, locale: kept.locale)
+    }
+
     // MARK: a press
 
     private func press(_ id: Int) {
