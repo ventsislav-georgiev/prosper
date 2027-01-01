@@ -102,6 +102,8 @@ final class ProcessBytesModel: ObservableObject {
     var onCancel: () -> Void = {}
     /// #3563: asks about a file for `rangeToSave`.
     var onSave: () -> Void = {}
+    /// #3566: opens the window with the texts of this program. The answer: why not.
+    var onTexts: () -> String? = { nil }
     weak var field: NSTextField?
     var say: (String) -> Void = {
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
@@ -314,6 +316,8 @@ final class ProcessBytesModel: ObservableObject {
         note = new
         say(new.text)
     }
+
+    func findTexts() { note = onTexts().map { Note(text: $0) } }
 
     // MARK: keys
 

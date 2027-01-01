@@ -20,7 +20,7 @@
   },
   {
    "name": "covered-it-reads-rows",
-   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTextsModel.swift",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTextsRows.swift",
    "old": "{ [weak self] in self?.isVisible == true }",
    "new": "{ [weak self] in self != nil }",
    "filter": "ProcessTextsWindowTests/testCoveredItAsksNothingButTheLookGoesOn",
@@ -36,7 +36,7 @@
   },
   {
    "name": "old-texts-seem-to-be-of-now",
-   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTextsModel.swift",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTextsRows.swift",
    "old": "let old = number == nil && rowCount > 0 ?",
    "new": "let old = number != nil && rowCount > 0 ?",
    "filter": "ProcessTextsWindowTests/testWhatIsShownStaysAsOldUntilALookOfThePerson",
@@ -44,7 +44,7 @@
   },
   {
    "name": "a-text-runs-over-several-lines-together",
-   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTextsModel.swift",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTextsRows.swift",
    "old": "spaced.append(sign.properties.isWhitespace ? \" \" : sign)",
    "new": "spaced.append(sign)",
    "filter": "ProcessTextsWindowTests/testATextAsItIsShown",

@@ -15,9 +15,10 @@ extension ProcessDetailModel {
             (item.keyEquivalent, item.keyEquivalentModifierMask) = ("\r", .command)
             (item.isEnabled, item.toolTip) = (why == nil, why ?? "Shows the memory of this region, after you say yes (\u{2318}Return)")
             let find = ProcessMenuItem(title: Self.findTexts) { [weak self, weak windows, weak texts] in
-                if let self, let windows, let texts { memory.notSaved = openTexts(rows, windows, texts) }
+                if let self, let windows, let texts { memory.notSaved = openTexts(windows, texts) }
             }
-            (find.isEnabled, find.toolTip) = (why == nil, why ?? "Looks for texts in the memory of this program, after you say yes and choose what to look for")
+            let whyNot = whyNotProgram(windows)
+            (find.isEnabled, find.toolTip) = (whyNot == nil, whyNot ?? "Looks for texts in the memory of this program, after you say yes and choose what to look for")
             return [item, find]
         }
         memory.onCommandReturn = { [weak self, weak windows] rows in
@@ -32,8 +33,8 @@ extension ProcessDetailModel {
         guard let region = region(rows), let map = memoryReader.reading, let choice else { return Self.mapIsOld }
         return windows.open(choice, region, in: map, readMap: memoryReader.map)
     }
-    private func openTexts(_ rows: [PlainListRow], _ windows: ProcessBytesWindows, _ texts: ProcessTextsWindows) -> String? {
-        if let why = whyNoBytes(rows, windows) { return why }
+    private func openTexts(_ windows: ProcessBytesWindows, _ texts: ProcessTextsWindows) -> String? {
+        if let why = whyNotProgram(windows) { return why }
         guard let choice else { return Self.mapIsOld }
         return texts.open(choice, readMap: memoryReader.map)
     }
@@ -47,13 +48,17 @@ extension ProcessDetailModel {
     }
 
     /// As far as it is known before anybody asks; the tool's answer decides.
-    private func whyNoBytes(_ rows: [PlainListRow], _ windows: ProcessBytesWindows) -> String? {
+    private func whyNotProgram(_ windows: ProcessBytesWindows) -> String? {
         if !windows.desk.isOn { return ProcessMemoryDesk.isOff }
         if ended != nil { return ProcessLabRefusal.ended.words }
         let row = state.row, signing = state.facts.value?.signing.value
         let no = ProcessLabRefusal.of(ProcessLabSeen(id: row.id, user: row.userID, name: row.name, path: row.path), me: getpid(), user: windows.user, home: nil) { signing.map { .known($0) } ?? .unknown }
         // Its signature is not read yet: nothing is known against it.
         if let no, no != .unreadable || row.path == nil { return no.words }
+        return nil
+    }
+    private func whyNoBytes(_ rows: [PlainListRow], _ windows: ProcessBytesWindows) -> String? {
+        if let why = whyNotProgram(windows) { return why }
         guard rows.count == 1, let one = rows.first else { return Self.oneRegion }
         if one.option == ProcessMemoryOption.hideFree.rawValue || region(rows)?.use == .reserved { return ProcessBytesModel.nothing }
         return nil

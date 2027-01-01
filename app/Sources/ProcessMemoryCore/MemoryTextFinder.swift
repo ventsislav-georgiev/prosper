@@ -281,10 +281,10 @@ package struct MemoryTextFinder: PointerMapPrivate {
     // MARK: what is there now
 
     /// How many bytes to read of a text to show it: some more than are shown, so that a character over the end can be seen to be one.
-    static func wanted(_ length: UInt32) -> Int { min(Int(length), MemoryText.mostShown + 64) }
+    package static func wanted(_ length: UInt32) -> Int { min(Int(length), MemoryText.mostShown + 64) }
 
     /// What is shown of the bytes that now lie where a text was; nil: they are no text. `isAll`: not only its beginning.
-    static func shown(_ bytes: [UInt8], _ form: TextForm, isAll: Bool) -> [UInt8]? {
+    package static func shown(_ bytes: [UInt8], _ form: TextForm, isAll: Bool) -> [UInt8]? {
         var text = String.UnicodeScalarView(), read = 0, isBroken = false
         func decode<C: UnicodeCodec>(_ codec: C, _ units: some Sequence<C.CodeUnit>, _ width: (Unicode.Scalar) -> Int) {
             var codec = codec, units = units.makeIterator()

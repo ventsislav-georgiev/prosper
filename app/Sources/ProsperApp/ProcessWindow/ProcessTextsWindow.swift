@@ -5,38 +5,42 @@ import StatsCore
 import SwiftUI
 
 /// #3565: the windows with the texts in the memory, one for a program. Only one program is open at a time; the others here are old. They
-/// share the desk and the line of questions with the windows of the bytes.
+/// share the desk and the line of questions with the windows of the bytes. #3566: and the windows with what a filter left of them.
 @MainActor
 final class ProcessTextsWindows {
     static let themedIdentifier = NSUserInterfaceItemIdentifier("prosper.processTextsWindow")
     static let title = "Texts in Memory", most = 5
     static let full = "\(most) windows with texts are open. Close one first."
+    static let filteredIdentifier = NSUserInterfaceItemIdentifier("prosper.processFilteredTextsWindow")
+    static let filteredTitle = "Filtered Texts", filteredFull = "\(most) windows with filtered texts are open. Close one first."
 
     private struct Entry {
-        let window: NSWindow, model: ProcessTextsModel
+        let window: NSWindow, model: ProcessTextsRows
         var observers: [NSObjectProtocol] = []
     }
     private var entries: [Entry] = []
-    private weak var newest: NSWindow?
     private let bytes: ProcessBytesWindows
     private var desk: ProcessMemoryDesk { bytes.desk }
     private var states: AnyCancellable?
     private var last: UInt32 = 0
 
     var extLive = false { didSet { if !extLive { close { _ in true } } } }
-    var windows: [(window: NSWindow, model: ProcessTextsModel)] { entries.map { ($0.window, $0.model) } }
+    var windows: [(window: NSWindow, model: ProcessTextsModel)] { of() }
+    var filtered: [(window: NSWindow, model: ProcessTextsFilter)] { of() }
+    /// The entries of one kind.
+    private func of<Model: ProcessTextsRows>() -> [(window: NSWindow, model: Model)] { entries.compactMap { entry in (entry.model as? Model).map { (entry.window, $0) } } }
 
     // Seams: a row orders no window front and touches no saved frame.
     var isCovered: (NSWindow) -> Bool = { !$0.occlusionState.contains(.visible) }
     var isOnTop: () -> Bool = { Preferences.processInspectorFrame.isOnTop }
     var present: (NSWindow) -> Void = { DockPolicy.present($0) }
     var rememberFrame: (_ window: NSWindow, _ beside: NSWindow?) -> Void = { window, beside in
-        if !window.setFrameUsingName(ProcessTextsWindows.frameName) { window.centerOnScreen() }
+        if !window.setFrameUsingName(ProcessTextsWindows.frameName(window)) { window.centerOnScreen() }
         guard let beside else { return }
         window.cascadeTopLeft(from: window.cascadeTopLeft(from: NSPoint(x: beside.frame.minX, y: beside.frame.maxY)))
     }
-    var keepFrame: (NSWindow) -> Void = { $0.saveFrame(usingName: ProcessTextsWindows.frameName) }
-    private static let frameName = "ProsperProcessTextsWindow"
+    var keepFrame: (NSWindow) -> Void = { $0.saveFrame(usingName: ProcessTextsWindows.frameName($0)) }
+    private static func frameName(_ window: NSWindow) -> String { window.identifier == filteredIdentifier ? "ProsperProcessFilteredTextsWindow" : "ProsperProcessTextsWindow" }
 
     init(_ bytes: ProcessBytesWindows) {
         self.bytes = bytes
@@ -44,21 +48,41 @@ final class ProcessTextsWindows {
         states = bytes.desk.$state.sink { [weak self] in self?.take($0) }
         bytes.desk.onTexts = { [weak self] news in
             guard let self, let program = desk.program else { return }
-            entries.first { $0.model.program.isSame(program) }?.model.hear(news)
+            windows.first { $0.model.program.isSame(program) }?.model.hear(news)
         }
+        bytes.onTexts = { [weak self] in self?.open($0, readMap: $1) }
     }
 
     /// Asks the person, if this program is not open already, and opens its window; or brings the one that is there to the front.
     /// The answer: why not, or nil.
     func open(_ program: ProcessLabChoice, readMap: @escaping @Sendable () async -> MemoryMapReading?) -> String? {
         guard extLive else { return ProcessMemoryDesk.isOff }
-        if let entry = entries.first(where: { $0.model.program.isSame(program) }) {
+        if let entry = windows.first(where: { $0.model.program.isSame(program) }) {
             present(entry.window)
             return nil
         }
-        guard entries.count < Self.most else { return Self.full }
+        guard windows.count < Self.most else { return Self.full }
         if let why = desk.open(program) { return why }
-        let model = ProcessTextsModel(program, line: bytes.line, takeNumber: { [weak self] in self?.next() ?? 1 }), window = Self.build(model)
+        let model = ProcessTextsModel(program, line: bytes.line, takeNumber: { [weak self] in self?.next() ?? 1 })
+        model.onGone = { [weak self] number, why in self?.filtered.forEach { $0.model.gone(number, why) } }
+        let window = Self.build(model, Self.themedIdentifier, Self.title, ProcessTextsView.usualSize, ProcessTextsView.smallestSize) { ProcessTextsView(model: model) }
+        add(window, model, beside: windows.last?.window, readMap)
+        return nil
+    }
+
+    /// Only by the person, in a window that has the access, so nobody is asked. The answer: why not.
+    private func filter(_ program: ProcessLabChoice, _ source: ProcessTextsSource, _ matcher: RowMatcher, _ readMap: @escaping @Sendable () async -> MemoryMapReading?) -> String? {
+        guard filtered.count < Self.most else { return Self.filteredFull }
+        let model = ProcessTextsFilter(program, line: bytes.line, source, matcher)
+        let window = Self.build(model, Self.filteredIdentifier, Self.filteredTitle, ProcessTextsFilterView.usualSize, ProcessTextsFilterView.smallestSize) { ProcessTextsFilterView(model: model) }
+        add(window, model, beside: filtered.last?.window, readMap)
+        model.begin()
+        return nil
+    }
+
+    private func add(_ window: NSWindow, _ model: ProcessTextsRows, beside: NSWindow?, _ readMap: @escaping @Sendable () async -> MemoryMapReading?) {
+        let program = model.program
+        model.onFilter = { [weak self] in self?.filter(program, $0, $1, readMap) }
         model.onCancel = { [weak self] in self?.desk.cancel() }
         model.onAsk = { [weak self, weak model] in
             guard let self, let model else { return nil }
@@ -73,10 +97,9 @@ final class ProcessTextsWindows {
                 if let why = self.showBytes(program, range, map, readMap) { model.tell(why) }
             }
         }
-        rememberFrame(window, newest)
+        rememberFrame(window, beside)
         window.clampToContentMinSize()
         window.keep(onTop: isOnTop())
-        newest = window
         func watch(_ name: Notification.Name, _ run: @escaping @MainActor (NSWindow) -> Void) -> NSObjectProtocol {
             NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak window] _ in
                 MainActor.assumeIsolated { if let window { run(window) } }
@@ -90,14 +113,13 @@ final class ProcessTextsWindows {
         present(window)
         window.makeFirstResponder(nil)
         look(window)
-        return nil
     }
 
     private func next() -> UInt32 {
         last = last == .max ? 1 : last + 1
         return last
     }
-    private func hold(_ model: ProcessTextsModel) {
+    private func hold(_ model: ProcessTextsRows) {
         desk.opened(model)
         model.take(desk.state)
     }
@@ -119,7 +141,7 @@ final class ProcessTextsWindows {
 
     /// The window of the program is closed.
     func close(of id: ProcessIdentity) { close { $0.program.id == id } }
-    private func close(_ which: (ProcessTextsModel) -> Bool) { for entry in entries where which(entry.model) { entry.window.close() } }
+    private func close(_ which: (ProcessTextsRows) -> Bool) { for entry in entries where which(entry.model) { entry.window.close() } }
     func follow(onTop: Bool) { for entry in entries { entry.window.keep(onTop: onTop) } }
 
     private func closed(_ window: NSWindow) {
@@ -134,18 +156,19 @@ final class ProcessTextsWindows {
         DispatchQueue.main.async { window.contentViewController = nil }
     }
 
-    private static func build(_ model: ProcessTextsModel) -> NSWindow {
+    private static func build(_ model: ProcessTextsRows, _ identifier: NSUserInterfaceItemIdentifier, _ title: String, _ usual: (CGFloat) -> NSSize, _ smallest: (CGFloat) -> NSSize,
+                              @ViewBuilder _ view: @escaping () -> some View) -> NSWindow {
         // keepsViews: a new theme or size leaves the table, its selection and its place alone.
-        let hosting = NSHostingController(rootView: Themed(keepsViews: true) { ProcessTextsView(model: model) })
+        let hosting = NSHostingController(rootView: Themed(keepsViews: true, content: view))
         hosting.sizingOptions = []
         let window = ProcessLabNSWindow(contentViewController: hosting)   // closes on Command-W, not on Escape
         window.onKey = { [weak model] in model?.key($0) ?? false }
         window.title = title                // never a text, an address or what was typed
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.titlebarAppearsTransparent = true
-        window.identifier = themedIdentifier
-        window.setContentSize(ProcessTextsView.usualSize(scale: ThemeRuntime.scale))
-        window.contentMinSize = ProcessTextsView.smallestSize(scale: ThemeRuntime.scale)
+        window.identifier = identifier
+        window.setContentSize(usual(ThemeRuntime.scale))
+        window.contentMinSize = smallest(ThemeRuntime.scale)
         SettingsWindow.applyWindowOpacity(window)
         window.isReleasedWhenClosed = false
         window.isRestorable = false         // macOS saves none of its texts
@@ -180,7 +203,8 @@ struct ProcessTextsView: View {
                 }
                 if let why = model.whyNot { ProcessLabWrong(text: why) }
                 if model.choices.memory.contains(.libraries) { text(ProcessTextsChoices.systemLeftOut) }
-                access
+                ProcessTextsQuestionLine(model: model)
+                ProcessTextsAccess(model: model)
                 if let note = model.note { ProcessLabWrong(text: note) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -193,7 +217,7 @@ struct ProcessTextsView: View {
                     }
                 }
             border
-            sum
+            ProcessTextsSum(model: model)
         }
         .background(SettingsBackground())
     }
@@ -221,6 +245,7 @@ struct ProcessTextsView: View {
             } else {
                 ProcessButton(title: "Find Texts", isOn: model.mayFind) { [weak model] in model?.find() }.help("Looks through the memory as it is now (\u{2318}R)")
             }
+            ProcessTextsFilterButton(model: model)
         }
     }
 
@@ -233,34 +258,5 @@ struct ProcessTextsView: View {
             Text(title).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(1).fixedSize()
         }
         .toggleStyle(.checkbox).help(hint)
-    }
-
-    @ViewBuilder private var access: some View {
-        if let words = model.access {
-            HStack(spacing: sz(8)) {
-                text(words)
-                switch model.phase {
-                case .asking: ProcessButton(title: "Cancel") { [weak model] in model?.onCancel() }
-                case .over: ProcessButton(title: "Ask Again\u{2026}") { [weak model] in model?.askAgain() }
-                case .open: EmptyView()
-                }
-            }
-        }
-    }
-
-    private var sum: some View {
-        VStack(alignment: .leading, spacing: sz(3)) {
-            Text(verbatim: model.countWords).monospacedDigit().font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(1)
-            if model.isLooking {
-                GeometryReader { space in
-                    Capsule().fill(Neon.stroke).overlay(alignment: .leading) { Capsule().fill(Neon.textPrimary).frame(width: space.size.width * (model.done ?? 0)) }
-                }
-                .frame(height: sz(4))
-                .accessibilityElement().accessibilityLabel("Progress").accessibilityValue(Text(verbatim: model.countWords))
-            }
-            if let under = model.under { text(under) }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, sz(10)).padding(.vertical, sz(5)).frame(minHeight: sz(32)).background(Neon.card)
     }
 }

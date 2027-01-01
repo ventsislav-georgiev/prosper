@@ -1,0 +1,78 @@
+{
+ "entry": 3566,
+ "filter": "ProcessTextsFilterTests",
+ "mutants": [
+  {
+   "name": "a-text-that-took-too-long-is-not-counted",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTextsFilter.swift",
+   "old": "                if fits == nil { part.slow += 1 }\n",
+   "new": "",
+   "filter": "ProcessTextsFilterTests/testASlowExpressionLeavesTheTextOut",
+   "expect": "killed"
+  },
+  {
+   "name": "the-results-have-no-end",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTextsFilter.swift",
+   "old": "        if room <= 0 { return finish(looked < all ? .full : .done) }\n",
+   "new": "",
+   "filter": "ProcessTextsFilterTests/testAHundredThousandResults",
+   "expect": "killed"
+  },
+  {
+   "name": "a-new-look-ends-a-filter-that-needs-none",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTextsFilter.swift",
+   "old": "{ if look == number { finish(.gone(why)) } }",
+   "new": "{ finish(.gone(why)) }",
+   "filter": "ProcessTextsFilterTests/testANewLookAndAClosedWindowEndIt",
+   "expect": "killed"
+  },
+  {
+   "name": "a-filter-seems-to-go-on-without-access",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTextsFilter.swift",
+   "old": "    override func cutOff() { finish(.cutOff) }\n",
+   "new": "",
+   "filter": "ProcessTextsFilterTests/testEachEndOfTheAccessDuringAFilter",
+   "expect": "killed"
+  },
+  {
+   "name": "covered-the-progress-is-drawn",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTextsFilter.swift",
+   "old": "        if isVisible { state = .filtering(looked) }\n",
+   "new": "        state = .filtering(looked)\n",
+   "filter": "ProcessTextsFilterTests/testCoveredItAsksForNoRowsAndTheFilterGoesOn",
+   "expect": "killed"
+  },
+  {
+   "name": "what-was-typed-is-kept",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTextsFilter.swift",
+   "old": "        self.matcher = nil\n",
+   "new": "",
+   "filter": "ProcessTextsFilterTests/testWhatWasTypedIsNowhere",
+   "expect": "killed"
+  },
+  {
+   "name": "a-sixth-window-with-filtered-texts-opens",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTextsWindow.swift",
+   "old": "        guard filtered.count < Self.most else { return Self.filteredFull }\n",
+   "new": "",
+   "filter": "ProcessTextsFilterTests/testFiveWindowsAndNotASixth",
+   "expect": "killed"
+  },
+  {
+   "name": "asked-for-again-from-the-bytes-the-texts-hold-nothing",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTextsWindow.swift",
+   "old": "            if state == .asking { desk.opened(entry.model) }\n",
+   "new": "",
+   "filter": "ProcessTextsWindowTests/testAskedForAgainFromTheOtherKindOfWindow",
+   "expect": "killed"
+  },
+  {
+   "name": "asked-for-again-from-the-texts-the-bytes-hold-nothing",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessBytesWindow.swift",
+   "old": "            if state == .asking { desk.opened(entry.model) }\n",
+   "new": "",
+   "filter": "ProcessTextsWindowTests/testAskedForAgainFromTheOtherKindOfWindow",
+   "expect": "killed"
+  }
+ ]
+}

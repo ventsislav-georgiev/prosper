@@ -20,6 +20,8 @@ final class ProcessBytesWindows {
     let desk: ProcessMemoryDesk
     /// #3565: the window with the texts asks over the same one.
     let line: ProcessBytesLine
+    /// #3566: opens the window with the texts of this program. The answer: why not.
+    var onTexts: (ProcessLabChoice, @escaping @Sendable () async -> MemoryMapReading?) -> String? = { _, _ in nil }
     private var states: AnyCancellable?
 
     var extLive = false { didSet { if !extLive { close { _ in true } } } }
@@ -61,6 +63,7 @@ final class ProcessBytesWindows {
         let model = ProcessBytesModel(program, region, in: map, source: ProcessBytesSource(line: line, program: program), readMap: readMap), window = Self.build(model)
         model.onCancel = { [weak self] in self?.desk.cancel() }
         model.onSave = { [weak self, weak model, weak window] in if let self, let model, let window { save(model, window) } }
+        model.onTexts = { [weak self] in self?.onTexts(program, readMap) }
         model.onAsk = { [weak self] in
             guard let self else { return nil }
             if let why = desk.open(program) { return why }
@@ -200,6 +203,8 @@ struct ProcessBytesView: View {
                 .help(model.old == nil ? "Reads what is on screen again (\u{2318}R)" : "Asks you again, and then reads (\u{2318}R)")
             ProcessButton(title: "Save\u{2026}", isOn: model.rangeToSave != nil) { [weak model] in model?.save() }
                 .help("Saves what you selected, or the whole region, to a file; asks you first (\u{2318}S)")
+            ProcessButton(title: ProcessDetailModel.findTexts, isOn: model.phase != .asking) { [weak model] in model?.findTexts() }
+                .help("Opens the window for texts in the memory of this program")
         }
     }
 

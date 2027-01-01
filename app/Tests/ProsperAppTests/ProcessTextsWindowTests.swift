@@ -7,10 +7,10 @@ import XCTest
 @testable import StatsCore
 
 /// A made-up tool: text `n` lies at 0x10000 + 0x40 * n and says "text n", or what the row gave. It answers at once, or when it is let go.
-private final class TextsTool: MemoryTool, @unchecked Sendable {
+final class TextsTool: MemoryTool, @unchecked Sendable {
     typealias Answer = @Sendable (Result<MemoryAnswer, MemoryNo>) -> Void
     private let lock = NSLock()
-    private var asked: [MemoryAsk] = [], held: [() -> Void] = [], holds = false, own: [Int: MemoryText] = [:], no: MemoryNo?, words: [String] = [], total = 0, most = 200
+    private var asked: [MemoryAsk] = [], held: [() -> Void] = [], holds = false, own: [Int: MemoryText] = [:], no: MemoryNo?, words: [String] = [], total = 0, most = 200, lives = false, where_: DispatchQueue?
     let news: @Sendable (MemoryNews) -> Void
     init(_ news: @escaping @Sendable (MemoryNews) -> Void) { self.news = news }
 
@@ -25,9 +25,16 @@ private final class TextsTool: MemoryTool, @unchecked Sendable {
     var mostRows: Int { get { lock.withLock { most } } set { lock.withLock { most = newValue } } }
     /// Instead of any answer.
     var refuses: MemoryNo? { get { lock.withLock { no } } set { lock.withLock { no = newValue } } }
+    /// #3566: at the address of a text lie its bytes, for a question by address too.
+    var hasMemory: Bool { get { lock.withLock { lives } } set { lock.withLock { lives = newValue } } }
+    /// #3566: it answers there, as the real one does, and not on the thread that asks.
+    var queue: DispatchQueue? { get { lock.withLock { where_ } } set { lock.withLock { where_ = newValue } } }
     func put(_ text: MemoryText, at place: Int) { lock.withLock { own[place] = text } }
     func hold() { lock.withLock { holds = true } }
     func go() { lock.withLock { holds = false; defer { held = [] }; return held }.forEach { $0() } }
+
+    /// #3566: what waits is answered, and the next one waits again.
+    func step() { lock.withLock { defer { held = [] }; return held }.forEach { $0() } }
 
     func start() { lock.withLock { words.append("start") } }
     func stop() { lock.withLock { words.append("stop") } }
@@ -38,13 +45,23 @@ private final class TextsTool: MemoryTool, @unchecked Sendable {
             if holds { held.append { [self] in reply(question, answer) } }
             return holds
         }
-        if !isHeld { reply(question, answer) }
+        if isHeld { return }
+        if let queue { queue.async { [self] in reply(question, answer) } } else { reply(question, answer) }
+    }
+    private func bytes(_ spot: MemorySpot) -> [UInt8]? {
+        let place = Int((spot.address - 0x10000) / 0x40)
+        switch (own[place] ?? made(place, "text \(place)")).now {
+        case .text(let bytes): return bytes.count >= spot.count ? Array(bytes.prefix(spot.count)) : bytes + [UInt8](repeating: 0x61, count: spot.count - bytes.count)
+        case .noText: return [UInt8](repeating: 1, count: spot.count)
+        case .unreadable: return nil
+        }
     }
     private func reply(_ question: MemoryAsk, _ answer: Answer) {
         if let refuses { return answer(.failure(refuses)) }
         switch question {
         case .findTexts: answer(.success(.started))
         case .stopTexts: answer(.success(.heard))
+        case .values(let spots) where hasMemory: answer(.success(.values(lock.withLock { spots.map(bytes) })))
         case .values(let spots): answer(.success(.values(spots.map { [UInt8](repeating: 0x61, count: $0.count) })))
         case .texts(let number, let from, let count):
             // Fewer than were asked for: the rest is asked for behind them.
@@ -63,8 +80,8 @@ private func made(_ place: Int, _ text: String, length: Int? = nil, form: TextFo
 /// #3565: the window with the texts in the memory of a program. The tool and what it finds are made up; no window is shown, no program is read.
 @MainActor
 final class ProcessTextsWindowTests: XCTestCase {
-    @MainActor private final class Rig {
-        var tools: [TextsTool] = [], ends: [@MainActor () -> Void] = [], presented: [NSWindow] = [], covered = false
+    @MainActor final class Rig {
+        var tools: [TextsTool] = [], takers: [@MainActor () -> Void] = [], ends: [@MainActor () -> Void] = [], presented: [NSWindow] = [], covered = false
         let desk = ProcessMemoryDesk(), bytes: ProcessBytesWindows, texts: ProcessTextsWindows
         var map = MemoryMapReading([ProcessTextsWindowTests.heap, ProcessTextsWindowTests.stack])
         init() {
@@ -74,7 +91,7 @@ final class ProcessTextsWindowTests: XCTestCase {
             bytes.present = { [unowned self] in presented.append($0) }
             texts.present = { [unowned self] in presented.append($0) }
             texts.isCovered = { [unowned self] _ in covered }
-            desk.use(.init(make: { [unowned self] _, news, _ in
+            desk.use(.init(make: { [unowned self] _, news, taken in
                 var tool: TextsTool?
                 let reading = MemoryReading(news: news) { news in
                     let made = TextsTool(news)
@@ -83,6 +100,7 @@ final class ProcessTextsWindowTests: XCTestCase {
                 }
                 guard let reading, let tool else { return nil }
                 tools.append(tool)
+                takers.append(taken)
                 return ProcessMemoryAccess(reading: reading, start: { tool.start() }, stop: { tool.stop() })
             }, watch: { [unowned self] in ends.append($0); return NSObject() }), isOffered: true, isOn: true)
             desk.isLive = true
@@ -101,13 +119,13 @@ final class ProcessTextsWindowTests: XCTestCase {
         }
         func cover(_ new: Bool) async {
             covered = new
-            for (window, _) in texts.windows { NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window) }
+            for window in texts.windows.map(\.window) + texts.filtered.map(\.window) { NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window) }
             await settle()
         }
         /// As long as anything comes of it.
         func settle() async {
             for _ in 0..<5 {
-                for window in texts.windows.map(\.window) + bytes.windows.map(\.window) { window.contentView?.layoutSubtreeIfNeeded() }
+                for window in texts.windows.map(\.window) + texts.filtered.map(\.window) + bytes.windows.map(\.window) { window.contentView?.layoutSubtreeIfNeeded() }
                 for _ in 0..<5 { await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } } }
             }
         }
@@ -121,14 +139,14 @@ final class ProcessTextsWindowTests: XCTestCase {
             (texts.extLive, bytes.extLive, desk.isLive) = (false, false, false)
         }
     }
-    private static let heap = region(0x10000, 0x800000), stack = region(0x900000, 0x1000)
-    private static func region(_ address: UInt64, _ size: UInt64) -> StatsCore.MemoryRegion {
+    static let heap = region(0x10000, 0x800000), stack = region(0x900000, 0x1000)
+    static func region(_ address: UInt64, _ size: UInt64) -> StatsCore.MemoryRegion {
         var one = StatsCore.MemoryRegion(address: address, size: size, protection: 3, mostProtection: 7)
         (one.share, one.tag) = (.own, 1)
         return one
     }
     /// No window comes to the front and no frame is kept.
-    private static func still(_ bytes: ProcessBytesWindows, _ texts: ProcessTextsWindows) {
+    fileprivate static func still(_ bytes: ProcessBytesWindows, _ texts: ProcessTextsWindows) {
         (bytes.present, bytes.rememberFrame, bytes.keepFrame, bytes.isOnTop) = ({ _ in }, { _, _ in }, { _ in }, { false })
         (texts.present, texts.rememberFrame, texts.keepFrame, texts.isOnTop) = ({ _ in }, { _, _ in }, { _ in }, { false })
     }
@@ -708,6 +726,59 @@ final class ProcessTextsWindowTests: XCTestCase {
             if isProgram { window.close() } else { s.r.windows.extLive = false }
             XCTAssertEqual(texts.windows.count, 0, "\(isProgram)")
             XCTAssertEqual(desk.state, .closed, "\(isProgram)")
+        }
+    }
+
+    /// #3566: "Find Texts…" is for the whole program, whatever is chosen in the list; what is known against the program counts.
+    func testFindTextsIsForTheProgramWhateverIsChosen() async throws {
+        var reserved = Self.region(0x10000, 0x1000)
+        (reserved.protection, reserved.mostProtection, reserved.share, reserved.tag) = (0, 0, .empty, 0)
+        let s = ProcessMemoryMapPageTests.stage([reserved, Self.stack]), answers = s.r.answers
+        s.r.answers = {
+            answers?(&$0)
+            $0.facts = { _ in ProcessDetailFacts(signing: .given(ProcessSigning(flags: 0x2000_0001, team: "ABCDE12345")), isSandboxed: .given(false), responsible: .notAsked) }
+        }
+        addTeardownBlock { @MainActor in s.r.done() }
+        let bytes = s.r.windows.bytes, texts = s.r.windows.texts
+        bytes.user = s.r.row.userID
+        Self.still(bytes, texts)
+        let (model, window) = try await ProcessFilesPageTests.opened(s.r)
+        await ProcessFilesPageTests.settle(window)
+        s.r.windows.memory.use(.init(make: { _, news, _ in
+            MemoryReading(news: news) { TextsTool($0) }.map { ProcessMemoryAccess(reading: $0, start: {}, stop: {}) }
+        }), isOffered: true, isOn: true)
+        let all = model.memory.rows, free = all.filter { $0.span?.lowerBound == reserved.address }
+        XCTAssertEqual([free.count, all.count >= 2 ? 2 : all.count], [1, 2], "control: both are in the list")
+        for (chosen, why) in [(Array(all.prefix(2)), ProcessDetailModel.oneRegion), (free, ProcessBytesModel.nothing)] {
+            let items = model.memory.items?(chosen) ?? []
+            XCTAssertEqual(items.map(\.isEnabled), [false, true], "\(chosen.count) chosen")
+            XCTAssertEqual(items.first?.toolTip, why, "control: for the bytes it counts")
+        }
+        bytes.user = s.r.row.userID &+ 1
+        XCTAssertEqual(model.memory.items?([]).map(\.isEnabled), [false, false], "another person's")
+        bytes.user = s.r.row.userID
+        (model.memory.items?([]).last as? ProcessMenuItem)?.press()
+        XCTAssertEqual(texts.windows.count, 1)
+    }
+
+    /// #3566: asked for again from a window of the other kind: these have the access too, and hold it after that one is closed.
+    func testAskedForAgainFromTheOtherKindOfWindow() async throws {
+        for isFromBytes in [true, false] {
+            let (r, model) = try await opened(), other = LabSessionRig.program(9)
+            XCTAssertTrue(r.bytes.open(model.program, Self.stack, in: r.map, readMap: { nil }) == nil)
+            let bytes = try XCTUnwrap(r.bytes.windows.first)
+            r.ends.last?()
+            XCTAssertTrue(r.open(other) == nil, "another program")
+            await r.say(.opened)
+            r.ends.last?()
+            if isFromBytes { bytes.model.askAgain() } else { model.askAgain() }
+            await r.say(.opened)
+            XCTAssertEqual(r.desk.state, .open)
+            if isFromBytes { bytes.window.close() } else { try r.window().close() }
+            XCTAssertEqual(r.desk.state, .open, "from the bytes \(isFromBytes): the other one holds it")
+            if isFromBytes { try r.window().close() } else { bytes.window.close() }
+            XCTAssertEqual(r.desk.state, .closed, "control")
+            r.done()
         }
     }
 
