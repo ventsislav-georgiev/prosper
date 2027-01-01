@@ -97,6 +97,7 @@ struct ProcessLabView: View {
             Button(Self.bytes) { run(.bytes) }.disabled(!look.isOpen)
             Button(ProcessLabCodeWindow.title) { run(.code) }.disabled(!look.isOpen)
             Button(Self.regions) { run(.regions) }.disabled(!look.isOpen)
+            Button(ProcessLabMemoryTextsWindow.title) { run(.texts) }.disabled(!look.isOpen)       // #3530
             Button(ProcessLabPictureWindow.title) { run(.picture) }.disabled(!look.isOpen)       // #3502
             Button(ProcessLabStructuresWindow.title) { run(.structures) }
             Button(ProcessLabChangesWindow.title) { run(.changes) }

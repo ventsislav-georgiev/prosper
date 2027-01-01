@@ -44,8 +44,10 @@ package struct MemoryTextsProgress: Equatable, Sendable {
 /// What the tool keeps at most. At either limit it stops and keeps what it has.
 package struct MemoryTextsLimits: Sendable {
     package static let mostTexts = 1_000_000, mostBytes = 64 << 20
-    package var texts = mostTexts, bytes = mostBytes
-    package init(texts: Int = mostTexts, bytes: Int = mostBytes) { (self.texts, self.bytes) = (texts, bytes) }
+    /// In bytes, of one text: what is longer is kept with this length. The highest bit of a place is its form.
+    package static let longestText: UInt64 = 0x7FFF_FFFE
+    package var texts = mostTexts, bytes = mostBytes, longest = longestText
+    package init(texts: Int = mostTexts, bytes: Int = mostBytes, longest: UInt64 = longestText) { (self.texts, self.bytes, self.longest) = (texts, bytes, longest) }
 }
 
 /// The places are there, in the tool, also when there are none.

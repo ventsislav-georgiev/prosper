@@ -23,7 +23,10 @@ protocol ProcessLabRowsSource: AnyObject {
     func copyRows(_ rows: IndexSet)
     /// `present` shows a sheet over the window of the table.
     func rowMenu(_ rows: IndexSet, present: @escaping (NSWindow) -> Void) -> [NSMenuItem]
+    /// #3530: which rows are on screen, whenever that changes.
+    func rowsSeen(_ rows: Range<Int>)
 }
+extension ProcessLabRowsSource { func rowsSeen(_ rows: Range<Int>) {} }
 
 struct ProcessLabRowsView: NSViewRepresentable {
     let source: any ProcessLabRowsSource
@@ -87,6 +90,11 @@ final class ProcessLabRowsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true
         addSubview(scroll)
+        scroll.contentView.postsBoundsChangedNotifications = true
+        scroll.contentView.postsFrameChangedNotifications = true
+        for name in [NSView.boundsDidChangeNotification, NSView.frameDidChangeNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(tellSeen), name: name, object: scroll.contentView)
+        }
         applyLook()
     }
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
@@ -96,10 +104,19 @@ final class ProcessLabRowsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         scroll.frame = bounds
     }
 
+    @objc private func tellSeen() {
+        let part = table.rows(in: table.visibleRect)
+        source?.rowsSeen(part.length > 0 ? part.location..<part.location + part.length : 0..<0)
+    }
+
     func look(at generation: Int) {
         guard generation != look.generation else { return }
         look = ProcessTableLook(generation: generation)
         applyLook()
+        renew()
+    }
+    /// The rows are the same, and what they say may be new. A cell that says the same is not touched.
+    func renew() {
         table.enumerateAvailableRowViews { view, row in
             (view as? ProcessRowView)?.show(source?.rowSpoken(row) ?? "", look)
             for (n, column) in columns.enumerated() where n < view.numberOfColumns {
@@ -130,6 +147,8 @@ final class ProcessLabRowsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         table.reloadData()
         table.tile()
         if table.numberOfRows > 0 { table.scrollRowToVisible(0) }
+        // Not while SwiftUI draws: who hears it may publish.
+        DispatchQueue.main.async { [weak self] in self?.tellSeen() }
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { source?.rowCount ?? 0 }

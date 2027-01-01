@@ -19,9 +19,12 @@ package struct MemoryTextFinder: PointerMapPrivate {
         package let address: UInt64
         /// The length, and in the highest bit the form.
         private let packed: UInt32
-        init(_ address: UInt64, _ length: UInt64, _ form: TextForm) {
+        /// What is longer than `longest` is cut: never reckon with this length where a text ends.
+        init(_ address: UInt64, _ length: UInt64, _ form: TextForm, longest: UInt64 = MemoryTextsLimits.longestText) {
             self.address = address
-            packed = UInt32(min(length, 0x7FFF_FFFE)) | (form == .utf16 ? 1 << 31 : 0)
+            let cut = min(length, longest, MemoryTextsLimits.longestText)
+            // Whole units of UTF-16.
+            packed = form == .utf16 ? UInt32(cut & ~1) | 1 << 31 : UInt32(cut)
         }
         package var length: UInt32 { packed & 0x7FFF_FFFF }
         package var form: TextForm { packed >> 31 == 1 ? .utf16 : .utf8 }
@@ -36,7 +39,9 @@ package struct MemoryTextFinder: PointerMapPrivate {
     // The first byte of a unit of UTF-16, and the first unit of a pair.
     private var low: UInt8?, high: UInt32 = 0, highAt: UInt64 = 0
     /// Texts of UTF-8 inside the run of UTF-16 that is open: its end says which counts.
-    private var waiting: [(place: Place, isWanted: Bool)] = []
+    private var waiting: [Text] = []
+    /// From its first byte to the one after its last, however long: only `keep` cuts it.
+    private typealias Text = (range: Range<UInt64>, form: TextForm, isWanted: Bool)
     private static let mostWaiting = 4096
     /// It held more of them than are kept waiting, so they count.
     private var isBeaten = false
@@ -145,7 +150,7 @@ package struct MemoryTextFinder: PointerMapPrivate {
     private mutating func closeByteText(hasZero: Bool = false) {
         guard utf8.count > 0 else { return }
         if utf8.isText {
-            let text = (utf8.place, utf8.isFiltered())
+            let text = utf8.text
             if utf16.count > 0, !isBeaten, utf8.end > utf16.start, !hasZero || utf8.start > utf16.start + 1 { waiting.append(text) } else {
                 if !isBeaten, utf8.end > utf16.start { utf16.empty() }   // it covers all of that run, or there is none
                 keep(text)
@@ -164,13 +169,13 @@ package struct MemoryTextFinder: PointerMapPrivate {
         let length = utf16.end - utf16.start
         if !isBeaten, utf16.isText, hasEnd || utf16.alike * 2 >= utf16.count || utf16.count >= 32, utf16.ascii * 4 < length * 3, utf16.hollow * 2 < utf16.count {
             var covered: UInt64 = 0
-            for text in waiting { covered += min(text.place.address + UInt64(text.place.length), utf16.end) - max(text.place.address, utf16.start) }
+            for text in waiting { covered += min(text.range.upperBound, utf16.end) - max(text.range.lowerBound, utf16.start) }
             if utf8.isText, utf8.start < utf16.end, utf8.end > utf16.start { covered += min(utf8.end, utf16.end) - max(utf8.start, utf16.start) }
             if covered * 2 < length {
                 waiting.removeAll(keepingCapacity: true)
                 if utf8.count > 0, utf8.start < utf16.end { utf8.empty() }
                 if missing > 0, leadAt < utf16.end { missing = 0 }
-                keep((utf16.place, utf16.isFiltered()))
+                keep(utf16.text)
             }
         }
         keepWaiting()
@@ -180,15 +185,15 @@ package struct MemoryTextFinder: PointerMapPrivate {
 
     private mutating func keepWaiting() {
         for text in waiting { keep(text) }
-        if let last = waiting.last { freeFrom = last.place.address + UInt64(last.place.length) }
+        if let last = waiting.last { freeFrom = last.range.upperBound }
         waiting.removeAll(keepingCapacity: true)
     }
 
-    private mutating func keep(_ text: (place: Place, isWanted: Bool)) {
+    private mutating func keep(_ text: Text) {
         guard text.isWanted, full == nil else { return }
         if places.count >= limits.texts { full = .texts }
         else if (places.count + 1) * MemoryLayout<Place>.stride > limits.bytes { full = .bytes }
-        else { places.append(text.place) }
+        else { places.append(Place(text.range.lowerBound, text.range.upperBound - text.range.lowerBound, text.form, longest: limits.longest)) }
     }
 
     // MARK: a run
@@ -207,7 +212,8 @@ package struct MemoryTextFinder: PointerMapPrivate {
 
         init(_ form: TextForm, _ least: Int, _ filter: Filter?) { (self.form, self.least, self.filter) = (form, least, filter) }
 
-        var place: Place { Place(start, end - start, form) }
+        /// Of a run that is not empty.
+        var text: Text { (start..<end, form, isFiltered()) }
         var isText: Bool { count >= least && hasLetter && !isOneCharacter }
 
         mutating func take(_ scalar: UInt32, _ kind: UInt8, _ at: UInt64, _ after: UInt64) {

@@ -1,0 +1,78 @@
+{
+ "entry": 3530,
+ "filter": "ProcessLabMemoryTextsTests",
+ "mutants": [
+  {
+   "name": "an-older-answer-is-shown",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabMemoryTexts.swift",
+   "old": "        guard mine == number else { return }\n        isAsking = false",
+   "new": "        isAsking = false",
+   "filter": "ProcessLabMemoryTextsTests/testWhatAnOlderLookAnsweredIsNeverShown",
+   "expect": "killed"
+  },
+  {
+   "name": "the-limit-is-not-said",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabMemoryTexts.swift",
+   "old": "guard gaveWay, found.end == .cancelled else { return found.words(locale: locale) }",
+   "new": "guard gaveWay, found.end == .cancelled else { return gaps(found) }",
+   "filter": "ProcessLabMemoryTextsTests/testEveryEndSaysWhy",
+   "expect": "killed"
+  },
+  {
+   "name": "a-changed-text-is-shown-as-it-was",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabMemoryTexts.swift",
+   "old": "        pane?.renew()\n",
+   "new": "        if rows.isEmpty { pane?.renew() }\n",
+   "filter": "ProcessLabMemoryTextsTests/testATextThatChangedOrWentIsShownAsItIsNow",
+   "expect": "killed"
+  },
+  {
+   "name": "each-letter-starts-a-look-at-once",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabMemoryTexts.swift",
+   "old": "begin(after: Self.rest)",
+   "new": "begin(after: nil)",
+   "filter": "ProcessLabMemoryTextsTests/testTheFilterWaitsAndTheOthersDoNot",
+   "expect": "killed"
+  },
+  {
+   "name": "close-keeps-the-places",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabMemoryTexts.swift",
+   "old": "        session.stopTexts(keeps: false)\n        session.onTexts",
+   "new": "        session.stopTexts(keeps: true)\n        session.onTexts",
+   "filter": "ProcessLabMemoryTextsTests/testTheLabOpensOneWindowAndClosesIt",
+   "expect": "killed"
+  },
+  {
+   "name": "a-covered-window-goes-on-asking",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabMemoryTexts.swift",
+   "old": "page(mine, wanted) { $0.isVisible }",
+   "new": "page(mine, wanted) { _ in true }",
+   "filter": "ProcessLabMemoryTextsTests/testACoveredWindowAsksNothing",
+   "expect": "killed"
+  },
+  {
+   "name": "raw-text-is-shown",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabMemoryTexts.swift",
+   "old": "return ImageReadable.shown(text) + ",
+   "new": "return text + ",
+   "filter": "ProcessLabMemoryTextsTests/testMeanTextIsCleanedEverywhere",
+   "expect": "killed"
+  },
+  {
+   "name": "the-search-of-the-person-is-refused",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+   "old": "            onTexts(.gaveWay)\n            return stopTexts(keeps: true)",
+   "new": "            afterTexts = nil\n            return handle(.refused(number, .badRule))",
+   "filter": "ProcessLabSessionTests/testASearchOfThePersonEndsTheLookForTextsAndBeginsThen",
+   "expect": "killed"
+  },
+  {
+   "name": "a-long-text-is-weighed-with-its-cut-end",
+   "file": "app/Sources/ProcessMemoryCore/MemoryTextFinder.swift",
+   "old": "covered += min(text.range.upperBound, utf16.end) - max(text.range.lowerBound, utf16.start)",
+   "new": "covered += max(min(text.range.lowerBound + limits.longest, utf16.end), max(text.range.lowerBound, utf16.start)) - max(text.range.lowerBound, utf16.start)",
+   "filter": "ProcessMemoryTextFinderTests/testATextLongerThanIsKeptIsWeighedWithItsTrueEnd",
+   "expect": "killed"
+  }
+ ]
+}

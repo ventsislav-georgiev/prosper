@@ -17,6 +17,9 @@ final class ProcessLabWindow {
     private(set) var names: ProcessLabOwnNamesWindow?
     /// #3446: the window of the memory regions, one at a time.
     private(set) var regions: ProcessLabRegionsWindow?
+    /// #3530: the window of the texts in the memory, one at a time.
+    private(set) var texts: ProcessLabMemoryTextsWindow?
+    var makeTexts: (ProcessLabModel) -> ProcessLabMemoryTextsWindow = { ProcessLabMemoryTextsWindow(ProcessLabMemoryTexts($0)) }
     /// #3445: the window of the bytes, one at a time.
     private(set) var bytes: ProcessLabBytesWindow?
     var makeBytes: (ProcessLabModel) -> ProcessLabBytesWindow = { .live($0) }
@@ -85,6 +88,7 @@ final class ProcessLabWindow {
         model.showHotkeys = { [weak self, weak model, weak window] in if let model, let window { self?.begin(model.hotkeys.sheet(for: .search), window) } }      // #3450
         model.own.isReadElsewhere = { [weak self] in self?.files != nil || self?.code?.model.isVisible == true }
         model.showRegions = { [weak self] in self?.showRegions() }
+        model.showTexts = { [weak self] in self?.showTexts() }      // #3530
         model.showChanges = { [weak self] in self?.showChanges() }
         model.showSmallPanel = { [weak self] in self?.showSmallPanel() }
         model.showBytes = { [weak self] in self?.showBytes($0) }
@@ -121,6 +125,7 @@ final class ProcessLabWindow {
         files?.close()
         names?.close()
         regions?.close()
+        texts?.close()
         bytes?.close()
         code?.close()
         picture?.close()
@@ -190,6 +195,7 @@ final class ProcessLabWindow {
         new.model.showBytes = { [weak self] in self?.showBytes($0) }
         new.model.showCode = { [weak self] in self?.showCode($0) }      // #3481
         new.model.showPicture = { [weak self] in self?.showPicture($0) }        // #3502
+        new.model.showTexts = { [weak self] in self?.showTexts() }      // #3530
         new.model.whyNotSearch = { [weak model] in model?.whyNotSearchOnly }
         new.model.search = { [weak self] region in
             guard let self, let model = self.model else { return nil }
@@ -199,6 +205,16 @@ final class ProcessLabWindow {
         }
         new.onClose = { [weak self] in self?.regions = nil }
         regions = new
+        new.show()
+    }
+
+    /// #3530
+    private func showTexts() {
+        guard let model else { return }
+        if let texts { return texts.show() }
+        let new = makeTexts(model)
+        new.onClose = { [weak self] in self?.texts = nil }
+        texts = new
         new.show()
     }
 

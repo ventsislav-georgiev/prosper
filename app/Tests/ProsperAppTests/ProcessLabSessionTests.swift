@@ -282,8 +282,6 @@ final class ProcessLabSessionTests: XCTestCase {
         session.makeMap()
         XCTAssertEqual(session.words, MemoryNo.textsRun.words)
         session.findPaths(to: 1)
-        session.send(.value("5"))
-        session.send(.search)
         XCTAssertEqual(tool.asked.count, asked, "one long job at a time")
         let now = MemoryTextsProgress(number: second, done: 1, all: 2, texts: 1), found = MemoryTextsFound(number: second, count: 2, end: .done)
         await rig.say(.textsProgress(now))
@@ -320,6 +318,62 @@ final class ProcessLabSessionTests: XCTestCase {
         XCTAssertFalse(tool.said.contains("cancel"), "that would end other work too")
         session.close()
         XCTAssertTrue(session.findTexts(readOnlyToo: false, least: 5, typed: "") == nil)
+    }
+
+    /// #3530
+    func testASearchOfThePersonEndsTheLookForTextsAndBeginsThen() async throws {
+        var rig = Rig()
+        var session: ProcessLabSession { rig.session }
+        var tool: LabMadeUpTool { rig.tool }
+        let heard = Shared<[ProcessLabSession.TextsNews]>([])
+        func isSearching() -> Bool { if case .searching = session.panel.phase { true } else { false } }
+        func isFirst(_ ask: MemoryAsk?) -> Bool { if case .first? = ask { true } else { false } }
+        /// Of another program each time.
+        func look() async throws -> UInt32 {
+            rig = Rig()
+            await rig.open()
+            session.onTexts = { news in heard.change { $0.append(news) } }
+            session.send(.value("5"))
+            let number = try XCTUnwrap(session.findTexts(readOnlyToo: false, least: 5, typed: ""))
+            await rig.answer(.success(.started))
+            return number
+        }
+
+        let first = try await look(), found = MemoryTextsFound(number: first, count: 2, end: .cancelled)
+        session.send(.search)
+        XCTAssertEqual(tool.asked.last, .stopTexts(keeps: true))
+        XCTAssertEqual(heard.value, [.gaveWay])
+        XCTAssertTrue(isSearching())
+        XCTAssertTrue(session.findTexts(readOnlyToo: false, least: 5, typed: "") == nil, "it waits for the search")
+        await rig.answer(.success(.heard))
+        XCTAssertFalse(tool.asked.contains(where: isFirst), "the look has not ended yet")
+        await rig.say(.textsFound(found))
+        XCTAssertTrue(isFirst(tool.asked.last))
+        XCTAssertEqual(heard.value.last, .found(found))
+        await rig.answer(.success(.started))
+        await rig.say(.done(found: 0))
+        XCTAssertFalse(isSearching())
+        XCTAssertTrue(session.words == nil)
+
+        // Cancelled before it began; the look ends all the same, and nothing begins then.
+        let second = try await look()
+        session.send(.search)
+        session.send(.cancel)
+        XCTAssertFalse(isSearching())
+        await rig.answer(.success(.heard))
+        await rig.say(.textsFound(MemoryTextsFound(number: second, count: 0, end: .cancelled)))
+        XCTAssertFalse(tool.asked.contains(where: isFirst))
+
+        // The window of the texts is closed meanwhile: the search is asked for behind that.
+        _ = try await look()
+        session.send(.search)
+        session.stopTexts(keeps: false)
+        XCTAssertEqual(tool.asked.suffix(2).first, .stopTexts(keeps: false))
+        XCTAssertTrue(isFirst(tool.asked.last))
+
+        // The program ends meanwhile.
+        await rig.say(.over(MemoryOver(.ended, "It ended.")))
+        XCTAssertFalse(isSearching())
     }
 
     func testPathsAreSearchedForAskedAboutAndShown() async {

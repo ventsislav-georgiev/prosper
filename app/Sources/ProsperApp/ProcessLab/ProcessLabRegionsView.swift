@@ -60,6 +60,9 @@ struct ProcessLabRegionsView: View {
             Text(verbatim: model.shown.map(model.words.sum) ?? " ").monospacedDigit().font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
                 .help("The sizes count addresses, not memory in use. Free gaps between regions are left out.")
+            if model.stand == .open, model.showTexts != nil {
+                ProcessButton(title: ProcessLabMemoryTextsWindow.title) { [weak model] in model?.showTexts?() }.help("Finds the texts in the memory of this program")
+            }
             if model.shown?.query.isEmpty == false {
                 ProcessButton(title: "Show All") { [weak model] in model?.emptyFilters() }.help("Empties the filters")
             }

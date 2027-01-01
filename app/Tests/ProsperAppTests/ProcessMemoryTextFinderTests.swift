@@ -105,6 +105,16 @@ final class ProcessMemoryTextFinderTests: XCTestCase {
         XCTAssertEqual(find(wide("Hell\u{1F600}")).map(\.length), [12])
     }
 
+    /// #3530: the run of UTF-16 that is open at the end of the text began further behind its start than a text is kept long.
+    func testATextLongerThanIsKeptIsWeighedWithItsTrueEnd() {
+        // These two are no character of UTF-16, so its run begins anew behind them. The control character is no zero: both readings wait.
+        let text = Array((String(repeating: "Здравей", count: 2) + "\r\r" + String(repeating: "свят", count: 20)).utf8), bytes = text + [7, 0] + Array("Hello".utf8) + [0]
+        let hello = Hit(at: text.count + 2, length: 5, form: .utf8)
+        XCTAssertEqual(find(bytes), [Hit(at: 0, length: text.count, form: .utf8), hello])
+        XCTAssertEqual(find(bytes, limits: .init(longest: 8)), [Hit(at: 0, length: 8, form: .utf8), hello])
+        XCTAssertEqual(find(wide("Здравей") + [0, 0], limits: .init(longest: 7)), [Hit(at: 0, length: 6, form: .utf16)], "whole units")
+    }
+
     func testAnAccentBelongsToTheTextButBeginsNone() {
         let text = "Cafe\u{301}s"
         XCTAssertEqual(find(Array(text.utf8)).map(\.length), [7])

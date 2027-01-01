@@ -299,7 +299,7 @@ final class ProcessLabSession: ObservableObject {
         if pointersMap != .none { pointersMap = .none }
         if pointerPaths != .none { pointerPaths = .none }
         changes.forget()
-        textsNumber = nil
+        (afterTexts, textsNumber) = (nil, nil)
     }
 
     private func end(_ over: MemoryOver) {
@@ -376,6 +376,8 @@ final class ProcessLabSession: ObservableObject {
     var onTexts: (TextsNews) -> Void = { _ in }
     /// The look that runs; each has another number, also those of another program.
     private var textsNumber: UInt32?, lastTexts: UInt32 = 0
+    /// #3530: the search of the person that begins when this look has ended, which it was told to.
+    private var afterTexts: (number: Int, begin: @MainActor () -> Void)?
 
     /// Nothing is asked of the tool without the yes of the person, nor once it is being taken back. nil: the program is gone.
     /// #3503: nothing else in the app has the tool write, so each write is in `changes`.
@@ -476,7 +478,10 @@ final class ProcessLabSession: ObservableObject {
             (next.base, next.repeats) = (base, repeats)
             search(number, isFirst: false, .next(next), rule)
         case .cancel(let number):
-            if pause.cancelWaiting() { handle(.finished(number, .stopped(.cancelled))) }      // it had not begun
+            if afterTexts?.number == number {
+                afterTexts = nil
+                handle(.finished(number, .stopped(.cancelled)))
+            } else if pause.cancelWaiting() { handle(.finished(number, .stopped(.cancelled))) }      // it had not begun
             else if running?.number == number { tool?.cancel() }
         case .undo:
             edition += 1
@@ -501,9 +506,15 @@ final class ProcessLabSession: ObservableObject {
 
     /// #3451: with the tick, once the program stands still.
     private func search(_ number: Int, isFirst: Bool, _ question: MemoryAsk, _ rule: ScanRule) {
-        if isMapping || isFinding || isLookingForTexts {
-            words = (isMapping ? MemoryNo.mapRuns : isFinding ? .pathsRun : .textsRun).words
+        if isMapping || isFinding {
+            words = (isMapping ? MemoryNo.mapRuns : .pathsRun).words
             return handle(.refused(number, .badRule))
+        }
+        // #3530: the tool takes no search before the look is over, and says so in its news.
+        if isLookingForTexts {
+            afterTexts = (number, { [weak self] in self?.search(number, isFirst: isFirst, question, rule) })
+            onTexts(.gaveWay)
+            return stopTexts(keeps: true)
         }
         pause.search(begin: { [weak self] in self?.begin(number, isFirst: isFirst, question, rule) }, refuse: { [weak self] no in
             self?.words = no.words
@@ -633,7 +644,8 @@ final class ProcessLabSession: ObservableObject {
     // MARK: the texts in the memory
 
     /// #3514: how the look for texts with a number goes on. Only what belongs to the newest one is told.
-    enum TextsNews: Equatable { case progress(MemoryTextsProgress), found(MemoryTextsFound), stopped(MemoryTextsStop), refused(String) }
+    /// `gaveWay`: #3530: a search of the person ends it; what was found until then comes as `found`.
+    enum TextsNews: Equatable { case progress(MemoryTextsProgress), found(MemoryTextsFound), stopped(MemoryTextsStop), refused(String), gaveWay }
 
     private var isLookingForTexts: Bool { textsNumber != nil }
 
@@ -660,7 +672,7 @@ final class ProcessLabSession: ObservableObject {
             case .success: session.disagree()
             case .failure(let no):
                 guard session.textsNumber == number else { return }
-                session.textsNumber = nil
+                session.textsEnded()
                 session.onTexts(.refused(no == .scan(.alreadyScanning) ? Self.searchRuns : no.words ?? MemoryNo.badTexts.words ?? ""))
             }
         }
@@ -671,13 +683,20 @@ final class ProcessLabSession: ObservableObject {
     func stopTexts(keeps: Bool) {
         guard state == .open else { return }
         if keeps, !isLookingForTexts { return }
-        if !keeps { textsNumber = nil }
         ask(.stopTexts(keeps: keeps)) { session, answer in
             switch answer {
             case .success(.heard), .failure: break
             case .success: session.disagree()
             }
         }
+        // Behind that question: then the tool has given the look up, and takes a search.
+        if !keeps { textsEnded() }
+    }
+
+    private func textsEnded() {
+        let next = afterTexts
+        (textsNumber, afterTexts) = (nil, nil)
+        next?.begin()
     }
 
     private func hearTexts(_ news: MemoryNews) {
@@ -685,11 +704,11 @@ final class ProcessLabSession: ObservableObject {
         case .textsProgress(let now): if now.number == textsNumber { onTexts(.progress(now)) }
         case .textsFound(let found):
             guard found.number == textsNumber else { return }
-            textsNumber = nil
+            textsEnded()
             onTexts(.found(found))
         case .textsStopped(let number, let why):
             guard number == textsNumber else { return }
-            textsNumber = nil
+            textsEnded()
             onTexts(.stopped(why))
         default: break
         }
