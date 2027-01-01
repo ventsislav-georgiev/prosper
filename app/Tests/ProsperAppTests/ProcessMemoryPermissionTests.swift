@@ -1,5 +1,5 @@
 import Foundation
-import ProcessMemoryCore
+@testable import ProcessMemoryCore
 import XCTest
 
 private extension [AgentPermission.Event] {
@@ -282,6 +282,113 @@ final class ProcessMemoryPermissionTests: XCTestCase {
         XCTAssertEqual(rig.send([.end(.stopped), .cleanedUp]).last, .offerPutBack(count: 1))
     }
 
+    // MARK: Stop, a switch and the tool's end around Put Back
+
+    /// After the agent's own `lab.close` nobody has said no yet.
+    func testStopDuringTheOfferIsOneNoAndTheOfferStays() {
+        let offer = Self.changed.then(.command(.close, from: Self.session), .cleanedUp)
+        let rig = Rig(offer)
+        XCTAssertEqual(rig.send(.end(.stopped)), [.rememberNo(.read)])
+        XCTAssertEqual(rig.send(.end(.stopped)), [], "once")
+        XCTAssertEqual(rig.send(.tick, after: .milliseconds(599_999)), [], "its ten minutes go on")
+        XCTAssertEqual(rig.send(.undo(row: 1)), [.putBack(rows: [1])])
+        XCTAssertEqual(rig.send(.end(.stopped)), [], "and not once more for the other state")
+
+        let running = Rig(offer.then(.putBack))
+        XCTAssertEqual(running.send([.end(.stopped), .end(.stopped)]), [.rememberNo(.read)])
+        XCTAssertEqual(running.send([.rowPutBack(row: 1, .back), .rowPutBack(row: 2, .back)]).last, .closeTool, "it goes on")
+
+        let stopped = Rig(Self.changed.then(.end(.stopped), .cleanedUp))
+        XCTAssertEqual(stopped.send(.end(.stopped)), [], "the no was given at the end")
+        XCTAssertEqual(Rig(offer).send(.leave), [.closeTool], "the offer's own bar closed is no no")
+        XCTAssertEqual(Rig(offer.then(.undo(row: 1))).send(.leave), [])
+        XCTAssertEqual(Rig(offer).send(.end(.sessionEnded)), [], "only Stop is one")
+    }
+
+    /// "Stop All Use of Process Lab": the same event to each permission.
+    func testStopAllGivesOneNoEachAndLeavesTheOffers() {
+        let changing = Rig(Self.changed), asking = Rig(Self.ask)
+        let offering = Rig(Self.changed.then(.command(.close, from: Self.session), .cleanedUp))
+        XCTAssertEqual(offering.send(.tick, after: .seconds(300)), [])
+        let all = [changing, offering, asking]
+        XCTAssertEqual(all.map { $0.send(.end(.stopped)) }, [
+            [.endCommands(.stopped), .rememberNo(.read)] + cleaning,
+            [.rememberNo(.read)],
+            [.endCommands(.stopped), .closeQuestion, .rememberNo(.read), .closeTool],
+        ])
+        XCTAssertEqual(all.map { $0.send(.end(.stopped)) }, [[], [], []], "pressed twice")
+        XCTAssertEqual(changing.send(.cleanedUp), [.offerPutBack(count: 2)])
+        XCTAssertEqual(offering.send(.tick, after: .milliseconds(299_999)), [])
+        XCTAssertEqual(offering.send(.tick, after: .milliseconds(1)), [.closeTool], "ten minutes from its own start")
+        XCTAssertEqual(changing.send(.tick, after: .milliseconds(599_999)), [])
+        XCTAssertEqual(changing.send(.putBack), [.putBack(rows: [1, 2])])
+    }
+
+    func testAnEndDuringPutBackFinishesTheRowInHandBeforeTheToolCloses() {
+        let running = Self.changed.then(.command(.close, from: Self.session), .cleanedUp, .putBack)
+        for cause in Permission.EndCause.allCases where ![.stopped, .closedByAgent, .sessionEnded].contains(cause) {
+            let rig = Rig(running)
+            XCTAssertEqual(rig.send(.end(cause)), [.finishWrite], "\(cause)")
+            // Row 1 was answered before the order arrived: row 2 can be in hand, so this is no answer to it.
+            XCTAssertEqual(rig.send([.rowPutBack(row: 1, .back), .end(cause), .putBack, .leave]), [], "\(cause)")
+            XCTAssertEqual(rig.send(.writeDone(.failed)), [.closeTool], "holds and hits went before the offer")
+            XCTAssertEqual(rig.send([.writeDone(.failed), .rowPutBack(row: 2, .back), .toolGone]), [])
+        }
+        let silent = Rig(running)
+        XCTAssertEqual(silent.send(.end(.agentControlOff), after: .seconds(1)), [.finishWrite])
+        XCTAssertEqual(silent.send(.rowPutBack(row: 1, .back), after: .milliseconds(1_999)), [])
+        XCTAssertEqual(silent.send(.tick, after: .milliseconds(1)), [.endToolProcess], "2 s from the end on")
+        XCTAssertEqual(silent.send([.writeDone(.failed), .toolGone]), [])
+    }
+
+    private static func isOver(_ state: Permission.State) -> Bool {
+        switch state {
+        case .ended(_, .closed), .refused: true
+        case .none, .asking, .reading, .changing, .ending, .ended: false
+        }
+    }
+
+    /// What a permission still holds. The private ones are found by name: a new name is red below.
+    private static func kept(_ permission: Permission) -> [String] {
+        let fields = Mirror(reflecting: permission).children.map { ($0.label ?? "", "\($0.value)") }
+        let empty = ["changes": "[]", "saved": "0", "saving": "nil", "writes": "false"]
+        let missing = Set(empty.keys).subtracting(fields.map(\.0)).map { "no field \($0)" }
+        let filled = fields.filter { name, value in empty[name].map { $0 != value } ?? false }.map(\.0)
+        return (filled + missing).sorted()
+    }
+
+    func testNothingIsKeptAfterTheLastState() {
+        let save = Event.command(.save(bytes: 5), from: Self.session)
+        let full = Self.changed.then(save, .saveDone(wrote: 5), save), writing = full.then(.writeWanted)
+        XCTAssertEqual(Self.kept(Rig(writing).permission), ["changes", "saved", "saving", "writes"])
+        let offer = full.then(.command(.close, from: Self.session), .cleanedUp)
+        XCTAssertEqual(Self.kept(Rig(offer).permission), ["changes"], "the files went before the offer")
+
+        let silentAfter: [[Event]] = [writing.then(.end(.stopped)), full.then(.end(.stopped)), offer.then(.undo(row: 1)),
+                                      offer.then(.undo(row: 1), .end(.extensionOff))]
+        for steps in [full, writing, offer] + silentAfter {
+            let rig = Rig(steps)
+            _ = rig.send(.toolGone)
+            XCTAssertTrue(Self.isOver(rig.permission.state))
+            XCTAssertEqual(Self.kept(rig.permission), [], "the tool went after \(steps.suffix(2))")
+        }
+        for steps in silentAfter {
+            let rig = Rig(steps)
+            XCTAssertEqual(rig.send(.tick, after: .seconds(2)), [.endToolProcess])
+            XCTAssertEqual(Self.kept(rig.permission), [], "silent after \(steps.suffix(2))")
+        }
+        let closes: [[Event]] = [offer.then(.leave), offer.then(.end(.extensionOff)), full.then(.end(.noBar), .cleanedUp),
+                                 offer.then(.undo(row: 1), .end(.extensionOff), .writeDone(.failed))]
+        for steps in closes {
+            let rig = Rig(steps)
+            XCTAssertEqual(rig.all.last, .closeTool)
+            XCTAssertEqual(Self.kept(rig.permission), [], "closed after \(steps.suffix(2))")
+        }
+        let late = Rig(offer)
+        XCTAssertEqual(late.send(.tick, after: .seconds(600)), [.closeTool])
+        XCTAssertEqual(Self.kept(late.permission), [])
+    }
+
     // MARK: Yes, no and what may be done
 
     func testReadingStandsWhenOnlyChangingIsRefused() {
@@ -553,13 +660,21 @@ final class ProcessMemoryPermissionTests: XCTestCase {
         undo 2 | putBack(rows: [2]) | putting back
         undo 9 | refuse(nothingToUndo) |
         \(forbids), leave, 10 min | closeTool | closing
+        end stopped | rememberNo(read) |
         tool gone | | gone
         """)
         add("putting back", offered.then(.undo(row: 1)), over, "2 s, 10 min " + silent, """
         put back, undo 2 | putBack(rows: [2]) |
         undo 1, undo 9 | refuse(nothingToUndo) |
         row 1 | tellPutBack(PutBackCount(back: 1, different: 0, failed: 0)) | offered
-        \(forbids) | closeTool | closing
+        \(forbids) | finishWrite | ending write
+        end stopped | rememberNo(read) |
+        tool gone | | gone
+        """)
+        add("ending write", offered.then(.undo(row: 1), .end(.agentControlOff)), over, "2 s, 10 min " + silent, """
+        undo 1, undo 2, undo 9 | refuse(ended(closedByAgent)) |
+        written, undone, write failed | closeTool | closing
+        end stopped | rememberNo(read) |
         tool gone | | gone
         """)
         add("closing", offered.then(.leave), over, "2 s, 10 min " + silent, """
@@ -631,7 +746,9 @@ final class ProcessMemoryPermissionTests: XCTestCase {
         var asked: Permission.Access?, pressed: Permission.Access?, permit: PortPermit?, may: Permission.Access?
         var holding = false, over = false, dead = false, offered = false
         var once: Set<String> = [], putBack: Set<Int> = []
-        var writes = 0, changePorts = 0, rows = 0
+        /// A write of the agent, and the rows of Put Back not yet answered.
+        var writing = false, rowsInHand: Set<Int> = [], finishing = false
+        var writes = 0, changePorts = 0, rows = 0, rowsFinished = 0
 
         mutating func take(_ event: Event, _ orders: [Order]) -> String? {
             if case .button(let button) = event, asked != nil {
@@ -639,6 +756,13 @@ final class ProcessMemoryPermissionTests: XCTestCase {
             }
             if case .port(target) = event, let permit, !over { may = permit.access }
             if case .port = event { permit = nil }
+            if case .writeDone = event {
+                writing = false
+                if finishing { (rowsInHand, finishing) = ([], false) }
+            }
+            if case .rowPutBack(let row, _) = event { rowsInHand.remove(row) }
+            // Changing can be refused again after "Ask Me Again".
+            if event == .askMeAgain { once.remove("no to change") }
             for order in orders { if let problem = carryOut(order) { return "\(problem) at \(order)" } }
             if event == .toolGone { (holding, dead) = (false, true) }
             return nil
@@ -662,6 +786,7 @@ final class ProcessMemoryPermissionTests: XCTestCase {
             case .write:
                 guard may == .change, !over, !dead else { return "a write without changing" }
                 writes += 1
+                writing = true
             case .run(let command):
                 guard may != nil, !over, !dead else { return "a command without a permission" }
                 if command == .change {
@@ -675,7 +800,11 @@ final class ProcessMemoryPermissionTests: XCTestCase {
             case .endCommands:
                 over = true
                 return first("end")
-            case .finishWrite: return first("finish")
+            case .finishWrite:
+                guard writing || !rowsInHand.isEmpty else { return "nothing to finish" }
+                finishing = true
+                if !writing { rowsFinished += 1 }
+                return first(writing ? "finish" : "finish a row")
             case .deleteSearch: return first("delete")
             case .offerPutBack:
                 offered = true
@@ -683,13 +812,17 @@ final class ProcessMemoryPermissionTests: XCTestCase {
             case .putBack(let given):
                 guard offered, !dead, putBack.isDisjoint(with: given) else { return "put back without an offer, or twice" }
                 putBack.formUnion(given)
+                rowsInHand.formUnion(given)
                 rows += given.count
-            case .closeTool: return holding ? "closed with a hold" : dead ? "closed when gone" : first("close")
+            case .closeTool:
+                if writing || !rowsInHand.isEmpty { return "closed in the middle of a write" }
+                return holding ? "closed with a hold" : dead ? "closed when gone" : first("close")
             case .endToolProcess:
                 if dead { return "ended when gone" }
                 (holding, dead) = (false, true)
                 return first("kill")
-            case .tellAgent, .rememberNo, .refuse, .tellPutBack: break
+            case .rememberNo(let access): return first("no to \(access)")
+            case .tellAgent, .refuse, .tellPutBack: break
             }
             return nil
         }
@@ -720,13 +853,15 @@ final class ProcessMemoryPermissionTests: XCTestCase {
 
     func testTenThousandRandomListsKeepTheRules() {
         var random = SplitMix(state: 3071)
-        var writes = 0, changePorts = 0, rows = 0, holds = 0
+        var writes = 0, changePorts = 0, rows = 0, holds = 0, rowsFinished = 0
         for list in 0..<10_000 {
             let rig = Rig()
             var tool = Tool(), sent: [String] = []
             func send(_ event: Event, _ wait: Duration) -> Bool {
                 sent.append("\(event) after \(wait)")
-                guard let problem = tool.take(event, rig.send(event, after: wait)) else { return true }
+                let orders = rig.send(event, after: wait), isOver = Self.isOver(rig.permission.state)
+                let left = isOver && (!rig.permission.changes.isEmpty || rig.permission.saved != 0)
+                guard let problem = tool.take(event, orders) ?? (left ? "something is kept after the last state" : nil) else { return true }
                 XCTFail("list \(list): \(problem)\n\(sent.joined(separator: "\n"))")
                 return false
             }
@@ -746,13 +881,16 @@ final class ProcessMemoryPermissionTests: XCTestCase {
                 guard send(event, .seconds(wait)) else { return }
             }
             guard !tool.holding, Self.name(rig.permission.state) == "gone" else { return XCTFail("list \(list): a hold is left") }
+            guard Self.kept(rig.permission) == [] else { return XCTFail("list \(list): kept \(Self.kept(rig.permission))") }
             writes += tool.writes
+            rowsFinished += tool.rowsFinished
             changePorts += tool.changePorts
             rows += tool.rows
         }
         for (what, count) in [("writes", writes), ("ports", changePorts), ("rows put back", rows), ("holds", holds)] {
             XCTAssertGreaterThan(count, 500, "the lists reach too few \(what)")
         }
+        XCTAssertGreaterThan(rowsFinished, 20, "the lists reach too few ends during Put Back")
     }
 
     // MARK: The source
@@ -766,6 +904,17 @@ final class ProcessMemoryPermissionTests: XCTestCase {
         let type = try XCTUnwrap(source.firstMatch(of: /public struct PortPermit: Hashable, Sendable \{(?s:.*?)\n\}/)).output
         XCTAssertEqual(type.matches(of: /init\(/).count, 1)
         XCTAssertTrue(type.contains("    fileprivate init("))
+        // Nothing public carries one but the order to ask for the port.
+        let carriers = source.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { $0.contains("PortPermit") && !$0.hasPrefix("//") }
+        XCTAssertEqual(carriers, [
+            "public struct PortPermit: Hashable, Sendable {",
+            "case askForPort(PortPermit)",
+            "case question, bar(PortPermit), macOS(PortPermit), session(PortPermit), port(PortPermit)",
+            "let permit = PortPermit(target: target, session: session, access: question.wants == .read ? .read : access)",
+        ])
+        XCTAssertEqual(source.matches(of: /\n        enum Step: Equatable, Sendable \{\n            case question, bar\(/).count, 1)
+        XCTAssertEqual(source.matches(of: /\n        var step = Step\.question\n/).count, 1, "not public, for reading either")
         XCTAssertTrue(source.firstMatch(of: /extension PortPermit|unsafeBitCast|\bdefault:|case _/) == nil)
     }
 }

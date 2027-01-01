@@ -95,7 +95,8 @@ public struct AgentPermission: Equatable, Sendable {
     }
 
     public enum EndCause: Equatable, Sendable, CaseIterable {
-        /// Stop, or the bar closed by the person. Counts as a no.
+        /// Stop, or the bar closed by the person. Counts as a no, also while Put Back is offered or running, which goes
+        /// on then. Closing the bar of the offer itself is `leave`, and not a no.
         case stopped
         case closedByAgent, targetEnded
         /// The number belongs to another program now: an exec, or another process.
@@ -149,6 +150,7 @@ public struct AgentPermission: Equatable, Sendable {
         case saveDone(wrote: UInt64)
         /// Right before each write, those of a hold too.
         case writeWanted
+        /// The one answer to `finishWrite` too. During Put Back its result counts for nothing.
         case writeDone(WriteResult)
         case end(EndCause)
         /// `letGoOfHolds` and what came with it are carried out.
@@ -197,7 +199,8 @@ public struct AgentPermission: Equatable, Sendable {
         case write
         /// First at every end: take no command any more, and end the running ones with this cause.
         case endCommands(EndCause)
-        /// Finish the write in flight or undo it, never half; then `writeDone`.
+        /// Finish the write in flight or undo it, never half; then `writeDone`. During Put Back that is the row in hand:
+        /// begin no other one, and answer `writeDone` at once when none is in hand.
         case finishWrite
         case letGoOfHolds
         /// Hits, list and saved files. The old values of the changes stay until the tool closes.
@@ -206,20 +209,22 @@ public struct AgentPermission: Equatable, Sendable {
         /// Each row answers with `rowPutBack`, over the port the tool still has. A row that fails stops none.
         case putBack(rows: [Int])
         case tellPutBack(PutBackCount)
-        /// The tool ends itself, and with it the port, the bar and the old values.
+        /// The tool ends itself, and with it the port, the bar and the old values. A write in hand got `finishWrite`
+        /// before this. Should the tool still have one, it owes the same before it ends: finished or undone, never half.
         case closeTool
-        /// It did not answer: end the process that was started, no other.
+        /// It did not answer for `toolTime`: end the process that was started, no other. Only this can cut a write.
         case endToolProcess
     }
 
     public struct Question: Equatable, Sendable {
-        public enum Step: Equatable, Sendable {
+        /// Not public: a permit waits in it from the button on, and leaves only in `Order.askForPort`.
+        enum Step: Equatable, Sendable {
             case question, bar(PortPermit), macOS(PortPermit), session(PortPermit), port(PortPermit)
         }
 
         public let wants: Access
         public let since: Duration
-        public internal(set) var step = Step.question
+        var step = Step.question
     }
 
     public enum Closing: Equatable, Sendable { case waiting(since: Duration), gone }
@@ -230,6 +235,7 @@ public struct AgentPermission: Equatable, Sendable {
         case closed(Closing)
     }
 
+    /// `write`: waits for `writeDone`, for a row of Put Back too when that may not go on.
     public enum EndStep: Equatable, Sendable { case write, cleaning }
 
     public enum State: Equatable, Sendable {
@@ -300,14 +306,14 @@ public struct AgentPermission: Equatable, Sendable {
             return [.foldQuestion, .tellAgent(.refused(.noAnswer))]
         case .ending(let cause, _, let since, _):
             guard isSilent(since) else { return [] }
-            state = .ended(cause, .closed(.gone))
+            closed(cause, .gone)
             return [.endToolProcess]
         case .ended(let cause, .offered(let until)):
             return now >= until ? close(cause) : []
         case .ended(let cause, .puttingBack(_, let since, _)),
              .ended(let cause, .closed(.waiting(let since))):
             guard isSilent(since) else { return [] }
-            state = .ended(cause, .closed(.gone))
+            closed(cause, .gone)
             return [.endToolProcess]
         case .refused(.waiting(let since)):
             guard isSilent(since) else { return [] }
@@ -426,12 +432,15 @@ public struct AgentPermission: Equatable, Sendable {
         case .writeWanted, .undo: return [.refuse(.ended(cause))]
         case .writeDone(let result):
             guard step == .write else { return [] }
+            // No write of the agent: it was a row of Put Back, and holds and hits went before the offer.
+            guard writes else { return close(cause) }
             writeEnded(result)
             state = .ending(cause, .cleaning, since: since, offers: offers)
             return Self.cleaning
         case .cleanedUp:
             guard step == .cleaning else { return [] }
             guard offers, !changes.isEmpty else { return close(cause) }
+            (saved, saving) = (0, nil)
             state = .ended(cause, .offered(until: now + Self.offerTime))
             return [.offerPutBack(count: changes.count)]
         case .end(let other):
@@ -439,7 +448,7 @@ public struct AgentPermission: Equatable, Sendable {
             state = .ending(cause, step, since: since, offers: offers && other.offersPutBack)
             return other == .stopped ? rememberNo(.read) : []
         case .toolGone:
-            state = .ended(cause, .closed(.gone))
+            closed(cause, .gone)
             return []
         case .button, .barShown, .macOSAnswered, .sessionFound, .port, .saveDone, .putBack, .rowPutBack, .leave,
              .askMeAgain, .displayAway, .tick: return []
@@ -465,11 +474,17 @@ public struct AgentPermission: Equatable, Sendable {
             return []
         case .end(let other):
             switch after {
-            case .offered, .puttingBack: return other.offersPutBack ? [] : close(cause)
             case .closed: return []
+            case .offered, .puttingBack:
+                // Stop is still a no; the offer stays, as it does for each end that allows one.
+                if other == .stopped { return rememberNo(.read) }
+                if other.offersPutBack { return [] }
+                guard case .puttingBack = after else { return close(cause) }
+                state = .ending(cause, .write, since: now, offers: false)
+                return [.finishWrite]
             }
         case .toolGone:
-            state = .ended(cause, .closed(.gone))
+            closed(cause, .gone)
             return []
         case .button, .barShown, .macOSAnswered, .sessionFound, .port, .saveDone, .writeDone, .cleanedUp, .askMeAgain,
              .displayAway, .tick: return []
@@ -621,15 +636,19 @@ public struct AgentPermission: Equatable, Sendable {
     }
 
     private mutating func close(_ cause: EndCause) -> [Order] {
-        state = .ended(cause, .closed(.waiting(since: now)))
-        changes = []
+        closed(cause, .waiting(since: now))
         return [.closeTool]
+    }
+
+    /// Every way to the last state, but for a no to the first question, before which there is nothing to keep.
+    private mutating func closed(_ cause: EndCause, _ closing: Closing) {
+        state = .ended(cause, .closed(closing))
+        (changes, saved, saving, writes) = ([], 0, nil, false)
     }
 
     /// Port, holds and files went with the process.
     private mutating func toolDied() -> [Order] {
-        state = .ended(.toolCrashed, .closed(.gone))
-        changes = []
+        closed(.toolCrashed, .gone)
         return [.endCommands(.toolCrashed)]
     }
 

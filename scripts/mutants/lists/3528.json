@@ -1,0 +1,24 @@
+{
+  "entry": 3528,
+  "filter": "ProcessMemoryPermissionTests",
+  "mutants": [
+    {"name": "m1_stop_during_the_offer_is_not_heard", "file": "app/Sources/ProcessMemoryCore/AgentPermission.swift",
+     "old": "                if other == .stopped { return rememberNo(.read) }\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryPermissionTests/testStopDuringTheOfferIsOneNoAndTheOfferStays", "note": "the person's Stop is lost after the agent's own close"},
+    {"name": "m2_stop_during_the_offer_is_remembered_twice", "file": "app/Sources/ProcessMemoryCore/AgentPermission.swift",
+     "old": "if other == .stopped { return rememberNo(.read) }", "new": "if other == .stopped { return [.rememberNo(.read)] }",
+     "expect": "killed", "filter": "ProcessMemoryPermissionTests/testStopDuringTheOfferIsOneNoAndTheOfferStays", "note": "each press is a no of its own"},
+    {"name": "m3_leave_counts_as_a_no", "file": "app/Sources/ProcessMemoryCore/AgentPermission.swift",
+     "old": "            case .offered: return close(cause)\n", "new": "            case .offered: return rememberNo(.read) + close(cause)\n",
+     "expect": "killed", "filter": "ProcessMemoryPermissionTests/testStopDuringTheOfferIsOneNoAndTheOfferStays", "note": "closing the bar of the offer refuses the program"},
+    {"name": "m4_the_row_in_hand_is_not_finished_first", "file": "app/Sources/ProcessMemoryCore/AgentPermission.swift",
+     "old": "guard case .puttingBack = after else { return close(cause) }", "new": "if other != .stopped { return close(cause) }",
+     "expect": "killed", "filter": "ProcessMemoryPermissionTests/testAnEndDuringPutBackFinishesTheRowInHandBeforeTheToolCloses", "note": "closeTool alone, in the middle of a write"},
+    {"name": "m5_the_changes_stay_after_the_tool_went", "file": "app/Sources/ProcessMemoryCore/AgentPermission.swift",
+     "old": "(changes, saved, saving, writes) = ([], 0, nil, false)", "new": "(saved, saving, writes) = (0, nil, false)",
+     "expect": "killed", "filter": "ProcessMemoryPermissionTests/testNothingIsKeptAfterTheLastState", "note": "rows nobody can put back any more"},
+    {"name": "m6_the_offer_goes_with_the_stop", "file": "app/Sources/ProcessMemoryCore/AgentPermission.swift",
+     "old": "if other == .stopped { return rememberNo(.read) }", "new": "if other == .stopped { return rememberNo(.read) + close(cause) }",
+     "expect": "killed", "filter": "ProcessMemoryPermissionTests/testStopAllGivesOneNoEachAndLeavesTheOffers", "note": "Stop All takes Put Back away"}
+  ]
+}
