@@ -1,9 +1,10 @@
 import Foundation
 import os
 import ProsperDCH
+import ProsperEngineKernel
 
 // #3595: which sessions Prosper itself started through the account pool, so that the agents map can say "No use today" of one
-// the pool has not counted yet. Kept per Mac in the app's defaults: the session's place in dch's list and when its start ran;
+// the pool has not counted yet. Kept per Mac in the host's defaults: the session's place in dch's list and when its start ran;
 // never an address, a token, an account or a command.
 
 /// One start through the pool that worked.
@@ -29,16 +30,16 @@ enum AgentRoutedStarts {
     /// The oldest go first. Only a start and a look of the map write, so sessions nobody looks at do not pile up.
     nonisolated static let most = 200
 
-    static func kept(in d: UserDefaults = Preferences.defaults) -> [AgentRoutedStart] {
+    static func kept(in d: UserDefaults = EngineHost.current.defaults) -> [AgentRoutedStart] {
         d.data(forKey: storeKey).flatMap { try? PropertyListDecoder().decode([AgentRoutedStart].self, from: $0) } ?? []
     }
 
     /// A start of `key` worked: through the pool (`start`), or not (nil), which takes an older yes away.
-    static func began(_ key: AgentSessionKey, _ start: AgentRoutedStart?, in d: UserDefaults = Preferences.defaults) {
+    static func began(_ key: AgentSessionKey, _ start: AgentRoutedStart?, in d: UserDefaults = EngineHost.current.defaults) {
         keep(kept(in: d).filter { $0.key != key } + (start.map { [$0] } ?? []), in: d)
     }
 
-    static func keep(_ starts: [AgentRoutedStart], in d: UserDefaults = Preferences.defaults) {
+    static func keep(_ starts: [AgentRoutedStart], in d: UserDefaults = EngineHost.current.defaults) {
         guard starts != kept(in: d) else { return }
         guard !starts.isEmpty, let data = try? PropertyListEncoder().encode(Array(starts.suffix(most))) else { return d.removeObject(forKey: storeKey) }
         d.set(data, forKey: storeKey)
