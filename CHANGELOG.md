@@ -241,6 +241,8 @@ tag from the now-released section and put it on the new top draft.
   to the whole; also with a right click on a graph in System Information. (#3569)
 - System Information: the memory page shows how much of the swap is used. (#3569)
 - Process Inspector: View > Totals in the Header hides the totals above the list. (#3569)
+- An open X-ray panel now notices at its next refresh when a dch shim file was broken, repaired or replaced outside
+  Settings, and shows what the dch in use now says. (#3307)
 
 ## v2.215.0
 

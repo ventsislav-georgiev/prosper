@@ -949,11 +949,22 @@ final class XrayPanels: ObservableObject {
 
     /// #3281: what was read of other Macs' sessions as "host:name" goes when dch becomes one that takes the host (or stops
     /// being one): it may be a namesake's of this Mac. The windows' drawers open again at the gate note.
-    func forgetFar() {
-        for (pane, p) in open where p.target.host != nil { open[pane] = nil }
+    /// #3307: `only`: of the open drawers that pane's alone.
+    func forgetFar(only: UUID? = nil) {
+        for (pane, p) in open where p.target.host != nil && (only == nil || only == pane) { open[pane] = nil }
         kept = kept.filter { $0.key.host == nil }
         keptOrder.removeAll { $0.host != nil }
         for f in follows.follows where f.target.host != nil { follows.drop(f) }
+    }
+
+    /// #3307: `m`, a drawer in sight of another Mac's session, found that dch takes the host now (or no more): forgetFar,
+    /// and its window opens it again. The other drawers stay: each compares for itself at its next read. False: not open.
+    func reopenFar(_ m: XrayPanelModel) -> Bool {
+        guard let pane = open.first(where: { $0.value === m })?.key else { return false }
+        forgetFar(only: pane)
+        objectWillChange.send()
+        Self.window(pane)?.xrayShown()
+        return true
     }
 
     /// #1476 b: sets `probed` and tells the views that read the gate (the header X-ray buttons drew off before it).
@@ -1226,6 +1237,10 @@ final class XrayPanelModel: ObservableObject {
     /// path's mtime after a failed read (no retry until it moves), exit 4/7's "host unreachable", the ticker's stop.
     var dch: String?
     var run: XrayPanels.Run?
+    /// #3307: `read`'s runner as it was handed over, and the version (XrayPanels.hostVersion) the last read was built for;
+    /// outer nil: no read yet.
+    private var cold: XrayPanels.Run?
+    private var asked: [Int]??
     var lastRead = Date.distantPast
     /// #2145: when the last `--questions` read started (the open's or the bottom pane's poll).
     var lastQuestions = Date.distantPast
@@ -1349,6 +1364,7 @@ final class XrayPanelModel: ObservableObject {
     func read(dch: String, run: @escaping XrayPanels.Run) {
         readyTick()   // #2373: the shown tabs' show begins at the open (a tab already complete records ~0)
         (self.dch, self.run) = (dch, panels?.requests.run(for: target, cold: run) ?? run)   // #1561: remote: warm
+        (cold, asked) = (run, nil)   // #3307: readBoth below keeps the version these reads are built for
         if stopTicker == nil { stopTicker = XrayPanels.ticker { [weak self] in self?.tick() } }
         // #1976: the last rows, on this frame; #1974 n2: never for the Todos chip, whose Tasks answer alone decides (kept
         // rows and an unreachable host's kept-rows answer would skip its fallback and show stale rows)
@@ -1362,20 +1378,21 @@ final class XrayPanelModel: ObservableObject {
         guard let dch, let run else { return }
         lastRead = now()
         lastQuestions = lastRead   // #2145: the open's --questions read
-        let env = target.env, a = target.args("tasks", dch: XrayPanels.hostVersion), b = target.args("memory", dch: XrayPanels.hostVersion)
-        let q = XrayPanels.questionsTab() ? target.args("questions", dch: XrayPanels.hostVersion) : nil   // #1974
+        guard let v = versionNow() else { return }   // #3307
+        let env = target.env, a = target.args("tasks", dch: v), b = target.args("memory", dch: v)
+        let q = XrayPanels.questionsTab() ? target.args("questions", dch: v) : nil   // #1974
         // #1389: the third read only for a dch-chapters pane; #1415: or, gate A on, for a Transcript pane's refs alone
         // #1475: a follow carries the chapters and refs: no chapters read beside it
-        let refsOnly = !fromDch(), c = follow == nil && (!refsOnly || XrayPanels.refsTab()) ? target.chaptersArgs(dch: XrayPanels.hostVersion) : nil
+        let refsOnly = !fromDch(), c = follow == nil && (!refsOnly || XrayPanels.refsTab()) ? target.chaptersArgs(dch: v) : nil
         let refsRead = XrayPanels.refsTab()   // #2091: takeChapters' gate, read here: the parse runs off main
         // #2388: beside a follow with no state yet, the snapshot is asked of the window's local reader too (warm only: no
         // cold fallback, the follow is coming); its answer lands only while the follow still has none (the loop below)
         let early = c == nil && follow != nil && follow?.state == nil ? panels?.requests.warmOnly(for: target) : nil
-        let snapshot = target.chaptersArgs(dch: XrayPanels.hostVersion)
+        let snapshot = target.chaptersArgs(dch: v)
         // #2389: Schedules too, beside a follow that carries --schedules with no schedules block yet: asked of the local
         // reader warm only (it answers --schedules as of the ask, not from a kept answer); earlySchedules decides
         let sc = follow?.withSchedules == true && follow?.state?.schedules == nil ? panels?.requests.warmOnly(for: target) : nil
-        let s = target.args("schedules", dch: XrayPanels.hostVersion)
+        let s = target.args("schedules", dch: v)
         let chapters: @Sendable () async -> (status: Int32, out: Data)? = {
             if let c { return await run(dch, c, env) }
             guard let early else { return nil }
@@ -1435,6 +1452,45 @@ final class XrayPanelModel: ObservableObject {
             self?.reading = nil
             self?.answeredAll()
         }
+    }
+
+    /// #3307: the version one read of this panel is built for, and the one place that compares it with the last read's: a
+    /// dch shim's file broke, was repaired or changed outside Settings, or dch became another version. Outer nil: it is
+    /// another one, so the caller reads nothing: the panel looks anew. Called only where a read starts, so a hidden or
+    /// closed panel never asks. While the new one offers no X-ray (a repaired shim has not said what it can yet) nothing
+    /// runs, the rows stay and the next read asks again; `kind`'s read counts as failed (its retries, then the rows' age).
+    func versionNow(_ kind: XrayParsed.Kind? = nil) -> [Int]?? {
+        let v = XrayPanels.hostVersion
+        guard let was = asked, was != v else {
+            asked = .some(v)
+            return .some(v)
+        }
+        if let dch = XrayPanels.dch(), let cold {
+            lookAnew(dch, cold, hostTurned: XrayTarget.takesHost(was) != XrayTarget.takesHost(v))
+        } else if let kind {
+            take(Self.parse(kind, (1, Data())))
+        }
+        return nil
+    }
+
+    /// #3307: every read of the open again, from `dch`. What the other one refused is asked again; its follow ends. The
+    /// rows stay until the new ones are in, but for another Mac's session when `hostTurned`: they may be a namesake's.
+    private func lookAnew(_ dch: String, _ cold: @escaping XrayPanels.Run, hostTurned: Bool) {
+        if hostTurned, target.host != nil, panels?.reopenFar(self) == true { return }
+        cancel()
+        let old = follow
+        detachFollow()
+        if let old { panels?.follows.drop(old) }
+        for t in awaitFollow { keepShown(t) }
+        awaitFollow = []
+        (refused, tasksRefused, failed) = ([], false, false)
+        if searchGone != nil { (searchGone, searchable) = (nil, true) }
+        tasksAnswered()
+        quiet.reset()
+        put(\.schedulesNote, nil)
+        panels?.objectWillChange.send()   // the views that read the gate (XrayPanels.turn)
+        read(dch: dch, run: cold)
+        answered = false   // after read: the shown rows are newer than the kept ones (seed)
     }
 
     /// #2388: the local reader's snapshot beside a follow lands only while the follow has no state, and only a whole

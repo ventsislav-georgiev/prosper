@@ -55,7 +55,7 @@
   {
    "name": "q-open-no-read",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "let q = XrayPanels.questionsTab() ? target.args(\"questions\", dch: XrayPanels.hostVersion) : nil",
+   "old": "let q = XrayPanels.questionsTab() ? target.args(\"questions\", dch: v) : nil",
    "new": "let q: [String]? = nil",
    "expect": "killed"
   },

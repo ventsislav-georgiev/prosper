@@ -139,7 +139,8 @@ extension XrayPanelModel {
 
     private func readTasks(_ dch: String, _ run: @escaping XrayPanels.Run) {
         lastRead = now()
-        let env = target.env, a = target.args("tasks", dch: XrayPanels.hostVersion), shown = waits(.tasks), first = firstFill(.tasks)   // #2519: timed only as a first fill
+        guard let v = versionNow(.tasks) else { return }   // #3307
+        let env = target.env, a = target.args("tasks", dch: v), shown = waits(.tasks), first = firstFill(.tasks)   // #2519: timed only as a first fill
         reading = Task { [weak self] in
             // #2091: off main. #2391 (QA v1214 n1): plain parsed, not readFresh: this poll never runs beside a follow
             // that carries Tasks, so no #2184 hold applies to its answer.
@@ -159,7 +160,8 @@ extension XrayPanelModel {
         questionsRefreshAt = nil
         questionsRearm = false
         if !again { questionsRefreshes = 0 }
-        let env = target.env, a = target.args("questions", dch: XrayPanels.hostVersion), shown = waits(.questions), first = firstFill(.questions)   // #2519: timed only as a first fill
+        guard let v = versionNow(.questions) else { return }   // #3307
+        let env = target.env, a = target.args("questions", dch: v), shown = waits(.questions), first = firstFill(.questions)   // #2519: timed only as a first fill
         // #2517: its own slot, not `reading`: no top read waits behind it, nor it behind one. A pending Memory read
         // (landed) is the top read's to run, so this end runs none
         questionsReading = Task { [weak self] in
@@ -219,7 +221,8 @@ extension XrayPanelModel {
     /// keeps the refs alone (takeRefs).
     func readChapters(_ dch: String, _ run: @escaping XrayPanels.Run) {
         lastRead = now()
-        let env = target.env, a = target.chaptersArgs(dch: XrayPanels.hostVersion), refsOnly = !fromDch(), key = quietKey, refs = XrayPanels.refsTab()
+        guard let v = versionNow() else { return }   // #3307: shown rows stay
+        let env = target.env, a = target.chaptersArgs(dch: v), refsOnly = !fromDch(), key = quietKey, refs = XrayPanels.refsTab()
         let shown = waits(tab), first = firstFill(tab)   // #2519: the shown Prompts or Refs tab's; timed only as a first fill
         reading = Task { [weak self] in
             let (r, p) = await XrayPanelModel.pollRead(refsOnly ? .refs : .chapters, run, dch, a, env, refs: refs, shown: shown, first: first)   // #2091
@@ -246,7 +249,8 @@ extension XrayPanelModel {
     func readMemory() {
         guard let dch, let run else { return }
         lastRead = now()
-        let env = target.env, a = target.args("memory", dch: XrayPanels.hostVersion), shown = waits(.memory), first = firstFill(.memory)   // #2519: timed only as a first fill
+        guard let v = versionNow() else { return }   // #3307: shown rows stay
+        let env = target.env, a = target.args("memory", dch: v), shown = waits(.memory), first = firstFill(.memory)   // #2519: timed only as a first fill
         reading = Task { [weak self] in
             let (r, p) = await XrayPanelModel.pollRead(.memory, run, dch, a, env, fresh: true, shown: shown, first: first)   // #2091: off main; #2391: fresh
             guard !Task.isCancelled, let self else { return }

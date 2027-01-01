@@ -1,0 +1,13 @@
+{
+ "entry": 3307,
+ "filter": "XrayShimFileTests",
+ "note": "#3307: an open X-ray panel looks anew when the dch shim's file broke, was repaired or changed. Every row works on a made-up reader and fake runs: no file, no dch and no session starts.",
+ "mutants": [
+  {"name": "never-differs", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "filter": "XrayShimFileTests/testAPanelShowsTheShimThenTheBundledDchThenTheShimAgain",
+   "old": "guard let was = asked, was != v else {", "new": "guard let was = asked, was != v, was == v else {", "expect": "killed"},
+  {"name": "looks-at-every-read", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "filter": "XrayShimFileTests/testTheSameVersionTwiceIsNoSecondLook",
+   "old": "guard let was = asked, was != v else {", "new": "guard let was = asked else {", "expect": "killed"},
+  {"name": "hidden-drawers-of-other-macs-close", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "filter": "XrayShimFileTests/testAnotherMacsDrawerInSightOpensAgainAndAHiddenOneStays",
+   "old": "        forgetFar(only: pane)", "new": "        forgetFar()", "expect": "killed"}
+ ]
+}
