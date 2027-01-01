@@ -1,0 +1,21 @@
+{
+  "entry": 3536,
+  "filter": "LuaChainWorkTests",
+  "mutants": [
+    {"name": "m1_a_chain_is_read_for_nothing", "file": "app/Sources/CLua/lvm.c",
+     "old": "    clua_work(L, HOPS, CLUA_WORK_HOP);  /* the HOPS tables before; may raise */", "new": "",
+     "expect": "killed", "filter": "LuaChainWorkTests/testTheDefaultBudgetEndsReadsThroughAChain", "note": "the move ends by itself after 45,000 elements"},
+    {"name": "m2_a_chain_is_written_for_nothing", "file": "app/Sources/CLua/lvm.c",
+     "old": "    clua_work(L, HOPS, CLUA_WORK_HOP);  /* may raise: nothing is written yet, so no barrier is left undone */", "new": "",
+     "expect": "killed", "filter": "LuaChainWorkTests/testTheDefaultBudgetEndsWritesThroughAChain", "note": "the move ends by itself after 45,000 elements"},
+    {"name": "m3_a_large_call_is_not_refused", "file": "app/Sources/CLua/clua_shim.c",
+     "old": "    if (units > CLUA_WATCH_ONE && (m->stop", "new": "    if (units == 0 && count > 0 && (m->stop",
+     "expect": "killed", "filter": "LuaChainWorkTests/testAWatchedCallRefusesOneThatIsTooLarge", "note": "the budget ends each call, or it ends by itself after 100 million empty copies"},
+    {"name": "m4_a_large_call_is_refused_in_an_unwatched_call", "file": "app/Sources/CLua/clua_shim.c",
+     "old": "    if (units > CLUA_WATCH_ONE && (m->stop != NULL || m->deadline != 0) && !watch_over(m))", "new": "    if (units > CLUA_WATCH_ONE && !watch_over(m))",
+     "expect": "killed", "filter": "LuaChainWorkTests/testAnUnwatchedCallKeepsItsBudgetOnly"},
+    {"name": "m5_the_refusal_ends_the_call", "file": "app/Sources/CLua/clua_shim.c",
+     "old": "        luaG_runerror(L, \"one call is too large\");", "new": "        { end_call(m->main, m, CLUA_END_BUDGET); luaG_runerror(L, \"one call is too large\"); }",
+     "expect": "killed", "filter": "LuaChainWorkTests/testAWatchedCallRefusesOneThatIsTooLarge"}
+  ]
+}

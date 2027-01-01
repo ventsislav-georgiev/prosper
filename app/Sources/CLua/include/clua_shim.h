@@ -65,6 +65,9 @@ void         clua_wait_begin(lua_State *L);
 void         clua_wait_end(lua_State *L);
 #define CLUA_WATCH_STEP 10000
 #define CLUA_WATCH_WORK 1000000
+/* #3536: the most units one charge of a watched call may ask for (about 0.1 s); above it clua_work raises "one call is
+** too large" before the work begins. table.move: 2.6 million elements; string.format("%q"): 3.2 million bytes. */
+#define CLUA_WATCH_ONE  128000000
 
 /* #1127: the per-runtime memory cap. A counting lua_Alloc over realloc/free; growth past 'cap' is refused (NULL,
 ** which Lua turns into "not enough memory" for that call) only while 'enforce' is set. Touch it only on the thread
@@ -132,8 +135,10 @@ void         clua_pushhostfunction(lua_State *L, lua_CFunction f);
 #define CLUA_WORK_UTF8_CHAR       32    /* one argument of utf8.char (29-31) */
 /* #1173 (table.unpack charges CLUA_WORK_VALUE per value: 2.7) */
 #define CLUA_WORK_VARARG          1     /* one value copied by a vararg expansion (0.9-1.2) */
+#define CLUA_WORK_HOP             7     /* #3536: one table of an __index or __newindex chain (7; lvm.c charges every four) */
 /* Charge count * weight units (saturating). Raises "execution budget exceeded" when the armed limit is passed and
-** leaves the budget spent; does nothing when no budget is armed or the cap is off (state setup, host functions).
+** leaves the budget spent; in a watched call one charge above CLUA_WATCH_ONE raises and leaves the budget as it was
+** (#3536); does nothing when no budget is armed or the cap is off (state setup, host functions).
 ** A count of 0 charges nothing and raises only if the limit is passed already (lvm.c, an __index hop). */
 void         clua_work(lua_State *L, size_t count, size_t weight);
 /* #1166: the same charge where no lua_State is at hand (ltable.c), against the state whose Lua runs on this OS thread.

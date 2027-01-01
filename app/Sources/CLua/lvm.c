@@ -50,6 +50,14 @@
 /* limit for table tag-method chains (to avoid infinite loops) */
 #define MAXTAGLOOP	2000
 
+/* #3536: a chain of more than HOPS tables is work. It is charged HOPS tables at a time and only from there on, in
+** functions of their own (longget, longset), so that a class of up to HOPS tables runs no instruction more than without
+** the charge. The charge may raise, as the limit of the chain does: a hop writes nothing until the last one.
+** MAXTAGLOOP is a multiple of HOPS. */
+#define HOPS	4
+#define HOPS_INLINE	static inline __attribute__((always_inline))
+#define HOPS_COLD	static __attribute__((noinline))
+
 
 /*
 ** 'l_intfitsf' checks whether a given integer is in the range that
@@ -291,15 +299,18 @@ static int floatforloop (StkId ra) {
 
 
 /*
-** Finish the table access 'val = t[key]'.
+** Finish the table access 'val = t[key]', up to HOPS tables on (#3536);
+** 0 if the chain is longer: then 't' and 'slot' are where it goes on.
 ** if 'slot' is NULL, 't' is not a table; otherwise, 'slot' points to
 ** t[k] entry (which must be empty).
 */
-void luaV_finishget (lua_State *L, const TValue *t, TValue *key, StkId val,
-                      const TValue *slot) {
+HOPS_INLINE int hopget (lua_State *L, const TValue **pt, TValue *key,
+                        StkId val, const TValue **pslot) {  /* #3536 */
   int loop;  /* counter to avoid infinite loops */
   const TValue *tm;  /* metamethod */
-  for (loop = 0; loop < MAXTAGLOOP; loop++) {
+  const TValue *t = *pt;  /* #3536 */
+  const TValue *slot = *pslot;  /* #3536 */
+  for (loop = 0; loop < HOPS; loop++) {  /* #3536 */
     if (slot == NULL) {  /* 't' is not a table? */
       lua_assert(!ttistable(t));
       tm = luaT_gettmbyobj(L, t, TM_INDEX);
@@ -312,38 +323,63 @@ void luaV_finishget (lua_State *L, const TValue *t, TValue *key, StkId val,
       tm = fasttm(L, hvalue(t)->metatable, TM_INDEX);  /* table's metamethod */
       if (tm == NULL) {  /* no metamethod? */
         setnilvalue(s2v(val));  /* result is nil */
-        return;
+        return 1;
       }
       /* else will try the metamethod */
     }
     if (ttisfunction(tm)) {  /* is metamethod a function? */
       luaT_callTMres(L, tm, t, key, val);  /* call it */
-      return;
+      return 1;
     }
     t = tm;  /* else try to access 'tm[key]' */
     if (ttislngstring(key))  /* #1173: the compare at the last hop was charged (ltable.c) but cannot raise; */
       clua_work(L, 0, 1);  /* #1173: once that spent the budget, raise here, as the chain limit below does */
     if (luaV_fastget(L, t, key, slot, luaH_get)) {  /* fast track? */
       setobj2s(L, val, slot);  /* done */
-      return;
+      return 1;
     }
     /* else repeat (tail call 'luaV_finishget') */
+  }
+  *pt = t;  /* #3536 */
+  *pslot = slot;  /* #3536 */
+  return 0;  /* #3536 */
+}
+
+
+/* #3536: the rest of a chain that is longer than HOPS tables */
+HOPS_COLD void longget (lua_State *L, const TValue *t, TValue *key, StkId val,
+                        const TValue *slot) {
+  int hops;
+  for (hops = HOPS; hops < MAXTAGLOOP; hops += HOPS) {
+    clua_work(L, HOPS, CLUA_WORK_HOP);  /* the HOPS tables before; may raise */
+    if (hopget(L, &t, key, val, &slot))
+      return;
   }
   luaG_runerror(L, "'__index' chain too long; possible loop");
 }
 
 
+void luaV_finishget (lua_State *L, const TValue *t, TValue *key, StkId val,
+                      const TValue *slot) {
+  if (!hopget(L, &t, key, val, &slot))  /* #3536 */
+    longget(L, t, key, val, slot);  /* #3536 */
+}
+
+
 /*
-** Finish a table assignment 't[key] = val'.
+** Finish a table assignment 't[key] = val', up to HOPS tables on (#3536);
+** 0 if the chain is longer, as in 'hopget'.
 ** If 'slot' is NULL, 't' is not a table.  Otherwise, 'slot' points
 ** to the entry 't[key]', or to a value with an absent key if there
 ** is no such entry.  (The value at 'slot' must be empty, otherwise
 ** 'luaV_fastget' would have done the job.)
 */
-void luaV_finishset (lua_State *L, const TValue *t, TValue *key,
-                     TValue *val, const TValue *slot) {
+HOPS_INLINE int hopset (lua_State *L, const TValue **pt, TValue *key,
+                        TValue *val, const TValue **pslot) {  /* #3536 */
   int loop;  /* counter to avoid infinite loops */
-  for (loop = 0; loop < MAXTAGLOOP; loop++) {
+  const TValue *t = *pt;  /* #3536 */
+  const TValue *slot = *pslot;  /* #3536 */
+  for (loop = 0; loop < HOPS; loop++) {  /* #3536 */
     const TValue *tm;  /* '__newindex' metamethod */
     if (slot != NULL) {  /* is 't' a table? */
       Table *h = hvalue(t);  /* save 't' table */
@@ -356,7 +392,7 @@ void luaV_finishset (lua_State *L, const TValue *t, TValue *key,
         L->top.p--;
         invalidateTMcache(h);
         luaC_barrierback(L, obj2gco(h), val);
-        return;
+        return 1;
       }
       /* else will try the metamethod */
     }
@@ -368,7 +404,7 @@ void luaV_finishset (lua_State *L, const TValue *t, TValue *key,
     /* try the metamethod */
     if (ttisfunction(tm)) {
       luaT_callTM(L, tm, t, key, val);
-      return;
+      return 1;
     }
     t = tm;  /* else repeat assignment over 'tm' */
     if (luaV_fastget(L, t, key, slot, luaH_get)) {
@@ -378,11 +414,33 @@ void luaV_finishset (lua_State *L, const TValue *t, TValue *key,
       GCObject *h = gcvalue(t);
       setobj2t(L, cast(TValue *,slot), val);
       luaC_barrierback(L, h, val);
-      return;  /* done */
+      return 1;  /* done */
     }
     /* else 'return luaV_finishset(L, t, key, val, slot)' (loop) */
   }
+  *pt = t;  /* #3536 */
+  *pslot = slot;  /* #3536 */
+  return 0;  /* #3536 */
+}
+
+
+/* #3536: the rest of a chain that is longer than HOPS tables */
+HOPS_COLD void longset (lua_State *L, const TValue *t, TValue *key,
+                        TValue *val, const TValue *slot) {
+  int hops;
+  for (hops = HOPS; hops < MAXTAGLOOP; hops += HOPS) {
+    clua_work(L, HOPS, CLUA_WORK_HOP);  /* may raise: nothing is written yet, so no barrier is left undone */
+    if (hopset(L, &t, key, val, &slot))
+      return;
+  }
   luaG_runerror(L, "'__newindex' chain too long; possible loop");
+}
+
+
+void luaV_finishset (lua_State *L, const TValue *t, TValue *key,
+                     TValue *val, const TValue *slot) {
+  if (!hopset(L, &t, key, val, &slot))  /* #3536 */
+    longset(L, t, key, val, slot);  /* #3536 */
 }
 
 

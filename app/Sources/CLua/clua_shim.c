@@ -222,6 +222,10 @@ void clua_work(lua_State *L, size_t count, size_t weight) {
     if (m->worklimit == 0 || !m->enforce)
         return; /* no armed call, or a host function is running (it must never raise) */
     units = weight != 0 && count > SIZE_MAX / weight ? SIZE_MAX : count * weight;
+    /* #3536: work of this size would not hear the stop or the clock until it is done, so a watched call does not begin
+       it. Charged nothing, and an error like any other: the script may catch it. A call that is over ends below. */
+    if (units > CLUA_WATCH_ONE && (m->stop != NULL || m->deadline != 0) && !watch_over(m))
+        luaG_runerror(L, "one call is too large");
     m->work = units > SIZE_MAX - m->work ? SIZE_MAX : m->work + units;
     if (m->work > m->worknext && work_over(m))
         luaG_runerror(L, "%s", end_words(m));

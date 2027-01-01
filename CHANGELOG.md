@@ -225,6 +225,8 @@ tag from the now-released section and put it on the new top draft.
   for CPU and disk, instead of emptying them. (#3529)
 - Process Inspector: the main window and System Information can fill the screen: Control-Command-F, F11, the green
   button, or View > Enter Full Screen. Escape brings the window back to its size from before. (#3538)
+- For people who write extensions: a script that reads or writes through long chains of tables (`__index`,
+  `__newindex`) is now held to its budget; classes with a few levels run as fast as before. (#3536)
 
 ## v2.215.0
 
