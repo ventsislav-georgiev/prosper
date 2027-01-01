@@ -13,6 +13,7 @@
 import AppKit
 import CryptoKit
 import Foundation
+import ProsperEngineKernel
 import Network
 
 /// A verified down message, as the delivery seam gets it.
@@ -401,7 +402,7 @@ final class ChannelClient: ObservableObject {
 
     /// `{ok, enabled, down_seq}` -> down_seq, checked before the conversion: a JSON integer, 0 or above, below 2^53.
     nonisolated static func downSeq(_ body: Data) -> Int? {
-        guard let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+        guard let obj = JSONDepth.object(body) as? [String: Any],
               let n = obj["down_seq"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
         let d = n.doubleValue
         // NaN and infinities fail the comparisons; Int(exactly:) refuses a fraction and never traps.
@@ -482,7 +483,7 @@ final class ChannelClient: ObservableObject {
         guard let answer else { return pullFailed() }
         if answer.status == 401 || answer.status == 403 { return halt() }
         guard (200..<300).contains(answer.status),
-              let page = try? JSONDecoder().decode(PullPage.self, from: answer.body) else { return pullFailed() }
+              let page = try? JSONDepth.decode(PullPage.self, from: answer.body) else { return pullFailed() }
         guard process(page.messages, email: creds.email) else { return pullFailed() }
         pullFailures = 0
         schedulePull(after: interval)
@@ -522,7 +523,7 @@ final class ChannelClient: ObservableObject {
         guard e.mac_id == deviceID() else { return .unverified("mac_id") }
         guard e.seq > cursor else { return .dropSilently }
         guard !seen.contains(e.id), !seen.contains(e.client_id) else { return .duplicate }
-        guard let obj = (try? JSONSerialization.jsonObject(with: Data(e.body_json.utf8))) as? [String: Any],
+        guard let obj = JSONDepth.object(Data(e.body_json.utf8)) as? [String: Any],
               let ts = (obj["origin_ts"] as? NSNumber)?.doubleValue, ts.isFinite else { return .unverified("body") }
         guard ts <= now().timeIntervalSince1970 + Self.futureSkew else { return .unverified("origin_ts") }
         return .accept(ChannelMessage(id: e.id, seq: e.seq, kind: e.kind, clientID: e.client_id, createdAt: e.created_at,
@@ -737,7 +738,7 @@ final class ChannelClient: ObservableObject {
     func loadState(email: String) -> ChannelState {
         let me = Self.normalise(email)
         guard let blob = try? Data(contentsOf: stateURL), let plain = SyncCrypto.decrypt(blob),
-              let s = try? JSONDecoder().decode(ChannelState.self, from: plain), s.email == me else {
+              let s = try? JSONDepth.decode(ChannelState.self, from: plain), s.email == me else {
             return ChannelState(email: me)
         }
         return s

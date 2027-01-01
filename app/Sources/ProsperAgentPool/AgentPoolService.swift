@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngineKernel
 import Network
 
 package struct AgentPoolServiceConfig: Sendable {
@@ -766,7 +767,7 @@ package enum AgentPoolPortProbe {
         if !complete, let len = fields.first(where: { $0.0 == "content-length" }).flatMap({ Int($0.1) }), body.count < len { return nil }
         if !complete, fields.first(where: { $0.0 == "content-length" }) == nil { return nil }
         let ok = head.first?.split(separator: " ").dropFirst().first == "200"
-        guard ok, let obj = try? JSONSerialization.jsonObject(with: Data(body)) as? [String: Any] else { return .ccpool(pid: nil, impl: nil) }
+        guard ok, let obj = JSONDepth.object(Data(body)) as? [String: Any] else { return .ccpool(pid: nil, impl: nil) }
         return .ccpool(pid: obj["pid"] as? Int, impl: obj["impl"] as? String)
     }
 }

@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import ProsperEngineKernel
 
 /// #1483 (#1183 R2): the usage record's reader (spec 3.5) and the five aggregations of the stats view (spec 3.6), as pure
 /// functions over decoded rows. Every row is outside data: one that does not decode is skipped and counted, never fatal.
@@ -148,7 +149,7 @@ package enum AgentPoolUsageReader {
 
     /// One line to a row; the first thing wrong decides the reason.
     package static func decode(_ line: Data) -> Result<AgentPoolUsageEntry, Bad> {
-        guard let obj = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { return fail(.notJSON) }
+        guard let obj = JSONDepth.object(line) as? [String: Any] else { return fail(.notJSON) }
         guard let v = obj["v"] else { return fail(.missing) }
         guard let vn = number(v) else { return fail(.type) }
         guard vn == 1 else { return fail(.version) }

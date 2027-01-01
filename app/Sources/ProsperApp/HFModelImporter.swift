@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngineKernel
 
 /// Fetches metadata for a Hugging Face model from a URL or `owner/name` id, so the
 /// AI Models pane can name + size a user-added custom agent model without the user
@@ -101,7 +102,7 @@ enum HFModelImporter {
                 throw ImportError.network("HTTP \(http.statusCode)")
             }
         }
-        guard let info = try? JSONDecoder().decode(ModelInfo.self, from: data),
+        guard let info = try? JSONDepth.decode(ModelInfo.self, from: data),
               let siblings = info.siblings else { throw ImportError.notFound }
 
         let weights = siblings.filter { $0.rfilename.hasSuffix(".safetensors") }

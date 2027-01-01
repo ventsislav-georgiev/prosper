@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngineKernel
 
 /// #2007 (design #2003 section 4, Storage): a `codex-chatgpt` account's Keychain item, flat JSON
 /// `{access_token, refresh_token, id_token, account_id, last_refresh}`. The #2005 two-field item
@@ -21,7 +22,7 @@ package struct CodexCredential: Equatable, Sendable, CustomStringConvertible, Cu
 
     /// nil for an item that is not a JSON object or lacks a non-empty access_token or account_id.
     package static func decode(_ item: String) -> CodexCredential? {
-        guard let obj = (try? JSONSerialization.jsonObject(with: Data(item.utf8))) as? [String: Any] else { return nil }
+        guard let obj = JSONDepth.object(Data(item.utf8)) as? [String: Any] else { return nil }
         return from(obj, lastRefresh: obj["last_refresh"])
     }
 
@@ -48,7 +49,7 @@ package struct CodexCredential: Equatable, Sendable, CustomStringConvertible, Cu
     /// Codex's auth.json (tokens nested under "tokens", last_refresh at the top) as the flat item text P5 stores; nil
     /// when the file lacks the access token or the account id.
     package static func flatItem(fromAuthJSON data: Data) -> String? {
-        guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+        guard let obj = JSONDepth.object(data) as? [String: Any],
               let tokens = obj["tokens"] as? [String: Any] else { return nil }
         return from(tokens, lastRefresh: obj["last_refresh"])?.encoded()
     }
@@ -78,7 +79,7 @@ package struct CodexCredential: Equatable, Sendable, CustomStringConvertible, Cu
         var b64 = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
         b64 += String(repeating: "=", count: (4 - b64.count % 4) % 4)
         guard let data = Data(base64Encoded: b64),
-              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+              let obj = JSONDepth.object(data) as? [String: Any] else { return nil }
         return epoch(obj["exp"] as? NSNumber)
     }
 }

@@ -711,6 +711,16 @@ final class LiveStatusPublisherTests: XCTestCase {
         XCTAssertEqual(r.savedSeq, ms)
     }
 
+    /// #3610: 64 levels are read; 65 are among the bodies of the next test.
+    func testAStaleSeqAnswerOfSixtyFourLevelsIsRead() {
+        let r = Rig()
+        r.hold = true
+        r.p.sessionsChanged([s("a", .working)])
+        r.pending.first?(409, Data(#"{"error":"stale_seq","seq":\#(ms + 9000),"other":\#(JSONDepthReadersTests.maps(63))}"#.utf8))
+        XCTAssertEqual(r.posts.count, 2)
+        XCTAssertEqual(r.seq, ms + 9001)
+    }
+
     /// Only a well-formed stale_seq answer above our last seq moves the seq; any other 409 body is
     /// treated like a 5xx (no jump, no repost; the heartbeat retries).
     func testA409WithoutAUsableStaleSeqIsLikeA5xx() {
@@ -719,6 +729,7 @@ final class LiveStatusPublisherTests: XCTestCase {
             #"{"error":"stale_seq","seq":0}"#, #"{"error":"stale_seq","seq":-5}"#,
             #"{"error":"stale_seq","seq":9007199254740992}"#, #"{"error":"stale_seq","seq":\#(ms + 9000).5}"#,
             #"{"error":"stale_seq","seq":"\#(ms + 9000)"}"#, #"{"error":"stale_seq","seq":\#(ms)}"#,
+            #"{"error":"stale_seq","seq":\#(ms + 9000),"other":\#(JSONDepthReadersTests.maps(64))}"#,   // #3610: too deep
             #"{"error":"stale_seq","seq":\#(ms - 1)}"#,
         ]
         for body in bodies {

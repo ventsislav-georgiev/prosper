@@ -2,6 +2,7 @@ import ProsperClipboard
 import AppKit
 import Carbon.HIToolbox
 import Foundation
+import ProsperEngineKernel
 import NaturalLanguage
 
 // MARK: - Codable models
@@ -2987,7 +2988,7 @@ enum CoreBridge {
             // retry before giving up.
             for candidate in [slice, repairUnescapedQuotes(slice)] {
                 if let data = candidate.data(using: .utf8),
-                   let result = try? JSONDecoder().decode(TranslationResult.self, from: data) {
+                   let result = try? JSONDepth.decode(TranslationResult.self, from: data) {
                     return result
                 }
             }

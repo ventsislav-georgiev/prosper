@@ -169,6 +169,20 @@ final class CodexTokenKeeperTests: XCTestCase {
         assertNoSecrets(r, [old])
     }
 
+    // #3610: a sign-in answer that nests over 64 levels holds no token, as a broken one: the stored login stays.
+    func testARefreshAnswerNestsSixtyFourLevelsAndNoMore() throws {
+        let old = "at-example-old-0036"
+        for (n, more) in [(64, JSONDepthReadersTests.maps(63)), (65, JSONDepthReadersTests.maps(64)), (0, "")] {   // 0: broken
+            let r = try rig(item: Self.item(access: old), accepted: [Self.accessNew])
+            r.auth.set { $0.body = Data(#"{"access_token":"\#(Self.accessNew)","other":\#(more)}"#.utf8) }
+            XCTAssertEqual(try XCTUnwrap(r.codex()).status, n == 64 ? 200 : 502, "\(n)")
+            XCTAssertEqual(r.storedItem?.accessToken, n == 64 ? Self.accessNew : old, "\(n)")
+            XCTAssertTrue(r.refused == nil)
+            XCTAssertEqual(r.log.lines.contains { $0.contains("the answer held no access token") }, n != 64, "\(n)")
+            assertNoSecrets(r, [old])
+        }
+    }
+
     // Several requests hitting 401 together spend the refresh token once: the others wait on that one refresh.
     func testConcurrent401sSpendTheRefreshTokenOnce() throws {
         let old = "at-example-old-0003"

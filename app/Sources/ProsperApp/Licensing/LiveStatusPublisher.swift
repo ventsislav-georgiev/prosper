@@ -15,6 +15,7 @@
 
 import AppKit
 import ProsperDCH
+import ProsperEngineKernel
 import os.log
 import Sparkle
 
@@ -320,7 +321,7 @@ final class LiveStatusPublisher {
     /// Only a seq above our last one is a jump (a reordered older post of ours is not); its
     /// range is checked before the + 1 in body(). One repost until a 2xx (staleReposted).
     private func staleSeq(_ reply: Data?) {
-        guard let reply, let r = try? JSONDecoder().decode(StaleReply.self, from: reply), r.error == "stale_seq",
+        guard let reply, let r = try? JSONDepth.decode(StaleReply.self, from: reply), r.error == "stale_seq",
               (1...Self.maxWorkerSeq).contains(r.seq), r.seq > lastSeq else { return }
         lastSeq = r.seq
         saveSeq(r.seq)

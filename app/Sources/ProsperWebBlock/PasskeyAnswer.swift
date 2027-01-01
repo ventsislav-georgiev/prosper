@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import ProsperEngineKernel
 
 /// #3251: the phone's answer to one question, checked against it: the only thing that may go to the page. The initializer is
 /// the only way to one. Pure.
@@ -70,7 +71,7 @@ package struct PasskeyAnswer: Sendable, PasskeyPrivate {
         guard data.count <= maxClientData else { throw .clientDataSize }
         // A NUL is never JSON, but in UTF-16, which JSONSerialization would read as well.
         guard !data.contains(0), String(data: data, encoding: .utf8) != nil,
-              let fields = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { throw .clientDataShape }
+              let fields = JSONDepth.object(data) as? [String: Any] else { throw .clientDataShape }
         guard members(of: data) == fields.count else { throw .clientDataDoubleKey }
         guard fields["type"] as? String == "webauthn.get" else { throw .type }
         guard PasskeyAsk.bytes(fields["challenge"]) == ask.challenge else { throw .challenge }

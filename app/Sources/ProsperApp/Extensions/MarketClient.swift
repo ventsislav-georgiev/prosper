@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngineKernel
 
 /// Transport for the extension marketplace (`/market/*` on the Prosper backend).
 ///
@@ -165,7 +166,7 @@ enum MarketClient {
     static func browse(query: String = "", sort: String = "updated_at", kind: String? = nil, cursor: Int = 0) async -> BrowseResult {
         guard let url = browseURL(query: query, sort: sort, kind: kind, cursor: cursor),
               let (data, code) = try? await get(url), code < 300,
-              let resp = try? JSONDecoder().decode(BrowseResponse.self, from: data)
+              let resp = try? JSONDepth.decode(BrowseResponse.self, from: data)
         else { return BrowseResult(packages: [], cursor: nil, failed: true) }
         return BrowseResult(packages: resp.packages, cursor: resp.cursor)
     }
@@ -186,7 +187,7 @@ enum MarketClient {
     /// id -> latest_version for every active package (drives auto-update); nil when the index could not be loaded.
     static func index() async -> [String: String]? {
         guard let (data, code) = try? await get(base("/market/index")), code < 300,
-              let resp = try? JSONDecoder().decode(IndexResponse.self, from: data) else { return nil }
+              let resp = try? JSONDepth.decode(IndexResponse.self, from: data) else { return nil }
         return Dictionary(resp.packages.map { ($0.id, $0.latest_version) }, uniquingKeysWith: { a, _ in a })
     }
 
@@ -209,14 +210,14 @@ enum MarketClient {
         guard let (data, code) = try? await get(base("/market/packages/\(id)")), code < 300
         else { return nil }
         struct Resp: Codable { let package: PackageDetail }
-        return (try? JSONDecoder().decode(Resp.self, from: data))?.package
+        return (try? JSONDepth.decode(Resp.self, from: data))?.package
     }
 
     static func download(id: String, version: String) async throws -> Download {
         let url = base("/market/download/\(id)/\(version)")
         let (data, code) = try await get(url)
         guard code < 300 else { throw MarketError.http(code, errorText(data)) }
-        guard let dl = try? JSONDecoder().decode(Download.self, from: data) else { throw MarketError.decode }
+        guard let dl = try? JSONDepth.decode(Download.self, from: data) else { throw MarketError.decode }
         return dl
     }
 
@@ -224,7 +225,7 @@ enum MarketClient {
     static func nativeDownload(id: String, version: String) async throws -> NativeDownload {
         let (data, code) = try await get(base("/market/download/\(id)/\(version)"))
         guard code < 300 else { throw MarketError.http(code, errorText(data)) }
-        guard let dl = try? JSONDecoder().decode(NativeDownload.self, from: data) else { throw MarketError.decode }
+        guard let dl = try? JSONDepth.decode(NativeDownload.self, from: data) else { throw MarketError.decode }
         return dl
     }
 
@@ -272,7 +273,7 @@ enum MarketClient {
     static func httpError(_ code: Int, _ data: Data, publishing kind: String? = nil) -> MarketError {
         let text = errorText(data)
         guard text == "too_large", let kind else { return .http(code, text) }
-        let reply = try? JSONDecoder().decode([String: String].self, from: data)
+        let reply = try? JSONDepth.decode([String: String].self, from: data)
         let bytes = reply?["max"].flatMap { Int($0) }.flatMap { $0 > 0 ? $0 : nil }
         return .tooLarge(kind: kind, maxBytes: bytes)
     }
@@ -311,7 +312,7 @@ enum MarketClient {
     }
 
     private static func errorText(_ data: Data) -> String? {
-        (try? JSONDecoder().decode([String: String].self, from: data))?["error"]
+        (try? JSONDepth.decode([String: String].self, from: data))?["error"]
     }
 
     private struct BrowseResponse: Codable { let packages: [Package]; let cursor: Int? }

@@ -303,6 +303,20 @@ final class AgentPoolCodexRotationTests: XCTestCase {
         XCTAssertEqual(refusedLines(r), ["b: encrypted content refused; replaying once without 2 encrypted reasoning item(s); 4 item(s) kept"])
     }
 
+    // #3610: a body too deep to be read has nothing to strip: it went out as it came, once, and the 400 passes through.
+    func testTooDeepSealedBodyGoesOutAsItIsAndThe400PassesThrough() throws {
+        let r = try rig(codex: ["b"])
+        r.fake.queue(Self.token("b"), [Self.encrypted400])
+        let body = Self.sealedBody.replacingOccurrences(of: #""stream":true"#, with: #""stream":true,"other":"# + JSONDepthReadersTests.maps(64))
+        XCTAssertNotEqual(body, Self.sealedBody)
+        let resp = try XCTUnwrap(r.codex(body: body))
+        XCTAssertEqual(resp.status, 400)
+        XCTAssertTrue(resp.body == Self.encrypted400.body, resp.text)
+        XCTAssertTrue(r.fake.bodies == [Data(body.utf8)])
+        XCTAssertEqual(refusedLines(r), ["b: encrypted content refused; nothing to strip; passing the 400 through"])
+        XCTAssertEqual(r.rows().last?["model"] as? String, "gpt-5-codex")
+    }
+
     // A compaction item cannot be stripped without losing the history: the 400 passes through with the one line
     // telling the operator to start a new session; B is sent once.
     func testCompactionItemPassesThroughWithNewSessionLine() throws {

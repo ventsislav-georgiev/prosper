@@ -50,6 +50,14 @@ final class PasskeyAnswerTests: XCTestCase {
         XCTAssertTrue(Self.key.publicKey.isValidSignature(try P256.Signing.ECDSASignature(derRepresentation: answer.raw.signature), for: signed))
     }
 
+    /// #3610: more fields may come, 64 levels deep at most.
+    func testFieldsOfSixtyFourLevelsPassAndOfMoreDoNot() throws {
+        for nest in [JSONDepthReadersTests.lists, JSONDepthReadersTests.maps] {
+            XCTAssertNil(try refusal(client: client(more: #","other":"# + nest(63))))
+            XCTAssertEqual(try refusal(client: client(more: #","other":"# + nest(64))), .clientDataShape)
+        }
+    }
+
     /// Bytes cut out of a frame do not start at index 0.
     func testSlicesOfALongerDataPass() throws {
         func slice(_ data: Data) -> Data { (Data([9, 9, 9]) + data).dropFirst(3) }

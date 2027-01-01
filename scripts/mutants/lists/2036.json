@@ -12,8 +12,8 @@
   {
    "name": "read-unbounded",
    "file": "app/Sources/ProsperAgentPool/AgentPoolHarness+Codex.swift",
-   "old": "guard let err = ((try? JSONSerialization.jsonObject(with: body.prefix(bodyCap))) as? [String: Any])?[\"error\"] as? [String: Any]\n        else { return false }",
-   "new": "guard let err = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?[\"error\"] as? [String: Any]\n        else { return false }",
+   "old": "guard let err = (JSONDepth.object(body.prefix(bodyCap)) as? [String: Any])?[\"error\"] as? [String: Any]\n        else { return false }",
+   "new": "guard let err = (JSONDepth.object(body) as? [String: Any])?[\"error\"] as? [String: Any]\n        else { return false }",
    "expect": "killed"
   }
  ]

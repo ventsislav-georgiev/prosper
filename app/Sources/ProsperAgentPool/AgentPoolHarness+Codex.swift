@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngineKernel
 
 /// #2005 (design #2003, phase 2): Codex in ChatGPT mode against chatgpt.com/backend-api/codex, auth and upstream only.
 /// A request under `/codex` uses it; Claude stays at the root. #2006 (phase 3): limits, claims, the 429 bench, pins, the
@@ -120,7 +121,7 @@ package struct AgentPoolCodexHarness: PoolHarness {
     /// body's resets_at, its resets_in_seconds, the reset of the fullest default window, else nil (the caller's
     /// fallback). `spent` false: a throttle.
     package static func spent429(headers: [String: String], body: Data, now: Double) -> (spent: Bool, reset: Int?) {
-        let err = ((try? JSONSerialization.jsonObject(with: body.prefix(bodyCap))) as? [String: Any])?["error"] as? [String: Any]
+        let err = (JSONDepth.object(body.prefix(bodyCap)) as? [String: Any])?["error"] as? [String: Any]
         let reached = !(headers[reachedHeader]?.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
         guard reached || err?["type"] as? String == "usage_limit_reached" else { return (false, nil) }
         func num(_ v: Any?) -> Double? {
@@ -137,7 +138,7 @@ package struct AgentPoolCodexHarness: PoolHarness {
     /// #2015: whether a 400 body (its first `bodyCap` bytes) names encrypted content in error.type or error.code. The
     /// exact word is unknown (`invalid_encrypted_content` is not in Codex 0.167.2), so any "encrypted" counts.
     package static func encryptedError(_ body: Data) -> Bool {
-        guard let err = ((try? JSONSerialization.jsonObject(with: body.prefix(bodyCap))) as? [String: Any])?["error"] as? [String: Any]
+        guard let err = (JSONDepth.object(body.prefix(bodyCap)) as? [String: Any])?["error"] as? [String: Any]
         else { return false }
         return ["type", "code"].contains { (err[$0] as? String)?.lowercased().contains("encrypted") == true }
     }
@@ -153,7 +154,7 @@ package struct AgentPoolCodexHarness: PoolHarness {
     /// #2015: the Responses request body without its `reasoning` items that carry encrypted_content (sealed by the
     /// account that made them). The other items keep their order; the rest of the body is unchanged.
     package static func stripEncrypted(_ body: Data) -> EncryptedStrip {
-        guard var obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], let input = obj["input"] as? [Any]
+        guard var obj = JSONDepth.object(body) as? [String: Any], let input = obj["input"] as? [Any]
         else { return .nothing }
         var kept: [Any] = []
         for item in input {
@@ -235,7 +236,7 @@ package struct AgentPoolCodexHarness: PoolHarness {
     /// `rate_limit.limit_reached` the fullest window is rejected. `missing` names the key the answer lacked, never a value.
     package static func parseUsage(_ data: Data, now: Double) -> (limits: [String: AgentPoolLimit], credits: String?, missing: String?) {
         guard data.count <= usageCap else { return ([:], nil, "an answer under 64 KiB") }
-        guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return ([:], nil, "a JSON object") }
+        guard let obj = JSONDepth.object(data) as? [String: Any] else { return ([:], nil, "a JSON object") }
         let credits = creditsText(obj["credits"])
         guard let rl = obj["rate_limit"] as? [String: Any] else { return ([:], credits, "rate_limit") }
         var headers: [String: String] = [:]

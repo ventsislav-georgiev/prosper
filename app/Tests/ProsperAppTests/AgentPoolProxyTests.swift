@@ -372,6 +372,55 @@ final class AgentPoolProxyTests: XCTestCase {
         return Rig(up: up, anthropic: anthropic, service: service, store: store, secrets: secrets, log: log)
     }
 
+    /// The usage record's rows so far, flushed.
+    private func usageRows(_ r: Rig) -> [[String: Any]] {
+        r.service.usageRecord.flush()
+        let files = (try? FileManager.default.contentsOfDirectory(at: r.store.usageDirectory, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.lastPathComponent.hasPrefix("usage-") }.sorted { $0.path < $1.path }
+            .flatMap { (try? String(contentsOf: $0, encoding: .utf8))?.split(separator: "\n") ?? [] }
+            .compactMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any] }
+    }
+
+    // #3610: a body that nests too deep to be read on the connection's queue goes on byte for byte, with the model its text
+    // names and as no quota check. 65 levels first: a build that reads those is never given the 512, which would end the run.
+    func testAgentPoolTooDeepBodyIsRelayedByteForByteWithTheModelOfItsText() throws {
+        for nest in [JSONDepthReadersTests.lists, JSONDepthReadersTests.maps] {
+            let r = try rig(["one"])
+            for (i, n) in [64, 65, 512].enumerated() {
+                let body = Data("{ \"other\":\(nest(n - 1)),\n  \"model\" : \"claude-fable-5\", \"max_tokens\":1, \"text\":\"\\u00e9 é\\/\" }\n".utf8)
+                let resp = try XCTUnwrap(r.post(body: body), "\(n)")
+                XCTAssertEqual(resp.status, 200, resp.text)
+                XCTAssertEqual(r.anthropic.get { $0.bodies.count }, i + 1)
+                XCTAssertTrue(r.anthropic.get { $0.bodies.last } == body, "\(n): the bytes that arrived are the bytes sent")
+                let rows = usageRows(r)
+                XCTAssertEqual(rows.count, i + 1)
+                XCTAssertEqual(rows.last?["model"] as? String, "claude-fable-5", "\(n)")
+                guard rows.last?["qc"] as? Bool == (n == 64) else { return XCTFail("\(n): read, or not, against the limit of 64") }
+            }
+        }
+    }
+
+    // The model chooses the account: one benched for that model alone is passed over for a too deep body too.
+    func testAgentPoolTooDeepBodyIsRoutedByTheModelOfItsText() throws {
+        let r = try rig(["one", "two"])
+        r.store.mutate { $0.accounts["one"]?.cooldown = ["seven_day_overage_included": Int(Date().timeIntervalSince1970) + 86400] }
+        for model in ["claude-opus-5", "claude-fable-5"] {
+            r.setCurrent("one")
+            let resp = try XCTUnwrap(r.post(body: Data(#"{"model":"\#(model)","other":\#(JSONDepthReadersTests.maps(64))}"#.utf8)))
+            XCTAssertEqual(resp.status, 200, resp.text)
+        }
+        XCTAssertEqual(r.anthropic.get { $0.seen }, ["Bearer tok-one", "Bearer tok-two"])
+    }
+
+    // #3610: a broken body of ordinary size has a model now, by the same line; its bytes go on as before.
+    func testAgentPoolBrokenBodyIsRelayedByteForByteWithTheModelOfItsText() throws {
+        let r = try rig(["one"])
+        let body = Data(#"{"model":"claude-fable-5","max_tokens":1,"messages":["#.utf8)
+        XCTAssertEqual(try XCTUnwrap(r.post(body: body)).status, 200)
+        XCTAssertTrue(r.anthropic.get { $0.bodies } == [body])
+        XCTAssertEqual(usageRows(r).map { $0["model"] as? String }, ["claude-fable-5"])
+    }
+
     // B12: a live session survives a limit hit.
     func testAgentPoolRotationClientSees200() throws {
         let r = try rig()

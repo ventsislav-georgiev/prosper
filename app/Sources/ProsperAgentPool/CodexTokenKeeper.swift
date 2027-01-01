@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngineKernel
 
 /// #2007 (design #2003 section 4, Token refresh; sections 10 and 11): the one holder of each Codex login's refresh chain.
 /// Refresh tokens are single-use and rotate, so per account one refresh is in flight and every other caller waits on
@@ -124,7 +125,7 @@ package final class CodexTokenKeeper: @unchecked Sendable {
             log.note(label, "token refresh failed: status \(status); trying again on the next trigger")
             return .failed
         }
-        guard let obj = data.flatMap({ (try? JSONSerialization.jsonObject(with: $0.prefix(1 << 20))) as? [String: Any] }),
+        guard let obj = data.flatMap({ JSONDepth.object($0.prefix(1 << 20)) as? [String: Any] }),
               let access = obj["access_token"] as? String, !access.isEmpty else {
             log.note(label, "token refresh failed: the answer held no access token; trying again on the next trigger")
             return .failed

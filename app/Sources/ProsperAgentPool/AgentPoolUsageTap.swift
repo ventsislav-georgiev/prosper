@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngineKernel
 
 /// #1260: reads the token usage off a relayed reply (Python UsageTap, ccpool_proxy.py 306-351); #1482: every relayed
 /// reply, for the usage record, while learn reads it only for a 200 that is not a quota check. Strictly
@@ -52,7 +53,7 @@ package struct AgentPoolUsageTap: Sendable {
     package func result() -> AgentPoolTokenUsage? {
         var tap = self
         if !tap.dead, !tap.stream {
-            guard let obj = try? JSONSerialization.jsonObject(with: tap.buf) as? [String: Any] else { return nil }
+            guard let obj = JSONDepth.object(tap.buf) as? [String: Any] else { return nil }
             if tap.codex { tap.takeCodex(obj["usage"]) } else { tap.take(obj) }
         }
         guard !tap.dead, !tap.stream || tap.stopped, !tap.counts.isEmpty || tap.split != nil else { return nil }
@@ -76,14 +77,14 @@ package struct AgentPoolUsageTap: Sendable {
         if codex {
             guard l.starts(with: data), l.range(of: Data("\"usage\"".utf8)) != nil else { return }
             // Only the completed event counts: usage on an earlier event (in_progress) is not the reply's.
-            guard let obj = try? JSONSerialization.jsonObject(with: l.dropFirst(data.count)) as? [String: Any] else { return giveUp() }
+            guard let obj = JSONDepth.object(l.dropFirst(data.count)) as? [String: Any] else { return giveUp() }
             guard obj["type"] as? String == "response.completed" else { return }
             stopped = true
             return takeCodex((obj["response"] as? [String: Any])?["usage"])
         }
         guard l.starts(with: data), l.range(of: Data("\"usage\"".utf8)) != nil || l.range(of: Data("message_stop".utf8)) != nil
         else { return }
-        guard let obj = try? JSONSerialization.jsonObject(with: l.dropFirst(data.count)) as? [String: Any] else { return giveUp() }
+        guard let obj = JSONDepth.object(l.dropFirst(data.count)) as? [String: Any] else { return giveUp() }
         if obj["type"] as? String == "message_stop" { stopped = true }
         take(obj)
     }

@@ -32,10 +32,10 @@ struct JSONLineFramer {
             if skipping { skipping = false; continue }   // the tail of a dropped line
             guard !lineData.isEmpty else { continue }
             guard lineData.count <= Self.maxLineBytes else { Self.dropOversize(); continue }
-            if let obj = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any] {
+            if let obj = JSONDepth.object(lineData) as? [String: Any] {
                 out.append(obj)
             } else {
-                Self.log.error("dropped a stdout line that is not a JSON object: \(Self.preview(lineData), privacy: .public)")
+                Self.log.error("\(Self.dropped(lineData), privacy: .public)")
             }
         }
         if buffer.count > Self.maxLineBytes {
@@ -48,6 +48,15 @@ struct JSONLineFramer {
 
     private static func dropOversize() {
         log.error("dropped a stdout line over \(maxLineBytes) bytes")
+    }
+
+    /// What the log says of a line that was not read. #3610: one that nests too deep, or has a NUL, can be good JSON with a
+    /// person's text in it: only its size is told.
+    static func dropped(_ line: Data) -> String {
+        if line.contains(0) || line.withUnsafeBytes({ JSONDepth.exceeds($0, limit: JSONDepth.outside) }) {
+            return "dropped a stdout line nested too deep or with a NUL (\(line.count) bytes)"
+        }
+        return "dropped a stdout line that is not a JSON object: \(preview(line))"
     }
 
     /// The first 256 bytes of a line for a log message, with its full length if cut.

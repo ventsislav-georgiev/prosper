@@ -120,9 +120,9 @@ final class ChannelClientTests: XCTestCase {
         }
 
         func env(seq: Int, id: String? = nil, clientID: String? = nil, email: String? = nil, mac: String? = nil,
-                 text: String = "hello", originTS: Double? = nil, badSig: Bool = false) -> ChannelEnvelope {
+                 text: String = "hello", originTS: Double? = nil, badSig: Bool = false, json given: String? = nil) -> ChannelEnvelope {
             let body: [String: Any] = ["origin_ts": originTS ?? clock, "text": text]
-            let json = String(data: try! JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]), encoding: .utf8)!
+            let json = given ?? String(data: try! JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]), encoding: .utf8)!
             let unsigned = ChannelEnvelope(id: id ?? "m_\(seq)", seq: seq, kind: "send", mac_id: mac ?? macID,
                                            email: email ?? self.email, client_id: clientID ?? "c-\(seq)",
                                            created_at: Int(clock), body_json: json, relay_sig: nil)
@@ -931,6 +931,35 @@ final class ChannelClientTests: XCTestCase {
         r.creds = nil
         XCTAssertNil(c.setEnabled(true), "signed out: no enrolment")
         XCTAssertTrue(r.requests.isEmpty)
+    }
+
+    /// #3610: a page, a message's body and the kept state nest 64 levels at most; deeper is as broken.
+    func testAPageABodyAndTheStateNestSixtyFourLevelsAndNoMore() async throws {
+        for nest in [JSONDepthReadersTests.lists, JSONDepthReadersTests.maps] {
+            for (n, read) in [(64, true), (65, false)] {
+                let r = rig()
+                let c = await started(r)
+                let body = r.env(seq: 1, json: #"{"origin_ts":\#(Int(r.clock)),"text":"hi","other":\#(nest(n - 1))}"#)
+                let verdict = c.verify(body, email: r.email, seen: [], cursor: 0)
+                if case .accept(let m) = verdict { XCTAssertEqual(m.text, "hi"); XCTAssertTrue(read, "\(n)") } else {
+                    XCTAssertEqual(verdict, .unverified("body"))
+                    XCTAssertFalse(read, "\(n)")
+                }
+                XCTAssertTrue(ChannelClient.sealData(try deeper(JSONEncoder().encode(ChannelState(email: r.email, cursor: 7)), nest(n - 1)), to: c.stateURL))
+                XCTAssertEqual(c.loadState(email: r.email).cursor, read ? 7 : 0, "\(n)")
+                let page = try deeper(Rig.page([r.env(seq: 1)]), nest(n - 1))
+                c.transport = { $0.path == "/channel/pull" ? (200, page) : (201, Data("{}".utf8)) }
+                await c.pullOnce()
+                XCTAssertEqual(r.sink.got.map(\.seq), read ? [1] : [], "\(n)")
+            }
+        }
+    }
+
+    /// `object` with one more member, `value`.
+    private func deeper(_ object: Data, _ value: String) throws -> Data {
+        let text = String(decoding: object, as: UTF8.self)
+        XCTAssertEqual(text.first, "{")
+        return Data((#"{"other":"# + value + "," + text.dropFirst()).utf8)
     }
 
     func testStateFileIsSealedAndPrivate() async throws {

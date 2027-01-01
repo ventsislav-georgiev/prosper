@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngineKernel
 import Network
 
 /// The request line and headers of one client request.
@@ -353,8 +354,10 @@ package final class AgentPoolConnection: @unchecked Sendable {
         body.append(data.prefix(expected - body.count))
         if !streamed {
             guard body.count >= expected else { return true }
-            let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
-            model = obj?["model"] as? String
+            // #3610: a body that is no object, or nests too deep to be read on this queue's stack, goes on byte for byte; its
+            // model is looked for in its text, as for one too large.
+            let obj = JSONDepth.object(body) as? [String: Any]
+            model = obj == nil ? Self.scanModel(body.prefix(Self.modelScan)) : obj?["model"] as? String
             quotaCheck = harness.isQuotaCheck(obj)
             shape = AgentPoolThrottleShape.request(bytes: body.count, obj)
             startRelay()

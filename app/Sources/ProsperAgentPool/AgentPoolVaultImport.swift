@@ -138,7 +138,7 @@ package enum AgentPoolVaultImport {
     /// `known` are kept, filtered BEFORE the cap, so pins of unknown accounts never crowd out good ones.
     package static func readState(_ url: URL, known: Set<String>) -> Carried? {
         guard let data = readCapped(url).data,
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+              let obj = JSONDepth.object(data) as? [String: Any] else { return nil }
         func epochs(_ any: Any?) -> [String: Int] {
             ((any as? [String: Any]) ?? [:]).compactMapValues { v in
                 guard let d = (v as? NSNumber)?.doubleValue, d.isFinite, abs(d) < 1e12 else { return nil }

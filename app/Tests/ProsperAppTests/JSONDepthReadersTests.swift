@@ -1,4 +1,5 @@
 import Foundation
+@testable import ProsperAgentPool
 @testable import ProsperApp
 import ProsperControl
 @testable import ProsperDCH
@@ -10,8 +11,8 @@ import XCTest
 /// short answers) nests 64 levels at most, looked at before a decoder goes a call deeper for each. A deeper text is taken
 /// as broken JSON is. No dch, no network, no pasteboard, no real transcript.
 final class JSONDepthReadersTests: XCTestCase {
-    private static func lists(_ n: Int) -> String { String(repeating: "[", count: n) + String(repeating: "]", count: n) }
-    private static func maps(_ n: Int) -> String { String(repeating: #"{"a":"#, count: n) + "1" + String(repeating: "}", count: n) }
+    static func lists(_ n: Int) -> String { String(repeating: "[", count: n) + String(repeating: "]", count: n) }
+    static func maps(_ n: Int) -> String { String(repeating: #"{"a":"#, count: n) + "1" + String(repeating: "}", count: n) }
 
     /// `text` with a value of any shape at `@`, which stands `at` levels deep.
     private struct Reader: Sendable {
@@ -147,7 +148,48 @@ final class JSONDepthReadersTests: XCTestCase {
         },
     ]
 
-    private static let all = transcript + xray + history + phone + server + answers
+    private static func usage(_ text: Data, _ contentType: String, codex: Bool) -> Bool {
+        var tap = AgentPoolUsageTap(contentType: contentType, codex: codex)
+        tap.feed(text)
+        return tap.result()?.input == 1
+    }
+
+    /// #3610: what a coding agent, its two services and the pool's own record write.
+    private static let pool: [Reader] = [
+        Reader("a row of the usage record", #"{"v":1,"t":1799999000.5,"acct":"acct-a","model":"claude-opus-5","path":"messages","st":200,"ms":1500,"done":true,"qc":false,"att":1,"thr":0,"mv":false,"routed":"pin","other":@}"#) {
+            if case .success = AgentPoolUsageReader.decode($0) { true } else { false }
+        },
+        Reader("a login item", #"{"access_token":"at-example-a","account_id":"acct-example-a","other":@}"#) { CodexCredential.decode(words($0)) != nil },
+        Reader("a login file", #"{"tokens":{"access_token":"at-example-a","account_id":"acct-example-a"},"other":@}"#) { CodexCredential.flatItem(fromAuthJSON: $0) != nil },
+        Reader("a token's claims", #"{"exp":1800000000,"other":@}"#) { CodexCredential.jwtExp("h.\($0.base64EncodedString()).s") == 1_800_000_000 },
+        Reader("a spent account", #"{"error":{"type":"usage_limit_reached"},"other":@}"#) { AgentPoolCodexHarness.spent429(headers: [:], body: $0, now: 1_800_000_000).spent },
+        Reader("an encrypted error", #"{"error":{"code":"invalid_encrypted_content"},"other":@}"#) { AgentPoolCodexHarness.encryptedError($0) },
+        Reader("sealed items", #"{"input":[{"type":"reasoning","encrypted_content":"x"}],"other":@}"#) { AgentPoolCodexHarness.stripEncrypted($0) != .nothing },
+        Reader("a usage answer", #"{"rate_limit":{"primary_window":{"used_percent":10,"limit_window_seconds":18000,"reset_at":1800003600}},"other":@}"#) {
+            AgentPoolCodexHarness.parseUsage($0, now: 1_800_000_000).missing == nil
+        },
+        Reader("a whole reply's usage", #"{"usage":{"input_tokens":1,"output_tokens":2},"other":@}"#) { usage($0, "application/json", codex: false) },
+        Reader("a streamed reply's usage", #"{"type":"message_stop","usage":{"input_tokens":1,"output_tokens":2},"other":@}"#) {
+            usage(Data("data: ".utf8) + $0 + Data("\n".utf8), "text/event-stream", codex: false)
+        },
+        Reader("a streamed event's usage", #"{"type":"response.completed","response":{"usage":{"input_tokens":1,"output_tokens":2}},"other":@}"#) {
+            usage(Data("data: ".utf8) + $0 + Data("\n".utf8), "text/event-stream", codex: true)
+        },
+        Reader("what answers on the port", #"{"pid":7,"impl":"app","other":@}"#) {
+            AgentPoolPortProbe.parse(Data("HTTP/1.1 200 OK\r\nServer: \(AgentPoolService.serverHeader)\r\n\r\n".utf8) + $0, complete: true) == .ccpool(pid: 7, impl: "app")
+        },
+    ]
+
+    private static let others: [Reader] = [
+        Reader("a line of the agent's server", #"{"id":1,"other":@}"#) {
+            var framer = JSONLineFramer()
+            return framer.append($0 + Data("\n".utf8)).count == 1
+        },
+        Reader("a translation", #"{"primary":"hola","other":@}"#) { CoreBridge.parseTranslation(words($0)).primary == "hola" },
+        Reader("the relay's count", #"{"down_seq":7,"other":@}"#) { ChannelClient.downSeq($0) == 7 },
+    ]
+
+    private static let all = transcript + xray + history + phone + server + answers + pool + others
 
     private final class Box: @unchecked Sendable {
         private let lock = NSLock()
@@ -171,6 +213,67 @@ final class JSONDepthReadersTests: XCTestCase {
     func testAFrameFromThePhoneNestsSixtyFourLevelsAndNoMore() { check(Self.phone) }
     func testARequestOfTheModelServerNestsSixtyFourLevelsAndNoMore() { check(Self.server) }
     func testAShortAnswerNestsSixtyFourLevelsAndNoMore() { check(Self.answers) }
+
+    func testTheAccountPoolReadsSixtyFourLevelsAndNoMore() { check(Self.pool) }
+    func testTheLastReadersTakeSixtyFourLevelsAndNoMore() { check(Self.others) }
+
+    /// The next line is read, and the log is told a size and no word of a line that is only too deep; a broken one as before.
+    func testATooDeepLineOfAnAgentsServerLeavesOnlyItsSizeInTheLog() {
+        for nest in [Self.lists, Self.maps] {
+            let deep = Data(#"{"id":1,"text":"a private word","other":\#(nest(64))}"#.utf8)
+            var framer = JSONLineFramer()
+            let got = framer.append(deep + Data("\n{\"id\":2}\n".utf8))
+            XCTAssertEqual(got.map { $0["id"] as? Int }, [2])
+            XCTAssertEqual(JSONLineFramer.dropped(deep), "dropped a stdout line nested too deep or with a NUL (\(deep.count) bytes)")
+        }
+        // good JSON for Foundation in UTF-16, which is not read any more
+        let wide = Data(#"{"text":"a private word"}"#.data(using: .utf16LittleEndian) ?? Data())
+        XCTAssertEqual(JSONLineFramer.dropped(wide), "dropped a stdout line nested too deep or with a NUL (\(wide.count) bytes)")
+        XCTAssertEqual(JSONLineFramer.dropped(Data("not json".utf8)), "dropped a stdout line that is not a JSON object: not json")
+    }
+
+    /// A model's page as the importer asks for it; the answer is a stub's, no request leaves the process.
+    func testAModelsPageNestsSixtyFourLevelsAndNoMore() async {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [HTTPStub.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel(); HTTPStub.reset() }
+        for nest in [Self.lists, Self.maps] {
+            for n in [64, 65] {
+                HTTPStub.respond(status: 200, body: Data(#"{"siblings":[{"rfilename":"a.safetensors","size":3}],"other":\#(nest(n - 1))}"#.utf8))
+                do {
+                    let got = try await HFModelImporter.fetch("example/model-4bit", session: session)
+                    XCTAssertEqual(got.sizeBytes, 3)
+                    XCTAssertEqual(n, 64)
+                } catch {
+                    XCTAssertEqual(n, 65, "\(error)")
+                    guard case HFModelImporter.ImportError.notFound = error else { return XCTFail("\(error)") }
+                }
+            }
+        }
+    }
+
+    /// The state the old pool kept, of its own file.
+    func testTheOldPoolsStateNestsSixtyFourLevelsAndNoMore() throws {
+        let file = tempDir().appendingPathComponent("state.json")
+        for nest in [Self.lists, Self.maps] {
+            for (n, current) in [(64, "one"), (65, nil)] as [(Int, String?)] {
+                try Data(#"{"current":"one","accounts":{},"other":\#(nest(n - 1))}"#.utf8).write(to: file)
+                XCTAssertEqual(AgentPoolVaultImport.readState(file, known: [])?.current, current, "\(n)")
+            }
+        }
+    }
+
+    /// A body of about 5 MB, as a long conversation sends it: the same value; the times are only printed.
+    func testABodyOfFiveMegabytesIsReadAsBefore() throws {
+        let item = #"{"role":"user","content":[{"type":"text","text":"Fixed the [login] flow: {ok}\n\nIt says \"done\" now. \#(String(repeating: "word ", count: 200))"}]}"#
+        let body = Data((#"{"model":"claude-opus-5","messages":["# + Array(repeating: item, count: 4_500).joined(separator: ",") + "]}").utf8)
+        XCTAssertGreaterThan(body.count, 4_500_000)
+        XCTAssertTrue(JSONDepth.object(body) as? NSObject == (try JSONSerialization.jsonObject(with: body) as? NSObject))
+        func best(_ work: () -> Void) -> Duration { (0..<3).map { _ in ContinuousClock().measure(work) }.min() ?? .zero }
+        let with = best { _ = JSONDepth.object(body) }, without = best { _ = try? JSONSerialization.jsonObject(with: body) }
+        print("#3610 a body of \(body.count) bytes: with the look \(with), without \(without)")
+    }
 
     /// A turn's card: its parse belongs to the main actor.
     @MainActor func testAChaptersTextNestsSixtyFourLevelsAndNoMore() {
@@ -315,6 +418,8 @@ final class JSONDepthReadersTests: XCTestCase {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources", isDirectory: true)
         let left = [
+            "AgentPoolStore.swift": 1,       // the pool's own state
+            "BunHarness.swift": 1,           // a list our own plugin host writes
             "AgentPaneLayout.swift": 2,      // the app's own store, with a count of its own
             "PhoneSignInSwitch.swift": 1,    // the app's own record
             "ChannelDelivery.swift": 1,      // the app's own defaults
@@ -323,7 +428,8 @@ final class JSONDepthReadersTests: XCTestCase {
         ]
         var found: [String: Int] = [:]
         for (folder, least) in [("ProsperDCH", 30), ("ProsperEngine", 3), ("ProsperApp/AgentWindow", 60), ("ProsperApp/AgentIsland", 10),
-                                ("ProsperApp/Server", 15), ("ProsperApp/Control", 10), ("ProsperApp/SessionBackend", 1), ("ProsperApp/AgentCleanup", 5)] {
+                                ("ProsperApp/Server", 15), ("ProsperApp/Control", 10), ("ProsperApp/SessionBackend", 1), ("ProsperApp/AgentCleanup", 5),
+                                ("ProsperAgentPool", 25), ("ProsperApp/Harness", 4)] {
             var seen = 0
             let files = try XCTUnwrap(FileManager.default.enumerator(at: sources.appendingPathComponent(folder), includingPropertiesForKeys: nil))
             for case let file as URL in files where file.pathExtension == "swift" {
@@ -338,6 +444,21 @@ final class JSONDepthReadersTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(seen, least, folder)
         }
         XCTAssertEqual(found, left)
+        // #3610: files of other folders by name: none goes around, or as often as its reason allows
+        for (path, n) in [
+            "ProsperApp/HFModelImporter.swift": 0, "ProsperApp/Extensions/MarketClient.swift": 0, "ProsperApp/CoreBridge.swift": 0,
+            "ProsperApp/Licensing/LiveStatusPublisher.swift": 0, "ProsperApp/Licensing/ChannelClient.swift": 0,
+            "ProsperWebBlock/PasskeyAnswer.swift": 0,
+            "ProsperWebBlock/WebReader.swift": 1,         // main actor; our own script makes the shape, a page only gives texts
+            "ProsperApp/Licensing/SyncClient.swift": 3,   // main actor, our own server
+            "ProsperApp/Licensing/SupporterClient.swift": 4,
+            "ProsperApp/MCPConfigStore.swift": 4,         // config files the person has on this Mac
+            "ProsperApp/HooksConfigStore.swift": 3, "ProsperApp/ExternalConfigScanner.swift": 1,
+            "ProsperApp/Theme/Theme.swift": 1,            // a theme
+        ] {
+            let text = try String(contentsOf: sources.appendingPathComponent(path), encoding: .utf8)
+            XCTAssertEqual(["JSONSerialization.jsonObject", "JSONDecoder("].map { text.components(separatedBy: $0).count - 1 }.reduce(0, +), n, path)
+        }
         // the phone's snippets: what it sends is looked at, the one left is the app's own file
         let snippets = try String(contentsOf: sources.appendingPathComponent("ProsperSnippets/PhoneSnippetStore.swift"), encoding: .utf8)
         XCTAssertTrue(snippets.contains("JSONDepth.decode(Put.self, from: payload)"))

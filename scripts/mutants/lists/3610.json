@@ -1,0 +1,21 @@
+{
+  "entry": 3610,
+  "filter": "JSONDepthReadersTests",
+  "mutants": [
+    {"name": "m1_the_pool_reads_a_body_without_a_look", "file": "app/Sources/ProsperAgentPool/AgentPoolConnection.swift",
+     "old": "let obj = JSONDepth.object(body) as? [String: Any]", "new": "let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]",
+     "expect": "killed", "filter": "AgentPoolProxyTests/testAgentPoolTooDeepBodyIsRelayedByteForByteWithTheModelOfItsText", "note": "65 levels first: never the 512"},
+    {"name": "m2_a_too_deep_body_has_no_model", "file": "app/Sources/ProsperAgentPool/AgentPoolConnection.swift",
+     "old": "model = obj == nil ? Self.scanModel(body.prefix(Self.modelScan)) : obj?[\"model\"] as? String", "new": "model = obj?[\"model\"] as? String",
+     "expect": "killed", "filter": "AgentPoolProxyTests/testAgentPoolTooDeepBodyIsRelayedByteForByteWithTheModelOfItsText"},
+    {"name": "m3_the_log_gets_the_text_of_a_too_deep_line", "file": "app/Sources/ProsperApp/Harness/JSONLProtocol.swift",
+     "old": "if line.contains(0) || line.withUnsafeBytes({ JSONDepth.exceeds($0, limit: JSONDepth.outside) }) {", "new": "if line.contains(0) {",
+     "expect": "killed", "filter": "JSONDepthReadersTests/testATooDeepLineOfAnAgentsServerLeavesOnlyItsSizeInTheLog"},
+    {"name": "m4_the_framer_reads_without_a_look", "file": "app/Sources/ProsperApp/Harness/JSONLProtocol.swift",
+     "old": "if let obj = JSONDepth.object(lineData) as? [String: Any] {", "new": "if let obj = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any] {",
+     "expect": "killed", "filter": "JSONDepthReadersTests/testATooDeepLineOfAnAgentsServerLeavesOnlyItsSizeInTheLog", "note": "65 levels at most"},
+    {"name": "m5_a_models_page_goes_around", "file": "app/Sources/ProsperApp/HFModelImporter.swift",
+     "old": "JSONDepth.decode(ModelInfo.self, from: data)", "new": "JSONDecoder().decode(ModelInfo.self, from: data)",
+     "expect": "killed", "filter": "JSONDepthReadersTests/testAModelsPageNestsSixtyFourLevelsAndNoMore", "note": "65 levels at most"}
+  ]
+}
