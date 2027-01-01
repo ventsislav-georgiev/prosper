@@ -58,7 +58,7 @@ final class ProcessLabSmallPanelTests: XCTestCase {
         XCTAssertTrue(try item().isEnabled && item().state == .off)
         let titles = pane.controller.menu(at: 0).items.map(\.title), name = try XCTUnwrap(titles.firstIndex(of: "Name This Address\u{2026}"))
         XCTAssertEqual(titles[..<name].suffix(2), [ProcessLabSmallPanel.tick, "Find Ways to This Address\u{2026}"])
-        XCTAssertEqual(titles[name...].dropFirst().filter { !$0.isEmpty }, ["Copy", "Paste", "Delete"], "the last one about the address")
+        XCTAssertEqual(titles[name...].dropFirst().filter { !$0.isEmpty }, ["Used By\u{2026}", "Copy", "Paste", "Delete"], "the last ones about the address")
         kept.setInPanel([ids[0]], true)
         XCTAssertEqual(try item().state, .on)
         XCTAssertEqual(kept.list[ids[1]]?.isInPanel, false)
