@@ -637,8 +637,8 @@ final class ExtensionFeedsTests: XCTestCase {
     }
 
     /// Waits (off the main queue's work: the pushes run on their own queues) until `done` holds, at most 10 s.
-    private func waitUntil(_ done: () -> Bool) {
-        let deadline = Date().addingTimeInterval(10)
+    private func waitUntil(_ seconds: TimeInterval = 10, _ done: () -> Bool) {
+        let deadline = Date().addingTimeInterval(seconds)
         while !done(), Date() < deadline { usleep(2_000) }
     }
 
@@ -763,7 +763,7 @@ final class ExtensionFeedsTests: XCTestCase {
         let n = 300
         let hub = r.hub
         DispatchQueue.concurrentPerform(iterations: n) { _ in hub.questionsDidChange("api") }
-        waitUntil { sink.pushes.count >= n }
+        waitUntil(60) { sink.pushes.count >= n }   // 114 of them in 10 s on a busy Mac (2027-01-01)
         let seqs = sink.pushes.map(\.seq)
         XCTAssertEqual(seqs.count, n)
         XCTAssertEqual(seqs, Array(1...n), "one connection's pushes arrive in seq order")
