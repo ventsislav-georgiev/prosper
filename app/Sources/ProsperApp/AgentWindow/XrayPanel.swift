@@ -930,6 +930,14 @@ final class XrayPanels: ObservableObject {
     /// Mac's session stays "host:name" to it).
     static var hostVersion: [Int]? { shimmed() ? nil : probed?.version }
 
+    /// #3307: which dch shim is in use, its path and when its file was changed; nil without one. Every shim has the same `hostVersion`.
+    static var shimFile: @MainActor () -> String? = {
+        guard let path = SessionBackends.shim?.path else { return nil }
+        var s = stat()
+        guard stat(path, &s) == 0 else { return path }
+        return "\(path)\n\(s.st_ino) \(s.st_mtimespec.tv_sec) \(s.st_mtimespec.tv_nsec)"
+    }
+
     /// #3281: the names this Mac's dch could take "host:name" for: its live sessions and its History records, as the
     /// island's store has them now. Rows put theirs here.
     static var namesHere: @MainActor () -> Set<String> = { names(AgentIslandController.shared.store) }
@@ -1241,6 +1249,7 @@ final class XrayPanelModel: ObservableObject {
     /// outer nil: no read yet.
     private var cold: XrayPanels.Run?
     private var asked: [Int]??
+    private var askedFile: String?   // XrayPanels.shimFile then
     var lastRead = Date.distantPast
     /// #2145: when the last `--questions` read started (the open's or the bottom pane's poll).
     var lastQuestions = Date.distantPast
@@ -1460,9 +1469,9 @@ final class XrayPanelModel: ObservableObject {
     /// closed panel never asks. While the new one offers no X-ray (a repaired shim has not said what it can yet) nothing
     /// runs, the rows stay and the next read asks again; `kind`'s read counts as failed (its retries, then the rows' age).
     func versionNow(_ kind: XrayParsed.Kind? = nil) -> [Int]?? {
-        let v = XrayPanels.hostVersion
-        guard let was = asked, was != v else {
-            asked = .some(v)
+        let v = XrayPanels.hostVersion, file = XrayPanels.shimFile()
+        guard let was = asked, was != v || file != askedFile else {
+            (asked, askedFile) = (.some(v), file)
             return .some(v)
         }
         if let dch = XrayPanels.dch(), let cold {

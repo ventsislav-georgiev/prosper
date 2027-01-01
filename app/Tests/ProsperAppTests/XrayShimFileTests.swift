@@ -14,6 +14,7 @@ final class XrayShimFileTests: XCTestCase {
     /// The made-up file: whether it is usable, whether it said it offers X-ray, and how often each was asked.
     private final class File {
         var works = true, offers = true
+        var path = XrayShimFileTests.shim, changed = 1
         var asks = 0, gates = 0
     }
 
@@ -43,13 +44,14 @@ final class XrayShimFileTests: XCTestCase {
     private let clock = XrayPollTests.Clock()
 
     override func setUp() {
-        let was = (XrayPanels.probed, XrayPanels.shimmed, XrayPanels.dch, XrayPanels.window, XrayPanels.questionsTab)
-        back = { (XrayPanels.probed, XrayPanels.shimmed, XrayPanels.dch, XrayPanels.window, XrayPanels.questionsTab) = was }
+        let was = (XrayPanels.probed, XrayPanels.shimmed, XrayPanels.dch, XrayPanels.window, XrayPanels.questionsTab, XrayPanels.shimFile)
+        back = { (XrayPanels.probed, XrayPanels.shimmed, XrayPanels.dch, XrayPanels.window, XrayPanels.questionsTab, XrayPanels.shimFile) = was }
         let f = File()
         file = f
         probe(Self.takes)
         XrayPanels.shimmed = { f.asks += 1; return f.works }
-        XrayPanels.dch = { f.gates += 1; return f.works ? (f.offers ? Self.shim : nil) : XrayPanels.probed?.path }
+        XrayPanels.shimFile = { f.works ? "\(f.path) \(f.changed)" : nil }
+        XrayPanels.dch = { f.gates += 1; return f.works ? (f.offers ? f.path : nil) : XrayPanels.probed?.path }
     }
 
     override func tearDown() {
@@ -116,6 +118,24 @@ final class XrayShimFileTests: XCTestCase {
         let asks = file.asks
         await tick(p, after: 1)
         XCTAssertEqual(file.asks, asks, "a tick with no read due asks nothing")
+    }
+
+    /// One working shim for another: a new path in Settings, then a new file at the same path. Both have the version nil.
+    func testAnotherShimIsLookedAtOnce() async {
+        let runs = Runs(), p = XrayPollTests().panel(clock)
+        await open(p, runs)
+        file.path = "/fake/other"
+        await tick(p, after: 5)
+        await tick(p, after: 60)
+        XCTAssertEqual(runs.count("/fake/other", "--memory"), 1, "one look")
+        XCTAssertEqual(runs.count("/fake/other", "--tasks"), 2, "the look and a poll")
+        let old = runs.count(Self.shim, "--tasks")
+        file.changed = 2
+        await tick(p, after: 60)
+        XCTAssertEqual(runs.count("/fake/other", "--memory"), 2, "the file is another one")
+        await tick(p, after: 60)
+        XCTAssertEqual(runs.count("/fake/other", "--memory"), 2)
+        XCTAssertEqual(runs.count(Self.shim, "--tasks"), old, "the one before is not run any more")
     }
 
     func testAnotherVersionOfDchIsLookedAtOnce() async {
