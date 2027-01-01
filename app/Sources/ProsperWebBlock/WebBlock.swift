@@ -343,6 +343,9 @@ import WebKit
     /// #3356: what the app asks for (nil: the page on screen again, #3371), and whether the guard was asked about it. A move of the page to a fragment that comes to
     /// the guard after that, while no start has come, took the place of the load in WebKit, which says no word of it: `isLost`.
     private var request: URLRequest?, wasPassed = false, isLost = false
+    /// The page on screen when `load` asked for another one, until that one commits. A load that ends with this page on screen is
+    /// one of the page itself, whatever WebKit said of it before, so it does not answer the open (`isStillOld`).
+    private var leaves: Substring?
     /// The request was sent a second time; there is no third.
     private(set) var isRepeat = false
     /// The load of the page that came after its move and before the repeat (`loadsPartsAnew`): its end lets the repeat go, or the
@@ -438,13 +441,14 @@ import WebKit
 
     /// Loads `url` and answers after that load, or after `limit`.
     package func load(_ url: URL, within limit: Duration) async -> WebOpenState {
-        let before = url.fragment == nil ? nil : shown.map(Self.page)
+        let old = shown.map(Self.page), before = url.fragment == nil ? nil : old
         return await ends(within: limit) {
             isAsking = true
             asks(URLRequest(url: url))
             asked = view.load(URLRequest(url: url))
             // WebKit's spelling of the address, not the caller's: a slash after the host, small letters, no port 80.
             asksPart = view.url.map(Self.page) == before ? before : nil
+            leaves = view.url.map(Self.page) == old ? nil : old
             if asked == nil { isAsking = false; settle(.failed(blockedHost.map { "blocked \($0)" } ?? "the page could not be loaded")) }
         } ?? .loaded
     }
@@ -527,6 +531,7 @@ import WebKit
     private func asks(_ new: URLRequest?, again: Bool = false) {
         (request, isRepeat, wasPassed, isLost, ahead) = (new, again, false, false, nil)
         (asksPart, partMayStart) = (nil, false)
+        if !again { leaves = nil }
     }
 
     /// #3356: the page took the place of the load the app asked for. Where the page may be loaded anew after its move, that start
@@ -851,7 +856,12 @@ import WebKit
         }
     }
 
-    func didCommit() {
+    /// Neither what the app asked for nor a third page is there: the page it was to leave is, perhaps loaded anew.
+    private var isStillOld: Bool { leaves != nil && committed.map(Self.page) == leaves }
+
+    func didCommit(_ navigation: WKNavigation? = nil) {
+        // From here on the page may lead anywhere, also back to the one before.
+        if navigation === asked { leaves = nil }
         files.end()
         passkeys?.end(.left)
         console()?.committed()
@@ -859,7 +869,7 @@ import WebKit
         isUnnamed = isAsking && reloading == nil   // a reload asks for no other address
         committed = isUnnamed ? nil : view.url
         // #3383: the old page anew is not what was asked for: the open that will take it away still runs.
-        if !isAsking { (awaitsCommit, wasPassed, isLost) = (ahead != nil && newest === ahead, false, false) }
+        if !isAsking { (awaitsCommit, wasPassed, isLost) = (ahead != nil && newest === ahead || isStillOld, false, false) }
         (hasOutsideFrame, comesBack) = (comesBack, false)
         if hosts != nil, !endsOutside() { paged(false) }
     }
@@ -867,6 +877,7 @@ import WebKit
     func finished(_ navigation: WKNavigation?) {
         guard let newest, navigation === newest else { return }
         if endsAhead(navigation) { return }
+        if isStillOld, pending != nil { return asksAgain() }
         settle(.loaded)
     }
 
@@ -1102,7 +1113,7 @@ import WebKit
     package func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { block?.started(navigation) }
     package func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         (webView as? WebBlockView)?.pageCommitted()   // also when the block is gone
-        block?.didCommit()
+        block?.didCommit(navigation)
     }
     package func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         (webView as? WebBlockView)?.pageFinished()

@@ -131,6 +131,10 @@ private final class FragmentGate: @unchecked Sendable {
         site.page("/slow", "<!doctype html><title>slow</title><img src=/never>")
         site.page("/", "<!doctype html><title>root</title>")
         site.page("/leaves", "<!doctype html><title>leaves</title><script>onhashchange=()=>{location.href='/two'}</script>")
+        for (name, to) in [("on", "/two"), ("back", "/one")] {
+            site.redirect("/moved-\(name)", to: to)
+            site.page("/sends-\(name)", "<!doctype html><title>sends</title><script>location.replace('\(to)')</script>")
+        }
         let answer: WebTestServer.Handler = { r, done in
             if r.path == gate.path { gate.pass { site.answer(r, done) } } else { site.answer(r, done) }
         }
@@ -946,5 +950,96 @@ private final class FragmentGate: @unchecked Sendable {
             XCTAssertEqual(limits.all, [.seconds(15)])
             limits.passAll()
         }
+    }
+
+    // MARK: #3604: the old page is loaded anew, and nothing of WebKit says that the app's load was lost
+
+    /// Made up as in `losesTo`. The page moves and is loaded anew before the guard is asked about the app's load: the app asks once
+    /// more, a second time in vain ends in words, and after a stop it asks for nothing.
+    func testTheOldPageAnewBeforeTheGuardIsAskedIsNotTheAnswer() async throws {
+        for end in ["arrives", "in vain", "stop"] {
+            let (r, id, block, one, two) = try await shows(.near), mover = FragmentMover(block, .before, "1"), other = WKWebView()
+            mover.holds = true
+            let going = try mover.load(block, two)
+            for n in 1...(end == "in vain" ? 2 : 1) {
+                let asked = await until { mover.held.count == n }
+                block.view.evaluateJavaScript("location.hash='m\(n)';1") { _, _ in }
+                let moved = await until { mover.moves == n }
+                XCTAssertTrue(asked && moved && block.isAsking, "\(end) \(n): the page does not come first, so this shows nothing")
+                let anew = try XCTUnwrap(other.loadHTMLString("", baseURL: nil))
+                block.started(anew)
+                if end == "stop" { block.stop() }
+                block.finished(anew)
+            }
+            mover.lets()
+            let answer = await going.value
+            XCTAssertEqual(answer, end == "arrives" ? .loaded : end == "stop" ? WebBlock.stopped : WebBlock.keptMoving, end)
+            await settle()
+            XCTAssertEqual(mover.loads, end == "stop" ? [two] : [two, two], end)
+            XCTAssertTrue(r.shown(id).hasPrefix(end == "arrives" ? two : one), "\(end) \(r.shown(id))")
+            XCTAssertFalse(block.isAsking || block.isMoving || block.view.isLoading, end)
+        }
+    }
+
+    /// The app's load has started, the page moves, and a load of the page that was on its way commits: only then does the app's end.
+    func testTheOldPageThatCommitsAfterTheAppsStartIsNotTheAnswer() async throws {
+        let (r, id, block, one, two) = try await shows(.near), mover = FragmentMover(block, .before, "1"), other = WKWebView()
+        (r.gate.path, r.gate.holds) = ("/two", true)
+        let going = try mover.load(block, two)
+        let started = await until { r.near.saw("/two") == 1 && !block.isAsking }
+        XCTAssertTrue(started, "the app's load did not start, so this shows nothing")
+        let anew = try XCTUnwrap(other.loadHTMLString("", baseURL: nil)), last = try XCTUnwrap(other.loadHTMLString("", baseURL: nil))
+        block.pageMoves(to: try XCTUnwrap(URL(string: one + "#moved")))
+        block.didCommit(anew)
+        block.view.stopLoading()
+        let isOver = await until { !block.view.isLoading && block.view.url?.absoluteString == one }
+        XCTAssertTrue(isOver, "the app's load did not end")
+        await settle()
+        block.started(last)
+        block.didCommit(last)
+        XCTAssertTrue(block.isLeaving, "the open still runs")
+        block.finished(last)
+        r.gate.holds = false
+        let answer = await going.value
+        XCTAssertEqual(answer, .loaded)
+        XCTAssertEqual(r.shown(id), two)
+        XCTAssertEqual(mover.loads, [two, two])
+    }
+
+    /// What was asked for came, and its server or its script leads on, also back to the page before: that is the answer, asked for once.
+    func testAnAddressThatLeadsOnIsLoadedOnce() async throws {
+        for place in [Place.far, .near] { for path in ["/moved-on", "/sends-on", "/moved-back", "/sends-back"] {
+            let (r, id, block, one, two) = try await shows(place), server = place == .near ? r.near : r.far
+            let asked = two.replacingOccurrences(of: "/two", with: path), end = path.hasSuffix("back") ? one : two, what = "\(place) \(path)"
+            let answer = await block.load(try XCTUnwrap(URL(string: asked)), within: .seconds(15))
+            XCTAssertEqual(answer, .loaded, what)
+            let there = await until { r.shown(id) == end && !block.view.isLoading }
+            XCTAssertTrue(there, "\(what) \(r.shown(id))")
+            await settle()
+            XCTAssertEqual(server.saw(path), 1, what)
+            XCTAssertFalse(block.isAsking || block.isMoving, what)
+        } }
+    }
+
+    /// A stopped open leaves nothing behind: the page loaded anew is still all a later reload wants.
+    func testAReloadAfterAStoppedOpenIsAnsweredByThePageAnew() async throws {
+        let (r, id, block, one, two) = try await shows(.near)
+        (r.gate.path, r.gate.holds) = ("/two", true)
+        let address = try XCTUnwrap(URL(string: two)), open = Task { await block.load(address, within: .seconds(15)) }
+        let started = await until { r.near.saw("/two") == 1 && !block.isAsking }
+        XCTAssertTrue(started)
+        block.stop()
+        let stopped = await open.value
+        XCTAssertEqual(stopped, WebBlock.stopped)
+        let isOver = await until { self.isStill(block) }
+        XCTAssertTrue(isOver)
+        let (mover, anew) = try losesTo(block), going = Task { await block.reload(within: .seconds(15), toEnd: true) }
+        await isLost(block, mover)
+        block.finished(anew)
+        let answer = await going.value
+        XCTAssertEqual(answer, .loaded)
+        await settle()
+        XCTAssertEqual(mover.loads.count, 1)
+        XCTAssertTrue(r.shown(id).hasPrefix(one), r.shown(id))
     }
 }

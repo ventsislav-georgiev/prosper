@@ -3,7 +3,7 @@
   "filter": "WebFragmentTests",
   "mutants": [
     {"name": "m1_the_old_page_counts_as_the_one_asked_for", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
-     "old": "= (ahead != nil && newest === ahead, false, false) }", "new": "= (false, false, false) }",
+     "old": "= (ahead != nil && newest === ahead || isStillOld, false, false) }", "new": "= (false, false, false) }",
      "expect": "killed", "filter": "WebFragmentTests/testAPageThePersonTakesOverStaysWhenTheOpenWasLost", "note": "as before #3383: the agent's page replaces the one the person took"},
     {"name": "m2_the_failure_of_the_old_page_answers", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
      "old": "        if endsAhead(navigation) { return }\n        // Our words", "new": "        // Our words",

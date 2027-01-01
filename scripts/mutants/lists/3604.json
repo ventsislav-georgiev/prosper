@@ -1,0 +1,21 @@
+{
+  "entry": 3604,
+  "filter": "WebFragmentTests",
+  "mutants": [
+    {"name": "m1_the_old_page_anew_answers_the_open", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        if isStillOld, pending != nil { return asksAgain() }\n", "new": "",
+     "expect": "killed", "filter": "WebFragmentTests/testTheOldPageThatCommitsAfterTheAppsStartIsNotTheAnswer", "note": "as before #3604: loaded, and the old page is shown"},
+    {"name": "m2_a_stopped_open_asks_again", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        if isStillOld, pending != nil { return asksAgain() }\n", "new": "        if isStillOld { return asksAgain() }\n",
+     "expect": "killed", "filter": "WebFragmentTests/testTheOldPageAnewBeforeTheGuardIsAskedIsNotTheAnswer", "note": "nobody waits any more, and the page goes away all the same"},
+    {"name": "m3_a_page_that_leads_back_counts_as_lost", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        if navigation === asked { leaves = nil }\n", "new": "",
+     "expect": "killed", "filter": "WebFragmentTests/testAnAddressThatLeadsOnIsLoadedOnce", "note": "asked for twice, and then: the page kept moving"},
+    {"name": "m4_a_stopped_open_outlives_itself", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        if !again { leaves = nil }\n", "new": "",
+     "expect": "killed", "filter": "WebFragmentTests/testAReloadAfterAStoppedOpenIsAnsweredByThePageAnew", "note": "the reload is sent twice"},
+    {"name": "m5_the_open_counts_as_over_with_the_old_page", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "newest === ahead || isStillOld, false, false) }", "new": "newest === ahead, false, false) }",
+     "expect": "killed", "filter": "WebFragmentTests/testTheOldPageThatCommitsAfterTheAppsStartIsNotTheAnswer", "note": "a person who takes the page over then does not end the agent's open"}
+  ]
+}
