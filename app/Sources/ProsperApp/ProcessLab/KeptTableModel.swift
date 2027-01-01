@@ -517,18 +517,19 @@ extension KeptTableModel: ProcessLabWritten {
     func show() { tellValues() }
     /// The list has them already.
     func wrote(_ values: [UInt64: [UInt8]]) {}
+    var from: ProcessLabChangeFrom { .list }
 
-    func change(_ ids: Set<KeptID>, to text: String) {
+    func change(_ ids: Set<KeptID>, to text: String, from: ProcessLabChangeFrom = .list) {
         if let why = choiceObstacle { return say(why) }
-        hand?.change(ids, to: text)
+        hand?.change(ids, to: text, from: from)
     }
     func hold(_ ids: Set<KeptID>, _ way: KeptHoldWay?) {
         if let why = choiceObstacle { return say(why) }
         hand?.hold(ids, way)
     }
-    func switchHold(_ ids: Set<KeptID>) {
+    func switchHold(_ ids: Set<KeptID>, from: ProcessLabChangeFrom = .list) {
         if let why = choiceObstacle { return say(why) }
-        hand?.switchHold(ids)
+        hand?.switchHold(ids, from: from)
     }
     /// All of its value, to be typed over. Nil: a group.
     func typedValue(_ id: KeptID) -> String? { list[id]?.data == nil ? nil : list.text(of: id, locale: locale) ?? "" }

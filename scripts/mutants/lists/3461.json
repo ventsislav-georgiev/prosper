@@ -21,8 +21,8 @@
   {
    "name": "m3_the_seen_bytes_are_not_compared",
    "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
-   "old": "            let report = await carryOut(plan, in: box)\n            if report?.changed",
-   "new": "            let report = await carryOut(plan, in: box) { write, now throws(KeptMiss) in write.over(now) }\n            if report?.changed",
+   "old": "            let report = await carryOut(plan, in: box, from: box.from)\n            if report?.changed",
+   "new": "            let report = await carryOut(plan, in: box, from: box.from) { write, now throws(KeptMiss) in write.over(now) }\n            if report?.changed",
    "filter": "ProcessLabBytesTypingTests/testOverChangedBytesNothingIsWrittenAndItSaysWhatLiesThere",
    "expect": "killed"
   },
@@ -45,8 +45,8 @@
   {
    "name": "m6_undo_writes_over_the_program",
    "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
-   "old": "done(await carryOut(plan, in: box, isAllowed: isAllowed)?.changed ?? 0 > 0)",
-   "new": "done(await carryOut(plan, in: box, isAllowed: isAllowed, over: { write, now throws(KeptMiss) in write.over(now) })?.changed ?? 0 > 0)",
+   "old": "done(await carryOut(plan, in: box, from: back ? .undo : .redo, isAllowed: isAllowed)?.changed ?? 0 > 0)",
+   "new": "done(await carryOut(plan, in: box, from: back ? .undo : .redo, isAllowed: isAllowed, over: { write, now throws(KeptMiss) in write.over(now) })?.changed ?? 0 > 0)",
    "filter": "ProcessLabBytesTypingTests/testUndoAndRedoGoStepByStepAndLeaveWhatTheProgramWrote",
    "expect": "killed"
   },

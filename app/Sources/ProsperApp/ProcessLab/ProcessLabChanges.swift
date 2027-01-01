@@ -1,0 +1,253 @@
+import Foundation
+import ProcessMemoryCore
+
+/// #3503: what the person did when something was written.
+enum ProcessLabChangeFrom: CaseIterable {
+    case list, results, bytes, hotkey, smallPanel, undo, redo
+    var title: String {
+        switch self {
+        case .list: "List"
+        case .results: "Results"
+        case .bytes: "Bytes"
+        case .hotkey: "Hotkey"
+        case .smallPanel: "Small Panel"
+        case .undo: "Undo"
+        case .redo: "Redo"
+        }
+    }
+}
+
+/// #3503: one act of the person. Whatever is written for the same object is one line.
+@MainActor
+final class ProcessLabAct {
+    let from: ProcessLabChangeFrom
+    init(_ from: ProcessLabChangeFrom) { self.from = from }
+}
+
+/// #3503: one value for the tool, and how the person saw it.
+struct ProcessLabWrite {
+    let change: MemoryChange, kind: KeptKind, show: KeptShow
+}
+struct ProcessLabHeld {
+    let hold: MemoryHold, kind: KeptKind, show: KeptShow, way: KeptHoldWay
+    /// The number it had until a moment ago, when it was let go only for a write beside it.
+    var was: UInt32?
+}
+
+/// #3503: what the person changed in the open program. It is kept in memory only, goes with the program, and is filled in one place:
+/// where the session hears that the tool has written (ProcessLabSession.change) or holds (ProcessLabSession.hold).
+@MainActor
+final class ProcessLabChanges: ObservableObject {
+    struct Hold: Equatable {
+        fileprivate(set) var number: UInt32
+        let way: KeptHoldWay
+        /// nil: it is still held.
+        fileprivate(set) var until: Date?
+    }
+    struct Item: Equatable, Identifiable {
+        let id: Int
+        /// Of a held value that follows pointers: where they lead now.
+        fileprivate(set) var address: UInt64
+        let before: [UInt8], written: [UInt8], kind: KeptKind, show: KeptShow
+        fileprivate(set) var hold: Hold?
+    }
+    struct Act: Identifiable {
+        let id: Int, from: ProcessLabChangeFrom, time: Date
+        fileprivate let key: ProcessLabAct
+        fileprivate(set) var items: [Item]
+    }
+    /// Acts, and old bytes of all of them. A short value counts as `least`: it takes at least that much itself.
+    static let most = 1_000, mostBytes = 16 << 20, least = 64
+
+    /// The oldest first.
+    private(set) var acts: [Act] = []
+    private(set) var hasDropped = false
+    /// How many went with the program before, until the next change.
+    private(set) var gone = 0
+    /// Goes up after each difference, and with each program.
+    @Published private(set) var turn = 0
+    /// Goes up when a program goes.
+    private(set) var program = 0
+    private var bytes = 0, lastID = 0
+    private var running: Set<UInt32> = []
+    /// Let go by the tool before its answer to the hold came here.
+    private var early: Set<UInt32> = []
+
+    // MARK: what the session tells
+
+    /// `all` are the answers to `list`. What was not written, or not surely, is none of the changes.
+    func wrote(_ list: [ProcessLabWrite], _ all: [MemoryChanged], _ act: ProcessLabAct, at now: Date) {
+        add(zip(list, all).compactMap { write, answer in
+            guard case .written(let old) = answer else { return nil }
+            return item(write.change.address, old, write.change.new, write.kind, write.show)
+        }, act, now)
+    }
+
+    func holds(_ rows: [ProcessLabHeld], _ act: ProcessLabAct, at now: Date) {
+        var new: [Item] = []
+        for row in rows {
+            let hold = Hold(number: row.hold.id, way: row.way, until: early.contains(row.hold.id) ? now : nil)
+            if hold.until == nil { running.insert(hold.number) }
+            if let was = row.was, goesOn(was, row, hold) { continue }
+            new.append(item(row.hold.address, row.hold.bytes, row.hold.bytes, row.kind, row.show, hold))
+        }
+        early = []
+        if new.isEmpty { turn += 1 } else { add(new, act, now) }
+    }
+
+    /// nil: all of them.
+    func letGo(_ numbers: [UInt32]?, at now: Date) {
+        let ended = numbers.map { running.intersection($0) } ?? running
+        if let numbers { early.formUnion(Set(numbers).subtracting(ended)) }
+        guard !ended.isEmpty else { return }
+        running.subtract(ended)
+        for act in acts.indices {
+            for place in acts[act].items.indices {
+                if let hold = acts[act].items[place].hold, hold.until == nil, ended.contains(hold.number) { acts[act].items[place].hold?.until = now }
+            }
+        }
+        turn += 1
+    }
+
+    /// The program ended, was closed, or another one is opened.
+    func forget() {
+        if !acts.isEmpty { gone = acts.count }
+        (acts, bytes, running, early, hasDropped) = ([], 0, [], [], false)
+        program += 1
+        turn += 1
+    }
+
+    /// For the person; nil: none went.
+    func goneWords(_ locale: Locale) -> String? {
+        switch gone {
+        case 0: nil
+        case 1: "1 change of yours went with the program and is no longer listed."
+        default: "\(gone.formatted(.number.locale(locale))) changes of yours went with the program and are no longer listed."
+        }
+    }
+
+    // MARK: the store
+
+    /// The same value is held on after a write that came to nothing, or where its pointers lead now: no other line.
+    private func goesOn(_ was: UInt32, _ row: ProcessLabHeld, _ hold: Hold) -> Bool {
+        for act in acts.indices.reversed() {
+            guard let place = acts[act].items.firstIndex(where: { $0.hold?.number == was }) else { continue }
+            let old = acts[act].items[place]
+            guard old.written == row.hold.bytes, old.hold?.way == hold.way, old.kind == row.kind else { return false }
+            (acts[act].items[place].hold, acts[act].items[place].address) = (hold, row.hold.address)
+            return true
+        }
+        return false
+    }
+
+    private func item(_ address: UInt64, _ before: [UInt8], _ written: [UInt8], _ kind: KeptKind, _ show: KeptShow, _ hold: Hold? = nil) -> Item {
+        lastID += 1
+        return Item(id: lastID, address: address, before: before, written: written, kind: kind, show: show, hold: hold)
+    }
+
+    private func add(_ new: [Item], _ act: ProcessLabAct, _ now: Date) {
+        guard !new.isEmpty else { return }
+        if let at = acts.lastIndex(where: { $0.key === act }) { acts[at].items += new } else {
+            lastID += 1
+            acts.append(Act(id: lastID, from: act.from, time: now, key: act, items: new))
+        }
+        bytes += new.reduce(0) { $0 + Self.size($1) }
+        gone = 0
+        makeRoom()
+        turn += 1
+    }
+
+    private static func size(_ item: Item) -> Int { max(item.before.count, least) }
+
+    private func makeRoom() {
+        var acts = 0
+        while acts < self.acts.count - 1, self.acts.count - acts > Self.most || bytes > Self.mostBytes {
+            bytes -= self.acts[acts].items.reduce(0) { $0 + Self.size($1) }
+            acts += 1
+        }
+        if acts > 0 { self.acts.removeFirst(acts) }
+        // One act alone may have more than there is room for.
+        var items = 0
+        while bytes > Self.mostBytes, let first = self.acts.first, items < first.items.count {
+            bytes -= Self.size(first.items[items])
+            items += 1
+        }
+        if items > 0 { self.acts[0].items.removeFirst(items) }
+        if acts > 0 || items > 0 { hasDropped = true }
+    }
+}
+
+/// #3503: one place to put back: the oldest value of those chosen, and the newest that was written, over which alone it goes.
+struct ProcessLabBack: Equatable {
+    let address: UInt64
+    /// A bit that is on was written. All have as many bytes.
+    private(set) var before: [UInt8], written: [UInt8], mask: [UInt8]
+    let kind: KeptKind, show: KeptShow
+
+    /// Places that lie over one another are one. What is held has no value from before: it is let go.
+    static func places(_ items: [ProcessLabChanges.Item]) -> [ProcessLabBack] {
+        var groups: [[ProcessLabChanges.Item]] = [], last: UInt64 = 0
+        for item in items.filter({ $0.hold == nil && !$0.written.isEmpty && $0.before.count == $0.written.count }).sorted(by: { ($0.address, $0.id) < ($1.address, $1.id) }) {
+            let (end, isOver) = item.address.addingReportingOverflow(UInt64(item.written.count - 1))
+            guard !isOver else { continue }
+            if !groups.isEmpty, item.address <= last { groups[groups.count - 1].append(item) } else { groups.append([item]) }
+            last = groups.last?.count == 1 ? end : max(last, end)
+        }
+        return groups.flatMap(joined)
+    }
+
+    private static func joined(_ items: [ProcessLabChanges.Item]) -> [ProcessLabBack] {
+        guard let first = items.first, let end = items.map({ $0.address + UInt64($0.written.count - 1) }).max() else { return [] }
+        let start = first.address, count = Int(end - start) + 1
+        var before = [UInt8](repeating: 0, count: count), written = before, mask = before
+        for item in items.sorted(by: { $0.id < $1.id }) {
+            let own: [UInt8]? = if case .bits(let bits) = item.kind { bits.mask } else { nil }, from = Int(item.address - start)
+            for at in item.written.indices {
+                let mine = own.map { at < $0.count ? $0[at] : 0 } ?? 0xFF, new = mine & ~mask[from + at]
+                before[from + at] |= item.before[at] & new
+                written[from + at] = written[from + at] & ~mine | item.written[at] & mine
+                mask[from + at] |= mine
+            }
+        }
+        if items.allSatisfy({ $0.address == start && $0.written.count == count && $0.kind == first.kind }) {
+            return [ProcessLabBack(address: start, before: before, written: written, mask: mask, kind: first.kind, show: first.show)]
+        }
+        return stride(from: 0, to: count, by: MemoryChange.longest).compactMap { from in
+            let part = from..<min(from + MemoryChange.longest, count)
+            guard let length = KeptLength(part.count) else { return nil }
+            return ProcessLabBack(address: start + UInt64(from), before: Array(before[part]), written: Array(written[part]), mask: Array(mask[part]), kind: .bytes(length), show: .usual)
+        }
+    }
+
+    private func has(_ bytes: [UInt8], _ now: [UInt8]) -> Bool { now.count == mask.count && mask.indices.allSatisfy { now[$0] & mask[$0] == bytes[$0] & mask[$0] } }
+    /// What was written still lies there.
+    func isThere(_ now: [UInt8]) -> Bool { has(written, now) }
+    /// The value from before lies there already.
+    func isBack(_ now: [UInt8]) -> Bool { has(before, now) }
+    /// What was not written stays as it is now.
+    func write(over now: [UInt8]) -> ProcessLabWrite {
+        let new = mask.indices.map { before[$0] & mask[$0] | now[$0] & ~mask[$0] }
+        return ProcessLabWrite(change: MemoryChange(address: address, new: new, expected: now), kind: kind, show: show)
+    }
+}
+
+/// #3503: what became of one Put Back.
+struct ProcessLabBackReport: Equatable {
+    var back = 0, already = 0, letGo = 0
+    /// Something else lies there by now: left alone.
+    var others: [ProcessLabBack] = []
+    var missed = 0, why: KeptMiss?
+
+    func words(_ locale: Locale) -> String {
+        func count(_ number: Int, _ one: String, _ many: String) -> String? { number == 0 ? nil : number == 1 ? "1 " + one : number.formatted(.number.locale(locale)) + " " + many }
+        let all = [count(letGo, "held value was let go.", "held values were let go."), count(back, "value put back.", "values put back."),
+                   count(already, "had its value from before already.", "had their values from before already."),
+                   count(others.count, "was changed since by the program and left alone.", "were changed since by the program and left alone."),
+                   count(missed, "was not put back.", "were not put back."), why.map(KeptWords.miss)].compactMap { $0 }
+        return all.isEmpty ? "There was nothing to put back." : all.joined(separator: " ")
+    }
+}
+
+// #3410: values of another program.
+extension ProcessLabChanges.Item: SizesOnly { var sizes: String { "\(written.count) bytes" } }
+extension ProcessLabBack: SizesOnly { var sizes: String { "\(written.count) bytes" } }

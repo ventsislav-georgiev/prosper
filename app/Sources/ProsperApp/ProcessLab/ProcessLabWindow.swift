@@ -25,6 +25,9 @@ final class ProcessLabWindow {
     var makeCode: (ProcessLabModel) -> ProcessLabCodeWindow = { .live($0) }
     /// #3453: the window of structures, one at a time.
     private(set) var structures: ProcessLabStructuresWindow?
+    /// #3503: the window of the own changes, one at a time.
+    private(set) var changes: ProcessLabChangesWindow?
+    var makeChanges: (ProcessLabModel) -> ProcessLabChangesWindow = { ProcessLabChangesWindow(ProcessLabChangesList($0)) }
     /// #3468: the small panel, one at a time.
     private(set) var small: ProcessLabSmallPanel?
     var makeSmall: (ProcessLabModel) -> ProcessLabSmallPanel = { ProcessLabSmallPanel(ProcessLabSmallPanelModel($0.session, $0.kept, $0.hotkeys)) }
@@ -76,6 +79,7 @@ final class ProcessLabWindow {
         model.showHotkeys = { [weak self, weak model, weak window] in if let model, let window { self?.begin(model.hotkeys.sheet(for: .search), window) } }      // #3450
         model.own.isReadElsewhere = { [weak self] in self?.files != nil || self?.code?.model.isVisible == true }
         model.showRegions = { [weak self] in self?.showRegions() }
+        model.showChanges = { [weak self] in self?.showChanges() }
         model.showSmallPanel = { [weak self] in self?.showSmallPanel() }
         model.showBytes = { [weak self] in self?.showBytes($0) }
         model.openFile = { [weak self] in self?.askFile(self?.window) { url in if let url { self?.open(file: url) } } }
@@ -113,6 +117,7 @@ final class ProcessLabWindow {
         bytes?.close()
         code?.close()
         small?.close()
+        changes?.close()
         fileBytes.close()
         structures?.end()
         structures = nil
@@ -235,6 +240,16 @@ final class ProcessLabWindow {
         new.show()
     }
 
+    /// #3503
+    private func showChanges() {
+        guard let model else { return }
+        if let changes { return changes.show() }
+        let new = makeChanges(model)
+        new.onClose = { [weak self] in self?.changes = nil }
+        changes = new
+        new.show()
+    }
+
     /// #3453: none: the window alone.
     private func showStructures(_ addresses: [UInt64], adds: Bool) {
         guard let model else { return }
@@ -298,6 +313,8 @@ final class ProcessLabWindow {
 
 /// The keys of the panel, wherever the keys are in the window: a field or a table that uses one has it first.
 final class ProcessLabNSWindow: MarketplaceClosableWindow {
+    /// #3503: the keys that are held with others, whenever they differ.
+    var onFlags: ((NSEvent.ModifierFlags) -> Void)?
     var onKey: ((NSEvent) -> Bool)?, onReturn: (() -> Void)?, onEscape: (() -> Void)?
     /// #3444: asked by the button and by Command-W, not by `close()`.
     var mayClose: () -> Bool = { true }
@@ -310,6 +327,10 @@ final class ProcessLabNSWindow: MarketplaceClosableWindow {
         if isPlain, event.keyCode == 36 || event.keyCode == 76 {
             if !event.isARepeat { onReturn?() }
         } else { super.keyDown(with: event) }
+    }
+    override func flagsChanged(with event: NSEvent) {
+        onFlags?(event.modifierFlags)
+        super.flagsChanged(with: event)
     }
     override func cancelOperation(_ sender: Any?) { onEscape?() }
 }

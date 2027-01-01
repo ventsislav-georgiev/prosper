@@ -185,7 +185,7 @@ final class ProcessLabSmallPanelModel: ObservableObject {
     func switchHold(_ id: KeptID) {
         guard canChange, row(id)?.canHold == true else { return }
         fault = nil
-        kept.switchHold([id])
+        kept.switchHold([id], from: .smallPanel)
     }
 
     func type(_ id: KeptID, _ text: String) {
@@ -202,7 +202,7 @@ final class ProcessLabSmallPanelModel: ObservableObject {
             return false
         }
         (fault, drafts[id]) = (nil, nil)
-        kept.change([id], to: text)
+        kept.change([id], to: text, from: .smallPanel)
         return true
     }
 

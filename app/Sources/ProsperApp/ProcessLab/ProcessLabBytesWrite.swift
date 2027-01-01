@@ -67,6 +67,7 @@ final class ProcessLabBytesWrite: ProcessLabWritten {
     func edit<T>(_ body: (inout KeptList) -> T) -> T { body(&list) }
     func show() {}
     func wrote(_ values: [UInt64: [UInt8]]) { for (address, bytes) in values { isWritten(bytes, address) } }
+    var from: ProcessLabChangeFrom { .bytes }
     func found(_ now: [UInt8]) { others = now }
     /// The words of the hand are of values and rows; what lies there is said here.
     func say(_ text: String?) {

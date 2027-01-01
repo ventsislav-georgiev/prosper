@@ -16,6 +16,8 @@ protocol ProcessLabWritten: AnyObject {
     var canPutBackAnyway: Bool { get }
     /// The tool has written these.
     func wrote(_ values: [UInt64: [UInt8]])
+    /// #3503
+    var from: ProcessLabChangeFrom { get }
 }
 
 extension ProcessLabWritten {
@@ -67,7 +69,7 @@ final class ProcessLabHand {
     struct Hold: Equatable {
         /// Another one each time a value is held: what the tool says of an earlier one does not count.
         let number: UInt32
-        let address: UInt64, kind: KeptKind, way: KeptHoldWay
+        let address: UInt64, kind: KeptKind, way: KeptHoldWay, from: ProcessLabChangeFrom
         /// The tool has not said yes to it yet.
         var isOnItsWay = true
         /// What the tool puts back.
@@ -186,9 +188,11 @@ final class ProcessLabHand {
     // MARK: changing
 
     /// Nothing is asked and nothing written when no row can take the text.
-    func change(_ ids: Set<KeptID>, to text: String, locale: Locale? = nil) { change(ids, to: text, locale: locale ?? kept.locale, in: kept) }
+    func change(_ ids: Set<KeptID>, to text: String, locale: Locale? = nil, from: ProcessLabChangeFrom = .list) {
+        change(ids, to: text, locale: locale ?? kept.locale, in: kept, from: from)
+    }
 
-    private func change(_ ids: Set<KeptID>, to text: String, locale: Locale, in box: any ProcessLabWritten, press: ProcessLabPress? = nil) {
+    private func change(_ ids: Set<KeptID>, to text: String, locale: Locale, in box: any ProcessLabWritten, from: ProcessLabChangeFrom, press: ProcessLabPress? = nil) {
         (left, lost) = (nil, lost.filter { !ids.contains($0.key) })
         let stops = press != nil
         var trial = box.list
@@ -220,7 +224,7 @@ final class ProcessLabHand {
                 mark([], in: box)
                 return box.say("These rows are others by now, so nothing was changed.")
             }
-            let report = await carryOut(plan, in: box, shown: shown, press: press) { write, now throws(KeptMiss) in try box.list.again(write, typed: text, over: now, locale: locale, stops: stops) }
+            let report = await carryOut(plan, in: box, from: from, shown: shown, press: press) { write, now throws(KeptMiss) in try box.list.again(write, typed: text, over: now, locale: locale, stops: stops) }
             isDone = report?.changed ?? 0 > 0
             if isDone, let act = box.list.undoAct {
                 let link = box.steps.register(act)
@@ -234,7 +238,7 @@ final class ProcessLabHand {
     func overwrite(_ id: KeptID, with text: String, in box: any ProcessLabWritten, _ done: @escaping @MainActor (KeptReport?) -> Void) {
         enqueue { [weak self] in
             guard let self, session.changing == .yes, let plan = box.edit({ try? $0.plan(text, for: [id], locale: kept.locale) }) else { return done(nil) }
-            let report = await carryOut(plan, in: box)
+            let report = await carryOut(plan, in: box, from: box.from)
             if report?.changed ?? 0 > 0, let act = box.list.undoAct { box.steps.register(act) }
             done(report)
         }
@@ -245,7 +249,7 @@ final class ProcessLabHand {
         left = nil
         act { [weak self] isAllowed in
             guard let self, case .write(let plan) = box.edit({ back ? $0.undo() : $0.redo() }) else { return done(false) }
-            done(await carryOut(plan, in: box, isAllowed: isAllowed)?.changed ?? 0 > 0)
+            done(await carryOut(plan, in: box, from: back ? .undo : .redo, isAllowed: isAllowed)?.changed ?? 0 > 0)
         }
     }
 
@@ -260,7 +264,7 @@ final class ProcessLabHand {
             mark(ids, in: box)
             guard await read(ids, in: box) else { return }
             let plan = box.edit { $0.plan(anyway: left.writes) }
-            let report = await carryOut(plan, in: box) { write, now throws(KeptMiss) in write.over(now) }
+            let report = await carryOut(plan, in: box, from: .undo) { write, now throws(KeptMiss) in write.over(now) }
             if report?.changed ?? 0 > 0, let act = box.list.undoAct { box.steps.register(act) }
         }
     }
@@ -323,9 +327,9 @@ final class ProcessLabHand {
 
     /// The writes of one plan, and what became of them. `shown`: where the person saw the pointer rows. `over`: what a typed value is over another one than was seen; nil: an undo,
     /// which writes only over what we wrote.
-    private func carryOut(_ plan: KeptPlan, in box: any ProcessLabWritten, shown: [KeptID: UInt64] = [:], isAllowed: Bool = true, press: ProcessLabPress? = nil,
+    private func carryOut(_ plan: KeptPlan, in box: any ProcessLabWritten, from: ProcessLabChangeFrom, shown: [KeptID: UInt64] = [:], isAllowed: Bool = true, press: ProcessLabPress? = nil,
                           over: ((KeptWrite, [UInt8]) throws(KeptMiss) -> KeptWrite)? = nil) async -> KeptReport? {
-        let mine = turn
+        let mine = turn, act = ProcessLabAct(from)
         var answers: [KeptID: KeptAnswer] = [:], todo: [KeptWrite] = [], written: [KeptID: KeptWrite] = [:]
         for write in plan.writes {
             // The tool writes nothing without knowing what lies there.
@@ -340,7 +344,7 @@ final class ProcessLabHand {
             for part in Self.parts(todo) {
                 guard turn == mine, let part = await standing(part, in: box, &answers), turn == mine else { return nil }
                 if part.isEmpty { continue }
-                switch await session.change(part.map { MemoryChange(address: $0.address, new: $0.bytes, expected: $0.seen ?? []) }) {
+                switch await session.change(part.map { Self.write($0, box) }, act) {
                 case nil: return nil
                 case .failure(let no)?: for write in part { answers[write.row] = .missed(no == .onlyReading ? .stopped : .refused) }
                 case .success(let all)?:
@@ -366,6 +370,10 @@ final class ProcessLabHand {
         guard turn == mine, let report else { return nil }
         tell(report, plan, box)
         return report
+    }
+
+    private static func write(_ write: KeptWrite, _ box: any ProcessLabWritten) -> ProcessLabWrite {
+        ProcessLabWrite(change: MemoryChange(address: write.address, new: write.bytes, expected: write.seen ?? []), kind: write.kind, show: box.list[write.row]?.data?.show ?? .usual)
     }
 
     /// As many as one question may have.
@@ -423,7 +431,7 @@ final class ProcessLabHand {
     // MARK: hotkeys (#3450). Without the yes of the person nothing comes here: ProcessLabHotkeys asks no question
 
     /// As a typed text, and a "+" stops at the limits of the type.
-    func press(_ press: ProcessLabPress, _ text: String) { change([press.row], to: text, locale: kept.locale, in: kept, press: press) }
+    func press(_ press: ProcessLabPress, _ text: String) { change([press.row], to: text, locale: kept.locale, in: kept, from: .hotkey, press: press) }
 
     /// The keys are let go: what the press did ends, after all that is under way.
     func release(_ press: ProcessLabPress) {
@@ -443,7 +451,7 @@ final class ProcessLabHand {
     /// Over whatever lies there by now, also when the row was deleted meanwhile. Then the act of the press has done nothing any
     /// more, and its step goes.
     private func putBack(_ press: ProcessLabPress, _ address: UInt64, _ old: [UInt8], _ kind: KeptKind) async {
-        let mine = turn, hold = holds[press.row]
+        let mine = turn, hold = holds[press.row], act = ProcessLabAct(.hotkey), show = kept.list[press.row]?.data.flatMap { $0.kind == kind ? $0.show : nil } ?? .usual
         // The tool would put the held value back over the old one.
         if let hold { await letGo([hold.number]) }
         guard turn == mine, let values = await session.values([MemorySpot(address: address, count: old.count)]), turn == mine else { return }
@@ -458,7 +466,7 @@ final class ProcessLabHand {
                     break
                 }
             }
-            guard let answer = await session.change([MemoryChange(address: address, new: kind.joined(old, over: there), expected: there)]), turn == mine else { return }
+            guard let answer = await session.change([ProcessLabWrite(change: MemoryChange(address: address, new: kind.joined(old, over: there), expected: there), kind: kind, show: show)], act), turn == mine else { return }
             switch answer {
             case .failure(let no): why = no == .onlyReading ? .stopped : .refused
             case .success(let all):
@@ -474,9 +482,88 @@ final class ProcessLabHand {
         else if let number = press.step?.number, kept.edit({ $0.dropStep(number) }) { kept.steps.forget(press.step?.link) }
         if kept.list[press.row]?.data != nil {
             guard await read([press.row], in: kept) else { return }
-            if let hold, session.changing == .yes, case .bytes(let bytes)? = kept.list.state(of: press.row) { await start([press.row: (why == .leadsElsewhere ? hold.bytes : bytes, hold.way)]) }
+            if let hold, session.changing == .yes, case .bytes(let bytes)? = kept.list.state(of: press.row) { await start([press.row: (why == .leadsElsewhere ? hold.bytes : bytes, hold.way)], hold.from, [press.row: hold.number]) }
         }
         kept.show()
+    }
+
+    // MARK: the list of changes (#3503)
+
+    /// The values from before, each only where what was written still lies there; `anyway`: over whatever lies there. What is held there
+    /// is let go first, and so are `numbers`. An act like all others: with the yes, and itself in the list. `done` hears nothing once the
+    /// program is gone.
+    func putBack(_ places: [ProcessLabBack], lettingGo numbers: Set<UInt32>, anyway: Bool = false, _ done: @escaping @MainActor (ProcessLabBackReport) -> Void) {
+        let work: Job = { [weak self] isAllowed in
+            guard let self else { return }
+            let mine = turn, chosen = holds.values.map(\.number).filter(numbers.contains)
+            await letGo(chosen)
+            var report = ProcessLabBackReport(letGo: chosen.count)
+            if isAllowed { await putBack(places, anyway, &report) } else { (report.missed, report.why) = (places.count, .stopped) }
+            guard turn == mine else { return }
+            kept.show()
+            done(report)
+        }
+        // To let go needs no yes.
+        if places.isEmpty { enqueue { await work(true) } } else { act(work) }
+    }
+
+    private func putBack(_ places: [ProcessLabBack], _ anyway: Bool, _ report: inout ProcessLabBackReport) async {
+        let mine = turn, act = ProcessLabAct(.undo)
+        func miss(_ count: Int, _ why: KeptMiss) { (report.missed, report.why) = (report.missed + count, report.why ?? why) }
+        for part in Self.parts(places) {
+            guard let values = await session.values(part.map { MemorySpot(address: $0.address, count: $0.written.count) }), turn == mine else { return }
+            var todo = Array(zip(part, values)), round = 0
+            while !todo.isEmpty {
+                var ready: [(place: ProcessLabBack, write: ProcessLabWrite)] = []
+                for (place, now) in todo {
+                    guard let now else { miss(1, .cannotBeRead); continue }
+                    if place.isBack(now) { report.already += 1 }
+                    else if round < Self.tries, anyway || place.isThere(now) { ready.append((place, place.write(over: now))) }
+                    else { report.others.append(place) }
+                }
+                (todo, round) = ([], round + 1)
+                guard !ready.isEmpty else { break }
+                // The tool would put the held value back over the old one.
+                let there = holds.values.filter { hold in ready.contains { Self.meet(hold, $0.place) } }.map(\.number)
+                await letGo(there)
+                report.letGo += there.count
+                guard turn == mine, let answer = await session.change(ready.map(\.write), act), turn == mine else { return }
+                guard case .success(let all) = answer else {
+                    if case .failure(.onlyReading) = answer { miss(ready.count, .stopped) } else { miss(ready.count, .refused) }
+                    break
+                }
+                var written: [UInt64: [UInt8]] = [:]
+                for (one, answer) in zip(ready, all) {
+                    switch answer {
+                    case .written:
+                        report.back += 1
+                        written[one.place.address] = one.write.change.new
+                    case .otherBytes(let now): todo.append((one.place, now))
+                    default: if case .missed(let why) = Self.answer(answer) { miss(1, why) }
+                    }
+                }
+                session.wrote(written)
+            }
+        }
+    }
+
+    private static func meet(_ hold: Hold, _ place: ProcessLabBack) -> Bool {
+        hold.address >= place.address ? hold.address - place.address < UInt64(place.written.count) : place.address - hold.address < UInt64(hold.kind.size)
+    }
+
+    /// As many as one question may have.
+    private static func parts(_ places: [ProcessLabBack]) -> [[ProcessLabBack]] {
+        var parts: [[ProcessLabBack]] = [], bytes = 0
+        for place in places {
+            if let last = parts.last, last.count < MemoryChange.most, place.written.count <= MemoryChange.mostBytes - bytes {
+                parts[parts.count - 1].append(place)
+                bytes += place.written.count
+            } else {
+                parts.append([place])
+                bytes = place.written.count
+            }
+        }
+        return parts
     }
 
     // MARK: results
@@ -489,13 +576,13 @@ final class ProcessLabHand {
             return box.say("Select fewer results: \(box.list.limits.rows.formatted(.number.locale(kept.locale))) can be changed at once.")
         }
         results = results.suffix(box.list.limits.steps) + [box]
-        change(Set(ids), to: text, locale: kept.locale, in: box)
+        change(Set(ids), to: text, locale: kept.locale, in: box, from: box.from)
     }
 
     // MARK: holding
 
     /// For all of these rows. nil: let go.
-    func hold(_ ids: Set<KeptID>, _ way: KeptHoldWay?, press: ProcessLabPress? = nil) {
+    func hold(_ ids: Set<KeptID>, _ way: KeptHoldWay?, from: ProcessLabChangeFrom = .list, press: ProcessLabPress? = nil) {
         func no(_ text: String?) {
             kept.say(text)
             press?.end(false)
@@ -526,15 +613,15 @@ final class ProcessLabHand {
             var rows: [KeptID: ([UInt8], KeptHoldWay)] = [:], isMissing = false
             for id in ids { if case .bytes(let bytes)? = kept.list.state(of: id) { rows[id] = (bytes, way) } else { isMissing = true } }
             let nowhere = ids.compactMap { id -> PlaceFault? in if self.kept.list.way(of: id) != nil, case .nowhere(let fault)? = self.kept.list.address(of: id) { fault } else { nil } }.first
-            await start(rows)
+            await start(rows, press == nil ? from : .hotkey)
             if isMissing { kept.say("What cannot be read cannot be held." + (nowhere.map { " " + PlaceWords.fault($0) } ?? "")) }
         }
     }
 
     /// Space: lets all of them go when each is held, or else holds them.
-    func switchHold(_ ids: Set<KeptID>) {
+    func switchHold(_ ids: Set<KeptID>, from: ProcessLabChangeFrom = .list) {
         let ids = ids.filter { kept.list[$0]?.data != nil }, off = ids.filter { holds[$0] == nil }
-        if off.isEmpty, !ids.isEmpty { letGo(rows: ids) } else { hold(off, .still) }
+        if off.isEmpty, !ids.isEmpty { letGo(rows: ids) } else { hold(off, .still, from: from) }
     }
     func letAllGo() { letGo(rows: Set(holds.keys)) }
 
@@ -563,18 +650,18 @@ final class ProcessLabHand {
         holds = holds.filter { !numbers.contains($0.value.number) }
     }
 
-    /// As they are held from now on, all or none.
-    private func start(_ rows: [KeptID: (bytes: [UInt8], way: KeptHoldWay)]) async {
-        var new: [MemoryHold] = [], ids: [KeptID] = []
+    /// As they are held from now on, all or none. `were`: the numbers of those that were let go for a moment only.
+    private func start(_ rows: [KeptID: (bytes: [UInt8], way: KeptHoldWay)], _ from: ProcessLabChangeFrom, _ were: [KeptID: UInt32] = [:]) async {
+        var new: [ProcessLabHeld] = [], ids: [KeptID] = []
         for (id, row) in rows {
-            guard let kind = kept.list[id]?.data?.kind, case .at(let address)? = kept.list.address(of: id), let way = row.way.way(kind), row.bytes.count == kind.size else { continue }
+            guard let data = kept.list[id]?.data, case let kind = data.kind, case .at(let address)? = kept.list.address(of: id), let way = row.way.way(kind), row.bytes.count == kind.size else { continue }
             lastNumber &+= 1
-            holds[id] = Hold(number: lastNumber, address: address, kind: kind, way: row.way, bytes: row.bytes, follows: kept.list.way(of: id))
-            new.append(MemoryHold(id: lastNumber, address: address, bytes: row.bytes, way: way))
+            holds[id] = Hold(number: lastNumber, address: address, kind: kind, way: row.way, from: from, bytes: row.bytes, follows: kept.list.way(of: id))
+            new.append(ProcessLabHeld(hold: MemoryHold(id: lastNumber, address: address, bytes: row.bytes, way: way), kind: kind, show: data.show, way: row.way, was: were[id]))
             ids.append(id)
         }
         guard !new.isEmpty else { return }
-        let mine = turn, numbers = Set(new.map(\.id)), answer = await session.hold(new)
+        let mine = turn, numbers = Set(new.map(\.hold.id)), answer = await session.hold(new, ProcessLabAct(from))
         guard turn == mine, let answer else { return }
         for id in ids where holds[id].map({ numbers.contains($0.number) }) == true {
             if case .success = answer { holds[id]?.isOnItsWay = false } else { holds[id] = nil }
@@ -606,7 +693,14 @@ final class ProcessLabHand {
             default: rows[write.row] = (now, hold.way)
             }
         }
-        await start(rows)
+        await start(rows, as: before)
+    }
+
+    /// #3503: each goes on as the act it came from.
+    private func start(_ rows: [KeptID: (bytes: [UInt8], way: KeptHoldWay)], as before: [KeptID: Hold]) async {
+        for (from, part) in Dictionary(grouping: rows, by: { before[$0.key]?.from ?? .list }) {
+            await start(Dictionary(uniqueKeysWithValues: part.map { ($0.key, $0.value) }), from, before.mapValues(\.number))
+        }
     }
 
     /// Rows that went, or are another kind or at another place by now, also those of a list that was opened: what was held for
@@ -660,7 +754,7 @@ final class ProcessLabHand {
             }
         }
         if let broken { sayLost(.nowhere(broken)) }
-        await start(rows)
+        await start(rows, as: old)
         kept.show()
     }
 
@@ -715,6 +809,7 @@ final class ProcessLabResultValues: ProcessLabWritten {
     func say(_ text: String?) { hand?.sayOfResults(text) }
     func show() { hand?.onResults() }
     func wrote(_ values: [UInt64: [UInt8]]) { session?.wrote(values) }
+    var from: ProcessLabChangeFrom { .results }
 }
 
 extension ProcessLabWritten {

@@ -1,0 +1,33 @@
+{
+  "entry": 3503,
+  "filter": "ProcessLabChangesTests",
+  "mutants": [
+    {"name": "m1_a_hotkey_that_puts_back_is_not_recorded", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+     "old": "            changes.wrote(list, all, act, at: now())\n", "new": "            if act.from != .hotkey { changes.wrote(list, all, act, at: now()) }\n",
+     "expect": "killed", "filter": "ProcessLabChangesTests/testEachWayOfWritingIsOneLineThatSaysWhereItCameFrom"},
+    {"name": "m2_a_refused_write_is_recorded", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabChanges.swift",
+     "old": "guard case .written(let old) = answer else { return nil }", "new": "let old: [UInt8] = if case .written(let old) = answer { old } else { write.change.expected }",
+     "expect": "killed", "filter": "ProcessLabChangesTests/testOnlyWhatWasReallyWrittenIsListed"},
+    {"name": "m3_each_hold_of_the_same_value_is_a_line", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabChanges.swift",
+     "old": "            if let was = row.was, goesOn(was, row, hold) { continue }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabChangesTests/testAHeldValueIsOneLineUntilItIsLetGo"},
+    {"name": "m4_put_back_without_the_look", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "if round < Self.tries, anyway || place.isThere(now) {", "new": "if round < Self.tries {",
+     "expect": "killed", "filter": "ProcessLabChangesTests/testPutBackWritesOnlyOverWhatWasWritten"},
+    {"name": "m5_the_newest_before", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabChanges.swift",
+     "old": "for item in items.sorted(by: { $0.id < $1.id }) {", "new": "for item in items.sorted(by: { $0.id > $1.id }) {",
+     "expect": "killed", "filter": "ProcessLabChangesTests/testPlacesThatLieOverOneAnotherAndBitsGoBackAsOne"},
+    {"name": "m6_the_held_value_stays_held", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "                await letGo(there)\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabChangesTests/testAHeldValueIsLetGoFirst"},
+    {"name": "m7_no_limit", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabChanges.swift",
+     "old": "        makeRoom()\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabChangesTests/testTheOldestGoFirst"},
+    {"name": "m8_read_while_hidden", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabChangesList.swift",
+     "old": "private var isLive: Bool { isVisible && session.state", "new": "private var isLive: Bool { session.state",
+     "expect": "killed", "filter": "ProcessLabChangesTests/testOnlyRowsInSightAreReadAndOnlyWhileTheWindowIsSeen"},
+    {"name": "m9_the_list_outlives_the_program", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+     "old": "        changes.forget()\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabChangesTests/testTheListGoesWithTheProgramAndSaysSo"}
+  ]
+}

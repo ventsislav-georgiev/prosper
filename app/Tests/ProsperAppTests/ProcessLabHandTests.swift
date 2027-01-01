@@ -136,9 +136,9 @@ final class ProcessLabHandTests: XCTestCase {
         let rig = Rig()
         await rig.open(allowed: false)
         let bytes = LabSessionRig.bytes(1)
-        let change = Task { await rig.session.change([MemoryChange(address: 0x1000, new: bytes, expected: bytes)]) }
+        let change = Task { await rig.session.change([ProcessLabWrite(change: MemoryChange(address: 0x1000, new: bytes, expected: bytes), kind: .number(.int32), show: .usual)], ProcessLabAct(.list)) }
         await rig.serve()
-        let hold = Task { await rig.session.hold([MemoryHold(id: 1, address: 0x1000, bytes: bytes, way: .exactly)]) }
+        let hold = Task { await rig.session.hold([ProcessLabHeld(hold: MemoryHold(id: 1, address: 0x1000, bytes: bytes, way: .exactly), kind: .number(.int32), show: .usual, way: .still)], ProcessLabAct(.list)) }
         await rig.serve()
         XCTAssertTrue(rig.lab.tool.asked.isEmpty)
         guard case .failure(.onlyReading)? = await change.value else { return XCTFail("a change without the yes") }

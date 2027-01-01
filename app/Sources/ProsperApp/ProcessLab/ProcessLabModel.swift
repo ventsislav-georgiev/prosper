@@ -52,6 +52,8 @@ final class ProcessLabModel: ObservableObject {
     /// #3450: those of the rows and of the search, and the sheet for the latter.
     let hotkeys: ProcessLabHotkeys
     var showHotkeys: () -> Void = {}
+    /// #3503: opens the window of the own changes.
+    var showChanges: () -> Void = {}
     /// #3468: opens the small panel.
     var showSmallPanel: () -> Void = {}
     /// #3490: asks for a file and shows its bytes in a window of its own.

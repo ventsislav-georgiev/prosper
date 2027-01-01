@@ -260,7 +260,7 @@ extension ProcessLabModel {
 
 /// What the menu of the bar offers.
 struct ProcessLabBarMenu: Equatable {
-    enum Verb { case changing, pick, files, bytes, code, regions, structures, names, goTo, hotkeys, smallPanel, openFile }
+    enum Verb { case changing, pick, files, bytes, code, regions, structures, names, goTo, hotkeys, smallPanel, openFile, changes }
     let changing: ProcessLabChanging?, isOpen: Bool
     @MainActor init(_ session: ProcessLabSession) { (changing, isOpen) = (ProcessLabChanging(session), session.state == .open) }
 }
@@ -279,6 +279,7 @@ extension ProcessLabModel {
         case .hotkeys: showHotkeys()
         case .smallPanel: showSmallPanel()
         case .openFile: openFile()
+        case .changes: showChanges()
         }
     }
 }
@@ -290,6 +291,7 @@ struct ProcessLabWindowButtons<Files: View>: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
+            HStack(spacing: sz(8)) { files; bytes; code; regions; names; goTo; changes }
             HStack(spacing: sz(8)) { files; bytes; code; regions; names; goTo }
             HStack(spacing: sz(8)) { files; bytes; regions; names; goTo }
             HStack(spacing: sz(8)) { files; bytes; regions; names }
@@ -303,6 +305,7 @@ struct ProcessLabWindowButtons<Files: View>: View {
     private var code: some View { ProcessButton(title: ProcessLabCodeWindow.title) { [weak model] in model?.run(.code) }.help("Shows the code of this program") }
     private var regions: some View { ProcessButton(title: ProcessLabView.regions) { [weak model] in model?.run(.regions) }.help("Shows all regions of memory this program has (\u{2325}\u{2318}R)") }
     private var names: some View { ProcessButton(title: ProcessLabModel.names) { [weak model] in model?.run(.names) }.help("Shows your names for addresses") }
+    private var changes: some View { ProcessButton(title: ProcessLabChangesWindow.title) { [weak model] in model?.run(.changes) }.help("Shows what you changed in this program, and puts it back") }
     private var goTo: some View { ProcessButton(title: "Go To") { [weak model] in model?.run(.goTo) }.help("Goes to an address that you type (\u{2318}L)") }
 }
 

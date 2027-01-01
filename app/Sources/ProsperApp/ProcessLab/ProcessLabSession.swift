@@ -115,7 +115,10 @@ final class ProcessLabSession: ObservableObject {
     /// Forgotten with the program.
     @Published private(set) var changing = Changing.no {
         didSet {
-            if changing == .no { pause.rightEnded() }
+            if changing == .no {
+                pause.rightEnded()
+                changes.letGo(nil, at: now())       // the tool has let go of all before it says so
+            }
             standStill()
         }
     }
@@ -125,6 +128,8 @@ final class ProcessLabSession: ObservableObject {
     private var pathsTurn = 0
     /// #3451
     let pause: ProcessLabPause
+    /// #3503: what the person changed in the open program.
+    let changes = ProcessLabChanges()
     /// What is awaited or went wrong, where the panel has no words for it.
     @Published private(set) var words: String?
     /// Those that are on screen and read. While others are read, some that are not on screen any more.
@@ -293,13 +298,14 @@ final class ProcessLabSession: ObservableObject {
         if changing != .no { changing = .no }
         if pointersMap != .none { pointersMap = .none }
         if pointerPaths != .none { pointerPaths = .none }
+        changes.forget()
     }
 
     private func end(_ over: MemoryOver) {
-        let wasOpen = state == .open
+        let wasOpen = state == .open, hadChanges = !changes.acts.isEmpty
         dropTool()
         state = .over
-        words = over.words
+        words = hadChanges ? over.words + (changes.goneWords(panel.locale).map { " " + $0 } ?? "") : over.words
         switch over.kind {
         case .ended, .lost where wasOpen:
             isOld = count > 0
@@ -367,10 +373,13 @@ final class ProcessLabSession: ObservableObject {
     var onLetGo: (_ number: UInt32, _ why: MemoryObstacle) -> Void = { _, _ in }
 
     /// Nothing is asked of the tool without the yes of the person, nor once it is being taken back. nil: the program is gone.
-    func change(_ list: [MemoryChange]) async -> Result<[MemoryChanged], MemoryNo>? {
+    /// #3503: nothing else in the app has the tool write, so each write is in `changes`.
+    func change(_ list: [ProcessLabWrite], _ act: ProcessLabAct) async -> Result<[MemoryChanged], MemoryNo>? {
         guard changing == .yes else { return .failure(.onlyReading) }
-        switch await reply(.change(list)) {
-        case .success(.changed(let all))? where all.count == list.count: return .success(all)
+        switch await reply(.change(list.map(\.change))) {
+        case .success(.changed(let all))? where all.count == list.count:
+            changes.wrote(list, all, act, at: now())
+            return .success(all)
         case .failure(let no)? where no != .over: return .failure(no)
         case .success?:
             disagree()
@@ -380,10 +389,13 @@ final class ProcessLabSession: ObservableObject {
     }
 
     /// All of them, or none.
-    func hold(_ rows: [MemoryHold]) async -> Result<Void, MemoryNo>? {
+    func hold(_ rows: [ProcessLabHeld], _ act: ProcessLabAct) async -> Result<Void, MemoryNo>? {
         guard changing == .yes else { return .failure(.onlyReading) }
-        switch await reply(.hold(rows)) {
-        case .success(.holding)?: return .success(())
+        switch await reply(.hold(rows.map(\.hold))) {
+        case .success(.holding)?:
+            changes.holds(rows, act, at: now())
+            if changing == .no { changes.letGo(nil, at: now()) }        // the yes went before this answer came here
+            return .success(())
         case .failure(let no)? where no != .over: return .failure(no)
         case .success?:
             disagree()
@@ -393,7 +405,9 @@ final class ProcessLabSession: ObservableObject {
     }
 
     /// Always allowed.
-    func letGo(_ numbers: [UInt32]) async { _ = await reply(.letGo(numbers)) }
+    func letGo(_ numbers: [UInt32]) async {
+        if await reply(.letGo(numbers)) != nil { changes.letGo(numbers, at: now()) }
+    }
 
     /// Results whose values the tool has just written: shown without waiting for the next beat.
     func wrote(_ values: [UInt64: [UInt8]]) {
@@ -645,7 +659,9 @@ final class ProcessLabSession: ObservableObject {
             words = own
             handle(.finished(running.number, .stopped(why)))
         case .mayChange(let how): hear(how)
-        case .letGo(let id, let why): onLetGo(id, why)
+        case .letGo(let id, let why):
+            changes.letGo([id], at: now())
+            onLetGo(id, why)
         case .mapProgress(let now): if isMapping { pointersMap = .running(now) }
         case .mapMade(let made): if isMapping { pointersMap = .there(made) }
         case .mapStopped(let why): if isMapping { pointersMap = why.map(PointersMap.failed) ?? .none }
