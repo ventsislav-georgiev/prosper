@@ -10,9 +10,12 @@ import XCTest
     var children = 0
     /// What it says about itself, for a row.
     var saysVisible = false, saysKey = false
+    /// WebKit draws its page as one that is seen, as in the app's holder (#3692). Before the page is put in.
+    var saysSeen = false
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
-    override var isVisible: Bool { saysVisible || super.isVisible }
+    override var isVisible: Bool { saysVisible || saysSeen || super.isVisible }
+    override var occlusionState: NSWindow.OcclusionState { saysSeen ? .visible : super.occlusionState }
     override var isKeyWindow: Bool { saysKey || super.isKeyWindow }
     override func addChildWindow(_ childWin: NSWindow, ordered place: NSWindow.OrderingMode) { children += 1 }
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {

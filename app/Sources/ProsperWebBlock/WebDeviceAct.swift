@@ -105,11 +105,15 @@ package enum WebDeviceActed: Equatable, Sendable {
         return await ask(["op": "type", "mark": mark, "text": text, "by": by], view).flatMap { Typed(rawValue: $0).map { .success($0) } ?? .failure(.failed) }
     }
 
-    private static func ask(_ arguments: [String: Any], _ view: WebBlockView) async -> Result<String, WebReadFailure> {
+    /// #3692: comes back when what the page shows now was drawn, at once when it is hidden and draws nothing, and in any case after `time`.
+    /// Two frames: the first one runs before its own drawing.
+    static func drawn(in view: WebBlockView, within time: Duration) async { _ = await ask(["op": "drawn"], view, within: time) }
+
+    private static func ask(_ arguments: [String: Any], _ view: WebBlockView, within time: Duration = limit + .milliseconds(500)) async -> Result<String, WebReadFailure> {
         await withCheckedContinuation { waiting in
             let once = Once(waiting)
             let clock = Task {
-                try? await Task.sleep(for: limit + .milliseconds(500))
+                try? await Task.sleep(for: time)
                 if !Task.isCancelled { once.answer(.failure(.unresponsive)) }
             }
             view.callAsyncJavaScript(source, arguments: arguments.merging(["seesClosedRoots": world.seesClosedRoots]) { $1 }, in: nil, in: world.world) { result in
@@ -223,6 +227,10 @@ package enum WebDeviceActed: Equatable, Sendable {
       }
       return false;
     };
+    if (op === 'drawn') {
+      if (!document.hidden) await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      return 'drawn';
+    }
     try {
       if (op === 'menu') return `${menuAt(x, y) ? 'menu' : 'free'} ${scrollX} ${scrollY}`;
       if (op === 'field') {
@@ -257,7 +265,7 @@ extension WebBlockCommands {
         let phone = WebInput.Phone(document: document, saw: saw, fits: fits), wasOn = owner.taking.isOn, before = owner.taking.count
         let answer: WebDeviceActed = switch act.what {
         case .tap(let point): await input.phoneTaps(at: point, phone)
-        case .scroll(let point, let right, let down): input.phoneScrolls(at: point, right: right, down: down, phone)
+        case .scroll(let point, let right, let down): await input.phoneScrolls(at: point, right: right, down: down, phone)
         case .text(let text, let mark): await input.phoneTypes(text, mark: mark, phone)
         case .key(let key, let mark): await input.phonePresses(key, mark: mark, phone)
         case .give: .stale

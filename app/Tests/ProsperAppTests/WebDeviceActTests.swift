@@ -26,7 +26,7 @@ import XCTest
     var input: WebInput { view.input }
     var taking: BlockTaking? { commands.owners[id]?.taking }
 
-    init(blocks: WebBlocks, site: WebTestSite, server: WebTestServer, url: String) async throws {
+    init(blocks: WebBlocks, site: WebTestSite, server: WebTestServer, url: String, seen: Bool) async throws {
         (self.blocks, self.site, self.server, host) = (blocks, site, server, ActHost())
         commands = WebBlockCommands(blocks: blocks, host: host)
         var r = ControlRegistry()
@@ -37,7 +37,9 @@ import XCTest
         self.id = id
         view = try XCTUnwrap(blocks.view(for: id) as? WebBlockView)
         window.isReleasedWhenClosed = false
+        window.saysSeen = seen
         window.contentView?.addSubview(view)
+        input.drawTime = .seconds(20)
         input.guards.add = { _ in NSObject() }
         input.guards.remove = { _ in }
         input.buttons = { 0 }
@@ -107,7 +109,7 @@ import XCTest
     """
     private static let secret = "made-up-secret-7f3a"
 
-    private func rig(_ path: String = "/page") async throws -> ActRig {
+    private func rig(_ path: String = "/page", seen: Bool = false) async throws -> ActRig {
         let setting = EngineSettings.Key.agentControlEnabled
         EngineHost.current.defaults.removeObject(forKey: setting)
         let site = WebTestSite(), local = try server(site), proxy = try server(site), b = blocks(proxy.proxy)
@@ -120,7 +122,7 @@ import XCTest
             b.closeAll()
             EngineHost.current.defaults.removeObject(forKey: setting)
         }
-        let r = try await ActRig(blocks: b, site: site, server: local, url: local.url(path))
+        let r = try await ActRig(blocks: b, site: site, server: local, url: local.url(path), seen: seen)
         addTeardownBlock { @MainActor in r.during = nil }
         return r
     }
@@ -390,8 +392,93 @@ import XCTest
         r.view.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: made)))
     }
 
+    // MARK: a swipe before the page was drawn (#3692)
+
+    private static let addBox = """
+    (()=>{document.getElementById('o')?.remove();const o=document.createElement('div');o.id='o';o.style.cssText='width:300px;height:200px;overflow:auto';
+    o.innerHTML='<div style="height:600px">x</div>';document.body.style.margin=0;document.body.prepend(o);return 1})()
+    """
+
+    /// Without the wait nearly each of these was lost.
+    func testASwipeRightAfterABoxCameArrives() async throws {
+        let r = try await rig("/three", seen: true), clock = WebBox(ContinuousClock.now + .seconds(60))
+        r.input.now = { clock.value }
+        _ = try await picture(r)
+        for n in 1...5 {
+            _ = await js(r.view, Self.addBox)
+            let swiped = await r.act(.scroll(CGPoint(x: 100, y: 100), right: 0, down: 300))
+            XCTAssertEqual(swiped, .done(field: nil, taken: false))
+            await has(r, "document.getElementById('o').scrollTop", "300", "box \(n)")
+            clock.value += WebInput.scrollTime
+        }
+    }
+
+    /// `fits` is asked before the wait and once more after it.
+    func testOnlyTheFirstScrollOfASwipeWaits() async throws {
+        let r = try await rig("/box", seen: true), clock = WebBox(ContinuousClock.now + .seconds(60)), asked = WebBox(0)
+        r.input.now = { clock.value }
+        r.fits = { asked.value += 1; return true }
+        func asks() async -> Int {
+            asked.value = 0
+            let swiped = await r.act(.scroll(CGPoint(x: 100, y: 100), right: 0, down: 10))
+            XCTAssertEqual(swiped, .done(field: nil, taken: false))
+            return asked.value
+        }
+        let first = await asks()
+        clock.value += WebInput.scrollTime - .milliseconds(1)
+        let next = await asks()
+        clock.value += WebInput.scrollTime
+        let later = await asks()
+        r.input.documentChanged()
+        let other = await asks()
+        XCTAssertEqual([first, next, later, other], [2, 1, 2, 2])
+    }
+
+    /// The wait is no hole in the checks: what changes in it is seen before the event.
+    func testWhatChangesWhileASwipeWaitsIsSeen() async throws {
+        let r = try await rig("/box", seen: true), place = CGPoint(x: 100, y: 100), asked = WebBox(0), other = WebBox<WebDeviceActed?>(nil)
+        r.fits = { asked.value += 1; return asked.value == 1 }
+        let left = await r.act(.scroll(place, right: 0, down: 300))
+        XCTAssertEqual(left, .ended)
+        // Runs as soon as the swipe waits.
+        asked.value = 0
+        r.fits = {
+            asked.value += 1
+            if asked.value == 1 { Task { other.value = await r.act(.scroll(place, right: 0, down: 300)); r.input.personDid() } }
+            return true
+        }
+        let used = await r.act(.scroll(place, right: 0, down: 300))
+        XCTAssertEqual(used, .inUse)
+        XCTAssertEqual(other.value, .busy)
+        r.input.handedBack()
+        r.fits = { r.view.setFrameSize(NSSize(width: 500, height: 400)); return true }
+        let sized = await r.act(.scroll(place, right: 0, down: 300))
+        XCTAssertEqual(sized, .stale)
+        r.fits = { true }
+        XCTAssertFalse(r.input.phoneActs)
+        await has(r, "o.scrollTop", "0")
+        let good = await r.act(.scroll(place, right: 0, down: 300))
+        XCTAssertEqual(good, .done(field: nil, taken: false))
+        await has(r, "o.scrollTop", "300")
+    }
+
+    func testAPageThatDrawsNothingKeepsNoSwipe() async throws {
+        let hidden = try await rig("/box"), place = CGPoint(x: 100, y: 100), start = ContinuousClock.now
+        await has(hidden, "document.hidden", "true")
+        let unseen = await hidden.act(.scroll(place, right: 0, down: 10))
+        XCTAssertEqual(unseen, .done(field: nil, taken: false))
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(15), "it waited for a frame that never comes")
+
+        let r = try await rig("/box", seen: true), isBack = WebBox(false)
+        r.input.drawTime = .milliseconds(100)
+        r.view.evaluateJavaScript("(t=>{while(Date.now()-t<10000);})(Date.now())") { _, _ in isBack.value = true }
+        let hung = await r.act(.scroll(place, right: 0, down: 10))
+        XCTAssertEqual(hung, .done(field: nil, taken: false))
+        XCTAssertFalse(isBack.value, "it waited for a page that hangs")
+    }
+
     func testAScrollInABoxMakesOlderPicturesStale() async throws {
-        let r = try await rig("/box"), place = CGPoint(x: 100, y: 100), pressed = WebDeviceActed.done(field: WebDeviceField.none, taken: true)
+        let r = try await rig("/box", seen: true), place = CGPoint(x: 100, y: 100), pressed = WebDeviceActed.done(field: WebDeviceField.none, taken: true)
         let clock = WebBox(ContinuousClock.now + .seconds(60))   // stands still, so a slow Mac changes nothing
         r.input.now = { clock.value }
         let first = try await picture(r), swiped = await r.act(.scroll(place, right: 0, down: 5000))
@@ -437,7 +524,7 @@ import XCTest
 
     /// No new picture comes, so the one on the iPhone must do.
     func testAfterAScrollThatMovedNothingThePictureCanBeTapped() async throws {
-        let r = try await rig("/box"), place = CGPoint(x: 100, y: 100), looks = WebDeviceLooks()
+        let r = try await rig("/box", seen: true), place = CGPoint(x: 100, y: 100), looks = WebDeviceLooks()
         func look(after: UInt32) async -> WebDeviceLooks.Answer {
             await looks.look("w", device: "n-phone", after: after, draw: { await WebDeviceDrawn.taken(of: r.view, until: $0) }, fits: { true })
         }

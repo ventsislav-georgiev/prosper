@@ -618,13 +618,28 @@ enum WebStroke {
         }
     }
 
+    /// #3692: at most so long a swipe waits for the page to be drawn. A row sets more.
+    var drawTime = Duration.seconds(1)
+    /// The last scroll from there, and in which document.
+    private var phoneScrolled: (document: Int, at: ContinuousClock.Instant)?
+
     /// A made wheel event straight to the view; it is never posted. As at the Mac it does not take the page, and an agent waits 3 s after it.
-    func phoneScrolls(at point: NSPoint, right: Double, down: Double, _ phone: Phone) -> WebDeviceActed {
+    /// #3692: WebKit finds what a wheel event scrolls in what it drew last. One that comes before a new page or a new box was drawn is
+    /// lost for good and the page never hears of it. So the first of a swipe waits for that; a page that does not draw gets it all the same.
+    func phoneScrolls(at point: NSPoint, right: Double, down: Double, _ phone: Phone) async -> WebDeviceActed {
         guard let view else { return .noPage }
         let most = WebDeviceAct.scrollLimit
         guard point.x.isFinite, point.y.isFinite, view.bounds.contains(point), abs(right) <= most, abs(down) <= most else { return .outside }
         if phoneActs { return .busy }
+        let size = view.bounds.size
         if let no = phoneStops(phone) { return no }
+        if phoneScrolled.map({ $0.document == documents && now() - $0.at < Self.scrollTime }) != true {
+            phoneActs = true
+            await WebDeviceScript.drawn(in: view, within: drawTime)
+            phoneActs = false
+            if let no = phoneStops(phone) { return no }
+            if view.bounds.size != size { return .stale }
+        }
         // An event without a window tells its place on the screen, from the bottom left; WebKit takes it as one in the window.
         guard let made = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: -Int32(down.rounded()), wheel2: -Int32(right.rounded()), wheel3: 0)
         else { return .noPage }
@@ -634,7 +649,7 @@ enum WebStroke {
         let place = view.convert(point, to: nil)
         made.location = CGPoint(x: place.x - corner.x, y: corner.y - place.y)
         guard let event = NSEvent(cgEvent: made) else { return .noPage }
-        (events, phoneUsed) = (events + 1, now())
+        (events, phoneUsed, phoneScrolled) = (events + 1, now(), (documents, now()))
         scrolled()
         guards.sending = event
         view.scrollWheel(with: event)

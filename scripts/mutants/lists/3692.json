@@ -1,0 +1,30 @@
+{
+  "entry": 3692,
+  "filter": "WebDeviceActTests",
+  "mutants": [
+    {"name": "m1_a_swipe_waits_for_nothing", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "            await WebDeviceScript.drawn(in: view, within: drawTime)\n", "new": "",
+     "expect": "killed", "filter": "WebDeviceActTests/testASwipeRightAfterABoxCameArrives"},
+    {"name": "m2_every_scroll_of_a_swipe_waits", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "$0.document == documents && now() - $0.at < Self.scrollTime }", "new": "_ in false }",
+     "expect": "killed", "filter": "WebDeviceActTests/testOnlyTheFirstScrollOfASwipeWaits"},
+    {"name": "m3_another_document_is_not_waited_for", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "$0.document == documents && now() - $0.at", "new": "now() - $0.at",
+     "expect": "killed", "filter": "WebDeviceActTests/testOnlyTheFirstScrollOfASwipeWaits"},
+    {"name": "m4_nobody_asks_again_after_the_wait", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "            phoneActs = false\n            if let no = phoneStops(phone) { return no }\n", "new": "            phoneActs = false\n",
+     "expect": "killed", "filter": "WebDeviceActTests/testWhatChangesWhileASwipeWaitsIsSeen"},
+    {"name": "m5_two_acts_at_once", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "            phoneActs = true\n            await", "new": "            await",
+     "expect": "killed", "filter": "WebDeviceActTests/testWhatChangesWhileASwipeWaitsIsSeen"},
+    {"name": "m6_another_size_will_do", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "            if view.bounds.size != size { return .stale }\n", "new": "",
+     "expect": "killed", "filter": "WebDeviceActTests/testWhatChangesWhileASwipeWaitsIsSeen"},
+    {"name": "m7_a_hidden_page_is_waited_for", "file": "app/Sources/ProsperWebBlock/WebDeviceAct.swift",
+     "old": "if (!document.hidden) await new Promise", "new": "await new Promise",
+     "expect": "killed", "filter": "WebDeviceActTests/testAPageThatDrawsNothingKeepsNoSwipe"},
+    {"name": "m8_a_page_that_hangs_keeps_the_swipe", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "(in: view, within: drawTime)", "new": "(in: view, within: .seconds(60))",
+     "expect": "killed", "filter": "WebDeviceActTests/testAPageThatDrawsNothingKeepsNoSwipe"}
+  ]
+}
