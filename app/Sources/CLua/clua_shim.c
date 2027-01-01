@@ -1,6 +1,9 @@
+#include <limits.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "clua_shim.h"
 #include "lstate.h"  /* #1126: L->allowhook */
 #include "ldebug.h"  /* #1145: luaG_runerror */
@@ -37,6 +40,38 @@ int clua_upvalueindex(int i) {
     return lua_upvalueindex(i);
 }
 
+/* R1145-1 (#1166): the counter of a state made by clua_newstate; NULL for any other (luaL_newstate's ud is not one). */
+static clua_mem *counter_of(lua_State *L) {
+    return G(L)->frealloc == clua_mem_alloc ? (clua_mem *)G(L)->ud : NULL;
+}
+
+/* #3523: the stop flag and the clock. Release and acquire: what the stopping thread wrote before is seen after. */
+struct clua_stop { _Atomic(int) on; };
+
+clua_stop *clua_stop_new(void) {
+    clua_stop *s = (clua_stop *)malloc(sizeof *s);
+    if (s != NULL)
+        atomic_init(&s->on, 0);
+    return s;
+}
+
+void clua_stop_free(clua_stop *s) { free(s); }
+void clua_stop_set(clua_stop *s, int on) { atomic_store_explicit(&s->on, on, memory_order_release); }
+int clua_stop_get(const clua_stop *s) { return atomic_load_explicit(&s->on, memory_order_acquire); }
+static uint64_t clock_of(const clua_mem *m) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + m->skew; }
+uint64_t clua_clock_now(lua_State *L) {
+    clua_mem *m = counter_of(L);
+    return m != NULL ? clock_of(m) : 0;
+}
+
+static const char *end_words(clua_mem *m) {
+    switch (m != NULL ? m->reason : CLUA_END_BUDGET) {
+    case CLUA_END_STOP: return "stopped by the host";
+    case CLUA_END_CLOCK: return "time limit exceeded";
+    default: return "execution budget exceeded";
+    }
+}
+
 /* #1126: the per-call instruction budget. ldebug.c counts every thread against the main thread's
 ** count, so arming the main thread arms the whole state. Both hooks run inside a host call, on the
 ** thread that call runs on (the extension's lane or the main thread), and touch only L's own state. */
@@ -45,28 +80,49 @@ static void budget_spent(lua_State *L, lua_Debug *ar) {
     /* luaD_hook turned hooks off for this thread and the raise skips its restore: turn them back on, so a
        message handler run by the raise and the close handlers of a coroutine it ends are counted too. */
     L->allowhook = 1;
-    lua_pushliteral(L, "execution budget exceeded");
+    lua_pushstring(L, end_words(counter_of(L)));
     lua_error(L); /* longjmp, does not return */
 }
 
-/* L may be a coroutine; it inherited this hook from the thread that created it. */
-static void budget_hook(lua_State *L, lua_Debug *ar) {
-    lua_State *main;
-    lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_MAINTHREAD);
-    main = lua_tothread(L, -1);
-    lua_pop(L, 1);
-    /* Sticky: from now on every instruction in any thread raises again, so a pcall cannot go on. */
+/* Sticky: from now on every instruction in any thread raises again, so a pcall cannot go on. The first cause stays. */
+static void end_call(lua_State *main, clua_mem *m, int reason) {
+    if (m != NULL && lua_gethook(main) != budget_spent)
+        m->reason = reason;
     lua_sethook(main, budget_spent, LUA_MASKCOUNT, 1);
+}
+
+/* #3523: 1 if a watched call is over, by what ended it before or by a look at the flag and the clock now. Never raises. */
+static int watch_over(clua_mem *m) {
+    if (m->stop == NULL && m->deadline == 0)
+        return 0;
+    if (lua_gethook(m->main) == budget_spent)
+        return 1;
+    if (m->stop != NULL && clua_stop_get(m->stop))
+        end_call(m->main, m, CLUA_END_STOP);
+    else if (m->deadline != 0 && (m->waits > 0 ? m->waitstart : clock_of(m)) >= m->deadline)
+        end_call(m->main, m, CLUA_END_CLOCK);
+    else
+        return 0;
+    return 1;
+}
+
+/* L may be a coroutine; it inherited this hook from the thread that created it, perhaps in an earlier call: what is
+** watched now is read from the counter, never from which hook is set. */
+static void budget_hook(lua_State *L, lua_Debug *ar) {
+    clua_mem *m = counter_of(L);
+    lua_State *main = G(L)->mainthread;
+    if (m != NULL && !watch_over(m) && m->left > 0) { /* only a step of a watched call: the budget goes on */
+        int next = m->left < CLUA_WATCH_STEP ? m->left : CLUA_WATCH_STEP;
+        m->left -= next;
+        lua_sethook(main, budget_hook, LUA_MASKCOUNT, next);
+        return;
+    }
+    end_call(main, m, CLUA_END_BUDGET);
     budget_spent(L, ar);
 }
 
 /* #1154: one budget per outermost call. A call made from inside a host call finds the hook set and leaves it, so it
 ** runs on the outer count, and a spent budget stays spent; only the call that armed the budget removes it. */
-/* R1145-1 (#1166): the counter of a state made by clua_newstate; NULL for any other (luaL_newstate's ud is not one). */
-static clua_mem *counter_of(lua_State *L) {
-    return G(L)->frealloc == clua_mem_alloc ? (clua_mem *)G(L)->ud : NULL;
-}
-
 int clua_budget_arm(lua_State *L, int count) {
     clua_mem *m = counter_of(L);
     if (lua_gethook(L) != NULL)
@@ -77,6 +133,8 @@ int clua_budget_arm(lua_State *L, int count) {
     if (m != NULL) {
         m->work = 0; /* #1145: the library-work limit goes with the budget (the one reset: each call its own limit) */
         m->worklimit = (size_t)count * CLUA_WORK_PER_INSTRUCTION;
+        m->worknext = m->worklimit;
+        m->reason = CLUA_END_BUDGET;
     }
     return 1;
 }
@@ -86,10 +144,72 @@ int clua_budget_disarm(lua_State *L, int armed) {
     int spent = lua_gethook(L) == budget_spent;
     if (armed) {
         lua_sethook(L, NULL, 0, 0);
-        if (m != NULL)
+        if (m != NULL) {
             m->worklimit = 0; /* nothing is charged outside an armed call */
+            m->worknext = 0;
+            m->left = 0;
+            m->stop = NULL;
+            m->deadline = 0;
+            m->waits = 0;
+        }
     }
     return spent;
+}
+
+/* #3523: split the armed count into steps; together they are the budget to the instruction. */
+void clua_watch(lua_State *L, clua_stop *stop, uint64_t deadline) {
+    clua_mem *m = counter_of(L);
+    int count = lua_gethookcount(L);
+    if (m == NULL || lua_gethook(L) != budget_hook || (stop == NULL && deadline == 0))
+        return;
+    m->stop = stop;
+    m->deadline = deadline;
+    if (count > CLUA_WATCH_STEP) {
+        m->left = count - CLUA_WATCH_STEP;
+        lua_sethook(L, budget_hook, LUA_MASKCOUNT, CLUA_WATCH_STEP);
+    }
+    if (m->worknext > CLUA_WATCH_WORK)
+        m->worknext = CLUA_WATCH_WORK;
+}
+
+int clua_watch_look(lua_State *L) {
+    clua_mem *m = counter_of(L);
+    return m != NULL && watch_over(m);
+}
+
+int clua_end_reason(lua_State *L) {
+    clua_mem *m = counter_of(L);
+    return m != NULL ? m->reason : CLUA_END_BUDGET;
+}
+
+void clua_wait_begin(lua_State *L) {
+    clua_mem *m = counter_of(L);
+    if (m == NULL || m->deadline == 0 || m->waits == INT_MAX)
+        return;
+    if (m->waits++ == 0)
+        m->waitstart = clock_of(m);
+}
+
+void clua_wait_end(lua_State *L) {
+    clua_mem *m = counter_of(L);
+    uint64_t waited;
+    if (m == NULL || m->waits == 0 || --m->waits > 0)
+        return;
+    waited = clock_of(m) - m->waitstart;
+    m->deadline = waited > UINT64_MAX - m->deadline ? UINT64_MAX : m->deadline + waited;
+}
+
+/* #1145, #3523: the charged work passed worknext. Over the limit the budget is spent; else a watched call looks at its
+** flag and clock and the next look is set. 1 if the call is over. Never raises: the allocator calls it too. */
+static int work_over(clua_mem *m) {
+    if (m->work > m->worklimit) {
+        end_call(m->main, m, CLUA_END_BUDGET);
+        return 1;
+    }
+    if (watch_over(m))
+        return 1; /* worknext stays passed, so the next charge that may raise does */
+    m->worknext = m->worklimit - m->work > CLUA_WATCH_WORK ? m->work + CLUA_WATCH_WORK : m->worklimit;
+    return 0;
 }
 
 /* #1145: library work. The raise happens inside a library function or a comparison instruction (both may raise
@@ -103,10 +223,8 @@ void clua_work(lua_State *L, size_t count, size_t weight) {
         return; /* no armed call, or a host function is running (it must never raise) */
     units = weight != 0 && count > SIZE_MAX / weight ? SIZE_MAX : count * weight;
     m->work = units > SIZE_MAX - m->work ? SIZE_MAX : m->work + units;
-    if (m->work > m->worklimit) {
-        lua_sethook(G(L)->mainthread, budget_spent, LUA_MASKCOUNT, 1);
-        luaG_runerror(L, "execution budget exceeded");
-    }
+    if (m->work > m->worknext && work_over(m))
+        luaG_runerror(L, "%s", end_words(m));
 }
 
 /* #1166: the counter whose cap was last turned on on this OS thread (the state whose Lua runs here), for charges
@@ -121,8 +239,8 @@ void clua_work_nostate(size_t count, size_t weight) {
         return; /* no armed call, or a host function is running */
     units = weight != 0 && count > SIZE_MAX / weight ? SIZE_MAX : count * weight;
     m->work = units > SIZE_MAX - m->work ? SIZE_MAX : m->work + units;
-    if (m->work > m->worklimit)
-        lua_sethook(m->main, budget_spent, LUA_MASKCOUNT, 1); /* the allocator's way: never raise here */
+    if (m->work > m->worknext)
+        work_over(m); /* the allocator's way: never raise here */
 }
 
 /* #1126: setmetatable without finalizers, which would run outside the per-call budget. */
@@ -198,8 +316,8 @@ void *clua_mem_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
         if (m->enforce && m->worklimit != 0 && nsize >= CLUA_WORK_ALLOC_MIN) {
             size_t units = nsize / CLUA_WORK_ALLOC_BYTES;
             m->work = units > SIZE_MAX - m->work ? SIZE_MAX : m->work + units;
-            if (m->work > m->worklimit)
-                lua_sethook(m->main, budget_spent, LUA_MASKCOUNT, 1);
+            if (m->work > m->worknext)
+                work_over(m);
         }
     } else {
         mem_lower(m, old - nsize);
@@ -272,14 +390,24 @@ static int host_call(lua_State *L) {
     clua_mem *m = mem_of(L);
     lua_CFunction f = lua_tocfunction(L, lua_upvalueindex(3));
     int was = m->enforce;
+    int waits = m->waits;
+    int over;
     int n;
     m->enforce = 0;
     n = f(L);
+    while (m->waits > waits)
+        clua_wait_end(L); /* #3523: a host function that left its wait open does not stop the clock for good */
     m->enforce = was;
     if (was)
         thread_counter = m; /* #1166: a call into another runtime made by f pointed it there */
-    if (was && m->used > m->cap) {
+    over = was && m->used > m->cap;
+    if (over)
         m->refused = 1;
+    if (was && watch_over(m)) { /* #3523: stopped or out of time while the host worked: the script goes no further */
+        lua_pushstring(L, end_words(m));
+        return lua_error(L);
+    }
+    if (over) {
         lua_pushliteral(L, "not enough memory");
         return lua_error(L);
     }

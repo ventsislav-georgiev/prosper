@@ -1,0 +1,33 @@
+{
+  "entry": 3523,
+  "filter": "LuaStopTests|LuaWholeNumberTests",
+  "mutants": [
+    {"name": "m1_a_pcall_catches_the_stop", "file": "app/Sources/CLua/clua_shim.c",
+     "old": "        end_call(m->main, m, CLUA_END_STOP);", "new": "        m->reason = CLUA_END_STOP;",
+     "expect": "killed", "filter": "LuaStopTests/testNoScriptCatchesAStop", "note": "each script is bounded, under a budget of 100,000"},
+    {"name": "m2_a_stop_before_the_start_is_lost", "file": "app/Sources/LuaRuntime/LuaRuntime.swift",
+     "old": "if let stop, stop.isStopped { throw LuaError.stopped }", "new": "stop?.clear()",
+     "expect": "killed", "filter": "LuaStopTests/testAStopBeforeTheStartRefusesEveryCallUntilItIsCleared"},
+    {"name": "m3_a_stop_stays_after_clearing", "file": "app/Sources/LuaRuntime/LuaStop.swift",
+     "old": "public func clear() { clua_stop_set(flag, 0) }", "new": "public func clear() {}",
+     "expect": "killed", "filter": "LuaStopTests/testAStopAfterTheEndThenANewCall"},
+    {"name": "m4_time_in_a_host_function_does_not_count", "file": "app/Sources/CLua/clua_shim.c",
+     "old": "    if (was && watch_over(m)) {", "new": "    if (was && m->stop != NULL && watch_over(m)) {",
+     "expect": "killed", "filter": "LuaStopTests/testTimeInAHostFunctionCounts", "note": "the clock is set forward, nothing waits"},
+    {"name": "m5_waiting_counts", "file": "app/Sources/CLua/clua_shim.c",
+     "old": "    m->deadline = waited > UINT64_MAX - m->deadline ? UINT64_MAX : m->deadline + waited;", "new": "    (void)waited;",
+     "expect": "killed", "filter": "LuaStopTests/testWaitingDoesNotCount", "note": "the clock is set forward, nothing waits"},
+    {"name": "m6_a_coroutine_is_not_heard", "file": "app/Sources/CLua/clua_shim.c",
+     "old": "    if (m != NULL && !watch_over(m) && m->left > 0) {", "new": "    if (m != NULL && (L != main || !watch_over(m)) && m->left > 0) {",
+     "expect": "killed", "filter": "LuaStopTests/testALoopEndsAtItsLimit", "note": "the loops end by themselves after at most 30 million turns"},
+    {"name": "m7_the_words_of_the_budget_for_a_stop", "file": "app/Sources/LuaRuntime/LuaRuntime.swift",
+     "old": "case CLUA_END_STOP: throw LuaError.stopped", "new": "case CLUA_END_STOP: throw LuaError.runtime(\"execution budget exceeded\")",
+     "expect": "killed", "filter": "LuaStopTests/testAStopHasItsOwnWordsAndABudgetKeepsItsOwn"},
+    {"name": "m8_a_large_whole_number_loses_a_digit", "file": "app/Sources/LuaRuntime/LuaRuntime.swift",
+     "old": "lua_pushinteger(T, n)", "new": "lua_pushinteger(T, Int64(exactly: Double(n)) ?? n)",
+     "expect": "killed", "filter": "LuaWholeNumberTests/testAPushedWholeNumberKeepsEveryDigit", "note": "pure values"},
+    {"name": "m9_one_and_a_half_is_whole", "file": "app/Sources/LuaRuntime/LuaRuntime.swift",
+     "old": "return isInteger != 0 ? v : nil", "new": "return isInteger != 0 ? v : numberArgument(i).flatMap { Int64(exactly: $0.rounded(.towardZero)) }",
+     "expect": "killed", "filter": "LuaWholeNumberTests/testWhatIsAWholeNumber", "note": "pure values"}
+  ]
+}

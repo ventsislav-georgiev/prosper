@@ -1,6 +1,7 @@
 #ifndef CLUA_SHIM_H
 #define CLUA_SHIM_H
 
+#include <stdint.h>
 #include "lua.h"
 #include "lauxlib.h"
 #include "lualib.h"
@@ -36,6 +37,35 @@ int          clua_budget_disarm(lua_State *L, int armed);
 int          clua_sandbox_setmetatable(lua_State *L);
 int          clua_sandbox_collectgarbage(lua_State *L);
 
+/* #3523: a flag any thread may set at any time; the thread that runs the state reads it. One atomic, nothing else is
+** shared. lua_sethook from another thread would not do: it writes five fields of the state and walks its list of calls,
+** both changed by the running thread without a lock (the manual allows it from a signal handler, which interrupts the
+** thread that runs the state; a second thread runs beside it). */
+typedef struct clua_stop clua_stop;
+clua_stop   *clua_stop_new(void); /* NULL if out of memory */
+void         clua_stop_free(clua_stop *s);
+void         clua_stop_set(clua_stop *s, int on);
+int          clua_stop_get(const clua_stop *s);
+
+/* #3523: what ended an armed call before its time (clua_end_reason, read right after clua_budget_disarm). */
+#define CLUA_END_BUDGET 0
+#define CLUA_END_STOP   1
+#define CLUA_END_CLOCK  2
+/* Watch a stop flag (or NULL) and a deadline (or 0) for the call clua_budget_arm just armed; the budget stays the same.
+** Both are looked at every CLUA_WATCH_STEP instructions, every CLUA_WATCH_WORK units of library work, and when a host
+** function returns. Once seen, the call is over as it is when its budget is spent: every further instruction raises. */
+void         clua_watch(lua_State *L, clua_stop *stop, uint64_t deadline);
+/* Look now: 1 if the call is over. Always 0 when nothing is watched. Never raises. */
+int          clua_watch_look(lua_State *L);
+int          clua_end_reason(lua_State *L);
+/* Nanoseconds of a clock that never goes back and stands still while the Mac sleeps. */
+uint64_t     clua_clock_now(lua_State *L);
+/* Time between the outermost begin and its end does not count. Nothing happens without a deadline or an open begin. */
+void         clua_wait_begin(lua_State *L);
+void         clua_wait_end(lua_State *L);
+#define CLUA_WATCH_STEP 10000
+#define CLUA_WATCH_WORK 1000000
+
 /* #1127: the per-runtime memory cap. A counting lua_Alloc over realloc/free; growth past 'cap' is refused (NULL,
 ** which Lua turns into "not enough memory" for that call) only while 'enforce' is set. Touch it only on the thread
 ** that runs the state. */
@@ -48,6 +78,15 @@ typedef struct clua_mem {
     size_t work;      /* #1145: library work charged in the armed call, in units (clua_work) */
     size_t worklimit; /* #1145: units the armed call may charge; 0 when no budget is armed */
     lua_State *main;  /* the state's main thread, for the allocator's charge */
+    /* #3523: the armed call's stop flag and clock; all 0 outside an armed call and when the host asked for neither */
+    size_t worknext;     /* library work at which to look again (worklimit when nothing is watched) */
+    int    left;         /* instructions of the budget beyond the ones the count hook waits for now */
+    int    reason;       /* CLUA_END_*: what ended the call; the first cause stays */
+    clua_stop *stop;     /* borrowed: the host keeps it alive for as long as the state */
+    uint64_t deadline;   /* clua_clock_now() at which the call ends; 0: none */
+    int    waits;        /* open clua_wait_begin calls */
+    uint64_t waitstart;  /* when the outermost of them began */
+    uint64_t skew;       /* added to this state's clock; only test rows set it, so that none of them waits */
 } clua_mem;
 void        *clua_mem_alloc(void *ud, void *ptr, size_t osize, size_t nsize);
 /* lua_newstate with clua_mem_alloc and a fresh counter (cap not enforced); NULL if out of memory. */

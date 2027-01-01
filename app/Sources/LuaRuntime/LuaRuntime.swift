@@ -33,6 +33,9 @@ import Foundation
 ///   protected call would catch a refusal there); a host function that leaves the
 ///   runtime over its cap fails once it has returned. The host reads and writes
 ///   globals raw, so no script metamethod runs outside a call.
+/// - **Stop and clock** (#3523), both off unless the host asks: a `LuaStop` given at `init` ends a call from any
+///   thread, and `limit` ends an outermost call after that much real time, host functions included. Either ends the
+///   call as a spent budget does, with an error of its own.
 public final class LuaRuntime {
 
     /// Errors thrown by load/run/call.
@@ -41,6 +44,10 @@ public final class LuaRuntime {
         case compile(String)
         case runtime(String)
         case notAFunction(String)
+        /// The host's `LuaStop` ended the call, or refused it before it began (#3523).
+        case stopped
+        /// The call ran longer than its `limit` (#3523).
+        case timeLimit
     }
 
     /// The default per-call instruction budget (~tens of ms of pure Lua).
@@ -64,6 +71,8 @@ public final class LuaRuntime {
     /// One slot, one owner: the extension host's secret-path matcher. A second user would overwrite it on every
     /// call and be overwritten by it; key the slot by type before adding one.
     public var entryLocal: AnyObject?
+    /// #3523: kept for as long as the state, which reads its flag through a borrowed pointer.
+    private let stop: LuaStop?
     private let maxInstructions: Int32
     private let memoryLimit: Int
     /// When true, `load` survives the sandbox, text chunks only (a binary chunk is
@@ -85,7 +94,9 @@ public final class LuaRuntime {
 
     public init(maxInstructions: Int32 = LuaRuntime.defaultInstructionBudget,
                 allowLoad: Bool = false,
-                memoryLimit: Int = LuaRuntime.defaultMemoryLimit) throws {
+                memoryLimit: Int = LuaRuntime.defaultMemoryLimit,
+                stop: LuaStop? = nil) throws {
+        self.stop = stop
         self.maxInstructions = maxInstructions
         self.allowLoad = allowLoad
         self.memoryLimit = memoryLimit
@@ -102,6 +113,9 @@ public final class LuaRuntime {
     var memoryPeak: Int { clua_mem_of(L).pointee.peak }
     /// The main thread's stack height in its current frame. Same thread rule.
     var mainStackHeight: Int32 { lua_gettop(L) }
+
+    /// Sets this runtime's clock forward (#3523), for rows that must not wait for a real limit. Same thread rule.
+    func advanceClock(seconds: UInt32) { clua_mem_of(L).pointee.skew &+= UInt64(seconds) * 1_000_000_000 }
 
     // MARK: - State lifecycle
 
@@ -181,10 +195,26 @@ public final class LuaRuntime {
 
     // MARK: - Loading & running
 
-    /// Compile + run a chunk of Lua source. Throws on syntax or runtime error.
-    public func run(_ source: String, name: String = "=chunk") throws {
+    /// Compile + run a chunk of Lua source. Throws on syntax or runtime error. `limit` as for `callGlobal`; compiling
+    /// counts, but is one piece of work: a stop or the limit is heard once it is done.
+    public func run(_ source: String, name: String = "=chunk", limit: Duration? = nil) throws {
+        let deadline = try begin(limit)
         try load(source, name: name)
-        try pcall(args: 0, results: 0)
+        try pcall(args: 0, results: 0, deadline: deadline)
+    }
+
+    /// #3523: what `run` and `callGlobal` do first: refuse the call when the stop is given already, and start its clock.
+    /// The time at which the call ends, 0 for no limit.
+    private func begin(_ limit: Duration?) throws -> UInt64 {
+        if let stop, stop.isStopped { throw LuaError.stopped }
+        guard let limit else { return 0 }
+        let (seconds, attoseconds) = limit.components
+        let now = clua_clock_now(L)
+        guard seconds >= 0, attoseconds >= 0 else { return max(now, 1) }   // a negative limit is over at once
+        let (whole, tooLong) = UInt64(seconds).multipliedReportingOverflow(by: 1_000_000_000)
+        let (length, tooLong2) = whole.addingReportingOverflow(UInt64(attoseconds) / 1_000_000_000)
+        let (end, tooLong3) = now.addingReportingOverflow(length)
+        return tooLong || tooLong2 || tooLong3 ? .max : max(end, 1)
     }
 
     /// Compile a chunk and leave the resulting function on the stack.
@@ -203,9 +233,14 @@ public final class LuaRuntime {
     /// `budget` overrides the per-VM instruction ceiling for THIS call only — pass a
     /// tighter value for hot-path calls (e.g. a keystroke-time dispatch) so a heavy
     /// callback can't burn the full default budget on a latency-critical thread.
-    /// Made from inside a host function, the call runs on the budget of the call it is part of and `budget` is unused.
+    /// `limit` ends THIS call with `LuaError.timeLimit` after that much real time (nil: no limit), host functions
+    /// included: one that returns later than that is the last thing the script did. See `beginWait()` for an exception.
+    /// Made from inside a host function, the call runs on the budget and the clock of the call it is part of, and
+    /// `budget` and `limit` are unused.
     @discardableResult
-    public func callGlobal(_ name: String, _ args: [String] = [], budget: Int32? = nil) throws -> String? {
+    public func callGlobal(_ name: String, _ args: [String] = [], budget: Int32? = nil,
+                           limit: Duration? = nil) throws -> String? {
+        let deadline = try begin(limit)
         // R1154-2: room for the lookup's two slots, then the function and every argument (LUAI_MAXSTACK caps the count).
         guard args.count < 1_000_000, lua_checkstack(L, Int32(args.count) + 2) != 0 else {
             throw LuaError.runtime("stack overflow")
@@ -216,7 +251,7 @@ public final class LuaRuntime {
             throw LuaError.notAFunction(name)
         }
         for a in args { lua_pushstring(L, a) }
-        try pcall(args: Int32(args.count), results: 1, budget: budget)
+        try pcall(args: Int32(args.count), results: 1, budget: budget, deadline: deadline)
         let result = clua_tostring(L, -1).map { String(cString: $0) }
         clua_pop(L, 1)
         return result
@@ -224,27 +259,47 @@ public final class LuaRuntime {
 
     /// Protected call under an instruction budget shared by every thread of the state and sticky once spent
     /// (#1126, clua_shim.c). The outermost call arms it; a call made from inside a host function runs on it (#1154).
-    private func pcall(args: Int32, results: Int32, budget: Int32? = nil) throws {
+    private func pcall(args: Int32, results: Int32, budget: Int32? = nil, deadline: UInt64) throws {
         // A host call that unwound with a Lua error never ran the trampoline's restore.
         let previousCaller = caller
         defer { caller = previousCaller }
         let armed = clua_budget_arm(L, budget ?? maxInstructions)
-        let enforced = clua_mem_enforce(L, 1)
-        let status = clua_pcall(L, args, results, 0)
-        clua_mem_enforce(L, enforced)
+        if armed != 0 { clua_watch(L, stop?.flag, deadline) }
+        let status: Int32, left: Int32   // what the call leaves on the stack: its error or its results
+        if clua_watch_look(L) != 0 {
+            // #3523: over before its first instruction (stopped or out of time since `begin`): the function never runs.
+            clua_pop(L, args + 1)
+            (status, left) = (LUA_OK, 0)
+        } else {
+            let enforced = clua_mem_enforce(L, 1)
+            status = clua_pcall(L, args, results, 0)
+            clua_mem_enforce(L, enforced)
+            left = status != LUA_OK ? 1 : results
+        }
         let spent = clua_budget_disarm(L, armed) != 0
         if armed != 0 { entryLocal = nil }   // #1201: the outermost call ends here, before either throw below
         clua_mem_settle(L)
         if spent {
             // Reported as such whatever unwound last (coroutine.wrap adds a position), and also when a host function
             // caught it and the call then returned without another instruction.
-            clua_pop(L, status != 0 ? 1 : results)
-            throw LuaError.runtime("execution budget exceeded")
+            clua_pop(L, left)
+            switch clua_end_reason(L) {
+            case CLUA_END_STOP: throw LuaError.stopped
+            case CLUA_END_CLOCK: throw LuaError.timeLimit
+            default: throw LuaError.runtime("execution budget exceeded")
+            }
         }
         if status != 0 {
             throw LuaError.runtime(takeError())
         }
     }
+
+    /// For a host function that waits for a person: the time from `beginWait()` to its `endWait()` does not count
+    /// toward the `limit` of the running call. Pairs may be nested; the outermost counts. A pair left open ends when the
+    /// host function returns. Without a limit both do nothing. A stop is heard as always: when the host function returns,
+    /// so one that waits long asks its `LuaStop` itself. On the runtime's own lane, as every call here.
+    public func beginWait() { clua_wait_begin(L) }
+    public func endWait() { clua_wait_end(L) }
 
     /// Pop and return the error message on the top of the stack.
     private func takeError() -> String {
@@ -312,6 +367,18 @@ public final class LuaRuntime {
         return isNum != 0 ? v : nil
     }
 
+    /// Whole number argument at 1-based index `i` (#3523): an integer of Lua's own, every digit kept, or a float with an
+    /// exact one (1.0, not 1.5). nil for anything else, a text such as "7" included.
+    /// An address is a UInt64 and Lua has signed integers only: pass it both ways by its bits,
+    /// `push(Int64(bitPattern: address))` and `integerArgument(1).map { UInt64(bitPattern: $0) }`. One above Int64.max
+    /// is a negative number in the script; adding, subtracting, ==, `%x` and math.ult are right for it, < and // are not.
+    public func integerArgument(_ i: Int32) -> Int64? {
+        guard lua_type(thread, i) == LUA_TNUMBER else { return nil }   // lua_tointegerx reads a text as a number
+        var isInteger: Int32 = 0
+        let v = lua_tointegerx(thread, i, &isInteger)
+        return isInteger != 0 ? v : nil
+    }
+
     /// Boolean argument at 1-based index `i` using Lua truthiness (nil/false →
     /// false, everything else → true), or nil if no value occupies the slot.
     public func boolArgument(_ i: Int32) -> Bool? {
@@ -326,6 +393,10 @@ public final class LuaRuntime {
     public func push(_ s: String) { if let T = pushTarget { lua_pushstring(T, s) } }
     /// Push a number result.
     public func push(_ d: Double) { if let T = pushTarget { lua_pushnumber(T, d) } }
+    /// Push a whole number, every digit kept (#3523; an address: see `integerArgument`). Disfavored, so a bare literal
+    /// stays the float it was before this overload.
+    @_disfavoredOverload
+    public func push(_ n: Int64) { if let T = pushTarget { lua_pushinteger(T, n) } }
     /// Push a boolean result.
     public func push(_ b: Bool) { if let T = pushTarget { lua_pushboolean(T, b ? 1 : 0) } }
     /// Push nil.
