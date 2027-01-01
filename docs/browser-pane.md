@@ -122,6 +122,13 @@ This is not in use yet: this version of Prosper cannot reach the phone, and Sett
 - **Limits:** 3 sign-ins at a time, and each ends after 8 hours in which no command used it, or with its session.
 - **Updates:** an update of Prosper waits while a request is open, 48 minutes at most. It does not wait for a page that is signed in already: the restart ends it, and the About pane says so.
 
+## Open a page on your iPhone
+
+This is not in use yet: the Prosper app on the iPhone cannot do it so far. What the Mac does once it can:
+
+- **Your iPhone can open a page of this Mac** that stands in a browser pane: an `http` page at `127.0.0.1`, `localhost` or `::1`. It reaches that page's port and no other, and only while the pane shows the page. Close the pane, go to another port or turn the browser pane off, and the iPhone is cut off at once.
+- **Only your own devices** in Tailscale can ask. A page you opened and have not shared with Claude is there for your iPhone and iPad alone, not for another Mac of yours.
+
 ## For an agent
 
 Run the commands inside a live agent session, with the `ProsperApp` binary in `Prosper.app/Contents/MacOS`. Each prints one JSON reply.

@@ -103,13 +103,15 @@ public struct WebBlockState: Equatable, Sendable {
     var noted: @MainActor (String, WebNotice?) -> Void = { _, _ in }
     /// #3355: a page of the sign-in block came (false) or has loaded (true). For the one WebBlockCommands.
     var paged: @MainActor (_ id: String, _ isDone: Bool) -> Void = { _, _ in }
+    /// #3516: after every change of the page on screen of a block, and when a block comes or goes. Not told which.
+    package var onPages: @MainActor () -> Void = {}
     /// A test's own proxy in the place of ours.
     private let given: WebBlockProxy?
     private let parts: WebProxyParts
     /// The proxy that starts or serves.
     private var run: Run?
     private var runCount = 0
-    private(set) var blocks: [String: WebBlock] = [:]
+    private(set) var blocks: [String: WebBlock] = [:] { didSet { onPages() } }
     /// The open that runs for an id. An older one finds another number here and stops.
     private var opening: [String: Int] = [:]
     /// #2921: the ids of sign-ins, from their first open to `close`. Not only until the block's end: whatever is opened under the id
@@ -248,6 +250,7 @@ public struct WebBlockState: Equatable, Sendable {
             block.console = { [weak self] in self?.console(id) }
             block.noted = { [weak self] in self?.noted(id, $0) }
             block.paged = { [weak self] in self?.paged(id, $0) }
+            block.turned = { [weak self] in self?.onPages() }
             // A page of the person that is not shared does not even hold a line.
             if console(id) != nil, !isHidden(id) { block.view.configuration.userContentController.addUserScript(WebConsoleScript.starts(true)) }
             blocks[id] = block

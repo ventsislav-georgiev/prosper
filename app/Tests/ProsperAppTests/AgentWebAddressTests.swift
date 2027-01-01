@@ -131,6 +131,119 @@ import XCTest
         return o
     }
 
+    // MARK: - A device of the person (#3516)
+
+    /// The frames of a device over the pages as they are, and the app's own carried connections.
+    private func line(_ notes: DchWebShared<[String]>, system: String = "iOS") -> DchWebLine {
+        var web = DchWeb()
+        web.folder = { "/tmp/dch-test" }
+        web.note = { line in notes.change { $0.append(line) } }
+        let line = DchWebLine(TailscaleNode(userID: 1, nodeID: "n-1", name: "iphone", system: system), web)
+        addTeardownBlock { line.cut() }
+        return line
+    }
+    private func reply(_ line: DchWebLine, to fields: [String: Any], at: UInt = #line) async -> [String: Any] {
+        let before = line.frames.count
+        line.takes(DchWebLine.web(["session": "api"].merging(fields) { $1 }))
+        let there = await until { line.frames.count > before }
+        XCTAssertTrue(there, line: at)
+        line.settles()
+        return DchWebLine.json(line.frames.last)
+    }
+
+    /// The whole way: the page takes its key out of the address, a device gets it whole, and it stands nowhere else. Then the page comes
+    /// through a carried connection.
+    func testADeviceOpensThePageThatIsOnScreen() async throws {
+        let r = try rig(), notes = DchWebShared<[String]>([]), key = "made-up-key-7"
+        r.site.page("/key", "<!doctype html><title>key</title><script>history.replaceState(null, '', location.pathname)</script>")
+        let id = try await opened(r, "/key#k=\(key)"), port = Int(r.server.port)
+        var lines: [String] = []
+        (pages.engine as? AgentWebBlocks)?.blocks.note = { line, page in lines.append("\(line) \(page ?? "")") }
+        let taken = await until { self.pages.engine?.devicePage(of: id)?.url.fragment == nil }
+        XCTAssertTrue(taken)
+        let phone = line(notes), list = await reply(phone, to: ["do": "list"]), row = (list["blocks"] as? [[String: Any]])?.first
+        XCTAssertEqual(row?["address"] as? String, r.server.url(""))
+        XCTAssertEqual([row?["block"] as? String, row?["way"] as? String, row?["state"] as? String], [id, "page", "page"])
+        XCTAssertEqual([row?["mine"] as? Bool, row?["strict"] as? Bool], [true, false])
+        let open = await reply(phone, to: ["do": "open", "block": id])
+        XCTAssertEqual(open["address"] as? String, r.server.url("/key#k=\(key)"))
+        XCTAssertEqual(open["port"] as? Int, port)
+        let carried = await reply(phone, to: ["do": "carry", "block": id, "port": port])
+        XCTAssertEqual(carried["v"] as? Int, 1, "\(carried)")
+        phone.takes(DchWebLine.data("GET /two HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\r\n"))
+        let whole = await until { phone.types.last == DchFrame.webEnd }
+        XCTAssertTrue(whole)
+        XCTAssertTrue(phone.frames.contains { String(decoding: $0, as: UTF8.self).contains("<title>two</title>") })
+
+        pages.share(true, for: id)
+        let agents = try await command("web.list", [:])
+        XCTAssertTrue("\(agents)".contains(id))
+        for (what, text) in [("the log", (lines + notes.value).joined()), ("the list", "\(list)"), ("an agent's list", "\(agents)"), ("the pages", "\(tab?.address ?? "") \(tab?.title ?? "")")] {
+            XCTAssertFalse(text.contains(key) || text.contains("/key"), what)
+        }
+        XCTAssertEqual(notes.value, ["browser page opened from iphone, port \(port)"])
+    }
+
+    /// K1 over the real page: what the person did not share is there for the phone, and for a Mac of theirs only once they share it.
+    func testAMacOfThePersonSeesOnlyAPageThatIsShared() async throws {
+        let r = try rig(), notes = DchWebShared<[String]>([]), id = try await opened(r, "/one")
+        func seen(_ system: String) async -> Int { (await reply(line(notes, system: system), to: ["do": "list"])["blocks"] as? [Any])?.count ?? -1 }
+        var counts = [await seen("iOS"), await seen("macOS")]
+        XCTAssertEqual(counts, [1, 0])
+        let code = await reply(line(notes, system: "macOS"), to: ["do": "open", "block": id])["code"] as? String
+        XCTAssertEqual(code, "no_block")
+        pages.share(true, for: id)
+        counts = [await seen("iOS"), await seen("macOS")]
+        XCTAssertEqual(counts, [1, 1])
+        let mac = line(notes, system: "macOS"), carried = await reply(mac, to: ["do": "carry", "block": id, "port": Int(r.server.port)])
+        XCTAssertEqual(carried["v"] as? Int, 1)
+        pages.share(false, for: id)
+        let cut = await until { mac.closes == 1 }
+        XCTAssertTrue(cut, "and no longer once they stop")
+    }
+
+    /// Conditions 3 and 24 by the real causes: each cuts at once, a reload and another page of the same port cut nothing.
+    func testWhatHappensToThePageCutsItsConnections() async throws {
+        let r = try rig(), other = try server(r.site), notes = DchWebShared<[String]>([])
+        var id = try await opened(r, "/one")
+        func carried(at: UInt = #line) async -> DchWebLine {
+            let line = line(notes), reply = await reply(line, to: ["do": "carry", "block": id, "port": Int(r.server.port)], at: at)
+            XCTAssertEqual(reply["v"] as? Int, 1, "\(reply)", line: at)
+            return line
+        }
+        let engine = try XCTUnwrap(pages.engine as? AgentWebBlocks)
+        let stays = await carried()
+        view(id)?.load(URLRequest(url: try XCTUnwrap(URL(string: r.server.url("/two")))))
+        var there = await settled("two")
+        XCTAssertTrue(there)
+        view(id)?.reload()
+        there = await until { r.server.saw("/two") == 2 }
+        XCTAssertTrue(there)
+        there = await settled("two")
+        stays.settles()
+        XCTAssertEqual(stays.closes, 0, "the same port")
+        view(id)?.load(URLRequest(url: try XCTUnwrap(URL(string: other.url("/one")))))
+        there = await until { stays.closes == 1 }
+        XCTAssertTrue(there, "another port")
+
+        for why in ["crashed", "closed", "off"] {
+            pages.engine?.closeAll()
+            pages.pages[key]?.tabs.map(\.id).forEach { pages.close($0) }
+            id = try await opened(r, "/one")
+            let line = await carried()
+            switch why {
+            case "crashed": engine.blocks.blocks[id]?.processEnded()
+            case "closed": pages.close(id)
+            default: on = false; pages.switched(on: false)
+            }
+            there = await until { line.closes == 1 }
+            XCTAssertTrue(there, why)
+            XCTAssertEqual(line.types, [DchFrame.ok], why)
+        }
+        there = await until { self.pages.carries.number == 0 }
+        XCTAssertTrue(there)
+    }
+
     // MARK: - The way in
 
     /// The item and the globe, which reads the item: the switch on, a session of this Mac that runs, and splits.

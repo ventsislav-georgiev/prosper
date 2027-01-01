@@ -1,0 +1,86 @@
+{
+  "entry": 3516,
+  "filter": "DchWebTests",
+  "mutants": [
+    {
+      "name": "m1_no_second_check_after_the_dial",
+      "file": "app/Sources/ProsperApp/Server/DchWeb.swift",
+      "old": "                guard try target(session, id, port, for: node) == to else { throw DchWebRefused.moved }\n",
+      "new": "                if false { throw DchWebRefused.moved }\n",
+      "expect": "killed",
+      "filter": "DchWebTests/testTheCheckIsAskedAgainAfterTheDial"
+    },
+    {
+      "name": "m2_the_port_is_not_compared",
+      "file": "app/Sources/ProsperApp/Server/DchWeb.swift",
+      "old": "        guard to.port == port else { throw .moved }\n",
+      "new": "",
+      "expect": "killed",
+      "filter": "DchWebTests/testACarryThatIsRefusedDialsNothing"
+    },
+    {
+      "name": "m3_the_folder_is_ignored",
+      "file": "app/Sources/ProsperApp/Server/DchWeb.swift",
+      "old": "AgentSessionKey(dir: folder(), name: session)",
+      "new": "AgentSessionKey(dir: \"/tmp/dch-test\", name: session)",
+      "expect": "killed",
+      "filter": "DchWebTests/testAPageThatIsGoneOrElsewhereCutsItsConnections"
+    },
+    {
+      "name": "m4_no_cut_on_a_move",
+      "file": "app/Sources/ProsperApp/Server/DchWeb.swift",
+      "old": "            carries.opens(place) { (try? target(session, id, port, for: node)) == to }\n",
+      "new": "            carries.opens(place) { (try? page(session, id, for: node)) != nil }\n",
+      "expect": "killed",
+      "filter": "DchWebTests/testAPageThatIsGoneOrElsewhereCutsItsConnections"
+    },
+    {
+      "name": "m5_reads_on_without_waiting",
+      "file": "app/Sources/ProsperApp/Server/DchWebCarry.swift",
+      "old": "        guard unsent > Self.mostUnsent else { return reads() }\n",
+      "new": "        guard unsent < 0 else { return reads() }\n",
+      "expect": "killed",
+      "filter": "DchWebTests/testTheSystemsBufferIsNotFilled"
+    },
+    {
+      "name": "m6_a_place_is_not_freed",
+      "file": "app/Sources/ProsperApp/Server/DchWeb.swift",
+      "old": "        entries[place] = nil\n",
+      "new": "",
+      "expect": "killed",
+      "filter": "DchWebTests/testEveryEndFreesThePlace"
+    },
+    {
+      "name": "m7_the_length_after_the_bytes",
+      "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+      "old": "            if type == DchFrame.web, web != nil, len > DchWeb.maxSize {",
+      "new": "            if type == DchFrame.web, web != nil, len > DchWeb.maxSize, buffer.count >= 5 + len {",
+      "expect": "killed",
+      "filter": "DchWebTests/testLengthsAreJudgedOnTheHeader"
+    },
+    {
+      "name": "m8_unverified_is_let_in",
+      "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+      "old": "        guard let node, DchWeb.knows(node) else { return refuses(.notYou) }\n",
+      "new": "        let node = node ?? TailscaleNode(userID: 0, nodeID: \"n\")\n",
+      "expect": "killed",
+      "filter": "DchWebTests/testADeviceTheOwnerCheckDidNotNameGetsNotYouWhateverItSends"
+    },
+    {
+      "name": "m9_an_unshared_page_for_a_mac",
+      "file": "app/Sources/ProsperApp/Server/DchWeb.swift",
+      "old": ".filter { node.isPhone || !$0.isUnshared }",
+      "new": "",
+      "expect": "killed",
+      "filter": "DchWebTests/testAnUnsharedPageIsThereForAPhoneAlone"
+    },
+    {
+      "name": "m10_the_address_in_the_log",
+      "file": "app/Sources/ProsperApp/Server/DchWeb.swift",
+      "old": "note(\"browser page opened from \\(name.isEmpty ? \"a device\" : name), port \\(to.port)\")",
+      "new": "note(\"browser page opened from \\(name.isEmpty ? \"a device\" : name), \\(page.address)\")",
+      "expect": "killed",
+      "filter": "DchWebTests/testAnOpeningIsOneLineOfTheLog"
+    }
+  ]
+}

@@ -50,6 +50,19 @@ package enum WebTyped: Equatable, Sendable {
     }
 }
 
+/// #3516: a page as a device of the person may open it. Both addresses can hold a secret: for that device only, in no log and in no answer
+/// to an agent.
+package struct WebDevicePage: Equatable, Sendable {
+    /// The page on screen: every check is of this one.
+    package let url: URL
+    /// What opens it again on the device.
+    package let address: String
+    /// A sign-in runs in it that has not landed.
+    package let isSignIn: Bool
+
+    package init(url: URL, address: String, isSignIn: Bool = false) { (self.url, self.address, self.isSignIn) = (url, address, isSignIn) }
+}
+
 /// #2836: how something the person asked for ended.
 public enum WebPersonAnswer: Equatable, Sendable {
     /// The page of this block is there.
@@ -350,6 +363,24 @@ extension WebBlockCommands {
         let block = blocks.blocks[id]
         guard let url = block?.shown ?? block?.last ?? URL(string: owner.asked) else { return "" }
         return Self.forField(url)
+    }
+
+    /// #3516: the page on screen of block `id`, for a device of the person; nil: there is none, or it crashed.
+    package func devicePage(of id: String) -> WebDevicePage? {
+        guard let owner = owners[id], let block = blocks.blocks[id], !block.crashed, let shown = block.shown else { return nil }
+        return WebDevicePage(url: shown, address: Self.toOpenAgain(asked: owner.asked, shown: shown), isSignIn: signIns.holds(id))
+    }
+
+    /// The address that opens the page on screen once more. A page can take its key out of the fragment as soon as it has read it, so the
+    /// address it was opened with is given when that is the same page and the one on screen has no fragment. A page that moved on: where it is.
+    static func toOpenAgain(asked: String, shown: URL) -> String {
+        func place(_ url: URL) -> [String] {
+            let scheme = url.scheme?.lowercased() ?? "", path = url.path(percentEncoded: true)
+            return [scheme, WebAddress.host(of: url) ?? "", String(url.port ?? (scheme == "https" ? 443 : 80)),
+                    path.isEmpty ? "/" : path, url.query(percentEncoded: true).map { "?" + $0 } ?? ""]
+        }
+        guard shown.fragment == nil, let first = URL(string: asked), place(first) == place(shown) else { return shown.absoluteString }
+        return asked
     }
 
     static func forField(_ url: URL) -> String {

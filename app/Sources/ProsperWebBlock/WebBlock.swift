@@ -300,7 +300,10 @@ import WebKit
     package let view: WebBlockView
     package private(set) var crashed = false {
         // #3253: in a turn of its own, as the block may be closed then.
-        didSet { if crashed, let passkeys { Task { passkeys.pageCrashed() } } }
+        didSet {
+            if crashed, let passkeys { Task { passkeys.pageCrashed() } }
+            turned()
+        }
     }
     /// #2847: what its requests go through; nil with a proxy of a test. `refusedBefore`: its count at the last start of a load.
     let port: WebProxyPort?
@@ -313,7 +316,9 @@ import WebKit
     var refusedWindow: String?
     /// The page on screen, as of its commit. view.url will not do: during a load it is the address being asked for, and a
     /// server that never answers leaves the old page up under it.
-    private var committed: URL?
+    private var committed: URL? { didSet { turned() } }
+    /// #3516: told when the page on screen came, went or crashed. From WebBlocks.
+    var turned: @MainActor () -> Void = {}
     /// #2836: the page that was on screen when the process or the proxy ended.
     private(set) var last: URL?
 

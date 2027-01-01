@@ -1,0 +1,22 @@
+{
+  "id": "53-web-over-64k-closes",
+  "about": "A 0x39 whose length is one byte over 64 KiB gets the code too_large and the close, on the header alone.",
+  "requires_op": "web_blocks",
+  "steps": [
+    {
+      "send": "39 00010001"
+    },
+    {
+      "expect": {
+        "type": "13",
+        "json": {
+          "message": "string~.+",
+          "code": "string~too_large"
+        }
+      }
+    },
+    {
+      "expect_close": true
+    }
+  ]
+}

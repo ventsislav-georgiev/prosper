@@ -49,10 +49,15 @@ import ProsperWebBlock
     func acting(of id: String) -> WebAct?
     func isSpare(_ id: String) -> Bool
     func openAgain(_ id: String, beside session: String, address: String, strict: Bool) async -> WebPersonAnswer
+    /// #3516: the page on screen, for a device of the person, and who is told when one comes, goes or moves.
+    func devicePage(of id: String) -> WebDevicePage?
+    func whenPagesChange(_ tell: @escaping @MainActor () -> Void)
 }
 
 extension AgentWebEngine {
     var signIns: WebSignIns? { nil }
+    func devicePage(of id: String) -> WebDevicePage? { nil }
+    func whenPagesChange(_ tell: @escaping @MainActor () -> Void) {}
 }
 
 /// The engine itself.
@@ -105,6 +110,8 @@ extension AgentWebEngine {
     func openAgain(_ id: String, beside session: String, address: String, strict: Bool) async -> WebPersonAnswer {
         await commands.openAgain(id, beside: session, address: address, strict: strict)
     }
+    func devicePage(of id: String) -> WebDevicePage? { commands.devicePage(of: id) }
+    func whenPagesChange(_ tell: @escaping @MainActor () -> Void) { blocks.onPages = tell }
 }
 
 /// #2791: the pages of the sessions' browser panes: a pane per session, a tab per block. It outlives the window, so the
@@ -206,7 +213,7 @@ extension AgentWebEngine {
         var asks = 0
     }
 
-    @Published private(set) var pages: [AgentSessionKey: Pages] = [:] { didSet { dropAsks(); dropPicks(); looksSoon(); holder.soon() } }
+    @Published private(set) var pages: [AgentSessionKey: Pages] = [:] { didSet { dropAsks(); dropPicks(); looksSoon(); holder.soon(); carries.look() } }
     @Published private(set) var drafts: [AgentSessionKey: Draft] = [:] { didSet { dropPicks() } }
     /// What is typed in the drafts; not published, so a key draws nothing.
     private var draftTexts: [UUID: String] = [:]
@@ -230,6 +237,8 @@ extension AgentWebEngine {
     var ring: @MainActor (_ id: String, _ stillWaits: @escaping @MainActor () -> Bool) -> Void = { ChannelClient.shared.ringSignIn($0, while: $1) }
     /// #3352: where the pages are that a session uses and the person does not see.
     private(set) lazy var holder = AgentWebHolder(self)
+    /// #3516: the connections to pages that a device of the person has open.
+    let carries = DchWebCarries()
     /// #2849: inside the person's own close of a tab or a pane: only that hands the keyboard on to another pane.
     private(set) var personCloses = false
     /// #2796: since when each page is idle, by block; the timer for the first that is due, and when that is; a look is on its way;
@@ -292,6 +301,7 @@ extension AgentWebEngine {
         if let engine { return engine }
         let engine = makeEngine(self)
         self.engine = engine
+        engine.whenPagesChange { [weak self] in self?.carries.look() }   // #3516
         signIns.onChange = { [weak self] in self?.refresh() }
         engine.signIns?.seams.ring = { [weak self, weak requests = engine.signIns] id in self?.ring(id) { requests?.rings(id) == true } }
         signIns.follow(engine.signIns)
@@ -928,6 +938,24 @@ extension AgentWebEngine {
     }
 
     func key(of id: String) -> AgentSessionKey? { pages.first { $0.value.tabs.contains { $0.id == id } }?.key }
+
+    /// #3516: the blocks of `key` for a device of the person, as the engine has them now and not as the last refresh found them.
+    func deviceBlocks(of key: AgentSessionKey) -> [DchWeb.Block] {
+        (pages[key]?.tabs ?? []).map { tab in
+            var now = tab
+            (now.state, now.moves, now.sharing) = (engine?.state(of: tab.id), engine?.moves(of: tab.id), engine?.sharing(of: tab.id))
+            let state: DchWeb.Block.State = switch now.phase {
+            case .loading: .loading
+            case .page: .page
+            case .failed: .failed
+            case .crashed: .crashed
+            case .unloaded: .unloaded
+            }
+            return DchWeb.Block(id: tab.id, title: now.title, address: now.address, state: state, isStrict: now.isStrict || now.unloaded?.strict == true,
+                                isPersons: now.field != nil, isUnshared: now.isUnshared || now.sharing == .unshared, isTaken: has(tab.id),
+                                page: state == .page ? engine?.devicePage(of: tab.id) : nil)
+        }
+    }
 
     private func change(_ id: String, _ body: (inout Tab) -> Void) {
         guard let key = key(of: id), let i = pages[key]?.tabs.firstIndex(where: { $0.id == id }), var tab = pages[key]?.tabs[i] else { return }

@@ -39,7 +39,7 @@
      "old": "guard signIns.allows(owner.id, URL(string: url), strict: strict, again: reload != nil) else {", "new": "guard signIns.allows(owner.id, URL(string: url), strict: strict, again: reload != nil) || true else {",
      "expect": "killed", "filter": "WebSignInCommandTests/testTheBlockOfALogin"},
     {"name": "m13_nobody_hears_of_a_crash", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
-     "old": "didSet { if crashed, let passkeys { Task { passkeys.pageCrashed() } } }", "new": "didSet {}",
+     "old": "            if crashed, let passkeys { Task { passkeys.pageCrashed() } }\n", "new": "",
      "expect": "killed", "filter": "WebSignInPageTests/testASignInInARealPage"},
     {"name": "m14_a_command_is_no_use", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
      "old": "        signIns.uses(owner.id)\n", "new": "",

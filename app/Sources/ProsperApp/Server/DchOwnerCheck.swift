@@ -13,6 +13,10 @@ struct TailscaleNode: Equatable, Sendable {
     var login = ""
     var name = ""
     var tagged = false
+    /// #3516: the system whois gives for a peer; empty: it gave none. It only hides pages, it lets nobody in.
+    var system = ""
+    /// Absent, unknown and another spelling are no phone.
+    var isPhone: Bool { system == "iOS" || system == "iPadOS" }
 }
 
 /// One whois round: this Mac's own node and the peer's (nil: Tailscale doesn't know the address).
@@ -438,6 +442,13 @@ final class DchOwnerCheck: ObservableObject, @unchecked Sendable {
             var Name: String?
             var ComputedName: String?
             var Tags: [String]?
+            var Hostinfo: System?
+        }
+        /// #3516: what the peer says of itself. Whatever stands here, the rest of the answer is read as before.
+        struct System: Decodable {
+            let OS: String?
+            enum Key: String, CodingKey { case OS }
+            init(from decoder: any Decoder) { OS = try? decoder.container(keyedBy: Key.self).decode(String.self, forKey: .OS) }
         }
         struct Profile: Decodable {
             var ID: Int64?
@@ -493,7 +504,7 @@ final class DchOwnerCheck: ObservableObject, @unchecked Sendable {
         let login = w.UserProfile?.LoginName ?? ""
         return TailscaleNode(userID: id, nodeID: node.StableID ?? "", login: login,
                              name: node.ComputedName ?? node.Name ?? "",
-                             tagged: !(node.Tags ?? []).isEmpty || login == taggedDevices)
+                             tagged: !(node.Tags ?? []).isEmpty || login == taggedDevices, system: node.Hostinfo?.OS ?? "")
     }
 
     private static func firstLine(_ s: String) -> String {

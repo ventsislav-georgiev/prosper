@@ -127,6 +127,8 @@ the key `tls` ignores it, as any unknown key.
   `--xray`). Prosper serves them as `dch serve` 1.315.0 and 1.316.0. Still `proto` `"1.1"`: new `ops` names.
 - **1.1 amendment, 2026-12-31** (Prosper #3254): [0x36 signIn](#0x36-signin-gate-signin_passkey) and its word `signin_passkey`, on port 8772
   only; no build lists it yet. Still `proto` `"1.1"`: a new frame and a new `ops` name.
+- **1.1 amendment, 2027-01-01** (Prosper #3516): [0x39 web](#0x39-web-gate-web_blocks-web_carry) with its words `web_blocks` and `web_carry`, and 0x3a webEnd. Still `proto`
+  `"1.1"`: new frames and new `ops` names.
 - A minor bump only adds: new optional keys, new frames, new `ops` names. A client ignores
   keys and `ops` it does not know.
 - A major bump breaks. A client that reads a newer major than its own refuses the host
@@ -171,7 +173,8 @@ Every frame, in both directions:
   frame), gets `0x13 {"message": "frame too large"}` and a close, on the header alone, from both
   servers: `dch serve` (RF_CTRL_MAX, v1.99.0 rframe.h:21, rframe.c:134-141 and :189-190,
   serve.c:1933-1938) and Prosper since #1136 (`maxControlFrame`). A length of exactly 64 KiB is
-  read. A 0x36 on 8772 has the same limit, with the code `too_large` (#3254). 0x10 data and the other Mac-only frames are bounded only by the receive guard above (Prosper's
+  read. A 0x36 on 8772 has the same limit, with the code `too_large` (#3254), and so has a 0x39 (#3516). 0x10 data on a connection that carries a page is at most
+  64 KiB. Other 0x10 data and the other Mac-only frames are bounded only by the receive guard above (Prosper's
   `maxRequestFrame`).
 
 ## Connections
@@ -239,6 +242,7 @@ Every frame, in both directions:
   - on a length prefix over the receive guard, or over 64 KiB on a core control request (0x13
     `frame too large` first; see [Framing](#framing));
   - after 0x12 exit (the FIN follows the frame);
+  - after a refused 0x39 but `busy`, and a connection that carries a page for the reasons in [its chapter](#0x39-web-gate-web_blocks-web_carry) (#3516);
   - when an attach or create fails to spawn (0x13 first, see below);
   - after a refused 0x30 (0x13 first; not a busy one, nor `ctl needs its own connection`), after
     0x01, 0x02, 0x04-0x07, 0x09 or 0x2e on a ctl connection (0x13 `a ctl connection takes only ctl
@@ -335,6 +339,8 @@ Prosper's ops and their frames:
 | `xray-recent` | 0x30 with `--xray … --recent` | dch serve 1.316.0+; Prosper with `xray` and dch 1.316.0 or later, never with a dch shim (#3334) |
 | `ctl-groups` | 0x30 with `--group-rename`, `--group-edit` | dch serve: never; Prosper beside `ctl` and only with `create`, whatever its dch (#3311) |
 | `signin_passkey` | 0x36 | dch serve: never; Prosper on 8772 only, in a build with the frame and while the Mac has its key (#3254) |
+| `web_blocks` | 0x39 with `list` and `open` | dch serve: never; Prosper for a device the owner check named (#3516) |
+| `web_carry` | 0x39 with `carry`, and 0x3a | as `web_blocks` (#3516) |
 
 ## Core subset and Mac-only frames
 
@@ -366,7 +372,7 @@ A **dch server** serves the core subset; everything else is Mac-only and absent 
 | 0x34 | ctlCancel | C→S | yes (1.1) | `ctl-cancel` |
 | 0x38 | ctlStdin | C→S | yes (1.1) | `ctl-stdin`, `ctl-put` or `ctl-tell` |
 | 0x0a | putClipboard | C→S | no (Mac) | `paste_image` (or `server` `"prosper"`/absent) |
-| 0x0b-0x0f, 0x15-0x17, 0x1a-0x1f, 0x20-0x2d, 0x2f, 0x36 (0x37 kept free) | see below | | no (Mac) | per `ops` |
+| 0x0b-0x0f, 0x15-0x17, 0x1a-0x1f, 0x20-0x2d, 0x2f, 0x36 (0x37 kept free), 0x39, 0x3a (0x3b kept free) | see below | | no (Mac) | per `ops` |
 
 ## Core frames
 
@@ -981,6 +987,8 @@ bytes as an image (see [M11](#known-gaps)); its gate is `paste_image` or a Prosp
 | 0x28 | commands | empty or `{}` | 0x2a `[{id, title, subtitle?, ext, argument?, icon?}]` | `commands` |
 | 0x29 | runCommand | `{id, argument?}` | 0x2b `{text, detail?}` | `commands` |
 | 0x36 | signIn | `{"v": 1, "do", …}`, see [below](#0x36-signin-gate-signin_passkey) | 0x14 `{v, …}`, or 0x13 `{message, code, why?}` | `signin_passkey`, on 8772 only |
+| 0x39 | web | `{"v": 1, "do", "session", …}`, see [below](#0x39-web-gate-web_blocks-web_carry) | 0x14 `{v, …}`, or 0x13 `{message, code}`; after a `carry` 0x10 and 0x3a | `web_blocks`, `web_carry` |
+| 0x3a | webEnd | empty, both directions: this side sends no more | | `web_carry` |
 
 #### 0x2f groupsSync limits (#1756)
 
@@ -1083,6 +1091,76 @@ alone. `v` is looked at before `do`: a higher one gets `version`. Unknown keys a
   `{"for": id, "origin_ts": seconds}`. It says that something waits; what, the phone reads with `list`. Without a push the
   request is in the list all the same.
 
+#### 0x39 web (gate: `web_blocks`, `web_carry`)
+
+Prosper #3516, on both ports. A page in a browser block of the Mac, on a device of the same person: the device lists the blocks of a
+session, asks for the address of one, and has its connections to that page carried to the page's port on the Mac. Only an `http` page
+of `127.0.0.1`, `localhost` or `::1` can be carried. 0x3b is kept free for a later frame; dch keeps all three types free.
+
+**When to send it.** Only when the words are in the `ops` of the 0x18. Prosper lists them for a device that the owner check named, and
+never for one it could not look up (`not_you`). A Prosper without the words drops the frame **without an answer**.
+
+**Request:** `{"v": 1, "do": string, "session": string, …}`, at most 64 KiB. A longer length prefix gets the code `too_large` and a close,
+on the header alone. `session` is the exact name of a session in the folder that Remote Terminal serves. Unknown keys are ignored.
+
+| `do` | Keys | Reply (0x14, always with `"v": 1`) |
+|------|------|-------|
+| `list` | | `{blocks: [{block, title, address, way, state, strict, mine, taken}]}` |
+| `open` | `block` | `{address, host, port}`: the whole address, which can hold a key. Keep it out of logs and history |
+| `carry` | `block`, `port` | nothing more; from here the connection is a pipe, see below |
+
+- **A row of the list:** `address` is scheme, host and port alone. `way` is `page` (it can be opened and carried), `picture` (a page, but not
+  one that can be carried) or `none`. `state` is `loading`, `page`, `failed`, `crashed` or `unloaded`. `strict`: nothing of the page is
+  kept. `mine`: the person opened it, not an agent. `taken`: the person has taken the page over from the agent.
+- **A page the person has not shared** with their agents is listed, opened and carried only for a device whose system in Tailscale
+  is `iOS` or `iPadOS`. For every other device there is no such block: `no_block`, and no row.
+- **`address` of `open`** is what the block was opened with while that is still the page on screen and the page has taken the fragment
+  out of its address; otherwise the address on screen. It never has a user or a password.
+- **The check.** Each `open` and each `carry` is checked anew, in this order: the browser pane is on (`off`), the device (`not_you`), the block
+  (`no_block`), the page (`no_page`, `not_here`), and for `carry` the port (`moved`; 80 where the address has none). The port is only
+  compared: what is dialled is the Mac's own. `carry` is checked once more after the dial, before a byte passes.
+
+**A carried connection.** Each connection of the device's web view is one connection here with one `carry`, and carries nothing else,
+before or after. It may follow a `list` or an `open` that was answered.
+
+- After the 0x14 both sides send the bytes as they are in 0x10, at most 64 KiB each; a longer one closes the connection on its header. An
+  empty 0x3a says that this side sends no more; the other direction goes on. A 0x3a with bytes closes the connection.
+- The device may send **one** 0x10 and a 0x3a right behind the `carry`, before the answer. A second 0x10 closes the connection. What was
+  sent is thrown away when the carry is refused.
+- When both sides have sent a 0x3a the Mac closes. **A connection that closes without a 0x3a from the other side was cut**: the
+  server's reset, a page that is gone. The device must pass it on as a reset, never as an end, or half an answer looks whole.
+  The FIN of the device closes at once: a half close is the 0x3a alone.
+- One piece is under way each way. The Mac reads the page's port again only when the link took the last piece, and the link only when
+  the port took it.
+- **It is cut** when the block is closed, crashes, is unloaded, or goes to another scheme, host or port, when a page that was shared is
+  no longer shared (not for a phone), when the browser pane is turned off, and when Remote Terminal serves another folder. A reload
+  and another page of the same port cut nothing.
+- **Times.** The port has 5 s to accept (`no_answer`). A piece that is not taken for 60 s closes the connection, on either side.
+  Silence never does: a long poll may wait as long as it likes.
+- **Limits:** 16 carried connections for a block, 32 for a device, 64 in all; the next gets `full`. A connection that ends, however it
+  does, frees its place.
+
+**A refusal** is `0x13 {"message", "code"}`, and the connection closes, but for `busy`:
+
+| `code` | Means |
+|--------|-------|
+| `off` | the browser pane is off on the Mac |
+| `not_you` | the Mac could not check this device; nothing of the request was read |
+| `no_block` | no such block in this session, or not for this device |
+| `no_page` | the block has no page now, it crashed, or a sign-in runs in it |
+| `not_here` | not an `http` page of this Mac |
+| `moved` | the block is at another port now: `list` or `open` again |
+| `full` | a limit |
+| `no_answer` | nothing listens at the page's port |
+| `busy` | an earlier request runs; the connection goes on |
+| `bad_request` | not a request this version takes |
+| `version` | a `v` this version does not know |
+| `too_large` | over 64 KiB |
+
+A 0x39 on a connection that does something else (an attach, a watch, an upload, a chat, a sign-in) gets 0x13 `a browser page needs its own
+connection` and that goes on; on a ctl connection it is dropped unread. Any other frame on a carried connection gets 0x13 `a connection
+that carries a page takes only its data and its end`, and the close. A 0x3a without a `carry` is ignored.
+
 A clipboardUpload, a chat and a watch each need a connection of their own; such a connection
 never attaches. A 0x23 or 0x1f on an attached connection gets 0x13
 `clipboardUpload needs its own connection` / `chat needs its own connection`.
@@ -1156,6 +1234,9 @@ mutating; each cleanup kills its `golden-1562-<n>`.
 connection still answers a 0x03; 49 to 51 `requires_op` it: 49 a device that was not let in gets the code `off` for a
 request and for what is none, 50 a length of one byte over 64 KiB gets the code `too_large` and the close, 51
 (#3486) a `confirmed` with another hash than the Mac's gets the code `off`.
+
+52 and 53 are of 0x39 (#3516), both `requires_op` `web_blocks`: 52 a `do` nobody knows gets `bad_request` and the close (`off` where the browser
+pane is off), 53 a length of one byte over 64 KiB gets `too_large` and the close.
 
 15 assumes the session runs a shell (dch's default command) that reads input once it has
 started: it is a smoke check of exit and close. A shell whose rc files discard type-ahead, or

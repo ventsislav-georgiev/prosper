@@ -1,0 +1,22 @@
+{
+  "id": "52-web-no-request-closes",
+  "about": "A 0x39 with a do nobody knows gets bad_request and the close; off when the browser pane of the Mac is off.",
+  "requires_op": "web_blocks",
+  "steps": [
+    {
+      "send": "39 00000026 7b2276223a312c22646f223a2277686174222c2273657373696f6e223a22676f6c64656e227d"
+    },
+    {
+      "expect": {
+        "type": "13",
+        "json": {
+          "message": "string~.+",
+          "code": "string~(bad_request|off)"
+        }
+      }
+    },
+    {
+      "expect_close": true
+    }
+  ]
+}

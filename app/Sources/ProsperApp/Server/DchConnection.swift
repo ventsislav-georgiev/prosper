@@ -90,6 +90,9 @@ enum DchFrame {
     static let ctlStderr: UInt8 = 0x32  // raw bytes: a chunk of its stderr
     static let ctlExit: UInt8 = 0x33    // {exit, why?: "cap"|"timeout"|"cancel"|"input"}: always a ran ctl's last frame
     static let ctlCancel: UInt8 = 0x34  // (empty) C→S: cut the running ctl (SIGTERM, SIGKILL 2 s or 660 s later); "ctl-cancel" in ops
+    // #3516: a browser block of this Mac on a device (DchWeb), while DchWeb.ops are in ops. 0x3b is kept for a later one.
+    static let web: UInt8 = 0x39       // {v, do: list | open | carry, …} → ok {v, …} | error {message, code}; after carry only data and webEnd
+    static let webEnd: UInt8 = 0x3a    // (empty), both directions: no more data from this side
     static let ctlStdin: UInt8 = 0x38   // raw bytes C→S: of the N the last 0x30 said with "stdin" (#3320); "ctl-stdin", "ctl-put", "ctl-tell" in ops
 
     /// QA #606 F1: the requests that change the list. After one, the list frame forks until
@@ -137,7 +140,7 @@ enum DchFrame {
     static func machineInfo(deviceID: String, hostname: String, wakeId: String?, clipboard: Bool = false,
                             chat: Bool = false, commands: Bool = false, reviveNoMessage: Bool = false,
                             watch: Bool = false, create: Bool = true, xray: Bool = false, ctl: Bool = true, served: [String] = [],
-                            shim: DchShimBackend? = nil, tls: String? = nil, signIn: Bool = false) -> [String: Any] {
+                            shim: DchShimBackend? = nil, tls: String? = nil, signIn: Bool = false, web: Bool = false) -> [String: Any] {
         // #838: `create` is DchConnection.createAllowed, a seam (this Mac always allows create);
         // "xray" only while the dch ctl runs has --xray (DchCtlOps.xray).
         // #2494 (Q4): "ctl"/"ctl-cancel" only while the raw dch argv has a binary (dch, or a shim with compat_dch).
@@ -150,6 +153,7 @@ enum DchFrame {
         all += (chat ? ["chat"] : []) + (commands ? ["commands"] : []) + (watch ? ["watch"] : []) + (xray ? ["xray"] : [])
         all += ctl ? served : []   // #3319: DchCtlOps.servedOps, by the version of the dch ctl runs
         all += signIn ? [signInOp] : []   // #3254: on the TLS listener only
+        all += web ? DchWeb.ops : []   // #3516: only for a device the owner check named
         // #776: server, os, name and proto (docs/protocol/remote-frames.md). Added keys only, so an
         // older phone reads the same. `hostname` already carries the computer name, so `name` is it.
         var info: [String: Any] = ["device_id": deviceID, "hostname": hostname, "ops": all,
@@ -447,6 +451,14 @@ final class DchConnection: @unchecked Sendable {
     var signIn: DchSignIn? = WebSignIns.hasPhoneFrames ? .live : nil
     /// #3254: this connection's sign-in request; closing cancels it, which ends a `wait`. On `queue`.
     private var signInTask: Task<Void, Never>?
+    /// #3516: who answers 0x39, this connection's list or open, and its carried page: then it takes only data and webEnd. On `queue`.
+    var web: DchWeb? = .live
+    private var webTask: Task<Void, Never>?
+    private var carry: DchWebCarry?
+    /// The port has not taken the last piece, so nothing is read until `carryFreed`.
+    private var carryPaused = false
+    /// This connection ever had a sign-in request. Sticky, as `uploaded`: it never carries a page.
+    private var signedIn = false
     private var takesSignIn: Bool { signIn != nil && DchFrame.answered(DchFrame.signIn, on: listener) }
 
     init(conn: NWConnection, listener: DchListenerKind, queue: DispatchQueue, log: Logger,
@@ -484,6 +496,8 @@ final class DchConnection: @unchecked Sendable {
         chatTask?.cancel()     // #618: a dropped chat stops its generation
         commandTask?.cancel()  // #619: its reply is dropped (a handler already running finishes)
         signInTask?.cancel()   // #3254: a wait ends; the sign-in goes on
+        webTask?.cancel()
+        carry?.linkClosed()    // #3516: the page's server gets a reset, unless both sides had ended
         ctlJob?.cancel()       // #838: kills its dch's process group (a --follow ends here)
         watch?.remove(ObjectIdentifier(self))   // #765: its timers go with it
         if let last, sendOverride == nil {
@@ -505,7 +519,7 @@ final class DchConnection: @unchecked Sendable {
     }
 
     private func receive() {
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 1 << 16) { [weak self] data, _, isComplete, error in
+        conn.receive(minimumIncompleteLength: 1, maximumLength: carry == nil ? 1 << 16 : restOfFrame) { [weak self] data, _, isComplete, error in
             guard let self else { return }
             if let data, !data.isEmpty { self.ingest(data) }
             if isComplete || error != nil { self.close(); return }
@@ -517,6 +531,7 @@ final class DchConnection: @unchecked Sendable {
                 self.queue.async { [weak self] in if self?.closed == false { self?.receive() } }
             }
             if let upload = self.upload { return upload.whenDrained(resume) }
+            if self.carry?.isFull == true { return self.carryPaused = true }   // #3516
             if let input = self.ctlJob?.input, input.waiting > DchCtlInput.room { return input.whenRoom(resume) }
             self.receive()
         }
@@ -540,6 +555,14 @@ final class DchConnection: @unchecked Sendable {
             // #617: a length past maxRequestFrame is garbage, whatever the frame type.
             // #776: its error goes before the FIN (an immediate cancel dropped it on the wire).
             // #1136: serve's core control frames past 64 KiB too, on the header alone, as serve.
+            // #3516: a carried page's frames have rules of their own, and wait while the port has not taken the last piece.
+            if let carry {
+                if carry.isFull { return }
+                guard DchWebCarry.takes(type, len) else {
+                    return close(after: type == DchFrame.data || type == DchFrame.webEnd ? nil : DchControlOps.error(Self.carriesOnly))
+                }
+            }
+            if type == DchFrame.web, web != nil, len > DchWeb.maxSize { return close(after: DchWebRefused.tooLarge.frame) }
             // #3254: a sign-in's too, before a byte of it is kept.
             if type == DchFrame.signIn, takesSignIn, len > WebSignInFrame.maxSize { return close(after: DchSignIn.error(.tooLarge)) }
             guard len <= (DchFrame.isServeControl(type) ? DchFrame.maxControlFrame : DchFrame.maxRequestFrame) else {
@@ -585,6 +608,7 @@ final class DchConnection: @unchecked Sendable {
             self.chatTask = nil
             self.commandTask = nil
             self.signInTask = nil
+            self.webTask = nil
             // #1013: a cut's 0x33 (timeout, cap) comes before the reap; the slot stays taken until it (startCtl).
             if self.ctlJob?.reaped ?? true { self.ctlJob = nil }
             self.lastActive = self.clock()   // a warm connection's idle time starts at its reply
@@ -621,6 +645,7 @@ final class DchConnection: @unchecked Sendable {
     func handle(type: UInt8, payload: Data) {
         // #3274: before anything else looks at the type. An unknown type gets no frame and no close (`default` below).
         guard DchFrame.answered(type, on: listener) else { return }
+        if let carry { return type == DchFrame.webEnd ? carry.linkEnds() : carry.takes(payload) }   // #3516: `drain` let only these two through
         // #841, dch 1.42 serve.c on_frame: a ctl connection (running or warm) stays one. Its frames are
         // read while the ctl runs, so an attach, watch or request there would mix into the ctl's stream.
         if ctlConnection, ![DchFrame.machineInfo, DchFrame.list, DchFrame.ctl, DchFrame.ctlCancel, DchFrame.ctlStdin].contains(type) {
@@ -733,6 +758,7 @@ final class DchConnection: @unchecked Sendable {
             let create = createAllowed(), ctl = ctl, shim = ops.shim()   // #2506
             let tls = tlsHash()   // #3274
             let signs = takesSignIn && tls != nil   // #3254
+            let shows = web != nil && DchWeb.knows(node)   // #3516
             // #704: the phone gives up after 2 s and a cold probe can take 4 s per hung
             // candidate, so the reply waits at most 0.25 s for it (a cached probe is a stat
             // per candidate). Past that it goes without the bit; the probe runs on and fills
@@ -743,7 +769,7 @@ final class DchConnection: @unchecked Sendable {
                 let frame = DchFrame.encode(DchFrame.machineInfoResp, json: DchFrame.machineInfo(
                     deviceID: deviceID, hostname: hostname, wakeId: wakeId, clipboard: clip, chat: chat,
                     commands: commands, reviveNoMessage: revive, watch: watch, create: create, xray: xray, ctl: ctl.offered(), served: served,
-                    shim: shim, tls: tls, signIn: signs))
+                    shim: shim, tls: tls, signIn: signs, web: shows))
                 self.queue.async { if !self.closed { self.send(frame) } }
             }
             DispatchQueue.global(qos: .userInitiated).async {
@@ -782,8 +808,11 @@ final class DchConnection: @unchecked Sendable {
             guard let signIn, !closed else { return }
             guard !inFlight else { return send(DchControlOps.error("busy with an earlier request")) }
             inFlight = true
+            signedIn = true
             let node = node
             signInTask = Task { await signIn.handle(payload, from: node) { self.finalReply($0) } }
+        case DchFrame.web:
+            startWeb(payload)
         case DchFrame.ctl:
             startCtl(payload)
         case DchFrame.ctlCancel:
@@ -825,6 +854,75 @@ final class DchConnection: @unchecked Sendable {
         default:
             break
         }
+    }
+
+    static let webOwn = "a browser page needs its own connection"
+    static let carriesOnly = "a connection that carries a page takes only its data and its end"
+
+    /// #3516: 0x39. Any refusal is the last frame, but for a connection that does something else: that goes on.
+    private func startWeb(_ payload: Data) {
+        guard let web, !closed else { return }
+        guard !inFlight else { return send(DchWebRefused.busy.frame) }
+        guard pty == nil, !watching, !uploaded, !chatted, !signedIn else { return send(DchControlOps.error(Self.webOwn)) }
+        // That the browser pane is off is said first, whoever asks and whatever it sent.
+        func refuses(_ why: DchWebRefused) {
+            inFlight = true
+            webTask = Task { @MainActor in
+                let last = (web.isOn() ? why : .off).frame
+                self.queue.async { self.close(after: last) }
+            }
+        }
+        // Nothing of the request is read before this.
+        guard let node, DchWeb.knows(node) else { return refuses(.notYou) }
+        let request: DchWeb.Request
+        do { request = try DchWeb.read(DchFrame.request(payload)) } catch { return refuses(error) }
+        guard case .carry(let session, let block, let port) = request else {
+            inFlight = true
+            webTask = Task { @MainActor in
+                do throws(DchWebRefused) {
+                    let reply = try web.answer(request, from: node)
+                    self.finalReply(reply)
+                } catch {
+                    let last = error.frame
+                    self.queue.async { self.close(after: last) }
+                }
+            }
+            return
+        }
+        // Before the check, so that it catches what comes right behind the request.
+        let carry = DchWebCarry(queue: queue, link: DchWebCarry.Link(
+            send: { [weak self] in self?.carrySend($0, $1) ?? $1(true) },
+            close: { [weak self] in self?.close(after: $0) },
+            unsent: { [weak self] in self?.unsent() ?? 0 },
+            isFree: { [weak self] in self?.carryFreed() }), time: web.time)
+        self.carry = carry
+        Task { @MainActor in await web.carry(session, block, port, from: node, by: carry) }
+    }
+
+    private func carrySend(_ frame: Data, _ done: @escaping @Sendable (Bool) -> Void) {
+        if let streamSendOverride { return streamSendOverride(frame, done) }
+        if let sendOverride { sendOverride(frame); return done(false) }
+        conn.send(content: frame, completion: .contentProcessed { done($0 != nil) })
+    }
+
+    /// What the system holds for the client and the client has not acknowledged.
+    func unsent() -> Int {
+        (conn.metadata(definition: NWProtocolTCP.definition) as? NWProtocolTCP.Metadata).map { Int($0.availableSendBuffer) } ?? 0
+    }
+
+    /// The port took the piece: what was read with it comes first.
+    private func carryFreed() {
+        drain()
+        guard carryPaused, !closed, carry?.isFull != true else { return }
+        carryPaused = false
+        receive()
+    }
+
+    /// For a carried page: never more than the frame that is due, so one piece is held and no second one. `drain` judged its length.
+    private var restOfFrame: Int {
+        guard buffer.count >= 5 else { return 5 - buffer.count }
+        let length = buffer.dropFirst().prefix(4).reduce(0) { $0 << 8 | Int($1) }
+        return max(1, min(5 + length - buffer.count, 1 << 16))
     }
 
     /// #838: 0x30 → its dch's 0x31/0x32 chunks, then 0x33; or one 0x13 and nothing runs. Checked
