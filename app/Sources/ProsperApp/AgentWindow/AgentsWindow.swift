@@ -1917,14 +1917,9 @@ struct AgentSidebarView: View {
             }
             // #3226: a row asked for from the agents map. `initial`: also when the sidebar is shown for it.
             .onChange(of: model.rowToShow, initial: true) { _, id in
-                guard id != nil else { return }
-                DispatchQueue.main.async { [weak model] in
-                    guard let model, let id, model.rowToShow == id else { return }
-                    model.rowIsShown()
-                    guard let row = AgentSidebarList.item(id, model), !model.sidebarFullyVisible.contains(row) else { return }
-                    AgentSidebarList.scrollProbe?(row)
-                    proxy.scrollTo(row)
-                }
+                guard let id else { return }
+                model.rowAsk = AgentRowAsk(id, model) { proxy.scrollTo($0) }
+                model.rowAsk?.look()
             }
         }
         .onReceive(model.store.map { $0.$details.eraseToAnyPublisher() } ?? Just(.all).eraseToAnyPublisher()) { details = $0 }
@@ -1934,6 +1929,65 @@ struct AgentSidebarView: View {
     func open(_ s: AgentSession) {
         model.select(.live(s.key))
         model.openSelected()
+    }
+}
+
+/// #3656: a row asked for from the agents map, until it is wholly in view. One scroll was not always enough (CI: it
+/// was sent and the row never came; why is not known). So it is asked again on the next main turns and then as the list's
+/// layout or its visible rows change, at most `most` times and with no timer. It ends also when the row is listed or
+/// unfolded no more, when something else is selected, when the list goes, and when the person scrolls.
+@MainActor
+final class AgentRowAsk {
+    static let most = 8, inTurns = 3
+    private let id: AgentSidebar.RowID
+    private weak var model: AgentWindowModel?
+    private let scroll: (AgentSidebarList.ItemID) -> Void
+    private var selection: AgentSidebar.RowID?
+    private var asks = 0, looking = false
+    /// A scroll by hand that SwiftUI gives no phase for (the scroller's knob, a wheel without phases).
+    private var hand: AnyCancellable?
+
+    init(_ id: AgentSidebar.RowID, _ model: AgentWindowModel, scroll: @escaping (AgentSidebarList.ItemID) -> Void) {
+        (self.id, self.model, self.scroll, selection) = (id, model, scroll, model.selection)
+        hand = Publishers.Merge(NotificationCenter.default.publisher(for: NSScrollView.willStartLiveScrollNotification),
+                                NotificationCenter.default.publisher(for: NSScrollView.didLiveScrollNotification))
+            .sink { [weak self] n in
+                MainActor.assumeIsolated {
+                    guard let v = n.object as? NSScrollView,
+                          AgentSidebarAutoScroll.anchors.allObjects.contains(where: { $0.enclosingScrollView === v }) else { return }
+                    self?.end()
+                }
+            }
+    }
+
+    /// The same row is asked for anew while it still waits.
+    func again() {
+        (asks, selection) = (0, model?.selection)
+        look()
+    }
+
+    /// Looks on the next main turn, once this update has laid the list out.
+    func look() {
+        guard !looking else { return }
+        looking = true
+        DispatchQueue.main.async { self.now() }
+    }
+
+    private func now() {
+        looking = false
+        guard let model, model.rowAsk === self, model.rowToShow == id else { return }
+        guard asks < Self.most, model.selection == selection, let item = AgentSidebarList.item(id, model),
+              !model.isCollapsed(item.section), !model.sidebarFullyVisible.contains(item) else { return end() }
+        asks += 1
+        AgentSidebarList.scrollProbe?(item)
+        scroll(item)
+        if asks < Self.inTurns { look() }
+    }
+
+    func end() {
+        guard let model, model.rowAsk === self else { return }
+        model.rowAsk = nil
+        if model.rowToShow == id { model.rowIsShown() }
     }
 }
 
@@ -2125,8 +2179,17 @@ struct AgentSidebarList: View, Equatable {
         // switch; a row built by the lazy stack's prefetch or cut by an edge is not in it, so it is still scrolled to.
         .onScrollTargetVisibilityChange(idType: ItemID.self, threshold: 1) { [weak model] in
             model?.sidebarFullyVisible = Set($0)
+            model?.rowAsk?.look()
         }
-        .onDisappear { model.sidebarFullyVisible = [] }   // QA #2131 n1: a rebuilt list never skips a scroll on a stale entry
+        // #3656: rows that are laid out out of view change no visible row, but the list's height. Nothing is asked for: nothing runs.
+        .onScrollGeometryChange(for: CGSize.self, of: { CGSize(width: $0.containerSize.height, height: $0.contentSize.height) }) { [weak model] _, _ in
+            model?.rowAsk?.look()
+        }
+        .onScrollPhaseChange { [weak model] _, p in if p == .tracking || p == .interacting { model?.rowAsk?.end() } }   // the person scrolls
+        .onDisappear {
+            model.sidebarFullyVisible = []   // QA #2131 n1: a rebuilt list never skips a scroll on a stale entry
+            model.rowAsk?.end()
+        }
     }
 
     /// #1373: a row's identity in the one lazy list is its section and its row. With the row's id alone, a session that

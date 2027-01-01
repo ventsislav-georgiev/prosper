@@ -347,8 +347,12 @@ final class AgentMapMenuTests: XCTestCase {
             m.fromRowMenu(k, uncovers: true) { m.newGroup = .init(session: st.sessions.first { $0.key == k }) }
             for _ in 0..<50 where !m.sidebarFullyVisible.contains(item) { spin() }
             XCTAssertFalse(m.isCollapsed(section))
-            XCTAssertEqual(scrolled, [item])
-            XCTAssertTrue(m.sidebarFullyVisible.contains(item), "in view")
+            for _ in 0..<50 where m.rowToShow != nil { spin() }   // #3656: it waits until the row is in view
+            let waits = m.rowToShow != nil, f = w.sidebarFrames(win.contentView ?? NSView(), [k.name])
+            let said = "the row \(f.rows[k.name].map { "\($0)" } ?? "not drawn") in \(f.area), scrolled \(scrolled.count) times, still waiting: \(waits)"
+            XCTAssertEqual(Set(scrolled), [item], said)
+            XCTAssertLessThanOrEqual(scrolled.count, AgentRowAsk.most, said)
+            XCTAssertTrue(m.sidebarFullyVisible.contains(item), "in view: \(said)")
             XCTAssertEqual(m.selection, selected, "New group selects nothing, as in the sidebar")
             XCTAssertTrue(m.rowToShow == nil, "done once")
         }

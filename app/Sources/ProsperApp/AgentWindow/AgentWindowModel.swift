@@ -1827,6 +1827,8 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// #3226: the row of a session that the sidebar is asked to bring into view, selected or not; the sidebar takes it back.
     @Published private(set) var rowToShow: AgentSidebar.RowID?
     func rowIsShown() { rowToShow = nil }
+    /// #3656: the sidebar's asks for `rowToShow`; nil while none waits.
+    var rowAsk: AgentRowAsk?
     /// #3226: a tile's menu selected another session under the map: the terminal that had the keys is no longer shown, so at
     /// the close they go to the one that is.
     private var selectedUnder = false
@@ -1857,7 +1859,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         if newGroup.flatMap({ $0.session?.key ?? $0.far.map(AgentSidebar.key) }) == key, !sidebarShown { toggleSidebar() }   // its field is in the sidebar; as pickAnother
         guard sidebarShown else { return }
         if let s = sections.first(where: { $0.rows.contains { $0.id == id } }), isCollapsed(s.id) { setCollapsed(s.id, false) }
-        rowToShow = id
+        if rowToShow == id { rowAsk?.again() } else { rowToShow = id }
     }
 
     /// #2905: a key while the map is open. False: the map is closed.

@@ -1,0 +1,21 @@
+{
+  "entry": 3656,
+  "filter": "AgentSidebarRowAskTests",
+  "mutants": [
+    {"name": "m1_one_scroll_only", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "        if asks < Self.inTurns { look() }\n    }\n", "new": "        end()\n    }\n",
+     "expect": "killed", "filter": "AgentSidebarRowAskTests/testAScrollThatMovedNothingIsAskedForAgain", "note": "the base: a lost scroll is the only one"},
+    {"name": "m2_a_new_height_asks_nobody", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "        .onScrollGeometryChange(for: CGSize.self, of: { CGSize(width: $0.containerSize.height, height: $0.contentSize.height) }) { [weak model] _, _ in\n            model?.rowAsk?.look()\n        }\n", "new": "",
+     "expect": "killed", "filter": "AgentSidebarRowAskTests/testAfterAFewAsksTheRowIsGivenUpAndAskingAnewStartsOver", "note": "it waits for good"},
+    {"name": "m3_asks_without_end", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "guard asks < Self.most, model.selection == selection,", "new": "guard model.selection == selection,",
+     "expect": "killed", "filter": "AgentSidebarRowAskTests/testAfterAFewAsksTheRowIsGivenUpAndAskingAnewStartsOver", "note": "never given up"},
+    {"name": "m4_scrolls_against_the_hand", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "else { return }\n                    self?.end()\n", "new": "else { return }\n",
+     "expect": "killed", "filter": "AgentSidebarRowAskTests/testWhatThePersonDoesMeanwhileEndsTheAsk", "note": "the scroller's knob does not end it"},
+    {"name": "m5_another_session_does_not_end_it", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "guard asks < Self.most, model.selection == selection,", "new": "guard asks < Self.most,",
+     "expect": "killed", "filter": "AgentSidebarRowAskTests/testWhatThePersonDoesMeanwhileEndsTheAsk", "note": "pulled back from the session just chosen"}
+  ]
+}

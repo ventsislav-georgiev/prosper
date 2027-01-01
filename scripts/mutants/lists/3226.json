@@ -15,7 +15,7 @@
      "old": "        if newGroup.flatMap({ $0.session?.key ?? $0.far.map(AgentSidebar.key) }) == key, !sidebarShown { toggleSidebar() }", "new": "",
      "expect": "killed", "filter": "AgentMapMenuTests/testNewGroupShowsAHiddenSidebarAsItsFieldIsThere", "note": "the field is drawn nowhere"},
     {"name": "m5_the_row_stays_folded", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-     "old": "        if let s = sections.first(where: { $0.rows.contains { $0.id == id } }), isCollapsed(s.id) { setCollapsed(s.id, false) }\n        rowToShow = id\n", "new": "        rowToShow = id\n",
+     "old": "        if let s = sections.first(where: { $0.rows.contains { $0.id == id } }), isCollapsed(s.id) { setCollapsed(s.id, false) }\n        if rowToShow == id { rowAsk?.again() } else { rowToShow = id }\n", "new": "        if rowToShow == id { rowAsk?.again() } else { rowToShow = id }\n",
      "expect": "killed", "filter": "AgentMapMenuTests/testItsRowIsUnfoldedAndScrolledTo", "note": "nothing to scroll to"},
     {"name": "m6_the_keys_go_to_nobody", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
      "old": "        if keysBack, selectedUnder { focusSelection() }\n", "new": "",
