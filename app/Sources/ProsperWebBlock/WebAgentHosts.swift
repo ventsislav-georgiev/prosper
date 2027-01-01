@@ -1,0 +1,115 @@
+import Foundation
+
+/// #3621: the pages on which an agent does nothing, and those on which the person signs in. Pure: it looks at the address only.
+///
+/// Another question than WebSignInNever, whose wider list says which sites a sign-in from the phone may not be for.
+enum WebAgentHosts {
+    enum Kind: Equatable, Sendable {
+        /// Nothing on it is for an agent: an account, its administrators, or every password at once.
+        case never
+        /// Once the person signed in, only they press here.
+        case signIn
+    }
+
+    static let never: Set<String> = [
+        // The account: passkeys, recovery, a copy of everything.
+        "myaccount.google.com", "admin.google.com", "passwords.google.com", "takeout.google.com",
+        "myaccount.microsoft.com", "mysignins.microsoft.com", "account.microsoft.com", "account.live.com",
+        "entra.microsoft.com", "aad.portal.azure.com", "admin.microsoft.com", "admin.cloud.microsoft",
+        "account.apple.com",
+        // Who may sign in to everything of a company.
+        "manage.auth0.com", "console.jumpcloud.com", "console.pingone.com", "console.pingone.eu", "one.dash.cloudflare.com",
+        // Password managers.
+        "vault.bitwarden.com", "vault.bitwarden.eu", "my.1password.com", "my.1password.eu", "my.1password.ca", "start.1password.com",
+        "app.dashlane.com", "lastpass.com", "www.lastpass.com", "keepersecurity.com", "www.keepersecurity.com",
+        "keepersecurity.eu", "app.nordpass.com", "pass.proton.me", "account.proton.me",
+    ]
+    /// With the dash: "acme-admin.okta.com", never "admin.okta.com".
+    static let neverEndings = ["-admin.okta.com", "-admin.oktapreview.com", "-admin.okta-emea.com"]
+
+    static let signIn: Set<String> = [
+        "accounts.google.com", "accounts.youtube.com", "login.microsoftonline.com", "login.microsoft.com", "login.live.com",
+        "appleid.apple.com", "idmsa.apple.com", "auth.openai.com", "auth0.openai.com", "id.atlassian.com", "auth.atlassian.com",
+        "signin.aws.amazon.com", "login.salesforce.com",
+    ]
+    /// Every name below one of these, not the name itself.
+    static let signInBelow = ["okta.com", "oktapreview.com", "okta-emea.com", "onelogin.com", "auth0.com", "b2clogin.com", "ciamlogin.com",
+                              "awsapps.com", "signin.aws.amazon.com"]
+    /// The path itself and all below it. The rest of these sites is in neither list.
+    static let signInPaths: [(host: String, path: String)] = [
+        ("github.com", "/login"), ("github.com", "/sessions"), ("gitlab.com", "/oauth"), ("gitlab.com", "/users"),
+        ("claude.ai", "/oauth"), ("claude.ai", "/login"), ("platform.claude.com", "/oauth"), ("console.anthropic.com", "/oauth"),
+    ]
+
+    /// `isMarked`: the person signed in in this block. Then a page of any host that gives rights to another program is one of signing in too.
+    static func kind(of url: URL?, isMarked: Bool = false) -> Kind? {
+        guard let url, let host = host(of: url) else { return nil }
+        if never.contains(host) || neverEndings.contains(where: host.hasSuffix) { return .never }
+        if signIn.contains(host) || signInBelow.contains(where: { host.hasSuffix("." + $0) }) { return .signIn }
+        if signInPaths.contains(where: { $0.host == host }) {
+            let path = path(of: url)
+            if signInPaths.contains(where: { $0.host == host && (path == $0.path || path.hasPrefix($0.path + "/")) }) { return .signIn }
+        }
+        return isMarked && givesRights(url) ? .signIn : nil
+    }
+
+    static func host(of url: URL) -> String? {
+        guard var host = url.host(percentEncoded: false)?.lowercased() else { return nil }
+        while host.hasSuffix(".") { host.removeLast() }
+        return host.isEmpty ? nil : host
+    }
+
+    /// As the site may read it: decoded, in small letters, without empty parts and with "." and ".." resolved.
+    static func path(of url: URL) -> String {
+        var parts: [Substring] = []
+        let whole = decoded(url.path(percentEncoded: true)).lowercased()
+        for part in whole.split(separator: "/") where part != "." {
+            if part == ".." { _ = parts.popLast() } else { parts.append(part) }
+        }
+        return "/" + parts.joined(separator: "/")
+    }
+
+    /// An OAuth or SAML request, or the code of a device.
+    static func givesRights(_ url: URL) -> Bool {
+        let text = [url.query(percentEncoded: true), url.fragment(percentEncoded: true)].compactMap(\.self).joined(separator: "&")
+        // A fragment can hold a path with a query of its own.
+        let names = Set(text.split { "&?;#/".contains($0) }.map { part in decoded(String(part.prefix { $0 != "=" })).lowercased() })
+        return names.contains("client_id") && !names.isDisjoint(with: ["redirect_uri", "response_type", "request_uri"])
+            || names.contains("samlrequest") || names.contains("user_code")
+    }
+
+    /// Until it no longer changes, at most 3 times. Byte by byte: one bad escape must not leave the rest undecoded.
+    private static func decoded(_ text: String) -> String {
+        var text = text
+        for _ in 0..<3 {
+            let bytes = Array(text.utf8)
+            var out: [UInt8] = [], i = 0
+            while i < bytes.count {
+                if bytes[i] == UInt8(ascii: "%"), i + 2 < bytes.count, let high = hex(bytes[i + 1]), let low = hex(bytes[i + 2]) {
+                    out.append(high << 4 | low)
+                    i += 3
+                } else {
+                    out.append(bytes[i])
+                    i += 1
+                }
+            }
+            if out == bytes { break }
+            text = String(decoding: out, as: UTF8.self)
+        }
+        return text
+    }
+
+    private static func hex(_ byte: UInt8) -> UInt8? { Character(UnicodeScalar(byte)).hexDigitValue.map { UInt8($0) } }
+
+    /// For the scripts that go into frames: a page can open its frames to a name beside it (document.domain), so "can be read" is not enough.
+    /// `isNever(document)`; the address is taken from the prototype, as an element's name can stand in for a property.
+    static let script = """
+    const NEVER = new Set([\(never.sorted().map { "'\($0)'" }.joined(separator: ","))]), NEVER_ENDINGS = [\(neverEndings.map { "'\($0)'" }.joined(separator: ","))];
+    const isNever = d => {
+      const url = Object.getOwnPropertyDescriptor(Document.prototype, 'URL').get.call(d);
+      if (!/^https?:/.test(url)) return false;
+      const name = new URL(url).hostname.replace(/\\.+$/, '');
+      return NEVER.has(name) || NEVER_ENDINGS.some(e => name.endsWith(e));
+    };
+    """
+}

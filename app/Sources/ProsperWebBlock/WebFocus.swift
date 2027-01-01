@@ -30,6 +30,7 @@ import WebKit
     const attribute = (el, name) => Element.prototype.getAttribute.call(el, name);
     const HOSTS = \(WebReaderScript.hosts);
     \(WebReaderScript.unseenFocus)
+    \(WebAgentHosts.script)
     const PANELS = ['date', 'time', 'datetime-local', 'month', 'week', 'color', 'file'], BUTTONS = ['button', 'submit', 'reset', 'image'];
     const type = el => get(HTMLInputElement, 'type', el), local = el => get(Element, 'localName', el), parent = el => get(Node, 'parentNode', el);
     // WebKit names no slot of a closed root, so that one is looked up from the slot's side.
@@ -57,6 +58,7 @@ import WebKit
       let el = get(Document, 'activeElement', document);
       while (el) {
         const name = get(Element, 'localName', el), root = HOSTS.test(name) ? get(Element, 'shadowRoot', el) : null;
+        if (onlyFrames && !root && !['iframe', 'frame', 'object', 'embed'].includes(name)) return false;
         if (name === 'select') return true;
         if (name === 'input') {
           return PANELS.includes(type(el)) || (BUTTONS.includes(type(el)) && passesOn(el));
@@ -66,7 +68,7 @@ import WebKit
           // An embed never gives its document away.
           const frame = name === 'iframe' ? HTMLIFrameElement : name === 'frame' ? HTMLFrameElement : name === 'object' ? HTMLObjectElement : null;
           const inner = frame && get(frame, 'contentDocument', el);
-          if (!inner) return true;
+          if (!inner || isNever(inner)) return true;
           el = get(Document, 'activeElement', inner);
         } else if (root) {
           el = get(ShadowRoot, 'activeElement', root);
@@ -87,14 +89,19 @@ import WebKit
         }
     }
 
-    static func opensPanel(in view: WKWebView) async -> Result<Bool, WebReadFailure> {
+    static func opensPanel(in view: WKWebView) async -> Result<Bool, WebReadFailure> { await asks(view, onlyFrames: false) }
+
+    /// #3621: whether the focus is in a frame that cannot be read or is never for agents.
+    static func isInFrame(of view: WKWebView) async -> Result<Bool, WebReadFailure> { await asks(view, onlyFrames: true) }
+
+    private static func asks(_ view: WKWebView, onlyFrames: Bool) async -> Result<Bool, WebReadFailure> {
         await withCheckedContinuation { waiting in
             let once = Once(waiting)
             let clock = Task {
                 try? await Task.sleep(for: .seconds(5))
                 if !Task.isCancelled { once.answer(.failure(.unresponsive)) }
             }
-            view.callAsyncJavaScript(source, arguments: ["seesClosedRoots": world.seesClosedRoots], in: nil, in: world.world) { result in
+            view.callAsyncJavaScript(source, arguments: ["seesClosedRoots": world.seesClosedRoots, "onlyFrames": onlyFrames], in: nil, in: world.world) { result in
                 clock.cancel()
                 switch result {
                 case .success(let value): once.answer((value as? Bool).map { .success($0) } ?? .failure(.failed))

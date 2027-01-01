@@ -386,6 +386,9 @@ import WebKit
     var paged: @MainActor (_ isDone: Bool) -> Void = { _ in }
     /// #3355: the page on screen may hold a living frame of a host the landing shuts. Such a frame would stay, so no landing begins there.
     private var hasOutsideFrame = false
+    /// #3621: the person signed in here, set by `personSignsIn` alone; and a frame of a host that is never for agents came in this view. Both stay
+    /// until the block goes, as its store does and as a page from the history can bring such a frame again.
+    var personSignedIn = false, hasNeverFrame = false
     /// The main frame goes back or forward: a page WebKit kept comes with its frames, and the guard is not asked about these.
     private var comesBack = false
     /// #3355: the landing is through, or this view was made after it.
@@ -513,6 +516,7 @@ import WebKit
     /// The guard let a move go on (#3355).
     func passes(_ url: URL?, inMainFrame: Bool, _ type: WKNavigationType) {
         if inMainFrame { comesBack = type == .backForward } else if hosts?.shutsLater(url) == true { hasOutsideFrame = true }
+        if !inMainFrame, WebAgentHosts.kind(of: url) == .never { hasNeverFrame = true }
     }
 
     /// The guard refused a move of the main frame by the lists. Of a reload and a step WebKit tells no start and no failure.

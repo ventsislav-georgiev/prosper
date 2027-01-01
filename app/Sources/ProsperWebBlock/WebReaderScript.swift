@@ -93,7 +93,9 @@ package enum WebReaderScript {
       };
       const attr = (el, k) => (attribute(el, k) ?? '').slice(0, 4000);
       const has = (el, k) => attribute(el, k) !== null;
-      const frameDocument = el => documents[tag(el)]?.(el) ?? null;
+      \#(WebAgentHosts.script)
+      // #3621: a frame that is never for agents is as one that cannot be read, also when the page could.
+      const frameDocument = el => { const d = documents[tag(el)]?.(el) ?? null; return d && isNever(d) ? null : d; };
 
       const clean = s => s.replace(/[\u00AD\u061C\u200B\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF\uFE00-\uFE0F\u115F\u1160\u3164\uFFA0\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu, '')
         .replace(/\p{Cs}/gu, '\uFFFD').replace(/[\p{Cc}\s]+/gu, ' ');

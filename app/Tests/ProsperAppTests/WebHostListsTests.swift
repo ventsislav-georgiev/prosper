@@ -650,6 +650,16 @@ extension WebHostListsTests {
         XCTAssertTrue(l.b.ids.isEmpty)
     }
 
+    /// #3621: their passkey counts as signing in, as a press of theirs does.
+    func testThePasskeyOfThePersonSetsTheMark() async throws {
+        let s = try site(), l = landing(s), host = "acme.okta-emea.com"
+        let (request, block) = try await opened(l, .init(name: "t", start: "https://\(Self.app)/start", sites: [Self.app], signin: [host], parts: [Self.part], strict: false))
+        await moves(block, host, "/set")
+        XCTAssertFalse(block.personSignedIn)
+        try l.rig.sent(request)
+        XCTAssertTrue(block.personSignedIn)
+    }
+
     /// The removal is held: the walls are narrow already, and nobody is told of a login.
     func testNoLoginBeforeEverythingIsReadBack() async throws {
         let s = try site(), l = landing(s), (request, block) = try await opened(l), waits = WebBox(false), go = WebBox(false)

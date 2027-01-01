@@ -138,7 +138,7 @@ enum WebStroke {
         return await act {
             for type in [NSEvent.EventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
                 if let stop = self.stopped() {
-                    if stop != .gone { self.release() }
+                    if stop != .gone || !self.ended && self.documents == self.startDocuments { self.release() }
                     return stop
                 }
                 self.mouse(type, at: point)
@@ -210,11 +210,18 @@ enum WebStroke {
         if emptying { knowingly { view?.deleteBackward(nil) } }
     }
 
+    /// Only on a page that has or had such a frame.
+    private var asksForFrames: Question? {
+        guard let view, view.guardian.block?.hasNeverFrame == true else { return nil }
+        return { await WebFocus.isInFrame(of: view) }
+    }
+
     private func send(_ strokes: [WebStroke], replacing: Bool = false, opensPanel: Question?) async -> WebInputResult {
         for stroke in strokes {
             if let stop = stopped() { return stop }
             // Every time: the key before, or the page, may have moved the focus.
-            if stroke.mayOpenPanel, let opensPanel {
+            // #3621: Tab and Escape open nothing, but must not go into a frame that is never for agents either.
+            if let opensPanel = stroke.mayOpenPanel ? opensPanel : asksForFrames {
                 let answer = await opensPanel()
                 if let stop = stopped() { return stop }
                 switch answer {
@@ -298,6 +305,7 @@ enum WebStroke {
     private func begin() -> WebInputResult? {
         guard !ended, let view else { return .gone }
         if view.realWindow == nil { return .refused("the page is in no window") }
+        if view.guardian.block?.refusesAgent == true { return .gone }   // #3621
         if isBusy { return .busy }
         (running, sent, startDocuments, startEvents) = (true, 0, documents, events)
         guards.begin(view)
@@ -307,7 +315,7 @@ enum WebStroke {
 
     /// nil: the next step may go.
     private func stopped() -> WebInputResult? {
-        if ended || view?.realWindow == nil || documents != startDocuments { return .gone }
+        if ended || view?.realWindow == nil || documents != startDocuments || view?.guardian.block?.refusesAgent == true { return .gone }
         return events != startEvents || Task.isCancelled ? .interrupted(sent: sent) : nil
     }
 
@@ -512,6 +520,7 @@ enum WebStroke {
     @discardableResult func takesOver() -> Bool {
         pressTakes = false
         guard let block = view?.guardian.block, block.hasPage else { return false }
+        block.personUsed()   // #3621: also on a page no agent may use yet
         return block.taking()?.take() ?? false
     }
 

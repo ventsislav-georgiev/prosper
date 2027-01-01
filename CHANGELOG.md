@@ -282,6 +282,9 @@ tag from the now-released section and put it on the new top draft.
   hidden, instead of saying the Mac is not connected. (#3346)
 - The Agents map says “No use today” for a session that goes through your account pool and was not used yet, instead
   of “Use not known”. (#3595)
+- A browser pane you share with Claude is safer: Claude can no longer open, read or use pages where accounts,
+  administrators or saved passwords are managed, and once you have signed in on a page, only you press on sign-in and
+  permission pages . (#3621)
 
 ## v2.215.0
 

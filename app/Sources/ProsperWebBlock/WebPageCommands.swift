@@ -15,6 +15,7 @@ extension WebBlockCommands {
             try self.checkTaken(page)   // #2950: what the person types is theirs
             switch answer {
             case .success(let shown):
+                try Self.checkAddress(URL(string: shown.address))   // #3621: the page that was read, should another be there again
                 guard case .object(var out) = try JSONDecoder().decode(ControlJSON.self, from: JSONEncoder().encode(shown)) else {
                     throw Self.failed(.failed)
                 }
@@ -50,6 +51,7 @@ extension WebBlockCommands {
     /// What web.click, web.type, web.choose and each step of web.steps do (#2953). nil: all of it was sent.
     func act(_ action: WebAction, _ page: WebPage) async throws -> WebStop? {
         try checkFree(page)
+        try checkActs(page)
         let input = page.input, documents = input.documents
         page.run.isOnPassword = false
         // The name as it was told, from before: the page can give the element another one for what was typed.
@@ -206,6 +208,11 @@ extension WebBlockCommands {
             none("the page crashed: use web.open with this block")
             return out
         }
+        // #3621: what was asked for was sent, so this is no error; but nothing of this page is told.
+        if let host = blocks.blocks[page.owner.id]?.neverHost {
+            none(Self.never(host).message)
+            return out
+        }
         try check(page)
         if let why = page.view.guardian.block?.refusedWindow { out["window"] = .string(why) }
         switch news {
@@ -278,7 +285,7 @@ extension WebBlockCommands {
         case .withheld(_, let sent): if before != nil || sent > 0 { page.run.sent = (before ?? 0) + sent }
         case .busy, .gone, .refused: break
         }
-        try check(page)
+        try checkThere(page)   // what came after the last of it is for `told`; the next event asks again (WebInput)
         switch result {
         case .done: return nil
         case .busy:
@@ -288,7 +295,9 @@ extension WebBlockCommands {
             }
             return Self.interrupted(before)
         case .interrupted(let sent): return Self.interrupted((before ?? 0) + sent)
-        case .gone: throw ControlError.gone("another page came or the pane was closed, so nothing more was sent")
+        case .gone:
+            try checkActs(page)
+            throw ControlError.gone("another page came or the pane was closed, so nothing more was sent")
         case .unanswered(let sent):
             // Every key counts itself before its wait, so 0 is a click.
             if sent == 0 {

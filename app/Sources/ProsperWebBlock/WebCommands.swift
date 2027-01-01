@@ -144,7 +144,7 @@ extension WebBlockHost {
             registry.register(command)
         }
         let block = ControlArg(type: "string", required: true, summary: "the id web.open gave you, such as w-k3f9zq")
-        add("web.open", "Open a web page in a new block, or in one you have, beside your session where the person sees it: {shown, block, state: loaded or failed, reason, address, title, strict}, or {shown: false, reason} when there is no place for it and nothing was loaded. The reason \"blocked a download\" means that the address is a file: nothing was downloaded. incomplete: true means that parts of the page are missing because too much loaded at once: open it again. hidden: true means that the page loaded where the person does not see it now, such as behind a zoomed pane, and goes on there; the hidden of web.snapshot is the exact one. Keep block: the other commands need it. A session can have several blocks, so workers can browse in parallel, each in its own and signed in apart; the app has \(Self.most) in all, so web.close each one you no longer need.", [
+        add("web.open", "Open a web page in a new block, or in one you have, beside your session where the person sees it: {shown, block, state: loaded or failed, reason, address, title, strict}, or {shown: false, reason} when there is no place for it and nothing was loaded. The reason \"blocked a download\" means that the address is a file: nothing was downloaded. incomplete: true means that parts of the page are missing because too much loaded at once: open it again. hidden: true means that the page loaded where the person does not see it now, such as behind a zoomed pane, and goes on there; the hidden of web.snapshot is the exact one. Keep block: the other commands need it. A session can have several blocks, so workers can browse in parallel, each in its own and signed in apart; the app has \(Self.most) in all, so web.close each one you no longer need. Pages where an account, its administrators or saved passwords are managed are never for agents: web.open refuses them, and when a block gets to one, only web.close, web.list and web.open of another address work there; ask the person. After the person signed in in a block, clicks, texts and choices on its sign-in and consent pages are theirs too: say what to press.", [
             "block": ControlArg(type: "string", summary: "go on in this block of yours; absent: a new one"),
             "url": ControlArg(type: "string", required: true, summary: "http or https, at most 2 KB: localhost, 127.0.0.1, ::1 or a host name with a dot"),
             "strict": ControlArg(type: "boolean", summary: "true turns WebKit's lockdown on (no WebRTC, slower, fewer features); only the person turns it off again; absent: as the block was"),
@@ -199,20 +199,28 @@ extension WebBlockHost {
     /// #3355, M3.6: the one gate of all commands that name a block, later ones too: from the signature to the landing none of them reads the
     /// page or acts on it, and none that ran into that time tells what it saw. The page may ask the person for consent then, which is
     /// theirs to give. Closing the block is the one thing left. web.list names no block and leaves the page out itself.
-    private func gated(_ name: String, _ registry: ControlRegistry, _ args: [String: ControlJSON],
+    ///
+    /// #3621: and here each of them is asked whether the page is for an agent (WebGate), before it begins and before its answer goes out; `check`
+    /// asks the same after every wait in between.
+    func gated(_ name: String, _ registry: ControlRegistry, _ args: [String: ControlJSON],
                        _ run: @MainActor @Sendable (ControlRegistry, [String: ControlJSON]) async throws -> ControlJSON) async throws -> ControlJSON {
+        guard let gate = Self.gates[name] else { throw ControlError("\(name) is not among the commands a page may get, so nothing was done", code: "invalid") }
+        if gate == .opens { try Self.checkAddress(args.string("url").flatMap { URL(string: $0) }) }
         guard name != "web.close", let id = args.string("block"), let owner = owners[id], !owner.isHidden, owner.session == (try? session(registry)) else {
             return try await run(registry, args)
         }
         let before = signIns.sight(of: id)
         func check() throws { if signIns.sight(of: id).isShut || signIns.sight(of: id).answers > before.answers { throw ControlError(Self.shutWords, code: "busy") } }
         try check()
+        if gate.needsPage { try checkHost(id) }
         do {
             let reply = try await run(registry, args)
             try check()
+            if gate == .reads || gate == .acts && !reply.saysDone { try checkHost(id) }
             return reply
         } catch {
             try check()
+            if gate.needsPage { try checkHost(id) }
             throw error
         }
     }
@@ -223,6 +231,7 @@ extension WebBlockHost {
         if signIns.sight(of: id).isShut {
             owner.runs.cancel()
             pictures.drop(id)
+            blocks.blocks[id]?.personUsed()   // #3621: the passkey is theirs
         } else {
             owner.forgetsRefs()
         }
@@ -359,6 +368,7 @@ extension WebBlockHost {
         guard signIns.allows(owner.id, URL(string: url), strict: strict, again: reload != nil) else {
             throw ControlError("this block is for a sign-in: it opens only the sites of its target, and nothing from the passkey to the landing", code: "invalid")
         }
+        try Self.checkAddress(URL(string: url))   // #3621: a reload of a page that is gone too
         (owner.strict, owner.asked, owner.address) = (strict, url, WebAddress.origin(URL(string: url)))
         let run = WebRun()
         (run.isOpen, run.isReload) = (true, reload != nil)
@@ -370,8 +380,9 @@ extension WebBlockHost {
         isLost(owner, state)
         guard isMine else { throw ControlError.gone("the block was closed, or opened again") }
 
-        let now = blocks.state(of: owner.id), address = now?.address ?? owner.address
-        var reply: [String: ControlJSON] = ["block": .string(owner.id), "address": .string(address), "title": .string(owner.taking.isOn ? "" : now?.title ?? "")]
+        let now = blocks.state(of: owner.id), address = now?.address ?? owner.address, never = blocks.blocks[owner.id]?.neverHost
+        var reply: [String: ControlJSON] = ["block": .string(owner.id), "address": .string(address), "title": .string(owner.taking.isOn || never != nil ? "" : now?.title ?? "")]
+        if let never { reply["reason"] = .string(Self.never(never).message) }   // #3621: the page went there by itself
         if blocks.isIncomplete(owner.id) { reply["incomplete"] = .bool(true) }
         switch state {
         case .loaded: reply["state"] = .string("loaded")
@@ -395,6 +406,7 @@ extension WebBlockHost {
         openedCount += 1
         owner.number = openedCount
         owner.isShut = { [weak signIns, id = owner.id] in signIns?.sight(of: id).isShut == true }
+        owner.isNever = { [weak self, id = owner.id] in self?.blocks.blocks[id]?.neverHost != nil }
         owner.begins { [weak self] in self?.tookOver($0) }
         owner.console.view = { [weak self, id = owner.id] in self?.blocks.view(for: id) as? WebBlockView }
         owners[owner.id] = owner
@@ -484,6 +496,7 @@ extension WebBlockHost {
                                               "strict": .bool(now?.isStrict ?? owner.strict), "state": .string(state)]
             // #2950: a title can hold what the person sees while they sign in.
             if owner.taking.isOn { (row["taken"], row["title"]) = (.bool(true), .string("")) }
+            if blocks.blocks[owner.id]?.neverHost != nil { row["title"] = .string("") }   // #3621
             if signIns.sight(of: owner.id).isShut { (row["address"], row["title"], row["loading"]) = (.string(""), .string(""), .bool(true)) }   // #3355
             return .object(row)
         })])
@@ -547,8 +560,14 @@ extension WebBlockHost {
         return view
     }
 
-    /// After every wait of a command: is it still the one that runs, on the same page view?
+    /// After every wait of a command: is it still the one that runs, on the same page view, and is the page for an agent (#3621)?
     func check(_ page: WebPage) throws {
+        try checkThere(page)
+        try checkHost(page.owner.id)
+    }
+
+    /// Without the last, for what is told after something was sent.
+    func checkThere(_ page: WebPage) throws {
         try checkRun(page)
         if blocks.state(of: page.owner.id)?.isCrashed == true { throw ControlError.gone("the page crashed: use web.open with this block") }
         guard blocks.view(for: page.owner.id) === page.view else { throw ControlError.gone("the block was closed") }
@@ -601,6 +620,8 @@ extension WebBlockHost {
     let console = WebConsole()
     /// #3355: a sign-in runs in it that no agent may see.
     var isShut: @MainActor () -> Bool = { false }
+    /// #3621: the page is never for agents.
+    var isNever: @MainActor () -> Bool = { false }
     /// #3224: here and not in the block, which is gone when its first page was a file.
     var noticed = WebNoticed()
     /// #2840: what an agent points at on the page. Its element stays known to the reader as long as this is here.
@@ -629,7 +650,7 @@ extension WebBlockHost {
             earlier = Set(picks.map(\.id))
             took(self)
         }
-        console.isFree = { [weak self] in self.map { !$0.isHidden && !$0.taking.isOn && !$0.isShut() } ?? false }
+        console.isFree = { [weak self] in self.map { !$0.isHidden && !$0.taking.isOn && !$0.isShut() && !$0.isNever() } ?? false }
         taking.changed = { [weak self] in self?.console.turns() }
     }
 

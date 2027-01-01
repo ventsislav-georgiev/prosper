@@ -1,0 +1,30 @@
+{
+  "entry": 3621,
+  "filter": "WebAgentGateTests",
+  "mutants": [
+    {"name": "m1_never_is_asked_only_around_the_command", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "        try checkThere(page)\n        try checkHost(page.owner.id)", "new": "        try checkThere(page)",
+     "expect": "killed", "filter": "WebAgentGateTests/testThePageGoesThereBetweenTheReadAndTheAnswer"},
+    {"name": "m2_never_is_not_asked_before_the_answer", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "            if gate == .reads || gate == .acts && !reply.saysDone { try checkHost(id) }\n", "new": "",
+     "expect": "killed", "filter": "WebAgentGateTests/testThePageGoesThereBetweenTheReadAndTheAnswer"},
+    {"name": "m3_an_ending_without_its_dash", "file": "app/Sources/ProsperWebBlock/WebAgentHosts.swift",
+     "old": "neverEndings = [\"-admin.okta.com\"", "new": "neverEndings = [\"admin.okta.com\"",
+     "expect": "killed", "filter": "WebAgentHostsTests/testEachHostOfTheListsAndALongerName"},
+    {"name": "m4_a_path_is_compared_undecoded", "file": "app/Sources/ProsperWebBlock/WebAgentHosts.swift",
+     "old": "let whole = decoded(url.path(percentEncoded: true)).lowercased()", "new": "let whole = url.path(percentEncoded: true).lowercased()",
+     "expect": "killed", "filter": "WebAgentHostsTests/testThePaths"},
+    {"name": "m5_the_list_shows_the_title", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "            if blocks.blocks[owner.id]?.neverHost != nil { row[\"title\"] = .string(\"\") }   // #3621\n", "new": "",
+     "expect": "killed", "filter": "WebAgentGateTests/testEachCommandAgainstSuchAPage"},
+    {"name": "m6_the_agents_press_sets_the_mark", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "        if type == .leftMouseDown { (presses, unusedPress) = (presses + 1, .agents) }", "new": "        if type == .leftMouseDown { (presses, unusedPress) = (presses + 1, .agents); view.guardian.block?.personUsed() }",
+     "expect": "killed", "filter": "WebAgentGateTests/testAfterThePersonSignedInOnlyTheyPressOnSuchAPage"},
+    {"name": "m7_give_back_takes_the_mark", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "    func handedBack() { (last, pressTakes, personPressed) = (nil, false, nil) }", "new": "    func handedBack() { (last, pressTakes, personPressed) = (nil, false, nil); view?.guardian.block?.personSignedIn = false }",
+     "expect": "killed", "filter": "WebAgentGateTests/testAfterThePersonSignedInOnlyTheyPressOnSuchAPage"},
+    {"name": "m8_console_lines_are_kept", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "&& !$0.isShut() && !$0.isNever() }", "new": "&& !$0.isShut() }",
+     "expect": "killed", "filter": "WebAgentGateTests/testWhatItWritesToTheConsoleIsNotKept"}
+  ]
+}

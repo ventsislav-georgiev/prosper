@@ -53,6 +53,8 @@ struct WebConsoleLine: Equatable {
     /// A timer of ours ran in this document. Without scripts our start script still runs, but no timer and no listener.
     private var runsScripts = false
     private var site: [String] = []
+    /// #3621: the host of this document when it is never for agents. From WebKit, so also while the address is not known yet.
+    private(set) var neverHost: String?
     /// An agent may use the block and the person does not have the page.
     var isFree: @MainActor () -> Bool = { false }
     var view: @MainActor () -> WebBlockView? = { nil }
@@ -145,7 +147,7 @@ struct WebConsoleLine: Equatable {
     func committed() {
         clear()
         commandsEnd()   // the keys were the older document's
-        (isBetween, runsScripts) = (true, false)
+        (isBetween, runsScripts, neverHost) = (true, false, nil)
     }
 
     /// The main frame's document started, or came back from the history.
@@ -154,6 +156,8 @@ struct WebConsoleLine: Equatable {
         commandsEnd()
         (site, isBetween, runsScripts) = (Self.site(origin), false, false)
         (start, isTheirMove) = (.now, false)
+        let address = URL(string: "https://\(origin.host)")
+        neverHost = WebAgentHosts.kind(of: address) == .never ? address.flatMap(WebAgentHosts.host(of:)) : nil   // before `turns`, which asks `isFree`
         turns(keeps: vouched == turn)
         documentTurn = turn
     }
