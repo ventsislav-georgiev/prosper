@@ -106,7 +106,7 @@ public extension OwnNames {
     }
 
     private func match(_ id: OwnNameID) -> AddressMatch? {
-        guard let name = self[id]?.name, let address = mayBeWritten(id) else { return nil }
+        guard let name = self[id]?.name, !name.isEmpty, let address = mayBeWritten(id) else { return nil }
         return AddressMatch(kind: .own, name: name, value: address)
     }
 
@@ -158,15 +158,25 @@ public extension OwnNames {
 
     // MARK: From an address
 
-    /// Every name of exactly this address. The first made is first: it is the one to show.
+    /// Every name of exactly this address. The first made is first: it is the one to show. #3504: notes without a name come last.
     func names(at address: UInt64) -> [OwnNameID] {
         var at = spots.partition(before: OwnNameSpot(address: address, id: OwnNameID(number: 0))), result: [OwnNameID] = []
         while at < spots.count, spots[at].address == address {
             result.append(spots[at].id)
             at += 1
         }
-        return result
+        let alone = result.filter { self[$0]?.name.isEmpty == true }
+        return alone.isEmpty || alone.count == result.count ? result : result.filter { self[$0]?.name.isEmpty == false } + alone
     }
+
+    /// #3504: whose note is shown at this address, and changed there: the first that has one, else the one whose name is shown.
+    func noteID(at address: UInt64) -> OwnNameID? {
+        let all = names(at: address)
+        return all.first { self[$0].map { !OwnName.isBlank($0.note) } == true } ?? all.first
+    }
+
+    /// What a name for this address would be. Nil: the program is not known yet.
+    func mark(at address: UInt64) -> OwnNamePlace.Mark? { ground?.place(of: address).mark }
 
     /// The nearest name at or before the address, in the same library and no further away than `most`. Outside of all libraries only
     /// one at the very address: nothing says where memory of one kind ends there.
@@ -177,8 +187,8 @@ public extension OwnNames {
             let found = spots[at - 1].address
             guard library == nil || ground?.library(at: found) == library else { at -= 1; continue }
             // The first made of those there.
-            let id = spots[spots.partition(before: OwnNameSpot(address: found, id: OwnNameID(number: 0)))].id
-            guard let name = self[id]?.name else { return nil }
+            guard let id = names(at: found).first, let name = self[id]?.name else { return nil }
+            guard !name.isEmpty else { at = spots.partition(before: OwnNameSpot(address: found, id: OwnNameID(number: 0))); continue }
             return OwnNameNear(id: id, name: name, distance: address - found)
         }
         return nil

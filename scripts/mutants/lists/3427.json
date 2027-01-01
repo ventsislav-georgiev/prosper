@@ -5,8 +5,8 @@
   {
    "name": "m1_an_old_name_gives_way_to_a_new_one",
    "file": "app/Sources/ProcessMemoryCore/OwnNamesList.swift",
-   "old": "guard byKey[OwnNameRule.key(rule.name)] == nil else { throw .taken }",
-   "new": "if let old = byKey.removeValue(forKey: OwnNameRule.key(rule.name)) { items[old] = nil }",
+   "old": "guard byKey[OwnNameRule.key(new)] == nil else { throw .taken }",
+   "new": "if let old = byKey.removeValue(forKey: OwnNameRule.key(new)) { items[old] = nil }",
    "expect": "killed",
    "filter": "ProcessMemoryOwnNamesTests/testARefusedChangeLeavesEverythingAsItWas",
    "note": "the known fault: the old name goes before the new address is known to be right"

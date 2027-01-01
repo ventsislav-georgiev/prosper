@@ -157,7 +157,9 @@ final class ProcessLabOwnNamesList: ObservableObject {
     func spoken(_ id: OwnNameID) -> String {
         guard let name = own.names[id] else { return "" }
         let state = own.names.state(of: id)
-        return ([.name, .address, .mark] as [Column]).map { KeptTableWords.clean(Self.text(name, state, $0)) }.joined(separator: ", ") + ", " + (state.flatMap(own.words).map(KeptTableWords.clean) ?? "here")
+        // #3504: a note that stands alone is told by its words.
+        let first = name.name.isEmpty ? "Note: " + Self.text(name, state, .note) : Self.text(name, state, .name)
+        return ([first] + [.address, .mark].map { Self.text(name, state, $0) }).map(KeptTableWords.clean).joined(separator: ", ") + ", " + (state.flatMap(own.words).map(KeptTableWords.clean) ?? "here")
             + (name.color.map { ", \($0.rawValue)" } ?? "")
     }
 

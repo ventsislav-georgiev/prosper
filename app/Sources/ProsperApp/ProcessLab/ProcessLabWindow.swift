@@ -211,6 +211,7 @@ final class ProcessLabWindow {
             held.model.showBytes = { [weak self] in self?.showBytes($0) }
             held.model.keep = { [weak model] in model?.keepAddress($0) ?? "" }
             held.model.nameSheet = { [weak self, weak own = model.own, weak held] in if let self, let own, let window = held?.window { begin(own.sheet(for: $0, ""), window) } }
+            held.model.noteSheet = { [weak self, weak own = model.own, weak held] in if let self, let own, let window = held?.window { begin(own.noteSheet(for: $0), window) } }      // #3504
             held.model.isReadElsewhere = { [weak self, weak own = model.own] in self?.files != nil || own?.isVisible == true }
             held.onClose = { [weak self] in self?.code = nil }
             code = held

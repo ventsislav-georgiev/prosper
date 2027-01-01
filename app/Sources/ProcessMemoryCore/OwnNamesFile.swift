@@ -24,6 +24,7 @@ public struct OwnNameLeft: Equatable, Sendable, PointerMapPrivate {
 ///       { "builds": ["0F1E…"], "name": "ammo", "text": "[playerHealth+8]+10" }
 ///     ]
 ///
+/// #3504: a note that stands alone has no "name". A Prosper before it counts such an entry with those it cannot read, and keeps it.
 /// Names of "this run only" are not written: they would mean nothing. One entry that cannot be read never costs the others.
 public struct OwnNamesPart: Equatable, Sendable, PointerMapPrivate {
     public internal(set) var names: [OwnName] = []
@@ -45,7 +46,7 @@ public struct OwnNamesPart: Equatable, Sendable, PointerMapPrivate {
         let own = Set(names.map { OwnNameRule.key($0.name) })
         let made: [KeptJSON] = names.compactMap { name in
             var fields = name.extra.fields
-            fields["name"] = .text(name.name)
+            if !name.name.isEmpty { fields["name"] = .text(name.name) }
             if !name.note.isEmpty { fields["note"] = .text(name.note) }
             if let color = name.color { fields["color"] = .text(color.rawValue) }
             switch name.place {
@@ -106,7 +107,7 @@ public struct OwnNamesPart: Equatable, Sendable, PointerMapPrivate {
             do throws(Stop) {
                 guard names.count < limit else { throw Stop(.refused(.tooMany(limit: limit))) }
                 let own = try Self.name(&fields)
-                guard known.insert(OwnNameRule.key(own.name)).inserted else { throw Stop(.refused(.taken)) }
+                guard own.name.isEmpty || known.insert(OwnNameRule.key(own.name)).inserted else { throw Stop(.refused(.taken)) }
                 names.append(own)
             } catch {
                 left.append(OwnNameLeft(number: at + 1, name: name, reason: error.reason))
@@ -127,10 +128,10 @@ public struct OwnNamesPart: Equatable, Sendable, PointerMapPrivate {
     }
 
     private static func name(_ fields: inout [String: KeptJSON]) throws(Stop) -> OwnName {
-        guard let typed = try text(&fields, .name) else { throw Stop(.missing(.name)) }
-        let name: String, note = try text(&fields, .note) ?? ""
+        let typed = try text(&fields, .name), name: String, note = try text(&fields, .note) ?? ""
+        guard typed != nil || !OwnName.isBlank(note) else { throw Stop(.missing(.name)) }
         do throws(OwnNameRefusal) {
-            name = try OwnNameRule(typed).name
+            name = if let typed { try OwnNameRule(typed).name } else { "" }
             try OwnNames.check(note: note)
         } catch { throw Stop(.refused(error)) }
         var color: KeptColor?

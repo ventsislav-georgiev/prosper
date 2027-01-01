@@ -12,6 +12,8 @@ final class ProcessLabCode: ObservableObject {
     enum Row: Equatable {
         /// The name of the function that begins below it.
         case title(String)
+        /// #3504: a line of a note that has several, at the start of a function.
+        case note(String)
         /// Its number in `lines`.
         case line(Int)
         case waiting
@@ -49,6 +51,8 @@ final class ProcessLabCode: ObservableObject {
     private(set) var rows: [Row] = [], lines: [CodeLine] = [], arrows: [CodeArrow] = [], selection: Selection?
     /// The addresses of the lines on screen, as they are shown.
     private(set) var labels: [String] = []
+    /// #3504: of the same lines, the first line of the note. Empty while the column is hidden.
+    private(set) var notes: [String?] = []
     /// Of `lines`, those in `rows`.
     private(set) var shownLines = 0
     private(set) var top: UInt64?
@@ -64,7 +68,7 @@ final class ProcessLabCode: ObservableObject {
     var foot: String { isOld ? Self.ended : info }
 
     var onChange: () -> Void = {}
-    var showBytes: ((UInt64) -> Void)?, nameSheet: ((UInt64) -> Void)?
+    var showBytes: ((UInt64) -> Void)?, nameSheet: ((UInt64) -> Void)?, noteSheet: ((UInt64) -> Void)?
     /// Puts an address into the kept list and says what became of it.
     var keep: ((UInt64) -> String)?
     /// Another window reads the names of the program too.
@@ -165,6 +169,7 @@ final class ProcessLabCode: ObservableObject {
     private func leave() {
         end()
         (memory, pages, loaded, names) = (ProcessLabCodeMemory(), CodePages(), nil, ProcessLabCodeNames(view: nil, own: OwnNames()))
+        notes = []
         (rows, lines, above, arrows, labels, shownLines, selection, top, program) = ([], [], [], [], [], 0, nil, nil, "")
         (back, forward, info, wantsRegions, areFresh, isLooking, beats) = ([], [], "", true, false, false, 0)
         say(nil)
@@ -307,13 +312,19 @@ final class ProcessLabCode: ObservableObject {
     private func compute() {
         guard let first = top, room > 0, memory.regions != nil else { return }
         names = ProcessLabCodeNames(view: loaded?.view, own: own.names)
-        let before = (lines, rows, arrows, labels)
+        let before = (lines, rows, arrows, labels, notes)
         memory.begin()
         var from = first
         if let ending, ending < .max {
             // A row is left for a name.
             let last = pages.page(before: ending + 1, count: max(room - 1, 1), memory: memory, names: names)
-            if memory.missing.isEmpty, let new = last.first { (from, self.ending) = (new, nil) }
+            // #3504: notes above a line take rows too.
+            var left = room, fitting = last.lines.reversed().prefix { line in
+                left -= over(line).count + 1
+                return left >= 0
+            }.last?.address
+            if fitting == nil { fitting = last.first }
+            if memory.missing.isEmpty, let new = fitting { (from, self.ending) = (new, nil) }
         }
         lines = pages.page(from: from, count: room * 2, memory: memory, names: names).lines
         above = pages.page(before: from, count: room, memory: memory, names: names).lines
@@ -322,14 +333,14 @@ final class ProcessLabCode: ObservableObject {
         arrange()
         look(at: selection?.head.lowerBound ?? top)
         wantNames()
-        if before != (lines, rows, arrows, labels) { onChange() }
+        if before != (lines, rows, arrows, labels, notes) { onChange() }
     }
 
     private func arrange() {
         guard top != nil else { return }
         (rows, shownLines) = ([], 0)
         for (number, line) in lines.enumerated() where rows.count < room {
-            if names.function(at: line.address)?.lowerBound == line.address, let title = names.title(at: line.address) { rows.append(.title(title)) }
+            rows += over(line).prefix(room - rows.count)
             guard rows.count < room else { break }
             rows.append(.line(number))
             shownLines = number + 1
@@ -339,6 +350,56 @@ final class ProcessLabCode: ObservableObject {
         }
         arrows = CodeArrow.arrows(Array(lines.prefix(shownLines)))
         labels = lines.prefix(shownLines).map { text(of: $0.address) }
+        notes = showsNotes ? lines.prefix(shownLines).map { names.note(at: $0.address).flatMap(Self.firstLine) } : []
+    }
+
+    /// What stands above a line: at the start of a function its name, and a note of several lines.
+    private func over(_ line: CodeLine) -> [Row] {
+        guard names.function(at: line.address)?.lowerBound == line.address else { return [] }
+        var all = names.title(at: line.address).map { [Row.title($0)] } ?? []
+        guard showsNotes, let note = names.note(at: line.address) else { return all }
+        let some = note.split(separator: "\n").filter { !OwnName.isBlank(String($0)) }
+        guard some.count > 1 else { return all }
+        for (number, one) in some.prefix(Self.mostNoteRows).enumerated() {
+            all.append(.note(Self.cut(one, to: Self.mostOfANote) + (number == Self.mostNoteRows - 1 && some.count > Self.mostNoteRows ? " \u{2026}" : "")))
+        }
+        return all
+    }
+
+    // MARK: notes (#3504)
+
+    static let mostNoteRows = 3, mostOfANote = 500, mostInTip = 2_000, hidesNotes = "Note is hidden"
+    static let noLine = "Select one line first."
+    /// Kept with the widths of the columns.
+    var showsNotes: Bool {
+        get { widths[Self.hidesNotes] == nil }
+        set {
+            guard newValue != showsNotes else { return }
+            widths[Self.hidesNotes] = newValue ? nil : 1
+            keepWidths(widths)
+            arrange()
+            onChange()
+        }
+    }
+    /// By scalars: one character can hold any number of them.
+    private static func cut(_ text: some StringProtocol, to most: Int) -> String {
+        guard text.unicodeScalars.count > most else { return String(text) }
+        var short = String.UnicodeScalarView()
+        short.append(contentsOf: text.unicodeScalars.prefix(most))
+        return String(short) + "\u{2026}"
+    }
+    private static func firstLine(_ note: String) -> String? { note.split(separator: "\n").first { !OwnName.isBlank(String($0)) }.map { cut($0, to: mostOfANote) } }
+    /// All of the note, for the tip.
+    func wholeNote(at address: UInt64) -> String? { names.note(at: address).map { Self.cut($0, to: Self.mostInTip) } }
+    private func spoken(_ line: CodeLine) -> String {
+        guard showsNotes, let note = names.note(at: line.address) else { return line.spoken }
+        return line.spoken + ", note: " + Self.cut(ProcessLabCodeNames.inOneLine(note), to: Self.mostOfANote)
+    }
+    func hasNote(at address: UInt64) -> Bool { names.note(at: address) != nil }
+    func writeNote() {
+        guard !isOld else { return say(Self.ended) }
+        guard let chosen else { return say(Self.noLine) }
+        noteSheet?(chosen.address)
     }
 
     func line(_ row: Int) -> CodeLine? {
@@ -366,7 +427,8 @@ final class ProcessLabCode: ObservableObject {
         guard rows.indices.contains(row) else { return "" }
         switch rows[row] {
         case .title(let name): return "Function \(name)"
-        case .line: return line(row)?.spoken ?? ""
+        case .note(let text): return "Note: \(text)"
+        case .line: return line(row).map(spoken) ?? ""
         case .waiting: return isOld ? "Not read before the program ended" : "Not read yet"
         case .untold(let words): return words
         }
@@ -516,7 +578,7 @@ final class ProcessLabCode: ObservableObject {
         selection = Selection(anchor: extending ? selection?.anchor ?? new : new, head: new)
         look(at: line.address)
         onChange()
-        speak(line.spoken)
+        speak(spoken(line))
     }
 
     private var here: UInt64? { selection?.head.lowerBound ?? top }
@@ -598,14 +660,14 @@ final class ProcessLabCode: ObservableObject {
     func copy(_ form: CodeCopy.Form) {
         guard let range = selection?.range else { return }
         copying?.cancel()
-        let more = ProcessLabCodeMemory(memory), before = clipboardTurn(), names = names, pages = pages, source = source, last = reading
+        let more = ProcessLabCodeMemory(memory), before = clipboardTurn(), names = names, pages = pages, source = source, last = reading, showsNotes = showsNotes
         copying = Task { [weak self] in
             await last?.value
             var why: String?
             while !Task.isCancelled {
                 more.begin()
                 do throws(CodeCopyRefusal) {
-                    let text = try CodeCopy.text(range, as: form, of: pages, memory: more, names: names)
+                    let text = try CodeCopy.text(range, as: form, of: pages, memory: more, names: names) { at in showsNotes ? names.note(at: at).map(ProcessLabCodeNames.inOneLine) : nil }
                     // Something else was copied meanwhile: that stays.
                     if let self, clipboardTurn() == before { put(text) }
                     break
@@ -637,6 +699,7 @@ final class ProcessLabCode: ObservableObject {
         case "[": goBack()
         case "]": goForward()
         case "g", "l": if !event.isARepeat { typeAddress() }
+        case ";": if !event.isARepeat { writeNote() }
         default: return false
         }
         return true

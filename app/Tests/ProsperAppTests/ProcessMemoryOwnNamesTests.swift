@@ -617,6 +617,41 @@ final class ProcessMemoryOwnNamesTests: XCTestCase {
         XCTAssertEqual(OwnNamesWords.note("one\ntwo\u{202E}"), "one\ntwo\\u{202E}")
     }
 
+    /// #3504
+    func testANoteStandsAloneAndNoAddressTextLeadsToIt() throws {
+        let rig = Rig(), at = Rig.program + 0x8000
+        var names = rig.names()
+        XCTAssertThrowsError(try names.add("", at: at, note: " \n")) { XCTAssertEqual($0 as? OwnNameRefusal, .empty) }
+        let note = try names.add("", at: at, note: "pays"), other = try names.add(" ", at: at + 8, note: "pays too")
+        XCTAssertEqual(names.count, 2, "two without a name are not the same")
+        XCTAssertEqual(names.undoAct, OwnNameAct(kind: .note, names: 1))
+        XCTAssertTrue(names.id(of: "") == nil && names.near(at + 4, atMost: 0x100) == nil && names.similar(to: "a", limit: 9).isEmpty && names.candidates(for: "p", limit: 9).isEmpty)
+        // A name at the same address is shown before it; its note is still that of the first that has one.
+        let named = try names.add("till", at: at)
+        XCTAssertEqual(names.names(at: at), [named, note])
+        XCTAssertEqual(names.noteID(at: at), note)
+        XCTAssertEqual(names.near(at + 12, atMost: 0x100)?.name, "till", "the one between has no name")
+        try names.setNote([named], "where")
+        XCTAssertEqual(names.noteID(at: at), named)
+        // A name can go from its note, and come to one.
+        try names.add("more", at: "till+8", with: rig)
+        try names.rename(named, to: " ")
+        XCTAssertEqual(names[named]?.name, "")
+        XCTAssertTrue(names.id(of: "till") == nil)
+        names.workOut(with: rig)
+        XCTAssertNil(names.state(of: "more")?.writable, "as when the name was deleted")
+        try names.rename(other, to: "drawer")
+        XCTAssertEqual(names.state(of: "drawer"), .here(at + 8))
+        XCTAssertThrowsError(try names.rename(try XCTUnwrap(names.id(of: "more")), to: "")) { XCTAssertEqual($0 as? OwnNameRefusal, .empty) }
+        // An empty note: the one alone goes, the name stays. One undo brings both back.
+        try names.setNote([note, other], "")
+        XCTAssertTrue(names[note] == nil)
+        XCTAssertEqual(names[other]?.note, "")
+        XCTAssertEqual(names[other]?.name, "drawer")
+        names.undo()
+        XCTAssertEqual([note, other].map { names[$0]?.note }, ["pays", "pays too"])
+    }
+
     func testNothingOfANameReachesALog() throws {
         let rig = Rig(), secret = "secretname"
         var names = rig.names()

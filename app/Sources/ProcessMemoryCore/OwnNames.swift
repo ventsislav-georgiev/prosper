@@ -47,6 +47,7 @@ public enum OwnNamePlace: Hashable, Sendable, PointerMapPrivate {
 
 /// #3427: a name that a person gave to a place.
 public struct OwnName: Equatable, Sendable, PointerMapPrivate {
+    /// #3504: empty: only a note stands there, and no address text can lead to it.
     public internal(set) var name: String
     /// Can have lines. For drawing take `OwnNamesWords.note`.
     public internal(set) var note: String
@@ -58,6 +59,8 @@ public struct OwnName: Equatable, Sendable, PointerMapPrivate {
     init(_ name: String, _ place: OwnNamePlace, note: String = "", color: KeptColor? = nil) {
         (self.name, self.place, self.note, self.color) = (name, place, note, color)
     }
+
+    public static func isBlank(_ text: String) -> Bool { text.unicodeScalars.allSatisfy(\.properties.isWhitespace) }
 }
 
 /// Why something was not done. Then nothing at all was.

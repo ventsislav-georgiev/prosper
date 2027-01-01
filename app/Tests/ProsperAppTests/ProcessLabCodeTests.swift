@@ -345,7 +345,7 @@ final class ProcessLabCodeTests: XCTestCase {
         try choose(s, 0x410)
         let menu = ProcessLabCodeMenu.menu(s.model)
         XCTAssertEqual(menu.items.prefix { !$0.isSeparatorItem }.map(\.title),
-                       ["Follow", "Copy", "Copy Instructions", "Copy Bytes", "Copy Addresses", "Show in Bytes", "Keep", "Name This Address\u{2026}"])
+                       ["Follow", "Copy", "Copy Instructions", "Copy Bytes", "Copy Addresses", "Show in Bytes", "Keep", "Name This Address\u{2026}", "Write a Note\u{2026}"])
         for title in ["Show in Bytes", "Keep", "Name This Address\u{2026}"] { (menu.items.first { $0.title == title } as? ProcessMenuItem)?.press() }
         XCTAssertEqual(bytes, [Self.base + 0x410])
         XCTAssertEqual(kept, [Self.base + 0x420], "where the value lies")

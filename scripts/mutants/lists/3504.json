@@ -1,0 +1,30 @@
+{
+  "entry": 3504,
+  "filter": "ProcessLabCodeNotesTests|ProcessMemoryOwnNames",
+  "mutants": [
+    {"name": "m1_the_note_of_the_next_line", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabCode.swift",
+     "old": "names.note(at: $0.address).flatMap(Self.firstLine)", "new": "names.note(at: $0.address &+ 4).flatMap(Self.firstLine)",
+     "expect": "killed", "filter": "ProcessLabCodeNotesTests/testANoteStandsBesideItsLineWithAndWithoutAName"},
+    {"name": "m2_a_note_without_a_name_is_lost_on_saving", "file": "app/Sources/ProcessMemoryCore/OwnNamesFile.swift",
+     "old": "names = own.ids.compactMap { own[$0] }.filter { $0.place.mark != .thisRun }", "new": "names = own.ids.compactMap { own[$0] }.filter { $0.place.mark != .thisRun && !$0.name.isEmpty }",
+     "expect": "killed", "filter": "ProcessMemoryOwnNamesFileTests/testANoteWithoutANameThereAndBack"},
+    {"name": "m3_an_empty_text_keeps_the_entry", "file": "app/Sources/ProcessMemoryCore/OwnNamesList.swift",
+     "old": "if old.name.isEmpty { new = nil } else { new?.note = note }", "new": "new?.note = note",
+     "expect": "killed", "filter": "ProcessMemoryOwnNamesTests/testANoteStandsAloneAndNoAddressTextLeadsToIt"},
+    {"name": "m4_all_lines_are_drawn", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabCode.swift",
+     "old": "private static func firstLine(_ note: String) -> String? { note.split", "new": "private static func firstLine(_ note: String) -> String? { note.contains(\"\\n\") ? note : note.split",
+     "expect": "killed", "filter": "ProcessLabCodeNotesTests/testANoteStandsBesideItsLineWithAndWithoutAName"},
+    {"name": "m5_a_foreign_note_is_drawn_as_it_came", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabCodeMemory.swift",
+     "old": "return OwnNamesWords.note(note)", "new": "return note",
+     "expect": "killed", "filter": "ProcessLabCodeNotesTests/testAForeignNoteIsCleanAndStaysInItsPlace"},
+    {"name": "m6_the_note_of_another_build_stands_at_a_likely_address", "file": "app/Sources/ProcessMemoryCore/OwnNamesGround.swift",
+     "old": "return libraries[found].build == build ? .here(address) : .otherVersion(probably: address)", "new": "return .here(address)",
+     "expect": "killed", "filter": "ProcessLabCodeNotesTests/testTheNoteOfAnotherBuildStandsNowhere"},
+    {"name": "m7_copy_leaves_the_note_out", "file": "app/Sources/InstructionLines/CodeCopy.swift",
+     "old": "note(line.address).map { \"; \" + $0 } ?? \"\"", "new": "\"\"",
+     "expect": "killed", "filter": "ProcessLabCodeNotesTests/testCopyTakesTheNoteAlongWhileItIsSeen"},
+    {"name": "m8_a_new_note_waits_for_another_line", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabCode.swift",
+     "old": "if before != (lines, rows, arrows, labels, notes) {", "new": "if before.0 != lines || before.1 != rows || before.2 != arrows || before.3 != labels {",
+     "expect": "killed", "filter": "ProcessLabCodeNotesTests/testANoteStandsBesideItsLineWithAndWithoutAName"}
+  ]
+}

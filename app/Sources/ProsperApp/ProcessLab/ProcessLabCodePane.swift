@@ -38,9 +38,9 @@ struct ProcessLabCodeLook {
 /// a scroll bar of its own.
 final class ProcessLabCodePane: NSView {
     enum Column: String, CaseIterable {
-        case address = "Address", bytes = "Bytes", code = "Instruction", hint = "Hint"
+        case address = "Address", bytes = "Bytes", code = "Instruction", hint = "Hint", note = "Note"
         var least: Double { self == .address ? 90 : 60 }
-        var usual: Double { switch self { case .address: 170; case .bytes: 100; case .code: 230; case .hint: 0 } }
+        var usual: Double { switch self { case .address: 170; case .bytes: 100; case .code: 230; case .hint: 0; case .note: 180 } }
     }
     /// The path of a jump line, and its head.
     struct Shape: Equatable { let arrow: CodeArrow, line: [NSPoint], head: [NSPoint] }
@@ -48,6 +48,8 @@ final class ProcessLabCodePane: NSView {
     let model: ProcessLabCode
     let bar = ByteViewBar(frame: NSRect(x: 0, y: 0, width: 16, height: 100))
     private(set) var look = ProcessLabCodeLook(generation: -1)
+    /// The notes whose whole text a tip has, by the tag of the tip.
+    private(set) var tips: [NSView.ToolTipTag: UInt64] = [:]
     private var rest: CGFloat = 0, drag: (column: Column, x: CGFloat, width: Double)?
 
     init(_ model: ProcessLabCode) {
@@ -97,6 +99,7 @@ final class ProcessLabCodePane: NSView {
         (bar.ground, bar.knob) = (look.raised, look.dim)
         bar.needsDisplay = true
         elements = nil
+        tell()
         window?.invalidateCursorRects(for: self)
         needsDisplay = true
     }
@@ -114,8 +117,22 @@ final class ProcessLabCodePane: NSView {
         case .address: return rect(0, address)
         case .bytes: return rect(address, bytes)
         case .code: return rect(gutter.maxX, width(of: .code))
-        case .hint: return rect(gutter.maxX + width(of: .code), room.width - gutter.maxX - width(of: .code))
+        case .hint: return rect(gutter.maxX + width(of: .code), behind - noteWidth)
+        case .note: return rect(room.width - noteWidth, noteWidth)
         }
+    }
+    /// The room behind the instructions, for the hint and the note.
+    private var behind: CGFloat { max(room.width - gutter.maxX - width(of: .code), 0) }
+    /// #3504: the hint keeps its least width, and the note too while there is room for both.
+    private var noteWidth: CGFloat {
+        guard model.showsNotes else { return 0 }
+        return min(width(of: .note), max(behind - sz(Column.hint.least), min(sz(Column.note.least), behind)))
+    }
+    /// Those that are seen.
+    private var columns: [Column] { Column.allCases.filter { $0 != .note || noteWidth > 0 } }
+    /// Where a column is made wider: at its right, the last one at its left.
+    private var edges: [(column: Column, x: CGFloat)] {
+        [Column.address, .bytes, .code].map { ($0, frame(of: $0).maxX) } + (noteWidth > 0 ? [(.note, frame(of: .note).minX)] : [])
     }
     private func y(_ row: Int) -> CGFloat { room.minY + CGFloat(row) * look.rowHeight }
 
@@ -188,11 +205,11 @@ final class ProcessLabCodePane: NSView {
         rect.fill()
         look.line.setFill()
         NSRect(x: 0, y: rect.maxY - 1, width: rect.width, height: 1).fill()
-        for column in Column.allCases {
+        for column in columns {
             let own = frame(of: column)
             put(ProcessHeaderCell.text(column.rawValue, isOn: false), in: NSRect(x: own.minX, y: 0, width: own.width, height: rect.height))
             look.line.setFill()
-            if column != .hint { NSRect(x: own.maxX - 1, y: 0, width: 1, height: rect.height).fill() }
+            if column != columns.last { NSRect(x: own.maxX - 1, y: 0, width: 1, height: rect.height).fill() }
         }
     }
 
@@ -215,6 +232,8 @@ final class ProcessLabCodePane: NSView {
         func cell(_ column: Column) -> NSRect { NSRect(x: frame(of: column).minX, y: rect.minY, width: frame(of: column).width, height: rect.height) }
         switch what {
         case .title(let name): put(plain(name + ":", look.text, isStrong: true), in: rect)
+        // Beside the jump lines, not over them.
+        case .note(let text): within(NSRect(x: gutter.maxX, y: rect.minY, width: max(rect.maxX - gutter.maxX, 0), height: rect.height)) { put(plain("; " + text, look.dim), in: $0) }
         case .waiting: put(plain(model.isOld ? "Not read before the program ended" : "Reading\u{2026}", look.dim), in: rect)
         case .untold(let words): put(plain(words, look.text), in: rect)
         case .line(let number):
@@ -230,7 +249,31 @@ final class ProcessLabCodePane: NSView {
             put(plain(line.bytesText, look.dim), in: cell(.bytes))
             put(parts(line.parts), in: cell(.code))
             if let hint = line.hint { put(parts(hint.parts), in: cell(.hint)) }
+            if model.notes.indices.contains(number), let note = model.notes[number], noteWidth > 0 { within(cell(.note)) { put(plain(note, look.text), in: $0) } }
         }
+    }
+    /// A note can come from a file of somebody else, with marks piled up far above its line: none is drawn outside.
+    private func within(_ rect: NSRect, _ draw: (NSRect) -> Void) {
+        NSGraphicsContext.saveGraphicsState()
+        rect.clip()
+        draw(rect)
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    // MARK: tips (#3504)
+
+    /// One for each note on screen: its whole text.
+    private func tell() {
+        for tag in tips.keys { removeToolTip(tag) }
+        tips = [:]
+        guard noteWidth > 0 else { return }
+        for (row, what) in model.rows.enumerated() {
+            guard case .line(let number) = what, model.notes.indices.contains(number), model.notes[number] != nil, let line = model.line(row) else { continue }
+            tips[addToolTip(NSRect(x: frame(of: .note).minX, y: y(row), width: noteWidth, height: look.rowHeight), owner: self, userData: nil)] = line.address
+        }
+    }
+    @objc func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
+        tips[tag].flatMap(model.wholeNote) ?? ""
     }
 
     // MARK: mouse and scroll bar
@@ -255,11 +298,11 @@ final class ProcessLabCodePane: NSView {
     /// The edge of a column in the header.
     private func edge(at point: NSPoint) -> Column? {
         guard point.y >= 0, point.y < look.rowHeight else { return nil }
-        return [Column.address, .bytes, .code].first { abs(frame(of: $0).maxX - point.x) <= sz(4) }
+        return edges.first { abs($0.x - point.x) <= sz(4) }?.column
     }
     override func resetCursorRects() {
-        for column in [Column.address, .bytes, .code] {
-            addCursorRect(NSRect(x: frame(of: column).maxX - sz(4), y: 0, width: sz(8), height: look.rowHeight), cursor: .resizeLeftRight)
+        for edge in edges {
+            addCursorRect(NSRect(x: edge.x - sz(4), y: 0, width: sz(8), height: look.rowHeight), cursor: .resizeLeftRight)
         }
     }
 
@@ -273,14 +316,20 @@ final class ProcessLabCodePane: NSView {
         press(convert(event.locationInWindow, from: nil), extending: event.modifierFlags.contains(.shift), clicks: event.clickCount)
     }
     func press(_ point: NSPoint, extending: Bool = false, clicks: Int = 1) {
-        if let column = edge(at: point) { return drag = (column, point.x, Double(width(of: column) / max(sz(1), 0.01))) }
+        if let column = edge(at: point) { return drag = (column, point.x, Double((column == .note ? noteWidth : width(of: column)) / max(sz(1), 0.01))) }
         guard let line = line(at: point) else { return }
         model.select(line, extending: extending)
-        if clicks == 2 { model.follow() }
+        guard clicks == 2 else { return }
+        if noteWidth > 0, point.x >= frame(of: .note).minX { model.writeNote() } else { model.follow() }
     }
     override func mouseDragged(with event: NSEvent) { pull(to: convert(event.locationInWindow, from: nil)) }
     func pull(to point: NSPoint) {
-        if let drag { return model.setWidth(max(drag.width + Double((point.x - drag.x) / max(sz(1), 0.01)), drag.column.least), of: drag.column.rawValue, isDone: false) }
+        if let drag {
+            let way = Double((point.x - drag.x) / max(sz(1), 0.01)), isNote = drag.column == .note
+            // No wider than it can be drawn, so that the way back begins at once.
+            let most = isNote ? max(Double(behind / max(sz(1), 0.01)) - Column.hint.least, drag.column.least) : .greatestFiniteMagnitude
+            return model.setWidth(min(max(drag.width + (isNote ? -way : way), drag.column.least), most), of: drag.column.rawValue, isDone: false)
+        }
         if point.y < room.minY { return model.move(by: -1, extending: true) }
         if point.y >= room.maxY { return model.move(by: 1, extending: true) }
         if let line = line(at: point) { model.select(line, extending: true) }
@@ -295,6 +344,7 @@ final class ProcessLabCodePane: NSView {
     override func menu(for event: NSEvent) -> NSMenu? { menu(at: convert(event.locationInWindow, from: nil)) }
     /// A right click beside the selection chooses what is under it.
     func menu(at point: NSPoint) -> NSMenu {
+        if point.y < room.minY { return ProcessLabCodeMenu.columns(model) }
         if let line = line(at: point), !model.isSelected(line) { model.select(line) }
         return ProcessLabCodeMenu.menu(model)
     }

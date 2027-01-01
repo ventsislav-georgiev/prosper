@@ -127,12 +127,27 @@ enum ProcessLabCodeMenu {
             if let model, let value, let keep = model.keep { model.say(keep(value)) }
         }
         menu.addItem(processLabNameItem(at, isOn: model.nameSheet != nil) { [weak model] in model?.nameSheet?($0) })
+        add(at.map(model.hasNote) == true ? "Edit Note\u{2026}" : "Write a Note\u{2026}", menu, isLive && at != nil && model.noteSheet != nil, key: ";", .command, "What you found out about this line (also a double click in the column of the notes)") { [weak model] in
+            if let at { model?.noteSheet?(at) }
+        }
         menu.addItem(.separator())
         for (title, below) in [("Go", ways(model)), ("Addresses", addresses(model))] {
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             item.submenu = below
             menu.addItem(item)
         }
+        addNotes(model, menu)
         return menu
+    }
+
+    /// The right click on the header.
+    static func columns(_ model: ProcessLabCode) -> NSMenu {
+        let menu = empty()
+        addNotes(model, menu)
+        return menu
+    }
+    private static func addNotes(_ model: ProcessLabCode, _ menu: NSMenu) {
+        add("Show Notes", menu, true, key: "", [], "The column of your notes") { [weak model] in model?.showsNotes.toggle() }
+        menu.items.last?.state = model.showsNotes ? .on : .off
     }
 }

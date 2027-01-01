@@ -91,8 +91,8 @@ final class ProcessLabOwnNames: ObservableObject {
         goTo.leave()
     }
 
-    /// `bytes`, `code`: only while something stands in their fields.
-    enum Window { case lab, names, bytes, code }
+    /// `bytes`, `code`: only while something stands in their fields. `sheet`: that of a name or a note, which needs to know the place.
+    enum Window { case lab, names, bytes, code, sheet }
     private var seen: Set<Window> = []
     var isVisible: Bool { !seen.isEmpty }
 
@@ -106,7 +106,7 @@ final class ProcessLabOwnNames: ObservableObject {
     }
 
     /// Who has no names and asks for none pays nothing: the tool has one queue.
-    private var isWanted: Bool { isVisible && (names.count > 0 || goTo.isShown || seen.contains(.names) || seen.contains(.bytes) || seen.contains(.code)) }
+    private var isWanted: Bool { isVisible && (names.count > 0 || goTo.isShown || seen.contains(.names) || seen.contains(.bytes) || seen.contains(.code) || seen.contains(.sheet)) }
 
     /// Asks the program for its files when the last answer is old. Never twice at once.
     func look() { if isWanted, looking == nil, now() - lastLook >= Self.rest { lookNow() } }
@@ -337,8 +337,15 @@ final class ProcessLabOwnNames: ObservableObject {
     func rename(_ id: OwnNameID, to name: String) async -> OwnNameRefusal? {
         await act { names, _ throws(OwnNameRefusal) in try names.rename(id, to: name) }
     }
-    /// Name and note in one press; the note only when the name was taken.
+    /// Name and note in one press; the note only when the name was taken. #3504: with a note the name can be empty.
     func change(_ id: OwnNameID, name: String, note: String) async -> OwnNameRefusal? {
+        if OwnName.isBlank(name) {
+            guard !OwnName.isBlank(note) else { return .empty }
+            return await act { names, _ throws(OwnNameRefusal) in
+                try names.setNote([id], note)
+                try names.rename(id, to: "")
+            }
+        }
         acting += 1
         defer { ended() }
         if let why = await rename(id, to: name) { return why }
@@ -393,7 +400,7 @@ final class ProcessLabOwnNames: ObservableObject {
 
     /// For the tables: the first own name of exactly this address, cleaned.
     func shown(at address: UInt64) -> String? {
-        guard names.count > 0, let id = names.names(at: address).first, let name = names[id]?.name else { return nil }
+        guard names.count > 0, let id = names.names(at: address).first, let name = names[id]?.name, !name.isEmpty else { return nil }
         return KeptTableWords.clean(ImageReadable.shown(name))
     }
 

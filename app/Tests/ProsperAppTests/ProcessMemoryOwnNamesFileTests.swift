@@ -75,6 +75,63 @@ final class ProcessMemoryOwnNamesFileTests: XCTestCase {
         XCTAssertEqual(try KeptFile(opened).written(), Array(written.utf8))
     }
 
+    /// #3504
+    func testANoteWithoutANameThereAndBack() throws {
+        let rig = rig
+        var names = rig.names()
+        let note = try names.add("", at: Rig.program + 0x8020, note: "pays\nthe coins")
+        try names.add("hp", at: Rig.program + 0x8010, note: "")
+        try names.add(" ", at: "[hp]+10", note: "worked out", with: rig)
+        try names.add("", at: 0x5000, note: "only now")
+        XCTAssertEqual(names[note]?.name, "")
+        let written = try text(KeptFile(try list(), names: names))
+        XCTAssertTrue(written.contains("""
+                {
+                  "build": "\(Rig.build.uuidString)",
+                  "note": "pays\\nthe coins",
+                  "place": "program+8020"
+                }
+            """), written)
+        XCTAssertEqual(written.components(separatedBy: "\"note\"").count, 3, "that of this run is not in it")
+        XCTAssertFalse(written.contains("\"name\": \"\""), "the reader of before finds an entry without a name, which it keeps")
+        XCTAssertTrue(written.contains("\"version\": 1"))
+        let back = try KeptFile(reading: Array(written.utf8))
+        XCTAssertEqual(back.frame.names.left, [])
+        XCTAssertEqual(back.frame.names.names.map(\.name), ["", "hp", ""])
+        XCTAssertEqual(back.frame.names.names.map(\.note), ["pays\nthe coins", "", "worked out"])
+        XCTAssertEqual(try back.written(), Array(written.utf8))
+        // Neither a name nor a note: nothing.
+        let none = try file(#"[{"place": "program+10", "build": "\#(Rig.build.uuidString)"}, {"note": " ", "place": "program+10", "build": "\#(Rig.build.uuidString)"}, {"name": "", "note": "x", "place": "program+10", "build": "\#(Rig.build.uuidString)"}]"#)
+        XCTAssertEqual(none.frame.names.left.map(\.reason), [.missing(.name), .missing(.name), .refused(.empty)])
+    }
+
+    /// #3504: a list written before there were such notes.
+    func testAListOfBeforeIsReadAndWrittenAsItWas() throws {
+        let old = #"[{"build": "\#(Rig.build.uuidString)", "color": "red", "name": "hp", "note": "first\nsecond", "place": "program+8010"}, {"name": "ammo", "text": "[hp]+10"}]"#
+        let read = try file(old), written = try text(read)
+        XCTAssertEqual(read.frame.names.left, [])
+        XCTAssertEqual(read.frame.names.names.map(\.name), ["hp", "ammo"])
+        XCTAssertEqual(read.frame.names.names.first?.note, "first\nsecond")
+        XCTAssertEqual(try KeptFile(reading: Array(written.utf8)).frame.names, read.frame.names)
+    }
+
+    /// #3504
+    func testNotesWithoutANameMerge() throws {
+        let rig = rig
+        func part(_ notes: [(String, UInt64)]) throws -> OwnNamesPart {
+            var names = rig.names()
+            for (note, at) in notes { try names.add("", at: at, note: note) }
+            return OwnNamesPart(names)
+        }
+        var mine = rig.names()
+        try mine.open(try part([("a", Rig.program + 0x10), ("b", Rig.program + 0x20)]))
+        let plan = try mine.merged(with: try part([("a", Rig.program + 0x10), ("other words", Rig.program + 0x20), ("a", Rig.program + 0x30)]))
+        XCTAssertEqual([plan.sameCount, plan.addedCount, plan.otherCount], [1, 2, 0])
+        try mine.merge(plan, .both)
+        XCTAssertEqual(mine.ids.compactMap { mine[$0]?.note }, ["a", "b", "other words", "a"], "no words are lost")
+        XCTAssertEqual(mine.ids.compactMap { mine[$0]?.name }, ["", "", "", ""])
+    }
+
     func testAFileWithoutNamesIsTheSameAsBefore() throws {
         let old = """
             {

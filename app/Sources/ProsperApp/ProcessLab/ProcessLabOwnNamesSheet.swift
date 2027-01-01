@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import ProcessMemoryCore
 import SwiftUI
 
@@ -14,23 +15,42 @@ final class ProcessLabNameForm: ObservableObject {
     let fixed: UInt64?
     /// This address has a name: it is changed.
     let known: OwnNameID?
+    /// #3504: it was opened to write a note: the name can stay empty, and with no note and no name nothing is left.
+    let isForNote: Bool
+    /// What the place means for it.
+    @Published private(set) var about: String?
+    private let hadNote: Bool
+    private var watch: AnyCancellable?
     var onClose: () -> Void = {}
     private let own: ProcessLabOwnNames
 
-    init(_ own: ProcessLabOwnNames, at fixed: UInt64? = nil, wish: String = "") {
-        (self.own, self.fixed) = (own, fixed)
-        known = fixed.flatMap { own.names.names(at: $0).first }
+    init(_ own: ProcessLabOwnNames, at fixed: UInt64? = nil, wish: String = "", isForNote: Bool = false) {
+        (self.own, self.fixed, self.isForNote) = (own, fixed, isForNote)
+        known = fixed.flatMap { isForNote ? own.names.noteID(at: $0) : own.names.names(at: $0).first }
         let old = known.flatMap { own.names[$0] }
-        name = old?.name ?? fixed.map { own.proposal(for: $0, wish) } ?? ""
+        name = old?.name ?? (isForNote ? "" : fixed.map { own.proposal(for: $0, wish) } ?? "")
         note = old?.note ?? ""
         address = ""
+        hadNote = !OwnName.isBlank(old?.note ?? "")
+        about = about(own.names)
+        // The files of the program can come while the sheet is open.
+        watch = own.$names.dropFirst().sink { [weak self] names in
+            guard let self, case let new = about(names), new != about else { return }
+            about = new
+        }
     }
 
-    var title: String { known == nil ? "New Name" : "Change Name" }
+    static let onlyThisRun = "This run only: it goes when the program starts anew, and no file keeps it."
+    private func about(_ names: OwnNames) -> String? {
+        let mark = known.flatMap { names[$0]?.place.mark } ?? fixed.flatMap { names.mark(at: $0) }
+        return mark == .thisRun ? Self.onlyThisRun : nil
+    }
+
+    var title: String { isForNote ? (hadNote ? "Edit Note" : "Write a Note") : known == nil ? "New Name" : "Change Name" }
     /// While typing: what the rule has against the name, else how it has to be typed later.
     var hint: (text: String, isWrong: Bool)? {
         if let refusal { return (refusal, true) }
-        guard !name.isEmpty else { return nil }
+        guard !name.isEmpty, !(OwnName.isBlank(name) && (isForNote || !OwnName.isBlank(note))) else { return nil }
         do throws(OwnNameRefusal) {
             let rule = try OwnNameRule(name)
             if let other = own.names.id(of: rule.name), other != known { throw .taken }
@@ -38,10 +58,16 @@ final class ProcessLabNameForm: ObservableObject {
         } catch { return (OwnNamesWords.refusal(error, locale: own.locale), true) }
     }
 
+    /// Only then the program is asked for its files, without which no place can be told.
+    func isSeen(_ isSeen: Bool) { own.set(.sheet, isVisible: isSeen) }
+
     func keep() async {
         guard !isKeeping else { return }
+        let isEmpty = OwnName.isBlank(name) && OwnName.isBlank(note)
+        if isForNote, isEmpty, known == nil { return onClose() }
         isKeeping = true
-        let why: OwnNameRefusal? = if let known { await own.change(known, name: name, note: note) }
+        let why: OwnNameRefusal? = if let known, isForNote, isEmpty { await own.delete([known]) }
+            else if let known { await own.change(known, name: name, note: note) }
             else if let fixed { await own.add(name, at: fixed, note: note) }
             else { await own.add(name, at: address, note: note) }
         isKeeping = false
@@ -52,23 +78,27 @@ final class ProcessLabNameForm: ObservableObject {
 struct ProcessLabNameFormView: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var form: ProcessLabNameForm
-    nonisolated static func size(scale: CGFloat) -> NSSize { NSSize(width: 440 * scale, height: 230 * scale) }
+    nonisolated static func size(scale: CGFloat) -> NSSize { NSSize(width: 440 * scale, height: 290 * scale) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: sz(8)) {
             Text(form.title).font(Neon.font(13, weight: .semibold)).foregroundStyle(Neon.textPrimary)
             ProcessLabLabelled("Name") {
-                field("Name", form.name, isFirst: true) { [weak form] in form?.name = $0 }
+                field("Name", form.name, isFirst: !form.isForNote) { [weak form] in form?.name = $0 }
             }
             ProcessLabLabelled("Address") {
                 if let fixed = form.fixed {
                     Text(verbatim: PlaceText.hex(fixed)).monospacedDigit().font(Neon.font(12)).foregroundStyle(Neon.textPrimary).frame(maxWidth: .infinity, alignment: .leading)
                 } else { field("Address", form.address) { [weak form] in form?.address = $0 } }
             }
-            ProcessLabLabelled("Note") { field("Note", form.note) { [weak form] in form?.note = $0 } }
+            ProcessLabLabelled("Note") {
+                ProcessLabNoteText(form: form, generation: liveTheme.generation).frame(maxWidth: .infinity).frame(height: sz(78))
+                    .clipShape(RoundedRectangle(cornerRadius: sz(4))).overlay(RoundedRectangle(cornerRadius: sz(4)).stroke(Neon.stroke, lineWidth: 1))
+                    .help("Option-Return begins a new line")
+            }
             Group {
                 if let hint = form.hint, hint.isWrong { ProcessLabWrong(text: hint.text) } else {
-                    Text(verbatim: form.hint?.text ?? (form.fixed == nil ? AddressWords.hint : "")).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).fixedSize(horizontal: false, vertical: true)
+                    Text(verbatim: form.hint?.text ?? form.about ?? (form.fixed == nil ? AddressWords.hint : "")).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(.leading, sz(ProcessLabPanelView.labels) + sz(8))
@@ -76,7 +106,8 @@ struct ProcessLabNameFormView: View {
             HStack(spacing: sz(8)) {
                 Spacer()
                 ProcessButton(title: "Cancel") { [weak form] in form?.onClose() }.help("Keeps nothing (Escape)")
-                ProcessButton(title: "Keep Name", isOn: !form.isKeeping) { [weak form] in Task { await form?.keep() } }.help("Gives this address this name (Return)")
+                ProcessButton(title: form.isForNote ? "Keep Note" : "Keep Name", isOn: !form.isKeeping) { [weak form] in Task { await form?.keep() } }
+                    .help(form.isForNote ? "Keeps the note; an empty one is deleted (Return)" : "Gives this address this name (Return)")
             }
         }
         .padding(sz(12)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -87,6 +118,59 @@ struct ProcessLabNameFormView: View {
         ProcessLabField(prompt: "", voice: voice, text: text, set: set, enter: { [weak form] in Task { await form?.keep() } }, escape: { [weak form] in form?.onClose() },
                         // A moment later: while it is made it is in no window.
                         made: { made in if isFirst { DispatchQueue.main.async { [weak made] in made?.window?.makeFirstResponder(made) } } })
+    }
+}
+
+/// #3504: a note can have lines. Return keeps, Option-Return begins a line, Tab goes on. Plain text: nothing in it can be clicked.
+struct ProcessLabNoteText: NSViewRepresentable {
+    let form: ProcessLabNameForm, generation: Int
+
+    @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
+        let undo = UndoManager()
+        weak var form: ProcessLabNameForm?
+        func undoManager(for view: NSTextView) -> UndoManager? { undo }
+        func textDidChange(_ notification: Notification) { if let view = notification.object as? NSTextView { form?.note = view.string } }
+
+        func textView(_ view: NSTextView, doCommandBy command: Selector) -> Bool {
+            switch command {
+            case #selector(NSResponder.insertNewline(_:)):
+                let form = form
+                Task { await form?.keep() }
+            case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)): view.insertText("\n", replacementRange: view.selectedRange())
+            case #selector(NSResponder.insertTab(_:)): view.window?.selectNextKeyView(nil)
+            case #selector(NSResponder.insertBacktab(_:)): view.window?.selectPreviousKeyView(nil)
+            case #selector(NSResponder.cancelOperation(_:)): form?.onClose()
+            default: return false
+            }
+            return true
+        }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        guard let view = scroll.documentView as? NSTextView else { return scroll }
+        context.coordinator.form = form
+        ProcessLabNotesText.plain(view)
+        view.setAccessibilityLabel("Note")
+        view.string = form.note
+        view.delegate = context.coordinator
+        look(view)
+        // A moment later: while it is made it is in no window.
+        if form.isForNote {
+            DispatchQueue.main.async { [weak view] in
+                guard let view else { return }
+                view.window?.makeFirstResponder(view)
+                view.setSelectedRange(NSRange(location: (view.string as NSString).length, length: 0))
+            }
+        }
+        return scroll
+    }
+    func updateNSView(_ scroll: NSScrollView, context: Context) { (scroll.documentView as? NSTextView).map(look) }
+
+    private func look(_ view: NSTextView) {
+        view.font = .systemFont(ofSize: sz(12))
+        (view.textColor, view.insertionPointColor, view.backgroundColor) = (NSColor(Neon.textPrimary), NSColor(Neon.textPrimary), NSColor(Neon.cardHi))
     }
 }
 
@@ -106,10 +190,12 @@ final class ProcessLabNameWindow: NSWindow {
         contentViewController = hosting
         setContentSize(ProcessLabNameFormView.size(scale: ThemeRuntime.scale))
         form.onClose = { [weak self] in self?.leave() }
+        form.isSeen(true)
     }
 
     override func cancelOperation(_ sender: Any?) { leave() }
     private func leave() {
+        form.isSeen(false)
         if let sheetParent { sheetParent.endSheet(self) }
         orderOut(nil)
     }
@@ -118,6 +204,8 @@ final class ProcessLabNameWindow: NSWindow {
 extension ProcessLabOwnNames {
     /// "Name This Address…" of a row.
     func sheet(for address: UInt64, _ wish: String) -> NSWindow { ProcessLabNameWindow(ProcessLabNameForm(self, at: address, wish: wish)) }
+    /// #3504: "Write a Note…" of a line.
+    func noteSheet(for address: UInt64) -> NSWindow { ProcessLabNameWindow(ProcessLabNameForm(self, at: address, isForNote: true)) }
     func sheetForNew() -> NSWindow { ProcessLabNameWindow(ProcessLabNameForm(self)) }
 }
 

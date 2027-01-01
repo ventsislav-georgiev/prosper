@@ -131,7 +131,7 @@ struct ProcessLabCodeNames: CodeNames {
     let view: ProgramNamesView?, own: OwnNames
 
     func name(near address: UInt64) -> CodeName? {
-        if own.count > 0, let id = own.names(at: address).first, let name = own[id]?.name { return CodeName(name: name) }
+        if own.count > 0, let id = own.names(at: address).first, let name = own[id]?.name, !name.isEmpty { return CodeName(name: name) }
         return view?.names(of: [address]).value.first?.near.map { CodeName(name: $0.name.name, offset: $0.offset) }
     }
     func function(at address: UInt64) -> ClosedRange<UInt64>? {
@@ -151,4 +151,13 @@ struct ProcessLabCodeNames: CodeNames {
         guard let found = name(near: address), found.offset == 0, !found.name.isEmpty else { return nil }
         return ImageReadable.shown(ImageReadable.text(found.name))
     }
+
+    /// #3504: the note of the own name of exactly this address, cleaned; its lines stay lines. One whose library has another build now
+    /// has no address, so it stands nowhere here.
+    func note(at address: UInt64) -> String? {
+        guard own.count > 0, let id = own.noteID(at: address), let note = own[id]?.note, !OwnName.isBlank(note) else { return nil }
+        return OwnNamesWords.note(note)
+    }
+    /// All of it in one line.
+    static func inOneLine(_ note: String) -> String { note.split(separator: "\n").joined(separator: " ") }
 }

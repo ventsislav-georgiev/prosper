@@ -98,35 +98,42 @@ public struct OwnNames: Sendable, PointerMapPrivate {
     @discardableResult
     public mutating func add(_ name: String, at text: String, note: String = "", color: KeptColor? = nil,
                              with others: any AddressNames) throws(OwnNameRefusal) -> OwnNameID {
-        let rule = try newName(name, note)
-        return add(OwnName(rule.name, try place(text, key: OwnNameRule.key(rule.name), others), note: note, color: color))
+        let new = try newName(name, note)
+        return add(OwnName(new, try place(text, key: OwnNameRule.key(new), others), note: note, color: color))
     }
 
     /// For a line that shows this address.
     @discardableResult
     public mutating func add(_ name: String, at address: UInt64, note: String = "", color: KeptColor? = nil) throws(OwnNameRefusal) -> OwnNameID {
-        let rule = try newName(name, note)
+        let new = try newName(name, note)
         guard let ground else { throw .noProgram }
-        return add(OwnName(rule.name, ground.place(of: address), note: note, color: color))
+        return add(OwnName(new, ground.place(of: address), note: note, color: color))
     }
 
-    private func newName(_ name: String, _ note: String) throws(OwnNameRefusal) -> OwnNameRule {
-        let rule = try OwnNameRule(name)
-        guard byKey[OwnNameRule.key(rule.name)] == nil else { throw .taken }
+    private func newName(_ name: String, _ note: String) throws(OwnNameRefusal) -> String {
+        let new = try Self.name(name, with: note)
+        guard byKey[OwnNameRule.key(new)] == nil else { throw .taken }
         try Self.check(note: note)
         guard count < limits.names else { throw .tooMany(limit: limits.names) }
-        return rule
+        return new
+    }
+
+    /// #3504: with a note nothing has to be typed for a name: then the note stands alone, and its name is empty.
+    private static func name(_ typed: String, with note: String) throws(OwnNameRefusal) -> String {
+        OwnName.isBlank(typed) && !OwnName.isBlank(note) ? "" : try OwnNameRule(typed).name
     }
 
     private mutating func add(_ name: OwnName) -> OwnNameID {
         let id = newID()
-        keep(.add, [Change(id: id, before: nil, after: name)])
+        keep(name.name.isEmpty ? .note : .add, [Change(id: id, before: nil, after: name)])
         return id
     }
 
-    /// Address texts with the old name in them get the new one, in the same step.
+    /// Address texts with the old name in them get the new one, in the same step. #3504: one with a note can lose its name; then these
+    /// texts stay as they are, as when a name is deleted.
     public mutating func rename(_ id: OwnNameID, to name: String) throws(OwnNameRefusal) {
         guard let item = items[id] else { throw .noSuchName }
+        if try Self.name(name, with: item.name.note).isEmpty { return try change([id], .name) { $0.name = "" } }
         let rule = try OwnNameRule(name), key = OwnNameRule.key(rule.name)
         guard byKey[key] ?? id == id else { throw .taken }
         var new = item.name
@@ -148,7 +155,18 @@ public struct OwnNames: Sendable, PointerMapPrivate {
 
     public mutating func setNote(_ ids: Set<OwnNameID>, _ note: String) throws(OwnNameRefusal) {
         try Self.check(note: note)
-        try change(ids, .note) { $0.note = note }
+        guard OwnName.isBlank(note) else { return try change(ids, .note) { $0.note = note } }
+        // #3504: nothing is left of a note that stood alone.
+        var changes: [Change] = [], isKnown = false
+        for id in ids.sorted() {
+            guard let old = items[id]?.name else { continue }
+            isKnown = true
+            var new: OwnName? = old
+            if old.name.isEmpty { new = nil } else { new?.note = note }
+            changes.append(Change(id: id, before: old, after: new))
+        }
+        guard isKnown else { throw .nothingChosen }
+        keep(.note, changes)
     }
 
     public mutating func setColor(_ ids: Set<OwnNameID>, _ color: KeptColor?) throws(OwnNameRefusal) {
@@ -251,10 +269,30 @@ public struct OwnNames: Sendable, PointerMapPrivate {
         (undoSteps, redoSteps) = ([], [])
     }
 
+    /// Of a note without a name: the note and its place, as a file has it.
+    private static func words(_ name: OwnName) -> [String] {
+        switch name.place {
+        case .fixed(let library, let build, let offset): [name.note, build.uuidString, PlaceText.whole(KeptPlace.library(library, offset).withoutHome)]
+        case .workedOut(let text, _, _): [name.note, OwnNamesPart.withoutHome(text, [])]
+        case .thisRun(let address, _): [name.note, "", PlaceText.hex(address)]
+        }
+    }
+
     /// Changes nothing. For a question to the person when `other` is not 0.
     public func merged(with part: OwnNamesPart) throws(OwnNameRefusal) -> OwnNamesMerge {
         var plan = OwnNamesMerge(part: part)
+        var alone: [[String]: [OwnNameID]] = [:]
+        if part.names.contains(where: { $0.name.isEmpty }) {
+            for id in ids.reversed() { if let one = items[id]?.name, one.name.isEmpty { alone[Self.words(one), default: []].append(id) } }
+        }
         for (at, name) in part.names.enumerated() {
+            if name.name.isEmpty {
+                // #3504: a note without a name is there already when the same words stand at the same place.
+                if let id = alone[Self.words(name)]?.popLast(), let mine = items[id]?.name {
+                    plan.same.append(OwnNamesMerge.Meeting(at: at, id: id, mine: mine))
+                } else { plan.added.append(at) }
+                continue
+            }
             guard let id = byKey[OwnNameRule.key(name.name)], let mine = items[id]?.name else { plan.added.append(at); continue }
             let meeting = OwnNamesMerge.Meeting(at: at, id: id, mine: mine)
             if mine.place.isSame(as: name.place) { plan.same.append(meeting) } else { plan.other.append(meeting) }
@@ -367,7 +405,7 @@ public struct OwnNames: Sendable, PointerMapPrivate {
                 continue
             }
             if let old = items.removeValue(forKey: change.id) {
-                byKey[old.key] = nil
+                if !old.key.isEmpty { byKey[old.key] = nil }
                 touched.insert(old.key)
                 worked.remove(change.id)
                 stale.remove(change.id)
@@ -381,7 +419,7 @@ public struct OwnNames: Sendable, PointerMapPrivate {
         }
         for (id, item) in come {
             items[id] = item
-            byKey[item.key] = id
+            if !item.key.isEmpty { byKey[item.key] = id }
             touched.insert(item.key)
             if item.text != nil {
                 worked.insert(id)
