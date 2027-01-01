@@ -1383,7 +1383,7 @@ struct StatsPopupView: View {
         }
     }
 
-    /// Per-process network throughput (nettop-backed): name + down/up rate columns,
+    /// Per-process network throughput (NetProcessReader): name + down/up rate columns,
     /// each column headed by its colour dot. exelban's network "Top processes".
     private var networkProcesses: some View {
         let procs = store.snapshot.topByNetwork.map { pinnedRows($0, \.pid) }
@@ -1406,8 +1406,12 @@ struct StatsPopupView: View {
                               in: p.downBytesPerSec, out: p.upBytesPerSec,
                               order: procs.map(\.pid))
                 }
+                if let words = StatsRowWords.others(store.snapshot.networkOthers) {
+                    Text(words).font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary).lineLimit(1)
+                        .help("Your own programs are read at each update. The programs of macOS and of other users take longer to read, so they are read again only every few seconds.")
+                }
             } else {
-                Text("Sampling…").font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary)
+                Text(StatsRowWords.noNetwork(store.snapshot.networkOthers)).font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary)
             }
         }
     }

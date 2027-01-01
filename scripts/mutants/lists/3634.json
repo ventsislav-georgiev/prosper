@@ -1,0 +1,30 @@
+{
+  "entry": 3634,
+  "filter": "NetProcessReaderTests",
+  "mutants": [
+    {"name": "m1_a_pid_has_two_rows", "file": "app/Sources/StatsCore/NetProcessReader.swift",
+     "old": "{ row in !pids.contains(row.pid) && row", "new": "{ row in row",
+     "expect": "killed", "filter": "NetProcessReaderTests/testAPidUsedAgainIsAnotherProgram"},
+    {"name": "m2_an_old_number_of_an_own_program_comes_back", "file": "app/Sources/StatsCore/NetProcessReader.swift",
+     "old": "!pids.contains(row.pid) && row.identity.map(known.contains) != true", "new": "!pids.contains(row.pid)",
+     "expect": "killed", "filter": "NetProcessReaderTests/testTheOwnOnesAreThereBeforeTheOthers"},
+    {"name": "m3_nettop_does_not_rest", "file": "app/Sources/StatsCore/NetProcessReader.swift",
+     "old": "source.now() - $0.time >= Self.pause", "new": "source.now() - $0.time >= 0",
+     "expect": "killed", "filter": "NetProcessReaderTests/testNettopRests"},
+    {"name": "m4_rows_land_in_a_closed_popup", "file": "app/Sources/StatsCore/NetProcessReader.swift",
+     "old": "guard isOn, let rows else { return false }", "new": "guard let rows else { return false }",
+     "expect": "killed", "filter": "NetProcessReaderTests/testAfterTheCloseNothingRunsAndNothingLands"},
+    {"name": "m5_a_reading_that_ends_late_stays_open", "file": "app/Sources/StatsCore/NetProcessReader.swift",
+     "old": "guard isOn else { return (false, true, false) }", "new": "guard isOn else { return (false, false, false) }",
+     "expect": "killed", "filter": "NetProcessReaderTests/testAfterTheCloseNothingRunsAndNothingLands"},
+    {"name": "m6_loopback_counts", "file": "app/Sources/StatsCore/NetProcessReader.swift",
+     "old": "        reading.flows.removeAll(where: Self.isInside)\n", "new": "",
+     "expect": "killed", "filter": "NetProcessReaderTests/testWhatStaysInsideThisMacIsNotTraffic"},
+    {"name": "m7_the_closed_popup_keeps_the_reader", "file": "app/Sources/StatsCore/StatsPoller.swift",
+     "old": "if popupModule != .network { netProc?.leave(); (latest", "new": "if popupModule != .network { (latest",
+     "expect": "killed", "filter": "NetProcessReaderTests/testOnlyTheOpenNetworkPopupReads"},
+    {"name": "m8_every_popup_starts_nettop", "file": "app/Sources/StatsCore/StatsPoller.swift",
+     "old": "if enabled.contains(.network), popupModule == .network {", "new": "if enabled.contains(.network) {",
+     "expect": "killed", "filter": "NetProcessReaderTests/testOnlyTheOpenNetworkPopupReads"}
+  ]
+}

@@ -286,6 +286,8 @@ tag from the now-released section and put it on the new top draft.
   administrators or saved passwords are managed, and once you have signed in on a page, only you press on sign-in and
   permission pages. (#3621)
 - Browser pane: a page no longer appears after you pressed Stop, when it starts late. (#3624)
+- The network list in the menu bar popup shows your own programs at once, and costs about a third of the processor
+  time. (#3634)
 
 ## v2.215.0
 

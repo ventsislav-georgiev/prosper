@@ -54,6 +54,8 @@ public struct StatsSnapshot: Sendable {
     /// #3240: only while the popup of the GPU is open. nil: nothing to compare with yet; `.missing`: this Mac does not tell.
     public var topByGPU: ProcessAnswer<[ProcInfo]>?
     public var topByNetwork: [NetProcInfo]?
+    /// #3634: how old those of them are that are not this person's.
+    public var networkOthers = NetOthers.alike
     public var netLatency: NetLatency?
     public var netLink: NetLinkInfo?
     /// Reachability history (oldest→newest); true = an ICMP echo round-tripped.
@@ -122,6 +124,7 @@ public final class StatsPoller {
         queue.async { [self] in
             popupModule = on ? module : nil
             if popupModule != .gpu { gpuProc = nil; latest.topByGPU = nil }
+            if popupModule != .network { netProc?.leave(); (latest.topByNetwork, latest.networkOthers) = (nil, .alike) }
             if !on { latest.moments = [:] }
             guard let timer else { return }   // not running/paused → nothing to reschedule
             // Latency/connectivity are popup-only, and a background ping thread sent
@@ -160,7 +163,9 @@ public final class StatsPoller {
     private var lastReading: Double?
     private var ping: NetPingReader?
     private var netLink: NetLinkReader?
+    /// #3634: reads only while the popup of the network is open.
     private var netProc: NetProcessReader?
+    private let makeNetProc: () -> NetProcessReader
     /// Reachability while the ping thread is off (popup closed / first frame after
     /// open): event-driven, sends nothing.
     private var path: NWPathMonitor?
@@ -175,8 +180,10 @@ public final class StatsPoller {
     }
 
     init(modules: Set<StatsModule>, config: Config = Config(),
-         deliverQueue: DispatchQueue = .main, gpuProc: @escaping () -> GPUProcessReader) {
+         deliverQueue: DispatchQueue = .main, gpuProc: @escaping () -> GPUProcessReader,
+         netProc: @escaping () -> NetProcessReader = { NetProcessReader() }) {
         self.makeGPUProc = gpuProc
+        self.makeNetProc = netProc
         self.leaders = StatsLeaderBook(length: config.historyLength)
         self.enabled = modules
         self.config = config
@@ -216,6 +223,7 @@ public final class StatsPoller {
             if paused {
                 timer?.cancel(); timer = nil
                 ping?.stop()
+                netProc?.leave()
                 return
             }
             let on = procFlag.get()
@@ -243,7 +251,7 @@ public final class StatsPoller {
             topProc = nil
             ping?.stop(); ping = nil
             path?.cancel(); path = nil
-            netProc = nil; netLink = nil
+            netProc?.leave(); netProc = nil; netLink = nil
         }
     }
 
@@ -410,14 +418,14 @@ public final class StatsPoller {
                 gpuProc!.refresh(reading: taken)
             }
             takeLists()
-            if enabled.contains(.network) {
+            if enabled.contains(.network), popupModule == .network {
                 if netProc == nil {
-                    netProc = NetProcessReader()
+                    netProc = makeNetProc()
                     netProc!.onUpdate = { [weak self] in self?.deliverProcUpdate() }
                 }
                 netProc!.refresh(limit: 8)
-                latest.topByNetwork = netProc!.latest()
             }
+            takeNetwork()
         }
 
         deliver()
@@ -457,6 +465,11 @@ public final class StatsPoller {
         }
     }
 
+    private func takeNetwork() {
+        guard popupModule == .network, let netProc else { return }
+        (latest.topByNetwork, latest.networkOthers) = netProc.latest()
+    }
+
     /// Called (off-queue) by the process/network readers the instant their async
     /// sample lands. Pulls the fresh caches into `latest` and delivers immediately so
     /// a just-opened popup fills in ~1 s after open instead of waiting a poll tick.
@@ -464,7 +477,7 @@ public final class StatsPoller {
         queue.async { [self] in
             guard procFlag.get() else { return }   // popup closed mid-flight → drop
             takeLists()
-            if let n = netProc?.latest(), !n.isEmpty { latest.topByNetwork = n }
+            takeNetwork()
             deliver()
         }
     }

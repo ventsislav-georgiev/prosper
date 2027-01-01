@@ -28,6 +28,19 @@ enum StatsRowWords {
         isScore ? String(format: "%.1f", value) : ProcessFormat.watts(value) ?? "—"
     }
 
+    /// #3634: under the list of the network, where the rows of some programs are older than those of the others.
+    static func others(_ others: NetOthers) -> String? {
+        switch others {
+        case .alike: nil
+        case .awaited: "macOS and other users: sampling…"
+        case .read(let seconds): "macOS and other users: \(seconds.isFinite ? Int(min(max(seconds, 1), 86_400)) : 1) s ago"
+        }
+    }
+    /// In the place of an empty list.
+    static func noNetwork(_ others: NetOthers) -> String {
+        if case .read = others { "No program uses the network now" } else { "Sampling…" }
+    }
+
     /// The whole name, which the row may cut, and in the popup of the CPU the fast cores in the words of the Process Inspector.
     static func tip(_ row: ProcInfo, _ module: StatsModule) -> String {
         let name = "\(row.name) (pid \(row.pid))"
