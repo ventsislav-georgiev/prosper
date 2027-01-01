@@ -210,6 +210,13 @@ final class ProcessLabRegionsPane: NSView, NSTableViewDataSource, NSTableViewDel
         if let saveMemory = model?.saveMemory {
             add(ProcessLabSaveMemory.title, !regions.isEmpty, regions.isEmpty ? "Select the regions to save" : "Saves the bytes of the selected regions to a file") { saveMemory(regions.map { $0.start...$0.last }) }
         }
+        // #3532
+        let whyNot = model?.whyNotWrite
+        if let loadMemory = model?.loadMemory { add(ProcessLabLoadMemory.title, whyNot == nil, whyNot ?? ProcessLabLoadMemory.hint, loadMemory) }
+        if let fillMemory = model?.fillMemory {
+            let canWrite = one?.canWrite == true
+            add(ProcessLabFill.title, whyNot == nil && canWrite, whyNot ?? (one == nil ? needsOne : canWrite ? ProcessLabFill.hint : "This region cannot be written")) { if let one { fillMemory(one.start...one.last) } }
+        }
         let path = one?.file?.raw, isThere = path.map { $0.hasPrefix("/") && model?.isOnDisk($0) == true } ?? false
         add("Show in Finder", isThere, one == nil ? needsOne : one?.file == nil ? "No file lies in this region" : isThere ? "Shows this file in Finder" : "No file stands at this path") { [weak self] in
             if let path { self?.model?.reveal(URL(fileURLWithPath: path)) }

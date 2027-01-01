@@ -74,6 +74,15 @@
             "new": "log(\"memory of \\(program) saved: \\(all) bytes\")",
             "expect": "killed",
             "filter": "ProcessLabSaveMemoryTests/testAChosenRangeIsSavedWithItsHole"
+        },
+        {
+            "name": "m10_quitting_leaves_the_unfinished_file",
+            "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabWindow.swift",
+            "old": "self?.saving?.sheet.leave()",
+            "new": "_ = self?.saving",
+            "note": "#3532",
+            "expect": "killed",
+            "filter": "ProcessLabSaveMemoryTests/testQuittingInTheLastStepLeavesNothing"
         }
     ]
 }

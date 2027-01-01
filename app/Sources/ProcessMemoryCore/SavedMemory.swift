@@ -81,10 +81,13 @@ public struct SavedMemoryHead: Equatable, Sendable, PointerMapPrivate {
     func room(page: UInt64) -> Int? {
         guard let text = text() else { return nil }
         // "3FFFF000+1000," each, by the limit of all bytes.
-        let holes = parts.reduce(0) { $0 + Int(min($1.count, Self.mostBytes) / page / 2 + 2) * 18 }
+        let holes = parts.reduce(0) { $0 + Self.mostHoles($1.count, page: page) * 18 }
         let size = text.count + holes
         return size <= Self.most ? size : nil
     }
+
+    /// What cannot be read costs a whole page, so no more than every second one is a hole, and the two that the range cuts.
+    private static func mostHoles(_ count: UInt64, page: UInt64) -> Int { Int(min(count, mostBytes) / page / 2 + 2) }
 
     private func text() -> [UInt8]? {
         func cut(_ text: String) -> KeptJSON { .text(String(String.UnicodeScalarView(text.unicodeScalars.prefix(Self.mostText)))) }
@@ -130,6 +133,8 @@ public struct SavedMemoryHead: Equatable, Sendable, PointerMapPrivate {
         let json: KeptJSON
         do { json = try KeptJSONReader.read(bytes, limits: Self.limits) } catch { throw .damaged }
         guard case .object(let fields) = json, case .array(let items)? = fields["parts"] else { throw .damaged }
+        // #3532: a file of somebody else keeps to the limits of ours too.
+        guard rest <= Self.mostBytes else { throw .tooLarge }
         func text(_ value: KeptJSON?) throws(SavedMemoryFault) -> String? {
             guard let value else { return nil }
             guard case .text(let text) = value, text.unicodeScalars.count <= Self.mostText else { throw .damaged }
@@ -186,7 +191,10 @@ public struct SavedMemoryHead: Equatable, Sendable, PointerMapPrivate {
     private static func holes(_ text: String, in count: UInt64) throws(SavedMemoryFault) -> [Range<UInt64>] {
         var all: [Range<UInt64>] = []
         guard !text.isEmpty else { return all }
-        for word in text.split(separator: ",", omittingEmptySubsequences: false) {
+        // One word more than there may be, whatever the text is: 16 MB of it would be millions.
+        let most = mostHoles(count, page: SavedMemoryWriter.page), words = text.split(separator: ",", maxSplits: most, omittingEmptySubsequences: false)
+        guard words.count <= most else { throw .tooManyHoles }
+        for word in words {
             let ends = word.split(separator: "+", omittingEmptySubsequences: false).map { hex(String($0)) }
             guard ends.count == 2, let start = ends[0], let size = ends[1], size > 0 else { throw .damaged }
             let (end, isOver) = start.addingReportingOverflow(size)
@@ -207,7 +215,7 @@ public enum SavedMemoryRefusal: Error, Equatable, Sendable {
 /// Why a file was not read, or not written. No path and nothing of its content.
 public enum SavedMemoryFault: Error, Equatable, CaseIterable, Sendable {
     case missing, cannotRead, notOurs, newer, damaged
-    case cutShort, tooMuch, longerThanFile, headTooLong, overlap, pastEnd, noBytes, tooManyParts
+    case cutShort, tooMuch, longerThanFile, headTooLong, overlap, pastEnd, noBytes, tooManyParts, tooLarge, tooManyHoles
     case link, notAFile, folder, cannotWrite, diskFull, cancelled
 }
 
@@ -227,6 +235,8 @@ public enum SavedMemoryWords {
         case .pastEnd: "A part of this file goes past the last address there is."
         case .noBytes: "A part of this file has no bytes."
         case .tooManyParts: "This file has too many parts."
+        case .tooLarge: "This file is larger than any that Prosper saves."
+        case .tooManyHoles: "The head of this file names more gaps than there can be."
         case .link: "This name is a link to another file. Choose another name."
         case .notAFile: "Something else than a file has this name."
         case .folder: "No file can be made in this folder."
@@ -252,7 +262,17 @@ public enum SavedMemoryWords {
 /// A saved file whose head was checked against its length. Its bytes are read when they are asked for.
 public final class SavedMemoryFile: Sendable, PointerMapPrivate {
     public let head: SavedMemoryHead
-    private let descriptor: Int32, from: UInt64
+    private let descriptor: Int32, from: UInt64, path: String, stamp: Stamp
+    private struct Stamp: Equatable, PointerMapPrivate {
+        let device: dev_t, node: UInt64, size: Int64, seconds: Int, nanoseconds: Int
+        init(_ info: stat) { (device, node, size, seconds, nanoseconds) = (info.st_dev, info.st_ino, info.st_size, info.st_mtimespec.tv_sec, info.st_mtimespec.tv_nsec) }
+    }
+
+    /// #3532: the same file still has this name, and nobody has written into it since it was opened.
+    public var isAsOpened: Bool {
+        var own = stat(), named = stat()
+        return fstat(descriptor, &own) == 0 && stat(path, &named) == 0 && Stamp(own) == stamp && Stamp(named) == stamp
+    }
 
     public init(_ url: URL) throws(SavedMemoryFault) {
         // Not waiting at a pipe that has this name.
@@ -267,6 +287,7 @@ public final class SavedMemoryFile: Sendable, PointerMapPrivate {
             guard UInt64(length) <= size - first else { throw .cutShort }
             head = try SavedMemoryHead(reading: try Self.read(file, at: first, length), rest: size - first - UInt64(length))
             from = first + UInt64(length)
+            (path, stamp) = (url.path, Stamp(info))
         } catch {
             close(file)
             throw error
@@ -311,10 +332,13 @@ public final class SavedMemoryWriter: @unchecked Sendable, PointerMapPrivate {  
     private enum End { case none, named, dropped }
     private var end = End.none              // under `lock`
 
-    /// - Parameter isPlain: the bytes alone, of one part.
-    public convenience init(_ head: SavedMemoryHead, to url: URL, isPlain: Bool) throws(SavedMemoryFault) { try self.init(head, to: url, isPlain: isPlain, calls: PointerMapCalls()) }
+    /// - Parameters:
+    ///   - isPlain: the bytes alone, of one part.
+    ///   - passing: a folder of Process Lab's own, where the file is written until it is whole, when that is on the same disk: what a crash
+    ///     leaves there is swept, and nothing of who may read the chosen folder comes with it.
+    public convenience init(_ head: SavedMemoryHead, to url: URL, isPlain: Bool, passing: URL? = nil) throws(SavedMemoryFault) { try self.init(head, to: url, isPlain: isPlain, passing: passing, calls: PointerMapCalls()) }
 
-    init(_ head: SavedMemoryHead, to url: URL, isPlain: Bool, calls: PointerMapCalls) throws(SavedMemoryFault) {
+    init(_ head: SavedMemoryHead, to url: URL, isPlain: Bool, passing: URL? = nil, calls: PointerMapCalls) throws(SavedMemoryFault) {
         (self.head, self.url, self.isPlain, self.calls) = (head, url, isPlain, calls)
         guard !isPlain || head.parts.count == 1 else { throw .tooManyParts }
         guard let room = isPlain ? 0 : head.room(page: Self.page) else { throw .headTooLong }
@@ -329,7 +353,17 @@ public final class SavedMemoryWriter: @unchecked Sendable, PointerMapPrivate {  
         }
         guard all.addingReportingOverflow(at).partialValue <= calls.free(url.deletingLastPathComponent()) else { throw .diskFull }
         // For this person alone, also when the file before it was not.
-        do { file = try PointerMapPassingFile(beside: url, calls: calls, isPersons: true) } catch { throw Self.fault(error) }
+        if let passing, Self.isReady(passing, for: url.deletingLastPathComponent()),
+           let own = try? PointerMapPassingFile(beside: passing.appendingPathComponent("memory"), calls: calls, isMarked: false) { file = own } else {
+            do { file = try PointerMapPassingFile(beside: url, calls: calls, isPersons: true) } catch { throw Self.fault(error) }
+        }
+    }
+
+    /// The name can be given in one step, and the chosen folder takes it: else that would be known only after all the work.
+    private static func isReady(_ passing: URL, for folder: URL) -> Bool {
+        guard (try? PointerMapPassing.prepare(passing)) != nil, access(folder.path, W_OK | X_OK) == 0 else { return false }
+        var one = stat(), other = stat()
+        return stat(passing.path, &one) == 0 && stat(folder.path, &other) == 0 && one.st_dev == other.st_dev
     }
 
     private static func fault(_ fault: PointerMapFault) -> SavedMemoryFault {

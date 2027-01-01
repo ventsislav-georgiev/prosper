@@ -363,6 +363,12 @@ extension ProcessLabSaveMemory {
         model.reveal = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
         model.log = { log.notice("\($0, privacy: .public)") }
         model.announce = { ProcessListSaver.shared.announce($0) }
+        // Where the copy of a list waits too (ProcessLabSavedHands.live).
+        if let own = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("Prosper/Process Lab", isDirectory: true) {
+            model.write = { head, url, isPlain in
+                do throws(SavedMemoryFault) { return .success(try SavedMemoryWriter(head, to: url, isPlain: isPlain, passing: own)) } catch { return .failure(error) }
+            }
+        }
         // Not from a folder where macOS would ask the person first.
         model.version = { path in LiveProcessFacts { try? BoundedFileRead.data(URL(fileURLWithPath: $0), maxBytes: $1) }.bundle(around: path).version }
         return model

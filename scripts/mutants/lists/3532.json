@@ -1,0 +1,78 @@
+{
+    "entry": 3532,
+    "filter": "ProcessLabLargeWriteTests|ProcessLabSaveMemoryTests",
+    "mutants": [
+        {
+            "name": "m1_never_read_stretches_are_written_as_zeros",
+            "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabLoadMemory.swift",
+            "old": "new: .file(file, part: id), skips: file.head.parts[id].unread,",
+            "new": "new: .file(file, part: id),",
+            "expect": "killed",
+            "filter": "ProcessLabLargeWriteTests/testWhatIsSavedIsLoadedAtTheSameAddressAndItsHoleStays"
+        },
+        {
+            "name": "m2_an_earlier_part_is_not_put_back",
+            "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabLargeWrite.swift",
+            "old": "guard !written.isEmpty else { return finish(stop + \" Nothing was written.\") }",
+            "new": "guard written.count == .max else { return finish(stop + \" Nothing was written.\") }",
+            "expect": "killed",
+            "filter": "ProcessLabLargeWriteTests/testARefusalOfTheToolPutsBackToo"
+        },
+        {
+            "name": "m3_put_back_over_what_the_program_wrote",
+            "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabLargeWrite.swift",
+            "old": "for word in words(change) where now[word] == change.new[word] {",
+            "new": "for word in words(change) {",
+            "expect": "killed",
+            "filter": "ProcessLabLargeWriteTests/testEightBytesGoBackTogether"
+        },
+        {
+            "name": "m4_the_expected_bytes_are_those_of_the_file",
+            "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabLargeWrite.swift",
+            "old": "expected: Array(value[span]))",
+            "new": "expected: Array(fresh[span]))",
+            "expect": "killed",
+            "filter": "ProcessLabLargeWriteTests/testWhatIsSavedIsLoadedAtTheSameAddressAndItsHoleStays"
+        },
+        {
+            "name": "m5_more_is_written_than_can_be_put_back",
+            "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabLargeWrite.swift",
+            "old": "{ $0 + $1.cost }) > ProcessLabChanges.mostOfAct else",
+            "new": "{ $0 + $1.cost }) > ProcessLabChanges.mostBytes else",
+            "expect": "killed",
+            "filter": "ProcessLabLargeWriteTests/testOneActKeepsToWhatCanBePutBackToTheByte"
+        },
+        {
+            "name": "m6_the_place_the_library_had_then",
+            "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabLoadMemory.swift",
+            "old": "case .at(let address): return (address, address == part.start",
+            "new": "case .at(let address): return (part.start, address == part.start",
+            "expect": "killed",
+            "filter": "ProcessLabLargeWriteTests/testARangeOfALibraryGoesWithItAndOneIsMovedAlone"
+        },
+        {
+            "name": "m7_a_swapped_file_is_taken",
+            "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabLoadMemory.swift",
+            "old": "{ file.isAsOpened ? nil : ProcessLabLoadMemory.changed }",
+            "new": "{ file.isAsOpened || !file.head.parts.isEmpty ? nil : ProcessLabLoadMemory.changed }",
+            "expect": "killed",
+            "filter": "ProcessLabLargeWriteTests/testAFileThatChangedWhileTheSheetIsOpenIsRefusedAtTheWrite"
+        },
+        {
+            "name": "m8_it_writes_while_the_lab_only_reads",
+            "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabLargeWrite.swift",
+            "old": "phase == .form && isOpen && mayChange && session.changing == .yes && isCompared",
+            "new": "phase == .form && isOpen && isCompared",
+            "expect": "killed",
+            "filter": "ProcessLabLargeWriteTests/testWithoutTheYesNothingIsAskedOfTheTool"
+        },
+        {
+            "name": "m9_a_fill_goes_past_its_last_address",
+            "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabFill.swift",
+            "old": "range: low...high, new: .again(bytes))",
+            "new": "range: low...high + 1, new: .again(bytes))",
+            "expect": "killed",
+            "filter": "ProcessLabLargeWriteTests/testFillWithOneByteThreeOverTenAndAText"
+        }
+    ]
+}

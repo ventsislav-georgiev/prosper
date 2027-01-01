@@ -257,7 +257,7 @@ final class ProcessLabChangesList: ObservableObject {
         let row = rows[row], act = acts[row.act], item = self.item(row)
         switch column {
         case .time: return .init(text: row.isInside ? "" : act.time.formatted(Date.FormatStyle(date: .omitted, time: .standard, locale: locale)))
-        case .from: return .init(text: row.isInside ? "" : act.from.title)
+        case .from: return .init(text: row.isInside ? "" : act.from.short, hint: act.from.short == act.from.title ? nil : act.from.title)
         case .address:
             guard let item else { return .init(text: "\(opened.contains(act.id) ? "\u{25BE}" : "\u{25B8}") \(number(act.items.count)) places", hint: "Double-click or Return shows each of them") }
             let hex = "0x" + PlaceText.hex(item.address), own = name(item.address), text = own ?? place(item.address)

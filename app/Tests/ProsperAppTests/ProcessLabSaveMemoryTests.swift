@@ -417,6 +417,39 @@ final class ProcessLabSaveMemoryTests: XCTestCase {
         XCTAssertTrue(lab.saving == nil, "it ends with the lab")
     }
 
+    /// #3532: all is read, and the disk is waited for.
+    func testQuittingInTheLastStepLeavesNothing() async throws {
+        _ = ThemeStore.shared
+        let rig = LabSessionRig(), hands = LabHands(), (lab, model) = lab(rig, hands), dir = tempDir(), isLast = Shared(false), go = DispatchSemaphore(value: 0)
+        await rig.open()
+        let s = make([Self.base...Self.base + 0xFF], rig, Program(Self.memory), ProcessLabSaveMemoryTold(), dir: dir)
+        s.model.write = { head, url, isPlain in
+            var calls = PointerMapCalls()
+            calls.sync = { _ in
+                isLast.value = true
+                return go.wait(timeout: .now() + 60) == .success
+            }
+            do throws(SavedMemoryFault) { return .success(try SavedMemoryWriter(head, to: url, isPlain: isPlain, calls: calls)) } catch { return .failure(error) }
+        }
+        lab.makeSaving = { _, _ in
+            let sheet = ProcessLabSaveMemorySheet(s.model)
+            sheet.askWhere = { _, _, answer in answer(s.url) }
+            return sheet
+        }
+        model.showRegions()
+        try XCTUnwrap(lab.regions).model.saveMemory?([Self.base...Self.base + 0xFF])
+        await eventually(s, "the regions are known") { s.model.canSave }
+        s.model.save()
+        await eventually(s, "it is in the last step") { isLast.value }
+        XCTAssertEqual(try names(s).count, 1)
+        lab.quitting.post(name: NSApplication.willTerminateNotification, object: nil)
+        XCTAssertEqual(try names(s), [], "at once: nothing runs after it")
+        XCTAssertTrue(lab.saving == nil)
+        go.signal()
+        for _ in 0..<20 { await rig.settle(); try await Task.sleep(for: .milliseconds(1)) }
+        XCTAssertEqual(try names(s), [])
+    }
+
     func testReturnSavesAndEscapeEndsTheWorkBeforeTheSheet() async throws {
         let s = await stage([Self.whole], Self.large, stopAt: 1), sheet = ProcessLabSaveMemorySheet(s.model)
         var left = 0

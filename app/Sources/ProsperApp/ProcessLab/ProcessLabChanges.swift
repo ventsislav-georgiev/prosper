@@ -3,18 +3,22 @@ import ProcessMemoryCore
 
 /// #3503: what the person did when something was written.
 enum ProcessLabChangeFrom: CaseIterable {
-    case list, results, bytes, hotkey, smallPanel, undo, redo
+    case list, results, bytes, loaded, filled, hotkey, smallPanel, undo, redo
     var title: String {
         switch self {
         case .list: "List"
         case .results: "Results"
         case .bytes: "Bytes"
+        case .loaded: "Loaded from a file"
+        case .filled: "Filled"
         case .hotkey: "Hotkey"
         case .smallPanel: "Small Panel"
         case .undo: "Undo"
         case .redo: "Redo"
         }
     }
+    /// As wide as the column of the list.
+    var short: String { self == .loaded ? "Loaded" : title }
 }
 
 /// #3503: one act of the person. Whatever is written for the same object is one line.
@@ -103,7 +107,9 @@ final class ProcessLabChanges: ObservableObject {
         fileprivate(set) var items: [Item]
     }
     /// Acts, and old bytes of all of them. A short value counts as `least`: it takes at least that much itself.
-    static let most = 1_000, mostBytes = 16 << 20, least = 64
+    nonisolated static let most = 1_000, mostBytes = 16 << 20, least = 64
+    /// #3532: what one large act may take, so that it and its own way back have room here together.
+    static let mostOfAct = mostBytes / 2
 
     /// The oldest first.
     private(set) var acts: [Act] = []

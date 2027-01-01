@@ -55,7 +55,8 @@ final class PointerMapPassingFile {
 
     /// - Parameter isPersons: a file in a folder that a person chose. It belongs into backups, nothing sweeps there, and not
     ///   every disk a person has knows locks.
-    init(beside file: URL, calls: PointerMapCalls, isPersons: Bool = false) throws(PointerMapFault) {
+    /// - Parameter isMarked: false: one that will be a person's, written in a folder of our own: that is in no backup, and a mark would go along.
+    init(beside file: URL, calls: PointerMapCalls, isPersons: Bool = false, isMarked: Bool = true) throws(PointerMapFault) {
         url = PointerMapPassing.name(isPersons ? ".prosper-" : PointerMapPassing.writing, beside: file)
         self.calls = calls
         self.isPersons = isPersons
@@ -63,7 +64,7 @@ final class PointerMapPassingFile {
         // The lock tells `sweep` that somebody is at work.
         descriptor = open(url.path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW | lock, 0o600)
         guard descriptor >= 0 else { throw PointerMapFault(OldValueFault(step: .create, code: errno)) }
-        if isPersons { return }
+        if isPersons || !isMarked { return }
         var place = url, values = URLResourceValues()
         values.isExcludedFromBackup = true
         // Before the first byte. Without it the file would land in a backup, so it is not written.

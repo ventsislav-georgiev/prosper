@@ -12,7 +12,7 @@
      "old": "        isVisible = false\n        hotkeys.close { [session] in session.close() }\n", "new": "        isVisible = false\n",
      "expect": "killed", "filter": "ProcessLabWindowTests/testTheToolIsStoppedWheneverTheSessionIsLetGo", "note": "sec-1, W2"},
     {"name": "m4_quitting_stops_nothing", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabWindow.swift",
-     "old": "{ [weak self] in self?.model?.close() }", "new": "{ [weak self] in _ = self?.model }",
+     "old": "self?.model?.close()", "new": "_ = self?.model",
      "expect": "killed", "filter": "ProcessLabWindowTests/testTheToolIsStoppedWheneverTheSessionIsLetGo", "note": "sec-1, W2: Prosper quits"},
     {"name": "m5_what_is_searched_is_said", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabModel.swift",
      "old": "            note = whyNotKeep\n", "new": "            note = session.panel.fields.value\n",

@@ -147,6 +147,75 @@ final class SavedMemoryTests: XCTestCase {
         XCTAssertEqual(SavedMemoryPart(0...UInt64.max).count, .max)
     }
 
+    /// #3532: our own writer makes neither.
+    func testAFileOfAStrangerKeepsToTheLimits() throws {
+        func sized(_ count: UInt64) throws -> SavedMemoryFault? {
+            let url = name(tempDir("sized")), head = file(one("1000", String(count)), 0)
+            try Data(head).write(to: url)
+            XCTAssertEqual(truncate(url.path, off_t(head.count) + off_t(count)), 0)
+            return fault { _ = try SavedMemoryFile(url) }
+        }
+        XCTAssertNil(try sized(SavedMemoryHead.mostBytes))
+        XCTAssertEqual(try sized(SavedMemoryHead.mostBytes + 1), .tooLarge)
+        XCTAssertNil(read(file(one("1000", "8", "0+1,2+1"), 8)))
+        XCTAssertEqual(read(file(one("1000", "8", "0+1,2+1,4+1"), 8)), .tooManyHoles)
+        let many = (0..<400_000).map { String($0 * 2, radix: 16) + "+1" }.joined(separator: ",")
+        XCTAssertEqual(read(file(one("1000", "800000", many), 800_000)), .tooManyHoles)
+    }
+
+    func testAFileIsAsItWasOpenedUntilSomebodyTouchesIt() throws {
+        let url = name(tempDir()), bytes = file(one("1000", "8"), 8)
+        try Data(bytes).write(to: url)
+        let first = try SavedMemoryFile(url)
+        XCTAssertTrue(first.isAsOpened)
+        try Data(bytes).write(to: url, options: .atomic)
+        XCTAssertFalse(first.isAsOpened, "the same bytes, another file")
+        XCTAssertEqual(try first.bytes(part: 0, from: 0, count: 8).count, 8, "it is read from the one that was opened")
+        let second = try SavedMemoryFile(url)
+        XCTAssertEqual(utimes(url.path, [timeval(tv_sec: 5, tv_usec: 0), timeval(tv_sec: 5, tv_usec: 0)]), 0)
+        XCTAssertFalse(second.isAsOpened)
+    }
+
+    /// Who may read the chosen folder may not read what was written in ours.
+    func testTheUnfinishedFileLiesInOurOwnFolder() throws {
+        let all = tempDir(), dir = all.appendingPathComponent("chosen", isDirectory: true), own = all.appendingPathComponent("own", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let chmod = Process()
+        (chmod.executableURL, chmod.arguments) = (URL(fileURLWithPath: "/bin/chmod"), ["+a", "everyone allow read,file_inherit", dir.path])
+        try chmod.run()
+        chmod.waitUntilExit()
+        XCTAssertEqual(chmod.terminationStatus, 0)
+        func hasEntry(_ url: URL) -> Bool {
+            guard let list = acl_get_file(url.path, ACL_TYPE_EXTENDED) else { return false }
+            acl_free(UnsafeMutableRawPointer(list))
+            return true
+        }
+        func write(_ passing: URL?, _ middle: () throws -> Void) throws {
+            let writer = try SavedMemoryWriter(SavedMemoryHead(made: Self.made, parts: [part(0x1000, 1)]), to: name(dir), isPlain: false, passing: passing)
+            try writer.add([7], count: 1)
+            try middle()
+            try writer.finish()
+            XCTAssertEqual(try SavedMemoryFile(name(dir)).bytes(part: 0, from: 0, count: 1), [7])
+        }
+        try write(nil) { XCTAssertEqual(try names(dir).count, 1) }
+        XCTAssertTrue(hasEntry(name(dir)), "the folder hands it on")
+        try FileManager.default.removeItem(at: name(dir))
+        try write(own) {
+            XCTAssertEqual(try names(dir), [])
+            XCTAssertEqual(try names(own).first?.hasPrefix(PointerMapPassing.writing), true, "what a crash leaves is swept")
+            XCTAssertEqual(try rights(own), 0o700)
+        }
+        XCTAssertFalse(hasEntry(name(dir)))
+        XCTAssertEqual(try rights(name(dir)), 0o600)
+        XCTAssertNotEqual(try name(dir).resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true, "it is the person's: it belongs into backups")
+        XCTAssertEqual(try names(own), [])
+        // A folder that takes no file says so at once, and nothing stays in ours.
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dir.path)
+        XCTAssertEqual(fault { _ = try SavedMemoryWriter(SavedMemoryHead(made: Self.made, parts: [self.part(0, 1)]), to: self.name(dir), isPlain: false, passing: own) }, .folder)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+        XCTAssertEqual(try names(own), [])
+    }
+
     func testWhatIsNoFileIsNotRead() throws {
         let dir = tempDir()
         XCTAssertEqual(fault { _ = try SavedMemoryFile(self.name(dir)) }, .missing)

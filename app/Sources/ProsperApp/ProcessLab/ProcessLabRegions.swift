@@ -48,6 +48,9 @@ final class ProcessLabRegions: ObservableObject {
     var showTexts: (() -> Void)?
     /// #3531: the sheet that saves these regions. nil: the item is not there.
     var saveMemory: (([ClosedRange<UInt64>]) -> Void)?
+    /// #3532: the sheets that write into the program. nil: the items are not there.
+    var loadMemory: (() -> Void)?, fillMemory: ((ClosedRange<UInt64>) -> Void)?
+    var whyNotWrite: String? { ProcessLabLargeWrite.whyNot(session) }
     /// For an address like "Game+10".
     var libraries: () -> PlaceLibraries? = { nil }
     // Seams: no row asks for a real file or starts Finder.

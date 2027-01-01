@@ -475,6 +475,13 @@ final class ProcessLabRegionsTests: XCTestCase {
         let two = try XCTUnwrap(s.model.shown).rows.prefix(2).map { $0.start...$0.last }
         XCTAssertEqual(saved, [two], "all that are selected")
         XCTAssertEqual(two.count, 2)
+        // #3532: both write, so both need the yes.
+        s.model.loadMemory = {}
+        s.model.fillMemory = { _ in }
+        for title in ["Load Saved Memory\u{2026}", "Fill Memory\u{2026}"] {
+            XCTAssertFalse(try XCTUnwrap(item(s, 0, title)).isEnabled, title)
+            XCTAssertEqual(try item(s, 0, title)?.toolTip, ProcessLabLargeWrite.needsRight)
+        }
     }
 
     func testTheTextsOfAStrangerAreCleanedAndPrintedNowhere() async throws {

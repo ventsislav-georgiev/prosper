@@ -40,6 +40,12 @@ final class ProcessLabWindow {
     /// #3531: the sheet that saves memory, one at a time, over the window of the bytes or that of the regions.
     private(set) var saving: (sheet: ProcessLabSaveMemorySheet, isOfBytes: Bool)?
     var makeSaving: ([ClosedRange<UInt64>], ProcessLabModel) -> ProcessLabSaveMemorySheet = { ProcessLabSaveMemorySheet(.live($0, $1)) }
+    /// #3532: the sheet that loads saved memory or fills a range, one at a time.
+    private(set) var writing: (sheet: ProcessLabWriteSheet, isOfBytes: Bool)?
+    var makeLoading: (URL, ProcessLabModel) -> ProcessLabWriteSheet = { .loading(.live($0, $1)) }
+    var makeFilling: (ClosedRange<UInt64>, ProcessLabModel) -> ProcessLabWriteSheet = { .filling(.live($0, $1)) }
+    var askSavedMemory: (NSWindow?, @escaping (URL?) -> Void) -> Void = { ProcessLabLoadMemory.askWhich($0, $1) }
+    private var isAskingSavedMemory = false
     /// #3490: the windows of files, one for each.
     let fileBytes = ProcessLabFileBytesWindows()
     var askFile: (NSWindow?, @escaping (URL?) -> Void) -> Void = { ProcessLabSavedPanels.askWhich($0, false, $1) }
@@ -111,7 +117,12 @@ final class ProcessLabWindow {
         }
         watch(.default, NSWindow.didChangeOcclusionStateNotification, window) { [weak self] in self?.look() }
         watch(.default, NSWindow.willCloseNotification, window) { [weak self] in self?.closed() }
-        watch(quitting, NSApplication.willTerminateNotification, nil) { [weak self] in self?.model?.close() }
+        watch(quitting, NSApplication.willTerminateNotification, nil) { [weak self] in
+            // #3532: also in its last step, when all was read: nothing of an unfinished file stays.
+            self?.saving?.sheet.leave()
+            self?.writing?.sheet.leave()
+            self?.model?.close()
+        }
         present(window)
         look()
         model.saved.offer()
@@ -211,6 +222,8 @@ final class ProcessLabWindow {
             return words
         }
         new.model.saveMemory = { [weak self] in self?.save(memory: $0, isOfBytes: false) }      // #3531
+        new.model.loadMemory = { [weak self] in self?.loadMemory(isOfBytes: false) }      // #3532
+        new.model.fillMemory = { [weak self] in self?.fillMemory($0, isOfBytes: false) }
         new.onClose = { [weak self] in
             self?.endSaving(isOfBytes: false)
             self?.regions = nil
@@ -240,6 +253,8 @@ final class ProcessLabWindow {
             window.model.showCode = { [weak self] in self?.showCode($0) }      // #3481
             window.model.showPicture = { [weak self] in self?.showPicture($0) }        // #3502
             window.model.saveMemory = { [weak self] in self?.save(memory: [$0], isOfBytes: true) }      // #3531
+            window.model.loadMemory = { [weak self] in self?.loadMemory(isOfBytes: true) }      // #3532
+            window.model.fillMemory = { [weak self] in self?.fillMemory($0, isOfBytes: true) }
             window.onClose = { [weak self] in
                 self?.endSaving(isOfBytes: true)
                 self?.bytes = nil
@@ -254,14 +269,45 @@ final class ProcessLabWindow {
     private func save(memory ranges: [ClosedRange<UInt64>], isOfBytes: Bool) {
         guard let model, let over = isOfBytes ? bytes?.window : regions?.window else { return }
         // One that stands over the other window is ended only by the person.
-        if let saving { return present(saving.sheet.sheetParent ?? over) }
+        if let sheet = saving?.sheet ?? writing?.sheet { return present(sheet.sheetParent ?? over) }
         let sheet = makeSaving(ranges, model)
         sheet.onLeave = { [weak self] in self?.saving = nil }
         saving = (sheet, isOfBytes)
         begin(sheet, over)
     }
     /// The window below it closes: the work ends, and nothing of its file stays.
-    private func endSaving(isOfBytes: Bool) { if let saving, saving.isOfBytes == isOfBytes { saving.sheet.leave() } }
+    private func endSaving(isOfBytes: Bool) {
+        if let saving, saving.isOfBytes == isOfBytes { saving.sheet.leave() }
+        // #3532: what it has written is put back.
+        if let writing, writing.isOfBytes == isOfBytes { writing.sheet.leave() }
+    }
+
+    /// #3532: asks for the file first.
+    private func loadMemory(isOfBytes: Bool) {
+        guard let model, !isAskingSavedMemory, ProcessLabLargeWrite.whyNot(model.session) == nil, let over = isOfBytes ? bytes?.window : regions?.window else { return }
+        if let sheet = saving?.sheet ?? writing?.sheet { return present(sheet.sheetParent ?? over) }
+        isAskingSavedMemory = true
+        askSavedMemory(over) { [weak self] url in
+            guard let self else { return }
+            isAskingSavedMemory = false
+            if let url, let model = self.model { begin(makeLoading(url, model), isOfBytes) }
+        }
+    }
+    private func fillMemory(_ range: ClosedRange<UInt64>, isOfBytes: Bool) {
+        guard let model, ProcessLabLargeWrite.whyNot(model.session) == nil else { return }
+        begin(makeFilling(range, model), isOfBytes)
+    }
+    private func begin(_ sheet: ProcessLabWriteSheet, _ isOfBytes: Bool) {
+        // The window can be gone since the file was asked for.
+        guard let over = isOfBytes ? bytes?.window : regions?.window else { return sheet.model.end() }
+        if let there = saving?.sheet ?? writing?.sheet {
+            sheet.model.end()
+            return present(there.sheetParent ?? over)
+        }
+        sheet.onLeave = { [weak self] in self?.writing = nil }
+        writing = (sheet, isOfBytes)
+        begin(sheet, over)
+    }
 
     /// #3481
     private func showCode(_ address: UInt64?) {

@@ -49,6 +49,8 @@ final class ProcessLabBytes: ObservableObject, ProcessLabBytesPlaces {
     var showPicture: ((UInt64) -> Void)?
     /// #3531: opens the sheet that saves these bytes.
     var saveMemory: ((ClosedRange<UInt64>) -> Void)?
+    /// #3532: the sheets that write into the program. nil: the items are not there.
+    var loadMemory: (() -> Void)?, fillMemory: ((ClosedRange<UInt64>) -> Void)?
     /// #3490: a file was dropped here.
     var onOpenFile: (URL) -> Void = { _ in }
 
@@ -459,7 +461,14 @@ final class ProcessLabBytes: ObservableObject, ProcessLabBytesPlaces {
         let picture = showPicture.map { show in ProcessMenuItem(title: ProcessLabPictureWindow.showTitle) { show(at) } }     // #3502
         let range = view.selection?.range ?? at...at
         let save = saveMemory.map { show in ProcessMenuItem(title: ProcessLabSaveMemory.title) { show(range) } }     // #3531
-        return [follow] + [code, picture, save].compactMap { $0 } + [add]
+        // #3532
+        let whyNot = ProcessLabLargeWrite.whyNot(session)
+        let load = loadMemory.map { show in ProcessMenuItem(title: ProcessLabLoadMemory.title, run: show) }
+        let fill = fillMemory.map { show in ProcessMenuItem(title: ProcessLabFill.title) { show(range) } }
+        load?.toolTip = whyNot ?? ProcessLabLoadMemory.hint
+        fill?.toolTip = whyNot ?? ProcessLabFill.hint
+        for item in [load, fill] { item?.isEnabled = whyNot == nil }
+        return [follow] + [code, picture, save, load, fill].compactMap { $0 } + [add]
     }
 
     /// For Command-F; Command-L has that of `goTo`.
