@@ -1,0 +1,24 @@
+{
+  "entry": 3556,
+  "filter": "PracticeWindowTests",
+  "mutants": [
+    {"name": "m1_the_clock_runs_while_hidden", "file": "app/Sources/ProcessLabPractice/PracticeModel.swift",
+     "old": "            stop?()\n            stop = nil\n            guard isSeen else { return }", "new": "            guard isSeen else { return }\n            stop?()\n            stop = nil",
+     "expect": "killed", "filter": "PracticeWindowTests/testItLooksFourTimesASecondAndOnlyWhileItCanBeSeen", "note": "covered, and it goes on looking"},
+    {"name": "m2_the_bar_says_its_number", "file": "app/Sources/ProcessLabPractice/PracticeView.swift",
+     "old": "PracticeSpoken(name: PracticeWords.bar, text: was.rawValue)", "new": "PracticeSpoken(name: PracticeWords.bar, text: \"\\(was.rawValue), \\(Int(share * 400))\")",
+     "expect": "killed", "filter": "PracticeWindowTests/testTheBarSaysWhichWayItWentAndNeverItsNumber", "note": "the step is solved by listening"},
+    {"name": "m3_any_bundle_will_do", "file": "app/Sources/ProcessLabPractice/PracticeWindow.swift",
+     "old": "{ bundle == identifier }", "new": "{ bundle != nil }",
+     "expect": "killed", "filter": "PracticeWindowTests/testItOpensOneWindowWithoutTakingTheKeyboardAndEndsWithIt", "note": "the shipped one beside Prosper would run; this filter starts no program"},
+    {"name": "m4_the_air_is_spoken", "file": "app/Sources/ProcessLabPractice/PracticeModel.swift",
+     "old": " && step != 4 && isSeen", "new": " && isSeen",
+     "expect": "killed", "filter": "PracticeWindowTests/testTheAirIsSpokenOnlyAtTheEnd", "note": "VoiceOver would talk over the lab"},
+    {"name": "m5_a_lab_button_has_another_name", "file": "app/Sources/ProcessLabPractice/PracticeWords.swift",
+     "old": "follow = \"Follow Pointers\"", "new": "follow = \"Follow the Pointers\"",
+     "expect": "killed", "filter": "PracticeWindowTests/testTheWordsOfTheLabAreTheLabsOwn", "note": "the hint names a button that is not there"},
+    {"name": "m6_done_takes_the_tick_of_another_step", "file": "app/Sources/ProcessLabPractice/PracticeModel.swift",
+     "old": "if look.done { done.insert(step) }", "new": "if look.done { done = [step] }",
+     "expect": "killed", "filter": "PracticeWindowTests/testEachStepIsPressedDoneAndStartedAgainThroughTheView", "note": "one tick at most"}
+  ]
+}

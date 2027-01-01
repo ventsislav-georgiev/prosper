@@ -38,12 +38,13 @@ final class ProcessMemoryToolPauseTests: XCTestCase {
                      "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer", "/Applications/Prosper.app/Contents/MacOS/Prosper"] {
             XCTAssertTrue(LabBrakes.hold(path), path)
         }
-        for path in ["/Applications/Shop.app/Contents/MacOS/Shop", "/Users/example/Dock/shop", ""] { XCTAssertFalse(LabBrakes.hold(path), path) }
+        for path in ["/Applications/Shop.app/Contents/MacOS/Shop", "/Users/example/Dock/shop", "/Users/example/Practice.app/Contents/MacOS/ProcessLabPractice", ""] { XCTAssertFalse(LabBrakes.hold(path), path) }
         let manifest = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Package.swift"), encoding: .utf8)
         let programs = manifest.matches(of: /\.executableTarget\(\s*name: "(\w+)"/).map { String($0.1) }
         XCTAssertTrue(programs.contains("ProsperMemoryTool"), "the manifest was read")
-        XCTAssertEqual(programs.filter { !LabBrakes.hold("/x/" + $0) }.sorted(), ["E2EHost", "MemoryPractice", "MemoryPracticeTool"], "only what no person has")
+        XCTAssertEqual(programs.filter { !LabBrakes.hold("/x/" + $0) }.sorted(), ["E2EHost", "MemoryPractice", "MemoryPracticeTool", "ProcessLabPracticeApp"],
+                       "only what no person has, and the practice program, in which a person tries Pause")
     }
 
     // MARK: one at a time

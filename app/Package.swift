@@ -455,6 +455,18 @@ let package = Package(
         .target(
             name: "PracticeValues"
         ),
+        // #3556: its window: views, texts, colours and the one model that looks at the values. macOS and PracticeValues alone, nothing
+        // of Prosper. App-only, as the program below.
+        .target(
+            name: "ProcessLabPractice",
+            dependencies: ["PracticeValues"]
+        ),
+        // #3556: that program, main.swift alone, so that tests reach the rest. It ends at once outside its own bundle. bundle.sh does not
+        // take it along yet.
+        .executableTarget(
+            name: "ProcessLabPracticeApp",
+            dependencies: ["ProcessLabPractice"]
+        ),
         // #3048: value types, compare rules and typed text of the memory scan. Pure Foundation: it reads bytes it is
         // handed, never another process. App-only: the root Package.swift does not offer it.
         .target(
@@ -608,7 +620,7 @@ let package = Package(
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
             name: "ProsperAppTests",
-            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "ProsperExtensions", "ProsperExtensionsMac", "ProsperBlockCore", "ProsperWebBlock", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore", "ProcessMemoryCore", "InstructionCore", "ImageUsesCore", "InstructionLines", "InstructionEncoderCore", "ProcessMemoryToolCore", "ProcessMemoryToolQuestion", "ProcessMemoryToolAppSide", "ProcessMemoryRestore", "ProcessMemoryRestoreWire", "ProcessMemoryRestoreMach", "ProcessHelperCore", "ProcessHelperAppSide", "ProcessHelperService", "ProtectedPrograms", "ProsperAppStageCore", "ProsperAppBlock", "PracticeValues",
+            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "ProsperExtensions", "ProsperExtensionsMac", "ProsperBlockCore", "ProsperWebBlock", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore", "ProcessMemoryCore", "InstructionCore", "ImageUsesCore", "InstructionLines", "InstructionEncoderCore", "ProcessMemoryToolCore", "ProcessMemoryToolQuestion", "ProcessMemoryToolAppSide", "ProcessMemoryRestore", "ProcessMemoryRestoreWire", "ProcessMemoryRestoreMach", "ProcessHelperCore", "ProcessHelperAppSide", "ProcessHelperService", "ProtectedPrograms", "ProsperAppStageCore", "ProsperAppBlock", "PracticeValues", "ProcessLabPractice",
                            .product(name: "ProsperExtensionKit", package: "ExtensionKit"),
                            .product(name: "ProsperCore", package: "Core")]
         ),
