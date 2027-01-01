@@ -28,6 +28,8 @@ struct ProcessLabScriptLimits: Sendable {
     var memory = 32 << 20
     /// Of the text itself, from one wait to the next. The largest there is: Stop ends it, not a clock.
     var steps = Int32.max
+    /// The `every` of a script that are there at once, with its text. They are counted outside of its memory.
+    var tasks = 1_000
     /// Real time of one piece of an `every`.
     var round = Duration.seconds(1)
 }

@@ -15,9 +15,9 @@ struct ProcessLabScriptOutput: Sendable {
     /// To be shown above the lines.
     var notice: String? { isCut ? "Older lines are gone: the output keeps the newest 10,000 lines and 1 MB." : nil }
 
-    /// One `print`; each line of it counts.
-    mutating func add(text: String) {
-        for line in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) { add(line: Self.short(line)) }
+    /// One `print`; each line of it counts. `words` gets a line that is short already.
+    mutating func add(text: String, _ words: (String) -> String = { $0 }) {
+        for line in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) { add(line: words(Self.short(line))) }
     }
 
     /// What came later.

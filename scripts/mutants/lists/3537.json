@@ -28,6 +28,9 @@
      "expect": "killed", "filter": "ProcessLabScriptTests/testTheNinthIsRefused"},
     {"name": "m9_the_app_is_told_for_each_line", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptRun.swift",
      "old": "return max(0, lastTold + Self.pause - time.now)", "new": "return 0",
-     "expect": "killed", "filter": "ProcessLabScriptTests/testTheAppIsToldTenTimesASecondAtMost"}
+     "expect": "killed", "filter": "ProcessLabScriptTests/testTheAppIsToldTenTimesASecondAtMost"},
+    {"name": "m10_everys_without_a_limit", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptRun.swift",
+     "old": "            guard pace.tasks.count < limits.tasks else { return 0 }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabScriptTests/testEverysHaveALimitAlsoWithoutMemory"}
   ]
 }

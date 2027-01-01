@@ -97,14 +97,15 @@ final class ProcessLabScriptRun: @unchecked Sendable {
 
     private func prepare(_ lua: LuaRuntime, _ pace: Pace) throws {
         lua.register("rest") { pace.rest = ($0.numberArgument(1) ?? 0) / 1_000; return 0 }
-        lua.register("task") { [time] lua in
+        lua.register("task") { [time, limits] lua in
+            guard pace.tasks.count < limits.tasks else { return 0 }
             pace.last += 1
             let now = time.now
             pace.tasks[pace.last] = Pace.Task(due: now, round: now, step: (lua.numberArgument(1) ?? 0) / 1_000)
             lua.push(Double(pace.last))
             return 1
         }
-        lua.register("out") { self.print(ProcessLabScriptLines.plain($0.stringArgument(1) ?? "")); return 0 }
+        lua.register("out") { self.print($0.stringArgument(1) ?? ""); return 0 }
         lua.register("fault") { lua in
             guard let sentence = pace.sentence else { return 0 }
             pace.sentence = nil
@@ -167,7 +168,9 @@ final class ProcessLabScriptRun: @unchecked Sendable {
     // MARK: - To the main actor
 
     private func print(_ text: String) {
-        change { $0.output.add(text: text); return true }
+        var new = ProcessLabScriptOutput()   // made before the lock, which the main actor takes too
+        new.add(text: text, ProcessLabScriptLines.plain)
+        change { $0.output.add(new); return true }
     }
 
     private func show(isWaiting: Bool) {

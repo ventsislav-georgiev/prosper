@@ -44,7 +44,10 @@ enum ProcessLabScriptLines {
         function own.every(ms, f)
           local time = length(ms, "every", 20)
           if type(f) ~= "function" then error("every needs a function after the time: every(1000, function() ... end).", 2) end
-          tasks[task(time)] = create(function() while f() ~= false do yield() end end)
+          local co = create(function() while f() ~= false do yield() end end)
+          local id = task(time)
+          if not id then error("\(tooManyRounds)", 2) end
+          tasks[id] = co
         end
 
         function own.print(...)
@@ -75,6 +78,7 @@ enum ProcessLabScriptLines {
 
         function go(id)
           local co = tasks[tonumber(id)]
+          if not co then return "over" end   -- there was no memory left to keep it
           local fine, what = resume(co)
           if not fine then
             if type(what) == "number" then what = tostring(what) end
@@ -102,6 +106,7 @@ enum ProcessLabScriptLines {
     static let noMemory = "The script needs more than 32 MB of memory."
     static let tooManySteps = "The script worked for very long without a pause. Put a wait(1) into its loop."
     static let roundTooLong = "One round of every took longer than a second. Let it do less, or put a wait(1) into it."
+    static let tooManyRounds = "A script can have at most 999 every at the same time."
     static let hasZero = "The text holds a character that cannot be seen and cannot be used here (a zero byte)."
     static let noText = "The script ended with an error that is not a text."
     static let tooDeep = "Functions call each other too deep here."
@@ -124,7 +129,8 @@ enum ProcessLabScriptLines {
     }
 
     /// An error of the compiler: it names more lines than the one in front.
-    static func mistake(_ message: String) -> ProcessLabScriptFault {
+    static func mistake(_ whole: String) -> ProcessLabScriptFault {
+        let message = String(String.UnicodeScalarView(whole.unicodeScalars.prefix(2_000)))   // it can name a word as long as the text
         let near = message.range(of: " near ", options: .backwards)?.lowerBound ?? message.endIndex   // what follows is the person's text
         let head = message[..<near].replacing(/(at|on) line (\d+)/) { "\($0.1) line \(own(String($0.2)) ?? 0)" }
         let tail = message[near...] == " near <eof>" ? " at the end of the text" : String(message[near...])

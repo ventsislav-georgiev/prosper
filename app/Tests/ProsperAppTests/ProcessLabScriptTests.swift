@@ -253,6 +253,43 @@ final class ProcessLabScriptTests: XCTestCase {
         XCTAssertEqual(rig.fault, "6: The script worked for very long without a pause. Put a wait(1) into its loop.")
     }
 
+    /// The rounds are kept outside of the script's memory, so a script without any left must not add to them for ever.
+    func testEverysHaveALimitAlsoWithoutMemory() async {
+        let rig = ScriptRig()
+        await rig.play("local n = 0 for i = 1, 999 do every(20, function() n = n + 1 return false end) end\nprint(pcall(every, 20, print))\nwait(1)\nprint(n)\nevery(20, function() return false end)")
+        XCTAssertEqual(rig.lines, ["false\tA script can have at most 999 every at the same time.", "999"])
+        XCTAssertEqual(rig.runner.state, .ended, rig.fault)
+        let full = ScriptRig()
+        await full.play("""
+            local function f() return false end
+            local all = {}
+            for _, size in ipairs({1000000, 10000, 100, 1}) do
+              pcall(function() while true do all = {all, string.rep('x', size) .. size} end end)
+            end
+            local fine = true
+            for i = 1, 3000 do fine = pcall(every, 20, f) end
+            all = nil
+            note(fine)
+            """)
+        XCTAssertEqual(full.runner.state, .ended, full.fault)
+    }
+
+    /// Long texts are cut before anything is looked for in them.
+    func testALongLineAndALongWordAreCutFirst() async {
+        let rig = ScriptRig()
+        await rig.play("local fine, e = pcall(error, 'x') fine, e = pcall(function() error('in') end)\nprint(e .. string.rep('y', 500000) .. e)\nprint(string.rep('\\n', 999999))")
+        XCTAssertEqual(rig.lines.count, 10_000)
+        let one = ScriptRig()
+        await one.play("local fine, e = pcall(function() error('in') end)\nprint(e .. string.rep('y', 500000) .. e)")
+        XCTAssertEqual(one.lines.first?.hasPrefix("line 1: inyyy"), true)
+        XCTAssertLessThanOrEqual(one.lines.first?.unicodeScalars.count ?? .max, 4_096)
+        let word = ScriptRig()
+        await word.play("x = = " + String(repeating: "z", count: 300_000))
+        XCTAssertTrue(word.fault.hasPrefix("1: This cannot be read: "), String(word.fault.prefix(200)))
+        await word.play("x = 1 " + String(repeating: "z", count: 300_000))
+        XCTAssertLessThan(word.fault.unicodeScalars.count, 2_100)
+    }
+
     func testTheOutputKeepsTheNewest() {
         var output = ProcessLabScriptOutput()
         for n in 1...10_000 { output.add(text: "\(n)") }
