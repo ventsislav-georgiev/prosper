@@ -87,13 +87,16 @@ public enum KeptValue {
         return bytes(of: try number(trimmed, kind, locale), kind)
     }
 
+    /// Whether a number calculates with this instead of taking it as its new value.
+    package static func isStep(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).first.map("+*/".contains) == true }
+
     /// What a typed change makes of a row's own value `own`. "+5", "*2" and "/2" at the start calculate; everything
     /// else is the new value, "-5" too, since the list shows minus five that way. "+-5" takes five away.
     /// `stops` (#3450): "+" ends at the limit of the kind instead of being refused; it never goes around it.
     public static func change(_ text: String, own: [UInt8]?, kind: ValueType, hex: Bool,
                               locale: Locale, stops: Bool = false) throws(KeptMiss) -> [UInt8] {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let sign = trimmed.first, "+*/".contains(sign) else {
+        guard isStep(trimmed), let sign = trimmed.first else {
             return try bytes(trimmed, kind: kind, hex: hex, locale: locale)
         }
         let rest = String(trimmed.dropFirst())

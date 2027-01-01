@@ -689,6 +689,11 @@ enum KeptTableWords {
         func number(_ value: Int) -> String { value.formatted(.number.locale(locale)) }
         return "\(number(count)) of \(number(all)) rows below cannot be held now and \(count == 1 ? "was" : "were") left as \(count == 1 ? "it was" : "they were")."
     }
+    /// #3631: of a value that was raised or lowered with the rows below it.
+    static func notAdded(_ count: Int, of all: Int, locale: Locale) -> String {
+        func number(_ value: Int) -> String { value.formatted(.number.locale(locale)) }
+        return KeptValueWindow.noAdding + " \(number(count)) of \(number(all)) rows below \(count == 1 ? "is a text or bytes and was left as it was" : "are texts or bytes and were left as they were")."
+    }
     /// `rest`: #3527: those that cannot be held. They do not count for "all".
     static func held(_ count: Int, of all: Int, rest: Int = 0, locale: Locale) -> String {
         func number(_ value: Int) -> String { value.formatted(.number.locale(locale)) }

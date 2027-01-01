@@ -1,0 +1,12 @@
+{
+  "entry": 3631,
+  "filter": "ProcessLabHotkeysTests",
+  "mutants": [
+    {"name": "m1_a_raise_writes_letters_into_the_texts_below", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "let out = isStep ? below.filter { box.list[$0]?.data?.kind.hasRoom == true } : []", "new": "let out = isStep ? below.filter { _ in false } : []",
+     "expect": "killed", "filter": "ProcessLabHotkeysTests/testRaisingANumberLeavesTextsAndBytesBelowItAlone"},
+    {"name": "m2_nobody_says_how_many_were_left_out", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "if report != nil, !out.isEmpty {", "new": "if report != nil, out.count > below.count {",
+     "expect": "killed", "filter": "ProcessLabHotkeysTests/testRaisingANumberLeavesTextsAndBytesBelowItAlone"}
+  ]
+}

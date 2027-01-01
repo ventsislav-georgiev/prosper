@@ -259,6 +259,102 @@ final class ProcessLabHotkeysTests: XCTestCase {
         XCTAssertEqual(s.rig.memory[0x2000], [255], "one step for each press")
     }
 
+    // MARK: #3631: a change that calculates goes only to the numbers below
+
+    /// A number with a text, two bytes and a number below it, at 1000, 2000, 3000 and 4000.
+    private func mixed() async throws -> (Rig, [KeptID]) {
+        let s = Rig(), two = try XCTUnwrap(KeptLength(2)), six = try XCTUnwrap(KeptLength(6))
+        func row(_ name: String, _ address: UInt64, _ kind: KeptKind) -> KeptContent { KeptContent(name: name, data: KeptData(place: .address(address), kind: kind)) }
+        s.rig.memory = [0x1000: LabSessionRig.bytes(5), 0x2000: Array("closed".utf8), 0x3000: [1, 2], 0x4000: LabSessionRig.bytes(10)]
+        await s.open()
+        let ids = s.rig.kept.add([row("coins", 0x1000, .number(.int32)), row("sign", 0x2000, .text(.utf8, six, isEnded: false)), row("raw", 0x3000, .bytes(two)), row("gems", 0x4000, .number(.int32))])
+        s.rig.end()
+        XCTAssertEqual(ids.count, 4)
+        return (s, ids)
+    }
+    private func below(_ s: Rig, _ ids: [KeptID]) throws -> KeptID {
+        let top = try XCTUnwrap(ids.first)
+        s.rig.kept.move(Set(ids.dropFirst()), to: .into(top))
+        s.rig.kept.setBelow([top], .changes, true)
+        s.rig.end()
+        XCTAssertEqual(s.rig.kept.list.rowsBelow(top, passing: .changes), Array(ids.dropFirst()))
+        return top
+    }
+    private func check(_ s: Rig, _ numbers: [Int32], _ line: UInt = #line) {
+        XCTAssertEqual([0x1000, 0x4000].map { s.rig.memory[$0] }, numbers.map { LabSessionRig.bytes($0) }, line: line)
+        XCTAssertEqual(s.rig.memory[0x2000], Array("closed".utf8), line: line)
+        XCTAssertEqual(s.rig.memory[0x3000], [1, 2], line: line)
+        XCTAssertEqual(Set(s.rig.changes.joined().map(\.address)), [0x1000, 0x4000], "the two others were not written at all", line: line)
+    }
+    private static let twoLeft = "Only numbers can be added to or taken from. 2 of 3 rows below are texts or bytes and were left as they were."
+
+    func testRaisingANumberLeavesTextsAndBytesBelowItAlone() async throws {
+        let (s, ids) = try await mixed(), top = try below(s, ids)
+        s.add(.row(top), .raise, Rig.k, "5")
+        s.add(.row(top), .lower, Rig.j, "2")
+        s.down()
+        await s.rig.serve()
+        check(s, [10, 15])
+        XCTAssertEqual(s.rig.kept.problem, Self.twoLeft)
+        s.down(Rig.j)
+        await s.rig.serve()
+        check(s, [8, 13])
+        XCTAssertEqual(s.rig.kept.problem, Self.twoLeft)
+        XCTAssertEqual(s.world.sounds, [ProcessLabHotkeys.sounds.done, ProcessLabHotkeys.sounds.done])
+        await s.undo()
+        await s.undo()
+        check(s, [5, 10])
+    }
+
+    func testAnAmountTypedForANumberLeavesTextsAndBytesBelowItAlone() async throws {
+        let (s, ids) = try await mixed(), top = try below(s, ids)
+        s.rig.kept.change([top], to: " +5")
+        await s.rig.serve()
+        check(s, [10, 15])
+        XCTAssertEqual(s.rig.kept.problem, Self.twoLeft)
+        s.rig.obstacles[0x4000] = .protected
+        s.rig.kept.change([top], to: "*2")
+        await s.rig.serve()
+        check(s, [20, 15])
+        let said = s.rig.kept.problem ?? ""
+        XCTAssertTrue(said.hasPrefix("1 of 2 ") && said.hasSuffix(Self.twoLeft), said)
+    }
+
+    func testAnAmountTypedForAGroupGoesToItsNumbersOnly() async throws {
+        let (s, ids) = try await mixed(), group = try XCTUnwrap(s.rig.kept.newGroup(Set(ids)))
+        s.rig.kept.setBelow([group], .changes, true)
+        s.rig.end()
+        s.rig.kept.change([group], to: "+5")
+        await s.rig.serve()
+        check(s, [10, 15])
+        XCTAssertEqual(s.rig.kept.problem, Self.twoLeft.replacingOccurrences(of: "of 3", with: "of 4"))
+    }
+
+    func testAValueThatIsSetGoesToEveryRowBelowAsBefore() async throws {
+        let (s, ids) = try await mixed(), top = try below(s, ids)
+        s.add(.row(top), .set, Rig.k, "12")
+        s.down()
+        await s.rig.serve()
+        XCTAssertEqual([0x1000, 0x4000].map { s.rig.memory[$0] }, [LabSessionRig.bytes(12), LabSessionRig.bytes(12)])
+        // The made-up tool has at an address only what was written last.
+        XCTAssertEqual(s.rig.memory[0x2000], Array("12".utf8))
+        XCTAssertEqual(s.rig.memory[0x3000], [0x12])
+        XCTAssertNil(s.rig.kept.problem)
+    }
+
+    /// Of a text "+5" is a text, also for the texts below it.
+    func testATextThatBeginsWithASignGoesToTheTextsBelow() async throws {
+        let (s, ids) = try await mixed()
+        let more = s.rig.kept.add([KeptContent(name: "door", data: KeptData(place: .address(0x5000), kind: .text(.utf8, try XCTUnwrap(KeptLength(6)), isEnded: false)))])
+        s.rig.memory[0x5000] = Array("opened".utf8)
+        s.rig.end()
+        let top = try below(s, [try XCTUnwrap(ids.dropFirst().first)] + more)
+        s.rig.kept.change([top], to: "+5")
+        await s.rig.serve()
+        XCTAssertEqual([0x2000, 0x5000].map { s.rig.memory[$0] }, [Array("+5".utf8), Array("+5".utf8)])
+        XCTAssertNil(s.rig.kept.problem)
+    }
+
     func testStoppingAtTheLimitsOfEachKind() throws {
         let en = Locale(identifier: "en_US")
         func bytes<T>(_ value: T) -> [UInt8] { withUnsafeBytes(of: value) { Array($0) } }

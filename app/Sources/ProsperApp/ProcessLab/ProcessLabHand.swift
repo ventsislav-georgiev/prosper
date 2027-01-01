@@ -244,7 +244,10 @@ final class ProcessLabHand {
     private func change(_ ids: Set<KeptID>, to text: String, locale: Locale, in box: any ProcessLabWritten, from: ProcessLabChangeFrom, press: ProcessLabPress? = nil) {
         // #3508: a group that hands the value on has none itself, and is not one of those that cannot take it.
         let below = box.list.rowsBelow(ids, passing: .changes)
-        let own = ids.filter { box.list[$0].map { !$0.isGroup || !$0.below.contains(.changes) } ?? true }, ids = own.union(below)
+        let own = ids.filter { box.list[$0].map { !$0.isGroup || !$0.below.contains(.changes) } ?? true }
+        // #3631: "+5" that a number takes, or a group hands to one, is nothing to be written as letters into a text or bytes below.
+        let isStep = KeptValue.isStep(text) && (own.isEmpty ? Set(below) : own).contains { box.list[$0]?.data?.kind.calculates == true }
+        let out = isStep ? below.filter { box.list[$0]?.data?.kind.hasRoom == true } : [], ids = own.union(below).subtracting(out)
         (left, lost) = (nil, lost.filter { !ids.contains($0.key) })
         let stops = press != nil
         var trial = box.list
@@ -278,6 +281,9 @@ final class ProcessLabHand {
             }
             let report = await carryOut(plan, in: box, from: from, shown: shown, press: press) { write, now throws(KeptMiss) in try box.list.again(write, typed: text, over: now, locale: locale, stops: stops) }
             isDone = report?.changed ?? 0 > 0
+            if report != nil, !out.isEmpty {
+                kept.say([kept.problem, KeptTableWords.notAdded(out.count, of: below.count, locale: kept.locale)].compactMap { $0 }.joined(separator: " "))
+            }
             if isDone, let act = box.list.undoAct {
                 let link = box.steps.register(act)
                 press?.step = (box.list.stepNumber, link)
