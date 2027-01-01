@@ -293,6 +293,8 @@ tag from the now-released section and put it on the new top draft.
 - On a page where you signed in, an agent asks once before it presses or types there. (#3622)
 - An agent can ask to end, pause, resume or slow down one of your programs; you see which agent and which program, and
   decide. (#3632)
+- Process Inspector: a “Ports” column, and the same number in a program’s Statistics, show how many Mach ports it has.
+  (#3641)
 
 ## v2.215.0
 

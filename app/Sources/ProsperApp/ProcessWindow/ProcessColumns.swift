@@ -13,7 +13,7 @@ enum ProcessColumn: String, CaseIterable, Sendable {
     case disk, diskHistory, diskRead, diskWrite, diskReadTotal, diskWrittenTotal, diskTotal
     case networkReceive, networkSend, network, networkReceived, networkSent, networkTotal       // #3507
     case user, root, nice, background, state
-    case threads, switches, faults, wakeups, openFiles
+    case threads, switches, faults, wakeups, openFiles, ports
     case power, energy, fastCores, cycles
     case appCPU, appMemory, appPower
     case started, age, timeline, path, comment
@@ -33,7 +33,7 @@ enum ProcessColumn: String, CaseIterable, Sendable {
         case .cpuOfMac, .cpu, .cpuSystem, .cpuProgram, .gpu, .memory, .memoryChange, .residentMemory, .virtualSize,
              .disk, .diskRead, .diskWrite, .diskReadTotal, .diskWrittenTotal, .diskTotal,
              .networkReceive, .networkSend, .network, .networkReceived, .networkSent, .networkTotal,
-             .threads, .switches, .faults, .wakeups, .openFiles, .power, .energy, .cycles: true
+             .threads, .switches, .faults, .wakeups, .openFiles, .ports, .power, .energy, .cycles: true
         case .name, .pid, .parentPID, .children, .cpuHistory, .cpuAverage, .cpuTime, .gpuTime, .gpuHistory, .memoryHistory, .peakMemory,
              .diskHistory, .user, .root, .nice, .background, .state, .fastCores, .appCPU, .appMemory, .appPower, .started, .age, .timeline, .path, .comment,
              .signer, .team, .sandboxed, .hardened, .protected, .architecture, .appName, .version, .bundleID, .responsible, .session, .service, .windowTitle, .arguments, .folder: false
@@ -171,6 +171,9 @@ enum ProcessColumn: String, CaseIterable, Sendable {
         case .wakeups: return .number("Wakeups/s", "Wakeups per second", width: 100, isRate: true,
                                        lacking: { $0.numbers?.isPartial == true ? ProcessColumnSpec.refused : nil }, text: F.whole) { $0.rates?.wakeups }
         case .openFiles: return .number("Files", "Open files", width: 70, reads: .files, text: F.whole) { $0.openFiles.value.map { Double($0) } }
+        case .ports:           // #3641
+            return .number("Ports", "Mach ports", width: 70, reads: .ports, text: F.whole) { $0.ports.value.map { Double($0) } }
+                .saying(ProcessColumnSpec.aboutPorts)
 
         // #3089
         case .power:
@@ -396,6 +399,8 @@ struct ProcessColumnSpec: Sendable {
     /// #3124: what 100 % is.
     static let aboutCore = "100% is one core. A program that keeps several busy has more."
     static let aboutMac = "100% is all cores of this Mac."
+    /// #3641
+    static let aboutPorts = "Connections of this program to macOS and to other programs. A number that only grows can mean a leak."
     func saying(_ about: String) -> Self {
         var spec = self
         spec.about = about
@@ -561,6 +566,7 @@ struct ProcessColumnSpec: Sendable {
     func missing(_ row: ProcessRow, isOwn: Bool) -> String {
         if let reason = lacking?(row) { return reason }
         let isGiven: Bool? = if reads.contains(.files) { row.openFiles.isGiven }
+            else if reads.contains(.ports) { row.ports.isGiven }
             else if reads.contains(.task) { row.task.isGiven }
             else if reads.contains(.children) { row.children.map { _ in true } }
             else if reads.contains(.network) { false }

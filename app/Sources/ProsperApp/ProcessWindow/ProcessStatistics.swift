@@ -8,7 +8,7 @@ enum ProcessStatistic: String, CaseIterable, Sendable {
     case memory, memoryChange, peakMemory, virtualSize, faults, faultRate, pageIns, residentMemory
     case diskRead, diskReadRate, diskWritten, diskWriteRate, diskTotal, diskTotalRate, diskAverageRate
     case networkReceived, networkReceiveRate, networkSent, networkSendRate, networkTotal, networkRate       // #3507
-    case openFiles, threads, runningTime, wakeups
+    case openFiles, threads, ports, runningTime, wakeups
     case energy, power
 
     enum Group: String, CaseIterable, Sendable {
@@ -35,7 +35,7 @@ enum ProcessStatistic: String, CaseIterable, Sendable {
         case .memory, .memoryChange, .peakMemory, .virtualSize, .faults, .faultRate, .pageIns, .residentMemory: .memory
         case .diskRead, .diskReadRate, .diskWritten, .diskWriteRate, .diskTotal, .diskTotalRate, .diskAverageRate: .disk
         case .networkReceived, .networkReceiveRate, .networkSent, .networkSendRate, .networkTotal, .networkRate: .network
-        case .openFiles, .threads, .runningTime, .wakeups: .other
+        case .openFiles, .threads, .ports, .runningTime, .wakeups: .other
         case .energy, .power: .energy
         }
     }
@@ -84,6 +84,7 @@ enum ProcessStatistic: String, CaseIterable, Sendable {
         case .networkRate: ("Network rate", ProcessColumnSpec.aboutNetwork)
         case .openFiles: ("Open files", "Files, connections and pipes it has open now.")
         case .threads: ("Threads", "Threads it has now.")
+        case .ports: ("Mach ports", ProcessColumnSpec.aboutPorts)
         case .runningTime: ("Running time", "Since its start, by the clock of this Mac.")
         case .wakeups: ("Wakeups per second", "How often it woke a core.")
         case .energy: ("Energy", "Used since the start.")
@@ -95,7 +96,7 @@ enum ProcessStatistic: String, CaseIterable, Sendable {
         typealias F = ProcessFormat
         switch self {
         case .cpu, .cpuUser, .cpuSystem, .cpuAverage: return F.percent(value)
-        case .switches, .switchRate, .priority, .nice, .faults, .faultRate, .pageIns, .openFiles, .threads, .wakeups:
+        case .switches, .switchRate, .priority, .nice, .faults, .faultRate, .pageIns, .openFiles, .threads, .ports, .wakeups:
             return Int(exactly: value.rounded()).map { $0.formatted() }
         case .fastShare: return F.percent(value)
         case .instructionsPerCycle: return String(format: "%.2f", value)
@@ -131,7 +132,7 @@ enum ProcessStatistic: String, CaseIterable, Sendable {
     static let ofHistory: Set<ProcessStatistic> = [.cpu, .cpuUser, .cpuSystem, .cpuOfMac, .gpu, .memory, .diskReadRate, .diskWriteRate, .diskTotalRate,
                                                 .networkReceiveRate, .networkSendRate, .networkRate]
     /// By a call of its own for this program (`ProcessCounts`).
-    static let ofCounts: Set<ProcessStatistic> = [.switches, .switchRate, .priority, .virtualSize, .faults, .faultRate, .pageIns, .openFiles, .threads]
+    static let ofCounts: Set<ProcessStatistic> = [.switches, .switchRate, .priority, .virtualSize, .faults, .faultRate, .pageIns, .openFiles, .threads, .ports]
 }
 
 /// One row as it is shown.
@@ -217,6 +218,7 @@ struct ProcessStatistics {
         put(.faultRate, faults.rate)
         put(.pageIns, task?.pageIns.map { Double($0) })
         put(.threads, task.map { Double($0.threads) })
+        put(.ports, counts.ports.value.map { Double($0) })
         // The told one is counted when it comes, not once more with each reading.
         if counts.files.value != nil { toldFiles = nil }
         if toldFiles == nil { put(.openFiles, counts.files.value.map { Double($0) }) }
@@ -277,7 +279,7 @@ struct ProcessStatistics {
         case .wakeups: return rates?.wakeups
         case .energy: return numbers?.energy
         case .power: return rates?.power
-        case .switches, .switchRate, .priority, .virtualSize, .faults, .faultRate, .pageIns, .openFiles, .threads, .gpuPeak: return nil
+        case .switches, .switchRate, .priority, .virtualSize, .faults, .faultRate, .pageIns, .openFiles, .threads, .ports, .gpuPeak: return nil
         }
     }
 
@@ -311,6 +313,7 @@ struct ProcessStatistics {
         case .openFiles where toldFiles?.isCut == true && counts.files == .refused:
             return "It has more than \(toldFiles?.count.formatted() ?? "") files open. Prosper does not count further."
         case .openFiles: return asked(counts.files, refused)
+        case .ports: return asked(counts.ports, refused)
         case .switches, .faults, .pageIns: return asked(counts.task, Spec.full)
         case .switchRate: return asked(counts.task, counts.task.value?.switches == nil ? Spec.full : Spec.tooEarly)
         case .faultRate: return asked(counts.task, counts.task.value?.faults == nil ? Spec.full : Spec.tooEarly)

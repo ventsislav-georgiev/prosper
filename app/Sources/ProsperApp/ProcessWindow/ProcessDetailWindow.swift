@@ -477,9 +477,9 @@ final class ProcessDetailModel: ObservableObject {
     /// programs is asked for this one alone.
     private func count(_ row: ProcessRow) {
         statistics.take(row)
-        // The list asks for the two apart: the open files only when their column is shown.
-        guard row.task != .notAsked, row.openFiles != .notAsked else { return askCounts() }
-        count(ProcessCounts(task: row.task, files: row.openFiles))
+        // The list asks for the three apart: the open files and the ports only when their columns are shown.
+        guard row.task != .notAsked, row.openFiles != .notAsked, row.ports != .notAsked else { return askCounts() }
+        count(ProcessCounts(task: row.task, files: row.openFiles, ports: row.ports))
     }
 
     /// #3303: what macOS refuses comes from the list's own answer of the root helper, with that answer's time: the list can use

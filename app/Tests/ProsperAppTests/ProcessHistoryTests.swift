@@ -150,11 +150,11 @@ final class ProcessHistoryTests: XCTestCase {
         let clock = Clock(), keeper = ProcessLookKeeper(), id = id
         let record = ProcessRecord(id: id, parentPID: 7, userID: 501, state: .running, nice: 0, shortName: "tool")
         let source = ProcessSource(now: { clock.now }, list: { nil }, usage: { _ in ProcessUsage(cpuTicks: 0, memory: 1, diskRead: UInt64(clock.now * 100), diskWritten: 0) },
-                                   path: { _ in nil }, userName: { _ in nil })
+                                   path: { _ in nil }, userName: { _ in nil }, ports: { _ in 12 })
         func look() -> ProcessRow? {
             if case .there(let row, _) = ProcessDetailSource.look(id, record: { _ in .success(record) }, source: source, keeper: keeper) { row } else { nil }
         }
-        XCTAssertTrue(look().map { $0.rates == nil } ?? false, "the first one")
+        XCTAssertTrue(look().map { $0.rates == nil && $0.ports == .given(12) } ?? false, "the first one")
         clock.now = 2
         XCTAssertEqual(look()?.rates?.diskRead, 100)
         clock.now = 60
@@ -166,7 +166,7 @@ final class ProcessStatisticsTests: XCTestCase {
     private func counts(_ switches: UInt64? = 100, threads: Int = 4, files: Int = 9) -> ProcessCounts {
         var task = ProcessTaskNumbers(threads: threads, running: 0, switches: switches, faults: 0, virtualSize: 1 << 30, pageIns: 0)
         task.priority = 31
-        return ProcessCounts(task: .given(task), files: .given(files))
+        return ProcessCounts(task: .given(task), files: .given(files), ports: .given(1_234))
     }
     private func line(_ id: ProcessStatistic, _ lines: [ProcessStatisticLine]) throws -> ProcessStatisticLine { try XCTUnwrap(lines.first { $0.id == id }) }
 
@@ -205,13 +205,14 @@ final class ProcessStatisticsTests: XCTestCase {
         XCTAssertEqual(lines.map(\.id), ProcessStatistic.allCases)
         XCTAssertEqual(ProcessStatisticColumn.value.text(try line(.cpu, lines)), "0.0%")
         XCTAssertEqual(ProcessStatisticColumn.value.text(try line(.openFiles, lines)), "0")
+        XCTAssertEqual(ProcessStatisticColumn.value.text(try line(.ports, lines)), 1_234.formatted())
         XCTAssertEqual(ProcessStatisticCellContent(try line(.diskReadRate, lines), .value).text, "0 B/s")
         XCTAssertEqual(try line(.switchRate, lines).why, ProcessColumnSpec.tooEarly)
         for line in lines where line.id != .switchRate && line.id != .faultRate { XCTAssertTrue(ProcessStatisticColumn.value.text(line) != nil, "\(line.id)") }
 
         var other = ProcessStatistics()
         other.take(made(user: geteuid() + 1, isRefused: true, age: nil, network: .refused))
-        other.take(ProcessCounts(task: .refused, files: .refused), at: at(0), longest: 5)
+        other.take(ProcessCounts(task: .refused, files: .refused, ports: .refused), at: at(0), longest: 5)
         for line in other.lines([]) where line.id != .nice && line.id.group != .gpu {
             let cell = ProcessStatisticCellContent(line, .value)
             XCTAssertEqual([cell.text, cell.spoken], [ProcessCellContent.dash, "not known"], "\(line.id)")
@@ -352,7 +353,7 @@ final class ProcessPagesTests: XCTestCase {
                 var source = fake.source
                 source.counts = { _ in
                     while fake.held { usleep(1_000) }
-                    return ProcessCounts(task: .given(ProcessTaskNumbers(threads: 4, running: 0, switches: 123_456_789, faults: 20, virtualSize: 1 << 32)), files: .given(9))
+                    return ProcessCounts(task: .given(ProcessTaskNumbers(threads: 4, running: 0, switches: 123_456_789, faults: 20, virtualSize: 1 << 32)), files: .given(9), ports: .given(15))
                 }
                 return ProcessDetailModel(row: row, reading: reading, source: source, icon: { _, _ in nil },
                                           signals: ProcessSignals(refusal: { _ in nil }, kill: { _, _, _ in "a test" }, start: { _ in nil }),
@@ -515,7 +516,7 @@ final class ProcessPagesTests: XCTestCase {
         XCTAssertEqual(r.windows.history.taken(model.id), 4, "the main window saw all four")
     }
 
-    /// The columns State, Threads, Switches and Faults make the list ask for one of the two calls only.
+    /// The columns State, Threads, Switches and Faults make the list ask for one of the three calls only.
     func testWhatTheListDoesNotAskForIsAskedByTheWindow() async throws {
         var row = made()
         row.task = .given(ProcessTaskNumbers(threads: 5, running: 0, switches: 1, faults: 1, virtualSize: 1))
@@ -524,9 +525,15 @@ final class ProcessPagesTests: XCTestCase {
         await read(r, [row])
         XCTAssertEqual(line(.openFiles, model)?.value, 9, "\(line(.openFiles, model)?.why ?? "")")
         XCTAssertEqual(line(.threads, model)?.value, 4, "both from its own call")
+        XCTAssertEqual(line(.ports, model)?.value, 15)
         row.openFiles = .given(3)
         await read(r, [row])
-        await eventually("both from the list") { self.line(.openFiles, model)?.value == 3 && self.line(.threads, model)?.value == 5 }
+        XCTAssertEqual([line(.openFiles, model)?.value, line(.ports, model)?.value], [9, 15], "the list has no ports: all from its own call")
+        row.ports = .given(6)
+        await read(r, [row])
+        await eventually("all from the list") {
+            self.line(.openFiles, model)?.value == 3 && self.line(.threads, model)?.value == 5 && self.line(.ports, model)?.value == 6
+        }
     }
 
     func testACoveredMainWindowKeepsNothing() async throws {

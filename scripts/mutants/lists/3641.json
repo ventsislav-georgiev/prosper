@@ -1,0 +1,30 @@
+{
+  "entry": 3641,
+  "filter": "ProcessTableReadsTests|ProcessTableColumnsTests|ProcessTableColumnChoiceTests|ProcessStatisticsTests|ProcessPagesTests",
+  "mutants": [
+    {"name": "m1_the_place_that_is_never_given_out_counts", "file": "app/Sources/StatsCore/ProcessTable.swift",
+     "old": "return Int(places - free - 1)", "new": "return Int(places - free)",
+     "expect": "killed", "filter": "ProcessTableReadsTests/testAnAnswerThatIsNoTableOfPortsIsNotKnown", "note": "one port too many in every program"},
+    {"name": "m2_an_answer_of_another_length_is_believed", "file": "app/Sources/StatsCore/ProcessTable.swift",
+     "old": "guard size == 8, places <= 1 << 24", "new": "guard size > 0, places <= 1 << 24",
+     "expect": "killed", "filter": "ProcessTableReadsTests/testAnAnswerThatIsNoTableOfPortsIsNotKnown", "note": "another struct of a later macOS is read as this one"},
+    {"name": "m3_a_table_larger_than_any", "file": "app/Sources/StatsCore/ProcessTable.swift",
+     "old": "places <= 1 << 24, free < places", "new": "free < places",
+     "expect": "killed", "filter": "ProcessTableReadsTests/testAnAnswerThatIsNoTableOfPortsIsNotKnown", "note": "four billion ports"},
+    {"name": "m4_the_ports_are_read_for_the_open_files", "file": "app/Sources/StatsCore/ProcessTable.swift",
+     "old": "Self.answer(reads.contains(.ports), record", "new": "Self.answer(reads.contains(.files), record",
+     "expect": "killed", "filter": "ProcessTableReadsTests/testThePortsAreAskedForAlone", "note": "a call for each program though no column needs it"},
+    {"name": "m5_the_column_asks_for_nothing", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessColumns.swift",
+     "old": "\"Mach ports\", width: 70, reads: .ports,", "new": "\"Mach ports\", width: 70,",
+     "expect": "killed", "filter": "ProcessTableColumnChoiceTests/testThePortsAreReadOnlyWhileTheirColumnIsShown", "note": "a dash in every row"},
+    {"name": "m6_a_dash_that_says_the_wrong_reason", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessColumns.swift",
+     "old": "            else if reads.contains(.ports) { row.ports.isGiven }\n", "new": "",
+     "expect": "killed", "filter": "ProcessTableColumnsTests/testADashSaysWhy", "note": "refused, though it was not asked yet"},
+    {"name": "m7_the_window_takes_a_list_without_ports", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+     "old": "row.openFiles != .notAsked, row.ports != .notAsked else", "new": "row.openFiles != .notAsked else",
+     "expect": "killed", "filter": "ProcessPagesTests/testWhatTheListDoesNotAskForIsAskedByTheWindow", "note": "Statistics has no ports while the column Open files is shown"},
+    {"name": "m8_the_row_of_the_page_stays_empty", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessStatistics.swift",
+     "old": "        put(.ports, counts.ports.value.map { Double($0) })\n", "new": "",
+     "expect": "killed", "filter": "ProcessStatisticsTests/testZeroIsAValueAndUnknownSaysWhy", "note": "a number that is known is a dash"}
+  ]
+}

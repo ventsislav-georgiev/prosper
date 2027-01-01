@@ -10,6 +10,7 @@ private final class CountingKernel: @unchecked Sendable {
     private var _time = 100.0, _date = 1_000.0, _tasks = 0, _files = 0
     private var _records: [ProcessRecord] = []
     private var _usage: [Int32: ProcessUsage] = [:], _task: [Int32: ProcessTaskNumbers] = [:], _open: [Int32: Int] = [:]
+    private var _ports: [Int32: Int] = [:], _portCalls = 0          // #3641
 
     var time: Double { get { lock.withLock { _time } } set { lock.withLock { _time = newValue } } }
     var date: Double { get { lock.withLock { _date } } set { lock.withLock { _date = newValue } } }
@@ -17,6 +18,8 @@ private final class CountingKernel: @unchecked Sendable {
     var usage: [Int32: ProcessUsage] { get { lock.withLock { _usage } } set { lock.withLock { _usage = newValue } } }
     var task: [Int32: ProcessTaskNumbers] { get { lock.withLock { _task } } set { lock.withLock { _task = newValue } } }
     var open: [Int32: Int] { get { lock.withLock { _open } } set { lock.withLock { _open = newValue } } }
+    var ports: [Int32: Int] { get { lock.withLock { _ports } } set { lock.withLock { _ports = newValue } } }
+    var portCalls: Int { lock.withLock { _portCalls } }
     /// Calls for the task and for the open files so far.
     var calls: [Int] { lock.withLock { [_tasks, _files] } }
 
@@ -25,7 +28,8 @@ private final class CountingKernel: @unchecked Sendable {
             now: { self.time }, list: { self.records }, usage: { self.usage[$0] }, path: { _ in nil }, userName: { _ in "example" },
             date: { self.date },
             task: { pid in self.lock.withLock { self._tasks += 1; return self._task[pid] } },
-            files: { pid in self.lock.withLock { self._files += 1; return self._open[pid] } })
+            files: { pid in self.lock.withLock { self._files += 1; return self._open[pid] } },
+            ports: { pid in self.lock.withLock { self._portCalls += 1; return self._ports[pid] } })
     }
 
     static func record(_ pid: Int32, start: Int = 10, parent: Int32 = 0, state: ProcessState = .running) -> ProcessRecord {
@@ -64,6 +68,55 @@ final class ProcessTableReadsTests: XCTestCase {
         XCTAssertEqual(kernel.calls, [2, 2], "counting children asks nobody")
         _ = table.read([.task, .files])
         XCTAssertEqual(kernel.calls, [4, 4])
+    }
+
+    /// #3641
+    func testThePortsAreAskedForAlone() {
+        let kernel = Kernel()
+        kernel.records = [Kernel.record(1), Kernel.record(2)]
+        kernel.ports = [1: 12]
+        var table = ProcessTable(source: kernel.source)
+        XCTAssertEqual(table.read([.task, .files, .children])?.map(\.ports), [.notAsked, .notAsked])
+        XCTAssertEqual(kernel.portCalls, 0)
+        let calls = kernel.calls
+        XCTAssertEqual(table.read(.ports)?.map(\.ports), [.given(12), .refused])
+        XCTAssertEqual(kernel.portCalls, 2, "one for each process")
+        XCTAssertEqual(kernel.calls, calls, "and no other")
+    }
+
+    func testAnAnswerThatIsNoTableOfPortsIsNotKnown() {
+        func ports(_ places: UInt32, _ free: UInt32, size: Int32 = 8) -> Int? { ProcessSource.ports(size: size, places: places, free: free) }
+        XCTAssertEqual([ports(32, 20), ports(128, 16), ports(32, 31), ports(1, 0), ports(1 << 24, 0)], [11, 111, 0, 0, 1 << 24 - 1])
+        for (places, free) in [(0, 0), (32, 32), (32, 33), (0, .max), (.max, .max), (.max, 0), (1 << 24 + 1, 5)] as [(UInt32, UInt32)] {
+            XCTAssertTrue(ports(places, free) == nil, "\(places) \(free)")
+        }
+        for size in [-1, 0, 4, 7, 9, 16] as [Int32] { XCTAssertTrue(ports(32, 20, size: size) == nil, "\(size) bytes") }
+    }
+
+    /// This test program itself, whose other threads may take and give back a few, and a child of it.
+    func testThePortsOfThisProgramAndOfAChildOnTheRealMac() throws {
+        let before = try XCTUnwrap(ProcessSource.countPorts(getpid()))
+        var names: [mach_port_name_t] = []
+        defer { for name in names { mach_port_mod_refs(mach_task_self_, name, MACH_PORT_RIGHT_RECEIVE, -1) } }
+        for _ in 0..<2_000 {
+            var name = mach_port_name_t()
+            guard mach_port_allocate(mach_task_self_, MACH_PORT_RIGHT_RECEIVE, &name) == KERN_SUCCESS else { break }
+            names.append(name)
+        }
+        XCTAssertEqual(names.count, 2_000)
+        XCTAssertEqual(Double(try XCTUnwrap(ProcessSource.countPorts(getpid())) - before), 2_000, accuracy: 300)
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        p.arguments = ["60"]
+        (p.standardInput, p.standardOutput, p.standardError) = (FileHandle.nullDevice, FileHandle.nullDevice, FileHandle.nullDevice)
+        try p.run()
+        defer { kill(p.processIdentifier, SIGKILL); p.waitUntilExit() }
+        let id = try ProcessDetailSource.record(p.processIdentifier).get().id
+        let counts = try XCTUnwrap(ProcessDetailSource.live(file: { _, _ in nil }).counts(id))
+        XCTAssertTrue((1..<1_000).contains(counts.ports.value ?? -1), "\(counts.ports)")
+        kill(p.processIdentifier, SIGKILL)
+        p.waitUntilExit()
+        XCTAssertTrue(ProcessSource.countPorts(p.processIdentifier) == nil, "it has ended")
     }
 
     func testContextSwitchesNeedTwoReadingsOfTheSameProcess() {
@@ -188,7 +241,7 @@ final class ProcessTableColumnsTests: XCTestCase {
                                     energy: n, fastSeconds: 10 * n * n * n, cycles: u),
             rates: ProcessRates(cpu: n, diskRead: n, diskWritten: n, cpuSystem: n / 4, wakeups: n, memoryChange: n, power: n),
             age: 100 * n, children: k,
-            task: .given(ProcessTaskNumbers(threads: k, running: 0, switches: u, faults: u, virtualSize: u)), switchRate: n, openFiles: .given(k))
+            task: .given(ProcessTaskNumbers(threads: k, running: 0, switches: u, faults: u, virtualSize: u)), switchRate: n, openFiles: .given(k), ports: .given(k))
         row.architecture = k == 1 ? .apple : .rosetta
         row.group = ProcessGroup(members: 2, memory: n, usage: .given(CoalitionUsage()), rates: .init(cpu: n, power: n))
         row.facts.signing = .given(ProcessSigning(flags: k == 1 ? 0x2001_0801 : 0x2000_0001, team: "TEAM\(k)"))
@@ -205,9 +258,9 @@ final class ProcessTableColumnsTests: XCTestCase {
         return row
     }
     /// Nothing is known of it.
-    private func bare(user: UInt32 = 501, task: ProcessAnswer<ProcessTaskNumbers> = .refused, files: ProcessAnswer<Int> = .refused) -> ProcessRow {
+    private func bare(user: UInt32 = 501, task: ProcessAnswer<ProcessTaskNumbers> = .refused, files: ProcessAnswer<Int> = .refused, ports: ProcessAnswer<Int> = .refused) -> ProcessRow {
         ProcessRow(id: ProcessIdentity(pid: 9, startSeconds: 0, startMicroseconds: 0), parentPID: 0, userID: user, user: nil, state: nil, nice: 0,
-                   name: "bare", path: nil, numbers: nil, rates: nil, task: task, openFiles: files)
+                   name: "bare", path: nil, numbers: nil, rates: nil, task: task, openFiles: files, ports: ports)
     }
 
     func testTheTextOfEveryColumn() {
@@ -219,7 +272,7 @@ final class ProcessTableColumnsTests: XCTestCase {
             rates: ProcessRates(cpu: 1.5, diskRead: 2_000_000, diskWritten: 3_000, cpuSystem: 0.5, wakeups: 12.4, memoryChange: -Double(5 << 20), power: 0.25),
             age: 90_061, children: 2,
             task: .given(ProcessTaskNumbers(threads: 9, running: 0, switches: 100, faults: 4_096, virtualSize: 4 << 30)),
-            switchRate: 250, openFiles: .given(11))
+            switchRate: 250, openFiles: .given(11), ports: .given(12_345))
         (row.architecture, row.isBackground, row.service) = (.rosetta, true, .label("com.example\n.tool\u{202E}"))
         row.window = .title("Orders\n\u{202E}2026", more: 2)
         (row.commandLine, row.workingFolder) = (.line("--all \"a b\""), .given("/opt/a\n\u{202E}b"))     // #3233
@@ -243,7 +296,7 @@ final class ProcessTableColumnsTests: XCTestCase {
             .disk: "2.0 MB/s", .diskRead: "2.0 MB/s", .diskWrite: "3 KB/s", .diskReadTotal: "3 MB", .diskWrittenTotal: "2.0 GB", .diskTotal: "2.0 GB",
             .networkReceive: "2.0 MB/s", .networkSend: "3 KB/s", .network: "2.0 MB/s", .networkReceived: "3 MB", .networkSent: "2.0 GB", .networkTotal: "2.0 GB",
             .user: "root", .root: "Yes", .nice: "5", .background: "Yes", .state: "Sleeping",
-            .threads: "9", .switches: "250", .faults: "4096", .wakeups: "12", .openFiles: "11",
+            .threads: "9", .switches: "250", .faults: "4096", .wakeups: "12", .openFiles: "11", .ports: "12345",
             .power: "250 mW", .energy: "2.0 Wh", .fastCores: "10.0%", .cycles: "12.35 G", .appCPU: "175%", .appMemory: "70 MB", .appPower: "3.2 W",
             .timeline: row.id.started.formatted(date: .numeric, time: .standard),
             .started: row.id.started.formatted(date: .numeric, time: .standard), .age: "1 d 1 h", .path: "/usr/bin/tool",
@@ -291,12 +344,12 @@ final class ProcessTableColumnsTests: XCTestCase {
             XCTAssertEqual(content.text, "\u{2013}", "\(column)")
             return content.hint
         }
-        for column in [ProcessColumn.threads, .switches, .faults, .virtualSize, .state, .openFiles, .peakMemory, .wakeups, .cpuAverage] {
+        for column in [ProcessColumn.threads, .switches, .faults, .virtualSize, .state, .openFiles, .ports, .peakMemory, .wakeups, .cpuAverage] {
             XCTAssertEqual(hint(bare(), column), ProcessColumnSpec.refused, "\(column)")
             XCTAssertEqual(hint(bare(user: 0), column), ProcessColumnSpec.refusedOther, "\(column)")
         }
-        for column in [ProcessColumn.threads, .switches, .faults, .virtualSize, .state, .openFiles, .children] {
-            XCTAssertEqual(hint(bare(user: 0, task: .notAsked, files: .notAsked), column), ProcessColumnSpec.tooEarly, "\(column)")
+        for column in [ProcessColumn.threads, .switches, .faults, .virtualSize, .state, .openFiles, .ports, .children] {
+            XCTAssertEqual(hint(bare(user: 0, task: .notAsked, files: .notAsked, ports: .notAsked), column), ProcessColumnSpec.tooEarly, "\(column)")
         }
         let first = bare(task: .given(CountingKernel.task(switches: 5))), full = bare(task: .given(CountingKernel.task(switches: nil, faults: nil)))
         XCTAssertEqual(hint(first, .switches), ProcessColumnSpec.tooEarly)
@@ -311,10 +364,11 @@ final class ProcessTableColumnsTests: XCTestCase {
         XCTAssertEqual(ProcessColumn.reads(ProcessColumn.usual, sort: nil), [.coalitions, .totals, .gpu])
         XCTAssertEqual(ProcessColumn.reads([.name, .threads, .faults], sort: nil), .task)
         XCTAssertEqual(ProcessColumn.reads([.name, .children], sort: ProcessSort(column: .openFiles, ascending: true)), [.children, .files])
+        XCTAssertEqual(ProcessColumn.reads([.name, .ports], sort: nil), .ports)
         let calls = ProcessColumn.allCases.filter { !$0.spec.reads.isEmpty }
         XCTAssertEqual(calls, [.children, .cpuOfMac, .cpuHistory, .cpu, .cpuAverage, .cpuTime, .gpu, .gpuTime, .gpuHistory, .memory, .memoryHistory, .virtualSize, .disk, .diskHistory, .diskRead, .diskWrite, .diskReadTotal, .diskWrittenTotal, .diskTotal,
                                .networkReceive, .networkSend, .network, .networkReceived, .networkSent, .networkTotal,
-                               .state, .threads, .switches, .faults, .openFiles, .power, .energy, .appCPU, .appMemory, .appPower,
+                               .state, .threads, .switches, .faults, .openFiles, .ports, .power, .energy, .appCPU, .appMemory, .appPower,
                                .signer, .team, .sandboxed, .hardened, .protected, .appName, .version, .bundleID, .responsible, .session, .service, .windowTitle, .arguments, .folder])
     }
 
@@ -397,6 +451,29 @@ final class ProcessTableColumnChoiceTests: XCTestCase {
         await eventually("hidden") { feed.waits.count == 5 }
         XCTAssertEqual(kernel.calls, [6, 0])
         XCTAssertEqual(feed.asked, [.coalitions, [.task, .coalitions], [.task, .coalitions], [.task, .coalitions], .coalitions])
+    }
+
+    /// #3641: from the click to the cell, a saved set and a saved list.
+    func testThePortsAreReadOnlyWhileTheirColumnIsShown() async {
+        let kernel = CountingKernel()
+        kernel.records = [CountingKernel.record(1), CountingKernel.record(2)]
+        kernel.ports = [1: 4_321]
+        let feed = ProcessFeed(), table = ReaderBox(kernel.source)
+        feed.answer = { table.read($0) }
+        let model = feed.model(), (controller, window) = await started(feed, model)
+        XCTAssertFalse(model.columns.contains(.ports), "off at first")
+        XCTAssertEqual(kernel.portCalls, 0)
+        model.setShown(.ports, true)
+        await eventually("read at once") { feed.waits.count == 2 }
+        window.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertEqual(kernel.portCalls, 2)
+        XCTAssertEqual(Set([text(controller, .ports), text(controller, .ports, row: 1)]), ["4321", "\u{2013}"])
+        XCTAssertTrue(ProcessListFile.text(model.shot().table(false)).contains("4321"))
+        XCTAssertEqual(ProcessColumnSet(name: "Mine", stored: model.columns.map(\.rawValue)).columns.last, .ports)
+        model.setShown(.ports, false)
+        feed.go()
+        await eventually("hidden") { feed.waits.count == 3 }
+        XCTAssertEqual(kernel.portCalls, 2)
     }
 
     func testShownDuringAReadingItIsReadAfterItAndPausedNotAtAll() async {

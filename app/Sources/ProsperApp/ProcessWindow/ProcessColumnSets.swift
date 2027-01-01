@@ -21,7 +21,7 @@ extension ProcessColumn {
         case .power, .energy, .wakeups: .energy
         case .appCPU, .appMemory, .appPower, .appName, .version, .bundleID, .responsible: .app
         case .signer, .team, .sandboxed, .hardened, .protected: .signing
-        case .threads, .switches, .faults, .openFiles, .architecture: .details
+        case .threads, .switches, .faults, .openFiles, .ports, .architecture: .details
         }
     }
 

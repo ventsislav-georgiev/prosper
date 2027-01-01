@@ -116,6 +116,9 @@ public struct ProcessReads: OptionSet, Sendable, Hashable {
 
     /// #3507: the connections of this person's programs, by ProcessFlowDesk; `ProcessTable.read` does not look at them.
     public static let network = ProcessReads(rawValue: 4_194_304)
+
+    /// #3641: one call for each process: how many Mach ports it has.
+    public static let ports = ProcessReads(rawValue: 8_388_608)
 }
 
 /// What came of a call that is made only when asked for.
@@ -212,6 +215,7 @@ public struct ProcessRow: Sendable, Equatable, Identifiable {
     /// Context switches per second; nil as `rates`.
     public internal(set) var switchRate: Double?
     public internal(set) var openFiles = ProcessAnswer<Int>.notAsked
+    public internal(set) var ports = ProcessAnswer<Int>.notAsked    // #3641
     /// #3088: how often this process has become another program (exec) since it was first listed.
     package internal(set) var program = 0
     public internal(set) var architecture: ProcessArchitecture?     // nil: not known
@@ -308,9 +312,10 @@ struct ProcessSource: Sendable {
     var userName: @Sendable (UInt32) -> String?
     /// Seconds since 1970, as the start times are.
     var date: @Sendable () -> Double = { Date().timeIntervalSince1970 }
-    // Both nil: refused.
+    // All three nil: refused.
     var task: @Sendable (Int32) -> ProcessTaskNumbers? = { _ in nil }
     var files: @Sendable (Int32) -> Int? = { _ in nil }
+    var ports: @Sendable (Int32) -> Int? = { _ in nil }             // #3641
     var isAppleSilicon = ProcessSource.liveIsAppleSilicon
     var isBackground: @Sendable (Int32) -> Bool? = { _ in nil }
     /// #3201: never given out again while the Mac runs; told of the programs of all users.
@@ -320,7 +325,7 @@ struct ProcessSource: Sendable {
         now: NetworkReader.monotonicSeconds, list: liveList,
         usage: { pid in newestUsage { liveUsage(pid, version: $0) } },
         path: livePath, userName: liveUserName,
-        task: liveTask, files: { countFiles($0) }, isBackground: liveIsBackground, uniqueID: LiveProcessFacts.uniqueID)
+        task: liveTask, files: { countFiles($0) }, ports: countPorts, isBackground: liveIsBackground, uniqueID: LiveProcessFacts.uniqueID)
 
     /// Version 6 of the numbers, or version 4 from a kernel that does not know 6 (EINVAL). A process that
     /// refuses (EPERM) or is gone (ESRCH) is not asked twice.
@@ -444,6 +449,21 @@ struct ProcessSource: Sendable {
             room *= 4
         }
         return nil
+    }
+
+    /// #3641: PROC_PIDIPCTABLEINFO, 32, of xnu's bsd/sys/proc_info_private.h, not in the SDK: the places of its table of ports and how many of
+    /// them are free. No port is looked at. Refused for programs of other users. Room for two answers, so that a longer one shows.
+    @Sendable static func countPorts(_ pid: Int32) -> Int? {
+        var table: (places: UInt32, free: UInt32, UInt32, UInt32) = (0, 0, 0, 0)
+        let size = proc_pidinfo(pid, 32, 0, &table, Int32(MemoryLayout.size(ofValue: table)))
+        return ports(size: size, places: table.places, free: table.free)
+    }
+
+    /// The first place is never given out and is not among the free ones. A port's name has 24 bits for its place (MACH_PORT_INDEX).
+    /// nil: not this struct, or numbers that no table has.
+    static func ports(size: Int32, places: UInt32, free: UInt32) -> Int? {
+        guard size == 8, places <= 1 << 24, free < places else { return nil }
+        return Int(places - free - 1)
     }
 
     @Sendable static func livePath(_ pid: Int32) -> String? {
@@ -586,7 +606,8 @@ public struct ProcessTable: Sendable {
                 numbers: usage.map(Self.numbers),
                 rates: now.rates, age: age >= 0 ? age : nil,
                 children: children.map { $0[record.id.pid] ?? 0 }, task: task, switchRate: now.switches?.rate,
-                openFiles: Self.answer(reads.contains(.files), record.id.pid, source.files), program: now.programs,
+                openFiles: Self.answer(reads.contains(.files), record.id.pid, source.files),
+                ports: Self.answer(reads.contains(.ports), record.id.pid, source.ports), program: now.programs,
                 architecture: source.isAppleSilicon ? (record.isTranslated ? .rosetta : .apple) : .intel,
                 isTraced: record.isTraced, isBackground: source.isBackground(record.id.pid),
                 told: helped.map { ProcessToldTask(task: $0.task, time: taken) }))

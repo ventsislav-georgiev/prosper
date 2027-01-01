@@ -187,10 +187,12 @@ public struct ProcessSignatureDetails: Sendable, Equatable {
     }
 }
 
-/// #3128: two calls for one program; for all of them they would take 16 ms.
+/// #3128: three calls for one program; for all of them they would take more than 16 ms.
 public struct ProcessCounts: Sendable, Equatable {
-    public var task: ProcessAnswer<ProcessTaskNumbers>, files: ProcessAnswer<Int>
-    public init(task: ProcessAnswer<ProcessTaskNumbers> = .notAsked, files: ProcessAnswer<Int> = .notAsked) { (self.task, self.files) = (task, files) }
+    public var task: ProcessAnswer<ProcessTaskNumbers>, files: ProcessAnswer<Int>, ports: ProcessAnswer<Int>
+    public init(task: ProcessAnswer<ProcessTaskNumbers> = .notAsked, files: ProcessAnswer<Int> = .notAsked, ports: ProcessAnswer<Int> = .notAsked) {
+        (self.task, self.files, self.ports) = (task, files, ports)
+    }
 }
 
 /// #3128: the reading of one program before this one, so that there are rates. One for each window.
@@ -211,7 +213,7 @@ final class ProcessLookKeeper: @unchecked Sendable {
             }
             last = now
             kept.all = records
-            return table?.read([.task, .files])
+            return table?.read([.task, .files, .ports])
         }
     }
 }
@@ -280,7 +282,8 @@ public struct ProcessDetailSource: Sendable {
             signature: ProcessSignature.read, bundle: { calls.bundle(around: $0) })
         source.counts = { id in
             let counts = ProcessCounts(task: ProcessSource.liveTask(id.pid).map { .given($0) } ?? .refused,
-                                       files: ProcessSource.countFiles(id.pid).map { .given($0) } ?? .refused)
+                                       files: ProcessSource.countFiles(id.pid).map { .given($0) } ?? .refused,
+                                       ports: ProcessSource.countPorts(id.pid).map { .given($0) } ?? .refused)
             return isThere(id, record) ? counts : nil
         }
         source.terminal = { id in ask(id, record) { ProcessTerminal.read(id.pid) } }

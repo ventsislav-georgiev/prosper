@@ -864,7 +864,7 @@ final class ProcessHelperPagesTests: XCTestCase {
         r.fake.look = .failed
         helper.isOn = false
         var seen = row(r)
-        (seen.task, seen.openFiles) = (.refused, .refused)       // the list asked for both: no second reading is needed
+        (seen.task, seen.openFiles, seen.ports) = (.refused, .refused, .refused)     // the list asked for all three: no second reading is needed
         XCTAssertTrue(r.windows.open(seen) == nil)
         let model = try XCTUnwrap(r.windows.model(r.row.id))
         func asks() async -> Int {
