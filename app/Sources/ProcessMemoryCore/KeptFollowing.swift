@@ -91,6 +91,16 @@ public struct KeptWay: Equatable, Sendable {
     let parts: [Part]
 }
 
+extension KeptList {
+    /// #3547: where the first pointer on the way to this row is looked for. Nil: no pointer decides where it stands.
+    package func root(of id: KeptID) -> UInt64? {
+        guard way(of: id) != nil else { return nil }
+        var top = id
+        while self[top]?.data?.place.base == .parent, let above = parent(of: top) { top = above }
+        return base(of: top)
+    }
+}
+
 public extension KeptList {
     /// Nil: no pointer decides where this row stands.
     func way(of id: KeptID) -> KeptWay? {

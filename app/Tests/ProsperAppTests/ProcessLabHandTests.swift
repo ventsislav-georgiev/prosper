@@ -13,6 +13,8 @@ final class LabHandRig {
     private(set) var changes: [[MemoryChange]] = [], holds: [[MemoryHold]] = [], letGo: [[UInt32]] = []
     /// The answer to the next questions for a change or a hold.
     var refusal: MemoryNo?
+    /// #3547: so many of the next questions to let go find no room.
+    var busy = 0
     /// #3526: written, but these lie there at once; nil: nothing can be read there any more. As MachWriter.writeHeld answers.
     var unsure: [UInt64: [UInt8]?] = [:]
     var ofResults: String?
@@ -94,6 +96,10 @@ final class LabHandRig {
             return .success(.holding(held.count))
         case .letGo(let ids):
             letGo.append(ids)
+            if busy > 0 {
+                busy -= 1
+                return .failure(.busy)
+            }
             for id in ids { held[id] = nil }
             return .success(.holding(held.count))
         case .askToChange: return .success(.asking)

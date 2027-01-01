@@ -463,6 +463,12 @@ final class ProcessLabSession: ObservableObject {
         await firstLook?.value
         return await groundOf(self)
     }
+    /// #3547: for a value that is going to be held, which waits for no first look and is told when that is done.
+    func groundThen() async -> ProcessLabGroundThen {
+        let then = ProcessLabGroundThen()
+        if firstLook == nil { then.map = await ground() } else { atFirstLook.append { then.map = $0 } }
+        return then
+    }
 
     /// #3535: the look that begins with the yes. The list is read whole once, and each look after it is one short question while it stays
     /// the same. Writes that come before it is done are told by `atFirstLook`.
@@ -498,7 +504,14 @@ final class ProcessLabSession: ObservableObject {
 
     /// Always allowed.
     func letGo(_ numbers: [UInt32]) async {
-        if await reply(.letGo(numbers)) != nil { changes.letGo(numbers, at: now()) }
+        let mine = turn
+        var answer = await reply(.letGo(numbers))
+        // #3547: with too many questions open the tool has not heard it, and goes on writing.
+        while case .failure(.busy)? = answer, turn == mine {
+            try? await Task.sleep(for: .milliseconds(20))
+            answer = turn == mine ? await reply(.letGo(numbers)) : nil
+        }
+        if answer != nil { changes.letGo(numbers, at: now()) }
     }
 
     /// Results whose values the tool has just written: shown without waiting for the next beat.

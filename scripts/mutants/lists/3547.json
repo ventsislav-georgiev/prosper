@@ -1,0 +1,30 @@
+{
+  "entry": 3547,
+  "filter": "ProcessLabHoldGroundTests|ProcessLabHotkeysTests",
+  "mutants": [
+    {"name": "m1_nobody_looks_while_a_value_is_held", "file": "app/Sources/ProsperApp/ProcessLab/KeptTableModel.swift",
+     "old": "        hand?.lookAtGround()\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabHoldGroundTests/testNothingHeldAsksNothingAndAHeldValueAsksOnceATurn"},
+    {"name": "m2_a_covered_list_looks_at_pointer_rows_only", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "var needsClock: Bool { !led.isEmpty || session.groundOf != nil && !holds.isEmpty }", "new": "var needsClock: Bool { !led.isEmpty || session.groundOf == nil && false }",
+     "expect": "killed", "filter": "ProcessLabHoldGroundTests/testASlowListIsNotAskedForASecondTimeMeanwhile"},
+    {"name": "m3_a_typed_value_is_held_again_in_another_library", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "await start(grounded(rows, as: before, ground), as: before, on: ground)", "new": "await start(rows, as: before, on: ground)",
+     "expect": "killed", "filter": "ProcessLabHoldGroundTests/testAHeldRowThatTakesATypedValueIsHeldAgainOnlyInTheSameLibrary"},
+    {"name": "m4_pointers_of_another_library_are_followed", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "await start(grounded(rows, as: old, ground), as: old, on: ground)", "new": "await start(rows, as: old, on: ground)",
+     "expect": "killed", "filter": "ProcessLabHoldGroundTests/testAPointerRowMovesOnOnlyWhileItsFirstPointerIsOfTheSameLibrary"},
+    {"name": "m5_the_first_pointer_does_not_count", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "(root.map { [$0] } ?? []) + [address]", "new": "[address]",
+     "expect": "killed", "filter": "ProcessLabHoldGroundTests/testAPointerRowMovesOnOnlyWhileItsFirstPointerIsOfTheSameLibrary"},
+    {"name": "m6_what_was_not_known_at_first_is_never_watched", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "                holds[id]?.then = KeptGround(then)\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabHoldGroundTests/testAValueHeldBeforeTheLibrariesAreKnownWaitsForNothingAndIsWatchedFromThenOn"},
+    {"name": "m7_a_busy_tool_never_hears_it", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+     "old": "while case .failure(.busy)? = answer, turn == mine {", "new": "while case .failure(.busy)? = answer, turn != mine {",
+     "expect": "killed", "filter": "ProcessLabHoldGroundTests/testLettingGoIsSaidAgainUntilTheToolHasHeardIt"},
+    {"name": "m8_a_key_let_go_holds_again_where_nobody_knows", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "let rows = grounded([back.row: (why == .leadsElsewhere ? hold.bytes : bytes, hold.way)], as: [back.row: hold], ground, says: why == nil)", "new": "let rows = [back.row: (bytes: why == .leadsElsewhere ? hold.bytes : bytes, way: hold.way)]",
+     "expect": "killed", "filter": "ProcessLabHotkeysTests/testLettingGoLeavesTheValueAloneWhereAnotherLibraryLiesNow"}
+  ]
+}

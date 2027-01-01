@@ -145,7 +145,8 @@ final class KeptTableModel {
     private var isTableOn = false, inPanel: [KeptID] = [], isAsking = false
     private var isOnScreen: Bool { isTableOn || !inPanel.isEmpty }
     /// #3488: held pointer rows are followed also while nobody sees them: the tool holds an address, and they may lead to another one.
-    private var isNeeded: Bool { isOnScreen || hand?.led.isEmpty == false }
+    /// #3547: and with each turn it is asked what is loaded where something is held.
+    private var isNeeded: Bool { isOnScreen || hand?.needsClock == true }
     /// Counts what the hand followed: an answer that was asked for before it is older.
     private var followings = 0
     private var loop: Task<Void, Never>?
@@ -246,6 +247,7 @@ final class KeptTableModel {
     private func nextAsk(_ turn: Turn) -> Ask? {
         guard turn.target == target else { return nil }
         hand?.followed(isAll: true)
+        hand?.lookAtGround()
         return Ask(source: turn.source, reads: list.reads(for: turn.rows), target: target, before: turn.before)
     }
 
@@ -610,7 +612,7 @@ extension KeptTableModel: ProcessLabWritten {
     func holdContent(_ id: KeptID) -> KeptHoldContent? {
         guard list[id]?.data != nil else { return groupContent(id) }
         let hold = hand?.holds[id], isOnItsWay = hold?.isOnItsWay == true || hand?.pressed.contains(id) == true
-        let lost = hand?.lost[id].map { "Not held any more. " + KeptWords.miss($0) }
+        let lost = hand?.lost[id].map { "Not held any more. " + KeptWords.lost($0) }
         // #3527: what one press does, with the rows below that it reaches.
         let count = reach(id, hold == nil ? .holds : .letsGo), rows = count == 0 ? nil : KeptTableWords.rowsBelow(count, locale: locale)
         let act = (hold == nil ? "Holds this value" : "Lets go of this value") + (rows.map { " and " + $0 } ?? "") + " (Space)"

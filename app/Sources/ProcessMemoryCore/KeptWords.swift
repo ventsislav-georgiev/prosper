@@ -84,6 +84,9 @@ public enum KeptWords {
         }
     }
 
+    /// #3547: why a value is not held any more. It was written while it was held.
+    package static func lost(_ why: KeptMiss) -> String { why == .libraryUnknown ? "Prosper cannot tell whether the same is loaded there now." : miss(why) }
+
     private static func typed(_ refusal: TypedValueRefusal) -> String {
         switch refusal {
         case .empty: "Type a value."

@@ -372,8 +372,8 @@ final class ProcessLabHotkeysTests: XCTestCase {
             for isHeld in [false, true] {
                 let s = Rig(), id = s.rig.rows([5])[0], what = "\(n) \(isHeld)"
                 await s.open()
-                if isHeld { s.rig.kept.hold([id], .still); await s.rig.serve() }
                 s.rig.session.groundOf = { _ in { _ in then } }
+                if isHeld { s.rig.kept.hold([id], .still); await s.rig.serve() }
                 s.add(.row(id), .set, Rig.k, "99", held: true)
                 s.down()
                 await s.rig.serve()
@@ -383,9 +383,11 @@ final class ProcessLabHotkeysTests: XCTestCase {
                 s.up()
                 await s.rig.serve()
                 XCTAssertEqual(s.rig.value(id), why == nil ? 5 : hasChanged ? 42 : 99, what)
-                XCTAssertEqual(s.rig.kept.problem, why.map { "The value from before the hotkey was not put back. " + $0 }, what)
-                XCTAssertEqual(s.rig.held.count, isHeld && why != elsewhere ? 1 : 0, what + ": another library is not held")
-                XCTAssertEqual(s.rig.hand.lost[id], isHeld && why == elsewhere ? .otherLibrary : nil, what)
+                // #3547: it is held again only where the same is known to be loaded, also when the bytes were enough to put it back.
+                let lost: KeptMiss? = !isHeld ? nil : then == .unknown || now == .unknown ? .libraryUnknown : then == now ? nil : .otherLibrary
+                XCTAssertEqual(s.rig.kept.problem, why.map { "The value from before the hotkey was not put back. " + $0 } ?? lost.map { "1 value is not held any more. " + KeptWords.lost($0) }, what)
+                XCTAssertEqual(s.rig.held.count, isHeld && lost == nil ? 1 : 0, what + ": another library is not held")
+                XCTAssertEqual(s.rig.hand.lost[id], lost, what)
             }
         }
     }

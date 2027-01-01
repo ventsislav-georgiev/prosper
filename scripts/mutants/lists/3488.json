@@ -21,8 +21,8 @@
   {
    "name": "the-new-hold-begins-before-the-old-one-ends",
    "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
-   "old": "        await letGo(old.values.map(\\.number))\n        guard turn == mine, session.changing == .yes,",
-   "new": "        let ends = old.values.map(\\.number)\n        for id in old.keys { holds[id] = nil }\n        defer { enqueue { [weak self] in await self?.session.letGo(ends) } }\n        guard turn == mine, session.changing == .yes,",
+   "old": "        await letGo(old.values.map(\\.number))\n        guard turn == mine, session.changing == .yes else {",
+   "new": "        let ends = old.values.map(\\.number)\n        for id in old.keys { holds[id] = nil }\n        defer { enqueue { [weak self] in await self?.session.letGo(ends) } }\n        guard turn == mine, session.changing == .yes else {",
    "filter": "KeptFollowHandTests/testAHoldMovesWithTheWayAndTheOldOneEndsFirst",
    "expect": "killed"
   },
@@ -61,7 +61,7 @@
   {
    "name": "covered-held-rows-are-not-followed",
    "file": "app/Sources/ProsperApp/ProcessLab/KeptTableModel.swift",
-   "old": "isOnScreen || hand?.led.isEmpty == false",
+   "old": "isOnScreen || hand?.needsClock == true",
    "new": "isOnScreen",
    "filter": "KeptFollowHandTests/testCoveredOnlyHeldPointerRowsAreFollowed",
    "expect": "killed"
