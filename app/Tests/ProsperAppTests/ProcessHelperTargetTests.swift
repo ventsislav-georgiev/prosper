@@ -37,7 +37,9 @@ final class ProcessHelperTargetTests: XCTestCase {
     func testItImportsFoundationDarwinAndTheListsOnly() throws {
         for (name, text) in try sources() {
             XCTAssertTrue(name.hasSuffix(".swift"), name)
-            XCTAssertTrue(Set(ImportScan.modules(in: text)).isSubset(of: ["Darwin", "Foundation", "ProtectedPrograms"]), name)
+            // #3655: a job is named by the SHA-256 of its label.
+            let more: Set<String> = name == "HelperJobsLive.swift" ? ["CryptoKit"] : []
+            XCTAssertTrue(Set(ImportScan.modules(in: text)).isSubset(of: more.union(["Darwin", "Foundation", "ProtectedPrograms"])), name)
         }
     }
 
@@ -58,13 +60,25 @@ final class ProcessHelperTargetTests: XCTestCase {
         XCTAssertEqual(first("Logger("), "Logger", "control")
         XCTAssertEqual(first("p = Process()"), "Process", "control")
         XCTAssertNil(first("skill writes HelperFrame.Writer"), "control")
-        for (name, text) in try sources() { XCTAssertNil(first(text), name) }
+        // #3655: two words of launchctl's own, in the one line that has them, and launchd's list, which is looked up by its name.
+        let allowed = ["HelperJobs.swift": [#"[Self.tool, "kill", "SIGTERM", target]"#],
+                       "HelperJobsLive.swift": ["dlopen(\"/System/Library/Frameworks/ServiceManagement.framework/ServiceManagement\", RTLD_LAZY)",
+                                                "dlsym(library, \"SMCopyAllJobDictionaries\")", "dlsym(library, \"kSMDomainSystemLaunchd\")"]]
+        for (name, text) in try sources() {
+            var rest = text
+            for line in allowed[name] ?? [] {
+                XCTAssertEqual(rest.components(separatedBy: line).count, 2, "\(name): \(line)")
+                rest = rest.replacingOccurrences(of: line, with: "")
+            }
+            XCTAssertNil(first(rest), name)
+        }
     }
 
     /// #3648: the actions are books and words so far: nothing that could ask macOS for an administrator, and nobody who uses them.
     func testTheActionsAreConnectedToNothing() throws {
         let files = Dictionary(uniqueKeysWithValues: try sources().map { ($0.name, $0.text) })
-        let want = ["HelperAction.swift": ["ProtectedPrograms"], "HelperGrants.swift": ["Darwin", "Foundation", "ProtectedPrograms"], "HelperPrompt.swift": ["Darwin", "Foundation"]]
+        let want = ["HelperAction.swift": ["ProtectedPrograms"], "HelperGrants.swift": ["Darwin", "Foundation", "ProtectedPrograms"], "HelperPrompt.swift": ["Darwin", "Foundation"],
+                    "HelperJobs.swift": ["Foundation", "ProtectedPrograms"]]
         for (name, modules) in want {
             let text = try XCTUnwrap(files[name])
             XCTAssertEqual(ImportScan.modules(in: text), modules, name)
@@ -72,7 +86,7 @@ final class ProcessHelperTargetTests: XCTestCase {
                 XCTAssertFalse(text.contains(word), "\(name): \(word)")
             }
         }
-        let names = /\b(?:HelperGrants|HelperGrant|HelperAction|HelperPrompt|HelperEyes|HelperCaller)\b/
+        let names = /\b(?:HelperGrants|HelperGrant|HelperAction|HelperPrompt|HelperEyes|HelperCaller|HelperJob\w*|HelperPathF\w+)\b/
         let dir = Self.appDir.appendingPathComponent("Sources")
         var seen = 0
         for file in try FileManager.default.subpathsOfDirectory(atPath: dir.path) where file.hasSuffix(".swift") || file.hasSuffix(".lua") || file.hasSuffix(".js") {

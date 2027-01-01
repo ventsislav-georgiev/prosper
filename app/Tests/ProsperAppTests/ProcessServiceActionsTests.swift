@@ -78,7 +78,8 @@ final class ProcessServiceActionsTests: XCTestCase {
             if text.contains("\"/bin/launchctl\"") { launchctl.append(file.lastPathComponent) }
             if text.contains("doer = .live(") || text.contains("LaunchDoer.live(") { live.append(file.lastPathComponent) }
         }
-        XCTAssertEqual(launchctl.sorted(), ["LaunchDoer.swift", "ProcessServicesTab.swift"])
+        // #3655: HelperJobs has the words only; that nothing beside it can start a program is ProcessHelperTargetTests' row.
+        XCTAssertEqual(launchctl.sorted(), ["HelperJobs.swift", "LaunchDoer.swift", "ProcessServicesTab.swift"])
         // #3647: that one acts only after the yes of PersonAskDesk, which asks nobody under XCTest.
         XCTAssertEqual(live.sorted(), ["ControlJobActs.swift", "ProcessServicesTab.swift"])
         let tab = try String(contentsOf: sources.appendingPathComponent("ProsperApp/ProcessWindow/ProcessServicesTab.swift"), encoding: .utf8)
