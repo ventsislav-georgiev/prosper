@@ -13,6 +13,9 @@ final class LabWork: @unchecked Sendable {   // `list` in `answer` only
     let paths: LabPaths
     /// #3514
     let texts: LabTexts
+    /// #3615
+    let starts: LabStarts
+    private let source: PointerMapJob.Source
     private let onScanEnd: @Sendable (LabNews?) -> Void
     /// Of the last `regions` from 0 on.
     private var list = MachMap(regions: [], isWhole: false)
@@ -27,8 +30,10 @@ final class LabWork: @unchecked Sendable {   // `list` in `answer` only
         self.reader = reader
         sets = LabSets(LabSets.Source(pageSize: reader.pageSize, regions: { filter throws(ReadFault) in try reader.map(filter).regions.map(\.memory) },
                                       read: { address, buffer throws(ReadFault) in try reader.read(address, into: buffer) }), settings: settings, onBeside: onBeside)
-        map = LabMap(mapSource ?? PointerMapJob.Source(reader), settings: settings)
-        paths = LabPaths(settings, limits: pathLimits)
+        source = mapSource ?? PointerMapJob.Source(reader)
+        map = LabMap(source, settings: settings)
+        starts = LabStarts(settings)
+        paths = LabPaths(settings, limits: pathLimits, starts: starts)
         texts = LabTexts(textSource ?? MemoryTextsJob.Source(reader), limits: textLimits)
         self.onScanEnd = onScanEnd
     }
@@ -52,6 +57,7 @@ final class LabWork: @unchecked Sendable {   // `list` in `answer` only
         sets.clear()
         map.clear()
         paths.clear()
+        starts.clear()
         texts.clear()
     }
 
@@ -142,12 +148,13 @@ final class LabWork: @unchecked Sendable {   // `list` in `answer` only
             if let other, other != .mapRuns { return .refused(other) }
             if sets.isSearching { return .refused(.alreadyScanning) }
             return map.start(wish, onEnd: onScanEnd) ? .started : .refused(.mapRuns)
-        case .pathsStart(let wish):
+        case .pathsStart(let wish, let numbers):
             guard call.makesSense else { return .refused(.badPaths) }
             if sets.isSearching { return .refused(.alreadyScanning) }
             if let other { return .refused(other) }
             guard let made = map.made else { return .refused(.noMap) }
-            return paths.start(wish, on: made, onNews: onScanEnd) ? .started : .refused(.pathsRun)
+            guard let chosen = starts.chosen(numbers) else { return .refused(.noStart) }
+            return paths.start(wish, on: made, comparing: chosen, onNews: onScanEnd) ? .started : .refused(.pathsRun)
         case .pathsAnswer(let number, let goOn):
             return paths.answer(number, goOn: goOn) ? .heard : .refused(.noLimit)
         case .paths(let from, let count, let size):
@@ -171,6 +178,13 @@ final class LabWork: @unchecked Sendable {   // `list` in `answer` only
             if paths.isRunning { return .refused(.pathsRun) }
             guard let found = paths.found else { return .refused(.noPaths) }
             return Self.handed { () throws(PointerHandFault) in try found.results.handed() }
+        case .takeStart(let number, let address, let handed):
+            guard handed.isRight else { return .refused(.cannotTake) }
+            if paths.isRunning { return .refused(.pathsRun) }   // its end would let go of this one too
+            return try listed { () throws(ProgramModuleFault) in
+                guard let program = try source.program() else { return .refused(.unreadable) }
+                return starts.take(handed, as: number, address: address, for: program)
+            }
         case .askToChange, .takeBack, .change, .hold, .letGo, .pause, .goOn: return .refused(.onlyReading)   // LabServer's and LabHand's; none comes here
         }
     }

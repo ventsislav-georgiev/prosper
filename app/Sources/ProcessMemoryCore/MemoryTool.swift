@@ -49,7 +49,8 @@ package enum MemoryAsk: Equatable, Sendable {
     case makeMap(MemoryMapWish)
     /// #3478: the ways to an address, on the map that is there. The end comes as MemoryNews.pathsFound or pathsStopped; at a limit
     /// `pathsAsk` comes, and the search waits for `answerPaths` with its number.
-    case findPaths(MemoryPathsWish), answerPaths(number: UInt32, goOn: Bool)
+    /// #3615: `starts`: only the ways that hold in these saved starts too, by the numbers they were handed over with. None is held after it.
+    case findPaths(MemoryPathsWish, starts: [Int] = []), answerPaths(number: UInt32, goOn: Bool)
     /// `MemoryPathsPage.most` at most, each followed now, with so many bytes from where it leads.
     case paths(from: Int, count: Int, bytes: Int)
     /// #3514: the texts in the memory. The end comes as MemoryNews.textsFound or textsStopped. Another one while it runs takes its place.
@@ -134,6 +135,8 @@ package enum MemoryAnswer: Equatable, Sendable {
     case heard
     case paths(MemoryPathsPage)
     case texts(MemoryTextsPage)
+    /// #3615: the saved start is there for the next search for ways. The program was another version then: fewer ways may be left.
+    case startTaken(isOtherBuild: Bool)
 }
 
 /// A hit.
@@ -185,6 +188,8 @@ package enum MemoryNo: Error, Equatable, Sendable {
     case setGone, tooManySets
     /// #3614: what cannot be saved as a start, or as its list of paths.
     case notInMap, noPaths, cannotHand
+    /// #3615: why a saved start is not taken, and a search that names one that is not there.
+    case otherProgram, cannotTake, startsTooLarge, noFreeSpace, noStart
     /// `MemoryNews.over` says why.
     case over
 
@@ -222,6 +227,11 @@ package enum MemoryNo: Error, Equatable, Sendable {
         case .notInMap: "This address is not in the map of the pointers."
         case .noPaths: "There are no paths to keep. Search for them first."
         case .cannotHand: "The map of the pointers could not be kept."
+        case .otherProgram: "This saved start is of another program."
+        case .cannotTake: "This saved start cannot be used any more. Forget it and save a new one."
+        case .startsTooLarge: "The saved starts are too large together. Forget them and save fewer."
+        case .noFreeSpace: "There is not enough free space on the disk to use this saved start."
+        case .noStart: "One of the saved starts is not there any more. Try again."
         case .tooManyModules: "This program names more loaded files than Prosper can list."
         }
     }
@@ -243,7 +253,7 @@ package enum MemoryNews: Equatable, Sendable {
     /// #3467: `words` nil: the person cancelled it.
     case mapProgress(MemoryMapProgress), mapMade(MemoryMapMade), mapStopped(words: String?)
     /// #3478
-    case pathsProgress(MemoryPathsProgress), pathsAsk(MemoryPathsAsk), pathsFound(MemoryPathsFound), pathsStopped(words: String)
+    case pathsProgress(MemoryPathsProgress), pathsAsk(MemoryPathsAsk), pathsFound(MemoryPathsFound), pathsStopped(words: String, start: Int? = nil)
     /// #3514
     case textsProgress(MemoryTextsProgress), textsFound(MemoryTextsFound), textsStopped(number: UInt32, MemoryTextsStop)
     /// Once, and the last one.

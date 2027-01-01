@@ -177,7 +177,7 @@ package final class LabServer: @unchecked Sendable {
                 guard let target, !LabBrakes.hold(target.path) else { return answered(number, .refused(.neverPaused)) }
                 hand.pause(mayChange, reply)
             case .goOn: hand.goOn(reply)
-            case .regions, .readMany, .scanStart, .scanNext, .scanUndo, .forget, .dropSet, .results, .modulesStamp, .modules, .mapStart, .pathsStart, .pathsAnswer, .paths, .textsStart, .textsStop, .texts, .handMap, .handPaths:
+            case .regions, .readMany, .scanStart, .scanNext, .scanUndo, .forget, .dropSet, .results, .modulesStamp, .modules, .mapStart, .pathsStart, .pathsAnswer, .paths, .textsStart, .textsStop, .texts, .handMap, .handPaths, .takeStart:
                 reads.async { reply(try? work.answer(call)) }   // nil: the target is gone
             }
         case .stop: leave(.stopped)

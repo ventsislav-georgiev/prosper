@@ -135,3 +135,20 @@ package final class PointerMapJob: @unchecked Sendable, PointerMapPrivate {
         }
     }
 }
+
+/// #3615: the file of the program that is open, to compare a saved map with.
+package struct PointerMapProgram: Sendable, PointerMapPrivate {
+    package let path: String
+    package let uuid: UUID?
+}
+
+extension PointerMapJob.Source {
+    /// From the list and by the reader a map is made with, so the same file has the same path in both. nil: the list is just changing, or names
+    /// no file as the program's own.
+    package func program() throws(ProgramModuleFault) -> PointerMapProgram? {
+        guard let own = try files()?.files.first(where: \.isMain) else { return nil }
+        do throws(ImageFault) {
+            return PointerMapProgram(path: own.path, uuid: try ProgramModules.read([own], ImageMemory(memory)) { true }.first?.buildID)
+        } catch { throw error == .targetGone ? .targetGone : .unreadable }
+    }
+}

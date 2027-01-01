@@ -1220,7 +1220,7 @@ final class ProcessLabSession: ObservableObject {
         case .pathsProgress(let now): if case .running = pointerPaths { pointerPaths = .running(now) }
         case .pathsAsk(let question): if isFinding { pointerPaths = .asks(question) }
         case .pathsFound(let found): if isFinding { pointerPaths = .there(found) }
-        case .pathsStopped(let why): if isFinding { pointerPaths = .failed(why) }
+        case .pathsStopped(let why, _): if isFinding { pointerPaths = .failed(why) }
         case .textsProgress, .textsFound, .textsStopped: hearTexts(news)
         case .over(let over):
             tool = nil   // it has ended by itself

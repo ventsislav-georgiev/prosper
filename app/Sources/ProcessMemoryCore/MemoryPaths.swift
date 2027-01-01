@@ -66,7 +66,9 @@ package struct MemoryPathsFound: Equatable, Sendable {
     }
     package let count: UInt64
     package let end: End
-    package init(count: UInt64, end: End) { (self.count, self.end) = (count, end) }
+    /// #3615: libraries of the program that at least one of the starts does not have, and that at least one has in another version.
+    package let missing: UInt32, changed: UInt32
+    package init(count: UInt64, end: End, missing: UInt32 = 0, changed: UInt32 = 0) { (self.count, self.end, self.missing, self.changed) = (count, end, missing, changed) }
 
     /// There may be paths that were not found.
     package var mayHaveMore: Bool { end != .done }
@@ -78,12 +80,31 @@ package enum MemoryPathsStop: UInt8, Sendable, CaseIterable {
     /// Not even a file without paths has room.
     case freeSpace = 1
     case file
+    /// #3615: the search never began, as it cannot be compared with the starts it was given: PointerCompareFault.
+    case tooManyStarts, sameStart, otherProgram, otherMask, startAddress, otherStep
+    /// While that was looked at. Later what was found stays, as ever (MemoryPathsFound).
+    case cancelled
+
+    /// Then `limit` is the number of that start.
+    package var isOfStart: Bool {
+        switch self {
+        case .sameStart, .otherProgram, .otherMask, .startAddress, .otherStep: true
+        case .freeSpace, .file, .tooManyStarts, .cancelled: false
+        }
+    }
 
     /// For a person. `limit`: of what it ran into.
     package func words(limit: UInt64, locale: Locale = .current) -> String {
         switch self {
         case .freeSpace: "Stopped: \(ScanWords.bytes(limit, .file, locale)) of the disk must stay free. Make some room and try again."
         case .file: "The search stopped: the paths could not be written to the disk."
+        case .tooManyStarts: PointerCompareWords.fault(.tooManyMaps)
+        case .sameStart: PointerCompareWords.fault(.sameMap(0))
+        case .otherProgram: PointerCompareWords.fault(.otherProgram(0))
+        case .otherMask: PointerCompareWords.fault(.otherMask(0))
+        case .startAddress: PointerCompareWords.fault(.address(0))
+        case .otherStep: PointerCompareWords.fault(.otherStep(0))
+        case .cancelled: PointerCompareWords.fault(.cancelled)
         }
     }
 }

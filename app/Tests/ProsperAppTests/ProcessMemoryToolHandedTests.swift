@@ -81,13 +81,13 @@ final class ProcessMemoryToolHandedTests: XCTestCase {
     private func size(_ message: LabMessage?) -> UInt64? { if case .reply(_, .handed(let handed))? = message { handed.size } else { nil } }
 
     /// The bytes of an answer with a file; the file itself is not in them.
-    private func frame(_ size: Int, number: UInt8 = 1) -> [UInt8] { [0, 0, 0, 15, 17, 6, 0, 0, 0, number, 19, 0, 0, 0, 0, 0, 0, 0, UInt8(size)] }
+    private func frame(_ size: Int, number: UInt8 = 1) -> [UInt8] { [0, 0, 0, 15, 18, 6, 0, 0, 0, number, 19, 0, 0, 0, 0, 0, 0, 0, UInt8(size)] }
 
     // MARK: the words
 
     func testTheWordsOnTheWire() throws {
-        XCTAssertEqual(LabWire.frame(.call(7, .handMap(0x0102030405060708))), [0, 0, 0, 15, 17, 5, 0, 0, 0, 7, 25, 1, 2, 3, 4, 5, 6, 7, 8])
-        XCTAssertEqual(LabWire.frame(.call(7, .handPaths)), [0, 0, 0, 7, 17, 5, 0, 0, 0, 7, 26])
+        XCTAssertEqual(LabWire.frame(.call(7, .handMap(0x0102030405060708))), [0, 0, 0, 15, 18, 5, 0, 0, 0, 7, 25, 1, 2, 3, 4, 5, 6, 7, 8])
+        XCTAssertEqual(LabWire.frame(.call(7, .handPaths)), [0, 0, 0, 7, 18, 5, 0, 0, 0, 7, 26])
         let paper = try Paper(tempDir())
         XCTAssertEqual(LabWire.frame(.reply(1, .handed(try paper.handed()))), frame(3))
         XCTAssertEqual([LabNo.notInMap, .noPaths, .cannotHand].map(\.rawValue), [31, 32, 33])
@@ -417,11 +417,19 @@ final class ProcessMemoryToolHandedTests: XCTestCase {
         XCTAssertTrue(handed.isRight)
         XCTAssertEqual(open(), before + 1)
 
+        // #3615: and back, as a start. The program has not changed since.
+        rig.say(.call(7, .takeStart(16, address: 1, handed)))
+        XCTAssertEqual(try rig.next(), .reply(7, .refused(.notInMap)))
+        rig.say(.call(8, .takeStart(16, address: inside, handed)))
+        XCTAssertEqual(try rig.next(), .reply(8, .startTaken(isOtherBuild: false)))
+        XCTAssertTrue(rig.waitFor { open() == before + 2 }, "a clone of its own, and nothing of what came: \(open()), before \(before)")
+        let held = before + 1
+
         // A megabyte that nobody reads, and two files behind it.
         let place = try practice.address("i32") / 0x4000 * 0x4000
         rig.say(.call(4, .readMany([LabPiece](repeating: LabPiece(address: place, count: 1000), count: 1000))))
         for number in 5...6 as ClosedRange<UInt32> { rig.say(.call(number, .handMap(inside))) }
-        XCTAssertTrue(rig.waitFor { open() == before + 3 }, "\(open()), before \(before)")
+        XCTAssertTrue(rig.waitFor { open() == held + 3 }, "\(open()), before \(before)")
         rig.close()
         XCTAssertEqual(rig.ended(), .done)
         XCTAssertTrue(rig.waitFor { open() == before }, "only this row's own is left: \(open()), before \(before)")
@@ -445,7 +453,10 @@ final class ProcessMemoryToolHandedTests: XCTestCase {
         }
         let tool = "ProcessMemoryToolCore/", app = "ProcessMemoryToolAppSide/", stage = "ProsperAppStageCore/"
         XCTAssertEqual(try naming("StageFile"), [tool + "LabHanded.swift", tool + "LabWire.swift", stage + "StageFile.swift"])
-        XCTAssertEqual(try naming("LabHanded"), ["LabCalls", "LabHanded", "LabSizes", "LabWire", "LabWork"].map { tool + $0 + ".swift" })
+        XCTAssertEqual(try naming("LabHanded"), [app + "MemoryToolClient+Session.swift"] + ["LabCalls", "LabHanded", "LabSizes", "LabStarts", "LabWire", "LabWork"].map { tool + $0 + ".swift" })
+        // #3615: the way back, from Prosper to the next tool. Only the tool gets a number of its own for the file.
+        XCTAssertEqual(try naming("takeStart"), ["MemoryToolClient+Session", "MemoryToolClient"].map { app + $0 + ".swift" } + ["LabCalls", "LabServer", "LabSizes", "LabWire", "LabWork"].map { tool + $0 + ".swift" }, "no window, no ctl, no agent and no script")
+        XCTAssertEqual(try naming("copyForTheTool"), [tool + "LabStarts.swift", stage + "StageFile.swift"])
         XCTAssertEqual(try naming("receiveLoad|StageLoad|StageCargo"), [app + "MemoryToolClient.swift", tool + "LabServer.swift", tool + "LabWire.swift", stage + "StageFile.swift", stage + "StagePeer.swift"])
         XCTAssertEqual(try naming("handMap|handPaths"), [app + "MemoryToolClient.swift"] + ["LabCalls", "LabServer", "LabSizes", "LabWire", "LabWork"].map { tool + $0 + ".swift" }, "no window, no ctl, no agent and no script")
         for (file, text) in all where file.hasPrefix(tool) || file.hasPrefix(app) {
@@ -456,6 +467,6 @@ final class ProcessMemoryToolHandedTests: XCTestCase {
         XCTAssertTrue(type.contains("    private let descriptor: Int32\n"))
         for word in ["mmap", "read(", "pread", "FileHandle", "Data(", "fclonefileat", "fcopyfile", "F_GETPATH"] { XCTAssertFalse(type.contains(word), "it is never read: \(word)") }
         let body = try XCTUnwrap(type.range(of: "package enum StageCargo")).lowerBound
-        XCTAssertEqual(type[..<body].matches(of: /package (?:convenience |static )?(?:func|var|let|init)\??\W*(\w*)/).map { String($0.1) }, ["copying", "isAsTold", "send"], "it can be made, looked at and sent, and gives its number to nobody")
+        XCTAssertEqual(type[..<body].matches(of: /package (?:convenience |static )?(?:func|var|let|init)\??\W*(\w*)/).map { String($0.1) }, ["copying", "copyForTheTool", "isAsTold", "send"], "it can be made, looked at and sent, and gives its number to nobody; the tool gets another one")
     }
 }

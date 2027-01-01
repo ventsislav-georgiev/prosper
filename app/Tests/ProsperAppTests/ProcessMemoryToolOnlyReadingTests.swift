@@ -117,7 +117,7 @@ final class ProcessMemoryToolOnlyReadingTests: XCTestCase {
     /// Every call there is. Two switches without a default: a new call compiles here only with a kind of its own, and each kind is sent.
     private enum Kind: CaseIterable {
         case regions, readMany, scanStart, scanNext, scanUndo, forget, results, askToChange, takeBack, change, hold, letGo, modulesStamp, modules, pause, goOn
-        case mapStart, pathsStart, pathsAnswer, paths, textsStart, texts, textsStop, dropSet, handMap, handPaths
+        case mapStart, pathsStart, pathsAnswer, paths, textsStart, texts, textsStop, dropSet, handMap, handPaths, takeStart
         init(_ call: LabCall) {
             self = switch call {
             case .regions: .regions
@@ -146,10 +146,11 @@ final class ProcessMemoryToolOnlyReadingTests: XCTestCase {
             case .texts: .texts
             case .handMap: .handMap
             case .handPaths: .handPaths
+            case .takeStart: .takeStart
             }
         }
         /// Each one that would be done with a yes for changing: `place` has 111,111.
-        func call(_ place: UInt64) -> LabCall {
+        func call(_ place: UInt64, _ start: LabHanded) -> LabCall {
             let rule = LabRule(.exact, .int32, first: "111111", locale: "en_US"), new = littleEndian(Int32(5))
             return switch self {
             case .regions: .regions(.usual, from: 0)
@@ -178,6 +179,7 @@ final class ProcessMemoryToolOnlyReadingTests: XCTestCase {
             case .textsStop: .textsStop(keeps: true)
             case .handMap: .handMap(place)
             case .handPaths: .handPaths
+            case .takeStart: .takeStart(1, address: place, start)
             }
         }
     }
@@ -187,9 +189,10 @@ final class ProcessMemoryToolOnlyReadingTests: XCTestCase {
         defer { it.end() }
         try it.opened()
         let place = try it.practice.address("i32")
+        let start = try LabHanded.madeUp(tempDir())
         var answered: [Kind] = []
         for (at, kind) in Kind.allCases.enumerated() {
-            let call = kind.call(place)
+            let call = kind.call(place, start)
             XCTAssertEqual(Kind(call), kind)
             XCTAssertTrue(call.fits && call.makesSense, "\(kind): refused for what it is, not for how it is asked")
             let reply = try XCTUnwrap(try it.ask(UInt32(at + 1), call), "\(kind)")
@@ -217,7 +220,7 @@ final class ProcessMemoryToolOnlyReadingTests: XCTestCase {
         guard case .opened? = try it.next() else { return XCTFail("not opened") }
         XCTAssertEqual(try it.next(), .news(.mayChange(.yes)))
         XCTAssertFalse(it.rig.server.hand == nil)
-        XCTAssertEqual(try it.ask(1, Kind.change.call(try it.practice.address("i32"))), .changed([.written(old: littleEndian(Int32(111_111)))]))
+        XCTAssertEqual(try it.ask(1, Kind.change.call(try it.practice.address("i32"), try LabHanded.madeUp(tempDir()))), .changed([.written(old: littleEndian(Int32(111_111)))]))
         XCTAssertEqual(it.rig.controls.value, 1)
     }
 
@@ -512,7 +515,7 @@ final class ProcessMemoryToolOnlyReadingTests: XCTestCase {
         func problem(_ bytes: [UInt8]) -> StageDecoder.Problem? { do throws(StageDecoder.Problem) { _ = try read(bytes); return nil } catch { return error } }
         // 4 for the length, version, message; then pid, unique number, version of the program, session.
         let place = 4 + 2 + 4 + 8 + 4 + 1
-        XCTAssertEqual(LabWire.version, 17)
+        XCTAssertEqual(LabWire.version, 18)
         for reach in LabReach.allCases {
             let open = LabMessage.open(LabOpen(target: LabToolRig.target, asker: "Prosper", session: .none, reach: reach)), frame = LabWire.frame(open)
             XCTAssertEqual(try read(frame), open)

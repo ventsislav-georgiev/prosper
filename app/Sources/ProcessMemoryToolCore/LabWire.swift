@@ -43,7 +43,10 @@ package enum LabWire {
     /// 15, #3564: a look for texts says which forms it keeps and whose memory it goes through, a byte each.
     /// 16, #3600: several sets of results, each call and news of a search says which.
     /// 17, #3614: the open file of a map or of a list of paths, which goes along with the first byte of its frame.
-    package static let version: UInt8 = 17
+    /// 18, #3615: a saved start that goes to the tool with its open file, the starts a search for paths compares with, and what its end says of them.
+    package static let version: UInt8 = 18
+    /// #3615: saved starts at a time, and the highest number of one.
+    package static let mostStarts = PointerComparison.mostMaps
     /// Of one search: no more are kept at a time (ScanShelf).
     package static let mostForgotten = 1000
     /// #3600: sets of results at a time. A fence against a fault of ours, no number a person meets.
@@ -138,7 +141,7 @@ package enum LabWire {
         case .pause: [15]
         case .goOn: [16]
         case .mapStart(let wish): [17, UInt8(clamping: wish.step), (wish.readOnlyToo ? 1 : 0) | (wish.mappedFiles ? 2 : 0) | (wish.systemLibraries ? 4 : 0)]
-        case .pathsStart(let wish): [18] + bytes(wish.target) + settings(wish.settings)
+        case .pathsStart(let wish, let starts): [18] + bytes(wish.target) + settings(wish.settings) + [UInt8(clamping: starts.count)] + starts.flatMap { bytes($0) }
         case .pathsAnswer(let number, let goOn): [19] + bytes(number) + [goOn ? 1 : 0]
         case .paths(let from, let count, let size): [20] + bytes(from) + bytes(count) + [size]
         case .textsStart(let wish): [21] + bytes(wish.number) + [wish.forms.rawValue, wish.memory.rawValue] + flags(wish.filter) + [UInt8(clamping: wish.least)] + text(wish.typed)
@@ -147,6 +150,7 @@ package enum LabWire {
         case .dropSet(let set): [24] + bytes(set)
         case .handMap(let address): [25] + bytes(address)
         case .handPaths: [26]
+        case .takeStart(let number, let address, let handed): [27] + bytes(number) + bytes(address) + bytes(handed.size)
         }
     }
 
@@ -277,6 +281,7 @@ package enum LabWire {
         case .paths(let page): out = [17] + paths(page)
         case .texts(let page): out = [18] + texts(page)
         case .handed(let handed): out = [19] + bytes(handed.size)
+        case .startTaken(let isOtherBuild): out = [20, isOtherBuild ? 1 : 0]
         }
         return out
     }
@@ -309,7 +314,7 @@ package enum LabWire {
         case .forgot(let numbers, let set): [10] + bytes(set) + bytes(UInt32(clamping: numbers.count)) + numbers.flatMap { bytes($0) }
         case .pathsProgress(let p): [11] + bytes(p.addresses) + bytes(p.paths) + bytes(p.share)
         case .pathsAsk(let ask): [12] + bytes(ask.number) + [ask.why.rawValue] + bytes(ask.limit) + bytes(ask.paths)
-        case .pathsFound(let found): [13] + bytes(found.count) + [found.end.rawValue]
+        case .pathsFound(let found): [13] + bytes(found.count) + [found.end.rawValue] + bytes(found.missing) + bytes(found.changed)
         case .pathsStopped(let why, let limit): [14, why.rawValue] + bytes(limit)
         case .textsProgress(let p): [15] + bytes(p.number) + bytes(p.done) + bytes(p.all) + bytes(p.texts)
         case .textsFound(let found): [16] + bytes(found.number) + bytes(found.count) + [found.end.rawValue] + bytes(found.notRead)
@@ -602,7 +607,11 @@ private struct LabParts: SizesOnly {
             let step = Int(try byte()), marks = try byte()
             guard marks < 8 else { throw .payload }
             return .mapStart(MemoryMapWish(step: step, readOnlyToo: marks & 1 != 0, mappedFiles: marks & 2 != 0, systemLibraries: marks & 4 != 0))
-        case 18: return .pathsStart(MemoryPathsWish(target: try number(UInt64.self), settings: try settings()))
+        case 18:
+            let wish = MemoryPathsWish(target: try number(UInt64.self), settings: try settings())
+            var starts: [UInt32] = []
+            for _ in 0..<(try byte()) { starts.append(try number(UInt32.self)) }   // how many there may be is for `fits` to say
+            return .pathsStart(wish, starts: starts)
         case 19: return .pathsAnswer(try number(UInt32.self), goOn: try flag())
         case 20: return .paths(from: try number(UInt64.self), count: try number(UInt16.self), bytes: try byte())
         case 21:
@@ -616,6 +625,7 @@ private struct LabParts: SizesOnly {
         case 24: return .dropSet(try number(UInt32.self))
         case 25: return .handMap(try number(UInt64.self))
         case 26: return .handPaths
+        case 27: return .takeStart(try number(UInt32.self), address: try number(UInt64.self), try handed())
         default: throw .payload
         }
     }
@@ -734,13 +744,18 @@ private struct LabParts: SizesOnly {
         case 16: return .heard
         case 17: return .paths(try paths())
         case 18: return .texts(try texts())
-        case 19:
-            let size = try number(UInt64.self)
-            guard let file = gift else { throw .payload }
-            gift = nil
-            return .handed(LabHanded(size: size, file: file))
+        case 19: return .handed(try handed())
+        case 20: return .startTaken(isOtherBuild: try flag())
         default: throw .payload
         }
+    }
+
+    /// The file that came with this frame, for the one message that takes it.
+    mutating func handed() throws(Problem) -> LabHanded {
+        let size = try number(UInt64.self)
+        guard let file = gift else { throw .payload }
+        gift = nil
+        return LabHanded(size: size, file: file)
     }
 
     mutating func modules() throws(Problem) -> ProgramModulePage {
@@ -830,7 +845,7 @@ private struct LabParts: SizesOnly {
         return ask
     }
     mutating func pathsFound() throws(Problem) -> MemoryPathsFound {
-        let found = MemoryPathsFound(count: try number(UInt64.self), end: try named(MemoryPathsFound.End.self))
+        let found = MemoryPathsFound(count: try number(UInt64.self), end: try named(MemoryPathsFound.End.self), missing: try number(UInt32.self), changed: try number(UInt32.self))
         guard found.fits else { throw .payload }
         return found
     }
@@ -852,7 +867,10 @@ package final class LabOutbox: SizesOnly {
 
     /// false: the pipe is broken.
     package func send(_ message: LabMessage, to pipe: Int32) -> Bool {
-        if case .reply(_, .handed(let handed)) = message { files.append((bytes.count, handed.file)) }
+        switch message {
+        case .reply(_, .handed(let handed)), .call(_, .takeStart(_, _, let handed)): files.append((bytes.count, handed.file))
+        default: break
+        }
         bytes += LabWire.frame(message)
         return push(to: pipe) != nil
     }

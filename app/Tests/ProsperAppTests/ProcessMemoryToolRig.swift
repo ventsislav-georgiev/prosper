@@ -96,7 +96,18 @@ final class LabToolRig: @unchecked Sendable {
         isClosed = true
     }
 
-    func say(_ message: LabMessage) { say(raw: LabWire.frame(message)) }
+    func say(_ message: LabMessage) {
+        let frame = LabWire.frame(message)
+        // #3615: its file goes with the first byte.
+        guard case .call(_, .takeStart(_, _, let handed)) = message else { return say(raw: frame) }
+        var sent = 0
+        let end = Date(timeIntervalSinceNow: 60)
+        while sent <= 0, Date() < end {
+            sent = frame.withUnsafeBytes { handed.file.send($0, to: prosper).count }
+            if sent <= 0 { usleep(1000) }
+        }
+        say(raw: Array(frame.dropFirst(max(0, sent))))
+    }
     /// In pieces, when it is more than the pipe holds.
     func say(raw: [UInt8]) {
         var rest = raw[...]
@@ -324,7 +335,26 @@ extension LabCall {
         switch self {
         case .scanStart(let rule, let step, _, let range, let ending, _, _): "scanStart \(rule.told) step \(step) \(range) \(String(describing: ending))"
         case .scanNext(let rule, let base, let repeats, _): "scanNext \(rule.told) base \(base) repeats \(repeats)"
-        case .regions, .readMany, .scanUndo, .forget, .dropSet, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn, .mapStart, .pathsStart, .pathsAnswer, .paths, .textsStart, .textsStop, .texts, .handMap, .handPaths: "\(self)"
+        case .regions, .readMany, .scanUndo, .forget, .dropSet, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn, .mapStart, .pathsStart, .pathsAnswer, .paths, .textsStart, .textsStop, .texts, .handMap, .handPaths, .takeStart: "\(self)"
         }
+    }
+}
+
+extension LabHanded {
+    /// #3615: a file as it should be (isRight), with these bytes.
+    static func madeUp(_ folder: URL, _ bytes: [UInt8] = [7, 7, 7], mode: Int32 = O_RDONLY, keepsName: Bool = false) throws -> LabHanded {
+        let url = folder.appendingPathComponent(UUID().uuidString)
+        try Data(bytes).write(to: url)
+        return try taking(url, mode: mode, keepsName: keepsName)
+    }
+
+    /// The name goes, as the tool does it.
+    static func taking(_ url: URL, mode: Int32 = O_RDONLY, keepsName: Bool = false) throws -> LabHanded {
+        let descriptor = Darwin.open(url.path, mode | O_CLOEXEC)
+        defer { Darwin.close(descriptor) }
+        if !keepsName { unlink(url.path) }
+        var info = stat()
+        guard descriptor >= 0, fstat(descriptor, &info) == 0 else { throw MemoryPracticeTests.Trouble(description: "no file: \(errno)") }
+        return LabHanded(size: UInt64(info.st_size), file: try XCTUnwrap(StageFile(copying: descriptor)))
     }
 }

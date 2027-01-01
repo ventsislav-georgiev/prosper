@@ -716,7 +716,7 @@ final class ProcessLabPathsTests: XCTestCase {
         XCTAssertEqual(model.whyNotSearch, "Something in the options is wrong")
         model.form.largest = "400"
         await list(s)
-        guard case .findPaths(let wish)? = s.tool.asked.first(where: { isSearch($0) }) else { return XCTFail("no search") }
+        guard case .findPaths(let wish, _)? = s.tool.asked.first(where: { isSearch($0) }) else { return XCTFail("no search") }
         XCTAssertEqual(wish.settings.lastOffsets, [0x10], "the search has them")
         XCTAssertEqual(wish.settings.lowestStart, 0x1_0000_0000)
         XCTAssertEqual(model.columns.count, 6)

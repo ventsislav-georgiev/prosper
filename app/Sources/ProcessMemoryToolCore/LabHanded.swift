@@ -1,7 +1,8 @@
 import ProcessMemoryCore
 import ProsperAppStageCore
 
-/// #3614: the open file of a map or of a list of paths on its way from the tool to Prosper, which holds it and never looks into it.
+/// #3614: the open file of a map or of a list of paths on its way from the tool to Prosper, which holds it and never looks into it; #3615: and of a
+/// map on its way from there to the next tool.
 package struct LabHanded: Equatable, Sendable {
     /// The most a map may have (PointerMapWriter.Limits). The longest list has less: 2^26 paths of 96 bytes.
     package static let mostBytes: UInt64 = 20 << 30

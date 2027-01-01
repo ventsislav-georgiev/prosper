@@ -8,14 +8,14 @@ import XCTest
 /// #3478: the search for paths in the memory tool: beside other long jobs, at its limits, its pages, its file and its end. The program is
 /// made up, but in the last row.
 final class ProcessMemoryPointerPathsToolTests: XCTestCase {
-    private static let heap = MapMakerRig.heap, page = MapMakerRig.page, data = MapMakerRig.program + page
-    private static let target = heap + 0x10000
+    static let heap = MapMakerRig.heap, page = MapMakerRig.page, data = MapMakerRig.program + page
+    static let target = heap + 0x10000
 
     /// Paths of one to four steps to `target`, in the order they are shown in.
-    private static let known: [(distance: UInt64, offsets: [Int64])] = [
+    static let known: [(distance: UInt64, offsets: [Int64])] = [
         (page + 0x20, [8]), (page + 0x40, [0x40]), (page + 0x28, [0x10, 0]), (page + 0x30, [0x18, 0x20, 0x10]), (page + 0x38, [8, 8, 8, 0x18]),
     ]
-    private static let pointers: [UInt64: UInt64] = [
+    static let pointers: [UInt64: UInt64] = [
         data + 0x20: target - 8, data + 0x40: target - 0x40,
         data + 0x28: heap + 0x1000, heap + 0x1010: target,
         data + 0x30: heap + 0x3000, heap + 0x3018: heap + 0x5000, heap + 0x5020: target - 0x10,
@@ -30,8 +30,9 @@ final class ProcessMemoryPointerPathsToolTests: XCTestCase {
         return words.enumerated().map { (program + UInt64($0.offset) * 8, $0.element) }
     }()
 
-    private final class Rig {
-        let program = MapMakerRig(words: head + pointers.map { ($0.key, $0.value) })
+    /// Also for ProcessMemoryToolStartsTests.
+    final class Rig {
+        let program: MapMakerRig
         let folder: URL, work: LabWork
         /// What the program holds now, which the map does not know.
         let live = Shared(pointers), lost = Shared<Set<UInt64>>([]), free = Shared<UInt64>(1 << 50)
@@ -39,11 +40,13 @@ final class ProcessMemoryPointerPathsToolTests: XCTestCase {
         private let scanHolds = Shared(false)
         private let told = Shared<[LabNews?]>([]), isTold = DispatchSemaphore(value: 0)
 
-        init(_ folder: URL, limits: PointerResultsWriter.Limits = .init()) throws {
+        /// `more`: pointers beside the known ones; `also`: other loaded files.
+        init(_ folder: URL, limits: PointerResultsWriter.Limits = .init(), more: [(UInt64, UInt64)] = [], also: [ProgramModuleFound] = []) throws {
             self.folder = folder
+            program = MapMakerRig(words: head + pointers.map { ($0.key, $0.value) } + more)
             let regions = program.regions
             source = PointerMapJob.Source(memory: program.target, map: { _ in MachMap(regions: regions, isWhole: true) },
-                                          files: { ProgramModuleReader.List(stamp: 1, cache: nil, files: [ProgramModuleFound(path: "/Users/example/Secret", header: MapMakerRig.program, isMain: true)]) },
+                                          files: { ProgramModuleReader.List(stamp: 1, cache: nil, files: [ProgramModuleFound(path: "/Users/example/Secret", header: MapMakerRig.program, isMain: true)] + also) },
                                           stamp: { 1 })
             var calls = MachCalls()
             let one = TargetIdentity(pid: 4711, version: 1), entry = MapEntry(start: 0x10000, size: 0x4000)
@@ -72,8 +75,8 @@ final class ProcessMemoryPointerPathsToolTests: XCTestCase {
             XCTAssertEqual(isTold.wait(timeout: .now() + 60), .success)
             return told.change { $0.isEmpty ? nil : $0.removeFirst() }
         }
-        func makeMap() throws {
-            XCTAssertEqual(try work.answer(.mapStart(MemoryMapWish())), .started)
+        func makeMap(_ wish: MemoryMapWish = MemoryMapWish()) throws {
+            XCTAssertEqual(try work.answer(.mapStart(wish)), .started)
             guard case .mapMade? = next() else { return XCTFail("no map") }
         }
         func holdScan() { scanHolds.value = true }
@@ -86,9 +89,9 @@ final class ProcessMemoryPointerPathsToolTests: XCTestCase {
     private static let search = LabCall.scanStart(LabRule(.exact, .int32, first: "\(0x0505_0505)", locale: "en_US"), step: 0, .usual)
     /// #3600: after a refusal, which has used the number.
     private static let search2 = LabCall.scanStart(LabRule(.exact, .int32, first: "\(0x0505_0505)", locale: "en_US"), step: 0, .usual, set: 2)
-    private static func wish(_ most: Int = 1_000_000) -> MemoryPathsWish { MemoryPathsWish(target: target, settings: SearchRig.settings { $0.mostPaths = most }) }
-    private static func asks(_ number: UInt32, _ limit: UInt64) -> LabNews { .pathsAsk(MemoryPathsAsk(number: number, why: .paths, limit: limit, paths: limit)) }
-    private static func found(_ count: UInt64, _ end: MemoryPathsFound.End) -> LabNews { .pathsFound(MemoryPathsFound(count: count, end: end)) }
+    static func wish(_ most: Int = 1_000_000) -> MemoryPathsWish { MemoryPathsWish(target: target, settings: SearchRig.settings { $0.mostPaths = most }) }
+    static func asks(_ number: UInt32, _ limit: UInt64) -> LabNews { .pathsAsk(MemoryPathsAsk(number: number, why: .paths, limit: limit, paths: limit)) }
+    static func found(_ count: UInt64, _ end: MemoryPathsFound.End) -> LabNews { .pathsFound(MemoryPathsFound(count: count, end: end)) }
 
     private func rights(_ path: URL) -> mode_t? {
         var info = stat()
@@ -530,7 +533,7 @@ final class ProcessMemoryPointerPathsToolTests: XCTestCase {
         let asks = MemoryPathsAsk.Why.allCases.map { MemoryPathsAsk(number: 1, why: $0, limit: 20 << 30, paths: 1234).words(locale: locale) }
         XCTAssertEqual(Set(asks).count, 3)
         for text in asks { XCTAssertTrue(text.hasSuffix("1,234 paths found so far."), text) }
-        XCTAssertEqual(Set(MemoryPathsStop.allCases.map { $0.words(limit: 5, locale: locale) }).count, 2)
+        XCTAssertEqual(Set(MemoryPathsStop.allCases.map { $0.words(limit: 5, locale: locale) }).count, MemoryPathsStop.allCases.count)
     }
 
     // MARK: a real program

@@ -43,20 +43,21 @@ final class ProcessMemoryToolSizesTests: XCTestCase {
         let paths = MemoryPathsPage(count: 1, libraries: [MemoryPathsLibrary(name: text, isProgram: true)], rows: [MemoryPath(library: 0, distance: number, offsets: [Int64(bitPattern: number)], now: .at(number, bytes))])
         let look = MemoryTextsWish(number: 1, typed: text), memoryTexts = [MemoryText.Now.text(bytes), .noText, .unreadable].map { MemoryText(address: number, length: 400, form: .utf8, now: $0) }
         let texts = MemoryTextsPage(number: 1, count: 3, rows: memoryTexts)
+        let null = Darwin.open("/dev/null", O_RDONLY)
+        defer { close(null) }
+        let handed = LabHanded(size: 5, file: try XCTUnwrap(StageFile(copying: null)))
         let calls = rules.flatMap { [LabCall.scanStart($0, step: 0, .usual, range: area), .scanNext($0)] } + [.readMany([piece]), .regions(.usual, from: 1), .scanUndo(), .forget(), .results(from: 1, count: 2),
             .askToChange, .takeBack, .change([change]), .hold(holds), .letGo([1]), .modulesStamp, .modules(from: 1), .pause, .goOn, .mapStart(MemoryMapWish()),
             .pathsStart(MemoryPathsWish(target: number, settings: secret)), .pathsAnswer(1, goOn: true), .paths(from: 1, count: 2, bytes: 4),
-            .textsStart(look), .textsStop(keeps: true), .texts(number: 1, from: 1, count: 2), .handMap(number), .handPaths]
+            .textsStart(look), .textsStop(keeps: true), .texts(number: 1, from: 1, count: 2), .handMap(number), .handPaths,
+            .pathsStart(MemoryPathsWish(target: number, settings: secret), starts: [1, 2]), .takeStart(1, address: number, handed)]
         let page = ProgramModulePage(stamp: number, count: 2, cache: ProgramSharedCache(id: UUID(), slide: number), files: [ProgramModuleFound(path: "/" + text, header: number, isMain: true)])
         let system = LabSystem(readPort: { _ in (KERN_FAILURE, 0) }, controlPort: { _ in (KERN_FAILURE, 0) })
         let hand = LabHand(TargetIdentity(pid: 7, version: 1), system: system, limits: LabServerLimits(), onNews: { _ in }, onFailure: { _ in })
         let row = LabRow(address: number, old: bytes, now: bytes, form: .utf8), gone = LabRow(address: number, old: bytes, now: nil)
         let regions = LabRegions(count: 1, bytes: 9, isWhole: true, regions: [MachRegion(memory: MemoryRegion(start: number, size: number), protection: 1, tag: 1)])
         let hits = LabHits(count: 1, notReadBytes: 2, dropped: 3)
-        let null = Darwin.open("/dev/null", O_RDONLY)
-        defer { close(null) }
-        let handed = LabHanded(size: 5, file: try XCTUnwrap(StageFile(copying: null)))
-        let replies: [LabReply] = [.pieces([bytes, nil]), .results([row, gone]), .regions(regions), .undone(hits), .started, .forgotten, .refused(.badRule), .asking, .takenBack, .changed(changed), .holding(2), .modulesStamp(number), .modules(page), .changing, .paused(true), .heard, .paths(paths), .texts(texts), .handed(handed)]
+        let replies: [LabReply] = [.pieces([bytes, nil]), .results([row, gone]), .regions(regions), .undone(hits), .started, .forgotten, .refused(.badRule), .asking, .takenBack, .changed(changed), .holding(2), .modulesStamp(number), .modules(page), .changing, .paused(true), .heard, .paths(paths), .texts(texts), .handed(handed), .startTaken(isOtherBuild: true)]
         let searches = try [XCTUnwrap(search([.shape(.text), .value(text), .start(hex)])),
                             XCTUnwrap(search([.shape(.whole8), .rule(.between), .value("\(number)"), .secondValue("\(number + 1)"), .start(hex)]))]
         let spot = MemorySpot(address: number, count: 4), hit = MemoryRow(address: number, old: bytes, now: bytes, form: .utf16)
@@ -81,7 +82,7 @@ final class ProcessMemoryToolSizesTests: XCTestCase {
                 .findPaths(MemoryPathsWish(target: number, settings: secret)), .answerPaths(number: 1, goOn: false), .paths(from: 1, count: 2, bytes: 4),
                 .findTexts(look), .stopTexts(keeps: false), .texts(number: 1, from: 1, count: 2)] + ofSets,
             "MemoryTextsWish": [look], "MemoryText": memoryTexts, "Now": memoryTexts.map(\.now), "MemoryTextsPage": [texts],
-            "MemoryAnswer": [.rows([hit]), .values([bytes, nil]), .started, .undone(found: 1), .forgotten, .asking, .takenBack, .changed(changed), .holding(2), .modulesStamp(number), .modules(page), .changing, .paused(true), .heard, .paths(paths), .texts(texts), .regions(MachMap(regions: regions.regions, isWhole: true), bytes: 9, count: 1)] as [MemoryAnswer],
+            "MemoryAnswer": [.rows([hit]), .values([bytes, nil]), .started, .undone(found: 1), .forgotten, .asking, .takenBack, .changed(changed), .holding(2), .modulesStamp(number), .modules(page), .changing, .paused(true), .heard, .paths(paths), .texts(texts), .regions(MachMap(regions: regions.regions, isWhole: true), bytes: 9, count: 1), .startTaken(isOtherBuild: true)] as [MemoryAnswer],
             "ProgramModulePage": [page], "List": [ProgramModuleReader.List(stamp: number, cache: page.cache, files: page.files)],
             "ProgramModuleReader": [ProgramModuleReader(FakeTarget([(number, bytes)])) { number }], "ProgramToolSource": [ProgramToolSource(client)],
         ]

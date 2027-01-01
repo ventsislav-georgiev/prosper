@@ -1,0 +1,78 @@
+{
+  "entry": 3615,
+  "filter": "ProcessMemoryToolStartsTests",
+  "mutants": [
+    {
+      "name": "a-start-of-another-program-is-taken",
+      "file": "app/Sources/ProcessMemoryToolCore/LabStarts.swift",
+      "old": "own.entry.path == program.path",
+      "new": "!own.entry.path.isEmpty",
+      "filter": "ProcessMemoryToolStartsTests/testWhatIsNoStartOfThisProgramIsRefusedAndNothingStaysOpen",
+      "expect": "killed"
+    },
+    {
+      "name": "a-start-is-held-on-after-a-cancel",
+      "file": "app/Sources/ProcessMemoryToolCore/LabPaths.swift",
+      "old": "        starts.letGo()",
+      "new": "        if !search.isCancelled { starts.letGo() }",
+      "filter": "ProcessMemoryToolStartsTests/testACancelWhileItComparesIsHeardAndSoIsTheEnd",
+      "expect": "killed"
+    },
+    {
+      "name": "the-search-does-not-get-the-comparison",
+      "file": "app/Sources/ProcessMemoryToolCore/LabPaths.swift",
+      "old": "PointerPathsJob(made, wish",
+      "new": "PointerPathsJob(map, wish",
+      "filter": "ProcessMemoryToolStartsTests/testATrueWayLivesAndOneByChanceDies",
+      "expect": "killed"
+    },
+    {
+      "name": "another-version-is-not-told",
+      "file": "app/Sources/ProcessMemoryToolCore/LabStarts.swift",
+      "old": "isOtherBuild: own.uuid != program.uuid",
+      "new": "isOtherBuild: false",
+      "filter": "ProcessMemoryToolStartsTests/testAnotherVersionAndAMissingLibraryAreTold",
+      "expect": "killed"
+    },
+    {
+      "name": "an-unknown-number-is-left-out",
+      "file": "app/Sources/ProcessMemoryToolCore/LabStarts.swift",
+      "old": "found.count == numbers.count ? found : nil",
+      "new": "found",
+      "filter": "ProcessMemoryToolStartsTests/testNumbersGoFromOneToSixteenAndASecondTakesThePlaceOfTheFirst",
+      "expect": "killed"
+    },
+    {
+      "name": "each-start-has-the-limit-for-itself",
+      "file": "app/Sources/ProcessMemoryToolCore/LabStarts.swift",
+      "old": "{ $0 + UInt64($1.value.map.size) }",
+      "new": "{ sum, _ in sum }",
+      "filter": "ProcessMemoryToolStartsTests/testTheLimitHoldsForAllOfThemTogether",
+      "expect": "killed"
+    },
+    {
+      "name": "a-cancel-does-not-reach-the-comparison",
+      "file": "app/Sources/ProcessMemoryToolCore/LabPaths.swift",
+      "old": "isCancelled: { search.isCancelled }",
+      "new": "isCancelled: { false }",
+      "filter": "ProcessMemoryToolStartsTests/testACancelWhileItComparesIsHeardAndSoIsTheEnd",
+      "expect": "killed"
+    },
+    {
+      "name": "only-reading-lets-a-start-in",
+      "file": "app/Sources/ProcessMemoryToolCore/LabCalls.swift",
+      "old": "case .regions, .readMany, .textsStart, .textsStop, .texts: true",
+      "new": "case .regions, .readMany, .textsStart, .textsStop, .texts, .takeStart: true",
+      "filter": "ProcessMemoryToolStartsTests/testTheWordsAndTheFileOfTheCall",
+      "expect": "killed"
+    },
+    {
+      "name": "names-a-person-gave-are-taken",
+      "file": "app/Sources/ProcessMemoryToolCore/LabStarts.swift",
+      "old": "guard map.names.isEmpty else",
+      "new": "guard map.names.count >= 0 else",
+      "filter": "ProcessMemoryToolStartsTests/testWhatIsNoStartOfThisProgramIsRefusedAndNothingStaysOpen",
+      "expect": "killed"
+    }
+  ]
+}

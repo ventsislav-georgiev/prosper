@@ -11,64 +11,109 @@ final class LabPaths: @unchecked Sendable {   // all that changes under `lock`
     }
 
     private let settings: ScanSettings, limits: PointerResultsWriter.Limits
+    /// #3615: whatever is in there goes with the end of a search.
+    private let starts: LabStarts
+    /// Before a comparison is made, on `queue`. For tests.
+    var onComparing: @Sendable () -> Void = {}
     private let queue = DispatchQueue(label: "eu.illegible.prosper.memory-tool.paths", qos: .userInitiated)
     private let over = DispatchGroup()
     private let lock = NSLock()
-    private var job: PointerPathsJob?
+    private var search: LabPathsSearch?
     private var held: PointerPathsHeld?
     private var isClosed = false
 
-    init(_ settings: ScanSettings, limits: PointerResultsWriter.Limits = .init()) { (self.settings, self.limits) = (settings, limits) }
+    init(_ settings: ScanSettings, limits: PointerResultsWriter.Limits = .init(), starts: LabStarts) { (self.settings, self.limits, self.starts) = (settings, limits, starts) }
 
-    var isRunning: Bool { lock.withLock { job != nil } }
+    var isRunning: Bool { lock.withLock { search != nil } }
     /// Of the last search that was done, until the next one begins.
     var found: PointerPathsHeld? { lock.withLock { held } }
     /// At a limit, for an answer.
-    var isWaiting: Bool { lock.withLock { job }?.isWaiting ?? false }
-    /// nil also while it waits for an answer: then there is nothing new until that comes.
-    var news: LabNews? { lock.withLock { job }?.progress.map(LabNews.pathsProgress) }
+    var isWaiting: Bool { lock.withLock { search }?.job?.isWaiting ?? false }
+    /// nil also while it waits for an answer, and while a comparison is made: then there is nothing new until that comes.
+    var news: LabNews? { lock.withLock { search }?.job?.progress.map(LabNews.pathsProgress) }
 
-    /// false: one runs, or the program is closed. `onNews`, on the queue of the work: each question, then how it ended.
-    func start(_ wish: MemoryPathsWish, on map: PointerMap, onNews: @escaping @Sendable (LabNews) -> Void) -> Bool {
-        let job = PointerPathsJob(map, wish, room: Self.room(settings), limits: limits, freeSpace: settings.freeSpace)
+    /// false: one runs, or the program is closed. `onNews`, on the queue of the work: each question, then how it ended. `chosen`: with none it is
+    /// the plain search. When the end is said no start is held here any more.
+    func start(_ wish: MemoryPathsWish, on map: PointerMap, comparing chosen: [LabStart] = [], onNews: @escaping @Sendable (LabNews) -> Void) -> Bool {
+        let search = LabPathsSearch(chosen)
+        if chosen.isEmpty { search.goesOn(with: PointerPathsJob(map, wish, room: Self.room(settings), limits: limits, freeSpace: settings.freeSpace)) }
         let isFirst = lock.withLock {
-            guard self.job == nil, !isClosed else { return false }
-            (self.job, held) = (job, nil)
+            guard self.search == nil, !isClosed else { return false }
+            (self.search, held) = (search, nil)
             return true
         }
         guard isFirst else { return false }
         over.enter()
         queue.async { [self] in
-            let news = work(job, onNews)
+            let news = work(search, wish, map, onNews)
             over.leave()
             onNews(news)
         }
         return true
     }
 
-    private func work(_ job: PointerPathsJob, _ onNews: (LabNews) -> Void) -> LabNews {
-        var done: (held: PointerPathsHeld, end: MemoryPathsFound.End)?, why = PointerMapFault.cancelled
-        do throws(PointerMapFault) { done = try job.run { onNews(.pathsAsk($0)) } } catch { why = error }
+    private func work(_ search: LabPathsSearch, _ wish: MemoryPathsWish, _ map: PointerMap, _ onNews: (LabNews) -> Void) -> LabNews {
+        var done: Done?, why = LabNews.pathsStopped(.file, limit: 0)
+        do throws(Stop) { done = try run(search, wish, map, onNews) } catch { why = error.news }
+        // While it still counts as one that runs: a start that comes later is for the next one.
+        search.isOver()
+        starts.letGo()
         return lock.withLock {
-            self.job = nil
-            guard let done, !isClosed else { return why == .diskFull ? .pathsStopped(.freeSpace, limit: limits.free) : .pathsStopped(.file, limit: 0) }
+            self.search = nil
+            guard let done, !isClosed else { return why }
             held = done.held
-            return .pathsFound(MemoryPathsFound(count: UInt64(done.held.count), end: done.end))
+            return .pathsFound(MemoryPathsFound(count: UInt64(done.held.count), end: done.end, missing: UInt32(clamping: done.missing), changed: UInt32(clamping: done.changed)))
         }
     }
 
-    func cancel() { lock.withLock { job }?.cancel() }
+    private struct Done { let held: PointerPathsHeld, end: MemoryPathsFound.End, missing: Int, changed: Int }
+    private struct Stop: Error { let news: LabNews }
+
+    /// A function of its own: what it holds of the starts is gone when it comes back.
+    private func run(_ search: LabPathsSearch, _ wish: MemoryPathsWish, _ map: PointerMap, _ onNews: (LabNews) -> Void) throws(Stop) -> Done {
+        var comparison: PointerComparison?
+        if search.job == nil {
+            onComparing()
+            let chosen = search.starts
+            do throws(PointerCompareFault) {
+                let made = try PointerComparison(map, with: chosen.map(\.map), isCancelled: { search.isCancelled })
+                search.goesOn(with: PointerPathsJob(made, wish, room: Self.room(settings), limits: limits, freeSpace: settings.freeSpace))
+                comparison = made
+            } catch { throw Stop(news: Self.news(error, chosen.map(\.number))) }
+        }
+        guard let job = search.job else { throw Stop(news: .pathsStopped(.file, limit: 0)) }   // it was given one above
+        do throws(PointerMapFault) {
+            let (held, end) = try job.run { onNews(.pathsAsk($0)) }
+            return Done(held: held, end: end, missing: comparison?.missing ?? 0, changed: comparison?.changed ?? 0)
+        } catch { throw Stop(news: error == .diskFull ? .pathsStopped(.freeSpace, limit: limits.free) : .pathsStopped(.file, limit: 0)) }
+    }
+
+    /// `numbers`: of the starts, in the order they were compared in.
+    static func news(_ fault: PointerCompareFault, _ numbers: [UInt32]) -> LabNews {
+        func of(_ why: MemoryPathsStop, _ place: Int) -> LabNews { .pathsStopped(why, limit: numbers.indices.contains(place) ? UInt64(numbers[place]) : 0) }
+        return switch fault {
+        case .tooManyMaps: .pathsStopped(.tooManyStarts, limit: UInt64(LabWire.mostStarts))
+        case .sameMap(let place): of(.sameStart, place)
+        case .otherProgram(let place): of(.otherProgram, place)
+        case .otherMask(let place): of(.otherMask, place)
+        case .address(let place): of(.startAddress, place)
+        case .otherStep(let place): of(.otherStep, place)
+        case .cancelled: .pathsStopped(.cancelled, limit: 0)
+        }
+    }
+
+    func cancel() { lock.withLock { search }?.cancel() }
 
     /// false: no search waits for the answer to this question.
-    func answer(_ number: UInt32, goOn: Bool) -> Bool { lock.withLock { job }?.answer(number, goOn: goOn) ?? false }
+    func answer(_ number: UInt32, goOn: Bool) -> Bool { lock.withLock { search }?.job?.answer(number, goOn: goOn) ?? false }
 
     /// The program is closed: no paths are held or searched for from here on.
     func clear() {
-        let job = lock.withLock {
+        let search = lock.withLock {
             (isClosed, held) = (true, nil)
-            return self.job
+            return self.search
         }
-        job?.discard()
+        search?.discard()
     }
 
     /// `read`: of the program. No paths are an empty page, as no hits are.
@@ -85,4 +130,47 @@ final class LabPaths: @unchecked Sendable {   // all that changes under `lock`
             queue.async(execute: then)
         }
     }
+}
+
+/// #3615: one search from its start to its end. With saved starts there is no job at first: the comparison is made before, which can take as long
+/// as reading every pair once, and a cancel counts then too. For any thread.
+private final class LabPathsSearch: @unchecked Sendable {   // all under `lock`
+    private let lock = NSLock()
+    private var chosen: [LabStart]
+    private var work: PointerPathsJob?
+    private var wantsNoMore = false, wantsNothing = false
+
+    init(_ chosen: [LabStart]) { self.chosen = chosen }
+
+    var starts: [LabStart] { lock.withLock { chosen } }
+    var job: PointerPathsJob? { lock.withLock { work } }
+    var isCancelled: Bool { lock.withLock { wantsNoMore } }
+
+    /// A cancel that came before did not know the job.
+    func goesOn(with job: PointerPathsJob) {
+        let (isCancelled, isDiscarded) = lock.withLock {
+            work = job
+            return (wantsNoMore, wantsNothing)
+        }
+        if isDiscarded { job.discard() } else if isCancelled { job.cancel() }
+    }
+
+    func cancel() {
+        let job = lock.withLock {
+            wantsNoMore = true
+            return work
+        }
+        job?.cancel()
+    }
+
+    func discard() {
+        let job = lock.withLock {
+            (wantsNoMore, wantsNothing) = (true, true)
+            return work
+        }
+        job?.discard()
+    }
+
+    /// Holds no start any more, whoever still holds this.
+    func isOver() { lock.withLock { (chosen, work) = ([], nil) } }
 }

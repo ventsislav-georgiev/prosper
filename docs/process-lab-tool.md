@@ -114,6 +114,21 @@ of this user without a name, as long as was said, 20 GB at most. Both ends read 
 read leaves a file that came along open in the reader. A file without a message that needs one, a message without its file, two files at once, or
 more than there is room for: all are closed and the pipe has ended. Who sent it is asked before that.
 
+### A saved start goes back (#3615)
+
+Version 18 of the wire. `takeStart(number, address, size)` brings such a file to the next tool, the same way round: the open file goes with the
+first byte of the frame. Both ends look at it as above. The tool makes a clone of its own without a name, takes it only when its tables are those of
+a map, and refuses a map with names that a person gave, one of another program (the path of the main program in the file against the one macOS
+loaded here) and an address in no region of it. Another version of the same program is taken, and the answer says so. It reads the tables for that,
+never the pairs. Numbers go from 1 to 16; one that is there already is replaced. All starts together have 20 GB, by the sizes of the files as they
+were checked, and 10 GB stay free on the disk. None is taken while a search for paths runs.
+
+`pathsStart` names the starts it compares with. An unknown number is refused (`noStart`), and with none it is the search below. The comparison
+(`PointerComparison`) is made in the work of the search, where `cancel` ends it too, never in the call. What it cannot compare is said as news
+(`pathsStopped`) with a reason and the number of that start. `pathsFound` says how many libraries a start does not have and how many it has in
+another version. Once the end of a search is said, no start is held any more, named or not, however it ended; they also go when the program is closed.
+A search that is refused leaves them. Nothing in the app hands a start over yet, and no script, no agent and no `ctl` can.
+
 ## The paths in it (#3478)
 
 `LabCall.pathsStart` searches that map for the ways to an address (`LabPaths`, `PointerPathsJob`), never beside a search or a map, and never

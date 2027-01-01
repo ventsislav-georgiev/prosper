@@ -19,6 +19,13 @@ package final class StageFile: Sendable {
 
     deinit { close(descriptor) }
 
+    /// #3615: in the memory tool only, which makes a clone of its own of it (LabStarts): another number for the same open file, which belongs to
+    /// the caller. nil: macOS has no number left.
+    package func copyForTheTool() -> Int32? {
+        let own = fcntl(descriptor, F_DUPFD_CLOEXEC, 0)
+        return own >= 0 ? own : nil
+    }
+
     /// Open for reading only, a regular file of this user without a name, as long as was said and not over the limit, and no child gets it.
     package func isAsTold(size: UInt64, limit: UInt64, user: uid_t = geteuid()) -> Bool {
         var info = stat()
