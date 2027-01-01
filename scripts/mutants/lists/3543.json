@@ -1,0 +1,33 @@
+{
+  "entry": 3543,
+  "filter": "ProcessEndRuleTests",
+  "mutants": [
+    {"name": "m1_the_order_is_not_kept", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTabOrder.swift",
+     "old": "        change { $0.tabOrder = new }\n", "new": "        _ = new\n",
+     "expect": "killed", "filter": "ProcessFrameTests/testAClickIsNoDragAndADragPutsTheTabElsewhere", "note": "the kept settings are a list of the row"},
+    {"name": "m2_an_unknown_name_hides_a_tab", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTabOrder.swift",
+     "old": "in usual.enumerated() where !seen.contains(name) {", "new": "in usual.enumerated() where !seen.contains(name) && kept.allSatisfy(known.contains) {",
+     "expect": "killed", "filter": "ProcessFrameTests/testTheOrderThatWasKept", "note": "lists of names"},
+    {"name": "m3_a_click_counts_as_a_drag", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTabOrder.swift",
+     "old": "        if abs(by) > sz(Self.slack) { isMoving = true }\n", "new": "        isMoving = true\n",
+     "expect": "killed", "filter": "ProcessFrameTests/testAClickIsNoDragAndADragPutsTheTabElsewhere", "note": "events made by the row, in a window that is never shown"},
+    {"name": "m4_force_end_acts_without_a_question", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessEndRule.swift",
+     "old": "        if action == .forceEnd { return .force }\n", "new": "",
+     "expect": "killed", "filter": "ProcessEndRuleTests", "note": "every signal is a fake of the row"},
+    {"name": "m5_a_program_of_macos_too", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessEndRule.swift",
+     "old": "        if ProcessRowTraits.isOfMacOS(row) { return .system }\n", "new": "",
+     "expect": "killed", "filter": "ProcessEndRuleTests/testEachCaseOfTheRule", "note": "a value, no signal"},
+    {"name": "m6_several_at_once_too", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessEndRule.swift",
+     "old": "guard count == 1, rows.count == 1, let row = rows.first else", "new": "guard let row = rows.first else",
+     "expect": "killed", "filter": "ProcessEndRuleTests", "note": "every signal is a fake of the row"},
+    {"name": "m7_the_lists_keep_the_constant_time", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift",
+     "old": "time = ProcessMarkTime.now", "new": "time = Duration.seconds(1)",
+     "expect": "killed", "filter": "ProcessPlainListMarkTests/testAShorterTimeDoesNotCutTheRoundBeforeIt", "note": "the clock is moved by the row"},
+    {"name": "m8_zoom_fills_the_screen", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowMenu.swift",
+     "old": "        if subrole == kAXZoomButtonSubrole as String { return .press }\n", "new": "        if subrole != nil { return .press }\n",
+     "expect": "killed", "filter": "ProcessWindowMenuTests/testZoomNeverFillsTheScreen", "note": "the access to windows is a fake of the row"},
+    {"name": "m9_a_kind_is_bold_by_default", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFrame.swift",
+     "old": "boldKinds: Set<ProcessRowKind> = []", "new": "boldKinds: Set<ProcessRowKind> = [.root]",
+     "expect": "killed", "filter": "ProcessRowColourTableTests/testAKindOfRowInBold", "note": "fonts of cells in a window that is never shown"}
+  ]
+}

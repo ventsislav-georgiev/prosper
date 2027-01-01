@@ -249,7 +249,6 @@ final class ProcessInspectorModel: ObservableObject {
     /// #3092: the past of every program, for the graphs in the table. nil: they stay empty.
     var history: ProcessHistory?
     private var keptGraphs: Set<ProcessIdentity> = []
-    static let markTime = Duration.seconds(1)
     /// Since the last reading the list was not looked at for a while: the next one marks nothing.
     private var isGap = true
     private var round = 0, expired = 0
@@ -337,6 +336,7 @@ final class ProcessInspectorModel: ObservableObject {
         frame.services.join(self)
         frame.network.join(self)        // #3374
         actions.announce = { [weak self] in self?.announce($0) }
+        actions.asks = { [weak self] in self?.frame.settings.asksToEnd ?? true }       // #3543
         actions.onWaited = { [weak self] in self?.refreshNow() }
         actions.goTo = { [weak self] in self?.go(to: $0) }
         actions.showHidden = { [weak self] in self?.showHidden($0) }
@@ -879,11 +879,35 @@ final class ProcessInspectorModel: ObservableObject {
 
     // MARK: row colours (#3091)
 
-    func kind(of id: ProcessIdentity) -> ProcessRowKind? {
+    private func allTraits(of id: ProcessIdentity) -> ProcessRowTraits {
         var all = traits[id] ?? []
         if marks.new[id] != nil { all.insert(ProcessRowTraits(.new)) }
         if isEnded(id) { all.insert(ProcessRowTraits(.ended)) }
-        let kind = ProcessRowKind.first(all, off: coloursOff)
+        return all
+    }
+
+    /// #3543: whatever colour the row has, and also with that colour off; but new and ended rows are marked only with theirs on.
+    func isBold(_ id: ProcessIdentity) -> Bool {
+        let bold = frame.settings.boldKinds
+        guard !bold.isEmpty else { return false }
+        let all = allTraits(of: id)
+        return bold.contains { all.contains(ProcessRowTraits($0)) }
+    }
+
+    func toggleBold(_ kind: ProcessRowKind) { setBold(frame.settings.boldKinds.symmetricDifference([kind])) }
+
+    func setBold(_ new: Set<ProcessRowKind>) {
+        let old = frame.settings.boldKinds
+        guard new != old, !isStopped else { return }
+        frame.change { $0.boldKinds = new }
+        choice.coloursChanged()
+        let changed = new.symmetricDifference(old)
+        announce(changed.count == 1 ? changed.first.map { "\($0.name), \(new.contains($0) ? "bold" : "not bold")" } ?? "" : "No row is bold")
+        onColours?()
+    }
+
+    func kind(of id: ProcessIdentity) -> ProcessRowKind? {
+        let kind = ProcessRowKind.first(allTraits(of: id), off: coloursOff)
         // #3095: the person's own colour goes before all but the second of one that has just come or gone.
         return kind == .new || kind == .ended ? kind : noted[id]?.kind ?? kind
     }
@@ -915,7 +939,7 @@ final class ProcessInspectorModel: ObservableObject {
         isGap = refresh.isPaused || isCovered
         marks.expire(through: expired)
         marks.drop(coloursOff)
-        if marks.has(round: round) { roundEnds[round] = now().advanced(by: Self.markTime) }
+        if marks.has(round: round) { roundEnds[round] = now().advanced(by: ProcessMarkTime.now) }
         waitForMarks()
     }
 

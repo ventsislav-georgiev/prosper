@@ -25,6 +25,8 @@ struct ProcessTableLook {
     let background = NSColor(Neon.card), raised = NSColor(Neon.cardHi), line = NSColor(Neon.stroke)
     let mark = NSColor(ThemeRuntime.increaseContrast ? Neon.stroke : Neon.blue)
     let font = NSFont.systemFont(ofSize: sz(12)), digits = NSFont.monospacedDigitSystemFont(ofSize: sz(12), weight: .regular)
+    /// #3543
+    let bold = NSFont.systemFont(ofSize: sz(12), weight: .bold), boldDigits = NSFont.monospacedDigitSystemFont(ofSize: sz(12), weight: .bold)
     /// #3024: the second sign of a parent that does not fit a search: under Increase Contrast `dim` is `text`.
     let slanted = Self.slanted(.systemFont(ofSize: sz(12)))
     let slantedDigits = Self.slanted(.monospacedDigitSystemFont(ofSize: sz(12), weight: .regular))
@@ -66,6 +68,7 @@ struct ProcessCellContent: Equatable {
     var isDim = false                       // a parent that does not fit the search itself
     var icon: NSImage?                      // #3088: the name column only, set by the controller
     var kind: ProcessRowKind?               // #3091: the colour of its row, set by the controller
+    var isBold = false                      // #3543: likewise
 
     static let dash = "\u{2013}"
     static let ownUser = geteuid()
@@ -722,7 +725,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     static func actionItem(_ action: ProcessAction, tree: Bool = false, _ ids: [ProcessIdentity], _ actions: ProcessActions,
                            ask: @escaping (ProcessAction) -> Void) -> NSMenuItem {
         let title = action.verb + (tree ? " Tree" : ""), why = actions.obstacle(action, tree: tree, ids)
-        let item = ProcessMenuItem(title: action == .resume ? title : title + "\u{2026}") { ask(action) }
+        let item = ProcessMenuItem(title: action == .resume || !actions.isAsked(action, tree: tree, ids) ? title : title + "\u{2026}") { ask(action) }
         item.isEnabled = why == nil
         item.toolTip = why.map { "\(title) is not possible: \($0)" } ?? (action == .restart ? restartTip : nil)
         return item
@@ -845,7 +848,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     private func content(_ item: FlatRow, _ column: ProcessColumn) -> ProcessCellContent {
         var content = ProcessCellContent(item, column, model.numbers)
         let kind = model.kind(of: item.id)
-        if item.fits { content.kind = kind }            // a parent that does not fit the search stays grey
+        if item.fits { (content.kind, content.isBold) = (kind, model.isBold(item.id)) }     // a parent that does not fit the search stays grey
         if column == .name {
             content.icon = icons.image(for: item.row.path)
             content.note = ProcessNameTip.text(item.row, kind, service: model.services()?.service(of: item.row).label)
@@ -1506,11 +1509,11 @@ final class ProcessCell: NSView {
         }
         if restyled { ground?.look = look }
         if let icon, icon.image !== new.icon { icon.image = new.icon }
-        if restyled || new.isDim != old?.isDim {
+        if restyled || new.isDim != old?.isDim || new.isBold != old?.isBold {
             label.font = switch (column.spec.isText, new.isDim) {
-            case (true, false): look.font
+            case (true, false): new.isBold ? look.bold : look.font
             case (true, true): look.slanted
-            case (false, false): look.digits
+            case (false, false): new.isBold ? look.boldDigits : look.digits
             case (false, true): look.slantedDigits
             }
             needsLayout = true

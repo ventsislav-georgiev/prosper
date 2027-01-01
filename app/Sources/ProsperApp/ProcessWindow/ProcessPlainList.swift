@@ -435,6 +435,8 @@ final class PlainList: ObservableObject {
     /// `era` goes up at a gap, `edition` when other rows are shown.
     private var round = 0, expired = 0, era = 0, edition = 0
     private var waits: [Int: Task<Void, Never>] = [:]
+    /// #3543: rounds whose time is over while an older one still waits.
+    private var over: Set<Int> = []
     /// #3140: above this many rows a filter, an order and an option are worked out beside the main thread, one at a time.
     static let mostAtOnce = 2_000
     private(set) var isArranging = false
@@ -552,7 +554,7 @@ final class PlainList: ObservableObject {
         era += 1
         time = nil
         for wait in waits.values { wait.cancel() }
-        waits = [:]
+        (waits, over) = ([:], [])
         guard marks.count > 0 else { return }
         marks = PlainListMarks()
         unmark()
@@ -566,16 +568,21 @@ final class PlainList: ObservableObject {
     }
 
     private func wait(_ round: Int) {
-        let highlighting = highlighting
+        let highlighting = highlighting, time = ProcessMarkTime.now
         waits[round] = Task { [weak self] in
-            do { try await highlighting(ProcessInspectorModel.markTime) } catch { return }
+            do { try await highlighting(time) } catch { return }
             if !Task.isCancelled { self?.expire(round) }
         }
     }
 
     private func expire(_ round: Int) {
         waits[round] = nil
-        expired = max(expired, round)
+        // #3543: with another time meanwhile a later round can be over first; it waits for the older ones, which keep theirs.
+        over.insert(round)
+        let oldest = waits.keys.min() ?? .max
+        guard let last = over.filter({ $0 < oldest }).max() else { return }
+        over = over.filter { $0 > last }
+        expired = max(expired, last)
         let count = marks.count
         marks.expire(through: expired)
         if marks.count != count { unmark() }

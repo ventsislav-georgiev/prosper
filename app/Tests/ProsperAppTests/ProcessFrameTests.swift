@@ -104,8 +104,8 @@ final class ProcessFrameTests: XCTestCase {
         s.button("View")?.performClick(nil)
         XCTAssertEqual(s.menus.count, 2)
         let system = s.menus.first, view = s.menus.last
-        XCTAssertEqual(system?.items.map(\.title), ["Save\u{2026}", "", "Settings\u{2026}", "", "Close Window"])
-        XCTAssertEqual(view?.items.map(\.title), ["System Information", "Process Log\u{2026}", "", "Columns\u{2026}", "Row Colours\u{2026}", "Search Options", "Search Box", "Start in the Search Box", "",
+        XCTAssertEqual(system?.items.map(\.title), ["Save\u{2026}", "", "Settings\u{2026}", "Ask before Ending a Program", "", "Close Window"])
+        XCTAssertEqual(view?.items.map(\.title), ["System Information", "Process Log\u{2026}", "", "Columns\u{2026}", "Row Colours\u{2026}", "Colour New and Ended Rows For", "Search Options", "Search Box", "Start in the Search Box", "",
                                                   "Hide Other Users' Processes", "Hide Apple's System Processes", "Hide Signed Processes", "Collapse All", "Expand All",
                                                   "Sort Child Processes", "Sort Root Processes", "Collapse All at Start", "Include Hidden Programs in a Closed Branch", "Scroll to New Processes", "Arguments in the Tip", "", "Refresh Now", "Refresh Interval",
                                                   "Refresh Automatically", "", "Show Toolbar", "Customize Toolbar\u{2026}", "Toolbar Graphs", "Classic Graph Colours", "Show Status Bar", "Status Bar Fields", "Keep on Top", "Enter Full Screen", "Opacity"])
@@ -387,11 +387,163 @@ final class ProcessFrameTests: XCTestCase {
         XCTAssertEqual(s.button("Second")?.item.isOn, true)
     }
 
+    // MARK: the order of the tabs (#3543)
+
+    private func mouse(_ s: Stage, _ type: NSEvent.EventType, _ x: CGFloat, _ button: NSView) throws -> NSEvent {
+        let middle = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+        return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: middle.y), modifierFlags: [], timestamp: 0, windowNumber: s.window.windowNumber,
+                                                context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    }
+    private func middle(_ button: NSView) -> CGFloat { button.convert(NSPoint(x: button.bounds.midX, y: 0), to: nil).x }
+    /// As they stand in the row, from the left.
+    private func standing(_ strip: ProcessStripView) -> [String] {
+        strip.layoutSubtreeIfNeeded()
+        return strip.buttons.sorted { $0.frame.minX < $1.frame.minX }.map(\.title)
+    }
+
+    func testAClickIsNoDragAndADragPutsTheTabElsewhere() async throws {
+        let s = try await stage(tabs: twoTabs)
+        var strip = try XCTUnwrap(s.strip("Tabs"))
+        let second = try XCTUnwrap(s.button("Second")), at = middle(second)
+        second.mouseDown(with: try mouse(s, .leftMouseDown, at, second))
+        second.mouseDragged(with: try mouse(s, .leftMouseDragged, at + 3, second))
+        XCTAssertEqual(strip.drag?.isMoving, false, "a hand that trembles")
+        second.mouseUp(with: try mouse(s, .leftMouseUp, at + 3, second))
+        await s.settle()
+        XCTAssertEqual(s.frame.tab.name, "Second", "a click chooses")
+        XCTAssertEqual(s.frame.settings.tabOrder, [])
+        XCTAssertTrue(strip.drag == nil)
+
+        let first = try XCTUnwrap(s.button("Processes")), from = middle(first), third = try XCTUnwrap(s.button("Third")), to = middle(third) + 40
+        first.mouseDown(with: try mouse(s, .leftMouseDown, from, first))
+        first.mouseDragged(with: try mouse(s, .leftMouseDragged, to, first))
+        XCTAssertEqual(standing(strip), ["Second", "Third", "Processes"], "the others make room")
+        XCTAssertTrue(first.isLifted)
+        XCTAssertEqual(s.frame.settings.tabOrder, [], "not before it is let go")
+        s.window.sendEvent(try s.key(53, "\u{1b}"))
+        XCTAssertEqual(standing(strip), ["Processes", "Second", "Third"], "Escape puts all back")
+        XCTAssertFalse(first.isLifted)
+        first.mouseDragged(with: try mouse(s, .leftMouseDragged, to, first))
+        first.mouseUp(with: try mouse(s, .leftMouseUp, to, first))
+        XCTAssertEqual(s.frame.settings.tabOrder, [])
+        XCTAssertEqual(s.frame.tab.name, "Second", "and it is no click")
+
+        // A question that comes meanwhile ends the drag.
+        first.mouseDown(with: try mouse(s, .leftMouseDown, from, first))
+        first.mouseDragged(with: try mouse(s, .leftMouseDragged, to, first))
+        s.model.choice.openColours()
+        first.mouseUp(with: try mouse(s, .leftMouseUp, to, first))
+        XCTAssertEqual(s.frame.settings.tabOrder, [])
+        s.model.choice.close()
+        await s.settle()
+
+        strip = try XCTUnwrap(s.strip("Tabs"))
+        let again = try XCTUnwrap(s.button("Processes"))
+        again.mouseDown(with: try mouse(s, .leftMouseDown, from, again))
+        again.mouseDragged(with: try mouse(s, .leftMouseDragged, from + 20, again))
+        again.mouseUp(with: try mouse(s, .leftMouseUp, to, again))
+        await s.settle()
+        XCTAssertEqual(s.kept.last?.tabOrder, ["Second", "Third", "Processes"], "kept at once")
+        XCTAssertEqual(strip.buttons.map(\.title), ["Second", "Third", "Processes"])
+        XCTAssertEqual(standing(strip), ["Second", "Third", "Processes"])
+        XCTAssertEqual(s.feed.said.last, "Processes, 3 of 3")
+        XCTAssertEqual(s.frame.tab.name, "Second", "the open one stays open")
+        for wanted in ["Third", "Processes", "Second"] {
+            s.window.sendEvent(try s.key(48, "\t", .control))
+            XCTAssertEqual(s.frame.tab.name, wanted, "Control-Tab goes as they stand")
+        }
+    }
+
+    func testTheMenuOfATabAndVoiceOverMoveItToo() async throws {
+        let s = try await stage(tabs: twoTabs), strip = try XCTUnwrap(s.strip("Tabs"))
+        func menu(_ title: String) throws -> NSMenu {
+            let button = try XCTUnwrap(s.button(title))
+            return try XCTUnwrap(strip.menu(for: try mouse(s, .rightMouseDown, middle(button), button)))
+        }
+        func enabled(_ title: String) throws -> [Bool] { try menu(title).items.filter { !$0.isSeparatorItem }.map(\.isEnabled) }
+        XCTAssertEqual(try menu("Second").items.map(\.title), ["Move Left", "Move Right", "", "Usual Order"])
+        XCTAssertEqual(try enabled("Processes"), [false, true, false])
+        XCTAssertEqual(try enabled("Third"), [true, false, false])
+        press(item("Move Left", try menu("Second")))
+        await s.settle()
+        XCTAssertEqual(strip.buttons.map(\.title), ["Second", "Processes", "Third"])
+        XCTAssertEqual(s.feed.said.last, "Second, 1 of 3")
+        XCTAssertEqual(s.frame.tab.name, "Processes", "nobody chose another one")
+        XCTAssertEqual(try enabled("Second"), [false, true, true])
+        let actions = try XCTUnwrap(s.button("Third")?.accessibilityCustomActions())
+        XCTAssertEqual(actions.map(\.name), ["Move Left", "Move Right", "Usual Order"])
+        XCTAssertEqual(actions.first?.handler?(), true)
+        await s.settle()
+        XCTAssertEqual(strip.buttons.map(\.title), ["Second", "Third", "Processes"])
+        press(item("Usual Order", try menu("Third")))
+        await s.settle()
+        XCTAssertEqual(strip.buttons.map(\.title), ["Processes", "Second", "Third"])
+        XCTAssertEqual(s.kept.last?.tabOrder, [])
+        s.model.choice.openColours()
+        let button = try XCTUnwrap(s.button("Second"))
+        XCTAssertTrue(strip.menu(for: try mouse(s, .rightMouseDown, middle(button), button)) == nil, "nothing under a panel")
+    }
+
+    func testTheOrderThatWasKept() {
+        let usual = ["A", "B", "C"]
+        XCTAssertEqual(ProcessTabOrder.shown(usual, []), usual)
+        XCTAssertEqual(ProcessTabOrder.shown(usual, ["C", "A", "B"]), ["C", "A", "B"])
+        XCTAssertEqual(ProcessTabOrder.shown(usual, ["X", "C", "Y", "A", "B"]), ["C", "A", "B"], "no tab is hidden by a name that is none")
+        XCTAssertEqual(ProcessTabOrder.shown(usual, ["C", "C", "A", "C", "B"]), ["C", "A", "B"])
+        XCTAssertEqual(ProcessTabOrder.shown(usual, ["C", "A"]), ["C", "A", "B"], "a new one stands behind the one it follows")
+        XCTAssertEqual(ProcessTabOrder.shown(usual, ["C", "B"]), ["A", "C", "B"])
+        XCTAssertEqual(ProcessTabOrder.shown(usual, ["X"]), usual)
+        XCTAssertEqual(ProcessTabOrder.moved("C", to: 0, usual, ["A", "X", "B"]), ["C", "X", "A", "B"], "another version keeps its own")
+        XCTAssertEqual(ProcessTabOrder.moved("C", to: 2, usual, ["C", "A", "B"]), [], "back at the usual order nothing is kept")
+        XCTAssertTrue(ProcessTabOrder.moved("C", to: 2, usual, []) == nil)
+        XCTAssertTrue(ProcessTabOrder.moved("C", to: 3, usual, []) == nil)
+        XCTAssertTrue(ProcessTabOrder.moved("X", to: 0, usual, []) == nil)
+
+        let key = "processInspectorTabOrder", before = Preferences.defaults.object(forKey: key)
+        defer { Preferences.defaults.set(before, forKey: key) }
+        for (stored, wanted) in [(nil, []), ("C", []), ([1, 2], []), (["C", "C", "A"], ["C", "A"]), (["X", "B"], ["X", "B"])] as [(Any?, [String])] {
+            Preferences.defaults.set(stored, forKey: key)
+            XCTAssertEqual(Preferences.processInspectorFrame.tabOrder, wanted)
+            Preferences.processInspectorFrame = Preferences.processInspectorFrame
+            XCTAssertEqual(Preferences.processInspectorFrame.tabOrder, wanted, "and once more")
+        }
+    }
+
+    func testWhereADraggedTabStands() {
+        let widths: [CGFloat] = [80, 60, 100]
+        func place(_ from: Int, _ by: CGFloat) -> Int { ProcessTabDrag.place(from: from, by: by, widths: widths) }
+        XCTAssertEqual([place(0, 30), place(0, 31), place(0, 110), place(0, 111), place(0, 9_999)], [0, 1, 1, 2, 2])
+        XCTAssertEqual([place(2, -30), place(2, -31), place(2, -100), place(2, -101), place(2, -9_999)], [2, 1, 1, 0, 0])
+        XCTAssertEqual([place(1, 0), place(3, 5)], [1, 3])
+        XCTAssertEqual(ProcessTabDrag.lefts(from: 0, by: 31, widths: widths), [31, 0, 140])
+        XCTAssertEqual(ProcessTabDrag.lefts(from: 0, by: 9_999, widths: widths), [160, 0, 60], "it stays in the row")
+        XCTAssertEqual(ProcessTabDrag.lefts(from: 2, by: -9_999, widths: widths), [100, 180, 0])
+    }
+
+    // MARK: the warnings (#3543)
+
+    func testTheSwitchOfTheWarningsSaysOnceWhatIsStillAsked() async throws {
+        let s = try await stage()
+        func entry() throws -> NSMenuItem {
+            try XCTUnwrap(ProcessMenu.menu(try XCTUnwrap(ProcessMenu.all.first { $0.name == "System" }).entries, in: s.model).items.first { $0.title == ProcessEndRule.title })
+        }
+        XCTAssertEqual(try entry().state, .on)
+        XCTAssertTrue(s.model.actions.asks())
+        press(try entry())
+        XCTAssertEqual(s.kept.map(\.asksToEnd), [false])
+        XCTAssertFalse(s.model.actions.asks())
+        XCTAssertEqual(s.frame.services.actions.notes.map(\.text), [ProcessEndRule.stillAsked])
+        XCTAssertEqual(try entry().state, .off)
+        press(try entry())
+        XCTAssertEqual(s.kept.map(\.asksToEnd), [false, true])
+        XCTAssertEqual(s.frame.services.actions.notes.map(\.text), [])
+    }
+
     func testTheSettingsAreKeptAndRubbishIsTheUsual() {
         let keys = ["processInspectorToolbar", "processInspectorStatusBar", "processInspectorOnTop", "processInspectorTab", "processInspectorGraphsOff",
                     "processInspectorHides", "processInspectorScrollsToNew", "processInspectorStatusFields", "processInspectorToolLabels", "processInspectorOpacity",
                     "processInspectorSortsChildren", "processInspectorSortsRoots", "processInspectorFoldsAtStart", "processInspectorSumsClosed", "processInspectorClassicGraphs", "processInspectorGraphsOn", "processInspectorSearchBox", "processInspectorStartsInSearch",
-                    "processInspectorTipsArguments"]
+                    "processInspectorTipsArguments", "processInspectorAsksToEnd", "processInspectorMarkSeconds", "processInspectorBoldKinds"]
         let before = keys.map { Preferences.defaults.object(forKey: $0) }
         defer { for (key, value) in zip(keys, before) { Preferences.defaults.set(value, forKey: key) } }
         for key in keys { Preferences.defaults.removeObject(forKey: key) }
@@ -400,12 +552,14 @@ final class ProcessFrameTests: XCTestCase {
         XCTAssertEqual(Preferences.processInspectorFrame, .init())
         let other = ProcessFrame.Settings(showsToolbar: false, showsStatusBar: false, isOnTop: true, tab: "Second", graphsOff: ["Disk"], graphsOn: ["GPU"],
                                           hides: [.others], scrollsToNew: true, fields: [], toolLabels: .all, opacity: 40,
-                                          sortsChildren: true, sortsRoots: true, foldsAtStart: true, sumsClosed: false, hasClassicGraphs: true, hasSearchBox: false, startsInSearch: true, tipsArguments: true)
-        defer { ProcessGraphStyle.set(isClassic: false) }
+                                          sortsChildren: true, sortsRoots: true, foldsAtStart: true, sumsClosed: false, hasClassicGraphs: true, hasSearchBox: false, startsInSearch: true, tipsArguments: true,
+                                          asksToEnd: false, markSeconds: 5, boldKinds: [.root, .new])
+        defer { ProcessGraphStyle.set(isClassic: false); ProcessMarkTime.set(1) }
         Preferences.processInspectorFrame = other
         let model = ProcessInspectorWindow().makeModel()            // the app's own; never started
         XCTAssertEqual(model.frame.settings, other)
         XCTAssertTrue(ProcessGraphStyle.isClassic, "from the first graph on")
+        XCTAssertEqual(ProcessMarkTime.now, .seconds(5))
         model.frame.change { $0.showsToolbar = true }
         XCTAssertTrue(Preferences.processInspectorFrame.showsToolbar)
         model.stop()

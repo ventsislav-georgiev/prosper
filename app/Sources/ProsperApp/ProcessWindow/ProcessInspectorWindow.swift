@@ -455,6 +455,7 @@ final class ProcessInspectorWindow {
         win.collectionBehavior.insert(.fullScreenPrimary)       // #3538
         win.full.watch(win)
         win.isAsking = { [weak model] in model?.isAsking == true }
+        win.onEscapeDrag = { [weak model] in model?.frame.cancelTabDrag?() == true }        // #3543
         let s = ThemeRuntime.scale
         win.setContentSize(NSSize(width: 980 * s, height: 640 * s))
         win.contentMinSize = contentMinSize(scale: s)

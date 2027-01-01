@@ -58,8 +58,9 @@ final class ProcessWindowMenuTests: XCTestCase {
         await eventually("filled") { item.submenu?.items.first?.title != "Reading\u{2026}" }
         return item.submenu?.items ?? []
     }
+    nonisolated private static let zoom = ProcessZoomButton(isThere: true, isEnabled: true, subrole: "AXZoomButton", actions: ["AXPress"])
     private func lines(_ count: Int) -> ProcessWindowLook {
-        .windows((1...count).prefix(10).map { ProcessWindowLine(id: UInt32($0), title: "text \($0)", isMinimized: $0 == 2) }, count: count)
+        .windows((1...count).prefix(10).map { ProcessWindowLine(id: UInt32($0), title: "text \($0)", isMinimized: $0 == 2, zoom: Self.zoom) }, count: count)
     }
     private func press(_ items: [NSMenuItem], _ title: String) throws {
         try XCTUnwrap(items.first { $0.title == title } as? ProcessMenuItem).press()
@@ -93,14 +94,14 @@ final class ProcessWindowMenuTests: XCTestCase {
         XCTAssertFalse(none.isEnabled)
         XCTAssertEqual(none.toolTip, "Window is not possible: it has no window")
         for (isMinimized, second) in [(false, "Minimize"), (true, "Restore")] {
-            r.fake.look = .windows([ProcessWindowLine(id: 41, title: "text", isMinimized: isMinimized)], count: 1)
+            r.fake.look = .windows([ProcessWindowLine(id: 41, title: "text", isMinimized: isMinimized, zoom: Self.zoom)], count: 1)
             let items = await filled(try item(r))
-            XCTAssertEqual(items.map(\.title), ["Bring to Front", second, "Close"])
-            XCTAssertTrue(items.allSatisfy(\.isEnabled))
-            for title in items.map(\.title) { try press(items, title) }
+            XCTAssertEqual(items.map(\.title), ["Bring to Front", second, "Zoom", "Close"])
+            XCTAssertEqual(items.filter { !$0.isEnabled }.map(\.toolTip), isMinimized ? ["Zoom is not possible: restore the window first"] : [])
+            for item in items where item.isEnabled { try press(items, item.title) }
         }
-        await eventually("done") { r.fake.acts.count == 6 }
-        XCTAssertEqual(Set(r.fake.acts), ["front 8 41", "minimize 8 41", "restore 8 41", "close 8 41"])
+        await eventually("done") { r.fake.acts.count == 7 }
+        XCTAssertEqual(Set(r.fake.acts), ["front 8 41", "minimize 8 41", "zoom 8 41", "restore 8 41", "close 8 41"])
         XCTAssertEqual(r.notes, [])
     }
 
@@ -110,12 +111,45 @@ final class ProcessWindowMenuTests: XCTestCase {
         let items = await filled(try item(r))
         XCTAssertEqual(items.map(\.title), (1...10).map { "text \($0)" } + ["and 2 more"])
         XCTAssertEqual(items.last?.isEnabled, false)
-        XCTAssertEqual(items.dropFirst().first?.submenu?.items.map(\.title), ["Bring to Front", "Restore", "Close"])
+        XCTAssertEqual(items.dropFirst().first?.submenu?.items.map(\.title), ["Bring to Front", "Restore", "Zoom", "Close"])
         try press(try XCTUnwrap(items.dropFirst(2).first?.submenu?.items), "Close")
         await eventually("closed") { r.fake.acts == ["close 8 3"] }
         r.fake.look = lines(2)
         let two = await filled(try item(r))
         XCTAssertEqual(two.map(\.title), ["text 1", "text 2"])
+    }
+
+    /// #3543
+    func testZoomNeverFillsTheScreen() async throws {
+        let full = ["AXPress", ProcessZoomButton.action]
+        for (button, wanted) in [(ProcessZoomButton(), .no("the window has no zoom button")),
+                                 (.init(isThere: true, subrole: "AXZoomButton", actions: full), .no("its zoom button is switched off")),
+                                 (.init(isThere: true, isEnabled: true, subrole: "AXZoomButton", actions: full), .press),
+                                 (.init(isThere: true, isEnabled: true, subrole: "AXFullScreenButton", actions: full), .action(ProcessZoomButton.action)),
+                                 (.init(isThere: true, isEnabled: true, subrole: "AXFullScreenButton", actions: ["AXPress"]), .no("macOS offers only full screen for this window")),
+                                 (.init(isThere: true, isEnabled: true, subrole: nil, actions: ["AXPress"]), .no("macOS offers only full screen for this window"))]
+            as [(ProcessZoomButton, ProcessZoomButton.Way)] { XCTAssertEqual(button.way, wanted) }
+        let r = await rig()
+        r.fake.look = .windows([ProcessWindowLine(id: 41, title: "text", isMinimized: false, zoom: .init(isThere: true, isEnabled: true, subrole: "AXFullScreenButton", actions: ["AXPress"]))], count: 1)
+        let entries = await filled(try item(r)), zoom = try XCTUnwrap(entries.first { $0.title == "Zoom" })
+        XCTAssertFalse(zoom.isEnabled)
+        XCTAssertEqual(zoom.toolTip, "Zoom is not possible: macOS offers only full screen for this window")
+        (r.fake.look, r.fake.outcome) = (lines(1), .refused)
+        try press(await filled(try item(r)), "Zoom")
+        await eventually("said") { r.notes == ["editor (8): Zoom is not possible for this window"] }
+    }
+
+    /// What macOS says of the green button, asked of a window of this test that is never shown.
+    func testTheGreenButtonOfAWindowThatCanFillTheScreen() throws {
+        for (behavior, subrole) in [(NSWindow.CollectionBehavior.fullScreenPrimary, "AXFullScreenButton"), (.fullScreenNone, "AXZoomButton")] {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.collectionBehavior = behavior
+            let button = try XCTUnwrap(window.standardWindowButton(.zoomButton)), cell = try XCTUnwrap(button.cell)
+            let look = ProcessZoomButton(isThere: true, isEnabled: true, subrole: cell.accessibilitySubrole()?.rawValue, actions: cell.accessibilityActionNames().map(\.rawValue))
+            XCTAssertEqual(look.subrole, subrole)
+            XCTAssertEqual(look.way, subrole == "AXZoomButton" ? .press : .action("AXZoomWindow"))
+        }
     }
 
     func testTheTitle() {
@@ -167,7 +201,7 @@ final class ProcessWindowMenuTests: XCTestCase {
         let before = await filled(try item(r))
         r.refusal = "a part of macOS"
         let items = await filled(try item(r))
-        XCTAssertEqual(items.map(\.isEnabled), [true, true, false])
+        XCTAssertEqual(items.map(\.isEnabled), [true, true, true, false])
         XCTAssertEqual(items.last?.toolTip, "Close is not possible: a part of macOS")
         try press(before, "Close")
         XCTAssertEqual(r.notes, ["editor (8) was left alone: a part of macOS"], "refused since the menu opened")

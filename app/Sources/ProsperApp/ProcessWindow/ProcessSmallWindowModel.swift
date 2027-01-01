@@ -52,6 +52,7 @@ final class ProcessSmallModel: ObservableObject {
         actions = ProcessActions(signals: signals, pause: ending)
         content.section = layout.section
         actions.readsBelow = true
+        actions.asks = { Preferences.processInspectorFrame.asksToEnd }      // #3543
         actions.onWaited = { [weak self] in self?.refresh() }
         icons.onCome = { [weak self] in self?.objectWillChange.send() }
         // It is told before the question has changed.

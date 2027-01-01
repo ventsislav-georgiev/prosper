@@ -86,7 +86,7 @@ struct ProcessTabRow: View {
 
     var body: some View {
         ProcessStrip(kind: .tabs, items: frame.tabs.map {
-            ProcessStripItem(id: $0.name, title: $0.name, tip: "\($0.name) (Control-Tab: the next tab)", isOn: $0.name == frame.tab.name)
+            ProcessStripItem(id: $0.name, title: $0.name, tip: "\($0.name) (Control-Tab: the next tab)\nTo move it, drag it or right-click it", isOn: $0.name == frame.tab.name)
         }, generation: liveTheme.generation, model: model) { [weak frame] id, _ in frame?.change { $0.tab = id } }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Neon.card)

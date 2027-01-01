@@ -230,6 +230,11 @@ tag from the now-released section and put it on the new top draft.
 - Extensions: `next` and `pairs` now count the removed entries they walk over toward the budget of a call, so a loop
   over a large emptied table ends with "execution budget exceeded" instead of running for minutes. Ordinary loops are
   as fast as before. (#3542)
+- Process Inspector: drag a tab to another place, or right-click it. The order is kept. (#3543)
+- Process Inspector: the Window menu of a program has Zoom. A new switch in the System menu, "Ask before Ending a
+  Program", lets one ordinary program of yours end at once; Prosper still asks before anything bigger. (#3543)
+- Process Inspector: choose how long new and ended rows keep their colour (View menu), and show a kind of row in bold
+  (Row Colours). (#3543)
 
 ## v2.215.0
 

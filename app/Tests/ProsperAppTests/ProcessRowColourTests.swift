@@ -296,6 +296,52 @@ final class ProcessRowColourTableTests: XCTestCase {
     }
     private func flat(_ pids: ClosedRange<Int32>, start: Int = 10) -> [ProcessRow] { pids.map { program($0, start: start) } }
 
+    // MARK: how long, and bold (#3543)
+
+    func testEachRoundKeepsTheTimeItBeganWith() async {
+        defer { ProcessMarkTime.set(1) }
+        let s = await stage(flat(1...4))
+        XCTAssertEqual(ProcessMarkTime.now, .seconds(1), "as it was")
+        let entry = ProcessCommand.markTime(5)
+        XCTAssertEqual(ProcessMenu.menu([ProcessMenu.markTimes], in: s.model).items.first?.submenu?.items.map(\.title), ["1 Second", "2 Seconds", "5 Seconds", "10 Seconds"])
+        XCTAssertEqual(entry.look(in: s.model).isOn, false)
+        await s.next(flat(1...3))
+        await eventually("one waits") { s.marks.waits == [.seconds(1)] }
+        entry.run(in: s.model)
+        XCTAssertEqual(entry.look(in: s.model).isOn, true)
+        XCTAssertEqual(s.model.frame.settings.markSeconds, 5)
+        await s.next(flat(1...2))
+        XCTAssertEqual(s.marks.waits, [.seconds(1)], "the first one is not asked to wait longer")
+        await s.pass()
+        XCTAssertEqual(s.pids(), [1, 2, 3])
+        await eventually("the next one has the new time") { s.marks.waits == [.seconds(1), .seconds(5)] }
+        for (stored, wanted) in [(2, 2), (3, 1), (-1, 1), (Int.max, 1), ("5", 1), (nil, 1)] as [(Any?, Int)] { XCTAssertEqual(ProcessMarkTime.known(stored), wanted) }
+    }
+
+    private func isBold(_ cell: ProcessCell?) -> Bool? { cell?.label.font?.fontDescriptor.symbolicTraits.contains(.bold) }
+
+    func testAKindOfRowInBold() async throws {
+        let s = await stage(everyKind), root = try XCTUnwrap(s.cell(20)), numbers = try XCTUnwrap(s.cell(20, .pid)), mine = try XCTUnwrap(s.cell(40))
+        XCTAssertEqual([isBold(root), isBold(numbers), isBold(mine)], [false, false, false], "none at first")
+        let widths = s.table.tableColumns.map(\.width), plain = root.label.intrinsicContentSize.width
+        s.model.toggleBold(.root)
+        s.lay()
+        XCTAssertEqual(s.feed.said.last, "Root, bold")
+        XCTAssertEqual([isBold(s.cell(20)), isBold(s.cell(20, .pid)), isBold(s.cell(40))], [true, true, false])
+        XCTAssertEqual(s.table.tableColumns.map(\.width), widths, "no column jumps")
+        let bold = root.label.intrinsicContentSize.width
+        XCTAssertGreaterThan(bold, plain)
+        root.label.setFrameSize(NSSize(width: (plain + bold) / 2, height: root.label.frame.height))
+        XCTAssertTrue(root.label.isCut, "by the width it has in bold")
+        s.model.setColoursOff([.root])
+        XCTAssertEqual(isBold(s.cell(20)), true, "also without its colour")
+        s.model.toggleBold(.root)
+        XCTAssertEqual(isBold(s.cell(20)), false)
+        XCTAssertFalse(root.label.isCut)
+        XCTAssertEqual(ProcessRowKind.bold(stored: ["root", "unsigned", "of a newer version", 3]), [.root])
+        XCTAssertEqual(ProcessRowKind.bold(stored: "root"), [])
+    }
+
     // MARK: new and ended
 
     func testANewRowIsGreenAndAnEndedOneStaysRedForASecond() async {
@@ -619,6 +665,16 @@ final class ProcessRowColourTableTests: XCTestCase {
         XCTAssertEqual(s.model.kind(of: everyKind[1].id), .job, "the next one that is true")
         list.rows.last?.tick.performClick(nil)
         XCTAssertEqual(s.model.coloursOff, [.root, .own])
+        // #3543
+        let b = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "b",
+                                               charactersIgnoringModifiers: "b", isARepeat: false, keyCode: 11))
+        list.keyDown(with: b)
+        list.rows.last?.bold.performClick(nil)
+        XCTAssertEqual(s.model.frame.settings.boldKinds, [.root, .own])
+        await settle(window)
+        XCTAssertEqual(list.rows.filter { $0.bold.state == .on }.map(\.kind), [.root, .own])
+        XCTAssertEqual(list.rows.last?.bold.accessibilityLabel(), "Mine in bold")
+        s.model.setBold([])
         s.model.setColoursOff([])
         await settle(window)
         XCTAssertEqual(list.rows.map(\.tick.state), Array(repeating: .on, count: 9))

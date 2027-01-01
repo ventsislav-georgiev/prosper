@@ -305,6 +305,10 @@ final class ProcessActions: ObservableObject {
     static var forced: Set<ProcessIdentity> = []
     /// #3156: this window has not every program in its last reading, so a question takes a reading of its own.
     var readsBelow = false
+    /// #3543: "Ask before Ending a Program". Without a window that says otherwise, it is on.
+    var asks: () -> Bool = { true }
+    /// A reading is on its way that says whether this has to be asked about.
+    private var deciding: EndQuestion?
     /// #3093: programs a line names that the last reading may not have yet.
     private var started: [ProcessIdentity: ProcessRow] = [:]
     var round = 0
@@ -324,7 +328,7 @@ final class ProcessActions: ObservableObject {
         waits = [:]
         (giveKeys, pick, goTo, showHidden) = (nil, nil, nil, nil)
         pickAll = nil
-        question = nil
+        (question, deciding) = (nil, nil)
         notes = []
         card = nil
         selection = EndSelection()
@@ -417,7 +421,7 @@ final class ProcessActions: ObservableObject {
     /// `ids` are the rows' own: pid and start time as the person saw them, never read again for the question.
     /// `tree`: one program and all below it in the last reading, also what is hidden. Resume does not ask.
     func ask(_ action: ProcessAction, tree: Bool = false, _ ids: [ProcessIdentity]) {
-        guard question == nil, !isStopped, !(tree || action == .restart) || ids.count == 1 else { return }
+        guard question == nil, deciding == nil, !isStopped, !(tree || action == .restart) || ids.count == 1 else { return }
         let wanted = Set(ids)
         var rows = known(ids), root: EndTarget?
         if tree {
@@ -457,9 +461,39 @@ final class ProcessActions: ObservableObject {
         var new = EndQuestion(action: action, targets: targets, refused: stay, below: below)
         if let root { (new.root, new.known) = (root, Set(rows.map(\.id))) }
         if action == .end { new.apps = targets.filter { isAskedAsApp($0, root) }.count }
+        if whyAsked(action, tree: tree, ids, in: reading) == nil { return readsBelow ? decide(new, ids) : atOnce(new) }      // #3543
+        pose(new, wanted)
+    }
+
+    private func pose(_ new: EndQuestion, _ wanted: Set<ProcessIdentity>) {
         question = new
         announce(new.spoken)
-        if readsBelow, !tree, action != .restart { readBelow(new, wanted) }
+        if readsBelow, new.root == nil, new.action != .restart { readBelow(new, wanted) }
+    }
+
+    /// #3543: whether the entry of the menu has the three dots of a question.
+    func isAsked(_ action: ProcessAction, tree: Bool, _ ids: [ProcessIdentity]) -> Bool { readsBelow || whyAsked(action, tree: tree, ids, in: reading) != nil }
+
+    /// #3543: what the question would have been about, done without it.
+    private func atOnce(_ new: EndQuestion) {
+        if new.action == .end || new.action == .suspend { announce(new.targets.map { "\(new.verb) \($0.label)" }.joined(separator: ". ")) }
+        begin(new)
+    }
+
+    /// #3543: this window does not know what runs in the program, so the reading that it takes for a question comes first. Without
+    /// one the person is asked.
+    private func decide(_ new: EndQuestion, _ ids: [ProcessIdentity]) {
+        deciding = new
+        round += 1
+        let round = round, list = signals.list
+        waits[round] = Task { [weak self] in
+            let all = await list()
+            guard let self, !Task.isCancelled else { return }
+            waits[round] = nil
+            deciding = nil
+            guard !isStopped, question == nil else { return }
+            if let all, whyAsked(new.action, ids, in: all) == nil { atOnce(new) } else { pose(new, Set(ids)) }
+        }
     }
 
     /// #3156: the question is on screen meanwhile. If this reading fails, or the question has gone, nothing is changed.

@@ -9,16 +9,20 @@ struct ProcessColourLegend: View {
 
     var body: some View {
         let off = choice.model?.coloursOff ?? []
+        let bold = choice.model?.frame.settings.boldKinds ?? []
         ProcessPanel(title: "Row Colours", size: CGSize(width: sz(520), height: 0), close: { choice.close() }, first: { [keys] in keys.field }) {
-            ProcessColourList(kinds: choice.model?.kinds ?? ProcessRowKind.allCases, off: off, generation: liveTheme.generation, onToggle: { choice.model?.toggleColour($0) },
+            ProcessColourList(kinds: choice.model?.kinds ?? ProcessRowKind.allCases, off: off, bold: bold, generation: liveTheme.generation, onToggle: { choice.model?.toggleColour($0) }, onBold: { choice.model?.toggleBold($0) },
                               onSay: { choice.model?.announce($0) }, onCancel: { choice.close() }, onMake: { [keys] in
                                   keys.field = $0
                                   keys.add($0, at: 0)
                               }, onTab: { [keys] in _ = keys.turn(from: keys.field, back: $0) })
             ProcessHighlightLine()
             HStack(spacing: sz(8)) {
-                ProcessPanelButton(keys: keys, place: 1, title: "Reset", isOn: !off.isEmpty, hint: "Switch all colours on",
-                                   cancel: { choice.close() }) { choice.model?.setColoursOff([]) }
+                ProcessPanelButton(keys: keys, place: 1, title: "Reset", isOn: !off.isEmpty || !bold.isEmpty, hint: "Switch all colours on, and no row is bold",
+                                   cancel: { choice.close() }) {
+                    choice.model?.setColoursOff([])
+                    choice.model?.setBold([])
+                }
                 Spacer(minLength: 0)
                 ProcessPanelButton(keys: keys, place: 2, title: "Done", cancel: { choice.close() }) { choice.close() }
             }
@@ -49,8 +53,11 @@ struct ProcessHighlightLine: View {
 struct ProcessColourList: NSViewRepresentable {
     let kinds: [ProcessRowKind]
     let off: Set<ProcessRowKind>
+    /// #3543
+    var bold: Set<ProcessRowKind> = []
     let generation: Int
     let onToggle: (ProcessRowKind) -> Void
+    var onBold: (ProcessRowKind) -> Void = { _ in }
     let onSay: (String) -> Void
     let onCancel: () -> Void
     let onMake: (NSView) -> Void
@@ -67,7 +74,7 @@ struct ProcessColourList: NSViewRepresentable {
     }
 }
 
-/// Up and Down pick a colour, Space switches it, Tab goes on, Escape closes the panel.
+/// Up and Down pick a colour, Space switches it, B shows its rows in bold (#3543), Tab goes on, Escape closes the panel.
 final class ProcessColourListView: NSView {
     private(set) var rows: [ProcessColourRow] = []
     private(set) var picked = 0
@@ -80,7 +87,7 @@ final class ProcessColourListView: NSView {
     init(_ kinds: [ProcessRowKind]) {
         super.init(frame: .zero)
         for kind in kinds {
-            let row = ProcessColourRow(kind) { [weak self] in self?.list?.onToggle(kind) }
+            let row = ProcessColourRow(kind, onBold: { [weak self] in self?.list?.onBold(kind) }) { [weak self] in self?.list?.onToggle(kind) }
             rows.append(row)
             addSubview(row)
         }
@@ -95,7 +102,7 @@ final class ProcessColourListView: NSView {
         let restyled = generation != new.generation
         (list, generation) = (new, new.generation)
         let paints = restyled ? ProcessRowPaint.all() : nil
-        for row in rows { row.show(isOn: !new.off.contains(row.kind), paints?[row.kind]) }
+        for row in rows { row.show(isOn: !new.off.contains(row.kind), isBold: new.bold.contains(row.kind), paints?[row.kind]) }
         if restyled {
             needsLayout = true
             needsDisplay = true
@@ -139,6 +146,8 @@ final class ProcessColourListView: NSView {
         case 48 where held == .shift: list?.onTab(true)
         case 53: list?.onCancel()
         case 49 where !event.isARepeat: if rows.indices.contains(picked) { list?.onToggle(rows[picked].kind) }
+        case _ where held.isEmpty && event.charactersIgnoringModifiers?.lowercased() == "b" && !event.isARepeat:
+            if rows.indices.contains(picked) { list?.onBold(rows[picked].kind) }
         case 125: pick(picked + 1)
         case 126: pick(picked - 1)
         default: break
@@ -158,11 +167,14 @@ final class ProcessColourRow: NSView {
     let tick = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     let meaning = NSTextField(labelWithString: "")
     private(set) var paint: ProcessRowPaint?
-    private var isOn = true
-    private let onToggle: () -> Void
+    private var isOn = true, isBold = false
+    private let onToggle: () -> Void, onBold: () -> Void
+    /// #3543: at the right end.
+    let bold = NSButton(checkboxWithTitle: "B", target: nil, action: nil)
 
-    init(_ kind: ProcessRowKind, onToggle: @escaping () -> Void) {
+    init(_ kind: ProcessRowKind, onBold: @escaping () -> Void = {}, onToggle: @escaping () -> Void) {
         self.kind = kind
+        self.onBold = onBold
         self.onToggle = onToggle
         super.init(frame: .zero)
         tick.target = self
@@ -173,21 +185,29 @@ final class ProcessColourRow: NSView {
         meaning.lineBreakMode = .byTruncatingTail
         meaning.setAccessibilityElement(false)      // the tick says it
         toolTip = kind.meaning
+        bold.target = self
+        bold.action = #selector(pressBold)
+        bold.refusesFirstResponder = true           // B in the list switches it
+        bold.toolTip = "Show these rows in bold (B)"
+        bold.setAccessibilityLabel("\(kind.name) in bold")
+        addSubview(bold)
         addSubview(tick)
         addSubview(meaning)
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
 
-    var spoken: String { "\(kind.name), \(isOn ? "on" : "off")" }
+    var spoken: String { "\(kind.name), \(isOn ? "on" : "off")\(isBold ? ", bold" : "")" }
 
-    func show(isOn: Bool, _ paint: ProcessRowPaint?) {
-        self.isOn = isOn
+    func show(isOn: Bool, isBold: Bool = false, _ paint: ProcessRowPaint?) {
+        (self.isOn, self.isBold) = (isOn, isBold)
         tick.state = isOn ? .on : .off
+        bold.state = isBold ? .on : .off
         guard let paint else { return }
         self.paint = paint
         meaning.font = .systemFont(ofSize: sz(12))
         meaning.textColor = NSColor(Neon.textPrimary)
+        bold.attributedTitle = NSAttributedString(string: "B", attributes: [.font: NSFont.systemFont(ofSize: sz(12), weight: .bold), .foregroundColor: NSColor(Neon.textPrimary)])
         needsLayout = true
         needsDisplay = true
     }
@@ -199,7 +219,9 @@ final class ProcessColourRow: NSView {
         super.layout()
         let box = tick.intrinsicContentSize, text = meaning.intrinsicContentSize.height, left = swatch.maxX + sz(10)
         tick.frame = NSRect(x: sz(6), y: ((bounds.height - box.height) / 2).rounded(), width: box.width, height: box.height)
-        meaning.frame = NSRect(x: left, y: ((bounds.height - text) / 2).rounded(), width: max(bounds.width - left - sz(6), 0), height: text)
+        let size = bold.intrinsicContentSize, end = bounds.width - sz(6) - size.width
+        bold.frame = NSRect(x: end, y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
+        meaning.frame = NSRect(x: left, y: ((bounds.height - text) / 2).rounded(), width: max(end - left - sz(6), 0), height: text)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -216,5 +238,9 @@ final class ProcessColourRow: NSView {
     @objc private func press() {
         tick.state = isOn ? .on : .off
         onToggle()
+    }
+    @objc private func pressBold() {
+        bold.state = isBold ? .on : .off
+        onBold()
     }
 }

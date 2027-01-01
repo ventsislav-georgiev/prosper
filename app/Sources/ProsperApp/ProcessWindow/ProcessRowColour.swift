@@ -49,8 +49,8 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
 
     var meaning: String {
         switch self {
-        case .new: "Has just started; shown for 1 second"
-        case .ended: "Has just ended; shown for 1 second"
+        case .new: "Has just started; shown for a moment"
+        case .ended: "Has just ended; shown for a moment"
         case .debugged: "A debugger is attached to it"
         case .suspended: "Stopped; it does not run until it is resumed"
         case .notResponding: "Takes no clicks or keys now: busy, or it hangs"
@@ -149,6 +149,22 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
     static func off(stored: Any?) -> Set<ProcessRowKind> {
         Set((stored as? [Any] ?? []).compactMap { ($0 as? String).flatMap(ProcessRowKind.init(rawValue:)) })
     }
+    /// #3543: likewise the ones in bold; only kinds that the list of colours has, so that each can be taken back there.
+    static func bold(stored: Any?) -> Set<ProcessRowKind> { off(stored: stored).intersection(allCases) }
+}
+
+/// #3543: how long the rows of new and ended programs, files and the like keep their colour, in every list. A round that has begun
+/// keeps the time it began with.
+@MainActor
+enum ProcessMarkTime {
+    nonisolated static let usual = 1, choices = [1, 2, 5, 10]
+    /// Set by `ProcessFrame`, which keeps the choice.
+    private(set) static var seconds = usual
+    static var now: Duration { .seconds(seconds) }
+
+    static func set(_ new: Int) { seconds = known(new) }
+    nonisolated static func known(_ stored: Any?) -> Int { (stored as? Int).flatMap { choices.contains($0) ? $0 : nil } ?? usual }
+    nonisolated static func title(_ seconds: Int) -> String { seconds == 1 ? "1 Second" : "\(seconds) Seconds" }
 }
 
 /// All that is true of a process, for the switches: with a colour off the next one that is true counts.

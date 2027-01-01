@@ -64,7 +64,7 @@ struct ProcessStrip: NSViewRepresentable {
         case .tools:
             model.frame.focusTools = take
             model.frame.toolsAreIdle = { [weak view] in view?.isIdle ?? true }
-        case .tabs: break
+        case .tabs: Self.connectTabs(view, model)       // #3543
         }
         return view
     }
@@ -88,6 +88,8 @@ struct ProcessStripLook {
     let generation: Int
     let text = NSColor(Neon.textPrimary), dim = NSColor(Neon.textSecondary)
     let raised = NSColor(Neon.cardHi), line = NSColor(Neon.stroke)
+    /// #3543: under a tab that is dragged: the raised colour lets what is below it through.
+    let ground = NSColor(Neon.bgTop).withAlphaComponent(1)
     let mark = NSColor(ThemeRuntime.increaseContrast ? Neon.stroke : Neon.blue)
     let font = NSFont.systemFont(ofSize: sz(12)), symbol = sz(12.5)
     let pad = sz(6), space = sz(4), icon = sz(16), gap = sz(9)
@@ -122,7 +124,7 @@ final class ProcessStripView: NSView {
     var onTab: (_ back: Bool) -> Bool = { _ in false }
     var onLeave: (Key) -> Void = { _ in }
     var isAsking: () -> Bool = { false }
-    var isQuiet = false { didSet { if isQuiet, !oldValue { for graph in graphs { graph.letGo() } } } }
+    var isQuiet = false { didSet { if isQuiet, !oldValue { for graph in graphs { graph.letGo() } }; if isQuiet { endDrag() } } }
     // #3133: the small graphs, at the right end; only as many as have room.
     private(set) var graphs: [ProcessToolGraphView] = []
     var system: () -> SystemReading? = { nil }
@@ -131,6 +133,13 @@ final class ProcessStripView: NSView {
     private var shownGraphs: Set<String> = []
     var menuOf: () -> NSMenu? = { nil }
     weak var hover: ProcessHover?
+
+    // #3543: the row of tabs: a tab is dragged to another place among those that are shown, or moved by its menu.
+    var onMove: (_ id: String, _ place: Int) -> Void = { _, _ in }
+    /// false: it stays.
+    var onStep: ((_ id: String, _ move: ProcessTabMove) -> Bool)?
+    var menuOfTab: (_ id: String) -> NSMenu? = { _ in nil }
+    private(set) var drag: ProcessTabDrag?
 
     private(set) var look = ProcessStripLook(generation: -1)
     private(set) var items: [ProcessStripItem] = []
@@ -164,6 +173,64 @@ final class ProcessStripView: NSView {
         button.onDrag = { [weak self] in if let self, !isQuiet, !isAsking() { onDrag($0) } }
         button.sendAction(on: button.item.opensMenu ? .leftMouseDown : .leftMouseUp)    // a menu opens at the press, as menus do
         addSubview(button)
+        guard kind == .tabs, button !== more else { return }
+        button.onTab = { [weak self, weak button] in if let self, let button { pressTab(button, $0, $1) } }
+        button.setAccessibilityCustomActions(ProcessTabMove.allCases.map { move in
+            NSAccessibilityCustomAction(name: move.title) { [weak self, weak button] in
+                guard let self, let button else { return false }
+                return onStep?(button.item.id, move) ?? false
+            }
+        })
+    }
+
+    // MARK: a drag (#3543)
+
+    private func pressTab(_ button: ProcessStripButton, _ phase: ProcessStripButton.Phase, _ event: NSEvent) {
+        let x = event.locationInWindow.x, id = button.item.id
+        switch phase {
+        case .down:
+            guard !isQuiet, !isAsking() else { return }
+            drag = ProcessTabDrag(id, at: x)
+            button.isHighlighted = true
+        case .moved:
+            guard var now = drag, now.id == id else { return }      // Escape, or the row has other tabs
+            guard !isAsking() else { return endDrag() }
+            now.move(to: x)
+            drag = now
+            if now.isMoving, !button.isLifted { button.isLifted = true }
+            if now.isMoving { needsLayout = true }
+        case .up:
+            pressTab(button, .moved, event)
+            guard let now = drag, now.id == id else { return }
+            let widths = widths, count = shownCount(widths), from = buttons.firstIndex { $0 === button }
+            endDrag()
+            if !now.isMoving {
+                if button.bounds.contains(button.convert(event.locationInWindow, from: nil)) { act(button) }
+            } else if let from, from < count {
+                let place = ProcessTabDrag.place(from: from, by: now.by, widths: Array(widths.prefix(count)))
+                if place != from { onMove(id, place) }
+            }
+        }
+    }
+
+    /// All tabs stand where they stood.
+    private func endDrag() {
+        guard drag != nil else { return }
+        drag = nil
+        for button in buttons { (button.isHighlighted, button.isLifted) = (false, false) }
+        needsLayout = true
+    }
+
+    /// Escape. false: no tab is being dragged.
+    func cancelDrag() -> Bool {
+        guard drag?.isMoving == true else { return false }
+        endDrag()
+        return true
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { endDrag() }
     }
 
     func show(_ new: [ProcessStripItem], _ generation: Int, graphs wanted: [ProcessStripItem] = []) {
@@ -172,6 +239,7 @@ final class ProcessStripView: NSView {
         guard restyled || new != items || isOther else { return }
         if restyled { look = ProcessStripLook(generation: generation) }
         if new.map(\.id) != items.map(\.id) {
+            endDrag()
             for button in buttons { button.removeFromSuperview() }
             buttons = new.map { _ in ProcessStripButton() }
             for (button, item) in zip(buttons, new) {
@@ -233,7 +301,12 @@ final class ProcessStripView: NSView {
         }
     }
 
-    override func menu(for event: NSEvent) -> NSMenu? { isQuiet || isAsking() ? nil : menuOf() ?? super.menu(for: event) }
+    override func menu(for event: NSEvent) -> NSMenu? {
+        if isQuiet || isAsking() { return nil }
+        let point = convert(event.locationInWindow, from: nil)
+        if kind == .tabs, let tab = buttons.first(where: { !$0.isHidden && $0.frame.contains(point) }) { return menuOfTab(tab.item.id) }
+        return menuOf() ?? super.menu(for: event)
+    }
 
     // MARK: places
 
@@ -251,9 +324,11 @@ final class ProcessStripView: NSView {
         return widths.count
     }
 
+    private func shownCount(_ widths: [CGFloat]) -> Int { Self.fitting(widths, room: bounds.width, more: more.fullWidth) }
+
     override func layout() {
         super.layout()
-        let widths = widths, count = Self.fitting(widths, room: bounds.width, more: more.fullWidth)
+        let widths = widths, count = shownCount(widths)
         let top = kind == .tabs ? 0 : sz(2), height = max(bounds.height - 2 * top, 0)
         var left: CGFloat = 0
         for (n, button) in buttons.enumerated() {
@@ -261,6 +336,12 @@ final class ProcessStripView: NSView {
             guard n < count else { continue }
             button.frame = NSRect(x: left + widths[n] - button.fullWidth, y: top, width: button.fullWidth, height: height)
             left += widths[n]
+        }
+        // #3543: while a tab is dragged the others make room for it.
+        if let drag, drag.isMoving, let from = buttons.firstIndex(where: { $0.item.id == drag.id }), from < count {
+            for (button, left) in zip(buttons, ProcessTabDrag.lefts(from: from, by: drag.by, widths: Array(widths.prefix(count)))) {
+                button.setFrameOrigin(NSPoint(x: left, y: top))
+            }
         }
         hiddenItems = Array(items.dropFirst(count))
         more.isHidden = hiddenItems.isEmpty
@@ -418,8 +499,26 @@ final class ProcessStripButton: NSButton, ProcessStripStop {
     }
     override func mouseEntered(with event: NSEvent) { isUnderPointer = true }
     var onDrag: (_ option: Bool) -> Void = { _ in }
+    /// #3543: of a tab alone. AppKit would keep the mouse to itself from the press to its end, and no drag could begin.
+    enum Phase { case down, moved, up }
+    var onTab: ((Phase, NSEvent) -> Void)?
+    /// It is being dragged, and stands over the others.
+    var isLifted = false {
+        didSet {
+            guard isLifted != oldValue else { return }
+            wantsLayer = true
+            layer?.zPosition = isLifted ? 1 : 0
+            needsDisplay = true
+        }
+    }
+    override func mouseDragged(with event: NSEvent) { if let onTab { onTab(.moved, event) } else { super.mouseDragged(with: event) } }
+    override func mouseUp(with event: NSEvent) { if let onTab { onTab(.up, event) } else { super.mouseUp(with: event) } }
     /// #3150: nothing is tracked here: whoever hears of the press hears the mouse too.
     override func mouseDown(with event: NSEvent) {
+        if let onTab {
+            if event.modifierFlags.contains(.control) { superview?.rightMouseDown(with: event) } else { onTab(.down, event) }
+            return
+        }
         guard item.isDragged else { return super.mouseDown(with: event) }
         if isEnabled { onDrag(event.modifierFlags.contains(.option)) }
     }
@@ -427,11 +526,13 @@ final class ProcessStripButton: NSButton, ProcessStripStop {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let look else { return }
-        let isOn = item.isOn == true, isRaised = isOn || (isEnabled && (isHighlighted || isUnderPointer))
+        let isOn = item.isOn == true, isRaised = isOn || isLifted || (isEnabled && (isHighlighted || isUnderPointer))
         if kind == .tabs {
+            if isLifted { look.ground.setFill(); bounds.fill() }
             if isRaised { look.raised.setFill(); bounds.fill() }
             look.line.setFill()
             NSRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height).fill()
+            if isLifted { NSRect(x: 0, y: 0, width: 1, height: bounds.height).fill() }
             if isOn {
                 look.mark.setFill()
                 NSRect(x: 0, y: isFlipped ? 0 : bounds.maxY - sz(2), width: bounds.width - 1, height: sz(2)).fill()

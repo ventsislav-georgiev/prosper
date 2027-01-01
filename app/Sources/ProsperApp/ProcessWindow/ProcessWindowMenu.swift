@@ -6,6 +6,8 @@ import StatsCore
 /// #3150: the menu "Window" of a process. A title is the person's text: it is in the menu and nowhere else.
 struct ProcessWindowLine: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     let id: UInt32, title: String, isMinimized: Bool
+    /// #3543
+    var zoom = ProcessZoomButton()
 
     var description: String { "window \(id)" }
     var debugDescription: String { description }
@@ -19,16 +21,36 @@ enum ProcessWindowLook: Sendable {
 }
 
 enum ProcessWindowAct: Sendable, Equatable {
-    case front, minimize, restore, close
+    case front, minimize, restore, zoom, close
 
     var title: String {
         switch self {
         case .front: "Bring to Front"
         case .minimize: "Minimize"
         case .restore: "Restore"
+        case .zoom: "Zoom"
         case .close: "Close"
         }
     }
+}
+
+/// #3543: the green button of a window, as its app describes it. Where the window can fill the screen macOS has one button for
+/// both, and a press of it does that; its subrole says so. Zoom is then an action of the button beside the press.
+struct ProcessZoomButton: Sendable, Equatable {
+    enum Way: Equatable { case press, action(String), no(String) }
+    var isThere = false, isEnabled = false
+    var subrole: String?, actions: [String] = []
+
+    /// Never into full screen: a button that is not known to be for zoom alone is not pressed.
+    var way: Way {
+        guard isThere else { return .no("the window has no zoom button") }
+        guard isEnabled else { return .no("its zoom button is switched off") }
+        if subrole == kAXZoomButtonSubrole as String { return .press }
+        if let action = actions.first(where: { $0 == Self.action }) { return .action(action) }
+        return .no("macOS offers only full screen for this window")
+    }
+    static let action = "AXZoomWindow"
+    var whyNot: String? { if case .no(let why) = way { why } else { nil } }
 }
 
 enum ProcessWindowOutcome: Sendable { case done, gone, silent, refused }
@@ -128,8 +150,12 @@ extension ProcessActions {
 
     private func acts(on line: ProcessWindowLine, of target: EndTarget) -> [NSMenuItem] {
         let id = line.id
-        return [.front, line.isMinimized ? .restore : .minimize, .close].map { (act: ProcessWindowAct) -> NSMenuItem in
+        return [.front, line.isMinimized ? .restore : .minimize, .zoom, .close].map { (act: ProcessWindowAct) -> NSMenuItem in
             let item = ProcessMenuItem(title: act.title) { [weak self] in self?.run(act, on: id, of: target) }
+            if act == .zoom, let why = line.isMinimized ? "restore the window first" : line.zoom.whyNot {
+                item.isEnabled = false
+                item.toolTip = "Zoom is not possible: \(why)"
+            }
             if act == .close, let why = refusal([target.id]) {
                 item.isEnabled = false
                 item.toolTip = "Close is not possible: \(why)"
@@ -196,9 +222,25 @@ extension ProcessWindowAccess {
             var title: CFTypeRef?, minimized: CFTypeRef?
             if AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &title) == .cannotComplete { return .silent }
             if AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &minimized) == .cannotComplete { return .silent }
-            lines.append(ProcessWindowLine(id: id, title: title as? String ?? "", isMinimized: minimized as? Bool ?? false))
+            guard let button = zoomButton(of: window) else { return .silent }
+            lines.append(ProcessWindowLine(id: id, title: title as? String ?? "", isMinimized: minimized as? Bool ?? false, zoom: button.look))
         }
         return .windows(lines, count: count)
+    }
+
+    /// #3543: nil: the app does not answer.
+    private static func zoomButton(of window: AXUIElement) -> (look: ProcessZoomButton, element: AXUIElement?)? {
+        var found: CFTypeRef?
+        let read = AXUIElementCopyAttributeValue(window, kAXZoomButtonAttribute as CFString, &found)
+        if read == .cannotComplete { return nil }
+        guard read == .success, let found, CFGetTypeID(found) == AXUIElementGetTypeID() else { return (ProcessZoomButton(), nil) }
+        let button = found as! AXUIElement
+        AXUIElementSetMessagingTimeout(button, patience)
+        var enabled: CFTypeRef?, subrole: CFTypeRef?, actions: CFArray?
+        if AXUIElementCopyAttributeValue(button, kAXEnabledAttribute as CFString, &enabled) == .cannotComplete { return nil }
+        if AXUIElementCopyAttributeValue(button, kAXSubroleAttribute as CFString, &subrole) == .cannotComplete { return nil }
+        if AXUIElementCopyActionNames(button, &actions) == .cannotComplete { return nil }
+        return (ProcessZoomButton(isThere: true, isEnabled: enabled as? Bool ?? false, subrole: subrole as? String, actions: actions as? [String] ?? []), button)
     }
 
     private static func run(_ act: ProcessWindowAct, _ pid: Int32, _ number: UInt32) -> ProcessWindowOutcome {
@@ -219,6 +261,15 @@ extension ProcessWindowAccess {
             guard raised == .done else { return raised }
             AXUIElementSetMessagingTimeout(app, patience)
             return outcome(AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue))
+        case .zoom:
+            // Asked again: the window may have changed since the menu was open.
+            guard let now = zoomButton(of: window) else { return .silent }
+            guard let button = now.element else { return .refused }
+            return switch now.look.way {
+            case .press: outcome(AXUIElementPerformAction(button, kAXPressAction as CFString))
+            case .action(let name): outcome(AXUIElementPerformAction(button, name as CFString))
+            case .no: .refused
+            }
         case .close:
             var button: CFTypeRef?
             let read = AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &button)

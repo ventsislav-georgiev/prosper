@@ -43,6 +43,10 @@ final class ProcessFrame: ObservableObject {
         var hasSearchBox = true, startsInSearch = false
         /// #3233: the tip of a name has the arguments of its program.
         var tipsArguments = false
+        /// #3543: the tabs by name as the person put them; empty: the usual order. See `ProcessTabOrder`.
+        var tabOrder: [String] = []
+        /// #3543: see `ProcessEndRule`, `ProcessMarkTime` and `ProcessInspectorModel.isBold`.
+        var asksToEnd = true, markSeconds = ProcessMarkTime.usual, boldKinds: Set<ProcessRowKind> = []
 
         static let opaque = 100, opacities = [100, 90, 80, 70, 60, 50, 40, 30, 20, 10]
         /// To the nearest one of the menu. What is not from 10 to 100 is opaque.
@@ -61,7 +65,14 @@ final class ProcessFrame: ObservableObject {
     /// Makes the views of what has just changed; the window sets it.
     var layOut: () -> Void = {}
     let numbers = ProcessStatusNumbers()
-    var tabs: [ProcessTab] = ProcessTab.all
+    var usualTabs: [ProcessTab] = ProcessTab.all
+    /// #3543: in the order of the person.
+    var tabs: [ProcessTab] {
+        get { ProcessTabOrder.shown(usualTabs.map(\.name), settings.tabOrder).compactMap { name in usualTabs.first { $0.name == name } } }
+        set { usualTabs = newValue }
+    }
+    /// #3543: puts a tab that is being dragged back; false: there is none. The row sets it.
+    var cancelTabDrag: (() -> Bool)?
     /// #3148: what the tab Services shows, and whether it is the open one: then nothing acts on the programs of the hidden tab.
     let services: ProcessServicesLive = ProcessServicesLive()
     var isOnServices: Bool { tab.name == ProcessTab.services.name }
@@ -70,7 +81,8 @@ final class ProcessFrame: ObservableObject {
     var isOnNetwork: Bool { tab.name == ProcessTab.network.name }
     /// The list of the open tab; nil: it is the tab Processes.
     var otherList: PlainList? { isOnServices ? services.list : isOnNetwork ? network.list : nil }
-    var tab: ProcessTab { tabs.first { $0.name == settings.tab } ?? tabs.first ?? .processes }
+    /// Without a chosen one it is the first of the usual order: another tab dragged to the front does not open itself.
+    var tab: ProcessTab { usualTabs.first { $0.name == settings.tab } ?? usualTabs.first ?? .processes }
 
     var keep: (Settings) -> Void = { _ in }
     var openSettings: () -> Void = {}
@@ -131,6 +143,7 @@ final class ProcessFrame: ObservableObject {
     func goLive() {
         settings = Preferences.processInspectorFrame
         ProcessGraphStyle.set(isClassic: settings.hasClassicGraphs)
+        ProcessMarkTime.set(settings.markSeconds)
         keep = { Preferences.processInspectorFrame = $0 }
         openSettings = {
             LiveExtensionHostServices.shared.openSettings(extensionID: "com.prosper.processinspector", sectionID: "processinspector", anchor: nil)
@@ -156,7 +169,7 @@ final class ProcessFrame: ObservableObject {
         close = {}
         (isFull, turnFull) = ({ false }, {})
         layOut = {}
-        (setOnTop, focusMenus, focusTools) = (nil, nil, nil)
+        (setOnTop, focusMenus, focusTools, cancelTabDrag) = (nil, nil, nil, nil)
         (setOpacity, openActivityMonitor, toolsAreIdle) = (nil, { _ in }, { false })
         (system, onSample, onGraphs, graphsShown) = ({ nil }, nil, nil, [])
         hover.clear()
@@ -173,6 +186,7 @@ final class ProcessFrame: ObservableObject {
         settings = new
         keep(new)
         ProcessGraphStyle.set(isClassic: new.hasClassicGraphs)
+        ProcessMarkTime.set(new.markSeconds)
         if tab.name != old {
             services.look()
             network.look()
@@ -249,6 +263,8 @@ final class ProcessNSWindow: ProcessFullScreenWindow {
     var onFindFiles: (() -> Void)?
     /// #3538: a question or a panel in the window has Escape first.
     var isAsking: () -> Bool = { false }
+    /// #3543: Escape while a tab is dragged, before all others; false: none is.
+    var onEscapeDrag: (() -> Bool)?
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.type == .keyDown, event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
@@ -273,6 +289,7 @@ final class ProcessNSWindow: ProcessFullScreenWindow {
             let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
             if held == .control || held == [.control, .shift] { return onTurnTab(held.contains(.shift)) }
         }
+        if event.type == .keyDown, event.keyCode == 53, onEscapeDrag?() == true { return }
         if full.takesEscape(event, isAsking: isAsking()) { return }
         super.sendEvent(event)
     }

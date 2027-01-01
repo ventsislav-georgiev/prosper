@@ -200,6 +200,25 @@ final class ProcessPlainListMarkTests: XCTestCase {
     }
     private func seen(_ list: PlainList) -> [String] { list.visible.map { $0.id + ($0.mark == .new ? "+" : $0.mark == .ended ? "-" : "") } }
 
+    /// #3543
+    func testAShorterTimeDoesNotCutTheRoundBeforeIt() async {
+        defer { ProcessMarkTime.set(1) }
+        let clock = HandClock()
+        let list = PlainList(name: "things", columns: [PlainListColumn(id: "name", title: "Name", hint: "Its name.", width: 100)], isMarking: true,
+                             highlighting: { if $0 != .seconds(1) { try await clock.wait($0) } })
+        ProcessMarkTime.set(5)
+        list.show([row("1")], at: 10, longest: 5)
+        list.show([row("1"), row("2")], at: 11, longest: 5)
+        await eventually("the first waits") { clock.waits == [.seconds(5)] }
+        ProcessMarkTime.set(1)
+        list.show([row("1"), row("2"), row("3")], at: 12, longest: 5)
+        try? await Task.sleep(for: .milliseconds(30))           // the second one is over at once
+        XCTAssertEqual(seen(list), ["1", "2+", "3+"], "the first keeps the time it began with")
+        clock.go()
+        await eventually("both go") { self.seen(list) == ["1", "2", "3"] }
+        list.rest()
+    }
+
     func testNewAndGoneRowsShowForAMoment() async {
         let glow = DetailFake(), list = list(glow)
         list.show([row("1"), row("2")], at: 10, longest: 5)

@@ -46,6 +46,8 @@ enum ProcessCommand: Hashable {
     case allFacts
     /// #3538
     case fullScreen
+    /// #3543: see `ProcessEndRule`; this many seconds.
+    case asksToEnd, markTime(Int)
 
     /// #3148: these are about the programs, columns, colours, rules and search of the tab Processes.
     private var isOfProcesses: Bool {
@@ -151,6 +153,8 @@ enum ProcessCommand: Hashable {
         case .fullScreen:
             let isFull = model.frame.isFull()
             return Look(title: isFull ? "Exit Full Screen" : "Enter Full Screen", tip: isFull ? "Back to the size from before (Esc)" : "This window alone on the whole screen (\u{2303}\u{2318}F)", key: "f", isControlKey: true)
+        case .asksToEnd: return Look(title: ProcessEndRule.title, tip: "Off: End, Suspend and a lower priority act at once on one ordinary program of yours. " + ProcessEndRule.stillAsked, isOn: frame.asksToEnd)
+        case .markTime(let seconds): return Look(title: ProcessMarkTime.title(seconds), tip: "How long the row of a program that has just started or ended keeps its colour", isOn: frame.markSeconds == seconds)
         case .customize:
             return Look(title: "Customize Toolbar\u{2026}", tip: frame.showsToolbar ? "Choose the buttons, their order and their texts" : "The toolbar is hidden. Switch on Show Toolbar first",
                         isEnabled: frame.showsToolbar)
@@ -227,6 +231,13 @@ enum ProcessCommand: Hashable {
         case .statusBar: frame.change { $0.showsStatusBar.toggle() }
         case .onTop: frame.change { $0.isOnTop.toggle() }
         case .fullScreen: frame.turnFull()
+        case .asksToEnd:
+            let isOn = !frame.settings.asksToEnd
+            frame.change { $0.asksToEnd = isOn }
+            frame.services.actions.forget(ProcessEndRule.noteID)
+            // A line that every tab has, and VoiceOver says it.
+            if isOn { model.announce("\(ProcessEndRule.title), on") } else { frame.services.actions.tell(ProcessEndRule.noteID, ProcessEndRule.stillAsked) }
+        case .markTime(let seconds): frame.change { $0.markSeconds = seconds }
         case .customize: model.choice.openToolbar()
         case .ping: model.choice.openAddress(.ping)
         case .trace: model.choice.openAddress(.trace)
@@ -303,11 +314,14 @@ struct ProcessMenu {
         + ProcessTreeOption.allCases.map { .command(.tree($0)) } + [.command(.scrollToNew), .command(.tipArguments)]
     static let fields = ProcessStatusField.allCases.map { Entry.command(.field($0)) }
 
+    /// #3543
+    static let markTimes = Entry.below("Colour New and Ended Rows For", ProcessMarkTime.choices.map { .command(.markTime($0)) })
+
     static let all: [ProcessMenu] = [
-        ProcessMenu(name: "System", entries: [.command(.save), .line, .command(.settings), .line, .command(.close)]),
+        ProcessMenu(name: "System", entries: [.command(.save), .line, .command(.settings), .command(.asksToEnd), .line, .command(.close)]),
         ProcessMenu(name: "View", entries: [
             .command(.systemInfo(nil)), .command(.log), .line,
-            .command(.columns), .command(.colours), .below("Search Options", RowSearch.Mode.allCases.map { .command(.mode($0)) }), .command(.searchBox), .command(.startInSearch), .line,
+            .command(.columns), .command(.colours), markTimes, .below("Search Options", RowSearch.Mode.allCases.map { .command(.mode($0)) }), .command(.searchBox), .command(.startInSearch), .line,
         ] + list + ofWindow),
         // #3170
         ProcessMenu(name: "Tools", entries: [.command(.stuck), .command(.stacks), .command(.findWindow), .command(.findFiles), .command(.windows), .command(.notes), .line, .command(.ping), .command(.trace), .command(.whois), .line, .command(.activityMonitor)]),

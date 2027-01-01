@@ -265,6 +265,10 @@ enum Preferences {
         static let processInspectorSearchBox = "processInspectorSearchBox"
         static let processInspectorStartsInSearch = "processInspectorStartsInSearch"
         static let processInspectorTipsArguments = "processInspectorTipsArguments"
+        static let processInspectorTabOrder = "processInspectorTabOrder"
+        static let processInspectorAsksToEnd = "processInspectorAsksToEnd"
+        static let processInspectorMarkSeconds = "processInspectorMarkSeconds"
+        static let processInspectorBoldKinds = "processInspectorBoldKinds"
         static let processInspectorListSets = "processInspectorListSets"
         static let processInspectorTools = "processInspectorTools"
         static let processInspectorToolLabels = "processInspectorToolLabels"
@@ -2176,7 +2180,11 @@ enum Preferences {
                                   hasClassicGraphs: defaults.object(forKey: Keys.processInspectorClassicGraphs) as? Bool ?? false,
                                   hasSearchBox: defaults.object(forKey: Keys.processInspectorSearchBox) as? Bool ?? true,
                                   startsInSearch: defaults.object(forKey: Keys.processInspectorStartsInSearch) as? Bool ?? false,
-                                  tipsArguments: defaults.object(forKey: Keys.processInspectorTipsArguments) as? Bool ?? false)
+                                  tipsArguments: defaults.object(forKey: Keys.processInspectorTipsArguments) as? Bool ?? false,
+                                  tabOrder: ProcessTabOrder.names(stored: defaults.object(forKey: Keys.processInspectorTabOrder)),
+                                  asksToEnd: defaults.object(forKey: Keys.processInspectorAsksToEnd) as? Bool ?? true,
+                                  markSeconds: ProcessMarkTime.known(defaults.object(forKey: Keys.processInspectorMarkSeconds)),
+                                  boldKinds: ProcessRowKind.bold(stored: defaults.object(forKey: Keys.processInspectorBoldKinds)))
         }
         set {
             defaults.set(newValue.showsToolbar, forKey: Keys.processInspectorToolbar)
@@ -2203,6 +2211,10 @@ enum Preferences {
             defaults.set(newValue.hasSearchBox, forKey: Keys.processInspectorSearchBox)
             defaults.set(newValue.startsInSearch, forKey: Keys.processInspectorStartsInSearch)
             defaults.set(newValue.tipsArguments, forKey: Keys.processInspectorTipsArguments)
+            defaults.set(newValue.tabOrder, forKey: Keys.processInspectorTabOrder)
+            defaults.set(newValue.asksToEnd, forKey: Keys.processInspectorAsksToEnd)
+            defaults.set(newValue.markSeconds, forKey: Keys.processInspectorMarkSeconds)
+            defaults.set(newValue.boldKinds.map(\.rawValue).sorted(), forKey: Keys.processInspectorBoldKinds)
         }
     }
 
