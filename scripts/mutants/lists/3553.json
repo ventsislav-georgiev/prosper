@@ -1,0 +1,24 @@
+{
+  "entry": 3553,
+  "filter": "LuaKeyWorkTests",
+  "mutants": [
+    {"name": "m1_a_long_walk_is_charged_nothing", "file": "app/Sources/CLua/ltable.c",
+     "old": "    clua_work_nostate(steps, weight);  \\", "new": "    (void)(weight);  \\",
+     "expect": "killed", "filter": "LuaKeyWorkTests/testTheBudgetEndsReadsOfAKeyOnALongChain", "note": "each loop ends by itself"},
+    {"name": "m2_the_walk_to_the_previous_entry_is_free", "file": "app/Sources/CLua/ltable.c",
+     "old": "      if (l_unlikely(steps >= CLUA_WORK_CHAIN))  /* #3553: as longwalk */", "new": "      if (0)",
+     "expect": "killed", "filter": "LuaKeyWorkTests/testTheWalkToThePreviousEntryIsCharged", "note": "2,000 writes, which end by themselves"},
+    {"name": "m3_a_growing_table_searches_for_each_key", "file": "app/Sources/CLua/ltable.c",
+     "old": "          luaH_newkey(L, t, &k, gval(old));", "new": "          luaH_set(L, t, &k, gval(old));",
+     "expect": "killed", "filter": "LuaKeyWorkTests/testATableGrowsToOneChainWithoutAWalk", "note": "as before: about a second, then the charge is too large"},
+    {"name": "m4_table_unpack_goes_on_after_the_end", "file": "app/Sources/CLua/lvm.c",
+     "old": "      CLUA_WORK_ENDED(L);  /* #3553: table.unpack comes here for each value */", "new": "",
+     "expect": "killed", "filter": "LuaKeyWorkTests/testTheEndComesInTheMiddleOfOneInstruction", "note": "all 5,000 values are asked for: 165 million units of 5 million"},
+    {"name": "m5_the_search_for_a_name_is_free", "file": "app/Sources/CLua/lauxlib.c",
+     "old": "    clua_work(L, ++seen > CLUA_WORK_NAME_FREE, CLUA_WORK_NAME);  /* #3553: raises only if the call is over */", "new": "    (void)seen;",
+     "expect": "killed", "filter": "LuaKeyWorkTests/testTheBudgetEndsErrorTextsThatSearchALargeTable", "note": "30 searches, which end by themselves"},
+    {"name": "m6_loading_a_text_goes_on_after_the_end", "file": "app/Sources/CLua/lcode.c",
+     "old": "  clua_work(L, 0, 1);  /* #3553: the search may have ended the call (load) */", "new": "",
+     "expect": "killed", "filter": "LuaKeyWorkTests/testTheEndComesWhileATextIsLoaded", "note": "the text is read to its end"}
+  ]
+}

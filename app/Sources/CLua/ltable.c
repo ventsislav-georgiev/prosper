@@ -216,7 +216,8 @@ l_sinline Node *mainpositionfromnode (const Table *t, Node *nd) {
 ** positive does not break anything.  (In particular, 'next' will return
 ** some other valid item on the table or nil.)
 */
-static int equalkey (const TValue *k1, const Node *n2, int deadok) {
+static int equalkey (const TValue *k1, const Node *n2, int deadok,
+                     int longstr) {  /* #3553: 0 if 'k1' is no long string */
   if ((rawtt(k1) != keytt(n2)) &&  /* not the same variants? */
        !(deadok && keyisdead(n2) && iscollectable(k1)))
    return 0;  /* cannot be same key */
@@ -232,6 +233,7 @@ static int equalkey (const TValue *k1, const Node *n2, int deadok) {
     case LUA_VLCF:
       return fvalue(k1) == fvalueraw(keyval(n2));
     case ctb(LUA_VLNGSTR):
+      if (!longstr) return 0;  /* #3553: never here: the variants are the same */
       if (tsvalue(k1) != keystrval(n2) && tsslen(tsvalue(k1)) == tsslen(keystrval(n2)) &&  /* #1166: a memcmp */
           tsslen(tsvalue(k1)) >= CLUA_WORK_STRING_MIN)  /* #1166 */
         clua_work_nostate(tsslen(tsvalue(k1)) / CLUA_WORK_STRING_BYTES, 1);  /* #1166: key compare */
@@ -298,20 +300,56 @@ static unsigned int setlimittosize (Table *t) {
 
 
 /*
+** #3553: the rest of a walk along a chain, from its step CLUA_WORK_CHAIN on.
+** Then the whole walk is charged, 'weight' units a step. It never raises: a
+** search has no lua_State, and some of its callers may not. Over the limit
+** the next instruction ends the script, or CLUA_WORK_ENDED inside one.
+** (Functions of their own, called last: a short walk needs no stack frame.)
+*/
+#define longwalk(n,found,weight)  \
+  { size_t steps = CLUA_WORK_CHAIN;  \
+    const TValue *slot = &absentkey;  \
+    for (;; steps++) {  \
+      int nx;  \
+      if (found) { slot = gval(n); break; }  \
+      nx = gnext(n);  \
+      if (nx == 0) break;  \
+      n += nx;  \
+    }  \
+    clua_work_nostate(steps, weight);  \
+    return slot; }
+
+static __attribute__((noinline)) const TValue *longint (const Node *n, lua_Integer key)
+  longwalk(n, keyisinteger(n) && keyival(n) == key, 1)
+
+static __attribute__((noinline)) const TValue *longshortstr (const Node *n, const TString *key)
+  longwalk(n, keyisshrstr(n) && eqshrstr(keystrval(n), key), 1)
+
+static __attribute__((noinline)) const TValue *longgeneric (const Node *n, const TValue *key,
+                                             int deadok)
+  longwalk(n, equalkey(key, n, deadok, 1), ttislngstring(key)  /* compared whole */
+             ? 1 + tsslen(tsvalue(key)) / CLUA_WORK_STRING_BYTES : 1)
+
+
+/*
 ** "Generic" get version. (Not that generic: not valid for integers,
 ** which may be in array part, nor for floats with integral values.)
 ** See explanation about 'deadok' in function 'equalkey'.
 */
-static const TValue *getgeneric (Table *t, const TValue *key, int deadok) {
+l_sinline const TValue *getgeneric (Table *t, const TValue *key, int deadok,
+                                    int longstr) {
   Node *n = mainpositionTV(t, key);
+  int steps = CLUA_WORK_CHAIN;  /* #3553 */
   for (;;) {  /* check whether 'key' is somewhere in the chain */
-    if (equalkey(key, n, deadok))
+    if (equalkey(key, n, deadok, longstr))
       return gval(n);  /* that's it */
     else {
       int nx = gnext(n);
       if (nx == 0)
         return &absentkey;  /* not found */
       n += nx;
+      if (l_unlikely(--steps == 0))  /* #3553 */
+        return longgeneric(n, key, deadok);
     }
   }
 }
@@ -342,7 +380,7 @@ static unsigned int findindex (lua_State *L, Table *t, TValue *key,
   if (i - 1u < asize)  /* is 'key' inside array part? */
     return i;  /* yes; that's the index */
   else {
-    const TValue *n = getgeneric(t, key, 1);
+    const TValue *n = getgeneric(t, key, 1, 1);
     if (l_unlikely(isabstkey(n)))
       luaG_runerror(L, "invalid key to 'next'");  /* key not found */
     i = cast_int(nodefromval(n) - gnode(t, 0));  /* key index in hash table */
@@ -523,21 +561,48 @@ static void setnodevector (lua_State *L, Table *t, unsigned int size) {
 }
 
 
+static void luaH_newkey (lua_State *L, Table *t, const TValue *key,
+                                                 TValue *value);
+
+
 /*
 ** (Re)insert all elements from the hash part of 'ot' into table 't'.
+** #3553: none of them is in 't' yet, so none is searched for, and this takes
+** a time that grows with their number only, however long their chains are: it
+** is one instruction of a script and cannot be ended in the middle. First come
+** those whose main position is free or held by a node that is not in its own
+** (from a shrinking array: short chains). Then every main position is held by
+** its own, and the others go into free places without a walk.
 */
 static void reinsert (lua_State *L, Table *ot, Table *t) {
-  int j;
+  int j, others;
   int size = sizenode(ot);
-  for (j = 0; j < size; j++) {
-    Node *old = gnode(ot, j);
-    if (!isempty(gval(old))) {
-      /* doesn't need barrier/invalidate cache, as entry was
-         already present in the table */
-      TValue k;
-      getnodekey(L, &k, old);
-      luaH_set(L, t, &k, gval(old));
+  for (others = 0; others < 2; others++) {
+    int left = 0;
+    for (j = 0; j < size; j++) {
+      Node *old = gnode(ot, j);
+      if (!isempty(gval(old))) {
+        /* doesn't need barrier/invalidate cache, as entry was
+           already present in the table */
+        TValue k;
+        getnodekey(L, &k, old);
+        if (ttisinteger(&k) && l_castS2U(ivalue(&k)) - 1u < t->alimit) {
+          setobj2t(L, &t->array[ivalue(&k) - 1], gval(old));
+        }
+        else {
+          if (!others) {
+            Node *mp = mainpositionTV(t, &k);
+            if (!isempty(gval(mp)) && mainpositionfromnode(t, mp) == mp) {
+              left = 1;  /* for the second round */
+              continue;
+            }
+          }
+          luaH_newkey(L, t, &k, gval(old));
+        }
+        setempty(gval(old));  /* done; 'ot' is freed after this */
+      }
     }
+    if (!left) break;
   }
 }
 
@@ -715,8 +780,11 @@ static void luaH_newkey (lua_State *L, Table *t, const TValue *key,
     othern = mainpositionfromnode(t, mp);
     if (othern != mp) {  /* is colliding node out of its main position? */
       /* yes; move colliding node into free position */
-      while (othern + gnext(othern) != mp)  /* find previous */
+      size_t steps = 0;  /* #3553 */
+      for (; othern + gnext(othern) != mp; steps++)  /* find previous */
         othern += gnext(othern);
+      if (l_unlikely(steps >= CLUA_WORK_CHAIN))  /* #3553: as longwalk */
+        clua_work_nostate(steps, 1);
       gnext(othern) = cast_int(f - othern);  /* rechain to point to 'f' */
       *f = *mp;  /* copy colliding node into free pos. (mp->next also goes) */
       if (gnext(mp) != 0) {
@@ -774,6 +842,7 @@ const TValue *luaH_getint (Table *t, lua_Integer key) {
   }
   else {  /* key is not in the array part; check the hash */
     Node *n = hashint(t, key);
+    int steps = CLUA_WORK_CHAIN;  /* #3553 */
     for (;;) {  /* check whether 'key' is somewhere in the chain */
       if (keyisinteger(n) && keyival(n) == key)
         return gval(n);  /* that's it */
@@ -781,6 +850,8 @@ const TValue *luaH_getint (Table *t, lua_Integer key) {
         int nx = gnext(n);
         if (nx == 0) break;
         n += nx;
+        if (l_unlikely(--steps == 0))  /* #3553 */
+          return longint(n, key);
       }
     }
     return &absentkey;
@@ -793,6 +864,7 @@ const TValue *luaH_getint (Table *t, lua_Integer key) {
 */
 const TValue *luaH_getshortstr (Table *t, TString *key) {
   Node *n = hashstr(t, key);
+  int steps = CLUA_WORK_CHAIN;  /* #3553 */
   lua_assert(key->tt == LUA_VSHRSTR);
   for (;;) {  /* check whether 'key' is somewhere in the chain */
     if (keyisshrstr(n) && eqshrstr(keystrval(n), key))
@@ -802,6 +874,8 @@ const TValue *luaH_getshortstr (Table *t, TString *key) {
       if (nx == 0)
         return &absentkey;  /* not found */
       n += nx;
+      if (l_unlikely(--steps == 0))  /* #3553 */
+        return longshortstr(n, key);
     }
   }
 }
@@ -813,17 +887,27 @@ const TValue *luaH_getstr (Table *t, TString *key) {
   else {  /* for long strings, use generic case */
     TValue ko;
     setsvalue(cast(lua_State *, NULL), &ko, key);
-    return getgeneric(t, &ko, 0);
+    return getgeneric(t, &ko, 0, 1);
   }
 }
 
 
 /*
-** main search function
+** #3553: functions of their own, so that the search for a short text saves no
+** registers and the one for all other keys fewer
 */
-const TValue *luaH_get (Table *t, const TValue *key) {
+static __attribute__((noinline)) const TValue *getlongstr (Table *t,
+                                                           const TValue *key) {
+  return getgeneric(t, key, 0, 1);
+}
+
+
+/*
+** main search function for all other keys
+*/
+static __attribute__((noinline)) const TValue *getother (Table *t,
+                                                         const TValue *key) {
   switch (ttypetag(key)) {
-    case LUA_VSHRSTR: return luaH_getshortstr(t, tsvalue(key));
     case LUA_VNUMINT: return luaH_getint(t, ivalue(key));
     case LUA_VNIL: return &absentkey;
     case LUA_VNUMFLT: {
@@ -833,8 +917,20 @@ const TValue *luaH_get (Table *t, const TValue *key) {
       /* else... */
     }  /* FALLTHROUGH */
     default:
-      return getgeneric(t, key, 0);
+      return getgeneric(t, key, 0, 0);
+    case LUA_VLNGSTR: return getlongstr(t, key);
   }
+}
+
+
+/*
+** main search function
+*/
+const TValue *luaH_get (Table *t, const TValue *key) {
+  if (ttypetag(key) == LUA_VSHRSTR)
+    return luaH_getshortstr(t, tsvalue(key));
+  else
+    return getother(t, key);
 }
 
 

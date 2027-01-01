@@ -17,6 +17,7 @@
 
 #include "lua.h"
 
+#include "clua_shim.h"  /* #3553: clua_work */
 #include "lcode.h"
 #include "ldebug.h"
 #include "ldo.h"
@@ -547,6 +548,7 @@ static int addk (FuncState *fs, TValue *key, TValue *v) {
   Proto *f = fs->f;
   const TValue *idx = luaH_get(fs->ls->h, key);  /* query scanner table */
   int k, oldsize;
+  clua_work(L, 0, 1);  /* #3553: the search may have ended the call (load) */
   if (ttisinteger(idx)) {  /* is there an index there? */
     k = cast_int(ivalue(idx));
     /* correct value? (warning: must distinguish floats from integers!) */

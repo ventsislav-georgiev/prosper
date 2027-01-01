@@ -141,6 +141,14 @@ void         clua_pushhostfunction(lua_State *L, lua_CFunction f);
 ** up to CLUA_WORK_GONE_FREE in one call are free (ltable.c). */
 #define CLUA_WORK_GONE_SLOTS      2
 #define CLUA_WORK_GONE_FREE       64
+/* #3553: a walk along one chain of a table (keys with one hash) is charged from this many steps on, a unit a step
+** (0.6 and more); shorter ones are free (ltable.c). */
+#define CLUA_WORK_CHAIN           64
+#define CLUA_WORK_NAME            10    /* #3553: one entry looked at for the name in an error text (10; lauxlib.c) */
+#define CLUA_WORK_NAME_FREE       64    /* and so many of each table are free */
+/* #3553: inside an instruction that can call C functions again and again: raises if the call is over (a spent call
+** counts every instruction). Needs lstate.h. */
+#define CLUA_WORK_ENDED(L)  { if (l_unlikely(G(L)->mainthread->basehookcount == 1)) clua_work(L, 0, 1); }
 /* Charge count * weight units (saturating). Raises "execution budget exceeded" when the armed limit is passed and
 ** leaves the budget spent; in a watched call one charge above CLUA_WATCH_ONE raises and leaves the budget as it was
 ** (#3536); does nothing when no budget is armed or the cap is off (state setup, host functions).

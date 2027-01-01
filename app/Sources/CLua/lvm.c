@@ -328,6 +328,7 @@ HOPS_INLINE int hopget (lua_State *L, const TValue **pt, TValue *key,
       /* else will try the metamethod */
     }
     if (ttisfunction(tm)) {  /* is metamethod a function? */
+      CLUA_WORK_ENDED(L);  /* #3553: table.unpack comes here for each value */
       luaT_callTMres(L, tm, t, key, val);  /* call it */
       return 1;
     }
@@ -403,6 +404,7 @@ HOPS_INLINE int hopset (lua_State *L, const TValue **pt, TValue *key,
     }
     /* try the metamethod */
     if (ttisfunction(tm)) {
+      CLUA_WORK_ENDED(L);  /* #3553: as in hopget; nothing is written yet */
       luaT_callTM(L, tm, t, key, val);
       return 1;
     }

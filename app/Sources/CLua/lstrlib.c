@@ -1383,7 +1383,9 @@ static int str_format (lua_State *L) {
         }
         case 's': {
           size_t l;
-          const char *s = luaL_tolstring(L, arg, &l);
+          const char *s;
+          clua_work(L, 0, 1);  /* #3553: a search for __tostring or __name may have ended the call */
+          s = luaL_tolstring(L, arg, &l);
           if (form[2] == '\0')  /* no modifiers? */
             luaL_addvalue(&b);  /* keep entire string */
           else {
