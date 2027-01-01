@@ -20,6 +20,8 @@ final class ProcessLabScriptRunner: ObservableObject {
     private let places: ProcessLabScriptPlaces
     private let time: @MainActor () -> any ProcessLabScriptTime
     private var run: ProcessLabScriptRun?
+    /// #3592: what the newest run wrote, also after its end, until its program goes.
+    private(set) var way: ProcessLabScriptWay?
     /// What the end will be called, once Stop was pressed or the program went: the first of the two.
     private var cause: ProcessLabScriptState?
 
@@ -50,7 +52,8 @@ final class ProcessLabScriptRunner: ObservableObject {
             }
             self?.take(mail)
         }
-        run = next
+        if let world { next.way = ProcessLabScriptWay(next, world.desk) }
+        (run, way) = (next, next.way)
         next.begin(text)
         return nil
     }
@@ -64,7 +67,17 @@ final class ProcessLabScriptRunner: ObservableObject {
     func stop() { end(.stopped) }
 
     /// The program the script works on is gone, or another one is opened.
-    func programEnded() { end(.programEnded) }
+    func programEnded() {
+        way = nil
+        end(.programEnded)
+    }
+
+    /// #3592: by a press of the person. A run that goes on is stopped. `done` hears nothing once the program is gone.
+    func takeBack(_ done: @escaping @MainActor (String) -> Void) {
+        guard let way, let hand = world?.hand else { return }
+        stop()
+        hand.takeBack(way) { [weak hand] report in if let hand { done(hand.words(report)) } }
+    }
 
     private func end(_ word: ProcessLabScriptState) {
         guard state == .running || state == .waiting else { return }

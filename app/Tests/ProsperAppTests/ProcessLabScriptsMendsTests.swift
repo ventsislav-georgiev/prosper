@@ -40,6 +40,48 @@ final class ProcessLabScriptsMendsTests: XCTestCase {
         XCTAssertEqual(ProcessLabScriptFieldKeys.wait, 1)
     }
 
+    /// #3592: a Return that is held down since before the sheet came is past the second too.
+    func testAKeyThatIsHeldDownDoesNotAnswerInTheField() {
+        var isRepeat = true
+        let keys = ProcessLabScriptFieldKeys(nil, isSeen: { true }, now: { 100 }, pressed: { 105 }, repeats: { isRepeat })
+        keys.look()
+        func isHeld() -> Bool { keys.control(NSTextField(), textView: NSTextView(), doCommandBy: Self.enter) }
+        XCTAssertTrue(isHeld())
+        isRepeat = false
+        XCTAssertFalse(isHeld(), "pressed afresh")
+    }
+
+    /// #3592
+    func testTheQuestionToChangeValuesHearsNoHeldKeyAndNoYesInItsFirstSecond() throws {
+        let clock = Clock(), all = ["take", "leave", "stop"].map { NSButton(title: $0, target: nil, action: nil) }
+        guard let take = all.first, let stop = all.last, all.count == 3 else { return XCTFail("three") }
+        var isRepeat = false, codes: [NSApplication.ModalResponse] = [], later: [(Double, @MainActor () -> Void)] = []
+        let keys = ProcessLabScriptFieldKeys(nil, isSeen: { clock.isSeen }, now: { clock.now }, pressed: { clock.pressed }, repeats: { isRepeat })
+        let gate = ProcessLabScriptGate(keys, [(take, .alertFirstButtonReturn), (all[1], .alertSecondButtonReturn), (stop, .alertThirdButtonReturn)], late: take, later: { later.append(($0, $1)) }) { codes.append($0) }
+        func press(_ button: NSButton) { _ = button.sendAction(button.action, to: button.target) }
+        keys.look()
+        XCTAssertFalse(take.isEnabled)
+        XCTAssertTrue(later.isEmpty, "nobody has seen it")
+        (clock.isSeen, clock.now) = (true, 200)
+        keys.look()
+        XCTAssertEqual(later.map(\.0), [1])
+        clock.now = 200.9
+        press(take)
+        XCTAssertEqual(codes, [], "in the first second")
+        later.first?.1()
+        XCTAssertTrue(take.isEnabled)
+        clock.now = 201
+        isRepeat = true
+        for button in all { press(button) }
+        XCTAssertEqual(codes, [], "a key that is held down")
+        isRepeat = false
+        for button in all { press(button) }
+        XCTAssertEqual(codes, [.alertFirstButtonReturn, .alertSecondButtonReturn, .alertThirdButtonReturn], "pressed afresh")
+        gate.end()
+        press(all[1])
+        XCTAssertEqual(codes.count, 3)
+    }
+
     /// It tells by itself: the second does not begin with the first Return.
     func testTheSecondBeginsWhenMacOSSaysTheSheetIsSeen() {
         let clock = Clock(), sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 50), styleMask: .titled, backing: .buffered, defer: true)

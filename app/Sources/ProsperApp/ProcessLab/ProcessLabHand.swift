@@ -642,8 +642,10 @@ final class ProcessLabHand {
                 var ready: [(place: ProcessLabBack, write: ProcessLabWrite)] = []
                 for (place, now) in todo {
                     guard let now else { miss(1, .cannotBeRead); continue }
-                    if place.isBack(now) { report.already += 1 }
-                    else if round < Self.tries, anyway || place.isThere(now) { ready.append((place, place.write(over: now))) }
+                    if place.isBack(now) {
+                        report.already += 1
+                        report.places.append(place)
+                    } else if round < Self.tries, anyway || place.isThere(now) { ready.append((place, place.write(over: now))) }
                     else { report.others.append(place) }
                 }
                 (todo, round) = ([], round + 1)
@@ -662,6 +664,7 @@ final class ProcessLabHand {
                     switch answer {
                     case .written:
                         report.back += 1
+                        report.places.append(one.place)
                         written[one.place.address] = one.write.change.new
                     case .otherBytes(let now): todo.append((one.place, now))
                     default: if case .missed(let why) = Self.answer(answer) { miss(1, why) }
@@ -690,6 +693,184 @@ final class ProcessLabHand {
         }
         return parts
     }
+
+    // MARK: scripts (#3592). Nothing of a script reaches the session past these three
+
+    /// Brings up the question of the program itself, as an act of the person does. Hears nothing once the program is gone.
+    func mayChange(_ done: @escaping @MainActor (Bool) -> Void) { act { done($0) } }
+
+    /// The places of one call: all of them, or what was written of them is put back. It asks the person nothing: `asksScript` and `asksProgram`
+    /// say who has to be asked first. `done` hears nothing once the program is gone.
+    func write(by way: ProcessLabScriptWay, _ make: @escaping @MainActor () async -> ProcessLabScriptMade, _ done: @escaping @MainActor (ProcessLabScriptWrote) -> Void) {
+        enqueue { [weak self] in if let self { done(await write(by: way, make)) } }
+    }
+
+    private func write(by way: ProcessLabScriptWay, _ make: @MainActor () async -> ProcessLabScriptMade) async -> ProcessLabScriptWrote {
+        let mine = turn
+        if let no = obstacle(way, mine, []) { return no }
+        let writes: [ProcessLabScriptWrite]
+        switch await make() {
+        case .writes(let all): writes = all
+        case .not(let why): return .not(why)
+        case .wrong(let why): return .wrong(why)
+        }
+        if let no = obstacle(way, mine, writes) { return no }
+        if let why = way.old.whyNot(writes) { return .not(why) }
+        // All of them are looked at before the first is written.
+        var todo: [(write: ProcessLabScriptWrite, there: [UInt8])] = []
+        for part in Self.parts(writes, most: MemorySearch.most, bytes: MemorySearch.mostBytes) {
+            let values = await patiently(way) { await $0.read(part.map { MemorySpot(address: $0.address, count: $0.bytes.count) }) }
+            guard turn == mine, let values else { return .gone }
+            guard case .success(let all) = values, all.count == part.count else { return .not(ProcessLabScriptWords.noAnswerFromTool) }
+            for (write, now) in zip(part, all) {
+                guard let now, now.count == write.bytes.count else { return .not(ProcessLabScriptWords.cannotWrite(write.address, KeptWords.miss(.cannotBeRead))) }
+                todo.append((write, now))
+            }
+        }
+        way.begin()
+        var written: [(write: ProcessLabScriptWrite, old: [UInt8])] = [], unsure = 0
+        var from = 0, round = 0, no: ProcessLabScriptWrote?
+        let parts = Self.parts(writes, most: MemoryChange.most, bytes: MemoryChange.mostBytes).map(\.count)
+        for count in parts where no == nil {
+            var part = Array(todo[from..<(from + count)])
+            (from, round) = (from + count, 0)
+            while !part.isEmpty, no == nil {
+                guard round < Self.tries else {
+                    no = .not(ProcessLabScriptWords.cannotWrite(part[0].write.address, ProcessLabScriptWords.tooFast))
+                    break
+                }
+                round += 1
+                let answer = await change(part, way, mine)
+                guard turn == mine else { return .gone }
+                let all: [MemoryChanged]
+                switch answer {
+                case .no(let why): no = why; continue
+                case .all(let answers): all = answers
+                }
+                var again: [(write: ProcessLabScriptWrite, there: [UInt8])] = []
+                for (one, answer) in zip(part, all) {
+                    switch answer {
+                    case .written(let old): written.append((one.write, old))
+                    case .otherBytes(let now): again.append((one.write, now))
+                    case .notConfirmed:
+                        unsure += 1
+                        no = no ?? .not(ProcessLabScriptWords.cannotWrite(one.write.address, KeptWords.miss(.notConfirmed)))
+                    case .notWritable(let why): no = no ?? .not(ProcessLabScriptWords.cannotWrite(one.write.address, KeptWords.miss(Self.miss(why))))
+                    }
+                }
+                part = again
+            }
+        }
+        guard let no else { return .done }
+        let left = await putBack(written, way, mine)
+        guard turn == mine, case .not(let why) = no else { return no }
+        return .not(why + " " + ProcessLabScriptWords.stays(left + unsure))
+    }
+
+    /// What stands in the way at this moment: of the run, of the program, or a value that the list holds at one of these places, also one
+    /// that is on its way or overlaps only.
+    private func obstacle(_ way: ProcessLabScriptWay, _ mine: Int, _ writes: [ProcessLabScriptWrite]) -> ProcessLabScriptWrote? {
+        guard turn == mine, session.state == .open else { return .gone }
+        if let no = way.obstacle(session.changing, session.program?.id) { return no }
+        for hold in holds.values {
+            if let one = writes.first(where: { Self.meet(hold, $0.address, $0.bytes.count) }) { return .not(ProcessLabScriptWords.held(one.address)) }
+        }
+        return nil
+    }
+
+    private enum ScriptAnswer { case no(ProcessLabScriptWrote), all([MemoryChanged]) }
+    /// One question to the tool, in the scripts' one place there. Nothing comes between the last look and the question.
+    private func change(_ part: [(write: ProcessLabScriptWrite, there: [UInt8])], _ way: ProcessLabScriptWay, _ mine: Int) async -> ScriptAnswer {
+        let writes = part.map(\.write)
+        for _ in 0..<Self.patience {
+            await way.desk.enter()
+            if let no = obstacle(way, mine, writes) {
+                way.desk.leave()
+                return .no(no)
+            }
+            let answer = await session.change(part.map { Self.write($0.write, $0.write.bytes, over: $0.there) }, ProcessLabAct(.script, way), known: { way.knows(writes, on: $0) })
+            way.desk.leave()
+            switch answer {
+            case nil: return .no(.gone)
+            case .success(let all)?: return .all(all)
+            case .failure(.busy)?: try? await Task.sleep(for: .milliseconds(20))
+            case .failure(let no)?: return .no(.not(no.words ?? ProcessLabScriptWords.noAnswerFromTool))
+            }
+        }
+        return .no(.not(ProcessLabScriptWords.noAnswerFromTool))
+    }
+
+    /// What one call has written before it failed, each only where its own bytes still lie; also after Stop. Gives how many stay.
+    private func putBack(_ written: [(write: ProcessLabScriptWrite, old: [UInt8])], _ way: ProcessLabScriptWay, _ mine: Int) async -> Int {
+        var left = 0, from = 0
+        for count in Self.parts(written.map(\.write), most: MemoryChange.most, bytes: MemoryChange.mostBytes).map(\.count) {
+            let part = Array(written[from..<(from + count)])
+            from += count
+            // The neighbors of bits are those of then: where they differ the bits are joined with those of now.
+            var todo = part.map { (one: $0, there: $0.write.kind.joined($0.write.bytes, over: $0.old)) }
+            for _ in 0..<Self.tries where !todo.isEmpty {
+                let asked = todo
+                let answer = await patiently(way) { await $0.change(asked.map { Self.write($0.one.write, $0.one.old, over: $0.there) }, ProcessLabAct(.script, way)) }
+                guard turn == mine, case .success(let all)? = answer else { break }
+                todo = []
+                for (place, answer) in zip(asked, all) {
+                    switch answer {
+                    case .written: way.putBack(place.one.write)
+                    case .otherBytes(let now) where place.one.write.kind.own(now) == place.one.write.kind.own(place.one.write.bytes): todo.append((place.one, now))
+                    default: left += 1
+                    }
+                }
+            }
+            left += todo.count
+        }
+        return left
+    }
+
+    private static func write(_ write: ProcessLabScriptWrite, _ bytes: [UInt8], over there: [UInt8]) -> ProcessLabWrite {
+        ProcessLabWrite(change: MemoryChange(address: write.address, new: write.kind.joined(bytes, over: there), expected: there), kind: write.kind, show: .usual)
+    }
+
+    /// While the windows have all places at the tool it asks again, for two seconds.
+    private static let patience = 100
+    private func patiently<Value: Sendable>(_ way: ProcessLabScriptWay, _ ask: (ProcessLabSession) async -> Result<Value, MemoryNo>?) async -> Result<Value, MemoryNo>? {
+        for _ in 0..<Self.patience {
+            await way.desk.enter()
+            let answer = await ask(session)
+            way.desk.leave()
+            guard case .failure(.busy)? = answer else { return answer }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return .failure(.busy)
+    }
+
+    private static func parts(_ writes: [ProcessLabScriptWrite], most: Int, bytes: Int) -> [[ProcessLabScriptWrite]] {
+        var parts: [[ProcessLabScriptWrite]] = [], room = 0
+        for write in writes {
+            if let last = parts.last, last.count < most, write.bytes.count <= room { parts[parts.count - 1].append(write) } else {
+                parts.append([write])
+                room = bytes
+            }
+            room -= write.bytes.count
+        }
+        return parts
+    }
+
+    private static func meet(_ hold: Hold, _ address: UInt64, _ count: Int) -> Bool {
+        hold.address >= address ? hold.address - address < UInt64(count) : address - hold.address < UInt64(hold.kind.size)
+    }
+
+    /// All that one run wrote, by a press of the person. A script that still runs is stopped first, and its last answer is waited for.
+    func takeBack(_ way: ProcessLabScriptWay, _ done: @escaping @MainActor (ProcessLabBackReport) -> Void) {
+        way.stop()
+        enqueue { [weak self] in
+            let places = way.old.backs
+            self?.putBack(places, lettingGo: []) { report in
+                way.areBack(report.places)
+                done(report)
+            }
+        }
+    }
+    func words(_ report: ProcessLabBackReport) -> String { report.words(kept.locale) }
 
     // MARK: results
 

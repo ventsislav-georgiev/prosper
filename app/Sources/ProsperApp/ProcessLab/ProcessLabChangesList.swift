@@ -40,7 +40,7 @@ final class ProcessLabChangesList: ObservableObject {
     }
     /// #3526: what is asked before values are put back, and the places it asked about: its answer means these, whatever comes later.
     struct Question {
-        fileprivate struct Way { var places: [ProcessLabBack] = [], held: Set<UInt32> = [], anyway = false }
+        fileprivate struct Way { var places: [ProcessLabBack] = [], held: Set<UInt32> = [], anyway = false, scripts: [ProcessLabScriptWay] = [] }
         let text: String
         /// The buttons. `shown` nil: there is no such choice.
         let all: String, shown: String?
@@ -75,7 +75,13 @@ final class ProcessLabChangesList: ObservableObject {
     private(set) var left: [ProcessLabBack] = []
     /// Option is down.
     var isHex = false { didSet { if isHex != oldValue { textTurn += 1 } } }
-    var isVisible = false { didSet { if isVisible != oldValue { follow() } } }
+    var isVisible = false {
+        didSet {
+            guard isVisible != oldValue else { return }
+            session.changes.isSeen(by: self, isVisible)
+            follow()
+        }
+    }
     var filterField: ProcessLabModel.Field?
 
     let session: ProcessLabSession, locale: Locale
@@ -185,7 +191,9 @@ final class ProcessLabChangesList: ObservableObject {
         var new: [Row] = []
         for at in acts.indices.reversed() {
             let items = acts[at].items
-            if items.count == 1, let item = items.first {
+            if let script = acts[at].script {
+                if fits(script) { new.append(Row(id: .act(acts[at].id), act: at, item: nil, isInside: false)) }
+            } else if items.count == 1, let item = items.first {
                 if fits(item) { new.append(Row(id: .item(item.id), act: at, item: 0, isInside: false)) }
             } else if opened.contains(acts[at].id) {
                 let inside = items.indices.filter { fits(items[$0]) }
@@ -223,6 +231,11 @@ final class ProcessLabChangesList: ObservableObject {
         return sought.allSatisfy { word in texts.contains { $0.range(of: word, options: [.caseInsensitive, .diacriticInsensitive], locale: locale) != nil } }
     }
 
+    /// #3592: the line of a script by its name.
+    private func fits(_ script: ProcessLabScriptWay) -> Bool {
+        sought.allSatisfy { word in [script.script, ProcessLabChangeFrom.script.title].contains { $0.range(of: word, options: [.caseInsensitive, .diacriticInsensitive], locale: locale) != nil } }
+    }
+
     private func item(_ row: Row) -> ProcessLabChanges.Item? {
         guard let at = row.item, acts.indices.contains(row.act), acts[row.act].items.indices.contains(at) else { return nil }
         return acts[row.act].items[at]
@@ -231,7 +244,7 @@ final class ProcessLabChangesList: ObservableObject {
     /// Only an act of many opens. false: this is none.
     @discardableResult
     func open(_ row: Int, _ isOpen: Bool? = nil) -> Bool {
-        guard rows.indices.contains(row), case .act(let id) = rows[row].id, isOpen ?? !opened.contains(id) != opened.contains(id) else { return false }
+        guard rows.indices.contains(row), case .act(let id) = rows[row].id, acts.indices.contains(rows[row].act), acts[rows[row].act].script == nil, isOpen ?? !opened.contains(id) != opened.contains(id) else { return false }
         if opened.remove(id) == nil { opened.insert(id) }
         arrange()
         return true
@@ -255,6 +268,7 @@ final class ProcessLabChangesList: ObservableObject {
     func text(_ row: Int, _ column: ProcessLabChangesColumn) -> ProcessLabHitCell.Text {
         guard rows.indices.contains(row), acts.indices.contains(rows[row].act) else { return .init(text: "") }
         let row = rows[row], act = acts[row.act], item = self.item(row)
+        if let script = act.script, let text = self.text(script, column) { return text }
         switch column {
         case .time: return .init(text: row.isInside ? "" : act.time.formatted(Date.FormatStyle(date: .omitted, time: .standard, locale: locale)))
         case .from: return .init(text: row.isInside ? "" : act.from.short, hint: act.from.short == act.from.title ? nil : act.from.title)
@@ -282,6 +296,16 @@ final class ProcessLabChangesList: ObservableObject {
             // Of bits only its own: the program goes on with their neighbors.
             let isOther = item.hold == nil && item.kind.own(now) != item.kind.own(Array(item.written.prefix(now.count)))
             return .init(text: value(now, item, of: item.written.count), hint: isOther ? value(now, item, of: item.written.count) + (item.isConfirmed ? "\nChanged since you wrote it" : "\nNot the value you wrote") : nil)
+        }
+    }
+
+    /// #3592: how many places the run wrote, and the name of its script. nil: as for every act.
+    private func text(_ script: ProcessLabScriptWay, _ column: ProcessLabChangesColumn) -> ProcessLabHitCell.Text? {
+        switch column {
+        case .time, .from: nil
+        case .address: .init(text: script.count == 0 ? "Taken back" : script.count == 1 ? "1 place" : "\(number(script.count)) places", hint: "All that this run of the script wrote. Put Back takes it back, and ends the script if it still runs.")
+        case .written: .init(text: "By \u{201C}\(script.script)\u{201D}", hint: script.script)
+        case .before, .now: .init(text: "")
         }
     }
 
@@ -379,6 +403,10 @@ final class ProcessLabChangesList: ObservableObject {
     private func items(_ ids: Set<Row.ID>) -> [ProcessLabChanges.Item] {
         session.changes.acts.flatMap { act in ids.contains(.act(act.id)) ? act.items : act.items.filter { ids.contains(.item($0.id)) } }
     }
+    /// #3592: of these lines, or of all; the newest first.
+    private func scripts(_ ids: Set<Row.ID>? = nil) -> [ProcessLabScriptWay] {
+        session.changes.acts.reversed().compactMap { act in ids?.contains(.act(act.id)) ?? true ? act.script : nil }.filter { $0.count > 0 }
+    }
     private func held(_ items: [ProcessLabChanges.Item]) -> Set<UInt32> { Set(items.compactMap { $0.hold?.until == nil ? $0.hold?.number : nil }) }
 
     /// Why nothing can be put back now; nil: it can.
@@ -396,10 +424,10 @@ final class ProcessLabChangesList: ObservableObject {
             let isWhole = chosen.contains(.act(act.id))
             return act.items.contains { $0.isKnown && (isWhole || chosen.contains(.item($0.id))) }
         }
-        return hasKnown ? nil : Self.whyUnknown
+        return hasKnown || !scripts(chosen).isEmpty ? nil : Self.whyUnknown
     }
 
-    private func way(_ items: [ProcessLabChanges.Item]) -> Question.Way { .init(places: ProcessLabBack.places(items), held: held(items)) }
+    private func way(_ items: [ProcessLabChanges.Item]) -> Question.Way { .init(places: ProcessLabBack.places(items), held: held(items), scripts: scripts(chosen)) }
 
     /// #3526: asks first when the filter hides some of what would be put back.
     func putBack() {
@@ -407,9 +435,10 @@ final class ProcessLabChangesList: ObservableObject {
         let items = self.items(chosen), all = items.filter(\.canGoBack), shown = all.filter(fits)
         guard shown.count < all.count else { return go(way(items)) }
         let acts = session.changes.acts.count { act in chosen.contains(.act(act.id)) || act.items.contains { chosen.contains(.item($0.id)) } }
-        let held = all.allSatisfy { $0.hold != nil }, which = acts == 1 ? " of this change" : " of the chosen changes", count = number(all.count)
-        let text = held ? (all.count == 1 ? "Let the held value\(which) go" : "Let all \(count) held values\(which) go") : all.count == 1 ? "Put back the 1 place\(which)" : "Put back all \(count) places\(which)"
-        ask(text, all.count, shown.count, way(all), way(shown), isOfChosen: true)
+        let byScripts = scripts(chosen).reduce(0) { $0 + $1.count }, whole = all.count + byScripts
+        let held = byScripts == 0 && all.allSatisfy { $0.hold != nil }, which = acts == 1 ? " of this change" : " of the chosen changes", count = number(whole)
+        let text = held ? (all.count == 1 ? "Let the held value\(which) go" : "Let all \(count) held values\(which) go") : whole == 1 ? "Put back the 1 place\(which)" : "Put back all \(count) places\(which)"
+        ask(text, whole, shown.count + byScripts, way(all), way(shown), isOfChosen: true)
     }
 
     private func ask(_ text: String, _ all: Int, _ shown: Int, _ every: Question.Way, _ some: Question.Way, isOfChosen: Bool) {
@@ -431,15 +460,15 @@ final class ProcessLabChangesList: ObservableObject {
 
     func askForAll() {
         guard whyNot == nil, !session.changes.acts.isEmpty else { return }
-        let items = session.changes.acts.flatMap(\.items), places = ProcessLabBack.places(items), held = self.held(items)
+        let items = session.changes.acts.flatMap(\.items), places = ProcessLabBack.places(items), held = self.held(items), scripts = scripts(), count = scripts.reduce(places.count) { $0 + $1.count }
         var parts: [String] = []
         // Of a place that was changed before those that are listed its first value is not known any more.
         let isCut = session.changes.hasDropped
-        if !places.isEmpty { parts.append(places.count == 1 ? "put 1 value back to what it was before \(isCut ? "the oldest change of it that is still listed" : "your first change")" : "put \(number(places.count)) values back to what they were before \(isCut ? "the oldest changes of them that are still listed" : "your first changes")") }
+        if count > 0 { parts.append(count == 1 ? "put 1 value back to what it was before \(isCut ? "the oldest change of it that is still listed" : "your first change")" : "put \(number(count)) values back to what they were before \(isCut ? "the oldest changes of them that are still listed" : "your first changes")") }
         if !held.isEmpty { parts.append(held.count == 1 ? "let 1 held value go" : "let \(number(held.count)) held values go") }
         guard !parts.isEmpty else { return note = ProcessLabBackReport().words(locale) }
         let text = parts.joined(separator: " and ")
-        let way = Question.Way(places: places, held: held)
+        let way = Question.Way(places: places, held: held, scripts: scripts)
         asked = Question(text: text.prefix(1).uppercased() + text.dropFirst() + "?" + (filter.isEmpty ? "" : " This includes those that the filter hides."), all: ProcessLabChangesView.all, shown: nil,
                          every: way, some: way, isOfChosen: false)
     }
@@ -454,14 +483,23 @@ final class ProcessLabChangesList: ObservableObject {
     private func go(_ way: Question.Way) {
         guard let hand else { return }
         (left, note, asked) = ([], nil, nil)
-        guard !way.places.isEmpty || !way.held.isEmpty else { return note = ProcessLabBackReport().words(locale) }
+        guard !way.places.isEmpty || !way.held.isEmpty || !way.scripts.isEmpty else { return note = ProcessLabBackReport().words(locale) }
         isBusy = true
         let mine = program
-        hand.putBack(way.places, lettingGo: way.held, anyway: way.anyway) { [weak self] report in
-            guard let self, mine == program else { return }
-            (left, note, isBusy) = (report.others, report.words(locale), false)
-            beat()
+        hand.putBack(way.places, lettingGo: way.held, anyway: way.anyway) { [weak self] report in self?.goOn(way.scripts[...], report, mine) }
+    }
+
+    /// #3592: then what scripts wrote, run after run. What was left alone before that is tried once more: a script may have written over it.
+    private func goOn(_ scripts: ArraySlice<ProcessLabScriptWay>, _ report: ProcessLabBackReport, _ mine: Int, isAgain: Bool = false) {
+        guard mine == program, let hand else { return }
+        if let script = scripts.first { return hand.takeBack(script) { [weak self] more in self?.goOn(scripts.dropFirst(), report.with(more), mine, isAgain: true) } }
+        if isAgain, !report.others.isEmpty, report.back > 0 {
+            var before = report
+            before.others = []
+            return hand.putBack(report.others, lettingGo: []) { [weak self] more in self?.goOn([], before.with(more), mine) }
         }
+        (left, note, isBusy) = (report.others, report.words(locale), false)
+        beat()
     }
 }
 

@@ -13,6 +13,7 @@ final class ScriptMadeWorld: ProcessLabScriptWorld {
     var program: ProcessIdentity? = ScriptMadeWorld.seven
     var onEnd: () -> Void = {}
     let desk: ProcessLabScriptDesk
+    weak var hand: ProcessLabHand?
     var programName = "Shop", intel: Bool? = false
     var memory: [UInt64: [UInt8]] = [0x1000: (0..<8_192).map { UInt8(truncatingIfNeeded: $0) }]
     var entries: [PlaceEntry]? = [PlaceEntry(name: "Shop", path: "/Applications/Shop.app/Shop", start: 0x1000, size: 0x2000, isProgram: true), PlaceEntry(name: "libOne.dylib", path: "/usr/lib/libOne.dylib", start: 0x9000, size: 0x100)]

@@ -388,8 +388,8 @@ final class ProcessLabScriptsTests: XCTestCase {
         }
         XCTAssertEqual(starts, ["ProcessLabScripts.swift"])
         XCTAssertEqual(runs.sorted(), ["ProcessLabScriptsView.swift", "ProcessLabScriptsWindow.swift"])
-        // The byte view only says the sentences a script hears too (#3545).
-        XCTAssertEqual(outside, ["AppDelegate.swift", "ProcessLabBytes.swift", "ProcessLabModel.swift", "ProcessLabOwnNamesGoTo.swift", "ProcessLabView.swift", "ProcessLabWindow.swift"])
+        // The byte view only says the sentences a script hears too (#3545). #3592: the hand writes for one that runs, and the changes have its line: neither starts one.
+        XCTAssertEqual(outside, ["AppDelegate.swift", "ProcessLabBytes.swift", "ProcessLabChanges.swift", "ProcessLabChangesList.swift", "ProcessLabHand.swift", "ProcessLabModel.swift", "ProcessLabOwnNamesGoTo.swift", "ProcessLabView.swift", "ProcessLabWindow.swift"])
     }
 
     // MARK: an error
@@ -406,8 +406,12 @@ final class ProcessLabScriptsTests: XCTestCase {
         rig.scripts.goTo = { gone.append($0) }
         rig.scripts.goToFault()
         XCTAssertEqual(gone, [1])
+        var told = 0
+        (rig.scripts.isVisible, rig.scripts.onOutput) = (true, { told += 1 })
         try rig.type("-- one\n-- two\n")
         XCTAssertEqual(text.marked, 3, "it moves with its line")
+        XCTAssertEqual([item.faultLine, item.words], ["Line 4: There is no function named \"nope\".", "Ended with an error in line 4"], "#3592: all say the same line")
+        XCTAssertEqual(told, 1, "the red line is drawn anew")
         try rig.type("x", at: 2)
         try rig.type(" ", at: text.storage.length)
         try rig.type("\n", at: text.range(ofLine: 3).location - 1)

@@ -21,7 +21,7 @@
      "old": "                await letGo(there)\n", "new": "",
      "expect": "killed", "filter": "ProcessLabChangesTests/testAHeldValueIsLetGoFirst"},
     {"name": "m7_no_limit", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabChanges.swift",
-     "old": "        makeRoom()\n", "new": "",
+     "old": "        bytes += new.reduce(0) { $0 + Self.size($1) }\n        gone = 0\n        makeRoom()\n", "new": "        bytes += new.reduce(0) { $0 + Self.size($1) }\n        gone = 0\n",
      "expect": "killed", "filter": "ProcessLabChangesTests/testTheOldestGoFirst"},
     {"name": "m8_read_while_hidden", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabChangesList.swift",
      "old": "private var isLive: Bool { isVisible && session.state", "new": "private var isLive: Bool { session.state",

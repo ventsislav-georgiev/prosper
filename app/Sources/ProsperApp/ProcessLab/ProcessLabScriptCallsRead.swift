@@ -3,7 +3,7 @@ import LuaRuntime
 import ProcessMemoryCore
 
 /// #3545: the calls that read and talk. Each takes its values from the script's stack, checks them, and waits there for the main actor
-/// (ProcessLabScriptRun.wait). None writes into the program, pauses it, holds a value or opens anything.
+/// (ProcessLabScriptRun.wait). None writes into the program, pauses it, holds a value or opens anything. Those that write: #3592, ProcessLabScriptCallsWrite.
 ///
 /// A whole number stays one all the way: an address and an unsigned 64-bit value go by their bits, since the language has signed ones only.
 extension ProcessLabScriptCall {
@@ -74,11 +74,11 @@ extension ProcessLabScriptCall {
     // MARK: - What stands in the brackets
 
     /// The values of one call, checked. `name`: for the sentences.
-    private struct Given {
+    struct Given {
         let name: String, lua: LuaRuntime
 
-        private func isMissing(_ at: Int32) -> Bool { lua.stringArgument(at) == nil && lua.boolArgument(at) != true }
-        private func fail(_ needs: String) -> ProcessLabScriptFail { ProcessLabScriptFail(sentence: "\(name) needs \(needs).") }
+        func isMissing(_ at: Int32) -> Bool { lua.stringArgument(at) == nil && lua.boolArgument(at) != true }
+        func fail(_ needs: String) -> ProcessLabScriptFail { ProcessLabScriptFail(sentence: "\(name) needs \(needs).") }
 
         func whole(_ at: Int32, _ needs: String) throws -> Int64 {
             guard let number = lua.integerArgument(at) else { throw fail(needs) }
@@ -122,7 +122,7 @@ extension ProcessLabScriptCall {
         }
     }
 
-    private static func call(_ name: String, _ help: String, _ example: String, _ body: @escaping @Sendable (Given, ProcessLabScriptRun) throws -> [Value]) -> ProcessLabScriptCall {
+    static func call(_ name: String, _ help: String, _ example: String, _ body: @escaping @Sendable (Given, ProcessLabScriptRun) throws -> [Value]) -> ProcessLabScriptCall {
         ProcessLabScriptCall(name: name, help: help, example: example, work: .host { lua, run in
             do {
                 let values = try body(Given(name: name, lua: lua), run)
@@ -132,10 +132,10 @@ extension ProcessLabScriptCall {
         })
     }
 
-    private static func miss(_ why: String) -> [Value] { [.nothing, .text(why)] }
+    static func miss(_ why: String) -> [Value] { [.nothing, .text(why)] }
 
     /// The last address of so many bytes; nil: there is none.
-    private static func last(_ address: UInt64, _ count: Int) -> UInt64? {
+    static func last(_ address: UInt64, _ count: Int) -> UInt64? {
         let (last, isOver) = address.addingReportingOverflow(UInt64(clamping: count &- 1))
         return isOver ? nil : last
     }
@@ -155,20 +155,22 @@ extension ProcessLabScriptCall {
 
     /// All that work on `world`.
     static func reading(_ world: any ProcessLabScriptWorld) -> [ProcessLabScriptCall] {
-        /// Waits for what `body` learns on the main actor.
-        @Sendable func learn<T: Sendable>(_ run: ProcessLabScriptRun, _ body: @escaping @MainActor @Sendable (ProcessLabScriptTurn) async throws -> T) throws -> T {
-            let found: Result<T, ProcessLabScriptFail>? = run.wait {
-                let turn = ProcessLabScriptTurn(run: run, world: world)
-                do {
-                    try turn.check()
-                    return .success(try await body(turn))
-                } catch { return .failure(error as? ProcessLabScriptFail ?? ProcessLabScriptFail(sentence: ProcessLabScriptWords.gone)) }
-            }
-            // nil: the script was stopped, and ends when this returns.
-            guard let found else { throw ProcessLabScriptFail(sentence: ProcessLabScriptWords.gone) }
-            return try found.get()
-        }
+        let learn: Learn = { run, body in try Self.learn(world, run, body) }
         return memory(learn) + target(learn) + places(learn) + kept(learn) + talk(world, learn)
+    }
+
+    /// Waits for what `body` learns on the main actor.
+    static func learn<T: Sendable>(_ world: any ProcessLabScriptWorld, _ run: ProcessLabScriptRun, _ body: @escaping @MainActor @Sendable (ProcessLabScriptTurn) async throws -> T) throws -> T {
+        let found: Result<T, ProcessLabScriptFail>? = run.wait {
+            let turn = ProcessLabScriptTurn(run: run, world: world)
+            do {
+                try turn.check()
+                return .success(try await body(turn))
+            } catch { return .failure(error as? ProcessLabScriptFail ?? ProcessLabScriptFail(sentence: ProcessLabScriptWords.gone)) }
+        }
+        // nil: the script was stopped, and ends when this returns.
+        guard let found else { throw ProcessLabScriptFail(sentence: ProcessLabScriptWords.gone) }
+        return try found.get()
     }
 
     private typealias Learn = @Sendable (ProcessLabScriptRun, @escaping @MainActor @Sendable (ProcessLabScriptTurn) async throws -> [Value]) throws -> [Value]
@@ -336,7 +338,7 @@ extension ProcessLabScriptCall {
         return list.text(of: id, locale: Locale(identifier: MemorySearch.locale)).map(Value.text)
     }
 
-    private static func address(_ id: KeptID, in list: KeptList) -> UInt64? { if case .at(let address)? = list.address(of: id) { address } else { nil } }
+    static func address(_ id: KeptID, in list: KeptList) -> UInt64? { if case .at(let address)? = list.address(of: id) { address } else { nil } }
 
     private static func row(_ id: KeptID, _ number: Int, in list: KeptList) -> Value {
         var row: [String: Value] = ["number": .whole(Int64(number)), "name": .text(list[id]?.name ?? "")]
@@ -357,8 +359,8 @@ extension ProcessLabScriptCall {
         }
     }
 
-    private enum Key: Sendable { case number(Int64), name(String) }
-    private static func key(_ given: Given) throws -> Key {
+    enum Key: Sendable { case number(Int64), name(String) }
+    static func key(_ given: Given) throws -> Key {
         if let number = given.lua.integerArgument(1) { return .number(number) }
         let name = try given.text(1, "the number or the name of a row")
         // Here, on the script's thread: the main one would walk the whole of it.
@@ -366,7 +368,7 @@ extension ProcessLabScriptCall {
         return .name(name)
     }
     /// The row with its value of now. Of several with one name the first.
-    @MainActor private static func find(_ key: Key, _ turn: ProcessLabScriptTurn) async throws -> ProcessLabScriptFound<(id: KeptID, number: Int, list: KeptList)> {
+    @MainActor static func find(_ key: Key, _ turn: ProcessLabScriptTurn) async throws -> ProcessLabScriptFound<(id: KeptID, number: Int, list: KeptList)> {
         let list = turn.world.list(), all = order(list), at: Int?
         switch key {
         case .number(let number): at = (1...Int64(max(all.count, 1))).contains(number) && !all.isEmpty ? Int(clamping: number) - 1 : nil

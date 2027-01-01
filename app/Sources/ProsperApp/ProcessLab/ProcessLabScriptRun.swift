@@ -19,6 +19,8 @@ final class ProcessLabScriptRun: @unchecked Sendable {
 
     /// #3545: what the person calls the script, and the program it was started on.
     let name: String, program: ProcessIdentity?
+    /// #3592: whether it may write, and what it wrote. Made with the run.
+    @MainActor var way: ProcessLabScriptWay?
     /// Seconds between the end of one question to the person and the next one.
     static let rest = 1.0
 

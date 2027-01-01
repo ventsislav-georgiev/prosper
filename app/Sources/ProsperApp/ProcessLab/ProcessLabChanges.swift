@@ -3,7 +3,7 @@ import ProcessMemoryCore
 
 /// #3503: what the person did when something was written.
 enum ProcessLabChangeFrom: CaseIterable {
-    case list, results, bytes, loaded, filled, hotkey, smallPanel, undo, redo
+    case list, results, bytes, loaded, filled, hotkey, smallPanel, script, undo, redo
     var title: String {
         switch self {
         case .list: "List"
@@ -13,6 +13,7 @@ enum ProcessLabChangeFrom: CaseIterable {
         case .filled: "Filled"
         case .hotkey: "Hotkey"
         case .smallPanel: "Small Panel"
+        case .script: "Script"
         case .undo: "Undo"
         case .redo: "Redo"
         }
@@ -25,7 +26,9 @@ enum ProcessLabChangeFrom: CaseIterable {
 @MainActor
 final class ProcessLabAct {
     let from: ProcessLabChangeFrom
-    init(_ from: ProcessLabChangeFrom) { self.from = from }
+    /// #3592: all acts of one run are one line, which has the places of the run and no items.
+    let script: ProcessLabScriptWay?
+    init(_ from: ProcessLabChangeFrom, _ script: ProcessLabScriptWay? = nil) { (self.from, self.script) = (from, script) }
 }
 
 /// #3503: one value for the tool, and how the person saw it.
@@ -105,6 +108,9 @@ final class ProcessLabChanges: ObservableObject {
         let id: Int, from: ProcessLabChangeFrom, time: Date
         fileprivate let key: ProcessLabAct
         fileprivate(set) var items: [Item]
+        /// What the line of a script counted for when it was looked at last.
+        fileprivate var counted = 0
+        @MainActor var script: ProcessLabScriptWay? { key.script }
     }
     /// Acts, and old bytes of all of them. A short value counts as `least`: it takes at least that much itself.
     nonisolated static let most = 1_000, mostBytes = 16 << 20, least = 64
@@ -136,6 +142,21 @@ final class ProcessLabChanges: ObservableObject {
     @discardableResult
     func wrote(_ list: [ProcessLabWrite], _ all: [MemoryChanged], _ act: ProcessLabAct, at now: Date, on ground: ProcessLabGround.Map = { _ in .none }) -> Range<Int> {
         let first = lastID + 1
+        if let script = act.script {
+            var isWritten = false
+            for (write, answer) in zip(list, all) {
+                let change = write.change, before: [UInt8]
+                switch answer {
+                case .written(let old): before = old
+                case .notConfirmed: before = change.expected
+                case .otherBytes, .notWritable: continue
+                }
+                script.wrote(change.address, before, change.new, write.kind, ground(change.address))
+                isWritten = true
+            }
+            if isWritten { wrote(act, script, now) }
+            return first..<first
+        }
         add(zip(list, all).compactMap { write, answer -> Item? in
             let change = write.change
             switch answer {
@@ -189,6 +210,7 @@ final class ProcessLabChanges: ObservableObject {
     /// The program ended, was closed, or another one is opened.
     func forget() {
         if !acts.isEmpty { gone = acts.count }
+        for act in acts { act.script?.forget() }
         (acts, bytes, running, early, hasDropped) = ([], 0, [], [], false)
         program += 1
         turn += 1
@@ -200,6 +222,52 @@ final class ProcessLabChanges: ObservableObject {
         case 0: nil
         case 1: "1 change of yours went with the program and is no longer listed."
         default: "\(gone.formatted(.number.locale(locale))) changes of yours went with the program and are no longer listed."
+        }
+    }
+
+    // MARK: scripts (#3592)
+
+    /// Seconds between two looks of the windows at a script that writes again and again.
+    static let pause = 0.25
+    var later: (Double, @escaping @MainActor () -> Void) -> Void = { seconds, run in DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { MainActor.assumeIsolated { run() } } }
+    private var watchers: Set<ObjectIdentifier> = [], isComing = false, isBehind = false
+
+    /// A window that shows what scripts wrote is on the screen, or not any more. Nothing is told while there is none.
+    func isSeen(by window: AnyObject, _ isSeen: Bool) {
+        if isSeen { watchers.insert(ObjectIdentifier(window)) } else { watchers.remove(ObjectIdentifier(window)) }
+        guard isSeen, isBehind else { return }
+        isBehind = false
+        turn += 1
+    }
+
+    private func wrote(_ act: ProcessLabAct, _ script: ProcessLabScriptWay, _ now: Date) {
+        if let at = acts.lastIndex(where: { $0.script === script }) {
+            bytes += script.size - acts[at].counted
+            acts[at].counted = script.size
+            makeRoom()
+            return tellLater()
+        }
+        // A run whose line went writes no more; what was under way then has no line.
+        guard !script.isCut else { return }
+        willAdd()
+        lastID += 1
+        var new = Act(id: lastID, from: act.from, time: now, key: act, items: [])
+        new.counted = script.size
+        acts.append(new)
+        bytes += script.size
+        gone = 0
+        makeRoom()
+        turn += 1
+    }
+
+    private func tellLater() {
+        guard !watchers.isEmpty else { return isBehind = true }
+        guard !isComing else { return }
+        isComing = true
+        later(Self.pause) { [weak self] in
+            guard let self else { return }
+            isComing = false
+            turn += 1
         }
     }
 
@@ -242,7 +310,8 @@ final class ProcessLabChanges: ObservableObject {
     private func makeRoom() {
         var acts = 0
         while acts < self.acts.count - 1, self.acts.count - acts > Self.most || bytes > Self.mostBytes {
-            bytes -= self.acts[acts].items.reduce(0) { $0 + Self.size($1) }
+            bytes -= self.acts[acts].counted + self.acts[acts].items.reduce(0) { $0 + Self.size($1) }
+            self.acts[acts].script?.cut()
             acts += 1
         }
         if acts > 0 { self.acts.removeFirst(acts) }
@@ -338,6 +407,14 @@ struct ProcessLabBackReport: Equatable {
     /// #3535: nobody knows whether the same is loaded there, and nothing would look at the bytes: left alone.
     var unknown = 0
     var missed = 0, why: KeptMiss?
+    /// #3592: where the value from before lies now: `back` and `already`.
+    var places: [ProcessLabBack] = []
+
+    /// Both as one.
+    func with(_ more: ProcessLabBackReport) -> ProcessLabBackReport {
+        ProcessLabBackReport(back: back + more.back, already: already + more.already, letGo: letGo + more.letGo, others: others + more.others, elsewhere: elsewhere + more.elsewhere,
+                             unknown: unknown + more.unknown, missed: missed + more.missed, why: why ?? more.why, places: places + more.places)
+    }
 
     func words(_ locale: Locale) -> String {
         func count(_ number: Int, _ one: String, _ many: String) -> String? { number == 0 ? nil : number == 1 ? "1 " + one : number.formatted(.number.locale(locale)) + " " + many }

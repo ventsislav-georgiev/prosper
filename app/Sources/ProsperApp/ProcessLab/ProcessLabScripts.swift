@@ -21,6 +21,11 @@ final class ProcessLabScriptsItem: Identifiable {
     fileprivate(set) var problem: ProcessLabScriptsFault?
     /// Why the last press of Run did nothing.
     fileprivate(set) var whyNot: String?
+    /// #3592: what became of the last press that took back what it wrote; and one that is under way.
+    fileprivate(set) var backWords: String?
+    fileprivate(set) var isTakingBack = false
+    /// How many places its newest run wrote that can be taken back.
+    var written: Int { runner.way?.count ?? 0 }
     /// Something was printed, or it ended, while nobody looked at it.
     fileprivate(set) var hasNews = false
     fileprivate var ranVersion = -1
@@ -50,7 +55,7 @@ final class ProcessLabScriptsItem: Identifiable {
     var state: ProcessLabScriptState { runner.state }
     /// The state in words. An error stands in the line that has the mark; one whose line was changed stands in none.
     var words: String {
-        ProcessLabScripts.words(fault.map { .failed(ProcessLabScriptFault(line: text.marked.map { $0 + 1 }, sentence: $0.sentence)) } ?? state)
+        ProcessLabScripts.words(fault.map { .failed(ProcessLabScriptFault(line: faultAt, sentence: $0.sentence)) } ?? state)
     }
     /// The run goes on with the text it began with.
     var isOfTextBefore: Bool { state.isActive && text.version != ranVersion }
@@ -59,9 +64,11 @@ final class ProcessLabScriptsItem: Identifiable {
 
     /// The line of the error, when the text is still the one that ran.
     var fault: ProcessLabScriptFault? { if case .failed(let fault) = state { fault } else { nil } }
+    /// Where that line is now; nil once it was changed. The state, the output and its copy all say this one.
+    private var faultAt: Int? { text.marked.map { $0 + 1 } }
     /// What stands below the last line: it can hold text of the script and of the program, so it is cleaned as the lines are.
     var faultLine: String? {
-        fault.map { fault in ProcessLabScripts.shown((fault.line.map { "Line \($0): " } ?? "") + fault.sentence, keepsSpaces: false) }
+        fault.map { fault in ProcessLabScripts.shown((faultAt.map { "Line \($0): " } ?? "") + fault.sentence, keepsSpaces: false) }
     }
 }
 
@@ -307,6 +314,7 @@ final class ProcessLabScripts: ObservableObject {
         // The line of the error that the state names moved, or went.
         let hasMoved = item.fault != nil && item.toldMark != item.text.marked
         item.toldMark = item.text.marked
+        if hasMoved, isVisible, item === chosen { onOutput() }
         if isFirst || hasMoved || item.state.isActive { changed() }
     }
 
@@ -434,14 +442,35 @@ final class ProcessLabScripts: ObservableObject {
         item.text.mark(nil)
         item.whyNot = item.runner.start(text, name: item.name)
         item.outputFollows = true
+        (item.backWords, item.isTakingBack) = (nil, false)
         changed()
     }
+
+    /// #3592: only the button comes here. A run that goes on ends first.
+    func takeBack() {
+        guard let item = chosen, item.written > 0, !item.isTakingBack else { return }
+        (item.backWords, item.isTakingBack) = (nil, true)
+        let way = item.runner.way
+        item.runner.takeBack { [weak self, weak item] words in
+            guard let self, let item, item.runner.way === way else { return }
+            (item.backWords, item.isTakingBack) = (words, false)
+            changed()
+        }
+        changed()
+    }
+    /// A script wrote, or something was taken back.
+    func wrote() { if isVisible { changed() } }
 
     func stop() { chosen?.runner.stop() }
 
     /// Told by the session of the lab: whether a program is open. One that goes, or makes place for another, ends every script.
     func follow(isOpen: Bool) {
-        if wasOpen, !isOpen { for item in items + deleted { item.runner.programEnded() } }
+        if wasOpen, !isOpen {
+            for item in items + deleted {
+                item.runner.programEnded()
+                (item.backWords, item.isTakingBack) = (nil, false)
+            }
+        }
         wasOpen = isOpen
     }
 

@@ -12,6 +12,8 @@ final class ProcessLabScriptsWindow: NSObject, NSWindowDelegate {
     let scripts: ProcessLabScripts
     private(set) var window: NSWindow?
     private var observers: [any NSObjectProtocol] = [], program: AnyCancellable?
+    /// #3592: what scripts wrote, while the window is seen.
+    private var changes: ProcessLabChanges?, wrote: AnyCancellable?
     var onClose: () -> Void = {}
 
     // Seams, as those of the window of Process Lab.
@@ -35,6 +37,8 @@ final class ProcessLabScriptsWindow: NSObject, NSWindowDelegate {
     /// For scripts whose runners work on the program of `lab`.
     convenience init(_ scripts: ProcessLabScripts, _ lab: ProcessLabModel) {
         self.init(scripts, lab.session)
+        changes = lab.session.changes
+        wrote = lab.session.changes.$turn.dropFirst().sink { [weak scripts] _ in scripts?.wrote() }
         lab.scripts.asker = ProcessLabScriptSheet { [weak self] in self?.window }
     }
 
@@ -62,13 +66,15 @@ final class ProcessLabScriptsWindow: NSObject, NSWindowDelegate {
         guard let window else { return }
         let isSeen = !isCovered(window)
         scripts.isVisible = isSeen
+        changes?.isSeen(by: self, isSeen)
         scripts.isInFront = isSeen && isKey(window)
     }
 
     private func closed() {
         guard let window else { return }
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
-        (observers, program) = ([], nil)
+        changes?.isSeen(by: self, false)
+        (observers, program, wrote) = ([], nil, nil)
         scripts.close()
         self.window = nil
         DockPolicy.windowDidHide(window)

@@ -23,7 +23,11 @@ enum ProcessLabScriptLines {
         local traceback = debug.traceback
         local rawget, rawlen, tointeger, select, format, char = rawget, rawlen, math.tointeger, select, string.format, string.char
         local tasks, own, box, digits = {}, {}, {}, {}
-        for i = 0, 255 do digits[format("%02x", i)] = char(i) end
+        local codes, second = {}, { write = "text", writeall = "numbers", writetext = "text", writebytes = "text", ["list.set"] = "text" }
+        for i = 0, 255 do
+          digits[format("%02x", i)] = char(i)
+          codes[char(i)] = format("%02x", i)
+        end
         for _, name in ipairs({\(language.map { "\"\($0)\"" }.joined(separator: ", "))}) do box[name] = G[name] end
         box._G = box
 
@@ -73,6 +77,22 @@ enum ProcessLabScriptLines {
           return "\\1" .. concat(all, ",", 1, count), select(2, ...)
         end
 
+        -- #3592: the value of a call that writes: a text goes as the digits of its bytes, and a table of numbers as a text with every digit of them.
+        local function value(kind, first, it, ...)
+          if kind == "text" and type(it) == "string" then
+            it = #it > \(ProcessLabScriptCall.mostBytes) and "\\1long" or "\\1" .. gsub(it, ".", codes)
+          elseif kind == "numbers" and type(it) == "table" then
+            local all, count = {}, rawlen(it)
+            if count > \(ProcessLabScriptCall.mostPlaces) then count = \(ProcessLabScriptCall.mostPlaces + 1) end
+            for i = 1, count do
+              local one = rawget(it, i)
+              all[i] = type(one) == "number" and (tointeger(one) or format("%a", one)) or "no"
+            end
+            it = "\\1" .. concat(all, ",", 1, count)
+          end
+          return first, it, ...
+        end
+
         -- Nor can it give a text with zero bytes: one of bytes comes as digits.
         local function bytes(first, ...)
           if type(first) == "string" then return (gsub(first, "..", digits)) end
@@ -95,7 +115,11 @@ enum ProcessLabScriptLines {
             box[group] = place
           end
           if kind == "own" then place[short or name] = own[name] return end
-          local call, isBytes = G["call " .. name], name == "readbytes"
+          local call, isBytes, kind = G["call " .. name], name == "readbytes", second[name]
+          if kind then
+            place[short or name] = function(...) return answer(false, call(value(kind, plain(...)))) end
+            return
+          end
           place[short or name] = function(...) return answer(isBytes, call(plain(...))) end
         end
 

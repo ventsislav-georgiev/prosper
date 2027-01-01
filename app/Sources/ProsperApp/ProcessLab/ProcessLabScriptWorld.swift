@@ -19,7 +19,8 @@ enum ProcessLabScriptRead<Value: Sendable>: Sendable {
     case not(String)
 }
 
-/// #3545: all that a script can learn and about what, or a made-up one. Nothing here writes into the program, pauses it or opens anything.
+/// #3545: all that a script can learn and about what, or a made-up one. Nothing here writes into the program, pauses it or opens anything,
+/// but for `hand`.
 @MainActor
 protocol ProcessLabScriptWorld: AnyObject, Sendable {
     /// The program that is open now: its number and its start. nil: none.
@@ -28,6 +29,8 @@ protocol ProcessLabScriptWorld: AnyObject, Sendable {
     var onEnd: () -> Void { get set }
     /// Shared by all scripts of one window.
     var desk: ProcessLabScriptDesk { get }
+    /// #3592: whoever writes. nil: nothing can be written.
+    var hand: ProcessLabHand? { get }
 
     var programName: String { get }
     /// nil: not known yet.
@@ -121,6 +124,27 @@ struct ProcessLabScriptTurn {
         case .read(let value): return value
         case .gone: throw ProcessLabScriptFail(sentence: ProcessLabScriptWords.gone)
         case .not(let why): throw ProcessLabScriptFail(sentence: why)
+        }
+    }
+
+    /// #3592: one call that writes. The hand sees to it that it may, and asks for the place at the tool itself.
+    func write(_ make: @escaping @MainActor () async -> ProcessLabScriptMade) async throws -> ProcessLabScriptWrote {
+        guard let hand = world.hand, let way = run.way else { return .gone }
+        let wrote = await withCheckedContinuation { next in
+            let once = ProcessLabScriptOnce(next, lost: ProcessLabScriptWrote.gone)
+            hand.write(by: way, make) { once.give($0) }
+        }
+        try check()
+        return wrote
+    }
+
+    /// The question of the program itself. Its answer stands in the session.
+    func askProgram() async {
+        guard isMine, let hand = world.hand, let way = run.way else { return }
+        way.willAskProgram()
+        _ = await withCheckedContinuation { next in
+            let once = ProcessLabScriptOnce(next, lost: false)
+            hand.mayChange { once.give($0) }
         }
     }
 

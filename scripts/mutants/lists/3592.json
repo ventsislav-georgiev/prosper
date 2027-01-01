@@ -1,0 +1,174 @@
+{
+  "entry": 3592,
+  "filter": "ProcessLabScriptWriteTests|ProcessLabScriptsMendsTests",
+  "mutants": [
+    {
+      "name": "m1_written_without_the_question",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptWay.swift",
+      "old": "        guard let answer else { return .asksScript }",
+      "new": "        let answer = self.answer ?? true",
+      "expect": "killed",
+      "filter": "ProcessLabScriptWriteTests/testNothingIsWrittenWhileTheQuestionStandsThereNorByAYesAfterStop"
+    },
+    {
+      "name": "m2_the_yes_is_kept_past_the_run",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptRunner.swift",
+      "old": "        (run, way) = (next, next.way)\n",
+      "new": "        next.way?.answer = way?.answer\n        (run, way) = (next, next.way)\n",
+      "expect": "killed",
+      "filter": "ProcessLabScriptWriteTests/testOneYesIsForOneRun"
+    },
+    {
+      "name": "m3_may_act_only_at_the_call",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+      "old": "            if let no = obstacle(way, mine, writes) {\n                way.desk.leave()\n                return .no(no)\n            }\n",
+      "new": "",
+      "expect": "killed",
+      "filter": "ProcessLabScriptWriteTests/testStopBetweenTwoPartsPutsTheFirstBack"
+    },
+    {
+      "name": "m4_the_second_old_value_is_kept",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptWay.swift",
+      "old": "            word.before |= was & first\n",
+      "new": "            word.before = word.before & ~mine | was & mine\n",
+      "expect": "killed",
+      "filter": "ProcessLabScriptWriteTests/testPlacesWrittenTwiceAndOverEachOtherComeBackAsTheyWereFirst"
+    },
+    {
+      "name": "m5_no_limit_in_bytes",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptWay.swift",
+      "old": "        return bytes + more > Self.mostBytes ? ProcessLabScriptWords.tooManyBytes : nil",
+      "new": "        return nil",
+      "expect": "killed",
+      "filter": "ProcessLabScriptWriteTests/testARunWritesNoMoreThanCanBeTakenBack"
+    },
+    {
+      "name": "m6_a_dropped_line_does_not_stop_the_run",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabChanges.swift",
+      "old": "            self.acts[acts].script?.cut()\n",
+      "new": "",
+      "expect": "killed",
+      "filter": "ProcessLabScriptWriteTests/testARunWhoseLineMadeRoomWritesNoMore"
+    },
+    {
+      "name": "m7_parts_before_a_bad_place_stay",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+      "old": "        let left = await putBack(written, way, mine)\n",
+      "new": "        let left = 0\n",
+      "expect": "killed",
+      "filter": "ProcessLabScriptWriteTests/testOneBadPlaceInTheThirdPartLeavesAllAsItWas"
+    },
+    {
+      "name": "m8_the_programs_question_comes_twice",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptWay.swift",
+      "old": "        guard changing != .yes else {\n            hasAskedProgram = true\n            return nil\n        }",
+      "new": "        guard changing != .yes else { return nil }",
+      "expect": "killed",
+      "filter": "ProcessLabScriptWriteTests/testAYesThatIsTakenBackWhileItRunsIsNotAskedForAgain"
+    },
+    {
+      "name": "m11_over_a_place_the_person_holds_by_overlap",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+      "old": "        hold.address >= address ? hold.address - address < UInt64(count) : address - hold.address < UInt64(hold.kind.size)\n",
+      "new": "        hold.address == address\n",
+      "expect": "killed",
+      "filter": "ProcessLabScriptWriteTests/testAPlaceThatThePersonHoldsIsNotWrittenAlsoWhereItOnlyOverlaps"
+    },
+    {
+      "name": "m12_a_held_key_answers_in_the_field",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptAsk.swift",
+      "old": "        return isHeld || isEarly\n",
+      "new": "        return isEarly\n",
+      "expect": "killed",
+      "filter": "ProcessLabScriptsMendsTests/testAKeyThatIsHeldDownDoesNotAnswerInTheField"
+    },
+    {
+      "name": "m13_a_held_key_presses_a_button",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptAsk.swift",
+      "old": "        guard !keys.isHeld, button !== late",
+      "new": "        guard button !== late",
+      "expect": "killed",
+      "filter": "ProcessLabScriptsMendsTests/testTheQuestionToChangeValuesHearsNoHeldKeyAndNoYesInItsFirstSecond"
+    },
+    {
+      "name": "m14_a_yes_counts_in_the_first_second",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptAsk.swift",
+      "old": "button !== late || !keys.isEarly, let code",
+      "new": "let code",
+      "expect": "killed",
+      "filter": "ProcessLabScriptsMendsTests/testTheQuestionToChangeValuesHearsNoHeldKeyAndNoYesInItsFirstSecond"
+    },
+    {
+      "name": "m15_taking_back_does_not_stop_the_script",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptWay.swift",
+      "old": "    func stop() { run?.halt() }",
+      "new": "    func stop() {}",
+      "expect": "killed",
+      "filter": "ProcessLabScriptWriteTests/testTakingBackInTheChangesStopsAScriptThatRuns"
+    },
+    {
+      "name": "m16_an_unsigned_number_goes_through_a_decimal_one",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptCallsWrite.swift",
+      "old": "        if let whole = lua.integerArgument(at) { return .whole(whole) }\n",
+      "new": "        if let whole = lua.numberArgument(at).flatMap({ Int64(exactly: $0) }) { return .whole(whole) }\n",
+      "expect": "killed",
+      "filter": "ProcessLabScriptWriteTests/testEachKindOfNumberIsWrittenWithAllItsDigits"
+    },
+    {
+      "name": "m17_the_line_is_drawn_for_each_write",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabChanges.swift",
+      "old": "        guard !isComing else { return }\n        isComing = true\n",
+      "new": "",
+      "expect": "killed",
+      "filter": "ProcessLabScriptWriteTests/testARunIsOneLineOfTheChangesThatIsNotDrawnForEachWrite"
+    },
+    {
+      "name": "m18_no_limit_of_places",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptWay.swift",
+      "old": "        if count + new > Self.mostPlaces { return ProcessLabScriptWords.tooManyPlaces }\n",
+      "new": "",
+      "expect": "killed",
+      "filter": "ProcessLabScriptWriteTests/testARunWritesNoMoreThanCanBeTakenBack"
+    },
+    {
+      "name": "m19_a_run_of_another_program",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptWay.swift",
+      "old": "run?.mayAct == true, open == program else",
+      "new": "run?.mayAct == true else",
+      "expect": "killed",
+      "filter": "ProcessLabScriptWriteTests/testARunOfAnotherProgramWritesNothing"
+    },
+    {
+      "name": "m20_the_old_bytes_of_another_library",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptWay.swift",
+      "old": "            if word.ground != 0, ground != 0, word.ground != ground {",
+      "new": "            if false {",
+      "expect": "killed",
+      "filter": "ProcessLabScriptWriteTests/testWhatIsWrittenOnAnotherLibraryGetsTheBytesOfThatOneBack"
+    },
+    {
+      "name": "m21_what_was_there_is_never_learned",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+      "old": "known: { way.knows(writes, on: $0) }",
+      "new": "known: { _ in }",
+      "expect": "killed",
+      "filter": "ProcessLabScriptWriteTests/testAWriteBeforeTheFirstLookIsDoneLearnsThenWhatWasThere"
+    },
+    {
+      "name": "m22_what_is_back_is_still_counted",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+      "old": "                way.areBack(report.places)\n",
+      "new": "",
+      "expect": "killed",
+      "filter": "ProcessLabScriptWriteTests/testOnlyTheRestOfAPlaceIsLeftAfterAPressThatPutBackAPart"
+    },
+    {
+      "name": "m23_what_is_refused_on_the_way_back_is_not_said",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+      "old": "            left += todo.count\n        }\n        return left",
+      "new": "        }\n        return left",
+      "expect": "killed",
+      "filter": "ProcessLabScriptWriteTests/testWhatIsRefusedWhileACallIsPutBackStaysAndIsCounted"
+    }
+  ]
+}

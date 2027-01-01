@@ -123,7 +123,27 @@ struct ProcessLabScriptsView: View {
                         .help("The line can read otherwise than it runs").accessibilityLabel("Go to line \(unseen.line + 1)")
                 }
             }
+            if chosen.written > 0 || chosen.backWords != nil {
+                note {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: sz(8)) { backWords(chosen); Spacer(minLength: 0); backButton(chosen) }
+                        VStack(alignment: .leading, spacing: sz(4)) { backWords(chosen); backButton(chosen) }
+                    }
+                }
+            }
             if chosen.isOfTextBefore { note { say(Self.before) } }
+        }
+    }
+    static let takeBack = "Take Back What This Script Wrote"
+    /// #3592: what the newest run wrote, and the way back.
+    private func backWords(_ item: ProcessLabScriptsItem) -> some View {
+        let count = item.written.formatted()
+        return say(item.backWords ?? (item.written == 1 ? "This script wrote at 1 place." : "This script wrote at \(count) places.")).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+    }
+    @ViewBuilder private func backButton(_ item: ProcessLabScriptsItem) -> some View {
+        if item.written > 0 {
+            ProcessButton(title: item.isTakingBack ? "Taking It Back\u{2026}" : Self.takeBack, isOn: !item.isTakingBack) { [weak scripts] in scripts?.takeBack() }
+                .help("Puts back what lay at these places before the newest run, where the values of the script still lie. A script that runs is stopped first. What earlier runs wrote stands in Changes.")
         }
     }
     private func note<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
