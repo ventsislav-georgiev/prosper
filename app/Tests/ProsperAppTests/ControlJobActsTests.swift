@@ -117,7 +117,9 @@ import os
         feed.loaded[.user]?.removeAll { $0.label == "com.example.idle" }
         let named = await run("start", try XCTUnwrap(feed.folders.first).path + "/com.example.idle.plist")
         XCTAssertEqual(named, "error: no job has this label: ask jobs.list")
-        let said = await run("start", "com.example.idle", answer: yes)
+        var facts: [String] = []
+        let said = await run("start", "com.example.idle") { facts = $0.ask.facts; $0.onAnswer(true) }
+        XCTAssertEqual(facts.filter { $0.hasPrefix("macOS has not loaded it. Start loads its file") }.count, 1, "\(facts)")
         XCTAssertEqual(said, "done: com.example.idle was started")
         XCTAssertEqual(launchctl.lines, ["bootstrap gui/501 OWN/com.example.idle.plist", "kickstart gui/501/com.example.idle"])
     }
@@ -135,6 +137,7 @@ import os
                 XCTAssertEqual([panel.yes.title, panel.ask.warning, panel.ask.place], [button, warning, "\(file)/\(label).plist"])
                 XCTAssertEqual(panel.ask.facts.first, "It runs “/bin/ls”.")
                 XCTAssertEqual(panel.ask.facts.contains { $0.contains("arguments") }, label != "com.example.off", "that there are some is said")
+                XCTAssertFalse(panel.ask.facts.contains { $0.contains("has not loaded it") }, "a loaded job")
                 now += 1_000        // nobody: denials that are so far apart do not count together
                 desk.look()
             }

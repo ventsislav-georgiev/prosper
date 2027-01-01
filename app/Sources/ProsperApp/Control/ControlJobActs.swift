@@ -139,6 +139,9 @@ enum ControlJobActs {
         }
         // That there are some, never which: with a shell or an interpreter they are what counts.
         if job.arguments.count > 1 { facts.append("It gets arguments, which are not shown here because they can hold secrets.") }
+        if action == .start, job.state == .notLoaded {
+            facts.append("macOS has not loaded it. Start loads its file, and from then on it also runs by the rules in it.")
+        }
         facts.append(job.plist == nil ? "It has no file in the usual folders: an app or macOS has registered it." : "Its file is here:")
         let asked = ServiceQuestion(action: action, jobs: [job]).warning
         return PersonAsk(wants: "wants to \(word(action))", subject: job.label, facts: facts, place: job.plist?.path,

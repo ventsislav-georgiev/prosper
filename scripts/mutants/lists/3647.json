@@ -22,6 +22,18 @@
      "filter": "ControlJobActsTests/testEachActAfterAYes", "expect": "killed"},
     {"name": "m7_a_text_where_the_path_belongs_is_shown", "file": "app/Sources/ProsperApp/Control/ControlJobActs.swift",
      "old": "if row[\"program\"] != nil, let path = job.signedPath { return .known(path) }", "new": "if let path = job.signedPath { return .known(path) }",
-     "filter": "ControlJobActsTests/testAProgramThatIsNotThereIsNotTold", "expect": "killed"}
+     "filter": "ControlJobActsTests/testAProgramThatIsNotThereIsNotTold", "expect": "killed"},
+    {"name": "m8_what_start_loads_is_not_said", "file": "app/Sources/ProsperApp/Control/ControlJobActs.swift",
+     "old": "if action == .start, job.state == .notLoaded {", "new": "if false {",
+     "filter": "ControlJobActsTests/testAJobThatIsNotLoadedIsStartedFromItsOwnFile", "expect": "killed"},
+    {"name": "m9_a_caller_from_afar", "file": "app/Sources/ProsperApp/Control/ControlJobActs.swift",
+     "old": "if caller == .elsewhere { throw PersonAsk.Why.elsewhere.error }", "new": "if false { throw PersonAsk.Why.elsewhere.error }",
+     "filter": "ControlJobActsTests/testFarAndLocked", "expect": "killed"},
+    {"name": "m10_no_second_check", "file": "app/Sources/ProsperApp/Control/ControlJobActs.swift",
+     "old": "        try await check(action, now, reader)\n        // No step", "new": "        // No step",
+     "filter": "ControlJobActsTests/testItChangedWhileTheQuestionStood", "expect": "killed"},
+    {"name": "m11_a_switch_off_meanwhile", "file": "app/Sources/ProsperApp/Control/ControlJobActs.swift",
+     "old": "looks at the job once more.\n        try mayGoOn()", "new": "looks at the job once more.",
+     "filter": "ControlJobActsTests/testASwitchGoesOffWhileTheQuestionStands", "expect": "killed"}
   ]
 }
