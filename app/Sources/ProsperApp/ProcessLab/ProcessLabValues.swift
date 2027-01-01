@@ -8,7 +8,7 @@ struct ProcessLabAmountLine: View {
     @ObservedObject var amount: ProcessLabAmount
 
     var body: some View {
-        if let text = session.panel.amount(amount.bytes) {
+        if let text = session.panel.amount(amount.bytes, of: amount.all) {
             Text(text).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).fixedSize(horizontal: false, vertical: true)
                 .help("Kinds of pages, From and To say which memory that is")
         }

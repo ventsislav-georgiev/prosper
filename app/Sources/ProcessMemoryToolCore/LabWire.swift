@@ -38,8 +38,9 @@ package enum LabWire {
     /// #3496: a formula as a rule, and a word of its own for a repeated search whose base is gone.
     /// #3514: the texts in the memory, and one more open call for them.
     /// #3559: what the tool may do (LabReach), in the opening.
-    /// #3560: a word of its own for the end after ten minutes without a call (11 and 12 belong to #3570 and #3564).
-    package static let version: UInt8 = 13
+    /// #3560: a word of its own for the end after ten minutes without a call.
+    /// 14, #3570: a search, a list of regions and the texts can keep to changed pages, one byte more in the kinds of pages.
+    package static let version: UInt8 = 14
     /// Of one search: no more are kept at a time (ScanShelf).
     package static let mostForgotten = 1000
     package static let mostPieces = 1000, mostBytes = 1 << 20, mostRows = 1000, mostRegions = 1000
@@ -113,10 +114,10 @@ package enum LabWire {
 
     private static func call(_ call: LabCall) -> [UInt8] {
         switch call {
-        case .regions(let filter, let from): [1, flags(filter)] + bytes(from)
+        case .regions(let filter, let from): [1] + flags(filter) + bytes(from)
         case .readMany(let pieces): [2] + self.pieces(pieces)
         case .scanStart(let rule, let step, let filter, let range, let ending):
-            [3, flags(filter)] + bytes(UInt32(step)) + bytes(range.start) + bytes(range.end) + self.ending(ending) + self.rule(rule)
+            [3] + flags(filter) + bytes(UInt32(step)) + bytes(range.start) + bytes(range.end) + self.ending(ending) + self.rule(rule)
         case .scanNext(let rule, let base, let repeats): [4] + bytes(base) + [repeats ? 1 : 0] + self.rule(rule)
         case .scanUndo: [5]
         case .results(let from, let count, let base): [6] + bytes(from) + bytes(UInt32(count)) + bytes(base)
@@ -134,7 +135,7 @@ package enum LabWire {
         case .pathsStart(let wish): [18] + bytes(wish.target) + settings(wish.settings)
         case .pathsAnswer(let number, let goOn): [19] + bytes(number) + [goOn ? 1 : 0]
         case .paths(let from, let count, let size): [20] + bytes(from) + bytes(count) + [size]
-        case .textsStart(let wish): [21] + bytes(wish.number) + [flags(wish.filter), UInt8(clamping: wish.least)] + text(wish.typed)
+        case .textsStart(let wish): [21] + bytes(wish.number) + flags(wish.filter) + [UInt8(clamping: wish.least)] + text(wish.typed)
         case .textsStop(let keeps): [22, keeps ? 1 : 0]
         case .texts(let number, let from, let count): [23] + bytes(number) + bytes(from) + bytes(count)
         }
@@ -324,9 +325,9 @@ package enum LabWire {
             [5] + bytes(UInt32(clamping: parts.count)) + parts.flatMap { bytes(UInt16(clamping: $0.distance)) + bytes(UInt16(clamping: $0.count)) }
         }
     }
-    /// Two bits for each kind of page, then two marks.
-    private static func flags(_ f: RegionFilter) -> UInt8 {
-        f.writable.rawValue | f.executable.rawValue << 2 | f.copied.rawValue << 4 | (f.privateOnly ? 64 : 0) | (f.sharedCache ? 128 : 0)
+    /// Two bits for each kind of page, then two marks; #3570: in a byte of its own, whether only changed pages count.
+    private static func flags(_ f: RegionFilter) -> [UInt8] {
+        [f.writable.rawValue | f.executable.rawValue << 2 | f.copied.rawValue << 4 | (f.privateOnly ? 64 : 0) | (f.sharedCache ? 128 : 0), f.changedOnly ? 1 : 0]
     }
     /// The number of digits and what they say; two zeros for none.
     private static func ending(_ e: ScanEnding?) -> [UInt8] { [UInt8(e?.digits ?? 0)] + bytes(e?.value ?? 0) }
@@ -443,6 +444,7 @@ private struct LabParts: SizesOnly {
         var filter = RegionFilter()
         (filter.writable, filter.executable, filter.copied) = (writable, executable, copied)
         (filter.privateOnly, filter.sharedCache) = (bits & 64 != 0, bits & 128 != 0)
+        filter.changedOnly = try flag()
         return filter
     }
     mutating func ending() throws(Problem) -> ScanEnding? {

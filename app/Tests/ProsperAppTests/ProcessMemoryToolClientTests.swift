@@ -428,7 +428,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
 
     func testEveryMessageComesBackAsItWas() throws {
         var filter = RegionFilter()
-        filter.sharedCache = true
+        (filter.sharedCache, filter.changedOnly) = (true, true)
         let region = MachRegion(memory: MemoryRegion(start: 1 << 40, size: .max >> 1), protection: 3, tag: 7), hits = LabHits(count: .max, notReadBytes: 2, dropped: 3)
         var everyOther = PointerResultsRig.settings(10)
         (everyOther.offsetsPerStep, everyOther.startsInProgram, everyOther.startsInOwnLibraries) = (9, false, false)

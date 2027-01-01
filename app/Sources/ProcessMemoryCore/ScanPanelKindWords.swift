@@ -130,11 +130,15 @@ extension ScanWords {
         "\(count == 1 ? "One bit fits" : "Two bits fit") nearly everywhere, so this search will likely stop at its limit. Type more bits."
     }
 
-    static func amount(_ bytes: UInt64?, locale: Locale) -> String {
+    static func amount(_ bytes: UInt64?, of all: UInt64? = nil, locale: Locale) -> String {
         guard let bytes else { return "How much memory this looks through is not known yet." }
         if bytes == 0 { return "There is no memory to look through with these choices." }
+        if let all { return "Looks through \(Self.bytes(bytes, .memory, locale)) of \(Self.bytes(all, .memory, locale)) of memory." }
         return "Looks through \(Self.bytes(bytes, .memory, locale)) of memory."
     }
+
+    /// #3570
+    package static let changedOnly = "Left out: pages that are still as they came from a file or library, and memory never used. If one of them changes for the first time after this search, the next searches do not find it."
 
     /// After a search that found nothing. Nil for the kinds from before.
     static func kindAdvice(_ shape: ValueShape, isFirst: Bool) -> String? {

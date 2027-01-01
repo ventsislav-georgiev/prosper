@@ -205,8 +205,8 @@ final class ProcessMemoryToolPauseTests: XCTestCase {
     // MARK: the wire
 
     func testAnOlderSideIsRefused() {
-        XCTAssertEqual(LabWire.version, 13, "raise it with each change of the wire")
-        for old in [UInt8(0), 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14] {
+        XCTAssertEqual(LabWire.version, 14, "raise it with each change of the wire")
+        for old in [UInt8(0), 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15] {
             var frame = LabWire.frame(.call(1, .pause)), decoder = LabDecoder(longest: LabWire.longestCall)
             frame[4] = old
             decoder.push(frame)

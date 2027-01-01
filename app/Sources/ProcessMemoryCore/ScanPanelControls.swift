@@ -18,6 +18,8 @@ public enum ScanControl: CaseIterable, Sendable {
     case ending
     /// Kinds of pages, and the two presets for them.
     case writable, executable, copied, usualPages, allPages
+    /// #3570: of these only the pages that the program has changed.
+    case changedOnly
     /// #3447: bits typed as a number, and how many bits it has.
     case asNumber, bitCount
     /// Several values: the lines, their order, the bytes they all stand in, and what the first place is a multiple of.
@@ -81,7 +83,7 @@ extension ScanPanel {
         case .undo: .optionCommandZ
         case .cancel: .escape
         case .value, .secondValue, .hex, .rule, .not, .percent, .ignoreCase, .kind, .sign, .step, .start, .end, .allMemory,
-             .rounding, .ending, .writable, .executable, .copied, .usualPages, .allPages,
+             .rounding, .ending, .writable, .executable, .copied, .changedOnly, .usualPages, .allPages,
              .asNumber, .bitCount, .table, .order, .stretch, .spacing, .base, .repeats: nil
         }
     }
@@ -158,7 +160,7 @@ extension ScanPanel {
             if let still { return .grey(ScanWords.still(still)) }
             return held?.found == 0 ? .grey("There are no results left to search in.") : .on
         case .undo: return held?.before == nil ? .grey("There is no step to go back to.") : .on
-        case .kind, .sign, .step, .start, .end, .allMemory, .ending, .writable, .executable, .copied, .usualPages, .allPages,
+        case .kind, .sign, .step, .start, .end, .allMemory, .ending, .writable, .executable, .copied, .changedOnly, .usualPages, .allPages,
              .spacing:
             return .grey("Start a new search to change this.")
         case .rounding: return rounding
@@ -225,10 +227,11 @@ extension ScanPanel {
     }
 
     /// #3447: what the next press looks through. `bytes`: of a first search, as last counted; nil: not known.
-    public func amount(_ bytes: UInt64?) -> String? {
+    /// `all`: of these kinds of pages, when only changed ones are looked at.
+    public func amount(_ bytes: UInt64?, of all: UInt64? = nil) -> String? {
         switch phase {
         case .noProgram, .programRefused, .programEnded, .searching: nil
-        case .before: ScanWords.amount(bytes, locale: locale)
+        case .before: ScanWords.amount(bytes, of: fields.pages.changedOnly ? all : nil, locale: locale)
         case .between: held.map { "The next search looks at \(ScanWords.count($0.found, locale: locale))." }
         }
     }
@@ -257,10 +260,13 @@ extension ScanPanel {
     /// #3496: what a formula can say, under its field. Nil with the other rules.
     public var help: String? { fields.rule == .formula ? ScanWords.formulaHelp(isFirst: !isNext) : nil }
 
+    /// #3570: what such a search leaves out, under the switch while it is on.
+    public var leftOut: String? { fields.pages.changedOnly && look(.changedOnly).isThere ? ScanWords.changedOnly : nil }
+
     /// The preset is shown as chosen.
     public var isAllMemory: Bool { (try? fields.range()) == .all }
-    public var isUsualPages: Bool { fields.pages == .usual }
-    public var isAllPages: Bool { fields.pages == .all }
+    public var isUsualPages: Bool { fields.pages.withUnchanged == .usual }
+    public var isAllPages: Bool { fields.pages.withUnchanged == .all }
 
     /// The line that says what goes on or what happened; nil when there is nothing to say.
     public var status: String? {

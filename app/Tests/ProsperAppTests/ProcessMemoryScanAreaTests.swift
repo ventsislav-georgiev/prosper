@@ -332,7 +332,7 @@ final class ProcessMemoryScanAreaTests: XCTestCase {
 
     // MARK: The panel
 
-    private static let places: Set<ScanControl> = [.ending, .writable, .executable, .copied, .usualPages, .allPages]
+    private static let places: Set<ScanControl> = [.ending, .writable, .executable, .copied, .changedOnly, .usualPages, .allPages]
 
     private func opened(_ events: ScanEvent...) -> ScanPanel {
         var panel = ScanPanel(locale: Self.us)
@@ -358,7 +358,7 @@ final class ProcessMemoryScanAreaTests: XCTestCase {
             XCTAssertNil(panel.handle(.finished(number, .done(found: 5))))
             XCTAssertEqual(new(panel, \.isOn), isDecimal || shape == .allNumbers ? [.rounding] : [], "\(shape), between")
             let fields = panel.fields
-            for event in [ScanEvent.ending("8"), .writable(.mustNot), .executable(.must), .copied(.must), .allPages] { XCTAssertNil(panel.handle(event)) }
+            for event in [ScanEvent.ending("8"), .writable(.mustNot), .executable(.must), .copied(.must), .changedOnly(true), .allPages] { XCTAssertNil(panel.handle(event)) }
             XCTAssertEqual(panel.fields, fields, "fixed between searches")
             for event in [ScanProgramEvent.ended, .refused, .closed] {
                 _ = panel.handle(.program(event))
@@ -418,6 +418,39 @@ final class ProcessMemoryScanAreaTests: XCTestCase {
         XCTAssertTrue(panel.look(.step).isOn)
         panel = opened(.ending("8"), .shape(.text), .shape(.whole4))
         XCTAssertEqual(panel.fields.ending, "", "never there beside a text")
+    }
+
+    /// #3570: off for every first search, also of values not known: a page that changes first after it would be missed.
+    func testOnlyChangedMemoryInThePanel() throws {
+        for rule in opened().rules { XCTAssertFalse(opened(.rule(rule)).fields.pages.changedOnly, "\(rule)") }
+        var panel = opened(.value("5"))
+        let words = ScanWords.amount(1 << 20, locale: Self.us), ofAll = "Looks through \(ScanWords.bytes(1 << 20, .memory, Self.us)) of \(ScanWords.bytes(1 << 30, .memory, Self.us)) of memory."
+        XCTAssertEqual(panel.amount(1 << 20, of: 1 << 30), words)
+        XCTAssertNil(panel.leftOut)
+        XCTAssertNil(panel.handle(.changedOnly(true)))
+        XCTAssertEqual(panel.leftOut, ScanWords.changedOnly)
+        XCTAssertEqual(panel.amount(1 << 20, of: 1 << 30), ofAll)
+        XCTAssertEqual(panel.amount(1 << 20), words, "all of it is not known")
+        XCTAssertTrue(panel.isUsualPages && !panel.isAllPages, "the preset is the same one")
+        for (event, kinds) in [(ScanEvent.allPages, RegionFilter.all), (.usualPages, .usual)] {
+            XCTAssertNil(panel.handle(event))
+            XCTAssertTrue(panel.fields.pages.changedOnly, "a preset does not turn it off")
+            XCTAssertEqual(panel.fields.pages.withUnchanged, kinds)
+        }
+        XCTAssertTrue(panel.isUsualPages)
+        var pages = RegionFilter.usual
+        pages.changedOnly = true
+        XCTAssertEqual(panel.handle(.search), .first(number: 1, rule: try scanRule(.exact, "5"), step: 4, area: ScanArea(pages: pages)))
+        XCTAssertNil(panel.handle(.finished(1, .done(found: 5))))
+        XCTAssertNil(panel.handle(.changedOnly(false)))
+        XCTAssertEqual(panel.look(.changedOnly).reason, "Start a new search to change this.")
+        // It stays as the other choices do: over a new search, another program and its end.
+        for event in [ScanEvent.search, .program(.ended), .program(.opened)] {
+            _ = panel.handle(event)
+            XCTAssertTrue(panel.fields.pages.changedOnly, "\(event)")
+        }
+        XCTAssertNil(panel.handle(.changedOnly(false)))
+        XCTAssertEqual(panel.fields.pages, .usual)
     }
 
     func testKindsOfPagesInThePanel() throws {

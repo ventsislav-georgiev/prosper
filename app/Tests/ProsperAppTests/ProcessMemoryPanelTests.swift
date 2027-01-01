@@ -121,7 +121,7 @@ final class ProcessMemoryPanelTests: XCTestCase {
             + [.search, .next, .enter, .undo, .cancel, .value("100"), .value(""), .secondValue("5"), .sign(false), .hex(true),
                .not(true), .percent(true), .ignoreCase(true),
                .start("10000"), .end("0"), .allMemory, .everyByte(true), .rounding(.cut), .ending("10"), .ending("x"),
-               .writable(.either), .executable(.must), .copied(.mustNot), .usualPages, .allPages, .takeOffer(.first), .takeOffer(.second),
+               .writable(.either), .executable(.must), .copied(.mustNot), .changedOnly(true), .usualPages, .allPages, .takeOffer(.first), .takeOffer(.second),
                .progress(number, ScanProgress(done: 1, all: 2)), .progress(number - 1, ScanProgress(done: 1, all: 2)),
                .finished(number, .done(found: 1)), .finished(number, .stopped(.cancelled)),
                .finished(number, .stopped(.targetGone)), .finished(number - 1, .done(found: 9)),
@@ -171,7 +171,7 @@ final class ProcessMemoryPanelTests: XCTestCase {
 
     func testWhichControlIsOnInEachState() {
         let fields: Set<ScanControl> = [.value, .rule, .hex, .not], fixed: Set<ScanControl> = [.kind, .sign, .step, .start, .end, .allMemory, .ending,
-                                                                                                        .writable, .executable, .copied, .usualPages, .allPages]
+                                                                                                        .writable, .executable, .copied, .changedOnly, .usualPages, .allPages]
         let expected: [String: Set<ScanControl>] = [
             "no program": [], "refused": [], "ended": [],
             "before": fields.union(fixed), "before, wrong": fields.union(fixed),

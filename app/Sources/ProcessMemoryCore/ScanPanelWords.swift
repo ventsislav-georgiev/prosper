@@ -145,6 +145,7 @@ public enum ScanWords {
         case .writable: ("Writable", "Pages the program can write to")
         case .executable: ("Executable", "Pages with code that can run")
         case .copied: ("Copied", "Pages of a library or file, copied when the program changes them")
+        case .changedOnly: ("Only changed memory", "Look only at memory the program has changed")
         case .usualPages: ("Usual", "Usual pages")
         case .allPages: ("All", "All pages that can be read")
         case .asNumber: ("As a number", "Type the bits as a number")

@@ -52,6 +52,16 @@ package struct MachCalls: Sendable {
                              depth: depth))
     }
 
+    /// #3570: what the kernel says of each of so many pages from the address on (VM_PAGE_QUERY_ in mach/vm_statistics.h), as many as
+    /// it gave; nil: it does not say. It brings no page in. A page that is not there any more is 0, as one never used.
+    var pages: @Sendable (mach_port_t, UInt64, Int, Int) -> [Int32]? = { port, address, count, pageSize in
+        var says = [Int32](repeating: 0, count: count), given = mach_vm_size_t(count)
+        let rc = says.withUnsafeMutableBufferPointer {
+            mach_vm_page_range_query(port, address, mach_vm_size_t(count) * mach_vm_size_t(pageSize), mach_vm_address_t(UInt(bitPattern: $0.baseAddress)), &given)
+        }
+        return rc == KERN_SUCCESS && given <= UInt64(count) ? Array(says.prefix(Int(given))) : nil
+    }
+
     /// Where the loader keeps its list of loaded files; nil when there is none in the form of 64-bit programs, or it is
     /// shorter than what `ProgramModuleReader` reads.
     var loader: @Sendable (mach_port_t) -> (kern_return_t, UInt64?) = { port in

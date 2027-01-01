@@ -171,7 +171,7 @@ final class ProcessLabWindowTests: XCTestCase {
         let buttons: [ScanControl: ScanEvent] = [.search: .search, .next: .next, .undo: .undo, .cancel: .cancel, .allMemory: .allMemory, .usualPages: .usualPages, .allPages: .allPages]
         let fields: [ScanControl: ScanEvent] = [.value: .value("7"), .secondValue: .secondValue("7"), .start: .start("7"), .end: .end("7"), .ending: .ending("7"),
                                                   .bitCount: .bitCount("7"), .stretch: .stretch("7"), .spacing: .spacing("7")]
-        let ticks: [ScanControl: (Bool) -> ScanEvent] = [.hex: { .hex($0) }, .not: { .not($0) }, .percent: { .percent($0) }, .ignoreCase: { .ignoreCase($0) }, .asNumber: { .asNumber($0) }, .repeats: { .repeats($0) }]
+        let ticks: [ScanControl: (Bool) -> ScanEvent] = [.hex: { .hex($0) }, .not: { .not($0) }, .percent: { .percent($0) }, .ignoreCase: { .ignoreCase($0) }, .asNumber: { .asNumber($0) }, .repeats: { .repeats($0) }, .changedOnly: { .changedOnly($0) }]
         let pages: [ScanControl: (PageNeed) -> ScanEvent] = [.writable: { .writable($0) }, .executable: { .executable($0) }, .copied: { .copied($0) }]
         let model = ProcessLabModel(session: Rig().session, picker: LabRig().picker, libraries: { _, _ in nil })
         for phase in Self.phases {

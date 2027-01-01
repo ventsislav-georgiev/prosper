@@ -48,7 +48,7 @@ public enum ScanEvent: Equatable, Sendable {
     case not(Bool), percent(Bool), ignoreCase(Bool)
     case start(String), end(String), allMemory, everyByte(Bool)
     case rounding(DecimalRounding), ending(String)
-    case writable(PageNeed), executable(PageNeed), copied(PageNeed), usualPages, allPages
+    case writable(PageNeed), executable(PageNeed), copied(PageNeed), changedOnly(Bool), usualPages, allPages
     /// #3447: bits as a number and how many; the table of several values.
     case asNumber(Bool), bitCount(String)
     case row(ScanTableEdit), order(ScanTogether.Order), stretch(String), spacing(String)
@@ -221,6 +221,7 @@ public struct ScanPanel: Equatable, Sendable {
         case .writable: .writable
         case .executable: .executable
         case .copied: .copied
+        case .changedOnly: .changedOnly
         case .usualPages: .usualPages
         case .allPages: .allPages
         case .asNumber: .asNumber
@@ -273,8 +274,9 @@ public struct ScanPanel: Equatable, Sendable {
         case .writable(let need): fields.pages.writable = need
         case .executable(let need): fields.pages.executable = need
         case .copied(let need): fields.pages.copied = need
-        case .usualPages: fields.pages = .usual
-        case .allPages: fields.pages = .all
+        case .changedOnly(let on): fields.pages.changedOnly = on
+        case .usualPages: fields.choose(pages: .usual)
+        case .allPages: fields.choose(pages: .all)
         case .asNumber(let on): fields.setAsNumber(on, locale: locale)
         case .bitCount(let text): (fields.bitCount, isPressed) = (text, false)
         case .row(let edit):

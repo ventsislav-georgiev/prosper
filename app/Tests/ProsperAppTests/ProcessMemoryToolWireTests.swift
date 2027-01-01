@@ -64,7 +64,7 @@ final class ProcessMemoryToolWireTests: XCTestCase {
         let whole = LabCall.scanStart(rule, step: 0, .usual, range: .all, ending: ScanEnding(0x10, digits: 2)), frame = LabWire.frame(.call(1, whole))
         XCTAssertEqual(isTaken(frame), whole)
         // Where they lie: 4 for the length, version, message, 4 for the number, call; then pages, step, range, ending, rule.
-        let pages = 11, digits = pages + 1 + 4 + 16, rounding = digits + 3 + 2
+        let pages = 11, digits = pages + 2 + 4 + 16, rounding = digits + 3 + 2
         func taken(_ at: Int) -> [UInt8] {
             (UInt8.min...UInt8.max).filter {
                 var changed = frame
@@ -75,6 +75,7 @@ final class ProcessMemoryToolWireTests: XCTestCase {
             }
         }
         XCTAssertEqual(taken(pages).count, 27 * 4, "each state of each kind, and two marks")
+        XCTAssertEqual(taken(pages + 1), [0, 1], "#3570: only changed pages, or all")
         XCTAssertEqual(taken(digits), [2, 3, 4], "0010 has two digits at least")
         XCTAssertEqual(taken(rounding), [1, 2, 3])
     }

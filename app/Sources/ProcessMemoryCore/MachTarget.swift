@@ -96,6 +96,8 @@ public struct RegionFilter: Equatable, Sendable {
     public var privateOnly = true
     /// The system's libraries, one copy for all programs: some gigabytes.
     public var sharedCache = false
+    /// #3570: of these regions only the pages that the program has changed (ChangedPages).
+    public var changedOnly = false
 
     public init() {}
 
@@ -106,6 +108,13 @@ public struct RegionFilter: Equatable, Sendable {
         (all.writable, all.privateOnly, all.sharedCache) = (.either, false, true)
         return all
     }()
+
+    /// The same kinds of pages, changed or not.
+    public var withUnchanged: RegionFilter {
+        var all = self
+        all.changedOnly = false
+        return all
+    }
 
     func takes(_ entry: MapEntry) -> Bool {
         guard entry.protection & VM_PROT_READ != 0 else { return false }
@@ -183,6 +192,8 @@ public final class MachReader: TargetMemory {
     func map(steps: Int, _ other: RegionFilter? = nil) throws(ReadFault) -> MachMap {
         let filter = other ?? filter
         var found: [MachRegion] = []
+        var changed = filter.changedOnly ? ChangedPages(pageSize: pageSize) { [task, pageSize] in task.calls.pages(task.port, $0, $1, pageSize) } : nil
+        func map(isWhole: Bool) -> MachMap { MachMap(regions: changed?.found ?? found, isWhole: isWhole) }
         var at: UInt64 = 0, depth: UInt32 = 0
         for _ in 0..<steps {
             let (rc, entry) = task.calls.region(task.port, at, depth)
@@ -190,7 +201,7 @@ public final class MachReader: TargetMemory {
                 if task.isGone { throw .targetGone }
                 // Nothing at this address or above it.
                 guard rc == KERN_INVALID_ADDRESS else { throw .unreadable }
-                return MachMap(regions: found, isWhole: true)
+                return map(isWhole: true)
             }
             if entry.isSubmap, filter.sharedCache, entry.depth < MachTask.deepest {
                 depth = entry.depth + 1
@@ -200,15 +211,15 @@ public final class MachReader: TargetMemory {
             let start = max(entry.start, at)
             let (sum, over) = entry.start.addingReportingOverflow(entry.size)
             let end = over ? .max : sum
-            guard end > start else { return MachMap(regions: found, isWhole: false) }
+            guard end > start else { return map(isWhole: false) }
             if !entry.isSubmap, filter.takes(entry) {
-                found.append(MachRegion(memory: MemoryRegion(start: start, size: end - start),
-                                        protection: entry.protection, tag: entry.tag,
-                                        isOutside: entry.isBacked || entry.isShared))
+                let region = MachRegion(memory: MemoryRegion(start: start, size: end - start), protection: entry.protection, tag: entry.tag,
+                                        isOutside: entry.isBacked || entry.isShared)
+                if changed == nil { found.append(region) } else { changed?.take(region, canTell: !entry.isBacked || entry.share == SM_COW) }
             }
-            if end == .max { return MachMap(regions: found, isWhole: true) }
+            if end == .max { return map(isWhole: true) }
             at = end
         }
-        return MachMap(regions: found, isWhole: false)
+        return map(isWhole: false)
     }
 }

@@ -331,6 +331,13 @@ public struct ScanFields: Equatable, Sendable {
         do { _ = try readEnding(); return nil } catch { return error }
     }
 
+    /// A preset says which kinds; changed or not is another question.
+    mutating func choose(pages kinds: RegionFilter) {
+        let changedOnly = pages.changedOnly
+        pages = kinds
+        pages.changedOnly = changedOnly
+    }
+
     func area() throws -> ScanArea { ScanArea(range: try range(), ending: try readEnding(), pages: pages) }
 
     /// Nil when the field is empty.

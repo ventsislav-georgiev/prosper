@@ -494,7 +494,7 @@ final class ProcessMemoryToolOnlyReadingTests: XCTestCase {
         func problem(_ bytes: [UInt8]) -> StageDecoder.Problem? { do throws(StageDecoder.Problem) { _ = try read(bytes); return nil } catch { return error } }
         // 4 for the length, version, message; then pid, unique number, version of the program, session.
         let place = 4 + 2 + 4 + 8 + 4 + 1
-        XCTAssertEqual(LabWire.version, 13)
+        XCTAssertEqual(LabWire.version, 14)
         for reach in LabReach.allCases {
             let open = LabMessage.open(LabOpen(target: LabToolRig.target, asker: "Prosper", session: .none, reach: reach)), frame = LabWire.frame(open)
             XCTAssertEqual(try read(frame), open)

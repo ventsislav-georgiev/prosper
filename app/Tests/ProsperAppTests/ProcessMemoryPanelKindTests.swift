@@ -244,7 +244,7 @@ final class ProcessMemoryPanelKindTests: XCTestCase {
                                                .newLine, .nothingBefore, .severalAgain, .badGap(limit: 5), .gapInAnyOrder, .needsStretch, .stretchTooShort(needs: 5), .stretchTooLong(limit: 5),
                                                .badStep(limit: 5), .onlyAnything]
         let texts = reasons.map { ScanWords.together(TogetherFault($0), place: nil, locale: Self.us) } + [BitsFault.badCount, .tooWide(count: 5), .number(.tooLarge)].map { ScanWords.bits($0, locale: Self.us) }
-            + [ScanWords.amount(nil, locale: Self.us), ScanWords.amount(0, locale: Self.us), ScanWords.amount(1 << 30, locale: Self.us), ScanWords.fewBits(1), ScanWords.fewBits(2)]
+            + [ScanWords.amount(nil, locale: Self.us), ScanWords.amount(0, locale: Self.us), ScanWords.amount(1 << 30, locale: Self.us), ScanWords.amount(1 << 20, of: 1 << 30, locale: Self.us), ScanWords.changedOnly, ScanWords.fewBits(1), ScanWords.fewBits(2)]
         XCTAssertEqual(Set(texts).count, texts.count)
         XCTAssertTrue(texts.allSatisfy { $0.hasSuffix(".") && !$0.lowercased().contains("scan") })
         XCTAssertEqual(Set(ScanTableKind.allCases.map(ScanWords.name)).count, ScanTableKind.allCases.count)

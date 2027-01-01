@@ -1,0 +1,27 @@
+{
+  "entry": 3570,
+  "filter": "ProcessMemoryChangedPagesTests|ProcessMemoryScanAreaTests|ProcessMemoryToolClientTests|ProcessLabKindsTests",
+  "mutants": [
+    {"name": "m1_a_page_of_a_file_that_was_written_is_left_out", "file": "app/Sources/ProcessMemoryCore/ChangedPages.swift",
+     "old": "        return says & file != file || says & (VM_PAGE_QUERY_PAGE_DIRTY | VM_PAGE_QUERY_PAGE_PAGED_OUT | VM_PAGE_QUERY_PAGE_COPIED) != 0", "new": "        return says & file != file",
+     "expect": "killed", "filter": "ProcessMemoryChangedPagesTests/testWhichAnswersLeaveAPageOut"},
+    {"name": "m2_no_answer_counts_as_untouched", "file": "app/Sources/ProcessMemoryCore/ChangedPages.swift",
+     "old": "                if let says, says.count == count, !Self.isChanged(says[index]) { continue }", "new": "                guard let says, says.count == count, Self.isChanged(says[index]) else { continue }",
+     "expect": "killed", "filter": "ProcessMemoryChangedPagesTests/testWhatCannotBeToldCountsAsChanged"},
+    {"name": "m3_a_shared_file_is_believed", "file": "app/Sources/ProcessMemoryCore/MachTarget.swift",
+     "old": "canTell: !entry.isBacked || entry.share == SM_COW)", "new": "canTell: true)",
+     "expect": "killed", "filter": "ProcessMemoryChangedPagesTests/testWhatCannotBeToldCountsAsChanged", "note": "a value in a shared file that was written back would be missed"},
+    {"name": "m4_what_lies_over_the_border_of_a_page_is_missed", "file": "app/Sources/ProcessMemoryCore/ChangedPages.swift",
+     "old": "    static let beside = UInt64(ScanPattern.mostBytes)", "new": "    static let beside = UInt64(0)",
+     "expect": "killed", "filter": "ProcessMemoryChangedPagesTests/testATextOverTheBorderOfAChangedPageIsFound"},
+    {"name": "m5_the_switch_does_not_reach_the_tool", "file": "app/Sources/ProcessMemoryToolCore/LabWire.swift",
+     "old": "        filter.changedOnly = try flag()", "new": "        filter.changedOnly = try flag() && false",
+     "expect": "killed", "filter": "ProcessMemoryToolClientTests/testEveryMessageComesBackAsItWas"},
+    {"name": "m6_a_preset_turns_the_switch_off", "file": "app/Sources/ProcessMemoryCore/ScanPanelFields.swift",
+     "old": "        pages.changedOnly = changedOnly\n", "new": "        pages.changedOnly = changedOnly && false\n",
+     "expect": "killed", "filter": "ProcessMemoryScanAreaTests/testOnlyChangedMemoryInThePanel"},
+    {"name": "m7_the_size_of_all_is_that_of_the_changed", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabAmount.swift",
+     "old": "await Self.count(session, want.pages.withUnchanged, want.range)", "new": "await Self.count(session, want.pages, want.range)",
+     "expect": "killed", "filter": "ProcessLabKindsTests/testTheAmountOfOnlyChangedMemoryIsSaidBesideAllOfIt"}
+  ]
+}

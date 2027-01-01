@@ -21,7 +21,9 @@ struct ProcessLabItem {
     var prompt = ""
 
     /// Why it is grey, or what it is and its key.
-    var hint: String { look.reason ?? look.voice + (look.key.map { " (\($0.rawValue))" } ?? "") }
+    var hint: String {
+        look.reason ?? look.voice + (look.key.map { " (\($0.rawValue))" } ?? "") + (control == .changedOnly ? ". \(ScanWords.changedOnly)" : "")
+    }
 
     init(_ control: ScanControl, _ panel: ScanPanel) {
         let fields = panel.fields
@@ -55,6 +57,7 @@ struct ProcessLabItem {
         case .writable: form = pages(fields.pages.writable, ScanEvent.writable)
         case .executable: form = pages(fields.pages.executable, ScanEvent.executable)
         case .copied: form = pages(fields.pages.copied, ScanEvent.copied)
+        case .changedOnly: form = .tick(fields.pages.changedOnly, ScanEvent.changedOnly)
         case .usualPages: form = .button(.usualPages, isChosen: panel.isUsualPages)
         case .allPages: form = .button(.allPages, isChosen: panel.isAllPages)
         case .asNumber: form = .tick(fields.asNumber, ScanEvent.asNumber)
@@ -123,6 +126,8 @@ struct ProcessLabPanelView: View {
                 row(.writable)
                 row(.executable)
                 row(.copied)
+                ticks([.changedOnly])
+                if let left = session.panel.leftOut { note(left) }
             }
             .padding(.horizontal, sz(10)).padding(.vertical, sz(8))
             .frame(maxWidth: .infinity, alignment: .leading)

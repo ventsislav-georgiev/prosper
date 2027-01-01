@@ -204,6 +204,53 @@ final class ProcessLabKindsTests: XCTestCase {
         XCTAssertNil(s.session.panel.amount(s.model.amount.bytes))
     }
 
+    /// #3570: both sizes, asked for once; with the range too.
+    func testTheAmountOfOnlyChangedMemoryIsSaidBesideAllOfIt() async throws {
+        let s = try await stage()
+        await s.rig.open()
+        await draw(s)
+        func said() -> [UInt64?] { [s.model.amount.bytes, s.model.amount.all] }
+        XCTAssertEqual(said(), [0x4000, nil])
+        s.session.send(.changedOnly(true))
+        await draw(s)
+        XCTAssertEqual(said(), [0x1000, 0x4000])
+        let asked = s.rig.tool.counted.count
+        await draw(s)
+        XCTAssertEqual(s.rig.tool.counted.count, asked, "nothing changed")
+        s.session.send(.start("2800"))
+        await draw(s)
+        XCTAssertEqual(said(), [0x800, 0x1800 + 0x1000])
+        s.session.send(.changedOnly(false))
+        await draw(s)
+        XCTAssertEqual(said(), [0x1800 + 0x1000, nil])
+        s.lab.close()
+    }
+
+    /// #3570: the switch and what it leaves out, in two text sizes and both themes; drawn to a folder when there is one, for the eye.
+    func testOnlyChangedMemoryFitsThePanel() async throws {
+        _ = ThemeStore.shared
+        let dir = ProcessInfo.processInfo.environment["PROSPER_RENDER_DIR"], saved = (ThemeRuntime.palette, NSApp?.appearance, ThemeRuntime.scale)
+        defer { ThemeRuntime.palette = saved.0; NSApp?.appearance = saved.1; ThemeRuntime.scale = saved.2 }
+        for isDark in [true, false] {
+            ThemeRuntime.palette = try isDark ? saved.0 : ProcessThreadsPageTests.theme("daylight")
+            NSApp?.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+            for size in [1, 1.15] {
+                ThemeRuntime.scale = size
+                let small = ProcessLabView.smallestSize(scale: size), s = try await stage(NSSize(width: small.width, height: 900 * size))
+                s.window.appearance = NSApp?.appearance
+                await s.rig.open()
+                for event in [ScanEvent.rule(.unknown), .changedOnly(true)] { s.session.send(event) }
+                await draw(s)
+                let item = ProcessLabItem(.changedOnly, s.session.panel), drawn = NSHostingView(rootView: ProcessLabControl(item: item, model: s.model)).fittingSize
+                XCTAssertTrue(item.hint.hasSuffix(ScanWords.changedOnly))
+                XCTAssertGreaterThan(drawn.height, 0)
+                XCTAssertLessThan(drawn.width, (ProcessLabPanelView.width - ProcessLabPanelView.labels - 28) * size - 15, "beside the names, with a scroll bar that stays")
+                if let dir { try await save("\(dir)/changed-\(size)-\(isDark ? "dark" : "light").png", s) }
+                s.lab.close()
+            }
+        }
+    }
+
     // MARK: sizes and pictures
 
     func testThePanelOfEachKindIsNotWiderThanItsPlace() async throws {

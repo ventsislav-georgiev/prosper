@@ -16,6 +16,9 @@
 //   second PATH             the first page of this file of the parent, mapped shared at two addresses, both read-write
 //   file PATH               once: maps the first page of this file of the parent, shared, read-write; where it lies
 //   write NUMBER            an ordinary store of 8 bytes at the start of that page
+//   lay KIND WHAT           #3570: new memory that nobody has touched, and its bytes: `fresh` PAGES (mach_vm_allocate), `own` PATH or
+//                           `shared` PATH (the whole file of the parent, mapped for itself or shared), `program` 0 (data of this program)
+//   put ADDRESS NUMBER | get ADDRESS | back ADDRESS   there: a store of 8 bytes, a load, the page written back to its file
 //   answer                  what the function `answer` returns, and where its code lies
 //   library                 opens a library of the system that lies in a file of its own; where a function of it lies
 //   room                    one page at ROOM_AT, the same address in every start; what its first 8 bytes hold now
@@ -308,6 +311,52 @@ static void share_page(bool runs) {
     if (rc == KERN_SUCCESS) say("ok %s 0x%llx 0x%llx", runs ? "twin" : "share", one, two); else say("error no memory (%d)", rc);
 }
 
+// ---------------------------------------------------------------- memory nobody has touched (#3570)
+enum { MOST_LAID = 8, QUIET = 16 * 16384 };
+static struct { mach_vm_address_t at; mach_vm_size_t size; } laid[MOST_LAID];
+static int laid_count = 0;
+/// Not zero, so it lies in the data part of the file. Nothing here reads or writes it but `put` and `get`.
+__attribute__((aligned(16384))) static volatile uint64_t quiet[QUIET / 8] = {REGION_MARK};
+
+static void lay(const char *kind, const char *what) {
+    if (laid_count == MOST_LAID) { say("error no more than %d", MOST_LAID); return; }
+    mach_vm_address_t at = 0;
+    mach_vm_size_t size = 0;
+    if (!strcmp(kind, "fresh")) {
+        int64_t n;
+        if (!whole(what, 1, MOST_PAGES, &n)) { say("error 1 to %d pages", MOST_PAGES); return; }
+        size = (mach_vm_size_t)n * vm_page_size;
+        if (mach_vm_allocate(mach_task_self(), &at, size, VM_FLAGS_ANYWHERE) != KERN_SUCCESS) { say("error no memory"); return; }
+    } else if (!strcmp(kind, "program")) {
+        at = (mach_vm_address_t)quiet;
+        size = sizeof quiet;
+    } else if (!strcmp(kind, "own") || !strcmp(kind, "shared")) {
+        int file = open(what, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+        off_t end = file < 0 ? 0 : lseek(file, 0, SEEK_END);
+        void *map = end < 8 ? MAP_FAILED : mmap(NULL, (size_t)end, PROT_READ | PROT_WRITE, *kind == 'o' ? MAP_PRIVATE : MAP_SHARED, file, 0);
+        if (file >= 0) close(file);
+        if (map == MAP_FAILED) { say("error no file"); return; }
+        at = (mach_vm_address_t)map;
+        size = (mach_vm_size_t)end;
+    } else { say("error no such kind"); return; }
+    laid[laid_count].at = at;
+    laid[laid_count++].size = size;
+    say("ok lay %llu 0x%llx", size, at);
+}
+
+static void at_laid(const char *command, const char *where, const char *number) {
+    char *end;
+    mach_vm_address_t at = strtoull(where, &end, 16);
+    int64_t n;
+    bool mine = false;
+    for (int i = 0; i < laid_count; i++) mine |= at >= laid[i].at && at - laid[i].at <= laid[i].size - 8;
+    if (!mine || *end || at % 8 || !whole(number, INT64_MIN, INT64_MAX, &n)) { say("error not there"); return; }
+    if (*command == 'p') *(volatile int64_t *)at = n;
+    void *page = (void *)(at & ~(mach_vm_address_t)(vm_page_size - 1));
+    if (*command == 'b') say(msync(page, vm_page_size, MS_SYNC) ? "error not written back (%d)" : "ok back", errno);
+    else say("ok %s %lld", command, (long long)*(volatile int64_t *)at);
+}
+
 // ---------------------------------------------------------------- a shared file
 static mach_vm_address_t file_page = 0;
 
@@ -567,6 +616,9 @@ static bool obey(char *line) {
     else if (more == 1 && !strcmp(c, "second")) map_twice(words[1]);
     else if (more == 1 && !strcmp(c, "file")) map_file(words[1]);
     else if (more == 1 && !strcmp(c, "write")) write_file(words[1]);
+    else if (more == 2 && !strcmp(c, "lay")) lay(words[1], rest);
+    else if (more == 2 && !strcmp(c, "put")) at_laid(c, words[1], rest);
+    else if (more == 1 && (!strcmp(c, "get") || !strcmp(c, "back"))) at_laid(c, words[1], "0");
     else if (more == 1 && !strcmp(c, "region")) make_region(words[1]);
     else if (more == 1 && (!strcmp(c, "lesson") || !strcmp(c, "done"))) lesson(c, words[1], NULL);
     else if (more == 2 && !strcmp(c, "press")) lesson(c, words[1], rest);

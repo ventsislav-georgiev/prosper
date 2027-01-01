@@ -8,6 +8,8 @@ import ProcessMemoryCore
 final class ProcessLabAmount: ObservableObject {
     /// nil: not known.
     @Published private(set) var bytes: UInt64?
+    /// #3570: with the pages that are not changed; nil: not known, or they count already.
+    private(set) var all: UInt64?
     var isSeen = false { didSet { if isSeen != oldValue { look() } } }
 
     private struct Want: Equatable { let pages: RegionFilter, range: ScanRange, turn: Int }
@@ -45,9 +47,13 @@ final class ProcessLabAmount: ObservableObject {
         if bytes != nil { bytes = nil }
         asked = want
         reading = Task { [weak self, weak session] in
-            var found: UInt64?
-            if let session { found = await Self.count(session, want.pages, want.range) }
+            var found: UInt64?, all: UInt64?
+            if let session {
+                if want.pages.changedOnly { all = await Self.count(session, want.pages.withUnchanged, want.range) }
+                found = await Self.count(session, want.pages, want.range)
+            }
             guard !Task.isCancelled, let self, self.asked == want else { return }
+            self.all = all   // before `bytes`, which tells the view
             (self.bytes, self.reading) = (found, nil)
         }
     }
