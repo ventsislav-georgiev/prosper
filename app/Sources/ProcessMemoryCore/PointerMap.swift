@@ -40,8 +40,12 @@ public final class PointerMap: Sendable, PointerMapPrivate {
 
     public convenience init(opening file: URL) throws(PointerMapFault) { try self.init(opening: file, calls: PointerMapCalls()) }
 
-    init(opening file: URL, calls: PointerMapCalls) throws(PointerMapFault) {
-        let mapping = try PointerMapMapping(file, calls: calls), bytes = mapping.bytes
+    convenience init(opening file: URL, calls: PointerMapCalls) throws(PointerMapFault) {
+        try self.init(PointerMapMapping(file, calls: calls))
+    }
+
+    init(_ mapping: PointerMapMapping) throws(PointerMapFault) {
+        let bytes = mapping.bytes
         let head = try PointerMapHead(reading: bytes)
         guard let range = head.tableRange(in: bytes.count), let count = Int(exactly: head.pairs) else { throw .damaged }
         let tables = try PointerMapTables(reading: UnsafeRawBufferPointer(rebasing: bytes[range]), head: head)
@@ -73,6 +77,12 @@ public final class PointerMap: Sendable, PointerMapPrivate {
         // Copied one by one: a list that is only assigned is the same object.
         spots = map.spots.map { $0 }
         segments = PlaceLibraries(map.segments.entries.map { $0 }, number: 0)
+    }
+
+    /// #3613: its file, for another program of ours. Refused with the names of kept rows in it: what a person typed stays here.
+    package func handed() throws(PointerHandFault) -> PointerHandedFile {
+        guard names.isEmpty else { throw .hasOwnNames }
+        return try PointerHandedFile(mapping)
     }
 
     // MARK: Pairs
@@ -118,8 +128,14 @@ public final class PointerMap: Sendable, PointerMapPrivate {
     }
 
     /// Whether a pointer lies at a place that is no multiple of 8: only a map of a smaller step has such. Reads every pair when
-    /// there is none.
-    var hasPlacesOffEight: Bool { (0..<count).contains { key(.byPlace, $0).first % 8 != 0 } }
+    /// there is none, and asks for a stop on the way.
+    func hasPlacesOffEight(_ isCancelled: () -> Bool) throws(PointerCompareFault) -> Bool {
+        for index in 0..<count {
+            if index % 4096 == 0, isCancelled() { throw .cancelled }
+            if key(.byPlace, index).first % 8 != 0 { return true }
+        }
+        return false
+    }
 
     fileprivate func pair(_ index: Int) -> PointerPair {
         precondition((0..<count).contains(index))

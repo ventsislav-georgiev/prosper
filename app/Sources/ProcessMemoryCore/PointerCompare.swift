@@ -52,8 +52,8 @@ public struct PointerComparison: Sendable, PointerMapPrivate {
         }
     }
 
-    /// Can read every pair of the maps once (see `otherStep`), so not on the main thread.
-    public init(_ searched: PointerMap, with maps: [PointerCompareMap]) throws(PointerCompareFault) {
+    /// Can read every pair of the maps once (see `otherStep`), so not on the main thread; `isCancelled` is asked meanwhile.
+    public init(_ searched: PointerMap, with maps: [PointerCompareMap], isCancelled: () -> Bool = { false }) throws(PointerCompareFault) {
         guard maps.count <= Self.mostMaps else { throw .tooManyMaps }
         for (number, one) in maps.enumerated() {
             guard !one.map.isSame(as: searched), !maps[..<number].contains(where: { $0.map.isSame(as: one.map) }) else {
@@ -64,8 +64,10 @@ public struct PointerComparison: Sendable, PointerMapPrivate {
             guard one.map.region(of: one.address) != nil else { throw .address(number) }
         }
         // The slow question last.
-        if !maps.isEmpty, searched.hasPlacesOffEight {
-            for (number, one) in maps.enumerated() where !one.map.hasPlacesOffEight { throw .otherStep(number) }
+        if !maps.isEmpty, try searched.hasPlacesOffEight(isCancelled) {
+            for (number, one) in maps.enumerated() {
+                guard try one.map.hasPlacesOffEight(isCancelled) else { throw .otherStep(number) }
+            }
         }
         (self.searched, self.maps) = (searched, maps)
         var firsts: [Int] = [], count = 0
@@ -90,6 +92,11 @@ public struct PointerComparison: Sendable, PointerMapPrivate {
     public var starts: Int {
         Set(([searched] + maps.map(\.map)).map { map in map.libraries.first { $0.entry.isProgram }?.entry.start }).count
     }
+
+    /// #3613: how many libraries of `searched` at least one of `maps` does not have, and how many at least one has in another
+    /// version. One that is missing in one map and another version in the next counts in both.
+    public var missing: Int { Set(matches.flatMap(\.missing)).count }
+    public var changed: Int { Set(matches.flatMap(\.changed)).count }
 
     /// The number of the first map in which this path of `searched` does not lead to the value. Nil: it does in all.
     /// `questions` grows by the values that were looked up.
@@ -128,6 +135,7 @@ public enum PointerCompareFault: Error, Equatable, Sendable {
     /// The searched map has pointers at places that are no multiple of eight and this one has none, so it was made with a
     /// wider step and right paths would be thrown away. A map does not say its step. The other way round does no harm.
     case otherStep(Int)
+    case cancelled
 }
 
 public enum PointerCompareWords {
@@ -139,6 +147,7 @@ public enum PointerCompareWords {
         case .otherMask: "This saved map was made with other settings for pointers, so paths cannot be compared with it."
         case .address: "This address is not in the memory of this saved map."
         case .otherStep: "This saved map looks at fewer places than the searched one, so right paths would be lost. Save it again with the same step."
+        case .cancelled: "This was cancelled."
         }
     }
 
@@ -152,5 +161,6 @@ extension PointerMap {
         self === other || made == other.made && program == other.program && count == other.count && size == other.size && pairSum == other.pairSum
     }
 
-    var programPath: String? { libraries.first { $0.entry.isProgram }?.entry.path }
+    /// #3613: of the program's own file when the map was made: whoever takes a map compares it with the program it has open.
+    public var programPath: String? { libraries.first { $0.entry.isProgram }?.entry.path }
 }

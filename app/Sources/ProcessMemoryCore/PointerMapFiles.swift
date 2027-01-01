@@ -8,6 +8,9 @@ struct PointerMapCalls: Sendable {
     var rename: @Sendable (String, String) -> Int32 = { Foundation.rename($0, $1) }
     var clone: @Sendable (Int32, String) -> Int32 = { fclonefileat($0, AT_FDCWD, $1, 0) }
     var free: @Sendable (URL) -> UInt64 = { OldValueFile.freeSpace(of: $0) }
+    /// Whose files are taken.
+    var user: @Sendable () -> uid_t = { geteuid() }
+    var close: @Sendable (Int32) -> Void = { _ = Foundation.close($0) }
 }
 
 /// The names of files that are only there in passing. A crash can leave one behind; the next writer takes it away.
@@ -159,12 +162,21 @@ final class PointerMapPassingFile {
 /// would be safe, but the search asks millions of times, and each question is some twenty reads. So the file is cloned:
 /// that takes no time and no room, and the clone's name goes away before it is used, so only this object has it. Where a
 /// disk has no clones, the bytes are copied into such a nameless file.
+///
+/// #3613: the clone stays open for as long as it is mapped, to be handed on (`PointerHandedFile`). It is open for reading only, so
+/// whoever gets it cannot cut it either. The copy is open for writing, so it is closed after the mapping and never handed on.
 final class PointerMapMapping: @unchecked Sendable {
     let bytes: UnsafeRawBufferPointer
     /// Whose bytes these are, when they are not its own.
     private let owner: PointerMapMapping?
+    /// The clone, closed once, by the mapping that made it. Nil: a copy.
+    private let clone: Int32?
+    private let calls: PointerMapCalls?
 
-    init(sharing owner: PointerMapMapping) { (bytes, self.owner) = (owner.bytes, owner) }
+    /// For reading only, and good for as long as this object is there. Nil: there is none that may be handed on.
+    var handed: Int32? { owner?.handed ?? clone }
+
+    init(sharing owner: PointerMapMapping) { (bytes, self.owner, clone, calls) = (owner.bytes, owner, nil, nil) }
 
     init(_ file: URL, calls: PointerMapCalls) throws(PointerMapFault) {
         // Not waiting at a pipe that has this name.
@@ -180,20 +192,65 @@ final class PointerMapMapping: @unchecked Sendable {
         guard try Self.length(of: original) > 0 else { throw .notAMap }
 
         let clone = Self.clone(original, beside: file, calls: calls)
-        defer { if let clone { close(clone) } }
         // The copy keeps its file open until it is mapped.
         let copy = clone == nil ? try Self.copy(original, beside: file, calls: calls) : nil
+        defer { withExtendedLifetime(copy) {} }
         guard let descriptor = clone ?? copy?.descriptor else { throw .cannotRead }
-        let length = try Self.length(of: descriptor)
-        guard length > 0 else { throw .notAMap }
-        guard let start = mmap(nil, length, PROT_READ, MAP_PRIVATE, descriptor, 0), start != MAP_FAILED else {
-            throw .cannotRead
+        do throws(PointerMapFault) { bytes = try Self.mapped(descriptor) } catch {
+            if let clone { calls.close(clone) }
+            throw error
         }
-        (bytes, owner) = (UnsafeRawBufferPointer(start: start, count: length), nil)
+        (owner, self.clone, self.calls) = (nil, clone, calls)
+    }
+
+    /// #3613: an open file that somebody else gives, `size` bytes long as they say. `folder` is ours, on the same disk.
+    ///
+    /// Who owns `descriptor`: this call, from its first line on. It is closed in here exactly once, taken or refused, and the
+    /// caller never closes it. Only a number under which nothing is open is left alone.
+    init(taking descriptor: Int32, size: UInt64, limit: UInt64, in folder: URL, calls: PointerMapCalls) throws(PointerHandFault) {
+        // Before anything else: a program started meanwhile must not get it.
+        guard fcntl(descriptor, F_SETFD, FD_CLOEXEC) == 0 else { throw .cannotRead }
+        defer { calls.close(descriptor) }
+        let length = try Self.look(at: descriptor, size: size, limit: limit, user: calls.user())
+        do throws(PointerMapFault) { try PointerMapPassing.prepare(folder) } catch { throw .file(error) }
+        // Without a clone it is refused: no copy, and the given file itself is never mapped.
+        guard let clone = Self.clone(descriptor, beside: folder.appendingPathComponent("map"), calls: calls) else { throw .cannotClone }
+        do throws(PointerMapFault) { bytes = try Self.mapped(clone, length) } catch {
+            calls.close(clone)
+            throw .file(error)
+        }
+        (owner, self.clone, self.calls) = (nil, clone, calls)
     }
 
     deinit {
-        if owner == nil { munmap(UnsafeMutableRawPointer(mutating: bytes.baseAddress), bytes.count) }
+        guard owner == nil else { return }
+        munmap(UnsafeMutableRawPointer(mutating: bytes.baseAddress), bytes.count)
+        if let clone { calls?.close(clone) }
+    }
+
+    /// What a file has to be before one byte of it is looked at. Gives its length.
+    private static func look(at descriptor: Int32, size: UInt64, limit: UInt64, user: uid_t) throws(PointerHandFault) -> Int {
+        var info = stat()
+        let flags = fcntl(descriptor, F_GETFL)
+        guard flags >= 0, fstat(descriptor, &info) == 0 else { throw .cannotRead }
+        guard info.st_mode & S_IFMT == S_IFREG else { throw .notAFile }
+        guard flags & O_ACCMODE == O_RDONLY else { throw .isWritable }
+        guard info.st_uid == user else { throw .notOurs }
+        guard info.st_nlink == 0 else { throw .hasName }
+        guard let held = UInt64(exactly: info.st_size), let length = Int(exactly: held), held == size else { throw .otherSize }
+        guard held <= limit else { throw .tooLarge }
+        return length
+    }
+
+    /// `wanted`: only when it is just as long.
+    private static func mapped(_ descriptor: Int32, _ wanted: Int? = nil) throws(PointerMapFault) -> UnsafeRawBufferPointer {
+        let length = try length(of: descriptor)
+        guard length > 0 else { throw .notAMap }
+        guard wanted == nil || wanted == length else { throw .damaged }
+        guard let start = mmap(nil, length, PROT_READ, MAP_PRIVATE, descriptor, 0), start != MAP_FAILED else {
+            throw .cannotRead
+        }
+        return UnsafeRawBufferPointer(start: start, count: length)
     }
 
     private static func length(of descriptor: Int32) throws(PointerMapFault) -> Int {

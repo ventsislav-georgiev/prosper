@@ -37,8 +37,8 @@
     {
       "name": "a-map-of-a-wider-step-is-allowed",
       "file": "app/Sources/ProcessMemoryCore/PointerCompare.swift",
-      "old": "if !maps.isEmpty, searched.hasPlacesOffEight {",
-      "new": "if maps.isEmpty, searched.hasPlacesOffEight {",
+      "old": "if !maps.isEmpty, try searched.hasPlacesOffEight(isCancelled) {",
+      "new": "if maps.isEmpty, try searched.hasPlacesOffEight(isCancelled) {",
       "filter": "ProcessMemoryPointerCompareTests/testEachRefusalHasItsReasonAndItsMap",
       "expect": "killed"
     },

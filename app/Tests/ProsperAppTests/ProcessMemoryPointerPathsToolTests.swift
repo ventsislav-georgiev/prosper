@@ -139,6 +139,19 @@ final class ProcessMemoryPointerPathsToolTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(try rig.page(0, 1)).rows.first?.now == .broken(step: 1))
     }
 
+    /// #3613: the map the tool makes can be handed on, as no name a person gave a row is in it, nor in the list of paths.
+    func testWhatTheToolHandsOnHoldsNoName() throws {
+        let rig = try Rig(tempDir())
+        try rig.makeMap()
+        let map = try XCTUnwrap(rig.work.map.made)
+        XCTAssertEqual(map.names.count, 0)
+        XCTAssertEqual(try map.handed().size, UInt64(map.size))
+        XCTAssertEqual(try rig.work.answer(.pathsStart(Self.wish())), .started)
+        XCTAssertEqual(rig.next(), Self.found(5, .done))
+        let results = try XCTUnwrap(rig.work.paths.found).results
+        XCTAssertEqual(try results.handed().size, UInt64(results.size))
+    }
+
     /// The path with fewer steps, then the smaller sum, but the program's own always first.
     func testTheProgramsOwnComeFirst() throws {
         let folder = tempDir(), goal = SearchRig.heap + 0x100

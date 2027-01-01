@@ -14,7 +14,7 @@ extension PointerMapRoom {
 /// The crew knows no limit. All are kept in here: at one `run` stops taking paths, and soon every worker waits for that, until somebody
 /// says to go on. So nothing is searched twice and nothing found is lost, and a search that has just as many paths as it may is done.
 package final class PointerPathsJob: @unchecked Sendable, PointerMapPrivate {
-    private let map: PointerMap, wish: MemoryPathsWish, room: PointerMapRoom, workers: Int
+    private let map: PointerMap, comparison: PointerComparison?, wish: MemoryPathsWish, room: PointerMapRoom, workers: Int
     private let limits: PointerResultsWriter.Limits
     private let calls: PointerMapCalls
     /// A block of the writer. For tests.
@@ -31,9 +31,20 @@ package final class PointerPathsJob: @unchecked Sendable, PointerMapPrivate {
     private var goesOn = false
 
     /// `freeSpace`: free bytes on the disk of the room.
-    package init(_ map: PointerMap, _ wish: MemoryPathsWish, room: PointerMapRoom, limits: PointerResultsWriter.Limits = .init(),
-                 workers: Int = PointerSearchCrew.usualWorkers, freeSpace: @escaping @Sendable () -> UInt64) {
-        (self.map, self.wish, self.room, self.limits, self.workers) = (map, wish, room, limits, workers)
+    package convenience init(_ map: PointerMap, _ wish: MemoryPathsWish, room: PointerMapRoom, limits: PointerResultsWriter.Limits = .init(),
+                             workers: Int = PointerSearchCrew.usualWorkers, freeSpace: @escaping @Sendable () -> UInt64) {
+        self.init(map, nil, wish, room, limits, workers, freeSpace)
+    }
+
+    /// #3613: on the searched map of `comparison`, and only what leads to the value in all its other maps too.
+    package convenience init(_ comparison: PointerComparison, _ wish: MemoryPathsWish, room: PointerMapRoom, limits: PointerResultsWriter.Limits = .init(),
+                             workers: Int = PointerSearchCrew.usualWorkers, freeSpace: @escaping @Sendable () -> UInt64) {
+        self.init(comparison.searched, comparison, wish, room, limits, workers, freeSpace)
+    }
+
+    private init(_ map: PointerMap, _ comparison: PointerComparison?, _ wish: MemoryPathsWish, _ room: PointerMapRoom,
+                 _ limits: PointerResultsWriter.Limits, _ workers: Int, _ freeSpace: @escaping @Sendable () -> UInt64) {
+        (self.map, self.comparison, self.wish, self.room, self.limits, self.workers) = (map, comparison, wish, room, limits, workers)
         var calls = PointerMapCalls()
         calls.free = { _ in freeSpace() }
         self.calls = calls
@@ -86,9 +97,13 @@ package final class PointerPathsJob: @unchecked Sendable, PointerMapPrivate {
         var open = wish.settings
         open.mostPaths = .max
         let search: PointerSearch
-        do throws(PointerSearchFault) { search = try PointerSearch(map, from: PointerSearchBranch(address: wish.target), settings: open) } catch { throw .notWhole }
+        do throws(PointerSearchFault) {
+            let from = PointerSearchBranch(address: wish.target)
+            if let comparison { search = try PointerSearch(comparison, from: from, settings: open) } else { search = try PointerSearch(map, from: from, settings: open) }
+        } catch { throw .notWhole }
         let file = room.newFile(), crew = PointerSearchCrew(search, workers: workers)
-        let writer = try PointerResultsWriter(file: file, map: map, target: wish.target, settings: wish.settings, limits: limits, block: block, calls: calls)
+        let writer = try PointerResultsWriter(file: file, map: map, target: wish.target, settings: wish.settings, starts: comparison?.starts ?? 1,
+                                              limits: limits, block: block, calls: calls)
         // After an end without paths its file goes at once, not with this job. After a good one this does nothing.
         defer { writer.discard() }
         let isWanted = gate.withLock {

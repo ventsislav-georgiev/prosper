@@ -41,8 +41,12 @@ public final class PointerResults: Sendable, PointerMapPrivate {
 
     public convenience init(opening file: URL) throws(PointerMapFault) { try self.init(opening: file, calls: PointerMapCalls()) }
 
-    init(opening file: URL, calls: PointerMapCalls) throws(PointerMapFault) {
-        let mapping = try PointerMapMapping(file, calls: calls), bytes = mapping.bytes
+    convenience init(opening file: URL, calls: PointerMapCalls) throws(PointerMapFault) {
+        try self.init(PointerMapMapping(file, calls: calls))
+    }
+
+    init(_ mapping: PointerMapMapping) throws(PointerMapFault) {
+        let bytes = mapping.bytes
         let head = try PointerResultsHead(reading: bytes)
         guard let layout = head.layout, let tablesAt = Int(exactly: layout.settings), tablesAt <= bytes.count,
               let count = Int(exactly: head.count) else { throw .damaged }
@@ -58,6 +62,9 @@ public final class PointerResults: Sendable, PointerMapPrivate {
         rowSize = Int(PointerResultsRow.size(depth: tables.settings.depth))
         distances = tables.libraries.map { $0.segments.map(\.distance) }
     }
+
+    /// #3613: its file, for another program of ours.
+    package func handed() throws(PointerHandFault) -> PointerHandedFile { try PointerHandedFile(mapping) }
 
     // MARK: Rows
 

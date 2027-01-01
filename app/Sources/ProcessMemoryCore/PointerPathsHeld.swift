@@ -14,13 +14,20 @@ package final class PointerPathsHeld: Sendable, PointerMapPrivate {
     package var count: Int { results.count }
 
     /// `map`: the one that was searched. Nothing of it is kept.
-    init(_ results: PointerResults, _ map: PointerMap) {
+    convenience init(_ results: PointerResults, _ map: PointerMap) { self.init(results, in: map.libraries, mask: map.mask) }
+
+    /// #3613: paths from an earlier start, without a map. `loaded`: the files of the program that runs now, as they lie now
+    /// (`PointerMapLibrary.all`). A library that is not among them, or is there twice, leads nowhere.
+    package init(_ results: PointerResults, in loaded: [PointerMapLibrary], mask: UInt64 = PointerMapSettings.addressBits) {
         self.results = results
-        mask = map.mask
-        let match = results.match(map)
+        self.mask = mask
+        let match = PointerResultsMatch(results.libraries, loaded)
         starts = results.libraries.enumerated().map { library, one in
             one.segments.indices.map { segment in
-                match.path(PointerResultsPath(library: library, segment: segment, offset: 0, offsets: [])).flatMap { map.address(of: $0.start) }
+                match.path(PointerResultsPath(library: library, segment: segment, offset: 0, offsets: [])).flatMap { spot in
+                    let now = loaded[spot.start.library].segments[spot.start.segment]
+                    return now.length > 0 ? now.start : nil
+                }
             }
         }
         order = Self.order(results)

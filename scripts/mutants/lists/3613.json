@@ -1,0 +1,70 @@
+{
+  "entry": 3613,
+  "filter": "ProcessMemoryPointerHandedTests",
+  "mutants": [
+    {
+      "name": "a-file-open-for-writing-is-taken",
+      "file": "app/Sources/ProcessMemoryCore/PointerMapFiles.swift",
+      "old": "guard flags & O_ACCMODE == O_RDONLY else",
+      "new": "guard flags >= 0 else",
+      "filter": "ProcessMemoryPointerHandedTests/testEachWrongFileIsRefusedAndClosed",
+      "expect": "killed"
+    },
+    {
+      "name": "a-file-with-a-name-is-taken",
+      "file": "app/Sources/ProcessMemoryCore/PointerMapFiles.swift",
+      "old": "guard info.st_nlink == 0 else",
+      "new": "guard info.st_nlink <= 1 else",
+      "filter": "ProcessMemoryPointerHandedTests/testEachWrongFileIsRefusedAndClosed",
+      "expect": "killed"
+    },
+    {
+      "name": "somebody-elses-file-is-taken",
+      "file": "app/Sources/ProcessMemoryCore/PointerMapFiles.swift",
+      "old": "guard info.st_uid == user else",
+      "new": "guard info.st_uid == user || user > 0 else",
+      "filter": "ProcessMemoryPointerHandedTests/testEachWrongFileIsRefusedAndClosed",
+      "expect": "killed"
+    },
+    {
+      "name": "a-file-over-the-limit-is-taken",
+      "file": "app/Sources/ProcessMemoryCore/PointerMapFiles.swift",
+      "old": "guard held <= limit else",
+      "new": "guard held <= max(limit, held) else",
+      "filter": "ProcessMemoryPointerHandedTests/testEachWrongFileIsRefusedAndClosed",
+      "expect": "killed"
+    },
+    {
+      "name": "the-given-file-stays-open",
+      "file": "app/Sources/ProcessMemoryCore/PointerMapFiles.swift",
+      "old": "        defer { calls.close(descriptor) }\n",
+      "new": "",
+      "filter": "ProcessMemoryPointerHandedTests/testEachWrongFileIsRefusedAndClosed",
+      "expect": "killed"
+    },
+    {
+      "name": "the-clone-stays-open",
+      "file": "app/Sources/ProcessMemoryCore/PointerMapFiles.swift",
+      "old": "        if let clone { calls?.close(clone) }\n",
+      "new": "",
+      "filter": "ProcessMemoryPointerHandedTests/testItIsClosedOnceWhoeverGoesLast",
+      "expect": "killed"
+    },
+    {
+      "name": "the-job-does-not-compare",
+      "file": "app/Sources/ProcessMemoryCore/PointerPathsJob.swift",
+      "old": "search = try PointerSearch(comparison, from: from, settings: open)",
+      "new": "search = try PointerSearch(comparison.searched, from: from, settings: open)",
+      "filter": "ProcessMemoryPointerHandedTests/testAJobKeepsOnlyWhatHoldsInBothStarts",
+      "expect": "killed"
+    },
+    {
+      "name": "the-number-of-starts-stays-one",
+      "file": "app/Sources/ProcessMemoryCore/PointerPathsJob.swift",
+      "old": "starts: comparison?.starts ?? 1,",
+      "new": "starts: min(comparison?.starts ?? 1, 1),",
+      "filter": "ProcessMemoryPointerHandedTests/testAJobKeepsOnlyWhatHoldsInBothStarts",
+      "expect": "killed"
+    }
+  ]
+}

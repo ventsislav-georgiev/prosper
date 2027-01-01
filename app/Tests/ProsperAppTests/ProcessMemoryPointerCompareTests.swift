@@ -174,7 +174,7 @@ final class ProcessMemoryPointerCompareTests: XCTestCase {
         refused(Array(many.prefix(16)), nil)
         refused(many, .tooManyMaps)
 
-        let all: [PointerCompareFault] = [.tooManyMaps, .sameMap(0), .otherProgram(0), .otherMask(0), .address(0), .otherStep(0)]
+        let all: [PointerCompareFault] = [.tooManyMaps, .sameMap(0), .otherProgram(0), .otherMask(0), .address(0), .otherStep(0), .cancelled]
         XCTAssertEqual(Set(all.map(PointerCompareWords.fault)).count, all.count)
     }
 
