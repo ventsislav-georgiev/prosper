@@ -47,6 +47,8 @@ final class ProcessLabBytes: ObservableObject, ProcessLabBytesPlaces {
     var showCode: ((UInt64) -> Void)?
     /// #3502: opens the picture at this address.
     var showPicture: ((UInt64) -> Void)?
+    /// #3531: opens the sheet that saves these bytes.
+    var saveMemory: ((ClosedRange<UInt64>) -> Void)?
     /// #3490: a file was dropped here.
     var onOpenFile: (URL) -> Void = { _ in }
 
@@ -426,7 +428,9 @@ final class ProcessLabBytes: ObservableObject, ProcessLabBytesPlaces {
         let at = view.selection?.range.lowerBound ?? view.place.top      // #3481
         let code = showCode.map { show in ProcessMenuItem(title: ProcessLabCodeWindow.showTitle) { show(at) } }
         let picture = showPicture.map { show in ProcessMenuItem(title: ProcessLabPictureWindow.showTitle) { show(at) } }     // #3502
-        return [follow] + [code, picture].compactMap { $0 } + [add]
+        let range = view.selection?.range ?? at...at
+        let save = saveMemory.map { show in ProcessMenuItem(title: ProcessLabSaveMemory.title) { show(range) } }     // #3531
+        return [follow] + [code, picture, save].compactMap { $0 } + [add]
     }
 
     /// For Command-F; Command-L has that of `goTo`.

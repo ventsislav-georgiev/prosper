@@ -46,6 +46,8 @@ final class ProcessLabRegions: ObservableObject {
     var showPicture: ((UInt64) -> Void)?
     /// #3530: the window of the texts in the memory. nil: the button is not there.
     var showTexts: (() -> Void)?
+    /// #3531: the sheet that saves these regions. nil: the item is not there.
+    var saveMemory: (([ClosedRange<UInt64>]) -> Void)?
     /// For an address like "Game+10".
     var libraries: () -> PlaceLibraries? = { nil }
     // Seams: no row asks for a real file or starts Finder.

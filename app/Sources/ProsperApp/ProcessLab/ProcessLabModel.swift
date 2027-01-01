@@ -58,6 +58,8 @@ final class ProcessLabModel: ObservableObject {
     var showChanges: () -> Void = {}
     /// #3530: the window of the texts in the memory.
     var showTexts: () -> Void = {}
+    /// #3531
+    let toldOfMemory = ProcessLabSaveMemoryTold()
     /// #3468: opens the small panel.
     var showSmallPanel: () -> Void = {}
     /// #3490: asks for a file and shows its bytes in a window of its own.

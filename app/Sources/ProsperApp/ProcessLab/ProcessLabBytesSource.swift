@@ -7,9 +7,13 @@ protocol ProcessLabBytesMemory: ByteViewSource {
     func regions() async -> ByteRegions?
     /// One question, `ProgramToolSource.mostBytes` at most. A nil inside: this spot cannot be read.
     func values(_ spots: [MemorySpot]) async -> [[UInt8]?]?
+    /// #3531: what tells the file that is loaded there from another version of it. nil: not known.
+    func build(at start: UInt64) async -> UUID?
 }
 
 extension ProcessLabBytesMemory {
+    func build(at start: UInt64) async -> UUID? { nil }
+
     /// Cut where pages end, so that one which cannot be read costs only itself.
     static func spots(_ range: ClosedRange<UInt64>, page: UInt64) -> [MemorySpot] {
         var spots: [MemorySpot] = [], at = range.lowerBound
@@ -48,6 +52,8 @@ struct ProcessLabBytesSource: ProcessLabBytesMemory {
     func values(_ spots: [MemorySpot]) async -> [[UInt8]?]? {
         await ask { () throws(ReadFault) in try tool.values(spots) } ?? .some([[UInt8]?](repeating: nil, count: spots.count))
     }
+
+    func build(at start: UInt64) async -> UUID? { (await ask { () throws(ReadFault) in (try? ImageHead(memory: tool, at: start))?.buildID } ?? nil) ?? nil }
 
     /// The outer nil: it could not be read now. The inner one: the program is gone, or nobody waits any more.
     private func ask<T: Sendable>(_ call: @escaping @Sendable () throws(ReadFault) -> T) async -> T?? {

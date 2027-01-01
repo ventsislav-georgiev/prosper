@@ -468,6 +468,13 @@ final class ProcessLabRegionsTests: XCTestCase {
         XCTAssertEqual(went.last, 0x1_2000_0000)
         try pane(s).table.selectRowIndexes([0, 1], byExtendingSelection: false)
         XCTAssertFalse(try XCTUnwrap(item(s, 0, "Show Bytes")).isEnabled, "of one region")
+        // #3531
+        var saved: [[ClosedRange<UInt64>]] = []
+        s.model.saveMemory = { saved.append($0) }
+        try item(s, 0, "Save Memory\u{2026}")?.press()
+        let two = try XCTUnwrap(s.model.shown).rows.prefix(2).map { $0.start...$0.last }
+        XCTAssertEqual(saved, [two], "all that are selected")
+        XCTAssertEqual(two.count, 2)
     }
 
     func testTheTextsOfAStrangerAreCleanedAndPrintedNowhere() async throws {

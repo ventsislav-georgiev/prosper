@@ -1,0 +1,79 @@
+{
+    "entry": 3531,
+    "filter": "SavedMemoryTests|ProcessLabSaveMemoryTests",
+    "mutants": [
+        {
+            "name": "m1_a_length_larger_than_the_file_is_taken",
+            "file": "app/Sources/ProcessMemoryCore/SavedMemory.swift",
+            "old": "return sum == rest ? nil : sum > rest ? .cutShort : .tooMuch",
+            "new": "return sum >= rest ? nil : .tooMuch",
+            "expect": "killed",
+            "filter": "SavedMemoryTests/testEachFileThatIsRefusedHasItsOwnReason"
+        },
+        {
+            "name": "m2_the_unfinished_file_stays_after_cancel",
+            "file": "app/Sources/ProcessMemoryCore/SavedMemory.swift",
+            "old": "if end == .none, let file {",
+            "new": "if end == .named, let file {",
+            "note": "Rewritten past GUARD: less is deleted, and the last owner of the file still removes it.",
+            "expect": "killed",
+            "filter": "ProcessLabSaveMemoryTests/testEndedInTheMiddleTheOldFileStaysAndNothingElse"
+        },
+        {
+            "name": "m3_the_old_file_is_emptied_before_the_new_one_is_whole",
+            "file": "app/Sources/ProcessMemoryCore/SavedMemory.swift",
+            "old": "// For this person alone, also when the file before it was not.",
+            "new": "truncate(url.path, 0)",
+            "expect": "killed",
+            "filter": "SavedMemoryTests/testAnErrorLeavesTheOldFileAndNothingElse"
+        },
+        {
+            "name": "m4_the_rights_are_the_usual_ones",
+            "file": "app/Sources/ProcessMemoryCore/PointerMapFiles.swift",
+            "old": "O_NOFOLLOW | lock, 0o600)",
+            "new": "O_NOFOLLOW | lock, 0o644)",
+            "expect": "killed",
+            "filter": "SavedMemoryTests/testWhatIsWrittenIsReadBackTheSame"
+        },
+        {
+            "name": "m5_a_hole_is_not_named",
+            "file": "app/Sources/ProcessMemoryCore/SavedMemory.swift",
+            "old": "head.parts[part].unread.append(done..<next)",
+            "new": "",
+            "expect": "killed",
+            "filter": "SavedMemoryTests/testWhatIsWrittenIsReadBackTheSame"
+        },
+        {
+            "name": "m6_the_work_goes_on_with_another_program",
+            "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSaveMemory.swift",
+            "old": "in if $0 != .open { self?.ended() } }",
+            "new": "in if $0 != .open { _ = self } }",
+            "expect": "killed",
+            "filter": "ProcessLabSaveMemoryTests/testEndedInTheMiddleTheOldFileStaysAndNothingElse"
+        },
+        {
+            "name": "m7_the_next_program_is_not_asked_about",
+            "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSaveMemory.swift",
+            "old": "isFirst = session.program.map { $0.id != told.program } ?? true",
+            "new": "isFirst = told.program == nil",
+            "expect": "killed",
+            "filter": "ProcessLabSaveMemoryTests/testTheQuestionComesOnceForEachProgram"
+        },
+        {
+            "name": "m8_the_limit_counts_ranges_only",
+            "file": "app/Sources/ProcessMemoryCore/SavedMemory.swift",
+            "old": "guard sum <= mostBytes else { return .tooLarge(sum) }",
+            "new": "",
+            "expect": "killed",
+            "filter": "SavedMemoryTests/testTheLimitsCountRangesAndBytes"
+        },
+        {
+            "name": "m9_the_name_of_the_program_is_logged",
+            "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSaveMemory.swift",
+            "old": "log(\"memory saved: \\(all) bytes\")",
+            "new": "log(\"memory of \\(program) saved: \\(all) bytes\")",
+            "expect": "killed",
+            "filter": "ProcessLabSaveMemoryTests/testAChosenRangeIsSavedWithItsHole"
+        }
+    ]
+}

@@ -37,6 +37,9 @@ final class ProcessLabWindow {
     /// #3468: the small panel, one at a time.
     private(set) var small: ProcessLabSmallPanel?
     var makeSmall: (ProcessLabModel) -> ProcessLabSmallPanel = { ProcessLabSmallPanel(ProcessLabSmallPanelModel($0.session, $0.kept, $0.hotkeys)) }
+    /// #3531: the sheet that saves memory, one at a time, over the window of the bytes or that of the regions.
+    private(set) var saving: (sheet: ProcessLabSaveMemorySheet, isOfBytes: Bool)?
+    var makeSaving: ([ClosedRange<UInt64>], ProcessLabModel) -> ProcessLabSaveMemorySheet = { ProcessLabSaveMemorySheet(.live($0, $1)) }
     /// #3490: the windows of files, one for each.
     let fileBytes = ProcessLabFileBytesWindows()
     var askFile: (NSWindow?, @escaping (URL?) -> Void) -> Void = { ProcessLabSavedPanels.askWhich($0, false, $1) }
@@ -203,7 +206,11 @@ final class ProcessLabWindow {
             self.show()
             return words
         }
-        new.onClose = { [weak self] in self?.regions = nil }
+        new.model.saveMemory = { [weak self] in self?.save(memory: $0, isOfBytes: false) }      // #3531
+        new.onClose = { [weak self] in
+            self?.endSaving(isOfBytes: false)
+            self?.regions = nil
+        }
         regions = new
         new.show()
     }
@@ -228,12 +235,29 @@ final class ProcessLabWindow {
             window.model.showStructure = { [weak self] in self?.showStructures([$0], adds: false) }
             window.model.showCode = { [weak self] in self?.showCode($0) }      // #3481
             window.model.showPicture = { [weak self] in self?.showPicture($0) }        // #3502
-            window.onClose = { [weak self] in self?.bytes = nil }
+            window.model.saveMemory = { [weak self] in self?.save(memory: [$0], isOfBytes: true) }      // #3531
+            window.onClose = { [weak self] in
+                self?.endSaving(isOfBytes: true)
+                self?.bytes = nil
+            }
             bytes = window
         }
         if let address { window.model.show(address) }
         window.show()
     }
+
+    /// #3531
+    private func save(memory ranges: [ClosedRange<UInt64>], isOfBytes: Bool) {
+        guard let model, let over = isOfBytes ? bytes?.window : regions?.window else { return }
+        // One that stands over the other window is ended only by the person.
+        if let saving { return present(saving.sheet.sheetParent ?? over) }
+        let sheet = makeSaving(ranges, model)
+        sheet.onLeave = { [weak self] in self?.saving = nil }
+        saving = (sheet, isOfBytes)
+        begin(sheet, over)
+    }
+    /// The window below it closes: the work ends, and nothing of its file stays.
+    private func endSaving(isOfBytes: Bool) { if let saving, saving.isOfBytes == isOfBytes { saving.sheet.leave() } }
 
     /// #3481
     private func showCode(_ address: UInt64?) {
