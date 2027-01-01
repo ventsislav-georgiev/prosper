@@ -475,9 +475,9 @@ final class ProcessMemoryToolHandedTests: XCTestCase {
             return all.filter { file in parts.contains { file.value.contains($0) } && file.value.contains(whole) }.keys.sorted()
         }
         let tool = "ProcessMemoryToolCore/", app = "ProcessMemoryToolAppSide/", stage = "ProsperAppStageCore/"
-        // #3617: the door of the session, the model of the saved starts, and the tool until there is one. Who has those: the window of the paths.
+        // #3617: the door of the session, the model of the saved starts, and the tool until there is one. Who has those: the window of the paths, and its two views that draw the line of the starts (#3618).
         let starts = "ProcessMemoryCore/MemoryStarts.swift", lab = ["ProcessLabSessionStarts", "ProcessLabStarts", "ProcessLabTool"].map { "ProsperApp/ProcessLab/" + $0 + ".swift" }
-        XCTAssertEqual(try naming("ProcessLabStarts|ProcessLabStartsDoor|startsDoor|startsTool"), ["ProcessLabPaths", "ProcessLabSession", "ProcessLabSessionStarts", "ProcessLabStarts"].map { "ProsperApp/ProcessLab/" + $0 + ".swift" }, "no ctl, no agent and no script")
+        XCTAssertEqual(try naming("ProcessLabStarts|ProcessLabStartsDoor|startsDoor|startsTool"), ["ProcessLabPaths", "ProcessLabPathsView", "ProcessLabSession", "ProcessLabSessionStarts", "ProcessLabStarts", "ProcessLabStartsLine"].map { "ProsperApp/ProcessLab/" + $0 + ".swift" }, "no ctl, no agent and no script")
         XCTAssertEqual(try naming("MemoryStartsTool|MemoryStartFile|MemoryHeldFile"), [starts, app + "MemoryToolClient+Starts.swift", "ProsperApp/ProcessLab/ProcessLabSession.swift"] + lab)
         XCTAssertEqual(try naming("StageFile"), [tool + "LabHanded.swift", tool + "LabWire.swift", stage + "StageFile.swift"])
         XCTAssertEqual(try naming("LabHanded"), [app + "MemoryToolClient+Session.swift", app + "MemoryToolClient+Starts.swift"] + ["LabCalls", "LabCheck", "LabHanded", "LabPaths", "LabSizes", "LabStarts", "LabWire", "LabWork"].map { tool + $0 + ".swift" })
