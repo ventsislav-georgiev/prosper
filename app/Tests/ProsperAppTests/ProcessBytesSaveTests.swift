@@ -247,6 +247,7 @@ final class ProcessBytesSaveTests: XCTestCase {
     func testAClickIsForTheButtons() async throws {
         let (r, model) = try await rig(), sheet = try await asked(r, model)
         sheet.contentView?.layoutSubtreeIfNeeded()
+        sheet.setFrameOrigin(.zero)     // a window never shown has no number, so the place of a click is read as one on the screen
         let place = sheet.cancel.convert(NSPoint(x: sheet.cancel.bounds.midX, y: sheet.cancel.bounds.midY), to: nil)
         func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
             try XCTUnwrap(NSEvent.mouseEvent(with: type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
