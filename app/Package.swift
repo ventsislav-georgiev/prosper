@@ -461,8 +461,8 @@ let package = Package(
             name: "ProcessLabPractice",
             dependencies: ["PracticeValues"]
         ),
-        // #3556: that program, main.swift alone, so that tests reach the rest. It ends at once outside its own bundle. bundle.sh does not
-        // take it along yet.
+        // #3556: that program, main.swift alone, so that tests reach the rest. It ends at once outside its own bundle. bundle.sh takes
+        // it along with the memory tool, as ProcessLabPractice (#3557).
         .executableTarget(
             name: "ProcessLabPracticeApp",
             dependencies: ["ProcessLabPractice"]
