@@ -376,6 +376,7 @@ final class ProcessLabHitCell: NSView {
         identifier = Self.name
         label.lineBreakMode = .byTruncatingTail
         label.setAccessibilityElement(false)        // the row says it
+        clipsToBounds = true                        // #3565: the accents of a text reach into no other row
         addSubview(label)
     }
     @available(*, unavailable) required init?(coder: NSCoder) { nil }

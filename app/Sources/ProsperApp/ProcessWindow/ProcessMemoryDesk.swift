@@ -95,6 +95,8 @@ final class ProcessMemoryDesk: ObservableObject {
             DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.hear(news, mine) } }
         }, { [weak self] in if self?.opening?.number == mine { self?.end(.lab) } })
         guard let access else { return Self.isGone }
+        // #3565: what is still there of an earlier program, in either kind of window, is old and holds no access of the new one.
+        if let program, program.id != new.id || program.path != new.path { windows = [] }
         (self.watch, program, opening) = (watch, new, (mine, access))
         state = .asking
         access.start()

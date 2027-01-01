@@ -18,7 +18,8 @@ final class ProcessBytesWindows {
     private var entries: [Entry] = []
     private weak var newest: NSWindow?
     let desk: ProcessMemoryDesk
-    private let line: ProcessBytesLine
+    /// #3565: the window with the texts asks over the same one.
+    let line: ProcessBytesLine
     private var states: AnyCancellable?
 
     var extLive = false { didSet { if !extLive { close { _ in true } } } }
@@ -44,10 +45,13 @@ final class ProcessBytesWindows {
 
     /// Asks the person, if this program is not open already, and opens the window; or brings the one that shows this region to the front.
     /// The answer: why not, or nil.
-    func open(_ program: ProcessLabChoice, _ region: StatsCore.MemoryRegion, in map: MemoryMapReading, readMap: @escaping @Sendable () async -> MemoryMapReading?) -> String? {
+    /// `bytes`: of the region, to be chosen (#3565).
+    func open(_ program: ProcessLabChoice, _ region: StatsCore.MemoryRegion, in map: MemoryMapReading, readMap: @escaping @Sendable () async -> MemoryMapReading?,
+              at bytes: ClosedRange<UInt64>? = nil) -> String? {
         guard extLive else { return ProcessMemoryDesk.isOff }
         if let entry = entries.first(where: { $0.model.program.isSame(program) && $0.model.shows(region.address) }) {
             present(entry.window)
+            if let bytes { entry.model.go(to: bytes) }
             return nil
         }
         guard entries.count < Self.most else { return Self.full }
@@ -72,6 +76,7 @@ final class ProcessBytesWindows {
         hold(program)
         present(window)
         window.makeFirstResponder(nil)
+        if let bytes { model.go(to: bytes) }
         return nil
     }
 
@@ -86,7 +91,11 @@ final class ProcessBytesWindows {
 
     /// The states are of the program that the desk has; without one, of nobody's any more.
     private func take(_ state: ProcessMemoryDesk.State) {
-        for entry in entries where desk.program?.isSame(entry.model.program) != false { entry.model.take(state) }
+        for entry in entries where desk.program?.isSame(entry.model.program) != false {
+            // #3565: asked for again from a window of the other kind: these have the access too.
+            if state == .asking { desk.opened(entry.model) }
+            entry.model.take(state)
+        }
     }
 
     /// The window of the program is closed.

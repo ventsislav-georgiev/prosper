@@ -5,8 +5,8 @@
   {
    "name": "a-window-reads-the-memory-of-another-program",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessBytesModel.swift",
-   "old": "            guard desk.program?.isSame(program) == true, let reading = desk.reading else { return .failure(.over) }\n",
-   "new": "            guard let reading = desk.reading else { return .failure(.over) }\n",
+   "old": "        guard desk.program?.isSame(program) == true, let reading = desk.reading else { return nil }\n",
+   "new": "        guard let reading = desk.reading else { return nil }\n",
    "filter": "ProcessBytesWindowTests/testAnotherProgram",
    "expect": "killed"
   },

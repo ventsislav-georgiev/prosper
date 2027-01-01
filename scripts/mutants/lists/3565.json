@@ -1,0 +1,70 @@
+{
+ "entry": 3565,
+ "filter": "ProcessTextsWindowTests",
+ "mutants": [
+  {
+   "name": "late-progress-of-an-earlier-look-counts",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTextsModel.swift",
+   "old": "            guard new.number == number else { return }\n",
+   "new": "",
+   "filter": "ProcessTextsWindowTests/testLateNewsOfAnEarlierLookAreNobodys",
+   "expect": "killed"
+  },
+  {
+   "name": "the-libraries-of-the-system-are-looked-through",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTextsModel.swift",
+   "old": "        filter.sharedCache = false\n",
+   "new": "",
+   "filter": "ProcessTextsWindowTests/testTheChoices",
+   "expect": "killed"
+  },
+  {
+   "name": "covered-it-reads-rows",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTextsModel.swift",
+   "old": "{ [weak self] in self?.isVisible == true }",
+   "new": "{ [weak self] in self != nil }",
+   "filter": "ProcessTextsWindowTests/testCoveredItAsksNothingButTheLookGoesOn",
+   "expect": "killed"
+  },
+  {
+   "name": "a-look-that-was-cut-off-seems-to-go-on",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTextsModel.swift",
+   "old": "        if isLooking { look = .cutOff }\n",
+   "new": "",
+   "filter": "ProcessTextsWindowTests/testTheAccessEndsDuringALook",
+   "expect": "killed"
+  },
+  {
+   "name": "old-texts-seem-to-be-of-now",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTextsModel.swift",
+   "old": "let old = number == nil && rowCount > 0 ?",
+   "new": "let old = number != nil && rowCount > 0 ?",
+   "filter": "ProcessTextsWindowTests/testWhatIsShownStaysAsOldUntilALookOfThePerson",
+   "expect": "killed"
+  },
+  {
+   "name": "a-text-runs-over-several-lines-together",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTextsModel.swift",
+   "old": "spaced.append(sign.properties.isWhitespace ? \" \" : sign)",
+   "new": "spaced.append(sign)",
+   "filter": "ProcessTextsWindowTests/testATextAsItIsShown",
+   "expect": "killed"
+  },
+  {
+   "name": "an-old-window-of-texts-holds-the-access-of-another-program",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessMemoryDesk.swift",
+   "old": "        if let program, program.id != new.id || program.path != new.path { windows = [] }\n",
+   "new": "",
+   "filter": "ProcessTextsWindowTests/testTheAccessIsOneWithTheWindowsOfTheBytes",
+   "expect": "killed"
+  },
+  {
+   "name": "stop-throws-away-what-was-found",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTextsModel.swift",
+   "old": "$0.stopTexts(keeps: true, $1)",
+   "new": "$0.stopTexts(keeps: false, $1)",
+   "filter": "ProcessTextsWindowTests/testProgressAndStop",
+   "expect": "killed"
+  }
+ ]
+}

@@ -49,7 +49,7 @@ final class TrackedWindowPresentTests: XCTestCase {
         for f in ["Clipboard/ClipboardPanel.swift", "SettingsWindow.swift", "ChatWindow.swift", "MarketplaceWindow.swift",
                   "TextViewer/TextViewerWindow.swift", "Extensions/ExtensionViewRenderer.swift", "ModelSetup.swift",
                   "ProcessWindow/ProcessInspectorWindow.swift", "ProcessWindow/ProcessDetailWindow.swift",
-                  "ProcessWindow/SystemInfoWindow.swift", "ProcessWindow/ProcessStuckWindow.swift", "ProcessWindow/ProcessBytesWindow.swift", "ProcessWindow/ProcessServiceWindow.swift",
+                  "ProcessWindow/SystemInfoWindow.swift", "ProcessWindow/ProcessStuckWindow.swift", "ProcessWindow/ProcessBytesWindow.swift", "ProcessWindow/ProcessTextsWindow.swift", "ProcessWindow/ProcessServiceWindow.swift",
                   "ProcessWindow/ProcessNoteListWindow.swift", "ProcessWindow/ProcessWindowListWindow.swift", "ProcessWindow/ProcessStackSearchWindow.swift", "ProcessWindow/ProcessFileFinderWindow.swift", "ProcessWindow/ProcessLogWindow.swift", "ProcessWindow/ProcessAddressWindows.swift",
                   "ProcessLab/ProcessLabFilesWindow.swift", "ProcessLab/ProcessLabOwnNamesWindow.swift", "ProcessLab/ProcessLabRegionsWindow.swift", "ProcessLab/ProcessLabBytesWindow.swift", "ProcessLab/ProcessLabCodeWindow.swift", "ProcessLab/ProcessLabCodeFindWindow.swift", "ProcessLab/ProcessLabFileBytesWindow.swift",
                   "ProcessLab/ProcessLabStructuresWindow.swift", "ProcessLab/ProcessLabChangesWindow.swift", "ProcessLab/ProcessLabPictureWindow.swift", "ProcessLab/ProcessLabMemoryTextsWindow.swift", "ProcessLab/ProcessLabScriptsWindow.swift"] {

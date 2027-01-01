@@ -12,15 +12,32 @@ final class ProcessBytesLine {
     init(_ desk: ProcessMemoryDesk) { self.desk = desk }
 
     func ask(_ spots: [MemorySpot], of program: ProcessLabChoice) async -> Result<MemoryAnswer, MemoryNo> {
+        await ask(of: program) { $0.values(spots, $1) }
+    }
+
+    typealias Question = @Sendable (MemoryReading, @escaping MemoryReading.Answer) -> Void
+    /// `isWanted`: asked when its turn has come.
+    func ask(of program: ProcessLabChoice, isWanted: @escaping @MainActor () -> Bool = { true }, _ question: @escaping Question) async -> Result<MemoryAnswer, MemoryNo> {
         let before = last
-        let task = Task { [desk] () -> Result<MemoryAnswer, MemoryNo> in
+        let task = Task { [weak self] () -> Result<MemoryAnswer, MemoryNo> in
             await before?.value
-            // Another program can be open by now.
-            guard desk.program?.isSame(program) == true, let reading = desk.reading else { return .failure(.over) }
-            return await withCheckedContinuation { done in reading.values(spots) { done.resume(returning: $0) } }
+            guard isWanted(), let reading = self?.reading(of: program) else { return .failure(.over) }
+            return await withCheckedContinuation { done in question(reading) { done.resume(returning: $0) } }
         }
         last = Task { _ = await task.value }
         return await task.value
+    }
+
+    /// #3565: at once, past the questions that wait: a look for texts begins and stops when the person says so.
+    func askNow(of program: ProcessLabChoice, _ question: Question, _ answer: @escaping @MainActor (Result<MemoryAnswer, MemoryNo>) -> Void) {
+        guard let reading = reading(of: program) else { return answer(.failure(.over)) }
+        question(reading) { reply in DispatchQueue.main.async { MainActor.assumeIsolated { answer(reply) } } }
+    }
+
+    /// Another program can be open by now.
+    private func reading(of program: ProcessLabChoice) -> MemoryReading? {
+        guard desk.program?.isSame(program) == true, let reading = desk.reading else { return nil }
+        return reading
     }
 }
 
@@ -241,12 +258,14 @@ final class ProcessBytesModel: ObservableObject {
     /// The button beside "Nothing is here."
     func goNext() { if let next = note?.next { go(to: next) } }
 
-    func go(to address: UInt64) {
+    func go(to address: UInt64) { go(to: address...address) }
+    /// Chooses these bytes, as far as they lie in the region of the first one.
+    func go(to range: ClosedRange<UInt64>) {
         let from = view?.place.top
-        guard arrive(at: address) else { return }
+        guard arrive(at: range.lowerBound), let view else { return }
         if let from { back = (back + [from]).suffix(Self.mostPlaces) }
         forward = []
-        view?.go(to: address...address)
+        view.go(to: range.clamped(to: view.span))
         focusBytes()
     }
     func goBack() { step(\.back, \.forward) }

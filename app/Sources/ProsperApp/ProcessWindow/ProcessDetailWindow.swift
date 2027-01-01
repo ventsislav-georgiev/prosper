@@ -1014,6 +1014,7 @@ final class ProcessDetailWindows {
             services.extLive = extLive
             memory.isLive = extLive
             bytes.extLive = extLive
+            texts.extLive = extLive
             if !extLive { closeAll() }
             if !extLive { sessions.forget() }
         }
@@ -1059,6 +1060,8 @@ final class ProcessDetailWindows {
     let memory = ProcessMemoryDesk()
     /// #3562: the windows with the bytes of a region.
     private(set) lazy var bytes = ProcessBytesWindows(memory)
+    /// #3565: the windows with the texts in the memory. They share the access with those.
+    private(set) lazy var texts = ProcessTextsWindows(bytes)
     init(allFacts: ProcessHelperSwitch = ProcessHelperSwitch(), windowBook: ProcessWindowBook = ProcessWindowBook()) {
         (self.allFacts, self.windowBook) = (allFacts, windowBook)
         helper = ProcessHelperPages(.of(allFacts.client))
@@ -1110,7 +1113,7 @@ final class ProcessDetailWindows {
         model.askSession = { [weak self] in self?.sessions.askAlone() }
         model.askHangs = { [weak self] in self?.askHangs() }
         model.openNet = { [weak self] in self?.openNet($0, $1) }
-        model.join(bytes)
+        model.join(bytes, texts)
         model.onTitle = { [weak window] in window?.title = $0 }
         rememberFrame(window, newest)
         window.clampToContentMinSize()
@@ -1149,6 +1152,7 @@ final class ProcessDetailWindows {
         keepFrame(window)
         entry.model.stop()
         bytes.close(of: id)
+        texts.close(of: id)
         history.release(id, isLast: !hasMain())
         sessions.settle()
         if entries.isEmpty { windowBook.leave(self) }
@@ -1161,6 +1165,7 @@ final class ProcessDetailWindows {
         for entry in entries.values { entry.window.keep(onTop: onTop) }
         stuck.follow(onTop: onTop)
         bytes.follow(onTop: onTop)
+        texts.follow(onTop: onTop)
         services.follow(onTop: onTop)
     }
 
