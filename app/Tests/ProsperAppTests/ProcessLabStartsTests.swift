@@ -113,18 +113,18 @@ final class ProcessLabStartsTests: XCTestCase {
         await open(s, Self.run(3))
         return s
     }
-    private func beginCheck(_ s: Stage, _ address: UInt64 = 0x3000, takes: Bool = true) async {
+    private func beginCheck(_ s: Stage, _ address: UInt64 = 0x3000, takes: Bool = true, size: UInt64 = 5000) async {
         type(s, address)
         let before = s.tool.asked.count
         s.starts.press(.check)
         if takes {
-            await until("the list is handed in") { s.tool.startsAsked.last == .list(5000) && !s.tool.tellers.isEmpty }
+            await until("the list is handed in") { s.tool.startsAsked.last == .list(size) && !s.tool.tellers.isEmpty }
             s.tool.tell(.success(.pathsTaken(count: 37, depth: 5)))
         }
         await until("the check") { s.tool.asked.count > before && s.tool.asked.last == .checkPaths(address) }
     }
-    private func check(_ s: Stage, kept: UInt64, takes: Bool = true) async {
-        await beginCheck(s, takes: takes)
+    private func check(_ s: Stage, kept: UInt64, takes: Bool = true, size: UInt64 = 5000) async {
+        await beginCheck(s, takes: takes, size: size)
         await s.rig.say(.pathsChecked(MemoryPathsChecked(before: 37, kept: kept)))
         if kept > 0 {
             await until("what is left is asked for") { s.tool.startsAsked.last == .paths && !s.tool.givers.isEmpty }
@@ -358,22 +358,33 @@ final class ProcessLabStartsTests: XCTestCase {
         XCTAssertEqual(s.whyNot(.save), ProcessLabStarts.moves)
     }
 
-    /// Each start counts once, also when it is checked in twice.
+    /// Each start counts once. S3: one that the ways were found or checked in already has nothing to say about them.
     func testHowManyStartsAWayHeldIn() async {
-        let s = await third()
+        let s = await two()
+        await search(s)
+        type(s, 0x2000)
+        XCTAssertEqual(s.starts.whyNotCheck, "Start the program again first", "found in this start")
+        await open(s, Self.run(3))
         await check(s, kept: 31)
         XCTAssertEqual(s.starts.heldWords, "each held in 3 starts")
         s.starts.press(.keep)
         XCTAssertEqual(s.starts.list?.count, 31)
         XCTAssertTrue(s.starts.checked == nil)
-        await check(s, kept: 30, takes: false)
-        XCTAssertEqual(s.line.sentence, "30 of 31 ways still hold. They have held in 3 starts.")
-        // A check after a check keeps what the one before left.
-        await check(s, kept: 1, takes: false)
-        XCTAssertEqual(s.line.sentence, "1 of 30 ways still holds. It has held in 3 starts.")
+        XCTAssertEqual(s.starts.whyNotCheck, "Start the program again first", "checked in this start")
+        s.starts.press(.check)
+        await s.rig.settle()
+        XCTAssertFalse(s.starts.isBusy)
         await open(s, Self.run(4))
+        XCTAssertEqual(s.line.state, .mayCheck)
+        await check(s, kept: 30, size: 4000)
+        XCTAssertEqual(s.line.sentence, "30 of 31 ways still hold. They have held in 4 starts.")
+        // A check after a check keeps what the one before left.
+        await open(s, Self.run(5))
+        XCTAssertEqual(s.starts.heldWords, "each held in 4 starts", "what waits for the person stays")
+        await check(s, kept: 1, size: 4000)
+        XCTAssertEqual(s.line.sentence, "1 of 30 ways still holds. It has held in 5 starts.")
+        XCTAssertEqual(s.model.countWords, "1 way, held in 5 starts")
         XCTAssertEqual(s.starts.starts.count, 2)
-        XCTAssertEqual(s.starts.heldWords, "each held in 3 starts", "what waits for the person stays")
     }
 
     // MARK: what comes late, and closing
@@ -499,6 +510,475 @@ final class ProcessLabStartsTests: XCTestCase {
         await s.rig.say(.pathsFound(MemoryPathsFound(count: 90, end: .done)))
         XCTAssertTrue(s.starts.list == nil && s.starts.heldWords == nil)
         XCTAssertEqual(s.starts.starts.count, 2)
+    }
+
+    // MARK: #3618: sec-1, S1 and S2
+
+    /// S1: the starts are forgotten, or the program goes, after the tool said what it kept and before anything was done with that.
+    func testACheckWhoseEndComesTogetherWithForgetLeavesNothing() async {
+        let none = MemoryNews.pathsChecked(MemoryPathsChecked(before: 37, kept: 0))
+        var s = await third()
+        await beginCheck(s)
+        s.tool.news(none)
+        DispatchQueue.main.async { [starts = s.starts] in MainActor.assumeIsolated { starts.press(.forget) } }
+        await s.rig.settle()
+        await assertNothing(s, "forgotten")
+        XCTAssertEqual(s.line.state, .nothing)
+        XCTAssertTrue(s.model.found == nil)
+
+        s = await third()
+        await beginCheck(s)
+        s.tool.news(none)
+        s.tool.news(.over(MemoryOver(.ended, "gone")))
+        await s.rig.settle()
+        XCTAssertTrue(s.starts.checked == nil)
+        await open(s, Self.run(4))
+        s.model.isVisible = true
+        await until("the next start gets its list") { s.tool.startsAsked == [.list(5000)] }
+    }
+
+    /// The check is over, and only the file is on its way: what has ended by itself stays.
+    func testACancelAfterTheEndOfACheckTakesNothingBack() async {
+        let s = await third()
+        await beginCheck(s)
+        await s.rig.say(.pathsChecked(MemoryPathsChecked(before: 37, kept: 31)))
+        await until("the file") { !s.tool.givers.isEmpty }
+        s.starts.press(.cancel)
+        XCTAssertEqual(s.tool.cancels.count, 0)
+        await s.give(4000)
+        await until("checked") { !s.starts.isBusy }
+        XCTAssertEqual(s.line.state, .checked)
+        XCTAssertEqual(s.model.found?.count, 31)
+    }
+
+    private func beginValueSearch(_ s: Stage) async {
+        let before = s.tool.asked.count
+        s.rig.session.send(.value("5"))
+        s.rig.session.send(.search)
+        await until("a search for a value") { s.tool.asked.count > before }
+    }
+
+    /// S2: the taking begins by itself, also while the person searches for a value. The one cancel of the tool would end both.
+    func testACancelOfATakingNeverReachesTheSearchForAValue() async {
+        for act in [ProcessLabStarts.Act.cancel, .forget] {
+            for searches in [true, false] {
+                let s = await third(), what = "\(act), searches: \(searches)"
+                if searches {
+                    await beginValueSearch(s)
+                    await s.rig.answer(.success(.started))
+                }
+                s.model.isVisible = true
+                await until("handed in") { !s.tool.tellers.isEmpty }
+                XCTAssertEqual(s.line.state, .taking, what)
+                s.starts.press(act)
+                await s.rig.settle()
+                XCTAssertFalse(s.starts.isBusy, what)
+                XCTAssertEqual(s.tool.cancels, searches ? [] : [nil], what)
+                XCTAssertEqual(s.rig.session.isSearching, searches, what)
+                let before = s.tool.startsAsked.filter { $0 == .letGo }.count
+                s.tool.tell(.success(.pathsTaken(count: 37, depth: 5)))
+                await until("what was taken all the same is let go") { s.tool.startsAsked.filter { $0 == .letGo }.count == before + 1 }
+                XCTAssertTrue(s.model.found == nil, what)
+            }
+        }
+    }
+
+    /// The tool refuses a search for a value beside a check; until it has, a cancel would meet that search. The check hears of it right after.
+    func testACancelOfACheckWaitsForASearchThatIsBeingRefused() async {
+        let s = await third()
+        await beginCheck(s)
+        await beginValueSearch(s)
+        s.starts.press(.cancel)
+        XCTAssertEqual(s.tool.cancels, [])
+        await s.rig.answer(.success(.started))
+        XCTAssertEqual(s.tool.cancels, [])
+        await s.rig.answer(.failure(.pathsRun))
+        XCTAssertEqual(s.tool.cancels, [nil])
+        await s.rig.say(.checkStopped(.cancelled, limit: 0))
+        XCTAssertFalse(s.starts.isBusy)
+        XCTAssertEqual(s.line.state, .mayCheck)
+        XCTAssertEqual(s.starts.list?.count, 37)
+    }
+
+    // MARK: #3618: what VoiceOver is told
+
+    func testTheEndOfEachWorkIsToldOnceAndNeverWhileHidden() async {
+        let s = await stage(), told = Told()
+        s.starts.speak = { told.all.append($0) }
+        func assertTold(_ words: [String], _ what: String, line: UInt = #line) {
+            XCTAssertEqual(told.all, words, what, line: line)
+            told.all = []
+        }
+        s.model.isVisible = true
+        await save(s, 0x1000)
+        assertTold(["This start is saved. Quit the program and start it again, then open it here."], "saved")
+        await beginSave(s, 0x1008)
+        s.starts.press(.cancel)
+        await s.rig.settle()
+        assertTold([], "a cancel at once")
+
+        await open(s, Self.run(2))
+        s.model.isVisible = false
+        await save(s, 0x2000)
+        s.model.isVisible = true
+        await s.rig.settle()
+        assertTold([], "hidden, and not later either")
+        await search(s)
+        assertTold(["37 ways, each held in 2 starts. 2 starts saved, 640 MB."], "searched")
+
+        await open(s, Self.run(3))
+        await until("handed in") { !s.tool.tellers.isEmpty }
+        s.tool.tell(.success(.pathsTaken(count: 37, depth: 5)))
+        await until("taken") { !s.starts.isBusy }
+        assertTold([], "nobody has asked for that one")
+        await check(s, kept: 31, takes: false)
+        assertTold(["31 of 37 ways still hold. They have held in 3 starts."], "checked")
+        s.starts.press(.forget)
+        assertTold([], "forgotten")
+    }
+    private final class Told { var all: [String] = [] }
+
+    // MARK: #3618: Open Again
+
+    /// The window of Process Lab is covered all the time. Its list of programs is read only while the line waits for the program and can be seen.
+    func testTheListOfProgramsIsReadOnlyWhileTheLineWaitsOnScreen() async throws {
+        _ = ThemeStore.shared
+        let s = await stage(nil), path = "/Applications/Shop.app/Contents/MacOS/Shop", picker = LabRig([labSeen(102, "Shop", path: path, start: 20)])
+        let lab = ProcessLabModel(session: s.rig.session, picker: picker.picker, icons: ProcessIcons(fetch: { _, _ in nil }), libraries: { _, _ in nil })
+        let window = ProcessLabWindow { lab }, cover = Cover()
+        window.present = { _ in }
+        window.rememberFrame = { _ in }
+        window.isCovered = { _ in true }
+        window.quitting = NotificationCenter()
+        window.makeWays = { _ in self.ways(s, cover) }
+        window.show()
+        addTeardownBlock { @MainActor in window.close() }
+        lab.run(.ways)
+        let ways = try XCTUnwrap(window.ways)
+        func put(_ isCovered: Bool) async {
+            cover.isOn = isCovered
+            NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: ways.window)
+            await s.rig.settle()
+        }
+        await put(false)
+        await open(s, LabSessionRig.program(101))
+        await s.rig.say(.over(MemoryOver(.ended, "gone")))
+        XCTAssertFalse(picker.picker.isSeen, "nothing is saved")
+        await open(s, LabSessionRig.program(101))
+        await save(s, 0x1000)
+        XCTAssertFalse(picker.picker.isSeen, "the program runs")
+        await put(true)
+        await s.rig.say(.over(MemoryOver(.ended, "gone")))
+        XCTAssertEqual(s.line.state, .ended)
+        XCTAssertFalse(picker.picker.isSeen, "nobody sees the line")
+        XCTAssertEqual(s.whyNot(.openAgain), "Start the program first")
+        XCTAssertEqual(picker.mac.lists, 0)
+        await put(false)
+        XCTAssertTrue(picker.picker.isSeen)
+        await until("the new start") { s.line.buttons.first?.whyNot == nil }
+        XCTAssertFalse(picker.picker.offers.isSeen)
+        await put(true)
+        XCTAssertFalse(picker.picker.isSeen, "covered again")
+        await put(false)
+        XCTAssertTrue(picker.picker.isSeen)
+        s.starts.press(.openAgain)
+        XCTAssertEqual(s.rig.session.program?.id.pid, 102)
+        await s.rig.settle()
+        XCTAssertFalse(picker.picker.isSeen, "it is being opened")
+        await s.rig.say(.opened)
+        await s.rig.say(.over(MemoryOver(.ended, "gone")))
+        XCTAssertTrue(picker.picker.isSeen)
+        s.starts.press(.forget)
+        XCTAssertFalse(picker.picker.isSeen, "there is no line any more")
+    }
+
+    // MARK: #3618: the line
+
+    private final class Cover { var isOn = true }
+    /// Never on screen. Covered: then no row is read, and the list is not handed in by itself.
+    private func ways(_ s: Stage, _ cover: Cover = Cover()) -> ProcessLabPathsWindow {
+        let held = ProcessLabPathsWindow(s.model)
+        held.present = { _ in }
+        held.rememberFrame = { _ in }
+        held.isCovered = { _ in cover.isOn }
+        return held
+    }
+    private func host(_ s: Stage) throws -> NSView {
+        _ = ThemeStore.shared
+        let held = ways(s)
+        held.show()
+        addTeardownBlock { @MainActor in held.end() }
+        let window = try XCTUnwrap(held.window)
+        window.setContentSize(ProcessLabPathsView.smallestSize(scale: ThemeRuntime.scale))
+        return try XCTUnwrap(window.contentView)
+    }
+    private static let titles = ["Save This Start", "Search With", "Forget Starts", "Check Again", "Keep These", "Show All Again", "Open Again\u{2026}"]
+
+    /// What stands in `line` is drawn so, and nothing else of it: words, titles, grey, hints; nothing is cut or covered.
+    @discardableResult
+    private func drawn(_ s: Stage, _ page: NSView, _ state: ProcessLabStarts.State, line at: UInt = #line) async throws -> [AXTreeNode] {
+        await s.rig.settle()
+        let line = s.line
+        XCTAssertEqual(line.state, state, line: at)
+        func has(_ tree: [AXTreeNode], _ button: ProcessLabStarts.Button) -> AXTreeNode? {
+            tree.first { !$0.ignored && $0.named(button.title) && $0.help == button.hint && $0.enabled == (button.whyNot == nil) }
+        }
+        func others(_ tree: [AXTreeNode]) -> [String] {
+            tree.filter { !$0.ignored }.flatMap(\.names).filter { name in Self.titles.contains { name.hasPrefix($0) } && !line.buttons.contains { $0.title == name } }
+        }
+        func words(_ tree: [AXTreeNode]) -> AXTreeNode? { tree.first { !$0.ignored && $0.reads(line.isShown ? line.spoken : line.words) } }
+        let tree = AXTreeSupport.poll(page) { tree in line.buttons.allSatisfy { has(tree, $0) != nil } && others(tree).isEmpty && (words(tree) != nil) == (state != .nothing) }
+        XCTAssertEqual(others(tree), [], "\(state)", line: at)
+        XCTAssertEqual(words(tree) != nil, state != .nothing, "\(state): \(line.words)", line: at)
+        let window = try XCTUnwrap(page.window).convertToScreen(page.convert(page.bounds, to: nil)).insetBy(dx: -0.5, dy: -0.5)
+        var frames: [CGRect] = []
+        for button in line.buttons {
+            guard let node = has(tree, button) else { XCTFail("\(state): \(button)", line: at); continue }
+            XCTAssertFalse(node.help.isEmpty, button.title, line: at)
+            frames.append(node.frame)
+        }
+        if line.isShown, let node = words(tree) {
+            for one in line.starts { XCTAssertTrue(line.spoken.contains("Start of \(one.time), address \(one.address)."), "\(state)", line: at) }
+            let font = NSFont.monospacedDigitSystemFont(ofSize: sz(11), weight: .regular)
+            let high = (line.words as NSString).boundingRect(with: NSSize(width: node.frame.width - 1, height: 1000), options: [.usesLineFragmentOrigin], attributes: [.font: font]).height
+            XCTAssertLessThan(high, 2.5 * ("X" as NSString).size(withAttributes: [.font: font]).height, "\(state): two lines at \(node.frame.width)", line: at)
+            frames.append(node.frame)
+        }
+        for (index, frame) in frames.enumerated() {
+            XCTAssertTrue(window.contains(frame) && frame.width > 20, "\(state): \(frame) in \(window)", line: at)
+            for other in frames.dropFirst(index + 1) { XCTAssertFalse(frame.insetBy(dx: 0.5, dy: 0.5).intersects(other), "\(state): \(frame) over \(other)", line: at) }
+        }
+        seen.insert(state)
+        return tree
+    }
+    private var seen = Set<ProcessLabStarts.State>()
+
+    func testEachStateIsDrawnWithItsButtonsInTheSmallestWindow() async throws {
+        let off = AXTreeSupport.axOn()
+        defer { off() }
+        var s = await stage(), page = try host(s)
+        try await drawn(s, page, .nothing)
+        await beginSave(s, 0x1000)
+        try await drawn(s, page, .saving)
+        await map(s)
+        await until("the file") { !s.tool.givers.isEmpty }
+        try await drawn(s, page, .saving)
+        await s.give(320_000_000)
+        await until("saved") { !s.starts.isBusy }
+        try await drawn(s, page, .waitsForRestart)
+        type(s, 0x1008)
+        try await drawn(s, page, .sameStart)
+        await s.rig.say(.over(MemoryOver(.ended, "gone")))
+        try await drawn(s, page, .ended)
+        s.rig.session.programs([Self.run(2)])
+        try await drawn(s, page, .ended)
+        XCTAssertTrue(press("Open Again\u{2026}", in: page))
+        try await drawn(s, page, .opening)
+        await s.rig.say(.opened)
+        try await drawn(s, page, .needsAddress)
+        type(s, 0x2000)
+        try await drawn(s, page, .ready)
+        await save(s, 0x2000)
+        try await drawn(s, page, .several)
+        await beginSearch(s)
+        try await drawn(s, page, .searching)
+        await s.rig.answer(.success(.started))
+        await s.rig.say(.pathsFound(MemoryPathsFound(count: 37, end: .done)))
+        await until("the list") { !s.tool.givers.isEmpty }
+        await s.give(5000)
+        await until("the list is kept") { !s.starts.isBusy }
+        let tree = try await drawn(s, page, .several)
+        XCTAssertTrue(tree.contains { $0.reads("37 ways, each held in 2 starts") })
+        await open(s, Self.run(3))
+        try await drawn(s, page, .mayCheck)
+        await beginCheck(s)
+        await s.rig.say(.checkProgress(MemoryPathsCheckProgress(done: 20, all: 40, kept: 12)))
+        try await drawn(s, page, .checking)
+        await s.rig.say(.pathsChecked(MemoryPathsChecked(before: 37, kept: 31)))
+        await until("what is left") { !s.tool.givers.isEmpty }
+        await s.give(4000)
+        await until("checked") { !s.starts.isBusy }
+        try await drawn(s, page, .checked)
+        XCTAssertTrue(press("Show All Again", in: page))
+        await until("handed in") { !s.tool.tellers.isEmpty }
+        try await drawn(s, page, .taking)
+        s.tool.tell(.success(.pathsTaken(count: 37, depth: 5)))
+        await until("taken") { !s.starts.isBusy }
+        await check(s, kept: 0, takes: false)
+        try await drawn(s, page, .noneLeft)
+
+        s = await stage()
+        page = try host(s)
+        await save(s, 0x1000)
+        await open(s, Self.run(2))
+        await beginSave(s, 0x2000)
+        await s.rig.answer(.success(.started))
+        await s.rig.say(.mapStopped(words: "no room", isFull: true))
+        await until("over") { !s.starts.isBusy }
+        try await drawn(s, page, .noRoom)
+        await open(s, Self.run(3, "/Users/example/Other.app/Contents/MacOS/Other"))
+        try await drawn(s, page, .otherProgram)
+        XCTAssertTrue(press("Forget Starts", in: page))
+        try await drawn(s, page, .nothing)
+
+        s = await two()
+        page = try host(s)
+        await beginSearch(s, isOther: true)
+        await s.rig.answer(.success(.started))
+        await s.rig.say(.pathsFound(MemoryPathsFound(count: 2, end: .done)))
+        await until("the list") { !s.tool.givers.isEmpty }
+        await s.give(10)
+        await until("done") { !s.starts.isBusy }
+        try await drawn(s, page, .otherVersion)
+        XCTAssertTrue(press("Search With 2 Starts", in: page))
+        await until("handed in") { !s.tool.tellers.isEmpty }
+        s.tool.tell(.failure(.cannotTake))
+        await until("over") { !s.starts.isBusy }
+        try await drawn(s, page, .refused)
+
+        s = await stage()
+        page = try host(s)
+        for number in 1...4 {
+            if number > 1 { await open(s, Self.run(Int32(number))) }
+            await save(s, 0x7FFF_0000_0000 + UInt64(number), 5_000_000_000)
+        }
+        try await drawn(s, page, .several)
+        await open(s, Self.run(5))
+        try await drawn(s, page, .full)
+        XCTAssertEqual(seen, Set(ProcessLabStarts.State.allCases))
+    }
+    private func press(_ name: String, in e: Any, depth: Int = 0) -> Bool {
+        guard depth < 60, let o = e as? NSObject else { return false }
+        let press = NSSelectorFromString("accessibilityPerformPress")
+        if o.responds(to: Selector(("accessibilityLabel"))), o.value(forKey: "accessibilityLabel") as? String == name, o.responds(to: press) {
+            if let button = o as? NSAccessibilityProtocol { return button.accessibilityPerformPress() }
+            _ = o.perform(press)
+            return true
+        }
+        guard o.responds(to: Selector(("accessibilityChildren"))) else { return false }     // a column of a table has none
+        return (o.value(forKey: "accessibilityChildren") as? [Any] ?? []).contains { self.press(name, in: $0, depth: depth + 1) }
+    }
+
+    /// Until the first start is saved there is no line: the button stands at the right end beside the map, and what went wrong too.
+    func testBeforeTheFirstStartTheButtonAloneStandsBesideTheMap() async throws {
+        let off = AXTreeSupport.axOn()
+        defer { off() }
+        let s = await stage(), page = try host(s)
+        await beginSave(s, 0x1000)
+        await map(s, ProcessLabStarts.mostBytes + 1)
+        await until("over") { !s.starts.isBusy }
+        let tree = AXTreeSupport.poll(page) { $0.contains { $0.named("New Map") } && $0.contains { $0.named("Save This Start") } }
+        let new = try XCTUnwrap(tree.first { !$0.ignored && $0.named("New Map") }), save = try XCTUnwrap(tree.first { !$0.ignored && $0.named("Save This Start") })
+        XCTAssertEqual(new.frame.midY, save.frame.midY, accuracy: 1)
+        XCTAssertGreaterThan(save.frame.minX, new.frame.maxX)
+        XCTAssertEqual(save.help, ProcessLabStarts.whatSavingIsFor)
+        XCTAssertFalse(tree.contains { $0.names.contains { $0.contains(ProcessLabStarts.whatSavingIsFor) } })
+        XCTAssertTrue(tree.contains { $0.reads(ProcessLabStarts.tooLarge) })
+    }
+
+    /// The button beside the address, by a press in the window.
+    func testCancelIsThereWhileSomethingRunsForTheStartsAndEndsOnlyThat() async throws {
+        let off = AXTreeSupport.axOn()
+        defer { off() }
+        func cancel(_ s: Stage, _ page: NSView, _ what: String) async {
+            await s.rig.settle()
+            XCTAssertFalse(s.model.isBusy, "\(what): only the starts are at work")
+            let tree = AXTreeSupport.poll(page) { $0.contains { $0.named("Cancel") } && !$0.contains { $0.named("Search") } }
+            XCTAssertFalse(tree.contains { !$0.ignored && $0.named("Search") }, what)
+            XCTAssertTrue(press("Cancel", in: page), what)
+            await s.rig.settle()
+        }
+        var s = await stage(), page = try host(s)
+        await beginSave(s, 0x1000)
+        await map(s)
+        await until("the file") { !s.tool.givers.isEmpty }
+        await cancel(s, page, "saving")
+        XCTAssertFalse(s.starts.isBusy)
+        XCTAssertEqual(s.tool.cancels.count, 0, "the map is made")
+        XCTAssertTrue(s.model.made != nil)
+        await s.give(9)
+        await assertNothing(s, "saving")
+
+        s = await two()
+        page = try host(s)
+        s.starts.press(.search)
+        await until("handed in") { !s.tool.tellers.isEmpty }
+        await cancel(s, page, "searching")
+        XCTAssertFalse(s.starts.isBusy)
+        XCTAssertEqual(s.starts.starts.count, 2)
+        XCTAssertEqual(s.tool.startsAsked.last, .letGo)
+
+        s = await third()
+        page = try host(s)
+        await beginCheck(s)
+        await cancel(s, page, "checking")
+        XCTAssertEqual(s.tool.cancels, [nil])
+        await s.rig.say(.checkStopped(.cancelled, limit: 0))
+        XCTAssertFalse(s.starts.isBusy)
+        XCTAssertEqual(s.starts.list?.count, 37)
+        XCTAssertEqual(s.starts.starts.count, 2)
+    }
+
+    /// With permanent scroll bars, in each text size.
+    func testFiveWaysCanBeSeenInTheSmallestWindow() async throws {
+        _ = ThemeStore.shared
+        let scale = ThemeRuntime.scale
+        defer { ThemeRuntime.scale = scale }
+        for size in [0.85, 1, 1.15] {
+            ThemeRuntime.scale = size
+            let s = await two(), page = try host(s)
+            await search(s)
+            func pane(_ view: NSView) -> ProcessLabPathsPane? { view as? ProcessLabPathsPane ?? view.subviews.lazy.compactMap { pane($0) }.first }
+            for _ in 0..<3 {
+                page.layoutSubtreeIfNeeded()
+                await s.rig.settle()
+            }
+            XCTAssertEqual(page.bounds.height, ProcessLabPathsView.smallestSize(scale: size).height, accuracy: 0.5)
+            let table = try XCTUnwrap(pane(page)).table, scroll = try XCTUnwrap(table.enclosingScrollView)
+            scroll.scrollerStyle = .legacy
+            scroll.tile()
+            let room = scroll.contentView.bounds.height - (table.headerView?.frame.height ?? 0), row = table.rowHeight + table.intercellSpacing.height
+            XCTAssertGreaterThanOrEqual(room / row, 5, "\(room) for rows of \(row) at \(size)")
+            XCTAssertEqual(table.numberOfRows, 37)
+            await show(s, page, "five-\(size)")
+        }
+    }
+
+    /// What is looked at: one picture of each, when there is a folder for them.
+    func testPictures() async throws {
+        guard ProcessInfo.processInfo.environment["PROSPER_RENDER_DIR"] != nil else { throw XCTSkip("no folder") }
+        var s = await stage(), page = try host(s)
+        await show(s, page, "1-nothing")
+        await save(s, 0x6000_021C_4A10)
+        await show(s, page, "2-one")
+        await open(s, Self.run(2))
+        await save(s, 0x6000_01A3_0040)
+        await show(s, page, "3-two")
+        await search(s)
+        await show(s, page, "3b-two-and-ways")
+        await open(s, Self.run(3))
+        await show(s, page, "4-may-check")
+        await check(s, kept: 31)
+        await show(s, page, "5-checked")
+        await s.rig.say(.over(MemoryOver(.ended, "The program ended.")))
+        await show(s, page, "6-ended")
+        s = await stage()
+        page = try host(s)
+        for number in 1...4 {
+            if number > 1 { await open(s, Self.run(Int32(number))) }
+            await save(s, 0x7FFF_0000_0000 + UInt64(number), 5_000_000_000)
+        }
+        await show(s, page, "7-four")
+    }
+    private func show(_ s: Stage, _ page: NSView, _ name: String) async {
+        for _ in 0..<4 {
+            page.layoutSubtreeIfNeeded()
+            await s.rig.settle()
+        }
+        guard let picture = page.bitmapImageRepForCachingDisplay(in: page.bounds) else { return XCTFail(name) }
+        page.cacheDisplay(in: page.bounds, to: picture)
+        guard let png = picture.representation(using: .png, properties: [:]) else { return XCTFail(name) }
+        if let dir = ProcessInfo.processInfo.environment["PROSPER_RENDER_DIR"] { try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("starts-\(name).png")) }
     }
 
     // MARK: sec-1, H5 and H6

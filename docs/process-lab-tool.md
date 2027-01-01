@@ -156,6 +156,14 @@ access that only reads (`owner` is not the lab) gets `onlyReading`. No script, n
 the program as it runs stays. A cancel ends a taking (`takePaths`) as well, also one that still waits for its turn: each call knows how many cancels
 there were when it came. The list that was there stays then.
 
+**In the window (#3618).** One line between the options and the map (`ProcessLabStartsLine`), 32 high, with what to do next, each saved start with its
+time and address, and the buttons; all of it comes from `ProcessLabStarts.line`. Until the first start is saved there is no line, only Save This Start
+beside the map. Cancel ends what runs for the starts and nothing else: the tool has one cancel for whatever runs, so it does not hear of it while a
+search for a value, a look for texts or a map runs there (`runsBesidePaths`). A list that it takes all the same is let go, and the cancel of a check is
+sent once the other one is refused or over. Ways are checked once in each start. While the line waits for the program to start again and can be seen, the
+window of Process Lab reads its list of programs for "Open Again" (`waysWait`), also when that window is covered, and never otherwise. VoiceOver is
+told once how a saving, a search or a check ended, never while the window is hidden. The addresses stay in the window.
+
 ## The paths in it (#3478)
 
 `LabCall.pathsStart` searches that map for the ways to an address (`LabPaths`, `PointerPathsJob`), never beside a search or a map, and never

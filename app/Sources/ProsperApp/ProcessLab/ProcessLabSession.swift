@@ -150,6 +150,9 @@ final class ProcessLabSession: ObservableObject {
     /// The tool for them, and its turn. nil: no program is open, or this tool has no way for such files.
     var startsTool: (tool: any MemoryStartsTool, turn: Int)? { state == .open ? (tool as? any MemoryStartsTool).map { ($0, turn) } : nil }
     func isStill(_ turn: Int) -> Bool { self.turn == turn }
+    /// #3618: the tool was asked for something that a cancel without a name would end, and that is not of the paths. What still waits here for its
+    /// turn is none: the tool hears of it after the cancel. No map begins beside a check, so the end of one need not tell `othersEnded`.
+    var runsBesidePaths: Bool { running != nil || isLookingForTexts || isMapping }
     /// The tool has another list of paths now than the last search found; nil: none.
     func hasOtherPaths(_ found: MemoryPathsFound?) {
         pathsTurn += 1
@@ -213,7 +216,10 @@ final class ProcessLabSession: ObservableObject {
     private var lastTurn = 0, lastName = 1
     /// The tool does one search at a time, whoever wants it. Of a tab that went away it stays until the tool has ended it.
     private var running: Running? { didSet {
-        if running == nil, oldValue != nil { pause.searchEnded() }
+        if running == nil, oldValue != nil {
+            pause.searchEnded()
+            startsDoor.othersEnded()
+        }
         tellBusy()
     } }
 
@@ -619,7 +625,8 @@ final class ProcessLabSession: ObservableObject {
     /// #3514: for the window of the texts, which is the only one that asks for them.
     var onTexts: (TextsNews) -> Void = { _ in }
     /// The look that runs; each has another number, also those of another program.
-    private var textsNumber: UInt32?, lastTexts: UInt32 = 0
+    private var textsNumber: UInt32? { didSet { if textsNumber == nil, oldValue != nil { startsDoor.othersEnded() } } }
+    private var lastTexts: UInt32 = 0
     /// #3530: the search of the person that begins when this look has ended, which it was told to.
     private var afterTexts: (tab: ProcessLabTab, number: Int, begin: @MainActor () -> Void)?
 

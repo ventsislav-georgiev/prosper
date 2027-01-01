@@ -430,6 +430,7 @@ final class ProcessLabWindow {
         guard let model else { return }
         let window = ways ?? makeWays(model)
         ways = window
+        window.model.starts.onWait = { [weak model] in model?.waysWait = $0 }
         window.show()
         if let address { window.model.show(address) }
     }

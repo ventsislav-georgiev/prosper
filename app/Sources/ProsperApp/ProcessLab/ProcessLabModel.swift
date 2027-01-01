@@ -143,9 +143,12 @@ final class ProcessLabModel: ObservableObject {
         if isVisible { readOwnTypes() }     // another Prosper may have saved meanwhile
     } } }
 
+    /// #3618: the saved starts in the window of the ways wait for the program, and can be seen. `last`: the session tells of a state before it has it.
+    var waysWait = false { didSet { if waysWait != oldValue { watchPrograms(last) } } }
+
     /// The list is read while a person picks, and while the same program may start again.
     private func watchPrograms(_ state: ProcessLabSession.State? = nil) {
-        picker.isSeen = isVisible && (sheet == .picker || (state ?? session.state) == .over)
+        picker.isSeen = waysWait || isVisible && (sheet == .picker || (state ?? session.state) == .over)
         picker.isListOpen = isVisible && sheet == .picker
         // #3511
         picker.offers.isSeen = isVisible && [.none, .over].contains(state ?? session.state)

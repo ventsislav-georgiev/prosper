@@ -9,7 +9,7 @@
      "old": "    func searchEnded() {\n        (bySearch, search) = (false, nil)", "new": "    func searchEnded() {\n        (byPerson, bySearch, search) = (false, false, nil)",
      "expect": "killed", "filter": "ProcessLabPauseTests/testAPauseOfThePersonStaysAfterASearch", "note": "what the person paused would go on by itself"},
     {"name": "m3_a_search_that_ends_leaves_it_paused", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
-     "old": "if running == nil, oldValue != nil { pause.searchEnded() }", "new": "if running == nil, oldValue != nil, case .between = panel.phase { pause.searchEnded() }",
+     "old": "            pause.searchEnded()\n", "new": "            if case .between = panel.phase { pause.searchEnded() }\n",
      "expect": "killed", "filter": "ProcessLabPauseTests/testASearchPausesFirstAndEachEndLetsGoOn", "note": "a search that is broken off would leave the program paused"},
     {"name": "m4_the_pause_needs_no_right", "file": "app/Sources/ProcessMemoryToolCore/LabServer.swift",
      "old": "            case .pause:\n                guard let mayChange else", "new": "            case .pause:\n                guard let mayChange = mayChange ?? question.map({ LabYes($0.about, .change) }) else",

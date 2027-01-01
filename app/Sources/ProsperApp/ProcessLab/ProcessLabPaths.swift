@@ -467,7 +467,7 @@ final class ProcessLabPaths: ObservableObject {
 
     var countWords: String {
         guard let found else { return "Ways" }
-        let all = found.count == 1 ? "1 way" : "\(number(found.count)) ways"
+        let all = (found.count == 1 ? "1 way" : "\(number(found.count)) ways") + (starts.heldWords.map { ", \($0)" } ?? "")
         let end = switch found.end {
         case .done: ""
         case .cancelled: ", cancelled: there may be more"

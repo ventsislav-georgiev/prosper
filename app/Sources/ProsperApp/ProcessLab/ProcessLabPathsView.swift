@@ -7,17 +7,18 @@ struct ProcessLabPathsView: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var model: ProcessLabPaths
     @ObservedObject var goTo: ProcessLabGoTo
+    @ObservedObject var starts: ProcessLabStarts
     static let voice = "Address the ways lead to"
     static let goOn = "Go On", stop = "Stop Here", newMap = "New Map"
     nonisolated static func usualSize(scale: CGFloat) -> NSSize { NSSize(width: 960 * scale, height: 640 * scale) }
     nonisolated static func smallestSize(scale: CGFloat) -> NSSize { NSSize(width: 800 * scale, height: 500 * scale) }
 
-    init(model: ProcessLabPaths) { (self.model, goTo) = (model, model.goTo) }
+    init(model: ProcessLabPaths) { (self.model, goTo, starts) = (model, model.goTo, model.starts) }
 
     private typealias Field = ProcessLabPathsForm.Field
 
     var body: some View {
-        let read = model.read
+        let read = model.read, line = starts.line
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: sz(6)) {
                 HStack(alignment: .firstTextBaseline, spacing: sz(8)) {
@@ -31,7 +32,11 @@ struct ProcessLabPathsView: View {
             }
             .padding(.horizontal, sz(10)).padding(.vertical, sz(6)).background(Neon.card).zIndex(1)
             border
-            work
+            if line.isShown {
+                ProcessLabStartsLine(line: line, press: press)
+                border
+            }
+            work(line)
             border
             bar
             border
@@ -60,8 +65,8 @@ struct ProcessLabPathsView: View {
                 label("Address")
                 ProcessLabGoToField(goTo: goTo, voice: Self.voice, hint: "Your names, functions, files and numbers, as in [health+8]+10. Down chooses a name, Return searches.") { [weak model] in model?.search() }
                     .overlay(alignment: .topLeading) { if !goTo.rows.isEmpty { ProcessLabGoToList(goTo: goTo).frame(minWidth: sz(340)).fixedSize(horizontal: false, vertical: true).offset(y: sz(23)) } }
-                if model.isBusy {
-                    ProcessButton(title: "Cancel") { [weak model] in model?.cancel() }.help("Ends the search; what was found stays (Escape)")
+                if model.isBusy || starts.isBusy {
+                    ProcessButton(title: "Cancel") { [weak model] in model?.cancel() }.help(starts.isBusy ? ProcessLabStarts.Act.cancel.help : "Ends the search; what was found stays (Escape)")
                 } else {
                     ProcessButton(title: "Search", isOn: model.whyNotSearch == nil) { [weak model] in model?.search() }
                         .help(Text(verbatim: model.whyNotSearch ?? "Searches for ways over pointers to this address (Return)")).accessibilityHint(Text(verbatim: model.whyNotSearch ?? ""))
@@ -151,14 +156,18 @@ struct ProcessLabPathsView: View {
 
     // MARK: the map, and what runs
 
-    @ViewBuilder private var work: some View {
+    private var press: (ProcessLabStarts.Act) -> Void { { [weak starts] in starts?.press($0) } }
+
+    private func work(_ line: ProcessLabStarts.Line) -> some View {
         HStack(spacing: sz(8)) {
             switch model.work {
             case .none:
-                Text(verbatim: model.mapWords).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(2).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-                if model.made != nil {
+                Text(verbatim: line.besideMap ?? model.mapWords).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(2).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                if model.made != nil, !starts.isBusy {
                     ProcessButton(title: Self.newMap) { [weak model] in model?.newMap() }.help("Makes the map anew, with the pointers of now. The ways stay until you search again.")
                 }
+                // #3618: alone, until the first start is saved.
+                if !line.isShown, let save = line.buttons.first(where: { $0.act == .save }) { ProcessLabStartsButton(button: save, press: press) }
             case .asks:
                 Image(systemName: "questionmark.circle").foregroundStyle(Neon.textPrimary).accessibilityHidden(true)
                 Text(verbatim: model.progress).font(Neon.font(12, weight: .semibold)).foregroundStyle(Neon.textPrimary).lineLimit(2).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)

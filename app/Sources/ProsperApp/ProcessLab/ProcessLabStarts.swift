@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Foundation
 import ProcessMemoryCore
@@ -35,11 +36,27 @@ final class ProcessLabStarts: ObservableObject {
         case nothing, saving, searching, checking, taking, opening
         case waitsForRestart, ended, needsAddress, ready, several, mayCheck, checked, noneLeft, otherProgram, otherVersion, sameStart, full, noRoom, refused
     }
-    enum Act: Equatable { case save, search, forget, check, keep, showAll, openAgain, cancel }
+    enum Act: Equatable {
+        case save, search, forget, check, keep, showAll, openAgain, cancel
+        /// What it does.
+        var help: String {
+            switch self {
+            case .save: ProcessLabStarts.whatSavingIsFor
+            case .search: "Searches for ways that hold in all saved starts"
+            case .forget: "Frees the space of the saved starts. They cannot be had back."
+            case .check: "Keeps the ways that lead to the address in the field now"
+            case .keep: "Goes on with these ways only"
+            case .showAll: "Shows the ways from before the check again"
+            case .openAgain: "Opens the program that was started again. You are asked first."
+            case .cancel: "Ends this. The saved starts stay (Escape)."
+            }
+        }
+    }
     struct Button: Equatable {
         let act: Act, title: String
         /// Why it is grey; nil: it is not.
         let whyNot: String?
+        var hint: String { whyNot ?? act.help }
     }
     struct Saved: Equatable { let time: String, address: String, spoken: String }
     struct Line: Equatable {
@@ -48,7 +65,17 @@ final class ProcessLabStarts: ObservableObject {
         let starts: [Saved]
         /// Why the last press came to nothing.
         let note: String?
+        /// Before the first start is saved there is no line, only the button beside the map.
+        var isShown: Bool { !starts.isEmpty }
+        /// All that is said.
+        var words: String { (note.map { $0 + " " } ?? "") + sentence }
+        /// What is said beside the map while there is no line; nil: nothing but what the map says.
+        var besideMap: String? { isShown ? nil : state == .nothing ? note : words }
+        /// The whole of it with each start, also where it is cut: for the mouse, and for VoiceOver.
+        var hint: String { ([words] + starts.map(\.spoken)).joined(separator: "\n") }
+        var spoken: String { ([words] + starts.map { $0.spoken + "." }).joined(separator: " ") }
     }
+    nonisolated static let whatSavingIsFor = "Saves where everything lies now. After the program starts again, Prosper can tell which ways still hold."
 
     @Published private(set) var starts: [Start] = []
     /// What was found with the starts, or kept after a check.
@@ -62,6 +89,16 @@ final class ProcessLabStarts: ObservableObject {
     @Published private(set) var isOtherBuild = false
     @Published private var isListRefused = false
 
+    /// #3618: the end of a saving, a search or a check, for VoiceOver. Only while the window can be seen.
+    var speak: (String) -> Void = {
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: $0, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+    }
+    /// #3618: whether the line waits on screen for the program to start again. The window of Process Lab reads the list of programs then, without
+    /// which "Open Again" would never hear of the new start while that window is covered.
+    var onWait: (Bool) -> Void = { _ in }
+    private var waits = false { didSet { if waits != oldValue { onWait(waits) } } }
+
     private let session: ProcessLabSession
     private weak var paths: ProcessLabPaths?
     private var watches: Set<AnyCancellable> = []
@@ -71,6 +108,8 @@ final class ProcessLabStarts: ObservableObject {
     private var turn = 0
     /// The tool searches with the starts: what it has found by a cancel stays.
     private var isFinding = false
+    /// The check is over, and only the file of what it left is on its way: there is nothing to cancel any more.
+    private var isKeeping = false
     /// The tool has `checked`, or else `list`; and whether that was tried by itself since the program was opened.
     private var isHandedIn = false, wasTried = false
     /// The list on screen came from an earlier start, or a check made it of such a one. The tool lets go of it with the starts.
@@ -86,6 +125,7 @@ final class ProcessLabStarts: ObservableObject {
         for one in [paths.objectWillChange.eraseToAnyPublisher(), paths.goTo.objectWillChange.eraseToAnyPublisher(), session.$openAgain.map { _ in () }.eraseToAnyPublisher()] {
             one.sink { [weak self] in self?.objectWillChange.send() }.store(in: &watches)
         }
+        session.$state.sink { [weak self] in self?.lookForRestart($0) }.store(in: &watches)     // told a moment before it stands there
     }
 
     // MARK: where it stands
@@ -106,8 +146,9 @@ final class ProcessLabStarts: ObservableObject {
 
     /// "each held in 2 starts", to stand behind the number of ways; nil: nothing is known of them but the start that runs.
     var heldWords: String? {
-        guard let count = (checked ?? list)?.runs.count, count > 1 else { return nil }
-        return "each held in \(number(UInt64(count))) starts"
+        guard let ways = checked ?? list, ways.count > 0, ways.runs.count > 1 else { return nil }
+        let count = ways.runs.count
+        return (ways.count == 1 ? "" : "each ") + "held in \(number(UInt64(count))) starts"
     }
 
     private static let busy = "Wait until it is done, or cancel it"
@@ -139,7 +180,9 @@ final class ProcessLabStarts: ObservableObject {
     }
     var whyNotCheck: String? {
         if let no = whyNotNow { return no }
-        if (checked ?? list)?.file == nil { return "There are no ways to check" }
+        guard let ways = checked ?? list, ways.file != nil else { return "There are no ways to check" }
+        // Found or checked in this very start: they all lead there, or the person has just been told which do.
+        if let run, ways.runs.contains(run) { return "Start the program again first" }
         return whyNotAddress
     }
 
@@ -165,8 +208,19 @@ final class ProcessLabStarts: ObservableObject {
     }
     private func end(_ words: String? = nil) {
         turn += 1
-        (work, isFinding) = (.none, false)
+        (work, isFinding, isKeeping) = (.none, false, false)
         if let words { note = words }
+    }
+    /// As `end`, for one that the person neither cancelled at once nor forgot, and that no end of the program took away.
+    private func done(_ words: String? = nil) {
+        let was = work
+        end(words)
+        switch was {
+        case .none, .taking: return
+        case .saving, .searching, .checking: break
+        }
+        guard paths?.isVisible == true else { return }
+        speak((was == .searching && list != nil ? paths.map { $0.countWords + ". " } ?? "" : "") + line.words)
     }
 
     /// A new map, always: the pointers move, and an old one may not know the address. It is saved for this start and this address; one that was
@@ -181,9 +235,9 @@ final class ProcessLabStarts: ObservableObject {
                 guard let self, turn == mine else { return }
                 guard isThere, case .there(let map) = session.pointersMap else {
                     hasNoRoom = session.mapWasFull
-                    return end()
+                    return done()
                 }
-                guard fits(map.size, program.id) else { return end(Self.tooLarge) }
+                guard fits(map.size, program.id) else { return done(Self.tooLarge) }
                 Task { [weak self] in await self?.hand(Start.Plan(program: program, address: address, typed: typed, inApple: inApple), mine) }
             }
         }
@@ -193,13 +247,13 @@ final class ProcessLabStarts: ObservableObject {
         guard turn == mine else { return }
         switch answer {
         case .success(let file)?:
-            guard fits(file.size, plan.program.id) else { return end(Self.tooLarge) }
-            guard starts.count < Self.most || here != nil else { return end(Self.mostWords) }
+            guard fits(file.size, plan.program.id) else { return done(Self.tooLarge) }
+            guard starts.count < Self.most || here != nil else { return done(Self.mostWords) }
             starts.removeAll { $0.run == plan.program.id }
             starts.append(Start(run: plan.program.id, at: session.mapMadeAt ?? Date(), address: plan.address, file: file, typed: plan.typed, inApple: plan.inApple))
             program = (plan.program.path, paths?.program ?? "")
-            end()
-        case .failure(let no)?: end(no.words ?? MemoryNo.cannotHand.words)
+            done()
+        case .failure(let no)?: done(no.words ?? MemoryNo.cannotHand.words)
         case nil: end()
         }
     }
@@ -218,7 +272,7 @@ final class ProcessLabStarts: ObservableObject {
         if paths.hasMap(inApple: here.inApple) { return go() }
         paths.makeMap(inApple: here.inApple) { [weak self] isThere in
             guard let self, turn == mine else { return }
-            if isThere { go() } else { end() }
+            if isThere { go() } else { done() }
         }
     }
     private func compare(_ here: Start, _ others: [Start], _ settings: PointerSearchSettings, _ mine: Int) async {
@@ -230,7 +284,7 @@ final class ProcessLabStarts: ObservableObject {
             case .failure(let no)?:
                 door.letGo()
                 if no == .cannotTake { for place in starts.indices where starts[place].run == one.run { starts[place].isRefused = true } }
-                return end(no.words)
+                return done(no.words)
             case nil: return end()
             }
         }
@@ -246,7 +300,7 @@ final class ProcessLabStarts: ObservableObject {
             // The tool has what it had. The starts that it took were for this search.
             if wasMine {
                 door.letGo()
-                end()
+                done()
             }
             return
         }
@@ -255,7 +309,7 @@ final class ProcessLabStarts: ObservableObject {
         // A search that did not even begin leaves the starts in the tool.
         guard case .found(let found) = how else {
             door.letGo()
-            return end()
+            return done()
         }
         let runs = Set(starts.map(\.run)), depth = paths?.depth ?? 0, mine = turn
         Task { [weak self] in
@@ -273,7 +327,7 @@ final class ProcessLabStarts: ObservableObject {
         case nil: return end()
         }
         isHandedIn = true
-        if case .failure? = answer { end("The ways could not be saved, so they go with the program.") } else { end() }
+        if case .failure? = answer { done("The ways could not be saved, so they go with the program.") } else { done() }
     }
 
     /// Keeps the ways that lead to the address in the field now. Only the person knows it, so this is never done by itself. What was there before
@@ -295,8 +349,10 @@ final class ProcessLabStarts: ObservableObject {
                 door.check(address, progress: { [weak self] now in if let self, turn == mine { work = .checking(now) } }, end: { [weak self] how in
                     guard let self, turn == mine else { return }
                     switch how {
-                    case .done(let new)?: Task { [weak self] in await self?.keepChecked(new, depth, runs, mine) }
-                    case .stopped(let words)?: end(words)
+                    case .done(let new)?:
+                        isKeeping = true
+                        Task { [weak self] in await self?.keepChecked(new, depth, runs, mine) }
+                    case .stopped(let words)?: done(words)
                     case nil: end()
                     }
                 })
@@ -304,10 +360,12 @@ final class ProcessLabStarts: ObservableObject {
         }
     }
     private func keepChecked(_ new: MemoryPathsChecked, _ depth: Int, _ runs: Set<ProcessIdentity>, _ mine: Int) async {
+        // The starts were forgotten, or the program went, since the tool said so.
+        guard turn == mine else { return }
         paths?.showOther(MemoryPathsFound(count: new.kept, end: .done, missing: new.missing, changed: new.changed), depth: depth)
         guard new.kept > 0 else {
             (checked, isHandedIn) = (Ways(file: nil, count: 0, depth: depth, runs: runs), true)
-            return end()
+            return done()
         }
         let answer = await door.handPaths()
         guard turn == mine else { return }
@@ -350,7 +408,7 @@ final class ProcessLabStarts: ObservableObject {
             return true
         case .failure(let no)?:
             isListRefused = no == .cannotTake
-            end(no.words)
+            done(no.words)
         case nil: end()
         }
         return false
@@ -358,7 +416,7 @@ final class ProcessLabStarts: ObservableObject {
 
     func openAgain() { session.openItAgain() }
 
-    /// What has ended by itself meanwhile stays.
+    /// What runs for the starts, and nothing else. What has ended by itself meanwhile stays.
     func cancel() {
         switch work {
         case .none: break
@@ -371,6 +429,7 @@ final class ProcessLabStarts: ObservableObject {
                 paths?.cancelWork()
                 door.letGo()
             }
+        case .checking where isKeeping: break
         case .checking:
             if door.isChecking { door.cancel() } else { stopTaking() }
         case .taking: stopTaking()
@@ -402,6 +461,7 @@ final class ProcessLabStarts: ObservableObject {
     private func drop() {
         (starts, list, checked, program) = ([], nil, nil, nil)
         (note, hasNoRoom, isOtherBuild, isListRefused, isHandedIn, isTaken) = (nil, false, false, false, false, false)
+        lookForRestart()
     }
 
     // MARK: from the window
@@ -416,10 +476,15 @@ final class ProcessLabStarts: ObservableObject {
 
     /// The ways of the earlier start are handed in once when something of the window can be seen: the rows show where each leads now.
     func look() {
+        lookForRestart()
         guard let paths, paths.isVisible, isOpen, isOurs, !isBusy, !paths.isBusy, !isHandedIn, !wasTried, let ways = checked ?? list, let file = ways.file else { return }
         wasTried = true
         let mine = begin(.taking)
         Task { [weak self] in if let self, await take(file, depthOf: ways, mine) { end() } }
+    }
+
+    private func lookForRestart(_ state: ProcessLabSession.State? = nil) {
+        waits = !starts.isEmpty && paths?.isVisible == true && (state ?? session.state) == .over
     }
 
     /// With the window of Process Lab, which is closed too when the lab is switched off and when Prosper ends.
@@ -465,7 +530,7 @@ final class ProcessLabStarts: ObservableObject {
         case .taking: return (.taking, "Following the ways in this start\u{2026}", [.cancel])
         }
         if starts.isEmpty, list == nil {
-            return (.nothing, "Saves where everything lies now. After the program starts again, Prosper can tell which ways still hold.", [.save])
+            return (.nothing, Self.whatSavingIsFor, [.save])
         }
         if session.state == .opening { return (.opening, "Prosper is opening the program. \(saved(starts.count)).", [.forget]) }
         guard isOpen else { return (.ended, "The program has ended. \(saved(starts.count)). Start it again and open it here; Prosper asks you as before.", [.openAgain, .forget]) }

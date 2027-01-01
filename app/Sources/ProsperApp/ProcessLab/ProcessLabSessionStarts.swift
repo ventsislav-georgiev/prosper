@@ -56,8 +56,18 @@ final class ProcessLabStartsDoor {
     /// Whatever the tool still has of saved starts goes too. Nobody waits for it.
     func letGo() { session?.startsTool?.tool.letGoStarts { _ in } }
 
-    /// The one long job that runs, which is the one of whoever asks.
-    func cancel() { session?.startsTool?.tool.cancel() }
+    /// Ends a taking or the check, and nothing else. The tool has one cancel for whatever runs, so it does not hear of this one while a search for a
+    /// value, a look for texts or a map runs there. A list that it takes all the same is let go by whoever asked. A check never runs beside those:
+    /// either it is refused, or the other one is, and then it is cancelled.
+    func cancel() {
+        guard let session, !session.runsBesidePaths else { return waitsToCancel = isChecking }
+        waitsToCancel = false
+        session.startsTool?.tool.cancel()
+    }
+    /// The person has cancelled the check, which the tool could not be told yet.
+    private var waitsToCancel = false
+    /// What ran beside it is over.
+    func othersEnded() { if waitsToCancel, isChecking { cancel() } }
 
     // MARK: the check
 
@@ -65,7 +75,7 @@ final class ProcessLabStartsDoor {
     func check(_ address: UInt64, progress: @escaping @MainActor (MemoryPathsCheckProgress) -> Void, end: @escaping @MainActor (CheckEnd?) -> Void) {
         guard let session, let turn = session.startsTool?.turn, checking == nil else { return end(nil) }
         // Now, not with the answer: a short check may be done before that comes.
-        (checking, isGivenUp) = ((progress, end), false)
+        (checking, isGivenUp, waitsToCancel) = ((progress, end), false, false)
         Task { [weak self, weak session] in
             let answer = await session?.reply(.checkPaths(address))
             guard let self, session?.isStill(turn) == true else { return }      // `drop` has told them
