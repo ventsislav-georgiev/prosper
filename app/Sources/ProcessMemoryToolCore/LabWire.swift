@@ -38,7 +38,8 @@ package enum LabWire {
     /// #3496: a formula as a rule, and a word of its own for a repeated search whose base is gone.
     /// #3514: the texts in the memory, and one more open call for them.
     /// #3559: what the tool may do (LabReach), in the opening.
-    package static let version: UInt8 = 10
+    /// #3560: a word of its own for the end after ten minutes without a call (11 and 12 belong to #3570 and #3564).
+    package static let version: UInt8 = 13
     /// Of one search: no more are kept at a time (ScanShelf).
     package static let mostForgotten = 1000
     package static let mostPieces = 1000, mostBytes = 1 << 20, mostRows = 1000, mostRegions = 1000

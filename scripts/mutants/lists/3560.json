@@ -1,0 +1,62 @@
+{
+ "entry": 3560,
+ "filter": "ProcessMemoryToolOnlyReadingTests",
+ "mutants": [
+  {
+   "name": "a-call-does-not-start-them-anew",
+   "file": "app/Sources/ProcessMemoryToolCore/LabServer.swift",
+   "old": "calls.insert(number).inserted else { return finish(.broken) }\n            useBegins()\n",
+   "new": "calls.insert(number).inserted else { return finish(.broken) }\n",
+   "filter": "ProcessMemoryToolOnlyReadingTests/testEachCallStartsTheTenMinutesAnew",
+   "expect": "killed"
+  },
+  {
+   "name": "they-run-while-texts-are-looked-for",
+   "file": "app/Sources/ProcessMemoryToolCore/LabServer.swift",
+   "old": "        guard reach == .onlyReading, running == 0 else { return nil }\n",
+   "new": "        guard reach == .onlyReading else { return nil }\n",
+   "filter": "ProcessMemoryToolOnlyReadingTests/testTheyDoNotRunWhileTextsAreLookedForAndBeginAnewAfterwards",
+   "expect": "killed"
+  },
+  {
+   "name": "a-question-stands-for-good",
+   "file": "app/Sources/ProcessMemoryToolCore/LabServer.swift",
+   "old": "        case .judging, .asking, .opening, .open: break\n        case .new, .waiting, .leaving, .ended: return nil\n",
+   "new": "        case .judging, .opening, .open: break\n        case .new, .waiting, .asking, .leaving, .ended: return nil\n",
+   "filter": "ProcessMemoryToolOnlyReadingTests/testAQuestionThatStandsGoesAfterTenMinutes",
+   "expect": "killed"
+  },
+  {
+   "name": "a-call-after-sleep-is-answered",
+   "file": "app/Sources/ProcessMemoryToolCore/LabServer.swift",
+   "old": "        if endsUnused() { return }\n",
+   "new": "",
+   "filter": "ProcessMemoryToolOnlyReadingTests/testCallsAfterSleepOverTheEndGetTheEndAndNoAnswer",
+   "expect": "killed"
+  },
+  {
+   "name": "what-was-under-way-goes-on",
+   "file": "app/Sources/ProcessMemoryToolCore/LabServer.swift",
+   "old": "            self.endsUnused()\n            body(self)\n",
+   "new": "            body(self)\n",
+   "filter": "ProcessMemoryToolOnlyReadingTests/testWhatWasUnderWayInSleepDoesNotGoOn",
+   "expect": "killed"
+  },
+  {
+   "name": "the-lab-has-the-limit-too",
+   "file": "app/Sources/ProcessMemoryToolCore/LabServer.swift",
+   "old": "        guard reach == .onlyReading else { return }\n        used = system.clock()\n",
+   "new": "        used = system.clock()\n",
+   "filter": "ProcessMemoryToolOnlyReadingTests/testTheLabHasNoSuchLimit",
+   "expect": "killed"
+  },
+  {
+   "name": "it-starts-without-the-core-limit",
+   "file": "app/Sources/ProcessMemoryToolCore/LabProgram.swift",
+   "old": "        guard noCoreFile() else { return nil }\n",
+   "new": "        _ = noCoreFile()\n",
+   "filter": "ProcessMemoryToolOnlyReadingTests/testTheCoreLimitComesBeforeThePort",
+   "expect": "killed"
+  }
+ ]
+}

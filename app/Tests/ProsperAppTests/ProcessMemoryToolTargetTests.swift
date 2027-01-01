@@ -169,6 +169,17 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
         for word in ["activate", "NSWindow", "NSPanel", "orderFront", ".environment", "getenv"] { XCTAssertFalse(main.contains(word), word) }
     }
 
+    /// #3560: the limit is set in one place, by the program itself and before its server, and the ten minutes go on in sleep: no row can put
+    /// the Mac to sleep, so the two clocks are read here.
+    func testTheProgramGivesUpCoreFilesFirstAndItsClockGoesOnInSleep() throws {
+        let main = try XCTUnwrap(sources("ProsperMemoryTool")["main.swift"]), core = try sources("ProcessMemoryToolCore")
+        let limit = try XCTUnwrap(main.range(of: "noCoreFile: LabProgram.noCoreFile, person:")), server = try XCTUnwrap(main.range(of: "LabServer(pipe:"))
+        XCTAssertLessThan(limit.lowerBound, server.lowerBound)
+        XCTAssertEqual(try Self.targets.map { try sources($0).values.map { count("setrlimit(", $0) }.reduce(0, +) }, [1, 0, 0, 0])
+        XCTAssertTrue(try XCTUnwrap(core["LabSystem.swift"]).contains("{ clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) }"))
+        XCTAssertTrue(try XCTUnwrap(core["LabAlarm.swift"]).contains("fflags: UInt32(NOTE_NSECONDS | NOTE_MACH_CONTINUOUS_TIME)"))
+    }
+
     /// No word of a start makes an asker in a release: the only one is the window that main.swift hands over.
     func testNoReleasePathMakesAnAsker() throws {
         for target in Self.targets {

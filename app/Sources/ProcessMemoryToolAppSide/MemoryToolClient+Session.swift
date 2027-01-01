@@ -195,6 +195,7 @@ extension MemoryToolEnd {
             switch why {
             case .gone, .targetEnded: MemoryOver(.ended, why.words)
             case .cancelled: MemoryOver(.cancelled, why.words)
+            case .unused: MemoryOver(.stopped, why.words)
             case .system, .itself, .parent, .anotherProgram, .otherUser, .apple, .hardened, .prosper, .protected, .unreadable, .no, .notAllowed:
                 MemoryOver(.refused, why.words)
             }

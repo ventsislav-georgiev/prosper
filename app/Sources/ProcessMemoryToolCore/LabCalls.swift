@@ -54,6 +54,8 @@ package enum LabFailure: UInt8, Sendable, CaseIterable {
     case cancelled
     /// The program ended, or became another one, after it was opened or while it was asked for.
     case targetEnded
+    /// #3560: started as only reading, and no call came for ten minutes (LabServerLimits.unused).
+    case unused
 
     /// For a person. Names no program, no address and no value.
     package var words: String {
@@ -70,6 +72,7 @@ package enum LabFailure: UInt8, Sendable, CaseIterable {
         case .notAllowed: "macOS did not allow it."
         case .cancelled: "Cancelled."
         case .targetEnded: "The program ended."
+        case .unused: "Access ended after ten minutes without use."
         }
     }
 }

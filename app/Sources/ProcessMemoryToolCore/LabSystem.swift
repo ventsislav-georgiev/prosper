@@ -52,6 +52,12 @@ package struct LabSystem: Sendable {
         try MachWriter(port: port, expecting: target)
     }
 
+    /// #3560: nanoseconds of the clock for the ten minutes. CLOCK_MONOTONIC_RAW: nobody can set it, and it goes on while the Mac sleeps
+    /// (CLOCK_UPTIME_RAW and DispatchTime stand still then).
+    package var clock: @Sendable () -> UInt64 = { clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) }
+    /// Calls once on the queue, after so many nanoseconds of that clock; nil: macOS gave none.
+    package var alarm: @Sendable (UInt64, DispatchQueue, @escaping @Sendable () -> Void) -> LabAlarm? = LabAlarm.system
+
     /// #3467: how old a left-over file is.
     package var date: @Sendable () -> Date = { Date() }
     /// What a map is made from.

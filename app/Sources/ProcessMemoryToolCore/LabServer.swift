@@ -18,6 +18,8 @@ package struct LabServerLimits: Sendable {
     package var hold = 0.1
     /// The control port goes back once nothing was changed or held for so long.
     package var idle = 60.0
+    /// #3560: nanoseconds. Started as only reading, the tool ends once no call came for so long.
+    package var unused: UInt64 = 600_000_000_000
     package init() {}
 }
 
@@ -27,6 +29,7 @@ package struct LabServerLimits: Sendable {
 /// once, on it, and then the process must end: that frees whatever still waits.
 /// #3411: it changes the program only after a yes that says so, by LabHand. Every end stops that first.
 /// #3559: started as only reading it has no LabHand, takes no yes for changing and answers only LabCall.isOnlyReading.
+/// #3560: and it ends by itself after ten minutes without a call.
 package final class LabServer: @unchecked Sendable {
     private enum State { case new, waiting, judging, asking, opening, open, leaving, ended }
 
@@ -70,6 +73,10 @@ package final class LabServer: @unchecked Sendable {
     private let out = LabOutbox()
     private var isPushing = false
     private var lastPush = 0.0
+    /// #3560: when the last call came, or the last look for texts ended, by `system.clock`. Only kept when started as only reading.
+    private var used: UInt64 = 0
+    /// The one that stands. It may be for an earlier call: then it is set anew when it rings.
+    private var alarm: LabAlarm?
 
     /// Takes ownership of `pipe`.
     package init(pipe: Int32, queue: DispatchQueue, peer: StagePeer, system: LabSystem, asker: (any LabAsking)?, settings: ScanSettings,
@@ -85,8 +92,13 @@ package final class LabServer: @unchecked Sendable {
         queue.asyncAfter(deadline: .now() + seconds) { [weak self] in if let self { body(self) } }
     }
 
-    /// From any other thread.
-    private func later(_ body: @escaping @Sendable (LabServer) -> Void) { queue.async { body(self) } }
+    /// From any other thread. What was under way when the ten minutes ended, perhaps in sleep, finds the tool leaving.
+    private func later(_ body: @escaping @Sendable (LabServer) -> Void) {
+        queue.async {
+            self.endsUnused()
+            body(self)
+        }
+    }
 
     private func begin() {
         guard state == .new else { return }
@@ -111,6 +123,8 @@ package final class LabServer: @unchecked Sendable {
     }
 
     private func read() {
+        // Before anything is taken: the alarm may come behind it, above all after sleep.
+        if endsUnused() { return }
         switch StagePipe.receive(pipe) {
         case .nothing: return
         case .end: return finish(.done)
@@ -140,6 +154,7 @@ package final class LabServer: @unchecked Sendable {
             }
         case .call(let number, let call):
             guard state == .open, let work, calls.count < LabWire.mostOpen, calls.insert(number).inserted else { return finish(.broken) }
+            useBegins()
             let reply: @Sendable (LabReply?) -> Void = { [weak self] reply in self?.later { $0.answered(number, reply) } }
             // #3559: before anything else is looked at, so that no call for changing comes further.
             guard reach == .lab || call.isOnlyReading else { return answered(number, .refused(.onlyReading)) }
@@ -178,6 +193,8 @@ package final class LabServer: @unchecked Sendable {
         state = .judging
         target = open.target
         reach = open.reach
+        useBegins()
+        guard state == .judging else { return }
         // From here on an exec or an end is the end of all of it, also of a yes. One before this line shows in `again`.
         watch = system.watch(open.target.pid) { [weak self] in self?.later { $0.targetEnded() } }
         Task { [weak self, system] in
@@ -321,7 +338,10 @@ package final class LabServer: @unchecked Sendable {
 
     private func scanEnded(_ news: LabNews?) {
         guard state == .open else { return }
-        if news?.isEnd ?? true { running -= 1 }
+        if news?.isEnd ?? true {
+            running -= 1
+            if running == 0 { useBegins() }
+        }
         guard let news else { return targetEnded() }
         say(.news(news))
     }
@@ -337,6 +357,46 @@ package final class LabServer: @unchecked Sendable {
             if let news = $0.work?.telling, $0.out.isEmpty { $0.say(.news(news)) }
             $0.tellProgress()
         }
+    }
+
+    // MARK: ten minutes without a call
+
+    /// What is left of them; nil: they do not run. The lab has none, and while texts are looked for a person waits. They run while
+    /// the question stands, and while macOS asks.
+    private var left: UInt64? {
+        guard reach == .onlyReading, running == 0 else { return nil }
+        switch state {
+        case .judging, .asking, .opening, .open: break
+        case .new, .waiting, .leaving, .ended: return nil
+        }
+        let now = system.clock(), gone = now > used ? now - used : 0
+        return gone < limits.unused ? limits.unused - gone : 0
+    }
+
+    /// From here on they count anew.
+    private func useBegins() {
+        guard reach == .onlyReading else { return }
+        used = system.clock()
+        setAlarm()
+    }
+
+    /// One at a time, and none while they do not run.
+    private func setAlarm() {
+        guard alarm == nil, let left else { return }
+        alarm = system.alarm(left, queue) { [weak self] in self?.rang() }
+        if alarm == nil { finish(.broken) }   // without one the access could stay for good
+    }
+
+    private func rang() {
+        alarm = nil
+        if !endsUnused() { setAlarm() }
+    }
+
+    @discardableResult
+    private func endsUnused() -> Bool {
+        guard left == 0 else { return false }
+        leave(.failed(.unused))
+        return true
     }
 
     // MARK: words and the end
@@ -383,6 +443,7 @@ package final class LabServer: @unchecked Sendable {
     private func leave(_ last: LabMessage) {
         guard state != .leaving, state != .ended else { return }
         state = .leaving
+        alarm = nil
         asker?.withdraw()
         endChanges { [self] in
             guard state == .leaving else { return }
@@ -397,6 +458,7 @@ package final class LabServer: @unchecked Sendable {
     private func finish(_ exit: StageExit) {
         guard state != .ended else { return }
         state = .ended
+        alarm = nil
         watch = nil
         work?.clear()
         let map = work?.map, paths = work?.paths

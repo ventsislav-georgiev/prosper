@@ -460,16 +460,16 @@ final class ProcessMemoryToolServerTests: XCTestCase {
     // MARK: arguments
 
     func testTheProgramTakesNoTargetAndHasNoAskerByItself() throws {
-        let shipped = try XCTUnwrap(LabProgram.from([], person: nil))
+        let shipped = try XCTUnwrap(LabProgram.from([], noCoreFile: { true }, person: nil))
         XCTAssertTrue(shipped.asker == nil)
         let person = LabToolRig.Asker(nil)
-        XCTAssertTrue(try XCTUnwrap(LabProgram.from([], person: person)).asker as? LabToolRig.Asker === person)
+        XCTAssertTrue(try XCTUnwrap(LabProgram.from([], noCoreFile: { true }, person: person)).asker as? LabToolRig.Asker === person)
         XCTAssertFalse(shipped.peer.skipsSignature)
         XCTAssertTrue(shipped.peer.starter != nil && shipped.peer.pid() == getppid())
         XCTAssertEqual(shipped.settings.folder.lastPathComponent, "eu.illegible.prosper.memory-tool")
         for words in [["4711"], ["--any-parent"], [LabRealTool.word], [LabRealTool.word, "maybe", "/tmp"], [LabRealTool.word, "yes", "relative"]] {
-            XCTAssertTrue(LabProgram.from(words, person: person) == nil, "\(words)")
+            XCTAssertTrue(LabProgram.from(words, noCoreFile: { true }, person: person) == nil, "\(words)")
         }
-        XCTAssertFalse(try XCTUnwrap(LabProgram.from([LabRealTool.word, "yes", "/tmp"], person: person)).peer.skipsSignature)
+        XCTAssertFalse(try XCTUnwrap(LabProgram.from([LabRealTool.word, "yes", "/tmp"], noCoreFile: { true }, person: person)).peer.skipsSignature)
     }
 }

@@ -17,7 +17,7 @@ final class ProcessMemoryToolOnlyReadingTests: XCTestCase {
         let memory = FakeTarget(pages: 2), stop = ReadStop(), holds = Shared(false)
         private let port: mach_port_t, rights: Int
 
-        init(_ folder: URL, reach: LabReach = .onlyReading, says answer: LabToolRig.Asker.Answer = .read) throws {
+        init(_ folder: URL, reach: LabReach = .onlyReading, says answer: LabToolRig.Asker.Answer = .read, clock: Clock? = nil) throws {
             let practice = try PracticeRig(), ends = ends, writers = writers, memory = memory, stop = stop, holds = holds
             (self.practice, asker) = (practice, LabToolRig.Asker(answer))
             var facts = LabToolRig.facts
@@ -27,7 +27,11 @@ final class ProcessMemoryToolOnlyReadingTests: XCTestCase {
             target = LabTarget(pid: now.pid, unique: now.unique, version: now.version, path: LabToolRig.target.path)
             for (offset, byte) in "Hello one".utf8.enumerated() { memory.put(byte, at: 0x10010 + UInt64(offset)) }
             memory.onRead = { _ in if holds.change({ defer { $0 = false }; return $0 }) { stop.hold() } }
-            var system = LabToolRig.system { _ in (KERN_SUCCESS, port) }
+            var system = LabToolRig.system { _ in
+                clock?.pass(clock?.whileMacOSAsks.value ?? 0)
+                return (KERN_SUCCESS, port)
+            }
+            clock?.put(into: &system)
             system.look = { _ in now }
             system.watch = { _, end in ends.value = end; return LabWatch(nil) }
             // A hand that was made all the same could change the program, so that the row sees it.
@@ -70,7 +74,9 @@ final class ProcessMemoryToolOnlyReadingTests: XCTestCase {
         }
         /// The last word, the end, and the port given back.
         func assertOver(_ last: LabMessage?, file: StaticString = #filePath, line: UInt = #line) throws {
-            XCTAssertEqual(try next(), last, file: file, line: line)
+            let word = try next()
+            XCTAssertEqual(word, last, file: file, line: line)
+            guard word == last else { throw MemoryPracticeTests.Trouble(description: "another word, so no end to wait for") }
             assertEnded(.done, file: file, line: line)
         }
         func assertEnded(_ exit: StageExit, file: StaticString = #filePath, line: UInt = #line) {
@@ -80,6 +86,30 @@ final class ProcessMemoryToolOnlyReadingTests: XCTestCase {
             XCTAssertEqual([rig.ports.value, rig.controls.value, writers.value], [1, 0, 0], file: file, line: line)
         }
         func end() { stop.letGo(); rig.close(); practice.end() }
+    }
+
+    /// #3560: a clock that stands until the row moves it, and alarms that ring when the row says so.
+    private final class Clock: Sendable {
+        struct Alarm: Sendable { let left: UInt64, ring: @Sendable () -> Void }
+        static let minute: UInt64 = 60_000_000_000
+        let now = Shared<UInt64>(5), looks = Shared(0), alarms = Shared<[Alarm]>([])
+        /// Minutes that pass while the port is asked for.
+        let whileMacOSAsks = Shared<UInt64>(0)
+        func put(into system: inout LabSystem) {
+            let now = now, looks = looks, alarms = alarms
+            system.clock = {
+                looks.change { $0 += 1 }
+                return now.value
+            }
+            system.alarm = { left, queue, body in
+                alarms.change { $0.append(Alarm(left: left) { queue.async(execute: body) }) }
+                return LabAlarm(nil)
+            }
+        }
+        func pass(_ minutes: UInt64) { now.change { $0 += minutes * Self.minute } }
+        func ring() { alarms.value.last?.ring() }
+        /// Minutes each alarm was set for.
+        var set: [UInt64] { alarms.value.map { $0.left / Self.minute } }
     }
 
     // MARK: the calls
@@ -277,6 +307,182 @@ final class ProcessMemoryToolOnlyReadingTests: XCTestCase {
         XCTAssertEqual(try it.ask(3, .textsStop(keeps: false)), .heard)
     }
 
+    // MARK: ten minutes without a call (#3560)
+
+    func testEachCallStartsTheTenMinutesAnew() throws {
+        XCTAssertEqual(LabServerLimits().unused, 10 * Clock.minute)
+        let clock = Clock(), it = try Rig(tempDir(), clock: clock)
+        defer { it.end() }
+        try it.opened()
+        XCTAssertEqual(clock.set, [10])
+        clock.pass(9)
+        XCTAssertEqual(try it.ask(1, .textsStop(keeps: true)), .heard)
+        clock.pass(9)
+        XCTAssertEqual(clock.set, [10], "a call sets no alarm")
+        clock.ring()
+        XCTAssertTrue(it.rig.waitFor { clock.set.count == 2 || it.rig.exit.value != nil })
+        XCTAssertEqual(clock.set, [10, 1], "what is left since the call")
+        clock.pass(1)
+        clock.ring()
+        try it.assertOver(.failed(.unused))
+        XCTAssertEqual(clock.set.count, 2, "none is set after the end")
+    }
+
+    func testTheyDoNotRunWhileTextsAreLookedForAndBeginAnewAfterwards() throws {
+        let clock = Clock(), it = try Rig(tempDir(), clock: clock)
+        defer { it.end() }
+        try it.opened()
+        try it.looksForTexts()
+        clock.pass(20)
+        clock.ring()
+        // Its answer comes behind the alarm.
+        XCTAssertEqual(try it.ask(2, .texts(number: 1, from: 0, count: 1)), .refused(.textsGone), "it goes on")
+        XCTAssertEqual(clock.set, [10], "no alarm stands while a person waits")
+        clock.pass(20)
+        it.stop.letGo()
+        XCTAssertEqual(try it.next(), .news(.textsFound(MemoryTextsFound(number: 1, count: 1, end: .done))))
+        XCTAssertEqual(clock.set, [10, 10])
+        clock.pass(10)
+        clock.ring()
+        try it.assertOver(.failed(.unused))
+    }
+
+    /// The question of the tool, then the one of macOS.
+    func testAQuestionThatStandsGoesAfterTenMinutes() throws {
+        for isMacOS in [false, true] {
+            let clock = Clock(), asker = LabToolRig.Asker(isMacOS ? .read : nil), gate = DispatchSemaphore(value: 0)
+            defer { gate.signal() }
+            var system = LabToolRig.system { _ in
+                gate.wait()
+                return (KERN_FAILURE, 0)
+            }
+            clock.put(into: &system)
+            let rig = try LabToolRig(system, asker: asker, folder: tempDir())
+            try rig.open(reach: .onlyReading)
+            XCTAssertTrue(rig.waitFor { isMacOS ? rig.ports.value == 1 : asker.asked.value.count == 1 })
+            XCTAssertEqual(clock.set, [10])
+            clock.pass(10)
+            clock.ring()
+            // Behind the alarm: a question that stays ends with another word, not with a minute of waiting. Nobody may be there to take it.
+            let stop = LabWire.frame(.stop)
+            _ = Darwin.send(rig.prosper, stop, stop.count, 0)
+            XCTAssertEqual(try rig.next(), .failed(.unused))
+            XCTAssertEqual(rig.ended(), .done)
+            XCTAssertEqual([asker.withdrawn.value, rig.ports.value], [1, isMacOS ? 1 : 0], "the question is gone")
+        }
+    }
+
+    /// After waking the pipe may be heard before the alarm.
+    func testCallsAfterSleepOverTheEndGetTheEndAndNoAnswer() throws {
+        let clock = Clock(), it = try Rig(tempDir(), clock: clock)
+        defer { it.end() }
+        try it.opened()
+        clock.pass(8 * 60)
+        it.rig.say(raw: LabWire.frame(.call(1, .regions(.usual, from: 0))) + LabWire.frame(.call(2, .textsStop(keeps: true))))
+        try it.assertOver(.failed(.unused))
+        clock.ring()   // late: nothing comes of it
+        XCTAssertTrue(try it.next() == nil, "one last word, and nothing behind it")
+    }
+
+    /// What was under way when they ended does not go on: no question after the look at the program, no opening after the port.
+    func testWhatWasUnderWayInSleepDoesNotGoOn() throws {
+        let clock = Clock(), asker = LabToolRig.Asker(.read)
+        var system = LabToolRig.system()
+        clock.put(into: &system)
+        system.judge = { _, _ in
+            clock.pass(10)
+            return .ask(maker: nil, lines: [], ownBuildBox: false)
+        }
+        let rig = try LabToolRig(system, asker: asker, folder: tempDir())
+        try rig.open(reach: .onlyReading)
+        XCTAssertEqual(try rig.next(), .failed(.unused))
+        XCTAssertEqual(rig.ended(), .done)
+        XCTAssertEqual([asker.asked.value.count, rig.ports.value], [0, 0])
+
+        let other = Clock()
+        other.whileMacOSAsks.value = 10
+        let it = try Rig(tempDir(), clock: other)
+        defer { it.end() }
+        try it.assertOver(.failed(.unused))   // and the port is back
+    }
+
+    func testTheLabHasNoSuchLimit() throws {
+        let clock = Clock(), it = try Rig(tempDir(), reach: .lab, clock: clock)
+        defer { it.end() }
+        guard case .opened? = try it.next() else { return XCTFail("not opened") }
+        for number in [UInt32(1), 2, 3] {
+            clock.pass(24 * 60)
+            XCTAssertEqual(try it.ask(number, .textsStop(keeps: true)), .heard)
+        }
+        XCTAssertEqual([clock.looks.value, clock.alarms.value.count], [0, 0], "no look at the clock, no alarm")
+    }
+
+    func testWithoutAnAlarmNothingIsAskedOrOpened() throws {
+        let asker = LabToolRig.Asker(.read)
+        var system = LabToolRig.system()
+        system.alarm = { _, _, _ in nil }
+        let rig = try LabToolRig(system, asker: asker, folder: tempDir())
+        try rig.open(reach: .onlyReading)
+        XCTAssertEqual(rig.ended(), .broken)
+        XCTAssertEqual([asker.asked.value.count, rig.ports.value], [0, 0])
+    }
+
+    /// The kernel's own timer: once, not early, and not at all when it was dropped.
+    func testTheRealAlarmRingsOnceAndNotWhenDropped() throws {
+        let clock = LabSystem().clock, queue = DispatchQueue(label: "alarm-row"), rung = Shared<[String]>([]), at = Shared<UInt64>(0)
+        func wait(for count: Int) -> Bool {
+            let end = Date(timeIntervalSinceNow: 60)
+            while rung.value.count < count, Date() < end { usleep(1000) }
+            return rung.value.count >= count
+        }
+        // Dropped on its own queue, so that a stall cannot let it ring before that.
+        queue.sync { XCTAssertFalse(LabAlarm.system(20_000_000, queue) { rung.change { $0.append("dropped") } } == nil) }
+        let start = clock()
+        let first = LabAlarm.system(30_000_000, queue) {
+            at.value = clock()
+            rung.change { $0.append("first") }
+        }
+        XCTAssertTrue(wait(for: 1))
+        XCTAssertGreaterThanOrEqual(at.value, start + 30_000_000)
+        let second = LabAlarm.system(30_000_000, queue) { rung.change { $0.append("second") } }
+        XCTAssertTrue(wait(for: 2))
+        XCTAssertEqual(rung.value, ["first", "second"])
+        withExtendedLifetime((first, second)) {}
+    }
+
+    // MARK: no core file (#3560)
+
+    /// With the words of a release and with those of a test. The real limit is never set here: it would be this program's own.
+    func testTheCoreLimitComesBeforeThePort() throws {
+        for words in [[], [LabRealTool.word, "yes", "/tmp"]] {
+            for reach in LabReach.allCases {
+                let order = Shared<[String]>([])
+                let program = LabProgram.from(words, noCoreFile: {
+                    order.change { $0.append("limit") }
+                    return true
+                }, person: nil)
+                XCTAssertFalse(program == nil)
+                let rig = try LabToolRig(LabToolRig.system { _ in
+                    order.change { $0.append("port") }
+                    return (KERN_FAILURE, 0)
+                }, asker: LabToolRig.Asker(.read), folder: tempDir())
+                try rig.open(reach: reach)
+                XCTAssertEqual(rig.ended(), .done)
+                XCTAssertEqual(order.value, ["limit", "port"])
+            }
+            XCTAssertTrue(LabProgram.from(words, noCoreFile: { false }, person: nil) == nil, "without it there is no program to start")
+        }
+        for answer in [Int32(0), -1] {
+            var seen: [[UInt64]] = []
+            let isSet = LabProgram.limitCore { which, limit in
+                seen.append([UInt64(which), limit.rlim_cur, limit.rlim_max])
+                return answer
+            }
+            XCTAssertEqual(isSet, answer == 0)
+            XCTAssertEqual(seen, [[UInt64(RLIMIT_CORE), 0, 0]], "soft and hard")
+        }
+    }
+
     // MARK: the wire
 
     func testWhatItMayDoGoesOverTheWireAndAnythingElseIsTheEnd() throws {
@@ -288,7 +494,7 @@ final class ProcessMemoryToolOnlyReadingTests: XCTestCase {
         func problem(_ bytes: [UInt8]) -> StageDecoder.Problem? { do throws(StageDecoder.Problem) { _ = try read(bytes); return nil } catch { return error } }
         // 4 for the length, version, message; then pid, unique number, version of the program, session.
         let place = 4 + 2 + 4 + 8 + 4 + 1
-        XCTAssertEqual(LabWire.version, 10)
+        XCTAssertEqual(LabWire.version, 13)
         for reach in LabReach.allCases {
             let open = LabMessage.open(LabOpen(target: LabToolRig.target, asker: "Prosper", session: .none, reach: reach)), frame = LabWire.frame(open)
             XCTAssertEqual(try read(frame), open)

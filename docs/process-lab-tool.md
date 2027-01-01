@@ -42,6 +42,30 @@ With `onlyReading`:
 
 This is the tool's own code. Its right, `com.apple.security.cs.debugger`, is the same in both, and macOS would allow changing too.
 
+### It ends after ten minutes without a call (#3560)
+
+- Each call starts the ten minutes anew, also one that is refused. `cancel` is no call.
+- They begin with the opening, so they also run while the tool's question or the one of macOS stands. Then the question of the tool goes and
+  the tool ends; a port that macOS still gives after that is given back. A yes does not start them anew.
+- They do not run while texts are looked for, and begin anew when the last look ends.
+- The last word is `failed(.unused)`, "Access ended after ten minutes without use." Calls without an answer get none.
+- They count on `CLOCK_MONOTONIC_RAW`, which goes on while the Mac sleeps and which nobody can set. There is one alarm (`LabAlarm`), a
+  timer of the kernel on the same clock. When it rings and a call came meanwhile, it is set for what is left. After sleep the tool looks
+  at the clock before it takes a word from the pipe and before it goes on with what was under way, so the alarm may come last.
+- If macOS gives no alarm, the tool ends before it asks.
+
+Started for the lab, the tool has no such limit, no alarm, and does not look at that clock.
+
+## The order at the start (#3560)
+
+1. `RLIMIT_CORE` is set to 0, soft and hard (`LabProgram.noCoreFile`), however the tool was started. A crash then leaves no core file with what
+   was read. If macOS refuses, the tool ends: `LabProgram.from` gives no program without it, so there is no server and no port.
+2. The words of the start, the lifeline and the server.
+3. The two prove each other (above), the opening comes, and with `onlyReading` the ten minutes begin.
+4. The program is looked at, the person is asked, and only then macOS for the port.
+
+A crash report of macOS is no core file. It has the registers and the call stack, and this does not change it.
+
 ## Pausing the program (#3451)
 
 With the yes for changing, the tool can make the program stand still (`LabCall.pause`) and let it go on (`goOn`). It holds one pause at

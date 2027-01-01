@@ -138,7 +138,7 @@ final class ProcessMemoryToolSessionTests: XCTestCase {
 
     func testEveryEndHasItsWords() {
         let rows: [(MemoryToolEnd, MemoryOver.Kind)] = LabFailure.allCases.map { why in
-            (.failed(why), why == .targetEnded || why == .gone ? .ended : why == .cancelled ? .cancelled : .refused)
+            (.failed(why), why == .targetEnded || why == .gone ? .ended : why == .cancelled ? .cancelled : why == .unused ? .stopped : .refused)
         } + [(.stopped, .stopped), (.lost, .lost), (.notStarted, .refused), (.foreign, .broken), (.broken, .broken), (.oldMacOS, .refused)]
         for (end, kind) in rows {
             XCTAssertEqual(end.over.kind, kind, "\(end)")

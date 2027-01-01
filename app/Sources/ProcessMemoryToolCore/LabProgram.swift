@@ -11,7 +11,9 @@ package struct LabProgram: Sendable {
     package let settings: ScanSettings
 
     /// nil: refused. `person`: who asks the person (#3392: the window); no word takes its place in a release.
-    package static func from(_ arguments: [String], person: (any LabAsking)?) -> LabProgram? {
+    /// #3560: `noCoreFile` comes first, whatever the words are. Without a yes of it there is no LabProgram, so no server and no port.
+    package static func from(_ arguments: [String], noCoreFile: () -> Bool, person: (any LabAsking)?) -> LabProgram? {
+        guard noCoreFile() else { return nil }
         if arguments.isEmpty { return LabProgram(peer: .parent(), system: LabSystem(), asker: person, settings: ScanSettings(folder: folder)) }
         #if DEBUG
         // For the tests: a made-up answer and a port the test hands over (LabPort.gift), never macOS's. The folder is the test's own.
@@ -30,6 +32,16 @@ package struct LabProgram: Sendable {
         #endif
         return nil
     }
+
+    /// #3560 (sec-1, M5): a crash of this process leaves no core file, which would hold what was read; soft and hard, so nothing in it can
+    /// raise that again. false: macOS refused. It never should, for a limit may always be lowered; the tool does not go on without it.
+    package static func noCoreFile() -> Bool {
+        limitCore { which, limit in
+            var limit = limit
+            return setrlimit(which, &limit)
+        }
+    }
+    static func limitCore(_ set: (Int32, rlimit) -> Int32) -> Bool { set(RLIMIT_CORE, rlimit(rlim_cur: 0, rlim_max: 0)) == 0 }
 
     /// The tool's own, in this person's folder for what is short-lived. Asked of macOS: the tool has no environment.
     static var folder: URL {
