@@ -1,5 +1,11 @@
 import Foundation
 
+/// #3541: who has the words of a class record: the blocks of one image, or the answers to a question. Nil: nothing is there.
+protocol ImageClassNumbers {
+    func number64(_ base: UInt64, _ offset: UInt64) throws(ImageFault) -> UInt64?
+    func number32(_ base: UInt64, _ offset: UInt64) throws(ImageFault) -> UInt32?
+}
+
 /// Goes from the lists of an image to its classes and categories, and from them to their methods.
 ///
 /// The layouts are those the running system reads on every Mac: they stand in all programs and cannot change for old ones.
@@ -10,7 +16,9 @@ struct ImageClassReader {
     private enum Form { case plain, near, shared(UInt64) }
 
     /// Of a class or its metaclass: where its name is, and what stands for its methods.
-    private struct Part {
+    struct Part {
+        /// Where the part that never changes stands.
+        let at: UInt64
         let name: UInt64, methods: UInt64
         let isInUse: Bool
     }
@@ -97,49 +105,35 @@ struct ImageClassReader {
     /// The part of a class that never changes. A class not in use points to it. Once it is used, it points to a record the
     /// running system made, and that one to the part, or to a further record that begins with it. Both begin with a word of
     /// marks, and the highest is set in each record of the system and in no part that a compiler wrote.
-    private mutating func part(of type: UInt64, isMeta: Bool) throws(ImageFault) -> Part? {
-        guard let bits = try memory.number64(type, 32), let marks = try memory.number32(bits & Self.places & ~7) else {
-            note(.outside)
-            return nil
-        }
-        let first = bits & Self.places & ~7, isInUse = marks & 0x8000_0000 != 0
+    ///
+    /// #3541 reads the same records for a single object. Without a part it says why.
+    static func part(of type: UInt64, isMeta: Bool, isIntel: Bool,
+                     from memory: some ImageClassNumbers) throws(ImageFault) -> (part: Part?, why: ImageDamage.Reason?) {
+        func place(_ word: UInt64) -> UInt64 { isIntel ? word : word & places }
+        guard let bits = try memory.number64(type, 32), let marks = try memory.number32(bits & places & ~7, 0) else { return (nil, .outside) }
+        let first = bits & places & ~7, isInUse = marks & 0x8000_0000 != 0
         var own = first, said = marks
         if isInUse {
-            guard var word = try memory.number64(first, 8) else {
-                note(.outside)
-                return nil
-            }
+            guard var word = try memory.number64(first, 8) else { return (nil, .outside) }
             if word & 1 != 0 {
-                guard let next = try memory.number64(place(word) & ~7) else {
-                    note(.outside)
-                    return nil
-                }
+                guard let next = try memory.number64(place(word) & ~7, 0) else { return (nil, .outside) }
                 word = next
             }
             own = place(word) & ~7
-            guard own != first else {
-                note(.circle)
-                return nil
-            }
-            guard let next = try memory.number32(own) else {
-                note(.outside)
-                return nil
-            }
-            guard next & 0x8000_0000 == 0 else {
-                note(.notCertain)
-                return nil
-            }
+            guard own != first else { return (nil, .circle) }
+            guard let next = try memory.number32(own, 0) else { return (nil, .outside) }
+            guard next & 0x8000_0000 == 0 else { return (nil, .notCertain) }
             said = next
         }
-        guard (said & 1 != 0) == isMeta else {
-            note(.contradiction)
-            return nil
-        }
-        guard let name = try memory.number64(own, 24), let methods = try memory.number64(own, 32) else {
-            note(.outside)
-            return nil
-        }
-        return Part(name: place(name), methods: methods, isInUse: isInUse)
+        guard (said & 1 != 0) == isMeta else { return (nil, .contradiction) }
+        guard let name = try memory.number64(own, 24), let methods = try memory.number64(own, 32) else { return (nil, .outside) }
+        return (Part(at: own, name: place(name), methods: methods, isInUse: isInUse), nil)
+    }
+
+    private mutating func part(of type: UInt64, isMeta: Bool) throws(ImageFault) -> Part? {
+        let found = try Self.part(of: type, isMeta: isMeta, isIntel: head.processor == .x86_64, from: memory)
+        if let why = found.why { note(why) }
+        return found.part
     }
 
     /// Nil when there is no whole name.

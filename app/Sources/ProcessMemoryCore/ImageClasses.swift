@@ -76,7 +76,7 @@ enum ImageClassLimit {
 
 /// What the classes lead to lies in many places, and much of it close together: the last blocks are kept. A block is no
 /// larger than the smallest page, so one that is not there costs only itself.
-final class ImageClassMemory {
+final class ImageClassMemory: ImageClassNumbers {
     static let block: UInt64 = 4_096
     private static let count: UInt64 = 1_024
     private let reader: ImageReader

@@ -1,0 +1,33 @@
+{
+  "entry": 3541,
+  "filter": "ObjectKindTests",
+  "mutants": [
+    {"name": "m1_a_list_of_classes_is_an_object", "file": "app/Sources/ProcessMemoryCore/ObjectKindReader.swift",
+     "old": "guard let second = try memory.number64(address, 8), Self.isCount(second) else { return nil }", "new": "guard try memory.number64(address, 8) != nil else { return nil }",
+     "expect": "killed", "filter": "ObjectKindTests/testWhatIsNoObjectHasNoAnswer", "note": "a bare pointer to a class says nothing without the count behind it"},
+    {"name": "m2_the_meta_class_is_not_looked_at", "file": "app/Sources/ProcessMemoryCore/ImageClassesReader.swift",
+     "old": "guard (said & 1 != 0) == isMeta else { return (nil, .contradiction) }", "new": "",
+     "expect": "killed", "filter": "ObjectKindTests/testARecordHasToFitInEveryStep", "note": "the meta class has the bit, the class has not"},
+    {"name": "m3_no_limit_for_the_classes_above", "file": "app/Sources/ProcessMemoryCore/ObjectKindReader.swift",
+     "old": "guard result.count < ObjectKindLimit.above, let next", "new": "guard result.count < 1_000, let next",
+     "expect": "killed", "filter": "ObjectKindTests/testChainsAndNamesHaveALimit", "note": "64; a circle still ends"},
+    {"name": "m4_an_inner_part_as_the_whole", "file": "app/Sources/ProcessMemoryCore/ObjectKindReader.swift",
+     "old": "source: .record, inside: Int(back))", "new": "source: .record)",
+     "expect": "killed", "filter": "ObjectKindTests/testAnInnerPartSaysThatItIsOne", "note": "inside Enemy, with the distance to its start"},
+    {"name": "m5_a_name_that_is_only_near", "file": "app/Sources/ProcessMemoryCore/ObjectKindReader.swift",
+     "old": "near.offset == 0, !near.name.isNameless", "new": "!near.name.isNameless",
+     "expect": "killed", "filter": "ObjectKindTests/testANameOfExactlyTheFirstWord", "note": "the cheap way takes exact addresses only"},
+    {"name": "m6_a_number_below_zero_is_a_small_object", "file": "app/Sources/ProcessMemoryCore/ObjectKindReader.swift",
+     "old": ", word >> 48 != 0xFFFF else { return false }", "new": " else { return false }",
+     "expect": "killed", "filter": "ObjectKindTests/testASmallObjectIsToldAndNeverFollowed", "note": "both have the highest bit"},
+    {"name": "m7_the_store_outlives_the_modules", "file": "app/Sources/ProcessMemoryCore/ObjectKind.swift",
+     "old": "if modules != number { self = ObjectKindStore() }", "new": "",
+     "expect": "killed", "filter": "ObjectKindTests/testOneClassOfManyObjectsIsReadOnce", "note": "another list of modules: all is read again"},
+    {"name": "m8_a_class_made_at_run_time_is_kept", "file": "app/Sources/ProcessMemoryCore/ObjectKindReader.swift",
+     "old": "if let new, modules.spot(of: at) != nil { store.keep", "new": "if let new { store.keep",
+     "expect": "killed", "filter": "ObjectKindTests/testAClassOutsideOfAFileIsNotKept", "note": "another class can come to its place"},
+    {"name": "m9_no_limit_for_the_readings", "file": "app/Sources/ProcessMemoryCore/ObjectKindSearch.swift",
+     "old": "let room = min(MemorySearch.most, limit - readings)", "new": "let room = MemorySearch.most",
+     "expect": "killed", "filter": "ObjectKindTests/testTheReadingsHaveALimit", "note": "the other program decides how long the chains are"}
+  ]
+}

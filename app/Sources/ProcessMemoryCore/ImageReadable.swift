@@ -19,6 +19,9 @@ public enum ImageReadable {
         let plain = letters.first == 95 ? Array(letters.dropFirst()) : letters
         let answer: String? = if letters.starts(with: Array("__Z".utf8)) {
             work(plain, isSwift: false) <= largestWork ? cxx(plain) : nil
+        } else if letters.starts(with: Array("_Tt".utf8)) {
+            // #3541: a class of Swift by the name the system knows it by, in the old form, which repeats earlier parts as C++ does.
+            work(letters, isSwift: false) <= largestWork ? swift(letters) : nil
         } else if ["$s", "$S", "_T0"].contains(where: { plain.starts(with: Array($0.utf8)) }) {
             work(plain, isSwift: true) <= largestWork ? swift(plain) : nil
         } else {
