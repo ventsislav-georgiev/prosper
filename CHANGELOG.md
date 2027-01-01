@@ -221,6 +221,8 @@ tag from the now-released section and put it on the new top draft.
   own shortcuts already uses that key, and you can change or clear it in Settings. (#3466)
 - The Process Inspector shows what each of your programs sends and receives: six new columns to switch on, a Network
   group in Statistics and a Network graph on the Performance page. (#3507)
+- Process Inspector: Refresh while the list is paused now shows the network rates since the last reading, as it does
+  for CPU and disk, instead of emptying them. (#3529)
 
 ## v2.215.0
 

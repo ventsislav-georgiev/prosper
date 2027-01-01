@@ -629,6 +629,27 @@ final class ProcessLabWindowTests: XCTestCase {
         XCTAssertNotNil(s.model.kept.choiceObstacle)
     }
 
+    /// #3529: the sheet stays open while another program is opened, and that one has as many results.
+    func testTheSheetForSeveralResultsIsOnlyForThese() async throws {
+        let s = try await stage()
+        await hits(s, 3)
+        let pane = try pane(s)
+        var sheets: [KeptValueWindow] = []
+        pane.present = { sheet, _ in (sheet as? KeptValueWindow).map { sheets.append($0) } }
+        pane.beginChange([0, 1])
+        let sheet = try XCTUnwrap(sheets.last)
+        await s.rig.open(Rig.program(8, start: 30))
+        await s.rig.search(3)
+        await draw(s)
+        await feed(s)
+        XCTAssertTrue(s.model.whyNotChange == nil, "others could be changed")
+        sheet.field.stringValue = "77"
+        sheet.take()
+        await draw(s)
+        XCTAssertEqual(s.model.note, "The results are others by now, so nothing was changed.")
+        XCTAssertFalse(s.rig.tool.open.contains { if case .rows = $0.ask { true } else { false } }, "not even asked for")
+    }
+
     /// #3496: typed in the window, as small as it goes.
     func testAFormulaInTheWindow() async throws {
         _ = ThemeStore.shared

@@ -14,8 +14,8 @@ final class ProcessLabPicture: ObservableObject {
     }
     /// Seconds between two readings of what is seen, and beats between two looks at the regions.
     static let beat = 0.5, regionBeats = 4
-    /// Pieces of one question.
-    nonisolated static let portion = 256
+    /// Pieces of one question. A piece is a page of 4 KB at most, so that is `ProgramToolSource.mostBytes`: others wait behind it.
+    nonisolated static let portion = 64
     static let gone = "The picture is no longer shown."
 
     let locale: Locale, goTo: ProcessLabGoTo
@@ -62,6 +62,8 @@ final class ProcessLabPicture: ObservableObject {
     private var watches: Set<AnyCancellable> = []
     private var source: (any ProcessLabBytesMemory)?, path = ""
     private var ticker: AnyObject?, beats = 0, isDue = false, isLooking = false
+    /// #3529: the last look at the regions brought nothing for the moment: the next beat asks again, and nothing before it.
+    private var isUnanswered = false
     private var reading: Task<Void, Never>?, painting: Task<Void, Never>?, isPaintDue = false
     /// Goes up with each program, and with each way to another place: what an older one still finds does not count.
     private var turn = 0, goTurn = 0
@@ -139,7 +141,7 @@ final class ProcessLabPicture: ObservableObject {
         goTurn += 1
         reading?.cancel()
         painting?.cancel()
-        (reading, painting, isPaintDue, isDue, isLooking, isRearranged, beats) = (nil, nil, false, false, false, false, 0)
+        (reading, painting, isPaintDue, isDue, isLooking, isUnanswered, isRearranged, beats) = (nil, nil, false, false, false, false, false, 0)
         (source, layout, drawn, held, regions, ticker, pending, top, left) = (nil, nil, nil, nil, nil, nil, nil, 0, 0)
         program = ""
         foot = ""
@@ -176,7 +178,7 @@ final class ProcessLabPicture: ObservableObject {
         guard ticker != nil else { return }
         beats += 1
         isDue = true
-        if beats % Self.regionBeats == 0 { isLooking = true }
+        if isUnanswered || beats % Self.regionBeats == 0 { (isLooking, isUnanswered) = (true, false) }
         pump()
     }
 
@@ -189,7 +191,7 @@ final class ProcessLabPicture: ObservableObject {
     private func pump() {
         guard isVisible, let source, reading == nil else { return }
         let mine = turn
-        if regions == nil || isLooking {
+        if isLooking || regions == nil && !isUnanswered {
             isLooking = false
             reading = Task { [weak self] in
                 let found = await ByteViewModel.away { await source.regions() }
@@ -242,6 +244,8 @@ final class ProcessLabPicture: ObservableObject {
     }
 
     private func take(_ found: ByteRegions) {
+        // Empty and not whole: they could not be read just now. Empty and whole: there are none.
+        guard !found.all.isEmpty || found.isWhole else { return isUnanswered = true }
         let isFirst = regions == nil
         guard found != regions else { return }
         regions = found

@@ -90,6 +90,8 @@ public enum OwnNameRefusal: Error, Equatable, Sendable, PointerMapPrivate {
     case textTooLong(limit: Int)
     /// The names have changed since the question was made.
     case outdated
+    /// #3529: the address was meant for the program that was open before.
+    case otherProgram
 }
 
 /// #3427: the one rule for what a name may be. Asked while a person types, and of each name in a file.

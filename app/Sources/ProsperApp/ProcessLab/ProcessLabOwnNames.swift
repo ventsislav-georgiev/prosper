@@ -43,7 +43,9 @@ final class ProcessLabOwnNames: ObservableObject {
     private var watches: Set<AnyCancellable> = []
     /// Goes up with each program: what is still under way for the one before does not count.
     private var era = 0
-    private var program: OwnNameRun?, loaded: ProgramNames?, modules: ProgramModules?, files: ProcessLabFilesByName?
+    /// #3529: a sheet keeps it, and hands it over with what was typed.
+    private(set) var program: OwnNameRun?
+    private var loaded: ProgramNames?, modules: ProgramModules?, files: ProcessLabFilesByName?
     private var isUnreadable = false
     private var pointers: [UInt64: AddressPointer] = [:]
     private var lastLook = -Double.infinity, looking: Task<Void, Never>?
@@ -302,7 +304,8 @@ final class ProcessLabOwnNames: ObservableObject {
     }
 
     /// The refusal, in which case nothing was changed. `together`: what has to happen in the same moment; false: then the names stay too.
-    private func act(together: () -> Bool = { true }, _ body: @escaping @Sendable (inout OwnNames, any AddressNames) throws(OwnNameRefusal) -> Void) async -> OwnNameRefusal? {
+    /// `run`: the program it was meant for; nil: for whichever is open.
+    private func act(in run: OwnNameRun? = nil, together: () -> Bool = { true }, _ body: @escaping @Sendable (inout OwnNames, any AddressNames) throws(OwnNameRefusal) -> Void) async -> OwnNameRefusal? {
         acting += 1
         defer { ended() }
         let list = books
@@ -312,6 +315,8 @@ final class ProcessLabOwnNames: ObservableObject {
         if grounded != Ground(run: modules != nil || isUnreadable ? program : nil, number: modules?.number) { await workOutNow(false) }
         // Another list was opened, or came back by an undo: the act was not meant for it.
         guard books == list else { return .outdated }
+        // #3529: looked at here, behind all waiting. With no program at all the act says so itself.
+        if let run, let program, program != run { return .otherProgram }
         let before = names, ask = ask()
         let (new, part, why) = await beside { () -> (OwnNames, OwnNamesPart?, OwnNameRefusal?) in
             var names = before
@@ -329,31 +334,31 @@ final class ProcessLabOwnNames: ObservableObject {
     }
 
     /// Reads what the text needs first, since an address that is still loading is refused.
-    func add(_ name: String, at text: String, note: String = "") async -> OwnNameRefusal? {
+    func add(_ name: String, at text: String, note: String = "", in run: OwnNameRun? = nil) async -> OwnNameRefusal? {
         acting += 1
         defer { ended() }
         _ = await answer(text)
-        return await act { names, others throws(OwnNameRefusal) in try names.add(name, at: text, note: note, with: others) }
+        return await act(in: run) { names, others throws(OwnNameRefusal) in try names.add(name, at: text, note: note, with: others) }
     }
-    func add(_ name: String, at address: UInt64, note: String = "") async -> OwnNameRefusal? {
-        await act { names, _ throws(OwnNameRefusal) in try names.add(name, at: address, note: note) }
+    func add(_ name: String, at address: UInt64, note: String = "", in run: OwnNameRun? = nil) async -> OwnNameRefusal? {
+        await act(in: run) { names, _ throws(OwnNameRefusal) in try names.add(name, at: address, note: note) }
     }
-    func rename(_ id: OwnNameID, to name: String) async -> OwnNameRefusal? {
-        await act { names, _ throws(OwnNameRefusal) in try names.rename(id, to: name) }
+    func rename(_ id: OwnNameID, to name: String, in run: OwnNameRun? = nil) async -> OwnNameRefusal? {
+        await act(in: run) { names, _ throws(OwnNameRefusal) in try names.rename(id, to: name) }
     }
     /// Name and note in one press; the note only when the name was taken. #3504: with a note the name can be empty.
-    func change(_ id: OwnNameID, name: String, note: String) async -> OwnNameRefusal? {
+    func change(_ id: OwnNameID, name: String, note: String, in run: OwnNameRun? = nil) async -> OwnNameRefusal? {
         if OwnName.isBlank(name) {
             guard !OwnName.isBlank(note) else { return .empty }
-            return await act { names, _ throws(OwnNameRefusal) in
+            return await act(in: run) { names, _ throws(OwnNameRefusal) in
                 try names.setNote([id], note)
                 try names.rename(id, to: "")
             }
         }
         acting += 1
         defer { ended() }
-        if let why = await rename(id, to: name) { return why }
-        return await setNote([id], note)
+        if let why = await rename(id, to: name, in: run) { return why }
+        return await setNote([id], note, in: run)
     }
     func setPlace(_ id: OwnNameID, to text: String) async -> OwnNameRefusal? {
         acting += 1
@@ -361,8 +366,8 @@ final class ProcessLabOwnNames: ObservableObject {
         _ = await answer(text)
         return await act { names, others throws(OwnNameRefusal) in try names.setPlace(id, to: text, with: others) }
     }
-    func setNote(_ ids: Set<OwnNameID>, _ note: String) async -> OwnNameRefusal? {
-        await act { names, _ throws(OwnNameRefusal) in try names.setNote(ids, note) }
+    func setNote(_ ids: Set<OwnNameID>, _ note: String, in run: OwnNameRun? = nil) async -> OwnNameRefusal? {
+        await act(in: run) { names, _ throws(OwnNameRefusal) in try names.setNote(ids, note) }
     }
     func setColor(_ ids: Set<OwnNameID>, _ color: KeptColor?) async -> OwnNameRefusal? {
         await act { names, _ throws(OwnNameRefusal) in try names.setColor(ids, color) }
@@ -371,8 +376,8 @@ final class ProcessLabOwnNames: ObservableObject {
     func confirm(_ ids: Set<OwnNameID>) async -> OwnNameRefusal? {
         await act { names, others throws(OwnNameRefusal) in try names.confirm(ids, with: others) }
     }
-    func delete(_ ids: Set<OwnNameID>) async -> OwnNameRefusal? {
-        await act { names, _ throws(OwnNameRefusal) in try names.delete(ids) }
+    func delete(_ ids: Set<OwnNameID>, in run: OwnNameRun? = nil) async -> OwnNameRefusal? {
+        await act(in: run) { names, _ throws(OwnNameRefusal) in try names.delete(ids) }
     }
     func deleteAll() async -> OwnNameRefusal? {
         await act { names, _ throws(OwnNameRefusal) in try names.deleteAll() }

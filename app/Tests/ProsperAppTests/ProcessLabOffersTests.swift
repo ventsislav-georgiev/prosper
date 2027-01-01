@@ -89,6 +89,7 @@ final class ProcessLabOffersTests: XCTestCase {
         XCTAssertTrue(try item(977) == nil, "never opened here")
         XCTAssertEqual(try item(412)?.state, .off)
         XCTAssertEqual(try item(412)?.toolTip?.contains("Dock"), false)
+        for pid in [Int32(412), 50] { XCTAssertEqual(try item(pid)?.toolTip?.contains("While the window of Process Lab can be seen and no program is open in it"), true, "#3529") }
         XCTAssertEqual(try item(50)?.toolTip?.contains("no Dock icon: it is found only while this list is open"), true)
         try item(412)?.press()
         XCTAssertEqual(try item(412)?.state, .on)

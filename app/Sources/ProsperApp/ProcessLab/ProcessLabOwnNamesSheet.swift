@@ -13,6 +13,8 @@ final class ProcessLabNameForm: ObservableObject {
     @Published private(set) var isKeeping = false
     /// The address of the row it began at; nil: it is typed.
     let fixed: UInt64?
+    /// #3529: the program that was open then, by its number and its start: an address means nothing in another one. Nil: none was.
+    private let run: OwnNameRun?
     /// This address has a name: it is changed.
     let known: OwnNameID?
     /// #3504: it was opened to write a note: the name can stay empty, and with no note and no name nothing is left.
@@ -25,7 +27,7 @@ final class ProcessLabNameForm: ObservableObject {
     private let own: ProcessLabOwnNames
 
     init(_ own: ProcessLabOwnNames, at fixed: UInt64? = nil, wish: String = "", isForNote: Bool = false) {
-        (self.own, self.fixed, self.isForNote) = (own, fixed, isForNote)
+        (self.own, self.fixed, self.isForNote, run) = (own, fixed, isForNote, own.program)
         known = fixed.flatMap { isForNote ? own.names.noteID(at: $0) : own.names.names(at: $0).first }
         let old = known.flatMap { own.names[$0] }
         name = old?.name ?? (isForNote ? "" : fixed.map { own.proposal(for: $0, wish) } ?? "")
@@ -66,10 +68,10 @@ final class ProcessLabNameForm: ObservableObject {
         let isEmpty = OwnName.isBlank(name) && OwnName.isBlank(note)
         if isForNote, isEmpty, known == nil { return onClose() }
         isKeeping = true
-        let why: OwnNameRefusal? = if let known, isForNote, isEmpty { await own.delete([known]) }
-            else if let known { await own.change(known, name: name, note: note) }
-            else if let fixed { await own.add(name, at: fixed, note: note) }
-            else { await own.add(name, at: address, note: note) }
+        let why: OwnNameRefusal? = if let known, isForNote, isEmpty { await own.delete([known], in: run) }
+            else if let known { await own.change(known, name: name, note: note, in: run) }
+            else if let fixed { await own.add(name, at: fixed, note: note, in: run) }
+            else { await own.add(name, at: address, note: note, in: run) }
         isKeeping = false
         if let why { refusal = OwnNamesWords.refusal(why, locale: own.locale) } else { onClose() }
     }

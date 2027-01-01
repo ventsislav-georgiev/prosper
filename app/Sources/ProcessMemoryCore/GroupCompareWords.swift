@@ -24,12 +24,12 @@ public enum GroupCompareWords {
         answer.read == answer.records ? nil : "Read in \(share(answer.read, answer.records, locale)) records"
     }
 
-    /// Nil: no group rests on one record alone.
+    /// Nil: no group rests on one record alone. The group can have more of them, in which it was not read.
     public static func lone(_ answer: GroupCompareAnswer) -> String? {
         switch (answer.first?.read == 1, answer.second?.read == 1) {
-        case (true, true): "There is only one record in each group. One record proves little."
-        case (true, false): "There is only one record in group 1. One record proves little."
-        case (false, true): "There is only one record in group 2. One record proves little."
+        case (true, true): "It was read in only one record of each group. One record proves little."
+        case (true, false): "It was read in only one record of group 1. One record proves little."
+        case (false, true): "It was read in only one record of group 2. One record proves little."
         case (false, false): nil
         }
     }
@@ -43,10 +43,10 @@ public enum GroupCompareWords {
 
     public static func nothing(_ nothing: GroupCompareNothing) -> String {
         switch nothing {
-        case .notRead: "Not read in one of the groups"
-        case .same: "The same in both groups"
-        case .unlike: "Different in every record"
-        case .even: "No more common in one group than in the other"
+        case .notRead: "Not read in at least one of the groups"
+        case .same: "The same in every record where it was read"
+        case .unlike: "Different in every record where it was read"
+        case .even: "The value that most records of a group share is no rarer in the other group"
         }
     }
 

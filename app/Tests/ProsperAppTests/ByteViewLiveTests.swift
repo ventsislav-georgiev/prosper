@@ -22,6 +22,9 @@ final class BytesProgram: ProcessLabBytesMemory, @unchecked Sendable {
         for one in all { one.resume() }
     }
     func end() { lock.withLock { isOver = true } }
+    /// The list of regions cannot be read for the moment: as `ProcessLabBytesSource.regions` says it.
+    private var refuses = false
+    func refuseRegions(_ isOn: Bool) { lock.withLock { refuses = isOn } }
     func add(_ start: UInt64, _ bytes: [UInt8]) { lock.withLock { memory[start] = bytes } }
     /// What lies there, and it counts as no reading. nil: nothing, or not all of it.
     func peek(_ address: UInt64, _ count: Int) -> [UInt8]? {
@@ -39,7 +42,7 @@ final class BytesProgram: ProcessLabBytesMemory, @unchecked Sendable {
     }
 
     func regions() async -> ByteRegions? {
-        lock.withLock { walks += 1; return isOver ? nil : ByteRegions(memory.map { ByteFindTests.region($0.key, UInt64($0.value.count)) }) }
+        lock.withLock { walks += 1; return isOver ? nil : refuses ? ByteRegions([], isWhole: false) : ByteRegions(memory.map { ByteFindTests.region($0.key, UInt64($0.value.count)) }) }
     }
     func values(_ spots: [MemorySpot]) async -> [[UInt8]?]? {
         note(spots)

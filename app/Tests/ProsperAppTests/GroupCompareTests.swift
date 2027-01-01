@@ -91,6 +91,11 @@ final class GroupCompareTests: XCTestCase {
         XCTAssertEqual(try nothing([7, 7], [7, 7, 7]), .same)
         XCTAssertEqual(try nothing([1, 2], [3, 4, 5]), .unlike)
         XCTAssertEqual(try nothing([1, 1, 2, 2], [1, 2]), .even)
+        // #3529: what the sentences may not say: that all records are so, or that no value at all is more common in one group.
+        XCTAssertEqual(try nothing([1, nil], [2, 3]), .unlike)
+        XCTAssertEqual(try nothing([7, nil], [7, 7]), .same)
+        XCTAssertEqual(try nothing([1, 1, 1, 2, 2], [1, 1, 1, 3, 3]), .even)
+        XCTAssertEqual(try nothing([5], [5, 6, 7]), .even)
         XCTAssertEqual(try nothing([1, 1], [nil, nil]), .notRead)
         XCTAssertEqual(try nothing([nil, nil], [nil, nil]), .notRead)
         XCTAssertNil(try nothing([1, 1, 2], [1, 2, 2]))
@@ -136,7 +141,7 @@ final class GroupCompareTests: XCTestCase {
         let found = try answer(.x8, records(.one, .x8, [1]) + records(.two, .x8, [2, 2, 2]))
         XCTAssertNil(found.nothing)
         XCTAssertEqual(found.first, side(1, 1, of: 1, others: 0, of: 3))
-        XCTAssertEqual(GroupCompareWords.lone(found), "There is only one record in group 1. One record proves little.")
+        XCTAssertEqual(GroupCompareWords.lone(found), "It was read in only one record of group 1. One record proves little.")
         // One against one: different is all there is to say.
         XCTAssertNil(try answer(.x8, records(.one, .x8, [1]) + records(.two, .x8, [2])).nothing)
         // An object of its own in every record is no mark of the one.
@@ -247,18 +252,19 @@ final class GroupCompareTests: XCTestCase {
 
         let part = try answer(.x8, records(.one, .x8, [1, nil]) + records(.two, .x8, [1, 2]))
         XCTAssertEqual(GroupCompareWords.read(part, locale: locale), "Read in 3 of 4 records")
-        XCTAssertEqual(GroupCompareWords.lone(part), "There is only one record in group 1. One record proves little.")
+        XCTAssertEqual(GroupCompareWords.lone(part), "It was read in only one record of group 1. One record proves little.")
         let full = try answer(.x8, teams(.one, .two))
         XCTAssertNil(GroupCompareWords.read(full, locale: locale))
         XCTAssertNil(GroupCompareWords.lone(full))
         XCTAssertEqual(GroupCompareWords.lone(try answer(.x8, records(.one, .x8, [1, 1]) + records(.two, .x8, [2]))),
-                       "There is only one record in group 2. One record proves little.")
+                       "It was read in only one record of group 2. One record proves little.")
         XCTAssertEqual(GroupCompareWords.lone(try answer(.x8, records(.one, .x8, [1]) + records(.two, .x8, [2]))),
-                       "There is only one record in each group. One record proves little.")
+                       "It was read in only one record of each group. One record proves little.")
 
         XCTAssertEqual(GroupCompareKind.allCases.map(GroupCompareWords.kind), ["A small number, may be a team or a kind", "An address that can be read"])
         XCTAssertEqual(GroupCompareNothing.allCases.map(GroupCompareWords.nothing), [
-            "Not read in one of the groups", "The same in both groups", "Different in every record", "No more common in one group than in the other",
+            "Not read in at least one of the groups", "The same in every record where it was read", "Different in every record where it was read",
+            "The value that most records of a group share is no rarer in the other group",
         ])
         let refusals: [GroupCompareRefusal] = [.tooManyRecords(limit: 10_000), .nothingMarked, .onlyGroup(.one), .onlyGroup(.two), .ranges]
         XCTAssertEqual(refusals.map { GroupCompareWords.refusal($0, locale: locale) }, [

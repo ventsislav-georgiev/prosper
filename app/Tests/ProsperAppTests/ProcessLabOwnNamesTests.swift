@@ -380,6 +380,55 @@ final class ProcessLabOwnNamesTests: XCTestCase {
         XCTAssertEqual((s.model.kept.nameSheet?(0x1004, "coins") as? ProcessLabNameWindow)?.form.name, "coins", "the row's own name")
     }
 
+    /// #3529: the sheet stays open while another program is opened in the window under it.
+    func testASheetOfAnotherProgramKeepsNothing() async throws {
+        let s = try await stage(), other = OwnNamesWords.refusal(.otherProgram, locale: s.own.locale)
+        try await add(s, "gold", "libone.dylib+8")
+        let fixed = ProcessLabNameForm(s.own, at: 0x5000), note = ProcessLabNameForm(s.own, at: 0x6000, isForNote: true)
+        let known = ProcessLabNameForm(s.own, at: Self.header + 8), typed = ProcessLabNameForm(s.own), all = [fixed, note, known, typed]
+        var closed = 0
+        for form in all { form.onClose = { closed += 1 } }
+        (fixed.name, note.note, known.name, typed.name, typed.address) = ("coins", "seen here", "silver", "far", "0x7000")
+        XCTAssertEqual(known.title, "Change Name")
+        await restart(s, [Self.shop, Self.one])     // the same number, another start
+        for form in all {
+            try await done(s) { await form.keep() }
+            XCTAssertEqual(form.refusal, other, form.title)
+        }
+        XCTAssertEqual(closed, 0, "they stay open")
+        XCTAssertEqual([fixed.name, note.note, known.name, typed.name, typed.address], ["coins", "seen here", "silver", "far", "0x7000"])
+        XCTAssertEqual(s.own.names.ids.compactMap { s.own.names[$0]?.name }, ["gold"])
+        let now = ProcessLabNameForm(s.own, at: 0x5000)
+        now.name = "coins"
+        try await done(s) { await now.keep() }
+        XCTAssertNil(now.refusal)
+        XCTAssertEqual(s.state("coins"), .here(0x5000), "a new sheet is for the new program")
+    }
+
+    /// #3529: pressed in time, but it still waits behind another act when the other program comes.
+    func testAPressThatWaitsIsStillForItsOwnProgram() async throws {
+        let s = try await stage(), form = ProcessLabNameForm(s.own, at: 0x5000)
+        form.name = "coins"
+        s.hands.isHeld = true
+        let first = Task { await s.own.add("a", at: Self.header + 8) }
+        await s.rig.settle()
+        XCTAssertFalse(s.hands.blocks.isEmpty, "it is under way")
+        let second = Task { await form.keep() }
+        await s.rig.settle()
+        s.rig.session.open(Rig.program(8, start: 20))
+        await s.rig.say(.opened)
+        s.hands.isHeld = false
+        let blocks = s.hands.blocks
+        s.hands.blocks = []
+        blocks.forEach { $0() }
+        for _ in 0..<20 where form.isKeeping { await settle(s) }
+        first.cancel()
+        second.cancel()
+        XCTAssertFalse(form.isKeeping)
+        XCTAssertEqual(form.refusal, OwnNamesWords.refusal(.otherProgram, locale: s.own.locale))
+        XCTAssertTrue(s.own.names.id(of: "coins") == nil)
+    }
+
     func testReturnKeepsAndEscapeDoesNot() async throws {
         let s = try await stage(), form = ProcessLabNameForm(s.own, at: 0x5000)
         var closed = 0

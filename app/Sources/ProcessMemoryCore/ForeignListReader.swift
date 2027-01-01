@@ -24,6 +24,8 @@ struct ForeignListReader {
     /// The lists of choices as text: by row, and by the row's name for those that use the list of another row.
     private var ownChoices: [(row: Int, text: String)] = []
     private var links: [(row: Int, name: String)] = []
+    /// #3529: the notes that are in `list.notes` already.
+    private var known: Set<[UInt8]> = []
 
     static func read(_ bytes: [UInt8], limits: ForeignListLimits) throws(ForeignListFault) -> ForeignList {
         var reader = ForeignListReader(xml: try ForeignXML(bytes, limits: limits), limits: limits)
@@ -96,9 +98,7 @@ struct ForeignListReader {
             switch tag.name {
             case "CheatEntries": try rows(0)
             case "Comments":
-                let text = try text()
-                list.notes = KeptFrame.joined(list.notes, text)
-                guard list.notes.utf8.count <= limits.text else { throw xml.fault(.tooLong(limit: limits.text)) }
+                try add(note: try text())
             case "LuaScript": try tableScript()
             case "Files": try count(.file, nil)
             case "Forms": try count(.form, nil)
@@ -112,6 +112,26 @@ struct ForeignListReader {
             default: try skip(unknown: tag)
             }
         }
+    }
+
+    /// As `KeptFrame.joined` does it: an empty line between, and no note twice. But that one looks through all the notes each time,
+    /// and a file can have millions of these parts.
+    private mutating func add(note: String) throws(ForeignListFault) {
+        guard !note.allSatisfy(\.isWhitespace) else { return }
+        let bytes = Array(note.utf8), gap = list.notes.isEmpty ? "" : "\n\n"
+        guard !known.contains(bytes) else { return }
+        guard list.notes.utf8.count + gap.utf8.count + bytes.count <= limits.text else { throw xml.fault(.tooLong(limit: limits.text)) }
+        list.notes += gap
+        list.notes += note
+        known.insert(bytes)
+        // One that stands between empty lines of another is there too.
+        var start = 0, at = 0
+        while at + 1 < bytes.count {
+            guard bytes[at] == 0x0A, bytes[at + 1] == 0x0A else { at += 1; continue }
+            known.insert(Array(bytes[start..<at]))
+            (start, at) = (at + 2, at + 2)
+        }
+        if start > 0 { known.insert(Array(bytes[start...])) }
     }
 
     /// One text, or several with a name each.

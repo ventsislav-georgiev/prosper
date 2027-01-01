@@ -225,6 +225,26 @@ final class ProcessMemoryForeignListTests: XCTestCase {
         for word in ["ecret", "4711", "1234", "77"] { XCTAssertFalse("\(list)".contains(word), word) }
     }
 
+    /// #3529: each part was joined to a copy of all before it, and looked for in them.
+    func testVeryManyNotes() throws {
+        let many = (0..<100_000).map { "<Comments>\($0 % 90_000)</Comments>" }.joined()
+        XCTAssertTrue(try list(many).notes == (0..<90_000).map(String.init).joined(separator: "\n\n"), "each once, in its order")
+    }
+
+    func testNotesComeOnceAndUpToTheLimit() throws {
+        func notes(_ parts: [String], most: Int = 1_000) throws -> String {
+            var limits = ForeignListLimits()
+            limits.text = most
+            return try ForeignList(reading: Array("<CheatTable>\(parts.map { "<Comments>\($0)</Comments>" }.joined())</CheatTable>".utf8), limits: limits).notes
+        }
+        let parts = ["a\n\nb", "b", " \n", "a\n\nb", "c", "a"]
+        XCTAssertEqual(try notes(parts), "a\n\nb\n\nc")
+        XCTAssertEqual(try notes(parts), parts.reduce("") { KeptFrame.joined($0, $1) }, "as two lists are put together")
+        XCTAssertEqual(try notes(["a", "b", "a", "b"], most: 4), "a\n\nb", "what comes twice takes no room")
+        XCTAssertThrowsError(try notes(["a", "b", "c"], most: 4)) { XCTAssertEqual(($0 as? ForeignListFault)?.reason, .tooLong(limit: 4)) }
+        XCTAssertThrowsError(try notes(["a", "bc"], most: 4), "with the empty line between") { XCTAssertEqual(($0 as? ForeignListFault)?.reason, .tooLong(limit: 4)) }
+    }
+
     func testScriptsAndNotesAreTextToLookAt() throws {
         let list = try list("""
             <CheatEntries>\(entry("Cheat", "<AssemblerScript Async=\"1\">[ENABLE]\r\nalloc(x,&lt;1&gt;)\n<![CDATA[<b>&amp;]]></AssemblerScript>", type: "Auto Assembler Script"))</CheatEntries>

@@ -395,6 +395,21 @@ final class ProcessLabTextsTests: XCTestCase {
         XCTAssertEqual(nowhere.list.instead, "This address lies in no loaded file.")
     }
 
+    /// #3529: the sheet stays open while another program is opened.
+    func testTheSheetGoesNowhereInAnotherProgram() async throws {
+        let s = try await stage(), list = try await sheet(s, 0x1040, .users).list
+        list.begin()
+        await s.rig.settle()
+        XCTAssertEqual(list.rowCount, 2)
+        XCTAssertFalse(try XCTUnwrap(list.under).contains(ProcessLabUsesList.other))
+        await s.rig.open(LabSessionRig.program(8, start: 30))
+        XCTAssertFalse(s.uses.isOver)
+        XCTAssertFalse(list.openRow(0))
+        XCTAssertFalse(try item(list.rowMenu([1], present: { _ in }), "Show Bytes").isEnabled)
+        XCTAssertEqual(s.hands.went + s.hands.bytes, [])
+        XCTAssertTrue(try XCTUnwrap(list.under).contains(ProcessLabUsesList.other), "and it says why")
+    }
+
     func testMorePagesComeAsAPersonScrolls() async throws {
         let s = try await stage([(Self.one, Self.maker(more: 450))]), list = try await sheet(s, 0x1040, .users).list
         list.begin()

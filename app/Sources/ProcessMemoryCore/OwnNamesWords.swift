@@ -37,6 +37,7 @@ public enum OwnNamesWords {
         case .textTooLong(let limit):
             "The address of another name contains this one and would become longer than \(number(limit, locale)) characters."
         case .outdated: "The names have changed since. Look at them again."
+        case .otherProgram: "Another program is open now, and this address belongs to the one before. Nothing was kept."
         }
     }
 

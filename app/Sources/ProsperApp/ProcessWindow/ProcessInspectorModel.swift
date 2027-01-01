@@ -980,7 +980,10 @@ final class ProcessInspectorModel: ObservableObject {
         isStarted && !isStopped && !isCovered && frame.otherList == nil && columns.contains { $0.spec.reads.contains(.network) }
     }
     /// `isRead`: for the one reading that is asked for while paused.
-    private func followFlows(isRead: Bool = false) { flows?.hold(ObjectIdentifier(self), showsFlows && (isRead || !refresh.isPaused)) }
+    private func followFlows(isRead: Bool = false) {
+        let isPaused = refresh.isPaused && isStarted && !isStopped && columns.contains { $0.spec.reads.contains(.network) }
+        flows?.hold(ObjectIdentifier(self), showsFlows && (isRead || !refresh.isPaused), isPaused: isPaused)
+    }
 
     /// Another tab, the cover or the pause. What the last reading did not take is read now.
     func flowsChanged() {

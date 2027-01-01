@@ -8,7 +8,7 @@ struct ProcessLabPickerView: View {
     @ObservedObject var picker: ProcessLabPicker
     static let startTitle = "Start a Program\u{2026}", onlyMineTitle = "Only my programs"
     /// #3511
-    static let offerTitle = "Offer It When It Starts", offerHint = "While Process Lab has no program open, it asks whether to open this one. It never opens it by itself."
+    static let offerTitle = "Offer It When It Starts", offerHint = "While the window of Process Lab can be seen and no program is open in it, it asks whether to open this one. It never opens it by itself."
     static let offerHintNoDock = offerHint + " This program has no Dock icon: it is found only while this list is open."
     nonisolated static func usualSize(scale: CGFloat) -> NSSize { NSSize(width: 620 * scale, height: 480 * scale) }
     nonisolated static func smallestSize(scale: CGFloat) -> NSSize { NSSize(width: 420 * scale, height: 260 * scale) }

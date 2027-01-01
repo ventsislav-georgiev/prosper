@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import ImageUsesCore
 import ProcessMemoryCore
+import StatsCore
 import SwiftUI
 
 /// #3485: who uses an address, or what a function uses.
@@ -28,9 +29,13 @@ final class ProcessLabUsesList: ObservableObject, ProcessLabRowsSource {
     private var watch: AnyCancellable?, users: ProcessLabUsers?, all: [Row]?, isCut = false
     private var pages: [Int: [Row]] = [:], placeNames: ProcessLabPlaceNames?
     private var isClosed = false, isMaking = false
+    /// #3529: the program its addresses are of.
+    private let program: ProcessIdentity?
+    private var isGone: Bool { uses.isOver || uses.session.program?.id != program }
+    static let other = "These places are of the program that was open before."
 
     init(_ uses: ProcessLabUses, _ names: ProgramNames, _ address: UInt64, _ way: Way) {
-        (self.uses, self.names, self.address, self.way) = (uses, names, address, way)
+        (self.uses, self.names, self.address, self.way, program) = (uses, names, address, way, uses.session.program?.id)
         watch = uses.changed.sink { [weak self] in self?.renew() }
     }
 
@@ -59,12 +64,12 @@ final class ProcessLabUsesList: ObservableObject, ProcessLabRowsSource {
         finding = module == nil ? .nowhere : .found
         renew()
     }
-    func begin() { if let module { uses.read(module, names) } }
+    func begin() { if let module, !isGone { uses.read(module, names) } }
     func stop() { uses.stop() }
 
     private func renew() {
         guard !isClosed else { return }
-        if uses.isOver != isOver { isOver = uses.isOver }
+        if isGone != isOver { isOver = isGone }
         guard let module else { return }
         let new = uses.state(of: module)
         if new != state { state = new }
@@ -139,7 +144,7 @@ final class ProcessLabUsesList: ObservableObject, ProcessLabRowsSource {
     }
     var under: String? {
         guard let placeNames else { return nil }
-        return [way == .users ? "Only this file was looked through. Others may use it too." : nil, isCut ? "This function uses more than can be shown." : nil, placeNames.library.gapWords]
+        return [uses.session.program?.id != program ? Self.other : nil, way == .users ? "Only this file was looked through. Others may use it too." : nil, isCut ? "This function uses more than can be shown." : nil, placeNames.library.gapWords]
             .compactMap { $0 }.joined(separator: " ")
     }
     var instead: String? {
@@ -191,7 +196,7 @@ final class ProcessLabUsesList: ObservableObject, ProcessLabRowsSource {
     func rowSpoken(_ row: Int) -> String { self.row(row).map { "\($0.what), \($0.kind), at \(ProcessLabFiles.hex($0.address))" } ?? "" }
     /// It goes there in the window of Process Lab, so the sheet makes room.
     func openRow(_ row: Int) -> Bool {
-        guard let onGo = uses.onGo, !uses.isOver, let one = self.row(row) else { return false }
+        guard let onGo = uses.onGo, !isGone, let one = self.row(row) else { return false }
         onClose()
         onGo(one.address)
         return true
@@ -202,7 +207,7 @@ final class ProcessLabUsesList: ObservableObject, ProcessLabRowsSource {
     func rowMenu(_ rows: IndexSet, present: @escaping (NSWindow) -> Void) -> [NSMenuItem] {
         let copy = ProcessMenuItem(title: "Copy") { [weak self] in self?.copyRows(rows) }
         copy.isEnabled = !rows.isEmpty
-        return [copy, processLabShowBytesItem(rows.count == 1 ? rows.first.flatMap { row($0)?.address } : nil, uses)]
+        return [copy, processLabShowBytesItem(rows.count == 1 && !isGone ? rows.first.flatMap { row($0)?.address } : nil, uses)]
     }
 }
 

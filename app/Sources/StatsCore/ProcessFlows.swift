@@ -103,7 +103,9 @@ public final class ProcessFlowDesk: @unchecked Sendable {        // everything m
     /// `turn`: one reading at a time, the tab's too.
     private let turn = NSLock(), lock = NSLock()
     private var book = ProcessFlowBook(), same = FlowSame()
-    private var holders: Set<ObjectIdentifier> = [], isTabOn = false, isOpen = false, isReading = false
+    /// `paused`: #3529: those that read again only when they are asked to. The last reading stays for them: their next rate is that since
+    /// then, as the one of the CPU and of the disk.
+    private var holders: Set<ObjectIdentifier> = [], paused: Set<ObjectIdentifier> = [], isTabOn = false, isOpen = false, isReading = false
 
     public init(_ reader: FlowReader = FlowReader(), ownUser: UInt32 = getuid(), now: @escaping @Sendable () -> Date = { Date() }) {
         (self.reader, self.ownUser, self.now) = (reader, ownUser, now)
@@ -111,8 +113,11 @@ public final class ProcessFlowDesk: @unchecked Sendable {        // everything m
 
     public var since: Date? { lock.withLock { book.since } }
 
-    public func hold(_ who: ObjectIdentifier, _ isOn: Bool) {
-        lock.withLock { if isOn { holders.insert(who) } else { holders.remove(who) } }
+    public func hold(_ who: ObjectIdentifier, _ isOn: Bool, isPaused: Bool = false) {
+        lock.withLock {
+            if isOn { holders.insert(who) } else { holders.remove(who) }
+            if isPaused { paused.insert(who) } else { paused.remove(who) }
+        }
         settle()
     }
     /// The tab Network reads at its own beat, or has stopped.
@@ -164,7 +169,7 @@ public final class ProcessFlowDesk: @unchecked Sendable {        // everything m
 
     private func settle() {
         let isLeft = lock.withLock { () -> Bool in
-            if holders.isEmpty, !isTabOn { book.rest() }
+            if holders.isEmpty, paused.isEmpty, !isTabOn { book.rest() }
             guard isOpen, !isReading, holders.isEmpty || isTabOn else { return false }
             isOpen = false
             return true

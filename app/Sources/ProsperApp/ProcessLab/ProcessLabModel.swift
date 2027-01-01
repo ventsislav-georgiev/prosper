@@ -328,21 +328,27 @@ final class ProcessLabModel: ObservableObject {
     /// Of one result that is on screen.
     func change(_ hit: ProcessLabHit, to text: String) { change([hit], to: text) }
 
-    /// All of these places get the text, or what it makes of their own values.
+    private static let areOthers = "The results are others by now, so nothing was changed."
+    /// All of these places get the text, or what it makes of their own values. #3529: `list`: the results that were on screen when a
+    /// sheet was opened. Those of another program or search can be as many.
     @discardableResult
-    func change(_ places: IndexSet, to text: String) -> Task<Void, Never>? {
+    func change(_ places: IndexSet, of list: Int? = nil, to text: String) -> Task<Void, Never>? {
         guard !places.isEmpty else { return nil }
         guard whyNotChange == nil else {
             note = whyNotChange
             return nil
         }
         let most = kept.list.limits.rows
+        guard list.map({ $0 == session.listTurn }) ?? true else {
+            note = Self.areOthers
+            return nil
+        }
         guard places.count <= most else {
             note = "Select fewer results: \(count(most)) can be changed at once."
             return nil
         }
         return Task {
-            guard let hits = await session.take(places), hits.count == places.count else { return note = "The results are others by now, so nothing was changed." }
+            guard let hits = await session.take(places), hits.count == places.count else { return note = Self.areOthers }
             change(hits, to: text)
         }
     }

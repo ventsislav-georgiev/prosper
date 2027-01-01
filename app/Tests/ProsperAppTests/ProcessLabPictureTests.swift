@@ -127,8 +127,9 @@ final class ProcessLabPictureTests: XCTestCase {
         await beat(s)
         await drawn(s)
         XCTAssertEqual(colour(try picture(s), 0, 0), [200, 100, 50])
-        XCTAssertEqual(s.program.reads.count, before + 1)
-        let read = try XCTUnwrap(s.program.reads.last).reduce(0) { $0 + $1.count }
+        let reads = s.program.reads.dropFirst(before)
+        XCTAssertEqual(reads.count, (s.model.seenRows * 1_024 + ProgramToolSource.mostBytes - 1) / ProgramToolSource.mostBytes, "#3529: as many questions as it takes")
+        let read = reads.joined().reduce(0) { $0 + $1.count }
         XCTAssertEqual(read, s.model.seenRows * 1_024, "only what is seen is read again")
     }
 
@@ -193,7 +194,8 @@ final class ProcessLabPictureTests: XCTestCase {
         await drawn(s)
         let asked = s.program.reads.dropFirst(before)
         XCTAssertLessThanOrEqual(s.model.held?.bytes.count ?? .max, 4 << 20)
-        XCTAssertTrue(asked.allSatisfy { $0.count <= ProcessLabPicture.portion && $0.reduce(0) { $0 + $1.count } <= 1 << 20 }, "in portions")
+        XCTAssertTrue(asked.allSatisfy { $0.count <= ProcessLabPicture.portion && $0.reduce(0) { $0 + $1.count } <= ProgramToolSource.mostBytes }, "in portions")
+        XCTAssertEqual(ProcessLabPicture.portion * 4_096, 256 << 10, "#3529: the values on screen wait behind one question: not more than 256 KB")
         XCTAssertTrue(s.model.foot.contains("every 6th row"), s.model.foot)
         s.model.point(at: CGPoint(x: 10.5, y: 14.5))
         XCTAssertTrue(s.model.foot.hasPrefix(ProcessLabFiles.hex(Self.base + 12 * 16_384 + 40)), "the row that is drawn there: \(s.model.foot)")
@@ -417,6 +419,40 @@ final class ProcessLabPictureTests: XCTestCase {
         await eventually(s, "it says so") { s.model.stand == .over }
         XCTAssertEqual(s.model.instead, "The program has ended. The picture is no longer shown.")
         XCTAssertTrue(s.model.held == nil && s.model.drawn == nil)
+    }
+
+    /// #3529
+    func testRegionsThatCannotBeReadNowAreAskedForAgain() async throws {
+        let hands = Hands()
+        hands.isCovered = true
+        let s = try await stage(hands: hands)
+        s.program.refuseRegions(true)
+        s.model.isVisible = true
+        await eventually(s, "it asked") { s.program.regionWalks > 0 && s.model.isIdle }
+        XCTAssertEqual(s.model.instead, "Reading\u{2026}", "nothing is known yet")
+        s.model.fit(CGSize(width: 300, height: 300))
+        await s.rig.settle()
+        XCTAssertEqual(s.program.regionWalks, 1, "not again before the next beat")
+        s.program.refuseRegions(false)
+        await beat(s)
+        await drawn(s)
+        XCTAssertTrue(s.model.instead == nil)
+        XCTAssertEqual([s.start, UInt64(s.program.regionWalks)], [Self.base, 2])
+        s.program.refuseRegions(true)
+        for _ in 0..<ProcessLabPicture.regionBeats { await beat(s); await drawn(s) }
+        XCTAssertGreaterThan(s.program.regionWalks, 2)
+        XCTAssertEqual(s.model.regions?.all.count, Self.memory.count, "what was known stays")
+    }
+
+    func testAProgramWithoutRegionsSaysSo() async throws {
+        let hands = Hands()
+        hands.isCovered = true
+        let s = try await stage([:], hands: hands)
+        s.model.isVisible = true
+        await eventually(s, "it says so") { s.model.instead == "Nothing of this program can be read." }
+        await beat(s)
+        await eventually(s, "idle") { s.model.isIdle }
+        XCTAssertEqual(s.program.regionWalks, 1, "that was an answer")
     }
 
     func testARegionThatGrowsAndOneThatGoes() async throws {

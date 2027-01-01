@@ -162,6 +162,27 @@ final class ProcessNetworkColumnsTests: XCTestCase {
         XCTAssertEqual(desk.fill([ended]).first?.network, .refused, "another person's")
     }
 
+    /// #3529: as the CPU and the disk, which go from the last reading however long ago it was.
+    func testTheLastReadingStaysForAPausedList() {
+        let wire = Wire(), desk = wire.desk(), list = NSObject(), page = NSObject(), rows = [fakeProcess(1)]
+        func rates() -> FlowRates? { desk.fill(rows).first?.network.value?.rates }
+        desk.hold(ObjectIdentifier(list), true)
+        wire.count((100, 0))
+        XCTAssertNil(rates(), "the first one")
+        desk.hold(ObjectIdentifier(list), false, isPaused: true)
+        XCTAssertEqual(wire.leaves, 1, "the reader is left all the same")
+        desk.hold(ObjectIdentifier(page), true)
+        desk.hold(ObjectIdentifier(page), false)
+        wire.count((400, 50))
+        desk.hold(ObjectIdentifier(list), true, isPaused: true)
+        XCTAssertEqual(rates(), FlowRates(received: 300, sent: 50))
+        desk.hold(ObjectIdentifier(list), false, isPaused: true)
+        XCTAssertEqual(rates(), FlowRates(received: 300, sent: 50), "what was read stays")
+        desk.hold(ObjectIdentifier(list), false)
+        desk.hold(ObjectIdentifier(list), true)
+        XCTAssertNil(rates(), "covered: no rate over that time")
+    }
+
     /// The tab's reading and the list's, asked for at one time by two threads.
     func testTheTabAndTheListNeverReadAtOneTime() async {
         let wire = Wire(), tab = Wire(), desk = wire.desk(), one = NSObject(), reader = FlowReader(tab.source(wire))
@@ -311,8 +332,11 @@ final class ProcessNetworkColumnsTests: XCTestCase {
         s.model.togglePause()
         XCTAssertEqual([s.wire.reads, s.wire.leaves], [4, 2], "paused")
         XCTAssertEqual(s.text(.network), "0 B/s", "what was read stays")
+        s.wire.count((1_400, 200))
         s.model.refreshNow()
         await eventually("one reading by hand") { s.wire.reads == 5 && s.wire.leaves == 3 }
+        // #3529
+        await eventually("the rate since the last reading, as the CPU and the disk") { s.text(.network) == StatsFormat.rateMenu(500) }
         await s.reading("goes on") { s.model.togglePause() }
         XCTAssertEqual(s.wire.reads, 6)
         s.w.window?.close()
