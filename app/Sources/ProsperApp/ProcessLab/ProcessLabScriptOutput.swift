@@ -26,6 +26,7 @@ struct ProcessLabScriptOutput: Sendable {
     mutating func add(_ later: ProcessLabScriptOutput) {
         for line in later.lines { add(line: line) }
         if later.isCut { isCut = true }
+        gone += later.gone   // those went before they came here
     }
 
     private mutating func add(line: String) {

@@ -320,6 +320,13 @@ final class ProcessLabScriptTests: XCTestCase {
         XCTAssertEqual(both.lines.count, 245, "there was room for it")
         XCTAssertNotNil(both.notice, "what was lost before counts")
         XCTAssertEqual(both.bytes, wide.bytes + 6)
+        XCTAssertEqual(both.gone, wide.gone)
+
+        // All in one piece, as from a quick script.
+        var piece = ProcessLabScriptOutput(), shown = ProcessLabScriptOutput()
+        for n in 1...10_300 { piece.add(text: "\(n)") }
+        shown.add(piece)
+        XCTAssertEqual(shown.gone, 300)
     }
 
     func testAFloodOfLinesKeepsTheNewestAndSaysSo() async {
