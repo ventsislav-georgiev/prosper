@@ -1,0 +1,30 @@
+{
+  "entry": 3527,
+  "filter": "KeptGroupHandTests",
+  "mutants": [
+    {"name": "the-rows-below-stay-when-the-row-was-held", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "            let own = press.isHold && !press.wasHeld ? holds[press.row] : nil\n", "new": "            if press.wasHeld { return }\n            let own = press.isHold && !press.wasHeld ? holds[press.row] : nil\n",
+     "expect": "killed", "filter": "KeptGroupHandTests/testTheRowsBelowAreLetGoWithTheKeysAlsoWhenTheRowWasHeldBefore"},
+    {"name": "the-rows-below-stay-when-the-hold-of-the-row-is-gone", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "            await letGo(press.below.reversed().compactMap { self.holds[$0]?.number })\n", "new": "            if own == nil, !press.wasHeld { return }\n            await letGo(press.below.reversed().compactMap { self.holds[$0]?.number })\n",
+     "expect": "killed", "filter": "KeptGroupHandTests/testTheRowsBelowAreLetGoWithTheKeysAlsoWhenTheToolLetGoOfTheRow"},
+    {"name": "a-row-held-before-the-press-is-let-go-too", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "press.isHold && !press.wasHeld ? holds[press.row]", "new": "press.isHold ? holds[press.row]",
+     "expect": "killed", "filter": "KeptGroupHandTests/testTheRowsBelowAreLetGoWithTheKeysAlsoWhenTheRowWasHeldBefore"},
+    {"name": "the-cell-opens-for-a-row-whose-value-goes-further", "file": "app/Sources/ProsperApp/ProcessLab/KeptTableView.swift",
+     "old": "guard own.count < 2, below == 0 else {", "new": "guard own.count < 2 else {",
+     "expect": "killed", "filter": "KeptGroupHandTests/testTheSheetOpensForARowWhoseValueGoesToClosedRowsAndTheCellForOneWithout"},
+    {"name": "the-hint-leaves-out-the-number", "file": "app/Sources/ProsperApp/ProcessLab/KeptTableModel.swift",
+     "old": "(rows.map { \" and \" + $0 } ?? \"\")", "new": "\"\"",
+     "expect": "killed", "filter": "KeptGroupHandTests/testTheBoxAndItsSpokenTextSayHowManyRowsOnePressReaches"},
+    {"name": "only-open-rows-are-counted", "file": "app/Sources/ProsperApp/ProcessLab/KeptTableModel.swift",
+     "old": "let count = list.rowsBelow(id, passing: option).count", "new": "let count = list.isOpen(id) ? list.rowsBelow(id, passing: option).count : 0",
+     "expect": "killed", "filter": "KeptGroupHandTests/testTheBoxAndItsSpokenTextSayHowManyRowsOnePressReaches"},
+    {"name": "a-place-that-can-only-be-read-counts-for-all", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "        if let place = readOnly[id], kept.list.address(of: id) == .at(place) { return false }\n", "new": "",
+     "expect": "killed", "filter": "KeptGroupHandTests/testARowThatCannotBeWrittenDoesNotKeepTheBoxOfItsGroupADash"},
+    {"name": "a-group-closes-over-a-name-that-is-being-typed", "file": "app/Sources/ProsperApp/ProcessLab/KeptTableModel.swift",
+     "old": "let isHeld = hand.isHeld(id), isHeld || !above.contains(id) else {", "new": "let isHeld = hand.isHeld(id) else {",
+     "expect": "killed", "filter": "KeptGroupHandTests/testAGroupWaitsWithClosingUntilTheNameIsTyped"}
+  ]
+}

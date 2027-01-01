@@ -47,6 +47,9 @@ final class KeptHoldCell: NSView {
         // Never by a colour alone.
         way.attributedTitle = NSAttributedString(string: content.way?.mark ?? "!", attributes: [.font: way.font ?? .systemFont(ofSize: 12), .foregroundColor: ink ?? .textColor])
         for view in [self, box, way] { view.toolTip = content.hint }
+        // #3527
+        box.setAccessibilityLabel("Hold" + (content.rows.map { ", with \($0)" } ?? ""))
+        box.setAccessibilityHelp(content.hint)
         needsLayout = true
     }
 
@@ -82,14 +85,15 @@ final class KeptValueWindow: NSWindow {
     let choice = NSPopUpButton(frame: .zero, pullsDown: false), field = NSTextField(string: "")
     private let run: (String) -> Void
 
-    init(count: Int, locale: Locale, run: @escaping (String) -> Void) {
+    /// `below`: #3527: those of them that are not chosen themselves.
+    init(count: Int, below: Int = 0, locale: Locale, run: @escaping (String) -> Void) {
         self.run = run
         super.init(contentRect: NSRect(x: 0, y: 0, width: 400, height: 160), styleMask: [.titled], backing: .buffered, defer: true)
         isReleasedWhenClosed = false
         isRestorable = false
         isExcludedFromWindowsMenu = true
         title = "Change Value"
-        let head = NSTextField(labelWithString: "Change \(count.formatted(.number.locale(locale))) values"), hint = NSTextField(wrappingLabelWithString: KeptWords.changeHint)
+        let head = NSTextField(labelWithString: Self.head(count, below, locale)), hint = NSTextField(wrappingLabelWithString: KeptWords.changeHint)
         choice.addItems(withTitles: Act.allCases.map(\.title))
         choice.setAccessibilityLabel("What to do with each value")
         field.setAccessibilityLabel("Value")
@@ -107,6 +111,10 @@ final class KeptValueWindow: NSWindow {
         }
         contentView = content
         initialFirstResponder = field
+    }
+
+    static func head(_ count: Int, _ below: Int, _ locale: Locale) -> String {
+        "Change \(count.formatted(.number.locale(locale))) value\(count == 1 ? "" : "s")" + (below == 0 ? "" : below == 1 ? ", 1 of them in a row below" : ", \(below.formatted(.number.locale(locale))) of them in rows below")
     }
 
     @objc func take() {

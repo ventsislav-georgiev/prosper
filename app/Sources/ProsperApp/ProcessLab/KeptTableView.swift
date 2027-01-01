@@ -288,6 +288,7 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         }
         model.onValues = { [weak self] in self?.fillCells() }
         model.onOpen = { [weak self] in self?.openAgain($0) }
+        model.onTyping = { [weak self] in self.flatMap { table in table.renaming.flatMap { table.id(at: table.outline.row(for: $0.field)) } } }
         applyLook()
         reload()
     }
@@ -367,8 +368,10 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         return (range.location..<range.location + range.length).compactMap(id(at:))
     }
 
-    /// Selection and scroll place stay; a name that is being typed is given up, since its row may be gone.
+    /// Selection and scroll place stay. #3527: a name that is being typed goes on in its row, and is given up when that is not shown any more;
+    /// a value is given up, since only Return writes one.
     private func reload() {
+        let typing = renaming.map { (now: $0, text: $0.field.currentEditor()?.string ?? $0.field.stringValue, place: $0.field.currentEditor()?.selectedRange) }
         renaming = nil
         let chosen = selected, place = scroll.contentView.bounds.origin
         isArranging = true
@@ -378,6 +381,15 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         open(below: nil)
         outline.selectRowIndexes(rows(chosen), byExtendingSelection: false)
         isArranging = false
+        if let typing {
+            if !typing.now.isValue { beginRename(typing.now.ids) }
+            if let field = renaming?.field {
+                if let editor = field.currentEditor() {
+                    editor.string = typing.text
+                    if let place = typing.place { editor.selectedRange = place }
+                } else { field.stringValue = typing.text }
+            } else { model.typingEnded() }
+        }
         let clip = scroll.contentView, back = clip.constrainBoundsRect(NSRect(origin: place, size: clip.bounds.size)).origin
         if back != clip.bounds.origin {
             clip.scroll(to: back)
@@ -479,6 +491,7 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
 
     /// In the first of these rows; the name goes to all of them.
     func beginRename(_ ids: Set<KeptID>) {
+        endOther()
         guard let row = rows(ids).first, let id = id(at: row), let content = model.list[id] else { return }
         outline.scrollRowToVisible(row)
         guard let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: true) as? KeptCell else { return }
@@ -496,24 +509,26 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         if Self.column(outline.tableColumns[outline.clickedColumn]) == .value { beginChange([id]) }
     }
 
-    /// #3434: one row in its place, more of them in a sheet. Only Return writes.
+    /// #3434: one row in its place, more of them in a sheet. Only Return writes. #3527: the sheet says how many, so it is also for one row
+    /// whose value goes to others, which may be closed or not fit the filter.
     func beginChange(_ ids: Set<KeptID>) {
+        endOther()
         if let why = model.choiceObstacle { return model.say(why) }
-        // #3508: a group can hand a value on that it has not itself.
-        let groups = ids.filter { model.list[$0].map { $0.isGroup && $0.below.contains(.changes) } ?? false }, ids = ids.filter { model.list[$0]?.data != nil }.union(groups)
-        guard ids.count < 2, groups.isEmpty else {
-            let count = model.takers(ids).count
-            guard count > 0, let window = outline.window else { return }
-            return present(KeptValueWindow(count: count, locale: model.locale) { [weak model] in model?.change(ids, to: $0) }, window)
+        let own = ids.filter { model.list[$0]?.data != nil }, takers = model.takers(ids), below = takers.count - own.count
+        guard own.count < 2, below == 0 else {
+            guard let window = outline.window else { return }
+            // #3508: a group can hand a value on that it has not itself.
+            let ids = own.union(ids.filter { model.list[$0]?.below.contains(.changes) == true })
+            return present(KeptValueWindow(count: takers.count, below: below, locale: model.locale) { [weak model] in model?.change(ids, to: $0) }, window)
         }
-        guard let row = rows(ids).first, let id = id(at: row), let value = model.typedValue(id), let column = KeptColumn.allCases.firstIndex(of: .value) else { return }
+        guard let row = rows(own).first, let id = id(at: row), let value = model.typedValue(id), let column = KeptColumn.allCases.firstIndex(of: .value) else { return }
         outline.scrollRowToVisible(row)
         outline.scrollColumnToVisible(column)
         guard let cell = outline.view(atColumn: column, row: row, makeIfNecessary: true) as? KeptCell else { return }
         cell.label.stringValue = value
         cell.label.isEditable = true
         cell.label.delegate = self
-        renaming = (ids, value, cell.label, true)
+        renaming = (own, value, cell.label, true)
         outline.window?.makeFirstResponder(cell.label)
     }
 
@@ -529,6 +544,9 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         return true
     }
 
+    /// #3527: what is being typed elsewhere ends as by a click there.
+    private func endOther() { if let renaming { endRename(keeps: !renaming.isValue, takesKeys: true) } }
+
     private func endRename(keeps: Bool, takesKeys: Bool) {
         guard let now = renaming else { return }
         renaming = nil
@@ -542,6 +560,8 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
             reload()
             if keeps, typed != now.name { model.change(now.ids, to: typed) }
         } else if keeps, typed != now.name { model.rename(now.ids, to: typed) } else { reload() }
+        // #3527: a group may have waited with closing.
+        model.typingEnded()
     }
 
     func newGroup() {
@@ -607,7 +627,9 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         addMenu("Show Value", data.isEmpty ? nil : shows)
         addMenu("Set Value", choiceMenu(ids))
         if let why = model.choiceObstacle { menu.items.last?.toolTip = why }
-        add("Change Value\u{2026}", to: menu, isEnabled: !model.takers(ids).isEmpty && model.choiceObstacle == nil) { $0.beginChange(ids) }
+        // #3527: each of these acts says how many more rows it reaches.
+        let takers = model.takers(ids)
+        add("Change Value" + KeptTableWords.also(takers.count - data.count, locale: model.locale) + "\u{2026}", to: menu, isEnabled: !takers.isEmpty && model.choiceObstacle == nil) { $0.beginChange(ids) }
         add(KeptAddressWindow.item, to: menu, isEnabled: ids.count == 1 && !data.isEmpty) { $0.editAddress(ids) }      // #3488
         // #3508: of the row that was pressed, also among more chosen ones.
         let pressed = id(at: row), canMove = pressed.map(model.list.isFixed) ?? false
@@ -655,15 +677,17 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
     /// #3434
     func holdMenu(_ ids: Set<KeptID>) -> NSMenu {
         let menu = Self.menu(), rows = ids.filter { model.list[$0]?.data != nil }, now = Set(rows.map { model.hand?.holds[$0]?.way })
+        func also(_ option: KeptBelow) -> String { KeptTableWords.also(model.list.rowsBelow(rows, passing: option).count, locale: model.locale) }
+        let held = also(.holds)
         for way in KeptHoldWay.allCases {
-            let item = ProcessMenuItem(title: way.title) { [weak model] in model?.hold(rows, way) }
+            let item = ProcessMenuItem(title: way.title + held) { [weak model] in model?.hold(rows, way) }
             item.state = now == [way] ? .on : .off
             item.isEnabled = rows.allSatisfy { model.list[$0]?.data.flatMap { way.way($0.kind) } != nil }
             if !item.isEnabled { item.toolTip = ProcessLabHand.onlyNumbers }
             menu.addItem(item)
         }
         menu.addItem(.separator())
-        let off = ProcessMenuItem(title: "Let Go") { [weak model] in model?.hold(rows, nil) }
+        let off = ProcessMenuItem(title: "Let Go" + also(.letsGo)) { [weak model] in model?.hold(rows, nil) }
         off.isEnabled = now != [nil]
         menu.addItem(off)
         return menu
@@ -688,8 +712,9 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         let choices = model.choices(of: ids)
         guard model.choiceObstacle == nil, !choices.isEmpty else { return nil }
         let menu = Self.menu(), now = Set(ids.map { model.list.choice(of: $0) })
+        let also = KeptTableWords.also(model.takers(ids).count - ids.count { model.list[$0]?.data != nil }, locale: model.locale)
         for choice in choices {
-            let item = ProcessMenuItem(title: KeptTableWords.clean("\(choice.name) (\(choice.value))")) { [weak model] in model?.choose(choice, for: ids) }
+            let item = ProcessMenuItem(title: KeptTableWords.clean("\(choice.name) (\(choice.value))") + also) { [weak model] in model?.choose(choice, for: ids) }
             item.state = now == [choice] ? .on : .off
             menu.addItem(item)
         }

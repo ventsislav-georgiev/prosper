@@ -20,6 +20,8 @@ final class ProcessLabSmallPanelModel: ObservableObject {
 
     struct Row: Equatable {
         var name: String, value: String, hint: String, keys: String, keysHint: String
+        /// #3527: where a typed value goes too, in words; "": only here.
+        var also = ""
         var hold: KeptHoldContent
         var canHold: Bool, canSet: Bool, isRead: Bool
         /// Beside the switch; never by a colour alone.
@@ -173,9 +175,11 @@ final class ProcessLabSmallPanelModel: ObservableObject {
         guard let row = kept.list[id], let hold = kept.holdContent(id) else { return nil }
         let content = kept.content(id, .value), keys = (keys[.row(id)] ?? []).filter { $0.isOn && $0.keys != nil }
         let isRead = if case .bytes? = kept.list.state(of: id) { !kept.isGone } else { false }
+        let below = kept.reach(id, .changes)
         return Row(name: KeptTableWords.clean(KeptWords.name(row)), value: content.text, hint: content.hint,
                    keys: keys.compactMap { $0.keys?.display }.joined(separator: "  "),
                    keysHint: keys.map { "\($0.keys?.display ?? ""): \($0.act.title)" + ($0.act.takesValue ? " \(ProcessText.shown($0.value))" : "") }.joined(separator: "\n"),
+                   also: below == 0 ? "" : " and \(KeptTableWords.rowsBelow(below, locale: kept.locale))",
                    // What is held can be let go, also when it cannot be read any more.
                    hold: hold, canHold: canChange && !hold.isOnItsWay && (isRead || hold.way != nil), canSet: canChange && isRead, isRead: isRead)
     }

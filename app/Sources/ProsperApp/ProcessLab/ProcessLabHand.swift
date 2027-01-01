@@ -87,6 +87,9 @@ final class ProcessLabHand {
     private var moving: Set<UInt32> = []
     /// #3508: held rows that are let go only to be held again at once: for what stands below them they are held all the time.
     private var staying: Set<KeptID> = []
+    /// #3527: where the tool could not write a held row at all, since the place can only be read. A group passes over it there until the
+    /// row itself is pressed.
+    private var readOnly: [KeptID: UInt64] = [:]
     /// Rows whose box was pressed, until the answer.
     private(set) var pressed: Set<KeptID> = []
     private(set) var left: Left?
@@ -134,7 +137,7 @@ final class ProcessLabHand {
         turn += 1
         (jobs, waiting, isBusy) = ([], [], false)
         // What was held went with the yes (`hear`).
-        (lost, pressed, left, going, addresses, moving, staying) = ([:], [], nil, [:], [], [], [])
+        (lost, pressed, left, going, addresses, moving, staying, readOnly) = ([:], [], nil, [:], [], [], [], [:])
         for one in results { one.steps.forgetValues() }
         results = []
         kept.show()
@@ -450,10 +453,11 @@ final class ProcessLabHand {
         enqueue { [weak self] in
             guard let self else { return }
             if !press.backs.isEmpty { return await putBack(press) }
+            // #3527: those below go whatever became of the row itself: none of them was held before the press.
             // A value that was held before the press stays held.
-            guard press.isHold, !press.wasHeld, let hold = holds[press.row] else { return }
+            let own = press.isHold && !press.wasHeld ? holds[press.row] : nil
             await letGo(press.below.reversed().compactMap { self.holds[$0]?.number })
-            await letGo([hold.number])
+            if let own { await letGo([own.number]) }
             kept.show()
         }
     }
@@ -629,6 +633,7 @@ final class ProcessLabHand {
         }
         guard Set(holds.keys).union(ids).count <= MemoryHold.most else { return no(MemoryNo.tooManyHolds.words) }
         kept.say(nil)
+        for id in ids { readOnly[id] = nil }
         pressed.formUnion(all)
         kept.show()
         act { [weak self] isAllowed in
@@ -675,17 +680,19 @@ final class ProcessLabHand {
     /// By what is known now: not of too many bytes, and somewhere.
     private func canBeHeld(_ id: KeptID) -> Bool {
         guard let kind = kept.list[id]?.data?.kind, kind.size <= MemoryHold.longest, kept.list.state(of: id) != .cannotBeRead else { return false }
+        if let place = readOnly[id], kept.list.address(of: id) == .at(place) { return false }
         return switch kept.list.address(of: id) {
         case .at?, .nowhere(.notFollowed)?: true
         default: false
         }
     }
 
-    /// #3508: the box of a group: how many of the rows below that can be held are held. Nil: it has no box.
-    func below(_ id: KeptID) -> (held: Int, all: Int)? {
+    /// #3508: the box of a group: how many of the rows below that can be held are held, and how many cannot be. Nil: it has no box.
+    func below(_ id: KeptID) -> (held: Int, all: Int, rest: Int)? {
         guard let row = kept.list[id], row.isGroup, !row.below.isDisjoint(with: [.holds, .letsGo]) else { return nil }
         let rows = kept.list.rowsBelow(id, passing: row.below.contains(.holds) ? .holds : .letsGo), held = rows.count { holds[$0] != nil }
-        return (held, held + (holds.count < MemoryHold.most ? rows.count { holds[$0] == nil && canBeHeld($0) } : 0))
+        let all = held + (holds.count < MemoryHold.most ? rows.count { holds[$0] == nil && canBeHeld($0) } : 0)
+        return (held, all, rows.count - all)
     }
 
     /// #3508: whether the row is held, and a group when something below it is. Nil: that is not decided at this moment.
@@ -775,7 +782,7 @@ final class ProcessLabHand {
             guard let now = known else { continue }
             switch answers[write.row] {
             case .missed(.nothingThere)?: lost[write.row] = .nothingThere
-            case .missed(.readOnly)?: lost[write.row] = .readOnly
+            case .missed(.readOnly)?: (lost[write.row], readOnly[write.row]) = (.readOnly, write.address)
             case .missed(.cannotBeRead)?: lost[write.row] = .cannotBeRead
             case .missed(.nowhere(let fault))?: lost[write.row] = .nowhere(fault)
             case .missed(.leadsElsewhere)?: rows[write.row] = (hold.bytes, hold.way)
@@ -811,7 +818,8 @@ final class ProcessLabHand {
     /// #3508: an act that puts rows at other addresses. What is held there is let go at the old one first, and then held anew at the new one
     /// with what lies there: the old place was the wrong one, so nothing from it is written.
     func rowsMove(_ act: () -> Bool) -> Bool {
-        let before = holds.filter { !$0.value.isOnItsWay && !moving.contains($0.value.number) }, numbers = Set(before.values.map(\.number))
+        // #3527: also one that the tool has not said yes to yet: it goes on at the new place.
+        let before = holds.filter { !moving.contains($0.value.number) }, numbers = Set(before.values.map(\.number))
         moving.formUnion(numbers)
         let isDone = act()
         moving.subtract(numbers)
@@ -834,7 +842,11 @@ final class ProcessLabHand {
             kept.show()
         }
         await letGo(here.values.map(\.number))
-        guard turn == mine, session.changing == .yes, await follow(ids, in: kept), await read(ids, in: kept) else { return }
+        // #3527: a row that was moved on meanwhile has no value yet, and is read where it is now.
+        for _ in 0..<Self.tries {
+            guard turn == mine, session.changing == .yes, await follow(ids, in: kept), await read(ids, in: kept) else { return }
+            if !ids.contains(where: { kept.list.state(of: $0) == .notRead }) { break }
+        }
         var rows: [KeptID: ([UInt8], KeptHoldWay)] = [:], why: KeptMiss?
         for (id, hold) in here where holds[id] == nil && kept.list[id]?.data?.kind == hold.kind {
             if case .bytes(let bytes)? = kept.list.state(of: id) { rows[id] = (bytes, hold.way) } else {
@@ -896,7 +908,8 @@ final class ProcessLabHand {
 
     /// By the word of the tool.
     private func lost(_ number: UInt32, _ why: MemoryObstacle) {
-        guard let id = holds.first(where: { $0.value.number == number })?.key else { return }
+        guard let (id, hold) = holds.first(where: { $0.value.number == number }) else { return }
+        if why == .protected { readOnly[id] = hold.address }
         (holds[id], lost[id]) = (nil, Self.miss(why))
         sayLost(Self.miss(why))
     }

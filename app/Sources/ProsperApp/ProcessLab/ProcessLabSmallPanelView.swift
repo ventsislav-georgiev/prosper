@@ -95,9 +95,9 @@ struct ProcessLabSmallPanelRow: View {
             Text(verbatim: row.value).monospacedDigit().font(Neon.font(12)).foregroundStyle(Neon.textPrimary).opacity(row.isRead ? 1 : 0.7).lineLimit(1).truncationMode(.tail)
                 .layoutPriority(1)          // a long name gives way to the value
                 .help(row.hint).accessibilityLabel("Value of \(row.name)").accessibilityValue(row.isRead ? row.value : row.hint)
-            ProcessLabField(prompt: "Set to", voice: "New value of \(row.name)", text: model.drafts[id] ?? "", isOn: row.canSet,
+            ProcessLabField(prompt: "Set to", voice: "New value of \(row.name)\(row.also)", text: model.drafts[id] ?? "", isOn: row.canSet,
                             set: { [weak model] in model?.type(id, $0) }, enter: { [weak model] in model?.set(id) }, escape: { [weak model] in model?.leave(id) })
-                .frame(width: sz(76)).disabled(!row.canSet).help(row.canSet ? "Writes this value (Return)" : "This value cannot be changed now")
+                .frame(width: sz(76)).disabled(!row.canSet).help(row.canSet ? "Writes this value\(row.also.isEmpty ? "" : ", here\(row.also)") (Return)" : "This value cannot be changed now")
         }
         .padding(.leading, sz(isInside ? 18 : 10)).padding(.trailing, sz(10))
     }

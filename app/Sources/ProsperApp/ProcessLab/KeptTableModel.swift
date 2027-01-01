@@ -57,6 +57,8 @@ final class KeptTableModel {
     var onSheet: (() -> Void)?
     /// #3508: the rows below this one are open or closed from now on, without the person.
     var onOpen: ((KeptID) -> Void)?
+    /// #3527: the row that a name or a value is being typed in.
+    var onTyping: () -> KeptID? = { nil }
     /// The rows on screen now.
     var onScreen: () -> [KeptID] = { [] }
     var undoManager: () -> UndoManager? = { nil }
@@ -330,6 +332,7 @@ final class KeptTableModel {
 
     /// By value: what is known now. The rows do not jump at each reading; the next click or change orders them anew.
     private func rebuild() {
+        reached = [:]
         let words = words
         var shown: [KeptID?: [KeptID]] = [:], dimmed: Set<KeptID> = []
         /// Whether something of it is shown.
@@ -354,15 +357,21 @@ final class KeptTableModel {
         onRows?()
         onPanel?(true)
     }
+    /// #3527: by row and option, and how often one was counted.
+    private var reached: [KeptID: [UInt8: Int]] = [:]
+    private(set) var counted = 0
     /// #3508: the rows that hide those below them while they are not held, and whether each was held when that was last looked at.
     private var hiding: [KeptID] = [], wasHeld: [KeptID: Bool] = [:]
     /// Closes and opens where that differs now, and only then: what a person opens or closes meanwhile stays. Nothing is removed or let
     /// go by it, and each row further down keeps what it was.
+    /// #3527: none closes over a row that is being typed in. It closes when the typing has ended.
     private func hide() -> [KeptID] {
         guard let hand, !hiding.isEmpty || !wasHeld.isEmpty else { return [] }
+        var above: Set<KeptID> = [], next = onTyping().flatMap(list.parent(of:))
+        while let id = next, above.insert(id).inserted { next = list.parent(of: id) }
         var other: [KeptID] = [], now: [KeptID: Bool] = [:]
         for id in hiding {
-            guard let isHeld = hand.isHeld(id) else {
+            guard let isHeld = hand.isHeld(id), isHeld || !above.contains(id) else {
                 now[id] = wasHeld[id]
                 continue
             }
@@ -376,6 +385,9 @@ final class KeptTableModel {
         for id in free { list.setOpen(id, true) }
         return other + free
     }
+
+    /// #3527: nothing is being typed in a row any more.
+    func typingEnded() { tellValues() }
 
     private func tellValues() {
         for id in hide() { onOpen?(id) }
@@ -577,18 +589,33 @@ extension KeptTableModel: ProcessLabWritten {
     /// #3508: the rows that a value typed for these goes to.
     func takers(_ ids: Set<KeptID>) -> Set<KeptID> { ids.filter { list[$0]?.data != nil }.union(list.rowsBelow(ids, passing: .changes)) }
 
+    /// #3527: how many rows below this one the option leads to, also closed ones and those that do not fit the filter. Rows are drawn often and
+    /// these numbers change only with the rows: each is counted when it is first asked for, and again after an act (`rebuild`).
+    func reach(_ id: KeptID, _ option: KeptBelow) -> Int {
+        guard list[id]?.below.contains(option) == true else { return 0 }
+        if let known = reached[id]?[option.rawValue] { return known }
+        let count = list.rowsBelow(id, passing: option).count
+        reached[id, default: [:]][option.rawValue] = count
+        counted += 1
+        return count
+    }
+
     /// What the box of a row shows. Nil: it has none, as a group that hands no hold on.
     func holdContent(_ id: KeptID) -> KeptHoldContent? {
         guard list[id]?.data != nil else { return groupContent(id) }
         let hold = hand?.holds[id], isOnItsWay = hold?.isOnItsWay == true || hand?.pressed.contains(id) == true
         let lost = hand?.lost[id].map { "Not held any more. " + KeptWords.miss($0) }
-        let hint = choiceObstacle ?? (isOnItsWay ? KeptTableWords.onItsWay : lost ?? hold.map { $0.way.title } ?? "Holds this value (Space)")
-        return KeptHoldContent(way: hold?.way, isOnItsWay: isOnItsWay, isLost: lost != nil, isOn: choiceObstacle == nil, hint: hint)
+        // #3527: what one press does, with the rows below that it reaches.
+        let count = reach(id, hold == nil ? .holds : .letsGo), rows = count == 0 ? nil : KeptTableWords.rowsBelow(count, locale: locale)
+        let act = (hold == nil ? "Holds this value" : "Lets go of this value") + (rows.map { " and " + $0 } ?? "") + " (Space)"
+        let words = (lost ?? hold.map { $0.way.title }).map { rows == nil ? $0 : $0 + "\n" + act } ?? act
+        return KeptHoldContent(way: hold?.way, isOnItsWay: isOnItsWay, isLost: lost != nil, isOn: choiceObstacle == nil,
+                               hint: choiceObstacle ?? (isOnItsWay ? KeptTableWords.onItsWay : words), rows: rows)
     }
     private func groupContent(_ id: KeptID) -> KeptHoldContent? {
         guard let below = hand?.below(id) else { return nil }
         let isOnItsWay = hand?.isHeld(id) == nil, isAll = below.held > 0 && below.held == below.all
-        let hint = choiceObstacle ?? (isOnItsWay ? KeptTableWords.onItsWay : KeptTableWords.held(below.held, of: below.all, locale: locale))
+        let hint = choiceObstacle ?? (isOnItsWay ? KeptTableWords.onItsWay : KeptTableWords.held(below.held, of: below.all, rest: below.rest, locale: locale))
         return KeptHoldContent(way: isAll ? .still : nil, isOnItsWay: isOnItsWay, isLost: false, isOn: choiceObstacle == nil && below.all > 0, hint: hint, isGroup: true, isPart: below.held > 0 && !isAll)
     }
 }
@@ -599,6 +626,8 @@ struct KeptHoldContent: Equatable {
     var way: KeptHoldWay?
     var isOnItsWay: Bool, isLost: Bool, isOn: Bool
     var hint: String
+    /// #3527: the rows below that a press reaches too, in words.
+    var rows: String?
     /// #3508: the box of a group stands for the rows below it. `isPart`: some of them are held.
     var isGroup = false, isPart = false
 }
@@ -635,9 +664,16 @@ enum KeptTableWords {
         func number(_ value: Int) -> String { value.formatted(.number.locale(locale)) }
         return "\(number(count)) of \(number(all)) rows below cannot be held now and \(count == 1 ? "was" : "were") left as \(count == 1 ? "it was" : "they were")."
     }
-    static func held(_ count: Int, of all: Int, locale: Locale) -> String {
+    /// `rest`: #3527: those that cannot be held. They do not count for "all".
+    static func held(_ count: Int, of all: Int, rest: Int = 0, locale: Locale) -> String {
         func number(_ value: Int) -> String { value.formatted(.number.locale(locale)) }
-        return all == 0 ? "No row below can be held now" : "\(number(count)) of \(number(all)) rows below are held"
+        return all == 0 ? "No row below can be held now" : "\(number(count)) of \(number(all)) rows below are held" + (rest == 0 ? "" : ", \(number(rest)) cannot be held now")
+    }
+    /// #3527
+    static func rowsBelow(_ count: Int, locale: Locale) -> String { count == 1 ? "1 row below" : "\(count.formatted(.number.locale(locale))) rows below" }
+    /// Behind the words of a menu for an act that goes to rows below too.
+    static func also(_ count: Int, locale: Locale) -> String {
+        count == 0 ? "" : count == 1 ? " (and 1 Row Below)" : " (and \(count.formatted(.number.locale(locale))) Rows Below)"
     }
     /// Why pressing the box of a group did nothing.
     static func nothingHeld(_ rows: [KeptBelow], _ option: KeptBelow) -> String {
@@ -734,8 +770,11 @@ extension KeptTableModel {
         if let hold = holdContent(id) {
             if hold.isGroup { if !hold.isOnItsWay { text += ", " + hold.hint } } else if let way = hold.way, !hold.isOnItsWay { text += ", " + way.spoken }
             if hold.isLost { text += ", not held any more" }
+            // #3527
+            if !hold.isOnItsWay, hold.isOn, let rows = hold.rows { text += hold.way == nil ? ", Space holds this value and \(rows)" : ", Space lets go of this value and \(rows)" }
             if hold.isOnItsWay || hand?.isGoing(id, in: self) == true { text += ", waiting for an answer" }
         }
+        if choiceObstacle == nil, case let count = reach(id, .changes), count > 0 { text += ", a new value goes to \(KeptTableWords.rowsBelow(count, locale: locale)) too" }
         if let color = row.color { text += ", \(color.rawValue)" }
         if dimmed.contains(id) { text += ", does not fit the filter" }
         return ProcessText.shown(text)

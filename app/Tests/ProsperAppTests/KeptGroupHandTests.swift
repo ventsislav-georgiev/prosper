@@ -3,6 +3,7 @@ import XCTest
 @testable import ProcessMemoryCore
 @testable import ProsperApp
 @testable import ProsperEngineKernel
+@testable import ProsperShortcuts
 
 /// #3508: rows below that are held, let go, written and hidden with the one above, and moved rows, by the hand, in the table and in the
 /// sheet. The program and the tool are made up, and no window is on screen.
@@ -392,6 +393,356 @@ final class KeptGroupHandTests: XCTestCase {
         }
     }
 
+    // MARK: #3527: what keys hold, and what one press reaches
+
+    /// The first row has a value and the others below it.
+    private func family(_ rig: Rig, _ options: [KeptBelow], _ values: [Int32] = [5, 6, 7]) -> [KeptID] {
+        let ids = rig.rows(values)
+        rig.kept.move(Set(ids.dropFirst()), to: .into(ids[0]))
+        rig.end()
+        for option in options { rig.kept.setBelow([ids[0]], option, true); rig.end() }
+        return ids
+    }
+    private func keys(_ options: [KeptBelow] = [.holds]) async -> (LabKeysRig, [KeptID], Int) {
+        let s = LabKeysRig()
+        await s.open()
+        let ids = family(s.rig, options)
+        return (s, ids, s.add(.row(ids[0]), .hold, LabKeysRig.k, held: true))
+    }
+    private func down(_ s: LabKeysRig, _ keys: KeyCombo = LabKeysRig.k) async { XCTAssertTrue(s.down(keys)); await s.rig.serve() }
+    private func up(_ s: LabKeysRig, _ keys: KeyCombo = LabKeysRig.k) async { s.up(keys); await s.rig.serve() }
+
+    func testTheRowsBelowAreLetGoWithTheKeysAlsoWhenTheRowWasHeldBefore() async {
+        let (s, ids, _) = await keys()
+        s.rig.kept.setBelow([ids[0]], .holds, false)
+        await hold(s.rig, ids[0])
+        s.rig.kept.setBelow([ids[0]], .holds, true)
+        XCTAssertEqual(held(s.rig), [0x1000])
+        await down(s)
+        XCTAssertEqual(held(s.rig), [0x1000, 0x1004, 0x1008])
+        await up(s)
+        XCTAssertEqual(held(s.rig), [0x1000], "what was held before the press, and only that")
+        XCTAssertEqual(Set(s.rig.hand.holds.keys), [ids[0]])
+    }
+
+    func testTheRowsBelowAreLetGoWithTheKeysAlsoWhenTheToolLetGoOfTheRow() async throws {
+        let (s, ids, _) = await keys()
+        await down(s)
+        let number = try XCTUnwrap(s.rig.hand.holds[ids[0]]?.number)
+        s.rig.held[number] = nil
+        await s.rig.lab.say(.letGo(id: number, .cannotBeRead))
+        XCTAssertEqual(held(s.rig), [0x1004, 0x1008])
+        await up(s)
+        XCTAssertEqual(held(s.rig), [])
+        XCTAssertTrue(s.rig.hand.holds.isEmpty)
+    }
+
+    func testNothingOutlastsTheKeysWhateverHappensMeanwhile() async throws {
+        typealias Act = @MainActor (LabKeysRig, [KeptID], Int) throws -> Void
+        let acts: [(String, Act)] = [
+            ("deleted", { s, ids, _ in s.rig.kept.delete([ids[0]]) }),
+            ("one below deleted", { s, ids, _ in s.rig.kept.delete([ids[1]]) }),
+            ("one below moved out", { s, ids, _ in s.rig.kept.move([ids[1]], to: .end) }),
+            ("the option off", { s, ids, _ in s.rig.kept.setBelow([ids[0]], .holds, false) }),
+            ("another action", { s, ids, line in s.hotkeys.change(line, in: .row(ids[0])) { $0.act = .switchHold } }),
+            ("no longer only while held", { s, ids, line in s.hotkeys.change(line, in: .row(ids[0])) { $0.onlyWhileHeld = false } }),
+            ("the line removed", { s, ids, line in s.hotkeys.remove(line, from: .row(ids[0])) }),
+            ("one below at another address", { s, ids, _ in
+                s.rig.memory[0x2000] = LabSessionRig.bytes(70)
+                XCTAssertTrue(s.rig.kept.move(try s.rig.kept.list.moving(ids[1], to: .address(0x2000), .one)))
+            }),
+            ("a value typed for one below", { s, ids, _ in s.rig.kept.change([ids[1]], to: "50") }),
+            ("another type", { s, ids, _ in s.rig.kept.setKind([ids[1]], .uint8) }),
+        ]
+        for (what, act) in acts {
+            for isServed in [true, false] {
+                let (s, ids, line) = await keys()
+                await down(s)
+                XCTAssertEqual(held(s.rig).count, 3, what)
+                try act(s, ids, line)
+                s.rig.end()
+                if isServed { await s.rig.serve() }
+                await up(s)
+                XCTAssertEqual(held(s.rig), [], "\(what), \(isServed)")
+                XCTAssertTrue(s.rig.hand.holds.isEmpty, "\(what), \(isServed)")
+            }
+        }
+    }
+
+    func testAProgramThatEndsWhileTheKeysAreDownLeavesNoHold() async {
+        let (s, ids, _) = await keys()
+        await down(s)
+        await s.rig.lab.say(.over(MemoryOver(.ended, "The program has ended.")))
+        s.rig.gone()
+        s.hotkeys.follow(.over)
+        await up(s)
+        XCTAssertTrue(s.rig.hand.holds.isEmpty)
+        XCTAssertEqual(s.rig.kept.list.children(of: ids[0]).count, 2)
+    }
+
+    func testTwoHotkeysOverTheSameRowsLeaveNothing() async {
+        for isFirstUpFirst in [true, false] {
+            let (s, ids, _) = await keys()
+            s.add(.row(ids[1]), .hold, LabKeysRig.j, held: true)
+            await down(s)
+            await down(s, LabKeysRig.j)
+            XCTAssertEqual(held(s.rig).count, 3)
+            await up(s, isFirstUpFirst ? LabKeysRig.k : LabKeysRig.j)
+            XCTAssertEqual(held(s.rig), isFirstUpFirst ? [] : [0x1000, 0x1004, 0x1008], "a row that two hold goes with the one that held it first")
+            await up(s, isFirstUpFirst ? LabKeysRig.j : LabKeysRig.k)
+            XCTAssertEqual(held(s.rig), [])
+            XCTAssertTrue(s.rig.hand.holds.isEmpty)
+        }
+    }
+
+    func testAHotkeyOverRowsOfWhichSomeFailHoldsTheOthersAndLetsGoOfThem() async {
+        let (s, ids, _) = await keys()
+        s.rig.kept.add([KeptTableRig.row("nothing there", 0x9000, .int32)], at: .into(ids[0]))
+        s.rig.end()
+        await down(s)
+        XCTAssertEqual(held(s.rig), [0x1000, 0x1004, 0x1008])
+        XCTAssertEqual(s.rig.kept.problem, "1 of 3 rows below cannot be held now and was left as it was.")
+        XCTAssertEqual(s.world.sounds, ["Tink"])
+        await up(s)
+        XCTAssertEqual(held(s.rig), [])
+
+        // A group itself has no hotkey in the sheet; the hand takes such a press all the same.
+        let (rig, group, _) = await rig([.holds]), press = ProcessLabPress(group, isHold: true) { _ in }
+        rig.kept.add([KeptTableRig.row("nothing there", 0x9000, .int32)], at: .into(group))
+        rig.hand.hold([group], .still, press: press)
+        await rig.serve()
+        XCTAssertEqual(held(rig), [0x1000, 0x1004, 0x1008])
+        rig.hand.release(press)
+        await rig.serve()
+        XCTAssertEqual(held(rig), [])
+    }
+
+    func testASecondMoveWhileTheFirstIsBeingHeldAnewEndsAtTheLastPlace() async throws {
+        for asked in 0...3 {
+            let rig = Rig()
+            await rig.open()
+            let ids = rig.rows([5])
+            (rig.memory[0x2000], rig.memory[0x3000]) = (LabSessionRig.bytes(70), LabSessionRig.bytes(90))
+            await hold(rig, ids[0])
+            XCTAssertTrue(rig.kept.move(try rig.kept.list.moving(ids[0], to: .address(0x2000), .one)))
+            await rig.serve(asked)
+            XCTAssertTrue(rig.kept.move(try rig.kept.list.moving(ids[0], to: .address(0x3000), .one)))
+            await rig.serve()
+            XCTAssertEqual(rig.held.values.map(\.address), [0x3000], "after \(asked) answers")
+            XCTAssertEqual(rig.held.values.map(\.bytes), [LabSessionRig.bytes(90)], "after \(asked) answers")
+            XCTAssertEqual(rig.hand.held, 1)
+            XCTAssertNil(rig.kept.problem)
+            XCTAssertTrue(rig.changes.isEmpty)
+        }
+    }
+
+    func testTheSheetOpensForARowWhoseValueGoesToClosedRowsAndTheCellForOneWithout() async throws {
+        let rig = Rig()
+        await rig.open()
+        let ids = family(rig, [.changes], [5, 6, 7, 8])
+        rig.kept.move([ids[3]], to: .into(ids[2]))
+        rig.kept.setBelow([ids[2]], .changes, true)
+        rig.kept.setOpen(ids[0], false)
+        let (pane, _) = pane(rig), table = pane.controller
+        var sheets: [KeptValueWindow] = []
+        table.present = { sheet, _ in (sheet as? KeptValueWindow).map { sheets.append($0) } }
+        XCTAssertEqual(table.shown, [ids[0]])
+        table.beginChange([ids[0]])
+        XCTAssertEqual(sheets.count, 1)
+        XCTAssertEqual(try cell(table, ids[0], 3).label.isEditable, false)
+        func head() -> String? { sheets.last?.contentView?.subviews.compactMap { ($0 as? NSTextField)?.stringValue }.first { $0.hasPrefix("Change ") } }
+        XCTAssertEqual(head(), "Change 4 values, 3 of them in rows below")
+        sheets.last?.field.stringValue = "9"
+        sheets.last?.take()
+        await rig.serve()
+        XCTAssertEqual(ids.map { rig.value($0) }, [9, 9, 9, 9])
+
+        rig.kept.setFilter("n2")
+        table.beginChange([ids[2]])
+        XCTAssertEqual(sheets.count, 2, "one that does not fit the filter counts")
+        XCTAssertEqual(head(), "Change 2 values, 1 of them in a row below")
+        rig.kept.setFilter("")
+        rig.kept.setOpen(ids[0], true)
+        rig.kept.rename([ids[1]], to: "lone")
+        table.beginChange([ids[1]])
+        XCTAssertEqual(sheets.count, 2)
+        XCTAssertTrue(try cell(table, ids[1], 3).label.isEditable)
+    }
+    private func cell(_ table: KeptTableController, _ id: KeptID, _ column: Int) throws -> KeptCell {
+        let row = try XCTUnwrap(table.shown.firstIndex(of: id))
+        return try XCTUnwrap(table.outline.view(atColumn: column, row: row, makeIfNecessary: true) as? KeptCell)
+    }
+
+    func testTheBoxAndItsSpokenTextSayHowManyRowsOnePressReaches() async {
+        let rig = Rig()
+        await rig.open()
+        let ids = family(rig, [], Array(0..<13)), kept = rig.kept
+        XCTAssertEqual(kept.holdContent(ids[0])?.hint, "Holds this value (Space)")
+        XCTAssertFalse(kept.spoken(ids[0]).contains("below"))
+        kept.setBelow([ids[0]], .holds, true)
+        kept.setOpen(ids[0], false)
+        XCTAssertEqual(kept.holdContent(ids[0])?.hint, "Holds this value and 12 rows below (Space)")
+        XCTAssertTrue(kept.spoken(ids[0]).contains(", Space holds this value and 12 rows below"), kept.spoken(ids[0]))
+        let counted = kept.counted
+        for _ in 0..<50 { _ = (kept.holdContent(ids[0]), kept.spoken(ids[0])) }
+        XCTAssertEqual(kept.counted, counted, "drawing counts nothing")
+        kept.setFilter("n0")
+        XCTAssertEqual(kept.holdContent(ids[0])?.hint, "Holds this value and 12 rows below (Space)")
+        kept.setFilter("")
+        kept.move(Set(ids[3...]), to: .into(ids[2]))
+        XCTAssertEqual(kept.holdContent(ids[0])?.hint, "Holds this value and 2 rows below (Space)", "each level says itself")
+        kept.setBelow([ids[2]], .holds, true)
+        XCTAssertEqual(kept.holdContent(ids[0])?.hint, "Holds this value and 12 rows below (Space)")
+        kept.delete(Set(ids[2...]))
+        XCTAssertEqual(kept.holdContent(ids[0])?.hint, "Holds this value and 1 row below (Space)")
+        let box = KeptHoldCell()
+        box.show(kept.holdContent(ids[0]), ProcessTableLook(generation: 1), nil)
+        XCTAssertEqual(box.box.accessibilityLabel(), "Hold, with 1 row below")
+        XCTAssertEqual(box.box.toolTip, "Holds this value and 1 row below (Space)")
+        rig.end()
+        await hold(rig, ids[0])
+        XCTAssertEqual(kept.holdContent(ids[0])?.hint, "Hold Still")
+        kept.setBelow([ids[0]], .letsGo, true)
+        XCTAssertEqual(kept.holdContent(ids[0])?.hint, "Hold Still\nLets go of this value and 1 row below (Space)")
+        XCTAssertTrue(kept.spoken(ids[0]).contains(", Space lets go of this value and 1 row below"), kept.spoken(ids[0]))
+        kept.setBelow([ids[0]], .changes, true)
+        XCTAssertEqual(ProcessLabSmallPanelModel(rig.session, kept, LabKeysRig().hotkeys).row(ids[0])?.also, " and 1 row below")
+        XCTAssertTrue(kept.spoken(ids[0]).contains(", a new value goes to 1 row below too"), kept.spoken(ids[0]))
+    }
+
+    func testTheMenuSaysHowManyRowsEachActReaches() async throws {
+        let rig = Rig()
+        await rig.open()
+        let ids = family(rig, []), (pane, _) = pane(rig), table = pane.controller
+        func titles() throws -> [String] { try menu(pane, ids[0]).items.map(\.title).filter { $0.hasPrefix("Change Value") } + table.holdMenu([ids[0]]).items.map(\.title) }
+        XCTAssertEqual(try titles(), ["Change Value\u{2026}", "Hold Still", "Hold, May Go Up", "Hold, May Go Down", "", "Let Go"])
+        for option in [KeptBelow.holds, .letsGo, .changes] { rig.kept.setBelow([ids[0]], option, true) }
+        rig.kept.setOpen(ids[0], false)
+        let two = " (and 2 Rows Below)"
+        XCTAssertEqual(try titles(), ["Change Value\(two)\u{2026}", "Hold Still\(two)", "Hold, May Go Up\(two)", "Hold, May Go Down\(two)", "", "Let Go\(two)"])
+        XCTAssertNil(rig.kept.setChoices([ids[0]], "0 = Dead"))
+        XCTAssertEqual(table.choiceMenu([ids[0]])?.items.map(\.title), ["Dead (0)\(two)"])
+        rig.kept.delete([ids[2]])
+        XCTAssertEqual(table.holdMenu([ids[0]]).items.last?.title, "Let Go (and 1 Row Below)")
+    }
+
+    // MARK: #3527: places that can only be read
+
+    private func cannotBeWritten(_ rig: Rig, _ ids: [KeptID]) async {
+        for number in ids.compactMap({ rig.hand.holds[$0]?.number }) {
+            rig.held[number] = nil
+            await rig.lab.say(.letGo(id: number, .protected))
+        }
+    }
+
+    func testARowThatCannotBeWrittenDoesNotKeepTheBoxOfItsGroupADash() async throws {
+        let (rig, group, ids) = await rig([.holds, .letsGo])
+        await press(rig, group)
+        await cannotBeWritten(rig, [ids[1]])
+        XCTAssertEqual(rig.kept.holdContent(group).map { [$0.way != nil, $0.isPart, $0.isOn] }, [true, false, true])
+        XCTAssertEqual(rig.kept.holdContent(group)?.hint, "2 of 2 rows below are held, 1 cannot be held now")
+        await press(rig, group)
+        XCTAssertEqual(held(rig), [], "Space lets go")
+        await press(rig, group)
+        XCTAssertEqual(held(rig), [0x1000, 0x1008])
+        XCTAssertEqual(rig.kept.problem, "1 of 3 rows below cannot be held now and was left as it was.")
+        await press(rig, group)
+        XCTAssertEqual(held(rig), [], "and again")
+        rig.memory[0x2000] = LabSessionRig.bytes(70)
+        XCTAssertTrue(rig.kept.move(try rig.kept.list.moving(ids[1], to: .address(0x2000), .one)))
+        await press(rig, group)
+        XCTAssertEqual(held(rig), [0x1000, 0x1008, 0x2000], "another place is another matter")
+    }
+
+    func testAGroupOfOnlySuchRowsSaysSoAndTheRowItselfIsTriedAgain() async {
+        let (rig, group, ids) = await rig([.holds, .letsGo])
+        await press(rig, group)
+        await cannotBeWritten(rig, ids)
+        XCTAssertEqual(rig.kept.holdContent(group).map { [$0.way != nil, $0.isPart, $0.isOn] }, [false, false, false])
+        XCTAssertEqual(rig.kept.holdContent(group)?.hint, "No row below can be held now")
+        let holds = rig.holds.count
+        for _ in 0..<2 {
+            await press(rig, group)
+            XCTAssertEqual(rig.holds.count, holds)
+            XCTAssertEqual(rig.kept.problem, "3 of 3 rows below cannot be held now and were left as they were.")
+        }
+        await press(rig, ids[0])
+        XCTAssertEqual(held(rig), [0x1000], "a person may try it")
+        XCTAssertEqual(rig.kept.holdContent(group)?.way, .still)
+    }
+
+    func testAHeldRowThatRefusesATypedValueDoesNotCountEither() async {
+        let (rig, group, ids) = await rig([.holds, .letsGo])
+        await press(rig, group)
+        rig.obstacles[0x1004] = .protected
+        rig.kept.change([ids[1]], to: "50")
+        await rig.serve()
+        XCTAssertEqual(held(rig), [0x1000, 0x1008])
+        XCTAssertEqual(rig.kept.holdContent(group)?.way, .still)
+    }
+
+    // MARK: #3527: a group that closes while a row below it is being typed in
+
+    private func type(_ text: String, in cell: KeptCell) { if let editor = cell.label.currentEditor() { editor.string = text } else { cell.label.stringValue = text } }
+    private func end(_ table: KeptTableController, _ cell: KeptCell, _ movement: NSTextMovement = .return) {
+        table.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification, object: cell.label, userInfo: ["NSTextMovement": movement.rawValue]))
+    }
+
+    func testAGroupWaitsWithClosingUntilTheNameIsTyped() async throws {
+        for isByOption in [false, true] {
+            for isKept in [true, false] {
+                let (rig, group, ids) = await rig(isByOption ? [.holds] : [.holds, .hides]), (pane, _) = pane(rig), table = pane.controller
+                if !isByOption { await press(rig, group) }
+                XCTAssertEqual(table.shown, [group] + ids)
+                table.beginRename([ids[1]])
+                type("typed", in: try cell(table, ids[1], 0))
+                if isByOption { rig.kept.setBelow([group], .hides, true) } else { rig.kept.hold(Set(ids), nil); await rig.serve() }
+                XCTAssertEqual(held(rig), [])
+                XCTAssertEqual(table.shown, [group] + ids, "it waits")
+                let now = try cell(table, ids[1], 0)
+                XCTAssertTrue(now.label.isEditable)
+                XCTAssertEqual(now.label.currentEditor()?.string ?? now.label.stringValue, "typed")
+                if isKept { end(table, now) } else { _ = table.control(now.label, textView: NSTextView(), doCommandBy: #selector(NSResponder.cancelOperation(_:))) }
+                XCTAssertEqual(ids.map { rig.kept.list[$0]?.name }, ["n0", isKept ? "typed" : "n1", "n2"])
+                XCTAssertEqual(table.shown, [group], "and closes then")
+                XCTAssertFalse(rig.kept.list.isOpen(group))
+            }
+        }
+    }
+
+    func testAGroupWaitsForATypedValueToo() async throws {
+        let (rig, group, ids) = await rig([.holds, .hides]), (pane, _) = pane(rig), table = pane.controller
+        await press(rig, group)
+        table.beginChange([ids[1]])
+        type("50", in: try cell(table, ids[1], 3))
+        rig.kept.hold(Set(ids), nil)
+        await rig.serve()
+        XCTAssertEqual(table.shown, [group] + ids)
+        end(table, try cell(table, ids[1], 3))
+        await rig.serve()
+        XCTAssertEqual(ids.map { rig.value($0) }, [5, 50, 7])
+        XCTAssertEqual(table.shown, [group])
+    }
+
+    func testAnActElsewhereKeepsATypedNameAndGivesUpATypedValue() async throws {
+        let (rig, group, ids) = await rig([.holds, .hides]), (pane, _) = pane(rig), table = pane.controller
+        await press(rig, group)
+        table.beginChange([ids[1]])
+        type("50", in: try cell(table, ids[1], 3))
+        rig.kept.hold(Set(ids), nil)
+        await rig.serve()
+        rig.kept.rename([ids[0]], to: "other")
+        await rig.serve()
+        XCTAssertEqual(table.shown, [group], "the typing was given up, so nothing waits")
+        XCTAssertTrue(rig.changes.isEmpty)
+        rig.kept.setBelow([group], .hides, false)
+        table.beginRename([ids[1]])
+        type("typed", in: try cell(table, ids[1], 0))
+        table.newGroup()
+        XCTAssertEqual(rig.kept.list[ids[1]]?.name, "typed")
+        XCTAssertEqual(rig.kept.list[ids[0]]?.name, "other")
+    }
+
     // MARK: pictures
 
     func testPicturesForTheReport() async throws {
@@ -430,6 +781,12 @@ final class KeptGroupHandTests: XCTestCase {
                 }
                 try keep(pane(rig, width: width).0, "list-\(Int(width))")
             }
+            let reach = Rig()
+            await reach.open()
+            let rows = family(reach, [.holds, .changes], Array(0..<13))
+            reach.kept.setOpen(rows[0], false)
+            try keep(pane(reach, width: 860).0, "reach-list")
+            try keep(try XCTUnwrap(KeptValueWindow(count: 13, below: 12, locale: reach.kept.locale) { _ in }.contentView), "reach-sheet")
             let rig = Rig()
             await rig.open()
             let ids = rig.rows([5, 6, 7])
