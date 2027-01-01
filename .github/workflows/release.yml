@@ -331,7 +331,12 @@ jobs:
           T="dch-${V}-darwin-arm64"
           D="$RUNNER_TEMP/dch-dl"
           mkdir -p "$D"
-          gh release download "$DCH_TAG" -R ventsislav-georgiev/dch -D "$D" -p "$T.tar.gz"
+          # A timeout here threw away v2.216.0-beta.3 after 85 minutes of building.
+          for try in 1 2 3 4 5; do
+            gh release download "$DCH_TAG" -R ventsislav-georgiev/dch -D "$D" -p "$T.tar.gz" --clobber && break
+            [ "$try" -lt 5 ] || { echo "::error::$T.tar.gz could not be downloaded"; exit 1; }
+            sleep $((try * 20))
+          done
           echo "$DCH_SHA256  $T.tar.gz" | ( cd "$D" && shasum -a 256 -c - ) \
             || { echo "::error::$T.tar.gz is not the pinned DCH_SHA256"; exit 1; }
           # The check-version equivalent: the tarball's top dir carries the version.
