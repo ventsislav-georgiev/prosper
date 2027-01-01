@@ -24,7 +24,7 @@ private final class SaveTool: MemoryTool, @unchecked Sendable {       // all und
 
     func start() {}
     func stop() {}
-    func cancel() {}
+    func cancel(set: Int?) {}
     func ask(_ question: MemoryAsk, _ answer: @escaping Answer) {
         let isHeld = lock.withLock {
             asked += 1
