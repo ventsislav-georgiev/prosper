@@ -7799,6 +7799,7 @@ extension AgentIslandControlsTests {
         // The gate shut (its 2 s floor on a still clock): no list yet, the title reads the sent alias at once.
         XCTAssertTrue(c.rename(a, alias: "New"))
         ran("New", ticks: 1, gate: false)
+        settle(c) { store.sessions.first?.alias == "New" }   // no list follows here to wait for: the runner is free before its answer is on main
         XCTAssertEqual(store.sessions.first?.alias, "New", "the sent alias, before any list")
         // The window, on this store and controller: the prefill and the unchanged check read "New".
         let m = AgentWindowModel()
