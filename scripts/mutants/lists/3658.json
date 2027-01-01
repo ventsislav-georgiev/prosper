@@ -1,0 +1,78 @@
+{
+  "entry": 3658,
+  "filter": "ControlMacReadsTests",
+  "mutants": [
+    {
+      "name": "m1_a_state_that_is_not_known_is_told_as_off",
+      "file": "app/Sources/ProsperApp/Control/ControlMacReads.swift",
+      "old": "case .notKnown: nil",
+      "new": "case .notKnown: \"off\"",
+      "expect": "killed",
+      "filter": "ControlMacReadsTests/testAJobThatIsALoginItemSaysSoInEachAnswer",
+      "note": "an agent hears off where nobody knows"
+    },
+    {
+      "name": "m2_an_item_of_another_user_is_told",
+      "file": "app/Sources/StatsCore/LoginItems.swift",
+      "old": "let found = [user?.uppercased(), everybody].compactMap { $0.flatMap { newest[$0] } }",
+      "new": "let found = newest.keys.sorted().compactMap { newest[$0] }",
+      "expect": "killed",
+      "filter": "ControlMacReadsTests/testTheAppsThatOpenAtLogin",
+      "note": "the files of all persons are read"
+    },
+    {
+      "name": "m3_the_bookmark_is_in_the_answer",
+      "file": "app/Sources/StatsCore/LoginItems.swift",
+      "old": "text(found[\"developerName\"])",
+      "new": "(fields(record, [\"bookmark\"])[\"bookmark\"] as? Data).map { String(decoding: $0, as: UTF8.self) }",
+      "expect": "killed",
+      "filter": "ControlMacReadsTests/testTheAppsThatOpenAtLogin",
+      "note": "a field that is never told stands where the maker belongs"
+    },
+    {
+      "name": "m4_the_name_is_not_cleaned",
+      "file": "app/Sources/ProsperApp/Control/ControlMacReads.swift",
+      "old": "one.put(\"name\", shown(item.name ?? item.bundle ?? item.label))",
+      "new": "one.put(\"name\", .string(item.name ?? item.bundle ?? item.label))",
+      "expect": "killed",
+      "filter": "ControlMacReadsTests/testTheNamesOfLoginItemsAreCleanedAndCut",
+      "note": "control characters and 4,000 characters reach the agent"
+    },
+    {
+      "name": "m5_the_rest_is_not_counted",
+      "file": "app/Sources/ProsperApp/Control/ControlMacReads.swift",
+      "old": "shown(logins.others.count - apps.count)",
+      "new": "shown(0)",
+      "expect": "killed",
+      "filter": "ControlMacReadsTests/testTheLimitHoldsForTheAppsAndTheRestIsCounted",
+      "note": "a cut list looks whole"
+    },
+    {
+      "name": "m6_a_list_that_hangs_holds_the_jobs_back",
+      "file": "app/Sources/ProsperApp/Control/ControlMacReads.swift",
+      "old": "        let logins = await logins(reading.jobs)\n        var answer = ProcessAnswerObject()\n        answer.list(\"rows\", try await rows(Array(matching",
+      "new": "        let logins = await logins(reading.jobs)\n        guard logins.problem == nil else { throw ControlError(notInTime, code: \"busy\") }\n        var answer = ProcessAnswerObject()\n        answer.list(\"rows\", try await rows(Array(matching",
+      "expect": "killed",
+      "filter": "ControlMacReadsTests/testAListThatHangsDoesNotHoldTheJobsBack",
+      "note": "no jobs because the login items are late"
+    },
+    {
+      "name": "m7_an_item_that_is_a_job_is_told_twice",
+      "file": "app/Sources/ProsperApp/Control/ControlMacReads.swift",
+      "old": "return (ofJobs, others, reading.problem",
+      "new": "return (ofJobs, reading.items, reading.problem",
+      "expect": "killed",
+      "filter": "ControlMacReadsTests/testAJobThatIsALoginItemSaysSoInEachAnswer",
+      "note": "one job is in rows and in apps"
+    },
+    {
+      "name": "m8_the_apps_are_always_said_to_be_unknown",
+      "file": "app/Sources/ProsperApp/Control/ControlMacReads.swift",
+      "old": "if let problem = logins.problem { answer.miss(\"apps that open at login\", problem) }",
+      "new": "answer.miss(\"apps that open at login\", logins.problem ?? \"not known\")",
+      "expect": "killed",
+      "filter": "ControlMacReadsTests/testTheAppsThatOpenAtLogin",
+      "note": "the line of before stands beside the whole list"
+    }
+  ]
+}

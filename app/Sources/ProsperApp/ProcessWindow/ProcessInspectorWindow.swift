@@ -15,7 +15,7 @@ final class ProcessInspectorWindow {
         let shared = ProcessInspectorWindow()
         shared.history = .shared
         shared.details.services.book.make = { (ProcessServicesLive.newReader(), ProcessServicesLive.live().doer) }
-        shared.details.services.book.makeItems = { LoginItemReader(.live) }
+        shared.details.services.book.makeItems = { ProcessServicesLive.loginItems() }
         shared.details.services.book.openSettings = { SMAppService.openSystemSettingsLoginItems() }
         shared.details.services.book.reveal = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
         shared.details.stuck.reveal = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
@@ -65,6 +65,7 @@ final class ProcessInspectorWindow {
             if !extLive { leaders.removeAll() }
             if !extLive { (awaited, noticed) = (nil, nil) }
             if !extLive { ControlProcesses.macTools.kept.withLock { $0 = nil } }       // #3456
+            if !extLive { ProcessServicesLive.liveItems = nil }       // #3658
         }
     }
     /// #3122: the windows of single programs. They stay when this one closes, and read for themselves then.

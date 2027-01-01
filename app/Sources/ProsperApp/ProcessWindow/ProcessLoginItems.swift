@@ -27,6 +27,8 @@ extension LoginItem {
     var shownName: String { ProcessEnvironmentLine.cut(ProcessText.shown(name ?? bundle ?? label), ProcessEnvironmentLine.mostInCell) }
     /// Its file is where nobody but Apple can write.
     var isApple: Bool { file?.hasPrefix("/System/") == true }
+    /// The name of the app that it is or is in; nil: its file does not tell.
+    var appName: String? { file.flatMap { ProcessBundle.app(around: $0 + "/") }.map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension } }
     private var isPlist: Bool { kind == .agent || kind == .daemon }
     var plist: String? { isPlist ? file : nil }
     var program: String? { isPlist ? file.flatMap(ProcessBundle.app(around:)) : file }
@@ -65,7 +67,7 @@ extension LoginItem {
             let all = [ProcessEnvironmentLine.cut(ProcessText.shown(name ?? bundle ?? label), ProcessEnvironmentLine.mostInHint), lastUsedWords]
             return long(name ?? bundle ?? label, hint: all.compactMap { $0 }.joined(separator: "\n"))
         case .display:
-            return (file.flatMap { ProcessBundle.app(around: $0 + "/") }).map { long((($0 as NSString).lastPathComponent as NSString).deletingPathExtension) } ?? PlainListCell(unknown: "Its app is not told.")
+            return appName.map { long($0) } ?? PlainListCell(unknown: "Its app is not told.")
         case .type: return kindCell
         case .start: return stateCell
         case .status, .pid: return PlainListCell(none: "Whether an app runs is in the tab Processes.")

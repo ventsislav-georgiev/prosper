@@ -65,6 +65,7 @@ final class ControlMacReadsTests: XCTestCase {
             log: { [unowned self] in noted.note("log"); return log },
             flows: { noted.note("flows"); return FlowReader(FlowSource(counted: { nil }, opened: { [] }, program: { _ in nil }, leave: { noted.note("left") })) },
             jobs: { noted.note("jobs"); return LaunchJobReader(LaunchJobSource(folders: [], loaded: { _ in [] }, disabled: { _ in [:] })) },
+            loginItems: { noted.note("items"); return LoginItemReader(LoginItemSource(folder: "/no/such/folder") { nil }) },
             moment: { noted.note("moment"); return MacMoment() },
             history: { [unowned self] in noted.note("history"); return past.history },
             health: { noted.note("health"); return nil })
@@ -141,7 +142,7 @@ final class ControlMacReadsTests: XCTestCase {
     func testTheExtensionSaysThatAgentsReadIt() throws {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/ProsperApp/Resources/extensions/processinspector/extension.toml")
-        XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains("They can also read the names, users and memory of other users' programs, when programs started and ended, the connections of your own programs, the background jobs, and the load, sensors, disks and disk health of this Mac."))
+        XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains("They can also read the names, users and memory of other users' programs, when programs started and ended, the connections of your own programs, the background jobs, which apps open at login and whether each login item is on, and the load, sensors, disks and disk health of this Mac."))
     }
 
     // MARK: procs.events
@@ -281,8 +282,10 @@ final class ControlMacReadsTests: XCTestCase {
         _ = await call("net.connections")
         XCTAssertEqual(noted.list, ["left", "left"], "read anew")
         XCTAssertTrue(ControlProcesses.macTools.kept.withLock { $0 != nil })
+        _ = ProcessServicesLive.loginItems()
         ProcessInspectorWindow().extLive = false
         XCTAssertTrue(ControlProcesses.macTools.kept.withLock { $0 == nil }, "at once, not with the next call")
+        XCTAssertTrue(ProcessServicesLive.liveItems == nil, "#3658: nor is the list of login items kept")
     }
 
     func testConnectionsReadWhileItGoesOffAreNotKept() async {
@@ -447,9 +450,171 @@ final class ControlMacReadsTests: XCTestCase {
         XCTAssertEqual(rows(reply).map { $0["label"] }, [.string("com.example.one"), .string("com.example.shut")], "\(reply)")
         XCTAssertEqual(rows(reply).map { $0["isAllowed"] }, [.bool(true), .bool(false)], "one that is disabled is there, and said to be")
         XCTAssertEqual(object(reply.result)["ofMacOSLeftOut"], .number(1))
-        XCTAssertTrue(unknown(object(reply.result))["apps that open at login"] != nil)
+        XCTAssertTrue(unknown(object(reply.result))["apps that open at login"] != nil, "this row has no list of them")
         let all = await call("startup.list", ["withMacOS": .bool(true)])
         XCTAssertEqual(rows(all).count, 3)
+    }
+
+    // MARK: #3658, login items
+
+    /// A made-up list for the person, and what else is in its folder. `user`: runs off the main thread, before a file is read.
+    @discardableResult
+    private func someItems(limit: Duration = .seconds(600), more: [String: LoginItemList] = [:], user: @escaping @Sendable () -> Void = {}, _ fill: (LoginItemList) -> Void) throws -> URL {
+        let folder = tempDir("3658"), list = LoginItemList()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        fill(list)
+        try list.data().write(to: folder.appendingPathComponent(LoginItemList.name(18)))
+        for (name, list) in more { try list.data().write(to: folder.appendingPathComponent(name)) }
+        let reader = LoginItemReader(LoginItemSource(folder: folder.path) { user(); return LoginItemList.person }, limit: limit)
+        ControlProcesses.macTools.loginItems = { reader }
+        return folder
+    }
+    private func apps(_ reply: ControlReply) -> [[String: ControlJSON]] { array(object(reply.result)["apps"]).map { object($0) } }
+    private static let threeCommands: [(name: String, args: [String: ControlJSON])] = all.filter { ["jobs.list", "jobs.get", "startup.list"].contains($0.name) }
+
+    func testAJobThatIsALoginItemSaysSoInEachAnswer() async throws {
+        try someJobs()
+        try someItems { list in
+            list.put("8.com.example.one", 8)
+            list.put("8.com.example.shut", 8, 9, name: "Shut", url: "file:///Applications/The%20Example.app/Contents/Library/LaunchAgents/shut.plist")
+            list.put("16.com.example.root", 0x10, 2)
+            list.put("8.com.apple.example", 8, 0x2B)
+        }
+        let on = ControlJSON.object(["state": .string("on")]), waits = ControlJSON.object(["state": .string("not allowed"), "app": .string("The Example")])
+        let list = await call("jobs.list"), one = await call("jobs.get", ["label": .string("com.example.one")]), startup = await call("startup.list")
+        XCTAssertEqual(rows(list).map { $0["loginItem"] }, [on, .object(["state": .string("off")]), waits, nil, nil, .object([:])], "absent for a job that is none: \(list)")
+        XCTAssertEqual(rows(one).map { $0["loginItem"] }, [on], "\(one)")
+        XCTAssertEqual(rows(startup).map { $0["loginItem"] }, [on, waits], "\(startup)")
+        let strange = unknown(rows(list).last ?? [:]), first = unknown(rows(list).first ?? [:])
+        XCTAssertTrue(strange["loginItem.state"] != nil && strange["loginItem.app"] != nil, "a state that is not known is named, never off: \(strange)")
+        XCTAssertTrue(first["loginItem.state"] == nil && first["loginItem.app"] != nil, "\(first)")
+        XCTAssertEqual(object(startup.result)["apps"], .array([]), "a job has no second place, also one that is not in the rows")
+        XCTAssertEqual(object(startup.result)["appsTotal"], .number(0))
+        for reply in [list, one, startup] {
+            XCTAssertTrue(unknown(object(reply.result)).keys.allSatisfy { !$0.contains("login") }, "\(reply)")
+            XCTAssertFalse(whole(reply).contains(Self.secret), "no argument, bookmark or requirement")
+        }
+    }
+
+    func testTheAppsThatOpenAtLogin() async throws {
+        let other = LoginItemList(), everybody = LoginItemList()
+        other.put("2.com.example.elsewhere", 2, name: "Of another person", url: "file:///Applications/Elsewhere.app/")
+        everybody.put("16.com.example.all", 0x10, name: "For all", url: "file:///Library/LaunchDaemons/com.example.all.plist")
+        try someItems(more: [LoginItemList.name(18, "00000000-1111-2222-3333-555555555555"): other, LoginItemList.name(18, LoginItemSource.everybody): everybody]) { list in
+            list.put("2.com.example.b", 2, 2, name: "b", url: "file:///Applications/Bee.app/")
+            list.put("2.com.example.a", 2, name: "A", maker: "Example \(Self.odd)", url: "file:///Applications/My%20App.app/")
+            list.put("4.com.example.c", 4, 9, name: "c", url: "Contents/Library/LoginItems/Part.app/", container: "2.com.example.a")
+            list.put("2.com.apple.d", 2, name: "0 of macOS", url: "file:///System/Applications/Dee.app/")
+            list.put("2.com.example.e", 0x2000, 0x2B, name: "e")
+        }
+        let reply = await call("startup.list"), all = apps(reply), last = all.dropFirst(3).first ?? [:]
+        XCTAssertEqual(all.map { $0["name"] }, ["A", "b", "c", "e", "For all", "0 of macOS"].map { .string($0) }, "those of macOS last: \(reply)")
+        XCTAssertEqual(all.first, ["name": .string("A"), "kind": .string("app"), "state": .string("on"), "app": .string("My App"), "developer": .string("Example tool"), "path": .string("/Applications/My App.app")])
+        XCTAssertEqual(all.map { $0["state"] }, [.string("on"), .string("off"), .string("not allowed"), nil, .string("on"), .string("on")])
+        XCTAssertEqual(all.map { $0["kind"] }, [.string("app"), .string("app"), .string("login item"), nil, .string("daemon"), .string("app")])
+        XCTAssertEqual(all.dropFirst(2).first?["path"], .string("/Applications/My App.app/Contents/Library/LoginItems/Part.app"))
+        XCTAssertEqual(Set(unknown(last).keys), ["kind", "state", "app", "developer", "path"])
+        XCTAssertEqual([object(reply.result)["appsTotal"], object(reply.result)["appsLeftOut"]], [.number(6), .number(0)])
+        XCTAssertTrue(unknown(object(reply.result)).keys.allSatisfy { !$0.contains("login") }, "nothing is missing: \(reply)")
+        XCTAssertFalse(whole(reply).contains("lsewhere") || whole(reply).contains("another person"), "an item of another user")
+        XCTAssertFalse(whole(reply).contains(LoginItemList.secret), "no argument, bookmark or requirement")
+        XCTAssertFalse(whole(reply).contains(Data(LoginItemList.secret.utf8).base64EncodedString()))
+    }
+
+    func testTheLimitHoldsForTheAppsAndTheRestIsCounted() async throws {
+        try someItems { list in for name in ["c", "a", "b"] { list.put("2.com.example.\(name)", 2, name: name) } }
+        let reply = await call("startup.list", ["limit": .number(1)])
+        XCTAssertEqual(apps(reply).map { $0["name"] }, [.string("a")])
+        XCTAssertEqual([object(reply.result)["appsTotal"], object(reply.result)["appsLeftOut"]], [.number(3), .number(2)], "\(reply)")
+    }
+
+    func testTheNamesOfLoginItemsAreCleanedAndCut() async throws {
+        try someItems { list in
+            list.put("2.com.example.a", 2, name: Self.odd)
+            list.put("2.com.example.b", 2, name: String(repeating: "x", count: 4_000), maker: String(repeating: "y", count: 4_000))
+            list.put("2.com.example.z", 2, name: String(repeating: "z", count: 10_000))
+        }
+        let all = apps(await call("startup.list"))
+        XCTAssertEqual(all.count, 3)
+        // The reader takes no text of more than 4,096 bytes: then its id is its name, as in the window.
+        XCTAssertEqual(all.first?["name"], .string("com.example.z"))
+        XCTAssertEqual(all.dropFirst().first?["name"], .string("tool"))
+        XCTAssertEqual(all.last?["name"], .string(String(repeating: "x", count: 254) + "\u{2026}"))
+        XCTAssertEqual(all.last?["developer"], .string(String(repeating: "y", count: 254) + "\u{2026}"))
+    }
+
+    func testAListThatCannotBeReadIsNamedAndNeverOff() async throws {
+        try someJobs()
+        let folder = try someItems { $0.put("8.com.example.one", 8) }
+        try Data("no list".utf8).write(to: folder.appendingPathComponent(LoginItemList.name(18)))
+        for (name, args) in Self.threeCommands {
+            let reply = await call(name, args), missing = unknown(object(reply.result))
+            XCTAssertEqual(rows(reply).first?["label"], .string("com.example.one"), "\(reply)")
+            XCTAssertTrue(rows(reply).allSatisfy { $0["loginItem"] == nil }, name)
+            XCTAssertEqual(missing["loginItem of some jobs"], LoginItemReading.Problem.unknownForm.line, name)
+            XCTAssertEqual(missing["apps that open at login"], name == "startup.list" ? LoginItemReading.Problem.unknownForm.line : nil, name)
+            XCTAssertTrue(object(reply.result)["apps"] == nil && object(reply.result)["appsTotal"] == nil, "no list is not an empty one: \(name)")
+        }
+    }
+
+    func testAListThatIsCutSaysSo() async throws {
+        try someItems { list in for n in 0...LoginItemFile.mostRecords { list.putRecord(list.add(["identifier": "2.\(n)", "type": 2, "disposition": 3])) } }
+        let reply = await call("startup.list")
+        XCTAssertEqual(apps(reply).count, 50)
+        XCTAssertEqual(object(reply.result)["appsTotal"], .number(Double(LoginItemFile.mostRecords)))
+        XCTAssertEqual(unknown(object(reply.result))["apps that open at login"], LoginItemReading.Problem.tooMany.line)
+    }
+
+    /// The jobs come all the same, and the main thread is not the one that waits.
+    func testAListThatHangsDoesNotHoldTheJobsBack() async throws {
+        try someJobs()
+        let gate = DispatchSemaphore(value: 0), noted = noted
+        try someItems(limit: .milliseconds(20), user: { noted.note(Thread.isMainThread ? "on main" : "off main"); gate.wait(); gate.signal() }) { $0.put("2.com.example.app", 2, name: "App") }
+        for (name, args) in Self.threeCommands {
+            let reply = await call(name, args)
+            XCTAssertEqual(rows(reply).first?["label"], .string("com.example.one"), "\(reply)")
+            XCTAssertEqual(unknown(object(reply.result))["loginItem of some jobs"], LoginItemReading.Problem.late.line, name)
+            XCTAssertTrue(object(reply.result)["apps"] == nil, name)
+        }
+        gate.signal()
+        var again = await call("startup.list")
+        while apps(again).isEmpty {
+            await Task.yield()
+            again = await call("startup.list")
+        }
+        XCTAssertEqual(apps(again).map { $0["name"] }, [.string("App")])
+        XCTAssertTrue(unknown(object(again.result))["apps that open at login"] == nil)
+        XCTAssertTrue(noted.list.contains("off main"))
+        XCTAssertFalse(noted.list.contains("on main"))
+    }
+
+    func testTurnedOffWhileTheLoginItemsAreRead() async throws {
+        try someJobs()
+        for (name, args) in Self.threeCommands {
+            let isOn = isOn
+            isOn.withLock { $0 = true }
+            try someItems(user: { isOn.withLock { $0 = false } }) { $0.put("2.com.example.app", 2, name: "App") }
+            let reply = await call(name, args)
+            XCTAssertEqual(reply, .failure(ControlProcesses.off), name)
+        }
+    }
+
+    /// Only made, never asked: it would read this Mac's list.
+    func testTheWindowAndAgentsHaveOneReader() {
+        let before = ProcessServicesLive.liveItems
+        defer { ProcessServicesLive.liveItems = before }
+        ProcessServicesLive.liveItems = nil
+        let one = ProcessServicesLive.loginItems()
+        XCTAssertTrue(ControlProcesses.MacTools().loginItems() === one)
+        XCTAssertTrue(ProcessServicesLive.loginItems() === one)
+    }
+
+    func testNobodyMakesASecondReaderOfThisMacsList() throws {
+        let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources/ProsperApp")
+        let files = try XCTUnwrap(FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil)).compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+        XCTAssertTrue(files.count > 100)
+        let makers = try files.filter { try String(contentsOf: $0, encoding: .utf8).contains("LoginItemReader(.live") }
+        XCTAssertEqual(makers.map(\.lastPathComponent), ["ProcessServicesTab.swift"])
     }
 
     func testJobsThatAreNotToldAreAnError() async {
@@ -517,7 +682,7 @@ final class ControlMacReadsTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(Set(noted.list), ["look /opt", "look /opt/link", "look /Users", "look \(home)"], "nothing in a guarded folder, and no file opened")
+        XCTAssertEqual(Set(noted.list), ["items", "look /opt", "look /opt/link", "look /Users", "look \(home)"], "nothing in a guarded folder, and no file opened")
     }
 
     // MARK: system.get, system.history and disk.health

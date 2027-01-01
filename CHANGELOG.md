@@ -311,6 +311,7 @@ tag from the now-released section and put it on the new top draft.
 - Browser pane: a button that opens a window right after Stop works the first time. (#3653)
 - Browser pane: a download that a page starts just as you load, reload or go back no longer leaves the pane loading
   for good. (#3653)
+- Agents can see which apps open at login and whether each login item is on. (#3658)
 
 ## v2.215.0
 

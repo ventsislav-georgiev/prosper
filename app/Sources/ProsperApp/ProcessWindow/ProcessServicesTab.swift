@@ -380,7 +380,7 @@ final class ProcessServicesLive: ObservableObject, ProcessTabField {
         list.sets.use(.live("services"))        // #3238
         dress()
         reveal = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
-        itemReader = LoginItemReader(.live)
+        itemReader = Self.loginItems()
         openSettings = { SMAppService.openSystemSettingsLoginItems() }
         let (reader, doer) = Self.live()
         self.reader = reader
@@ -397,6 +397,16 @@ final class ProcessServicesLive: ObservableObject, ProcessTabField {
         (liveReader, liveDoer) = (reader, doer)
         return (reader, doer)
     }
+
+    /// #3658: the one reader of login items of this app, for the windows and for agents: the list is never read twice at once.
+    /// Making it reads nothing. It goes when the extension goes off.
+    static func loginItems() -> LoginItemReader {
+        if let liveItems { return liveItems }
+        let reader = LoginItemReader(.live)
+        liveItems = reader
+        return reader
+    }
+    static var liveItems: LoginItemReader?
 
     static func newReader() -> LaunchJobReader {
         let user = getuid()
