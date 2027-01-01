@@ -302,6 +302,7 @@ tag from the now-released section and put it on the new top draft.
 - Agents can ask Prosper for the memory of all programs, the space that is free right now, which programs work in a
   folder, and which script a program runs. (#3643)
 - Agent Sessions: a shell pane that an agent opened closes by itself when its shell has ended. (#3642)
+- An agent can ask to start, stop, enable or disable one of your background jobs; you decide. (#3647)
 
 ## v2.215.0
 

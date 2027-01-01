@@ -400,6 +400,35 @@
     {
       "args" : {
         "properties" : {
+          "action" : {
+            "description" : "start: run it now; stop: end it, macOS may start it again; restart: end it and run it again; enable: macOS may start it again at login or when it is needed; disable: macOS does not start it any more, what runs goes on",
+            "enum" : [
+              "start",
+              "stop",
+              "restart",
+              "enable",
+              "disable"
+            ],
+            "type" : "string"
+          },
+          "label" : {
+            "description" : "its label, from jobs.list with domain user",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "action",
+          "label"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "jobs.control",
+      "summary" : "Ask the person to start, stop, restart, enable or disable one of their own background jobs. The person is asked each time and has 60 seconds; your session, the job, its program and its file stand in the question. Answers {label, done, outcome (done, unchanged (macOS was asked, but the job is not as you wanted), refused, changed (its file or program, while the question stood), gone, denied, unanswered), seen (what was seen, in words)}, up to half a minute after the yes. If the answer does not come in time, look with jobs.get before you ask again. An error means that nothing was done: a job of the whole Mac, of macOS, of Prosper or one that holds agent sessions; a label that two files have; an action that makes no sense for it now; a locked screen; a call from another device; another question that is open; or two denials within ten minutes, those of procs.end and its like counted too. After a denial do not ask again: tell the person why you need it. Only while Process Inspector is on."
+    },
+    {
+      "args" : {
+        "properties" : {
           "domain" : {
             "description" : "user: jobs of the login session; system: of the whole Mac; default both",
             "enum" : [

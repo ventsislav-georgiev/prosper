@@ -543,5 +543,6 @@ extension ControlRegistry {
             runAsync: { reg, args in try await ControlProcesses.list(args, folders: reg.sessionFolders) }))
         registerProcessReads(&r)
         registerProcessActs(&r)
+        registerJobActs(&r)
     }
 }

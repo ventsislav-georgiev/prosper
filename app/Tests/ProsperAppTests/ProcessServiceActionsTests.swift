@@ -79,7 +79,8 @@ final class ProcessServiceActionsTests: XCTestCase {
             if text.contains("doer = .live(") || text.contains("LaunchDoer.live(") { live.append(file.lastPathComponent) }
         }
         XCTAssertEqual(launchctl.sorted(), ["LaunchDoer.swift", "ProcessServicesTab.swift"])
-        XCTAssertEqual(live, ["ProcessServicesTab.swift"])
+        // #3647: that one acts only after the yes of PersonAskDesk, which asks nobody under XCTest.
+        XCTAssertEqual(live.sorted(), ["ControlJobActs.swift", "ProcessServicesTab.swift"])
         let tab = try String(contentsOf: sources.appendingPathComponent("ProsperApp/ProcessWindow/ProcessServicesTab.swift"), encoding: .utf8)
         XCTAssertEqual(tab.components(separatedBy: "\"/bin/launchctl\", ").dropFirst().map { $0.prefix(16) }, ["\"print-disabled\""], "and that one only reads")
     }

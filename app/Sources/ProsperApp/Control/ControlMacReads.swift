@@ -227,10 +227,10 @@ extension ControlProcesses {
     // MARK: jobs.list, jobs.get and startup.list
 
     private static var isReadingJobs = false
-    private typealias Jobs = (reading: LaunchReading, began: Date)
+    typealias Jobs = (reading: LaunchReading, began: Date)
 
-    /// The reader has limits of its own, so a turn always ends. It goes with the answer.
-    private static func jobs() async throws -> Jobs {
+    /// The reader has limits of its own, so a turn always ends. It goes with the answer. `given`: #3647 reads twice with one.
+    static func jobs(_ given: LaunchJobReader? = nil) async throws -> Jobs {
         guard isOn() else { throw ControlError(off) }
         let clock = ContinuousClock(), latest = clock.now + patience
         while isReadingJobs {
@@ -240,7 +240,7 @@ extension ControlProcesses {
         guard isOn() else { throw ControlError(off) }
         isReadingJobs = true
         defer { isReadingJobs = false }
-        let began = now(), reading = await macTools.jobs().read(isFull: true).reading
+        let began = now(), reading = await (given ?? macTools.jobs()).read(isFull: true).reading
         guard isOn() else { throw ControlError(off) }
         guard !reading.isRefused else { throw ControlError("macOS did not tell the background jobs: try again") }
         return (reading, began)
@@ -249,7 +249,7 @@ extension ControlProcesses {
     /// What is at the paths of these jobs' programs, with who signed it, and when those that run started, as far as there is time.
     /// #3456: anybody can put a job file into the person's folder and so choose the path. It is looked at as files.signature
     /// does and in no other way: not where macOS or Prosper guards a folder, nor where a link leads into one.
-    private static func rows(_ jobs: [LaunchJob], _ began: Date) async throws -> [ControlJSON] {
+    static func rows(_ jobs: [LaunchJob], _ began: Date) async throws -> [ControlJSON] {
         let calls = reader.sessions.calls, look = tools.file, end = ContinuousClock.now + fileTime / 2
         let work = await disk {
             var seen: [String: FileSignature] = [:]

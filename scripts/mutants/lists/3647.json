@@ -1,0 +1,27 @@
+{
+  "entry": 3647,
+  "filter": "ControlJobActsTests",
+  "mutants": [
+    {"name": "m1_a_changed_job_is_acted_on", "file": "app/Sources/ProsperApp/Control/ControlJobActs.swift",
+     "old": "guard again.count == 1, isSame(now, job) else {", "new": "guard again.count == 1 else {",
+     "filter": "ControlJobActsTests/testItChangedWhileTheQuestionStood", "expect": "killed"},
+    {"name": "m2_a_second_file_while_the_question_stood", "file": "app/Sources/ProsperApp/Control/ControlJobActs.swift",
+     "old": "guard again.count == 1, isSame(now, job) else {", "new": "guard isSame(now, job) else {",
+     "filter": "ControlJobActsTests/testItChangedWhileTheQuestionStood", "expect": "killed"},
+    {"name": "m3_one_of_two_files_is_taken", "file": "app/Sources/ProsperApp/Control/ControlJobActs.swift",
+     "old": "        if found.count > 1 {", "new": "        if found.count > 2 {",
+     "filter": "ControlJobActsTests/testEachRefusalComesBeforeTheQuestion", "expect": "killed"},
+    {"name": "m4_a_job_of_macos_is_asked_about", "file": "app/Sources/ProsperApp/Control/ControlJobActs.swift",
+     "old": "        if isOfMacOS(job) { throw leftAlone(job, \"it is part of macOS\") }\n", "new": "",
+     "filter": "ControlJobActsTests/testEachRefusalComesBeforeTheQuestion", "expect": "killed"},
+    {"name": "m5_sessions_below_a_job_are_not_seen", "file": "app/Sources/ProsperApp/Control/ControlJobActs.swift",
+     "old": "([row] + FlatTree.branch(of: [row.id], in: rows)).contains(where: ProcessSessions.isDch)", "new": "[row].contains(where: ProcessSessions.isDch)",
+     "filter": "ControlJobActsTests/testEachRefusalComesBeforeTheQuestion", "expect": "killed"},
+    {"name": "m6_the_arguments_are_shown", "file": "app/Sources/ProsperApp/Control/ControlJobActs.swift",
+     "old": "if job.arguments.count > 1 { facts.append(\"It gets arguments, which are not shown here because they can hold secrets.\") }", "new": "if job.arguments.count > 1 { facts.append(\"It gets arguments: \\(job.arguments.joined(separator: \" \"))\") }",
+     "filter": "ControlJobActsTests/testEachActAfterAYes", "expect": "killed"},
+    {"name": "m7_a_text_where_the_path_belongs_is_shown", "file": "app/Sources/ProsperApp/Control/ControlJobActs.swift",
+     "old": "if row[\"program\"] != nil, let path = job.signedPath { return .known(path) }", "new": "if let path = job.signedPath { return .known(path) }",
+     "filter": "ControlJobActsTests/testAProgramThatIsNotThereIsNotTold", "expect": "killed"}
+  ]
+}

@@ -520,7 +520,7 @@ final class ControlProcessesTests: XCTestCase {
         let text = try String(contentsOf: file, encoding: .utf8)
         for words in ["agents can read the names, paths, numbers, threads, libraries, windows (without titles), past and sessions of your own programs",
                       "the file name of the script that one runs, which of them work in a folder, and whose signature is on a file",
-                      "the names, users and memory of other users' programs", "They can ask you to end, pause, resume or slow down one of your programs; you answer each time."] {
+                      "the names, users and memory of other users' programs", "They can ask you to end, pause, resume or slow down one of your programs, or to start, stop or switch off one of your background jobs; you answer each time."] {
             XCTAssertTrue(text.contains(words), words)
         }
     }

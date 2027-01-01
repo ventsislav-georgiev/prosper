@@ -300,7 +300,7 @@ import os
     func testTheCommands() throws {
         let all = ControlRegistry.standard().commands.values
         let acts = ["procs.background", "procs.end", "procs.resume", "procs.suspend"]
-        XCTAssertEqual(all.filter(\.namesCaller).map(\.name).sorted(), acts)
+        XCTAssertEqual(all.filter(\.namesCaller).map(\.name).sorted(), ["jobs.control"] + acts)
         for command in all where acts.contains(command.name) {
             XCTAssertTrue(command.mutates && command.endsWithCaller, command.name)
             XCTAssertEqual([command.args["pid"]?.required, command.args["started"]?.required], [true, true], command.name)
