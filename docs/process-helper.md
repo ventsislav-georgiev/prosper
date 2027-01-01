@@ -1,7 +1,7 @@
 # The process helper
 
 A small program that runs as root for the Process Inspector. It tells the app what macOS shows only to root, and it can end a program of
-another user or change its priority. The app has its side of the second part, `HelperActRun`, but no button for it yet.
+another user, change its priority or close one of its connections. The app's side of the second part is `HelperActRun`.
 
 - Rules and wire: `app/Sources/ProcessHelperCore`. Calls into macOS: `ProcessHelperService`. The app's end: `ProcessHelperAppSide`.
 - A caller must be Prosper by its signature and belong to the person at the screen. Four connections at most.
@@ -31,7 +31,8 @@ One request for each connection. Unknown numbers, both bits at once or a wrong c
 | 4 | perform | request | one result for each program, in the order of add (4 bytes each) | up to about 3 s for each program |
 | 5 | withdraw | request | nothing | a moment, but behind an add or a perform that runs |
 
-Kinds: 1 end, 2 end at once, 3 priority (value 0 to 20), 4 background (value 0 or 1). Eight programs at most.
+Kinds: 1 end, 2 end at once, 3 priority (value 0 to 20), 4 background (value 0 or 1), 6 close a connection (value: the
+kernel's id of it, not 0). Eight programs at most, and one for kind 6.
 
 Before every step the helper reads anew who sits at the screen and whether the connection is there; during perform also before each
 single program. The acts do not depend on the switch "reads", but turning the reads off ends every open or approved request. So do a
@@ -67,15 +68,38 @@ refusals in a row there is a pause of a minute.
 | 11 | `notAllowed` | a protected program, one that is in the request already, a request without a program, or a form used before |
 | 13 | `declined` | no password was given |
 | 14 | `timeout` | no answer within 120 s |
-| 16 | `tooMany` | a ninth program |
+| 16 | `tooMany` | a ninth program, or a second one for a connection |
 | 17 | `needsApproval` | there is no such request, or no yes to use: none yet, used, too old, withdrawn |
 | 18 | `protectedByMacOS` | macOS refuses even root |
 | 19 | `needsNewerMacOS` | before macOS 15.4: it does not note what started a program, so agent sessions cannot be told apart |
+| 21 | `stillThere` | a reset was sent, and the connection is in the kernel's list all the same |
+| 22 | `notThisWay` | the connection is not IPv4 |
 
 A refused add ends the request. In a perform only the program in question is left out.
 
 A program of a running agent session is refused. One whose parent has ended is let through here, unlike in Process Lab: the dialog names it
 and takes a password. If a `dch` that gives no answer is above it, or what started it is not known, it is refused.
+
+## Closing a connection (kind 6)
+
+One established TCP connection over IPv4 of one program. `HelperConnection.swift` has the rules, `HelperReset.swift` the doing.
+
+- **What the app names:** the program and the kernel's id of the connection (`inp_gencnt`). Never an address, a port or a sequence number.
+- **At add** the helper finds the id in the kernel's list `net.inet.tcp.pcblist_n` and holds both ends, the owner and the program it is
+  used for. The owner must be the program of the request. Both are judged as for "end". The dialog names the other end from this.
+- **Right before the packet** all of it is read again. If anything is not the same, the connection is not established or the address is not
+  of this Mac: `gone`, and nothing is sent.
+- **The packet** is a reset of 40 bytes to this Mac's own end, as if the other end had sent it. The socket is bound to `lo0`, the time to
+  live is 1, and the socket is closed afterwards. It carries the last number this Mac answered: macOS takes a reset with no other one.
+- **`done`** means that the id is not in the list any more. Two tries, each with up to ten looks 20 ms apart, then `stillThere`. There is
+  no other way after that: never are all connections of a program closed. `timeout`: it was sent, and the list could not be read.
+- **The other side** is told nothing. It notices when it sends something.
+- The list is not in the SDK. Each record's kind and length is compared with what is known, over the whole list; anything else is
+  `unreadable`.
+
+In the app only a press in the tab Network begins it (`ProcessConnectionClose.swift`). The list of other people's connections has the id. For
+the person's own ones it comes from the program's open files at the press: exactly one open connection must have the same two ends, or
+nothing is asked.
 
 ## The log
 

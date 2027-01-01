@@ -29,6 +29,9 @@ final class ProcessHelperActCallsTests: XCTestCase {
         private var answer = errAuthorizationSuccess, rule: [String: Any]?, readBack: [String: Any]?
         private var version = (26, 0), errno: Int32 = 0, onAct: (@Sendable (Int32) -> Void)?
 
+        /// #3678
+        static let connection = HelperConnection(id: 5, owner: 100, local: .init(address: 0xC000_020A, port: 50_001), remote: .init(address: 0xC000_0207, port: 993), next: 7)
+
         func set(user: uid_t?) { lock.withLock { self.user = user } }
         func set(_ setting: HelperSwitch) { lock.withLock { self.setting = setting } }
         func set(answer: OSStatus) { lock.withLock { self.answer = answer } }
@@ -89,7 +92,7 @@ final class ProcessHelperActCallsTests: XCTestCase {
                             var facts = ProgramFacts(ourTeam: "OURTEAM001", person: person, session: .none)
                             (facts.signature, facts.team, facts.user, facts.path) = (.valid, "STRANGER01", 0, "/Applications/secret-name \(ref.pid).app")
                             return facts
-                        }, teams: { self.lock.withLock { self.events.append("teams") }; return [] })
+                        }, teams: { self.lock.withLock { self.events.append("teams") }; return [] }, connection: { $0 == 5 ? .found(Self.connection) : .none })
                     },
                     act: { action, ref in
                         let (held, hook, errno) = self.lock.withLock { self.done.append("\(action) \(ref.pid)"); return (self.acting, self.onAct, self.errno) }
@@ -97,7 +100,8 @@ final class ProcessHelperActCallsTests: XCTestCase {
                         if let held { _ = held.wait(timeout: .now() + 20) }
                         return errno == 0 ? (.done, 0) : (.unreadable, errno)
                     },
-                    later: { time, work in self.lock.withLock { self.timers.append((time, work)) } }),
+                    later: { time, work in self.lock.withLock { self.timers.append((time, work)) } },
+                    close: { connection, ref in self.lock.withLock { self.done.append("close \(connection == Self.connection) \(ref.pid)") }; return (.stillThere, 65) }),
                 look: { .found(ProcessHelperActCallsTests.ref($0)) }, read: { _, _ in HelperReading(result: .done, data: Data([1])) },
                 log: { line in self.lock.withLock { self.lines.append(line.text) } }, end: { why in self.lock.withLock { self.ends.append(why) } })
         }
@@ -214,6 +218,18 @@ final class ProcessHelperActCallsTests: XCTestCase {
     }
 
     /// The names are in the dialog and nowhere else.
+    /// #3678: not by the act of the others, with what was found at add, and the log has no address.
+    func testAConnectionIsClosedByItsOwnWay() throws {
+        let mac = Mac(), server = server(mac), id = try XCTUnwrap(server.connect(user: 501))
+        let number = approved(server, id, [100], .close(5))
+        XCTAssertEqual(mac.prompts, ["Prosper wants to close one connection.\nTo: 192.0.2.7, port 993\nProgram: secret-name 100 (root)"])
+        XCTAssertEqual(mac.acted, [])
+        XCTAssertEqual(perform(number, server, id), [.stillThere])
+        XCTAssertEqual(mac.acted, ["close true 100"])
+        XCTAssertEqual(mac.log.suffix(2), ["approval kind=close value=5 pids=100 done", "action kind=close value=5 pid=100 stillThere errno=65"])
+        XCTAssertEqual(send(.perform(number), server, id).0, .needsApproval, "one yes, one connection")
+    }
+
     func testTheLogHasNumbersOnly() {
         let mac = Mac(), server = server(mac), id = server.connect(user: 501) ?? 0
         mac.set(errno: EIO)
@@ -566,7 +582,7 @@ final class ProcessHelperActCallsTests: XCTestCase {
         defer { connection.invalidate() }
         let info = Answers(), read = Answers(), off = Answers()
         helper.helperInfo { version, groups in
-            XCTAssertEqual(version, 4)
+            XCTAssertEqual(version, 5)
             info.take(Int32(groups & HelperCall.reads == 0 ? 1 : 0), nil)
         }
         helper.ask(groups: 1, number: 1, count: 0, first: 0, second: 0, third: 0, fourth: 0) { read.take($0, $1) }

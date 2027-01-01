@@ -204,12 +204,20 @@ final class HelperActingTests: XCTestCase {
         let wire = Wire(), client = wire.client()
         let want: [HelperResult: HelperActDone.What] = [
             .done: .done, .gone: .gone, .protectedByMacOS: .protectedByMacOS, .notAllowed: .notAllowed, .protectedProgram: .notAllowed, .unreadable: .unreadable,
-            .switchedOff: .leftOut, .notConnected: .leftOut, .wrongUser: .leftOut, .needsApproval: .leftOut]
+            .switchedOff: .leftOut, .notConnected: .leftOut, .wrongUser: .leftOut, .needsApproval: .leftOut, .stillThere: .stillThere]
         for result in HelperResult.allCases {
             wire.set(results: [result])
             let outcome = await run(client, 1).start()
             XCTAssertEqual(outcome, .results([HelperActDone(program: Self.programs(1)[0], what: want[result] ?? .notKnown)]), "\(result)")
         }
+    }
+
+    /// #3678
+    func testOneConnectionOfOneProgram() async {
+        let wire = Wire(), client = wire.client()
+        let two = await run(client, 2, .close(7)).start()
+        XCTAssertEqual(two, .nothing(.tooMany(2)))
+        XCTAssertEqual(wire.sent, [])
     }
 
     func testTheWordsOfAResult() {

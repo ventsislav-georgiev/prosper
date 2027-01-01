@@ -17,7 +17,7 @@ enum ProcessHelperEyes {
     /// - Parameter person: who sits at the screen. The sessions are that person's.
     static func live(person: uid_t, ours: Int32 = getpid(), programs: Programs = Programs()) -> HelperEyes {
         HelperEyes(ours: ours, look: ProcessRef.live, facts: { facts($0, person, programs) },
-                   teams: { ProcessHelperReads.waited { await ExtensionTeams().read() } })
+                   teams: { ProcessHelperReads.waited { await ExtensionTeams().read() } }, connection: HelperReset.find)
     }
 
     /// The signature may take its 3 s, so the sessions are looked at after it: what is judged is the younger of the two.

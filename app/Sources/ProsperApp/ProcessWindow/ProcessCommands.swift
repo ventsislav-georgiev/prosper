@@ -40,6 +40,8 @@ enum ProcessCommand: Hashable {
     case customize, opacity(Int), activityMonitor
     /// #3180, #3181, #3184: asks for an address or a name.
     case ping, trace, whois
+    /// #3678: of the tab Network.
+    case closeConnection
     /// #3238: the search box stands there; the window starts in it; and what Command-F does.
     case searchBox, startInSearch, find
     /// #3233
@@ -171,6 +173,9 @@ enum ProcessCommand: Hashable {
         case .ping: return Look(title: "Ping Address\u{2026}", tip: "Ask a computer for an answer every second, and see how long it takes")
         case .trace: return Look(title: "Traceroute Address\u{2026}", tip: "Show the routers between this Mac and a computer, and how long each takes to answer")
         case .whois: return Look(title: "Whois Address\u{2026}", tip: "Ask public whois servers who holds an address or a name")
+        case .closeConnection:
+            let entry = model.frame.network.closeEntry()
+            return Look(title: entry.title, tip: entry.hint, isEnabled: entry.isEnabled)
         case .activityMonitor: return Look(title: "Open Activity Monitor", tip: "The program of macOS that shows what runs")
         case .allFacts:
             let state = model.frame.helper.state
@@ -253,6 +258,7 @@ enum ProcessCommand: Hashable {
         case .ping: model.choice.openAddress(.ping)
         case .trace: model.choice.openAddress(.trace)
         case .whois: model.choice.openAddress(.whois)
+        case .closeConnection: frame.network.closeEntry().run()
         case .opacity(let percent): frame.change { $0.opacity = percent }
         case .allFacts: if frame.helper.state.canTurnOff { frame.helper.turnOff() } else { model.choice.openHelper() }
         case .memoryContents: model.choice.openMemory()
@@ -310,6 +316,7 @@ struct ProcessMenu {
     @MainActor
     func entries(in model: ProcessInspectorModel) -> [Entry] {
         if name == "Tools" {
+            let entries = entries + (model.frame.isOnNetwork ? [.line, .command(.closeConnection)] : [])      // #3678
             let more = (model.frame.helper.state != .absent ? [Entry.command(.allFacts)] : [])     // #3202
                 + (model.frame.memory.isOffered ? [.command(.memoryContents)] : [])     // #3561
             return more.isEmpty ? entries : entries + [.line] + more

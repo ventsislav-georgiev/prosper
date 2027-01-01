@@ -12,6 +12,12 @@ package struct HelperActProgram: Sendable, Equatable {
         (self.pid, self.uniqueID, self.pidVersion, self.name, self.whyNot) = (pid, uniqueID, pidVersion, name, whyNot)
     }
 
+    /// #3678: as it runs now. nil: it does not, or macOS does not tell.
+    package static func live(_ pid: Int32, name: String) -> HelperActProgram? {
+        guard case .found(let ref) = ProcessRef.live(pid) else { return nil }
+        return HelperActProgram(pid: ref.pid, uniqueID: ref.uniqueID, pidVersion: ref.pidVersion, name: name)
+    }
+
     var ref: ProcessRef { ProcessRef(pid: pid, uniqueID: uniqueID, pidVersion: pidVersion) }
 }
 
@@ -39,6 +45,8 @@ package struct HelperActDone: Sendable, Equatable {
         case gone, protectedByMacOS, notAllowed, unreadable
         /// Its turn did not come: the person, the connection or the yes was gone by then.
         case leftOut
+        /// #3678: of `close`: it was tried, and the connection is still in the list.
+        case stillThere
         case notKnown
     }
     package let program: HelperActProgram, what: What
@@ -121,7 +129,7 @@ package final class HelperActRun: @unchecked Sendable {     // `state` only unde
 
     private func fromTheStart() async -> HelperActOutcome {
         guard !programs.isEmpty else { return end(.nothing(.noProgram)) }
-        guard programs.count <= Self.mostPrograms else { return end(.nothing(.tooMany(programs.count))) }
+        guard programs.count <= action.mostPrograms else { return end(.nothing(.tooMany(programs.count))) }
         // A value is never brought into its limits, not on the way to the wire either.
         guard HelperAction(kind: action.kind.rawValue, value: action.value) == action else { return end(.nothing(.helper(.unknownCall))) }
         guard !isGivenUp else { return end(.nothing(.givenUp)) }
@@ -208,7 +216,8 @@ package final class HelperActRun: @unchecked Sendable {     // `state` only unde
         case .notAllowed, .protectedProgram: .notAllowed
         case .unreadable: .unreadable
         case .switchedOff, .notConnected, .wrongUser, .needsApproval: .leftOut
-        case .unknownCall, .tooManyConnections, .busy, .mapRunning, .tooEarly, .declined, .timeout, .notStored, .tooMany, .needsNewerMacOS: .notKnown
+        case .stillThere: .stillThere
+        case .unknownCall, .tooManyConnections, .busy, .mapRunning, .tooEarly, .declined, .timeout, .notStored, .tooMany, .needsNewerMacOS, .notThisWay: .notKnown
         }
     }
 }
@@ -271,12 +280,13 @@ extension HelperActRefusal {
         switch result {
         case .declined: nil
         case .needsNewerMacOS: "This needs macOS 15.4 or later. Nothing was done."
+        case .notThisWay: "macOS lets Prosper close IPv4 connections only. Nothing was done."
         case .busy, .tooManyConnections: busy
         case .timeout: "Nobody answered macOS in time, so nothing was done. Try again."
         case .switchedOff, .notConnected, .wrongUser, .needsApproval: "The request ended before it was used, so nothing was done. Ask again."
         case .tooMany: "These are too many programs at once, so nothing was done. Choose \(HelperActRun.mostPrograms) at most."
         case .unreadable: "macOS could not ask for a password, so nothing was done. Try again."
-        case .done, .unknownCall, .mapRunning, .tooEarly, .gone, .notAllowed, .protectedProgram, .notStored, .protectedByMacOS:
+        case .done, .unknownCall, .mapRunning, .tooEarly, .gone, .notAllowed, .protectedProgram, .notStored, .protectedByMacOS, .stillThere:
             "The helper refused this, so nothing was done. Try again."
         }
     }
@@ -292,12 +302,15 @@ extension HelperActDone {
             case .priority(let value): "\(program.label) was set to priority \(value)."
             case .background(true): "\(program.label) was set to run slower, in the background."
             case .background(false): "\(program.label) was set to run at normal speed again."
+            case .close: "The connection of \(program.label) was closed."
             }
+        case .gone where action.kind == .close: "Nothing was done: this connection of \(program.label) is not there any more, or it is not as it was."
         case .gone: "\(program.label) was left alone: it has ended or is another program now."
         case .protectedByMacOS: "\(program.label) was left alone: macOS does not allow it."
         case .notAllowed: "\(program.label) was left alone. \(program.leftAlone)"
         case .unreadable: "\(program.label) was left alone: it could not be checked. Try again."
         case .leftOut: "\(program.label) was left alone: the request ended before its turn. Ask again."
+        case .stillThere: "The connection of \(program.label) is still there: macOS did not close it."
         case .notKnown: "It is not known what was done to \(program.label). Look at the list again."
         }
     }

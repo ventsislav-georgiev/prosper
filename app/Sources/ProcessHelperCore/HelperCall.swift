@@ -33,6 +33,10 @@ package enum HelperResult: Int32, Sendable, CaseIterable {
     case protectedByMacOS = 18
     /// #3662: before 15.4 macOS does not note what started a program, so no action can be judged there.
     case needsNewerMacOS = 19
+    /// #3678: a reset was sent, and the connection is in the kernel's list all the same.
+    case stillThere = 21
+    /// The connection is no IPv4.
+    case notThisWay = 22
 }
 
 /// How much one call may answer, and how soon it may be asked again.

@@ -8,8 +8,10 @@ package enum HelperAction: Sendable, Equatable {
     /// 0, as macOS starts a program, to 20, the last in line.
     case priority(Int32)
     case background(Bool)
+    /// #3678: the connection with this id of the kernel's; of one program.
+    case close(UInt64)
 
-    package enum Kind: UInt32, Sendable, CaseIterable { case end = 1, forceEnd, priority, background }
+    package enum Kind: UInt32, Sendable, CaseIterable { case end = 1, forceEnd, priority, background, close = 6 }
 
     /// The group's bit, beside HelperCall.reads. Its calls are HelperActCall.
     package static let group: UInt32 = 2
@@ -22,6 +24,7 @@ package enum HelperAction: Sendable, Equatable {
         case .forceEnd where value == 0: self = .forceEnd
         case .priority where value <= 20: self = .priority(Int32(value))
         case .background where value <= 1: self = .background(value == 1)
+        case .close where value != 0: self = .close(value)
         default: return nil
         }
     }
@@ -32,6 +35,7 @@ package enum HelperAction: Sendable, Equatable {
         case .forceEnd: .forceEnd
         case .priority: .priority
         case .background: .background
+        case .close: .close
         }
     }
 
@@ -40,8 +44,12 @@ package enum HelperAction: Sendable, Equatable {
         case .end, .forceEnd: 0
         case .priority(let value): UInt64(max(value, 0))
         case .background(let isOn): isOn ? 1 : 0
+        case .close(let id): id
         }
     }
+
+    /// How many programs one request may have.
+    package var mostPrograms: Int { kind == .close ? 1 : HelperGrants.mostPrograms }
 
     var asked: ActionVerdict.Action {
         switch self {
@@ -49,6 +57,8 @@ package enum HelperAction: Sendable, Equatable {
         case .forceEnd: .forceEnd
         case .priority: .priority
         case .background: .background
+        // Who may be ended may lose one connection: that is less.
+        case .close: .end
         }
     }
 }

@@ -130,7 +130,7 @@ enum ProcessHelperReads {
         }
     }
 
-    private static func connections(_ frame: inout Writer) -> Int32 {
+    static func connections(_ frame: inout Writer) -> Int32 {
         // The list grows between asking for the size and reading; then the kernel says ENOMEM.
         for _ in 0..<4 {
             var size = 0

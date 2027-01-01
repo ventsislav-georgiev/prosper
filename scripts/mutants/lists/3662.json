@@ -59,8 +59,8 @@
   {
    "name": "m7_an_act_on_the_servers_queue",
    "file": "app/Sources/ProcessHelperService/ProcessHelperServer.swift",
-   "old": "let (result, errno) = outside.acting.act(action, ref)",
-   "new": "let (result, errno) = queue.sync { outside.acting.act(action, ref) }",
+   "old": "?? outside.acting.act(action, ref)\n",
+   "new": "?? queue.sync { outside.acting.act(action, ref) }\n",
    "expect": "killed",
    "filter": "ProcessHelperActCallsTests/testAReadIsAnsweredWhileAnActHangs",
    "note": "made-up acts; the row's own wait for the read fails, the act is let go after 20 s"

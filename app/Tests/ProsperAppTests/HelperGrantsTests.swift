@@ -18,6 +18,12 @@ final class HelperGrantsTests: XCTestCase {
         /// Called when the facts of a program were read.
         var afterFacts: (Int32) -> Void = { _ in }
 
+        /// #3678: by id.
+        var connections: [UInt64: HelperConnection.Look] = [:]
+        static func connection(_ id: UInt64, of pid: Int32, for delegate: Int32 = 0, isEstablished: Bool = true) -> HelperConnection {
+            HelperConnection(id: id, owner: pid, delegate: delegate, local: .init(address: 0xC000_020A, port: 50_001), remote: .init(address: 0xC000_0207, port: 993), isEstablished: isEstablished, next: 7)
+        }
+
         init() { for pid: Int32 in 100..<120 { put(pid) } }
 
         func put(_ pid: Int32, version: Int32 = 1, _ change: (inout ProgramFacts) -> Void = { _ in }) {
@@ -33,7 +39,7 @@ final class HelperGrantsTests: XCTestCase {
                        facts: { ref in
                            defer { self.afterFacts(ref.pid) }
                            return self.facts[ref.pid]
-                       }, teams: { self.teams })
+                       }, teams: { self.teams }, connection: { self.connections[$0] ?? .none })
         }
     }
 
@@ -88,7 +94,7 @@ final class HelperGrantsTests: XCTestCase {
     func testKindsAndTheirValues() {
         let good: [(UInt32, UInt64, HelperAction)] = [
             (1, 0, .end), (2, 0, .forceEnd), (3, 0, .priority(0)), (3, 1, .priority(1)), (3, 20, .priority(20)),
-            (4, 0, .background(false)), (4, 1, .background(true)),
+            (4, 0, .background(false)), (4, 1, .background(true)), (6, 1, .close(1)), (6, .max, .close(.max)),
         ]
         for (kind, value, action) in good {
             XCTAssertEqual(HelperAction(kind: kind, value: value), action)
@@ -107,7 +113,8 @@ final class HelperGrantsTests: XCTestCase {
     /// The app of today knows none of them, and no number may mean another thing one day.
     func testTheNewAnswersHaveTheirNumbers() {
         XCTAssertEqual([HelperResult.tooMany, .needsApproval, .protectedByMacOS, .needsNewerMacOS].map(\.rawValue), [16, 17, 18, 19])
-        XCTAssertEqual(HelperResult.allCases.map(\.rawValue), Array(0...19))
+        XCTAssertEqual([HelperResult.stillThere, .notThisWay].map(\.rawValue), [21, 22])
+        XCTAssertEqual(HelperResult.allCases.map(\.rawValue), Array(0...19) + [21, 22])
     }
 
     // MARK: the whole way
@@ -404,7 +411,8 @@ final class HelperGrantsTests: XCTestCase {
     func testTheVerdictIsThatOfTheKind() throws {
         mac.put(101) { $0.bundleID = "com.bitwarden.desktop" }
         for kind in HelperAction.Kind.allCases {
-            XCTAssertEqual(try add(try begin(kind), 101), kind == .end ? .done : .notAllowed, "\(kind)")
+            mac.connections[1] = .found(Mac.connection(1, of: 101))
+            XCTAssertEqual(try add(try begin(kind, kind == .close ? 1 : 0), 101), kind == .end || kind == .close ? .done : .notAllowed, "\(kind)")
         }
     }
 
@@ -463,6 +471,67 @@ final class HelperGrantsTests: XCTestCase {
             }
             XCTAssertEqual(results, [.done, why, why], "it does not go on with the third")
             XCTAssertEqual(mac.done, ["end 100"])
+        }
+    }
+
+    // MARK: closing one connection (#3678)
+
+    private func asked(_ look: HelperConnection.Look?, _ pid: Int32 = 100) throws -> HelperResult {
+        mac.connections[5] = look
+        return try add(try begin(.close, 5), pid)
+    }
+
+    func testOneProgramThatHasTheConnection() throws {
+        XCTAssertEqual(try asked(nil), .gone)
+        XCTAssertEqual(try asked(.otherKind), .notThisWay)
+        XCTAssertEqual(try asked(.unreadable(5)), .unreadable)
+        XCTAssertEqual(try asked(.found(Mac.connection(5, of: 100, isEstablished: false))), .gone)
+        XCTAssertEqual(try asked(.found(Mac.connection(6, of: 100))), .gone, "another one than was asked for")
+        XCTAssertEqual(try asked(.found(Mac.connection(5, of: 101))), .notAllowed, "it is another program's")
+        mac.put(100) { $0.session = .agent }
+        XCTAssertEqual(try asked(.found(Mac.connection(5, of: 100))), .notAllowed)
+        mac.put(100)
+
+        mac.connections[5] = .found(Mac.connection(5, of: 100))
+        let number = try begin(.close, 5)
+        XCTAssertEqual(try add(number, 100), .done)
+        XCTAssertEqual(try add(number, 101), .tooMany, "a second program")
+        XCTAssertEqual(try approve(number), .refuse(.needsApproval), "and the request is over")
+    }
+
+    func testTheDialogNamesTheOtherEnd() throws {
+        mac.connections[5] = .found(Mac.connection(5, of: 100))
+        mac.put(100) { ($0.path, $0.user) = ("/Applications/Ma\u{202E}il\n.app", 0) }
+        let number = try begin(.close, 5)
+        XCTAssertEqual(try add(number, 100), .done)
+        XCTAssertEqual(try approve(number), .ask("Prosper wants to close one connection.\nTo: 192.0.2.7, port 993\nProgram: Mail (root)", .close(5), pids: [100]))
+        XCTAssertEqual(answered(number, .yes), .done)
+        let grant = try XCTUnwrap(try perform(number).1)
+        XCTAssertEqual(grant.connection?.connection, Mac.connection(5, of: 100), "what the person was asked about is what is closed")
+        XCTAssertEqual(try run(grant), [.done])
+        XCTAssertEqual(try run(grant), [.needsApproval], "once")
+        XCTAssertEqual(mac.done, ["close 100"])
+    }
+
+    /// The program it is used for is judged as its owner is, when it is added and again before it is closed.
+    func testWhomItIsUsedFor() throws {
+        let used = HelperConnection.Look.found(Mac.connection(5, of: 100, for: 101))
+        XCTAssertEqual(try asked(used), .done)
+        XCTAssertEqual(try asked(.found(Mac.connection(5, of: 100, for: 300))), .unreadable, "it has ended")
+        mac.put(101) { $0.session = .agent }
+        XCTAssertEqual(try asked(used), .notAllowed)
+        let changes: [(String, (Mac) -> Void)] = [
+            ("a session", { $0.put(101) { $0.session = .agent } }), ("an exec", { $0.put(101, version: 2) }), ("ended", { $0.refs[101] = nil }), ("no facts", { $0.facts[101] = nil })]
+        for (what, change) in [("nothing", { _ in })] + changes {
+            setUp()
+            mac.connections[5] = used
+            let number = try begin(.close, 5)
+            XCTAssertEqual(try add(number, 100), .done)
+            XCTAssertTrue(isAsked(try approve(number)))
+            XCTAssertEqual(answered(number, .yes), .done)
+            change(mac)
+            XCTAssertEqual(try run(try perform(number).1), [what == "nothing" ? .done : .gone], what)
+            XCTAssertEqual(mac.done, what == "nothing" ? ["close 100"] : [], what)
         }
     }
 

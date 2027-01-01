@@ -14,13 +14,19 @@ package enum HelperPrompt {
         var user: uid_t?
     }
 
-    static func text(_ action: HelperAction, _ programs: [Named], person: uid_t) -> String {
+    /// - Parameter connection: #3678: the one that is to be closed, as the helper found it.
+    static func text(_ action: HelperAction, _ programs: [Named], person: uid_t, connection: HelperConnection? = nil) -> String {
+        // The name comes last: whoever made the program chose it.
+        if let connection {
+            return "Prosper wants to close one connection.\nTo: \(connection.remote.text)\nProgram: \(lines(programs, person: person).joined(separator: ", "))"
+        }
         let head = switch action {
         case .end: "Prosper wants to end:"
         case .forceEnd: "Prosper wants to end at once, without saving:"
         case .priority(let value): "Prosper wants to set the priority to \(value) (0 is normal, 20 is lowest) for:"
         case .background(true): "Prosper wants to let these run slower, in the background:"
         case .background(false): "Prosper wants to let these run at normal speed again:"
+        case .close: "Prosper wants to close a connection of:"
         }
         return ([head] + lines(programs, person: person).enumerated().map { "\($0 + 1). \($1)" }).joined(separator: "\n")
     }

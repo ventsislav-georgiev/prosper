@@ -84,7 +84,7 @@ struct SocketList: Sendable, Equatable {
         }
         let far = end(48, 16), near = end(64, 18)
         var socket = ProcessSocket(family: near.isFour || far.isFour ? .ipv4 : .ipv6, kind: .tcp, state: .init(tcp: state), local: near.0, remote: far.0)
-        (socket.tcp, socket.generation) = (.init(state), generation)
+        (socket.tcp, socket.generation, socket.connectionID) = (.init(state), generation, number(ends, 28, 8))
 
         // Four kinds of network traffic: packets in, bytes in, packets out, bytes out.
         var counted: UInt64 = 0, sent: UInt64 = 0

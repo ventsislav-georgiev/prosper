@@ -133,7 +133,7 @@ struct NetworkRows: Sendable {
         /// nil: no column with the name of a port is shown; and the names of hosts are not looked up.
         var services: ProcessServices?, names: [NetAddress: FlowNames.Name]?
     }
-    let rows: [PlainListRow], programs: [String: FlowProgram], totals: NetworkTotals
+    let rows: [PlainListRow], programs: [String: FlowProgram], sockets: [String: ProcessSocket], totals: NetworkTotals
 
     init(_ reading: FlowReading, _ known: Known, _ others: SocketsTold = .off, way: String? = nil) {
         rows = reading.flows.map { flow in
@@ -146,6 +146,7 @@ struct NetworkRows: Sendable {
             return row
         }
         programs = Dictionary(reading.flows.map { ($0.id, $0.program) }, uniquingKeysWith: { first, _ in first })
+        sockets = Dictionary(reading.flows.map { ($0.id, $0.socket) }, uniquingKeysWith: { first, _ in first })
         totals = NetworkTotals(reading, others, way: way)
     }
 
@@ -214,6 +215,10 @@ final class ProcessNetworkLive: ObservableObject, ProcessTabField {
     /// #3650: those of other users. nil: there is no helper to ask.
     var others: SocketListBook?
     var pause: ProcessInspectorModel.Pause = { try await Task.sleep(for: $0, tolerance: $0 / 10) }
+    /// #3678: nil: nothing can be closed here. `helperState`: of the window's switch, unless a row gives its own.
+    var closing: ConnectionClosing?
+    var helperState: (() -> ProcessHelperSwitch.State)?
+    private var closes: Task<Void, Never>?, sockets: [String: ProcessSocket] = [:], hasToldOtherSide = false
 
     private weak var model: ProcessInspectorModel?
     private var watch: AnyCancellable?, watchFacts: AnyCancellable?, refresh = ProcessRefreshState()
@@ -245,7 +250,7 @@ final class ProcessNetworkLive: ObservableObject, ProcessTabField {
     func goLive() {
         use(Preferences.processInspectorList("network"), keep: { Preferences.keepProcessInspectorList("network", $0) })
         list.sets.use(.live("network"))         // #3238
-        (reader, names, services) = (FlowReader(), FlowNames(), .live)
+        (reader, names, services, closing) = (FlowReader(), FlowNames(), .live, .live)
     }
 
     /// Before the window has its views: the list looks at `main` when its view is made.
@@ -271,7 +276,7 @@ final class ProcessNetworkLive: ObservableObject, ProcessTabField {
             [nil] + ProcessNetTool.entries(Self.address(rows)) { tool, whom in
                 guard let model = self?.model, !model.isAsking else { return }
                 self?.tell(model.frame.openNet(tool, whom))
-            }
+            } + [nil, self?.closeEntry(rows)]
         }
         list.main = main
         model?.choice.host(list.sets)       // #3238
@@ -290,7 +295,8 @@ final class ProcessNetworkLive: ObservableObject, ProcessTabField {
     }
 
     func stop() {
-        for running in [reading, waiting] { running?.cancel() }
+        for running in [reading, waiting, closes] { running?.cancel() }
+        (closes, closing, sockets) = (nil, nil, [:])
         names?.forget()
         reader?.leave()
         others?.forget()
@@ -391,6 +397,7 @@ final class ProcessNetworkLive: ObservableObject, ProcessTabField {
         // A row that has just gone can still be asked for its program.
         let going = Set(list.visible.lazy.filter { $0.mark == .ended }.map(\.id))
         programs = rows.programs.merging(programs.filter { going.contains($0.key) }) { now, _ in now }
+        sockets = rows.sockets
         if totals != rows.totals { totals = rows.totals }
         if state != .given { state = .given }
     }
@@ -466,6 +473,59 @@ final class ProcessNetworkLive: ObservableObject, ProcessTabField {
         guard let model, !model.isAsking, let program = programs[row.id] else { return }
         tell(ended(row) ?? model.goToProgram(program.id.pid).map { "Go to Process: \($0)" })
     }
+    // MARK: closing one connection (#3678)
+
+    /// The entry of a row's menu; without `rows` that of the menu Tools, for the chosen ones.
+    func closeEntry(_ rows: [PlainListRow]? = nil) -> PlainList.Main.Entry {
+        let title = ConnectionClosing.title + "\u{2026}"
+        switch target(rows ?? list.visible.filter { list.selection.contains($0.id) }) {
+        case .failure(let why): return .init(title: title, hint: "\(ConnectionClosing.title) is not possible: \(why.why)", isEnabled: false) {}
+        case .success(let target): return .init(title: title, hint: "Ends this one connection, with an administrator's password", isEnabled: true) { [weak self] in self?.close(target) }
+        }
+    }
+    private func target(_ rows: [PlainListRow]) -> Result<ConnectionClosing.Target, ProcessNetTool.Refusal> {
+        guard let row = rows.first, rows.count == 1 else { return .failure(.init("select one connection")) }
+        guard let program = programs[row.id], let socket = sockets[row.id] else { return .failure(.init("it is closed already")) }
+        if let why = ConnectionClosing.refusal(socket) { return .failure(.init(why)) }
+        guard let closing, let state = helperState?() ?? model?.frame.helper.state else { return .failure(.init("this build of Prosper has no helper for it")) }
+        if let why = closing.refusal(program) ?? Self.closeNeeds(state) { return .failure(.init(why)) }
+        return closes == nil ? .success(.init(row: row.id, program: program, socket: socket)) : .failure(.init("another one is being closed"))
+    }
+    /// nil: the helper is there.
+    static func closeNeeds(_ state: ProcessHelperSwitch.State) -> String? {
+        switch state {
+        case .on(nil): nil
+        case .absent: "this build of Prosper has no helper for it"
+        default: "it needs \(ProcessHelperSwitch.title) in the menu Tools"
+        }
+    }
+
+    private func close(_ target: ConnectionClosing.Target) {
+        guard let model, !model.isAsking, closes == nil, let closing else { return }
+        tell(nil)
+        closes = Task { [weak self] in
+            let (program, id) = await ProcessDetailWork.kernel { (closing.program(target.program), closing.connection(target)) }
+            guard !Task.isCancelled, let client = self?.model?.frame.helper.client else { return }
+            guard let program, let id, self?.runs(target.program) == true else {
+                self?.closed("It could not be told for certain which connection this is, or it has just ended. Nothing was done.")
+                return
+            }
+            let outcome = await closing.run(client, id, program)
+            guard !Task.isCancelled, let self else { return }
+            closed(ConnectionClosing.words(outcome, isFirst: !hasToldOtherSide))
+            if case .results(let all) = outcome, all.first?.what == .done { hasToldOtherSide = true }
+        }
+    }
+    /// The numbers of the program were read before this, so they are those of this start of it.
+    private func runs(_ program: FlowProgram) -> Bool {
+        (program.user == nil ? reader?.program(program.id.pid) : others?.program(program.id.pid))?.id == program.id
+    }
+    private func closed(_ words: String?) {
+        closes = nil
+        tell(words)
+        ask()
+    }
+
     private func tell(_ why: String?) {
         model?.frame.services.actions.forget(Self.noteID)
         if let why { model?.frame.services.actions.tell(Self.noteID, why) }

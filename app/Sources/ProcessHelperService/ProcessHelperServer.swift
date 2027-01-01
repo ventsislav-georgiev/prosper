@@ -18,6 +18,8 @@ struct ProcessHelperActing: Sendable {
     var act: @Sendable (HelperAction, ProcessRef) -> (result: HelperResult, errno: Int32)
     /// Nanoseconds from now on.
     var later: @Sendable (UInt64, _ work: @escaping @Sendable () -> Void) -> Void
+    /// #3678: the connection as it was when the person was asked, and its program.
+    var close: @Sendable (HelperConnection, ProcessRef) -> (result: HelperResult, errno: Int32) = { _, _ in (.unreadable, 0) }
 
     /// From 15.4 on macOS notes in a program what started it. Without that every program would be refused, one after the other.
     var knowsParents: Bool { (system.majorVersion, system.minorVersion) >= (15, 4) }
@@ -426,7 +428,7 @@ final class ProcessHelperServer: @unchecked Sendable {
     private func perform(_ grant: HelperGrant, _ id: UInt64, _ person: uid_t) -> [HelperResult] {
         var acted: Set<ProcessRef> = []
         let results = grant.run(outside.acting.eyes(person), stop: { step(id) { _, _ in nil }?.0 }) { action, ref in
-            let (result, errno) = outside.acting.act(action, ref)
+            let (result, errno) = grant.connection.map { outside.acting.close($0.connection, ref) } ?? outside.acting.act(action, ref)
             acted.insert(ref)
             outside.log(.action(action, pid: ref.pid, result, errno: errno))
             return result

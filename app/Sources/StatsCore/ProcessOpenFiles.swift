@@ -32,6 +32,8 @@ public struct ProcessSocket: Sendable, Equatable {
     public var tcp: TCP?
     /// Another one for each socket, also when the kernel puts a new one where an old one was.
     public var generation: UInt64 = 0
+    /// #3678: the kernel's id of a TCP connection, inp_gencnt: the one number that the open files and the list of all have alike. 0: not told.
+    public var connectionID: UInt64 = 0
 
     public init(family: Family, kind: Kind = .other(0), state: State = .notConnected, local: Address? = nil, remote: Address? = nil, path: String = "", remotePath: String = "") {
         (self.family, self.kind, self.state, self.local, self.remote, self.path, self.remotePath) = (family, kind, state, local, remote, path, remotePath)
@@ -68,7 +70,7 @@ public struct ProcessSocket: Sendable, Equatable {
             return (found.isAny && port == 0 ? nil : Address(host: found.text, port: port, isAny: found.isAny, zone: found.zone), found.isFour)
         }
         let (near, isNearFour) = address(info.insi_laddr.ina_6, info.insi_lport), (far, isFarFour) = address(info.insi_faddr.ina_6, info.insi_fport)
-        (local, remote, generation) = (near, far, info.insi_gencnt)
+        (local, remote, generation, connectionID) = (near, far, info.insi_gencnt, info.insi_gencnt)
         family = isNearFour || isFarFour ? .ipv4 : .ipv6
     }
 

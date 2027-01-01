@@ -41,8 +41,8 @@
   {
    "name": "m5_nine_programs",
    "file": "app/Sources/ProcessHelperAppSide/HelperActing.swift",
-   "old": "programs.count <= Self.mostPrograms else",
-   "new": "programs.count <= Self.mostPrograms + 1 else",
+   "old": "programs.count <= action.mostPrograms else",
+   "new": "programs.count <= action.mostPrograms + 1 else",
    "expect": "killed",
    "filter": "HelperActingTests/testHowManyAtOnce",
    "note": "made-up helper: nothing is done to a program"

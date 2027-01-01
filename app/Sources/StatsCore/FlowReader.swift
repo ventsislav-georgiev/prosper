@@ -417,6 +417,19 @@ enum FlowFiles {
     }
 }
 
+extension ProcessSocket {
+    /// #3678: the kernel's id of this connection, from the open files of its program now. nil: none of them has these two ends, or more
+    /// than one has.
+    public func connectionID(of pid: Int32) -> UInt64? {
+        connectionID(in: FlowFiles.flows(of: pid, ProcessFileReading.read(pid, only: [PROX_FDTYPE_SOCKET])?.files ?? []).map(\.socket))
+    }
+    func connectionID(in open: [ProcessSocket]) -> UInt64? {
+        guard kind == .tcp, local != nil, remote != nil else { return nil }
+        let same = Set(open.filter { $0.kind == .tcp && $0.tcp == .established && $0.local == local && $0.remote == remote }.map(\.connectionID))
+        return same.count == 1 ? same.first.flatMap { $0 == 0 ? nil : $0 } : nil
+    }
+}
+
 // MARK: - Names
 
 /// The names of the addresses at the other ends, asked for only through `want`. Each address is asked once while it is there.

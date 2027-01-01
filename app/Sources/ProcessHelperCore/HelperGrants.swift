@@ -12,14 +12,16 @@ package struct HelperEyes {
     package var facts: (ProcessRef) -> ProgramFacts?
     /// ExtensionTeams.read(), anew each time.
     package var teams: () -> Set<String>?
+    /// #3678: the one with this id of the kernel's.
+    package var connection: (UInt64) -> HelperConnection.Look
 
     package init(ours: Int32, look: @escaping (_ pid: Int32) -> ProcessRef.Look, facts: @escaping (ProcessRef) -> ProgramFacts?,
-                 teams: @escaping () -> Set<String>?) {
-        (self.ours, self.look, self.facts, self.teams) = (ours, look, facts, teams)
+                 teams: @escaping () -> Set<String>?, connection: @escaping (UInt64) -> HelperConnection.Look = { _ in .unreadable(0) }) {
+        (self.ours, self.look, self.facts, self.teams, self.connection) = (ours, look, facts, teams, connection)
     }
 
     /// Whether this is still that program and may be acted on. It is looked up before and after the facts are read.
-    fileprivate func judge(_ ref: ProcessRef, _ action: HelperAction, _ teams: Set<String>?) -> (HelperResult, ProgramFacts?, ActionVerdict?) {
+    func judge(_ ref: ProcessRef, _ action: HelperAction, _ teams: Set<String>?) -> (HelperResult, ProgramFacts?, ActionVerdict?) {
         let (result, facts) = ref.read(ours: ours, look) { facts(ref) }
         guard result == .done, let facts else { return (result, nil, nil) }
         return (.done, facts, .of(facts, pid: ref.pid, ours: ours, action: action.asked, extensionTeams: teams))
@@ -31,10 +33,14 @@ package struct HelperEyes {
 package final class HelperGrant: @unchecked Sendable {   // `isUsed` only under the lock
     package let action: HelperAction
     package let programs: [ProcessRef]
+    /// #3678: of a request to close it.
+    package let connection: HelperHeldConnection?
     private let lock = NSLock()
     private var isUsed = false
 
-    fileprivate init(_ action: HelperAction, _ programs: [ProcessRef]) { (self.action, self.programs) = (action, programs) }
+    fileprivate init(_ action: HelperAction, _ programs: [ProcessRef], _ connection: HelperHeldConnection?) {
+        (self.action, self.programs, self.connection) = (action, programs, connection)
+    }
 
     /// One result for each program. Each is looked up and judged anew, just before its turn; what is not as it was when the person
     /// was asked is `gone`, and only that one is left out. A second run does nothing: `needsApproval` for each.
@@ -47,11 +53,11 @@ package final class HelperGrant: @unchecked Sendable {   // `isUsed` only under 
         let teams = eyes.teams()
         var why: HelperResult?
         return programs.map { ref in
-            let (result, _, verdict) = eyes.judge(ref, action, teams)
+            let (result, _, verdict) = eyes.judge(ref, action, teams), mayStill = eyes.mayStill(connection, action, teams)
             why = why ?? stop()   // after the judging, which may take seconds
             if let why { return why }
             guard result == .done else { return result }
-            return verdict == .may ? act(action, ref) : .gone
+            return verdict == .may && mayStill ? act(action, ref) : .gone
         }
     }
 }
@@ -74,6 +80,7 @@ package struct HelperGrants {
         let teams: Set<String>?
         var refs: [ProcessRef] = []
         var names: [HelperPrompt.Named] = []
+        var connection: HelperHeldConnection?
         var state = State.open
     }
 
@@ -114,10 +121,12 @@ package struct HelperGrants {
             let (result, facts, verdict) = eyes.judge(ref, action, teams)
             guard let facts, let verdict else { return Judged(result: result, named: nil) }
             if let why = HelperResult(verdict) { return Judged(result: why, named: nil) }
-            return Judged(result: .done, named: HelperPrompt.Named(pid: ref.pid, path: facts.path, user: facts.user))
+            let (why, held) = eyes.held(action, of: ref, teams)     // #3678
+            guard why == .done else { return Judged(result: why, named: nil) }
+            return Judged(result: .done, named: HelperPrompt.Named(pid: ref.pid, path: facts.path, user: facts.user), connection: held)
         }
     }
-    package struct Judged: Sendable { fileprivate let result: HelperResult, named: HelperPrompt.Named? }
+    package struct Judged: Sendable { fileprivate let result: HelperResult, named: HelperPrompt.Named?; fileprivate var connection: HelperHeldConnection? }
 
     /// nil: why not, and the request has ended.
     package mutating func consider(_ number: UInt64, _ ref: ProcessRef, from caller: HelperCaller, now: UInt64) -> (HelperResult, Candidate?) {
@@ -126,7 +135,7 @@ package struct HelperGrants {
         case .success(let found): request = found
         case .failure(let refused): return (refused.why, nil)
         }
-        let hasRoom = request.refs.count < Self.mostPrograms
+        let hasRoom = request.refs.count < request.action.mostPrograms
         guard hasRoom, !request.refs.contains(ref) else {
             requests[caller.id] = nil
             return (hasRoom ? .notAllowed : .tooMany, nil)
@@ -144,6 +153,7 @@ package struct HelperGrants {
         }
         requests[caller.id]?.refs.append(ref)
         requests[caller.id]?.names.append(named)
+        requests[caller.id]?.connection = judged.connection
         return .done
     }
 
@@ -164,7 +174,7 @@ package struct HelperGrants {
         guard !request.refs.isEmpty else { return .refuse(.notAllowed) }
         if let why = questions.begin(form, now: now) { return .refuse(why) }
         requests[caller.id]?.state = .asking
-        return .ask(HelperPrompt.text(request.action, request.names, person: caller.user), request.action, pids: request.refs.map(\.pid))
+        return .ask(HelperPrompt.text(request.action, request.names, person: caller.user, connection: request.connection?.connection), request.action, pids: request.refs.map(\.pid))
     }
 
     /// - Parameter said: as HelperQuestions.ended has it.
@@ -188,7 +198,7 @@ package struct HelperGrants {
               case .approved(let at) = request.state else { return (.needsApproval, nil) }
         requests[caller.id] = nil
         guard HelperQuestions.isInTime(since: at, now: now, patience: Self.life) else { return (.needsApproval, nil) }
-        return (.done, HelperGrant(request.action, request.refs))
+        return (.done, HelperGrant(request.action, request.refs, request.connection))
     }
 
     // MARK: the end of a request. Each gives the request whose caller still waits for the dialog, so that it gets an answer.

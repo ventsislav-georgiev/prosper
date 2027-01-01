@@ -75,12 +75,12 @@ final class ProcessHelperTargetTests: XCTestCase {
     }
 
     /// #3648: the actions are books and words in the core: nothing that could ask macOS for an administrator. #3662: the service uses them (it
-    /// was nobody before). #3667: and the app's end of the wire, in two files: the line and the run. #3670: one file of the
-    /// app names the run, the questions of the Process Inspector's windows: no command of the control channel, no extension, no notification and no agent.
+    /// was nobody before). #3667: and the app's end of the wire, in two files: the line and the run. #3670, #3678: in the app the files of
+    /// single windows name the run: no command of the control channel, no extension, no notification and no agent.
     func testTheActionsAreConnectedToTheServiceAlone() throws {
         let files = Dictionary(uniqueKeysWithValues: try sources().map { ($0.name, $0.text) })
         let want = ["HelperAction.swift": ["ProtectedPrograms"], "HelperGrants.swift": ["Darwin", "Foundation", "ProtectedPrograms"], "HelperPrompt.swift": ["Darwin", "Foundation"],
-                    "HelperJobs.swift": ["Foundation", "ProtectedPrograms"], "HelperActCall.swift": ["Foundation"]]
+                    "HelperJobs.swift": ["Foundation", "ProtectedPrograms"], "HelperActCall.swift": ["Foundation"], "HelperConnection.swift": []]
         for (name, modules) in want {
             let text = try XCTUnwrap(files[name])
             XCTAssertEqual(ImportScan.modules(in: text), modules, name)
@@ -91,7 +91,7 @@ final class ProcessHelperTargetTests: XCTestCase {
         let names = /\b(?:HelperGrants|HelperGrant|HelperAction|HelperPrompt|HelperEyes|HelperCaller|HelperActCall|HelperActAnswer|HelperJob\w*|HelperPathF\w+)\b/
         let dir = Self.appDir.appendingPathComponent("Sources")
         let run = /\bHelperAct(?:Run|Program|Outcome|Refusal|Done|Told)\b|\b(?:takeActing|leaveActing|actInfo)\b/
-        var seen = 0, ends: Set<String> = [], runs: Set<String> = []
+        var seen = 0, ends: Set<String> = [], runs: Set<String> = [], closers: Set<String> = []
         for file in try FileManager.default.subpathsOfDirectory(atPath: dir.path) where file.hasSuffix(".swift") || file.hasSuffix(".lua") || file.hasSuffix(".js") {
             guard !file.hasPrefix("ProcessHelperCore/") else { continue }
             seen += 1
@@ -101,6 +101,7 @@ final class ProcessHelperTargetTests: XCTestCase {
                 continue
             }
             if text.contains(run) { runs.insert(file) }
+            if text.contains("ConnectionClosing") { closers.insert(file) }
             if file.hasPrefix("ProcessHelperAppSide/") {
                 if text.contains(names) { ends.insert(file) }
                 continue
@@ -109,7 +110,9 @@ final class ProcessHelperTargetTests: XCTestCase {
         }
         XCTAssertGreaterThan(seen, 500)
         XCTAssertEqual(ends, ["ProcessHelperAppSide/ProcessHelperClient.swift", "ProcessHelperAppSide/HelperActing.swift"])
-        XCTAssertEqual(runs, ends.union(["ProsperApp/ProcessWindow/ProcessOthersEnd.swift"]), "who may ask for an action")
+        // #3670: the questions of the windows. #3678: one file for a press in the tab Network; its run is named nowhere else.
+        XCTAssertEqual(runs, ends.union(["ProcessOthersEnd", "ProcessConnectionClose"].map { "ProsperApp/ProcessWindow/\($0).swift" }), "who may ask for an action")
+        XCTAssertEqual(closers, ["ProsperApp/ProcessWindow/ProcessConnectionClose.swift", "ProsperApp/ProcessWindow/ProcessNetworkTab.swift"], "no command of the control channel, no extension, no notification and no agent")
         XCTAssertTrue(try XCTUnwrap(files["HelperGrants.swift"]).contains(names), "control")
         let wire = try XCTUnwrap(files["ProcessHelperProtocol.swift"])
         XCTAssertEqual(wire.matches(of: /\bfunc (\w+)/).map { String($0.1) }, ["helperInfo", "ask", "setReads", "act"])
@@ -144,7 +147,7 @@ final class ProcessHelperServiceSourceTests: XCTestCase {
         XCTAssertEqual(try sources("ProsperProcessHelper").mapValues(ImportScan.modules), ["main.swift": ["ProcessHelperService"]])
         let service = try sources("ProcessHelperService")
         XCTAssertEqual(Set(service.keys), ["HelperSwitchFile.swift", "ProcessHelperClientRule.swift", "ProcessHelperDaemon.swift",
-                                           "ProcessHelperReads.swift", "ProcessHelperServer.swift", "ReadsRight.swift", "ProcessHelperActs.swift", "ProcessHelperEyes.swift", "ReadsRightLive.swift", "DiskTraceRun.swift"])
+                                           "ProcessHelperReads.swift", "ProcessHelperServer.swift", "ReadsRight.swift", "ProcessHelperActs.swift", "ProcessHelperEyes.swift", "ReadsRightLive.swift", "DiskTraceRun.swift", "HelperReset.swift"])
         XCTAssertEqual(Set(service.values.flatMap(ImportScan.modules)),
                        ["Darwin", "Dispatch", "Foundation", "os", "Security", "SystemConfiguration", "ProcessHelperCore", "ProtectedPrograms"])
         XCTAssertEqual(service.filter { ImportScan.modules(in: $0.value).contains("Security") }.keys.sorted(), ["ReadsRight.swift", "ReadsRightLive.swift"])
@@ -238,6 +241,18 @@ final class ProcessHelperServiceSourceTests: XCTestCase {
                        ["proc_pidinfo", "proc_pidfdinfo", "proc_listpids", "proc_pid_rusage", "sysctl", "sysctlbyname", "task_name_for_pid", "task_info",
                         "mach_port_deallocate", "mach_port_name_t", "mach_msg_type_number_t", "task_flavor_t", "proc_taskinfo", "proc_threadinfo",
                         "proc_fdinfo", "proc_vnodepathinfo", "proc_regionwithpathinfo"])
+    }
+
+    /// #3678: one file makes a raw socket, binds it to lo0 before it sends, and sends in one place.
+    func testWhoSendsAPacket() throws {
+        let all = try sources("ProcessHelperService")
+        XCTAssertEqual(all.filter { $0.value.contains("SOCK_RAW") || $0.value.contains("sendto(") }.keys.sorted(), ["HelperReset.swift"])
+        let text = try XCTUnwrap(all["HelperReset.swift"])
+        XCTAssertEqual(text.components(separatedBy: "sendto(").count, 2)
+        XCTAssertEqual(text.components(separatedBy: "socket(AF_INET, SOCK_RAW, IPPROTO_RAW)").count, 2)
+        let bound = try XCTUnwrap(text.range(of: "guard setsockopt(raw, IPPROTO_IP, IP_BOUND_IF, &way")), sent = try XCTUnwrap(text.range(of: "sendto("))
+        XCTAssertLessThan(bound.lowerBound, sent.lowerBound)
+        XCTAssertTrue(text.contains("if_nametoindex(\"lo0\")"))
     }
 
     func testOneLoggerThatTakesALineOnly() throws {

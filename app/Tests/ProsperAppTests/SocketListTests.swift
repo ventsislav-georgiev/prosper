@@ -30,12 +30,17 @@ enum SocketBlock {
         var first: UInt32 = 1_000, next: UInt32 = 1_001
         /// Bytes in and out, for each of the four kinds.
         var traffic: [(UInt64, UInt64)] = [(0, 0), (0, 0), (0, 0), (0, 0)]
+        /// #3678: the id of the connection, whom it is used for, and the last number that was answered.
+        var connection: UInt64 = 1, delegate: UInt32 = 0, answered: UInt32 = 1_001
 
         var parts: [[UInt8]] {
             var ends = record(16, 104), owner = record(1, 104), traffic = record(8, 136), tcp = record(32, 204)
             put(remote.1.bigEndian, 16, in: &ends)
             put(local.1.bigEndian, 18, in: &ends)
             ends[44] = versions
+            put(connection, 28, in: &ends)
+            put(delegate, 72, in: &owner)
+            put(answered, 180, in: &tcp)
             ends.replaceSubrange(48..<64, with: address(remote.0))
             ends.replaceSubrange(64..<80, with: address(local.0))
             put(transport, 36, in: &owner)

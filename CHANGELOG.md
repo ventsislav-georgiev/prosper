@@ -328,6 +328,9 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: with "Show Facts of All Programs" on, the menu Priority can raise a program's priority again, and
   Priority and Background work for programs of macOS and other users too, after a question and an administrator's
   password. (#3671)
+- Process Inspector, tab Network: "Close Connection…" ends one chosen TCP connection over IPv4, of your own programs
+  and of others, with an administrator's password. It needs "Show Facts of All Programs". The other side hears of it
+  only when it sends something. (#3678)
 
 ## v2.215.0
 
