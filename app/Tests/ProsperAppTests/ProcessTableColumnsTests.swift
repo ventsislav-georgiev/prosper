@@ -245,6 +245,7 @@ final class ProcessTableColumnsTests: XCTestCase {
             .user: "root", .root: "Yes", .nice: "5", .background: "Yes", .state: "Sleeping",
             .threads: "9", .switches: "250", .faults: "4096", .wakeups: "12", .openFiles: "11",
             .power: "250 mW", .energy: "2.0 Wh", .fastCores: "10.0%", .cycles: "12.35 G", .appCPU: "175%", .appMemory: "70 MB", .appPower: "3.2 W",
+            .timeline: row.id.started.formatted(date: .numeric, time: .standard),
             .started: row.id.started.formatted(date: .numeric, time: .standard), .age: "1 d 1 h", .path: "/usr/bin/tool",
             .signer: "Developer (ABCDE12345)", .team: "ABCDE12345", .sandboxed: "No", .hardened: "No", .protected: "No", .architecture: "Intel (Rosetta)",
             .appName: "Example App", .version: "1.2", .bundleID: "com.example.app", .responsible: "Example (5)",
