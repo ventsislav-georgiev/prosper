@@ -373,6 +373,8 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
     private func reload() {
         let typing = renaming.map { (now: $0, text: $0.field.currentEditor()?.string ?? $0.field.stringValue, place: $0.field.currentEditor()?.selectedRange) }
         renaming = nil
+        // #3625: it was said of a value that is given up here.
+        if typing?.now.isValue == true, let roomSaid, model.problem == roomSaid { model.say(nil) }
         let chosen = selected, place = scroll.contentView.bounds.origin
         isArranging = true
         nodes = nodes.filter { model.list[$0.key] != nil }
@@ -539,9 +541,12 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         if let renaming, renaming.isValue { sayRoom(renaming.field.currentEditor()?.string ?? renaming.field.stringValue) }
     }
 
+    /// #3625: what was said last of what is typed.
+    private var roomSaid: String?
     private func sayRoom(_ typed: String) {
         guard let kind = renaming?.ids.first.flatMap({ model.list[$0]?.data?.kind }), kind.hasRoom else { return }
         let text = KeptWords.room(typed, kind, locale: model.locale)
+        roomSaid = text
         if text != model.problem { model.say(text) }
     }
 

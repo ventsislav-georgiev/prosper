@@ -2045,7 +2045,7 @@ final class CodexHarnessE2ETests: XCTestCase {
         defer { closedir(d) }
         var out: [String] = []
         while let e = readdir(d) {
-            let name = withUnsafeBytes(of: e.pointee.d_name) { String(decoding: $0.prefix(Int(e.pointee.d_namlen)), as: UTF8.self) }
+            let name = String(decoding: UnsafeRawBufferPointer(start: UnsafeRawPointer(e) + MemoryLayout<dirent>.offset(of: \.d_name)!, count: Int(e.pointee.d_namlen)), as: UTF8.self)   // in place: a record is shorter than the field
             if name != "." && name != ".." { out.append(name) }
         }
         return out.sorted()

@@ -85,11 +85,14 @@ final class KeptValueWindow: NSWindow {
     let choice = NSPopUpButton(frame: .zero, pullsDown: false), field = NSTextField(string: "")
     private let run: (String) -> Void
 
+    static let noAdding = "Only numbers can be added to or taken from."
+    static let noAddingToText = noAdding + " At least one of these values is a text or bytes."
+
     /// `below`: #3527: those of them that are not chosen themselves.
-    /// `kinds`: of the rows; #3590: of texts and bytes another hint, and nothing to add to them.
+    /// `kinds`: of the rows; #3590: of texts and bytes another hint. #3625: with one of them nothing is added or taken away, also not from the numbers.
     init(count: Int, below: Int = 0, kinds: Set<KeptKind> = [], locale: Locale, run: @escaping (String) -> Void) {
         self.run = run
-        let room = kinds.contains(where: \.hasRoom), calculates = kinds.isEmpty || kinds.contains(where: \.calculates), more: CGFloat = room && calculates ? 34 : 0
+        let room = kinds.contains(where: \.hasRoom), calculates = kinds.isEmpty || kinds.contains(where: \.calculates), adds = calculates && !room, more: CGFloat = room && calculates ? 34 : 0
         super.init(contentRect: NSRect(x: 0, y: 0, width: 400, height: 160 + more), styleMask: [.titled], backing: .buffered, defer: true)
         isReleasedWhenClosed = false
         isRestorable = false
@@ -98,7 +101,10 @@ final class KeptValueWindow: NSWindow {
         let head = NSTextField(labelWithString: Self.head(count, below, locale)), hint = NSTextField(wrappingLabelWithString: [calculates ? KeptWords.changeHint : nil, room ? KeptWords.textHint : nil].compactMap { $0 }.joined(separator: " "))
         choice.addItems(withTitles: Act.allCases.map(\.title))
         choice.setAccessibilityLabel("What to do with each value")
-        choice.isEnabled = calculates
+        choice.isEnabled = adds
+        // #3625: of a text or bytes "+5" would be the new text.
+        choice.toolTip = adds ? nil : room ? Self.noAddingToText : Self.noAdding
+        choice.setAccessibilityHelp(choice.toolTip)
         field.setAccessibilityLabel("Value")
         (field.target, field.action) = (self, #selector(take))
         (field.cell as? NSTextFieldCell)?.sendsActionOnEndEditing = false

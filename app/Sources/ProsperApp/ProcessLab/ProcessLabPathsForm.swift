@@ -43,7 +43,10 @@ struct ProcessLabPathsForm: Codable, Equatable {
             }
         }
         func count(_ text: String, _ field: Field, _ otherwise: String) -> Int? {
-            let digits = text.filter { !$0.isWhitespace && $0 != "," }
+            // #3625: the sign that the locale writes, only where it parts thousands: "1.5" is not 15.
+            let own = 1_000_000.formatted(.number.locale(locale)).first { !$0.isNumber }.map { String($0) } ?? ",", parts = text.trimmingCharacters(in: .whitespaces).components(separatedBy: own)
+            let isParted = parts.count > 1 && (1...3).contains(parts[0].count) && parts.dropFirst().allSatisfy { $0.count == 3 }
+            let digits = (isParted ? parts.joined() : text).filter { !$0.isWhitespace && $0 != "," }
             if digits.allSatisfy({ $0.isASCII && $0.isNumber }), let number = Int(digits) { return number }
             read.wrong[field] = otherwise
             return nil

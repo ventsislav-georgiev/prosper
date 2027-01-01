@@ -1,0 +1,21 @@
+{
+  "entry": 3625,
+  "filter": "ProcessLabScriptHoldTests",
+  "mutants": [
+    {"name": "m1_a_moved_hold_is_not_recorded", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "before[id].map { $0.run != nil && kept.list.address(of: id) != .at($0.address) } == true", "new": "before[id].map { _ in false } == true",
+     "expect": "killed", "filter": "ProcessLabScriptHoldTests/testAHeldRowThatMovesWithItsPointersIsTakenBackAtBothPlaces"},
+    {"name": "m2_after_stop_it_stays_at_the_new_place", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "            _ = await putBack(written, way, mine)\n        }\n        // After Stop", "new": "        }\n        // After Stop",
+     "expect": "killed", "filter": "ProcessLabScriptHoldTests/testStopWhileAHeldRowMovesLeavesNothingAtTheNewPlace"},
+    {"name": "m3_the_row_does_not_say_that_it_is_lost", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "        lost[id] = .notWrittenThere\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabScriptHoldTests/testAHeldRowDoesNotMovePastTheLimitOfItsRun"},
+    {"name": "m4_the_first_press_has_no_address", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPaths.swift",
+     "old": "        if session.state == .open, stand != .open || openProgram != session.program { follow() }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabPathsTests/testTheAddressOfTheFirstPressStays"},
+    {"name": "m5_add_is_on_for_a_mixed_choice", "file": "app/Sources/ProsperApp/ProcessLab/KeptHoldCell.swift",
+     "old": "adds = calculates && !room", "new": "adds = calculates",
+     "expect": "killed", "filter": "ProcessLabTextRowsTests/testAddIsGreyAsSoonAsOneChosenRowIsATextOrBytes"}
+  ]
+}

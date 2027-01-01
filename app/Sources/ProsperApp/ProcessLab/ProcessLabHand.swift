@@ -601,7 +601,7 @@ final class ProcessLabHand {
             // #3535: another library is not held in the place of the one that was.
             if why == .otherLibrary { if hold != nil { lost[back.row] = .otherLibrary } } else if let hold, session.changing == .yes, case .bytes(let bytes)? = kept.list.state(of: back.row) {
                 let rows = grounded([back.row: (why == .leadsElsewhere ? hold.bytes : bytes, hold.way)], as: [back.row: hold], ground, says: why == nil)
-                await start(rows, hold.from, on: ground, [back.row: hold.number], runs: hold.run.map { [back.row: $0] } ?? [:])
+                await start(rows, as: [back.row: hold], on: ground)
             }
         }
         return why == nil
@@ -1310,10 +1310,44 @@ final class ProcessLabHand {
 
     /// #3503: each goes on as the act it came from.
     private func start(_ rows: [KeptID: (bytes: [UInt8], way: KeptHoldWay)], as before: [KeptID: Hold], on ground: ProcessLabGroundThen) async {
+        let mine = turn
         // #3597: those of scripts first: where the person holds too, a script does not.
         for (from, part) in Dictionary(grouping: rows, by: { before[$0.key]?.from ?? .list }).sorted(by: { $0.key == .script && $1.key != .script }) {
-            await start(Dictionary(uniqueKeysWithValues: part.map { ($0.key, $0.value) }), from, on: ground, before.mapValues(\.number), runs: from == .script ? before.compactMapValues(\.run) : [:])
+            // #3625: a script goes on at another address as it began: there it has written nothing yet.
+            let moved = part.filter { id, _ in before[id].map { $0.run != nil && kept.list.address(of: id) != .at($0.address) } == true }.sorted { (before[$0.key]?.number ?? 0) < (before[$1.key]?.number ?? 0) }
+            await start(Dictionary(uniqueKeysWithValues: part.filter { row in !moved.contains { $0.key == row.key } }.map { ($0.key, $0.value) }), from, on: ground, before.mapValues(\.number), runs: from == .script ? before.compactMapValues(\.run) : [:])
+            for (id, row) in moved {
+                guard turn == mine else { return }
+                if let hold = before[id], let run = hold.run { await goOn(id, hold, run, with: row.bytes, on: ground) }
+            }
+            guard turn == mine else { return }
         }
+    }
+
+    /// #3625: a value that a script holds stands at another address by now. It is written there first, as in `hold(by:)`: so the old bytes of that
+    /// place are in the way back too, and the limits of the run count it. What the place before has in the way back stays there.
+    private func goOn(_ id: KeptID, _ hold: Hold, _ way: ProcessLabScriptWay, with bytes: [UInt8], on ground: ProcessLabGroundThen) async {
+        let mine = turn, kind = hold.kind, follows = kept.list.way(of: id), root = kept.list.root(of: id)
+        guard kept.list[id]?.data?.kind == kind, case .at(let address)? = kept.list.address(of: id), bytes.count == kind.size,
+              obstacle(way, mine, []) == nil, whyNotHeld(way, id, address, kind.size) == nil else { return }
+        let (wrote, written) = await write([ProcessLabScriptWrite(address: address, bytes: bytes, kind: kind)], way, mine)
+        guard turn == mine else { return }
+        if wrote == .done {
+            // While it was written the row can have become another one. Where its pointers lead, `followed` looks.
+            if kept.list[id]?.data?.kind == kind, kept.list.way(of: id) == follows, follows != nil || kept.list.address(of: id) == .at(address) {
+                let new = Hold(number: 0, address: address, kind: kind, way: hold.way, from: hold.from, bytes: bytes, follows: follows, root: root, then: KeptGround(ground), run: way)
+                let no = await begin(id, new, way, mine)
+                guard turn == mine else { return }
+                if no == nil {
+                    listChanged()
+                    return kept.heldChanged()
+                }
+            }
+            _ = await putBack(written, way, mine)
+        }
+        // After Stop, or without the yes, nothing was lost: it ended.
+        guard turn == mine, obstacle(way, mine, []) == nil, kept.list[id] != nil, holds[id] == nil else { return }
+        lost[id] = .notWrittenThere
     }
 
     /// Rows that went, or are another kind or at another place by now, also those of a list that was opened: what was held for

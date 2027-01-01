@@ -127,7 +127,10 @@ final class ProcessLabPathsTests: XCTestCase {
     private func pane(_ s: Stage) throws -> ProcessLabPathsPane { try XCTUnwrap(Self.views(ProcessLabPathsPane.self, in: s.held.window?.contentView).first) }
     private func label(_ s: Stage, _ row: Int, _ column: ProcessLabPaths.Column) throws -> NSTextField {
         let pane = try pane(s), at = try XCTUnwrap(s.model.columns.firstIndex(of: column))
-        guard row < pane.table.numberOfRows, at < pane.table.numberOfColumns else { throw XCTSkip("no row \(row) of \(pane.table.numberOfRows)") }
+        guard row < pane.table.numberOfRows, at < pane.table.numberOfColumns else {
+            XCTFail("no row \(row) of \(pane.table.numberOfRows)")
+            throw CancellationError()
+        }
         return try XCTUnwrap(pane.table.view(atColumn: at, row: row, makeIfNecessary: true) as? ProcessLabHitCell).label
     }
     private func text(_ s: Stage, _ row: Int, _ column: ProcessLabPaths.Column) throws -> String {
@@ -339,6 +342,25 @@ final class ProcessLabPathsTests: XCTestCase {
         await serve(s)
         XCTAssertEqual(model.countWords, "4,000 ways, stopped at a limit: there may be more")
         XCTAssertEqual(try text(s, 0, .start), "program+4000")
+    }
+
+    /// #3625: the window is made with the press, and hears of the program only after it.
+    func testTheAddressOfTheFirstPressStays() async throws {
+        let s = try await stage(), new = make(s.rig, s.own, s.hands), model = new.model
+        addTeardownBlock { @MainActor in new.end() }
+        new.show()
+        XCTAssertNotEqual(model.stand, .open, "it has not heard of it yet")
+        model.show(0x99000)
+        XCTAssertEqual(model.goTo.text, "0x99000")
+        // What was sent to the main queue before this has run then.
+        for _ in 0..<3 { await withCheckedContinuation { next in DispatchQueue.main.async { next.resume() } } }
+        await draw(s)
+        XCTAssertEqual(model.stand, .open)
+        XCTAssertEqual(model.goTo.text, "0x99000")
+        XCTAssertFalse(model.program.isEmpty)
+        model.show(0x98000)
+        await draw(s)
+        XCTAssertEqual(model.goTo.text, "0x98000")
     }
 
     func testAnotherAddressDoesNotReplaceASearchThatRuns() async throws {
@@ -644,6 +666,21 @@ final class ProcessLabPathsTests: XCTestCase {
             var form = Form()
             change(&form)
             return form.read(locale).wrong
+        }
+        // #3625
+        for (text, name, want) in [("1.000.000", "de_DE", 1_000_000), ("1.000", "de_DE", 1_000), ("1,000,000", "en_US", 1_000_000), ("1\u{A0}000", "bg_BG", 1_000),
+                                   ("1.5", "de_DE", nil), ("1.000", "en_US", nil), (".000", "de_DE", nil)] as [(String, String, Int?)] {
+            var form = Form()
+            form.most = text
+            let read = form.read(Locale(identifier: name))
+            XCTAssertEqual(read.wrong[.most] == nil ? read.settings.mostPaths : nil, want.map { .init($0) }, "\(text) in \(name)")
+        }
+        for name in ["en_US", "de_DE", "de_CH", "fr_FR", "bg_BG", "es_ES", "en_IN"] {
+            var form = Form()
+            form.most = 1_234_567.formatted(.number.locale(Locale(identifier: name)))
+            let read = form.read(Locale(identifier: name))
+            XCTAssertEqual(read.settings.mostPaths, 1_234_567, "\(form.most) in \(name)")
+            XCTAssertNil(read.wrong[.most], name)
         }
         XCTAssertEqual(Form().read(locale), Form.Read(settings: PointerSearchSettings(), wrong: [:]), "the usual options are those of the search")
         XCTAssertEqual(wrong { ($0.inProgram, $0.inOwn) = (false, false) }, [.starts: PointerSearchWords.fault(.noStart)])

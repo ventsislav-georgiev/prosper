@@ -175,6 +175,8 @@ final class ProcessLabPaths: ObservableObject {
 
     /// From the menus of the other windows. A search that runs is not replaced.
     func show(_ address: UInt64) {
+        // #3625: a new window hears of the program a moment later, and would empty the field then.
+        if session.state == .open, stand != .open || openProgram != session.program { follow() }
         guard !isBusy else { return note = Self.stillRuns }
         note = nil
         goTo.type("0x" + PlaceText.hex(address))

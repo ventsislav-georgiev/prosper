@@ -299,6 +299,92 @@ final class ProcessLabScriptHoldTests: XCTestCase {
         }
     }
 
+    /// A row with a pointer that this script holds with 7 at 2010, and 70 lies at 3010.
+    private func led() async -> (s: LabFollowRig, id: KeptID, runner: ProcessLabScriptRunner) {
+        let s = LabFollowRig(), id = s.row(), desk = ProcessLabScriptDesk()
+        await s.open()
+        desk.asker = ScriptWriteRig.Person()
+        let runner = self.runner(s.hand, s.kept.list, desk, memory: s.rig.memory)
+        addTeardownBlock { @MainActor in s.kept.setTarget(nil) }
+        XCTAssertNil(runner.start("print(list.hold(1, 7))" + Self.stays, name: "Coins"))
+        await s.until("there") { runner.output.lines.last == "there" || !runner.state.isActive }
+        XCTAssertEqual(Array(runner.output.lines), ["true", "there"])
+        XCTAssertEqual(s.rig.memory[0x2010], LabSessionRig.bytes(7))
+        return (s, id, runner)
+    }
+    private func takeBack(_ s: LabFollowRig, _ runner: ProcessLabScriptRunner) async {
+        var words: String?
+        runner.takeBack { words = $0 ?? "" }
+        await s.until("taken back") { words != nil }
+        await s.rig.serve()
+    }
+
+    /// #3625: at the new place it is written as at the first one, so both have their way back.
+    func testAHeldRowThatMovesWithItsPointersIsTakenBackAtBothPlaces() async {
+        let (s, id, runner) = await led()
+        s.lead(to: 0x3000)
+        s.clock.tick()
+        await s.until("held at the new one") { s.hand.holds[id].map { $0.address == 0x3010 && !$0.isOnItsWay } == true }
+        await s.rig.serve()
+        XCTAssertEqual(s.rig.memory[0x3010], LabSessionRig.bytes(7))
+        XCTAssertEqual(runner.way?.count, 2, "its line counts both")
+        XCTAssertEqual(s.rig.held.values.map(\.address), [0x3010])
+        await takeBack(s, runner)
+        XCTAssertEqual(s.rig.memory[0x2010], LabSessionRig.bytes(5))
+        XCTAssertEqual(s.rig.memory[0x3010], LabSessionRig.bytes(70))
+        XCTAssertTrue(s.hand.holds.isEmpty && s.rig.held.isEmpty)
+        XCTAssertEqual(runner.way?.count, 0)
+    }
+
+    /// #3625: what could not be taken back is not written, and the row says that it is not held any more.
+    func testAHeldRowDoesNotMovePastTheLimitOfItsRun() async throws {
+        let (s, id, runner) = await led(), way = try XCTUnwrap(runner.way)
+        for number in 1..<ProcessLabScriptOld.mostPlaces { way.wrote(0x10_0000 + UInt64(number), [0], [1], .number(.uint8), .none) }
+        XCTAssertEqual(way.count, ProcessLabScriptOld.mostPlaces)
+        s.lead(to: 0x3000)
+        s.clock.tick()
+        await s.until("it is lost") { s.hand.lost[id] != nil }
+        await s.rig.serve()
+        XCTAssertEqual(s.hand.lost[id], .notWrittenThere)
+        XCTAssertEqual(s.rig.memory[0x3010], LabSessionRig.bytes(70))
+        XCTAssertEqual(way.count, ProcessLabScriptOld.mostPlaces)
+        XCTAssertTrue(s.hand.holds.isEmpty && s.rig.held.isEmpty)
+        XCTAssertTrue(s.kept.holdContent(id)?.hint.contains(KeptWords.miss(.notWrittenThere)) == true)
+    }
+
+    /// #3625: Stop while it is being written at the new place: the old bytes lie there again, and nothing holds.
+    func testStopWhileAHeldRowMovesLeavesNothingAtTheNewPlace() async {
+        let (s, id, runner) = await led()
+        s.lead(to: 0x3000)
+        s.clock.tick()
+        await s.until("it is about to be written") { if case .change(let list)? = s.rig.lab.tool.open.first?.ask { list.first?.address == 0x3010 } else { false } }
+        runner.stop()
+        await s.until("the end") { !runner.state.isActive }
+        await s.rig.serve()
+        XCTAssertEqual(s.rig.memory[0x3010], LabSessionRig.bytes(70))
+        XCTAssertEqual(s.rig.memory[0x2010], LabSessionRig.bytes(7), "what it did before stays until it is taken back")
+        XCTAssertTrue(s.hand.holds.isEmpty && s.rig.held.isEmpty)
+        XCTAssertNil(s.hand.lost[id], "it ended, and was not lost")
+        XCTAssertEqual(runner.way?.count, 1)
+        await takeBack(s, runner)
+        XCTAssertEqual(s.rig.memory[0x2010], LabSessionRig.bytes(5))
+        XCTAssertEqual(s.rig.memory[0x3010], LabSessionRig.bytes(70))
+    }
+
+    /// #3625: by the hand of the person: held there with what lies there, which goes into the way back before the tool writes over it.
+    func testAHeldRowThatThePersonMovesHasItsWayBackThere() async {
+        let rig = await rig(), ids = await rows(rig, [0x1000])
+        await begin(rig, "print(list.hold(1, 7))")
+        XCTAssertTrue(rig.hand.rowsMove { rig.kept.setPlace([ids[0]], .address(0x1020), path: nil) })
+        await rig.serve()
+        XCTAssertEqual(held(rig), [0x1020: [0x20, 0x21, 0x22, 0x23]])
+        XCTAssertEqual(rig.count, 2)
+        _ = await rig.takeBack()
+        XCTAssertEqual(rig.there(0x1000, 4), [0, 1, 2, 3])
+        XCTAssertEqual(rig.there(0x1020, 4), [0x20, 0x21, 0x22, 0x23])
+        isFree(rig)
+    }
+
     // MARK: held anew
 
     /// A typed value and a row that moves let go for a moment; `goesOn`: the run does, as the control.

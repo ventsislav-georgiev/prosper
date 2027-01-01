@@ -79,8 +79,7 @@ final class ExtensionInstallIDCaseTests: XCTestCase {
         defer { closedir(d) }
         var names: [String] = []
         while let entry = readdir(d) {
-            let length = Int(entry.pointee.d_namlen)
-            let name = withUnsafeBytes(of: entry.pointee.d_name) { String(decoding: $0.prefix(length), as: UTF8.self) }
+            let name = String(decoding: UnsafeRawBufferPointer(start: UnsafeRawPointer(entry) + MemoryLayout<dirent>.offset(of: \.d_name)!, count: Int(entry.pointee.d_namlen)), as: UTF8.self)   // in place: a record is shorter than the field
             if name != "." && name != ".." { names.append(name) }
         }
         return names.sorted()

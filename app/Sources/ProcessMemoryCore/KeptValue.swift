@@ -46,6 +46,8 @@ public enum KeptMiss: Error, Equatable, Sendable {
     case otherLibrary
     /// That cannot be told, and other bytes lie there than were written.
     case libraryUnknown
+    /// #3625: a script held it, and could not go on at the address where it stands now.
+    case notWrittenThere
     /// #3568: what a type of one's own says; never its `.value`, see `OwnTypeMiss.kept`.
     indirect case ownType(OwnTypeMiss)
 }

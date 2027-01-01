@@ -189,6 +189,18 @@ final class ProcessLabTextRowsTests: XCTestCase {
         await rig.serve()
         XCTAssertEqual(rig.changes.count, 0)
         XCTAssertEqual(rig.kept.problem, KeptWords.miss(.longerThanRow))
+        // #3625: other rows come while it is typed: the value is given up, and what was said of it goes too.
+        rig.kept.say(nil)
+        _ = try type("open")
+        XCTAssertNotNil(rig.kept.problem)
+        rig.kept.setFilter("sig")
+        XCTAssertNil(rig.kept.problem)
+        // Another word stays.
+        rig.kept.setFilter("")
+        _ = try type("open")
+        rig.kept.say("Another word.")
+        rig.kept.setFilter("sig")
+        XCTAssertEqual(rig.kept.problem, "Another word.")
         window.contentView = nil
     }
 
@@ -212,7 +224,44 @@ final class ProcessLabTextRowsTests: XCTestCase {
         XCTAssertEqual(texts.0, KeptWords.textHint)
         XCTAssertEqual(both.0, KeptWords.changeHint + " " + KeptWords.textHint)
         XCTAssertEqual(numbers.0, KeptWords.changeHint)
-        XCTAssertEqual([texts.1, both.1, numbers.1], [false, true, true])
+        // #3625: with a text among them nothing is added, also not to the numbers.
+        XCTAssertEqual([texts.1, both.1, numbers.1], [false, false, true])
+    }
+
+    /// #3625: one rule, and the reason of it where the pointer rests and for VoiceOver.
+    func testAddIsGreyAsSoonAsOneChosenRowIsATextOrBytes() throws {
+        let number = KeptKind.number(.int32)
+        for (kinds, why) in [([number, try text(.utf8, 4)], KeptValueWindow.noAddingToText), ([number, try bytes(2)], KeptValueWindow.noAddingToText), ([try bytes(2)], KeptValueWindow.noAddingToText),
+                             ([number, .number(.double)], nil), ([], nil)] as [([KeptKind], String?)] {
+            var taken: [String] = []
+            let sheet = KeptValueWindow(count: 2, kinds: Set(kinds), locale: Self.us) { taken.append($0) }
+            XCTAssertEqual(sheet.choice.isEnabled, why == nil)
+            XCTAssertEqual(sheet.choice.toolTip, why)
+            XCTAssertEqual(sheet.choice.accessibilityHelp() ?? "", why ?? "")
+            XCTAssertEqual(sheet.choice.indexOfSelectedItem, KeptValueWindow.Act.set.rawValue)
+            sheet.field.stringValue = "5"
+            sheet.take()
+            XCTAssertEqual(taken, ["5"])
+        }
+    }
+
+    /// #3625: a formula that is typed for both: the numbers take "+5" as one, the text takes the letters, and "value + 5" is no number.
+    func testAFormulaTypedForNumbersAndTextsTogether() async throws {
+        let rig = LabHandRig()
+        await rig.open()
+        (rig.memory[0x2000], rig.memory[0x3000]) = (Array("closed".utf8), LabSessionRig.bytes(10))
+        let ids = rig.kept.add([row("sign", 0x2000, try text(.utf8, 6)), row("coins", 0x3000, .number(.int32))])
+        rig.end()
+        rig.kept.change(Set(ids), to: "+5")
+        await rig.serve()
+        // The made-up tool has at an address only what was written last, so the rest of the text is not there.
+        XCTAssertEqual(rig.memory[0x2000], Array("+5".utf8))
+        XCTAssertEqual(rig.memory[0x3000], LabSessionRig.bytes(15))
+        rig.memory[0x2000] = Array("closed".utf8)
+        rig.kept.change(Set(ids), to: "v + 5")
+        await rig.serve()
+        XCTAssertEqual(rig.memory[0x2000], Array("v + 5".utf8))
+        XCTAssertEqual(rig.memory[0x3000], LabSessionRig.bytes(15))
     }
 
     func testATextRowIsChangedPutBackHeldAndSaved() async throws {

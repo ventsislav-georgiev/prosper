@@ -83,6 +83,7 @@ public enum KeptWords {
         case .atLimit: "The value is already at the limit of what this kind can hold."
         case .otherLibrary: "What is loaded at its address now is not what was there when you wrote it."
         case .ownType(let why): OwnTypeWords.miss(why)
+        case .notWrittenThere: "Its script could not write it at its new address."
         case .libraryUnknown: "Prosper cannot tell whether the same is loaded there now, so nothing was written."
         }
     }
