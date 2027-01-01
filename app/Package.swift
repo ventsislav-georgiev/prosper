@@ -593,7 +593,7 @@ let package = Package(
         // #3392: the window in which that tool asks the person. The tool alone links it, never Prosper.
         .target(
             name: "ProcessMemoryToolQuestion",
-            dependencies: ["ProcessMemoryToolCore", "ProtectedPrograms"]
+            dependencies: ["ProcessMemoryCore", "ProcessMemoryToolCore", "ProtectedPrograms"]
         ),
         .executableTarget(
             name: "ProsperMemoryTool",

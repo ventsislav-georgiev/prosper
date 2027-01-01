@@ -57,6 +57,22 @@
    "new": "        _ = noCoreFile()\n",
    "filter": "ProcessMemoryToolOnlyReadingTests/testTheCoreLimitComesBeforeThePort",
    "expect": "killed"
+  },
+  {
+   "name": "they-do-not-begin-anew-after-texts",
+   "file": "app/Sources/ProcessMemoryToolCore/LabServer.swift",
+   "old": "            if running == 0 { useBegins() }\n",
+   "new": "",
+   "filter": "ProcessMemoryToolOnlyReadingTests/testTheyDoNotRunWhileTextsAreLookedForAndBeginAnewAfterwards",
+   "expect": "killed"
+  },
+  {
+   "name": "it-goes-on-without-an-alarm",
+   "file": "app/Sources/ProcessMemoryToolCore/LabServer.swift",
+   "old": "        if alarm == nil { finish(.broken) }",
+   "new": "        ",
+   "filter": "ProcessMemoryToolOnlyReadingTests/testWithoutAnAlarmNothingIsAskedOrOpened",
+   "expect": "killed"
   }
  ]
 }

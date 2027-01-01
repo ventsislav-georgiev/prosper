@@ -157,7 +157,7 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
         let manifest = try String(contentsOf: Self.appDir.appendingPathComponent("Package.swift"), encoding: .utf8)
         let targets = manifest.matches(of: /\.(?:target|executableTarget|testTarget)\(\s*name: "(\w+)",\s*dependencies: \[([^\]]*)\]/)
         XCTAssertEqual(targets.filter { $0.2.contains(#""ProcessMemoryToolQuestion""#) }.map { String($0.1) }, ["ProsperMemoryTool", "ProsperAppTests"])
-        XCTAssertEqual(targets.first { $0.1 == "ProcessMemoryToolQuestion" }.map { String($0.2) }, #""ProcessMemoryToolCore", "ProtectedPrograms""#)
+        XCTAssertEqual(targets.first { $0.1 == "ProcessMemoryToolQuestion" }.map { String($0.2) }, #""ProcessMemoryCore", "ProcessMemoryToolCore", "ProtectedPrograms""#)
     }
 
     /// The program: no Dock, no menu bar, not in front, and the run loop only after the server started.
