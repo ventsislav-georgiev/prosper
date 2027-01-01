@@ -26,6 +26,10 @@
 //   copy | program         a fork that calls `answer`, or a new program that runs into a breakpoint of its own; how it ended
 //   own | catch             a breakpoint of its own, which it takes itself; or: from now on any breakpoint ends it with code 55
 //   taken | hold            with --ask-port: takes the answer, says whose port came; holds that program until this one ends
+//   lesson N                starts step N of the practice program (1 to 9, PracticeValues), also again
+//   press N BUTTON          a button of that step: spend, hit, rest, nothing, heat, fuel, check, move, move-five, round
+//   done N                  looks at it: yes or no, and what happened. Steps 4 and 8 go on only when they are looked at.
+//                           All three end with where its values lie now, in the order of practice_place
 //   quit
 //
 // `beat` belongs to a second thread, which adds 1 every 50 ms. The program ends on `quit`, when standard input ends, and
@@ -60,6 +64,8 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "PracticeValues.h"
 
 #define REGION_MARK 0x5052414300000000ull
 #define ROOM_MARK 0x524f4f4d00000000ull
@@ -457,10 +463,55 @@ static void own_break(void) {
     say("ok own");
 }
 
+static uint64_t clock_now(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+
+// ---------------------------------------------------------------- the steps of the practice program (#3554)
+static void say_lesson(const char *what, int step) {
+    char places[PRACTICE_PLACES * 20 + 1] = "";
+    size_t used = 0;
+    for (int i = 0; i < PRACTICE_PLACES; i++) {
+        uint64_t at = practice_place(step, i);
+        if (at) used += (size_t)snprintf(places + used, sizeof places - used, " 0x%llx", at);   // 19 letters at most
+    }
+    say("ok %s%s", what, places);
+}
+
+static void lesson(const char *command, const char *number, const char *name) {
+    static const struct { const char *name; PracticeButton button; } buttons[] = {
+        {"spend", PracticeButtonSpend}, {"hit", PracticeButtonHit}, {"rest", PracticeButtonRest}, {"nothing", PracticeButtonNothing},
+        {"heat", PracticeButtonHeat}, {"fuel", PracticeButtonFuel}, {"check", PracticeButtonCheck}, {"move", PracticeButtonMove},
+        {"move-five", PracticeButtonMoveFive}, {"round", PracticeButtonRound},
+    };
+    static const char *const happened[] = {"nothing", "right", "wrong-value", "wrong-end", "only-copy", "one-of-two", "other", "not-held", "broken"};
+    static bool started[PRACTICE_STEPS];
+    const uint64_t now = clock_now() / 1000000;
+    int64_t n;
+    char what[64];
+    if (!whole(number, 1, PRACTICE_STEPS, &n)) { say("error the steps are 1 to %d", PRACTICE_STEPS); return; }
+    int step = (int)n;
+    if (!strcmp(command, "lesson")) {
+        started[step - 1] = practice_start(step, now);
+        if (!started[step - 1]) { say("error no memory"); return; }
+        snprintf(what, sizeof what, "lesson %d", step);
+    } else if (!started[step - 1]) {
+        say("error step %d is not started", step);
+        return;
+    } else if (!strcmp(command, "done")) {
+        PracticeLook look = practice_look(step, now);
+        snprintf(what, sizeof what, "done %d %s %s", step, look.done ? "yes" : "no", happened[look.happened]);
+        memset_s(&look, sizeof look, 0, sizeof look);   // its numbers would be found as well
+    } else {
+        size_t i = 0;
+        while (i < sizeof buttons / sizeof *buttons && strcmp(buttons[i].name, name) != 0) i++;
+        if (i == sizeof buttons / sizeof *buttons || !practice_press(step, buttons[i].button, now)) { say("error step %d does not take that", step); return; }
+        snprintf(what, sizeof what, "press %d %s", step, buttons[i].name);
+    }
+    say_lesson(what, step);
+}
+
 // ---------------------------------------------------------------- commands
 static const Value *rising = NULL;
 static uint64_t rise_every = 0, rise_due = 0;   // nanoseconds
-static uint64_t clock_now(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 
 /// A value the line may change; answers itself when there is none.
 static const Value *changeable(const char *name) {
@@ -517,6 +568,8 @@ static bool obey(char *line) {
     else if (more == 1 && !strcmp(c, "file")) map_file(words[1]);
     else if (more == 1 && !strcmp(c, "write")) write_file(words[1]);
     else if (more == 1 && !strcmp(c, "region")) make_region(words[1]);
+    else if (more == 1 && (!strcmp(c, "lesson") || !strcmp(c, "done"))) lesson(c, words[1], NULL);
+    else if (more == 2 && !strcmp(c, "press")) lesson(c, words[1], rest);
     else if (more == 1 && (!strcmp(c, "hide") || !strcmp(c, "lock") || !strcmp(c, "drop") || !strcmp(c, "page"))) page(c, words[1]);
     else if (more == 1 && !strcmp(c, "say")) {
         for (int i = 0; i < VALUES; i++) if (!strcmp(values[i].name, words[1])) { say_value(&values[i]); return true; }

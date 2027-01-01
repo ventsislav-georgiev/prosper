@@ -1,0 +1,24 @@
+{
+  "entry": 3554,
+  "filter": "PracticeValuesTests",
+  "mutants": [
+    {"name": "m1_done_without_changed_from_outside", "file": "app/Sources/PracticeValues/PracticeValues.c",
+     "old": "if (changed4(&s->cells[0], v)) return v == POINTS_ASKED", "new": "if (changed4(&s->cells[0], v) || v == POINTS_ASKED) return v == POINTS_ASKED",
+     "expect": "killed", "filter": "PracticeValuesTests/testANumberThatAButtonMadeIsNotDone", "note": "1,007 and one Spend"},
+    {"name": "m2_check_looks_at_one_of_the_coins", "file": "app/Sources/PracticeValues/PracticeValues.c",
+     "old": "if (a != b) it = ", "new": "b = a;\n    if (a != b) it = ",
+     "expect": "killed", "filter": "PracticeValuesTests/testStep7WantsBothAtCheck", "note": "only the first says 9,000"},
+    {"name": "m3_four_moves_are_enough", "file": "app/Sources/PracticeValues/PracticeValues.c",
+     "old": "if (s->count >= MOVES) {", "new": "if (s->count >= MOVES - 1) {",
+     "expect": "killed", "filter": "PracticeValuesTests/testStep8WantsTheKeyAfterEachOfFiveMoves", "note": "done after the fourth"},
+    {"name": "m4_a_changed_pointer_is_not_seen", "file": "app/Sources/PracticeValues/PracticeValues.c",
+     "old": "get8(&s->cells[0], &second) && second == show8(&s->cells[0].value)", "new": "get8(&s->cells[0], &second) && (second = show8(&s->cells[0].value))",
+     "expect": "killed", "filter": "PracticeValuesTests/testABrokenPointerEndsNothing", "note": "the way is broken, and nobody says so"},
+    {"name": "m5_air_let_go_goes_on_counting", "file": "app/Sources/PracticeValues/PracticeValues.c",
+     "old": "it = PracticeHappenedNotHeld;\n        s->count = 0;", "new": "it = PracticeHappenedNotHeld;",
+     "expect": "killed", "filter": "PracticeValuesTests/testStep4StartsToCountAgainWhenItIsLetGo", "note": "ten times, not one after the other"},
+    {"name": "m6_the_known_copy_is_not_scrambled", "file": "app/Sources/PracticeValues/PracticeValues.c",
+     "old": "else c->value.key = BOTH * ((arc4random() & 0x3fffffffu) | 0x40000001u);\n}\nstatic void hide8(Known *k, uint64_t value) { k->hidden = k->key - value; }\nstatic uint64_t show8(const Known *k) { return k->key - k->hidden; }\nstatic void hide4(Known *k, uint32_t value) { k->hidden = BOTH * (uint32_t)((uint32_t)k->key - value); }\nstatic uint32_t show4(const Known *k) { return (uint32_t)k->key - (uint32_t)k->hidden; }", "new": "else c->value.key = 0;\n}\nstatic void hide8(Known *k, uint64_t value) { k->hidden = k->key - value; }\nstatic uint64_t show8(const Known *k) { return k->key - k->hidden; }\nstatic void hide4(Known *k, uint32_t value) { k->hidden = value; }\nstatic uint32_t show4(const Known *k) { return (uint32_t)k->hidden; }",
+     "expect": "killed", "filter": "PracticeValuesTests/testASearchInTheSampleHostFindsTheTwoCoinsAndNoThird", "note": "a search finds four"}
+  ]
+}
