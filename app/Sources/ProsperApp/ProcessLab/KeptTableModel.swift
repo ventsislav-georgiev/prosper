@@ -83,6 +83,8 @@ final class KeptTableModel {
     var ownName: ((UInt64) -> String?)?, nameSheet: ((UInt64, _ wish: String) -> NSWindow?)?
     /// #3573: the types of the settings, and the sheet for them. Nil: nothing here has any.
     var types: ProcessLabOwnTypes?
+    /// #3589: after each change of them.
+    var onTypes: () -> Void = {}
     /// #3485: who uses an address of a loaded file. Nil: nothing here can tell.
     weak var uses: ProcessLabUses?
     /// Selects the row. False: it is not among those shown.

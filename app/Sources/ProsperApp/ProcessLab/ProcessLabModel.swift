@@ -96,6 +96,8 @@ final class ProcessLabModel: ObservableObject {
         self.keptHeight = keptHeight ?? ProcessLabSplit.usual
         (self.kept.hand, self.kept.hotkeys, self.kept.uses) = (hand, hotkeys, uses)
         self.types.join(self.kept)      // #3573
+        self.kept.onTypes = { [weak self] in self?.readOwnTypes() }
+        readOwnTypes()
         self.kept.onStructure = { [weak self] in self?.showStructures($0, $1) }
         hand.onResults = { [weak self] in self?.objectWillChange.send() }
         hand.sayOfResults = { [weak self] in self?.note = $0 }
@@ -124,6 +126,7 @@ final class ProcessLabModel: ObservableObject {
         own.set(.lab, isVisible: isVisible)
         amount.isSeen = isVisible
         session.pause.isVisible = isVisible     // #3451
+        if isVisible { readOwnTypes() }     // another Prosper may have saved meanwhile
     } } }
 
     /// The list is read while a person picks, and while the same program may start again.
@@ -267,6 +270,7 @@ final class ProcessLabModel: ObservableObject {
     }
 
     /// #3589: the types of one's own that the settings have, each time they may be others.
+    private func readOwnTypes() { setOwnTypes(types.kept.types.all) }
     func setOwnTypes(_ types: [OwnType]) { if types != session.panel.ownTypes { session.send(.ownTypes(types)) } }
 
     private func count(_ number: Int) -> String { number.formatted(.number.locale(session.panel.locale)) }

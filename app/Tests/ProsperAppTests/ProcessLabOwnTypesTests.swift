@@ -369,6 +369,26 @@ final class ProcessLabOwnTypesTests: XCTestCase {
         XCTAssertTrue(store.lists.contains { $0 === model.kept })
     }
 
+    /// #3589: as the window begins, after each change, and when it is seen again, as another Prosper may have saved meanwhile.
+    func testTheSearchOffersTheTypesOfTheSettings() throws {
+        let rig = LabSessionRig(), settings = Settings(), store = try store(settings, [type()])
+        let model = ProcessLabModel(session: rig.session, picker: LabRig([]).picker, kept: KeptTableModel(locale: Self.us), icons: ProcessIcons(fetch: { _, _ in nil }), libraries: { _, _ in nil }, types: store)
+        func offered() -> [String] { rig.session.panel.ownTypes.map(\.name) }
+        XCTAssertEqual(offered(), ["Health"])
+        try store.change(delete: [], put: [type("Gold", id: UUID())])
+        XCTAssertEqual(offered(), ["Health", "Gold"])
+        let gold = try XCTUnwrap(store.kept.types.all.last)
+        try store.change(delete: [gold.id], put: [])
+        XCTAssertEqual(offered(), ["Health"])
+        model.isVisible = true
+        model.isVisible = false
+        try self.store(settings).change(delete: [], put: [type("Mana", id: UUID())])
+        XCTAssertEqual(offered(), ["Health"], "nothing is read while the window is hidden")
+        model.isVisible = true
+        XCTAssertEqual(offered(), ["Health", "Mana"])
+        model.close()
+    }
+
     // MARK: many rows
 
     /// Printed for the report. The row stands and falls with the types, not with the time.

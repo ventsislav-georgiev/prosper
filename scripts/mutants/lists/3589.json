@@ -57,6 +57,22 @@
    "new": "kind, as: nil, isHex:",
    "filter": "ProcessLabOwnTypeSearchTests/testAResultIsChangedTheWayBack",
    "expect": "killed"
+  },
+  {
+   "name": "w1_a_change_does_not_reach_the_search",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabOwnTypes.swift",
+   "old": "        for list in lists { list.onTypes() }\n",
+   "new": "",
+   "filter": "ProcessLabOwnTypesTests/testTheSearchOffersTheTypesOfTheSettings",
+   "expect": "killed"
+  },
+  {
+   "name": "w2_types_are_not_read_again_when_seen",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabModel.swift",
+   "old": "        if isVisible { readOwnTypes() }",
+   "new": "        if false { readOwnTypes() }",
+   "filter": "ProcessLabOwnTypesTests/testTheSearchOffersTheTypesOfTheSettings",
+   "expect": "killed"
   }
  ]
 }

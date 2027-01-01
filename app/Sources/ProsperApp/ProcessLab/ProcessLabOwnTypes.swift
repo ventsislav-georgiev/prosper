@@ -55,6 +55,7 @@ final class ProcessLabOwnTypes {
         do throws(OwnTypesKept.TooLong) { text = try new.written() } catch { throw .tooLong }
         save(text)
         if !put.isEmpty { follow(put) }
+        for list in lists { list.onTypes() }
     }
 
     func sheet(_ locale: Locale) -> ProcessLabTypesWindow { ProcessLabTypesWindow(ProcessLabTypesForm(self, locale: locale)) }
