@@ -12,7 +12,7 @@ extension ProcessColumn {
     /// No default: a new column must be given its place.
     var group: ProcessColumnGroup {
         switch self {
-        case .name, .pid, .parentPID, .children, .user, .root, .state, .started, .age, .path, .comment, .session, .service, .windowTitle, .arguments, .folder: .process
+        case .name, .pid, .parentPID, .children, .user, .root, .state, .started, .age, .timeline, .path, .comment, .session, .service, .windowTitle, .arguments, .folder: .process
         case .cpu, .cpuHistory, .cpuOfMac, .cpuAverage, .cpuSystem, .cpuProgram, .cpuTime, .fastCores, .cycles, .nice, .background: .cpu
         case .gpu, .gpuTime, .gpuHistory: .gpu
         case .memory, .memoryHistory, .peakMemory, .memoryChange, .residentMemory, .virtualSize: .memory

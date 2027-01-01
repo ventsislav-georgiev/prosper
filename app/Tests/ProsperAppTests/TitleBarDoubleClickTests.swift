@@ -103,6 +103,10 @@ final class TitleBarDoubleClickTests: XCTestCase {
         (whois.present, whois.rememberFrame, whois.keepFrame, whois.isOnTop) = ({ _ in }, { _, _ in }, { _ in }, { false })
         XCTAssertTrue(whois.open(.name("example.com")) == nil)
         try check(whois.window(.name("example.com")), "one Whois window")
+        let adapters = r.main.adapters
+        (adapters.present, adapters.rememberFrame, adapters.keepFrame, adapters.isOnTop) = ({ _ in }, { _, _ in }, { _ in }, { false })
+        XCTAssertTrue(adapters.open(SystemAdapterAsked(id: "en0", name: "Ethernet")) == nil)
+        try check(adapters.window("en0"), "one adapter's window")
         let log = r.main.log, ended = r.main.ended, gone = ProcessEnded(id: fakeProcess(9).id, name: "shop")
         (log.present, log.rememberFrame, log.isOnTop, ended.present, ended.isOnTop) = ({ _ in }, { _ in }, { false }, { _ in }, { false })
         XCTAssertTrue(log.open())

@@ -16,7 +16,7 @@ enum ProcessColumn: String, CaseIterable, Sendable {
     case threads, switches, faults, wakeups, openFiles
     case power, energy, fastCores, cycles
     case appCPU, appMemory, appPower
-    case started, age, path, comment
+    case started, age, timeline, path, comment
     case signer, team, sandboxed, hardened, protected, architecture
     case appName, version, bundleID, responsible
     case session, service, windowTitle
@@ -35,7 +35,7 @@ enum ProcessColumn: String, CaseIterable, Sendable {
              .networkReceive, .networkSend, .network, .networkReceived, .networkSent, .networkTotal,
              .threads, .switches, .faults, .wakeups, .openFiles, .power, .energy, .cycles: true
         case .name, .pid, .parentPID, .children, .cpuHistory, .cpuAverage, .cpuTime, .gpuTime, .gpuHistory, .memoryHistory, .peakMemory,
-             .diskHistory, .user, .root, .nice, .background, .state, .fastCores, .appCPU, .appMemory, .appPower, .started, .age, .path, .comment,
+             .diskHistory, .user, .root, .nice, .background, .state, .fastCores, .appCPU, .appMemory, .appPower, .started, .age, .timeline, .path, .comment,
              .signer, .team, .sandboxed, .hardened, .protected, .architecture, .appName, .version, .bundleID, .responsible, .session, .service, .windowTitle, .arguments, .folder: false
         }
     }
@@ -210,6 +210,9 @@ enum ProcessColumn: String, CaseIterable, Sendable {
             return .number("Running", "Running for", width: 100, lacking: { _ in ProcessColumnSpec.noStart }, text: F.span) { row in
                 row.id.startSeconds > 0 ? row.age : nil
             }
+        case .timeline:         // #3578: its order, its text and why there is none are those of the start
+            return Self.started.made.graph("Timeline", width: 120, reads: []).asCode
+                .saying("When the program ran: the whole width is the time since this Mac started, the filled part is the program.")
         case .path:
             return .words("Path", "Path of the program", width: 320, lacking: { _ in ProcessColumnSpec.noPath },
                           text: { $0.path.map(ProcessText.shown) }, key: { $0.path.map(F.folded) })

@@ -227,6 +227,8 @@ struct SystemAdapter: Equatable, Identifiable {
     let name: String, state: String, speed: String, receive: String, send: String, received: String, sent: String
     /// #3139: its traffic is also that of another adapter.
     var isInside = false
+    /// #3578: without the "(en0)" that tells two of one name apart.
+    var ownName: String { name == "\(name.dropLast(id.count + 3)) (\(id))" ? String(name.dropLast(id.count + 3)) : name }
 
     static let inside = "Not in the sum: what it carries usually passes through another adapter too."
     var tip: String { (name == id ? id : "\(name) (\(id))") + (isInside ? "\n\(Self.inside)" : "") }
@@ -389,6 +391,8 @@ final class SystemInfoModel: ObservableObject {
     private(set) var previous: String?
     // #3133: the main window's, set before the start.
     var leaders: ProcessLeaderHistory?, openLeader: ProcessLeaderOpen?
+    /// #3578: opens the window of an adapter.
+    var openAdapter: SystemAdapterOpen?
 
     var isCovered = false {
         didSet {

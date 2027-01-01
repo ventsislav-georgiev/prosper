@@ -485,7 +485,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         var widest = ProcessHeaderCell.text(column.spec.title + " \u{2193}", isOn: true).size().width
         if let total = table.tableColumns[n].headerCell.representedObject as? String { widest = max(widest, ProcessHeaderCell.text(total, isOn: true, isTotal: true).size().width) }
         widest = widest.rounded(.up) + 2 * look.gap + 1
-        if column.graph != nil { widest = max(widest, sz(column.spec.width)) }
+        if column.graph != nil || column == .timeline { widest = max(widest, sz(column.spec.width)) }
         let rows = table.rows(in: table.visibleRect)
         for row in rows.location..<rows.location + rows.length {
             if let cell = table.view(atColumn: n, row: row, makeIfNecessary: false) as? ProcessCell { widest = max(widest, cell.fitting) }
@@ -810,6 +810,8 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
                 let cell = view.view(atColumn: n)
                 if let graph = cell as? ProcessGraphCell {
                     if self.show(item, in: graph) { self.changedCells += 1 }
+                } else if let line = cell as? ProcessTimelineCell {
+                    if self.show(item, in: line) { self.changedCells += 1 }
                 } else if let cell = cell as? ProcessCell, cell.show(self.content(item, column), self.look) {
                     self.changedCells += 1
                 }
@@ -848,6 +850,25 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         let said = graph.kind.words(now: now, samples(shown[place].id, graph.most))
         let more = now == nil ? spec.missing(row, isOwn: row.userID == ProcessCellContent.ownUser) : spec.note?(row)
         return model.numbers.dress(said + (more.map { "\n" + $0 } ?? ""))
+    }
+
+    // MARK: the timeline (#3578)
+
+    /// When this Mac started, and now. Asked only for the cells of that column.
+    var bootTime: () -> Double? = ProcessTimeline.boot, clock: () -> Double = { Date().timeIntervalSince1970 }
+
+    private func timeline(_ item: FlatRow) -> ProcessTimeline? {
+        ProcessTimeline(item.row, boot: bootTime(), isEnded: model.isEnded(item.id), clock: clock)
+    }
+    private func show(_ item: FlatRow, in line: ProcessTimelineCell) -> Bool {
+        line.show(item.id, timeline(item), item.fits ? model.kind(of: item.id) : nil, isDim: !item.fits, look)
+    }
+    func words(_ line: ProcessTimelineCell) -> String {
+        let place = table.row(for: line)
+        guard shown.indices.contains(place), shown[place].id == line.id else { return "" }
+        let row = shown[place].row
+        if let time = timeline(shown[place]) { return model.numbers.dress(time.words) }
+        return row.id.startSeconds > 0 && bootTime() == nil ? "macOS does not tell when this Mac started." : ProcessColumn.timeline.spec.missing(row, isOwn: row.userID == ProcessCellContent.ownUser)
     }
 
     private func content(_ item: FlatRow, _ column: ProcessColumn) -> ProcessCellContent {
@@ -901,6 +922,11 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
             let graph = tableView.makeView(withIdentifier: id, owner: nil) as? ProcessGraphCell ?? ProcessGraphCell(column, kind, self)
             _ = show(shown[row], in: graph)
             return graph
+        }
+        if column == .timeline {
+            let line = tableView.makeView(withIdentifier: id, owner: nil) as? ProcessTimelineCell ?? ProcessTimelineCell(self)
+            _ = show(shown[row], in: line)
+            return line
         }
         let cell = tableView.makeView(withIdentifier: id, owner: nil) as? ProcessCell ?? ProcessCell(column) { [weak self] cell in
             self?.triangle(cell)

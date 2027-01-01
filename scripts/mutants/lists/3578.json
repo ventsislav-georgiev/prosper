@@ -1,0 +1,60 @@
+{
+    "entry": 3578,
+    "filter": "ProcessTimelineTests|SystemAdapterWindowTests",
+    "mutants": [
+        {
+            "name": "m1_a_new_program_has_no_width",
+            "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTimelineCell.swift",
+            "old": "static let least: CGFloat = 2",
+            "new": "static let least: CGFloat = 0",
+            "expect": "killed",
+            "filter": "ProcessTimelineTests/testTheBarStandsInTheTimeOfTheMac",
+            "note": "T1, at least two points"
+        },
+        {
+            "name": "m2_an_ended_program_goes_on",
+            "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTimelineCell.swift",
+            "old": "now = isEnded ? max(clock(), end) : end",
+            "new": "now = end",
+            "expect": "killed",
+            "filter": "ProcessTimelineTests/testAnEndedProgramStopsWhereItEnded",
+            "note": "T1, the bar ends where the program ended"
+        },
+        {
+            "name": "m3_drawn_at_every_reading",
+            "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTimelineCell.swift",
+            "old": "guard measure() || isOther else { return false }",
+            "new": "_ = (measure(), isOther)",
+            "expect": "killed",
+            "filter": "ProcessTimelineTests/testItIsDrawnAgainOnlyWhenItMoves",
+            "note": "T1, no drawing without another pixel"
+        },
+        {
+            "name": "m4_hidden_windows_read",
+            "file": "app/Sources/ProsperApp/ProcessWindow/SystemAdapterWindow.swift",
+            "old": "if isCovered { rest() } else { wake() }",
+            "new": "if !isCovered { wake() }",
+            "expect": "killed",
+            "filter": "SystemAdapterWindowTests/testItReadsOnlyWhileItIsSeen",
+            "note": "T2, read only while it is seen"
+        },
+        {
+            "name": "m5_a_gone_adapter_says_nothing",
+            "file": "app/Sources/ProsperApp/ProcessWindow/SystemAdapterWindow.swift",
+            "old": "case .gone: (new.isGone, new.isUnread) = (true, false)",
+            "new": "case .gone: break",
+            "expect": "killed",
+            "filter": "SystemAdapterWindowTests/testGoneItKeepsItsLastValuesAndGoesOnWhenItIsBack",
+            "note": "T2, the window says so"
+        },
+        {
+            "name": "m6_what_is_not_told_is_zero",
+            "file": "app/Sources/StatsCore/NetworkLinks.swift",
+            "old": "data.ifi_mtu > 0 ? data.ifi_mtu : nil",
+            "new": "data.ifi_mtu",
+            "expect": "killed",
+            "filter": "SystemAdapterWindowTests/testTheHeadsOfTheListAreRead",
+            "note": "T2, never 0 for what is not told"
+        }
+    ]
+}

@@ -1198,6 +1198,13 @@ final class ProcessDetailWindows {
 /// Command-W and Escape close it, also from a selected text; Control-Tab turns the page. A question takes Escape itself.
 class ProcessDetailNSWindow: MinimumKeepingWindow {
     var onTurn: ((_ steps: Int) -> Void)?
+    /// #3578: what listens to this window, taken away when it closes.
+    var watchers: [NSObjectProtocol] = []
+    override func close() {
+        super.close()
+        for one in watchers { NotificationCenter.default.removeObserver(one) }
+        watchers = []
+    }
     /// #3131: Command-R reads now, as in the main window.
     var onRefresh: (() -> Void)?
     /// #3237: Command-P, as in the main window. nil: a window that does not pause.

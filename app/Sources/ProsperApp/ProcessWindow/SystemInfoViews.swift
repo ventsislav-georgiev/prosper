@@ -13,7 +13,7 @@ struct SystemInfoView: View {
                 HStack(spacing: 0) {
                     SystemColumn(model: model).frame(width: SystemRowView.width).padding(sz(3))
                     Rectangle().fill(Neon.stroke).frame(width: 2)
-                    section.page(model.reading).environment(\.openLeader, model.openLeader).environment(\.turnCores, { [weak model] in model?.turnCores() })
+                    section.page(model.reading).environment(\.openLeader, model.openLeader).environment(\.openAdapter, model.openAdapter).environment(\.turnCores, { [weak model] in model?.turnCores() })
                         .padding(sz(7)).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else {
@@ -502,6 +502,7 @@ struct SystemAdapterTable: View {
     let rows: [SystemAdapter]
     /// false: nothing is said about adapters yet.
     let isRead: Bool
+    @Environment(\.openAdapter) private var openAdapter
 
     static let most = 5
     static var line: CGFloat { sz(17) }
@@ -543,6 +544,7 @@ struct SystemAdapterTable: View {
             } else {
                 ScrollView(.vertical) {
                     VStack(spacing: 0) { ForEach(rows) { row($0) } }
+                        .overlay { SystemAdapterLines(rows: rows, generation: liveTheme.generation) }       // #3578
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(height: Self.line * CGFloat(min(rows.count, Self.most)))
@@ -563,10 +565,10 @@ struct SystemAdapterTable: View {
         .font(Font(Self.font)).foregroundStyle(Neon.textPrimary)
         .padding(.horizontal, sz(6)).frame(height: Self.line)
         .contentShape(Rectangle())
-        .help(row.tip)
-        .accessibilityElement(children: .ignore)
+        .accessibilityElement(children: .ignore)        // the tip is that of SystemAdapterLines, which lies over it
         .accessibilityLabel(row.name)
         .accessibilityValue(row.spoken)
+        .accessibilityAction(named: "Details") { openAdapter?(row) }
     }
 }
 

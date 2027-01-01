@@ -250,6 +250,10 @@ tag from the now-released section and put it on the new top draft.
   JSON gives the same values as before. (#3572)
 - With the text in the graphs switched off, each core's graph keeps its name, and a graph that gets no new values
   still says why. (#3575)
+- Process Inspector: a new column, Timeline, off at first, draws when each program ran within the time since this Mac
+  started. (#3578)
+- System Information: a double click, Return or "Details…" on a network adapter opens a small window with its state,
+  bytes, packets and errors, and no address. (#3578)
 
 ## v2.215.0
 

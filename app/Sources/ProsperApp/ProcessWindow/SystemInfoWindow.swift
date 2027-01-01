@@ -14,6 +14,8 @@ final class SystemInfoWindow {
     private(set) var model: SystemInfoModel?
     /// #3133: who led at each reading of the main window's list, and what opens such a program.
     var leaders: ProcessLeaderHistory?, openLeader: ProcessLeaderOpen?
+    /// #3578: opens the window of an adapter.
+    var openAdapter: SystemAdapterOpen?
     private var observers: [NSObjectProtocol] = []
 
     // Seams: a row orders no window front, touches no saved frame and reads nothing of this Mac.
@@ -45,7 +47,7 @@ final class SystemInfoWindow {
             return true
         }
         let model = makeModel()
-        (model.leaders, model.openLeader) = (leaders, openLeader)
+        (model.leaders, model.openLeader, model.openAdapter) = (leaders, openLeader, openAdapter)
         let window = Self.build(model)
         if let page { model.turn(to: page) }
         rememberFrame(window)
@@ -146,6 +148,9 @@ final class SystemInfoNSWindow: ProcessFullScreenWindow {
         if event.keyCode == 48, held.isEmpty || held == .shift { return goOn(in: tabStops, by: held == .shift ? -1 : 1, isRound: true) }
         guard held.isEmpty else { return false }
         switch event.keyCode {
+        case 125 where firstResponder is SystemAdapterLinesView, 126 where firstResponder is SystemAdapterLinesView:       // #3578
+            (firstResponder as? SystemAdapterLinesView)?.move(by: event.keyCode == 126 ? -1 : 1)
+            return true
         case 126: return goOn(in: likeFocus, by: -1, isRound: false)
         case 125: return goOn(in: likeFocus, by: 1, isRound: false)
         case 53:
@@ -246,7 +251,7 @@ final class SystemInfoNSWindow: ProcessFullScreenWindow {
     /// Everything the keys can stand on: the left column from top to bottom, then the page line by line.
     private var stops: [NSView] {
         func all(_ view: NSView) -> [NSView] {
-            if view is any SystemStop || view is ProcessGraphView || view is SystemSwitchView { return view.acceptsFirstResponder ? [view] : [] }
+            if view is any SystemStop || view is ProcessGraphView || view is SystemSwitchView || view is SystemAdapterLinesView { return view.acceptsFirstResponder ? [view] : [] }
             return view.subviews.flatMap(all)
         }
         guard let contentView else { return [] }

@@ -28,6 +28,7 @@ final class ProcessInspectorWindow {
         shared.pings.tools = .live()
         shared.traces.tools = .live()
         shared.whois.tools = .live()
+        shared.adapters.goLive()
         shared.details.allFacts.goLive()
         shared.details.memory.use(.live(), isOffered: ProcessLabGate.isOffered, isOn: Preferences.processInspectorMemory)       // #3561
         shared.lab = .shared
@@ -52,6 +53,7 @@ final class ProcessInspectorWindow {
             pings.extLive = extLive
             traces.extLive = extLive
             whois.extLive = extLive
+            adapters.extLive = extLive
             small.extLive = extLive          // #3441
             stacks.extLive = extLive
             if !extLive { window?.close() }
@@ -95,6 +97,8 @@ final class ProcessInspectorWindow {
     let traces = ProcessTraceWindows()
     /// #3184: the Whois windows; likewise.
     let whois = ProcessWhoisWindows()
+    /// #3578: the windows of single network adapters; likewise.
+    let adapters = SystemAdapterWindows()
     /// #3235: the window Search Stacks; likewise.
     let stacks: ProcessStackSearchWindow
     func openNet(_ tool: ProcessNetTool, _ found: NetFound) -> String? {
@@ -134,6 +138,7 @@ final class ProcessInspectorWindow {
         small.join(self)            // #3441
         system.leaders = leaders
         system.openLeader = { [weak self] in self?.open($0) }
+        system.openAdapter = { [weak self] in _ = self?.adapters.open(SystemAdapterAsked(id: $0.id, name: $0.ownName)) }
         details.services.book.tab = { [weak self] in self?.model?.frame.services }
         details.services.book.goToProgram = { [weak self] in self?.goToProgram($0, $1) }
         notes.goToProgram = { [weak self] in self?.goToProgram($0, $1) }
@@ -390,6 +395,7 @@ final class ProcessInspectorWindow {
             self?.pings.follow(onTop: $0)
             self?.traces.follow(onTop: $0)
             self?.whois.follow(onTop: $0)
+            self?.adapters.follow(onTop: $0)
             self?.stacks.follow(onTop: $0)
             win?.keep(onTop: $0)   // last: whatever macOS does with the order at a new level, this window is in use
         }
