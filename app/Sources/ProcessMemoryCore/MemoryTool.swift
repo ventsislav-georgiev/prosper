@@ -78,6 +78,11 @@ package struct MemorySearch: Equatable, Sendable {
     /// is cancelled.
     package var base = 0, repeats = false
 
+    /// #3593: without a panel. The texts are those that `rule` was read from, in `locale`.
+    package init(_ rule: ScanRule, step: Int, area: ScanArea, first: String, second: String = "", ignoresCase: Bool = false) {
+        (self.rule, self.step, self.area, self.first, self.second, self.ignoresCase) = (rule, step, area, first, second, ignoresCase)
+    }
+
     /// `fields`: those `rule` was read from.
     package init(_ rule: ScanRule, step: Int?, area: ScanArea, fields: ScanFields, locale: Locale) {
         (self.rule, self.step, self.area) = (rule, step, area)

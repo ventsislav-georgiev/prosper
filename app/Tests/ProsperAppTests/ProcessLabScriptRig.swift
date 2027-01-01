@@ -39,6 +39,12 @@ final class ScriptHandTime: ProcessLabScriptTime, @unchecked Sendable {
         lock.withLock { while !isOver() { lock.wait() } }
     }
 
+    /// The clock stands still meanwhile.
+    func sleep(unless isOver: () -> Bool) {
+        move(to: now, all: true)
+        lock.withLock { while !isOver() { lock.wait() } }
+    }
+
     func wake() { lock.withLock { lock.broadcast() } }
 
     func later(_ seconds: Double, _ body: @escaping @MainActor @Sendable () -> Void) {

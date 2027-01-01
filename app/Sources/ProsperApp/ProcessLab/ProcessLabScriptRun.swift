@@ -21,6 +21,8 @@ final class ProcessLabScriptRun: @unchecked Sendable {
     let name: String, program: ProcessIdentity?
     /// #3592: whether it may write, and what it wrote. Made with the run.
     @MainActor var way: ProcessLabScriptWay?
+    /// #3593: its own results of searches. Made with the run; nil: nobody searches for scripts.
+    @MainActor var search: ProcessLabScriptSearch?
     /// Seconds between the end of one question to the person and the next one.
     static let rest = 1.0
 
@@ -65,7 +67,12 @@ final class ProcessLabScriptRun: @unchecked Sendable {
         lock.withLock { letGo }?()
         // #3597: what it holds goes now, not when its thread has heard the stop.
         if Thread.isMainThread { MainActor.assumeIsolated { way?.onEnd() } } else { DispatchQueue.main.async { self.way?.onEnd() } }
+        // #3593: its search is cancelled, and what it found goes.
+        if Thread.isMainThread { MainActor.assumeIsolated { search?.end() } } else { DispatchQueue.main.async { self.search?.end() } }
     }
+
+    /// #3593: what the script waits for is there. Any thread.
+    func wake() { time.wake() }
 
     // MARK: - Waiting for the main actor (#3545), on the script's thread
 
@@ -110,10 +117,16 @@ final class ProcessLabScriptRun: @unchecked Sendable {
             var due: Double
             /// The moment its round belongs to, and the seconds between two; nil for the text itself.
             var round: Double, step: Double?
+            /// #3593: it goes on when this is there, in its turn since `due`.
+            var later: ProcessLabScriptCall.Later?
+            var turn: Double { later.map { $0.isThere() ? due : .infinity } ?? due }
         }
         var tasks: [Int: Task] = [:]
         var last = 0
         var rest: Double?, sentence: String?, failure: ProcessLabScriptFault?
+        /// #3593: what the last piece began, and what the next one may take.
+        var began: ProcessLabScriptCall.Later?, came: ProcessLabScriptCall.Later?
+        var hasNews: Bool { tasks.values.contains { $0.later?.isThere() == true } }
     }
 
     private func result(_ text: String) -> End {
@@ -157,31 +170,51 @@ final class ProcessLabScriptRun: @unchecked Sendable {
             return 1
         }
         lua.register("failed") { pace.failure = ProcessLabScriptLines.fault($0.stringArgument(1), line: $0.stringArgument(2)); return 0 }
+        func push(_ answer: ProcessLabScriptCall.Answer) -> Int32 {
+            switch answer {
+            case .values(let count): return count
+            case .fault(let sentence): pace.sentence = sentence; return 0
+            }
+        }
+        lua.register("came") { lua in
+            guard let later = pace.came else { return 0 }
+            pace.came = nil
+            return push(later.finish(lua, self))
+        }
         try lua.run(ProcessLabScriptLines.own)
         for call in calls {
-            if case .host(let work) = call.work {
-                lua.register("call " + call.name) { lua in
-                    switch work(lua, self) {
-                    case .values(let count): return count
-                    case .fault(let sentence): pace.sentence = sentence; return 0
-                    }
-                }
+            switch call.work {
+            case .own: try lua.callGlobal("give", [call.name, "own"])
+            case .host(let work):
+                lua.register("call " + call.name) { lua in push(work(lua, self)) }
                 try lua.callGlobal("give", [call.name, "host"])
-            } else {
-                try lua.callGlobal("give", [call.name, "own"])
+            case .waiting(let begin):
+                lua.register("call " + call.name) { lua in
+                    switch begin(lua, self) {
+                    case .later(let later): pace.began = later
+                    case .fault(let sentence): pace.sentence = sentence
+                    }
+                    return 0
+                }
+                try lua.callGlobal("give", [call.name, "waiting"])
             }
         }
     }
 
     /// Piece after piece, the one that is due first, until nothing is left to do.
     private func goOn(_ lua: LuaRuntime, _ pace: Pace) throws -> End {
-        while let (id, task) = pace.tasks.min(by: { ($0.value.due, $0.key) < ($1.value.due, $1.key) }) {
-            if task.due > time.now {
+        let isOver = { [stop] in stop.isStopped || pace.hasNews }
+        // Each is asked once whether what it waits for is there: that can come between two looks.
+        while let (turn, id, task) = pace.tasks.map({ ($0.value.turn, $0.key, $0.value) }).min(by: { ($0.0, $0.1) < ($1.0, $1.1) }) {
+            if turn > time.now {
                 show(isWaiting: true)
-                time.sleep(until: task.due) { stop.isStopped }
+                if turn == .infinity { time.sleep(unless: isOver) } else { time.sleep(until: turn, unless: isOver) }
+                if stop.isStopped { return .stopped }
+                if pace.hasNews { continue }    // the first in turn may be another one now
             }
             show(isWaiting: false)
-            pace.rest = nil
+            (pace.rest, pace.began, pace.came) = (nil, nil, task.later)
+            pace.tasks[id]?.later = nil
             let answer: String?
             do {
                 answer = try lua.callGlobal("go", ["\(id)"], limit: task.step == nil ? nil : limits.round)
@@ -193,6 +226,9 @@ final class ProcessLabScriptRun: @unchecked Sendable {
             if let failure = pace.failure { return .failed(failure) }
             if answer == "over" {
                 pace.tasks[id] = nil
+            } else if let later = pace.began {
+                pace.tasks[id]?.later = later
+                pace.tasks[id]?.due = time.now
             } else if let rest = pace.rest {
                 pace.tasks[id]?.due = time.now + rest
             } else if let step = task.step {
@@ -244,6 +280,7 @@ final class ProcessLabScriptRun: @unchecked Sendable {
         }
         guard let news else { return }
         if news.end != nil { way?.onEnd() }
+        if news.end != nil { search?.end() }
         deliver(news)
     }
 }

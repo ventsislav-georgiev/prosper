@@ -53,6 +53,7 @@ final class ProcessLabScriptRunner: ObservableObject {
             self?.take(mail)
         }
         if let world { next.way = ProcessLabScriptWay(next, world.desk) }
+        next.search = world?.seeker.map(ProcessLabScriptSearch.init)
         (run, way) = (next, next.way)
         next.begin(text)
         return nil

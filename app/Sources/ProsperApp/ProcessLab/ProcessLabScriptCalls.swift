@@ -9,6 +9,19 @@ struct ProcessLabScriptCall: Sendable {
         /// asks looks at `run.mayAct` first, on the main actor, where Stop is pressed, and does nothing when it is false.
         /// It may hold the thread, but not past a stop.
         case host(@Sendable (LuaRuntime, ProcessLabScriptRun) -> Answer)
+        /// #3593: begins something long. The line waits for its end as at a `wait`: each every goes on, and a stop ends the script at once.
+        case waiting(@Sendable (LuaRuntime, ProcessLabScriptRun) -> Begun)
+    }
+
+    enum Begun {
+        case later(Later)
+        /// As that of `Answer`.
+        case fault(String)
+    }
+    /// `isThere`: any thread; who makes it true calls `ProcessLabScriptRun.wake` then. `finish`: on the script's thread, once, and not after a stop.
+    struct Later: Sendable {
+        let isThere: @Sendable () -> Bool
+        let finish: @Sendable (LuaRuntime, ProcessLabScriptRun) -> Answer
     }
 
     enum Answer {

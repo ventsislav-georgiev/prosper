@@ -18,6 +18,8 @@ final class ProcessLabScriptWait<Value: Sendable>: @unchecked Sendable {     // 
             lock.broadcast()
         }
     }
+    /// `take` would not wait.
+    var isThere: Bool { lock.withLock { value != nil } }
     /// nil: it was left.
     func take() -> Value? {
         lock.withLock {

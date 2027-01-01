@@ -236,7 +236,7 @@ extension ProcessLabScriptCall {
     }
 
     /// Up to the first zero. Broken parts come as U+FFFD, as the lab shows them elsewhere.
-    private static func text(_ bytes: [UInt8], _ form: TextForm) -> String {
+    static func text(_ bytes: [UInt8], _ form: TextForm) -> String {
         switch form {
         case .utf8: return String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
         case .utf16:

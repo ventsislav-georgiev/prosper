@@ -6,12 +6,14 @@ protocol ProcessLabScriptTime: AnyObject, Sendable {
     var now: Double { get }
     /// Holds the calling thread until that moment or until `isOver` after a `wake`.
     func sleep(until moment: Double, unless isOver: () -> Bool)
+    /// The same without a moment.
+    func sleep(unless isOver: () -> Bool)
     func wake()
     /// Runs `body` once on the main actor.
     func later(_ seconds: Double, _ body: @escaping @MainActor @Sendable () -> Void)
 }
 
-/// Made for one run: `wake` is given once, by its stop.
+/// Made for one run: `wake` is given by its stop, and by the end of what it waits for (#3593).
 final class ProcessLabScriptLiveTime: ProcessLabScriptTime {
     private let bell = DispatchSemaphore(value: 0)
 
@@ -24,6 +26,8 @@ final class ProcessLabScriptLiveTime: ProcessLabScriptTime {
             _ = bell.wait(timeout: .now() + left)
         }
     }
+
+    func sleep(unless isOver: () -> Bool) { while !isOver() { bell.wait() } }
 
     func wake() { bell.signal() }
 

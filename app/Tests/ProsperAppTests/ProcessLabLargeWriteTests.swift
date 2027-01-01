@@ -124,6 +124,7 @@ final class ProcessLabLargeWriteTests: XCTestCase {
                 if let no = s.hands.refusal[number] { await s.rig.answer(.failure(no)) } else { await s.rig.answer(.success(.changed(s.program.change(list, unsure: s.hands.unsure)))) }
             case .values(let spots): await s.rig.answer(.success(.values(spots.map { s.program.bytes($0.address, $0.count) })))
             case .pause: await s.rig.answer(.success(.paused(true)))
+            case .letGo: await s.rig.answer(.success(.holding(0)))
             default: await s.rig.answer(.failure(.busy))
             }
         }
@@ -499,6 +500,46 @@ final class ProcessLabLargeWriteTests: XCTestCase {
         await run(s, m)
         XCTAssertTrue(m.result.hasSuffix("The list holds a value there and puts it back."), m.result)
         XCTAssertEqual(rig.held.count, 1)
+    }
+
+    /// #3593: not before the first part alone: a script may hold a place of a later one while the first is written.
+    func testWhatAScriptHoldsMeanwhileIsLetGoBeforeItsPartIsWritten() async throws {
+        let s = await stage(Self.large()), kept = KeptTableModel(locale: Locale(identifier: "en_US")), hand = ProcessLabHand(s.rig.session, kept)
+        kept.hand = hand
+        try save(s, [Part(start: Self.heap, bytes: [Self.numbers(Self.long).map { $0 ^ 0x80 }])])
+        let m = await load(s, hand: hand), place = Self.heap + UInt64(Self.long) - 64
+        let run = ProcessLabScriptRun(calls: [], limits: .init(), time: ScriptHandTime(), name: "Coins", program: labID(7)) { _ in }
+        let way = ProcessLabScriptWay(run, ProcessLabScriptDesk())
+        (run.way, way.answer) = (way, true)
+        var said: ProcessLabScriptWrote?, asked = 0
+        s.hands.before = { number in
+            guard number == 1 else { return false }
+            hand.hold(by: way, { .value(row: nil, at: place, .number(.int32), bytes: nil) }) { said = $0 }
+            let end = ContinuousClock.now + .seconds(60), tool = s.rig.tool
+            // The question of the first part stays open meanwhile.
+            while said == nil, ContinuousClock.now < end {
+                await s.rig.settle()
+                guard tool.open.count > 1, let ask = tool.open.last?.ask else { continue }
+                switch ask {
+                case .values(let spots): tool.answerNewest(.success(.values(spots.map { s.program.bytes($0.address, $0.count) })))
+                case .change(let list): tool.answerNewest(.success(.changed(s.program.change(list, unsure: nil))))
+                case .hold(let rows): tool.answerNewest(.success(.holding(rows.count)))
+                default: tool.answerNewest(.failure(.unreadable))
+                }
+            }
+            XCTAssertEqual(hand.holds.count, 1, "it holds while the first part is written")
+            asked = tool.asked.count
+            return false
+        }
+        await self.run(s, m)
+        XCTAssertEqual(said, .done)
+        let after = Array(s.rig.tool.asked.dropFirst(asked))
+        let letGo = after.firstIndex { if case .letGo = $0 { true } else { false } }
+        let written = after.firstIndex { if case .change(let list) = $0 { list.contains { place >= $0.address && place - $0.address < UInt64($0.new.count) } } else { false } }
+        XCTAssertLessThan(try XCTUnwrap(letGo, "it is let go"), try XCTUnwrap(written, "its part is written"))
+        XCTAssertTrue(hand.holds.isEmpty)
+        XCTAssertTrue(s.program.bytes(Self.heap, Self.long) == Self.numbers(Self.long).map { $0 ^ 0x80 }, "all of it is written")
+        XCTAssertTrue(run.mayAct)
     }
 
     // MARK: filling

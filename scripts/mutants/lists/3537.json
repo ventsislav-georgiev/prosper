@@ -9,7 +9,7 @@
      "old": "        stop.stop()\n        lock.withLock { mail.end = end }\n", "new": "        lock.withLock { mail.end = end }\n",
      "expect": "killed", "filter": "ProcessLabScriptTests/testAnOlderRunMayNeverActAgain"},
     {"name": "m3_a_wait_where_none_can_be", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptLines.swift",
-     "old": "          if not yieldable() then\n", "new": "          if false then\n",
+     "old": "          if not yieldable() then\n            error(\"wait cannot", "new": "          if false then\n            error(\"wait cannot",
      "expect": "killed", "filter": "ProcessLabScriptTests/testAWaitWhereNoneCanBeIsASentence"},
     {"name": "m4_a_text_that_closes_our_function_runs", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptRun.swift",
      "old": "            try lua.run(ProcessLabScriptLines.check(text))\n", "new": "",

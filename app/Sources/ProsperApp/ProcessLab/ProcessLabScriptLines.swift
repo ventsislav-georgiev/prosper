@@ -13,15 +13,16 @@ enum ProcessLabScriptLines {
     static let language = ["assert", "error", "getmetatable", "ipairs", "math", "next", "pairs", "pcall", "rawequal", "rawget", "rawlen", "rawset",
                            "select", "setmetatable", "string", "table", "tonumber", "tostring", "type", "utf8", "xpcall", "_VERSION"]
 
-    /// Host functions of ours these lines use: rest(ms), task(ms), out(text), fault(), failed(text, line).
+    /// Host functions of ours these lines use: rest(ms), task(ms), out(text), fault(), failed(text, line), came().
     static let own = """
         --own
-        local rest, task, out, fault, failed = rest, task, out, fault, failed
+        local rest, task, out, fault, failed, came = rest, task, out, fault, failed, came
         local G, type, tostring, tonumber, error = _G, type, tostring, tonumber, error
         local pack, concat, sub, gsub, match = table.pack, table.concat, string.sub, string.gsub, string.match
         local create, resume, yield, status, yieldable = coroutine.create, coroutine.resume, coroutine.yield, coroutine.status, coroutine.isyieldable
         local traceback = debug.traceback
         local rawget, rawlen, tointeger, select, format, char = rawget, rawlen, math.tointeger, select, string.format, string.char
+        local next, numbertype = next, math.type
         local tasks, own, box, digits = {}, {}, {}, {}
         local codes, second = {}, { write = "text", writeall = "numbers", writetext = "text", writebytes = "text", ["list.set"] = "text", ["list.hold"] = "text", hold = "text" }
         for i = 0, 255 do
@@ -93,6 +94,27 @@ enum ProcessLabScriptLines {
           return first, it, ...
         end
 
+        -- #3593: a table of options goes as a text too: the digits of each name, and its value with every digit of a number. A text as above.
+        local function options(it)
+          if type(it) == "string" then return #it > 4096 and "\\1long" or "\\1s" .. gsub(it, ".", codes) end
+          if type(it) ~= "table" then return it end
+          local all, count = {}, 0
+          for key, one in next, it do
+            count = count + 1
+            if count > 40 then return "\\1long" end
+            local kind, what = type(one), "x"
+            if kind == "string" then
+              what = #one > 4096 and "l" or "s" .. gsub(one, ".", codes)
+            elseif kind == "boolean" then
+              what = one and "b1" or "b0"
+            elseif kind == "number" then
+              what = numbertype(one) == "integer" and "i" .. format("%d", one) or "f" .. format("%a", one)
+            end
+            all[count] = (type(key) == "string" and #key <= 40 and gsub(key, ".", codes) or "") .. "=" .. what
+          end
+          return "\\1t" .. concat(all, ";")
+        end
+
         -- Nor can it give a text with zero bytes: one of bytes comes as digits.
         local function bytes(first, ...)
           if type(first) == "string" then return (gsub(first, "..", digits)) end
@@ -115,7 +137,20 @@ enum ProcessLabScriptLines {
             box[group] = place
           end
           if kind == "own" then place[short or name] = own[name] return end
-          local call, isBytes, kind = G["call " .. name], name == "readbytes", second[name]
+          local call, isBytes, waits, kind = G["call " .. name], name == "readbytes", kind == "waiting", second[name]
+          if waits then
+            place[short or name] = function(first, it)
+              if not yieldable() then
+                error(name .. " cannot be used in a function that is given to table.sort, string.gsub or another call that needs its answer at once.", 2)
+              end
+              call(options(first), options(it))
+              local sentence = fault()
+              if sentence then error(sentence, 2) end
+              yield()
+              return answer(false, came())
+            end
+            return
+          end
           if kind then
             place[short or name] = function(...) return answer(false, call(value(kind, plain(...)))) end
             return

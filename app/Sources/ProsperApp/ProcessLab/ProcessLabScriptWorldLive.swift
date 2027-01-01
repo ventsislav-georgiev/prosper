@@ -19,6 +19,8 @@ final class ProcessLabScriptLab: ProcessLabScriptWorld {
 
     private var session: ProcessLabSession? { lab?.session }
     var hand: ProcessLabHand? { lab?.hand }
+    /// #3593: nobody, until the session can search for a script.
+    var seeker: (any ProcessLabScriptSeeker)? { nil }
     var program: ProcessIdentity? { session.flatMap { $0.state == .open ? $0.program?.id : nil } }
     var programName: String { session?.program?.name ?? "" }
 
@@ -78,6 +80,6 @@ extension ProcessLabScriptRunner {
     /// For the program that is open in this window, with all calls.
     static func live(_ lab: ProcessLabModel) -> ProcessLabScriptRunner {
         let world = ProcessLabScriptLab(lab)
-        return ProcessLabScriptRunner(calls: ProcessLabScriptCall.basic + ProcessLabScriptCall.reading(world) + ProcessLabScriptCall.writing(world), world: world)
+        return ProcessLabScriptRunner(calls: ProcessLabScriptCall.basic + ProcessLabScriptCall.reading(world) + ProcessLabScriptCall.searching(world) + ProcessLabScriptCall.writing(world), world: world)
     }
 }

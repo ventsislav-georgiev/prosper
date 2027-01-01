@@ -42,6 +42,8 @@ final class LabMadeUpTool: MemoryTool, @unchecked Sendable {
     }
 
     /// The oldest question; what comes without one is a fault of the test.
+    /// #3593: the newest question, while an older one waits.
+    func answerNewest(_ answer: Answer) { open.popLast()?.answer(answer) }
     func answer(_ answer: Answer, file: StaticString = #filePath, line: UInt = #line) {
         guard !open.isEmpty else { return XCTFail("nothing was asked", file: file, line: line) }
         open.removeFirst().answer(answer)

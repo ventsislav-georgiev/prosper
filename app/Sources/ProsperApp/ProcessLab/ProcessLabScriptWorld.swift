@@ -31,6 +31,8 @@ protocol ProcessLabScriptWorld: AnyObject, Sendable {
     var desk: ProcessLabScriptDesk { get }
     /// #3592: whoever writes. nil: nothing can be written.
     var hand: ProcessLabHand? { get }
+    /// #3593: whoever searches. nil: scripts cannot search.
+    var seeker: (any ProcessLabScriptSeeker)? { get }
 
     var programName: String { get }
     /// nil: not known yet.
@@ -124,6 +126,20 @@ struct ProcessLabScriptTurn {
         case .read(let value): return value
         case .gone: throw ProcessLabScriptFail(sentence: ProcessLabScriptWords.gone)
         case .not(let why): throw ProcessLabScriptFail(sentence: why)
+        }
+    }
+
+    /// #3593: one question about what was found.
+    func sought<Value: Sendable>(_ question: () async -> ProcessLabScriptSought<Value>) async throws -> ProcessLabScriptFound<Value> {
+        await world.desk.enter()
+        defer { world.desk.leave() }
+        try check()
+        let answer = await question()
+        try check()
+        switch answer {
+        case .done(let value): return .found(value)
+        case .gone: throw ProcessLabScriptFail(sentence: ProcessLabScriptWords.gone)
+        case .not(let why): return .not(why.sentence)
         }
     }
 

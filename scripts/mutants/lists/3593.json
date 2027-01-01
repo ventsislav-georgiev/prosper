@@ -1,0 +1,31 @@
+{
+  "entry": 3593,
+  "filter": "ProcessLabScriptSearchTests",
+  "mutants": [
+    {"name": "m1_stop_does_not_cancel_the_search", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptSearch.swift",
+     "old": "        if running != nil { seeker.cancel() }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabScriptSearchTests/testEachEndCancelsTheSearchAndALateAnswerGoesNowhere"},
+    {"name": "m2_an_answer_after_the_end_is_given_on", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptSearch.swift",
+     "old": "guard let self, running == mine else { return }", "new": "guard let self else { return }",
+     "expect": "killed", "filter": "ProcessLabScriptSearchTests/testARunThatIsOverBeginsNothingAndHearsNothing"},
+    {"name": "m3_what_was_found_is_dropped_twice", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptSearch.swift",
+     "old": "        hasSet = false\n        seeker.drop()", "new": "        seeker.drop()",
+     "expect": "killed", "filter": "ProcessLabScriptSearchTests/testUndoNewAndCount"},
+    {"name": "m4_the_end_of_a_run_drops_nothing", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptSearch.swift",
+     "old": "        (running, there) = (nil, nil)\n        drop()\n", "new": "        (running, there) = (nil, nil)\n",
+     "expect": "killed", "filter": "ProcessLabScriptSearchTests/testEachEndWhileResultsAreReadOrNothingIsAsked"},
+    {"name": "m5_the_refusal_names_a_tab", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptSearch.swift",
+     "old": "\"A search is running in Process Lab.\"", "new": "\"A search is running in Search 2: 4 bytes.\"",
+     "expect": "killed", "filter": "ProcessLabScriptSearchTests/testWhileSomethingElseRunsItIsRefusedAtOnceAndNoTabIsNamed"},
+    {"name": "m6_a_whole_number_goes_through_a_decimal_one", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptCallsSearch.swift",
+     "old": "case \"i\": Int64(rest).map(Word.whole) ?? .wrong", "new": "case \"i\": Double(rest).map { Word.whole(Int64(exactly: $0) ?? .max) } ?? .wrong",
+     "expect": "killed", "filter": "ProcessLabScriptSearchTests/testWhatAFirstSearchLooksFor"},
+    {"name": "m7_a_page_has_more_than_was_asked_for", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptSearch.swift",
+     "old": "return .done(Array(all.prefix(most)))", "new": "return .done(all)",
+     "expect": "killed", "filter": "ProcessLabScriptSearchTests/testResultsComeInPagesOfAThousandAtMost"},
+    {"name": "m8_scripts_let_go_once_before_a_large_write", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabLargeWrite.swift",
+     "old": "        for part in Self.parts(changes) {\n            // #3597: what a script holds there would come back over the new bytes. For each part: it may hold anew while the others are written.\n            await hand?.letScriptsGo(part.map { ($0.address, $0.new.count) })\n",
+     "new": "        await hand?.letScriptsGo(changes.map { ($0.address, $0.new.count) })\n        for part in Self.parts(changes) {\n",
+     "expect": "killed", "filter": "ProcessLabLargeWriteTests/testWhatAScriptHoldsMeanwhileIsLetGoBeforeItsPartIsWritten"}
+  ]
+}
