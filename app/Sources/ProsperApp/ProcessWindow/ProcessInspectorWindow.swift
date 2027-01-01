@@ -312,6 +312,7 @@ final class ProcessInspectorWindow {
                               notes: .live, readArguments: ProcessDetailSource.live { try? BoundedFileRead.data(URL(fileURLWithPath: $0), maxBytes: $1) }.arguments,
                               coloursOff: Preferences.processInspectorColoursOff, keepColours: { Preferences.processInspectorColoursOff = $0 })
         model.frame.goLive()
+        model.frame.network.others = SocketListBook(helper)     // #3650
         model.takeKeptLook()
         model.argumentBook = ProcessArgumentBook(.live)     // #3233
         model.actions.windows = .live()

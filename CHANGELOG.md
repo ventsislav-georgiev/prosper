@@ -306,6 +306,8 @@ tag from the now-released section and put it on the new top draft.
 - Agents can ask which programs have a file open; for the open files of a program or a sample of what it does they ask
   you first. (#3633)
 - Process Inspector, Services: also the login items and background items of your apps, on or off, with a button to System Settings. (#3651)
+- Process Inspector, Network: with “Facts of All Programs” on, also the connections of other users' programs and of
+  macOS. (#3650)
 
 ## v2.215.0
 

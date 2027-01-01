@@ -1,0 +1,14 @@
+{
+ "entry": 3650,
+ "filter": "SocketListTests|SocketListBookTests|ProcessNetworkOthersTests",
+ "mutants": [
+  {"name": "a-record-twice", "file": "app/Sources/StatsCore/SocketList.swift", "old": "parts[kind] == nil, ", "new": "", "filter": "SocketListTests/testWhatIsWrongIsLeftOutAndCounted", "expect": "killed"},
+  {"name": "the-end-is-a-byte", "file": "app/Sources/StatsCore/SocketList.swift", "old": "marks: UInt32 = hasEnded ? 2 : 1", "new": "marks: UInt32 = 1", "filter": "SocketListTests/testReceivedBytes", "expect": "killed"},
+  {"name": "more-than-4-gb-is-little", "file": "app/Sources/StatsCore/SocketList.swift", "old": "received: isSmall ? UInt64(low) : nil", "new": "received: UInt64(low)", "filter": "SocketListTests/testReceivedBytes", "expect": "killed"},
+  {"name": "two-questions-at-once", "file": "app/Sources/StatsCore/SocketListBook.swift", "old": "guard !isOut, askedAt", "new": "guard askedAt", "filter": "SocketListBookTests/testEverySecondReadingAndNeverTwoAtOnce", "expect": "killed"},
+  {"name": "an-answer-from-before-off", "file": "app/Sources/StatsCore/SocketListBook.swift", "old": "guard asked == round, source.isOn()", "new": "guard source.isOn()", "filter": "SocketListBookTests/testOffRefusedAndTooMany", "expect": "killed"},
+  {"name": "the-persons-own-twice", "file": "app/Sources/StatsCore/SocketListBook.swift", "old": "$0.userID == outside.ownUser || $0.program", "new": "$0.program", "filter": "SocketListBookTests/testOnlyOthersWithTheirUserAndRates", "expect": "killed"},
+  {"name": "one-connection-from-both", "file": "app/Sources/StatsCore/SocketListBook.swift", "old": "{ !own.contains($0) } ?? true", "new": "{ _ in true } ?? true", "filter": "SocketListBookTests/testTheSameConnectionStandsOnce", "expect": "killed"},
+  {"name": "off-leaves-the-rows", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNetworkTab.swift", "old": "DispatchQueue.main.async { [weak self] in self?.remake() }\n        }\n    }\n\n    func stop()", "new": "}\n    }\n\n    func stop()", "filter": "ProcessNetworkOthersTests/testTurnedOffWhileItIsShown", "expect": "killed"}
+ ]
+}

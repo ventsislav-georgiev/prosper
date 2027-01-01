@@ -13,7 +13,9 @@ import Foundation
 
 public struct FlowProgram: Sendable, Equatable {
     public let id: ProcessIdentity, name: String, path: String?
-    public init(id: ProcessIdentity, name: String, path: String? = nil) { (self.id, self.name, self.path) = (id, name, path) }
+    /// #3650: whose it is; nil: this person's.
+    public let user: String?
+    public init(id: ProcessIdentity, name: String, path: String? = nil, user: String? = nil) { (self.id, self.name, self.path, self.user) = (id, name, path, user) }
 }
 
 /// One connection, or a socket that waits for one.

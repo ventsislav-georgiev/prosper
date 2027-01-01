@@ -607,7 +607,8 @@ final class ProcessHelperAskingTests: XCTestCase {
         XCTAssertEqual(seen.onMain, 0)
     }
 
-    /// A question about one program is asked in one file alone; the list and its model cannot get one unseen.
+    /// A question about one program is asked in one file alone; the list and its model cannot get one unseen. #3650: the other one asks for
+    /// the connections of all, for the tab Network.
     func testOnlyOneFileAsksAboutAProgram() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
         var asking: Set<String> = [], count = 0
@@ -619,7 +620,7 @@ final class ProcessHelperAskingTests: XCTestCase {
             if text.contains(#/[sS]ource\)?[?!]?\.page\b/#) || isNear && text.contains(#/\.page\(/#) { asking.insert(name) }
         }
         XCTAssertGreaterThan(count, 500)
-        XCTAssertEqual(asking, ["ProcessHelperPages.swift"])
+        XCTAssertEqual(asking, ["ProcessHelperPages.swift", "SocketListBook.swift"])
     }
 
     /// With the app's client as #3202 joins them: an answer after its limit is none, and does not become the next one's.
