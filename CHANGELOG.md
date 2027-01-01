@@ -280,6 +280,8 @@ tag from the now-released section and put it on the new top draft.
   no longer end Prosper; the account pool still passes such a request on unchanged. (#3610)
 - A localhost link in a document of another Mac now says to open the Agents window and click again when that window is
   hidden, instead of saying the Mac is not connected. (#3346)
+- The Agents map says “No use today” for a session that goes through your account pool and was not used yet, instead
+  of “Use not known”. (#3595)
 
 ## v2.215.0
 

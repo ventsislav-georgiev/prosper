@@ -1,0 +1,18 @@
+{
+  "entry": 3595,
+  "filter": "AgentRoutedStartsTests",
+  "mutants": [
+    {"name": "m1_any_address_is_the_pools", "file": "app/Sources/ProsperAgentPool/AgentPoolSessionEnv.swift",
+     "old": "                return base == baseURL(port: port)\n", "new": "                return !base.isEmpty\n",
+     "expect": "killed", "filter": "AgentPoolSessionRoutingTests/testOnlyTheRunningPoolsAddressIsARoute", "note": "a session on another address would read as pooled"},
+    {"name": "m2_a_name_used_again_keeps_the_yes", "file": "app/Sources/ProsperApp/AgentIsland/AgentRoutedStarts.swift",
+     "old": "record.key == key && record.started >= from.rounded(.down) && record.started <= to", "new": "record.key == key",
+     "expect": "killed", "filter": "AgentRoutedStartsTests/testANameUsedAgainIsNotKnown", "note": "one started by hand under the name would be a guess"},
+    {"name": "m3_a_start_without_the_pool_leaves_the_yes", "file": "app/Sources/ProsperApp/AgentIsland/AgentRoutedStarts.swift",
+     "old": "keep(kept(in: d).filter { $0.key != key } + ", "new": "keep(kept(in: d) + ",
+     "expect": "killed", "filter": "AgentPoolSessionRoutingTests/testAStartThroughThePoolIsKeptAndOneWithoutTakesItAway", "note": "a resume without the pool takes it away"},
+    {"name": "m4_the_map_waits_for_its_next_read", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapModel.swift",
+     "old": "if rows.contains(where: { $0.isPooled && !pooled.contains($0.key) }) { asked = nil }", "new": "_ = pooled",
+     "expect": "killed", "filter": "AgentMapTests/testOneFoundToBePooledIsAskedAboutAtOnce", "note": "ten seconds of not known after each opening"}
+  ]
+}

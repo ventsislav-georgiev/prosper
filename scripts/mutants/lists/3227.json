@@ -24,7 +24,7 @@
      "old": "(known ? .noUseToday : .notKnown)", "new": ".noUseToday",
      "expect": "killed", "filter": "AgentPoolSessionUseTests/testPoolAndDchMakeOneSumAndNobodyCountsTwice", "note": "no key is not known, never 0"},
     {"name": "m8_a_codex_session_is_not_asked_about", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapModel.swift",
-     "old": "rows.filter { !$0.sessionID.isEmpty || $0.usage != nil }", "new": "rows.filter { !$0.sessionID.isEmpty }",
+     "old": "rows.filter { !$0.sessionID.isEmpty || $0.usage != nil || $0.isPooled }", "new": "rows.filter { !$0.sessionID.isEmpty }",
      "expect": "killed", "filter": "AgentMapTests/testWhatDchCountedIsAskedAboutToo", "note": "dch gives a Codex session no id"},
     {"name": "m9_extensions_get_what_a_session_used", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
      "old": "            o[\"usage\"] = nil ", "new": "            o[\"usage\"] = o[\"usage\"] ",

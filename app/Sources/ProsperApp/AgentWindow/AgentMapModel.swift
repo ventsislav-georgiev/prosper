@@ -472,6 +472,11 @@ final class AgentMapModel: ObservableObject {
     /// key changed, has its drop at once.
     func update(_ rows: [AgentMapRow]) {
         guard isOpen, rows != self.rows else { return }
+        // #3595: one that is known to go through the pool only now: what the pool says of it is asked at once, or right after
+        // the read under way.
+        let pooled = Set(self.rows.filter(\.isPooled).map(\.key))
+        if rows.contains(where: { $0.isPooled && !pooled.contains($0.key) }) { asked = nil }
+        defer { if asked == nil { schedule() } }
         self.rows = rows
         slots.take(rows)
         drops.take(useByKey, now: asked ?? now(), newOnly: true)
@@ -619,9 +624,10 @@ final class AgentMapModel: ObservableObject {
         }
     }
 
-    /// The sessions whose use somebody may know: one with an id (the pool), or with a word of dch's.
+    /// The sessions whose use somebody may know: one with an id (the pool), or with a word of dch's. #3595: or one that is known
+    /// to go through the pool: dch may have no id for a Claude nobody talked to yet.
     private var askable: [AgentMapSession] {
-        rows.filter { !$0.sessionID.isEmpty || $0.usage != nil }.map {
+        rows.filter { !$0.sessionID.isEmpty || $0.usage != nil || $0.isPooled }.map {
             AgentMapSession(id: $0.useID, harness: $0.harness, isPooled: $0.isPooled, usage: $0.usage)
         }
     }

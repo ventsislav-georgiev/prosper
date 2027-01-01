@@ -523,6 +523,88 @@ final class AgentPoolSessionRoutingTests: XCTestCase {
         XCTAssertEqual(pool.mainReads, 0, "the Resume reads the pool on the runner's queue, never main")
     }
 
+    // MARK: - What the agents map is told of a start (#3595)
+
+    /// Every start through the one spawn path and the one Resume, with and without the pool: a yes only for one that worked and
+    /// whose env leads to the pool; the next start of that name without it takes the yes away.
+    func testAStartThroughThePoolIsKeptAndOneWithoutTakesItAway() throws {
+        AgentRoutedStarts.keep([])
+        defer { AgentRoutedStarts.keep([]) }
+        let rec = Recorder(), pool = Pool()
+        let c = controller(rec, routing: pool.routing)
+        c.poolRoutes = { pool.routing.routes }
+        c.controlDch = { DchCommand.Binary(path: "/fake/dch", version: [1, 24, 1]) }   // History is read again after a Resume
+        func names() -> [String] { AgentRoutedStarts.kept().map { $0.dir + " " + $0.name } }
+        /// The job is over a moment before its answer is on main.
+        func check(_ want: [String], _ why: String = "", line: UInt = #line) {
+            settle { names() == want }
+            XCTAssertEqual(names(), want, why, line: line)
+        }
+        func resume(_ r: DchHistoryRecord) {
+            c.store?.history = [r]
+            _ = launchedEnv(c, rec, key: r.id) { XCTAssertTrue(c.resume(r), "the Resume started") }
+        }
+        let before = Date().timeIntervalSince1970
+        _ = spawnedEnv(c, rec, ["claude"], name: "api")
+        check(["/d api"])
+        let start = try XCTUnwrap(AgentRoutedStarts.kept().first)
+        XCTAssertTrue(before <= start.from && start.from <= start.to && start.to <= Date().timeIntervalSince1970, "\(start)")
+        for command in [["/bin/zsh", "-l"], ["codex"], ["headroom", "wrap", "claude"]] {
+            _ = spawnedEnv(c, rec, command, name: "web")
+            check(["/d api"], "\(command): not routed by its env")
+        }
+        resume(record("docs", argv: ["claude"]))
+        check(["/d api", "/d docs"])
+        resume(record("far", dir: "@example-host", argv: ["claude"]))
+        check(["/d api", "/d docs"], "another Mac's")
+        pool.set(on: false)
+        resume(record("docs", argv: ["claude"]))
+        check(["/d api"], "resumed without the pool")
+        _ = spawnedEnv(c, rec, ["claude"], name: "api")
+        check([], "started without the pool")
+        // A name that is live again: the yes is of the name it runs under.
+        pool.set(on: true)
+        c.store?.sessions = [AgentSession(key: AgentSessionKey(dir: "/d", name: "api"), alias: "", activity: 0, state: .idle, agents: 0)]
+        resume(record("api", argv: ["claude"]))
+        check(["/d api-2"])
+        XCTAssertEqual(pool.mainReads, 0)
+    }
+
+    /// A start that failed keeps nothing.
+    func testAStartThatFailedIsNotKept() {
+        AgentRoutedStarts.keep([])
+        defer { AgentRoutedStarts.keep([]) }
+        let pool = Pool(), c = controller(Recorder(), routing: pool.routing)
+        c.poolRoutes = { pool.routing.routes }
+        c.runner = DchActionRunner(bound: 60, launch: { _, _, _, _, onPid, _ in onPid(4242); return (1, Data("dch: no\n".utf8)) }, signal: { _ in })
+        var said: String?
+        XCTAssertNotNil(c.spawn(in: Self.folder, command: ["claude"], name: "api") { _, why in said = why })
+        settle { said != nil }
+        XCTAssertNotNil(said)
+        let r = record("docs", argv: ["claude"])
+        c.store?.history = [r]
+        var failed = false
+        XCTAssertTrue(c.resume(r, failed: { failed = true }))
+        settle { failed }
+        XCTAssertTrue(failed)
+        XCTAssertEqual(AgentRoutedStarts.kept(), [])
+    }
+
+    /// Only a claude whose address is the running proxy's: no other address, and no other state of the proxy.
+    func testOnlyTheRunningPoolsAddressIsARoute() {
+        let pool = Pool(), ours = ["ANTHROPIC_BASE_URL": "http://127.0.0.1:41234"]
+        let routes = pool.routing.routes
+        XCTAssertTrue(routes(["/opt/homebrew/bin/claude", "--chrome"], ours))
+        XCTAssertFalse(routes(["claude"], [:]))
+        XCTAssertFalse(routes(["claude"], ["ANTHROPIC_BASE_URL": "http://127.0.0.1:41235"]), "another port")
+        XCTAssertFalse(routes(["/bin/zsh"], ours))
+        XCTAssertFalse(routes([], ours))
+        pool.set(status: .heldByAgentPool(pid: 4242))
+        XCTAssertFalse(routes(["claude"], ours), "what goes through another one is not counted here")
+        pool.set(status: .stopped)
+        XCTAssertFalse(routes(["claude"], ours))
+    }
+
     /// Routing off: the Resume carries no routing variable (a spawn's unrouted env, the person's keys).
     func testAgentPoolSingleResumeWithRoutingOffIsNotRouted() {
         let rec = Recorder(), pool = Pool()

@@ -304,6 +304,16 @@ package enum AgentPool {
         /// unchanged, byte for byte.
         package var contributor: SessionEnvContributor { { [self] argv, env in delta(argv, wait: true, env: env).applied(to: env) } }
 
+        /// #3595: whether a session started with this command and env goes through this pool: a claude whose address is the
+        /// running proxy's. Not through a holder's (#2700): what goes there is not counted here.
+        package var routes: @Sendable (_ argv: [String], _ env: [String: String]) -> Bool {
+            { [self] argv, env in
+                guard let first = argv.first, ClaudeHarness.env.programs.contains(programName(first)),
+                      let base = env[ClaudeHarness.env.key], case .running(let port) = status() else { return false }
+                return base == baseURL(port: port)
+            }
+        }
+
         /// #2031: dch 1.189.0's --revive/--restart words for Codex records (AgentPool.codexReviveFlags), with the pool's current
         /// words while routing is on (codexWords of a plain codex). Read on the runner's queue, so at the revive.
         package var reviveCodexFlags: CodexReviveFlags { { [self] argvs in codexReviveFlags(argvs, words: codexWords(["codex"])) } }

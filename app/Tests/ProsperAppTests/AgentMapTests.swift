@@ -527,6 +527,35 @@ final class AgentMapTests: XCTestCase {
         m.close()
     }
 
+    /// #3595: a session found to go through the pool while the map is open is asked about at once, or right after the read under
+    /// way; one that dch has no id for too. The same list again asks nothing.
+    func testOneFoundToBePooledIsAskedAboutAtOnce() async {
+        let rig = MapRig(), m = rig.model()
+        var new = AgentMapRow(key: mKey("web"), harness: "claude", title: "web", state: .idle)
+        m.open([mRow("api"), new])
+        XCTAssertEqual(rig.asked.map { $0.map(\.id) }, [["id-api"]])
+        new.isPooled = true
+        m.update([mRow("api"), new])
+        XCTAssertEqual(rig.asked.count, 1, "one read at a time")
+        await rig.answer(0, ["id-api": .share(1)])
+        XCTAssertEqual(rig.asked.count, 2, "right after it")
+        XCTAssertEqual(rig.asked.last?.last, AgentMapSession(id: new.useID, harness: "claude", isPooled: true))
+        await rig.answer(1, ["id-api": .share(1), new.useID: .noUseToday])
+        XCTAssertEqual(m.shown.tiles.map { AgentMapWords.use($0.use) }, ["100% of the use seen today", "No use today"])
+        XCTAssertEqual(rig.timers, [10])
+        m.update([mRow("api", pooled: true), new])
+        XCTAssertEqual(rig.asked.count, 3, "at once")
+        await rig.answer(2, [:])
+        m.update([mRow("api", state: .idle, pooled: true), new])
+        XCTAssertEqual(rig.asked.count, 3, "known before: no read")
+        m.setShown(false)
+        m.update([mRow("api", state: .idle, pooled: true), new, mRow("docs", pooled: true)])
+        XCTAssertEqual(rig.asked.count, 3, "hidden: no read")
+        m.setShown(true)
+        XCTAssertEqual(rig.asked.count, 4)
+        m.close()
+    }
+
     /// #3227: with the pool off dch's counts still make the tiles, each state in its own words; the levels stay away.
     func testThePoolOffStillShowsWhatDchCounted() {
         let rig = MapRig(), m = rig.model()

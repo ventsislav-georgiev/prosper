@@ -279,6 +279,9 @@ final class AgentIslandController {
         (AgentPoolRuntime.shared.map { [$0.routing.contributor] } ?? [])
             + [KitSessionEnv.contributor { [bins = KitRuntimes.shared?.liveBins() ?? []] in bins }]   // after the pool; #1423: read on main here, used off main
     }
+    /// #3595: whether a new session with this command and env goes through the pool, asked on main at each start and run on the
+    /// runner's queue. No runtime: nobody says so.
+    var poolRoutes: @MainActor () -> AgentRouteNote.Routes? = { AgentPoolRuntime.shared?.routing.routes }
     /// #1499: the pool's --revive --env/--unset flags for a record's command (dch 1.94.0), asked on main at each Resume
     /// and run on the runner's queue like a contributor. No runtime: none.
     var reviveEnvFlags: @MainActor () -> ReviveEnvFlags? = { AgentPoolRuntime.shared?.routing.reviveFlags }
@@ -662,8 +665,9 @@ final class AgentIslandController {
                 prepare = { (args + (flags?(command) ?? []) + KitSessionEnv.reviveFlags(kitBins: bins, env: env(dir)) + (codex?([command]) ?? []), Data()) }
             }
         }
+        let route = AgentRouteNote(poolRoutes()), began = AgentSessionKey(dir: r.key.dir, name: alias?.name ?? name)   // #3595
         return run(key, alias: alias, dch: dch, args: args,
-                   running: AgentIsland.resumingText, spawn: command,
+                   running: AgentIsland.resumingText, spawn: command, route: route,
                    history: true, onLine: { [weak self] in self?.rowLine($0, key: key, name: name, history: true) },
                    prepare: prepare) { [weak self] res in
             // #716 L-3: dch names a no_history line after the argument (an aside file; #719 `<file>.json`).
@@ -671,6 +675,7 @@ final class AgentIslandController {
             let text = AgentIsland.rowText(named, name: name, verb)
             self?.store?.historyActions[key] = AgentIsland.byHand(text, r)
             if !text.hasPrefix("Resumed") { failed?() }
+            if text.hasPrefix("Resumed") { route.worked(began) }
             self?.refreshHistory()
         }
     }
@@ -776,7 +781,7 @@ final class AgentIslandController {
     /// starting hands its rows' text back from an earlier Kill.
     @discardableResult
     private func run(_ key: AgentSessionKey, alias: AgentSessionKey? = nil, rows: [String] = [], dch: String, args: [String]?, running: String?, cwd: String? = nil,
-                     bound: TimeInterval? = nil, spawn: [String]? = nil, history: Bool = false,
+                     bound: TimeInterval? = nil, spawn: [String]? = nil, route: AgentRouteNote? = nil, history: Bool = false,
                      yields: Bool = false, kill: Bool = false,
                      onLine: (@MainActor @Sendable (String) -> Void)? = nil,
                      prepare: (@Sendable () -> (args: [String]?, out: Data))? = nil,
@@ -799,7 +804,12 @@ final class AgentIslandController {
         var hook: (@Sendable (String) -> Void)?
         if let onLine { hook = { line in DispatchQueue.main.async { MainActor.assumeIsolated { onLine(line) } } } }
         let started = runner.start(key, alias: alias, rows: rows, path: dch, args: args, cwd: cwd, bound: bound, yields: yields, kill: kill,
-                                   env: { spawn.map { Self.spawnEnv(env(key.dir), argv: $0, contributors) } ?? env(key.dir) },
+                                   env: {
+                                       guard let spawn else { return env(key.dir) }
+                                       let out = Self.spawnEnv(env(key.dir), argv: spawn, contributors)
+                                       route?.look(spawn, out)   // #3595
+                                       return out
+                                   },
                                    onLine: hook, prepare: prepare) { [weak self] r in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
@@ -1678,12 +1688,13 @@ final class AgentIslandController {
         // #3384: a swap of group names that is half way ends before the session stands in one of them.
         let ended = group == nil ? nil : endOpenGroupSwap()
         let first = ended.map { e -> @Sendable () -> (args: [String]?, out: Data) in { e(); return prepare?() ?? (args, Data()) } } ?? prepare
-        let started = run(key, dch: dch, args: args, running: nil, cwd: folder, spawn: command, prepare: first) { [weak self] r in
+        let route = AgentRouteNote(poolRoutes())   // #3595
+        let started = run(key, dch: dch, args: args, running: nil, cwd: folder, spawn: command, route: route, prepare: first) { [weak self] r in
             guard let store = self?.store else { return }
             // #2494: a shim's failure is its error object's message (else code, else exit), never the raw JSON.
             let failed = viaShim ? (r.status == 0 ? nil : "New session failed: " + DchShimBackend.failureText(r.text, status: r.status))
                 : AgentIsland.spawnText(r, name: key.name)
-            if let failed { store.actions[AgentSessionKey(dir: dir, name: "")] = failed }
+            if let failed { store.actions[AgentSessionKey(dir: dir, name: "")] = failed } else { route.worked(key) }
             done?(failed == nil ? key : nil, failed)
             // #2142: list now, not on the next tick past the gate's 2 s floor: the window lands the row at once
             if failed == nil { self?.refreshList(force: true) }

@@ -1719,7 +1719,9 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
 
     /// #2905: the open agents map (nil: closed, and nothing of it exists). It covers the window as Stats does and shares
     /// Stats' steps for the keys and the layout notice.
-    @Published private(set) var map: AgentMapModel?
+    @Published private(set) var map: AgentMapModel? { didSet { if map == nil { routed = nil } } }
+    /// #3595: there only while the map is open.
+    private var routed: AgentRoutedLook?
     /// The map's extension is on (AgentsWindow.mapOn tells it). Off: no way in, and an open map closes.
     @Published private(set) var mapOn = false
     /// Tests give one with their own pool and clock.
@@ -1738,7 +1740,9 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         if !covered { takeStatsKeys() }
         map = m
         dropCovers(but: .map)
+        routed = AgentRoutedLook()
         m.open(mapRows(), shown: visible)
+        lookAtRoutes()
         statsLayoutChanged()
     }
 
@@ -1791,10 +1795,21 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// The sidebar's own last sessions and groups, as openStats takes them, and #3294 the other Macs' it is built from.
     private func mapRows() -> [AgentMapRow] {
         let far = remoteSessions
+        let routes = routed?.yes ?? []
         return AgentMapRow.list(built?.sessions ?? store?.sessions ?? [], groups: built?.inputs.groups ?? store?.sessionGroups ?? [],
                                 blocks: store?.agentBlocks ?? false, remote: far, remoteHosts: far.isEmpty ? [] : remoteHosts,
                                 groupTabs: store?.groupTabs ?? true,
-                                names: far.isEmpty ? [:] : AgentSidebar.hostNames(Set(far.map(\.host)).union(remoteHistory.map(\.host))))
+                                names: far.isEmpty ? [:] : AgentSidebar.hostNames(Set(far.map(\.host)).union(remoteHistory.map(\.host))),
+                                // #3595: what dch counted is said as it is; the yes is for a session nobody says anything of.
+                                isPooled: { $0.usage == nil && routes.contains($0.key) })
+    }
+
+    /// #3595: which of the sessions were started through the pool, while the map is open; an answer draws the map anew.
+    private func lookAtRoutes() {
+        routed?.look(built?.sessions ?? store?.sessions ?? [], read: island().readLiveRecords) { [weak self] in
+            guard let self, let map = self.map else { return }
+            map.update(self.mapRows())
+        }
     }
 
     /// A tile's session is still there; #3294: one of another Mac while that Mac is listed with it.
@@ -3098,7 +3113,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
                 historyQuery: historyQuery, blocks: inputs.blocks, groupTabs: inputs.groupTabs, farActions: farActions.words))
         }
         built = (sessions, inputs)
-        if let map { map.update(mapRows()) }   // #2905: only while it is open
+        if let map { map.update(mapRows()); lookAtRoutes() }   // #2905: only while it is open
         publishing = (sessions, history)
         defer { publishing = nil }
         if new != sections { sections = new }
