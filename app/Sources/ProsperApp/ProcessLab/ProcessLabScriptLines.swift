@@ -23,7 +23,7 @@ enum ProcessLabScriptLines {
         local traceback = debug.traceback
         local rawget, rawlen, tointeger, select, format, char = rawget, rawlen, math.tointeger, select, string.format, string.char
         local tasks, own, box, digits = {}, {}, {}, {}
-        local codes, second = {}, { write = "text", writeall = "numbers", writetext = "text", writebytes = "text", ["list.set"] = "text" }
+        local codes, second = {}, { write = "text", writeall = "numbers", writetext = "text", writebytes = "text", ["list.set"] = "text", ["list.hold"] = "text", hold = "text" }
         for i = 0, 255 do
           digits[format("%02x", i)] = char(i)
           codes[char(i)] = format("%02x", i)

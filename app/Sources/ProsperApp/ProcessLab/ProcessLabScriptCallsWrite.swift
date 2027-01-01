@@ -50,6 +50,39 @@ extension ProcessLabScriptCall {
                     }
                 }
             },
+            call("list.hold", "list.hold(which, value) holds a row of your list at this value, or at the one it has now if you leave it out, and gives true, or nil and why not. The value is written again whenever the program changes it. All that is held is let go when the run ends or you press Stop. What you hold yourself, and what you let go, it does not hold.",
+                 "print(list.hold(1, 100))\nwait(5000)\nprint(list.letgo(1))") { given, run in
+                let key = try key(given), value = given.isMissing(2) ? nil : try given.value(2)
+                return try act(world, given, run) { turn in
+                    try await turn.hold { await wish { try await held(key, value, turn) } }
+                }
+            },
+            call("list.letgo", "list.letgo(which) lets go of a row of your list that this run holds, and of no other.",
+                 "print(list.hold(1))\nprint(list.letgo(1))") { given, run in
+                let key = try key(given)
+                return try act(world, given, run) { turn in
+                    try await turn.letGo {
+                        await wish {
+                            switch try await find(key, turn) {
+                            case .not(let why): .not(why)
+                            // By its row alone: it may have no address now.
+                            case .found(let row): .value(row: row.id, at: 0, .number(.uint8), bytes: nil)
+                            }
+                        }
+                    }
+                }
+            },
+            call("hold", "hold(address, value, kind) holds a number at a place without a row, as list.hold does; the kind is int32 if left out.",
+                 "local row = list.rows()[1]\nif row and row.address then print(hold(row.address, 100, \"int32\")) end\nwait(5000)") { given, run in
+                let at = try given.address(), kind = try given.number(3), bytes = try given.bytes(try given.typed(2, kind), kind)
+                guard last(at, kind.size) != nil else { return miss(ProcessLabScriptWords.pastEndToWrite(at)) }
+                return try act(world, given, run) { turn in try await turn.hold { .value(row: nil, at: at, kind.kept, bytes: bytes) } }
+            },
+            call("letgo", "letgo(address) lets go of what this run holds at this address, and of no other.",
+                 "local row = list.rows()[1]\nif row and row.address then\n  print(hold(row.address, 100))\n  print(letgo(row.address))\nend") { given, run in
+                let at = try given.address()
+                return try act(world, given, run) { turn in try await turn.letGo { .value(row: nil, at: at, .number(.uint8), bytes: nil) } }
+            },
         ]
     }
 
@@ -71,10 +104,15 @@ extension ProcessLabScriptCall {
     /// stands there the second of an every does not run, and nothing of this script waits at the tool or in the hand.
     private static func write(_ world: any ProcessLabScriptWorld, _ given: Given, _ run: ProcessLabScriptRun,
                               _ make: @escaping @MainActor @Sendable (ProcessLabScriptTurn) async throws -> ProcessLabScriptMade) throws -> [Value] {
+        try act(world, given, run) { turn in
+            try await turn.write { do { return try await make(turn) } catch { return .wrong((error as? ProcessLabScriptFail)?.sentence ?? ProcessLabScriptWords.gone) } }
+        }
+    }
+    /// #3597: the same for one that holds.
+    private static func act(_ world: any ProcessLabScriptWorld, _ given: Given, _ run: ProcessLabScriptRun,
+                            _ body: @escaping @MainActor @Sendable (ProcessLabScriptTurn) async throws -> ProcessLabScriptWrote) throws -> [Value] {
         while true {
-            let wrote = try learn(world, run) { turn in
-                try await turn.write { do { return try await make(turn) } catch { return .wrong((error as? ProcessLabScriptFail)?.sentence ?? ProcessLabScriptWords.gone) } }
-            }
+            let wrote = try learn(world, run, body)
             switch wrote {
             case .done: return [.flag(true)]
             case .not(let why): return miss(why)
@@ -112,8 +150,33 @@ extension ProcessLabScriptCall {
 
     // MARK: a row of the list
 
+    @MainActor private static func wish(_ make: () async throws -> ProcessLabScriptWish) async -> ProcessLabScriptWish {
+        do { return try await make() } catch { return .wrong((error as? ProcessLabScriptFail)?.sentence ?? ProcessLabScriptWords.gone) }
+    }
+    /// #3597: what is held for this row: the value, or the one that it has now.
+    @MainActor private static func held(_ key: Key, _ value: Typed?, _ turn: ProcessLabScriptTurn) async throws -> ProcessLabScriptWish {
+        let row: (id: KeptID, number: Int, list: KeptList)
+        switch try await find(key, turn) {
+        case .not(let why): return .not(why)
+        case .found(let found): row = found
+        }
+        if let value {
+            switch made(row.id, in: row.list, value, for: "list.hold") {
+            case .not(let why): return .not(why)
+            case .wrong(let why): return .wrong(why)
+            case .writes(let all): return all.first.map { .value(row: row.id, at: $0.address, $0.kind, bytes: $0.bytes) } ?? .not(KeptWords.miss(.cannotBeRead))
+            }
+        }
+        guard let kind = row.list[row.id]?.data?.kind else { return .not(KeptWords.miss(.group)) }
+        guard let at = address(row.id, in: row.list) else {
+            if case .nowhere(let fault)? = row.list.address(of: row.id) { return .not(PlaceWords.fault(fault)) }
+            return .not(ProcessLabScriptWords.noAddress)
+        }
+        return .value(row: row.id, at: at, kind, bytes: nil)
+    }
+
     /// What is written for a value of this row, as it is now.
-    @MainActor private static func made(_ id: KeptID, in list: KeptList, _ value: Typed) -> ProcessLabScriptMade {
+    @MainActor private static func made(_ id: KeptID, in list: KeptList, _ value: Typed, for call: String = "list.set") -> ProcessLabScriptMade {
         guard let data = list[id]?.data else { return .not(KeptWords.miss(.group)) }
         guard let at = address(id, in: list) else {
             if case .nowhere(let fault)? = list.address(of: id) { return .not(PlaceWords.fault(fault)) }
@@ -121,7 +184,7 @@ extension ProcessLabScriptCall {
         }
         guard last(at, data.kind.size) != nil else { return .not(ProcessLabScriptWords.pastEndToWrite(at)) }
         if case .number(let type) = data.kind {
-            guard let bytes = Number.type(type).bytes(value) else { return .wrong("list.set needs \(Number.type(type).needs) for this row.") }
+            guard let bytes = Number.type(type).bytes(value) else { return .wrong("\(call) needs \(Number.type(type).needs) for this row.") }
             return .writes([ProcessLabScriptWrite(address: at, bytes: bytes, kind: data.kind)])
         }
         let typed: String
@@ -129,10 +192,10 @@ extension ProcessLabScriptCall {
         case .whole(let number): typed = String(number)
         case .decimal(let number): typed = "\(number)"
         case .text(let bytes):
-            guard let text = String(validating: bytes, as: UTF8.self) else { return .wrong("list.set needs a text that can be read.") }
+            guard let text = String(validating: bytes, as: UTF8.self) else { return .wrong("\(call) needs a text that can be read.") }
             typed = text
         }
-        if case .text = data.kind, case .text = value {} else if case .text = data.kind { return .wrong("list.set needs a text for this row.") }
+        if case .text = data.kind, case .text = value {} else if case .text = data.kind { return .wrong("\(call) needs a text for this row.") }
         var copy = list
         let locale = Locale(identifier: MemorySearch.locale)
         do throws(KeptRefusal) {

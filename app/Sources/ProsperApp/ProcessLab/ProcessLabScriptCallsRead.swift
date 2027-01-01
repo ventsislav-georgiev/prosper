@@ -77,7 +77,8 @@ extension ProcessLabScriptCall {
     struct Given {
         let name: String, lua: LuaRuntime
 
-        func isMissing(_ at: Int32) -> Bool { lua.stringArgument(at) == nil && lua.boolArgument(at) != true }
+        /// Nothing was given, or nil. `false` or a table is a wrong value, and not a missing one.
+        func isMissing(_ at: Int32) -> Bool { lua.isMissingArgument(at) }
         func fail(_ needs: String) -> ProcessLabScriptFail { ProcessLabScriptFail(sentence: "\(name) needs \(needs).") }
 
         func whole(_ at: Int32, _ needs: String) throws -> Int64 {

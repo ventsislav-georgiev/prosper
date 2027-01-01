@@ -3,6 +3,8 @@ import Foundation
 /// Lasting: a number of one list is never given to a second row, also not after a delete and its undo.
 public struct KeptID: Hashable, Sendable {
     let number: UInt64
+    /// #3597: for what stands beside the rows. Rows are counted from one, so none ever has it.
+    package static func beside(_ number: UInt32) -> KeptID { KeptID(number: .max - UInt64(number)) }
 }
 
 /// What a row with a value has and a group has not.

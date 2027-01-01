@@ -182,6 +182,8 @@ final class ProcessLabChanges: ObservableObject {
     }
 
     func holds(_ rows: [ProcessLabHeld], _ act: ProcessLabAct, at now: Date) {
+        // #3597: what a script holds was written first, and is counted there.
+        guard act.script == nil else { return early = [] }
         var new: [Item] = []
         for row in rows {
             let hold = Hold(number: row.hold.id, way: row.way, until: early.contains(row.hold.id) ? now : nil)

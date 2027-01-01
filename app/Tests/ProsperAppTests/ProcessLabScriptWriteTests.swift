@@ -228,7 +228,7 @@ final class ProcessLabScriptWriteTests: XCTestCase {
 
     func testTheHelpHasTheCallsThatWriteAndSaysWhatCanGoWrong() {
         let calls = ProcessLabScriptCall.writing(ScriptMadeWorld())
-        XCTAssertEqual(calls.map(\.name).sorted(), ["list.set", "write", "writeall", "writebytes", "writetext"])
+        XCTAssertEqual(calls.map(\.name).sorted(), ["hold", "letgo", "list.hold", "list.letgo", "list.set", "write", "writeall", "writebytes", "writetext"])
         for call in calls {
             XCTAssertTrue(call.help.hasPrefix(call.name + "("), call.name)
             XCTAssertTrue(call.example.contains(call.name + "("), call.name)
@@ -683,8 +683,8 @@ final class ProcessLabScriptWriteTests: XCTestCase {
             let way = try XCTUnwrap(rig.runner.way), length = try XCTUnwrap(KeptLength(1 << 16))
             if isBytes {
                 // Room for four bytes more.
-                for n in 0..<128 {
-                    let part = [UInt8](repeating: 1, count: n == 127 ? (1 << 16) - 4 : 1 << 16)
+                for n in 0..<64 {
+                    let part = [UInt8](repeating: 1, count: n == 63 ? (1 << 16) - 4 : 1 << 16)
                     way.wrote(0x10_0000 + UInt64(n) << 16, part, part, .bytes(KeptLength(part.count) ?? length), .none)
                 }
             } else { for n in 0..<49_999 { way.wrote(0x10_0000 + 8 * UInt64(n), [1], [2], .number(.uint8), .none) } }
@@ -790,7 +790,7 @@ final class ProcessLabScriptWriteTests: XCTestCase {
             let text = try String(contentsOf: file, encoding: .utf8)
             for what in ["ProcessLabAct(.script", "way?.answer ="] where text.contains(what) { found.append("\(file.lastPathComponent) \(what) \(text.components(separatedBy: what).count - 1)") }
         }
-        XCTAssertEqual(found.sorted(), ["ProcessLabHand.swift ProcessLabAct(.script 2", "ProcessLabScriptCallsWrite.swift way?.answer = 1"])
+        XCTAssertEqual(found.sorted(), ["ProcessLabHand.swift ProcessLabAct(.script 3", "ProcessLabScriptCallsWrite.swift way?.answer = 1"])
     }
 
     // MARK: the button

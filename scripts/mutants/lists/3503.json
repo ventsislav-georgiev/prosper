@@ -18,7 +18,7 @@
      "old": "for item in items.sorted(by: { $0.id < $1.id }) {", "new": "for item in items.sorted(by: { $0.id > $1.id }) {",
      "expect": "killed", "filter": "ProcessLabChangesTests/testPlacesThatLieOverOneAnotherAndBitsGoBackAsOne"},
     {"name": "m6_the_held_value_stays_held", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
-     "old": "                await letGo(there)\n", "new": "",
+     "old": "                await letGo(there, byPerson: true)\n", "new": "",
      "expect": "killed", "filter": "ProcessLabChangesTests/testAHeldValueIsLetGoFirst"},
     {"name": "m7_no_limit", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabChanges.swift",
      "old": "        bytes += new.reduce(0) { $0 + Self.size($1) }\n        gone = 0\n        makeRoom()\n", "new": "        bytes += new.reduce(0) { $0 + Self.size($1) }\n        gone = 0\n",

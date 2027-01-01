@@ -30,10 +30,10 @@ struct ProcessLabScriptQuestion: Equatable, Sendable {
 
     var title: String {
         guard let changes else { return "The script \u{201C}\(script)\u{201D} asks:" }
-        return "Let the script \u{201C}\(script)\u{201D} change values in \u{201C}\(changes)\u{201D}?"
+        return "Let the script \u{201C}\(script)\u{201D} change and hold values in \u{201C}\(changes)\u{201D}?"
     }
     var body: String { changes == nil ? "\u{201C}\(text)\u{201D}\n\n\(Self.note)" : Self.danger }
-    static let danger = "Prosper asks this, not the script. Until this run ends, the script may change any value in this program, as often as it likes. A wrong value can make the program crash or lose what it has not saved. What the script wrote can be taken back while the program is open."
+    static let danger = "Prosper asks this, not the script. Until this run ends, the script may change and hold any value in this program, as often as it likes. A value that it holds is written again and again, and is let go when the run ends. A wrong value can make the program crash or lose what it has not saved. What the script wrote can be taken back while the program is open."
     var buttons: (take: String, leave: String) {
         if changes != nil { return ("Let It Change Values", "Don\u{2019}t Allow") }
         return usual == nil ? ("Yes", "No") : ("Answer", "Cancel")

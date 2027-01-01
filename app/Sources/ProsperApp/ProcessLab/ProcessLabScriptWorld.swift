@@ -129,10 +129,17 @@ struct ProcessLabScriptTurn {
 
     /// #3592: one call that writes. The hand sees to it that it may, and asks for the place at the tool itself.
     func write(_ make: @escaping @MainActor () async -> ProcessLabScriptMade) async throws -> ProcessLabScriptWrote {
+        try await answer { $0.write(by: $1, make, $2) }
+    }
+    /// #3597: the same for one that holds, or lets go.
+    func hold(_ make: @escaping @MainActor () async -> ProcessLabScriptWish) async throws -> ProcessLabScriptWrote { try await answer { $0.hold(by: $1, make, $2) } }
+    func letGo(_ make: @escaping @MainActor () async -> ProcessLabScriptWish) async throws -> ProcessLabScriptWrote { try await answer { $0.letGo(by: $1, make, $2) } }
+
+    private func answer(_ ask: (ProcessLabHand, ProcessLabScriptWay, @escaping @MainActor (ProcessLabScriptWrote) -> Void) -> Void) async throws -> ProcessLabScriptWrote {
         guard let hand = world.hand, let way = run.way else { return .gone }
         let wrote = await withCheckedContinuation { next in
             let once = ProcessLabScriptOnce(next, lost: ProcessLabScriptWrote.gone)
-            hand.write(by: way, make) { once.give($0) }
+            ask(hand, way) { once.give($0) }
         }
         try check()
         return wrote

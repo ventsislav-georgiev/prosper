@@ -53,8 +53,8 @@
     {
       "name": "m7_parts_before_a_bad_place_stay",
       "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
-      "old": "        let left = await putBack(written, way, mine)\n",
-      "new": "        let left = 0\n",
+      "old": "        guard let no else { return (.done, written) }\n        let left = await putBack(written, way, mine)\n",
+      "new": "        guard let no else { return (.done, written) }\n        let left = 0\n",
       "expect": "killed",
       "filter": "ProcessLabScriptWriteTests/testOneBadPlaceInTheThirdPartLeavesAllAsItWas"
     },
@@ -169,6 +169,14 @@
       "new": "        }\n        return left",
       "expect": "killed",
       "filter": "ProcessLabScriptWriteTests/testWhatIsRefusedWhileACallIsPutBackStaysAndIsCounted"
+    },
+    {
+      "name": "m24_what_the_program_wrote_meanwhile_is_put_back",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+      "old": "case .otherBytes(let now) where place.one.write.kind.own(now) == place.one.write.kind.own(place.one.write.bytes): todo.append((place.one, now))",
+      "new": "case .otherBytes(let now): todo.append((place.one, now))",
+      "expect": "killed",
+      "filter": "ProcessLabScriptWriteTests/testWhatTheProgramWroteMeanwhileIsNotPutBackAndCounted"
     }
   ]
 }

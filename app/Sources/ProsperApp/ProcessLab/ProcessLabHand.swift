@@ -70,7 +70,7 @@ enum KeptHoldWay: CaseIterable {
 final class ProcessLabHand {
     struct Hold: Equatable {
         /// Another one each time a value is held: what the tool says of an earlier one does not count.
-        let number: UInt32
+        fileprivate(set) var number: UInt32
         let address: UInt64, kind: KeptKind, way: KeptHoldWay, from: ProcessLabChangeFrom
         /// The tool has not said yes to it yet.
         var isOnItsWay = true
@@ -82,6 +82,10 @@ final class ProcessLabHand {
         var root: UInt64?
         /// #3547: what was loaded when it began. The tool knows bytes alone.
         var then: KeptGround?
+        /// #3597: the run of a script that holds it; it goes with that run. nil: the person does.
+        var run: ProcessLabScriptWay?
+        /// #3597: false: a script holds this address without a row of the list.
+        var hasRow = true
 
         /// What is loaded here decides where the value goes.
         private var places: [UInt64] { (root.map { [$0] } ?? []) + [address] }
@@ -165,7 +169,8 @@ final class ProcessLabHand {
     /// back only when it went the other way, and of single bits only those.
     func heldWords(in range: ClosedRange<UInt64>) -> String? {
         let there = holds.values.filter { hold in
-            hold.address <= range.upperBound && (hold.address >= range.lowerBound || range.lowerBound - hold.address < UInt64(hold.kind.size))
+            // #3597: what a script holds there is let go before the person writes.
+            hold.run == nil && hold.address <= range.upperBound && (hold.address >= range.lowerBound || range.lowerBound - hold.address < UInt64(hold.kind.size))
         }
         if there.isEmpty { return nil }
         return there.contains { $0.way.way($0.kind) == .exactly } ? "The list holds a value there and puts it back." : "The list holds a value there and may put it back."
@@ -409,6 +414,7 @@ final class ProcessLabHand {
         }
         // The tool would put the held value back over the new one.
         await letGo(before.values.map(\.number))
+        await letScriptsGo(todo.map { ($0.address, $0.bytes.count) })
         for _ in 0..<(over == nil ? 1 : Self.tries) where !todo.isEmpty {
             var again: [KeptWrite] = []
             for part in Self.parts(todo) {
@@ -519,8 +525,8 @@ final class ProcessLabHand {
             // #3527: those below go whatever became of the row itself: none of them was held before the press.
             // A value that was held before the press stays held.
             let own = press.isHold && !press.wasHeld ? holds[press.row] : nil
-            await letGo(press.below.reversed().compactMap { self.holds[$0]?.number })
-            if let own { await letGo([own.number]) }
+            await letGo(press.below.reversed().compactMap { self.holds[$0]?.number }, byPerson: true)
+            if let own { await letGo([own.number], byPerson: true) }
             kept.show()
         }
     }
@@ -550,6 +556,7 @@ final class ProcessLabHand {
         if hold != nil { staying.insert(back.row) }
         defer { if hold != nil { staying.remove(back.row) } }
         if let hold { await letGo([hold.number]) }
+        await letScriptsGo([(address, old.count)])
         guard turn == mine, let values = await session.values([MemorySpot(address: address, count: old.count)]), turn == mine else { return false }
         var now = values.first ?? nil, why: KeptMiss? = now == nil ? .cannotBeRead : .otherValueThere
         for _ in 0..<Self.tries {
@@ -594,7 +601,7 @@ final class ProcessLabHand {
             // #3535: another library is not held in the place of the one that was.
             if why == .otherLibrary { if hold != nil { lost[back.row] = .otherLibrary } } else if let hold, session.changing == .yes, case .bytes(let bytes)? = kept.list.state(of: back.row) {
                 let rows = grounded([back.row: (why == .leadsElsewhere ? hold.bytes : bytes, hold.way)], as: [back.row: hold], ground, says: why == nil)
-                await start(rows, hold.from, on: ground, [back.row: hold.number])
+                await start(rows, hold.from, on: ground, [back.row: hold.number], runs: hold.run.map { [back.row: $0] } ?? [:])
             }
         }
         return why == nil
@@ -609,7 +616,7 @@ final class ProcessLabHand {
         let work: Job = { [weak self] isAllowed in
             guard let self else { return }
             let mine = turn, chosen = holds.values.map(\.number).filter(numbers.contains)
-            await letGo(chosen)
+            await letGo(chosen, byPerson: true)
             var report = ProcessLabBackReport(letGo: chosen.count)
             if isAllowed { await putBack(places, anyway, &report) } else { (report.missed, report.why) = (places.count, .stopped) }
             guard turn == mine else { return }
@@ -652,7 +659,7 @@ final class ProcessLabHand {
                 guard !ready.isEmpty else { break }
                 // The tool would put the held value back over the old one.
                 let there = holds.values.filter { hold in ready.contains { Self.meet(hold, $0.place) } }.map(\.number)
-                await letGo(there)
+                await letGo(there, byPerson: true)
                 report.letGo += there.count
                 guard turn == mine, let answer = await session.change(ready.map(\.write), act), turn == mine else { return }
                 guard case .success(let all) = answer else {
@@ -694,7 +701,7 @@ final class ProcessLabHand {
         return parts
     }
 
-    // MARK: scripts (#3592). Nothing of a script reaches the session past these three
+    // MARK: scripts (#3592). Nothing of a script reaches the session past these
 
     /// Brings up the question of the program itself, as an act of the person does. Hears nothing once the program is gone.
     func mayChange(_ done: @escaping @MainActor (Bool) -> Void) { act { done($0) } }
@@ -714,16 +721,21 @@ final class ProcessLabHand {
         case .not(let why): return .not(why)
         case .wrong(let why): return .wrong(why)
         }
-        if let no = obstacle(way, mine, writes) { return no }
-        if let why = way.old.whyNot(writes) { return .not(why) }
+        return await write(writes, way, mine).wrote
+    }
+
+    /// `written`: what lies there by it, with its old bytes: what it did not put back itself.
+    private func write(_ writes: [ProcessLabScriptWrite], _ way: ProcessLabScriptWay, _ mine: Int) async -> (wrote: ProcessLabScriptWrote, written: [(write: ProcessLabScriptWrite, old: [UInt8])]) {
+        if let no = obstacle(way, mine, writes) { return (no, []) }
+        if let why = way.old.whyNot(writes) { return (.not(why), []) }
         // All of them are looked at before the first is written.
         var todo: [(write: ProcessLabScriptWrite, there: [UInt8])] = []
         for part in Self.parts(writes, most: MemorySearch.most, bytes: MemorySearch.mostBytes) {
             let values = await patiently(way) { await $0.read(part.map { MemorySpot(address: $0.address, count: $0.bytes.count) }) }
-            guard turn == mine, let values else { return .gone }
-            guard case .success(let all) = values, all.count == part.count else { return .not(ProcessLabScriptWords.noAnswerFromTool) }
+            guard turn == mine, let values else { return (.gone, []) }
+            guard case .success(let all) = values, all.count == part.count else { return (.not(ProcessLabScriptWords.noAnswerFromTool), []) }
             for (write, now) in zip(part, all) {
-                guard let now, now.count == write.bytes.count else { return .not(ProcessLabScriptWords.cannotWrite(write.address, KeptWords.miss(.cannotBeRead))) }
+                guard let now, now.count == write.bytes.count else { return (.not(ProcessLabScriptWords.cannotWrite(write.address, KeptWords.miss(.cannotBeRead))), []) }
                 todo.append((write, now))
             }
         }
@@ -741,7 +753,7 @@ final class ProcessLabHand {
                 }
                 round += 1
                 let answer = await change(part, way, mine)
-                guard turn == mine else { return .gone }
+                guard turn == mine else { return (.gone, []) }
                 let all: [MemoryChanged]
                 switch answer {
                 case .no(let why): no = why; continue
@@ -761,10 +773,10 @@ final class ProcessLabHand {
                 part = again
             }
         }
-        guard let no else { return .done }
+        guard let no else { return (.done, written) }
         let left = await putBack(written, way, mine)
-        guard turn == mine, case .not(let why) = no else { return no }
-        return .not(why + " " + ProcessLabScriptWords.stays(left + unsure))
+        guard turn == mine, case .not(let why) = no else { return (no, []) }
+        return (.not(why + " " + ProcessLabScriptWords.stays(left + unsure)), [])
     }
 
     /// What stands in the way at this moment: of the run, of the program, or a value that the list holds at one of these places, also one
@@ -773,9 +785,155 @@ final class ProcessLabHand {
         guard turn == mine, session.state == .open else { return .gone }
         if let no = way.obstacle(session.changing, session.program?.id) { return no }
         for hold in holds.values {
-            if let one = writes.first(where: { Self.meet(hold, $0.address, $0.bytes.count) }) { return .not(ProcessLabScriptWords.held(one.address)) }
+            if let one = writes.first(where: { Self.meet(hold, $0.address, $0.bytes.count) }) { return .not(Self.held(hold, one.address, way)) }
         }
         return nil
+    }
+    private static func held(_ hold: Hold, _ address: UInt64, _ way: ProcessLabScriptWay) -> String {
+        hold.run === way ? ProcessLabScriptWords.heldItself(address) : hold.run == nil ? ProcessLabScriptWords.held(address) : ProcessLabScriptWords.heldByOther(address)
+    }
+
+    // MARK: what scripts hold (#3597)
+
+    /// Why this run may not hold there; nil: nobody else does, and the person did not let go of it.
+    private func whyNotHeld(_ way: ProcessLabScriptWay, _ id: KeptID, _ address: UInt64, _ count: Int) -> String? {
+        for (other, hold) in holds where (other != id || hold.run !== way) && (other == id || Self.meet(hold, address, count)) { return Self.held(hold, address, way) }
+        return way.isTaken(id, address, count) ? ProcessLabScriptWords.personLetGo(address) : nil
+    }
+
+    /// The person writes or holds there, which they always may: what scripts hold at these places goes, and their runs do not hold it again.
+    func letScriptsGo(_ places: [(address: UInt64, count: Int)]) async {
+        let there = holds.values.filter { hold in hold.run != nil && places.contains { Self.meet(hold, $0.address, $0.count) } }
+        await letGo(there.map(\.number), byPerson: true)
+    }
+
+    /// One value for a script to hold. It is written first, as by `write`: so its old bytes are in the way back, and it is known whether
+    /// it can be written at all. `make`, `done`: as there.
+    func hold(by way: ProcessLabScriptWay, _ make: @escaping @MainActor () async -> ProcessLabScriptWish, _ done: @escaping @MainActor (ProcessLabScriptWrote) -> Void) {
+        way.onEnd = { [weak self, weak way] in if let way { self?.ended(way) } }
+        enqueue { [weak self] in if let self { done(await hold(by: way, make)) } }
+    }
+
+    private func hold(by way: ProcessLabScriptWay, _ make: @MainActor () async -> ProcessLabScriptWish) async -> ProcessLabScriptWrote {
+        let mine = turn
+        if let no = obstacle(way, mine, []) { return no }
+        let row: KeptID?, address: UInt64, kind: KeptKind, given: [UInt8]?
+        switch await make() {
+        case .value(let its, let at, let what, let bytes): (row, address, kind, given) = (its, at, what, bytes)
+        case .not(let why): return .not(why)
+        case .wrong(let why): return .wrong(why)
+        }
+        guard turn == mine else { return .gone }
+        guard kind.size <= MemoryHold.longest else { return .not(ProcessLabScriptWords.tooLongToHold) }
+        if let row {
+            guard await follow([row], in: kept), turn == mine else { return .gone }
+            guard kept.list[row]?.data?.kind == kind, kept.list.address(of: row) == .at(address) else { return .not(ProcessLabScriptWords.rowDiffers) }
+        }
+        lastNumber &+= 1
+        let id = row ?? holds.first { !$0.value.hasRow && $0.value.run === way && $0.value.address == address }?.key ?? .beside(lastNumber)
+        let ground = await session.groundThen()
+        guard turn == mine else { return .gone }
+        if let why = whyNotHeld(way, id, address, kind.size) { return .not(why) }
+        // The same place again takes no more room.
+        guard Set(holds.keys).union([id]).count <= MemoryHold.most else { return .not(MemoryNo.tooManyHolds.words ?? ProcessLabScriptWords.noAnswerFromTool) }
+        var bytes = given ?? []
+        if given == nil {
+            let values = await patiently(way) { await $0.read([MemorySpot(address: address, count: kind.size)]) }
+            guard turn == mine, let values else { return .gone }
+            guard case .success(let all) = values, let now = all.first ?? nil, now.count == kind.size else { return .not(ProcessLabScriptWords.cannotHold(address)) }
+            bytes = now
+        }
+        // Its own value from before would be put back over the new one.
+        let before = holds[id]
+        if before != nil { staying.insert(id) }
+        defer {
+            if before != nil { staying.remove(id) }
+            kept.show()
+            kept.heldChanged()
+        }
+        if let before { await letGo([before.number]) }
+        guard turn == mine else { return .gone }
+        let (wrote, written) = await write([ProcessLabScriptWrite(address: address, bytes: bytes, kind: kind)], way, mine)
+        guard turn == mine else { return .gone }
+        var no: ProcessLabScriptWrote? = wrote == .done ? nil : wrote
+        if no == nil {
+            let new = Hold(number: 0, address: address, kind: kind, way: .still, from: .script, bytes: bytes, follows: row.flatMap { kept.list.way(of: $0) }, root: row.flatMap { kept.list.root(of: $0) },
+                           then: KeptGround(ground), run: way, hasRow: row != nil)
+            no = await begin(id, new, way, mine)
+            guard turn == mine else { return .gone }
+            guard let failed = no else { return .done }
+            let left = await putBack(written, way, mine)
+            if case .not(let why) = failed { no = .not(why + " " + ProcessLabScriptWords.stays(left)) }
+        }
+        // What it held before it holds on.
+        if let before, turn == mine { _ = await begin(id, before, way, mine) }
+        return no ?? .done
+    }
+
+    /// The question to the tool, in the scripts' one place there. Nothing comes between the last look and the question. nil: it is held.
+    private func begin(_ id: KeptID, _ hold: Hold, _ way: ProcessLabScriptWay, _ mine: Int) async -> ProcessLabScriptWrote? {
+        guard let how = hold.way.way(hold.kind) else { return .not(ProcessLabScriptWords.cannotHold(hold.address)) }
+        for _ in 0..<Self.patience {
+            await way.desk.enter()
+            if let no = obstacle(way, mine, []) ?? whyNotHeld(way, id, hold.address, hold.kind.size).map(ProcessLabScriptWrote.not) {
+                way.desk.leave()
+                return no
+            }
+            lastNumber &+= 1
+            let number = lastNumber
+            var new = hold
+            (new.number, new.isOnItsWay) = (number, true)
+            holds[id] = new
+            let held = ProcessLabHeld(hold: MemoryHold(id: number, address: hold.address, bytes: hold.bytes, way: how), kind: hold.kind, show: .usual, way: hold.way)
+            let answer = await session.hold([held], ProcessLabAct(.script, way))
+            way.desk.leave()
+            guard turn == mine, let answer else { return .gone }
+            let isThere = holds[id]?.number == number
+            switch answer {
+            case .success:
+                // Stop, the end of the yes or the tool itself was faster than the answer.
+                guard isThere else { return obstacle(way, mine, []) ?? .not(ProcessLabScriptWords.cannotHold(hold.address)) }
+                holds[id]?.isOnItsWay = false
+                lost[id] = nil
+                return nil
+            case .failure(let no):
+                if isThere { holds[id] = nil }
+                guard no == .busy else { return .not(no.words ?? ProcessLabScriptWords.noAnswerFromTool) }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        return .not(ProcessLabScriptWords.noAnswerFromTool)
+    }
+
+    /// What this run holds, and nothing else. It needs no yes.
+    func letGo(by way: ProcessLabScriptWay, _ make: @escaping @MainActor () async -> ProcessLabScriptWish, _ done: @escaping @MainActor (ProcessLabScriptWrote) -> Void) {
+        enqueue { [weak self] in
+            guard let self else { return }
+            let mine = turn, made = await make()
+            guard turn == mine, way.mayAct else { return done(.gone) }
+            let its: [Hold]
+            switch made {
+            case .value(let row?, _, _, _): its = [holds[row]].compactMap { $0 }.filter { $0.run === way }
+            case .value(nil, let address, _, _): its = holds.values.filter { $0.run === way && $0.address == address }
+            case .not(let why): return done(.not(why))
+            case .wrong(let why): return done(.wrong(why))
+            }
+            guard !its.isEmpty else { return done(.not(ProcessLabScriptWords.holdsNothing)) }
+            await letGo(its.map(\.number))
+            guard turn == mine else { return done(.gone) }
+            kept.show()
+            done(.done)
+        }
+    }
+
+    /// The run is over: all that it holds goes at once, also what is still on its way, and behind nothing that waits. What is only let go to
+    /// be held again is not: `start` and `begin` look at the run.
+    private func ended(_ way: ProcessLabScriptWay) {
+        let numbers = holds.values.filter { $0.run === way }.map(\.number)
+        guard !numbers.isEmpty else { return }
+        holds = holds.filter { $0.value.run !== way }
+        kept.show()
+        way.goes = Task { [session] in await session.letGo(numbers) }
     }
 
     private enum ScriptAnswer { case no(ProcessLabScriptWrote), all([MemoryChanged]) }
@@ -863,6 +1021,8 @@ final class ProcessLabHand {
     func takeBack(_ way: ProcessLabScriptWay, _ done: @escaping @MainActor (ProcessLabBackReport) -> Void) {
         way.stop()
         enqueue { [weak self] in
+            // #3597: the tool would put what the run held over the old values.
+            await way.goes?.value
             let places = way.old.backs
             self?.putBack(places, lettingGo: []) { report in
                 way.areBack(report.places)
@@ -926,7 +1086,7 @@ final class ProcessLabHand {
             let again = ids.filter { self.holds[$0] != nil }
             staying.formUnion(again)
             defer { staying.subtract(again) }
-            await letGo(old)
+            await letGo(old, byPerson: true)
             var rows: [KeptID: ([UInt8], KeptHoldWay)] = [:], isMissing = false
             for id in ids { if case .bytes(let bytes)? = kept.list.state(of: id) { rows[id] = (bytes, way) } else { isMissing = true } }
             let nowhere = ids.compactMap { id -> PlaceFault? in if self.kept.list.way(of: id) != nil, case .nowhere(let fault)? = self.kept.list.address(of: id) { fault } else { nil } }.first
@@ -1010,18 +1170,20 @@ final class ProcessLabHand {
             guard let self else { return }
             let mine = turn
             // #3508: those below first, the lowest before the others.
-            await letGo(below.reversed().compactMap { self.holds[$0]?.number })
+            await letGo(below.reversed().compactMap { self.holds[$0]?.number }, byPerson: true)
             guard turn == mine else { return }
-            await letGo(ids.compactMap { self.holds[$0]?.number })
+            await letGo(ids.compactMap { self.holds[$0]?.number }, byPerson: true)
             pressed.subtract(all)
             kept.show()
             press?.end(true)
         }
     }
 
-    private func letGo(_ numbers: [UInt32]) async {
+    /// `byPerson`: a script whose value it was does not hold it again in its run.
+    private func letGo(_ numbers: [UInt32], byPerson: Bool = false) async {
         guard !numbers.isEmpty else { return }
         let mine = turn
+        if byPerson { for (id, hold) in holds where numbers.contains(hold.number) { hold.run?.personTook(id, hold.follows != nil, hold.address, hold.kind.size) } }
         await session.letGo(numbers)
         guard turn == mine else { return }
         holds = holds.filter { !numbers.contains($0.value.number) }
@@ -1029,22 +1191,31 @@ final class ProcessLabHand {
 
     /// As they are held from now on, all or none. `ground`: asked before their bytes were read, so that what comes after it is seen by
     /// `lookAtGround`. `were`: the numbers of those that were let go for a moment only.
-    private func start(_ rows: [KeptID: (bytes: [UInt8], way: KeptHoldWay)], _ from: ProcessLabChangeFrom, on ground: ProcessLabGroundThen, _ were: [KeptID: UInt32] = [:], order: [KeptID]? = nil) async {
+    private func start(_ rows: [KeptID: (bytes: [UInt8], way: KeptHoldWay)], _ from: ProcessLabChangeFrom, on ground: ProcessLabGroundThen, _ were: [KeptID: UInt32] = [:], order: [KeptID]? = nil, runs: [KeptID: ProcessLabScriptWay] = [:]) async {
         var new: [ProcessLabHeld] = [], ids: [KeptID] = []
+        let mine = turn
+        // #3597: the person may hold over what a script holds.
+        await letScriptsGo(rows.keys.filter { runs[$0] == nil }.compactMap { id in
+            guard let kind = kept.list[id]?.data?.kind, case .at(let address)? = kept.list.address(of: id) else { return nil }
+            return (address, kind.size)
+        })
+        guard turn == mine else { return }
         for id in order ?? Array(rows.keys) {
             guard let row = rows[id], let data = kept.list[id]?.data, case let kind = data.kind, case .at(let address)? = kept.list.address(of: id), let way = row.way.way(kind), row.bytes.count == kind.size else { continue }
+            // #3597: nothing comes between this and the question to the tool.
+            if let run = runs[id], obstacle(run, mine, []) != nil || whyNotHeld(run, id, address, kind.size) != nil { continue }
             lastNumber &+= 1
-            holds[id] = Hold(number: lastNumber, address: address, kind: kind, way: row.way, from: from, bytes: row.bytes, follows: kept.list.way(of: id), root: kept.list.root(of: id), then: KeptGround(ground))
+            holds[id] = Hold(number: lastNumber, address: address, kind: kind, way: row.way, from: from, bytes: row.bytes, follows: kept.list.way(of: id), root: kept.list.root(of: id), then: KeptGround(ground), run: runs[id])
             new.append(ProcessLabHeld(hold: MemoryHold(id: lastNumber, address: address, bytes: row.bytes, way: way), kind: kind, show: data.show, way: row.way, was: were[id]))
             ids.append(id)
         }
         guard !new.isEmpty else { return }
-        let mine = turn, numbers = Set(new.map(\.hold.id)), answer = await session.hold(new, ProcessLabAct(from))
+        let numbers = Set(new.map(\.hold.id)), answer = await session.hold(new, ProcessLabAct(from, ids.first.flatMap { runs[$0] }))
         guard turn == mine, let answer else { return }
         for id in ids where holds[id].map({ numbers.contains($0.number) }) == true {
             if case .success = answer { holds[id]?.isOnItsWay = false } else { holds[id] = nil }
         }
-        if case .failure(let no) = answer { kept.say(no.words) }
+        if case .failure(let no) = answer, runs.isEmpty { kept.say(no.words) }
         listChanged()
         kept.show()
         kept.heldChanged()
@@ -1087,7 +1258,7 @@ final class ProcessLabHand {
         var why: KeptMiss?
         let same = rows.filter { id, _ in
             guard let hold = before[id], let miss = hold.miss(ground.at, here: kept.list.address(of: id) == .at(hold.address), goesOn: goesOn) else { return true }
-            (lost[id], why) = (miss, miss)
+            (lost[id], why) = (miss, hold.run == nil ? miss : why)
             return false
         }
         if says, let why { sayLost(why) }
@@ -1125,11 +1296,11 @@ final class ProcessLabHand {
                 continue
             }
             guard let why = hold.miss(now) else { continue }
-            (holds[id], lost[id], said) = (nil, why, why)
+            (holds[id], lost[id], said) = (nil, hold.hasRow ? why : nil, hold.run == nil ? why : said)
             numbers.append(hold.number)
         }
-        guard let said else { return }
-        sayLost(said)
+        guard !numbers.isEmpty else { return }
+        if let said { sayLost(said) }
         kept.show()
         // Not behind the acts that wait: the tool writes until it hears this.
         await session.letGo(numbers)
@@ -1137,8 +1308,9 @@ final class ProcessLabHand {
 
     /// #3503: each goes on as the act it came from.
     private func start(_ rows: [KeptID: (bytes: [UInt8], way: KeptHoldWay)], as before: [KeptID: Hold], on ground: ProcessLabGroundThen) async {
-        for (from, part) in Dictionary(grouping: rows, by: { before[$0.key]?.from ?? .list }) {
-            await start(Dictionary(uniqueKeysWithValues: part.map { ($0.key, $0.value) }), from, on: ground, before.mapValues(\.number))
+        // #3597: those of scripts first: where the person holds too, a script does not.
+        for (from, part) in Dictionary(grouping: rows, by: { before[$0.key]?.from ?? .list }).sorted(by: { $0.key == .script && $1.key != .script }) {
+            await start(Dictionary(uniqueKeysWithValues: part.map { ($0.key, $0.value) }), from, on: ground, before.mapValues(\.number), runs: from == .script ? before.compactMapValues(\.run) : [:])
         }
     }
 
@@ -1148,12 +1320,12 @@ final class ProcessLabHand {
         lost = lost.filter { kept.list[$0.key] != nil }
         let gone = holds.filter { id, hold in
             // #3488: with the same pointers in its way `followed` sees to it.
-            !hold.isOnItsWay && !moving.contains(hold.number) && (kept.list[id]?.data?.kind != hold.kind || (hold.follows == nil || kept.list.way(of: id) != hold.follows) && kept.list.address(of: id) != .at(hold.address))
+            hold.hasRow && !hold.isOnItsWay && !moving.contains(hold.number) && (kept.list[id]?.data?.kind != hold.kind || (hold.follows == nil || kept.list.way(of: id) != hold.follows) && kept.list.address(of: id) != .at(hold.address))
         }
         guard !gone.isEmpty else { return }
         // By their numbers: the row may be held anew until it is their turn.
         enqueue { [weak self] in
-            await self?.letGo(gone.values.map(\.number))
+            await self?.letGo(gone.values.map(\.number), byPerson: true)
             self?.kept.show()
         }
     }
@@ -1195,7 +1367,7 @@ final class ProcessLabHand {
         for (id, hold) in here where holds[id] == nil && kept.list[id]?.data?.kind == hold.kind {
             if case .bytes(let bytes)? = kept.list.state(of: id) { rows[id] = (bytes, hold.way) } else {
                 let miss: KeptMiss = if case .nowhere(let fault)? = kept.list.address(of: id) { .nowhere(fault) } else { .cannotBeRead }
-                (lost[id], why) = (miss, miss)
+                (lost[id], why) = (miss, hold.run == nil ? miss : why)
             }
         }
         if let why { sayLost(why) }
@@ -1240,7 +1412,7 @@ final class ProcessLabHand {
         for (id, hold) in old where holds[id] == nil && kept.list[id]?.data?.kind == hold.kind && kept.list.way(of: id) == hold.follows {
             switch kept.list.address(of: id) {
             case .at?: rows[id] = (hold.bytes, hold.way)
-            case .nowhere(let fault)?: (lost[id], broken) = (.nowhere(fault), fault)
+            case .nowhere(let fault)?: (lost[id], broken) = (.nowhere(fault), hold.run == nil ? fault : broken)
             case nil: break
             }
         }
@@ -1258,8 +1430,9 @@ final class ProcessLabHand {
     private func lost(_ number: UInt32, _ why: MemoryObstacle) {
         guard let (id, hold) = holds.first(where: { $0.value.number == number }) else { return }
         if why == .protected { readOnly[id] = hold.address }
-        (holds[id], lost[id]) = (nil, Self.miss(why))
-        sayLost(Self.miss(why))
+        (holds[id], lost[id]) = (nil, hold.hasRow ? Self.miss(why) : nil)
+        // #3597: what a script loses is marked in its row, and the line of the list stays as it is.
+        if hold.run == nil { sayLost(Self.miss(why)) } else { kept.show() }
     }
 }
 

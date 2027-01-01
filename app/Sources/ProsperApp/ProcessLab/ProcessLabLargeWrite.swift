@@ -335,6 +335,8 @@ class ProcessLabLargeWrite: ObservableObject {
 
     private func carryOut(_ changes: [MemoryChange], _ from: ProcessLabChangeFrom, _ held: String?, _ check: (@Sendable () -> String?)?) async {
         if let check, let why = await ask(check) { return finish(why + " Nothing was written.") }
+        // #3597: what a script holds there would come back over the new bytes.
+        await hand?.letScriptsGo(changes.map { ($0.address, $0.new.count) })
         let act = ProcessLabAct(from)
         var written: [MemoryChange] = [], unsure: UInt64 = 0, stop: String?
         for part in Self.parts(changes) {

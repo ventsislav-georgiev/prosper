@@ -6,7 +6,7 @@
      "old": "            let own = press.isHold && !press.wasHeld ? holds[press.row] : nil\n", "new": "            if press.wasHeld { return }\n            let own = press.isHold && !press.wasHeld ? holds[press.row] : nil\n",
      "expect": "killed", "filter": "KeptGroupHandTests/testTheRowsBelowAreLetGoWithTheKeysAlsoWhenTheRowWasHeldBefore"},
     {"name": "the-rows-below-stay-when-the-hold-of-the-row-is-gone", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
-     "old": "            await letGo(press.below.reversed().compactMap { self.holds[$0]?.number })\n", "new": "            if own == nil, !press.wasHeld { return }\n            await letGo(press.below.reversed().compactMap { self.holds[$0]?.number })\n",
+     "old": "            await letGo(press.below.reversed().compactMap { self.holds[$0]?.number }, byPerson: true)\n", "new": "            if own == nil, !press.wasHeld { return }\n            await letGo(press.below.reversed().compactMap { self.holds[$0]?.number }, byPerson: true)\n",
      "expect": "killed", "filter": "KeptGroupHandTests/testTheRowsBelowAreLetGoWithTheKeysAlsoWhenTheToolLetGoOfTheRow"},
     {"name": "a-row-held-before-the-press-is-let-go-too", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
      "old": "press.isHold && !press.wasHeld ? holds[press.row]", "new": "press.isHold ? holds[press.row]",

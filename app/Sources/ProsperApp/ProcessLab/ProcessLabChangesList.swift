@@ -486,17 +486,19 @@ final class ProcessLabChangesList: ObservableObject {
         guard !way.places.isEmpty || !way.held.isEmpty || !way.scripts.isEmpty else { return note = ProcessLabBackReport().words(locale) }
         isBusy = true
         let mine = program
-        hand.putBack(way.places, lettingGo: way.held, anyway: way.anyway) { [weak self] report in self?.goOn(way.scripts[...], report, mine) }
+        hand.putBack(way.places, lettingGo: way.held, anyway: way.anyway) { [weak self] report in self?.goOn(way.scripts[...], report, mine, new: report) }
     }
 
     /// #3592: then what scripts wrote, run after run. What was left alone before that is tried once more: a script may have written over it.
-    private func goOn(_ scripts: ArraySlice<ProcessLabScriptWay>, _ report: ProcessLabBackReport, _ mine: Int, isAgain: Bool = false) {
+    private func goOn(_ scripts: ArraySlice<ProcessLabScriptWay>, _ report: ProcessLabBackReport, _ mine: Int, isAgain: Bool = false, new: ProcessLabBackReport) {
         guard mine == program, let hand else { return }
-        if let script = scripts.first { return hand.takeBack(script) { [weak self] more in self?.goOn(scripts.dropFirst(), report.with(more), mine, isAgain: true) } }
+        // #3597: where the bytes from before lie again by another way than its own, a script has nothing to take back either.
+        if !new.places.isEmpty { for act in session.changes.acts { act.script?.areBack(new.places) } }
+        if let script = scripts.first { return hand.takeBack(script) { [weak self] more in self?.goOn(scripts.dropFirst(), report.with(more), mine, isAgain: true, new: more) } }
         if isAgain, !report.others.isEmpty, report.back > 0 {
             var before = report
             before.others = []
-            return hand.putBack(report.others, lettingGo: []) { [weak self] more in self?.goOn([], before.with(more), mine) }
+            return hand.putBack(report.others, lettingGo: []) { [weak self] more in self?.goOn([], before.with(more), mine, new: more) }
         }
         (left, note, isBusy) = (report.others, report.words(locale), false)
         beat()

@@ -17,6 +17,13 @@ enum ProcessLabScriptMade: Sendable {
     case not(String), wrong(String)
 }
 
+/// #3597: what a call wants to hold, or let go of.
+enum ProcessLabScriptWish: Sendable {
+    /// `row`: of the list. `bytes`: nil: those that lie there.
+    case value(row: KeptID?, at: UInt64, KeptKind, bytes: [UInt8]?)
+    case not(String), wrong(String)
+}
+
 /// What became of one call that writes.
 enum ProcessLabScriptWrote: Equatable, Sendable {
     case done, not(String), wrong(String)
@@ -40,13 +47,25 @@ final class ProcessLabScriptOnce<Value: Sendable>: @unchecked Sendable {
 
 /// #3592: what lay there before the first write of one run, and what it wrote last, bit by bit: so places that overlap need no order.
 struct ProcessLabScriptOld {
-    static let mostPlaces = 50_000, mostBytes = ProcessLabChanges.mostBytes / 2
+    static let mostPlaces = 50_000, mostBytes = ProcessLabChanges.mostBytes / 4
 
     /// Eight bytes, the one at the lowest address in the lowest bits.
-    private struct Word { var before: UInt64 = 0, written: UInt64 = 0, mask: UInt64 = 0, ground = 0 }
-    private var words: [UInt64: Word] = [:], places: [UInt64: (count: Int, kind: KeptKind)] = [:]
+    private struct Word { var before: UInt64 = 0, written: UInt64 = 0, mask: UInt64 = 0, ground: Int32 = 0 }
+    /// #3597: sixteen neighbors are one piece: in a row they take about a third of what an entry for each would.
+    private struct Words {
+        private var pieces: [UInt64: [Word]] = [:]
+        /// nil: nothing of it was written.
+        subscript(_ key: UInt64) -> Word? {
+            get { pieces[key >> 4].flatMap { $0[Int(key & 15)].mask == 0 ? nil : $0[Int(key & 15)] } }
+            set {
+                pieces[key >> 4, default: [Word](repeating: Word(), count: 16)][Int(key & 15)] = newValue ?? Word()
+                if newValue == nil, pieces[key >> 4]?.allSatisfy({ $0.mask == 0 }) == true { pieces[key >> 4] = nil }
+            }
+        }
+    }
+    private var words = Words(), places: [UInt64: (count: Int, kind: KeptKind)] = [:]
     /// Each word has a number of these: the name of a library is there once.
-    private var grounds: [ProcessLabGround] = [.unknown], numbers: [ProcessLabGround: Int] = [.unknown: 0]
+    private var grounds: [ProcessLabGround] = [.unknown], numbers: [ProcessLabGround: Int32] = [.unknown: 0]
     private var bits = 0
     /// Of the call that writes now: what it was the first to write.
     private var fresh: [UInt64: UInt64] = [:], freshPlaces: Set<UInt64> = []
@@ -134,7 +153,12 @@ struct ProcessLabScriptOld {
         for back in backs {
             Self.pieces(back.address, back.mask.count) { key, shift, from, count in
                 guard var word = words[key] else { return }
-                let gone = word.mask & Self.number(back.mask, from, count, shift)
+                // #3597: another way back can have other bytes from before: a byte that differs is not back.
+                let mine = word.mask & Self.number(back.mask, from, count, shift), differs = (word.before ^ Self.number(back.before, from, count, shift)) & mine
+                let gone = (0..<8).reduce(UInt64(0)) { all, byte in
+                    let one = UInt64(0xFF) << UInt64(8 * byte)
+                    return differs & one == 0 ? all | mine & one : all
+                }
                 (word.before, word.written, word.mask) = (word.before & ~gone, word.written & ~gone, word.mask & ~gone)
                 bits -= gone.nonzeroBitCount
                 words[key] = word.mask == 0 ? nil : word
@@ -150,11 +174,12 @@ struct ProcessLabScriptOld {
         }
     }
 
-    private mutating func number(of ground: ProcessLabGround) -> Int {
+    private mutating func number(of ground: ProcessLabGround) -> Int32 {
         if let number = numbers[ground] { return number }
+        let number = Int32(clamping: grounds.count)
         grounds.append(ground)
-        numbers[ground] = grounds.count - 1
-        return grounds.count - 1
+        numbers[ground] = number
+        return number
     }
 
     /// What was loaded where these were written, when it is known only later.
@@ -183,11 +208,11 @@ struct ProcessLabScriptOld {
 
     /// Cut where the ground is another one.
     private func add(_ start: UInt64, _ count: Int, _ kind: KeptKind?, _ all: inout [ProcessLabBack]) {
-        var before: [UInt8] = [], written: [UInt8] = [], mask: [UInt8] = [], at = start, ground = 0
+        var before: [UInt8] = [], written: [UInt8] = [], mask: [UInt8] = [], at = start, ground: Int32 = 0
         func end() {
             guard let length = KeptLength(before.count) else { return }
             let isWhole = before.count == count
-            all.append(ProcessLabBack(address: at, before: before, written: written, mask: mask, kind: isWhole ? kind ?? .bytes(length) : .bytes(length), show: .usual, ground: grounds[ground]))
+            all.append(ProcessLabBack(address: at, before: before, written: written, mask: mask, kind: isWhole ? kind ?? .bytes(length) : .bytes(length), show: .usual, ground: grounds[Int(ground)]))
         }
         Self.pieces(start, count) { key, shift, from, count in
             let word = words[key] ?? Word()
@@ -249,6 +274,24 @@ final class ProcessLabScriptWay {
         return hasAskedProgram ? .not(ProcessLabScriptWords.mayNotChange) : .asksProgram
     }
     func willAskProgram() { hasAskedProgram = true }
+    var mayAct: Bool { run?.mayAct == true }
+
+    // MARK: what it holds (#3597). The values are in the hand, each with this way
+
+    /// Set by the hand: lets go of all. It comes when Stop is pressed, and with the end.
+    var onEnd: () -> Void = {}
+    /// Ends when the tool has heard that.
+    var goes: Task<Void, Never>?
+    private var taken: [(row: KeptID?, address: UInt64, count: Int)] = []
+
+    /// The person let go of this. A row with pointers may lead elsewhere the next time.
+    func personTook(_ row: KeptID, _ hasPointers: Bool, _ address: UInt64, _ count: Int) {
+        let row = hasPointers ? row : nil
+        if !taken.contains(where: { $0.row == row && $0.address == address && $0.count == count }) { taken.append((row, address, count)) }
+    }
+    func isTaken(_ row: KeptID, _ address: UInt64, _ count: Int) -> Bool {
+        taken.contains { $0.row == row || ($0.address >= address ? $0.address - address < UInt64(count) : address - $0.address < UInt64($0.count)) }
+    }
 
     /// Its thread ends by itself.
     func stop() { run?.halt() }
@@ -271,19 +314,33 @@ final class ProcessLabScriptWay {
 
 extension ProcessLabScriptWrite: SizesOnly { var sizes: String { "\(bytes.count) bytes" } }
 extension ProcessLabScriptOld: SizesOnly { var sizes: String { "\(count) places, \(bytes) bytes" } }
+// So that a held value can be compared.
+extension ProcessLabScriptWay: Equatable {
+    nonisolated static func == (a: ProcessLabScriptWay, b: ProcessLabScriptWay) -> Bool { a === b }
+}
+extension ProcessLabScriptWish: SizesOnly {
+    var sizes: String { if case .value(_, _, let kind, _) = self { "\(kind.size) bytes" } else { "a sentence" } }
+}
 extension ProcessLabScriptMade: SizesOnly {
     var sizes: String { if case .writes(let all) = self { "\(all.count) places" } else { "a sentence" } }
 }
 
 extension ProcessLabScriptWords {
-    static let saidNo = "You did not allow this script to change values. Run it again to be asked again."
+    static let saidNo = "You did not allow this script to change and hold values. Run it again to be asked again."
     static let mayNotChange = "This program may not be changed now. Run the script again to be asked again."
     static let isCut = "This script wrote nothing more: its line went from the window Changes to make room, and what it wrote now could not be taken back."
     static let tooManyPlaces = "One run can write at 50,000 places at most, so that all of them can be taken back. Nothing was written."
-    static let tooManyBytes = "One run can write over 8 MB at most, so that all of it can be taken back. Nothing was written."
+    static let tooManyBytes = "One run can write over 4 MB at most, so that all of it can be taken back. Nothing was written."
     static let noAnswerFromTool = "Prosper is still waiting for earlier answers, so this was not written. Try again in a moment."
     static let tooFast = "The value there changes too fast."
     static func held(_ address: UInt64) -> String { "The list holds a value at \(hex(address)). Nothing was written." }
+    static func heldByOther(_ address: UInt64) -> String { "Another script holds a value at \(hex(address)). Nothing was written." }
+    static func heldItself(_ address: UInt64) -> String { "This script holds a value at \(hex(address)) itself. Let go of it first. Nothing was written." }
+    static func personLetGo(_ address: UInt64) -> String { "You let go of the value at \(hex(address)), so this run does not hold it again." }
+    static func cannotHold(_ address: UInt64) -> String { "The value at \(hex(address)) cannot be held." }
+    static let holdsNothing = "This script does not hold this value."
+    static let tooLongToHold = "A value of more than 1,024 bytes cannot be held."
+    static let rowDiffers = "This row is another one by now, so nothing was held."
     static func cannotWrite(_ address: UInt64, _ why: String) -> String { "Cannot write at \(hex(address)): \(why)" }
     static func pastEndToWrite(_ address: UInt64) -> String { "Cannot write at \(hex(address)): that goes past the last address there is." }
     /// After a call that failed on the way.

@@ -628,7 +628,9 @@ extension KeptTableModel: ProcessLabWritten {
         // #3527: what one press does, with the rows below that it reaches.
         let count = reach(id, hold == nil ? .holds : .letsGo), rows = count == 0 ? nil : KeptTableWords.rowsBelow(count, locale: locale)
         let act = (hold == nil ? "Holds this value" : "Lets go of this value") + (rows.map { " and " + $0 } ?? "") + " (Space)"
-        let words = (lost ?? hold.map { $0.way.title }).map { rows == nil ? $0 : $0 + "\n" + act } ?? act
+        // #3597: whose it is, and that a press ends it.
+        let script = hold?.run.map { "Held by the script \u{201C}\($0.script)\u{201D}" }
+        let words = (script ?? lost ?? hold.map { $0.way.title }).map { rows == nil && script == nil ? $0 : $0 + "\n" + act } ?? act
         return KeptHoldContent(way: hold?.way, isOnItsWay: isOnItsWay, isLost: lost != nil, isOn: choiceObstacle == nil,
                                hint: choiceObstacle ?? (isOnItsWay ? KeptTableWords.onItsWay : words), rows: rows)
     }

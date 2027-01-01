@@ -390,6 +390,10 @@ public final class LuaRuntime {
         return lua_toboolean(thread, i) != 0
     }
 
+    /// Whether nothing was given at 1-based index `i`, or nil (#3597). It looks at the kind only: `stringArgument` turns a number into a
+    /// text in its place, and whoever reads it after that gets another value.
+    public func isMissingArgument(_ i: Int32) -> Bool { lua_type(thread, i) <= LUA_TNIL }
+
     /// The thread to push one value on, or nil when its stack cannot grow (the push is then skipped).
     private var pushTarget: OpaquePointer? { lua_checkstack(thread, 1) != 0 ? thread : nil }
 

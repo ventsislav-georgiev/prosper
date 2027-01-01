@@ -63,6 +63,8 @@ final class ProcessLabScriptRun: @unchecked Sendable {
         stop.stop()
         time.wake()
         lock.withLock { letGo }?()
+        // #3597: what it holds goes now, not when its thread has heard the stop.
+        if Thread.isMainThread { MainActor.assumeIsolated { way?.onEnd() } } else { DispatchQueue.main.async { self.way?.onEnd() } }
     }
 
     // MARK: - Waiting for the main actor (#3545), on the script's thread
@@ -240,6 +242,8 @@ final class ProcessLabScriptRun: @unchecked Sendable {
             (isAsked, isOver, lastTold) = (false, mail.end != nil, time.now)
             return mail
         }
-        if let news { deliver(news) }
+        guard let news else { return }
+        if news.end != nil { way?.onEnd() }
+        deliver(news)
     }
 }

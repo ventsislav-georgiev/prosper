@@ -12,7 +12,7 @@
      "old": "await letGo(here.values.map(\\.number))", "new": "await letGo([])",
      "expect": "killed", "filter": "KeptGroupHandTests/testAHeldRowIsLetGoAtTheOldPlaceAndHeldAtTheNewOneAndBack"},
     {"name": "letting-go-does-not-go-down", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
-     "old": "await letGo(below.reversed().compactMap { self.holds[$0]?.number })", "new": "await letGo([])",
+     "old": "await letGo(below.reversed().compactMap { self.holds[$0]?.number }, byPerson: true)", "new": "await letGo([])",
      "expect": "killed", "filter": "KeptGroupHandTests/testARowWithAValueIsHeldFirstAndLetGoLast"},
     {"name": "hiding-lets-go", "file": "app/Sources/ProsperApp/ProcessLab/KeptTableModel.swift",
      "old": "for id in other { list.setOpen(id, now[id] == true) }", "new": "for id in other { list.setOpen(id, now[id] == true); hand.hold(Set(list.children(of: id)), nil) }",
