@@ -308,6 +308,7 @@ final class ProcessLabPaths: ObservableObject {
     }
 
     private func followPaths() {
+        let no = session.pointersNo     // now: the starts may put the list away that stands again after a refusal, and the words with it
         let isMapping = if case .map = work { true } else { false }
         func set(_ new: Work) { if work != new, new != .none || !isMapping { work = new } }
         let rest: UInt16? = if case .there(let found) = session.pointerPaths { found.restAt } else { nil }
@@ -332,7 +333,7 @@ final class ProcessLabPaths: ObservableObject {
             found = new
             if wasFinding { starts.searchEnded(wasRefused ? .refused : .found(new)) }
         }
-        if let no = session.pointersNo { note = no }
+        if let no { note = no }
     }
 
     /// #3617: the tool has another list: one of an earlier start, or what a check left of it.

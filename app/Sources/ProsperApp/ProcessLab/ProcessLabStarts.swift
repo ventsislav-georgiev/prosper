@@ -121,6 +121,8 @@ final class ProcessLabStarts: ObservableObject {
     private var isHandedIn = false, wasTried = false
     /// The list on screen came from an earlier start, or a check made it of such a one. The tool lets go of it with the starts.
     private var isTaken = false
+    /// #3687: the tool has let go of the list that stands again when it refuses the search that runs.
+    private var isShownGone = false
 
     private var door: ProcessLabStartsDoor { session.startsDoor }
     private var locale: Locale { session.locale }
@@ -293,6 +295,7 @@ final class ProcessLabStarts: ObservableObject {
     }
 
     private func compare(_ here: Start, _ others: [Start], _ mine: Int, _ find: @MainActor (ProcessLabPaths, [Int]) -> Void) async {
+        guard turn == mine else { return }      // cancelled at once: what the tool is handed now nobody would let go of
         for (index, one) in others.enumerated() {
             let answer = await door.takeStart(index + 1, address: one.address, one.file)
             guard turn == mine else { return }
@@ -313,7 +316,10 @@ final class ProcessLabStarts: ObservableObject {
     func searchEnded(_ how: SearchEnd) {
         let wasMine = isFinding, searched = searchedRuns
         (isFinding, searchedRuns) = (false, [])
+        let isGone = isShownGone
+        isShownGone = false
         if case .refused = how {
+            if isGone { dropShown() }
             // The tool has what it had. The starts that it took were for this search.
             if wasMine {
                 door.letGo()
@@ -358,7 +364,7 @@ final class ProcessLabStarts: ObservableObject {
             guard let self, turn == mine else { return }
             guard let address else { return end() }
             Task { [weak self] in
-                guard let self else { return }
+                guard let self, turn == mine else { return }
                 if !isHandedIn { guard await take(file, depthOf: list, mine) else { return } }
                 // Not `list`: whoever waits for the end of the check would hold its file open.
                 // A start counts once, however often it is checked in.
@@ -407,16 +413,20 @@ final class ProcessLabStarts: ObservableObject {
     }
 
     private func take(_ file: any MemoryStartFile, depthOf ways: Ways, _ mine: Int) async -> Bool {
-        let answer = await door.takePaths(file)
-        guard turn == mine else {
-            // It was done before the cancel came: the list on screen is not in the tool any more, and nobody wants the new one.
-            if case .success? = answer {
+        guard turn == mine else { return false }        // cancelled at once: the tool keeps what it has
+        let shown = session.pathsTurn, answer = await door.takePaths(file)
+        if case .success? = answer, turn != mine || session.pathsTurn != shown {
+            // It was done before the cancel came, or a search began meanwhile: nobody wants the new list, and the one that was on screen is not in
+            // the tool any more. #3687: what came on screen since is no part of this, and stays.
+            if turn == mine { end() }
+            if work == .none { door.letGo() }
+            if session.pathsTurn == shown || session.isFinding {
                 isHandedIn = false
-                if work == .none { door.letGo() }
                 dropShown()
             }
             return false
         }
+        guard turn == mine else { return false }
         switch answer {
         case .success(let new)?:
             (isHandedIn, isTaken, isListOfOther) = (true, true, new.isOtherBuild)
@@ -471,7 +481,9 @@ final class ProcessLabStarts: ObservableObject {
         door.letGo(restToo: true)
         if hadTaken || wasWorking == .taking { dropShown() }
     }
+    /// #3687: while a search runs nothing of that list is on screen, and what the search finds is no part of it.
     private func dropShown() {
+        guard !session.isFinding else { return isShownGone = true }
         session.hasOtherPaths(nil)
         paths?.dropShown()
     }
@@ -486,7 +498,7 @@ final class ProcessLabStarts: ObservableObject {
     /// The starts stay, and so does a check that waits for the person. Without a way left there is nothing to decide.
     func programGone() {
         end()
-        (note, hasNoRoom, isOtherBuild, isListOfOther, isHandedIn, wasTried, isTaken, restRuns, searchedRuns) = (nil, false, false, false, false, false, false, [], [])
+        (note, hasNoRoom, isOtherBuild, isListOfOther, isHandedIn, wasTried, isTaken, isShownGone, restRuns, searchedRuns) = (nil, false, false, false, false, false, false, false, [], [])
         if checked?.file == nil { checked = nil }
     }
     func programBegan() { look() }

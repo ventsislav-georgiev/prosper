@@ -1,0 +1,30 @@
+{
+  "entry": 3687,
+  "filter": "ProcessLabStartsTests",
+  "mutants": [
+    {"name": "a_late_answer_drops_what_a_new_search_found", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStarts.swift",
+     "old": "if session.pathsTurn == shown || session.isFinding {", "new": "if true {",
+     "expect": "killed", "filter": "ProcessLabStartsTests/testALateAnswerToATakingDoesNotThrowAwayANewSearch"},
+    {"name": "a_list_is_dropped_while_a_search_runs", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStarts.swift",
+     "old": "        guard !session.isFinding else { return isShownGone = true }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabStartsTests/testALateAnswerToATakingDoesNotThrowAwayANewSearch"},
+    {"name": "a_list_that_is_gone_stands_again_after_a_refusal", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStarts.swift",
+     "old": "            if isGone { dropShown() }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabStartsTests/testAListThatTheToolPutAwayDoesNotComeBackWithARefusal"},
+    {"name": "a_list_that_is_gone_is_remembered_for_the_next_search", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStarts.swift",
+     "old": "        let isGone = isShownGone\n        isShownGone = false\n", "new": "        let isGone = isShownGone\n",
+     "expect": "killed", "filter": "ProcessLabStartsTests/testALateAnswerToATakingDoesNotThrowAwayANewSearch"},
+    {"name": "a_taking_covers_a_search_that_began_meanwhile", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStarts.swift",
+     "old": "turn != mine || session.pathsTurn != shown {", "new": "turn != mine {",
+     "expect": "killed", "filter": "ProcessLabStartsTests/testASearchThatBeginsDuringATakingStays"},
+    {"name": "a_start_is_handed_in_after_the_cancel", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStarts.swift",
+     "old": "        guard turn == mine else { return }      // cancelled at once: what the tool is handed now nobody would let go of\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabStartsTests/testACancelAtOnceHandsNothingIn"},
+    {"name": "a_list_is_handed_in_after_the_cancel", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStarts.swift",
+     "old": "        guard turn == mine else { return false }        // cancelled at once: the tool keeps what it has\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabStartsTests/testACancelAtOnceHandsNothingIn"},
+    {"name": "a_check_begins_after_the_cancel", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStarts.swift",
+     "old": "                guard let self, turn == mine else { return }\n                if !isHandedIn {", "new": "                guard let self else { return }\n                if !isHandedIn {",
+     "expect": "killed", "filter": "ProcessLabStartsTests/testACancelAtOnceHandsNothingIn"}
+  ]
+}

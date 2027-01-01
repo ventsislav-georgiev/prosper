@@ -466,11 +466,16 @@ final class ProcessMemoryToolCheckTests: XCTestCase {
             // One that came while the call waited for its turn; the same cancel once more behind it does not count again.
             var since = rig.work.cancels
             rig.work.cancel()
+            // #3687: it ends where it is, and not only when all of the list was looked at.
+            let reads = Shared(0)
+            target.onRead = { _ in reads.change { $0 += 1 } }
             XCTAssertEqual(try rig.work.answer(.takePaths(other), since: since), .refused(.cannotTake))
+            XCTAssertEqual(reads.value, 0, "nothing of the program is read for it")
             since = rig.work.cancels
             rig.work.cancel(isAgain: true)
             rig.work.cancel(set: 3)
             XCTAssertEqual(try rig.work.answer(.takePaths(other), since: since), .pathsTaken(count: 28, depth: UInt8(PointerSearchSettings().depth)))
+            XCTAssertGreaterThan(reads.value, 0, "one that is taken reads it")
         }
         XCTAssertEqual(open(size), 1, "the clone")
         XCTAssertEqual(rig.names(), [])

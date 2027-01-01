@@ -159,7 +159,7 @@ final class ProcessLabSession: ObservableObject {
         (pointersNo, pointerPaths) = (nil, found.map(PointerPaths.there) ?? .none)
     }
     /// Goes up with each search for paths: a page of those before it does not count.
-    private var pathsTurn = 0
+    private(set) var pathsTurn = 0
     /// #3451
     let pause: ProcessLabPause
     /// #3503: what the person changed in the open program.
@@ -1020,7 +1020,7 @@ final class ProcessLabSession: ObservableObject {
 
     // MARK: the paths in it
 
-    private var isFinding: Bool {
+    var isFinding: Bool {
         switch pointerPaths {
         case .running, .asks: true
         case .none, .there, .failed: false

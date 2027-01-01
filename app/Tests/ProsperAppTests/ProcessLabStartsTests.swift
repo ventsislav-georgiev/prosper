@@ -735,6 +735,259 @@ final class ProcessLabStartsTests: XCTestCase {
         XCTAssertEqual(s.starts.list?.count, 37)
     }
 
+    // MARK: #3687: an answer that comes when something else is on screen
+
+    private func letGos(_ s: Stage) -> Int { s.tool.startsAsked.filter { $0 == .letGo }.count }
+    /// Search for paths, up to the question to the tool.
+    private func beginPaths(_ s: Stage) async {
+        type(s, 0x3000)
+        XCTAssertTrue(s.model.whyNotSearch == nil, s.model.whyNotSearch ?? "")
+        s.model.search()
+        await reachPaths(s)
+    }
+    private func reachPaths(_ s: Stage) async {
+        func asks(_ isIt: (MemoryAsk) -> Bool) -> Bool { s.tool.open.last.map { isIt($0.ask) } ?? false }
+        func isMap(_ ask: MemoryAsk) -> Bool { if case .makeMap = ask { true } else { false } }
+        func isPaths(_ ask: MemoryAsk) -> Bool { if case .findPaths = ask { true } else { false } }
+        await until("a map or the search") { asks(isMap) || asks(isPaths) }
+        if asks(isMap) {
+            s.tool.answerNewest(.success(.started))
+            await s.rig.settle()
+            await s.rig.say(.mapMade(MemoryMapMade(pointers: 1200, size: 1 << 20, hasGaps: false, hasLoaded: false)))
+        }
+        await until("the search for paths") { asks(isPaths) }
+    }
+    private func endPaths(_ s: Stage) async { await s.rig.say(.pathsFound(MemoryPathsFound(count: 12, end: .done))) }
+    private func assertSearchShown(_ s: Stage, _ what: String, line: UInt = #line) {
+        XCTAssertEqual(s.model.found?.count, 12, what, line: line)
+        XCTAssertFalse(s.model.isBusy || s.starts.isBusy, what, line: line)
+        XCTAssertTrue(s.starts.list == nil && s.starts.checked == nil && s.starts.heldWords == nil, what, line: line)
+    }
+
+    func testALateAnswerToATakingDoesNotThrowAwayANewSearch() async {
+        for act in [ProcessLabStarts.Act.cancel, .forget] {
+            for isDone in [false, true] {
+                let s = await third(), what = "\(act), the new search is done: \(isDone)"
+                await beginValueSearch(s)
+                await s.rig.answer(.success(.started))
+                s.model.isVisible = true
+                await until("handed in") { !s.tool.tellers.isEmpty }
+                s.starts.press(act)
+                await s.rig.say(.done(found: 3, set: 1))
+                XCTAssertFalse(s.rig.session.isSearching, what)
+                await beginPaths(s)
+                s.tool.answerNewest(.success(.started))
+                await s.rig.settle()
+                if isDone { await endPaths(s) }
+                let before = letGos(s)
+                s.tool.tell(.success(.pathsTaken(count: 37, depth: 5)))
+                await until("what was taken all the same is let go") { self.letGos(s) == before + 1 }
+                await s.rig.settle()
+                XCTAssertEqual(s.tool.letGoRests.last, false, what)
+                XCTAssertEqual(s.model.isBusy, !isDone, what)
+                if !isDone { await endPaths(s) }
+                assertSearchShown(s, what)
+                // What it found is in the tool, so it stands again when the next search is refused.
+                await beginPaths(s)
+                s.tool.answerNewest(.failure(.scan(.alreadyScanning)))
+                await until("refused") { !s.model.isBusy }
+                assertSearchShown(s, what)
+            }
+        }
+    }
+
+    func testATakingThatIsNotLateShowsItsList() async {
+        let s = await third()
+        await beginValueSearch(s)
+        await s.rig.answer(.success(.started))
+        s.model.isVisible = true
+        await until("handed in") { !s.tool.tellers.isEmpty }
+        let before = letGos(s)
+        s.tool.tell(.success(.pathsTaken(count: 37, depth: 5)))
+        await until("taken") { !s.starts.isBusy }
+        await s.rig.settle()
+        XCTAssertEqual(s.model.found?.count, 37)
+        XCTAssertEqual(s.model.depth, 5)
+        XCTAssertEqual(s.starts.heldWords, "each held in 2 starts")
+        XCTAssertEqual(letGos(s), before)
+        XCTAssertTrue(s.rig.session.isSearching)
+    }
+
+    /// The tool refuses the new search, so the list before it stands again; but not when the tool had put that one away for the late one.
+    func testAListThatTheToolPutAwayDoesNotComeBackWithARefusal() async {
+        for isTaken in [true, false] {
+            let s = await third(), what = "taken: \(isTaken)"
+            await check(s, kept: 31)
+            s.starts.press(.showAll)
+            await until("handed in") { !s.tool.tellers.isEmpty }
+            s.starts.press(.cancel)
+            await beginPaths(s)
+            s.tool.tell(isTaken ? .success(.pathsTaken(count: 37, depth: 5)) : .failure(.cannotTake))
+            await s.rig.settle()
+            XCTAssertTrue(s.model.isBusy, what)
+            s.tool.answerNewest(.failure(.scan(.alreadyScanning)))
+            await until("refused") { !s.model.isBusy }
+            await s.rig.settle()
+            XCTAssertEqual(s.model.found?.count, isTaken ? nil : 31, what)
+            XCTAssertTrue(s.model.note != nil, "why: \(what)")
+            XCTAssertEqual(s.starts.checked?.count, 31, what)
+        }
+    }
+
+    /// The program goes while that search runs: what was put away in its tool says nothing of the next one's.
+    func testAListThatIsGoneWithItsProgramIsNotMissedInTheNext() async {
+        let s = await third()
+        await check(s, kept: 31)
+        s.starts.press(.showAll)
+        await until("handed in") { !s.tool.tellers.isEmpty }
+        s.starts.press(.cancel)
+        await beginPaths(s)
+        s.tool.tell(.success(.pathsTaken(count: 37, depth: 5)))
+        await s.rig.settle()
+        XCTAssertTrue(s.model.isBusy)
+        await open(s, Self.run(4))
+        s.model.isVisible = true
+        await until("handed in") { !s.tool.tellers.isEmpty }
+        s.tool.tell(.success(.pathsTaken(count: 31, depth: 5)))
+        await until("taken") { !s.starts.isBusy }
+        await beginPaths(s)
+        s.tool.answerNewest(.failure(.scan(.alreadyScanning)))
+        await until("refused") { !s.model.isBusy }
+        await s.rig.settle()
+        XCTAssertEqual(s.model.found?.count, 31)
+    }
+
+    /// Search for paths was pressed first, and its address was still being worked out when the taking began.
+    func testASearchThatBeginsDuringATakingStays() async {
+        let s = await third()
+        await check(s, kept: 31)
+        s.model.search()
+        s.starts.press(.showAll)
+        await until("handed in") { !s.tool.tellers.isEmpty }
+        await reachPaths(s)
+        s.tool.answerNewest(.success(.started))
+        await s.rig.settle()
+        XCTAssertTrue(s.starts.isBusy)
+        let before = letGos(s)
+        s.tool.tell(.success(.pathsTaken(count: 37, depth: 5)))
+        await until("the taking is over") { !s.starts.isBusy }
+        await s.rig.settle()
+        XCTAssertEqual(letGos(s), before + 1)
+        XCTAssertTrue(s.model.isBusy)
+        await endPaths(s)
+        assertSearchShown(s, "the search")
+    }
+
+    /// The list of a start was on screen before the search: forgetting takes that one, also when it would stand again, and not what is found.
+    func testForgettingDuringASearchTakesOnlyTheListOfTheStart() async {
+        for isRefused in [false, true] {
+            let s = await third(), what = "refused: \(isRefused)"
+            s.model.isVisible = true
+            await until("handed in") { !s.tool.tellers.isEmpty }
+            s.tool.tell(.success(.pathsTaken(count: 37, depth: 5)))
+            await until("taken") { !s.starts.isBusy }
+            await beginPaths(s)
+            s.starts.press(.forget)
+            await s.rig.settle()
+            XCTAssertTrue(s.model.isBusy, what)
+            s.tool.answerNewest(isRefused ? .failure(.scan(.alreadyScanning)) : .success(.started))
+            await s.rig.settle()
+            if isRefused {
+                XCTAssertTrue(s.model.found == nil && !s.model.isBusy, what)
+            } else {
+                await endPaths(s)
+                assertSearchShown(s, what)
+            }
+        }
+    }
+
+    /// Cancelled before the tool was asked: it is not asked any more.
+    func testACancelAtOnceHandsNothingIn() async {
+        var s = await two()
+        s.starts.press(.search)
+        s.starts.press(.cancel)
+        await s.rig.settle()
+        XCTAssertTrue(s.tool.tellers.isEmpty, "a start")
+
+        s = await third()
+        await check(s, kept: 31)
+        s.starts.press(.showAll)
+        s.starts.press(.cancel)
+        await s.rig.settle()
+        XCTAssertTrue(s.tool.tellers.isEmpty, "a list")
+        XCTAssertEqual(s.model.found?.count, 31)
+
+        s = await third()
+        s.model.isVisible = true
+        await until("handed in") { !s.tool.tellers.isEmpty }
+        s.tool.tell(.success(.pathsTaken(count: 37, depth: 5)))
+        await until("taken") { !s.starts.isBusy }
+        type(s, 0x3000)
+        s.starts.press(.check)
+        // Between the address and the question to the tool.
+        let inner = s.model.goTo.onGo, told = Told()
+        s.model.goTo.onGo = { [starts = s.starts] address in
+            inner?(address)
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                starts.press(.cancel)
+                told.all.append("cancelled")
+            } }
+        }
+        await until("cancelled") { !told.all.isEmpty }
+        await s.rig.settle()
+        XCTAssertFalse(s.tool.asked.contains(.checkPaths(0x3000)), "a check")
+        XCTAssertFalse(s.starts.isBusy)
+        XCTAssertEqual(s.model.found?.count, 37)
+    }
+
+    /// The other answers that can come late: to a start that was handed in, to a file that was asked for, and the end of a check.
+    func testNoOtherLateAnswerTouchesANewSearch() async {
+        func search(_ s: Stage, _ what: String, _ late: () async -> Void) async {
+            await beginPaths(s)
+            s.tool.answerNewest(.success(.started))
+            await s.rig.settle()
+            await late()
+            await s.rig.settle()
+            XCTAssertTrue(s.model.isBusy, what)
+            await endPaths(s)
+            assertSearchShown(s, what)
+        }
+        var s = await two()
+        s.starts.press(.search)
+        await until("a start is handed in") { !s.tool.tellers.isEmpty }
+        s.starts.press(.cancel)
+        await search(s, "a start") { s.tool.tell(.success(.startTaken(isOtherBuild: true))) }
+        XCTAssertFalse(s.starts.isOtherBuild)
+
+        s = await two()
+        await beginSearch(s)
+        await s.rig.answer(.success(.started))
+        await s.rig.say(.pathsFound(MemoryPathsFound(count: 37, end: .done)))
+        await until("the list is asked for") { !s.tool.givers.isEmpty }
+        s.starts.press(.cancel)
+        await search(s, "the file of a list") { await s.give(5000) }
+
+        s = await stage()
+        await beginSave(s, 0x1000)
+        await map(s)
+        await until("the map is asked for") { !s.tool.givers.isEmpty }
+        s.starts.press(.cancel)
+        await search(s, "the file of a map") { await s.give(9) }
+        XCTAssertTrue(s.starts.starts.isEmpty)
+
+        s = await third()
+        await beginCheck(s)
+        await s.rig.say(.pathsChecked(MemoryPathsChecked(before: 37, kept: 31)))
+        await until("what is left is asked for") { !s.tool.givers.isEmpty }
+        s.starts.press(.forget)
+        await search(s, "the file of a check") { await s.give(4000) }
+
+        s = await third()
+        await beginCheck(s)
+        s.starts.press(.forget)
+        await search(s, "the end of a check") { await s.rig.say(.pathsChecked(MemoryPathsChecked(before: 37, kept: 31))) }
+    }
+
     // MARK: #3618: what VoiceOver is told
 
     func testTheEndOfEachWorkIsToldOnceAndNeverWhileHidden() async {
