@@ -349,6 +349,9 @@ import WebKit
     private var limitAt = ContinuousClock.now
     /// A lost load was stopped: a start that comes until then all the same is stopped too.
     private var stopsUntil: ContinuousClock.Instant?
+    /// #3624: the load the person stopped (or the app gave up). It may start long after `stopsUntil`, and it is stopped whenever that is.
+    /// Known by itself, because the same address may be asked for again at once. Until the next ask or step, or the end of the page.
+    private(set) var halted: WKNavigation?
     /// #2856: the load is stopped as soon as it starts.
     private(set) var isStopping = false
     /// #2858: the person's reload or an agent's (#2958), until it starts, is refused or is given up, also after a stop.
@@ -533,6 +536,7 @@ import WebKit
     /// What `load`, `reload`, `replaced` or the repeat asks for; nothing is known of its way yet.
     private func asks(_ new: URLRequest?, again: Bool = false) {
         (request, isRepeat, wasPassed, isLost, ahead) = (new, again, false, false, nil)
+        halted = nil
         (asksPart, partMayStart) = (nil, false)
         if !again { leaves = nil }
     }
@@ -595,8 +599,13 @@ import WebKit
     private func endsLost() {
         (isAsking, isStopping, isLost, wasPassed, reloading) = (false, false, false, false, nil)
         stopsUntil = ContinuousClock.now + Self.startTime
+        halted = asked
         view.stopLoading()
     }
+
+    private func isHalted(_ navigation: WKNavigation?) -> Bool { navigation != nil && navigation === halted }
+    /// An answer of a server now is one to the halted load: it started, and nothing has since.
+    var repliesToHalted: Bool { isHalted(newest) }
 
     /// Begins a load of the app and answers after its end, or after `limit`. `atStart`: after its start, with nil.
     private func ends(within limit: Duration, atStart: Bool = false, _ begin: () -> Void) async -> WebOpenState? {
@@ -670,7 +679,10 @@ import WebKit
     }
 
     /// #2858: the person steps back or forward.
-    func takes(step navigation: WKNavigation?) { step = navigation }
+    func takes(step navigation: WKNavigation?) {
+        step = navigation
+        if navigation != nil { halted = nil }
+    }
 
     /// #2858: the guard lets a step back or forward go on, or a redirect of one.
     func steps() { (isStepping, stepWouldResend) = (step != nil, false) }
@@ -728,6 +740,7 @@ import WebKit
         }
         (isAsking, isStopping, isStepping) = (false, false, false)
         (isLost, wasPassed) = (false, false)
+        if awaitsCommit, !followed { halted = newest }   // it started, and WebKit may lose this stop too
         view.stopLoading()
     }
 
@@ -810,6 +823,7 @@ import WebKit
         view.guardian.block = nil
         console()?.ended()
         view.input.dropNet()
+        halted = nil
         (step, isStepping) = (nil, false)
         last = shown ?? last
         committed = nil
@@ -846,6 +860,7 @@ import WebKit
             stopsUntil = nil
             if ContinuousClock.now < end { view.stopLoading() }
         }
+        if isHalted(navigation) { view.stopLoading() }
         if isPart, isLost, request != nil { waits(for: navigation) }   // the page loaded anew is all a reload wants
         (step, stepWouldResend) = (nil, false)
         guard navigation === asked || isReload || isStepping || isPart else { return }
@@ -855,6 +870,7 @@ import WebKit
         if isStopping {
             isStopping = false
             wasPassed = false
+            halted = navigation
             view.stopLoading()
         }
     }
@@ -874,6 +890,7 @@ import WebKit
         // #3383: the old page anew is not what was asked for: the open that will take it away still runs.
         if !isAsking { (awaitsCommit, wasPassed, isLost) = (ahead != nil && newest === ahead || isStillOld, false, false) }
         (hasOutsideFrame, comesBack) = (comesBack, false)
+        if isHalted(navigation) { view.stopLoading() }   // too late for the page, not for what it still loads
         if hosts != nil, !endsOutside() { paged(false) }
     }
 
@@ -942,6 +959,7 @@ import WebKit
         passkeys?.end(.left)
         last = shown ?? last
         console()?.ended()
+        halted = nil
         (step, isStepping) = (nil, false)
         if renewal != nil {
             (committed, isUnnamed) = (nil, false)
@@ -1105,6 +1123,8 @@ import WebKit
             block.blocked(response.response.url)
             return decisionHandler(.cancel)
         }
+        // #3624: its page would take the place of the one the person kept with Stop.
+        if response.isForMainFrame, block?.repliesToHalted == true { return decisionHandler(.cancel) }
         let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
         let attached = disposition.lowercased().hasPrefix("attachment")
         let isAllowed = response.canShowMIMEType && !attached

@@ -46,6 +46,10 @@ private final class FragmentGate: @unchecked Sendable {
     var onMove: (@MainActor () -> Void)?
     var holds = false
     private(set) var held: [@MainActor () -> Void] = []
+    /// #3624: called once, in the turn in which the guard let a load of the app go on: WebKit loses a stop there.
+    var onLoad: (@MainActor () -> Void)?
+    /// Starts and commits are told as those of this load. `mutes`: no start is told. `takesAll`: every answer of a server is let in, without the guard.
+    var bears: WKNavigation?, mutes = false, takesAll = false
     func lets() {
         let go = held
         (holds, held) = (false, [])
@@ -70,6 +74,7 @@ private final class FragmentGate: @unchecked Sendable {
         guard isApps, moment != .before, times > 0 else {
             guardian.webView(webView, decidePolicyFor: action, decisionHandler: decisionHandler)
             if !isApps, url?.fragment != nil { onMove?() }
+            if isApps, let now = onLoad { onLoad = nil; now() }
             return
         }
         times -= 1
@@ -79,6 +84,16 @@ private final class FragmentGate: @unchecked Sendable {
             Task { try? await Task.sleep(for: .milliseconds(100)); decisionHandler(answer) }
         }
         if moment == .after { webView.evaluateJavaScript(script) { _, _ in } }
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if !mutes { guardian.webView(webView, didStartProvisionalNavigation: bears ?? navigation) }
+    }
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { guardian.webView(webView, didCommit: bears ?? navigation) }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+        if takesAll { decisionHandler(.allow) } else { guardian.webView(webView, decidePolicyFor: response, decisionHandler: decisionHandler) }
     }
 
     /// The app asks for `url`; the page moves at the moment.
@@ -1041,5 +1056,139 @@ private final class FragmentGate: @unchecked Sendable {
         await settle()
         XCTAssertEqual(mover.loads.count, 1)
         XCTAssertTrue(r.shown(id).hasPrefix(one), r.shown(id))
+    }
+
+    // MARK: #3624: a stopped load that starts late
+
+    /// The person stops a load the guard has just let go on, and the page moves within itself, so the load counts as lost.
+    private func stops(_ block: WebBlock, _ mover: FragmentMover, on page: String, isLost: Bool = true) throws {
+        let moved = try XCTUnwrap(URL(string: page + "#moved"))
+        mover.onLoad = { [weak block] in
+            block?.stop()
+            if isLost { block?.pageMoves(to: moved) }
+        }
+    }
+
+    /// The stopped load comes after all, when the wait for its start is long over. WebKit does that on a slow Mac and not when a
+    /// row wants it, so a living load bears its name here.
+    private func comesLate(_ block: WebBlock, _ mover: FragmentMover, _ url: URL) async {
+        XCTAssertTrue(block.halted != nil, "nothing was stopped, so this shows nothing")
+        mover.bears = block.halted
+        try? await Task.sleep(for: .milliseconds(1200))
+        var request = URLRequest(url: url)
+        request.timeoutInterval = WebBlockGuard.appsTimeout
+        block.view.load(request)
+    }
+
+    func testAStoppedLoadThatStartsLateShowsNothing() async throws {
+        for place in Place.allCases { for again in [false, true] {
+            let (r, id, block, server) = try await reloads(place), mover = FragmentMover(block, .before, "1"), what = "\(place) \(again ? "reload" : "load")"
+            let base = place == .far ? Self.internet : server.url(""), two = try XCTUnwrap(URL(string: base + "/two"))
+            try stops(block, mover, on: base + "/one")
+            let answer = again ? await block.reload(within: .seconds(15), toEnd: true) : await block.load(two, within: .seconds(15))
+            XCTAssertEqual(answer, WebBlock.stopped, what)
+            await comesLate(block, mover, two)
+            let came = await until { mover.loads.count == 2 && !block.view.isLoading }
+            XCTAssertTrue(came, "\(what): \(mover.loads), loading \(block.view.isLoading)")
+            await settle()
+            XCTAssertEqual(r.shown(id), base + "/one", what)
+            let mark = await js(block.view, "window.mark")
+            XCTAssertEqual(mark, "1", "\(what): another page is there")
+            XCTAssertTrue(isStill(block), "\(what): asking \(block.isAsking), moving \(block.isMoving), loading \(block.view.isLoading)")
+        } }
+    }
+
+    /// What is asked for right after the stop loads, also the very address that was stopped.
+    func testWhatIsAskedForRightAfterAStopLoads() async throws {
+        let link = { (to: String, more: String) in
+            "(()=>{const a=document.createElement('a');a.href='\(to)';\(more);a.textContent='x';document.body.append(a);a.click();return 1})()"
+        }
+        for isLost in [true, false] { for way in ["open", "link", "window", "download", "reload", "back"] {
+            if !isLost, way == "window" { continue }
+            let (r, id, block, one, two) = try await shows(.far), what = "\(way) \(isLost)", root = Self.internet + "/"
+            let there = try await r.goes(id, root, "person"), address = try XCTUnwrap(URL(string: two))
+            XCTAssertEqual(there, "loaded", what)
+            _ = await js(block.view, "(window.mark=1)")
+            let mover = FragmentMover(block, .before, "1")
+            try stops(block, mover, on: root, isLost: isLost)
+            let answer = await block.load(address, within: .seconds(15))
+            XCTAssertEqual(answer, WebBlock.stopped, what)
+            var want = two, stays = false
+            switch way {
+            case "open":
+                let next = try await r.goes(id, two, "person")
+                XCTAssertEqual(next, "loaded", what)
+            case "link": _ = await js(block.view, link(two, ""))
+            case "window": _ = await js(block.view, link(two, "a.target='_blank'"))
+            case "download":
+                (want, stays) = (root, true)
+                _ = await js(block.view, link(two, "a.download='x'"))
+            case "reload":
+                want = root
+                _ = await r.commands.reload(id)
+            default:
+                want = one
+                XCTAssertTrue(r.commands.back(id), what)
+            }
+            if way != "link", way != "download" { XCTAssertTrue(block.halted == nil, "\(what): the stopped load is kept") }
+            // A download that takes the place of a load leaves WebKit saying that it loads, with a stop and without.
+            let came = await until {
+                guard r.shown(id) == want, stays || !block.view.isLoading else { return false }
+                return await self.js(block.view, "window.mark") == (stays ? "1" : "undefined")
+            }
+            XCTAssertTrue(came, "\(what): \(r.shown(id)), loading \(block.view.isLoading)")
+            await settle()
+            XCTAssertEqual(r.shown(id), want, what)
+            XCTAssertTrue(stays || !block.view.isLoading, what)
+        } }
+    }
+
+    /// The stop at the start is lost too: the answer of the server is turned down, and a page that gets in all the same loads nothing more.
+    func testAStoppedLoadWhoseStopAtTheStartIsLostEndsToo() async throws {
+        for gets in [false, true] {
+            let (r, id, block, one, two) = try await shows(.near), mover = FragmentMover(block, .before, "1")
+            let slow = two.replacingOccurrences(of: "/two", with: "/slow"), address = try XCTUnwrap(URL(string: gets ? slow : two))
+            (mover.mutes, mover.takesAll) = (true, gets)
+            try stops(block, mover, on: one)
+            let answer = await block.load(address, within: .seconds(15))
+            XCTAssertEqual(answer, WebBlock.stopped)
+            block.started(block.halted)
+            await comesLate(block, mover, address)
+            let asked = await until { r.near.saw(address.path) == 1 }
+            XCTAssertTrue(asked, "the load did not start, so this shows nothing")
+            let isOver = await until { !block.view.isLoading && (!gets || r.shown(id) == slow) }
+            XCTAssertTrue(isOver, "\(gets): loading \(block.view.isLoading), \(r.shown(id))")
+            await settle()
+            XCTAssertEqual(r.shown(id), gets ? slow : one)
+        }
+    }
+
+    /// The load had started when the person stopped it, and this stop is lost.
+    func testALoadStoppedAfterItsStartShowsNothing() async throws {
+        let (r, id, block, one, two) = try await shows(.near), mover = FragmentMover(block, .before, "1"), address = try XCTUnwrap(URL(string: two))
+        (r.gate.path, r.gate.holds) = ("/two", true)
+        let going = Task { await block.load(address, within: .seconds(15)) }
+        let started = await until { r.near.saw("/two") == 1 && !block.isAsking }
+        XCTAssertTrue(started, "the load did not start, so this shows nothing")
+        block.stop()
+        let answer = await going.value
+        XCTAssertEqual(answer, WebBlock.stopped)
+        r.gate.holds = false
+        await comesLate(block, mover, address)
+        let came = await until { mover.loads.count == 2 && !block.view.isLoading }
+        XCTAssertTrue(came, "\(mover.loads), loading \(block.view.isLoading)")
+        await settle()
+        XCTAssertEqual(r.shown(id), one)
+    }
+
+    func testAStoppedLoadIsLetGoWithItsPage() async throws {
+        for end in ["close", "process"] {
+            let (r, id, block, one, two) = try await shows(.near), mover = FragmentMover(block, .before, "1"), address = try XCTUnwrap(URL(string: two))
+            try stops(block, mover, on: one)
+            _ = await block.load(address, within: .seconds(15))
+            XCTAssertTrue(block.halted != nil, end)
+            if end == "close" { r.blocks.close(id) } else { block.processEnded() }
+            XCTAssertTrue(block.halted == nil, end)
+        }
     }
 }

@@ -1,0 +1,27 @@
+{
+  "entry": 3624,
+  "filter": "WebFragmentTests",
+  "mutants": [
+    {"name": "m1_the_stopped_load_is_not_remembered", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        halted = asked\n", "new": "",
+     "expect": "killed", "filter": "WebFragmentTests/testAStoppedLoadThatStartsLateShowsNothing", "note": "as before #3624: its page appears when it starts more than a second after the stop"},
+    {"name": "m2_remembered_by_its_address", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "{ navigation != nil && navigation === halted }", "new": "{ navigation != nil && halted != nil && view.url == request?.url }",
+     "expect": "killed", "filter": "WebFragmentTests/testWhatIsAskedForRightAfterAStopLoads", "note": "a link to the address that was stopped does not load"},
+    {"name": "m3_never_let_go", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        halted = nil\n        (asksPart, partMayStart) = (nil, false)\n", "new": "        (asksPart, partMayStart) = (nil, false)\n",
+     "expect": "killed", "filter": "WebFragmentTests/testWhatIsAskedForRightAfterAStopLoads", "note": "the stopped load is kept after the next ask"},
+    {"name": "m4_its_answer_is_let_in", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        if response.isForMainFrame, block?.repliesToHalted == true { return decisionHandler(.cancel) }\n", "new": "",
+     "expect": "killed", "filter": "WebFragmentTests/testAStoppedLoadWhoseStopAtTheStartIsLostEndsToo", "note": "the stop at the start is lost too, and the page appears"},
+    {"name": "m5_its_page_loads_on", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        if isHalted(navigation) { view.stopLoading() }   // too late for the page, not for what it still loads\n", "new": "",
+     "expect": "killed", "filter": "WebFragmentTests/testAStoppedLoadWhoseStopAtTheStartIsLostEndsToo", "note": "a page that got in all the same goes on loading"},
+    {"name": "m6_kept_after_the_process", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        console()?.ended()\n        halted = nil\n", "new": "        console()?.ended()\n",
+     "expect": "killed", "filter": "WebFragmentTests/testAStoppedLoadIsLetGoWithItsPage", "note": "the web process ended, and the load of it is still kept"},
+    {"name": "m7_a_started_load_is_not_remembered", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        if awaitsCommit, !followed { halted = newest }   // it started, and WebKit may lose this stop too\n", "new": "",
+     "expect": "killed", "filter": "WebFragmentTests/testALoadStoppedAfterItsStartShowsNothing", "note": "the stop came after the start and was lost: the page appears"}
+  ]
+}

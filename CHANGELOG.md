@@ -285,6 +285,7 @@ tag from the now-released section and put it on the new top draft.
 - A browser pane you share with Claude is safer: Claude can no longer open, read or use pages where accounts,
   administrators or saved passwords are managed, and once you have signed in on a page, only you press on sign-in and
   permission pages. (#3621)
+- Browser pane: a page no longer appears after you pressed Stop, when it starts late. (#3624)
 
 ## v2.215.0
 
