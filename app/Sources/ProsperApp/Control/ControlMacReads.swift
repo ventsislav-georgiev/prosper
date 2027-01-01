@@ -402,7 +402,7 @@ extension ControlProcesses {
         switch state {
         case .on: "on"
         case .off: "off"
-        case .needsApproval: "not allowed"
+        case .notAllowed: "not allowed"
         case .notKnown: nil
         }
     }
