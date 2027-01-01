@@ -529,11 +529,12 @@ final class ProcessLabTabRowTests: XCTestCase {
     // MARK: who may
 
     /// The button, the menus and the keys make, close, bring back and name a tab. No agent, script or command does.
+    /// A script cancels the one search of its own seat (#3611), no tab's.
     func testOnlyTheRowTheMenusAndTheKeysDoAnythingWithTabs() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
         let row = "ProcessLabTabRow.swift"
         // The calls of the session stand in the one file; those of the model where a person presses.
-        let inLab = [".newTab(": [String](), ".addTab(": [row], ".reopen(": [row], ".close(tab:": [row], "session.rename(": [row], ".cancelSearch(of:": [row]]
+        let inLab = [".newTab(": [String](), ".addTab(": [row], ".reopen(": [row], ".close(tab:": [row], "session.rename(": [row], ".cancelSearch(of:": [row, "ProcessLabScriptSeat.swift"]]
         let anywhere = ["pressNewTab(": [row, "ProcessLabOwnNamesGoTo.swift"], "pressReopen(": [row, "ProcessLabOwnNamesGoTo.swift"], "pressClose(": [row], "keepName(": [row],
                         "keyOfTabs(": [row, "ProcessLabModel.swift"], "keyClosesTab(": [row, "ProcessLabWindow.swift"]]
         var found: [String: Set<String>] = [:], count = 0
