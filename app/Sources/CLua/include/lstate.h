@@ -117,6 +117,22 @@ typedef struct CallInfo CallInfo;
 #define nyci	(0x10000 | 1)
 
 
+/*
+** #3544: the count above says nothing of how large the frames are, and a
+** call a host function makes back into the main thread of a state starts
+** from that thread's own, lower count. So the stack itself is looked at too:
+** true if this C stack is down to its last quarter and LUAI_CSTACKLEAF.
+** 'cstackfloor' is set by luaE_setcstack (clua_stack.c) for the system
+** thread in use.
+*/
+#define cstackbelow(p)	((const char *)__builtin_frame_address(0) < (p))
+#define cstacklow(L)	l_unlikely(cstackbelow(G(L)->cstackfloor))
+
+/* for what runs without a further look: one C function (a pattern match) */
+#define LUAI_CSTACKLEAF		(48 * 1024)
+
+/* of it, for a message handler that runs once the stack is low */
+#define LUAI_CSTACKHANDLER	(24 * 1024)
 
 
 struct lua_longjmp;  /* defined in ldo.c */
@@ -300,6 +316,7 @@ typedef struct global_State {
   TString *strcache[STRCACHE_N][STRCACHE_M];  /* cache for strings in API */
   lua_WarnFunction warnf;  /* warning function */
   void *ud_warn;         /* auxiliary data to 'warnf' */
+  const char *cstackfloor;  /* #3544: see 'cstacklow'; NULL: no limit */
 } global_State;
 
 
@@ -397,6 +414,7 @@ LUAI_FUNC void luaE_setdebt (global_State *g, l_mem debt);
 LUAI_FUNC void luaE_freethread (lua_State *L, lua_State *L1);
 LUAI_FUNC CallInfo *luaE_extendCI (lua_State *L, int err);
 LUAI_FUNC void luaE_shrinkCI (lua_State *L);
+LUAI_FUNC void luaE_setcstack (lua_State *L);
 LUAI_FUNC void luaE_checkcstack (lua_State *L);
 LUAI_FUNC void luaE_incCstack (lua_State *L);
 LUAI_FUNC void luaE_warning (lua_State *L, const char *msg, int tocont);

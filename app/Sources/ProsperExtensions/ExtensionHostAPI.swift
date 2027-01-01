@@ -964,11 +964,7 @@ package struct ExtensionHost: Sendable {
         // Stays alive past the bootstrap nil-out (assembled in the UI bootstrap,
         // alongside the pure-Lua encoder), like http / fs / apps.
         lua.register("__h_json_decode") { rt in
-            let s = rt.stringArgument(1) ?? ""
-            guard let data = s.data(using: .utf8),
-                  let obj = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
-            else { rt.pushNil(); return 1 }
-            rt.pushJSON(obj)
+            rt.pushJSON(text: rt.stringArgument(1) ?? "")
             return 1
         }
 

@@ -33,6 +33,9 @@ import Foundation
 ///   protected call would catch a refusal there); a host function that leaves the
 ///   runtime over its cap fails once it has returned. The host reads and writes
 ///   globals raw, so no script metamethod runs outside a call.
+/// - **Stack** (#3544): Lua looks at the stack of the thread it runs on, whichever that is, at each call that takes some
+///   of it, and ends a script that nests too deep with "C stack overflow" while more than a quarter is still free. So a
+///   queue's thread (512 KB) is as safe as the main one; a script nests less deep there. The JSON helpers look too.
 /// - **Stop and clock** (#3523), both off unless the host asks: a `LuaStop` given at `init` ends a call from any
 ///   thread, and `limit` ends an outermost call after that much real time, host functions included. Either ends the
 ///   call as a spent budget does, with an error of its own.
@@ -413,7 +416,7 @@ public final class LuaRuntime {
     /// - `null` / anything unsupported → nil
     ///
     /// Net stack effect: +1 (0 when the calling thread's stack is full). Recursion is depth-bounded and grows the C stack so
-    /// pathological nesting can't crash the host.
+    /// pathological nesting can't crash the host. A text from outside goes through `pushJSON(text:)` (#3544).
     public func pushJSON(_ value: Any, depth: Int32 = 0) {
         guard depth < 256, lua_checkstack(thread, 3) != 0 else {
             // R1154-2: below the top level the parent's check left room for this nil; at the top a full stack skips
@@ -455,6 +458,24 @@ public final class LuaRuntime {
         }
     }
 
+    /// Push the value of a JSON text (see `pushJSON`), nil for a malformed one. #3544: Foundation goes one call deeper for
+    /// each array or object inside another, up to 512, which a 512 KB stack does not hold: a text too deep for the stack
+    /// left is not read, and the running host call fails with an error when it returns.
+    package func pushJSON(text: String) {
+        var text = text
+        let depth = text.withUTF8 { bytes in
+            bytes.withMemoryRebound(to: CChar.self) { clua_json_depth($0.baseAddress, $0.count) }
+        }
+        guard depth <= 512 else { return pushNil() }   // Foundation reads no deeper
+        guard depth <= clua_stack_left() / Int(CLUA_STACK_JSON_LEVEL) else {
+            clua_host_refuse(L, CLUA_REFUSED_STACK)
+            return pushNil()
+        }
+        guard let value = try? JSONSerialization.jsonObject(with: Data(text.utf8), options: [.fragmentsAllowed])
+        else { return pushNil() }
+        pushJSON(value)
+    }
+
     /// Serialise the Lua value at stack `index` to a JSON string, so heavy
     /// encoding happens in native code (Foundation) rather than a char-by-char
     /// Lua loop. Mirrors the in-VM encoder's shape rules: a table with keys
@@ -465,10 +486,11 @@ public final class LuaRuntime {
     ///
     /// #3552: one walk takes at most `CLUA_JSON_VALUES` values and no more text than the memory limit, is charged to the
     /// running call and hears its stop. Past any of these it returns `"null"` at once, and the host call it was made
-    /// from fails with an error when it returns: a script never sees that `"null"`.
+    /// from fails with an error when it returns: a script never sees that `"null"`. So does a value that nests deeper
+    /// than the stack left allows (#3544).
     public func encodeJSON(at index: Int32) -> String {
         let top = lua_gettop(thread)
-        var walk = JSONWalk()
+        var walk = JSONWalk(levels: clua_stack_left() / Int(CLUA_STACK_JSON_LEVEL))
         guard let obj = try? toJSONValue(at: index, depth: 0, &walk) else {
             lua_settop(thread, top)   // the keys and values it was at
             return "null"
@@ -483,6 +505,8 @@ public final class LuaRuntime {
     /// #3552: what one `encodeJSON` has met so far.
     private struct JSONWalk {
         struct Over: Error {}
+        /// #3544: how deep the stack left lets the walk go, and Foundation after it.
+        let levels: Int
         var values = 0
         var bytes = 0
     }
@@ -495,6 +519,10 @@ public final class LuaRuntime {
     private func toJSONValue(at index: Int32, depth: Int32, _ walk: inout JSONWalk) throws -> Any {
         try charge(Int(CLUA_WORK_JSON_VALUE))
         guard depth < 256 else { return NSNull() }
+        guard depth < walk.levels else {
+            clua_host_refuse(L, CLUA_REFUSED_STACK)
+            throw JSONWalk.Over()
+        }
         let t = lua_type(thread, index)
         if t == LUA_TBOOLEAN {
             return lua_toboolean(thread, index) != 0

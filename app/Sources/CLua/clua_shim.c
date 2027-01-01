@@ -5,6 +5,7 @@
 #include <string.h>
 #include <time.h>
 #include "clua_shim.h"
+#include "clua_stack.h"
 #include "lstate.h"  /* #1126: L->allowhook */
 #include "ldebug.h"  /* #1145: luaG_runerror */
 #include "ltable.h"  /* #3552: luaH_realasize */
@@ -454,6 +455,10 @@ static int host_call(lua_State *L) {
     }
     if (over) {
         lua_pushliteral(L, "not enough memory");
+        return lua_error(L);
+    }
+    if (was && refused == CLUA_REFUSED_STACK) {
+        lua_pushliteral(L, "C stack overflow"); /* #3544: as Lua says it */
         return lua_error(L);
     }
     if (was && refused == CLUA_REFUSED_VALUES) {

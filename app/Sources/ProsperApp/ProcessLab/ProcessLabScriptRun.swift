@@ -49,8 +49,8 @@ final class ProcessLabScriptRun: @unchecked Sendable {
     func begin(_ text: String) {
         let thread = Thread { self.work(text) }
         thread.name = Self.threadName
-        // The language lets 200 calls through C stand in each other (a gsub in a gsub ...): about 450 KB, twice that in a debug
-        // build. A thread has 512 KB if nobody asks for more, and past its end the whole app ends.
+        // The language lets 200 calls through C stand in each other (a gsub in a gsub ...): about 450 KB, and 1,100 KB in a debug
+        // build. A thread has 512 KB if nobody asks for more, and there a script is told "C stack overflow" sooner (#3544).
         thread.stackSize = 8 << 20
         thread.start()
     }

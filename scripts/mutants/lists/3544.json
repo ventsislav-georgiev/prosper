@@ -1,0 +1,18 @@
+{
+  "entry": 3544,
+  "filter": "LuaStackTests",
+  "mutants": [
+    {"name": "m1_a_call_does_not_look_at_the_stack", "file": "app/Sources/CLua/ldo.c",
+     "old": "  if (l_unlikely(getCcalls(L) >= LUAI_MAXCCALLS) || cstacklow(L)) {", "new": "  if (l_unlikely(getCcalls(L) >= LUAI_MAXCCALLS)) {",
+     "expect": "killed", "filter": "LuaStackTests/testALaneOutlivesEachWayToNest", "note": "each script ends itself in the last quarter of the stack"},
+    {"name": "m2_the_stack_of_the_first_thread_is_kept", "file": "app/Sources/CLua/ldo.c",
+     "old": "  if (G(L)->mainthread->errorJmp == NULL)  /* #3544: the host enters Lua */", "new": "  if (G(L)->cstackfloor == NULL)",
+     "expect": "killed", "filter": "LuaStackTests/testTheMainThreadKeepsTheWholeDepthAndAStateMayChangeThreads", "note": "the script ends itself in the last quarter, or is refused at once"},
+    {"name": "m3_a_handler_goes_on_to_the_count", "file": "app/Sources/CLua/lstate.c",
+     "old": "            cstackbelow(G(L)->cstackfloor - LUAI_CSTACKHANDLER)))", "new": "            0))",
+     "expect": "killed", "filter": "LuaStackTests/testALaneOutlivesEachWayToNest", "note": "the endless handler ends itself in the last quarter of the stack"},
+    {"name": "m4_a_deep_json_text_is_read", "file": "app/Sources/LuaRuntime/LuaRuntime.swift",
+     "old": "        guard depth <= clua_stack_left() / Int(CLUA_STACK_JSON_LEVEL) else {", "new": "        guard depth <= 512 else {",
+     "expect": "killed", "filter": "LuaStackTests/testALaneRefusesJSONThatIsTooDeepForIt", "note": "330 objects fit into the 512 KB there are"}
+  ]
+}

@@ -243,6 +243,8 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: View > Totals in the Header hides the totals above the list. (#3569)
 - An open X-ray panel now notices at its next refresh when a dch shim file was broken, repaired or replaced outside
   Settings, and shows what the dch in use now says. (#3307)
+- An extension whose script calls itself too deep, or reads very deeply nested JSON, now gets an error instead of
+  ending Prosper. (#3544)
 
 ## v2.215.0
 

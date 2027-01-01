@@ -4,5 +4,6 @@ module CLua {
     header "lauxlib.h"
     header "luaconf.h"
     header "clua_shim.h"
+    header "clua_stack.h"
     export *
 }

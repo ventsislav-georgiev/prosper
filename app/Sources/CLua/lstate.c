@@ -166,18 +166,25 @@ void luaE_shrinkCI (lua_State *L) {
 ** LUAI_MAXCCALLS (which means it is handling an overflow) but
 ** not much larger, does not report an error (to allow overflow
 ** handling to work).
+** #3544: a low stack counts as the last call allowed, so the error, and
+** what its handler may still do, are the same. The count goes back where
+** the error is caught (luaD_rawrunprotected).
 */
 void luaE_checkcstack (lua_State *L) {
+  if (cstacklow(L) && getCcalls(L) < LUAI_MAXCCALLS)
+    L->nCcalls += LUAI_MAXCCALLS - getCcalls(L);
   if (getCcalls(L) == LUAI_MAXCCALLS)
     luaG_runerror(L, "C stack overflow");
-  else if (getCcalls(L) >= (LUAI_MAXCCALLS / 10 * 11))
+  else if (getCcalls(L) >= (LUAI_MAXCCALLS / 10 * 11) ||
+           (cstacklow(L) &&
+            cstackbelow(G(L)->cstackfloor - LUAI_CSTACKHANDLER)))
     luaD_errerr(L);  /* error while handling stack error */
 }
 
 
 LUAI_FUNC void luaE_incCstack (lua_State *L) {
   L->nCcalls++;
-  if (l_unlikely(getCcalls(L) >= LUAI_MAXCCALLS))
+  if (l_unlikely(getCcalls(L) >= LUAI_MAXCCALLS) || cstacklow(L))
     luaE_checkcstack(L);
 }
 
@@ -384,6 +391,7 @@ LUA_API lua_State *lua_newstate (lua_Alloc f, void *ud) {
   g->ud = ud;
   g->warnf = NULL;
   g->ud_warn = NULL;
+  g->cstackfloor = NULL;
   g->mainthread = L;
   g->seed = luai_makeseed(L);
   g->gcstp = GCSTPGC;  /* no GC while building state */
