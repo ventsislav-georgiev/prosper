@@ -25,6 +25,18 @@
      "expect": "killed", "filter": "ProcessScriptReaderTests/testOnlyAFileThatIsThere", "note": "the arguments are made up"},
     {"name": "m8_free_now_is_what_could_be_cleared", "file": "app/Sources/ProsperApp/Control/ControlSystemReads.swift",
      "old": "one[\"freeNowBytes\"] = bytes(min(now, disk.total))", "new": "one[\"freeNowBytes\"] = bytes(min(disk.free, disk.total))",
-     "expect": "killed", "filter": "ControlProcessesMoreTests/testTheSpaceThatIsFreeNow"}
+     "expect": "killed", "filter": "ControlProcessesMoreTests/testTheSpaceThatIsFreeNow"},
+    {"name": "m9_lines_by_characters", "file": "app/Sources/StatsCore/TopMemoryReader.swift",
+     "old": "text.utf8.split(separator: 10, omittingEmptySubsequences: false)", "new": "text.split(separator: \"\\n\", omittingEmptySubsequences: false).map(\\.utf8)",
+     "expect": "killed", "filter": "TopMemoryReaderTests/testTheText"},
+    {"name": "m10_a_password_program_is_asked", "file": "app/Sources/StatsCore/ProcessScriptReader.swift",
+     "old": "signing.isTeamKnown, signing.team.map(protectedTeams.contains) != true,", "new": "signing.isTeamKnown,",
+     "expect": "killed", "filter": "ProcessScriptReaderTests/testAProtectedProgramIsNotAsked"},
+    {"name": "m11_an_interpreter_in_an_app_is_asked", "file": "app/Sources/StatsCore/ProcessScriptReader.swift",
+     "old": "ProcessScript.isInterpreter(program), !ProcessScript.isInAnApp(program),", "new": "ProcessScript.isInterpreter(program),",
+     "expect": "killed", "filter": "ProcessScriptReaderTests/testAProtectedProgramIsNotAsked"},
+    {"name": "m12_cut_arguments_are_read", "file": "app/Sources/StatsCore/ProcessScriptReader.swift",
+     "old": "guard !behind.isCut, let script", "new": "guard let script",
+     "expect": "killed", "filter": "ProcessScriptReaderTests/testOnlyAFileThatIsThere"}
   ]
 }

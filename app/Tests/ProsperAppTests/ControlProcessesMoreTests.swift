@@ -49,6 +49,9 @@ final class TopMemoryReaderTests: XCTestCase {
         }
         // A program that is called "x\n99 1B 1B y" writes a line of its own.
         XCTAssertEqual(TopMemoryReader.parse(top(rows + ["99 1B 1B y"], total: 4))?[99], Numbers(memory: nil, compressed: nil), "nobody knows which line is right")
+        // A name of 16 characters fills the column, so its "\r" stands right before the end of the line.
+        XCTAssertEqual(TopMemoryReader.parse(top(["5 1K 0B abcdefghijklmno\r", "6 2K 0B next"])),
+                       [5: Numbers(memory: 1_024, compressed: 0), 6: Numbers(memory: 2_048, compressed: 0)], "the program behind it is lost")
     }
 
     func testTwoCallersAndOneTop() {

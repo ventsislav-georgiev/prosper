@@ -49,12 +49,14 @@ package final class TopMemoryReader: @unchecked Sendable {      // `last` is tou
 
     /// nil: this is not the whole text. Its first line says how many programs there are.
     static func parse(_ text: String) -> [Int32: TopMemory.Numbers]? {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false), start = "Processes: "
-        guard let first = lines.first, first.hasPrefix(start), let total = Int(first.dropFirst(start.count).prefix { $0 != " " }), total > 0,
-              let top = lines.firstIndex(where: { $0.split(separator: " ") == head }) else { return nil }
+        // By bytes: a name that ends in "\r" makes one Character of it and the "\n" behind it, and the next program would be lost.
+        let lines = text.utf8.split(separator: 10, omittingEmptySubsequences: false), start = "Processes: "
+        func words(_ line: Substring.UTF8View, _ most: Int = .max) -> [Substring] { line.split(separator: 32, maxSplits: most).map { Substring($0) } }
+        guard let first = lines.first.map({ Substring($0) }), first.hasPrefix(start), let total = Int(first.dropFirst(start.count).prefix { $0 != " " }), total > 0,
+              let top = lines.firstIndex(where: { words($0) == head }) else { return nil }
         var rows: [Int32: TopMemory.Numbers] = [:], count = 0
         for line in lines[(top + 1)...] {
-            let parts = line.split(separator: " ", maxSplits: 3)
+            let parts = words(line, 3)
             guard parts.count >= 3, parts[0].utf8.allSatisfy(isDigit), let pid = Int32(parts[0]) else { continue }
             count += 1
             // A program can have a line break in its name and so write a line of its own: of two for one number neither counts.
