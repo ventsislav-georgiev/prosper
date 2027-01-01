@@ -1,0 +1,24 @@
+{
+  "entry": 3538,
+  "filter": "ProcessFullScreenTests",
+  "mutants": [
+    {"name": "m1_escape_closes_in_full_screen", "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoWindow.swift",
+     "old": "else if !full.takesEscape(event, isAsking: false), !event.isARepeat { performClose(nil) }", "new": "else if !event.isARepeat { performClose(nil) }",
+     "expect": "killed", "filter": "ProcessFullScreenTests/testEscapeInSystemInformationLeavesFullScreenFirstAndThenCloses", "note": "a window that is never shown; the toggle is a seam"},
+    {"name": "m2_the_full_frame_is_kept", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFullScreen.swift",
+     "old": "        frameName.set(window, \"\")\n", "new": "",
+     "expect": "killed", "filter": "ProcessFullScreenTests/testTheFrameOfFullScreenIsNotKept", "note": "the defaults are a dictionary of the row"},
+    {"name": "m3_the_level_stays_raised_in_full_screen", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFullScreen.swift",
+     "old": "isOnTop && !isFilling ? .floating : .normal", "new": "isOnTop ? .floating : .normal",
+     "expect": "killed", "filter": "ProcessFullScreenTests/testKeepOnTopRestsInFullScreenAndComesBack", "note": "the level of a window that is never shown"},
+    {"name": "m4_a_held_key_toggles_twice", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFullScreen.swift",
+     "old": "        if !event.isARepeat { turn() }\n", "new": "        turn()\n",
+     "expect": "killed", "filter": "ProcessFullScreenTests/testEachKeyCountsOnceAlsoHeldDown", "note": "the toggle is a seam"},
+    {"name": "m5_system_information_does_not_say_it_can", "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoWindow.swift",
+     "old": "        window.collectionBehavior.insert(.fullScreenPrimary)        // #3538\n", "new": "",
+     "expect": "killed", "filter": "ProcessFullScreenTests/testBothWindowsSayThatTheyCanFillTheScreen", "note": "a value of the window"},
+    {"name": "m6_the_menu_word_does_not_turn", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessCommands.swift",
+     "old": "title: isFull ? \"Exit Full Screen\" : \"Enter Full Screen\"", "new": "title: \"Enter Full Screen\"",
+     "expect": "killed", "filter": "ProcessFullScreenTests/testTheMenuItemTurnsItsWordAndDoesItsWork", "note": "the menu is built and not opened"}
+  ]
+}

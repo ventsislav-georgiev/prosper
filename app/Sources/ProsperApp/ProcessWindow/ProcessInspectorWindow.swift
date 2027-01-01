@@ -365,6 +365,8 @@ final class ProcessInspectorWindow {
         log.follow(isMainOpen: true)
         details.services.book.isDue = true
         model.frame.close = { [weak win] in win?.close() }
+        model.frame.isFull = { [weak win] in win?.full.isFull == true }
+        model.frame.turnFull = { [weak win] in win?.full.turn() }
         model.frame.finder.window = win
         model.frame.setOnTop = { [weak self, weak win] in
             self?.system.follow(onTop: $0)
@@ -450,6 +452,9 @@ final class ProcessInspectorWindow {
         win.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         win.titlebarAppearsTransparent = true
         win.identifier = themedIdentifier
+        win.collectionBehavior.insert(.fullScreenPrimary)       // #3538
+        win.full.watch(win)
+        win.isAsking = { [weak model] in model?.isAsking == true }
         let s = ThemeRuntime.scale
         win.setContentSize(NSSize(width: 980 * s, height: 640 * s))
         win.contentMinSize = contentMinSize(scale: s)
@@ -503,7 +508,8 @@ struct ProcessInspectorView: View {
 extension NSWindow {
     /// #3166: Keep on Top, for every window of the Process Inspector: when it opens and when the switch turns. Only the
     /// level: nothing is ordered to the front and no window takes the keys.
-    func keep(onTop: Bool) { level = onTop ? .floating : .normal }
+    /// #3538: a window that can fill the screen sets it itself, for in full screen it is the usual one.
+    func keep(onTop: Bool) { if let window = self as? ProcessFullScreenWindow { window.full.isOnTop = onTop } else { level = onTop ? .floating : .normal } }
 }
 
 /// #3021: Settings › Process Inspector, under the manifest's header: the shortcut, and nothing more.

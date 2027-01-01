@@ -44,6 +44,8 @@ enum ProcessCommand: Hashable {
     case tipArguments
     /// #3202: only in a build that has the helper.
     case allFacts
+    /// #3538
+    case fullScreen
 
     /// #3148: these are about the programs, columns, colours, rules and search of the tab Processes.
     private var isOfProcesses: Bool {
@@ -62,6 +64,8 @@ enum ProcessCommand: Hashable {
         var isOn: Bool?
         /// With Command, shown in a menu; a capital letter also with Shift. Command-P works only while the table has the keys, so no menu shows it.
         var key = ""
+        /// #3538: and with Control.
+        var isControlKey = false
     }
 
     @MainActor
@@ -144,6 +148,9 @@ enum ProcessCommand: Hashable {
         case .field(let field): return Look(title: field.title, tip: field.tip, isOn: frame.fields.contains(field))
         case .statusBar: return Look(title: "Show Status Bar", tip: "The Mac's own numbers at the bottom", isOn: frame.showsStatusBar)
         case .onTop: return Look(title: "Keep on Top", tip: "Keep this window above the windows of other apps", symbol: "pin", isOn: frame.isOnTop)
+        case .fullScreen:
+            let isFull = model.frame.isFull()
+            return Look(title: isFull ? "Exit Full Screen" : "Enter Full Screen", tip: isFull ? "Back to the size from before (Esc)" : "This window alone on the whole screen (\u{2303}\u{2318}F)", key: "f", isControlKey: true)
         case .customize:
             return Look(title: "Customize Toolbar\u{2026}", tip: frame.showsToolbar ? "Choose the buttons, their order and their texts" : "The toolbar is hidden. Switch on Show Toolbar first",
                         isEnabled: frame.showsToolbar)
@@ -219,6 +226,7 @@ enum ProcessCommand: Hashable {
             model.fieldsChanged()
         case .statusBar: frame.change { $0.showsStatusBar.toggle() }
         case .onTop: frame.change { $0.isOnTop.toggle() }
+        case .fullScreen: frame.turnFull()
         case .customize: model.choice.openToolbar()
         case .ping: model.choice.openAddress(.ping)
         case .trace: model.choice.openAddress(.trace)
@@ -295,18 +303,19 @@ struct ProcessMenu {
         + ProcessTreeOption.allCases.map { .command(.tree($0)) } + [.command(.scrollToNew), .command(.tipArguments)]
     static let fields = ProcessStatusField.allCases.map { Entry.command(.field($0)) }
 
-    static let all = [
+    static let all: [ProcessMenu] = [
         ProcessMenu(name: "System", entries: [.command(.save), .line, .command(.settings), .line, .command(.close)]),
         ProcessMenu(name: "View", entries: [
             .command(.systemInfo(nil)), .command(.log), .line,
             .command(.columns), .command(.colours), .below("Search Options", RowSearch.Mode.allCases.map { .command(.mode($0)) }), .command(.searchBox), .command(.startInSearch), .line,
-        ] + list + [.line,
-            .command(.refresh), .below("Refresh Interval", ProcessInterval.allCases.map { .command(.every($0)) }), .command(.automatic), .line,
-            .command(.toolbar), .command(.customize), .below("Toolbar Graphs", graphs), .command(.classicGraphs), .command(.statusBar), .below("Status Bar Fields", fields), .command(.onTop),
-            .below("Opacity", ProcessFrame.Settings.opacities.map { .command(.opacity($0)) }),
-        ]),
+        ] + list + ofWindow),
         // #3170
         ProcessMenu(name: "Tools", entries: [.command(.stuck), .command(.stacks), .command(.findWindow), .command(.findFiles), .command(.windows), .command(.notes), .line, .command(.ping), .command(.trace), .command(.whois), .line, .command(.activityMonitor)]),
+    ]
+    private static let ofWindow: [Entry] = [.line,
+            .command(.refresh), .below("Refresh Interval", ProcessInterval.allCases.map { .command(.every($0)) }), .command(.automatic), .line,
+            .command(.toolbar), .command(.customize), .below("Toolbar Graphs", graphs), .command(.classicGraphs), .command(.statusBar), .below("Status Bar Fields", fields), .command(.onTop), .command(.fullScreen),
+            .below("Opacity", ProcessFrame.Settings.opacities.map { .command(.opacity($0)) }),
     ]
 
     /// Made anew each time it opens, so it shows what is true then.
@@ -330,6 +339,7 @@ struct ProcessMenu {
                 item.state = look.isOn == true ? .on : .off
                 item.toolTip = command == .findWindow ? ProcessWindowFinder.menuTip : look.tip
                 item.keyEquivalent = look.key
+                if look.isControlKey { item.keyEquivalentModifierMask = [.command, .control] }
                 // #3466: the only entry with a symbol: the one of its field in the status bar.
                 if command == .allFacts { item.image = look.symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) } }
                 menu.addItem(item)

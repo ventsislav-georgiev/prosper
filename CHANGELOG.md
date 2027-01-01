@@ -223,6 +223,8 @@ tag from the now-released section and put it on the new top draft.
   group in Statistics and a Network graph on the Performance page. (#3507)
 - Process Inspector: Refresh while the list is paused now shows the network rates since the last reading, as it does
   for CPU and disk, instead of emptying them. (#3529)
+- Process Inspector: the main window and System Information can fill the screen: Control-Command-F, F11, the green
+  button, or View > Enter Full Screen. Escape brings the window back to its size from before. (#3538)
 
 ## v2.215.0
 

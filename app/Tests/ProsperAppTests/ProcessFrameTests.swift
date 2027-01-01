@@ -108,7 +108,7 @@ final class ProcessFrameTests: XCTestCase {
         XCTAssertEqual(view?.items.map(\.title), ["System Information", "Process Log\u{2026}", "", "Columns\u{2026}", "Row Colours\u{2026}", "Search Options", "Search Box", "Start in the Search Box", "",
                                                   "Hide Other Users' Processes", "Hide Apple's System Processes", "Hide Signed Processes", "Collapse All", "Expand All",
                                                   "Sort Child Processes", "Sort Root Processes", "Collapse All at Start", "Include Hidden Programs in a Closed Branch", "Scroll to New Processes", "Arguments in the Tip", "", "Refresh Now", "Refresh Interval",
-                                                  "Refresh Automatically", "", "Show Toolbar", "Customize Toolbar\u{2026}", "Toolbar Graphs", "Classic Graph Colours", "Show Status Bar", "Status Bar Fields", "Keep on Top", "Opacity"])
+                                                  "Refresh Automatically", "", "Show Toolbar", "Customize Toolbar\u{2026}", "Toolbar Graphs", "Classic Graph Colours", "Show Status Bar", "Status Bar Fields", "Keep on Top", "Enter Full Screen", "Opacity"])
         XCTAssertEqual(item("Refresh Interval", view)?.submenu?.items.filter { $0.state == .on }.map(\.title), ["Every 2 seconds"])
         XCTAssertEqual(view?.items.filter { $0.state == .on }.map(\.title), ["Search Box", "Include Hidden Programs in a Closed Branch", "Refresh Automatically", "Show Toolbar", "Show Status Bar"])
 

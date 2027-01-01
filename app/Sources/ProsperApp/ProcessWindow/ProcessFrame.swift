@@ -117,6 +117,8 @@ final class ProcessFrame: ObservableObject {
     var isPressed: () -> Bool = { false }
     /// The window sets both. `setOnTop` hears the kept value at once.
     var close: () -> Void = {}
+    /// #3538: the window fills the screen; in or out of that. The window sets both.
+    var isFull: () -> Bool = { false }, turnFull: () -> Void = {}
     var setOnTop: ((Bool) -> Void)? { didSet { setOnTop?(settings.isOnTop) } }
     /// #3170: likewise, for the main window alone.
     var setOpacity: ((Int) -> Void)? { didSet { setOpacity?(settings.opacity) } }
@@ -152,6 +154,7 @@ final class ProcessFrame: ObservableObject {
         openLog = {}
         popUp = { _, _ in }
         close = {}
+        (isFull, turnFull) = ({ false }, {})
         layOut = {}
         (setOnTop, focusMenus, focusTools) = (nil, nil, nil)
         (setOpacity, openActivityMonitor, toolsAreIdle) = (nil, { _ in }, { false })
@@ -236,7 +239,7 @@ extension ProcessInspectorModel {
 }
 
 /// #3094: the Process Inspector's window. Control-Tab is taken before AppKit moves the keys to another view with it.
-final class ProcessNSWindow: MarketplaceClosableWindow {
+final class ProcessNSWindow: ProcessFullScreenWindow {
     var onTurnTab: ((_ back: Bool) -> Void)?
     /// #3100: Command-I. By its letter, not its key: on Dvorak that key is C.
     var onSystem: (() -> Void)?
@@ -244,6 +247,8 @@ final class ProcessNSWindow: MarketplaceClosableWindow {
     var onSave: (() -> Void)?
     /// #3375: Shift-Command-F.
     var onFindFiles: (() -> Void)?
+    /// #3538: a question or a panel in the window has Escape first.
+    var isAsking: () -> Bool = { false }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.type == .keyDown, event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
@@ -268,6 +273,7 @@ final class ProcessNSWindow: MarketplaceClosableWindow {
             let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
             if held == .control || held == [.control, .shift] { return onTurnTab(held.contains(.shift)) }
         }
+        if full.takesEscape(event, isAsking: isAsking()) { return }
         super.sendEvent(event)
     }
 }

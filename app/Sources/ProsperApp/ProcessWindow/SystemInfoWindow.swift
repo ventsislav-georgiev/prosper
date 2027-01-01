@@ -92,6 +92,8 @@ final class SystemInfoWindow {
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.titlebarAppearsTransparent = true
         window.identifier = themedIdentifier
+        window.collectionBehavior.insert(.fullScreenPrimary)        // #3538
+        window.full.watch(window)
         let s = ThemeRuntime.scale
         window.setContentSize(NSSize(width: 900 * s, height: 590 * s))
         window.contentMinSize = contentMinSize(scale: s)
@@ -111,7 +113,8 @@ protocol SystemStop: NSView {
 /// #3100: the window's keys. Escape and Command-W close it, 1 to 9 open a section, Command-[ and Backspace go back, up and
 /// down go through the sections, Tab through every graph. #3138: S turns the graphs of the cores on and off, up and down go
 /// from one of them to the next; #3141: for Tab they are one stop. #3429: Command-R and Command-P, as in the main window.
-final class SystemInfoNSWindow: MarketplaceClosableWindow {
+/// #3538: Control-Command-F and F11 fill the screen, and there Escape leaves that first.
+final class SystemInfoNSWindow: ProcessFullScreenWindow {
     weak var model: SystemInfoModel?
     /// The keys 1 to 9 of the upper row, also on a keyboard whose digits need Shift.
     private static let digits: [UInt16] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
@@ -147,7 +150,7 @@ final class SystemInfoNSWindow: MarketplaceClosableWindow {
         case 125: return goOn(in: likeFocus, by: 1, isRound: false)
         case 53:
             // #3147: during a drag it ends only that.
-            if let drag = model?.drag, drag.now != nil { model?.cancelDrag() } else if !event.isARepeat { performClose(nil) }
+            if let drag = model?.drag, drag.now != nil { model?.cancelDrag() } else if !full.takesEscape(event, isAsking: false), !event.isARepeat { performClose(nil) }
             return true
         case 51:
             if !event.isARepeat { _ = back() }
