@@ -462,8 +462,17 @@ public final class LuaRuntime {
     /// table) a JSON object; non-finite numbers and unsupported values become
     /// `null`. Returns `"null"` if the value can't be represented. Read-only:
     /// leaves the stack as it found it.
+    ///
+    /// #3552: one walk takes at most `CLUA_JSON_VALUES` values and no more text than the memory limit, is charged to the
+    /// running call and hears its stop. Past any of these it returns `"null"` at once, and the host call it was made
+    /// from fails with an error when it returns: a script never sees that `"null"`.
     public func encodeJSON(at index: Int32) -> String {
-        let obj = toJSONValue(at: index, depth: 0)
+        let top = lua_gettop(thread)
+        var walk = JSONWalk()
+        guard let obj = try? toJSONValue(at: index, depth: 0, &walk) else {
+            lua_settop(thread, top)   // the keys and values it was at
+            return "null"
+        }
         if let data = try? JSONSerialization.data(withJSONObject: obj, options: [.fragmentsAllowed]),
            let s = String(data: data, encoding: .utf8) {
             return s
@@ -471,8 +480,20 @@ public final class LuaRuntime {
         return "null"
     }
 
+    /// #3552: what one `encodeJSON` has met so far.
+    private struct JSONWalk {
+        struct Over: Error {}
+        var values = 0
+        var bytes = 0
+    }
+
+    private func charge(_ units: Int) throws {
+        if clua_host_work(L, units) != 0 { throw JSONWalk.Over() }
+    }
+
     /// Read the Lua value at `index` into a Foundation JSON value (recursively).
-    private func toJSONValue(at index: Int32, depth: Int32) -> Any {
+    private func toJSONValue(at index: Int32, depth: Int32, _ walk: inout JSONWalk) throws -> Any {
+        try charge(Int(CLUA_WORK_JSON_VALUE))
         guard depth < 256 else { return NSNull() }
         let t = lua_type(thread, index)
         if t == LUA_TBOOLEAN {
@@ -486,35 +507,49 @@ public final class LuaRuntime {
             return d.isFinite ? d : NSNull()
         }
         if t == LUA_TSTRING {
-            return luaString(at: index) ?? ""
+            return try luaString(at: index, &walk) ?? ""
         }
         if t == LUA_TTABLE {
-            return tableToJSON(at: index, depth: depth)
+            return try tableToJSON(at: index, depth: depth, &walk)
         }
         // LUA_TNIL / function / userdata / thread → JSON null.
         return NSNull()
     }
 
     /// Binary-safe read of a Lua string at `index` (handles embedded NULs).
-    private func luaString(at index: Int32) -> String? {
+    private func luaString(at index: Int32, _ walk: inout JSONWalk) throws -> String? {
         var len = 0
         guard let cs = lua_tolstring(thread, index, &len) else { return nil }
+        // Before the copy. The JSON goes back to the script, so text past the memory limit could not reach it anyway.
+        let written = clua_json_bytes(cs, len)
+        guard written <= max(0, memoryLimit) - walk.bytes else {
+            clua_host_refuse(L, CLUA_REFUSED_MEMORY)
+            throw JSONWalk.Over()
+        }
+        walk.bytes += written
+        try charge(written / Int(CLUA_WORK_JSON_BYTES))
         return cs.withMemoryRebound(to: UInt8.self, capacity: len) {
             String(decoding: UnsafeBufferPointer(start: $0, count: len), as: UTF8.self)
         }
     }
 
-    private func tableToJSON(at index: Int32, depth: Int32) -> Any {
+    private func tableToJSON(at index: Int32, depth: Int32, _ walk: inout JSONWalk) throws -> Any {
         guard lua_checkstack(thread, 4) != 0 else { return NSNull() }
         // Absolute index so the pushes below don't shift a relative one.
         let abs = index < 0 ? lua_gettop(thread) + index + 1 : index
         let seqLen = Int(lua_rawlen(thread, abs))
 
+        try charge(clua_table_slots(thread, abs))   // emptied places are walked over too
         // Count entries to tell a pure 1..n sequence (array) from a map.
         var count = 0
         lua_pushnil(thread)
         while lua_next(thread, abs) != 0 {
             count += 1
+            walk.values += 1
+            guard walk.values <= Int(CLUA_JSON_VALUES) else {
+                clua_host_refuse(L, CLUA_REFUSED_VALUES)
+                throw JSONWalk.Over()
+            }
             clua_pop(thread, 1)   // pop value, keep key for the next step
         }
 
@@ -523,7 +558,7 @@ public final class LuaRuntime {
             arr.reserveCapacity(seqLen)
             for i in 1...seqLen {
                 lua_rawgeti(thread, abs, lua_Integer(i))
-                arr.append(toJSONValue(at: -1, depth: depth + 1))
+                arr.append(try toJSONValue(at: -1, depth: depth + 1, &walk))
                 clua_pop(thread, 1)
             }
             return arr
@@ -536,9 +571,9 @@ public final class LuaRuntime {
             // lua_tolstring coerces a number key in place, which would corrupt
             // the key lua_next relies on to advance.
             lua_pushvalue(thread, -2)
-            let key = luaString(at: -1) ?? ""
+            let key = try luaString(at: -1, &walk) ?? ""
             clua_pop(thread, 1)   // pop the duplicated key
-            dict[key] = toJSONValue(at: -1, depth: depth + 1)
+            dict[key] = try toJSONValue(at: -1, depth: depth + 1, &walk)
             clua_pop(thread, 1)   // pop value, keep original key for lua_next
         }
         return dict

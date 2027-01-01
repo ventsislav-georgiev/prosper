@@ -174,7 +174,7 @@ final class LuaMemoryCapTests: XCTestCase {
 
     /// The allocator alone, on a counter of the test's own (no Lua state).
     func testTheCountFollowsGrowShrinkAndFree() throws {
-        var m = clua_mem(used: 0, peak: 0, cap: 1 << 20, enforce: 1, refused: 0, work: 0, worklimit: 0, main: nil,
+        var m = clua_mem(used: 0, peak: 0, cap: 1 << 20, enforce: 1, refused: 0, hostrefused: 0, work: 0, worklimit: 0, main: nil,
                          worknext: 0, left: 0, reason: 0, stop: nil, deadline: 0, waits: 0, waitstart: 0, skew: 0)
         // With no block, the old size is a type tag (lua_Alloc): it must not be taken off.
         var p = clua_mem_alloc(&m, nil, Int(LUA_TTABLE), 1000)
@@ -193,7 +193,7 @@ final class LuaMemoryCapTests: XCTestCase {
     }
 
     func testTheCapRefusesGrowthOnlyWhileEnforced() throws {
-        var m = clua_mem(used: 0, peak: 0, cap: 1000, enforce: 1, refused: 0, work: 0, worklimit: 0, main: nil,
+        var m = clua_mem(used: 0, peak: 0, cap: 1000, enforce: 1, refused: 0, hostrefused: 0, work: 0, worklimit: 0, main: nil,
                          worknext: 0, left: 0, reason: 0, stop: nil, deadline: 0, waits: 0, waitstart: 0, skew: 0)
         var a = clua_mem_alloc(&m, nil, 0, 600)
         XCTAssertTrue(a != nil)
@@ -222,7 +222,7 @@ final class LuaMemoryCapTests: XCTestCase {
     /// larger than the count never takes it below zero. Only small real blocks are allocated.
     func testSizesThatWouldWrapTheCountAreRefused() throws {
         let nearTop = Int(bitPattern: UInt.max - 8)
-        var m = clua_mem(used: nearTop, peak: 0, cap: 1 << 20, enforce: 0, refused: 0, work: 0, worklimit: 0, main: nil,
+        var m = clua_mem(used: nearTop, peak: 0, cap: 1 << 20, enforce: 0, refused: 0, hostrefused: 0, work: 0, worklimit: 0, main: nil,
                          worknext: 0, left: 0, reason: 0, stop: nil, deadline: 0, waits: 0, waitstart: 0, skew: 0)
         let p = clua_mem_alloc(&m, nil, 0, 64)
         XCTAssertTrue(p == nil, "the count would wrap")
@@ -230,7 +230,7 @@ final class LuaMemoryCapTests: XCTestCase {
         XCTAssertEqual(m.used, nearTop)
         XCTAssertEqual(m.refused, 1)
 
-        var n = clua_mem(used: 0, peak: 0, cap: 1 << 20, enforce: 1, refused: 0, work: 0, worklimit: 0, main: nil,
+        var n = clua_mem(used: 0, peak: 0, cap: 1 << 20, enforce: 1, refused: 0, hostrefused: 0, work: 0, worklimit: 0, main: nil,
                          worknext: 0, left: 0, reason: 0, stop: nil, deadline: 0, waits: 0, waitstart: 0, skew: 0)
         var q = clua_mem_alloc(&n, nil, 0, 64)
         XCTAssertTrue(q != nil)

@@ -78,6 +78,7 @@ typedef struct clua_mem {
     size_t cap;     /* growth past this is refused while 'enforce' is set */
     int    enforce; /* set by the host around protected calls only */
     int    refused; /* a growth was refused since the last clua_mem_settle */
+    int    hostrefused; /* #3552: CLUA_REFUSED_*: why the running host function gave up; 0: it did not */
     size_t work;      /* #1145: library work charged in the armed call, in units (clua_work) */
     size_t worklimit; /* #1145: units the armed call may charge; 0 when no budget is armed */
     lua_State *main;  /* the state's main thread, for the allocator's charge */
@@ -148,6 +149,23 @@ void         clua_work(lua_State *L, size_t count, size_t weight);
 /* #1166: the same charge where no lua_State is at hand (ltable.c), against the state whose Lua runs on this OS thread.
 ** It never raises: over the limit the budget is spent, so the next instruction of any thread raises. */
 void         clua_work_nostate(size_t count, size_t weight);
+/* #3552: a value turned into JSON by the host (LuaRuntime.encodeJSON). The limits are for one walk; a table counts each
+** time it is met, so one that holds the same table twice, many levels deep, ends here. The charges are below the real
+** cost on purpose: the largest walk takes a fifth of the default budget. */
+#define CLUA_JSON_VALUES          1000000 /* entries of all tables of one walk */
+#define CLUA_WORK_JSON_VALUE      100     /* one value read, boxed and written */
+#define CLUA_WORK_JSON_BYTES      4       /* bytes of text per unit */
+/* Charge work of a running host function: 1 if the call is over (budget, stop or clock; the host function then returns
+** and the script goes no further), else 0. Never raises. Does nothing when no budget is armed. */
+int          clua_host_work(lua_State *L, size_t units);
+/* The running host function gave up: its call fails with an error of ours once it has returned, whatever it pushed. */
+#define CLUA_REFUSED_VALUES 1 /* more than CLUA_JSON_VALUES */
+#define CLUA_REFUSED_MEMORY 2 /* its result would not fit under the memory cap: "not enough memory" */
+void         clua_host_refuse(lua_State *L, int why);
+/* Places of a table, empty ones included: what one walk over it with lua_next costs. 0 for anything else. */
+size_t       clua_table_slots(lua_State *L, int idx);
+/* The fewest bytes a text can take as JSON, without its quotes. */
+size_t       clua_json_bytes(const char *s, size_t len);
 /* Two strings of la and lb bytes compared by one instruction (lvm.c). */
 #define CLUA_WORK_STRINGS(L, la, lb) do { size_t clua_l_ = (la) < (lb) ? (la) : (lb); \
     if (clua_l_ >= CLUA_WORK_STRING_MIN) clua_work((L), clua_l_ / CLUA_WORK_STRING_BYTES, 1); } while (0)

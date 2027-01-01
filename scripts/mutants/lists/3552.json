@@ -1,0 +1,24 @@
+{
+  "entry": 3552,
+  "filter": "LuaJSONLimitTests",
+  "mutants": [
+    {"name": "m1_no_limit_on_the_values", "file": "app/Sources/LuaRuntime/LuaRuntime.swift",
+     "old": "guard walk.values <= Int(CLUA_JSON_VALUES) else {", "new": "guard walk.values >= 0 else {",
+     "expect": "killed", "filter": "LuaJSONLimitTests/testADoubledTableEndsWithASentenceAndTheRuntimeGoesOn"},
+    {"name": "m2_the_script_gets_null_instead_of_the_sentence", "file": "app/Sources/CLua/clua_shim.c",
+     "old": "    if (was && refused == CLUA_REFUSED_VALUES) {", "new": "    if (was && refused < 0) {",
+     "expect": "killed", "filter": "LuaJSONLimitTests/testThroughTheCallsOfAnExtension"},
+    {"name": "m3_a_walk_hears_no_stop_and_has_no_budget", "file": "app/Sources/LuaRuntime/LuaRuntime.swift",
+     "old": "if clua_host_work(L, units) != 0 { throw JSONWalk.Over() }", "new": "_ = units",
+     "expect": "killed", "filter": "LuaJSONLimitTests/testAWalkHearsTheStop"},
+    {"name": "m4_emptied_places_are_free", "file": "app/Sources/LuaRuntime/LuaRuntime.swift",
+     "old": "        try charge(clua_table_slots(thread, abs))   // emptied places are walked over too\n", "new": "",
+     "expect": "killed", "filter": "LuaJSONLimitTests/testEmptiedPlacesTakeFromTheBudget"},
+    {"name": "m5_text_past_the_memory_limit_is_written", "file": "app/Sources/LuaRuntime/LuaRuntime.swift",
+     "old": "guard written <= max(0, memoryLimit) - walk.bytes else {", "new": "guard written >= 0 else {",
+     "expect": "killed", "filter": "LuaJSONLimitTests/testTextPastTheMemoryLimitIsNotWritten"},
+    {"name": "m6_a_call_made_meanwhile_takes_the_refusal_away", "file": "app/Sources/CLua/clua_shim.c",
+     "old": "    m->hostrefused = refusedbefore;", "new": "    m->hostrefused = 0; (void)refusedbefore;",
+     "expect": "killed", "filter": "LuaJSONLimitTests/testACallMadeMeanwhileDoesNotTakeTheRefusal"}
+  ]
+}

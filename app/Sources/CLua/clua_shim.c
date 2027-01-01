@@ -7,6 +7,7 @@
 #include "clua_shim.h"
 #include "lstate.h"  /* #1126: L->allowhook */
 #include "ldebug.h"  /* #1145: luaG_runerror */
+#include "ltable.h"  /* #3552: luaH_realasize */
 
 /* R1154-1: every top-level call passes no message handler (msgh 0). A handler would run on every error with the memory
 ** cap and the budget still on. Lua 5.4.9 allocates nothing after the unwind (luaD_seterrorobj copies the error value;
@@ -247,6 +248,41 @@ void clua_work_nostate(size_t count, size_t weight) {
         work_over(m); /* the allocator's way: never raise here */
 }
 
+/* #3552: the charge of a host function that walks a table. clua_work does nothing there (a raise would unwind through
+** Swift frames), so this one answers, and host_call or the next instruction raises once the host function is back. */
+int clua_host_work(lua_State *L, size_t units) {
+    clua_mem *m = counter_of(L);
+    if (m == NULL || m->worklimit == 0)
+        return 0;
+    m->work = units > SIZE_MAX - m->work ? SIZE_MAX : m->work + units;
+    return m->work > m->worknext && work_over(m);
+}
+
+void clua_host_refuse(lua_State *L, int why) {
+    clua_mem *m = counter_of(L);
+    if (m != NULL)
+        m->hostrefused = why;
+}
+
+size_t clua_table_slots(lua_State *L, int idx) {
+    const Table *t;
+    if (lua_type(L, idx) != LUA_TTABLE)
+        return 0;
+    t = (const Table *)lua_topointer(L, idx);
+    return (size_t)luaH_realasize(t) + (size_t)sizenode(t);
+}
+
+size_t clua_json_bytes(const char *s, size_t len) {
+    size_t sum = len, i; /* at most 6 * len, and len is a live string: cannot wrap */
+    for (i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        int two = (c == 34) | (c == 47) | (c == 92) | (c == 8) | (c == 9) | (c == 10) | (c == 12) | (c == 13);
+        int six = (c < 32) & !two; /* written as \u00XX */
+        sum += (size_t)(two + 5 * six);
+    }
+    return sum;
+}
+
 /* #1126: setmetatable without finalizers, which would run outside the per-call budget. */
 int clua_sandbox_setmetatable(lua_State *L) {
     int t = lua_type(L, 2);
@@ -395,16 +431,21 @@ static int host_call(lua_State *L) {
     lua_CFunction f = lua_tocfunction(L, lua_upvalueindex(3));
     int was = m->enforce;
     int waits = m->waits;
+    int refusedbefore = m->hostrefused; /* #3552: of the host function this call was made from, if any */
+    int refused;
     int over;
     int n;
     m->enforce = 0;
+    m->hostrefused = 0;
     n = f(L);
+    refused = m->hostrefused;
+    m->hostrefused = refusedbefore;
     while (m->waits > waits)
         clua_wait_end(L); /* #3523: a host function that left its wait open does not stop the clock for good */
     m->enforce = was;
     if (was)
         thread_counter = m; /* #1166: a call into another runtime made by f pointed it there */
-    over = was && m->used > m->cap;
+    over = was && (m->used > m->cap || refused == CLUA_REFUSED_MEMORY);
     if (over)
         m->refused = 1;
     if (was && watch_over(m)) { /* #3523: stopped or out of time while the host worked: the script goes no further */
@@ -413,6 +454,10 @@ static int host_call(lua_State *L) {
     }
     if (over) {
         lua_pushliteral(L, "not enough memory");
+        return lua_error(L);
+    }
+    if (was && refused == CLUA_REFUSED_VALUES) {
+        lua_pushfstring(L, "too many values for JSON: at most %d, and a table counts each time it is used", CLUA_JSON_VALUES);
         return lua_error(L);
     }
     return n;

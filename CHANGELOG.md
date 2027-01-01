@@ -235,6 +235,8 @@ tag from the now-released section and put it on the new top draft.
   Program", lets one ordinary program of yours end at once; Prosper still asks before anything bigger. (#3543)
 - Process Inspector: choose how long new and ended rows keep their colour (View menu), and show a kind of row in bold
   (Row Colours). (#3543)
+- An extension can no longer hang itself with a small table that contains the same table over and over: turning it
+  into JSON now stops with a clear error. (#3552)
 
 ## v2.215.0
 
