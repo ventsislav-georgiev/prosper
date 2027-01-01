@@ -8,6 +8,8 @@ struct ProcessLabApps {
     var names: @MainActor () -> [Int32: String]
     /// Tells when there may be another one, until the answer is dropped.
     var watch: @MainActor (_ changed: @escaping @MainActor () -> Void) -> AnyObject?
+    /// #3511: tells once that the program with this pid has ended, also if it had before, until the answer is dropped.
+    var ends: @MainActor (_ pid: Int32, _ ended: @escaping @MainActor () -> Void) -> AnyObject
 
     static let live = ProcessLabApps(
         names: {
@@ -23,6 +25,17 @@ struct ProcessLabApps {
             return Observer(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { _ in
                 MainActor.assumeIsolated { changed() }
             })
+        },
+        ends: { pid, ended in
+            final class Exit {
+                let source: any DispatchSourceProcess
+                init(_ source: any DispatchSourceProcess) { self.source = source }
+                deinit { source.cancel() }
+            }
+            let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+            source.setEventHandler { MainActor.assumeIsolated { ended() } }
+            source.resume()
+            return Exit(source)
         })
 }
 
@@ -90,7 +103,11 @@ final class ProcessLabPicker: ObservableObject {
 
     private let calls: () -> ProcessLabCalls, apps: ProcessLabApps, starter: ProcessLabStarter, recentStore: ProcessLabRecents
     private let now: () -> Date
-    private(set) var recents: [ProcessLabRecent]
+    private(set) var recents: [ProcessLabRecent] { didSet { tellOffers() } }
+    /// #3511
+    let offers: ProcessLabOffers
+    /// #3511: a person looks at the list; it is not only read for "Open Again".
+    var isListOpen = false { didSet { tellOffers() } }
     private var reader: ProcessLabReader?, appWatch: AnyObject?
     /// Goes up with each reader: what an older one still says does not count.
     private var generation = 0
@@ -101,9 +118,13 @@ final class ProcessLabPicker: ObservableObject {
     private var turn = 0, awaited: (pid: Int32, turn: Int)?
 
     init(calls: @escaping () -> ProcessLabCalls = ProcessLabCalls.live, apps: ProcessLabApps = .live, starter: ProcessLabStarter = .live,
-         recents: ProcessLabRecents, icons: ProcessIcons = ProcessIcons(), now: @escaping () -> Date = { Date() }) {
+         recents: ProcessLabRecents, icons: ProcessIcons = ProcessIcons(), now: @escaping () -> Date = { Date() },
+         declined: ProcessLabDeclined = ProcessLabDeclined()) {
         (self.calls, self.apps, self.starter, recentStore, self.icons, self.now) = (calls, apps, starter, recents, icons, now)
         self.recents = recents.load()
+        offers = ProcessLabOffers(calls: calls, apps: apps, declined: declined)
+        offers.onOpen = { [weak self] in self?.hand($0) }
+        tellOffers()
     }
 
     // MARK: the list
@@ -120,6 +141,7 @@ final class ProcessLabPicker: ObservableObject {
     func stop() {
         isOver = true
         awaited = nil
+        offers.isSeen = false
         end()
     }
 
@@ -185,6 +207,12 @@ final class ProcessLabPicker: ObservableObject {
         if let selected, !(living + ended).contains(where: { $0.id == selected }) { self.selected = nil }
         if count != living.count { count = living.count }
         arrange()
+        tellOffers()
+    }
+
+    private func tellOffers() {
+        offers.ticked = recents.filter(\.isOffered)
+        if isListOpen { offers.listed = Set(living.filter { row in offers.ticked.contains { $0.isOf(row.found) } }.map(\.id)) }
     }
 
     private func arrange() {
@@ -203,10 +231,23 @@ final class ProcessLabPicker: ObservableObject {
 
     func open(_ id: ProcessIdentity? = nil) {
         guard let row = id.map({ id in rows.first { $0.id == id } }) ?? chosen, let choice = row.choice else { return }
+        hand(choice)
+    }
+
+    private func hand(_ choice: ProcessLabChoice) {
         recents = ProcessLabRecent.adding(choice, to: recents)
         recentStore.save(recents)
         arrange()
         onPick(choice)
+    }
+
+    /// #3511: nil: it was not opened here before.
+    func isOffered(_ row: ProcessLabRow) -> Bool? { recents.first { $0.isOf(row.found) }?.isOffered }
+
+    func offer(_ row: ProcessLabRow, _ isOn: Bool) {
+        guard let place = recents.firstIndex(where: { $0.isOf(row.found) }) else { return }
+        recents[place].isOffered = isOn
+        recentStore.save(recents)
     }
 
     /// Return in the search field: opens the chosen one, or first chooses the topmost.

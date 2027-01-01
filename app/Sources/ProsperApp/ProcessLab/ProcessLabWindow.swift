@@ -59,9 +59,10 @@ final class ProcessLabWindow {
 
     /// The programs opened before are known as long as Prosper runs, and kept nowhere.
     private static var recents: [ProcessLabRecent] = []
+    private static let declined = ProcessLabDeclined()      // #3511
     static func liveModel() -> ProcessLabModel {
         ProcessLabModel(session: ProcessLabSession(make: ProcessLabToolCalls.maker()),
-                        picker: ProcessLabPicker(recents: ProcessLabRecents(load: { recents }, save: { recents = $0 })),
+                        picker: ProcessLabPicker(recents: ProcessLabRecents(load: { recents }, save: { recents = $0 }), declined: declined),
                         keptHeight: Preferences.processLabKeptHeight, keepHeight: { Preferences.processLabKeptHeight = $0 },
                         saved: .live(), keys: .live)
     }

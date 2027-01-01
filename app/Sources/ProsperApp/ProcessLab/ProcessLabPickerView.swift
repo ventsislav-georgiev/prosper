@@ -7,6 +7,9 @@ struct ProcessLabPickerView: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var picker: ProcessLabPicker
     static let startTitle = "Start a Program\u{2026}", onlyMineTitle = "Only my programs"
+    /// #3511
+    static let offerTitle = "Offer It When It Starts", offerHint = "While Process Lab has no program open, it asks whether to open this one. It never opens it by itself."
+    static let offerHintNoDock = offerHint + " This program has no Dock icon: it is found only while this list is open."
     nonisolated static func usualSize(scale: CGFloat) -> NSSize { NSSize(width: 620 * scale, height: 480 * scale) }
     nonisolated static func smallestSize(scale: CGFloat) -> NSSize { NSSize(width: 420 * scale, height: 260 * scale) }
 
@@ -210,7 +213,14 @@ final class ProcessLabTable: NSObject, NSTableViewDataSource, NSTableViewDelegat
         let open = ProcessMenuItem(title: "Open") { [weak picker] in picker?.open(one.id) }
         open.isEnabled = one.refusal == nil
         open.toolTip = one.refusal?.words
-        menu.items = [open, .separator(), ProcessMenuItem(title: "Copy") { [weak picker] in picker?.copy() }]
+        menu.items = [open]
+        if let isOn = picker.isOffered(one) {
+            let offer = ProcessMenuItem(title: ProcessLabPickerView.offerTitle) { [weak picker] in picker?.offer(one, !isOn) }
+            offer.state = isOn ? .on : .off
+            offer.toolTip = one.isApp ? ProcessLabPickerView.offerHint : ProcessLabPickerView.offerHintNoDock
+            menu.addItem(offer)
+        }
+        menu.items += [.separator(), ProcessMenuItem(title: "Copy") { [weak picker] in picker?.copy() }]
         return menu
     }
 

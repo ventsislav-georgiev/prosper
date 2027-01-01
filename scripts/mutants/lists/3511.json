@@ -1,0 +1,27 @@
+{
+  "entry": 3511,
+  "filter": "ProcessLabOffersTests",
+  "mutants": [
+    {"name": "m1_it_is_opened_without_a_press", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabOffers.swift",
+     "old": "        if new != offer { offer = new }\n", "new": "        if new != offer { offer = new; open() }\n",
+     "expect": "killed", "filter": "ProcessLabOffersTests/testOneThatStartsLaterIsOfferedAndGoesWithItsEnd", "note": "the tool is made up"},
+    {"name": "m2_one_without_the_tick_is_offered", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPicker.swift",
+     "old": "offers.ticked = recents.filter(\\.isOffered)", "new": "offers.ticked = recents",
+     "expect": "killed", "filter": "ProcessLabOffersTests/testNothingIsWatchedWithoutATick"},
+    {"name": "m3_a_declined_one_comes_again", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabOffers.swift",
+     "old": " && !declined.starts.contains($0.seen.id)", "new": "",
+     "expect": "killed", "filter": "ProcessLabOffersTests/testSeveralAtOnce"},
+    {"name": "m4_the_pid_alone_is_declined", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabOffers.swift",
+     "old": "!declined.starts.contains($0.seen.id)", "new": "!declined.starts.map(\\.pid).contains($0.seen.id.pid)",
+     "expect": "killed", "filter": "ProcessLabOffersTests/testNotNowHoldsForThisStartOnly"},
+    {"name": "m5_a_hidden_window_watches", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabModel.swift",
+     "old": "picker.offers.isSeen = isVisible && ", "new": "picker.offers.isSeen = ",
+     "expect": "killed", "filter": "ProcessLabOffersTests/testAHiddenWindowWatchesNothing"},
+    {"name": "m6_a_refused_program_is_offered", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabOffers.swift",
+     "old": "$0.refusal == nil && ", "new": "",
+     "expect": "killed", "filter": "ProcessLabOffersTests/testARefusedProgramIsNotOffered"},
+    {"name": "m7_one_with_the_tick_is_pushed_out_first", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabProgram.swift",
+     "old": "kept.lastIndex(where: { !$0.isOffered })", "new": "kept.lastIndex(where: \\.isOffered)",
+     "expect": "killed", "filter": "ProcessLabOffersTests/testOneWithTheTickIsPushedOutLast"}
+  ]
+}

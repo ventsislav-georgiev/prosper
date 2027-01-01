@@ -236,7 +236,7 @@ final class ProcessLabPickerTests: XCTestCase {
         let r = rig(three)
         await r.open()
         r.hands.apps = [40: "Gamma Studio"]
-        r.hands.appsChanged?()
+        r.hands.appsChanged()
         XCTAssertEqual(r.names, ["Gamma Studio", "Alpha", "Beta"])
     }
 

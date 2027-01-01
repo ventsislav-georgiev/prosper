@@ -161,6 +161,14 @@ struct ProcessLabSearch: Equatable, Sendable {
 struct ProcessLabRecent: Equatable, Sendable {
     static let most = 10
     let path: String, bundleID: String?
+    /// #3511: the person wants to be asked about it whenever it starts.
+    var isOffered = false
+
+    /// By the path alone: `isOf` can still say no.
+    func mayBe(_ other: String?) -> Bool {
+        guard let other else { return false }
+        return path == other || bundleID != nil && (path as NSString).lastPathComponent == (other as NSString).lastPathComponent
+    }
 
     /// The same file, or the same program of the same app at another place.
     func isOf(_ found: ProcessLabFound) -> Bool {
@@ -169,9 +177,13 @@ struct ProcessLabRecent: Equatable, Sendable {
     }
 
     static func adding(_ choice: ProcessLabChoice, to all: [ProcessLabRecent]) -> [ProcessLabRecent] {
-        let new = ProcessLabRecent(path: choice.path, bundleID: choice.bundleID)
+        var new = ProcessLabRecent(path: choice.path, bundleID: choice.bundleID)
         let found = ProcessLabFound(seen: ProcessLabSeen(id: choice.id, user: 0, name: choice.name, path: choice.path), bundleID: choice.bundleID, refusal: nil)
-        return Array(([new] + all.filter { !$0.isOf(found) }).prefix(most))
+        new.isOffered = all.contains { $0.isOffered && $0.isOf(found) }
+        var kept = [new] + all.filter { !$0.isOf(found) }
+        // #3511: one with the tick goes after all without it.
+        if kept.count > most, let last = kept.lastIndex(where: { !$0.isOffered }) { kept.remove(at: last) }
+        return Array(kept.prefix(most))
     }
 }
 
@@ -184,11 +196,17 @@ struct ProcessLabRecents {
     /// What is damaged there is passed over.
     init(in defaults: UserDefaults, key: String) {
         self.init(load: {
-            (defaults.array(forKey: key) ?? []).lazy.compactMap { $0 as? [String: Any] }.compactMap { one in
-                (one["path"] as? String).flatMap { $0.isEmpty ? nil : ProcessLabRecent(path: $0, bundleID: one["bundleID"] as? String) }
+            (defaults.array(forKey: key) ?? []).lazy.compactMap { $0 as? [String: Any] }.compactMap { one -> ProcessLabRecent? in
+                guard let path = one["path"] as? String, !path.isEmpty else { return nil }
+                return ProcessLabRecent(path: path, bundleID: one["bundleID"] as? String, isOffered: one["isOffered"] as? Bool ?? false)
             }.prefix(ProcessLabRecent.most).map { $0 }
         }, save: { all in
-            defaults.set(all.map { one in ["path": one.path].merging(one.bundleID.map { ["bundleID": $0] } ?? [:]) { $1 } }, forKey: key)
+            defaults.set(all.map { one in
+                var kept: [String: Any] = ["path": one.path]
+                if let bundleID = one.bundleID { kept["bundleID"] = bundleID }
+                if one.isOffered { kept["isOffered"] = true }
+                return kept
+            }, forKey: key)
         })
     }
 }

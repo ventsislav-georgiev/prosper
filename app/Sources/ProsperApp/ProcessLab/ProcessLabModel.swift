@@ -112,7 +112,15 @@ final class ProcessLabModel: ObservableObject {
     } } }
 
     /// The list is read while a person picks, and while the same program may start again.
-    private func watchPrograms(_ state: ProcessLabSession.State? = nil) { picker.isSeen = isVisible && (sheet == .picker || (state ?? session.state) == .over) }
+    private func watchPrograms(_ state: ProcessLabSession.State? = nil) {
+        picker.isSeen = isVisible && (sheet == .picker || (state ?? session.state) == .over)
+        picker.isListOpen = isVisible && sheet == .picker
+        // #3511
+        picker.offers.isSeen = isVisible && [.none, .over].contains(state ?? session.state)
+    }
+
+    /// #3511: nil too while the line above the button offers that same start.
+    var openAgain: ProcessLabChoice? { session.openAgain.flatMap { $0.id == picker.offers.offer?.id ? nil : $0 } }
 
     private func pick(_ choice: ProcessLabChoice) {
         close(.picker)

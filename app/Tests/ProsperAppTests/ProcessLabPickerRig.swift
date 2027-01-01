@@ -119,12 +119,24 @@ final class LabMac: @unchecked Sendable {       // everything under the lock
     }
 }
 
+/// Runs its end when it is dropped.
+private final class LabWatch {
+    let end: () -> Void
+    init(_ end: @escaping () -> Void) { self.end = end }
+    deinit { end() }
+}
+
 /// The picker with a made-up Mac, Dock, open panel and store.
 @MainActor
 final class LabRig {
     let mac: LabMac, picker: ProcessLabPicker
     final class Hands {
-        var apps: [Int32: String] = [:], appsChanged: (@MainActor () -> Void)?
+        var apps: [Int32: String] = [:]
+        /// #3511: who watches the Dock and the ends of programs now.
+        fileprivate(set) var dock: [UUID: @MainActor () -> Void] = [:], ends: [UUID: (pid: Int32, run: @MainActor () -> Void)] = [:]
+        var spoken: [String] = []
+        @MainActor func appsChanged() { dock.values.forEach { $0() } }
+        @MainActor func ended(_ pid: Int32) { ends.values.filter { $0.pid == pid }.forEach { $0.run() } }
         var chosen: URL? = URL(fileURLWithPath: "/Applications/Shop.app"), launch: @MainActor (URL) async throws -> Int32 = { _ in 0 }
         var asked = 0, launched: [URL] = [], picked: [ProcessLabChoice] = [], left = 0, copied: [String] = [], kept: [ProcessLabRecent] = []
     }
@@ -136,9 +148,18 @@ final class LabRig {
         (self.mac, self.hands) = (mac, hands)
         picker = ProcessLabPicker(
             calls: { mac.calls },
-            apps: ProcessLabApps(names: { hands.apps }, watch: { hands.appsChanged = $0; return nil }),
+            apps: ProcessLabApps(names: { hands.apps }, watch: { changed in
+                let id = UUID()
+                hands.dock[id] = changed
+                return LabWatch { hands.dock[id] = nil }
+            }, ends: { pid, ended in
+                let id = UUID()
+                hands.ends[id] = (pid, ended)
+                return LabWatch { hands.ends[id] = nil }
+            }),
             starter: ProcessLabStarter(choose: { hands.asked += 1; return hands.chosen }, launch: { hands.launched.append($0); return try await hands.launch($0) }),
             recents: ProcessLabRecents(load: { hands.kept }, save: { hands.kept = $0 }), now: { Date(timeIntervalSince1970: openedAt) })
+        picker.offers.speak = { hands.spoken.append($0) }
         picker.onPick = { hands.picked.append($0) }
         picker.onLeave = { hands.left += 1 }
         picker.put = { hands.copied += $0 }

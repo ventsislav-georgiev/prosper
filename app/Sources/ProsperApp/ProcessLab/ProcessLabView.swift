@@ -6,13 +6,15 @@ struct ProcessLabView: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var model: ProcessLabModel
     @ObservedObject var session: ProcessLabSession
+    /// #3511
+    @ObservedObject var offers: ProcessLabOffers
     /// The height when the drag began.
     @State private var from: Double?
     static let none = "No program is open", pick = "Choose Program\u{2026}", again = "Open Again", files = "Loaded Files", regions = "Memory Regions", bytes = "Bytes"
     nonisolated static func usualSize(scale: CGFloat) -> NSSize { NSSize(width: 980 * scale, height: 700 * scale) }
     nonisolated static func smallestSize(scale: CGFloat) -> NSSize { NSSize(width: 860 * scale, height: 520 * scale) }
 
-    init(model: ProcessLabModel) { (self.model, session) = (model, model.session) }
+    init(model: ProcessLabModel) { (self.model, session, offers) = (model, model.session, model.picker.offers) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -49,23 +51,32 @@ struct ProcessLabView: View {
                 Image(nsImage: model.icons.image(for: program.path)).resizable().scaledToFit().frame(width: sz(24), height: sz(24))
                     .foregroundStyle(Neon.textPrimary).accessibilityHidden(true)
             }
-            VStack(alignment: .leading, spacing: sz(1)) {
-                HStack(spacing: sz(6)) {
-                    Text(verbatim: name).font(Neon.font(13, weight: .semibold)).foregroundStyle(Neon.textPrimary).lineLimit(1).truncationMode(.middle).help(name)
-                    ProcessLabPausedWord(session: session)
+            VStack(alignment: .leading, spacing: sz(4)) {
+                // #3511: the offer stands in the place of "No program is open", and under a program that has ended.
+                let showsName = session.program != nil || offers.offer == nil
+                if showsName || session.status != nil {
+                    VStack(alignment: .leading, spacing: sz(1)) {
+                        if showsName {
+                            HStack(spacing: sz(6)) {
+                                Text(verbatim: name).font(Neon.font(13, weight: .semibold)).foregroundStyle(Neon.textPrimary).lineLimit(1).truncationMode(.middle).help(name)
+                                ProcessLabPausedWord(session: session)
+                            }
+                        }
+                        if let status = session.status {
+                            Text(verbatim: status).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(2).fixedSize(horizontal: false, vertical: true).help(status)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
                 }
-                if let status = session.status {
-                    Text(verbatim: status).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(2).fixedSize(horizontal: false, vertical: true).help(status)
-                }
+                if let offer = offers.offer { ProcessLabOfferLine(offers: offers, row: offer, icon: model.icons.image(for: offer.found.seen.path)) }
             }
-            .accessibilityElement(children: .combine)
             Spacer(minLength: sz(8))
             if let look = ProcessLabChanging(session) {
                 if look.isAllowed { Text(ProcessLabChanging.allowed).font(Neon.font(11, weight: .semibold)).foregroundStyle(Neon.textPrimary).lineLimit(1).fixedSize() }
                 ProcessButton(title: look.title, isOn: look.isOn) { [weak session] in session?.pressChanging() }.help(look.hint).accessibilityHint(look.hint)
             }
             ProcessLabPauseButton(session: session)
-            if session.openAgain != nil {
+            if model.openAgain != nil {
                 ProcessButton(title: Self.again) { [weak session] in session?.openItAgain() }.help("Opens the same program, which was started again. You are asked first.")
             }
             if session.state == .open {
