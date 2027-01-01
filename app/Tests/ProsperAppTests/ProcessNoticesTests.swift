@@ -192,7 +192,8 @@ final class ProcessNoticesTests: XCTestCase {
         let r = rig(known: .init(at: Date(timeIntervalSince1970: 900_000), files: [:]))
         r.disk.files = [a: "com.example.a"]
         r.answer = false
-        await r.on(.started, .added)
+        await r.on(.added, .started)        // the services first: with none of theirs on, what is known of them goes at once
+        XCTAssertNil(r.known, "refused: what comes from now on is not told later")
         XCTAssertEqual(r.looked, 0)
         for time in 1...2 {
             r.toFront()
