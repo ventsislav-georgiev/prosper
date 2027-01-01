@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngineKernel
 
 // #2726: moved here from ProsperApp/AgentWindow/AgentWindowModel.swift (package visibility, text unchanged) so the
 // engine's TranscriptReader.entries maps a row to its transcript the way Agent Island does.
@@ -16,7 +17,7 @@ package enum AgentTranscriptMapping {
     /// too old to say). Outside values: only plain JSON integers, a size that fits a winsize (1...65535) and a client
     /// count from 0; anything else has no entry.
     package static func ptySizes(_ data: Data) -> [String: AgentSessionPty] {
-        guard !data.isEmpty, let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return [:] }
+        guard !data.isEmpty, let rows = JSONDepth.object(data) as? [[String: Any]] else { return [:] }
         func int(_ v: Any?) -> Int? {
             guard let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
             return n as? Int   // nil for a fraction or a value outside Int
@@ -35,7 +36,7 @@ package enum AgentTranscriptMapping {
     /// a path that is not an absolute `.jsonl` maps to nothing, so the session opens
     /// terminal-first (fail closed, never a guessed file).
     package static func parse(_ data: Data) -> [String: Entry] {
-        guard !data.isEmpty, let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return [:] }
+        guard !data.isEmpty, let rows = JSONDepth.object(data) as? [[String: Any]] else { return [:] }
         var out: [String: Entry] = [:]
         for o in rows {
             guard let name = o["name"] as? String, !name.isEmpty,

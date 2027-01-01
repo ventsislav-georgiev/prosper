@@ -169,7 +169,7 @@ package struct DchShimBackend: SessionBackend {
         guard let r = run(args, dir: dir, timeout: timeout) else { return nil }
         if let e = Self.decodeError(r.out) { return .error(code: e.code, message: e.message) }
         guard r.status == 0 else { return .error(code: "failed", message: "exit \(r.status)") }
-        guard r.out.count <= 16 << 20, let v = try? JSONSerialization.jsonObject(with: r.out, options: [.fragmentsAllowed]) else { return nil }
+        guard r.out.count <= 16 << 20, let v = JSONDepth.object(r.out, options: [.fragmentsAllowed]) else { return nil }
         return .value(v)
     }
 
@@ -177,7 +177,7 @@ package struct DchShimBackend: SessionBackend {
     /// the message is cut at 300 characters. nil: not an error object.
     package static func decodeError(_ data: Data) -> (code: String, message: String)? {
         guard data.count <= 1 << 20, data.first(where: { !($0 == 0x20 || $0 == 0x0a || $0 == 0x09 || $0 == 0x0d) }) == UInt8(ascii: "{"),
-              let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let e = o["error"] as? [String: Any] else { return nil }
+              let o = JSONDepth.object(data) as? [String: Any], let e = o["error"] as? [String: Any] else { return nil }
         let code = (e["code"] as? String).flatMap { errorCodes.contains($0) ? $0 : nil } ?? "failed"
         return (code, String((e["message"] as? String ?? "").prefix(300)))
     }

@@ -324,7 +324,7 @@ package enum DchCommand {
     /// the last resort. Folding it into `alias` keeps the wire format unchanged.
     /// #1210: it is also kept on its own (`harness`), for the Sidekicks split when an alias is set.
     package static func parseListJSON(_ data: Data) -> [DchListRow] {
-        guard let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return [] }
+        guard let rows = JSONDepth.object(data) as? [[String: Any]] else { return [] }   // #3605: too deep is unreadable
         return rows.compactMap { o in
             guard let name = o["name"] as? String, !name.isEmpty else { return nil }
             var alias = o["alias"] as? String ?? ""

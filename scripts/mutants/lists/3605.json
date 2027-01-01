@@ -1,0 +1,22 @@
+{
+  "entry": 3605,
+  "filter": "DchListDepthTests",
+  "mutants": [
+    {"name": "m1_one_level_more_is_read", "file": "app/Sources/ProsperEngineKernel/JSONDepth.swift",
+     "old": "!exceeds(bytes, limit: outside)", "new": "!exceeds(bytes, limit: outside + 1)",
+     "expect": "killed", "filter": "DchListDepthTests/testEachReaderTakesSixtyFourLevelsAndNoMore", "note": "65 levels at most"},
+    {"name": "m2_bytes_with_a_nul_are_read", "file": "app/Sources/ProsperEngineKernel/JSONDepth.swift",
+     "old": "memchr(start, 0, bytes.count) == nil && ", "new": "",
+     "expect": "killed", "filter": "DchListDepthTests/testBracketsInATitleAreNoLevelsAndANulIsNoJSON"},
+    {"name": "m3_the_transcript_mapping_goes_around", "file": "app/Sources/ProsperDCH/SessionReads/AgentTranscriptMapping.swift",
+     "old": "JSONDepth.object(data) as? [[String: Any]] else { return [:] }\n        var out: [String: Entry] = [:]",
+     "new": "(try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return [:] }\n        var out: [String: Entry] = [:]",
+     "expect": "killed", "filter": "TranscriptReaderTargetTests/testEntriesAreUnknownWhenTheListNestsTooDeep", "note": "65 levels at most"},
+    {"name": "m4_the_rows_of_other_macs_go_around", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteList.swift",
+     "old": "let json = JSONDepth.object(data) else", "new": "let json = try? JSONSerialization.jsonObject(with: data) else",
+     "expect": "killed", "filter": "DchListDepthTests/testEachReaderTakesSixtyFourLevelsAndNoMore", "note": "65 levels at most"},
+    {"name": "m5_a_deep_watch_line_is_an_empty_list", "file": "app/Sources/ProsperDCH/DchListMapping.swift",
+     "old": "!(JSONDepth.object(line) is [Any])", "new": "!((try? JSONSerialization.jsonObject(with: line)) is [Any])",
+     "expect": "killed", "filter": "DchListDepthTests/testATooDeepListIsTakenAsABrokenOne", "note": "65 levels at most"}
+  ]
+}

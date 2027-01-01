@@ -16,6 +16,13 @@
      "expect": "killed", "filter": "ExtensionHelperRelayTests/testAMessageToAHelperNestsNoDeeperThanItsLines"},
     {"name": "m5_the_rows_of_a_dir_go_around", "file": "app/Sources/ProsperApp/Extensions/ExtensionQuestions.swift",
      "old": "try? ScriptJSON.read([JSONValue].self, json)", "new": "try? JSONDecoder().decode([JSONValue].self, from: json)",
-     "expect": "killed", "filter": "ExtensionQuestionsWatchTests/testADirWithRowsNestedTooDeepIsLeftOut", "note": "65 levels at most"}
+     "expect": "killed", "filter": "ExtensionQuestionsWatchTests/testADirWithRowsNestedTooDeepIsLeftOut", "note": "65 levels at most"},
+    {"name": "m6_a_helpers_line_goes_around", "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+     "old": "                    value = try ScriptJSON.read(JSONValue.self, d)\n",
+     "new": "                    if let v = try? JSONDecoder().decode(JSONValue.self, from: d) { value = v } else { value = try ScriptJSON.read(JSONValue.self, d) }\n",
+     "expect": "killed", "filter": "ExtensionHelperRelayTests/testALineNestsSixtyFourLevelsAndNoMore", "note": "65 levels at most"},
+    {"name": "m7_a_request_goes_around", "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
+     "old": "try? ScriptJSON.read(Envelope.self, bytes, deepest: ScriptJSON.envelope) else", "new": "try? JSONDecoder().decode(Envelope.self, from: bytes) else",
+     "expect": "killed", "filter": "ExtensionHelperRelayTests/testAMessageToAHelperNestsNoDeeperThanItsLines", "note": "67 levels at most"}
   ]
 }

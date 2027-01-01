@@ -104,6 +104,22 @@ final class TranscriptReaderTargetTests: XCTestCase {
         XCTAssertEqual(f.calls, ["--ls-json|sock=\(f.sockets)"], "one list in the row's dir, nothing else run")
     }
 
+    /// #3605: a list that nests deeper than 64 levels is no answer, as a broken one.
+    func testEntriesAreUnknownWhenTheListNestsTooDeep() throws {
+        let f = try fake()
+        let file = f.log.deletingLastPathComponent().appendingPathComponent("rows.json")
+        let rows = try String(contentsOf: file, encoding: .utf8)
+        func nest(_ n: Int) throws {
+            let deep = String(repeating: "[", count: n - 3) + String(repeating: "]", count: n - 3)
+            try Data(rows.replacing(#"{"name":"api","#, with: #"{"name":"api","meta":{"other":\#(deep)},"#).utf8).write(to: file)
+        }
+        try nest(64)
+        XCTAssertEqual(f.reader.entries(session: f.row("api"), tail: 50), expected)
+        try nest(65)
+        XCTAssertTrue(f.reader.entries(session: f.row("api"), tail: 50) == nil)
+        XCTAssertEqual(f.calls.count, 2)
+    }
+
     /// A subagent's (sidechain) line is left out, as ctl sessions.transcript leaves it out.
     func testEntriesLeaveOutASidechainLine() throws {
         let f = try fake()

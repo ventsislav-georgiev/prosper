@@ -11,14 +11,14 @@
   },
   {
    "name": "depth-counts-in-strings",
-   "file": "app/Sources/ProsperControl/ControlDepth.swift",
+   "file": "app/Sources/ProsperEngineKernel/JSONDepth.swift",
    "old": "            if inString {\n",
    "new": "            if false && inString {\n",
    "expect": "killed"
   },
   {
    "name": "depth-ignores-escapes",
-   "file": "app/Sources/ProsperControl/ControlDepth.swift",
+   "file": "app/Sources/ProsperEngineKernel/JSONDepth.swift",
    "old": "if escaped { escaped = false } else if b == UInt8(ascii: \"\\\\\") { escaped = true } else ",
    "new": "",
    "expect": "killed"

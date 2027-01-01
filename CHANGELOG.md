@@ -264,6 +264,8 @@ tag from the now-released section and put it on the new top draft.
 - Agents map: click the week level of Claude or Codex to see the plan limits of each account. A session's help text
   now says when its number starts again after /clear. A click on the plan usage line while its limits are open closes
   them and no longer opens them again. (#3225)
+- Agents: a session list whose data nests deeper than 64 levels is treated as unreadable, so it can no longer bring
+  Prosper down; the sessions already shown stay. (#3605)
 
 ## v2.215.0
 

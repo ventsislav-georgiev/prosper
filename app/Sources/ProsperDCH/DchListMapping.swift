@@ -38,7 +38,7 @@ package enum DchListMapping {
     /// parse is checked again: a full list is parsed once, as a poll's is.
     package static func followRows(_ line: Data) -> [DchListRow]? {
         let rows = DchCommand.parseListJSON(line)
-        if rows.isEmpty, !((try? JSONSerialization.jsonObject(with: line)) is [Any]) { return nil }
+        if rows.isEmpty, !(JSONDepth.object(line) is [Any]) { return nil }
         return rows
     }
 

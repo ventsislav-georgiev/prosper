@@ -224,7 +224,7 @@ enum DchConfigWriter {
     static func masters(_ lists: [Data?]) -> [String]? {
         var out: [String] = []
         for d in lists {
-            guard let d, let rows = (try? JSONSerialization.jsonObject(with: d)) as? [[String: Any]] else { return nil }
+            guard let d, let rows = JSONDepth.object(d) as? [[String: Any]] else { return nil }
             out += rows.map { $0["version"] as? String ?? "" }
         }
         return out

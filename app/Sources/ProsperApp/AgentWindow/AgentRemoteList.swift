@@ -84,7 +84,7 @@ struct AgentRemoteList: Equatable, Sendable {
     /// anything else (a call that failed or timed out, half a line): the caller keeps what it had. A row or host whose
     /// name AgentSidebar.remoteOK refuses is left out, as is a second one of the same name. `now`: for `meta`'s own times.
     static func parse(_ data: Data, now: TimeInterval = Date().timeIntervalSince1970) -> AgentRemoteList? {
-        guard !data.isEmpty, let json = try? JSONSerialization.jsonObject(with: data) else { return nil }
+        guard !data.isEmpty, let json = JSONDepth.object(data) else { return nil }
         let sessions: [[String: Any]], listed: [Any]?
         if let bare = json as? [[String: Any]] {
             (sessions, listed) = (bare, nil)

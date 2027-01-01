@@ -116,7 +116,7 @@ enum ControlFar {
 
     /// `dch --host H --ls-json`: that Mac's own rows, which name no host and list the shells one by one. nil: not a list.
     static func own(_ data: Data, _ host: String) -> [Remote]? {
-        guard let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return nil }
+        guard let rows = JSONDepth.object(data) as? [[String: Any]] else { return nil }
         let named = rows.map { row -> [String: Any] in
             var o = row
             (o["host"], o["stale"]) = (host, nil)

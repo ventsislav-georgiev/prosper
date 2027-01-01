@@ -226,12 +226,22 @@ final class ScriptJSONTests: XCTestCase {
             let text = try String(contentsOf: file, encoding: .utf8)
             guard text.contains("import ProsperExtensionKit") else { continue }
             seen += 1
-            if text.contains(/\.decode\(\s*\[?(JSONValue|Envelope|Request|Reply|Push|SessionRow)\]?\.self/) || text.contains("Envelope.decode(") {
+            if Self.decodesAValue(text) || text.contains("Envelope.decode(") {
                 found.append(file.lastPathComponent)
             }
         }
         XCTAssertGreaterThan(seen, 15)
         XCTAssertEqual(found, ["ExtensionLuaFeeds.swift"])
+        // #3605: a map of values too
+        for type in ["JSONValue", "[JSONValue]", "[String: JSONValue]", "[[String: JSONValue]]", "[String: [JSONValue]]", "Envelope"] {
+            XCTAssertTrue(Self.decodesAValue("try JSONDecoder().decode(\(type).self, from: d)"), type)
+        }
+        XCTAssertFalse(Self.decodesAValue("try JSONDecoder().decode([String: GrantEntry].self, from: d)"))
+        XCTAssertFalse(Self.decodesAValue("try ScriptJSON.read([String: JSONValue].self, d)"))
+    }
+
+    private static func decodesAValue(_ text: String) -> Bool {
+        text.contains(/\.decode\(\s*\[*(String:\s*)?\[*(JSONValue|Envelope|Request|Reply|Push|SessionRow)\]*\.self/)
     }
 
     func testBytesFromOutsideAreLookedAtBeforeTheyAreRead() {

@@ -17,11 +17,12 @@ final class EngineTargetTests: XCTestCase {
     private static let engineDir = appDir.appendingPathComponent("Sources/ProsperEngineKernel", isDirectory: true)
 
     static let movedFiles = ["AppDefaults.swift", "BoundedFileRead.swift", "E2EConfig.swift", "EngineHost.swift", "EngineOwnerLock.swift", "EngineSettingsStore.swift",
-                              "ExtensionFSWatch.swift", "FilePaths.swift", "KillProcessSupport.swift", "OrderedJSON.swift", "OutsideText.swift", "Perf.swift", "ProcessGroups.swift", "ProcessRun.swift",
+                              "ExtensionFSWatch.swift", "FilePaths.swift", "JSONDepth.swift", "KillProcessSupport.swift", "OrderedJSON.swift", "OutsideText.swift", "Perf.swift", "ProcessGroups.swift", "ProcessRun.swift",
                               "SessionBackend.swift", "ShellRunner.swift"]   // #2690: the port; #2644: OrderedJSON (ManagedConfig, Kit and the pool read it);
                                                         // #2702: E2EConfig (snippets and LaunchAtLogin read it); #2687: BoundedFileRead;
                                                         // #2729: the FS watcher and FilePaths (ProsperLedger watches through it)
                                                         // #2747: ShellRunner and KillProcessSupport (host.shell, host.process)
+                                                        // #3605: JSONDepth (ctl and the DCH component count by it)
 
     private func engineFiles() throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: Self.engineDir, includingPropertiesForKeys: nil)
