@@ -151,8 +151,8 @@ final class ProcessServiceSignersTests: XCTestCase {
         await s.open(.services)
         await eventually("the others") { !s.live.signers.isChecking && signatures.asked.count >= 7 }
         XCTAssertEqual(Array(signatures.asked.prefix(3)), ["a-good", "x-open", "y-open"], "first what is in sight")
-        XCTAssertEqual(Set(signatures.asked).count, 7)
-        XCTAssertEqual(signatures.asked.filter { $0 != "e-unread" }.count, 6, "only what could not be read may be looked at again, when the full reading ends")
+        XCTAssertEqual(Set(signatures.asked), ["a-good", "b-bare", "c-broken", "d-nobody", "e-unread", "x-open", "y-open"], "and none that the View menu hides")
+        XCTAssertEqual(signatures.asked.filter { $0 != "e-unread" }.count, 6, "\(signatures.asked): only what could not be read may be looked at again, when the full reading ends")
 
         // The search is over before its turn came.
         let other = Signatures(), (t, _) = try await closed(other)
