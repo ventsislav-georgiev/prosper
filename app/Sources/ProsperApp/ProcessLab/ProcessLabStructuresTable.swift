@@ -15,7 +15,7 @@ struct ProcessLabStructuresTable: NSViewRepresentable {
 
 final class ProcessLabStructuresPane: NSView, NSTableViewDataSource, NSTableViewDelegate {
     static let fields = NSUserInterfaceItemIdentifier("fields")
-    static let fieldsWidth: (least: CGFloat, usual: CGFloat) = (200, 310), valueWidth: (least: CGFloat, usual: CGFloat) = (110, 180)
+    static let fieldsWidth: (least: CGFloat, usual: CGFloat) = (200, 310), valueWidth: (least: CGFloat, usual: CGFloat) = (110, 230)
 
     let scroll = ProcessScrollView(), table = PlainListTable()
     private weak var model: ProcessLabStructures?
@@ -157,7 +157,7 @@ final class ProcessLabStructuresPane: NSView, NSTableViewDataSource, NSTableView
         }
         guard shown.indices.contains(column - 1) else { return .init() }
         let cell = model.cell(row, shown[column - 1])
-        return .init(text: cell.text, mark: cell.mark, isChanged: cell.isChanged, isDim: cell.isDim, hint: cell.hint)
+        return .init(text: cell.text, kind: cell.kind, mark: cell.mark, isChanged: cell.isChanged, isDim: cell.isDim, hint: cell.hint)
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { model?.rowCount ?? 0 }
@@ -231,7 +231,7 @@ final class ProcessLabStructuresPane: NSView, NSTableViewDataSource, NSTableView
 /// One field, or one value with its mark: a sign and a ground of its own.
 final class ProcessLabStructureCell: NSView {
     struct Content: Equatable {
-        var text = "", tail = "", triangle = "", depth = 0, mark = ProcessLabStructures.Mark.none, isChanged = false, isDim = false, hint = ""
+        var text = "", kind = "", tail = "", triangle = "", depth = 0, mark = ProcessLabStructures.Mark.none, isChanged = false, isDim = false, hint = ""
     }
     static let name = NSUserInterfaceItemIdentifier("process-lab.structure")
     static let within = "\u{2260}", between = "\u{25C6}", changed = "\u{25CF}", open = "\u{25BE}", closed = "\u{25B8}"
@@ -284,6 +284,8 @@ final class ProcessLabStructureCell: NSView {
         if new.isChanged { text.append(part(Self.changed + " ", paint == nil ? look.mark : ink)) }
         text.append(part(new.text, new.isDim ? dim : ink))
         if !new.tail.isEmpty { text.append(part(new.tail, dim)) }
+        // #3567: last, so that it is what is cut; the tip has it whole.
+        if !new.kind.isEmpty { text.append(NSAttributedString(string: "  " + new.kind, attributes: [.font: look.digits, .foregroundColor: dim, .paragraphStyle: style])) }
         label.attributedStringValue = text
         (triangle.stringValue, triangle.font, triangle.textColor) = (new.triangle, look.digits, look.text)
         left = new.tail.isEmpty && new.triangle.isEmpty ? 0 : CGFloat(new.depth) * look.indent + look.indent

@@ -1,0 +1,70 @@
+{
+ "entry": 3567,
+ "filter": "ProcessLabStructuresKindsTests",
+ "mutants": [
+  {
+   "name": "m1_known_objects_are_never_looked_at_again",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStructuresKinds.swift",
+   "old": "guard again || inView.contains(where: { looked[$0] == nil })",
+   "new": "guard inView.contains(where: { looked[$0] == nil })",
+   "expect": "killed",
+   "filter": "ProcessLabStructuresKindsTests/testAnotherObjectAtTheSameAddress"
+  },
+  {
+   "name": "m2_an_answer_for_another_structure_is_taken",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStructuresKinds.swift",
+   "old": "guard of == edition else { return }",
+   "new": "",
+   "expect": "killed",
+   "filter": "ProcessLabStructuresKindsTests/testAnAnswerForAnotherStructureIsDropped"
+  },
+  {
+   "name": "m3_it_reads_while_covered",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStructuresKinds.swift",
+   "old": "guard mine == turn, isVisible, let values = await values(spots)",
+   "new": "guard mine == turn, let values = await values(spots)",
+   "expect": "killed",
+   "filter": "ProcessLabStructuresKindsTests/testACoveredWindowStopsIt"
+  },
+  {
+   "name": "m4_the_class_of_the_system_is_shown",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStructuresKinds.swift",
+   "old": "hasPrefix(\"NSKVONotifying_\") ? kind.above : nil",
+   "new": "hasPrefix(\"NSKVONotifying_\") ? nil : nil",
+   "expect": "killed",
+   "filter": "ProcessLabStructuresKindsTests/testEachLanguageStandsBehindItsValue"
+  },
+  {
+   "name": "m5_a_signed_pointer_is_a_small_object",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStructuresKinds.swift",
+   "old": "number >> 63 == 0 || modules.spot(of: place) != nil ? place : number",
+   "new": "number >> 63 == 0 ? place : number",
+   "expect": "killed",
+   "filter": "ProcessLabStructuresKindsTests/testASignedPointerIntoAFileIsNoSmallObject"
+  },
+  {
+   "name": "m6_the_length_ignores_what_is_not_known",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStructuresKinds.swift",
+   "old": "guard sizes.count == numbers.count, let most",
+   "new": "guard let most",
+   "expect": "killed",
+   "filter": "ProcessLabStructuresKindsTests/testAnOpenedPointerIsAsLongAsItsObject"
+  },
+  {
+   "name": "m7_every_round_looks_at_all",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStructures.swift",
+   "old": "again: !isFront || rounds % Self.wholeEvery == 0)",
+   "new": "again: true)",
+   "expect": "killed",
+   "filter": "ProcessLabStructuresKindsTests/testARoundIsOneReadingForEachObjectAndEveryFourthOnly"
+  },
+  {
+   "name": "m8_the_classes_of_the_program_before_stay",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStructures.swift",
+   "old": "kinds = ProcessLabKinds()\n        watch.forget()",
+   "new": "watch.forget()",
+   "expect": "killed",
+   "filter": "ProcessLabStructuresKindsTests/testAnotherProgramWhileItLooks"
+  }
+ ]
+}

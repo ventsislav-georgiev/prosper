@@ -14,7 +14,7 @@ final class ProcessLabStructures: ObservableObject {
     /// The row behind the fields.
     enum Tail: Equatable { case none, more, limit(all: Int) }
     struct Cell: Equatable {
-        var text: String, mark = Mark.none, isChanged = false, isDim = false, hint = ""
+        var text: String, kind = "", mark = Mark.none, isChanged = false, isDim = false, hint = ""
     }
     struct View { let root: StructureID?; let objects: [ProcessLabObject]; let opened: StructureOpened }
 
@@ -51,6 +51,10 @@ final class ProcessLabStructures: ObservableObject {
     @Published var ways = ProcessLabWays.none
     @Published var chosenWay: Int?
     var waysWork = ProcessLabWaysWork()
+
+    /// #3567: what lies behind the pointers in view, and where the loaded files come from.
+    var kinds = ProcessLabKinds()
+    var kindFiles: @MainActor (ProcessLabStructures) async -> ProcessLabKinds.Files? = { await $0.loadedFiles() }
 
     /// The rows or the addresses differ.
     var onRows: () -> Void = {}
@@ -93,7 +97,7 @@ final class ProcessLabStructures: ObservableObject {
         didSet {
             guard isVisible != oldValue else { return }
             arm()
-            if isVisible { wakeWays() }
+            if isVisible { wakeWays() } else { kinds.wanted?.end() }
         }
     }
     /// The window that the person works in is read more often.
@@ -113,7 +117,8 @@ final class ProcessLabStructures: ObservableObject {
             note = words
         }
         turn += 1
-        (isAsking, isGuessing) = (false, false)
+        (isAsking, isGuessing, kinds.isBusy) = (false, false, false)
+        kinds.wanted?.end()
         arm()
         onValues()
     }
@@ -123,6 +128,8 @@ final class ProcessLabStructures: ObservableObject {
         (objects, past, cells, leads, nowhere, form, note) = ([], [], [:], [:], [], nil, nil)
         (isWatching, onlyDifferences, filtered) = (false, false, nil)
         (belowForm, waysWork.below) = (nil, nil)
+        kinds.wanted?.end()
+        kinds = ProcessLabKinds()
         watch.forget()
         changed()
     }
@@ -302,6 +309,7 @@ final class ProcessLabStructures: ObservableObject {
         findNowhere(reads)
         onValues()
         if isShown { showWanted() }
+        findKinds(onScreen.clamped(to: 0..<fieldRows), again: !isFront || rounds % Self.wholeEvery == 0)
     }
 
     /// A pointer leads nowhere too when nothing that is shown behind it can be read.
@@ -369,6 +377,10 @@ final class ProcessLabStructures: ObservableObject {
                 cell.hint = StructureCompareWords.change(change, locale: locale)
             }
         }
+        if let kind = kind(row, bytes) {
+            cell.kind = ProcessLabKindWords.text(kind)
+            cell.hint = [cell.hint, ProcessLabKindWords.tip(kind, locale)].filter { !$0.isEmpty }.joined(separator: "\n")
+        }
         let answer = found.answers[object.group] ?? .nothing
         switch answer {
         case .unlike: cell.mark = .within
@@ -397,7 +409,7 @@ final class ProcessLabStructures: ObservableObject {
         let values: [String] = row.size == 0 ? [] : ordered.map { object -> String in
             let cell = cell(row, object), said = cell.text == KeptTableWords.unread ? "cannot be read" : cell.text
             let mark = switch cell.mark { case .none: ""; case .within: ", differs in its group"; case .between: ", the groups differ" }
-            return "\(self.title(object)): \(said)\(cell.isChanged ? ", changed" : "")\(mark)"
+            return "\(self.title(object)): \(said)\(cell.kind.isEmpty ? "" : ", " + cell.kind)\(cell.isChanged ? ", changed" : "")\(mark)"
         }
         return (["\(title.offset), \(title.name), \(title.type)\(state)"] + values).joined(separator: "; ")
     }
@@ -405,7 +417,7 @@ final class ProcessLabStructures: ObservableObject {
 
     // MARK: copy
 
-    /// The values are read anew: rows that are not on screen have none.
+    /// The values are read anew: rows that are not on screen have none. The kinds are not copied: only those on screen are known.
     @discardableResult
     func copy(_ rows: IndexSet) -> Task<Void, Never>? {
         let chosen = rows.filter { $0 < fieldRows }

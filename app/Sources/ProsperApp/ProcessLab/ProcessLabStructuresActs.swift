@@ -318,17 +318,19 @@ extension ProcessLabStructures {
         let start = startGuessing()
         return Task { [weak self] in
             let reads = await self?.look(at: row, number: number)
-            var targets: [Int: UInt64] = [:]
+            var targets: [Int: UInt64] = [:], numbers: [UInt64] = []
             if let reads, let columns = reads.pages.first.map({ _ in reads.columns(of: 0) }), let page = reads.pages.first {
                 for (object, column) in zip(reads.objects, columns) {
                     if case .inner = row.field.type { targets[object.id] = reads.address(of: row, in: object) } else {
-                        targets[object.id] = page.bytes(of: 0, in: column.pieces).flatMap(ProcessLabStructureReads.pointer)
+                        let bytes = page.bytes(of: 0, in: column.pieces)
+                        targets[object.id] = bytes.flatMap(ProcessLabStructureReads.pointer)
+                        if let number = ProcessLabKinds.number(bytes) { numbers.append(number) }
                     }
                 }
             }
             var guesses: [StructureGuess]?
             if !row.canOpen, !targets.isEmpty {
-                guesses = await self?.guess(at: reads?.objects.compactMap { targets[$0.id] } ?? [])
+                guesses = await self?.guess(at: reads?.objects.compactMap { targets[$0.id] } ?? [], length: self?.length(behind: numbers) ?? Self.length)
                 // Nothing there can be read, in no object.
                 if let all = guesses, all.allSatisfy({ $0.reason == .unreadable }) { targets = [:] }
             }

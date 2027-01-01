@@ -12,6 +12,10 @@ final class LabStructuresRig {
     /// What can be read. All else cannot.
     var memory: [UInt64: UInt8] = [:]
     var kept: [KeptContent] = []
+    /// #3567: what else can be read, and what is loaded. Nil: nobody looks for the kinds of objects.
+    var other: (MemorySpot) -> [UInt8]? = { _ in nil }
+    var files: ProcessLabKinds.Files?
+    private(set) var filesAsked = 0
     /// Spots of each question that was answered.
     private(set) var questions: [[MemorySpot]] = []
     private final class Beats { var all: [() -> LabSessionRig.Beat?] = [] }
@@ -25,6 +29,10 @@ final class LabStructuresRig {
             return beat
         }, once: { _, _ in NSObject() }))
         model.keep = { [weak self] in self?.kept += $0; return true }
+        model.kindFiles = { [weak self] _ in
+            self?.filesAsked += 1
+            return self?.files
+        }
     }
 
     var beats: [LabSessionRig.Beat] { made.all.compactMap { $0() } }
@@ -32,16 +40,23 @@ final class LabStructuresRig {
     func put(_ bytes: [UInt8], at address: UInt64) { for (at, byte) in bytes.enumerated() { memory[address + UInt64(at)] = byte } }
     func put(_ number: some FixedWidthInteger, at address: UInt64) { put(withUnsafeBytes(of: number.littleEndian) { Array($0) }, at: address) }
 
+    func read(_ spot: MemorySpot) -> [UInt8]? {
+        let bytes = (0..<spot.count).compactMap { memory[spot.address + UInt64($0)] }
+        return bytes.count == spot.count ? bytes : other(spot)
+    }
+    /// The oldest question. false: there is none, or another kind of one.
+    func answerOne() -> Bool {
+        guard case .values(let spots)? = lab.tool.open.first?.ask else { return false }
+        questions.append(spots)
+        lab.tool.answer(.success(.values(spots.map(read))))
+        return true
+    }
+
     /// Answers until nothing is asked any more.
     func feed(file: StaticString = #filePath, line: UInt = #line) async {
         for _ in 0..<60 {
             await lab.settle()
-            guard case .values(let spots)? = lab.tool.open.first?.ask else { return }
-            questions.append(spots)
-            lab.tool.answer(.success(.values(spots.map { spot in
-                let bytes = (0..<spot.count).compactMap { memory[spot.address + UInt64($0)] }
-                return bytes.count == spot.count ? bytes : nil
-            })))
+            guard answerOne() else { return }
         }
         XCTFail("it never stops asking", file: file, line: line)
     }
