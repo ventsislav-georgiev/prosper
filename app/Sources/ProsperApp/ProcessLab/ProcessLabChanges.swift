@@ -128,8 +128,8 @@ final class ProcessLabChanges: ObservableObject {
     /// the tool gives no old bytes then, but it writes only over the expected ones.
     /// #3535: the answer is for `knows`.
     @discardableResult
-    func wrote(_ list: [ProcessLabWrite], _ all: [MemoryChanged], _ act: ProcessLabAct, at now: Date, on ground: ProcessLabGround.Map = { _ in .none }) -> ClosedRange<Int> {
-        let first = lastID
+    func wrote(_ list: [ProcessLabWrite], _ all: [MemoryChanged], _ act: ProcessLabAct, at now: Date, on ground: ProcessLabGround.Map = { _ in .none }) -> Range<Int> {
+        let first = lastID + 1
         add(zip(list, all).compactMap { write, answer -> Item? in
             let change = write.change
             switch answer {
@@ -138,11 +138,11 @@ final class ProcessLabChanges: ObservableObject {
             case .otherBytes, .notWritable: return nil
             }
         }, act, now)
-        return first...lastID
+        return first..<(lastID + 1)
     }
 
     /// #3535: what was loaded where these were written, when it is known only later.
-    func knows(_ ids: ClosedRange<Int>, on ground: ProcessLabGround.Map) {
+    func knows(_ ids: Range<Int>, on ground: ProcessLabGround.Map) {
         for act in acts.indices {
             guard let last = acts[act].items.last?.id, last >= ids.lowerBound else { continue }
             for place in acts[act].items.indices.reversed() {

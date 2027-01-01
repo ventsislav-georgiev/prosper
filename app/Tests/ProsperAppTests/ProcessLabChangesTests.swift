@@ -388,6 +388,22 @@ final class ProcessLabChangesTests: XCTestCase {
         XCTAssertEqual(places.first { $0.ground == Self.library(1) }?.before, [7])
     }
 
+    /// What is known later is of that write alone, not of the place written just before it in the same act.
+    func testWhatIsKnownLaterIsOfThatWriteAlone() {
+        let all = ProcessLabChanges(), act = ProcessLabAct(.list)
+        func wrote(_ address: UInt64, on ground: ProcessLabGround) -> Range<Int> {
+            all.wrote([Self.write(address, [2], [1])], [.written(old: [1])], act, at: Date(), on: { _ in ground })
+        }
+        _ = wrote(0x9000, on: Self.library(1))
+        let later = wrote(0x9010, on: .unknown)
+        all.knows(later) { _ in Self.library(2) }
+        XCTAssertEqual(all.acts.map { $0.items.map(\.ground) }, [[Self.library(1), Self.library(2)]])
+        let none = all.wrote([Self.write(0x9020, [2], [1])], [.otherBytes([3])], act, at: Date())
+        XCTAssertTrue(none.isEmpty)
+        all.knows(none) { _ in .none }
+        XCTAssertEqual(all.acts.first?.items.map(\.ground), [Self.library(1), Self.library(2)])
+    }
+
     func testTheGroundComesFromTheListOfNow() async {
         func module(_ id: UInt8, _ slide: UInt64 = 0) -> NamesRig.Module { .init(path: "/Applications/Shop.app/shop", slide: slide, isMain: true, id: id) }
         let rig = NamesRig([module(1)]), names = rig.names(), place = ImageMaker.data + 8
