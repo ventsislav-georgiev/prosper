@@ -23,7 +23,7 @@ final class ProcessBytesSave: ObservableObject {
         var gap: String?, wrong: String?
     }
     static let question = "Save a piece of this memory to a file?", title = "Save Memory", plainTitle = "Only the bytes, without a description"
-    static let secrets = "Such a file can hold passwords, keys and messages. Only you can read it on this Mac, but a folder in a cloud or a backup takes it along."
+    static let secrets = "Such a file can hold passwords, keys and messages. Only you can read it on this Mac, but on some other disks everybody can, and a folder in a cloud or a backup takes it along."
     static let nothing = "Nothing was saved.", cancelled = "You cancelled it."
     static let gone = "Prosper does not read this program any more.", unreadable = "Nothing of it can be read any more."
 

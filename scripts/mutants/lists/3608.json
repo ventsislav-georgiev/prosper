@@ -1,0 +1,39 @@
+{
+ "entry": 3608,
+ "filter": "SavedMemoryTests",
+ "mutants": [
+  {
+   "name": "what-a-crash-left-stays",
+   "file": "app/Sources/ProcessMemoryCore/PointerMapFiles.swift",
+   "old": "if isPersons { PointerMapPassing.sweepPersons(",
+   "new": "if isPersons, !isMarked { PointerMapPassing.sweepPersons(",
+   "filter": "SavedMemoryTests/testTheNextSaveTakesAwayWhatACrashLeft",
+   "expect": "killed",
+   "note": "takes less away: nothing"
+  },
+  {
+   "name": "two-days-are-not-old",
+   "file": "app/Sources/ProcessMemoryCore/PointerMapFiles.swift",
+   "old": "now.timeIntervalSince1970 - 86_400 else",
+   "new": "now.timeIntervalSince1970 - 864_000 else",
+   "filter": "SavedMemoryTests/testTheNextSaveTakesAwayWhatACrashLeft",
+   "expect": "killed",
+   "note": "takes less away: only what is ten days old"
+  },
+  {
+   "name": "it-looks-at-one-name",
+   "file": "app/Sources/ProcessMemoryCore/PointerMapFiles.swift",
+   "old": "most: Int = 10_000",
+   "new": "most: Int = 1",
+   "filter": "SavedMemoryTests/testItLooksAtSoManyNamesAndNoMore",
+   "expect": "killed",
+   "note": "takes less away: one name at most"
+  }
+ ],
+ "refused": [
+  {
+   "name": "a-condition-of-sweepPersons-is-gone",
+   "note": "takes more away. Age, link, folder, two links, another name: SavedMemoryTests/testWhatIsNotSurelyLeftByACrashStays; the one being written: testTheSaveUnderWayStays; the number of names: testItLooksAtSoManyNamesAndNoMore"
+  }
+ ]
+}

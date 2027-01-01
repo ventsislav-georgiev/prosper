@@ -296,6 +296,95 @@ final class SavedMemoryTests: XCTestCase {
         XCTAssertEqual(try SavedMemoryFile(url).bytes(part: 0, from: 0, count: 8), [1, 2, 3, 4, 5, 6, 7, 8])
     }
 
+    // MARK: #3608: what a crash left beside it
+
+    private static let id = "0F1E2D3C-0000-4000-8000-0000000000"
+    private func left(_ number: Int) -> String { ".prosper-" + Self.id + String(format: "%02X", number) }
+    /// Two days old, a link itself and not what it points to.
+    private func age(_ url: URL, by seconds: Int = 2 * 86_400) {
+        var times = [timespec(), timespec()]
+        for index in times.indices { times[index].tv_sec = time(nil) - seconds }
+        XCTAssertEqual(utimensat(AT_FDCWD, url.path, times, AT_SYMLINK_NOFOLLOW), 0)
+    }
+    private func put(_ name: String, in dir: URL) throws {
+        try Data("left".utf8).write(to: dir.appendingPathComponent(name))
+        age(dir.appendingPathComponent(name))
+    }
+    private func saveMemory(_ dir: URL) throws {
+        let writer = try SavedMemoryWriter(SavedMemoryHead(made: Self.made, parts: [part(0x1000, 1)]), to: name(dir), isPlain: false)
+        try writer.add([7], count: 1)
+        try writer.finish()
+    }
+
+    func testTheNextSaveTakesAwayWhatACrashLeft() throws {
+        let dir = tempDir(), list = dir.appendingPathComponent("list")
+        try put(left(1), in: dir)
+        try saveMemory(dir)
+        XCTAssertEqual(try names(dir), [name(dir).lastPathComponent], "by saved memory")
+        try put(left(2), in: dir)
+        try SavedListFile.write(KeptFile(KeptList()), to: list)
+        XCTAssertEqual(try names(dir), [name(dir).lastPathComponent, "list"].sorted(), "by a list")
+    }
+
+    /// Each of these misses one condition only.
+    func testWhatIsNotSurelyLeftByACrashStays() throws {
+        let dir = tempDir(), files = FileManager.default
+        try put(left(1), in: dir)
+        age(dir.appendingPathComponent(left(1)), by: 86_400 - 600)
+        try put("other", in: dir)
+        try files.createSymbolicLink(atPath: dir.appendingPathComponent(left(2)).path, withDestinationPath: dir.appendingPathComponent("other").path)
+        age(dir.appendingPathComponent(left(2)))
+        let inside = dir.appendingPathComponent(left(3))
+        try files.createDirectory(at: inside, withIntermediateDirectories: false)
+        try put(left(4), in: inside)
+        age(inside)
+        try put(left(5), in: dir)
+        XCTAssertEqual(link(dir.appendingPathComponent(left(5)).path, dir.appendingPathComponent("second").path), 0)
+        for name in [".Shop.txt" + left(6), left(7) + ".part", left(8) + "0", "x" + left(9), ".prosper-kit", ".prosper-download-complete", ".prosper-", ".prosper-notes",
+                     String(left(10).dropFirst()), String(left(11).dropLast()), PointerMapPassing.writing + Self.id + "0C"] { try put(name, in: dir) }
+        let before = try names(dir)
+        XCTAssertEqual(before.count, 17)
+        try saveMemory(dir)
+        try SavedListFile.write(KeptFile(KeptList()), to: dir.appendingPathComponent("list"))
+        XCTAssertEqual(try names(dir), (before + [name(dir).lastPathComponent, "list"]).sorted())
+        XCTAssertEqual(try names(inside), [left(4)], "it goes into no folder")
+    }
+
+    func testTheSaveUnderWayStays() throws {
+        let dir = tempDir()
+        // Another one in the same folder, and it gets its name.
+        let writer = try SavedMemoryWriter(SavedMemoryHead(made: Self.made, parts: [part(0x1000, 1)]), to: name(dir), isPlain: false)
+        try SavedListFile.write(KeptFile(KeptList()), to: dir.appendingPathComponent("list"))
+        try writer.add([7], count: 1)
+        try writer.finish()
+        XCTAssertEqual(try SavedMemoryFile(name(dir)).bytes(part: 0, from: 0, count: 1), [7])
+        // Its own, whatever the clock of the disk says.
+        for number in 1...2 { try put(left(number), in: dir) }
+        PointerMapPassing.sweepPersons(dir, keep: left(1))
+        XCTAssertEqual(try names(dir), [left(1), name(dir).lastPathComponent, "list"].sorted())
+    }
+
+    func testItLooksAtSoManyNamesAndNoMore() throws {
+        let dir = tempDir()
+        for number in 0..<6 { try put(left(number), in: dir) }
+        PointerMapPassing.sweepPersons(dir, keep: "", most: 3)
+        XCTAssertGreaterThanOrEqual(try names(dir).count, 3)
+        PointerMapPassing.sweepPersons(dir, keep: "")
+        XCTAssertEqual(try names(dir), [])
+    }
+
+    func testAFolderThatCannotBeListedTakesTheFileAllTheSame() throws {
+        let dir = tempDir()
+        try put(left(1), in: dir)
+        XCTAssertEqual(chmod(dir.path, 0o300), 0)
+        defer { chmod(dir.path, 0o700) }
+        XCTAssertNil(opendir(dir.path), "else this row shows nothing")
+        try saveMemory(dir)
+        try SavedListFile.write(KeptFile(KeptList()), to: dir.appendingPathComponent("list"))
+        XCTAssertEqual(chmod(dir.path, 0o700), 0)
+        XCTAssertEqual(try names(dir), [left(1), name(dir).lastPathComponent, "list"].sorted())
+    }
+
     func testDroppedItIsGoneAtOnceAndTakesNothingMore() throws {
         let dir = tempDir(), head = SavedMemoryHead(made: Self.made, parts: [part(0x1000, 2)])
         let writer = try SavedMemoryWriter(head, to: name(dir), isPlain: false)

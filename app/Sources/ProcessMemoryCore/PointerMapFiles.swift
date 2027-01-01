@@ -43,6 +43,30 @@ enum PointerMapPassing {
             unlink(path)
         }
     }
+
+    static let persons = ".prosper-"
+
+    /// #3608: takes away what a crash left in a folder that a person chose: only names of exactly `persons` and a UUID, only this
+    /// person's regular files with one link that nobody has changed for a day, never `keep`. The folder is opened once and never
+    /// named again. It looks at `most` names, goes into no folder, and whatever fails is left as it is.
+    static func sweepPersons(_ folder: URL, keep: String, now: Date = Date(), most: Int = 10_000) {
+        guard let list = opendir(folder.path) else { return }
+        defer { closedir(list) }
+        let opened = dirfd(list)
+        var seen = 0
+        while seen < most, let entry = readdir(list) {
+            seen += 1
+            let raw = withUnsafeBytes(of: entry.pointee.d_name) { Array($0.prefix(Int(entry.pointee.d_namlen))) }
+            let name = String(decoding: raw, as: UTF8.self), id = String(name.dropFirst(persons.count))
+            // The bytes too: a name that is no UTF-8 would be decoded to another one.
+            guard name.hasPrefix(persons), UUID(uuidString: id)?.uuidString == id, name.utf8.elementsEqual(raw), name != keep else { continue }
+            var info = stat()
+            guard fstatat(opened, name, &info, AT_SYMLINK_NOFOLLOW) == 0, info.st_mode & S_IFMT == S_IFREG,
+                  info.st_uid == geteuid(), info.st_nlink == 1,
+                  Double(info.st_mtimespec.tv_sec) < now.timeIntervalSince1970 - 86_400 else { continue }
+            _ = unlinkat(opened, name, 0)
+        }
+    }
 }
 
 /// The new map until it has its name. Goes away with this object unless it was given the name.
@@ -53,17 +77,18 @@ final class PointerMapPassingFile {
     private let isPersons: Bool
     private var isNamed = false
 
-    /// - Parameter isPersons: a file in a folder that a person chose. It belongs into backups, nothing sweeps there, and not
-    ///   every disk a person has knows locks.
+    /// - Parameter isPersons: a file in a folder that a person chose. It belongs into backups, and not every disk a
+    ///   person has knows locks: what an earlier crash left there goes by its age, once this one is open.
     /// - Parameter isMarked: false: one that will be a person's, written in a folder of our own: that is in no backup, and a mark would go along.
     init(beside file: URL, calls: PointerMapCalls, isPersons: Bool = false, isMarked: Bool = true) throws(PointerMapFault) {
-        url = PointerMapPassing.name(isPersons ? ".prosper-" : PointerMapPassing.writing, beside: file)
+        url = PointerMapPassing.name(isPersons ? PointerMapPassing.persons : PointerMapPassing.writing, beside: file)
         self.calls = calls
         self.isPersons = isPersons
         let lock = isPersons ? 0 : O_EXLOCK | O_NONBLOCK
         // The lock tells `sweep` that somebody is at work.
         descriptor = open(url.path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW | lock, 0o600)
         guard descriptor >= 0 else { throw PointerMapFault(OldValueFault(step: .create, code: errno)) }
+        if isPersons { PointerMapPassing.sweepPersons(file.deletingLastPathComponent(), keep: url.lastPathComponent) }
         if isPersons || !isMarked { return }
         var place = url, values = URLResourceValues()
         values.isExcludedFromBackup = true
