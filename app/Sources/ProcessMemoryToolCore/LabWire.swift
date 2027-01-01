@@ -35,7 +35,8 @@ package enum LabWire {
     /// #3451: pausing. #3467: the map of pointers.
     /// #3458: the search to compare with, repeating, and what made room; #3457: a held value that is only some bits of its bytes;
     /// #3478: the paths in the map.
-    package static let version: UInt8 = 7
+    /// #3496: a formula as a rule, and a word of its own for a repeated search whose base is gone.
+    package static let version: UInt8 = 8
     /// Of one search: no more are kept at a time (ScanShelf).
     package static let mostForgotten = 1000
     package static let mostPieces = 1000, mostBytes = 1 << 20, mostRows = 1000, mostRegions = 1000
@@ -56,8 +57,10 @@ package enum LabWire {
     /// (LabWork.answer). Or a page of loaded files, each with 13 bytes and its path.
     package static let longestReply = mostBytes + 8192
 
-    static func longestFirst(_ subject: LabSubject) -> Int {
-        switch subject {
+    /// Bytes. A formula is counted in characters, of four bytes at most.
+    static func longestFirst(_ kind: RuleKind, _ subject: LabSubject) -> Int {
+        if kind == .formula { return 4 * ScanFormula.lengthLimit }
+        return switch subject {
         case .number, .allNumbers: longestTyped
         case .text, .bytes, .bits, .together: longestPattern
         }
@@ -423,7 +426,7 @@ private struct LabParts: SizesOnly {
     mutating func rule() throws(Problem) -> LabRule {
         let most = LabWire.longestTyped, subject = try named(LabSubject.self), marks = try byte(), rounding = try named(DecimalRounding.self)
         guard marks < 8, let kind = RuleKind(rawValue: try text(most)), let type = ValueType(rawValue: try text(most)) else { throw .payload }
-        return LabRule(kind, type, subject: subject, first: try text(LabWire.longestFirst(subject)), second: try text(most),
+        return LabRule(kind, type, subject: subject, first: try text(LabWire.longestFirst(kind, subject)), second: try text(most),
                        ignoresCase: marks & 1 != 0, isNot: marks & 2 != 0, isPercent: marks & 4 != 0, rounding: rounding, locale: try text(most))
     }
     /// What a row says beside its bytes. Values only that a scan can give.

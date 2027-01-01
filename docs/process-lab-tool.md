@@ -82,8 +82,16 @@ left, and the news `forgot` says which. All of them go with `forget`, a new firs
 
 A repeated search runs in the tool, with 0.4 seconds between two runs, as one step back. The pause is longer after a run that wrote
 much: its bytes divided by 50 MB a second (#3483); a cancel is heard in it within 0.4 seconds. The search it compares with stays until the
-repeat ends, and one that is gone all the same ends it with that reason (over the wire: as values that could not be kept). It ends with a
+repeat ends, and one that is gone all the same ends it with that reason (`LabStop.baseGone`, #3496). It ends with a
 cancel, with nothing left to search in, at a limit (the last whole run stays), and with the tool; so also when the window closes or another program is opened. A covered window does not end it.
+
+## A search by a formula (#3496)
+
+The rule `formula` goes over the wire as its text (1,000 characters at most), the type of number and the locale, and with nothing else:
+`LabRule.makesSense` refuses a second value, "not", percent, letters, a rounding, another subject and a text that is empty or too long. The
+tool reads the text anew with the reader of the panel (`ScanFormula`); nothing Prosper worked out goes with it. One it cannot read is
+`badRule`, one that asks for `before` in a first search `needsEarlierScan`; nothing is searched then. The decimal mark is a point with every
+locale, because a comma stands between two numbers. What a formula says stands in no log: `SizesOnly` gives its length.
 
 ## One question at a time
 
@@ -96,7 +104,7 @@ In this order. The switch is set only when every line is done.
 
 1. These planted faults are killed (`scripts/mutants/lists`): #3053 m11 and m12, #3210, #3390, #3392, #3396, #3397, #3401,
    #3407, #3411, #3418, #3419, #3400, #3416, #3420, #3421, #3422, #3425, #3426, #3432, #3433, #3434, #3438, #3439, #3451, #3457, #3458, #3461, #3467, #3468,
-   #3472, #3477, #3478, #3363, #3475 and #3483.
+   #3472, #3477, #3478, #3363, #3475, #3483 and #3496.
 2. #3420 has landed (done), with its row that starts a real program.
 3. #3210's last round, R1 to R3, and who pressed the button of the question (#3425: P3, whether a program can make up a click or key
    of the person) are settled. R2 of #3210 by hand: a program below a session's master, one whose parent has ended, one from `open`.

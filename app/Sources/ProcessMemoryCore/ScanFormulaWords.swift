@@ -34,3 +34,35 @@ extension ScanWords {
         }
     }
 }
+
+extension ScanWords {
+    /// #3496: a mistake with its place, as a person counts: "Character 7, “valu”: ...". None where it is about all of the text.
+    static func formula(_ mistake: FormulaMistake, in text: String, locale: Locale) -> String {
+        let words = formula(mistake.reason, locale: locale), units = text.utf16.count
+        let from = String.Index(utf16Offset: min(mistake.range.lowerBound, units), in: text), to = String.Index(utf16Offset: min(mistake.range.upperBound, units), in: text)
+        func isBlank(_ part: Substring) -> Bool { part.allSatisfy(\.isWhitespace) }
+        let isAll = isBlank(text[..<from]) && isBlank(text[to...])
+        if isAll { return words }
+        if from == to, isBlank(text[to...]) { return "At the end: \(words)" }
+        let place = number(text.distance(from: text.startIndex, to: from) + 1, locale)
+        if from == to { return "Before character \(place): \(words)" }
+        let seen = shown(String(text[from..<to]), max: 20)
+        return "Character \(place)\(seen.isEmpty ? "" : ", \u{201C}\(seen)\u{201D}"): \(words)"
+    }
+
+    /// Three each that can be read for every type of number.
+    static func formulaExamples(isFirst: Bool) -> [String] {
+        ["value > 100 and value < 120", "value % 5 = 0"] + [isFirst ? "value = 7 or value = 9" : "value > before + 2"]
+    }
+
+    static func formulaHelp(isFirst: Bool) -> String {
+        """
+        value: the number now
+        before: \(isFirst ? "the number at an earlier search, so only in the next search" : "the number at the search to compare with")
+        Signs: + - * / % = != < <= > >= ( )
+        Words: and, or, not, abs, floor, round, sqrt, min, max, bitand, bitor, bitxor, shl, shr
+        Examples:
+        \(formulaExamples(isFirst: isFirst).joined(separator: "\n"))
+        """
+    }
+}

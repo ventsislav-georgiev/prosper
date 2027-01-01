@@ -44,6 +44,10 @@ final class ProcessMemoryToolSessionTests: XCTestCase {
             ("again and again, as before the first", "en_US", [.value("5")] + done + [.next, .finished(2, .done(found: 2)), .rule(.up), .base(.first), .repeats(true), .next],
              .scanNext(LabRule(.up, .int32, locale: point), base: 1, repeats: true)),
             ("a rule that needs no old value", "en_US", [.value("5")] + done + [.next, .finished(2, .done(found: 2)), .base(.first), .next], .scanNext(LabRule(.exact, .int32, first: "5", locale: point))),
+            // #3496: its point and its comma stay, whatever the mark of the person is.
+            ("a formula", "bg_BG", [.value("7"), .rule(.formula), .value("min(value, 3) > 1.5"), .search], .scanStart(LabRule(.formula, .int32, first: "min(value, 3) > 1.5", locale: point), step: 4, RegionFilter())),
+            ("a formula with the first search", "en_US", [.value("5")] + done + [.next, .finished(2, .done(found: 2)), .rule(.formula), .value("value > before"), .base(.first), .repeats(true), .next],
+             .scanNext(LabRule(.formula, .int32, first: "value > before", locale: point), base: 1, repeats: true)),
             ("a text again", "en_US", [.shape(.text), .ignoreCase(true), .value("a")] + done + [.rule(.changed), .next], .scanNext(LabRule(.changed, searchText: ""))),
         ]
         for (what, locale, events, want) in rows {
@@ -152,6 +156,19 @@ final class ProcessMemoryToolSessionTests: XCTestCase {
         XCTAssertLessThan(wide, 2 * 480)
     }
 
+    /// #3496: from the end of the search in the tool to the line in the window.
+    func testAStopForAnEarlierSearchThatIsGoneIsSaidAsThat() throws {
+        let news = try XCTUnwrap(LabWork.news(.stopped(.baseGone), nil))
+        XCTAssertEqual(news, .scanStopped(.baseGone, limit: 0))
+        var decoder = LabDecoder(longest: LabWire.longestReply)
+        decoder.push(LabWire.frame(.news(news)))
+        guard case .news(let came)? = try decoder.next(), case .stopped(let why, nil) = MemoryNews(.news(came)) else { return XCTFail("other news") }
+        var panel = ScanPanel(locale: Locale(identifier: "en_US"))
+        for event in [.program(.opened), .value("5"), .search, .finished(1, .done(found: 9)), .rule(.changed), .repeats(true), .next, .repeated(2, found: 4), .finished(2, .stopped(why))] as [ScanEvent] { _ = panel.handle(event) }
+        XCTAssertEqual(panel.status, "The repeat stopped: the search it compares with is not kept any more. Your 4 results are still here.")
+        XCTAssertEqual(LabWork.news(.stopped(.file(OldValueFault(step: .read, code: 5))), nil), .scanStopped(.file, limit: 0), "a file is still a file")
+    }
+
     func testEveryRefusalAndEveryStopIsSaid() {
         for no in LabNo.allCases {
             let got = MemoryNo(no)
@@ -162,7 +179,7 @@ final class ProcessMemoryToolSessionTests: XCTestCase {
         let ends: [(MemoryToolTrouble, MemoryNo)] = [(.tooMuch, .tooLong), (.badRule, .scan(.badRule)), (.tooManyCalls, .busy), (.notOpen, .notOpen), (.ended(.lost), .over)]
         for (trouble, want) in ends { XCTAssertEqual(MemoryAnswer.of(.failure(trouble)), .failure(want)) }
         let stops: [ScanStop] = LabStop.allCases.compactMap { if case .stopped(let why, _) = MemoryNews(.news(.scanStopped($0, limit: 5))) { why } else { nil } }
-        XCTAssertEqual(stops, [.cancelled, .noRegions, .results(limit: 5), .memory(limit: 5), .disk(limit: 5), .freeSpace(mustStay: 5), .someFile])
+        XCTAssertEqual(stops, [.cancelled, .noRegions, .results(limit: 5), .memory(limit: 5), .disk(limit: 5), .freeSpace(mustStay: 5), .someFile, .baseGone])
         XCTAssertEqual(MemoryNews(.news(.scanStopped(.results, limit: .max))), .stopped(.results(limit: .max)), "no number of the tool traps")
         XCTAssertEqual(MemoryNews(.news(.scanDone(LabHits(count: .max, notReadBytes: 0, dropped: 0)))), .done(found: .max))
     }

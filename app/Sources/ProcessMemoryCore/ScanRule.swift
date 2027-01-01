@@ -8,7 +8,7 @@ public enum RuleKind: String, CaseIterable, Sendable {
     /// #3484: a formula of the person, see `ScanFormula`. A rule with it is made by `ScanRule.init(formula:for:isFirst:)` only.
     case formula
 
-    /// How many numbers the person types for it.
+    /// How many numbers the person types for it; the text of a formula is none.
     public var typedValues: Int {
         switch self {
         case .exact, .more, .less, .upBy, .downBy: 1
@@ -16,6 +16,9 @@ public enum RuleKind: String, CaseIterable, Sendable {
         case .same, .changed, .up, .down, .unknown, .formula: 0
         }
     }
+
+    /// #3496: something is typed for it: a value or a formula.
+    var isTyped: Bool { typedValues > 0 || self == .formula }
 
     /// Of a formula says `ScanRule.needsOldBytes`.
     public var needsOldBytes: Bool {

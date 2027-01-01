@@ -1,0 +1,30 @@
+{
+  "entry": 3496,
+  "filter": "ProcessMemoryPanelFormulaTests|ProcessMemoryToolWireTests|ProcessMemoryToolSessionTests",
+  "mutants": [
+    {"name": "m1_a_formula_with_a_second_value_crosses", "file": "app/Sources/ProcessMemoryToolCore/LabCalls.swift",
+     "old": "first.unicodeScalars.count > ScanFormula.lengthLimit || !second.isEmpty {", "new": "first.unicodeScalars.count > ScanFormula.lengthLimit {",
+     "expect": "killed", "filter": "ProcessMemoryToolWireTests/testAFormulaGoesAlone", "note": "pure"},
+    {"name": "m2_a_formula_for_a_text_crosses", "file": "app/Sources/ProcessMemoryToolCore/LabCalls.swift",
+     "old": "if kind == .formula, subject != .number || first.isEmpty", "new": "if kind == .formula, first.isEmpty",
+     "expect": "killed", "filter": "ProcessMemoryToolWireTests/testAFormulaGoesAlone", "note": "pure"},
+    {"name": "m3_the_tool_searches_for_something_else_when_it_cannot_read_it", "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
+     "old": "return try? ScanRule(formula: rule.first, for: .number(rule.type))", "new": "return (try? ScanRule(formula: rule.first, for: .number(rule.type))) ?? (try? ScanRule(.unknown, type: rule.type))",
+     "expect": "killed", "filter": "ProcessMemoryToolWireTests/testTheToolAnswersEachContradictionItself", "note": "the practice program of the row"},
+    {"name": "m4_before_in_a_first_search", "file": "app/Sources/ProcessMemoryCore/ScanPanelFields.swift",
+     "old": "do throws(FormulaMistake) { _ = try ScanRule(formula: formula, for: .number(type), isFirst: isFirst); return nil }", "new": "do throws(FormulaMistake) { _ = try ScanRule(formula: formula, for: .number(type)); return nil }",
+     "expect": "killed", "filter": "ProcessMemoryPanelFormulaTests/testBeforeNeedsASearchBefore", "note": "Search is on and nothing says why it does nothing"},
+    {"name": "m5_the_formula_takes_the_place_of_the_value", "file": "app/Sources/ProcessMemoryCore/ScanPanel.swift",
+     "old": "if fields.rule == .formula { fields.formula = text } else if", "new": "if fields.rule == .formula { (fields.formula, fields.value) = (text, text) } else if",
+     "expect": "killed", "filter": "ProcessMemoryPanelFormulaTests/testWhatWasTypedStaysOverAnotherRule", "note": "the value typed for the other rules is lost"},
+    {"name": "m6_the_comma_becomes_a_point", "file": "app/Sources/ProcessMemoryCore/MemoryTool.swift",
+     "old": "(first, second, ignoresCase) = (fields.formula, \"\", false)", "new": "(first, second, ignoresCase) = (String(fields.formula.map { $0 == \",\" ? \".\" : $0 }), \"\", false)",
+     "expect": "killed", "filter": "ProcessMemoryToolSessionTests/testEachSearchBecomesTheCallThatWasTyped", "note": "as the numbers of a person with a decimal comma"},
+    {"name": "m7_an_earlier_search_that_is_gone_is_a_file", "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
+     "old": "case .stopped(.baseGone): .scanStopped(.baseGone, limit: 0)", "new": "case .stopped(.baseGone): .scanStopped(.file, limit: 0)",
+     "expect": "killed", "filter": "ProcessMemoryToolSessionTests/testAStopForAnEarlierSearchThatIsGoneIsSaidAsThat", "note": "the wrong reason"},
+    {"name": "m8_the_field_keeps_its_first_spoken_name", "file": "app/Sources/ProsperApp/AgentIsland/ScaledTextField.swift",
+     "old": "if let voice, field.accessibilityLabel() != voice {", "new": "if let voice, field.window == nil {",
+     "expect": "killed", "filter": "ProcessLabWindowTests/testAFormulaInTheWindow", "note": "VoiceOver says Value to search for over a formula; offscreen window, no real one"}
+  ]
+}

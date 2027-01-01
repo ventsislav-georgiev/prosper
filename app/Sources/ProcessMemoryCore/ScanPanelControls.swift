@@ -61,7 +61,9 @@ extension ScanPanel {
 
     public func look(_ control: ScanControl) -> ScanLook {
         let standing = standing(control)
-        let words = control == .cancel && isRepeating ? (title: "Stop", voice: "Stop repeating") : ScanWords.name(control, isNew: held != nil, takesBackNew: kept != nil && phase == .before)
+        let words = control == .cancel && isRepeating ? (title: "Stop", voice: "Stop repeating")
+            : control == .value && fields.rule == .formula ? (title: "Formula", voice: "Formula to search by")
+            : ScanWords.name(control, isNew: held != nil, takesBackNew: kept != nil && phase == .before)
         var (isThere, isOn, reason) = (true, true, String?.none)
         switch standing {
         case .on: break
@@ -108,7 +110,7 @@ extension ScanPanel {
         case .cancel:
             guard case .searching(let search) = phase else { return .hidden }
             return search.isStopping ? .grey("The search is being stopped.") : .on
-        case .value where fields.rule.typedValues < 1, .secondValue where fields.rule.typedValues < 2,
+        case .value where !fields.rule.isTyped, .secondValue where fields.rule.typedValues < 2,
              .hex where !fields.hasHex, .sign where fields.type.isDecimal || !fields.shape.isNumber,
              .step where fields.type.size == 1, .not where !fields.takesNot(isNext: isNext),
              .percent where !fields.takesPercent(isNext: isNext), .ignoreCase where fields.shape != .text || fields.rule != .exact,
@@ -149,7 +151,9 @@ extension ScanPanel {
             if held?.found == 0 { return .grey("There are no results left to search in.") }
             return missing.map(Standing.grey) ?? .on
         case .base:
-            return needsOld ? .on : .grey("\u{201C}\(ScanWords.name(fields.rule, shape: fields.shape, isPercent: false))\u{201D} looks only at the values of now.")
+            if needsOld { return .on }
+            if fields.rule == .formula { return .grey("A formula without the word before looks only at the values of now.") }
+            return .grey("\u{201C}\(ScanWords.name(fields.rule, shape: fields.shape, isPercent: false))\u{201D} looks only at the values of now.")
         case .repeats:
             if let still { return .grey(ScanWords.still(still)) }
             return held?.found == 0 ? .grey("There are no results left to search in.") : .on
@@ -179,13 +183,14 @@ extension ScanPanel {
         switch control {
         case .value, .secondValue:
             let field: RuleRefusal.Field = control == .value ? .first : .second
-            return fields.fault(field, locale: locale).map {
+            return fields.fault(field, isFirst: !isNext, locale: locale).map {
                 switch $0 {
                 case .number(let why): ScanWords.refusal(why, type: fields.type, isHex: fields.isHex, locale: locale)
                 case .percent(let why): ScanWords.percent(why)
                 case .pattern(let why): ScanWords.pattern(why, fields.shape, locale: locale)
                 case .bits(let why): ScanWords.bits(why, locale: locale)
                 case .together(let why): ScanWords.together(why, place: place(of: why), locale: locale)
+                case .formula(let why): ScanWords.formula(why, in: fields.formula, locale: locale)
                 }
             }
         case .start: return fields.startFault.map(ScanWords.address)
@@ -244,10 +249,13 @@ extension ScanPanel {
         case .secondValue: field = .second
         default: return ScanNote(text: text, offer: nil)
         }
-        if !isPressed, fields.fault(field, locale: locale)?.isEmpty == true { return nil }
+        if !isPressed, fields.fault(field, isFirst: !isNext, locale: locale)?.isEmpty == true { return nil }
         let offer = look(.kind).isOn ? fields.offer(field, locale: locale) : nil
         return ScanNote(text: text, offer: offer.map { "Use \(ScanWords.name($0))" })
     }
+
+    /// #3496: what a formula can say, under its field. Nil with the other rules.
+    public var help: String? { fields.rule == .formula ? ScanWords.formulaHelp(isFirst: !isNext) : nil }
 
     /// The preset is shown as chosen.
     public var isAllMemory: Bool { (try? fields.range()) == .all }

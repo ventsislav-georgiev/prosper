@@ -387,7 +387,7 @@ final class ProcessMemoryScanAreaTests: XCTestCase {
         var percent = panel
         XCTAssertNil(percent.handle(.percent(true)))
         XCTAssertEqual(percent.look(.rounding).reason, "Percent is not rounded.")
-        XCTAssertTrue(try percent.fields.scanRule(locale: Self.us).makesSense)
+        XCTAssertTrue(try percent.fields.scanRule(isFirst: false, locale: Self.us).makesSense)
         XCTAssertEqual(panel.handle(.next), .next(number: 2, rule: try ScanRule(.upBy, type: .double, text: "12.5", rounding: .near, locale: Self.us), step: 8, area: ScanArea()))
         // Gone with the decimal.
         panel = opened(.shape(.float), .rounding(.near), .shape(.whole4), .shape(.float))

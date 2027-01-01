@@ -74,7 +74,7 @@ final class ProcessMemoryPanelFieldTests: XCTestCase {
             for number in [limits.lowerBound, limits.upperBound] {
                 var panel = opened(.sign(type.hasSign), .shape(type.shape), .value("\(number)"), .hex(true))
                 XCTAssertEqual(panel.fields.value, (number < 0 ? "-" : "") + String(number.magnitude, radix: 16, uppercase: true))
-                XCTAssertEqual(try? panel.fields.scanRule(locale: Self.us).first?.number, .whole(number), "\(type)")
+                XCTAssertEqual(try? panel.fields.scanRule(isFirst: true, locale: Self.us).first?.number, .whole(number), "\(type)")
                 XCTAssertNil(panel.handle(.hex(false)))
                 XCTAssertEqual(panel.fields.value, "\(number)", "\(type)")
             }

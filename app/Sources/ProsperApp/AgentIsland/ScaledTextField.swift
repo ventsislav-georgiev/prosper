@@ -30,6 +30,8 @@ struct ScaledTextField: NSViewRepresentable {
     var onDown: (() -> Void)?
     /// #3094: Tab or Shift-Tab in the field; false: AppKit goes on to its own next view.
     var onTab: ((_ back: Bool) -> Bool)?
+    /// #3496: what VoiceOver calls the field, where that changes while it is shown. Nil: whatever `onMake` gives it.
+    var voice: String?
     var onMake: ((NSTextField) -> Void)?
 
     /// Neon.font(.body, design: .monospaced) as an NSFont: the 13 pt body times the UI scale.
@@ -74,6 +76,7 @@ struct ScaledTextField: NSViewRepresentable {
 
     private func update(_ field: NSTextField) {
         if plain { field.textColor = NSColor(Neon.textPrimary) }
+        if let voice, field.accessibilityLabel() != voice { field.setAccessibilityLabel(voice) }
         let font = self.font
         if field.font != font {
             field.font = font

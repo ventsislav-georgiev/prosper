@@ -259,8 +259,7 @@ final class ProcessMemoryScanFormulaTests: XCTestCase {
             try [UInt8](repeating: 0, count: 80).withUnsafeBytes { try PieceCompare.run(bare, piece: $0, into: &hits) }
             XCTAssertEqual(hits.count, 0)
         }
-        XCTAssertFalse(LabRule(.formula, .int32, first: "value > 1", locale: "").makesSense, "it does not travel to the tool yet")
-        XCTAssertFalse(ScanPanel(locale: Locale(identifier: "en_US")).rules.contains(.formula), "nor is it in the list")
+        XCTAssertTrue(LabRule(.formula, .int32, first: "value > 1", locale: "").makesSense, "#3496: it travels to the tool")
 
         var hits = PieceHits()
         XCTAssertThrowsError(try [UInt8](repeating: 0, count: 8).withUnsafeBytes { try PieceCompare.run(older, piece: $0, into: &hits) }) {

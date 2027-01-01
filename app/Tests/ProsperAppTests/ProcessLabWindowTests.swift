@@ -629,6 +629,41 @@ final class ProcessLabWindowTests: XCTestCase {
         XCTAssertNotNil(s.model.kept.choiceObstacle)
     }
 
+    /// #3496: typed in the window, as small as it goes.
+    func testAFormulaInTheWindow() async throws {
+        _ = ThemeStore.shared
+        let saved = (ThemeRuntime.palette, NSApp?.appearance, ThemeRuntime.scale)
+        defer { ThemeRuntime.palette = saved.0; NSApp?.appearance = saved.1; ThemeRuntime.scale = saved.2 }
+        for isDark in [true, false] {
+            ThemeRuntime.palette = try isDark ? saved.0 : ProcessThreadsPageTests.theme("daylight")
+            NSApp?.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+            for size in [1, 1.15] {
+                ThemeRuntime.scale = size
+                let s = try await stage(ProcessLabView.smallestSize(scale: size))
+                s.window.appearance = NSApp?.appearance
+                await s.rig.open()
+                s.session.send(.rule(.formula))
+                await draw(s)
+                XCTAssertNil(field(s, "Value to search for"), "one field in place of the other")
+                for text in ["value > 100 and valu < 5", "value > 100 and value % 5 = 0"] {
+                    type(text, try XCTUnwrap(field(s, "Formula to search by")))
+                    await draw(s)
+                    let panel = s.session.panel, isRead = !text.contains("valu ")
+                    XCTAssertEqual(panel.fields.typed, text)
+                    XCTAssertEqual(panel.look(.search).isOn, isRead)
+                    XCTAssertEqual(panel.note(.value) == nil, isRead)
+                    let drawn = NSHostingView(rootView: ProcessLabControl(item: ProcessLabItem(.value, panel), model: s.model)).fittingSize
+                    XCTAssertTrue(drawn.height > 0 && drawn.width < ProcessLabPanelView.width * size, "\(drawn) at \(size)")
+                }
+                XCTAssertEqual(try XCTUnwrap(s.window.contentView).bounds.width, ProcessLabView.smallestSize(scale: size).width, accuracy: 0.5)
+                s.session.send(.search)
+                guard case .first(let search)? = s.rig.tool.open.first?.ask else { return XCTFail("no search") }
+                XCTAssertEqual(search.first, "value > 100 and value % 5 = 0")
+                s.lab.close()
+            }
+        }
+    }
+
     func testPictures() async throws {
         let dir = ProcessInfo.processInfo.environment["PROSPER_RENDER_DIR"]
         guard let dir else { throw XCTSkip("no folder") }

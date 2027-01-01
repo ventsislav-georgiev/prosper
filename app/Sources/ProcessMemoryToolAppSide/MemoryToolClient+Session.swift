@@ -154,6 +154,7 @@ extension MemoryNews {
             case .memory: .stopped(.memory(limit: Int(clamping: limit)))
             case .disk: .stopped(.disk(limit: limit))
             case .freeSpace: .stopped(.freeSpace(mustStay: limit))
+            case .baseGone: .stopped(.baseGone)
             case .file: .stopped(.someFile, words: "The search stopped: its values could not be kept on the disk.")
             }
         case .news(.mayChange(let how)): .mayChange(how)

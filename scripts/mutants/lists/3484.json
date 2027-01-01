@@ -57,14 +57,9 @@
    "new": "kind.needsOldBytes || isPercent",
    "filter": "ProcessMemoryScanFormulaTests/testWhereAFormulaCannotBe",
    "expect": "killed"
-  },
-  {
-   "name": "m8_a_formula_goes_to_the_tool",
-   "file": "app/Sources/ProcessMemoryToolCore/LabCalls.swift",
-   "old": "guard kind != .formula, !isNot",
-   "new": "guard !isNot",
-   "filter": "ProcessMemoryToolWireTests/testTheWireRefusesWhatTheCoreRefuses",
-   "expect": "killed"
   }
+ ],
+ "retired": [
+  {"name": "m8_a_formula_goes_to_the_tool", "note": "#3496: a formula goes to the tool now; what may go with it is m1 and m2 of 3496"}
  ]
 }

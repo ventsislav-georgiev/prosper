@@ -177,6 +177,7 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
     private static func rule(_ rule: LabRule) -> ScanRule? {
         guard rule.makesSense else { return nil }
         switch rule.subject {
+        case .number where rule.kind == .formula: return try? ScanRule(formula: rule.first, for: .number(rule.type))
         case .number:
             return try? ScanRule(rule.kind, type: rule.type, text: rule.first, secondText: rule.second, isNot: rule.isNot, isPercent: rule.isPercent,
                                  rounding: rule.rounding, locale: Locale(identifier: rule.locale))
@@ -233,8 +234,8 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
         case .stopped(.memory(let limit)): .scanStopped(.memory, limit: UInt64(clamping: limit))
         case .stopped(.disk(let limit)): .scanStopped(.disk, limit: limit)
         case .stopped(.freeSpace(let limit)): .scanStopped(.freeSpace, limit: limit)
-        // #3483: the wire has no word of its own for the second: the values of an earlier search are not there any more.
-        case .stopped(.file), .stopped(.baseGone): .scanStopped(.file, limit: 0)
+        case .stopped(.file): .scanStopped(.file, limit: 0)
+        case .stopped(.baseGone): .scanStopped(.baseGone, limit: 0)
         }
     }
 }

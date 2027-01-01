@@ -36,7 +36,7 @@ extension ScanEvent: SizesOnly {
     }
 }
 extension ScanFields: SizesOnly {
-    public var sizes: String { "\(rule.rawValue), \(value.count) characters and \(secondValue.count)" }
+    public var sizes: String { "\(rule.rawValue), \(typed.count) characters and \(secondValue.count)" }
 }
 extension ScanTable: SizesOnly { public var sizes: String { "\(rows.count) rows, \(line.count) characters" } }
 extension ScanTableRow: SizesOnly { public var sizes: String { "\(kind), \(text.count) characters" } }
@@ -131,6 +131,7 @@ extension ValueFault: SizesOnly {
         case .bits(.number(let why)): "bits, \(why)"
         case .bits: "bits, another count"
         case .together: "several values"
+        case .formula: "a formula"
         }
     }
 }

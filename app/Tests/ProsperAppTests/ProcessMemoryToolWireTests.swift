@@ -105,6 +105,8 @@ final class ProcessMemoryToolWireTests: XCTestCase {
             .call(21, .mapStart(MemoryMapWish(step: 4, mappedFiles: true))), .reply(22, .refused(.mapRuns)), .news(.mapStopped(.freeSpace, limit: 5)),
             .news(.mapProgress(MemoryMapProgress(done: 5, all: 9, pointers: 3))), .news(.mapMade(MemoryMapMade(pointers: 5, size: 1 << 40, hasGaps: true, hasLoaded: false))),
             .call(24, .scanNext(LabRule(.up, .int8, locale: "bg"), base: 0x01020304, repeats: true)), .call(25, .results(from: 1, count: 2, base: 3)), .reply(26, .refused(.baseGone)),
+            // #3496
+            .call(29, .scanStart(LabRule(.formula, .int32, first: "value > 5", locale: "bg"), step: 4, RegionFilter())), .news(.scanStopped(.baseGone, limit: 0)),
             .news(.repeated(LabHits(count: 1, notReadBytes: 2, dropped: 3))), .news(.forgot([1, 0x01020304])),
             .call(23, .pathsStart(MemoryPathsWish(target: 7, settings: SearchRig.settings { ($0.offsetsPerStep, $0.lastOffsets) = (nil, [-8]) }))), .call(24, .pathsStart(MemoryPathsWish(target: 7))),
             .call(25, .pathsAnswer(2, goOn: true)), .call(26, .paths(from: 3, count: 4, bytes: 5)), .reply(27, .heard),
@@ -180,6 +182,9 @@ final class ProcessMemoryToolWireTests: XCTestCase {
             (rule(.bytes, 1024), true), (rule(.bytes, 1025), false),
             (rule(.allNumbers, 64, 64, 64), true), (rule(.allNumbers, 65), false), (rule(.bits, 1024), true), (rule(.bits, 1025), false),
             (rule(.together, 1024), true), (rule(.together, 1025), false),
+            // #3496: a character has four bytes at most.
+            (LabRule(.formula, .int32, first: digits(4 * ScanFormula.lengthLimit), locale: ""), true), (LabRule(.formula, .int32, first: digits(4 * ScanFormula.lengthLimit + 1), locale: ""), false),
+            (LabRule(.formula, .int32, first: "1", second: digits(65), locale: ""), false), (LabRule(.formula, .int32, first: "1", locale: digits(65)), false),
         ]
         for (rule, fits) in rows {
             let what = "\(rule.subject) \(rule.first.count) \(rule.second.count) \(rule.locale.count)"
@@ -232,6 +237,29 @@ final class ProcessMemoryToolWireTests: XCTestCase {
         XCTAssertLessThan(senses, allRules.count)
     }
 
+    private func formula(_ text: String) -> LabRule { LabRule(.formula, .int32, first: text, locale: Self.locale) }
+
+    /// #3496: it goes with its text and its type, and with nothing else.
+    func testAFormulaGoesAlone() {
+        let text = "value > 5"
+        for type in ValueType.allCases { XCTAssertTrue(LabRule(.formula, type, first: text, locale: Self.locale).makesSense, "\(type)") }
+        let most = text + String(repeating: " ", count: ScanFormula.lengthLimit - text.count)
+        XCTAssertTrue(formula(most).makesSense)
+        XCTAssertNoThrow(try ScanRule(formula: most, for: .number(.int32)))
+        // Four bytes each, and still as many characters as the reader takes.
+        let wide = String(repeating: "\u{1F600}", count: ScanFormula.lengthLimit)
+        XCTAssertTrue(formula(wide).makesSense && LabCall.scanNext(formula(wide)).fits)
+        var wrong = [("too long", formula(most + " ")), ("empty", formula("")), ("a second", LabRule(.formula, .int32, first: text, second: "1", locale: Self.locale)),
+                     ("not", LabRule(.formula, .int32, first: text, isNot: true, locale: Self.locale)), ("percent", LabRule(.formula, .int32, first: text, isPercent: true, locale: Self.locale)),
+                     ("letters", LabRule(.formula, .int32, first: text, ignoresCase: true, locale: Self.locale))]
+        for way in DecimalRounding.allCases where way != .rounded { wrong.append(("\(way)", LabRule(.formula, .double, first: text, rounding: way, locale: Self.locale))) }
+        for subject in LabSubject.allCases where subject != .number { wrong.append(("\(subject)", LabRule(.formula, LabRule.patternType, subject: subject, first: text, locale: Self.locale))) }
+        for (what, rule) in wrong {
+            XCTAssertFalse(rule.makesSense, what)
+            XCTAssertFalse(LabCall.scanNext(rule).makesSense || LabCall.scanStart(rule, step: 0, RegionFilter()).makesSense, what)
+        }
+    }
+
     /// Past Prosper's own check: the tool says no to each one and goes on.
     func testTheToolAnswersEachContradictionItself() throws {
         let practice = try PracticeRig(), port = try practice.readPort()
@@ -261,6 +289,14 @@ final class ProcessMemoryToolWireTests: XCTestCase {
                      LabRule(.exact, searchBytes: "??"), LabRule(.exact, searchText: "a", isNot: true)] {
             XCTAssertEqual(try answer(.scanStart(rule, step: 0, RegionFilter())), .reply(number, .refused(.badRule)), rule.told)
         }
+        // #3496: a formula goes to the reader in the tool, whatever Prosper made of it.
+        for text in ["value", "value >", "valu > 5", "value > 1,5", " ", "value > 1\u{200B}", "5 > 4", "bitand(value, 1.5) = 1"] {
+            for call in [LabCall.scanStart(formula(text), step: 0, RegionFilter()), .scanNext(formula(text))] {
+                XCTAssertTrue(call.makesSense, text)
+                XCTAssertEqual(try answer(call), .reply(number, .refused(.badRule)), text)
+            }
+        }
+        XCTAssertEqual(try answer(.scanStart(formula("value > before"), step: 0, RegionFilter())), .reply(number, .refused(.needsEarlierScan)))
         XCTAssertEqual(try answer(.scanStart(LabRule(.exact, searchText: "a"), step: 2, RegionFilter())), .reply(number, .refused(.badStep)))
         let five = LabRule(.exact, .int32, first: "5", locale: Self.locale), eight = try ScanEnding("8")
         for call in [LabCall.scanStart(five, step: 0, .usual, range: ScanRange(start: 8, end: 8)), .scanStart(five, step: 4, .usual, ending: eight),
@@ -326,6 +362,32 @@ final class ProcessMemoryToolWireTests: XCTestCase {
         XCTAssertEqual(scan(client, events, .scanNext(LabRule(.changed, searchLine: "")))?.count, 1)
         XCTAssertEqual(client.answer(.scanNext(LabRule(.exact, searchBits: "1"))), .success(.refused(.otherSubject)))
         XCTAssertEqual(client.answer(.scanStart(LabRule(.exact, searchLine: "4:"), step: 0, RegionFilter())), .success(.refused(.badRule)))
+    }
+
+    /// #3496: what a loop finds, in the memory of the practice program.
+    func testAFormulaThroughTheRealTool() throws {
+        let practice = try PracticeRig(), tool = LabRealTool(), events = tool.events
+        defer { practice.end() }
+        let page = try practice.made("region 1"), writer = try practice.writer()
+        func laid(_ numbers: [Int32]) -> [UInt8] { numbers.withUnsafeBytes(Array.init) }
+        let old = (0..<256).map { Int32($0 * 7919 % 200 - 60) }, new = old.enumerated().map { $0 % 3 == 0 ? $1 + Int32($0 % 5) : $1 }
+        try put(laid(old), writer, at: page)
+        let client = try tool.client("yes", on: practice, folder: tempDir()), here = ScanRange(start: page, end: page + UInt64(4 * old.count))
+        client.start()
+        try tool.opened()
+        func places(_ holds: (Int) -> Bool) -> [UInt64] { old.indices.filter(holds).map { page + UInt64(4 * $0) } }
+
+        let first = places { old[$0] > 5 && old[$0] % 3 == 0 || old[$0] == -60 }
+        XCTAssertEqual(scan(client, events, .scanStart(formula("value > 5 and value % 3 = 0 or value = -60"), step: 0, RegionFilter(), range: here))?.count, UInt64(first.count))
+        XCTAssertEqual(rows(client)?.map(\.address), first)
+        try put(laid(new), writer, at: page)
+        let next = places { first.contains(page + UInt64(4 * $0)) && new[$0] - old[$0] >= 2 }
+        XCTAssertTrue(!next.isEmpty && next.count < first.count)
+        XCTAssertEqual(scan(client, events, .scanNext(formula("value - before >= 2")))?.count, UInt64(next.count))
+        XCTAssertEqual(rows(client)?.map(\.address), next)
+        XCTAssertEqual(client.answer(.scanNext(formula("value -"))), .success(.refused(.badRule)))
+        XCTAssertEqual(rows(client)?.map(\.address), next, "nothing was searched")
+        client.stop()
     }
 
     func testTextsBytesPercentAndNotThroughTheRealTool() throws {

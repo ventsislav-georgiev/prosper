@@ -65,12 +65,15 @@ enum ValueFault: Error, Equatable {
     case pattern(PatternRefusal)
     /// #3447
     case bits(BitsFault), together(TogetherFault)
+    /// #3496
+    case formula(FormulaMistake)
 
     var isEmpty: Bool {
         switch self {
         case .number(let why), .percent(let why), .bits(.number(let why)): why == .empty
         case .pattern(let why): why == .empty
         case .together(let why): why.reason == .empty
+        case .formula(let why): why.reason == .empty
         case .bits: false
         }
     }
@@ -108,12 +111,19 @@ public struct ScanFields: Equatable, Sendable {
     public internal(set) var bitCount = "8"
     /// Several values. `value` keeps what was typed for the other kinds.
     public internal(set) var table = ScanTable()
+    /// #3496: a formula, as typed; `value` keeps what was typed for the other rules, and the other way round.
+    public internal(set) var formula = ""
 
     public init() {}
 
     public var type: ValueType { shape.type(withSign: withSign) }
     public var step: Int { everyByte ? 1 : type.size }
-    public var hasHex: Bool { shape.isNumber && !type.isDecimal && !isPercent }
+    /// What stands in the first field.
+    public var typed: String { rule == .formula ? formula : shape == .together ? table.line : value }
+    /// Whether the formula asks for the value before. No other word of a formula has these letters in it, so this holds for each one
+    /// that can be read, and while one is typed.
+    var asksBefore: Bool { rule == .formula && formula.lowercased().contains("before") }
+    public var hasHex: Bool { shape.isNumber && !type.isDecimal && !isPercent && rule != .formula }   // a formula says 0xFF itself
 
     /// Whether the switch stands beside this rule. A first search for all that is not a text would hold nearly every byte.
     func takesNot(isNext: Bool) -> Bool { rule.takesNot && (shape.isNumber || isNext) }
@@ -133,8 +143,9 @@ public struct ScanFields: Equatable, Sendable {
     // MARK: Values
 
     /// The rule as the engine takes it. `ScanRule` and `TypedValue` do the reading.
-    func scanRule(as type: ValueType? = nil, locale: Locale) throws -> ScanRule {
-        switch shape {
+    func scanRule(isFirst: Bool, locale: Locale) throws -> ScanRule {
+        if rule == .formula { return try ScanRule(formula: formula, for: .number(type), isFirst: isFirst) }
+        return switch shape {
         case .text: try ScanRule(rule, searchText: value, ignoresCase: ignoresCase, isNot: isNot)
         case .bytes: try ScanRule(rule, searchBytes: value, isNot: isNot)
         case .allNumbers:
@@ -143,14 +154,17 @@ public struct ScanFields: Equatable, Sendable {
         case .bits: try ScanRule(rule, searchBits: searched(value, locale: locale), isNot: isNot)
         case .together: try ScanRule(rule, searchLine: table.line, isNot: isNot)
         default:
-            try ScanRule(rule, type: type ?? self.type, text: isHex ? Self.hexed(value) : value,
+            try ScanRule(rule, type: type, text: isHex ? Self.hexed(value) : value,
                          secondText: isHex ? Self.hexed(secondValue) : secondValue, isNot: isNot, isPercent: isPercent,
                          rounding: takesRounding ? rounding : .rounded, locale: locale)
         }
     }
 
     /// The same as `refusal`, for whatever the fields hold now.
-    func fault(_ field: RuleRefusal.Field, locale: Locale) -> ValueFault? {
+    func fault(_ field: RuleRefusal.Field, isFirst: Bool, locale: Locale) -> ValueFault? {
+        if rule == .formula, field == .first {
+            do throws(FormulaMistake) { _ = try ScanRule(formula: formula, for: .number(type), isFirst: isFirst); return nil } catch { return .formula(error) }
+        }
         guard rule.typedValues > (field == .first ? 0 : 1) else { return nil }
         if shape == .together { return table.fault.map(ValueFault.together) }
         if shape == .bits, asNumber {

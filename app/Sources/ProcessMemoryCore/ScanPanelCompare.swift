@@ -70,7 +70,7 @@ extension ScanPanel {
     /// Each run of it is over, and it goes on.
     public var isRepeating: Bool { if case .searching(let search) = phase { search.repeats } else { false } }
 
-    var needsOld: Bool { fields.rule.needsOldBytes || fields.isPercent }
+    var needsOld: Bool { fields.rule.needsOldBytes || fields.isPercent || fields.asksBefore }
 
     /// "Last search", "First search", "3: Went up, 12:04".
     public func title(_ base: ScanBase) -> String {

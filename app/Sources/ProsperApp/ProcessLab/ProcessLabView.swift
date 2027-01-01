@@ -167,7 +167,7 @@ struct ProcessLabView: View {
         guard session.count == 0 else { return nil }
         switch session.panel.phase {
         case .noProgram, .programRefused, .programEnded: return session.state == .opening ? nil : "Choose a program to look into."
-        case .before: return "Type the value that the program shows now, then press Return."
+        case .before: return session.panel.fields.rule == .formula ? "Type a formula about the value, then press Return." : "Type the value that the program shows now, then press Return."
         case .searching, .between: return nil
         }
     }

@@ -38,7 +38,7 @@ public enum ScanWords {
         case .upBy: "Went up by"
         case .downBy: "Went down by"
         case .unknown: "Not known yet"
-        case .formula: "By a formula"
+        case .formula: "Formula"
         }
     }
 

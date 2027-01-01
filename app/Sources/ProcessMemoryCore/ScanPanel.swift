@@ -160,15 +160,16 @@ public struct ScanPanel: Equatable, Sendable {
     public var newSearch: Int? { kept?.isFinal == false ? kept?.number : nil }
 
     public var focus: ScanControl {
-        if fields.rule.typedValues > 0 { return .value }
+        if fields.rule.isTyped { return .value }
         return phase == .between ? .next : .search
     }
 
     /// What can be looked for now, in the order of the list.
     public var rules: [RuleKind] {
         if !fields.shape.takesNumbers { return isNext ? [.exact, .same, .changed] : [.exact] }
-        return isNext ? [.exact, .more, .less, .between, .same, .changed, .up, .down, .upBy, .downBy]
-            : [.exact, .more, .less, .between, .unknown]
+        // #3496: a formula is about one type of number.
+        return (isNext ? [.exact, .more, .less, .between, .same, .changed, .up, .down, .upBy, .downBy]
+            : [.exact, .more, .less, .between, .unknown]) + (fields.shape.isNumber ? [.formula] : [])
     }
 
     /// What is asked for now is asked of hits, not of all memory.
@@ -249,7 +250,7 @@ public struct ScanPanel: Equatable, Sendable {
             phase = .searching(search)
             return .cancel(number: search.number)
         case .value(let text):
-            if fields.shape == .together { fields.table.type(line: text, locale: locale) } else { fields.value = text }
+            if fields.rule == .formula { fields.formula = text } else if fields.shape == .together { fields.table.type(line: text, locale: locale) } else { fields.value = text }
             isPressed = false
         case .secondValue(let text): (fields.secondValue, isPressed) = (text, false)
         case .shape(let shape): fields.choose(shape, locale: locale)
@@ -342,7 +343,7 @@ public struct ScanPanel: Equatable, Sendable {
 
     /// The button was on, so all of this reads; if not, nothing starts.
     private mutating func begin(isFirst: Bool) -> ScanOrder? {
-        guard let rule = try? fields.scanRule(locale: locale), let area = try? fields.area() else { return nil }
+        guard let rule = try? fields.scanRule(isFirst: isFirst, locale: locale), let area = try? fields.area() else { return nil }
         let step = area.ending == nil ? fields.step : nil
         lastNumber += 1
         (news, isPressed, compared.isChosenGone) = (nil, false, false)

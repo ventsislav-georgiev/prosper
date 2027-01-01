@@ -35,8 +35,8 @@ struct ProcessLabItem {
         case .undo: form = .button(.undo, isChosen: false)
         case .cancel: form = .button(.cancel, isChosen: false)
         case .value:
-            form = .field(fields.shape == .together ? fields.table.line : fields.value, ScanEvent.value)
-            prompt = fields.shape == .together ? "4:100 F:1.5" : fields.shape == .bits && !fields.asNumber ? "1?0 1101" : ""
+            form = .field(fields.typed, ScanEvent.value)
+            prompt = fields.rule == .formula ? "value > 100" : fields.shape == .together ? "4:100 F:1.5" : fields.shape == .bits && !fields.asNumber ? "1?0 1101" : ""
         case .secondValue: form = .field(fields.secondValue, ScanEvent.secondValue)
         case .hex: form = .tick(fields.isHex, ScanEvent.hex)
         case .rule:
@@ -98,6 +98,7 @@ struct ProcessLabPanelView: View {
                 row(.rule)
                 row(.base)
                 row(.value)
+                if let help = session.panel.help { note(help) }
                 ProcessLabValues(model: model, session: session)
                 row(.bitCount)
                 ticks([.asNumber])
@@ -246,10 +247,7 @@ struct ProcessLabField: View {
 
     var body: some View {
         ScaledTextField(placeholder: prompt, text: Binding(get: { text }, set: { if $0 != text { set($0) } }), onSubmit: enter, fontSize: 12, plain: true,
-                        ground: Neon.cardHi, onCancel: escape, onMake: { field in
-                            field.setAccessibilityLabel(voice)
-                            made(field)
-                        })
+                        ground: Neon.cardHi, onCancel: escape, voice: voice, onMake: made)
             .frame(maxWidth: .infinity)
             .padding(.horizontal, sz(6)).frame(height: sz(21))
             .background(RoundedRectangle(cornerRadius: sz(4)).fill(Neon.cardHi))

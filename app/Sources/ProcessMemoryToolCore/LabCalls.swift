@@ -78,7 +78,7 @@ package struct LabRule: Equatable, Sendable {
     package let kind: RuleKind, subject: LabSubject
     /// Beside all but a number of one type always `patternType`.
     package let type: ValueType
-    /// The number, the text, the bytes in hex, the bits, or the line of several values (ScanTogether.line).
+    /// The number, the text, the bytes in hex, the bits, the line of several values (ScanTogether.line), or the formula (#3496).
     package let first: String
     package let second: String
     package let ignoresCase: Bool, isNot: Bool, isPercent: Bool
@@ -116,14 +116,16 @@ package struct LabRule: Equatable, Sendable {
 
     /// No text is longer than the wire takes.
     var fits: Bool {
-        first.utf8.count <= LabWire.longestFirst(subject) && second.utf8.count <= LabWire.longestTyped && locale.utf8.count <= LabWire.longestTyped
+        first.utf8.count <= LabWire.longestFirst(kind, subject) && second.utf8.count <= LabWire.longestTyped && locale.utf8.count <= LabWire.longestTyped
     }
 
     /// False when its parts contradict each other: as ScanRule.makesSense, and what ScanRule cannot even be told. Prosper
     /// does not send such a rule, and the tool answers it with badRule.
     package var makesSense: Bool {
-        // #3484: a formula does not travel yet.
-        guard kind != .formula, !isNot || kind.takesNot, !isPercent || kind.takesPercent, !ignoresCase || subject == .text,
+        // #3496: a formula alone, for one type of number. With a switch or a rounding the guard refuses it: it takes none of them.
+        // Whether it can be read says ScanRule in the tool.
+        if kind == .formula, subject != .number || first.isEmpty || first.unicodeScalars.count > ScanFormula.lengthLimit || !second.isEmpty { return false }
+        guard !isNot || kind.takesNot, !isPercent || kind.takesPercent, !ignoresCase || subject == .text,
               rounding == .rounded || (subject == .number && type.isDecimal || subject == .allNumbers) && kind.takesRounding && !isPercent else { return false }
         if subject == .allNumbers { return type == Self.patternType }
         return subject == .number || type == Self.patternType && kind.takesPattern && !isPercent
@@ -300,7 +302,11 @@ package enum LabReply: Equatable, Sendable {
 }
 
 /// Why a scan ended early. The result before it stands.
-package enum LabStop: UInt8, Sendable, CaseIterable { case cancelled = 1, noRegions, results, memory, disk, freeSpace, file }
+package enum LabStop: UInt8, Sendable, CaseIterable {
+    case cancelled = 1, noRegions, results, memory, disk, freeSpace, file
+    /// #3496: of a repeated search: the one it compares with is not kept any more.
+    case baseGone
+}
 
 package enum LabNews: Equatable, Sendable {
     case progress(done: UInt64, all: UInt64)
