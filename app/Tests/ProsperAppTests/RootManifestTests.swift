@@ -175,7 +175,7 @@ final class RootManifestTests: XCTestCase {
     }
 
     /// #2688 (section 3 step 16): the ProsperStats product is exactly StatsCore and SMCKit, which the root declares over
-    /// the app's sources by path with the app's dependencies and linked frameworks. They reach no Prosper target and no
+    /// the app's sources by path with the app's dependencies and linked frameworks. They reach no Prosper target but the kernel and no
     /// remote package (a host on this product fetches nothing), and the umbrella does not link them (OQ-258: a product is
     /// an entry point to the same targets, never a copy). Text only: nothing here reads the SMC or calls IOKit.
     func testTheStatsProductIsStatsCoreAndSMCKitByPathOutsideTheUmbrella() throws {
@@ -193,9 +193,9 @@ final class RootManifestTests: XCTestCase {
             XCTAssertEqual(Self.linkedFrameworks(name, in: root), Self.linkedFrameworks(name, in: app),
                            "\(name)'s linked frameworks differ between the two manifests")
             XCTAssertFalse(rootBlock.contains(".product("), "\(name) reaches a remote package")
-            XCTAssertFalse(rootBlock.contains("\"Prosper"), "\(name) links a Prosper target")
         }
-        XCTAssertEqual(Self.dependencies("StatsCore", in: root), ["SMCKit"])
+        // #3610: the kernel for the depth check of outside JSON; no other Prosper target.
+        XCTAssertEqual(Self.dependencies("StatsCore", in: root), ["ProsperEngineKernel", "SMCKit"])
         XCTAssertEqual(Self.dependencies("SMCKit", in: root), [])
         XCTAssertEqual(Self.linkedFrameworks("SMCKit", in: root), ["IOKit"], "the app's SMCKit frameworks were read")
         let engine = try XCTUnwrap(Self.dependencies("ProsperEngine", in: root), "no umbrella in the root Package.swift")
