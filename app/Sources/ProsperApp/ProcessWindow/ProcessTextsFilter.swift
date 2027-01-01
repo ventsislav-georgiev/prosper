@@ -83,13 +83,13 @@ final class ProcessTextsFilter: ProcessTextsRows {
 
     /// Once, when the window is there.
     func begin() {
-        guard phase == .open, let source = from, let matcher else { return }
+        guard phase == .open, let pages = from, let matcher else { return }
         from = nil
         self.matcher = nil
         work = Task { [weak self, limit] in
             let isWanted: @MainActor () -> Bool = { [weak self] in self?.isFiltering == true }
-            while let at = self?.looked, at < source.all {
-                let answer = await source.page(at, isWanted)
+            while let at = self?.looked, at < pages.all {
+                let answer = await pages.page(at, isWanted)
                 guard isWanted() else { return }
                 var texts: ArraySlice<MemoryText> = []
                 switch answer {

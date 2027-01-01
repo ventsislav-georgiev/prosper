@@ -227,7 +227,7 @@ let package = Package(
         ),
         .target(
             name: "StatsCore",
-            dependencies: ["SMCKit"],
+            dependencies: ["SMCKit", "ProsperEngineKernel"],
             path: "app/Sources/StatsCore",
             linkerSettings: [
                 .linkedFramework("IOKit"),
