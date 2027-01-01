@@ -174,7 +174,7 @@ final class KeptAddressWindowTests: XCTestCase {
     // MARK: pictures
 
     func testPicturesForTheReport() throws {
-        guard let dir = ProcessInfo.processInfo.environment["PROSPER_RENDER_DIR"] ?? Optional(NSTemporaryDirectory()) else { throw XCTSkip("no folder") }
+        guard let dir = ProcessInfo.processInfo.environment["PROSPER_RENDER_DIR"] else { throw XCTSkip("no folder") }
         _ = ThemeStore.shared
         let saved = (ThemeRuntime.palette, NSApp?.appearance)
         defer { ThemeRuntime.palette = saved.0; NSApp?.appearance = saved.1 }
@@ -202,7 +202,6 @@ final class KeptAddressWindowTests: XCTestCase {
                 }
                 drawn.draw(in: view.bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
                 NSGraphicsContext.restoreGraphicsState()
-                print("PICTURE \(what)-\(name) " + (picture.representation(using: .png, properties: [:])?.base64EncodedString() ?? "-"))   // TEMP
                 try picture.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(what)-\(name).png"))
             }
             for width in [CGFloat(860), 560] {
