@@ -17,6 +17,9 @@
      "expect": "killed", "filter": "DchListDepthTests/testEachReaderTakesSixtyFourLevelsAndNoMore", "note": "65 levels at most"},
     {"name": "m5_a_deep_watch_line_is_an_empty_list", "file": "app/Sources/ProsperDCH/DchListMapping.swift",
      "old": "!(JSONDepth.object(line) is [Any])", "new": "!((try? JSONSerialization.jsonObject(with: line)) is [Any])",
-     "expect": "killed", "filter": "DchListDepthTests/testATooDeepListIsTakenAsABrokenOne", "note": "65 levels at most"}
+     "expect": "killed", "filter": "DchListDepthTests/testATooDeepListIsTakenAsABrokenOne", "note": "65 levels at most"},
+    {"name": "m6_the_main_reader_goes_around", "file": "app/Sources/ProsperDCH/DchCommand.swift",
+     "old": "guard let rows = JSONDepth.object(data) as? [[String: Any]] else { return [] }", "new": "guard let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return [] }",
+     "expect": "killed", "filter": "DchListDepthTests/testEachReaderTakesSixtyFourLevelsAndNoMore", "note": "65 levels at most"}
   ]
 }
