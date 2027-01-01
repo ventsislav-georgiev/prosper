@@ -70,7 +70,11 @@ final class SampleReportTests: XCTestCase {
         XCTAssertEqual(new.threads.map { $0.queue?.name }, old.threads.map { $0.queue?.name })
         func own(_ report: SampleReport) -> [[String?]] { report.threads.map { $0.calls.filter { $0.library == "waits" }.map { "\($0.function) \($0.file ?? "?"):\($0.line ?? 0)" } } }
         XCTAssertEqual(own(new), own(old))
-        XCTAssertEqual(StuckExplanation(new).threads.map(\.reason), StuckExplanation(old).threads.map(\.reason))
+        // In this run `reads_the_disk` had no file to read and slept instead.
+        var reasons = StuckExplanation(old).threads.map(\.reason)
+        XCTAssertEqual(reasons[12], .disk)
+        reasons[12] = .sleep
+        XCTAssertEqual(StuckExplanation(new).threads.map(\.reason), reasons)
         XCTAssertEqual(StuckExplanation(new).sentence, StuckExplanation(old).sentence)
     }
 
