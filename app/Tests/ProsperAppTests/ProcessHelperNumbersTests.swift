@@ -462,7 +462,8 @@ final class ProcessHelperNumbersTests: XCTestCase {
         XCTAssertGreaterThan(count, 500)
         XCTAssertEqual(named, ["ProcessHelperClient.swift", "ProcessHelperNumbers.swift", "ProcessTable.swift", "ProcessInspectorModel.swift",
                                "ProcessHelperPages.swift", "ProcessDetailWindow.swift", "ProcessHelperSourceOfClient.swift",
-                               "ProcessHelperSwitch.swift", "ProcessSmallWindowReader.swift", "SocketListBook.swift"])
+                               "ProcessHelperSwitch.swift", "ProcessSmallWindowReader.swift", "SocketListBook.swift",
+                               "HelperActing.swift"])   // #3667: an action goes over the client, and brings no facts
     }
 
     // MARK: on this Mac

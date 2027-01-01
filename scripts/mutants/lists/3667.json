@@ -1,0 +1,105 @@
+{
+ "entry": 3667,
+ "filter": "HelperActingTests",
+ "mutants": [
+  {
+   "name": "m1_perform_is_sent_again",
+   "file": "app/Sources/ProcessHelperAppSide/HelperActing.swift",
+   "old": "        switch await client.act(.perform(used)) {\n",
+   "new": "        var told = await client.act(.perform(used))\n        if told == .noAnswer { _ = await client.actInfo(); told = await client.act(.perform(used)) }\n        switch told {\n",
+   "expect": "killed",
+   "filter": "HelperActingTests/testTheConnectionIsLostAtEachStep",
+   "note": "made-up helper: nothing is done to a program"
+  },
+  {
+   "name": "m2_no_answer_is_nothing_done",
+   "file": "app/Sources/ProcessHelperAppSide/HelperActing.swift",
+   "old": "        case .noAnswer, .info: return end(.notKnown)\n",
+   "new": "        case .noAnswer, .info: return end(.nothing(.noHelper))\n",
+   "expect": "killed",
+   "filter": "HelperActingTests/testTheConnectionIsLostAtEachStep",
+   "note": "made-up helper: nothing is done to a program"
+  },
+  {
+   "name": "m3_given_up_without_a_withdraw",
+   "file": "app/Sources/ProcessHelperAppSide/HelperActing.swift",
+   "old": "        if let request { client.withdraw(request) }\n        if leaves { client.leaveActing() }\n    }\n",
+   "new": "        if leaves { client.leaveActing() }\n    }\n",
+   "expect": "killed",
+   "filter": "HelperActingTests/testGivenUpDuringEachStep",
+   "note": "made-up helper: nothing is done to a program"
+  },
+  {
+   "name": "m4_the_reference_is_kept",
+   "file": "app/Sources/ProcessHelperAppSide/ProcessHelperClient.swift",
+   "old": "        act.permit?.free()\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "HelperActingTests/testOnePasswordForAllPrograms",
+   "note": "made-up helper: nothing is done to a program"
+  },
+  {
+   "name": "m5_nine_programs",
+   "file": "app/Sources/ProcessHelperAppSide/HelperActing.swift",
+   "old": "programs.count <= Self.mostPrograms else",
+   "new": "programs.count <= Self.mostPrograms + 1 else",
+   "expect": "killed",
+   "filter": "HelperActingTests/testHowManyAtOnce",
+   "note": "made-up helper: nothing is done to a program"
+  },
+  {
+   "name": "m6_performed_after_it_was_given_up",
+   "file": "app/Sources/ProcessHelperAppSide/HelperActing.swift",
+   "old": "            guard !state.isGivenUp else { return nil }\n            defer { state.request = nil }\n            return state.request\n",
+   "new": "            defer { state.request = nil }\n            return state.request ?? request\n",
+   "expect": "killed",
+   "filter": "HelperActingTests/testGivenUpDuringEachStep",
+   "note": "made-up helper: nothing is done to a program"
+  },
+  {
+   "name": "m7_two_runs_at_a_time",
+   "file": "app/Sources/ProcessHelperAppSide/ProcessHelperClient.swift",
+   "old": "                let isFree = !isActing\n",
+   "new": "                let isFree = true\n",
+   "expect": "killed",
+   "filter": "HelperActingTests/testTwoRunsAtATime",
+   "note": "made-up helper: nothing is done to a program"
+  },
+  {
+   "name": "m8_a_late_read_ends_the_question",
+   "file": "app/Sources/ProcessHelperAppSide/ProcessHelperClient.swift",
+   "old": "        guard !isActing else { return finish(number, nil) }\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "HelperActingTests/testAReadWithoutAnAnswerEndsNoQuestion",
+   "note": "made-up helper: nothing is done to a program"
+  },
+  {
+   "name": "m9_too_few_results_are_taken",
+   "file": "app/Sources/ProcessHelperAppSide/HelperActing.swift",
+   "old": ", results.count == programs.count else { return end(.notKnown) }",
+   "new": " else { return end(.notKnown) }",
+   "expect": "killed",
+   "filter": "HelperActingTests/testAnAnswerThatIsNone",
+   "note": "made-up helper: nothing is done to a program"
+  },
+  {
+   "name": "m10_an_older_helper_is_asked",
+   "file": "app/Sources/ProcessHelperAppSide/HelperActing.swift",
+   "old": "        guard info.groups & HelperAction.group != 0 else { return end(.nothing(.tooOld)) }\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "HelperActingTests/testAnOlderHelperIsAskedNothing",
+   "note": "made-up helper: nothing is done to a program"
+  },
+{
+ "name": "m11_an_idle_minute_ends_the_run",
+ "file": "app/Sources/ProcessHelperAppSide/ProcessHelperClient.swift",
+ "old": "        guard !isActing else { return }\n",
+ "new": "",
+ "expect": "killed",
+ "filter": "HelperActingTests/testBusyKeepsTheRequest",
+ "note": "made-up helper: nothing is done to a program"
+}
+]
+}

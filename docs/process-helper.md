@@ -1,0 +1,105 @@
+# The process helper
+
+A small program that runs as root for the Process Inspector. It tells the app what macOS shows only to root, and it can end a program of
+another user or change its priority. The app has its side of the second part, `HelperActRun`, but no button for it yet.
+
+- Rules and wire: `app/Sources/ProcessHelperCore`. Calls into macOS: `ProcessHelperService`. The app's end: `ProcessHelperAppSide`.
+- A caller must be Prosper by its signature and belong to the person at the screen. Four connections at most.
+- Only numbers cross the border. A program is named by three: its pid, its unique id and its pid version. A name, a path or a text is never taken.
+
+## Calls
+
+`helperInfo` tells the version and the groups of calls, as bits. Ask it first: an older helper does not know the call `act`, and macOS then
+drops the message with an error and no answer.
+
+| Group | Bit | Since | How it is called | What lets it through |
+| --- | --- | --- | --- | --- |
+| reads | 1 | version 1 | `ask` | the switch "reads" is on for this person |
+| act | 2 | version 3 | `act` | an administrator's password for this very request |
+
+`setReads` turns the reads on (macOS asks for an administrator) or off (nobody is asked).
+
+### The group "act"
+
+One request for each connection. Unknown numbers, both bits at once or a wrong count: `unknownCall`.
+
+| Number | Call | Values | Answer with `done` | How long |
+| --- | --- | --- | --- | --- |
+| 1 | begin | kind, value | the request's number (one entry of 8 bytes) | a moment |
+| 2 | add | request, pid, unique id, pid version | nothing | up to about 3 s: the signature is read |
+| 3 | approve | request, the four numbers of the form | nothing: the yes | until the person answers, 2 minutes at most |
+| 4 | perform | request | one result for each program, in the order of add (4 bytes each) | up to about 3 s for each program |
+| 5 | withdraw | request | nothing | a moment, but behind an add or a perform that runs |
+
+Kinds: 1 end, 2 end at once, 3 priority (value 0 to 20), 4 background (value 0 or 1). Eight programs at most.
+
+Before every step the helper reads anew who sits at the screen and whether the connection is there; during perform also before each
+single program. The acts do not depend on the switch "reads", but turning the reads off ends every open or approved request. So do a
+closed connection, the end of the helper, and another person at the screen.
+
+All calls about actions run one after the other on a queue of their own. Ten of one connection may wait; the next one is `busy`.
+
+## The rights
+
+`eu.illegible.prosper.process.reads` and `eu.illegible.prosper.process.act` in macOS' authorization database, both with the same rule: an
+administrator, asked each time, never shared, never kept (timeout 0), and root is no exception. The rule is written and read back before
+each question. If what is read back is another rule, nobody is asked. There is one dialog at a time in the whole helper; after three
+refusals in a row there is a pause of a minute.
+
+## Times
+
+| From | To | After that |
+| --- | --- | --- |
+| begin | the yes | 120 s: `timeout` |
+| the yes | perform | 30 s: `needsApproval` |
+
+## What a refusal of "act" means
+
+| Number | Answer | Meaning |
+| --- | --- | --- |
+| 1 | `unknownCall` | no such call, kind or value |
+| 3 | `notConnected` | the connection closed or the helper ends |
+| 4 | `switchedOff` | the reads were turned off while the person was asked |
+| 5 | `wrongUser` | another person, or nobody, sits at the screen |
+| 6 | `busy` | another question is open, the pause after three refusals, or too many calls wait. An approve may be sent again |
+| 9 | `gone` | the program ended, or it is not as it was when the person was asked |
+| 10 | `unreadable` | the program cannot be checked, macOS gave no answer that helps, or the rule is not ours |
+| 11 | `notAllowed` | a protected program, one that is in the request already, a request without a program, or a form used before |
+| 13 | `declined` | no password was given |
+| 14 | `timeout` | no answer within 120 s |
+| 16 | `tooMany` | a ninth program |
+| 17 | `needsApproval` | there is no such request, or no yes to use: none yet, used, too old, withdrawn |
+| 18 | `protectedByMacOS` | macOS refuses even root |
+| 19 | `needsNewerMacOS` | before macOS 15.4: it does not note what started a program, so agent sessions cannot be told apart |
+
+A refused add ends the request. In a perform only the program in question is left out.
+
+A program of a running agent session is refused. One whose parent has ended is let through here, unlike in Process Lab: the dialog names it
+and takes a password. If a `dch` that gives no answer is above it, or what started it is not known, it is refused.
+
+## The log
+
+One line for a yes or a no and one for each program of a perform: kind, value, pid, result, errno. Never a name, a path or an argument.
+
+## The app's side of an action
+
+`HelperActing.swift` in `ProcessHelperAppSide` is the one place that asks for an action. One `HelperActRun` is one press: one action, one to
+eight programs, one password.
+
+1. `start()`: `helperInfo`, then begin, add for each program, approve, perform. Each only after the last one said `done`.
+2. `busy`: the request still stands. `askAgain()` sends approve once more; nothing goes round by itself.
+3. `giveUp()`, a cancelled task, or letting go of the run: the request is withdrawn, also while the person is being asked. Once perform is
+   sent it is too late, and the run tells what was done.
+
+| What comes out | When | What to do |
+| --- | --- | --- |
+| `results` | the helper answered perform: one result for each program, in the order given | show the line of each; read the list again |
+| `notKnown` | no answer to perform, or one that is none | say so and read the list again. It is never sent a second time |
+| `nothing` | every other end, with its reason | nothing was done to any program |
+| `busy` | approve said so | ask again with the same run, or give it up |
+
+- `sentence` has the words. It is nil where nothing is to be said, as after `declined`.
+- `done` of "end" means asked to end, not ended.
+- One run at a time in the app; the next one gets `anotherRun`. The helper would otherwise drop the first one's request.
+- Limits: 130 s for approve, 30 s for perform, 5 s for the rest. After that the connection is closed, so the helper begins nothing more.
+- The reads go on meanwhile over the same connection. While a run has the place, a read without an answer does not close it.

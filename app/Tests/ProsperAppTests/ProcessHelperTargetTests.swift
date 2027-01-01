@@ -75,7 +75,8 @@ final class ProcessHelperTargetTests: XCTestCase {
     }
 
     /// #3648: the actions are books and words in the core: nothing that could ask macOS for an administrator. #3662: the service uses them (it
-    /// was nobody before), and nobody in the app does yet: no button, no command, no extension and no client.
+    /// was nobody before). #3667: and the app's end of the wire, in two files: the line and the run. Nobody in the app names the run yet: no
+    /// button, no command of the control channel, no extension, no notification and no agent.
     func testTheActionsAreConnectedToTheServiceAlone() throws {
         let files = Dictionary(uniqueKeysWithValues: try sources().map { ($0.name, $0.text) })
         let want = ["HelperAction.swift": ["ProtectedPrograms"], "HelperGrants.swift": ["Darwin", "Foundation", "ProtectedPrograms"], "HelperPrompt.swift": ["Darwin", "Foundation"],
@@ -89,7 +90,8 @@ final class ProcessHelperTargetTests: XCTestCase {
         }
         let names = /\b(?:HelperGrants|HelperGrant|HelperAction|HelperPrompt|HelperEyes|HelperCaller|HelperActCall|HelperActAnswer|HelperJob\w*|HelperPathF\w+)\b/
         let dir = Self.appDir.appendingPathComponent("Sources")
-        var seen = 0
+        let run = /\bHelperAct(?:Run|Program|Outcome|Refusal|Done|Told)\b|\b(?:takeActing|leaveActing|actInfo)\b/
+        var seen = 0, ends: Set<String> = [], runs: Set<String> = []
         for file in try FileManager.default.subpathsOfDirectory(atPath: dir.path) where file.hasSuffix(".swift") || file.hasSuffix(".lua") || file.hasSuffix(".js") {
             guard !file.hasPrefix("ProcessHelperCore/") else { continue }
             seen += 1
@@ -98,9 +100,16 @@ final class ProcessHelperTargetTests: XCTestCase {
                 XCTAssertTrue(text.contains(names), "control")
                 continue
             }
+            if text.contains(run) { runs.insert(file) }
+            if file.hasPrefix("ProcessHelperAppSide/") {
+                if text.contains(names) { ends.insert(file) }
+                continue
+            }
             XCTAssertFalse(text.contains(names) || text.contains(/\bProcessHelper(?:Acts|Eyes|Acting)\b|\.act\(groups:/), file)
         }
         XCTAssertGreaterThan(seen, 500)
+        XCTAssertEqual(ends, ["ProcessHelperAppSide/ProcessHelperClient.swift", "ProcessHelperAppSide/HelperActing.swift"])
+        XCTAssertEqual(runs, ends, "who may ask for an action")
         XCTAssertTrue(try XCTUnwrap(files["HelperGrants.swift"]).contains(names), "control")
         let wire = try XCTUnwrap(files["ProcessHelperProtocol.swift"])
         XCTAssertEqual(wire.matches(of: /\bfunc (\w+)/).map { String($0.1) }, ["helperInfo", "ask", "setReads", "act"])
@@ -140,7 +149,7 @@ final class ProcessHelperServiceSourceTests: XCTestCase {
                        ["Darwin", "Dispatch", "Foundation", "os", "Security", "SystemConfiguration", "ProcessHelperCore", "ProtectedPrograms"])
         XCTAssertEqual(service.filter { ImportScan.modules(in: $0.value).contains("Security") }.keys.sorted(), ["ReadsRight.swift", "ReadsRightLive.swift"])
         let client = try sources("ProcessHelperAppSide")
-        XCTAssertEqual(Set(client.keys), ["HelperPermit.swift", "ProcessHelperClient.swift", "ProcessHelperFlag.swift"])
+        XCTAssertEqual(Set(client.keys), ["HelperActing.swift", "HelperPermit.swift", "ProcessHelperClient.swift", "ProcessHelperFlag.swift"])
         XCTAssertEqual(Set(client.values.flatMap(ImportScan.modules)), ["Dispatch", "Foundation", "ProcessHelperCore", "Security"])
         XCTAssertEqual(client.filter { ImportScan.modules(in: $0.value).contains("Security") }.keys.sorted(), ["HelperPermit.swift"])
         XCTAssertEqual(client["ProcessHelperFlag.swift"].map(ImportScan.modules), ["Foundation"], "it asks macOS nothing")

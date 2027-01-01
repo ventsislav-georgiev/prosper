@@ -3,7 +3,7 @@ import Foundation
 
 /// #3648: the text in macOS' dialog: what is to be done, and every program on a line of its own. The names are the helper's own
 /// finding; whoever made a program chose its name, so nothing in it may turn, hide or move the rest of the text.
-enum HelperPrompt {
+package enum HelperPrompt {
     /// Signs on one line, without the number before it.
     static let most = 40, mostMarks = 2
 
@@ -66,6 +66,16 @@ enum HelperPrompt {
     static func name(_ path: String?) -> String {
         guard var last = path?.split(separator: "/").last.map(String.init) else { return "" }
         if last.hasSuffix(".app") { last.removeLast(4) }
+        return seen(last)
+    }
+
+    /// #3667: a name the app has, for a line of the app's own, by the same rules. Empty: nothing of it can be seen.
+    package static func shown(_ name: String) -> String {
+        let seen = seen(name)
+        return seen.unicodeScalars.count <= most ? seen : cut(seen, most)
+    }
+
+    private static func seen(_ last: String) -> String {
         var clean = String.UnicodeScalarView(), marks = 0
         for scalar in last.precomposedStringWithCanonicalMapping.unicodeScalars {
             switch scalar.properties.generalCategory {

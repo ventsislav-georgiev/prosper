@@ -42,7 +42,7 @@
      "old": "(on ? personLimit : limit)", "new": "limit",
      "expect": "killed", "filter": "ProcessHelperSwitchClientTests/testItsOwnLimit", "note": "a fake line"},
     {"name": "m14_the_idle_close_during_the_question", "file": "app/Sources/ProcessHelperAppSide/ProcessHelperClient.swift",
-     "old": "        guard changes.isEmpty else { return }       // a person is being asked\n", "new": "",
+     "old": "        guard changes.isEmpty, acts.isEmpty else { return }     // a person is being asked, or a withdraw is on its way\n", "new": "",
      "expect": "killed", "filter": "ProcessHelperSwitchClientTests/testTheIdleTimeWaitsForThePerson", "note": "a fake line"}
   ]
 }

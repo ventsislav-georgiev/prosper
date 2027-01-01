@@ -25,6 +25,17 @@ package struct HelperInfo: Sendable, Equatable {
     package let version: Int32, groups: UInt32
 }
 
+/// #3667: what came of one call about an action.
+enum HelperActTold: Sendable, Equatable {
+    /// The helper never got it.
+    case notSent
+    /// It may have got it, and may have done it: too late, the connection is gone, or the answer is none.
+    case noAnswer
+    /// The data only with `.done`, unchecked.
+    case said(HelperResult, Data?)
+    case info(HelperInfo)
+}
+
 /// One connection. A test gives its own.
 struct HelperLine: Sendable {
     typealias Reply = @Sendable (Int32, Data?) -> Void
@@ -36,6 +47,8 @@ struct HelperLine: Sendable {
     var send: @Sendable (HelperCall, @escaping Reply) -> Void
     var info: @Sendable (@escaping InfoReply) -> Void
     var setReads: @Sendable (_ on: Bool, HelperForm, @escaping SwitchReply) -> Void
+    /// #3667: nobody answers where it is not given.
+    var act: @Sendable (HelperActCall, @escaping Reply) -> Void = { _, _ in }
     var close: @Sendable () -> Void
 
     @Sendable static func toHelper(_ lost: @escaping @Sendable () -> Void) -> HelperLine {
@@ -65,12 +78,17 @@ struct HelperLine: Sendable {
         }, setReads: { on, form, reply in
             guard let helper = helper() else { return lost() }
             helper.setReads(on: on, first: form.first, second: form.second, third: form.third, fourth: form.fourth, reply: reply)
+        }, act: { call, reply in
+            guard let helper = helper() else { return lost() }
+            let given = call.values, values = given + [0, 0, 0, 0, 0]
+            helper.act(groups: HelperAction.group, number: call.name.rawValue, count: UInt32(given.count),
+                       first: values[0], second: values[1], third: values[2], fourth: values[3], fifth: values[4], reply: reply)
         }, close: { connection.invalidate() })
     }
 }
 
-/// #3201: holds at most one connection and asks one call at a time; the next ones wait their turn. `setReads` does not wait, and
-/// nothing waits for it. Each call is answered exactly once. Everything mutable only on `queue`.
+/// #3201: holds at most one connection and asks one call at a time; the next ones wait their turn. `setReads` and
+/// the calls about an action do not wait, and nothing waits for them. Each call is answered exactly once. Everything mutable only on `queue`.
 package final class ProcessHelperClient: @unchecked Sendable {
     /// Seconds. A later answer is dropped.
     package static let usualLimit = 5.0
@@ -80,6 +98,8 @@ package final class ProcessHelperClient: @unchecked Sendable {
     package static let usualIdle = 60.0
     /// #3310: seconds a person has for "on": the helper's own 120 and a little more.
     package static let usualPersonLimit = 130.0
+    /// #3667: seconds for eight programs, each of which the helper looks at anew for up to 3.
+    package static let usualPerformLimit = 30.0
     /// #3202: for the switch in the app: the name of the job, and the version of the helper that came with this app.
     package static let label = ProcessHelper.label, helperVersion = ProcessHelper.version
     /// What the helper must be signed as; the switch looks at its file before it registers it.
@@ -91,7 +111,7 @@ package final class ProcessHelperClient: @unchecked Sendable {
     private let queue = DispatchQueue(label: "eu.illegible.prosper.processhelper.client")
     private let flag: ProcessHelperFlag
     private let connect: HelperLine.Connect
-    private let limit: Double, pause: Double, idle: Double, personLimit: Double
+    private let limit: Double, pause: Double, idle: Double, personLimit: Double, performLimit: Double
     private let permit: @Sendable () -> HelperPermit?
 
     private var line: HelperLine?
@@ -109,14 +129,25 @@ package final class ProcessHelperClient: @unchecked Sendable {
     private var changes: [UInt64: Change] = [:]
     private var changeNumber: UInt64 = 0
 
+    /// #3667: a call about an action that has no answer yet, all of them over `line`.
+    private struct Act {
+        let permit: HelperPermit?
+        let tell: @Sendable (HelperActTold) -> Void
+    }
+    private var acts: [UInt64: Act] = [:]
+    private var actNumber: UInt64 = 0
+    /// A run of an action has the place. Its request lives as long as the connection, so neither a read without an answer nor an
+    /// idle minute closes that one.
+    private var isActing = false
+
     /// `flag`: looked at before every call. Setting it to off ends the connection.
     package convenience init(_ flag: ProcessHelperFlag) { self.init(flag, connect: HelperLine.toHelper) }
 
     init(_ flag: ProcessHelperFlag, limit: Double = usualLimit, pause: Double = usualPause, idle: Double = usualIdle,
-         personLimit: Double = usualPersonLimit, permit: @escaping @Sendable () -> HelperPermit? = HelperPermit.make,
+         personLimit: Double = usualPersonLimit, performLimit: Double = usualPerformLimit, permit: @escaping @Sendable () -> HelperPermit? = HelperPermit.make,
          connect: @escaping HelperLine.Connect) {
         (self.flag, self.limit, self.pause, self.idle, self.connect) = (flag, limit, pause, idle, connect)
-        (self.personLimit, self.permit) = (personLimit, permit)
+        (self.personLimit, self.performLimit, self.permit) = (personLimit, performLimit, permit)
         flag.whenOff { [weak self] in self?.end() }
     }
 
@@ -176,6 +207,89 @@ package final class ProcessHelperClient: @unchecked Sendable {
         closeWhenUnused()
     }
 
+    // MARK: an action (#3667). For HelperActRun alone.
+
+    /// false: another run has the place. One that gets it gives it back with `leaveActing`.
+    func takeActing() async -> Bool {
+        await withCheckedContinuation { waiting in
+            queue.async { [self] in
+                let isFree = !isActing
+                isActing = true
+                waiting.resume(returning: isFree)
+            }
+        }
+    }
+
+    func leaveActing() {
+        queue.async { [self] in
+            isActing = false
+            closeWhenUnused()
+        }
+    }
+
+    /// As `info`, without waiting for the reads. The first call of a run: only this one makes a connection, as a request ends with its own.
+    func actInfo() async -> HelperActTold {
+        await withCheckedContinuation { waiting in
+            queue.async { [self] in
+                guard flag.isOn, let line = line ?? connected() else { return waiting.resume(returning: .notSent) }
+                let take = expect(limit, nil) { waiting.resume(returning: $0) }
+                line.info { take(.info(HelperInfo(version: $0, groups: $1))) }
+            }
+        }
+    }
+
+    func act(_ call: HelperActCall) async -> HelperActTold {
+        await withCheckedContinuation { waiting in
+            queue.async { [self] in send(call, nil, call.name == .perform ? performLimit : limit) { waiting.resume(returning: $0) } }
+        }
+    }
+
+    /// The reference is made here, just before, and given back with the answer, whatever comes.
+    func approve(_ request: UInt64) async -> HelperActTold {
+        await withCheckedContinuation { waiting in
+            queue.async { [self] in
+                guard flag.isOn, line != nil, let permit = permit() else { return waiting.resume(returning: .notSent) }
+                send(.approve(request, permit.form), permit, personLimit) { waiting.resume(returning: $0) }
+            }
+        }
+    }
+
+    /// Nobody waits for it. Without an answer the connection is closed, which ends the request too.
+    func withdraw(_ request: UInt64) {
+        queue.async { [self] in send(.withdraw(request), nil, limit) { _ in } }
+    }
+
+    private func send(_ call: HelperActCall, _ permit: HelperPermit?, _ limit: Double, _ tell: @escaping @Sendable (HelperActTold) -> Void) {
+        guard flag.isOn, let line else {
+            permit?.free()
+            return tell(.notSent)
+        }
+        let take = expect(limit, permit, tell)
+        line.act(call) { result, data in
+            take(HelperResult(rawValue: result).map { .said($0, $0 == .done ? data : nil) } ?? .noAnswer)
+        }
+    }
+
+    /// The first answer counts, and there is always one: after `limit` the connection is closed, so that the helper drops what it has not begun.
+    private func expect(_ limit: Double, _ permit: HelperPermit?, _ tell: @escaping @Sendable (HelperActTold) -> Void) -> @Sendable (HelperActTold) -> Void {
+        actNumber += 1
+        let number = actNumber
+        acts[number] = Act(permit: permit, tell: tell)
+        queue.asyncAfter(deadline: .now() + limit) { [weak self] in
+            if let self, acts[number] != nil { lost(lineNumber) }
+        }
+        return { [weak self] told in
+            self?.queue.async { [weak self] in self?.acted(number, told) }
+        }
+    }
+
+    private func acted(_ number: UInt64, _ told: HelperActTold) {
+        guard let act = acts.removeValue(forKey: number) else { return }
+        act.permit?.free()
+        act.tell(told)
+        closeWhenUnused()
+    }
+
     private func told(_ question: Question) async -> Told? {
         await withCheckedContinuation { waiting in
             queue.async { [self] in
@@ -192,6 +306,7 @@ package final class ProcessHelperClient: @unchecked Sendable {
         line?.close()
         line = nil
         for number in changes.keys.sorted() { changed(number, nil) }
+        for number in acts.keys.sorted() { acted(number, .noAnswer) }
         let waiting = [running].compactMap { $0 } + calls.map(\.1)
         (running, calls) = (nil, [])
         for one in waiting { one.resume(returning: nil) }
@@ -242,7 +357,8 @@ package final class ProcessHelperClient: @unchecked Sendable {
 
     /// Nobody asked since that call. This one did not fail, so the next call may connect at once.
     private func unused(since number: UInt64) {
-        guard changes.isEmpty else { return }       // a person is being asked
+        guard changes.isEmpty, acts.isEmpty else { return }     // a person is being asked, or a withdraw is on its way
+        guard !isActing else { return }
         guard number == callNumber, let line else { return }
         line.close()
         (self.line, connectedAt) = (nil, nil)
@@ -250,6 +366,7 @@ package final class ProcessHelperClient: @unchecked Sendable {
 
     private func late(_ number: UInt64) {
         guard number == callNumber, running != nil else { return }
+        guard !isActing else { return finish(number, nil) }
         lost(lineNumber)
     }
 
@@ -259,6 +376,7 @@ package final class ProcessHelperClient: @unchecked Sendable {
         line.close()
         self.line = nil
         for number in changes.keys.sorted() { changed(number, nil) }
+        for number in acts.keys.sorted() { acted(number, .noAnswer) }
         finish(callNumber, nil)
     }
 }
