@@ -327,9 +327,8 @@ final class ProcessLabScriptReadTests: XCTestCase {
                           number("None", .ownType(try OwnType(name: "None", type: .uint8, formula: "1 / (value - 9)")), 0x1009)])
         rig.world.kept = list
         let lines = await rig.play("print(list.row(1).kind, list.value('Half') * 2, math.type(list.value('Half')) ~= nil) print(list.row(2).value)")
-        XCTAssertEqual(lines.first?.hasPrefix("own\t9"), true, "\(lines)")
-        XCTAssertEqual(lines.first?.hasSuffix("\ttrue"), true, "\(lines)")
-        XCTAssertEqual(lines.last, "nil")
+        // 9 / 2 of whole numbers is 4.
+        XCTAssertEqual(lines, ["own\t8\ttrue", "nil"])
     }
 
     func testTheRowsOfTheList() async throws {
