@@ -173,7 +173,7 @@ public struct XrayReader: Sendable {
         }
         let end = out.firstIndex(of: 0x0A) ?? out.endIndex
         guard out.distance(from: out.startIndex, to: end) <= XrayTasks.maxLine,
-              let h = try? JSONDecoder().decode(Head.self, from: out[out.startIndex..<end]) else { return false }
+              let h = try? JSONDepth.decode(Head.self, from: out[out.startIndex..<end]) else { return false }
         return h.stale == true || h.refreshing == true
     }
 

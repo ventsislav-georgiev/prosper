@@ -2,6 +2,7 @@ import Combine
 import ProsperControl
 import ProsperDCH
 import ProsperEngine
+import ProsperEngineKernel
 import Foundation
 
 /// #1840: watch a session over the control channel: sessions.get (one full row), sessions.wait (awaits the store's next
@@ -34,7 +35,7 @@ enum ControlSessionsRead {
         } onCancel: { child.cancel() }
         guard r.status != -1, r.status != XrayPanels.overCap else { return nil }
         guard shim != nil else { return r.out }
-        return ((try? JSONSerialization.jsonObject(with: r.out)) as? [String: Any])?["screen"].flatMap { $0 as? String }.map { Data($0.utf8) }
+        return (JSONDepth.object(r.out) as? [String: Any])?["screen"].flatMap { $0 as? String }.map { Data($0.utf8) }
     }
 
     /// boundedRead's argv and env. #3298: a name with ":" stays on this Mac (DchHere).

@@ -10,7 +10,7 @@ import XCTest
 final class AgentStatsTests: XCTestCase {
     /// The shape kit lib/spend/stats.py prints (schema 1): `total()` for totals, each group and each session (inline,
     /// after name/found/ledger_project); a group without a ledger project has null outputs; NaN rounds to null.
-    static let fixture = #"""
+    nonisolated static let fixture = #"""
     {
      "schema": 1,
      "window": {"since": "2026-11-25T10:00:00+02:00", "until": "2026-12-02T10:00:00+02:00"},

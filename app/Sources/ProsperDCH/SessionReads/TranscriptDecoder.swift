@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngineKernel
 
 // #786 Agent window, spike A: Claude Code transcript decoding (design rules 1-3).
 //
@@ -213,7 +214,7 @@ package enum TranscriptDecoder {
     }
 
     package static func decode(line: Data, source: Range<UInt64>? = nil, cap: Int = textCap) -> DecodedEntry {
-        guard let o = (try? JSONSerialization.jsonObject(with: line, options: [.fragmentsAllowed])) as? [String: Any] else {
+        guard let o = JSONDepth.object(line, options: [.fragmentsAllowed]) as? [String: Any] else {
             let raw = String(decoding: line.prefix(rawCap * 4), as: UTF8.self)
             return DecodedEntry(items: [.block(.failed(reason: "Unreadable entry", raw: Clip(raw, cap: rawCap)), .generic)])
         }

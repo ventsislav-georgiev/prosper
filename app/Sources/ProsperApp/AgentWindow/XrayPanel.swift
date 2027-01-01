@@ -1572,7 +1572,7 @@ final class XrayPanelModel: ObservableObject {
         case .chapters:
             // one JSON decode for the four reads of the same bytes (each one's parse(Data) has this same guard)
             guard r.out.count <= XrayChapters.maxBytes,
-                  let o = try? JSONSerialization.jsonObject(with: r.out) as? [String: Any] else { return p }
+                  let o = JSONDepth.object(r.out) as? [String: Any] else { return p }
             (p.chapters, p.anchors, p.corpus) = (XrayChapters.parse(o), anchors(o), XrayChapters.corpus(o))
             if refs { p.refs = XrayRefs.parse(o) }
         }
@@ -1597,7 +1597,7 @@ final class XrayPanelModel: ObservableObject {
         }
         let end = out.firstIndex(of: 0x0A) ?? out.endIndex
         guard out.distance(from: out.startIndex, to: end) <= XrayTasks.maxLine,
-              let h = try? JSONDecoder().decode(Head.self, from: out[out.startIndex..<end]), h.stale == true || h.refreshing == true else { return (false, nil, false) }
+              let h = try? JSONDepth.decode(Head.self, from: out[out.startIndex..<end]), h.stale == true || h.refreshing == true else { return (false, nil, false) }
         // checked before Int(): finite, not negative, at most ~31 years
         return (h.stale == true, h.age.flatMap { $0.isFinite && $0 >= 0 && $0 <= 1e9 ? Int($0) : nil }, h.refreshing == true)
     }
@@ -2565,7 +2565,7 @@ final class XrayPanelModel: ObservableObject {
     /// #1472: dch's `anchor` -> `i` for each chapter, by XrayChapters.parse's rules (schema 1, the newest maxRows, `i`
     /// else the place in the list); empty for anything else.
     nonisolated static func anchors(_ data: Data) -> [String: Int] {
-        guard data.count <= XrayChapters.maxBytes, let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+        guard data.count <= XrayChapters.maxBytes, let o = JSONDepth.object(data) as? [String: Any] else { return [:] }
         return anchors(o)
     }
 

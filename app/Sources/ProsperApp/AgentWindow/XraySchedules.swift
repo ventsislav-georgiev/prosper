@@ -104,7 +104,7 @@ struct XraySchedules: Equatable {
         var sawDone = false, headerPartial = false
         let dec = JSONDecoder()
         for line in lines where !line.isEmpty && line.count <= XrayTasks.maxLine {
-            if let row = try? dec.decode(Row.self, from: line) {
+            if let row = try? JSONDepth.decode(Row.self, from: line, with: dec) {
                 let s = row.schedule
                 guard let id = s.id, let kind = Kind(rawValue: s.kind ?? "") else { continue }
                 r.schedules.append(Schedule(
@@ -114,9 +114,9 @@ struct XraySchedules: Equatable {
                     prompt: s.prompt.map(promptText),   // QA #2167 n1: the card shows it whole; the row cuts it to its first line
                     next: XrayTasks.date(s.next), expires: XrayTasks.date(s.expires), fires: max(0, s.fires ?? 0),
                     cut: s.cut ?? false, jitter: s.jitter_s?.v.flatMap { $0.isFinite && $0 >= 0 ? Int(min($0, 31_536_000)) : nil }))
-            } else if let d = try? dec.decode(DoneLine.self, from: line), d.done {
+            } else if let d = try? JSONDepth.decode(DoneLine.self, from: line, with: dec), d.done {
                 sawDone = true
-            } else if let h = try? dec.decode(Header.self, from: line) {
+            } else if let h = try? JSONDepth.decode(Header.self, from: line, with: dec) {
                 r.schema = h.schema
                 r.source = h.source.map { OutsideText.shown($0, max: 40) }
                 r.live = h.live ?? true

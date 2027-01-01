@@ -1,5 +1,6 @@
 import AppKit
 import ProsperCore
+import ProsperEngineKernel
 
 /// #731: the snippets each phone owns and pushes with 0x2c putPhoneSnippets, shown on this
 /// Mac read-only (palette, keyword expansion, Settings). Stored in phone-snippets.json beside
@@ -74,7 +75,7 @@ package struct PhoneSnippetStore: Sendable {
     /// #2702: the cap is the app's `DchLibraryOps.fileCap`, through `MacSnippetHost.phonePutCap` (0 until install).
     package func put(_ payload: Data, now: Date = Date()) -> PutResult {
         guard payload.count <= MacSnippetHost.phonePutCap else { return .refused("too large") }
-        guard let req = try? JSONDecoder().decode(Put.self, from: payload),
+        guard let req = try? JSONDepth.decode(Put.self, from: payload),
               (1...128).contains(req.deviceID.count),
               req.snippets.allSatisfy({ !$0.name.isEmpty && $0.name.count <= 256 })
         else { return .refused("malformed snippets") }

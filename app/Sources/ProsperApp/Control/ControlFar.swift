@@ -312,7 +312,7 @@ enum ControlFar {
     /// `limit`, or the first from the prompt at `since` on. `next` is the first prompt left out, else the newest one, which
     /// so comes again with its answer as it is then. nil: not an answer.
     nonisolated static func entries(_ data: Data, since: Int?, limit: Int) -> Result<ControlJSON, ControlError>? {
-        guard data.count <= XrayChapters.maxBytes, let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+        guard data.count <= XrayChapters.maxBytes, let o = JSONDepth.object(data) as? [String: Any],
               o["schema"] as? Int == 1, let list = o["chapters"] as? [Any] else { return nil }
         let all = list.suffix(XrayChapters.maxRows).compactMap { v -> (at: Int, entries: [ControlJSON], chars: Int)? in
             guard let c = v as? [String: Any], let offset = DchListRow.wholeNumber(c["offset"]) else { return nil }

@@ -34,10 +34,21 @@ package enum JSONDepth {
     /// broken JSON, so each caller does for it what it does for that. nil for a NUL too: no JSON has one, and Foundation
     /// would take the bytes for UTF-16 or UTF-32, where the count says too little.
     package static func object(_ data: Data, options: JSONSerialization.ReadingOptions = []) -> Any? {
-        let fits = data.withUnsafeBytes { bytes -> Bool in
+        fits(data) ? try? JSONSerialization.jsonObject(with: data, options: options) : nil
+    }
+
+    /// #3606: the same look, then the caller's decoder; a text that does not pass throws what broken JSON throws.
+    package static func decode<T: Decodable>(_ type: T.Type, from data: Data, with decoder: JSONDecoder = JSONDecoder()) throws -> T {
+        guard fits(data) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "empty, a NUL, or nested too deep"))
+        }
+        return try decoder.decode(type, from: data)
+    }
+
+    private static func fits(_ data: Data) -> Bool {
+        data.withUnsafeBytes { bytes in
             guard let start = bytes.baseAddress else { return false }
             return memchr(start, 0, bytes.count) == nil && !exceeds(bytes, limit: outside)
         }
-        return fits ? try? JSONSerialization.jsonObject(with: data, options: options) : nil
     }
 }

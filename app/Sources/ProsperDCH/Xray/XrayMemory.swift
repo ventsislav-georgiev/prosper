@@ -145,14 +145,14 @@ package struct XrayMemory: Equatable {
         let dec = JSONDecoder()
         for line in data.split(separator: 0x0A, omittingEmptySubsequences: true) {
             if line.count > XrayTasks.maxLine { r.skippedLines += 1; continue }
-            if let row = try? dec.decode(Row.self, from: line) {
+            if let row = try? JSONDepth.decode(Row.self, from: line, with: dec) {
                 rows += 1
                 if rows > XrayTasks.maxRows { r.skippedLines += 1 } else { r.items.append(item(row.memory, &w)) }
-            } else if let d = try? dec.decode(DoneLine.self, from: line), d.done {
+            } else if let d = try? JSONDepth.decode(DoneLine.self, from: line, with: dec), d.done {
                 sawDone = true
                 r.droppedCount = max(0, d.dropped ?? 0)
                 r.doneWarn = d.warn.map { OutsideText.shown($0, max: 160) }
-            } else if let h = try? dec.decode(Header.self, from: line) {
+            } else if let h = try? JSONDepth.decode(Header.self, from: line, with: dec) {
                 r.source = h.source.map { OutsideText.shown($0, max: 40) }
                 r.title = h.title.map { OutsideText.shown($0, max: 120) }
                 headerPartial = h.partial ?? false

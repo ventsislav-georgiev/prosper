@@ -73,7 +73,7 @@ package struct XraySearch: Equatable {
     /// #1611: a scoped answer (a `sessions` array, dch #498) takes its first group as this session's hits and the rest
     /// as `others`, in dch's order (Round 4: never re-sorted by time); a group that is not an object is skipped.
     package static func parse(_ data: Data) -> XraySearch? {
-        guard data.count <= XrayReads.maxBytes, let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard data.count <= XrayReads.maxBytes, let o = JSONDepth.object(data) as? [String: Any],
               o["schema"] as? Int == 1 else { return nil }
         func text(_ v: Any?, _ max: Int) -> String? { (v as? String).map { String($0.unicodeScalars.prefix(max)) } }
         // bounded before Date: a far time from outside stays in range

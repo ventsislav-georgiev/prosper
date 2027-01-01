@@ -258,12 +258,13 @@ enum DchFrame {
     /// surrogate escape, serve only the string (QA #748 INFO-2): scan writes each as \u0000 first.
     /// #951: a trailing comma before '}' or ']' is malformed too (JSONSerialization reads it). The rest of serve's
     /// whole-request refusals (invalid UTF-8, json_number's forms, nesting past 1024) JSONSerialization refuses
-    /// itself (DchServeParityTests' table pins both). It refuses more: nesting past 513, a number past a double.
+    /// itself (DchServeParityTests' table pins both). Refused too, where serve reads on: nesting past 64 (JSONDepth, #3606), a
+    /// number past a double.
     static func request(_ payload: Data) -> [String: Any]? {
         if payload.isEmpty { return [:] }
         guard !payload.contains(0), !payload.starts(with: [0xef, 0xbb, 0xbf]),
               let s = scan([UInt8](payload)),
-              var o = (try? JSONSerialization.jsonObject(with: Data(s.bytes))) as? [String: Any] else { return nil }
+              var o = JSONDepth.object(Data(s.bytes)) as? [String: Any] else { return nil }
         func nul(_ v: Any) -> Bool { (v as? String)?.utf8.contains(0) == true }
         for (k, v) in o where s.keys[k, default: 0] > 1 || nul(v) || (v as? [Any])?.contains(where: nul) == true {
             o[k] = NSNull()
@@ -318,7 +319,7 @@ enum DchFrame {
             var j = i
             while j < b.count, [0x20, 0x09, 0x0a, 0x0d].contains(b[j]) { j += 1 }
             if depth == 1, j < b.count, b[j] == 0x3a,
-               let key = (try? JSONSerialization.jsonObject(with: Data(out[start...]), options: .fragmentsAllowed)) as? String {
+               let key = JSONDepth.object(Data(out[start...]), options: .fragmentsAllowed) as? String {
                 keys[key, default: 0] += 1
             }
         }
@@ -1334,7 +1335,7 @@ struct DchLibraryOps: Sendable {
     }
 
     func handle(_ payload: Data, reply: Reply) {
-        let o = payload.isEmpty ? [:] : (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any]
+        let o = payload.isEmpty ? [:] : JSONDepth.object(payload) as? [String: Any]
         guard let o, o.isEmpty || (o.count == 1 && o["etag"] is String) else {
             return reply(DchControlOps.error("malformed library request: send nothing, {} or {\"etag\": \"<hex>\"}"))
         }
@@ -1371,7 +1372,7 @@ struct DchLibraryOps: Sendable {
         guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG,
               let bytes = try? h.read(upToCount: fileCap + 1) ?? Data() else { return File(error: "unreadable") }
         guard bytes.count <= fileCap else { return File(bytes: bytes, error: "too large (over \(fileCap >> 20) MB)") }
-        guard let json = try? JSONSerialization.jsonObject(with: bytes) else { return File(bytes: bytes, error: "malformed JSON") }
+        guard let json = JSONDepth.object(bytes) else { return File(bytes: bytes, error: "malformed JSON") }
         return File(bytes: bytes, json: json)
     }
 
@@ -1414,7 +1415,7 @@ struct DchSidekickOps: Sendable {
 
     /// {"pattern": String, "updated": integer}; nil for anything else.
     static func parse(_ payload: Data) -> Value? {
-        guard let o = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any],
+        guard let o = JSONDepth.object(payload) as? [String: Any],
               let pattern = o["pattern"] as? String,
               let n = o["updated"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
               let updated = n as? Int64 else { return nil }
@@ -1509,7 +1510,7 @@ struct DchGroupsOps: Sendable {
     /// .failure carries the malformed message, or tooMany as soon as a 9th item is reached (#1777 n99: nothing past it is
     /// walked). The write's groups are as sent: `limitFailure` checks them once the write wins, then they are normalized.
     static func parse(_ payload: Data) -> Result<Request, Failure> {
-        guard let o = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any] else { return .failure(Failure(malformed)) }
+        guard let o = JSONDepth.object(payload) as? [String: Any] else { return .failure(Failure(malformed)) }
         guard let raw = o["groups"] else { return .success(.read) }
         guard let items = raw as? [Any],
               let n = o["updated"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
@@ -1896,7 +1897,7 @@ struct DchControlOps: Sendable {
 
     /// `type`'s work, off the server queue. `reply` gets one frame.
     func handle(_ type: UInt8, _ payload: Data, reply: @escaping Reply) {
-        let o = payload.isEmpty ? [:] : (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any]
+        let o = payload.isEmpty ? [:] : JSONDepth.object(payload) as? [String: Any]
         guard let o else { return reply(Self.error("malformed request: not a JSON object")) }
         if let a = o["names"] as? [Any], a.count > Self.maxNames {
             return reply(Self.error("too many names (max \(Self.maxNames))"))

@@ -283,20 +283,20 @@ package struct XrayTasks: Equatable {
             if let t = kept[line] ?? cache.rows[line] {
                 rows += 1
                 if rows > maxRows { r.skippedLines += 1 } else { r.tasks.append(t); kept[line] = t }
-            } else if let row = try? dec.decode(Row.self, from: line), let t = row.task ?? row.question {
+            } else if let row = try? JSONDepth.decode(Row.self, from: line, with: dec), let t = row.task ?? row.question {
                 add(t, line)
-            } else if let d = try? dec.decode(DoneLine.self, from: line), d.done {
+            } else if let d = try? JSONDepth.decode(DoneLine.self, from: line, with: dec), d.done {
                 sawDone = true
                 r.droppedCount = max(0, d.dropped ?? 0)
                 r.doneWarn = d.warn.map { OutsideText.shown($0, max: 160) }
-            } else if let h = try? dec.decode(Header.self, from: line) {
+            } else if let h = try? JSONDepth.decode(Header.self, from: line, with: dec) {
                 r.schema = h.schema
                 r.source = h.source.map { OutsideText.shown($0, max: 40) }
                 r.sessionTitle = h.title.map { OutsideText.shown($0, max: 120) }
                 headerPartial = h.partial ?? false
                 r.headerWarn = h.warn.map { OutsideText.shown($0, max: 160) }
                 r.answerable = h.answer == true
-            } else if let t = try? dec.decode(Row.T.self, from: line), t.id != nil {
+            } else if let t = try? JSONDepth.decode(Row.T.self, from: line, with: dec), t.id != nil {
                 add(t, line)   // #1974: a bare row (no "task" or "question" around it), known by its id
             } else { r.skippedLines += 1 }
         }

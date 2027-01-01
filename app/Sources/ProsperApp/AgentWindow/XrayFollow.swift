@@ -376,7 +376,7 @@ final class XrayStateBuilder: @unchecked Sendable {   // its vars are read and w
         guard !capped else { return t }
         for d in lines {
             t.decoded += 1   // a counter only: at most the lines in hand
-            guard let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { continue }
+            guard let o = JSONDepth.object(d) as? [String: Any] else { continue }
             // #1475 c: a block's rows and done line carry no schema (the one-shot lines); a delta may
             if takeBlockLine(o, d) {
                 if pastCap() { return ended(t) }
@@ -826,7 +826,7 @@ final class XrayFirstAnswer: Sendable {
     static func reset(_ ls: [Data]) -> Bool {
         ls.contains { d in
             guard d.count <= 512, d.range(of: Data("\"reset\"".utf8)) != nil,
-                  let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return false }
+                  let o = JSONDepth.object(d) as? [String: Any] else { return false }
             return o["schema"] as? Int == 1 && o["reset"] != nil
         }
     }

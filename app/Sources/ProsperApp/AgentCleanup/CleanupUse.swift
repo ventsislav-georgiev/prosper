@@ -144,7 +144,7 @@ enum CleanupUse {
 
     /// Reads one answer of dch for the folders of that call.
     static func read(_ data: Data, for asked: [String], now: Date) -> [String: Answer] {
-        guard let rows = try? JSONDecoder().decode([Row].self, from: data) else { return all(asked, .unreadable) }
+        guard let rows = try? JSONDepth.decode([Row].self, from: data) else { return all(asked, .unreadable) }
         return Dictionary(asked.map { folder -> (String, Answer) in
             let own = rows.filter { $0.path.utf8.elementsEqual(folder.utf8) }
             guard let row = own.first else { return (folder, .no(.missing)) }

@@ -304,7 +304,7 @@ extension AgentIsland {
     }
 
     static func parseHistory(_ data: Data, dir: String) -> [DchHistoryRecord] {
-        guard let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return [] }
+        guard let rows = JSONDepth.object(data) as? [[String: Any]] else { return [] }
         func num(_ v: Any?) -> TimeInterval { (v as? NSNumber)?.doubleValue ?? 0 }
         func strings(_ v: Any?) -> [String] { (v as? [Any])?.compactMap { $0 as? String } ?? [] }
         return rows.compactMap { o in
@@ -690,7 +690,7 @@ extension AgentIsland {
     /// One output line as a --json object; nil for anything else (stderr's text,
     /// a stray line, an object with neither a phase nor a result).
     static func jsonLine(_ line: String) -> DchJSONLine? {
-        guard line.hasPrefix("{"), let o = try? JSONDecoder().decode(DchJSONLine.self, from: Data(line.utf8)),
+        guard line.hasPrefix("{"), let o = try? JSONDepth.decode(DchJSONLine.self, from: Data(line.utf8)),
               o.phase != nil || o.result != nil else { return nil }
         return o
     }
@@ -1626,7 +1626,7 @@ extension AgentIsland {
             var st = stat()
             guard fstat(fd, &st) == 0, isOurs(st, type: S_IFREG), st.st_size <= 1 << 20,
                   let body = try? h.read(upToCount: Int(st.st_size)),
-                  (try? JSONSerialization.jsonObject(with: body) as? [String: Any])?["sock_dir"] as? String == s.key.dir
+                  (JSONDepth.object(body) as? [String: Any])?["sock_dir"] as? String == s.key.dir
             else { return nil }
             return parseHistory(Data("[".utf8) + body + Data("]".utf8), dir: s.key.dir).first { $0.end.isEmpty }
         }

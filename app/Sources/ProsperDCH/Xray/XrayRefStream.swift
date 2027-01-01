@@ -152,7 +152,7 @@ package struct XrayRefStream: Equatable {
                           projectSessions: int(c["project_sessions"]) ?? 0, all: int(c["all"]), allSessions: int(c["all_sessions"]))
         }
         for line in data.prefix(maxBytes).split(separator: 0x0a) {
-            guard let o = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any], o["schema"] as? Int == 1 else { continue }
+            guard let o = JSONDepth.object(Data(line)) as? [String: Any], o["schema"] as? Int == 1 else { continue }
             if let f = o["first"] as? [String: Any] {
                 s.first = First(session: text(f["session"], 64) ?? "", key: text(f["key"], XrayRefs.maxRefBytes) ?? "",
                                 shape: text(f["shape"], wordCap) ?? "", text: text(f["text"], XrayRefs.maxRefBytes) ?? "",

@@ -166,7 +166,7 @@ package enum DCHControlSessions {
         let unknown: ControlJSON = .object(["delivered": .string("unknown"), "note": .string(unknownNote)])
         guard let out else { return unknown }
         for line in String(decoding: out, as: UTF8.self).split(whereSeparator: \.isNewline).reversed() {
-            guard let o = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+            guard let o = JSONDepth.object(Data(line.utf8)) as? [String: Any],
                   let result = o["result"] as? String else { continue }
             guard result != "ok" else { return .object(["delivered": .bool(true)]) }
             let why = (o["reason"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? result

@@ -30,7 +30,7 @@ extension BackendInfo {
     /// One handshake answer; nil when it is not the JSON object the interface defines. The interface is two short ASCII numbers, so `Int(` never sees
     /// more than four digits; `compat_dch` must parse as a dch version.
     package static func parse(_ data: Data) -> BackendInfo? {
-        guard data.count <= 65_536, let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+        guard data.count <= 65_536, let o = JSONDepth.object(data) as? [String: Any],
               let iface = o["interface"] as? String, let name = o["name"] as? String, !name.isEmpty,
               let verbs = o["verbs"] as? [String] else { return nil }
         let parts = iface.split(separator: ".", omittingEmptySubsequences: false)

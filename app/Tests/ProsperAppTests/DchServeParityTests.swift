@@ -503,13 +503,14 @@ final class DchServeParityTests: XCTestCase {
         let o = try XCTUnwrap(DchFrame.request(Data(#"{"s":",}","t":[",]"],"u":{"v":[1, 2]}}"#.utf8)))
         XCTAssertEqual(o["s"] as? String, ",}", "a comma inside a string is text")
         XCTAssertEqual(o["t"] as? [String], [",]"])
-        XCTAssertTrue(DchFrame.request(Data(Self.nested(513))) != nil)
+        XCTAssertTrue(DchFrame.request(Data(Self.nested(64))) != nil)
     }
 
-    /// Where Prosper refuses more than serve (remote-frames.md, Framing): JSONSerialization reads 513 nested containers
-    /// and refuses 514 (serve reads up to 1024), and refuses a number past a double (serve's json_number is syntax only).
-    func testJsonSerializationRefusesWhatServeReads() {
-        for bytes in [Self.nested(514), Self.nested(1024), Array(#"{"cols":1e400}"#.utf8)] {
+    /// Where Prosper refuses more than serve (remote-frames.md, Framing): #3606: 64 nested containers are read and 65 refused
+    /// (serve reads up to 1024), and JSONSerialization refuses a number past a double (serve's json_number is syntax only).
+    func testRequestRefusesWhatServeReads() {
+        for bytes in [Self.nested(65), Self.nested(1024)] { XCTAssertTrue(DchFrame.request(Data(bytes)) == nil) }
+        for bytes in [Array(#"{"cols":1e400}"#.utf8)] {
             XCTAssertTrue((try? JSONSerialization.jsonObject(with: Data(bytes))) == nil)
             XCTAssertTrue(DchFrame.request(Data(bytes)) == nil)
         }

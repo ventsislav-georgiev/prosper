@@ -97,7 +97,7 @@ final class DchChat: @unchecked Sendable {
     /// `{model?, messages: [{role, content}], max_tokens?}`; nil for any other shape. Unknown
     /// keys are ignored. max_tokens is clamped to maxTokensRange.
     static func parse(_ payload: Data) -> Request? {
-        guard let o = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any],
+        guard let o = JSONDepth.object(payload) as? [String: Any],
               let raw = o["messages"] as? [Any], !raw.isEmpty else { return nil }
         var turns: [MLXEngine.ChatTurn] = []
         for m in raw {
@@ -123,7 +123,7 @@ final class DchChat: @unchecked Sendable {
     /// while ANY agent model is resident (a chat is answered by it at once, so the phone shows no cold hint). #1716: that
     /// resident model is the one named; the setting model is named only when none is resident.
     func models(_ payload: Data, reply: Reply) async {
-        let o = payload.isEmpty ? [:] : (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any]
+        let o = payload.isEmpty ? [:] : JSONDepth.object(payload) as? [String: Any]
         guard o?.isEmpty == true else { return reply(Self.error("malformed models request: send nothing or {}")) }
         let id = modelId()
         guard isModelOnDisk(id) else { return reply(DchFrame.encode(DchFrame.modelsResp, json: [Any]())) }

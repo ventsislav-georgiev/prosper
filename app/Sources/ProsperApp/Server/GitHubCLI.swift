@@ -139,7 +139,7 @@ enum GitHubCLI {
     /// The lookup's `{"data":{"repository":{...}}}`; nil unless every flag is a JSON bool (a missing one is not
     /// "allowed"), the PR's id a non-empty string and (#2234) its `mergeStateStatus` a string.
     static func lookup(_ out: Data) -> Lookup? {
-        guard out.count <= maxOutput, let top = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any],
+        guard out.count <= maxOutput, let top = JSONDepth.object(out) as? [String: Any],
               let o = (top["data"] as? [String: Any])?["repository"] as? [String: Any] else { return nil }
         func flag(_ k: String, of d: [String: Any]) -> Bool? {
             guard let n = d[k] as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }
@@ -162,7 +162,7 @@ enum GitHubCLI {
 
     /// The first GraphQL error's message in gh's stdout (`{"errors":[{"message":...}]}`), if any.
     static func errorMessage(_ out: Data) -> String? {
-        guard !out.isEmpty, out.count <= maxOutput, let top = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any],
+        guard !out.isEmpty, out.count <= maxOutput, let top = JSONDepth.object(out) as? [String: Any],
               let first = (top["errors"] as? [Any])?.first as? [String: Any], let m = first["message"] as? String,
               !m.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return m

@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngineKernel
 import ProsperDCH
 
 // #821: how much of a conversation the Agent Sessions window shows, modeled on Claude Code's
@@ -173,7 +174,7 @@ enum AgentTaskStore {
         var items: [(Int, AgentTodos.Item)] = [], parsed = 0
         for f in files {
             guard let d = regularFile(dir.appendingPathComponent(f).path, max: maxFileBytes),
-                  let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+                  let o = JSONDepth.object(d) as? [String: Any],
                   let id = K.str(o, "id"), let subject = K.str(o, "subject"),
                   let status = K.str(o, "status"), ["pending", "in_progress", "completed"].contains(status) else { continue }
             parsed += 1

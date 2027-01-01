@@ -144,7 +144,7 @@ struct AgentModelEffort: Equatable, Sendable {
     /// One transcript line as a JSON object; empty, NUL-holding, non-UTF-8 or non-object lines are nil.
     static func object(_ line: Data) -> [String: Any]? {
         guard !line.isEmpty, !line.contains(0), String(data: line, encoding: .utf8) != nil else { return nil }
-        return (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
+        return JSONDepth.object(line) as? [String: Any]
     }
 
     /// A line is main-thread when `isSidechain` is absent or a Bool false.

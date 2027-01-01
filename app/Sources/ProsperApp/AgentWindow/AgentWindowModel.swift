@@ -700,7 +700,7 @@ enum AgentSidebar {
     /// array (a timed-out or failed call): the caller keeps what it had. A host, name or file that remoteOK refuses is
     /// left out, as is a second record of the same host and id. Per host as cappedHistory orders it (#1347: pinned, then A to Z).
     static func parseRemoteHistory(_ data: Data) -> [RemoteRecord]? {
-        guard !data.isEmpty, let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return nil }
+        guard !data.isEmpty, let rows = JSONDepth.object(data) as? [[String: Any]] else { return nil }
         var seen = Set<AgentSessionKey>()
         return rows.compactMap { o -> RemoteRecord? in
             guard let host = o["host"] as? String, let name = o["name"] as? String, remoteOK(host), remoteOK(name),
@@ -2104,7 +2104,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// what went wrong (no answer in the runner's bound, or not that line).
     nonisolated static func stopShellReason(_ out: Data?) -> String? {
         guard let out else { return stopShellNoAnswer }
-        guard out.count <= 4096, let o = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any], let r = o["result"] as? String
+        guard out.count <= 4096, let o = JSONDepth.object(out) as? [String: Any], let r = o["result"] as? String
         else { return "unexpected answer from dch" }
         if r == "ok" { return nil }
         let raw = o["reason"] as? String ?? ""
@@ -2161,7 +2161,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// #2053: dch's one `--json` line `{"name","result":"switched|already_main|refused","reason","detail"}`.
     nonisolated static func viewAgentResult(_ out: Data?, target: String) -> XrayAgentView {
         guard let out else { return .unanswered }
-        guard out.count <= 4096, let o = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any], let r = o["result"] as? String
+        guard out.count <= 4096, let o = JSONDepth.object(out) as? [String: Any], let r = o["result"] as? String
         else { return .refused("unexpected answer from dch") }
         let reason = (o["reason"] as? String).map { OutsideText.shown($0, max: 40) } ?? ""
         // #2385: dch 1.275.0's Main-row timeout reads "<why> (focus read as N, row M); focus back on the composer" (or

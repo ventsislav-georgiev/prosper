@@ -1074,7 +1074,7 @@ enum SchemaValidator {
 
     private static func validateArgs(_ json: String, schema: [String: Any], tool: String) -> [String] {
         guard let data = json.data(using: .utf8),
-              let args = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+              let args = JSONDepth.object(data) as? [String: Any] else {
             return ["'\(tool)' arguments are not a valid JSON object"]
         }
         var errors: [String] = []

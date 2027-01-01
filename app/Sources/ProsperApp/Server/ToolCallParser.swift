@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngineKernel
 
 /// A tool call extracted from a model's decoded text, in OpenAI shape.
 struct ParsedToolCall: Equatable, Sendable {
@@ -199,7 +200,7 @@ enum ToolCallParser {
         let rest = String(u[tagR.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
         var calls: [ParsedToolCall] = []
         if let data = rest.data(using: .utf8),
-           let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+           let arr = JSONDepth.object(data) as? [[String: Any]] {
             for (n, obj) in arr.enumerated() {
                 if let call = callFromObject(obj, index: n) { calls.append(call) }
             }
@@ -542,7 +543,7 @@ enum ToolCallParser {
     /// fall back to the raw string when it isn't valid JSON.
     private static func jsonScalar(_ s: String) -> Any {
         if let data = s.data(using: .utf8),
-           let obj = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) {
+           let obj = JSONDepth.object(data, options: [.fragmentsAllowed]) {
             return obj
         }
         return s
@@ -571,7 +572,7 @@ enum ToolCallParser {
 
     private static func parseJSONObject(_ s: String) -> [String: Any]? {
         guard let data = s.data(using: .utf8) else { return nil }
-        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        return JSONDepth.object(data) as? [String: Any]
     }
 
     /// Re-serialize an arguments JSON string to compact canonical form; if it does

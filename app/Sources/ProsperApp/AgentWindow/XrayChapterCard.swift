@@ -294,7 +294,7 @@ final class XrayChapterRead: ObservableObject {
     /// #1487: `cutFields` (dch >= cutFieldsDch): an entry is cut when it has a `cut` count (1...10_000_000), by that count
     /// and its marker line, never by its length; else the length rule above.
     static func parse(_ data: Data, cutFields: Bool = false) -> Full? {
-        guard data.count <= maxBytes, let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard data.count <= maxBytes, let o = JSONDepth.object(data) as? [String: Any],
               o["schema"] as? Int == 1, let list = o["entries"] as? [Any] else { return nil }
         let entries = list.compactMap { $0 as? [String: Any] }
         func clean(_ s: String, _ cap: Int) -> String {

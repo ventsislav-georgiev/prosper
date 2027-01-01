@@ -577,7 +577,7 @@ final class AgentIslandController {
             } else if let dch = probe(), DchCommand.isAtLeast(dch.version, AgentIsland.controlMinimum) {
                 one = { dir in
                     guard let data = run(dch.path, ["--history", "--json"], AgentIsland.listEnv(dir: dir)),
-                          (try? JSONSerialization.jsonObject(with: data)) is [[String: Any]] else { return nil }
+                          JSONDepth.object(data) is [[String: Any]] else { return nil }
                     return AgentIsland.parseHistory(data, dir: dir)
                 }
             } else {

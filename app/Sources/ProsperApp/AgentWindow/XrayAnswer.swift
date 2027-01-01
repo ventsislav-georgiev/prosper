@@ -42,7 +42,7 @@ struct XrayAnswerResult: Decodable, Equatable {
     /// The first line, at most 64 KB; nil: none, or not this shape.
     static func parse(_ out: Data) -> XrayAnswerResult? {
         guard let line = out.prefix(64 * 1024).split(separator: 0x0A, omittingEmptySubsequences: true).first else { return nil }
-        return try? JSONDecoder().decode(Self.self, from: line)
+        return try? JSONDepth.decode(Self.self, from: line)
     }
 }
 

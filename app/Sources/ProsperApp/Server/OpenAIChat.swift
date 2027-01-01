@@ -1,5 +1,6 @@
 import Foundation
 import MLXLMCommon
+import ProsperEngineKernel
 
 /// One tool call as it arrives in a request's assistant message history.
 struct OAToolCall: Sendable, Equatable {
@@ -52,7 +53,7 @@ struct OpenAIChatRequest: Sendable {
     }
 
     init?(data: Data) {
-        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        guard let root = JSONDepth.object(data) as? [String: Any] else { return nil }
         self.model = root["model"] as? String
         self.stream = (root["stream"] as? Bool) ?? false
         self.temperature = Self.float(root["temperature"], default: 0.7)

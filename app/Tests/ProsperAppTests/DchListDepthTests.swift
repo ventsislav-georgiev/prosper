@@ -170,15 +170,15 @@ final class DchListDepthTests: XCTestCase {
         print("#3605 200 rows, \(data.count) bytes: look \(look), the C count \(inC), Foundation \(decode), parseListJSON \(whole)")
     }
 
-    /// The files that read dch's rows ask Foundation nowhere past the look. What is left: a shim's handshake, one far recap.
+    /// The files that read dch's rows ask Foundation nowhere past the look (#3606: a shim's handshake and a far recap neither).
     func testNoReaderOfRowsGoesAround() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources", isDirectory: true)
         for (file, left) in [("ProsperDCH/DchCommand", 0), ("ProsperDCH/DchListMapping", 0), ("ProsperDCH/DchListRow", 0),
-                             ("ProsperDCH/DchBackends", 1), ("ProsperDCH/TranscriptReader", 0), ("ProsperDCH/AgentIslandPoller", 0),
+                             ("ProsperDCH/DchBackends", 0), ("ProsperDCH/TranscriptReader", 0), ("ProsperDCH/AgentIslandPoller", 0),
                              ("ProsperDCH/SessionReads/AgentTranscriptMapping", 0), ("ProsperApp/AgentIsland/AgentIslandModel", 0),
                              ("ProsperApp/AgentIsland/DchConfigWriter", 0), ("ProsperApp/AgentWindow/AgentRemoteList", 0),
-                             ("ProsperApp/Control/ControlFar", 1)] {
+                             ("ProsperApp/Control/ControlFar", 0)] {
             let text = try String(contentsOf: sources.appendingPathComponent("\(file).swift"), encoding: .utf8)
             let reads = ["JSONSerialization.jsonObject", "JSONDecoder("].map { text.components(separatedBy: $0).count - 1 }.reduce(0, +)
             XCTAssertEqual(reads, left, file)

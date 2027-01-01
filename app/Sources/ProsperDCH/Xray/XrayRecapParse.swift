@@ -58,7 +58,7 @@ package struct XrayRecap: Equatable {
     /// chapter with no anchor or a ref with no key or text is skipped. #1764: a harness turn (isHarness) and a ref of
     /// another shape than keptShapes are dropped here, once; the refs are kept most mentioned first (dch's order on a tie).
     package static func parse(_ data: Data) -> XrayRecap? {
-        guard data.count <= XrayChapters.maxBytes, let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard data.count <= XrayChapters.maxBytes, let o = JSONDepth.object(data) as? [String: Any],
               o["schema"] as? Int == 1, let cs = o["chapters"] as? [Any], let rs = o["refs"] as? [Any] else { return nil }
         func text(_ v: Any?, _ max: Int) -> String? { (v as? String).map { String($0.unicodeScalars.prefix(max)) } }
         // bounded before Date: a far time from outside stays in range

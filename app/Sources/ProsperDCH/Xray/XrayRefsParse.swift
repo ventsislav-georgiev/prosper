@@ -51,7 +51,7 @@ package struct XrayRefs: Equatable {
     /// The parse: bytes in, never throws; nil (no refs) unless one object with schema 1 and a refs array. A row that is
     /// not an object, has no text, or whose key or text is over 256 bytes is skipped and counted in droppedKeys (R1415-i1 a).
     package static func parse(_ data: Data) -> XrayRefs? {
-        guard data.count <= XrayReads.maxBytes, let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        guard data.count <= XrayReads.maxBytes, let o = JSONDepth.object(data) as? [String: Any] else { return nil }
         return parse(o)
     }
 

@@ -12,15 +12,15 @@
   {
    "name": "q-no-bare",
    "file": "app/Sources/ProsperDCH/Xray/XrayTasks.swift",
-   "old": "} else if let t = try? dec.decode(Row.T.self, from: line), t.id != nil {",
-   "new": "} else if false, let t = try? dec.decode(Row.T.self, from: line), t.id != nil {",
+   "old": "} else if let t = try? JSONDepth.decode(Row.T.self, from: line, with: dec), t.id != nil {",
+   "new": "} else if false, let t = try? JSONDepth.decode(Row.T.self, from: line, with: dec), t.id != nil {",
    "expect": "killed"
   },
   {
    "name": "q-bare-no-id-check",
    "file": "app/Sources/ProsperDCH/Xray/XrayTasks.swift",
-   "old": "from: line), t.id != nil {",
-   "new": "from: line) {",
+   "old": "from: line, with: dec), t.id != nil {",
+   "new": "from: line, with: dec) {",
    "expect": "killed"
   },
   {

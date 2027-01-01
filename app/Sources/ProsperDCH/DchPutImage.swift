@@ -96,7 +96,7 @@ enum DchPut {
     /// The text at `key` of the first line's object as it came; "" for none or garbage.
     static func word(_ key: String, _ out: Data) -> String {
         guard let line = out.split(separator: 0x0a).first,
-              let o = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any] else { return "" }
+              let o = JSONDepth.object(Data(line)) as? [String: Any] else { return "" }
         return o[key] as? String ?? ""
     }
 }

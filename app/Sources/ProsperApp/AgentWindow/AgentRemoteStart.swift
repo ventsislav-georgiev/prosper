@@ -198,7 +198,7 @@ enum AgentRemoteStart {
         }
 
         private mutating func take(_ line: Data) -> Bool {
-            guard let o = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
+            guard let o = JSONDepth.object(line) as? [String: Any],
                   o["name"] as? String == name, let result = o["result"] as? String else { return false }
             if started { last = String(decoding: line, as: UTF8.self); return false }
             guard result == "started" else { return false }

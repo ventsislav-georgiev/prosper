@@ -230,7 +230,7 @@ Every frame, in both directions:
   json.c:16-53, before any token), a number `json_number` refuses (`01`, `-`, `1.`, `.5`, `1e`;
   json.c:142-171), nesting deeper than 1024 (json.c:59, :262-263) and a trailing comma before `}` or
   `]` (json.c:185-189, :218-221; Prosper since #951). Prosper also refuses what serve reads in two
-  cases: nesting deeper than 513 (its JSON parser's limit) and a number past a double's range
+  cases: nesting deeper than 64 (#3606; 513 before) and a number past a double's range
   (`1e400`); both stay (#1136: no client sends either, and reading them needs a JSON reader of
   Prosper's own). A value given twice, or a string that decodes to a NUL or holds a lone surrogate
   escape (`\ud800` with no low half), is no readable value: that one key reads as of the wrong type

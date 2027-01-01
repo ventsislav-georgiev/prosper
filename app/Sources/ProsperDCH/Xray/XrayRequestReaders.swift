@@ -190,7 +190,7 @@ package actor XrayRequestLine {
         let first = await withTaskCancellationHandler { await c.nextLine() } onCancel: { c.terminate() }
         watchdog.cancel()
         if first != nil { Perf.end("xray.reader.start", sp) }   // #2519: the spawn to its first line (none: no op)
-        let o = first.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+        let o = first.flatMap { JSONDepth.object($0) as? [String: Any] }
         guard o?["ready"] is [String: Any] else {   // {"schema":1,"exit":E,...}: 6 no xray, 7 unreachable, 4 refused
             startFailures.append((o?["exit"] as? Int).map { Int32(clamping: $0) } ?? -1)
             c.closeInput()
@@ -207,7 +207,7 @@ package actor XrayRequestLine {
     private func answer(_ child: any XrayRequestChild, _ id: Int32, _ name: StaticString, _ op: PerfOp?) async -> (status: Int32, out: Data)? {
         var out = Data(), over = false
         while let raw = await child.nextLine() {
-            guard let o = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any],
+            guard let o = JSONDepth.object(raw) as? [String: Any],
                   (o["req"] as? Int) == Int(id) else { continue }
             if let l = o["line"] {
                 guard !over else { continue }
@@ -425,7 +425,7 @@ package actor XrayLocalReader {
         let first = await c.nextLine()
         watchdog.cancel()
         if first != nil { Perf.end("xray.reader.start", start) }
-        let o = first.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+        let o = first.flatMap { JSONDepth.object($0) as? [String: Any] }
         guard ((o?["ready"] as? [String: Any])?["local"] as? Bool) == true else {
             c.closeInput()
             c.terminate()
@@ -437,7 +437,7 @@ package actor XrayLocalReader {
     /// One stdout line to its ask: `line` appended under the read's byte cap, `exit` ends it; stderr, other or unknown
     /// N (a late answer, `"req":null`) and a line that is not one JSON object are dropped.
     private func route(_ raw: Data) {
-        guard let o = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any],
+        guard let o = JSONDepth.object(raw) as? [String: Any],
               let r = o["req"] as? Int, r >= 1, r <= Int(Int32.max) else { return }   // checked before Int32()
         let id = Int32(r)
         guard var a = asks[id] else { return }

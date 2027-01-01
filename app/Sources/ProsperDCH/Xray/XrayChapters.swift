@@ -115,14 +115,14 @@ package enum XrayChapters {
     }
 
     package static func corpus(_ data: Data) -> Corpus? {
-        guard data.count <= maxBytes, let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        guard data.count <= maxBytes, let o = JSONDepth.object(data) as? [String: Any] else { return nil }
         return corpus(o)
     }
 
     /// The parse: bytes in, never throws; nil (no tab) unless one object with schema 1 and a chapters array. A row that
     /// is not an object is skipped; a missing key reads as absent.
     package static func parse(_ data: Data) -> [TranscriptOutline.Chapter]? {
-        guard data.count <= maxBytes, let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        guard data.count <= maxBytes, let o = JSONDepth.object(data) as? [String: Any] else { return nil }
         return parse(o)
     }
 

@@ -83,7 +83,7 @@ package enum DchPutFile {
     /// absolute, at most `maxPath` bytes, without a control or unseen scalar, and ends in the name sent. Else nil.
     static func arrived(in out: Data, name: String, size: Int) -> String? {
         let line = out.last == 0x0a ? out.dropLast() : out
-        guard !line.contains(0x0a), let a = try? JSONDecoder().decode(Answer.self, from: Data(line)), a.ok, a.size == size,
+        guard !line.contains(0x0a), let a = try? JSONDepth.decode(Answer.self, from: Data(line)), a.ok, a.size == size,
               a.path.utf8.first == UInt8(ascii: "/"), a.path.utf8.count <= maxPath,
               !a.path.unicodeScalars.contains(where: OutsideText.isUnseen),
               let last = a.path.unicodeScalars.split(separator: "/", omittingEmptySubsequences: false).last, String(last) == name

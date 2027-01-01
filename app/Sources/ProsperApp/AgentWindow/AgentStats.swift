@@ -1,5 +1,6 @@
 import AppKit
 import ProsperDCH
+import ProsperEngineKernel
 import Foundation
 
 // #2303: the Agent Sessions window's Stats view, phase 1: what the sessions cost and what they produce. One data source:
@@ -146,7 +147,7 @@ struct AgentStatsDoc: Decodable, Equatable, Sendable {
 
     /// Off main (the view's loader). A schema other than 1 is refused, never read as if it were 1.
     static func decode(_ data: Data) throws -> AgentStatsDoc {
-        let doc = try JSONDecoder().decode(AgentStatsDoc.self, from: data)
+        let doc = try JSONDepth.decode(AgentStatsDoc.self, from: data)
         guard doc.schema == 1 else { throw DecodeError.schema(doc.schema) }
         return doc
     }

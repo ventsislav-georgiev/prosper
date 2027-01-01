@@ -481,7 +481,7 @@ final class DchOwnerCheck: ObservableObject, @unchecked Sendable {
     /// Running yet (Starting after wake, NeedsLogin, Stopped) is refused but not remembered, so
     /// the phone gets in as soon as Tailscale is up (QA #635 INFO 3).
     static func parseHost(_ data: Data) throws -> TailscaleNode {
-        guard let s = try? JSONDecoder().decode(Status.self, from: data) else {
+        guard let s = try? JSONDepth.decode(Status.self, from: data) else {
             throw WhoisUnusable(cause: "Tailscale's status couldn't be read")
         }
         guard s.BackendState == "Running" else {
@@ -497,7 +497,7 @@ final class DchOwnerCheck: ObservableObject, @unchecked Sendable {
 
     /// `tailscale whois --json <ip>`: a user id and a Node (dch serve refuses either missing).
     static func parsePeer(_ data: Data) throws -> TailscaleNode {
-        guard let w = try? JSONDecoder().decode(Whois.self, from: data), let id = w.UserProfile?.ID else {
+        guard let w = try? JSONDepth.decode(Whois.self, from: data), let id = w.UserProfile?.ID else {
             throw WhoisUnusable(cause: "Tailscale's whois answer couldn't be read")
         }
         guard let node = w.Node else { throw WhoisUnusable(cause: "Tailscale's whois answer names no device") }

@@ -4,6 +4,7 @@
 // injected call and the one small config file of a second socket dir; every function runs off main, on the config queue.
 
 import ProsperDCH
+import ProsperEngineKernel
 import Foundation
 
 enum DchGroupRename {
@@ -204,7 +205,7 @@ enum DchGroupRename {
     static func answer(_ out: Data?) -> Answer {
         struct Line: Decodable { let moved: Int?, result: String, reason: String? }
         guard let out, let line = out.split(separator: 0x0A).last(where: { $0.first == 0x7B }),
-              let o = try? JSONDecoder().decode(Line.self, from: Data(line)) else { return .failed(noAnswer) }
+              let o = try? JSONDepth.decode(Line.self, from: Data(line)) else { return .failed(noAnswer) }
         let ok = o.result == "ok"
         return Answer(moved: min(max(o.moved ?? 0, 0), maxMoved), result: ok ? "ok" : "failed", reason: ok ? "" : o.reason ?? "")
     }

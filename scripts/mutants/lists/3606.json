@@ -1,0 +1,28 @@
+{
+  "entry": 3606,
+  "filter": "JSONDepthReadersTests",
+  "mutants": [
+    {"name": "m1_a_transcript_line_goes_around", "file": "app/Sources/ProsperDCH/SessionReads/TranscriptDecoder.swift",
+     "old": "guard let o = JSONDepth.object(line, options: [.fragmentsAllowed]) as? [String: Any] else {",
+     "new": "guard let o = (try? JSONSerialization.jsonObject(with: line, options: [.fragmentsAllowed])) as? [String: Any] else {",
+     "expect": "killed", "filter": "JSONDepthReadersTests/testATooDeepLineOfATranscriptIsShownAndTheNextOneIsRead", "note": "65 levels first: never the 512"},
+    {"name": "m2_an_xray_task_goes_around", "file": "app/Sources/ProsperDCH/Xray/XrayTasks.swift",
+     "old": "JSONDepth.decode(Row.self, from: line, with: dec)", "new": "dec.decode(Row.self, from: line)",
+     "expect": "killed", "filter": "JSONDepthReadersTests/testAnXrayAnswerNestsSixtyFourLevelsAndNoMore", "note": "65 levels at most"},
+    {"name": "m3_history_of_other_macs_goes_around", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "let rows = JSONDepth.object(data) as? [[String: Any]] else { return nil }", "new": "let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return nil }",
+     "expect": "killed", "filter": "JSONDepthReadersTests/testTooDeepAHistoryOfOtherMacsIsNoAnswer", "note": "65 levels at most"},
+    {"name": "m4_a_frame_of_the_phone_goes_around", "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+     "old": "var o = JSONDepth.object(Data(s.bytes)) as? [String: Any] else { return nil }", "new": "var o = (try? JSONSerialization.jsonObject(with: Data(s.bytes))) as? [String: Any] else { return nil }",
+     "expect": "killed", "filter": "JSONDepthReadersTests/testAFrameFromThePhoneNestsSixtyFourLevelsAndNoMore", "note": "65 levels at most"},
+    {"name": "m5_a_request_of_the_model_server_goes_around", "file": "app/Sources/ProsperApp/Server/OpenAIChat.swift",
+     "old": "guard let root = JSONDepth.object(data) as? [String: Any] else { return nil }", "new": "guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }",
+     "expect": "killed", "filter": "JSONDepthReadersTests/testARequestOfTheModelServerNestsSixtyFourLevelsAndNoMore", "note": "65 levels at most"},
+    {"name": "m6_the_decoder_is_asked_without_a_look", "file": "app/Sources/ProsperEngineKernel/JSONDepth.swift",
+     "old": "        guard fits(data) else {\n", "new": "        guard fits(data) || !data.isEmpty else {\n",
+     "expect": "killed", "filter": "JSONDepthReadersTests/testAShortAnswerNestsSixtyFourLevelsAndNoMore", "note": "65 levels at most"},
+    {"name": "m7_the_decoder_handed_in_is_not_used", "file": "app/Sources/ProsperEngineKernel/JSONDepth.swift",
+     "old": "return try decoder.decode(type, from: data)", "new": "return try JSONDecoder().decode(type, from: data)",
+     "expect": "killed", "filter": "JSONDepthReadersTests/testTheDecoderHandedInIsUsedAndAFaultIsADecodersFault"}
+  ]
+}

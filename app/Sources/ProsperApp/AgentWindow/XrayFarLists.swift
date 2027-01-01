@@ -61,7 +61,7 @@ enum XrayFarWire {
     static func tail(_ status: Int32, _ out: Data) -> Tail {
         if unreached(status) { return .silent }
         if status == 6 { return .old }
-        guard let o = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any], DchSubagent.jsonBool(o["ok"]) == true,
+        guard let o = JSONDepth.object(out) as? [String: Any], DchSubagent.jsonBool(o["ok"]) == true,
               let text = o["text"] as? String else { return .none }
         return .text(text, cut: DchSubagent.jsonBool(o["cut"]) ?? false)
     }

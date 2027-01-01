@@ -129,7 +129,7 @@ struct DchCommandOps: Sendable {
 
     /// 0x28: `(empty) | {}` → commandsResp `[{id, title, subtitle?, ext, argument?, icon?}]`.
     func list(_ payload: Data, _ reply: Reply) async {
-        let o = payload.isEmpty ? [:] : (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any]
+        let o = payload.isEmpty ? [:] : JSONDepth.object(payload) as? [String: Any]
         guard o?.isEmpty == true else { return reply(Self.error("malformed")) }
         let registry = registry
         let (rows, userRows): ([[String: String]], [[String: String]]) = await MainActor.run {
@@ -149,7 +149,7 @@ struct DchCommandOps: Sendable {
 
     /// 0x29: `{id, argument?}` → commandResult `{text, detail?}`. Unknown keys are ignored.
     func run(_ payload: Data, _ reply: Reply) async {
-        guard let o = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any],
+        guard let o = JSONDepth.object(payload) as? [String: Any],
               let id = o["id"] as? String else { return reply(Self.error("malformed")) }
         var argument = ""
         if let v = o["argument"] {

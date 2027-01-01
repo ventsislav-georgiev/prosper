@@ -63,7 +63,7 @@ struct DchClipboardOps: Sendable {
             : type == DchFrame.addClipboardHistory ? "addClipboardHistory" : "0x\(String(type, radix: 16))"
         @Sendable func done(_ f: Data) { reply(logRefusal(name, f)) }
         guard enabled() else { return done(Self.error(Self.offMessage)) }
-        let o = payload.isEmpty ? [:] : (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any]
+        let o = payload.isEmpty ? [:] : JSONDepth.object(payload) as? [String: Any]
         guard let o else { return done(Self.error("malformed request: not a JSON object")) }
         switch type {
         case DchFrame.clipboardList: list(o, done)
@@ -78,7 +78,7 @@ struct DchClipboardOps: Sendable {
     @discardableResult
     func logRefusal(_ request: String, _ frame: Data) -> Data {
         guard frame.first == DchFrame.error else { return frame }
-        let o = (try? JSONSerialization.jsonObject(with: frame.dropFirst(5))) as? [String: Any]
+        let o = JSONDepth.object(frame.dropFirst(5)) as? [String: Any]
         log(.error, "\(request) refused: \(o?["message"] as? String ?? "")")
         return frame
     }
@@ -87,7 +87,7 @@ struct DchClipboardOps: Sendable {
     /// queue, as putClipboard: the phone's ctrl-V can be the very next frame.
     func putText(_ payload: Data) -> Data {
         guard enabled() else { return logRefusal("putClipboardText", Self.error(Self.offMessage)) }
-        guard let o = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any], o.count == 1,
+        guard let o = JSONDepth.object(payload) as? [String: Any], o.count == 1,
               let text = o["text"] as? String else {
             return logRefusal("putClipboardText", Self.error("malformed putClipboardText request: send {\"text\": \"…\"}"))
         }
@@ -373,7 +373,7 @@ struct DchClipboardOps: Sendable {
     static let uploadShape = "malformed clipboardUpload request: send {id, date, kind: text|image|file, source: \"iPhone\", size, sha256, name?, mime?, live?}"
 
     static func upload(_ payload: Data) -> Upload? {
-        guard let o = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any],
+        guard let o = JSONDepth.object(payload) as? [String: Any],
               let id = (o["id"] as? String).flatMap(UUID.init(uuidString:)),
               let date = (o["date"] as? String).flatMap(Self.itemDate),
               let kind = (o["kind"] as? String).flatMap(ClipboardKind.init(rawValue:)), [.text, .image, .file].contains(kind),

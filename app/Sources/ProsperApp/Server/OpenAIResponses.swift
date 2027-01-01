@@ -26,7 +26,7 @@ struct ResponsesRequest {
     let stream: Bool
 
     init?(data: Data) {
-        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        guard let root = JSONDepth.object(data) as? [String: Any] else { return nil }
 
         let model = root["model"] as? String
         let stream = (root["stream"] as? Bool) ?? false

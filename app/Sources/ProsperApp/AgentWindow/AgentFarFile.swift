@@ -74,7 +74,7 @@ enum AgentFarFile {
         if XrayFarWire.unreached(status) { return .problem(.silent) }
         if status == 6 { return .problem(.old) }
         guard status != DchCommand.overCap, out.count <= maxBytes,
-              let o = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any] else { return .problem(.unreadable) }
+              let o = JSONDepth.object(out) as? [String: Any] else { return .problem(.unreadable) }
         if status == 0, DchSubagent.jsonBool(o["ok"]) == true, let path = o["path"] as? String, let text = o["text"] as? String {
             return .file(path: path, text: text, cut: DchSubagent.jsonBool(o["cut"]) ?? false)
         }

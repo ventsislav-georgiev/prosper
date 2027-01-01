@@ -38,7 +38,7 @@ enum AgentRemoteGroupEnd: Equatable, Sendable {
 
     init(_ r: AgentRemoteStart.Ran, _ edit: DchGroupEdit, mac: String) {
         // Its one line; a rename's has no "edit" (docs/protocol/remote-frames.md, "A group of this Mac").
-        let line = r.out.split(separator: 0x0a).compactMap { (try? JSONSerialization.jsonObject(with: Data($0))) as? [String: Any] }
+        let line = r.out.split(separator: 0x0a).compactMap { JSONDepth.object(Data($0)) as? [String: Any] }
             .last { edit.kind == "rename" ? $0["old"] is String && $0["result"] is String : $0["edit"] as? String == edit.kind }
         let reason = line?["reason"] as? String ?? ""
         if line?["result"] as? String == "ok" || !r.signalled && r.status == 0 { self = .done; return }

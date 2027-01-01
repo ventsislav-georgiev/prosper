@@ -680,7 +680,7 @@ struct AgentWindowDriver: Sendable {
     /// anything that is not one.
     static func sayReply(_ out: String) -> (result: String, reason: String?)? {
         for line in out.split(whereSeparator: \.isNewline).reversed() {
-            guard let o = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+            guard let o = JSONDepth.object(Data(line.utf8)) as? [String: Any],
                   let r = o["result"] as? String else { continue }
             let why = (o["reason"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             // #1966: dch 1.160.0+ gives a taken-back "!" text the same reason codes as one it could not take back; only the detail differs.
