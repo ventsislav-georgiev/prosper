@@ -73,6 +73,7 @@
    "new": "        if false { readOwnTypes() }",
    "filter": "ProcessLabOwnTypesTests/testTheSearchOffersTheTypesOfTheSettings",
    "expect": "killed"
-  }
+  },
+    {"name": "m8_the_line_is_in_the_loop", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPanel.swift", "old": "if part < options.count { Divider(); rows(options, part..<options.count) }", "new": "ForEach(part..<options.count, id: \\.self) { at in if at == part { Divider() }; Text(options[at].title).tag(at) }", "filter": "ProcessLabOwnTypeSearchTests/testTheKindsEndWithTheOwnTypesUnderALine", "expect": "killed"}
  ]
 }
