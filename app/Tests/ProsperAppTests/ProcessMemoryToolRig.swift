@@ -320,7 +320,7 @@ extension LabCall {
         switch self {
         case .scanStart(let rule, let step, _, let range, let ending): "scanStart \(rule.told) step \(step) \(range) \(String(describing: ending))"
         case .scanNext(let rule, let base, let repeats): "scanNext \(rule.told) base \(base) repeats \(repeats)"
-        case .regions, .readMany, .scanUndo, .forget, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn, .mapStart, .pathsStart, .pathsAnswer, .paths: "\(self)"
+        case .regions, .readMany, .scanUndo, .forget, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn, .mapStart, .pathsStart, .pathsAnswer, .paths, .textsStart, .textsStop, .texts: "\(self)"
         }
     }
 }

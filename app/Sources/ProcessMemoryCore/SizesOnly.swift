@@ -59,6 +59,9 @@ extension MemoryAsk: SizesOnly {
         case .findPaths(let wish): "findPaths, depth \(wish.settings.depth)"
         case .answerPaths(let number, let goOn): "answerPaths, \(number), \(goOn)"
         case .paths(let from, let count, let bytes): "paths, \(count) from \(from), \(bytes) bytes each"
+        case .findTexts(let wish): "findTexts, \(wish.sizes)"
+        case .stopTexts(let keeps): "stopTexts, \(keeps)"
+        case .texts(let number, let from, let count): "texts, number \(number), \(count) from \(from)"
         }
     }
 }
@@ -82,6 +85,7 @@ extension MemoryAnswer: SizesOnly {
         case .paused(let isPaused): "paused, \(isPaused)"
         case .heard: "heard"
         case .paths(let page): "paths, \(page.rows.count) of \(page.count)"
+        case .texts(let page): "texts, \(page.sizes)"
         }
     }
 }

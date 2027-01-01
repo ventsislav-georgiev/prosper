@@ -174,11 +174,20 @@ package enum LabCall: Equatable, Sendable {
     case pathsAnswer(UInt32, goOn: Bool)
     /// As `results`: the answer may have fewer rows, and none is the end. Each path is followed now, and `bytes` read where it leads.
     case paths(from: UInt64, count: UInt16, bytes: UInt8)
+    /// #3514: looks for the texts in the memory, never beside a search, a map or a search for paths. The end comes as LabNews.textsFound or
+    /// textsStopped with its number. Another one while it runs takes its place. The hits of a search stay as they are.
+    case textsStart(MemoryTextsWish)
+    /// Ends the one that runs, and nothing else. `keeps`: what was found stays; else no place of a text is kept any more.
+    case textsStop(keeps: Bool)
+    /// As `results`: the texts of the start with this number, each read now.
+    case texts(number: UInt32, from: UInt64, count: UInt16)
 
     /// Both ends ask it: Prosper before it sends, the tool of whatever came.
     package var fits: Bool {
         switch self {
-        case .regions, .scanUndo, .forget, .askToChange, .takeBack, .modulesStamp, .pause, .goOn, .mapStart, .pathsAnswer: true
+        case .regions, .scanUndo, .forget, .askToChange, .takeBack, .modulesStamp, .pause, .goOn, .mapStart, .pathsAnswer, .textsStop: true
+        case .textsStart(let wish): wish.typed.utf8.count <= LabWire.longestFilter
+        case .texts(_, _, let count): (1...MemoryTextsPage.most).contains(Int(count))
         case .pathsStart(let wish): wish.settings.lastOffsets.count <= PointerSearchSettings.depths.upperBound
         case .paths(_, let count, let bytes): (1...MemoryPathsPage.most).contains(Int(count)) && (1...MemoryPathsPage.mostBytes).contains(Int(bytes))
         case .modules(let from): from <= UInt32(ProgramModulePage.mostFiles)
@@ -202,7 +211,8 @@ package enum LabCall: Equatable, Sendable {
         case .scanNext(let rule, _, _): rule.makesSense
         case .mapStart(let wish): wish.makesSense
         case .pathsStart(let wish): wish.makesSense
-        case .regions, .readMany, .scanUndo, .forget, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn, .pathsAnswer, .paths: true
+        case .textsStart(let wish): wish.makesSense
+        case .regions, .readMany, .scanUndo, .forget, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn, .pathsAnswer, .paths, .textsStop, .texts: true
         }
     }
 }
@@ -270,6 +280,8 @@ package enum LabNo: UInt8, Sendable, CaseIterable {
     case noLimit
     /// PointerSearchSettings.faults, or more paths than any search keeps.
     case badPaths
+    /// #3514: texts are being looked for; the texts asked for are not kept any more; a wish that contradicts itself.
+    case textsRun, textsGone, badTexts
 }
 
 package enum LabReply: Equatable, Sendable {
@@ -295,9 +307,10 @@ package enum LabReply: Equatable, Sendable {
     case changing
     /// #3451: whether this tool holds the program now.
     case paused(Bool)
-    /// #3478: of `pathsAnswer`.
+    /// #3478: of `pathsAnswer`, and of `textsStop`.
     case heard
     case paths(MemoryPathsPage)
+    case texts(MemoryTextsPage)
     case refused(LabNo)
 }
 
@@ -328,8 +341,10 @@ package enum LabNews: Equatable, Sendable {
     /// #3478: as often as mapProgress; none while it waits for an answer.
     case pathsProgress(MemoryPathsProgress), pathsAsk(MemoryPathsAsk), pathsFound(MemoryPathsFound)
     case pathsStopped(MemoryPathsStop, limit: UInt64)
+    /// #3514: as often as mapProgress.
+    case textsProgress(MemoryTextsProgress), textsFound(MemoryTextsFound), textsStopped(number: UInt32, MemoryTextsStop)
 
-    /// Of a scan, a map or a search for paths. false: it goes on after a question and after each run of a repeated search (#3458), or
+    /// Of a scan, a map, a search for paths or for texts. false: it goes on after a question and after each run of a repeated search (#3458), or
     /// its end comes next.
     var isEnd: Bool { switch self { case .pathsAsk, .repeated, .forgot: false; default: true } }
 }

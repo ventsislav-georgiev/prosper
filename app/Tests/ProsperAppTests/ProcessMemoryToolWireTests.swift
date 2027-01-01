@@ -114,6 +114,11 @@ final class ProcessMemoryToolWireTests: XCTestCase {
                 MemoryPath(library: 0, distance: 5, offsets: [-8, 16], now: .at(6, [1, 2])), MemoryPath(library: 0, distance: 5, offsets: [1], now: .at(6, nil)), MemoryPath(library: 0, distance: 5, offsets: [1, 2], now: .broken(step: 1))]))),
             .news(.pathsProgress(MemoryPathsProgress(addresses: 5, paths: 3, share: 500))), .news(.pathsAsk(MemoryPathsAsk(number: 1, why: .size, limit: 5, paths: 3))),
             .news(.pathsFound(MemoryPathsFound(count: 5, end: .cancelled))), .news(.pathsStopped(.freeSpace, limit: 5)),
+            // #3514
+            .call(30, .textsStart(MemoryTextsWish(number: 0x01020304, filter: MemoryTextsWish.pages(readOnlyToo: true), least: 9, typed: "Zoë"))), .call(31, .textsStop(keeps: true)), .call(32, .texts(number: 3, from: 4, count: 5)),
+            .reply(33, .texts(MemoryTextsPage(number: 3, count: 9, rows: [MemoryText(address: 5, length: 2000, form: .utf8, now: .text([65, 66])), MemoryText(address: 6, length: 4, form: .utf16, now: .text([65, 0])),
+                                                                          MemoryText(address: 7, length: 8, form: .utf8, now: .noText), MemoryText(address: 7, length: 8, form: .utf16, now: .unreadable)]))),
+            .news(.textsProgress(MemoryTextsProgress(number: 1, done: 5, all: 9, texts: 3))), .news(.textsFound(MemoryTextsFound(number: 1, count: 5, end: .cancelled, notRead: 7))), .news(.textsStopped(number: 1, .unreadable)),
             .reply(5, .refused(.otherSubject)), .call(8, .forget), .reply(9, .forgotten),
             .call(10, .modulesStamp), .call(11, .modules(from: 3)), .reply(12, .modulesStamp(5)), .reply(13, .changing),
             .reply(14, .modules(ProgramModulePage(stamp: 5, count: 2, cache: ProgramSharedCache(id: UUID(), slide: 1), files: [ProgramModuleFound(path: "/Zoë", header: 9, isMain: true), ProgramModuleFound(path: "", header: 1)]))),

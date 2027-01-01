@@ -36,6 +36,9 @@ extension LabCall: SizesOnly {
         case .pathsStart(let wish): "pathsStart, depth \(wish.settings.depth)"
         case .pathsAnswer(let number, let goOn): "pathsAnswer, \(number), \(goOn)"
         case .paths(let from, let count, let bytes): "paths, \(count) from \(from), \(bytes) bytes each"
+        case .textsStart(let wish): "textsStart, \(wish.sizes)"
+        case .textsStop(let keeps): "textsStop, \(keeps)"
+        case .texts(let number, let from, let count): "texts, number \(number), \(count) from \(from)"
         }
     }
 }
@@ -59,6 +62,7 @@ extension LabReply: SizesOnly {
         case .paused(let isPaused): "paused, \(isPaused)"
         case .heard: "heard"
         case .paths(let page): "paths, \(page.rows.count) of \(page.count)"
+        case .texts(let page): "texts, \(page.sizes)"
         case .refused(let why): "refused, \(why)"
         }
     }

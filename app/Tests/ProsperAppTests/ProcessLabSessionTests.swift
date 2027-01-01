@@ -264,6 +264,64 @@ final class ProcessLabSessionTests: XCTestCase {
         XCTAssertEqual(tool.asked.last, ask)
     }
 
+    /// #3514
+    func testTheTextsOfTheNewestLookCountAndNothingRunsBesideIt() async throws {
+        let rig = await mapped(), session = rig.session, tool = rig.tool, heard = Shared<[ProcessLabSession.TextsNews]>([])
+        session.onTexts = { news in heard.change { $0.append(news) } }
+        let first = try XCTUnwrap(session.findTexts(readOnlyToo: false, least: 5, typed: "a"))
+        XCTAssertEqual(tool.asked.last, .findTexts(MemoryTextsWish(number: first, typed: "a")))
+        await rig.answer(.success(.started))
+        let second = try XCTUnwrap(session.findTexts(readOnlyToo: true, least: 6, typed: "ab"))
+        XCTAssertEqual(tool.asked.last, .findTexts(MemoryTextsWish(number: second, filter: MemoryTextsWish.pages(readOnlyToo: true), least: 6, typed: "ab")))
+        XCTAssertNotEqual(first, second)
+        await rig.answer(.success(.started))
+        await rig.say(.textsProgress(MemoryTextsProgress(number: first, done: 1, all: 2, texts: 0)))
+        await rig.say(.textsFound(MemoryTextsFound(number: first, count: 0, end: .cancelled)))
+        XCTAssertEqual(heard.value, [], "of an older look")
+        let asked = tool.asked.count
+        session.makeMap()
+        XCTAssertEqual(session.words, MemoryNo.textsRun.words)
+        session.findPaths(to: 1)
+        session.send(.value("5"))
+        session.send(.search)
+        XCTAssertEqual(tool.asked.count, asked, "one long job at a time")
+        let now = MemoryTextsProgress(number: second, done: 1, all: 2, texts: 1), found = MemoryTextsFound(number: second, count: 2, end: .done)
+        await rig.say(.textsProgress(now))
+        await rig.say(.textsFound(found))
+        await rig.say(.textsProgress(now))
+        XCTAssertEqual(heard.value, [.progress(now), .found(found)])
+
+        session.stopTexts(keeps: true)
+        XCTAssertEqual(tool.asked.count, asked, "nothing runs")
+        let page = MemoryTextsPage(number: second, count: 2, rows: [])
+        async let shown = session.texts(second, from: 0, count: 5)
+        await self.asked(.texts(number: second, from: 0, count: 5), of: tool)
+        await rig.answer(.success(.texts(page)))
+        let got = await shown
+        XCTAssertTrue(got == .success(page))
+        // A page of a look that is no longer the last.
+        async let old = session.texts(second, from: 1, count: 5)
+        await self.asked(.texts(number: second, from: 1, count: 5), of: tool)
+        let third = try XCTUnwrap(session.findTexts(readOnlyToo: false, least: 5, typed: ""))
+        await rig.answer(.success(.texts(page)))
+        let gone = await old
+        XCTAssertTrue(gone == nil)
+        await rig.answer(.failure(.scan(.alreadyScanning)))
+        guard case .refused? = heard.value.last else { return XCTFail("not refused") }
+        let fourth = try XCTUnwrap(session.findTexts(readOnlyToo: false, least: 5, typed: ""))
+        XCTAssertGreaterThan(fourth, third)
+        await rig.answer(.success(.started))
+        let before = heard.value.count
+        session.stopTexts(keeps: false)
+        XCTAssertEqual(tool.asked.last, .stopTexts(keeps: false))
+        await rig.answer(.success(.heard))
+        await rig.say(.textsFound(MemoryTextsFound(number: fourth, count: 0, end: .cancelled)))
+        XCTAssertEqual(heard.value.count, before, "nobody wants it any more")
+        XCTAssertFalse(tool.said.contains("cancel"), "that would end other work too")
+        session.close()
+        XCTAssertTrue(session.findTexts(readOnlyToo: false, least: 5, typed: "") == nil)
+    }
+
     func testPathsAreSearchedForAskedAboutAndShown() async {
         let rig = await mapped(), session = rig.session, tool = rig.tool, wish = MemoryPathsWish(target: 77), now = MemoryPathsProgress(addresses: 5, paths: 1, share: 9)
         let question = MemoryPathsAsk(number: 4, why: .paths, limit: 2, paths: 2), found = MemoryPathsFound(count: 3, end: .cancelled), page = MemoryPathsPage(count: 3, libraries: [], rows: [])
@@ -498,7 +556,7 @@ final class ProcessLabSessionTests: XCTestCase {
     /// #3401: the tool does its calls in their order. So a forget is asked before the first search after it, or not at all.
     func testAForgetNeverMeetsTheHitsOfALaterSearch() async {
         func kinds(_ rig: LabSessionRig) -> [String] {
-            rig.tool.asked.map { switch $0 { case .first: "first"; case .next: "next"; case .undo: "undo"; case .forget: "forget"; case .rows: "rows"; case .values: "values"; case .modulesStamp, .modules: "modules"; case .regions: "regions"; case .pause: "pause"; case .goOn: "go on"; case .makeMap: "map"; case .findPaths, .answerPaths, .paths: "paths"; case .askToChange, .takeBack, .change, .hold, .letGo: "change" } }
+            rig.tool.asked.map { switch $0 { case .first: "first"; case .next: "next"; case .undo: "undo"; case .forget: "forget"; case .rows: "rows"; case .values: "values"; case .modulesStamp, .modules: "modules"; case .regions: "regions"; case .pause: "pause"; case .goOn: "go on"; case .makeMap: "map"; case .findPaths, .answerPaths, .paths: "paths"; case .findTexts, .stopTexts, .texts: "texts"; case .askToChange, .takeBack, .change, .hold, .letGo: "change" } }
         }
         // The time runs out, and a new search starts before the answer.
         let rig = Rig()

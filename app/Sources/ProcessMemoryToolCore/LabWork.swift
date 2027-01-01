@@ -27,6 +27,8 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
     let map: LabMap
     /// #3478
     let paths: LabPaths
+    /// #3514
+    let texts: LabTexts
     private let onScanEnd: @Sendable (LabNews?) -> Void
     /// Of the last `regions` from 0 on.
     private var list = MachMap(regions: [], isWhole: false)
@@ -36,29 +38,33 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
     /// `onScanEnd`, on a thread of the scan, the map or the search for paths: how it ended; nil: the target is gone. Also what is no end
     /// (LabNews.isEnd): #3458 `repeated` after each run of a repeated search, and `forgot` when there was no more room for earlier ones;
     /// #3478 each question of the search for paths.
-    init(_ reader: MachReader, settings: ScanSettings, mapSource: PointerMapJob.Source? = nil, pathLimits: PointerResultsWriter.Limits = .init(), onScanEnd: @escaping @Sendable (LabNews?) -> Void) {
+    init(_ reader: MachReader, settings: ScanSettings, mapSource: PointerMapJob.Source? = nil, pathLimits: PointerResultsWriter.Limits = .init(),
+         textSource: MemoryTextsJob.Source? = nil, textLimits: MemoryTextsLimits = .init(), onScanEnd: @escaping @Sendable (LabNews?) -> Void) {
         memory = Memory(reader)
         ranged = RangedMemory(memory)
         session = ScanSession(memory: ranged, settings: settings)
         map = LabMap(mapSource ?? PointerMapJob.Source(reader), settings: settings)
         paths = LabPaths(settings, limits: pathLimits)
+        texts = LabTexts(textSource ?? MemoryTextsJob.Source(reader), limits: textLimits)
         self.onScanEnd = onScanEnd
     }
 
     /// What runs instead of a scan, which then does not begin.
-    private var other: LabNo? { map.isRunning ? .mapRuns : paths.isRunning ? .pathsRun : nil }
+    private var other: LabNo? { map.isRunning ? .mapRuns : paths.isRunning ? .pathsRun : texts.isRunning ? .textsRun : nil }
 
-    /// How far the scan, the map or the search for paths is; nil: none runs.
-    var telling: LabNews? { map.news ?? paths.news ?? session.progress.map { .progress(done: $0.done, all: $0.all) } }
+    /// How far the scan, the map or the search for paths or texts is; nil: none runs.
+    var telling: LabNews? { map.news ?? paths.news ?? texts.news ?? session.progress.map { .progress(done: $0.done, all: $0.all) } }
     func cancel() {
         session.cancel()
         map.cancel()
         paths.cancel()
+        texts.stop(keeps: true)
     }
     func clear() {
         session.clear()
         map.clear()
         paths.clear()
+        texts.clear()
     }
 
     /// Throws only `.targetGone`.
@@ -128,7 +134,7 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
             }
         case .mapStart(let wish):
             guard call.makesSense else { return .refused(.badStep) }
-            if paths.isRunning { return .refused(.pathsRun) }
+            if let other, other != .mapRuns { return .refused(other) }
             if session.progress != nil { return .refused(.alreadyScanning) }
             return map.start(wish, onEnd: onScanEnd) ? .started : .refused(.mapRuns)
         case .pathsStart(let wish):
@@ -141,6 +147,16 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
             return paths.answer(number, goOn: goOn) ? .heard : .refused(.noLimit)
         case .paths(let from, let count, let size):
             return try paths.page(from: from, count: Int(count), bytes: Int(size)) { address, count throws(ReadFault) in try bytes(address, count) }
+        case .textsStart(let wish):
+            guard call.makesSense else { return .refused(.badTexts) }
+            if session.progress != nil { return .refused(.alreadyScanning) }
+            if let other, other != .textsRun { return .refused(other) }
+            return texts.start(wish, onEnd: onScanEnd) ? .started : .refused(.textsGone)   // closed: no call comes here any more
+        case .textsStop(let keeps):
+            texts.stop(keeps: keeps)
+            return .heard
+        case .texts(let number, let from, let count):
+            return try texts.page(number, from: from, count: Int(count)) { address, count throws(ReadFault) in try bytes(address, count) }
         case .askToChange, .takeBack, .change, .hold, .letGo, .pause, .goOn: return .refused(.onlyReading)   // LabServer's and LabHand's; none comes here
         }
     }

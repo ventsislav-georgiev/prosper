@@ -36,20 +36,24 @@ package enum LabWire {
     /// #3458: the search to compare with, repeating, and what made room; #3457: a held value that is only some bits of its bytes;
     /// #3478: the paths in the map.
     /// #3496: a formula as a rule, and a word of its own for a repeated search whose base is gone.
-    package static let version: UInt8 = 8
+    /// #3514: the texts in the memory, and one more open call for them.
+    package static let version: UInt8 = 9
     /// Of one search: no more are kept at a time (ScanShelf).
     package static let mostForgotten = 1000
     package static let mostPieces = 1000, mostBytes = 1 << 20, mostRows = 1000, mostRegions = 1000
     /// Calls without an answer yet.
     /// Four for the hits, their list and what the person presses, and one that the names of the program use (ProgramToolSource).
     /// #3451: and one that pauses the program or lets it go on, which may wait for macOS.
-    package static let mostOpen = 6
+    /// #3514: and one for the list of texts.
+    package static let mostOpen = 7
     /// A number and a locale.
     package static let longestTyped = 64
     /// A text of 256 characters with four bytes each, or 256 bytes in hex with a space between them, which are 767. And the
     /// longest hit, which is such a text in either form (ScanPattern.mostBytes), or several values (ScanTogether.mostStretch).
     package static let longestPattern = 1024, longestHit = 1024
     package static let longestAsker = 512
+    /// Of the texts in the memory: characters of four bytes at most.
+    package static let longestFilter = 4 * MemoryTextsWish.longestTyped
     /// The longest frame to the tool: changes of 256 KB in all with as many expected bytes, 12 bytes before each of the 256,
     /// and what is around them.
     package static let longestCall = 2 * MemoryChange.mostBytes + 8192
@@ -127,6 +131,9 @@ package enum LabWire {
         case .pathsStart(let wish): [18] + bytes(wish.target) + settings(wish.settings)
         case .pathsAnswer(let number, let goOn): [19] + bytes(number) + [goOn ? 1 : 0]
         case .paths(let from, let count, let size): [20] + bytes(from) + bytes(count) + [size]
+        case .textsStart(let wish): [21] + bytes(wish.number) + [flags(wish.filter), UInt8(clamping: wish.least)] + text(wish.typed)
+        case .textsStop(let keeps): [22, keeps ? 1 : 0]
+        case .texts(let number, let from, let count): [23] + bytes(number) + bytes(from) + bytes(count)
         }
     }
 
@@ -152,6 +159,20 @@ package enum LabWire {
             switch row.now {
             case .at(let address, let read): out += [1] + bytes(address) + part(read)
             case .broken(let step): out += [2, UInt8(clamping: step)]
+            }
+        }
+        return out
+    }
+
+    /// #3514: each takes 18 bytes and its text (MemoryTextsHeld.page).
+    private static func texts(_ page: MemoryTextsPage) -> [UInt8] {
+        var out = bytes(page.number) + bytes(UInt32(clamping: page.count)) + bytes(UInt32(clamping: page.rows.count))
+        for row in page.rows {
+            out += bytes(row.address) + bytes(row.length) + [row.form == .utf8 ? 1 : 2]
+            switch row.now {
+            case .text(let shown): out += [1] + bytes(UInt32(clamping: shown.count)) + shown
+            case .noText: out.append(2)
+            case .unreadable: out.append(3)
             }
         }
         return out
@@ -241,6 +262,7 @@ package enum LabWire {
         case .paused(let isPaused): out = [15, isPaused ? 1 : 0]
         case .heard: out = [16]
         case .paths(let page): out = [17] + paths(page)
+        case .texts(let page): out = [18] + texts(page)
         }
         return out
     }
@@ -275,6 +297,9 @@ package enum LabWire {
         case .pathsAsk(let ask): [12] + bytes(ask.number) + [ask.why.rawValue] + bytes(ask.limit) + bytes(ask.paths)
         case .pathsFound(let found): [13] + bytes(found.count) + [found.end.rawValue]
         case .pathsStopped(let why, let limit): [14, why.rawValue] + bytes(limit)
+        case .textsProgress(let p): [15] + bytes(p.number) + bytes(p.done) + bytes(p.all) + bytes(p.texts)
+        case .textsFound(let found): [16] + bytes(found.number) + bytes(found.count) + [found.end.rawValue] + bytes(found.notRead)
+        case .textsStopped(let number, let why): [17] + bytes(number) + [why.rawValue]
         }
     }
 
@@ -532,6 +557,12 @@ private struct LabParts: SizesOnly {
         case 18: return .pathsStart(MemoryPathsWish(target: try number(UInt64.self), settings: try settings()))
         case 19: return .pathsAnswer(try number(UInt32.self), goOn: try flag())
         case 20: return .paths(from: try number(UInt64.self), count: try number(UInt16.self), bytes: try byte())
+        case 21:
+            // Which lengths there are is for LabWork to say (makesSense).
+            let number = try self.number(UInt32.self), filter = try self.filter(), least = Int(try byte())
+            return .textsStart(MemoryTextsWish(number: number, filter: filter, least: least, typed: try text(LabWire.longestFilter)))
+        case 22: return .textsStop(keeps: try flag())
+        case 23: return .texts(number: try number(UInt32.self), from: try number(UInt64.self), count: try number(UInt16.self))
         default: throw .payload
         }
     }
@@ -586,6 +617,30 @@ private struct LabParts: SizesOnly {
         return MemoryPathsPage(count: all, libraries: libraries, rows: rows)
     }
 
+    /// #3514: each row is one that a program can have, and there are no more than were found.
+    mutating func texts() throws(Problem) -> MemoryTextsPage {
+        let number = try self.number(UInt32.self), all = try count(MemoryTextsLimits.mostTexts)
+        var rows: [MemoryText] = []
+        for _ in 0..<(try count(min(all, MemoryTextsPage.most))) {
+            let address = try self.number(UInt64.self), length = try self.number(UInt32.self), form: TextForm, now: MemoryText.Now
+            switch try byte() {
+            case 1: form = .utf8
+            case 2: form = .utf16
+            default: throw .payload
+            }
+            switch try byte() {
+            case 1: now = .text(Array(try take(try count(MemoryText.mostShown))))
+            case 2: now = .noText
+            case 3: now = .unreadable
+            default: throw .payload
+            }
+            let row = MemoryText(address: address, length: length, form: form, now: now)
+            guard row.fits else { throw .payload }
+            rows.append(row)
+        }
+        return MemoryTextsPage(number: number, count: all, rows: rows)
+    }
+
     mutating func reply() throws(Problem) -> LabReply {
         switch try byte() {
         case 1:
@@ -625,6 +680,7 @@ private struct LabParts: SizesOnly {
         case 15: return .paused(try flag())
         case 16: return .heard
         case 17: return .paths(try paths())
+        case 18: return .texts(try texts())
         default: throw .payload
         }
     }
@@ -663,6 +719,16 @@ private struct LabParts: SizesOnly {
         case 12: return .pathsAsk(try pathsAsk())
         case 13: return .pathsFound(try pathsFound())
         case 14: return .pathsStopped(try named(MemoryPathsStop.self), limit: try number(UInt64.self))
+        case 15:
+            let now = MemoryTextsProgress(number: try number(UInt32.self), done: try number(UInt64.self), all: try number(UInt64.self), texts: try number(UInt64.self))
+            guard now.fits else { throw .payload }
+            return .textsProgress(now)
+        case 16:
+            let number = try self.number(UInt32.self), count = try self.number(UInt64.self), end = try named(MemoryTextsFound.End.self)
+            let found = MemoryTextsFound(number: number, count: count, end: end, notRead: try self.number(UInt64.self))
+            guard found.fits else { throw .payload }
+            return .textsFound(found)
+        case 17: return .textsStopped(number: try number(UInt32.self), try named(MemoryTextsStop.self))
         default: throw .payload
         }
     }

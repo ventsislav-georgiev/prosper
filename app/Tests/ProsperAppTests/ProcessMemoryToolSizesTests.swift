@@ -40,16 +40,19 @@ final class ProcessMemoryToolSizesTests: XCTestCase {
         var secret = PointerSearchSettings()
         (secret.lowestStart, secret.lastOffsets) = (number, [Int64(bitPattern: number)])
         let paths = MemoryPathsPage(count: 1, libraries: [MemoryPathsLibrary(name: text, isProgram: true)], rows: [MemoryPath(library: 0, distance: number, offsets: [Int64(bitPattern: number)], now: .at(number, bytes))])
+        let look = MemoryTextsWish(number: 1, typed: text), memoryTexts = [MemoryText.Now.text(bytes), .noText, .unreadable].map { MemoryText(address: number, length: 400, form: .utf8, now: $0) }
+        let texts = MemoryTextsPage(number: 1, count: 3, rows: memoryTexts)
         let calls = rules.flatMap { [LabCall.scanStart($0, step: 0, .usual, range: area), .scanNext($0)] } + [.readMany([piece]), .regions(.usual, from: 1), .scanUndo, .forget, .results(from: 1, count: 2),
             .askToChange, .takeBack, .change([change]), .hold(holds), .letGo([1]), .modulesStamp, .modules(from: 1), .pause, .goOn, .mapStart(MemoryMapWish()),
-            .pathsStart(MemoryPathsWish(target: number, settings: secret)), .pathsAnswer(1, goOn: true), .paths(from: 1, count: 2, bytes: 4)]
+            .pathsStart(MemoryPathsWish(target: number, settings: secret)), .pathsAnswer(1, goOn: true), .paths(from: 1, count: 2, bytes: 4),
+            .textsStart(look), .textsStop(keeps: true), .texts(number: 1, from: 1, count: 2)]
         let page = ProgramModulePage(stamp: number, count: 2, cache: ProgramSharedCache(id: UUID(), slide: number), files: [ProgramModuleFound(path: "/" + text, header: number, isMain: true)])
         let system = LabSystem(readPort: { _ in (KERN_FAILURE, 0) }, controlPort: { _ in (KERN_FAILURE, 0) })
         let hand = LabHand(TargetIdentity(pid: 7, version: 1), system: system, limits: LabServerLimits(), onNews: { _ in }, onFailure: { _ in })
         let row = LabRow(address: number, old: bytes, now: bytes, form: .utf8), gone = LabRow(address: number, old: bytes, now: nil)
         let regions = LabRegions(count: 1, bytes: 9, isWhole: true, regions: [MachRegion(memory: MemoryRegion(start: number, size: number), protection: 1, tag: 1)])
         let hits = LabHits(count: 1, notReadBytes: 2, dropped: 3)
-        let replies: [LabReply] = [.pieces([bytes, nil]), .results([row, gone]), .regions(regions), .undone(hits), .started, .forgotten, .refused(.badRule), .asking, .takenBack, .changed(changed), .holding(2), .modulesStamp(number), .modules(page), .changing, .paused(true), .heard, .paths(paths)]
+        let replies: [LabReply] = [.pieces([bytes, nil]), .results([row, gone]), .regions(regions), .undone(hits), .started, .forgotten, .refused(.badRule), .asking, .takenBack, .changed(changed), .holding(2), .modulesStamp(number), .modules(page), .changing, .paused(true), .heard, .paths(paths), .texts(texts)]
         let searches = try [XCTUnwrap(search([.shape(.text), .value(text), .start(hex)])),
                             XCTUnwrap(search([.shape(.whole8), .rule(.between), .value("\(number)"), .secondValue("\(number + 1)"), .start(hex)]))]
         let spot = MemorySpot(address: number, count: 4), hit = MemoryRow(address: number, old: bytes, now: bytes, form: .utf16)
@@ -70,8 +73,10 @@ final class ProcessMemoryToolSizesTests: XCTestCase {
             "LabDecoder": [decoder], "LabOutbox": [out], "MemoryToolClient": [client],
             "MemoryChange": [change], "MemoryChanged": changed, "MemoryHold": holds, "LabHand": [hand],
             "MemorySearch": searches, "MemorySpot": [spot], "MemoryRow": [hit], "MemoryAsk": searches.flatMap { [MemoryAsk.first($0), .next($0)] } + [.values([spot]), .undo, .forget, .rows(from: 1, count: 2), .askToChange, .takeBack, .pause, .goOn, .change([change]), .hold(holds), .letGo([1]), .modulesStamp, .modules(from: 1), .regions(.all, from: 1), .makeMap(MemoryMapWish()),
-                .findPaths(MemoryPathsWish(target: number, settings: secret)), .answerPaths(number: 1, goOn: false), .paths(from: 1, count: 2, bytes: 4)],
-            "MemoryAnswer": [.rows([hit]), .values([bytes, nil]), .started, .undone(found: 1), .forgotten, .asking, .takenBack, .changed(changed), .holding(2), .modulesStamp(number), .modules(page), .changing, .paused(true), .heard, .paths(paths), .regions(MachMap(regions: regions.regions, isWhole: true), bytes: 9, count: 1)] as [MemoryAnswer],
+                .findPaths(MemoryPathsWish(target: number, settings: secret)), .answerPaths(number: 1, goOn: false), .paths(from: 1, count: 2, bytes: 4),
+                .findTexts(look), .stopTexts(keeps: false), .texts(number: 1, from: 1, count: 2)],
+            "MemoryTextsWish": [look], "MemoryText": memoryTexts, "Now": memoryTexts.map(\.now), "MemoryTextsPage": [texts],
+            "MemoryAnswer": [.rows([hit]), .values([bytes, nil]), .started, .undone(found: 1), .forgotten, .asking, .takenBack, .changed(changed), .holding(2), .modulesStamp(number), .modules(page), .changing, .paused(true), .heard, .paths(paths), .texts(texts), .regions(MachMap(regions: regions.regions, isWhole: true), bytes: 9, count: 1)] as [MemoryAnswer],
             "ProgramModulePage": [page], "List": [ProgramModuleReader.List(stamp: number, cache: page.cache, files: page.files)],
             "ProgramModuleReader": [ProgramModuleReader(FakeTarget([(number, bytes)])) { number }], "ProgramToolSource": [ProgramToolSource(client)],
         ]
@@ -81,6 +86,7 @@ final class ProcessMemoryToolSizesTests: XCTestCase {
     private static let nothingToHide: Set<String> = [
         "LabSession", "LabFailure", "LabSubject", "LabHits", "LabNo", "LabStop", "LabNews", "LabWire", "MemoryToolLimits", "MemoryToolEnd", "MemoryToolEvent", "MemoryToolTrouble", "Phase",
         "MemoryNo", "MemoryNews", "MemoryOver", "Kind", "MemoryObstacle", "MemoryMayChange", "Way", "ProgramModuleFault",
+        "MemoryTextsProgress", "MemoryTextsLimits", "MemoryTextsFound", "End", "MemoryTextsStop",
     ]
 
     func testNoWayToWriteOneOutShowsWhatItHolds() throws {
@@ -116,7 +122,7 @@ final class ProcessMemoryToolSizesTests: XCTestCase {
     func testEachTypeOfTheseFilesIsInAList() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
         var types: Set<String> = []
-        for file in ["ProcessMemoryToolCore/LabCalls.swift", "ProcessMemoryToolCore/LabWire.swift", "ProcessMemoryToolCore/LabHand.swift", "ProcessMemoryCore/MemoryTool.swift", "ProcessMemoryCore/MemoryChange.swift", "ProcessMemoryToolAppSide/MemoryToolClient.swift",
+        for file in ["ProcessMemoryToolCore/LabCalls.swift", "ProcessMemoryToolCore/LabWire.swift", "ProcessMemoryToolCore/LabHand.swift", "ProcessMemoryCore/MemoryTool.swift", "ProcessMemoryCore/MemoryTexts.swift", "ProcessMemoryCore/MemoryChange.swift", "ProcessMemoryToolAppSide/MemoryToolClient.swift",
                      "ProcessMemoryToolAppSide/MemoryToolClient+Session.swift", "ProcessMemoryCore/ProgramModuleReader.swift", "ProcessMemoryCore/ProgramToolSource.swift"] {
             let text = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
             types.formUnion(text.matches(of: /(?m)^\s*(?:@\w+ +)*(?:(?:package|public|internal|fileprivate|private|final|indirect) +)*(?:struct|enum|class|actor) +(\w+)/).map { String($0.1) })

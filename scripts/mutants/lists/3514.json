@@ -1,0 +1,78 @@
+{
+ "entry": 3514,
+ "filter": "ProcessMemoryTextFinderTests",
+ "mutants": [
+  {
+   "name": "an-older-answer-is-shown",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+   "old": "        guard number == lastTexts else { return nil }\n        switch answer {",
+   "new": "        switch answer {",
+   "filter": "ProcessLabSessionTests/testTheTextsOfTheNewestLookCountAndNothingRunsBesideIt",
+   "expect": "killed"
+  },
+  {
+   "name": "a-text-over-the-border-is-lost",
+   "file": "app/Sources/ProcessMemoryCore/MemoryTextFinder.swift",
+   "old": "        next = address &+ UInt64(count)\n",
+   "new": "        next = nil\n",
+   "filter": "ProcessMemoryTextFinderTests/testTextsOverABorderOfPiecesAndAtBothEndsOfARegion",
+   "expect": "killed"
+  },
+  {
+   "name": "the-same-place-twice",
+   "file": "app/Sources/ProcessMemoryCore/MemoryTextFinder.swift",
+   "old": "                waiting.removeAll(keepingCapacity: true)\n                if utf8.count > 0",
+   "new": "                if utf8.count > 0",
+   "filter": "ProcessMemoryTextFinderTests/testBothReadingsAreFoundAndNoPlaceTwice",
+   "expect": "killed"
+  },
+  {
+   "name": "the-limit-is-not-said",
+   "file": "app/Sources/ProcessMemoryCore/MemoryTextsJob.swift",
+   "old": "let end = finder.full ?? (isDone ? .done : .cancelled)",
+   "new": "let end: MemoryTextsFound.End = isDone || finder.full != nil ? .done : .cancelled",
+   "filter": "ProcessMemoryTextFinderTests/testCancelLimitsAndTheEndOfTheProgram",
+   "expect": "killed"
+  },
+  {
+   "name": "a-changed-text-is-shown-as-one",
+   "file": "app/Sources/ProcessMemoryCore/MemoryTextsJob.swift",
+   "old": ".map { .text($0) } ?? .noText",
+   "new": ".map { .text($0) } ?? .text(bytes)",
+   "filter": "ProcessMemoryToolTextsTests/testAPageHasTheBytesThatAreThereNow",
+   "expect": "killed"
+  },
+  {
+   "name": "a-wish-that-contradicts-itself-is-taken",
+   "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
+   "old": "            guard call.makesSense else { return .refused(.badTexts) }\n",
+   "new": "",
+   "filter": "ProcessMemoryToolTextsTests/testWrongWishesLimitsAndTheEndOfTheProgram",
+   "expect": "killed"
+  },
+  {
+   "name": "the-filter-in-the-debug-words",
+   "file": "app/Sources/ProcessMemoryCore/MemoryTexts.swift",
+   "old": "filter of \\(typed.count)\"",
+   "new": "filter of \\(typed)\"",
+   "filter": "ProcessMemoryToolSizesTests/testNoWayToWriteOneOutShowsWhatItHolds",
+   "expect": "killed"
+  },
+  {
+   "name": "a-start-drops-the-search",
+   "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
+   "old": "            return texts.start(wish, onEnd: onScanEnd)",
+   "new": "            session.clear()\n            return texts.start(wish, onEnd: onScanEnd)",
+   "filter": "ProcessMemoryToolTextsTests/testOneLongWorkAtATimeAndTheHitsStay",
+   "expect": "killed"
+  },
+  {
+   "name": "cancel-is-not-heard-inside-a-piece",
+   "file": "app/Sources/ProcessMemoryCore/MemoryTextFinder.swift",
+   "old": "            guard full == nil, isWanted() else { return false }",
+   "new": "            guard full == nil else { return false }",
+   "filter": "ProcessMemoryTextFinderTests/testItAsksWithinAPieceWhetherItIsStillWanted",
+   "expect": "killed"
+  }
+ ]
+}

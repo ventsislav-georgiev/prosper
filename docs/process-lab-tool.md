@@ -51,6 +51,17 @@ list in the tool, 4 MB for a million paths and 16 MB more while it is made; the 
 is asked for, with the map's mask, and says where it leads and what is there, or at which step it is broken. Nothing in Prosper asks for
 paths yet.
 
+## The texts in the memory (#3514)
+
+`LabCall.textsStart` looks through the memory for texts (`LabTexts`, `MemoryTextsJob`; what a text is stands in `MemoryTextFinder`), never
+beside a search, a map or a search for paths. The hits of a search stay. A second start takes the place of the first. `textsStop` ends this
+work and no other, so a late one cannot end a search; `cancel` ends it too. It keeps one million texts or 64 MB at most, then it stops,
+keeps them and says so.
+
+The tool keeps addresses, lengths and readings only. `LabCall.texts` gives a page of the start with that number, each text read at that
+moment: one whose bytes are no text any more says that instead. What is typed in the filter goes to the tool and nowhere else. The session
+has both (`ProcessLabSession.findTexts`, `texts`); no window asks for them yet.
+
 ## Whether the person pressed (#3425, #3475, #3483)
 
 A click, or a Tab and Space, counts at once only when the event says that a device made it and no other program could have changed it on

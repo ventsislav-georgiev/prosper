@@ -92,6 +92,15 @@ final class ProcessMemoryToolSessionTests: XCTestCase {
         XCTAssertEqual([LabNews.pathsProgress(MemoryPathsProgress(addresses: 1, paths: 2, share: 3)), .pathsAsk(ask), .pathsFound(found), .pathsStopped(.file, limit: 0)].map { MemoryNews(.news($0)) },
                        [.pathsProgress(MemoryPathsProgress(addresses: 1, paths: 2, share: 3)), .pathsAsk(ask), .pathsFound(found), .pathsStopped(words: MemoryPathsStop.file.words(limit: 0))])
         XCTAssertEqual([LabNo.pathsRun, .noMap, .noLimit, .badPaths].map { MemoryNo($0) }, [.pathsRun, .noMap, .noLimit, .badPaths])
+        // #3514: the texts in the memory.
+        let look = MemoryTextsWish(number: 3, least: 4, typed: "ab"), list = MemoryTextsPage(number: 3, count: 0, rows: [])
+        XCTAssertEqual([MemoryAsk.findTexts(look), .stopTexts(keeps: true), .texts(number: 3, from: 4, count: 5)].map { call($0) }, [.textsStart(look), .textsStop(keeps: true), .texts(number: 3, from: 4, count: 5)])
+        XCTAssertEqual(no(.findTexts(MemoryTextsWish(number: 3, least: 2))), .badTexts)
+        for (from, count) in [(-1, 1), (0, 70_000), (0, -1)] { XCTAssertEqual(no(.texts(number: 3, from: from, count: count)), .tooLong) }
+        XCTAssertEqual(MemoryAnswer.of(.success(.texts(list))), .success(.texts(list)))
+        let isAt = MemoryTextsProgress(number: 3, done: 1, all: 2, texts: 0), isThere = MemoryTextsFound(number: 3, count: 1, end: .done)
+        XCTAssertEqual([LabNews.textsProgress(isAt), .textsFound(isThere), .textsStopped(number: 3, .unreadable)].map { MemoryNews(.news($0)) }, [.textsProgress(isAt), .textsFound(isThere), .textsStopped(number: 3, .unreadable)])
+        XCTAssertEqual([LabNo.textsRun, .textsGone, .badTexts].map { MemoryNo($0) }, [.textsRun, .textsGone, .badTexts])
         // #3422: the loaded files.
         let page = ProgramModulePage(stamp: 1, count: 1, cache: nil, files: [ProgramModuleFound(path: "/a", header: 2)])
         XCTAssertEqual([MemoryAsk.modulesStamp, .modules(from: 7)].map { call($0) }, [.modulesStamp, .modules(from: 7)])

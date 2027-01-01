@@ -38,6 +38,11 @@ package enum MemoryAsk: Equatable, Sendable {
     case findPaths(MemoryPathsWish), answerPaths(number: UInt32, goOn: Bool)
     /// `MemoryPathsPage.most` at most, each followed now, with so many bytes from where it leads.
     case paths(from: Int, count: Int, bytes: Int)
+    /// #3514: the texts in the memory. The end comes as MemoryNews.textsFound or textsStopped. Another one while it runs takes its place.
+    /// `stopTexts` ends the one that runs and no other work; not `keeps`: the places of the texts go too.
+    case findTexts(MemoryTextsWish), stopTexts(keeps: Bool)
+    /// `MemoryTextsPage.most` at most, of the start with this number, each read now. The answer may have fewer; none is the end.
+    case texts(number: UInt32, from: Int, count: Int)
 }
 
 package struct MemorySpot: Equatable, Sendable {
@@ -104,6 +109,7 @@ package enum MemoryAnswer: Equatable, Sendable {
     /// #3478: the answer to the question was heard.
     case heard
     case paths(MemoryPathsPage)
+    case texts(MemoryTextsPage)
 }
 
 /// A hit.
@@ -149,6 +155,8 @@ package enum MemoryNo: Error, Equatable, Sendable {
     case mapRuns
     /// #3478: paths are being searched for; there is no map to search; the search stands at no such question; settings with a fault.
     case pathsRun, noMap, noLimit, badPaths
+    /// #3514
+    case textsRun, textsGone, badTexts
     /// `MemoryNews.over` says why.
     case over
 
@@ -178,6 +186,9 @@ package enum MemoryNo: Error, Equatable, Sendable {
         case .noMap: "There is no map of the pointers to search. Make one first."
         case .noLimit: "The search is not waiting for an answer now."
         case .badPaths: "This search for paths cannot be done with these settings."
+        case .textsRun: "Prosper is looking for texts. Wait until it is done, or stop it."
+        case .textsGone: "These texts are not kept any more. Look for them again."
+        case .badTexts: "Texts cannot be looked for with these settings."
         case .tooManyModules: "This program names more loaded files than Prosper can list."
         }
     }
@@ -200,6 +211,8 @@ package enum MemoryNews: Equatable, Sendable {
     case mapProgress(MemoryMapProgress), mapMade(MemoryMapMade), mapStopped(words: String?)
     /// #3478
     case pathsProgress(MemoryPathsProgress), pathsAsk(MemoryPathsAsk), pathsFound(MemoryPathsFound), pathsStopped(words: String)
+    /// #3514
+    case textsProgress(MemoryTextsProgress), textsFound(MemoryTextsFound), textsStopped(number: UInt32, MemoryTextsStop)
     /// Once, and the last one.
     case over(MemoryOver)
 }

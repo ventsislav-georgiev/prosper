@@ -153,7 +153,7 @@ package final class LabServer: @unchecked Sendable {
                 guard let target, !LabBrakes.hold(target.path) else { return answered(number, .refused(.neverPaused)) }
                 hand.pause(mayChange, reply)
             case .goOn: hand.goOn(reply)
-            case .regions, .readMany, .scanStart, .scanNext, .scanUndo, .forget, .results, .modulesStamp, .modules, .mapStart, .pathsStart, .pathsAnswer, .paths:
+            case .regions, .readMany, .scanStart, .scanNext, .scanUndo, .forget, .results, .modulesStamp, .modules, .mapStart, .pathsStart, .pathsAnswer, .paths, .textsStart, .textsStop, .texts:
                 reads.async { reply(try? work.answer(call)) }   // nil: the target is gone
             }
         case .stop: leave(.stopped)
@@ -312,11 +312,11 @@ package final class LabServer: @unchecked Sendable {
     }
 
     /// One at a time, however many scans end and start in between. Of a map at most as often as LabMap says, and so of the search for
-    /// paths. While that waits for an answer nothing asks how far it is: `answered` begins again.
+    /// paths and of the one for texts. While the one for paths waits for an answer nothing asks how far it is: `answered` begins again.
     private func tellProgress() {
         guard !isTelling else { return }
         isTelling = true
-        after(work?.map.isRunning == true || work?.paths.isRunning == true ? max(limits.progress, LabMap.pace) : limits.progress) {
+        after(work?.map.isRunning == true || work?.paths.isRunning == true || work?.texts.isRunning == true ? max(limits.progress, LabMap.pace) : limits.progress) {
             $0.isTelling = false
             guard $0.state == .open, $0.running > 0, $0.work?.paths.isWaiting != true else { return }
             if let news = $0.work?.telling, $0.out.isEmpty { $0.say(.news(news)) }

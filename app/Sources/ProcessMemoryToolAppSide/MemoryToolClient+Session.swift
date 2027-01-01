@@ -58,6 +58,13 @@ extension LabCall {
         case .paths(let from, let count, let bytes):
             guard let from = UInt64(exactly: from), let count = UInt16(exactly: count), let bytes = UInt8(exactly: bytes) else { throw .tooLong }
             return .paths(from: from, count: count, bytes: bytes)
+        case .findTexts(let wish):
+            guard wish.makesSense else { throw .badTexts }
+            return .textsStart(wish)
+        case .stopTexts(let keeps): return .textsStop(keeps: keeps)
+        case .texts(let number, let from, let count):
+            guard let from = UInt64(exactly: from), let count = UInt16(exactly: count) else { throw .tooLong }
+            return .texts(number: number, from: from, count: count)
         }
     }
 }
@@ -99,6 +106,7 @@ extension MemoryAnswer {
         case .success(.paused(let isPaused)): .success(.paused(isPaused))
         case .success(.heard): .success(.heard)
         case .success(.paths(let page)): .success(.paths(page))
+        case .success(.texts(let page)): .success(.texts(page))
         case .success(.refused(let no)): .failure(MemoryNo(no))
         case .failure(.tooMuch): .failure(.tooLong)
         case .failure(.badRule): .failure(.scan(.badRule))
@@ -136,6 +144,9 @@ extension MemoryNo {
         case .noMap: .noMap
         case .noLimit: .noLimit
         case .badPaths: .badPaths
+        case .textsRun: .textsRun
+        case .textsGone: .textsGone
+        case .badTexts: .badTexts
         }
     }
 }
@@ -168,6 +179,9 @@ extension MemoryNews {
         case .news(.pathsAsk(let ask)): .pathsAsk(ask)
         case .news(.pathsFound(let found)): .pathsFound(found)
         case .news(.pathsStopped(let why, let limit)): .pathsStopped(words: why.words(limit: limit))
+        case .news(.textsProgress(let now)): .textsProgress(now)
+        case .news(.textsFound(let found)): .textsFound(found)
+        case .news(.textsStopped(let number, let why)): .textsStopped(number: number, why)
         case .ended(let end): .over(end.over)
         }
     }

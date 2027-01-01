@@ -291,6 +291,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
             ProgramModulePage(stamp: 1, count: all, cache: nil, files: Array(repeating: ProgramModuleFound(path: "/a", header: 1), count: files))
         }
         let onePath = MemoryPath(library: 0, distance: 1, offsets: [1], now: .at(1, [1]))
+        let oneText = MemoryText(address: 1, length: 2, form: .utf8, now: .text([65, 66]))
         let wrong: [(String, LabCall, LabReply)] = [
             ("another kind", .scanUndo, .started), ("another kind", start, .undone(hits)), ("another kind", next, .results([])), ("another kind", list, .pieces([])),
             ("another kind", read, .regions(regions)), ("another kind", rows, .pieces([])),
@@ -303,6 +304,8 @@ final class ProcessMemoryToolClientTests: XCTestCase {
             ("fewer rows than were set", hold, .holding(0)), ("more rows than there can be", hold, .holding(101)), ("more rows than there can be", .letGo([1]), .holding(101)),
             ("too many paths", .paths(from: 0, count: 1, bytes: 1), .paths(MemoryPathsPage(count: 3, libraries: [], rows: [onePath, onePath]))), ("behind the last", .paths(from: 2, count: 2, bytes: 1), .paths(MemoryPathsPage(count: 3, libraries: [], rows: [onePath, onePath]))),
             ("other bytes", .paths(from: 0, count: 1, bytes: 2), .paths(MemoryPathsPage(count: 1, libraries: [], rows: [onePath]))), ("another kind", .pathsAnswer(1, goOn: true), .started),
+            ("texts of another start", .texts(number: 2, from: 0, count: 1), .texts(MemoryTextsPage(number: 1, count: 1, rows: [oneText]))), ("too many texts", .texts(number: 1, from: 0, count: 1), .texts(MemoryTextsPage(number: 1, count: 3, rows: [oneText, oneText]))),
+            ("behind the last text", .texts(number: 1, from: 2, count: 2), .texts(MemoryTextsPage(number: 1, count: 3, rows: [oneText, oneText]))), ("another kind", .textsStart(MemoryTextsWish(number: 1)), .heard), ("another kind", .textsStop(keeps: true), .started),
             ("not paused", .pause, .paused(false)), ("still paused", .goOn, .paused(true)), ("another kind", .pause, .holding(0)), ("another kind", .letGo([1]), .paused(false)),
             ("another kind", .modulesStamp, .changing), ("another kind", modules, .modulesStamp(1)), ("a page too short", modules, .modules(page(2, 1))), ("a page too long", modules, .modules(page(0, 1))),
             ("a page behind the end", .modules(from: 1), .modules(page(1, 1))),
@@ -326,6 +329,8 @@ final class ProcessMemoryToolClientTests: XCTestCase {
             (.askToChange, .asking), (.takeBack, .takenBack), (change, .changed([.written(old: [3, 4])])), (change, .changed([.otherBytes([3, 5])])), (change, .changed([.notWritable(.protected)])),
             (change, .changed([.notConfirmed(now: [1, 9])])), (change, .changed([.notConfirmed(now: nil)])), (hold, .holding(1)), (hold, .holding(100)), (.letGo([1]), .holding(0)), (.letGo([1]), .holding(100)),
             (.pause, .paused(true)), (.goOn, .paused(false)), (.pathsAnswer(1, goOn: true), .heard), (.pathsStart(MemoryPathsWish(target: 1)), .started),
+            (.textsStart(MemoryTextsWish(number: 1)), .started), (.textsStop(keeps: false), .heard), (.texts(number: 1, from: 1, count: 2), .texts(MemoryTextsPage(number: 1, count: 3, rows: [oneText, oneText]))),
+            (.texts(number: 1, from: .max, count: 2), .texts(MemoryTextsPage(number: 1, count: 3, rows: []))),
             (.paths(from: 1, count: 2, bytes: 1), .paths(MemoryPathsPage(count: 3, libraries: [MemoryPathsLibrary(name: "a", isProgram: true)], rows: [onePath, onePath]))),
             (.modulesStamp, .modulesStamp(1)), (modules, .modules(page(1, 1))), (modules, .changing), (.modules(from: 1), .modules(page(1, 0))),
         ] + [LabCall.scanUndo, .forget, start, next, list, read, rows, .askToChange, .takeBack, change, hold, .letGo([1]), .modulesStamp, modules, .pause, .goOn].map { ($0, .refused(.unreadable)) }
@@ -431,6 +436,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
                                 .scanStart(LabRule(.between, .double, first: "1,5", second: "2,5", locale: "bg_BG"), step: 4, filter), .scanNext(exact("7")), .scanUndo, .forget,
                                 .results(from: .max, count: 1000), .askToChange, .takeBack, .letGo([0, .max]), .pause, .goOn, .mapStart(MemoryMapWish()), .mapStart(MemoryMapWish(step: 4, readOnlyToo: true, mappedFiles: true, systemLibraries: true)),
                                 .pathsStart(MemoryPathsWish(target: .max)), .pathsStart(MemoryPathsWish(target: 1, settings: everyOther)), .pathsAnswer(.max, goOn: false), .paths(from: .max, count: 1000, bytes: 64),
+                                .textsStart(MemoryTextsWish(number: .max, filter: filter, least: 64, typed: String(repeating: "\u{1F600}", count: 64))), .textsStart(MemoryTextsWish(number: 1)), .textsStop(keeps: true), .textsStop(keeps: false), .texts(number: .max, from: .max, count: 1000),
                                 .change([MemoryChange(address: .max, new: [1, 2], expected: [3, 4]), MemoryChange(address: 0, new: [5], expected: [5])]),
                                 .hold([MemoryHold(id: .max, address: .max, bytes: [1, 2, 3])] + ValueType.allCases.enumerated().flatMap { at, type in
                                     [MemoryHold(id: UInt32(at), address: 1, bytes: [UInt8](repeating: 7, count: type.size), way: .onlyGrows(type)),
@@ -440,6 +446,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
                                    .results([LabRow(address: 1, old: [1], now: nil), LabRow(address: 2, old: [1, 2], now: [3, 4])])] + LabNo.allCases.map(LabReply.refused)
             + [.heard, .paths(MemoryPathsPage(count: 0, libraries: [], rows: [])), .paths(MemoryPathsPage(count: MemoryPathsWish.mostPaths, libraries: [MemoryPathsLibrary(name: "ä", isProgram: false), MemoryPathsLibrary(name: "", isProgram: true)], rows: [
                 MemoryPath(library: 1, distance: .max, offsets: [.min, .max, 0], now: .at(.max, [UInt8](repeating: 7, count: 64))), MemoryPath(library: 0, distance: 0, offsets: [1], now: .at(1, nil)), MemoryPath(library: 0, distance: 0, offsets: [1], now: .broken(step: 0))]))]
+            + [.texts(MemoryTextsPage(number: 1, count: 0, rows: [])), .texts(MemoryTextsPage(number: .max, count: 1_000_000, rows: [MemoryText(address: .max - 1024, length: 1024, form: .utf16, now: .text([UInt8](repeating: 65, count: 1024))), MemoryText(address: 0, length: 1, form: .utf8, now: .noText), MemoryText(address: 0, length: 1, form: .utf8, now: .unreadable)]))]
             + [.asking, .takenBack, .paused(true), .paused(false), .holding(.max), .changed([.written(old: [1]), .otherBytes([2, 3]), .notConfirmed(now: [4]), .notConfirmed(now: nil)] + MemoryObstacle.allCases.map(MemoryChanged.notWritable))]
         let news: [LabNews] = [.progress(done: 1, all: .max), .scanDone(hits)] + LabStop.allCases.map { .scanStopped($0, limit: .max) }
             + MemoryMayChange.allCases.map(LabNews.mayChange) + MemoryObstacle.allCases.map { .letGo(id: .max, $0) }
@@ -447,6 +454,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
                .mapMade(MemoryMapMade(pointers: 0, size: PointerMap.size(ofPairs: 0), hasGaps: false, hasLoaded: true))] + MemoryMapStop.allCases.map { .mapStopped($0, limit: .max) }
             + [.pathsProgress(MemoryPathsProgress(addresses: .max, paths: 5, share: 1000))] + MemoryPathsAsk.Why.allCases.map { .pathsAsk(MemoryPathsAsk(number: .max, why: $0, limit: 7, paths: 7)) }
             + MemoryPathsFound.End.allCases.map { .pathsFound(MemoryPathsFound(count: 5, end: $0)) } + MemoryPathsStop.allCases.map { .pathsStopped($0, limit: .max) }
+            + [.textsProgress(MemoryTextsProgress(number: .max, done: .max, all: .max, texts: 1_000_000))] + MemoryTextsFound.End.allCases.map { .textsFound(MemoryTextsFound(number: 1, count: 5, end: $0, notRead: .max)) } + MemoryTextsStop.allCases.map { .textsStopped(number: 1, $0) }
         let open = LabSession.allCases.map { LabMessage.open(LabOpen(target: LabTarget(pid: -1, unique: .max, version: .max, path: "/ä"), asker: "ö", session: $0)) }
         let all: [LabMessage] = open + [.ask, .opened(pageSize: 16_384), .cancel, .stop, .stopped] + calls.map { .call(.max, $0) } + replies.map { .reply(1, $0) }
             + news.map(LabMessage.news) + LabFailure.allCases.map(LabMessage.failed)
@@ -488,7 +496,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
         XCTAssertEqual(problem(LabWire.frame(.call(1, .scanNext(exact(String(repeating: "1", count: 65)))))), .payload)
         XCTAssertEqual(problem(LabWire.frame(.open(LabOpen(target: LabTarget(pid: 1, unique: 1, version: 1, path: "relative"), asker: "", session: .none)))), .payload)
         XCTAssertEqual(problem(withUnsafeBytes(of: UInt32(LabWire.longestCall + 1).bigEndian) { Array($0) }), .length)
-        XCTAssertEqual(problem([0, 0, 0, 2, 9, 1]), .version)
+        XCTAssertEqual(problem([0, 0, 0, 2, LabWire.version + 1, 1]), .version)
         XCTAssertEqual(problem([0, 0, 0, 2, LabWire.version, 99]), .kind)
         XCTAssertEqual(problem([0, 0, 0, 3, LabWire.version, 1, 0]), .payload, "bytes after the end")
         let full = LabWire.frame(.reply(1, .pieces(Array(repeating: [UInt8](repeating: 7, count: 1048), count: 1000))))

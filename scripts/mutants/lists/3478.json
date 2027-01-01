@@ -5,8 +5,8 @@
   {
    "name": "a-search-runs-beside-the-search-for-paths",
    "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
-   "old": "map.isRunning ? .mapRuns : paths.isRunning ? .pathsRun : nil }",
-   "new": "map.isRunning ? .mapRuns : nil }",
+   "old": "map.isRunning ? .mapRuns : paths.isRunning ? .pathsRun : texts.isRunning ? .textsRun : nil }",
+   "new": "map.isRunning ? .mapRuns : texts.isRunning ? .textsRun : nil }",
    "filter": "ProcessMemoryPointerPathsToolTests/testOneLongJobAtATime",
    "expect": "killed"
   },

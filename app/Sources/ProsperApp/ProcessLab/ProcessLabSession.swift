@@ -299,6 +299,7 @@ final class ProcessLabSession: ObservableObject {
         if pointersMap != .none { pointersMap = .none }
         if pointerPaths != .none { pointerPaths = .none }
         changes.forget()
+        textsNumber = nil
     }
 
     private func end(_ over: MemoryOver) {
@@ -371,6 +372,10 @@ final class ProcessLabSession: ObservableObject {
 
     /// #3434: a held value was let go by the tool.
     var onLetGo: (_ number: UInt32, _ why: MemoryObstacle) -> Void = { _, _ in }
+    /// #3514: for the window of the texts, which is the only one that asks for them.
+    var onTexts: (TextsNews) -> Void = { _ in }
+    /// The look that runs; each has another number, also those of another program.
+    private var textsNumber: UInt32?, lastTexts: UInt32 = 0
 
     /// Nothing is asked of the tool without the yes of the person, nor once it is being taken back. nil: the program is gone.
     /// #3503: nothing else in the app has the tool write, so each write is in `changes`.
@@ -485,8 +490,8 @@ final class ProcessLabSession: ObservableObject {
 
     /// #3451: with the tick, once the program stands still.
     private func search(_ number: Int, isFirst: Bool, _ question: MemoryAsk, _ rule: ScanRule) {
-        if isMapping || isFinding {
-            words = (isMapping ? MemoryNo.mapRuns : .pathsRun).words
+        if isMapping || isFinding || isLookingForTexts {
+            words = (isMapping ? MemoryNo.mapRuns : isFinding ? .pathsRun : .textsRun).words
             return handle(.refused(number, .badRule))
         }
         pause.search(begin: { [weak self] in self?.begin(number, isFirst: isFirst, question, rule) }, refuse: { [weak self] no in
@@ -520,6 +525,7 @@ final class ProcessLabSession: ObservableObject {
         guard state == .open, !isMapping else { return }
         if case .searching = panel.phase { return refuseMap(Self.searchRuns, pointersMap) }
         if isFinding { return refuseMap(MemoryNo.pathsRun.words ?? Self.noMap, pointersMap) }
+        if isLookingForTexts { return refuseMap(MemoryNo.textsRun.words ?? Self.noMap, pointersMap) }
         let before = pointersMap
         pointersMap = .running(nil)
         ask(.makeMap(wish)) { session, answer in
@@ -555,6 +561,7 @@ final class ProcessLabSession: ObservableObject {
         guard state == .open, !isFinding else { return }
         let before = pointerPaths, wish = MemoryPathsWish(target: target, settings: settings)
         if isMapping { return refusePaths(MemoryNo.mapRuns.words, before) }
+        if isLookingForTexts { return refusePaths(MemoryNo.textsRun.words, before) }
         if case .searching = panel.phase { return refusePaths(Self.searchRuns, before) }
         guard case .there = pointersMap else { return refusePaths(MemoryNo.noMap.words, before) }
         if let fault = settings.faults.first { return refusePaths(PointerSearchWords.fault(fault), before) }
@@ -604,6 +611,87 @@ final class ProcessLabSession: ObservableObject {
         guard case .there = pointerPaths, mine == pathsTurn else { return nil }
         switch answer {
         case .success(.paths(let page))?: return .success(page)
+        case .failure(let no)? where no != .over: return .failure(no)
+        case .success?:
+            disagree()
+            return nil
+        default: return nil
+        }
+    }
+
+    // MARK: the texts in the memory
+
+    /// #3514: how the look for texts with a number goes on. Only what belongs to the newest one is told.
+    enum TextsNews: Equatable { case progress(MemoryTextsProgress), found(MemoryTextsFound), stopped(MemoryTextsStop), refused(String) }
+
+    private var isLookingForTexts: Bool { textsNumber != nil }
+
+    /// Has the tool look for the texts; what it looked for before ends, and its places go. The hits of a search stay. `onTexts` hears of it
+    /// until the end. nil: nothing began, and `onTexts` has heard why.
+    @discardableResult
+    func findTexts(readOnlyToo: Bool, least: Int, typed: String) -> UInt32? {
+        guard state == .open else { return nil }
+        if isMapping || isFinding {
+            onTexts(.refused((isMapping ? MemoryNo.mapRuns : .pathsRun).words ?? Self.searchRuns))
+            return nil
+        }
+        if case .searching = panel.phase {
+            onTexts(.refused(Self.searchRuns))
+            return nil
+        }
+        lastTexts &+= 1
+        if lastTexts == 0 { lastTexts = 1 }
+        let number = lastTexts
+        textsNumber = number
+        ask(.findTexts(MemoryTextsWish(number: number, filter: MemoryTextsWish.pages(readOnlyToo: readOnlyToo), least: least, typed: typed))) { session, answer in
+            switch answer {
+            case .success(.started), .failure(.over): break
+            case .success: session.disagree()
+            case .failure(let no):
+                guard session.textsNumber == number else { return }
+                session.textsNumber = nil
+                session.onTexts(.refused(no == .scan(.alreadyScanning) ? Self.searchRuns : no.words ?? MemoryNo.badTexts.words ?? ""))
+            }
+        }
+        return number
+    }
+
+    /// Ends this work and no other. `keeps`: the texts found until then stay, and `onTexts` hears of them; else nobody wants them any more.
+    func stopTexts(keeps: Bool) {
+        guard state == .open else { return }
+        if keeps, !isLookingForTexts { return }
+        if !keeps { textsNumber = nil }
+        ask(.stopTexts(keeps: keeps)) { session, answer in
+            switch answer {
+            case .success(.heard), .failure: break
+            case .success: session.disagree()
+            }
+        }
+    }
+
+    private func hearTexts(_ news: MemoryNews) {
+        switch news {
+        case .textsProgress(let now): if now.number == textsNumber { onTexts(.progress(now)) }
+        case .textsFound(let found):
+            guard found.number == textsNumber else { return }
+            textsNumber = nil
+            onTexts(.found(found))
+        case .textsStopped(let number, let why):
+            guard number == textsNumber else { return }
+            textsNumber = nil
+            onTexts(.stopped(why))
+        default: break
+        }
+    }
+
+    /// `count` texts of the look with this number from this place on, `MemoryTextsPage.most` at most, each read now. nil: the program is
+    /// another one by now, or a newer look has begun.
+    func texts(_ number: UInt32, from: Int, count: Int) async -> Result<MemoryTextsPage, MemoryNo>? {
+        guard state == .open, number == lastTexts else { return nil }
+        let answer = await reply(.texts(number: number, from: from, count: count))
+        guard number == lastTexts else { return nil }
+        switch answer {
+        case .success(.texts(let page))?: return .success(page)
         case .failure(let no)? where no != .over: return .failure(no)
         case .success?:
             disagree()
@@ -669,6 +757,7 @@ final class ProcessLabSession: ObservableObject {
         case .pathsAsk(let question): if isFinding { pointerPaths = .asks(question) }
         case .pathsFound(let found): if isFinding { pointerPaths = .there(found) }
         case .pathsStopped(let why): if isFinding { pointerPaths = .failed(why) }
+        case .textsProgress, .textsFound, .textsStopped: hearTexts(news)
         case .over(let over):
             tool = nil   // it has ended by itself
             end(over)
