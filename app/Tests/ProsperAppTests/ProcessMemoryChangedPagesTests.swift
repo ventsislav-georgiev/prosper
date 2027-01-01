@@ -136,6 +136,10 @@ final class ProcessMemoryChangedPagesTests: XCTestCase {
     func testInTheSampleHostEachChangedPageIsInAndUntouchedOnesAreOut() throws {
         let rig = try rig(), page = UInt64(getpagesize())
         XCTAssertEqual(try rig.child.ask("put 0x10 5"), "error not there")
+        // Linked a moment ago, its own pages could still wait for the disk, and such a page counts as changed.
+        let program = open(Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("MemoryPractice").path, O_RDONLY)
+        defer { close(program) }
+        XCTAssertEqual(fsync(program), 0)
         for (kind, what) in [("fresh", "8"), ("own", try file("own", pages: 8)), ("program", "0")] {
             let base = try rig.made("lay \(kind) \(what)")
             for number in UInt64(0)..<8 {

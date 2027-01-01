@@ -156,7 +156,12 @@ final class XrayFarTests: XCTestCase {
         func settle() { for _ in 0..<3 { RunLoop.current.run(until: Date().addingTimeInterval(0.02)); host.layoutSubtreeIfNeeded() } }
         XCTAssertTrue(reads("Pull requests, 2 open"), "the tab's number")
         XCTAssertGreaterThan(bodies, 0, "drawn")
-        settle()
+        // On a loaded Mac the first drawing comes in parts: until it stands still.
+        var drawn = 0
+        for _ in 0..<50 where drawn != bodies {
+            drawn = bodies
+            for _ in 0..<5 { settle() }
+        }
         let first = bodies, calls = r.lister.calls.count
         r.says(Self.list(Self.row("studio.local", meta: Self.meta(Self.two), activity: 9), Self.thirdRow))
         settle()

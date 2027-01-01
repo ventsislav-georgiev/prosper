@@ -195,11 +195,30 @@ final class DchWebCarryTests: XCTestCase {
         }.map(\.proc_fd))
     }
 
+    /// Connects until one gets no answer: how many fit into the queue of a server is not the same on every macOS.
+    private static func filled(_ port: UInt16) throws -> [DchWebSock] {
+        var all: [DchWebSock] = []
+        while all.count < 64 {
+            let one = DchWebSock(Darwin.socket(AF_INET, SOCK_STREAM, 0))
+            all.append(one)
+            _ = fcntl(one.fd, F_SETFL, O_NONBLOCK)
+            var address = S.loopback(port)
+            let result = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(one.fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+            }
+            if result == 0 { continue }
+            guard errno == EINPROGRESS else { throw CocoaError(.featureUnsupported) }
+            var wait = pollfd(fd: one.fd, events: Int16(POLLOUT), revents: 0)
+            if poll(&wait, 1, 1_000) == 0 { return all }
+        }
+        throw CocoaError(.featureUnsupported)
+    }
+
     /// #3533: a server whose queue is full answers nothing for many seconds; the cut closes the file at once.
     func testADialThatIsCutClosesItsFile() async throws {
-        let (listener, port) = try S.listening(waiting: 1), first = try S.dialled(port), queue = DispatchQueue(label: "test.web.dial")
+        let (listener, port) = try S.listening(waiting: 1), full = try Self.filled(port), queue = DispatchQueue(label: "test.web.dial")
         let answers = DchWebShared(0), before = Self.files(to: port)
-        XCTAssertEqual(before, [first.fd], "the one that fills the queue")
+        XCTAssertEqual(before, Set(full.map(\.fd)), "those that fill the queue")
         let cut = DchWebSocket.connect("127.0.0.1", port, on: queue) { _ in answers.change { $0 += 1 } }
         queue.sync {}
         XCTAssertEqual(Self.files(to: port).subtracting(before).count, 1, "under way")
@@ -211,7 +230,7 @@ final class DchWebCarryTests: XCTestCase {
         XCTAssertEqual(Self.files(to: port), before, "its file is closed")
         queue.sync {}
         XCTAssertEqual(answers.value, 0, "a dial that is cut answers nothing")
-        withExtendedLifetime(listener) {}
+        withExtendedLifetime((listener, full)) {}
     }
 
     /// The way to end a dial is none to end a connection.
