@@ -45,6 +45,8 @@ final class ProcessLabBytes: ObservableObject, ProcessLabBytesPlaces {
     var showStructure: ((UInt64) -> Void)?
     /// #3481: opens the window of the code at this address.
     var showCode: ((UInt64) -> Void)?
+    /// #3502: opens the picture at this address.
+    var showPicture: ((UInt64) -> Void)?
     /// #3490: a file was dropped here.
     var onOpenFile: (URL) -> Void = { _ in }
 
@@ -420,9 +422,11 @@ final class ProcessLabBytes: ObservableObject, ProcessLabBytesPlaces {
         follow.isEnabled = target != nil
         follow.toolTip = "Goes where the eight bytes at the selection point to, without the signature in their top bits (Command-click)"
         let add = ProcessMenuItem(title: "Add Bookmark") { [weak self] in self?.addBookmark() }
-        guard let showCode, let view = active else { return [follow, add] }
+        guard let view = active else { return [follow, add] }
         let at = view.selection?.range.lowerBound ?? view.place.top      // #3481
-        return [follow, ProcessMenuItem(title: ProcessLabCodeWindow.showTitle) { showCode(at) }, add]
+        let code = showCode.map { show in ProcessMenuItem(title: ProcessLabCodeWindow.showTitle) { show(at) } }
+        let picture = showPicture.map { show in ProcessMenuItem(title: ProcessLabPictureWindow.showTitle) { show(at) } }     // #3502
+        return [follow] + [code, picture].compactMap { $0 } + [add]
     }
 
     /// For Command-F; Command-L has that of `goTo`.

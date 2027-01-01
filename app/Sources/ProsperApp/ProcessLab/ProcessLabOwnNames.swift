@@ -25,6 +25,8 @@ final class ProcessLabOwnNames: ObservableObject {
     weak var goToOfBytes: ProcessLabGoTo?
     /// #3481: that of the window of the code.
     weak var goToOfCode: ProcessLabGoTo?
+    /// #3502: that of the window of the picture.
+    weak var goToOfPicture: ProcessLabGoTo?
 
     /// Set by the window of Process Lab: where an address is shown.
     var onGoTo: (UInt64) -> Void = { _ in }
@@ -80,6 +82,7 @@ final class ProcessLabOwnNames: ObservableObject {
         goTo.askAgain()
         goToOfBytes?.askAgain()
         goToOfCode?.askAgain()
+        goToOfPicture?.askAgain()
     }
 
     /// The window of Process Lab is closed, and all with it.
@@ -91,8 +94,8 @@ final class ProcessLabOwnNames: ObservableObject {
         goTo.leave()
     }
 
-    /// `bytes`, `code`: only while something stands in their fields. `sheet`: that of a name or a note, which needs to know the place.
-    enum Window { case lab, names, bytes, code, sheet }
+    /// `bytes`, `code`, `picture`: only while something stands in their fields. `sheet`: that of a name or a note, which needs to know the place.
+    enum Window { case lab, names, bytes, code, picture, sheet }
     private var seen: Set<Window> = []
     var isVisible: Bool { !seen.isEmpty }
 
@@ -106,7 +109,7 @@ final class ProcessLabOwnNames: ObservableObject {
     }
 
     /// Who has no names and asks for none pays nothing: the tool has one queue.
-    private var isWanted: Bool { isVisible && (names.count > 0 || goTo.isShown || seen.contains(.names) || seen.contains(.bytes) || seen.contains(.code) || seen.contains(.sheet)) }
+    private var isWanted: Bool { isVisible && (names.count > 0 || goTo.isShown || !seen.isDisjoint(with: [.names, .bytes, .code, .picture, .sheet])) }
 
     /// Asks the program for its files when the last answer is old. Never twice at once.
     func look() { if isWanted, looking == nil, now() - lastLook >= Self.rest { lookNow() } }
@@ -138,6 +141,7 @@ final class ProcessLabOwnNames: ObservableObject {
         goTo.askAgain()
         goToOfBytes?.askAgain()
         goToOfCode?.askAgain()
+        goToOfPicture?.askAgain()
     }
 
     // MARK: one after the other

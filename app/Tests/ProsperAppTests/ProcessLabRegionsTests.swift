@@ -462,6 +462,10 @@ final class ProcessLabRegionsTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(item(s, 3, "Show Code Here")).isEnabled, "a heap runs no code")
         try item(s, 0, "Show Code Here")?.press()
         XCTAssertEqual(went, [0x1_2000_0000, 0x1_0000_0000])
+        // #3502
+        s.model.showPicture = { went.append($0) }
+        try item(s, 3, "Show as a Picture")?.press()
+        XCTAssertEqual(went.last, 0x1_2000_0000)
         try pane(s).table.selectRowIndexes([0, 1], byExtendingSelection: false)
         XCTAssertFalse(try XCTUnwrap(item(s, 0, "Show Bytes")).isEnabled, "of one region")
     }

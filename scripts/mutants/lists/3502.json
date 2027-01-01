@@ -1,0 +1,30 @@
+{
+  "entry": 3502,
+  "filter": "ProcessLabPictureTests|ProcessLabPictureDotsTests",
+  "mutants": [
+    {"name": "m1_two_orders_are_swapped", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPictureDots.swift",
+     "old": "case .bgra: return mixed(UInt32(b2), UInt32(b1), UInt32(b0), UInt32(b3))", "new": "case .bgra: return mixed(UInt32(b0), UInt32(b1), UInt32(b2), UInt32(b3))",
+     "expect": "killed", "filter": "ProcessLabPictureDotsTests/testEachOrderPutsEachColourInItsPlace"},
+    {"name": "m2_the_row_is_one_dot_longer", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPictureDots.swift",
+     "old": "var rowBytes: Int { row * size }", "new": "var rowBytes: Int { (row + 1) * size }",
+     "expect": "killed", "filter": "ProcessLabPictureDotsTests/testAPictureThatStartsInTheMiddleOfARegion"},
+    {"name": "m3_it_reads_while_covered", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPicture.swift",
+     "old": "guard isVisible, let source, reading == nil else { return }", "new": "guard let source, reading == nil else { return }",
+     "expect": "killed", "filter": "ProcessLabPictureTests/testCoveredNothingIsReadAndNoTimerRuns"},
+    {"name": "m4_a_late_answer_is_taken", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPicture.swift",
+     "old": "guard let near = plan(isAround: false), new.plan.layout == near.layout else { return }", "new": "let near = new.plan",
+     "expect": "killed", "filter": "ProcessLabPictureTests/testALateAnswerOfAnOlderPlaceIsThrownAway"},
+    {"name": "m5_a_hole_is_drawn_as_zeros", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPictureDots.swift",
+     "old": "(hole.upperBound + size - 1) / size { all[one] = 0 }", "new": "(hole.upperBound + size - 1) / size { all[one] = 255 << 24 }",
+     "expect": "killed", "filter": "ProcessLabPictureDotsTests/testAHoleIsNoZero"},
+    {"name": "m6_the_address_forgets_the_zoom", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPicture.swift",
+     "old": "let row = Int(point.y) / zoom + top, column = Int(point.x) / zoom + left", "new": "let row = Int(point.y) + top, column = Int(point.x) + left",
+     "expect": "killed", "filter": "ProcessLabPictureTests/testTheAddressUnderThePointerAtEachZoom"},
+    {"name": "m7_the_limit_is_ignored", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPictureDots.swift",
+     "old": "most = max(limit / layout.rowBytes, 1)", "new": "most = max(limit / layout.rowBytes, 1) * 16",
+     "expect": "killed", "filter": "ProcessLabPictureDotsTests/testAPictureNeverNeedsMoreThanFourMegabytes"},
+    {"name": "m8_the_choices_are_of_every_program", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPictureDots.swift",
+     "old": "get { all.first { $0.program == program }?.choice ?? ProcessLabPictureChoice() }", "new": "get { all.last?.choice ?? ProcessLabPictureChoice() }",
+     "expect": "killed", "filter": "ProcessLabPictureDotsTests/testTheChoicesAreOfOneProgram"}
+  ]
+}

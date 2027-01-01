@@ -23,6 +23,9 @@ final class ProcessLabWindow {
     /// #3481: the window of the code, one at a time.
     private(set) var code: ProcessLabCodeWindow?
     var makeCode: (ProcessLabModel) -> ProcessLabCodeWindow = { .live($0) }
+    /// #3502: the window of the picture, one at a time.
+    private(set) var picture: ProcessLabPictureWindow?
+    var makePicture: (ProcessLabModel) -> ProcessLabPictureWindow = { .live($0) }
     /// #3453: the window of structures, one at a time.
     private(set) var structures: ProcessLabStructuresWindow?
     /// #3503: the window of the own changes, one at a time.
@@ -85,6 +88,7 @@ final class ProcessLabWindow {
         model.openFile = { [weak self] in self?.askFile(self?.window) { url in if let url { self?.open(file: url) } } }
         model.kept.onShowBytes = { [weak self] in self?.showBytes($0) }
         model.showCode = { [weak self] in self?.showCode($0) }      // #3481
+        model.showPicture = { [weak self] in self?.showPicture($0) }        // #3502
         model.kept.onShowCode = { [weak self] in self?.showCode($0) }
         model.uses.onShowBytes = { [weak self] in self?.showBytes($0) }       // #3485
         model.uses.onGo = { [weak self] in self?.goTo($0) }
@@ -116,6 +120,7 @@ final class ProcessLabWindow {
         regions?.close()
         bytes?.close()
         code?.close()
+        picture?.close()
         small?.close()
         changes?.close()
         fileBytes.close()
@@ -180,6 +185,7 @@ final class ProcessLabWindow {
         new.model.libraries = { [weak model] in model?.libraries }
         new.model.showBytes = { [weak self] in self?.showBytes($0) }
         new.model.showCode = { [weak self] in self?.showCode($0) }      // #3481
+        new.model.showPicture = { [weak self] in self?.showPicture($0) }        // #3502
         new.model.whyNotSearch = { [weak model] in model?.whyNotSearchOnly }
         new.model.search = { [weak self] region in
             guard let self, let model = self.model else { return nil }
@@ -201,6 +207,7 @@ final class ProcessLabWindow {
             window.model.showRegions = { [weak self] in self?.showRegions() }
             window.model.showStructure = { [weak self] in self?.showStructures([$0], adds: false) }
             window.model.showCode = { [weak self] in self?.showCode($0) }      // #3481
+            window.model.showPicture = { [weak self] in self?.showPicture($0) }        // #3502
             window.onClose = { [weak self] in self?.bytes = nil }
             bytes = window
         }
@@ -220,6 +227,19 @@ final class ProcessLabWindow {
             held.model.isReadElsewhere = { [weak self, weak own = model.own] in self?.files != nil || own?.isVisible == true }
             held.onClose = { [weak self] in self?.code = nil }
             code = held
+        }
+        if let address { held.model.show(address) }
+        held.show()
+    }
+
+    /// #3502
+    private func showPicture(_ address: UInt64?) {
+        guard let model else { return }
+        let held = picture ?? makePicture(model)
+        if picture == nil {
+            held.model.showBytes = { [weak self] in self?.showBytes($0) }
+            held.onClose = { [weak self] in self?.picture = nil }
+            picture = held
         }
         if let address { held.model.show(address) }
         held.show()

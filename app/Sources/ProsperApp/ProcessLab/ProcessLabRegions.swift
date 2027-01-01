@@ -42,6 +42,8 @@ final class ProcessLabRegions: ObservableObject {
     var showBytes: ((UInt64) -> Void)?
     /// #3481: the code at an address. nil: the item is not there.
     var showCode: ((UInt64) -> Void)?
+    /// #3502: the picture from an address on. nil: the item is not there.
+    var showPicture: ((UInt64) -> Void)?
     /// For an address like "Game+10".
     var libraries: () -> PlaceLibraries? = { nil }
     // Seams: no row asks for a real file or starts Finder.
