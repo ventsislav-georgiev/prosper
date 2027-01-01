@@ -153,8 +153,8 @@ final class KeptAddressWindowTests: XCTestCase {
         XCTAssertEqual(below.items.map(\.title), ["Step 1: 1000", "Step 2: 2010"])
         for item in below.items { (item as? ProcessMenuItem)?.press() }
         XCTAssertEqual(shown, [0x2FF8, 0x1000, 0x2010])
-        let titles = menu.items.map(\.title), copy = try XCTUnwrap(titles.firstIndex(of: "Copy"))
-        XCTAssertEqual(titles[copy - 2], "Name This Address\u{2026}")
+        let titles = menu.items.map(\.title), name = try XCTUnwrap(titles.firstIndex(of: "Name This Address\u{2026}"))
+        XCTAssertEqual(Array(titles[name...].prefix(4)), ["Name This Address\u{2026}", "Used By\u{2026}", "", "Copy"])
         var sheet: NSWindow?
         pane.controller.present = { new, over in
             XCTAssertTrue(over === window)
