@@ -76,6 +76,20 @@ final class ScriptJSONTests: XCTestCase {
         XCTAssertEqual(services.calls.count, 3)
     }
 
+    /// The list itself: the row below takes its limits from it, so a wrong number would stay green there.
+    func testTheListOfHostFunctionsAndTheirLimits() {
+        let want: [String: [Int]] = [
+            "__h_http_request": [3, 16], "__h_snippets_save": [1, 16], "__h_snippets_expand": [2, 16],
+            "__h_snippets_set_config": [1, 16], "__h_quicklink_save": [1, 16],
+            "__h_snippets_set_collections": [1, 16], "__h_snippets_set_ignored": [1, 16], "__h_files_search": [1, 128],
+            "__h_window_open": [1, 512], "__h_panel_open": [2, 512], "__h_panel_update": [2, 512],
+            "__h_menubar_set": [2, 512], "__h_dialog_prompt": [1, 512], "__h_dialog_confirm": [1, 512],
+            "__h_config": [2, 128], "__h_keys_rules": [1, 512],
+        ]
+        XCTAssertEqual(ScriptJSON.arguments.mapValues { [Int($0.index), $0.deepest] }, want)
+        XCTAssertEqual(ScriptJSON.maxBytes, 1_048_576)
+    }
+
     /// Each host function of the list, once at its limits and once past each. The main thread holds the 512 levels.
     @MainActor
     func testEachHostFunctionRefusesATextOverItsLimits() throws {
