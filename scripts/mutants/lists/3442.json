@@ -25,7 +25,7 @@
      "old": "        stopWatch?()\n        (stopWatch, watched, known, quitting)", "new": "        (stopWatch, watched, known, quitting)",
      "expect": "killed", "filter": "ProcessNoticesTests/testSwitchedOffItWatchesNoFolder", "note": "283a: off, nothing is watched"},
     {"name": "m8_the_first_start_tells_of_every_service", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoticeServices.swift",
-     "old": "        guard let old else { return }           // the first time", "new": "        let old = old ?? Known(at: tools.now(), files: [:])           // the first time",
+     "old": "        guard let old else { return }           // the first time", "new": "        guard let old = old ?? Optional(Known(at: tools.now(), files: [:])) else { return }           // the first time",
      "expect": "killed", "filter": "ProcessNoticesTests/testTheFirstTimeNothingIsNew", "note": "283a: nothing to compare with"},
     {"name": "m9_the_pattern_need_not_cover_the_whole_name", "file": "app/Sources/StatsCore/NoticeRules.swift",
      "old": "            if left == 0 { return false }\n", "new": "            if places[last / 64] & 1 << UInt64(last % 64) != 0 { return true }\n            if left == 0 { return false }\n",

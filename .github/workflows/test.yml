@@ -82,10 +82,10 @@ concurrency:
 jobs:
   test:
     runs-on: xcode-27 # same image as release.yml: Xcode 27.0 = Swift 6.4
-    # Build step 25 + plan ~1 + Test step 45 + setup and cache restore ~2 + shard 1's bun (5) and cache
-    # save (~3). Expected: build ~1-2 min for a test-only change, a few min for an app change, ~10 min
-    # cold (604 s in run 46456458470); tests ~27 min (~1614 s per shard).
-    timeout-minutes: 85
+    # Build step 40 + plan ~1 + Test step 45 + setup and cache restore ~2 + shard 1's bun (5) and cache
+    # save (~3). Expected: build ~1-2 min for a test-only change, a few min for an app change, 10 to 23 min
+    # cold by the runner it meets (25 were too few in run 53072306258); tests ~27 min (~1614 s per shard).
+    timeout-minutes: 100
     strategy:
       # Every shard reports its own reds; shard 1 also saves the build tree.
       fail-fast: false
@@ -221,7 +221,7 @@ jobs:
       - name: Build
         id: build
         working-directory: app
-        timeout-minutes: 25
+        timeout-minutes: 40
         env:
           # A fixed Set/Dictionary order inside SwiftPM (#2256). Each re-plan ("Planning
           # build") put ProsperApp's and the test bundle's binary-target link flags

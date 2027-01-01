@@ -71,10 +71,10 @@ jobs:
   test:
     runs-on: xcode-27 # same image as release.yml: Xcode 27.0 = Swift 6.4
     # Above the step limits' sum, so a run at every step limit still reaches Summary and the save:
-    # Build 25 + Plan 5 + Test 60 + setup and cache restore ~2 + shard 1's bun (5) and cache save
-    # (~3) = ~100 (QA v1071 INFO 1). Expected: build ~9.5 min (560 s in run 46774105993), tests
+    # Build 40 + Plan 5 + Test 60 + setup and cache restore ~2 + shard 1's bun (5) and cache save
+    # (~3) = ~115 (QA v1071 INFO 1). Expected: build ~9.5 min (560 s in run 46774105993), tests
     # ~31 min per shard (1830 s planned).
-    timeout-minutes: 105
+    timeout-minutes: 120
     strategy:
       # Every shard reports its own reds; shard 1 also saves the build tree.
       fail-fast: false
@@ -138,7 +138,7 @@ jobs:
       - name: Build
         id: build
         working-directory: app
-        timeout-minutes: 25
+        timeout-minutes: 40
         env:
           # A fixed Set/Dictionary order inside SwiftPM (#2256, see test.yml).
           SWIFT_DETERMINISTIC_HASHING: "1"
